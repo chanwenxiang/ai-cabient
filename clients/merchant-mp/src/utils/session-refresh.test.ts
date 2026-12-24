@@ -126,6 +126,16 @@ describe('ensureFreshSession', () => {
     expect(uniRequest).not.toHaveBeenCalled();
   });
 
+  it('业务 getToken 被本地过期门拦空时，仍凭原始票据预刷新（批次A）', async () => {
+    const { session, applied } = buildSession({
+      getToken: () => '',
+      getRefreshToken: () => tokenExpiringIn(-60)
+    });
+    await expect(ensureFreshSession(session)).resolves.toBe(true);
+    expect(uniRequest).toHaveBeenCalledTimes(1);
+    expect(applied).toEqual([{ token: 'new-token' }]);
+  });
+
   it('token 临期 → 先换票再放行', async () => {
     const { session, applied } = buildSession({ getToken: () => tokenExpiringIn(10) });
     await expect(ensureFreshSession(session)).resolves.toBe(true);

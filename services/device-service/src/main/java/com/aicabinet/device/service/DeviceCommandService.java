@@ -36,15 +36,21 @@ public class DeviceCommandService {
 
     public String setTargetTemp(String deviceId, int targetTempC) {
         assertDeviceRegistered(deviceId);
-        String commandId = mqttPublisher.publishSetTargetTemp(deviceId, targetTempC);
+        // 批次A：与开门同序「先登记后发布」——原先先发 MQTT 后写 Redis，登记失败/重试会
+        // 重复下发且命令不可追踪（调温/LOCK/REBOOT 均非幂等到可盲重试）。
+        // 登记失败即拒绝下发；登记成功但发布失败时命令停在待 ACK，由 ACK 阈值兜底。
+        String commandId = MqttCommandPublisher.newCommandId();
         commandTracker.recordPublished(commandId, deviceId, null);
+        mqttPublisher.publishSetTargetTemp(commandId, deviceId, targetTempC);
         return commandId;
     }
 
     public String sendOpsCommand(String deviceId, String commandType) {
         assertDeviceRegistered(deviceId);
-        String commandId = mqttPublisher.publishOpsCommand(deviceId, commandType);
+        // 同上：LOCK/UNLOCK/REBOOT 先登记后发布，登记失败不下发。
+        String commandId = MqttCommandPublisher.newCommandId();
         commandTracker.recordPublished(commandId, deviceId, null);
+        mqttPublisher.publishOpsCommand(commandId, deviceId, commandType);
         return commandId;
     }
 

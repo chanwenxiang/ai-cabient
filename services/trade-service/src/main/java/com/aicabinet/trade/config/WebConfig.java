@@ -125,7 +125,12 @@ public class WebConfig implements WebMvcConfigurer {
         registry.addMapping("/api/**")
                 .allowedOrigins(origins)
                 .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-                .allowedHeaders("*")
+                // 批次A快赢：allowedHeaders 由 "*" 收敛到客户端实际发送的头
+                // （shared-api：Authorization/Content-Type/X-Requested-With/X-Api-Version；
+                // Accept 为浏览器下载/内容协商常用头）。新增自定义头须先在这里登记，
+                // 否则跨域预检会被拒——这是刻意的 fail-closed，不要改回 "*"。
+                .allowedHeaders("Authorization", "Content-Type", "Accept",
+                        "X-Requested-With", "X-Api-Version")
                 .allowCredentials(true);
     }
 }

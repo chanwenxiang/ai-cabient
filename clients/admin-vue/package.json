@@ -15,7 +15,10 @@
     "node": ">=24.18.0"
   },
   "dependencies": {
+    "@aicabinet/shared-api": "workspace:*",
+    "@aicabinet/shared-dict": "workspace:*",
     "@aicabinet/shared-rbac": "workspace:*",
+    "@aicabinet/shared-types": "workspace:*",
     "@aicabinet/shared-uni": "workspace:*",
     "@element-plus/icons-vue": "^2.3.1",
     "@types/leaflet": "^1.9.21",

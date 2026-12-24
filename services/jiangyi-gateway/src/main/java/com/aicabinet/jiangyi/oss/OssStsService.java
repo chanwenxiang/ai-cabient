@@ -7,8 +7,11 @@ import com.aliyuncs.DefaultAcsClient;
 import com.aliyuncs.http.MethodType;
 import com.aliyuncs.http.ProtocolType;
 import com.aliyuncs.profile.DefaultProfile;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -244,7 +247,12 @@ public class OssStsService {
         while (key.startsWith("/")) {
             key = key.substring(1);
         }
-        if (key.isEmpty() || key.contains("..")) {
+        // 白名单字符集（批次A）：objectKey 会进入 STS inline Policy 的 Resource，
+        // 通配符 * ? 可把单对象读权扩成前缀读权，引号/反斜杠/控制字符可破坏 Policy JSON 结构，
+        // 空格/% 等编码形态一律拒绝（合法 key 只有字母数字与 / . _ -，见 §4.2.6 key 规范）。
+        if (key.isEmpty() || key.contains("..") || key.contains("//")
+                || key.contains("/./") || key.endsWith("/")
+                || !key.matches("[A-Za-z0-9][A-Za-z0-9/._-]*")) {
             return null;
         }
         String dir = properties.getDirName() == null ? "" : properties.getDirName();
@@ -267,9 +275,30 @@ public class OssStsService {
      * 读只给单对象（一次点击看一个视频）。
      */
     static String readPolicyJson(String bucket, String objectKey) {
-        return "{\"Version\":\"1\",\"Statement\":[{\"Effect\":\"Allow\","
-                + "\"Action\":[\"oss:GetObject\"],"
-                + "\"Resource\":[\"acs:oss:*:*:" + bucket + "/" + objectKey + "\"]}]}";
+        return policyJson("oss:GetObject", "acs:oss:*:*:" + bucket + "/" + objectKey);
+    }
+
+    /**
+     * inline Policy 一律 Jackson 构建（批次A）：bucket/dirName/objectKey 里的引号、
+     * 反斜杠等字符由序列化器转义，杜绝字符串拼接的 JSON 结构注入；
+     * 通配语义另由 {@link #normalizeObjectKey} 白名单与 deviceId 白名单把守。
+     */
+    private static String policyJson(String action, String resource) {
+        ObjectNode statement = MAPPER.createObjectNode();
+        statement.put("Effect", "Allow");
+        ArrayNode actions = statement.putArray("Action");
+        actions.add(action);
+        ArrayNode resources = statement.putArray("Resource");
+        resources.add(resource);
+        ObjectNode root = MAPPER.createObjectNode();
+        root.put("Version", "1");
+        root.putArray("Statement").add(statement);
+        try {
+            return MAPPER.writeValueAsString(root);
+        } catch (JsonProcessingException e) {
+            // 纯内存节点序列化不可能失败；真失败宁可抛错也不发拼错的 Policy
+            throw new IllegalStateException("oss sts policy serialization failed", e);
+        }
     }
 
     /**
@@ -332,9 +361,7 @@ public class OssStsService {
 
     /** inline Policy：会话只许 PutObject 到本桶 dirName 前缀。 */
     static String uploadPolicyJson(String bucket, String dirName) {
-        return "{\"Version\":\"1\",\"Statement\":[{\"Effect\":\"Allow\","
-                + "\"Action\":[\"oss:PutObject\"],"
-                + "\"Resource\":[\"acs:oss:*:*:" + bucket + "/" + dirName + "*\"]}]}";
+        return policyJson("oss:PutObject", "acs:oss:*:*:" + bucket + "/" + dirName + "*");
     }
 
     private static String parseExpiration(JsonNode cred, long fallbackSeconds) {

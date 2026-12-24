@@ -68,14 +68,14 @@ services:
       # 柜门一码对外域名（admin 出码 + CabinetOpenLanding 中间页用）。
       # 🔴 此前生产链从未映射本键（只在 full.yml 有）⇒ Spring auto 探测容器内网 IP
       #    （2026-10-21 实证 http://172.19.0.8，Docker bridge）⇒ 柜门码全坏。生产必须显式设。
-      QR_PUBLIC_HOST: ${QR_PUBLIC_HOST:-}
+      QR_PUBLIC_HOST: ${QR_PUBLIC_HOST:?set QR_PUBLIC_HOST in .env.production}
       # 支付宝支落点（CabinetOpenLanding 对 AlipayClient 的 302 目标）。
       # 🔴 此前生产链同样没映射本键：QrProperties.normalizedConsumerH5Base() 的兜底是
       #    「QR_PUBLIC_HOST 同主机 + :3002」——生产没有 :3002 服务，实测支付宝扫码
       #    302 到 https://<域名>:3002/ 直接连不上（2026-11-19 实锤）。
       #    键名以 application.yml 的 ${CONSUMER_H5_BASE:auto} 为准（带 QR_ 前缀不生效）。
       #    值必须是真部署了消费者 H5 的地址，形如 https://<域名>/h5/
-      CONSUMER_H5_BASE: ${CONSUMER_H5_BASE:-}
+      CONSUMER_H5_BASE: ${CONSUMER_H5_BASE:?set CONSUMER_H5_BASE in .env.production}
       # 支付宝**小程序**应用（消费者端 mp-alipay 编译产物用）。
       # 🔴 与 ALIPAY_APP_ID 不是同一个应用：网页应用只能 wap 支付，小程序内支付
       #    （alipay.trade.create + my.tradePay）必须用小程序应用的 app_id。
@@ -157,7 +157,7 @@ services:
       JIANGYI_API_BASE_URL: ${JIANGYI_API_BASE_URL:-https://lingshouapi.hunanjysmart.com}
       # 域名自钉（设计文档 §5 拍板 A）：设备轮询 domainConfig 时按此值回钉我方网关。
       # 留空 ⇒ 两个 domainConfig 端点一起 404（不钉）。生产必须填固定公网域名（勿用穿透域名）。
-      JIANGYI_PUBLIC_BASE_URL: ${JIANGYI_PUBLIC_BASE_URL:-}
+      JIANGYI_PUBLIC_BASE_URL: ${JIANGYI_PUBLIC_BASE_URL:?set JIANGYI_PUBLIC_BASE_URL in .env.production}
     logging:
       driver: json-file
       options:

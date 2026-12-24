@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
@@ -75,5 +76,31 @@ class DeviceCommandServiceTest {
         assertThrows(IllegalStateException.class, () -> service.openDoor("CAB-001", "S-1", 7L, false));
 
         verify(mqttPublisher, never()).publishOpenDoor(anyString(), anyString(), anyString(), anyLong(), anyBoolean());
+    }
+
+    /** 批次A：调温与开门同序——先登记后发布。 */
+    @Test
+    void setTargetTemp_recordsBeforePublish() {
+        when(tradeServiceClient.deviceExists("CAB-001")).thenReturn(true);
+        when(mqttPublisher.publishSetTargetTemp(anyString(), eq("CAB-001"), eq(4)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        String commandId = service.setTargetTemp("CAB-001", 4);
+
+        org.mockito.InOrder order = inOrder(commandTracker, mqttPublisher);
+        order.verify(commandTracker).recordPublished(commandId, "CAB-001", null);
+        order.verify(mqttPublisher).publishSetTargetTemp(commandId, "CAB-001", 4);
+    }
+
+    /** 批次A：运维指令登记失败即不下发（LOCK/REBOOT 不可盲重试）。 */
+    @Test
+    void sendOpsCommand_recordFailure_doesNotPublish() {
+        when(tradeServiceClient.deviceExists("CAB-001")).thenReturn(true);
+        doThrow(new IllegalStateException("redis command publish unavailable"))
+                .when(commandTracker).recordPublished(anyString(), anyString(), isNull());
+
+        assertThrows(IllegalStateException.class, () -> service.sendOpsCommand("CAB-001", "REBOOT"));
+
+        verify(mqttPublisher, never()).publishOpsCommand(anyString(), anyString(), anyString());
     }
 }

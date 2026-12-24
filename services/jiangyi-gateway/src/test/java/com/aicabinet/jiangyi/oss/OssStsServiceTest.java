@@ -118,6 +118,28 @@ class OssStsServiceTest {
         assertNull(service.lastPolicy, "越界 key 不应发起 STS 调用");
     }
 
+    /** 批次A：objectKey 含通配符/引号/反斜杠/空格必须在签发前拒绝，不得扩权或破坏 Policy。 */
+    @Test
+    void presignRejectsWildcardQuoteAndControlCharsInObjectKey() {
+        StubStsService service = new StubStsService(props());
+        assertNull(service.presignGet("jiangyi-video/*"));
+        assertNull(service.presignGet("jiangyi-video/EG1/*.mp4"));
+        assertNull(service.presignGet("jiangyi-video/a?.mp4"));
+        assertNull(service.presignGet("jiangyi-video/a\".mp4"));
+        assertNull(service.presignGet("jiangyi-video/a\\b.mp4"));
+        assertNull(service.presignGet("jiangyi-video/a b.mp4"));
+        assertNull(service.presignGet("jiangyi-video//a.mp4"));
+        assertNull(service.lastPolicy, "非法 key 不应发起 STS 调用");
+    }
+
+    /** 批次A：Policy 由 Jackson 构建——即便入参含引号，产出仍是合法 JSON 且值原样保留。 */
+    @Test
+    void policyJsonEscapesQuotesViaJackson() throws Exception {
+        var policy = MAPPER.readTree(OssStsService.readPolicyJson("b\"x", "jiangyi-video/a.mp4"));
+        assertEquals("acs:oss:*:*:b\"x/jiangyi-video/a.mp4",
+                policy.path("Statement").get(0).path("Resource").get(0).asText());
+    }
+
     @Test
     void uploadTokenFailsClosedOnInvalidDeviceId() {        StubStsService service = new StubStsService(props());
         // 2026-10-16 白名单放宽为大写字母数字 [A-Z0-9]{6,20}（EG 编号可发凭证）后，

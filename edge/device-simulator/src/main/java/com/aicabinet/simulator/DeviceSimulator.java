@@ -19,10 +19,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import java.util.concurrent.Executors;
 
@@ -34,7 +36,10 @@ import java.util.concurrent.Executors;
  *   <li>{@code AICABINET_SIM_GRAVITY_JSON} — 关门时附带的重力取证 JSON（仅取证，不参与结算）</li>
  *   <li>{@code AICABINET_SIM_APP_VERSION=0.9.0} — OTA 检查用版本号</li>
  *   <li>{@code AICABINET_SIM_SHOPPING_MS} — 开门后自动关门等待；{@code 0} 表示保持开门，需点 HTTP「关门」或走小程序结算</li>
+ *   <li>{@code MQTT_USERNAME} / {@code MQTT_PASSWORD} — 必填，无硬编码兜底（批次A）</li>
  *   <li>{@code AICABINET_SIM_HTTP_PORT} — 测试用关门页端口，默认 {@code 18089}；{@code 0} 关闭</li>
+ *   <li>{@code AICABINET_SIM_HTTP_BIND} — 关门页绑定地址，默认 {@code 127.0.0.1}；容器端口发布场景须显式设 {@code 0.0.0.0}</li>
+ *   <li>{@code AICABINET_SIM_HTTP_TOKEN} — 关门页访问 token（请求头 {@code X-Sim-Token} 或 {@code ?token=}）；未设则启动时随机生成并打印</li>
  *   <li>{@code AICABINET_SIM_CURRENT_TEMP_C} — 初始柜内温度（℃），默认 {@code 12}</li>
  *   <li>{@code AICABINET_SIM_TARGET_TEMP_C} — 初始目标温度（℃），默认 {@code 8}；收到 SET_TARGET_TEMP 后更新</li>
  *   <li>{@code AICABINET_SIM_AD_POLL_MS} — 屏广告轮询间隔（ms），默认 {@code 20000}；{@code 0} 关闭</li>
@@ -54,6 +59,8 @@ public class DeviceSimulator implements MqttCallbackExtended {
     /** 模拟柜内温度（℃）；心跳上报，并向目标温度逐步收敛。 */
     private volatile double currentTempC;
     private volatile int targetTempC;
+    /** HTTP 控制面 token（批次A）：env 注入或启动时随机生成，校验见 {@link #httpAuthorized}。 */
+    private volatile String httpToken;
 
     public DeviceSimulator(String deviceId) {
         this.deviceId = deviceId;
@@ -68,10 +75,17 @@ public class DeviceSimulator implements MqttCallbackExtended {
         MqttConnectOptions options = new MqttConnectOptions();
         options.setAutomaticReconnect(true);
         options.setCleanSession(true);
-        // aicabinet-device 账号（dev 默认见 infra/docker/emqx/auth-bootstrap.dev.csv）；
-        // EMQX 5 配置认证器后无凭据连接会被直接拒绝。
-        options.setUserName(env("MQTT_USERNAME", "aicabinet-device"));
-        options.setPassword(env("MQTT_PASSWORD", "dev-mqtt-device-pass").toCharArray());
+        // 批次A：MQTT 凭据只认 env，无硬编码兜底——共享开发凭据写死在源码等于随仓库分发。
+        // EMQX 5 配置认证器后无凭据连接会被直接拒绝，缺失时宁可启动即报错也不静默连不上。
+        String mqttUsername = env("MQTT_USERNAME", null);
+        String mqttPassword = env("MQTT_PASSWORD", null);
+        if (mqttUsername == null || mqttUsername.isBlank()
+                || mqttPassword == null || mqttPassword.isBlank()) {
+            throw new IllegalStateException(
+                    "DeviceSimulator needs MQTT_USERNAME / MQTT_PASSWORD env (no hardcoded fallback)");
+        }
+        options.setUserName(mqttUsername.trim());
+        options.setPassword(mqttPassword.toCharArray());
         client.setCallback(this);
         client.connect(options);
         subscribeCommands();
@@ -386,9 +400,12 @@ public class DeviceSimulator implements MqttCallbackExtended {
             return;
         }
         try {
-            // 审计 P1-10：容器内必须绑 0.0.0.0（Docker 端口转发要求）；对宿主的暴露面由
-            // compose 的 127.0.0.1 发布前缀把守（check-compose-ports 门禁）。日志如实打印绑定。
-            HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
+            // 批次A：默认只绑 loopback，不再靠 compose 发布前缀兜底暴露面。容器内经
+            // Docker 端口发布访问的场景须显式 AICABINET_SIM_HTTP_BIND=0.0.0.0，
+            // 且所有端点另有 token 把守（见 httpAuthorized）。
+            String bind = env("AICABINET_SIM_HTTP_BIND", "127.0.0.1");
+            httpToken = resolveHttpToken();
+            HttpServer server = HttpServer.create(new InetSocketAddress(bind.trim(), port), 0);
             server.createContext("/", this::handleHttpRoot);
             server.createContext("/status", this::handleHttpStatus);
             server.createContext("/close", this::handleHttpClose);
@@ -398,14 +415,51 @@ public class DeviceSimulator implements MqttCallbackExtended {
                 return t;
             }));
             server.start();
-            System.out.println("[simulator] HTTP control bound 0.0.0.0:" + port
-                    + " (GET/POST /close, GET /status)；宿主暴露面由 compose 发布前缀（127.0.0.1）把守");
+            System.out.println("[simulator] HTTP control bound " + bind.trim() + ":" + port
+                    + " (POST /close, GET /status, token required)；关门页 http://127.0.0.1:" + port
+                    + "/?token=" + httpToken);
         } catch (Exception e) {
             System.err.println("[simulator] HTTP control failed: " + e.getMessage());
         }
     }
 
+    /** env token 须为安全字符集（会嵌入关门页 JS）；未设/不合法则随机生成，启动日志打印带 token 的 URL。 */
+    private static String resolveHttpToken() {
+        String configured = env("AICABINET_SIM_HTTP_TOKEN", null);
+        if (configured != null && configured.trim().matches("[A-Za-z0-9._-]{8,128}")) {
+            return configured.trim();
+        }
+        return UUID.randomUUID().toString();
+    }
+
+    /** 请求头 X-Sim-Token 或 query token= 任一命中（常量时间比较）；未授权返回 false。 */
+    private boolean httpAuthorized(HttpExchange ex) {
+        String expected = httpToken;
+        if (expected == null || expected.isBlank()) {
+            return false;
+        }
+        String presented = ex.getRequestHeaders().getFirst("X-Sim-Token");
+        if (presented == null) {
+            String query = ex.getRequestURI().getRawQuery();
+            if (query != null) {
+                for (String pair : query.split("&")) {
+                    if (pair.startsWith("token=")) {
+                        presented = pair.substring("token=".length());
+                        break;
+                    }
+                }
+            }
+        }
+        return presented != null && MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8),
+                presented.trim().getBytes(StandardCharsets.UTF_8));
+    }
+
     private void handleHttpRoot(HttpExchange ex) throws IOException {
+        if (!httpAuthorized(ex)) {
+            writeText(ex, 401, "text/plain; charset=utf-8", "Unauthorized: append ?token=<启动日志里的 token>");
+            return;
+        }
         if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
             writeText(ex, 405, "text/plain; charset=utf-8", "Method Not Allowed");
             return;
@@ -444,7 +498,7 @@ public class DeviceSimulator implements MqttCallbackExtended {
                       const msg=document.getElementById('msg');
                       btn.disabled=true; msg.textContent='关门中…'; msg.className='';
                       try{
-                        const r=await fetch('/close',{method:'POST'});
+                        const r=await fetch('/close',{method:'POST',headers:{'X-Sim-Token':'%s'}});
                         const t=await r.text();
                         msg.textContent=t;
                         msg.className=r.ok?'ok':'err';
@@ -454,7 +508,7 @@ public class DeviceSimulator implements MqttCallbackExtended {
                     }
                     setInterval(async()=>{
                       try{
-                        const r=await fetch('/status'); const j=await r.json();
+                        const r=await fetch('/status',{headers:{'X-Sim-Token':'%s'}}); const j=await r.json();
                         const el=document.getElementById('state');
                         const btn=document.getElementById('btn');
                         if(j.open){ el.textContent='开门中 · session='+j.sessionId; el.className='warn'; btn.disabled=false; }
@@ -470,11 +524,17 @@ public class DeviceSimulator implements MqttCallbackExtended {
                 sid == null || sid.isBlank()
                         ? "门已关 / 无进行中会话"
                         : "开门中 · session=" + sid,
-                sid == null || sid.isBlank() ? "disabled" : "");
+                sid == null || sid.isBlank() ? "disabled" : "",
+                httpToken,
+                httpToken);
         writeText(ex, 200, "text/html; charset=utf-8", html);
     }
 
     private void handleHttpStatus(HttpExchange ex) throws IOException {
+        if (!httpAuthorized(ex)) {
+            writeText(ex, 401, "text/plain; charset=utf-8", "Unauthorized");
+            return;
+        }
         if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
             writeText(ex, 405, "text/plain; charset=utf-8", "Method Not Allowed");
             return;
@@ -490,8 +550,13 @@ public class DeviceSimulator implements MqttCallbackExtended {
     }
 
     private void handleHttpClose(HttpExchange ex) throws IOException {
+        if (!httpAuthorized(ex)) {
+            writeText(ex, 401, "text/plain; charset=utf-8", "Unauthorized");
+            return;
+        }
+        // 批次A：关门只认 POST——GET 可被预取/爬虫/跨站 img 标签误触发结算链路。
         String method = ex.getRequestMethod();
-        if (!"POST".equalsIgnoreCase(method) && !"GET".equalsIgnoreCase(method)) {
+        if (!"POST".equalsIgnoreCase(method)) {
             writeText(ex, 405, "text/plain; charset=utf-8", "Method Not Allowed");
             return;
         }

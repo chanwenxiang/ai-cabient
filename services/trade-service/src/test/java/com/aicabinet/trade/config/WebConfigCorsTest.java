@@ -54,6 +54,9 @@ class WebConfigCorsTest {
 
         verify(registry).addMapping("/api/**");
         verify(registration).allowedOrigins("https://kuangfuquan.com");
+        // 批次A快赢：allowedHeaders 不得回潮为 "*"，只放行客户端实际发送的头
+        verify(registration).allowedHeaders("Authorization", "Content-Type", "Accept",
+                "X-Requested-With", "X-Api-Version");
         verify(registration).allowCredentials(true);
     }
 

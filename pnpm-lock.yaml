@@ -52,9 +52,18 @@ importers:
 
   clients/admin-vue:
     dependencies:
+      '@aicabinet/shared-api':
+        specifier: workspace:*
+        version: link:../../packages/shared-api
+      '@aicabinet/shared-dict':
+        specifier: workspace:*
+        version: link:../../packages/shared-dict
       '@aicabinet/shared-rbac':
         specifier: workspace:*
         version: link:../../packages/shared-rbac
+      '@aicabinet/shared-types':
+        specifier: workspace:*
+        version: link:../../packages/shared-types
       '@aicabinet/shared-uni':
         specifier: workspace:*
         version: link:../../packages/shared-uni
@@ -113,6 +122,9 @@ importers:
       '@aicabinet/shared-dict':
         specifier: workspace:*
         version: link:../../packages/shared-dict
+      '@aicabinet/shared-types':
+        specifier: workspace:*
+        version: link:../../packages/shared-types
       '@aicabinet/shared-uni':
         specifier: workspace:*
         version: link:../../packages/shared-uni
@@ -177,6 +189,12 @@ importers:
       '@aicabinet/shared-rbac':
         specifier: workspace:*
         version: link:../../packages/shared-rbac
+      '@aicabinet/shared-types':
+        specifier: workspace:*
+        version: link:../../packages/shared-types
+      '@aicabinet/shared-uni':
+        specifier: workspace:*
+        version: link:../../packages/shared-uni
       '@dcloudio/uni-app':
         specifier: 3.0.0-4010520240507001
         version: 3.0.0-4010520240507001(@dcloudio/types@3.4.32)(@vueuse/core@14.3.0(vue@3.5.40(typescript@5.9.3)))(postcss@8.5.25)(rollup@4.62.4)(vue@3.5.40(typescript@5.9.3))

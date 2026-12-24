@@ -81,7 +81,12 @@ public class DoorEventDeduplicator {
                 log.warn("redis door-event dedup mark failed, fallback to local: {}", e.toString());
             }
         }
-        recent.put(key, System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        recent.put(key, now);
+        // 批次A：本地表是 Redis 的双写兜底，但原先只有 localSeen（Redis 故障路径）才淘汰，
+        // Redis 正常时 mark 只增不减 → 堆缓慢泄漏。mark 侧按同一阈值机会式淘汰过期键，
+        // 表大小由此收敛到「阈值 + 一个 TTL 窗口内的 mark 数」。
+        evictExpired(now);
     }
 
     private static String dedupKey(String sessionId, String doorState, String fingerprint) {
@@ -241,7 +246,15 @@ public class DoorEventDeduplicator {
             return false;
         }
         if (inflightLocal.size() > 256) {
-            inflightLocalAt.entrySet().removeIf(e -> now - e.getValue() >= INFLIGHT_TTL.toMillis());
+            // 批次A：过期清理必须双表同步——原先只清 inflightLocalAt，inflightLocal 的
+            // 过期 token 永不移除（同键重抢占会覆盖，但换新键即永久多一条）。
+            inflightLocalAt.entrySet().removeIf(e -> {
+                boolean expired = now - e.getValue() >= INFLIGHT_TTL.toMillis();
+                if (expired) {
+                    inflightLocal.remove(e.getKey());
+                }
+                return expired;
+            });
         }
         inflightLocal.put(key, token);
         inflightLocalAt.put(key, now);

@@ -27,6 +27,13 @@ public class MqttCommandPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(MqttCommandPublisher.class);
 
+    /**
+     * 同步发布等待上限（批次A）：Paho {@code MqttClient.publish} 默认 timeToWait=-1 无限等待，
+     * broker 卡住会占死调用线程（开门链路）。5s 足够 QoS1 PUBACK 往返，超时抛 MqttException
+     * 由调用方按发布失败处理（命令已先落账，ACK 阈值兜底不变）。
+     */
+    static final long PUBLISH_WAIT_MS = 5_000;
+
     private final ObjectMapper objectMapper;
     private final MqttProperties mqttProperties;
     private final MqttConnectOptionsFactory connectOptionsFactory;
@@ -50,6 +57,7 @@ public class MqttCommandPublisher {
     @PostConstruct
     public void connect() throws MqttException {
         client = new MqttClient(mqttProperties.broker(), clientId, filePersistence("publisher"));
+        client.setTimeToWait(PUBLISH_WAIT_MS); // 批次A：同步 publish/connect/disconnect 等待上限，防 broker 卡死占线程
         // 报告 §04#19：发布端走 cleanSession=true 的专用 options——clientId 带随机后缀，
         // 用订阅端的持久会话语义会让 broker 每重启一次就留下一个孤儿会话。
         client.connect(connectOptionsFactory.createPublisher());
@@ -95,9 +103,13 @@ public class MqttCommandPublisher {
     }
 
     public String publishSetTargetTemp(String deviceId, int targetTempC) {
+        return publishSetTargetTemp(newCommandId(), deviceId, targetTempC);
+    }
+
+    /** 用调用方给定的 commandId 发布（先登记后发布，与开门同序；见 DeviceCommandService）。 */
+    public String publishSetTargetTemp(String commandId, String deviceId, int targetTempC) {
         try {
             ensureConnected();
-            String commandId = UUID.randomUUID().toString();
             Map<String, Object> payload = Map.of(
                     COMMANDID, commandId,
                     "type", CabinetConstants.MQTT_CMD_SET_TARGET_TEMP,
@@ -114,9 +126,13 @@ public class MqttCommandPublisher {
 
     /** 运维指令：LOCK / UNLOCK / REBOOT（与真设备同一 MQTT 通道，模拟器可 ACK） */
     public String publishOpsCommand(String deviceId, String commandType) {
+        return publishOpsCommand(newCommandId(), deviceId, commandType);
+    }
+
+    /** 用调用方给定的 commandId 发布（先登记后发布，与开门同序；见 DeviceCommandService）。 */
+    public String publishOpsCommand(String commandId, String deviceId, String commandType) {
         try {
             ensureConnected();
-            String commandId = UUID.randomUUID().toString();
             Map<String, Object> payload = Map.of(
                     COMMANDID, commandId,
                     "type", commandType,

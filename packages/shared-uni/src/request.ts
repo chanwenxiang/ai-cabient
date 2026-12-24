@@ -125,7 +125,10 @@ export async function ensureFreshSession(
   opts: MpApiSession,
   skewSeconds = DEFAULT_REFRESH_SKEW_SECONDS
 ): Promise<boolean> {
-  const token = opts.getToken();
+  // 批次A（2026-12-24 审查）：判临期必须看原始票据。商户端 getToken 已加本地过期门
+  //（过期返回空串），若仍走 getToken，已过期会话会被误判「无 JWT」而跳过冷启动预刷新，
+  // 退回业务请求先撞 401 的旧链路。getRefreshToken 缺省时行为与旧版一致。
+  const token = (opts.getRefreshToken ?? opts.getToken)();
   if (!token) return false;
   if (!isTokenExpiringSoon(token, skewSeconds)) return false;
   try {

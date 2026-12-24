@@ -31,6 +31,11 @@ import {
   OPEN_EXCEPTIONS_DEFAULT_MAX_PAGES
 } from '@/utils/exception-pages';
 import { AuthEndpoints, MerchantEndpoints } from '@/api/endpoints';
+import {
+  isMerchantBearerExpired,
+  merchantExpiresAtMs,
+  parseMerchantExpiresAt
+} from '@/utils/merchant-session';
 
 /** 相对 MerchantEndpoints 路径 → 绝对 URL（上传/下载/导出）。 */
 function merchantAbsUrl(path: string): string {
@@ -39,6 +44,7 @@ function merchantAbsUrl(path: string): string {
 
 const TOKEN_KEY = 'merchant_token';
 const USER_KEY = 'merchant_user_id';
+const EXPIRES_KEY = 'merchant_token_expires';
 const COOKIE_AUTH_KEY = 'merchant_cookie_auth';
 
 function isMerchantH5Runtime() {
@@ -53,13 +59,28 @@ export function isMerchantCookieAuth() {
   return isMerchantH5Runtime() && uni.getStorageSync(COOKIE_AUTH_KEY) === '1';
 }
 
-/** 登录态：本地 JWT 或 H5 Cookie 会话标记（商户走 admin_session Cookie） */
+/** 登录态：本地 JWT（含已过期——宽限期内仍可静默续期）或 H5 Cookie 会话标记。
+ * 批次A（2026-12-24 审查）对齐消费端 R15-K5：过期不清会话、不踢登录，
+ * 「过期 JWT 不得用于业务请求」由 getToken 返回空串保证。 */
 export function isMerchantLoggedIn() {
-  return Boolean(getToken()) || isMerchantCookieAuth();
+  return Boolean(getMerchantRawToken()) || isMerchantCookieAuth();
+}
+
+/** 原始票据（不过期门）：仅 /auth/refresh 通道与登录态判定使用。 */
+function getMerchantRawToken() {
+  return uni.getStorageSync(TOKEN_KEY) || '';
 }
 
 export function getToken() {
-  return uni.getStorageSync(TOKEN_KEY) || '';
+  const token = getMerchantRawToken();
+  if (!token) return '';
+  // 过期门（对齐消费端 C3）：本地 expires 到期后业务请求不再带过期票
+  //（返回空串，请求照 401→静默续期链路）；此处不清会话，宽限期内仍可换新。
+  const expiresAt = parseMerchantExpiresAt(uni.getStorageSync(EXPIRES_KEY));
+  if (isMerchantBearerExpired(expiresAt)) {
+    return '';
+  }
+  return token;
 }
 
 /** 当前登录商户的 userId（登录时落 storage）；未登录/解析失败返回 null。 */
@@ -95,12 +116,22 @@ function applyLoginSession(data: Partial<LoginResponse> & MpRefreshData) {
   if (data.userId != null) {
     uni.setStorageSync(USER_KEY, String(data.userId));
   }
+  // 批次A：落本地过期时刻供 getToken 过期门使用（此前商户端从不落 expires）。
+  // 响应缺失/非法时清掉旧值，过期门 fail-open 退回 401 自愈，不误杀新票据。
+  const expiresAtMs = merchantExpiresAtMs(data.expiresInSeconds);
+  if (expiresAtMs != null) {
+    uni.setStorageSync(EXPIRES_KEY, String(expiresAtMs));
+  } else {
+    uni.removeStorageSync(EXPIRES_KEY);
+  }
 }
 
 const mpApiSession: MpApiSession = {
   baseUrl: API_BASE_URL,
   timeoutMs: 20_000,
   getToken,
+  // 刷新凭原始票据（过期票在宽限内可换新；本地过期门只管业务请求，同消费端 R15-K5）
+  getRefreshToken: getMerchantRawToken,
   hasSession: isMerchantLoggedIn,
   useCookieAuth: isMerchantCookieAuth,
   clearSession,
@@ -124,6 +155,7 @@ export function ensureSessionFresh() {
 export function clearSession() {
   uni.removeStorageSync(TOKEN_KEY);
   uni.removeStorageSync(USER_KEY);
+  uni.removeStorageSync(EXPIRES_KEY);
   uni.removeStorageSync(COOKIE_AUTH_KEY);
   uni.removeStorageSync('merchant_me');
   clearDictOverrides();

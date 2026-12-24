@@ -174,6 +174,11 @@ public class PromotionPricingService {
             return false;
         }
         long totalLimit = readTotalOrderLimit(a);
+        if (totalLimit < 0) {
+            // 配置损坏（见 readTotalOrderLimit）：fail-closed，活动不生效，
+            // 宁可按原价卖也不能把总限购读成「不限」超发优惠。
+            return false;
+        }
         if (totalLimit > 0
                 && countOrders(a.getActivityId(), null, excludeOrderId) >= totalLimit) {
             return false;
@@ -187,19 +192,35 @@ public class PromotionPricingService {
                 : orderLineRepository.countOrdersForActivityExcluding(activityId, userId, excludeOrderId);
     }
 
+    /**
+     * 读活动总单数上限：缺失/null/≤0 ⇒ 0（不限，与 user_limit 口径一致）；
+     * 配置损坏 ⇒ -1（调用方 fail-closed 不生效）。
+     *
+     * <p>批次A快赢：旧实现解析失败只 warn 后返回 0=不限（fail-open），存量脏数据/直改 DB
+     * 能把总限购静默抹掉超发优惠。保存期 {@link PromotionActivityValidator} 已拒绝非法 JSON
+     * 与非整数 totalOrderLimit，故运行期读到损坏配置只可能是历史脏数据——按项目 fail-closed
+     * 风格让活动不生效并 warn 点名，等运营修配置后自动恢复。</p>
+     */
     private long readTotalOrderLimit(PromotionActivity a) {
         String json = a.getRuleConfig();
         if (json == null || json.isBlank()) {
             return 0L;
         }
         try {
-            JsonNode node = objectMapper.readTree(json).get("totalOrderLimit");
-            if (node != null && node.isNumber()) {
-                return Math.max(0L, node.asLong());
+            JsonNode root = objectMapper.readTree(json);
+            JsonNode node = root == null ? null : root.get("totalOrderLimit");
+            if (node == null || node.isNull()) {
+                return 0L;
             }
+            if (!node.isIntegralNumber()) {
+                log.warn("promotion totalOrderLimit not an integer activityId={} value={}",
+                        a.getActivityId(), node);
+                return -1L;
+            }
+            return Math.max(0L, node.asLong());
         } catch (Exception e) {
             log.warn("promotion rule_config parse failed activityId={} err={}", a.getActivityId(), e.getMessage());
+            return -1L;
         }
-        return 0L;
     }
 }
