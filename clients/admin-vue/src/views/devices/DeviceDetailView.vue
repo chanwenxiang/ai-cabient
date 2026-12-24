@@ -636,8 +636,17 @@
                 label="责任方"
                 required
               >
-                <el-select v-model="invForm.responsibleParty" placeholder="选择盘亏责任方" style="width: 100%">
-                  <el-option v-for="p in RESPONSIBLE_PARTIES" :key="p.value" :label="p.label" :value="p.value" />
+                <el-select
+                  v-model="invForm.responsibleParty"
+                  placeholder="选择盘亏责任方"
+                  style="width: 100%"
+                >
+                  <el-option
+                    v-for="p in RESPONSIBLE_PARTIES"
+                    :key="p.value"
+                    :label="p.label"
+                    :value="p.value"
+                  />
                 </el-select>
               </el-form-item>
               <el-form-item label="商品容量" :error="invCapacityError">
@@ -1235,7 +1244,13 @@ const skuCards = computed<SkuCard[]>(() =>
 const invDialogVisible = ref(false);
 const invMode = ref<'create' | 'edit'>('create');
 const invSaving = ref(false);
-const invForm = reactive({ skuId: '', quantity: 0, capacity: 0, lowThreshold: 2, responsibleParty: '' });
+const invForm = reactive({
+  skuId: '',
+  quantity: 0,
+  capacity: 0,
+  lowThreshold: 2,
+  responsibleParty: ''
+});
 const RESPONSIBLE_PARTIES = [
   { value: 'MERCHANT', label: '商户' },
   { value: 'SUPPLIER', label: '供应商' },

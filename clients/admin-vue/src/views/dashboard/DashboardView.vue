@@ -573,8 +573,7 @@ const onlineRate = computed(() =>
 );
 
 const totalIssues = computed(
-  () =>
-    accessibleQuickLinks.value.reduce((sum, item) => sum + item.count, 0) + onboardPending.value
+  () => accessibleQuickLinks.value.reduce((sum, item) => sum + item.count, 0) + onboardPending.value
 );
 
 /** 今日需处理优先级：先资金与争议（动钱/客诉），再异常与设备，最后库存与补货 */

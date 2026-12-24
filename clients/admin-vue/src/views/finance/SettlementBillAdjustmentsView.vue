@@ -79,7 +79,9 @@ const dialog = ref(false);
 const candidates = ref<Candidate[]>([]);
 const candidatesLoading = ref(false);
 const candidatesLoaded = ref(false);
-const selectedCandidate = computed(() => candidates.value.find((c) => c.billNo === billNo.value) || null);
+const selectedCandidate = computed(
+  () => candidates.value.find((c) => c.billNo === billNo.value) || null
+);
 const form = reactive({
   sourceType: 'MANUAL',
   sourceId: '',

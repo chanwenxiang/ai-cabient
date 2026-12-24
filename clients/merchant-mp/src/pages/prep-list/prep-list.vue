@@ -941,8 +941,7 @@ function toView(rows: OpenApiMerchantPrepPreviewGroupDto[]): PrepGroupView[] {
             capacity: Number(item.capacity) || 0,
             inTransitQty: Number(item.inTransitQty) || 0,
             // 第六轮路C 新字段（生成类型未更新时兜底读）
-            coverageDays:
-              (item as { coverageDays?: number | null }).coverageDays ?? null,
+            coverageDays: (item as { coverageDays?: number | null }).coverageDays ?? null,
             urgencyRank: (item as { urgencyRank?: number | null }).urgencyRank ?? null,
             urgencyLabel: (item as { urgencyLabel?: string | null }).urgencyLabel ?? null,
             allocationShortfallQty:

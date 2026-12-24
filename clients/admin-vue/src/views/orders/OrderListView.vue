@@ -1447,9 +1447,7 @@ async function submitPartialRefund() {
     return;
   }
   const qtySum = lines.reduce((s, l) => s + l.quantity, 0);
-  const restoreQty = lines
-    .filter((l) => l.restoreInventory)
-    .reduce((s, l) => s + l.quantity, 0);
+  const restoreQty = lines.filter((l) => l.restoreInventory).reduce((s, l) => s + l.quantity, 0);
   // §12 #87：确认框原先只报「N 个 SKU、M 件」——退款金额才是不可逆的那一项。
   // 预估额 = Σ 行单价 × 本次退件数（服务端会按优惠分摊重算，故文案写明「预估」）
   const estimatedCents = partialEstimatedCents.value;

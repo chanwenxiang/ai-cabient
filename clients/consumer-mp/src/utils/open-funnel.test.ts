@@ -12,10 +12,14 @@ const PRESETS = [1000, 2000, 5000, 10000, 20000];
 
 describe('isPendingPaymentBlock（A1 欠款拦截）', () => {
   it('409 + 待支付账单文案 ⇒ 命中', () => {
-    expect(isPendingPaymentBlock({ status: 409, message: '您有 1 笔待支付账单，请先支付' })).toBe(true);
+    expect(isPendingPaymentBlock({ status: 409, message: '您有 1 笔待支付账单，请先支付' })).toBe(
+      true
+    );
   });
   it('409 会话已结束回放 ⇒ 不命中（应换键重开，不是去付款）', () => {
-    expect(isPendingPaymentBlock({ status: 409, message: '该开门请求对应的会话已结束' })).toBe(false);
+    expect(isPendingPaymentBlock({ status: 409, message: '该开门请求对应的会话已结束' })).toBe(
+      false
+    );
   });
   it('非 409 的待支付提示 ⇒ 不命中', () => {
     expect(isPendingPaymentBlock({ status: 412, message: '订单待支付' })).toBe(false);
@@ -53,12 +57,18 @@ describe('差额充值默认金额（A3）', () => {
   });
   it('差额向上取整到最小够用档位', () => {
     expect(
-      defaultRechargeAmountCents({ shortfallCents: 1650, presetCents: PRESETS, fallbackCents: 2000 })
-        .amountCents
+      defaultRechargeAmountCents({
+        shortfallCents: 1650,
+        presetCents: PRESETS,
+        fallbackCents: 2000
+      }).amountCents
     ).toBe(2000);
     expect(
-      defaultRechargeAmountCents({ shortfallCents: 2001, presetCents: PRESETS, fallbackCents: 2000 })
-        .amountCents
+      defaultRechargeAmountCents({
+        shortfallCents: 2001,
+        presetCents: PRESETS,
+        fallbackCents: 2000
+      }).amountCents
     ).toBe(5000);
     expect(
       defaultRechargeAmountCents({ shortfallCents: 1, presetCents: PRESETS, fallbackCents: 2000 })
@@ -97,7 +107,8 @@ describe('充值回流意图', () => {
   it('非法柜号 / 非整数门槛丢弃，不臆造回流', () => {
     expect(parseRechargeIntent({ reopenDeviceId: 'CAB-1' })).toBeNull();
     expect(
-      parseRechargeIntent({ reopenDeviceId: 'EG123456789012', preauthCents: '20.5' })?.thresholdCents
+      parseRechargeIntent({ reopenDeviceId: 'EG123456789012', preauthCents: '20.5' })
+        ?.thresholdCents
     ).toBeNull();
     expect(buildRechargeUrl({})).toBe('/pages/recharge/recharge');
   });

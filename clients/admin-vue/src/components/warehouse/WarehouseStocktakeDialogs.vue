@@ -143,7 +143,12 @@
         placeholder="盘亏责任方（必填）"
         style="width: 200px"
       >
-        <el-option v-for="p in RESPONSIBLE_PARTIES" :key="p.value" :label="p.label" :value="p.value" />
+        <el-option
+          v-for="p in RESPONSIBLE_PARTIES"
+          :key="p.value"
+          :label="p.label"
+          :value="p.value"
+        />
       </el-select>
       <el-button
         v-if="stocktakeDetail.status === 'COMPLETED' && (stocktakeDetail.diffLineCount ?? 0) > 0"

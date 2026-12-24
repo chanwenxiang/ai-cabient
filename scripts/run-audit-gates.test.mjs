@@ -70,11 +70,16 @@ check(
   'git 状态类必须串行独占'
 );
 check(
-  classifyGate({ name: 'x', cmd: 'node scripts/check-foo.test.mjs && node scripts/check-foo.mjs' }) ===
-    'parallel',
+  classifyGate({
+    name: 'x',
+    cmd: 'node scripts/check-foo.test.mjs && node scripts/check-foo.mjs'
+  }) === 'parallel',
   '普通只读检查可并行'
 );
-check(classifyGate({ name: 'x', cmd: null }) === 'serial', '未定义 script 按串行处理（立即判失败）');
+check(
+  classifyGate({ name: 'x', cmd: null }) === 'serial',
+  '未定义 script 按串行处理（立即判失败）'
+);
 
 // ── 参数解析 ─────────────────────────────────────────────────────────────────
 {

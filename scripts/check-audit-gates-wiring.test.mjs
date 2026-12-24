@@ -321,7 +321,9 @@ function run({ gates, tests = [], sources = {}, files = [], registry }) {
     'check:audit-gates': 'pnpm check:audit-gates:part1 && pnpm check:audit-gates:part2'
   });
   assert(
-    legacy.problems.length === 0 && legacy.chainName === 'check:audit-gates' && legacy.refs.length === 2,
+    legacy.problems.length === 0 &&
+      legacy.chainName === 'check:audit-gates' &&
+      legacy.refs.length === 2,
     '旧串行形态解析不变'
   );
   const missing = resolveAggregateChain({});

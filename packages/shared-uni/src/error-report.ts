@@ -27,11 +27,7 @@ import { getRuntimeApi } from './runtime-api';
  */
 
 export type ClientErrorKind =
-  | 'vue'
-  | 'uni-onError'
-  | 'unhandledrejection'
-  | 'window-error'
-  | 'manual';
+  'vue' | 'uni-onError' | 'unhandledrejection' | 'window-error' | 'manual';
 
 export interface ClientErrorEvent {
   kind: ClientErrorKind;
@@ -115,7 +111,10 @@ export function sanitizeErrorText(input: string, maxLen: number): string {
     '$1=[redacted]'
   );
   // JWT 形态（三段 base64url）
-  s = s.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[redacted-jwt]');
+  s = s.replace(
+    /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
+    '[redacted-jwt]'
+  );
   // 中国大陆手机号
   s = s.replace(/\b1[3-9]\d{9}\b/g, '[redacted-phone]');
   s = s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]');

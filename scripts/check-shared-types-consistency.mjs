@@ -188,7 +188,8 @@ export function stripComments(text) {
 export function parseInterfaces(text, fieldIndent) {
   const src = stripComments(text);
   const out = {};
-  const re = /export interface ([A-Za-z_$][\w$]*)(?:<[^>]*>)?(?:\s+extends[^{]*)? \{([\s\S]*?)\n\}/g;
+  const re =
+    /export interface ([A-Za-z_$][\w$]*)(?:<[^>]*>)?(?:\s+extends[^{]*)? \{([\s\S]*?)\n\}/g;
   const fieldRe = new RegExp(`^${fieldIndent}([A-Za-z_$][\\w$]*)\\??:`, 'gm');
   for (const m of src.matchAll(re)) {
     out[m[1]] = [...m[2].matchAll(fieldRe)].map((f) => f[1]);
@@ -207,7 +208,11 @@ export function parseIndexExports(text) {
   }
   for (const m of src.matchAll(/export\s+type\s*\{([^}]+)\}\s*from\s*'[^']+'/g)) {
     for (const part of m[1].split(',')) {
-      const name = part.trim().split(/\s+as\s+/).pop()?.trim();
+      const name = part
+        .trim()
+        .split(/\s+as\s+/)
+        .pop()
+        ?.trim();
       if (name) names.add(name);
     }
   }
@@ -269,24 +274,31 @@ export function evaluate(model, opts = {}) {
   const handNames = Object.keys(model.handInterfaces || {});
   const schemaNames = Object.keys(model.schemas || {});
   const aliasFiles = model.aliasFiles || {};
-  const aliasExportCount = Object.values(aliasFiles).reduce(
-    (n, f) => n + Object.keys(f).length,
-    0
-  );
+  const aliasExportCount = Object.values(aliasFiles).reduce((n, f) => n + Object.keys(f).length, 0);
   const indexExports = new Set(model.indexExports || []);
   const duplicates = handNames.filter((n) => n in (model.schemas || {}));
 
   // R0 锚点（fail closed）
   if (handNames.length < anchors.handInterfaces)
-    errors.push(`R0 手写 interface 只识别到 ${handNames.length} 个（<${anchors.handInterfaces}）——扫描面塌了`);
+    errors.push(
+      `R0 手写 interface 只识别到 ${handNames.length} 个（<${anchors.handInterfaces}）——扫描面塌了`
+    );
   if (schemaNames.length < anchors.schemas)
-    errors.push(`R0 生成 schema 只识别到 ${schemaNames.length} 个（<${anchors.schemas}）——openapi.ts 解析塌了`);
+    errors.push(
+      `R0 生成 schema 只识别到 ${schemaNames.length} 个（<${anchors.schemas}）——openapi.ts 解析塌了`
+    );
   if (aliasExportCount < anchors.aliasExports)
-    errors.push(`R0 生成别名导出只识别到 ${aliasExportCount} 个（<${anchors.aliasExports}）——别名文件扫描塌了`);
+    errors.push(
+      `R0 生成别名导出只识别到 ${aliasExportCount} 个（<${anchors.aliasExports}）——别名文件扫描塌了`
+    );
   if (indexExports.size < anchors.indexExports)
-    errors.push(`R0 index 导出只识别到 ${indexExports.size} 个（<${anchors.indexExports}）——index 解析塌了`);
+    errors.push(
+      `R0 index 导出只识别到 ${indexExports.size} 个（<${anchors.indexExports}）——index 解析塌了`
+    );
   if (duplicates.length < anchors.duplicates)
-    errors.push(`R0 手写/生成同名类型只识别到 ${duplicates.length} 个（<${anchors.duplicates}）——双轨面塌了`);
+    errors.push(
+      `R0 手写/生成同名类型只识别到 ${duplicates.length} 个（<${anchors.duplicates}）——双轨面塌了`
+    );
 
   // R1 同名重复漂移与登记册逐字相等
   for (const name of duplicates) {
@@ -307,7 +319,9 @@ export function evaluate(model, opts = {}) {
   }
   for (const name of Object.keys(knownDrift)) {
     if (!duplicates.includes(name)) {
-      errors.push(`R1 KNOWN_DRIFT 登记了 ${name}，但它已不是手写/生成同名类型——登记册陈旧，删掉该条`);
+      errors.push(
+        `R1 KNOWN_DRIFT 登记了 ${name}，但它已不是手写/生成同名类型——登记册陈旧，删掉该条`
+      );
     }
   }
 
@@ -328,7 +342,9 @@ export function evaluate(model, opts = {}) {
   // R3 别名解析
   for (const schemaName of model.directSchemaRefs || []) {
     if (!(schemaName in (model.schemas || {}))) {
-      errors.push(`R3 index.ts 引用 components['schemas']['${schemaName}']，但生成 schema 不存在（regen 后改名/删除？）`);
+      errors.push(
+        `R3 index.ts 引用 components['schemas']['${schemaName}']，但生成 schema 不存在（regen 后改名/删除？）`
+      );
     }
   }
   for (const ref of model.generatedImports || []) {
@@ -336,13 +352,17 @@ export function evaluate(model, opts = {}) {
     if (!file) {
       errors.push(`R3 index.ts import('./generated/${ref.file}') 指向不存在的生成文件`);
     } else if (!(ref.name in file)) {
-      errors.push(`R3 index.ts import('./generated/${ref.file}').${ref.name} 在该生成文件里没有导出`);
+      errors.push(
+        `R3 index.ts import('./generated/${ref.file}').${ref.name} 在该生成文件里没有导出`
+      );
     }
   }
   for (const ref of model.reexports || []) {
     const file = aliasFiles[ref.file];
     if (!file) {
-      errors.push(`R3 index.ts export type {...} from './generated/${ref.file}' 指向不存在的生成文件`);
+      errors.push(
+        `R3 index.ts export type {...} from './generated/${ref.file}' 指向不存在的生成文件`
+      );
       continue;
     }
     for (const name of ref.names) {
@@ -374,7 +394,9 @@ export function evaluate(model, opts = {}) {
 
   // R5 dist 同步标记
   if (!model.dist) {
-    errors.push('R5 packages/shared-types/dist 缺失或不完整——先 pnpm build:packages 再跑本门禁，不许跳过 dist 比对报绿');
+    errors.push(
+      'R5 packages/shared-types/dist 缺失或不完整——先 pnpm build:packages 再跑本门禁，不许跳过 dist 比对报绿'
+    );
   } else {
     const distExports = new Set(model.dist.exports || []);
     const missingInDist = diff([...indexExports], [...distExports]);
@@ -388,7 +410,9 @@ export function evaluate(model, opts = {}) {
     for (const [name, fields] of Object.entries(model.handInterfaces || {})) {
       const distFields = (model.dist.interfaces || {})[name];
       if (!distFields) {
-        errors.push(`R5 dist/index.d.ts 缺 interface ${name}——dist 落后于 src，重跑 pnpm build:packages`);
+        errors.push(
+          `R5 dist/index.d.ts 缺 interface ${name}——dist 落后于 src，重跑 pnpm build:packages`
+        );
       } else if (!eqSet(fields, distFields)) {
         errors.push(
           `R5 ${name} 字段 src/dist 不一致：src 独有[${diff(fields, distFields).join(',')}] ` +
@@ -432,7 +456,9 @@ function main() {
 
   const schemas = parseSchemas(openapiText);
   if (!schemas) {
-    console.error(`${TAG} FAIL: openapi.ts 里解析不到 components.schemas——生成物形态变了，先修解析器再谈绿`);
+    console.error(
+      `${TAG} FAIL: openapi.ts 里解析不到 components.schemas——生成物形态变了，先修解析器再谈绿`
+    );
     process.exit(1);
   }
 
@@ -450,7 +476,9 @@ function main() {
 
   const indexClean = stripComments(indexText);
   const directSchemaRefs = [
-    ...indexClean.matchAll(/import\('\.\/generated\/openapi'\)\.components\['schemas'\]\['([^']+)'\]/g)
+    ...indexClean.matchAll(
+      /import\('\.\/generated\/openapi'\)\.components\['schemas'\]\['([^']+)'\]/g
+    )
   ].map((m) => m[1]);
   const generatedImports = [
     ...indexClean.matchAll(/import\('\.\/generated\/([\w-]+)'\)\.([A-Za-z_$][\w$]*)/g)
@@ -462,7 +490,10 @@ function main() {
     ...indexClean.matchAll(/export\s+type\s*\{([^}]+)\}\s*from\s*'\.\/generated\/([\w-]+)'/g)
   ].map((m) => ({
     file: m[2],
-    names: m[1].split(',').map((s) => s.trim()).filter(Boolean)
+    names: m[1]
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
   }));
 
   const constMatch = indexClean.match(/export const DEFAULT_PREAUTH_CENTS\s*=\s*(\d+)/);

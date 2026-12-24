@@ -969,7 +969,13 @@ async function batchMaintenanceLock() {
     const { value } = await ElMessageBox.prompt(
       `将对 ${targets.length} 台设备维修锁机，请输入预计恢复小时数`,
       '维修锁机',
-      { type: 'warning', confirmButtonText: '确认锁机', inputValue: '24', inputPattern: /^[1-9]\d*$/, inputErrorMessage: '请输入正整数小时' }
+      {
+        type: 'warning',
+        confirmButtonText: '确认锁机',
+        inputValue: '24',
+        inputPattern: /^[1-9]\d*$/,
+        inputErrorMessage: '请输入正整数小时'
+      }
     );
     hours = Number(value);
   } catch {
@@ -1034,7 +1040,11 @@ async function batchCommand(command: 'LOCK' | 'UNLOCK') {
         const result = await api.request<{ salesLocked?: boolean }>(
           AdminEndpoints.deviceCommands(row.deviceId ?? ''),
           'POST',
-          { command, reason: `batch-${command.toLowerCase()}`, reasonCode: command === 'LOCK' ? 'MANUAL' : undefined }
+          {
+            command,
+            reason: `batch-${command.toLowerCase()}`,
+            reasonCode: command === 'LOCK' ? 'MANUAL' : undefined
+          }
         );
         const idx = crud.items.findIndex((d) => d.deviceId === row.deviceId);
         if (idx >= 0) {

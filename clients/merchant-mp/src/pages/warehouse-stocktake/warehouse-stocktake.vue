@@ -204,7 +204,11 @@
               <text class="list-stat">{{ editRows.length }} 行</text>
             </view>
             <!-- B9：一键一致/只看差异仅明盘；盲盘给「只看未录入」，绝不泄露账面方向 -->
-            <view v-if="editRows.length && !isDone" class="st-tools" style="display:flex;gap:16rpx;flex-wrap:wrap;margin:12rpx 0">
+            <view
+              v-if="editRows.length && !isDone"
+              class="st-tools"
+              style="display: flex; gap: 16rpx; flex-wrap: wrap; margin: 12rpx 0"
+            >
               <app-button
                 v-if="!isBlindActive"
                 variant="outline"
@@ -219,13 +223,7 @@
                 size="sm"
                 shape="pill"
                 :block="false"
-                :label="
-                  diffOnly
-                    ? '显示全部'
-                    : isBlindActive
-                      ? '只看未录入'
-                      : '只看差异'
-                "
+                :label="diffOnly ? '显示全部' : isBlindActive ? '只看未录入' : '只看差异'"
                 @click="diffOnly = !diffOnly"
               />
             </view>
@@ -1003,9 +1001,7 @@ function confirmThen(
 
 function doComplete() {
   // B9 确认弹窗差值带商品名（明盘）；盲盘只报录入进度，不泄露差异方向
-  const diffLines = isBlindActive.value
-    ? []
-    : editRows.value.filter((r) => hasDiff(r));
+  const diffLines = isBlindActive.value ? [] : editRows.value.filter((r) => hasDiff(r));
   const diffText = diffLines.length
     ? `差异 ${diffLines.length} 行：${diffLines
         .slice(0, 5)

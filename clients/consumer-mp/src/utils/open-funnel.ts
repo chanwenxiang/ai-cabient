@@ -74,7 +74,11 @@ export function defaultRechargeAmountCents(opts: {
     .filter((v) => Number.isSafeInteger(v) && v > 0)
     .sort((a, b) => a - b);
   if (shortfall <= 0) {
-    return { amountCents: opts.fallbackCents, isPreset: presets.includes(opts.fallbackCents), shortfallCents: 0 };
+    return {
+      amountCents: opts.fallbackCents,
+      isPreset: presets.includes(opts.fallbackCents),
+      shortfallCents: 0
+    };
   }
   const preset = presets.find((v) => v >= shortfall);
   if (preset) return { amountCents: preset, isPreset: true, shortfallCents: shortfall };
@@ -94,11 +98,15 @@ export interface RechargeIntent {
 /** 去充值时带回流意图：柜号 + 当前柜门槛 + 渠道，充值成功自动续开原柜不重扫。 */
 export function buildRechargeUrl(intent: Partial<RechargeIntent>): string {
   const q: string[] = [];
-  const deviceId = String(intent.deviceId || '').trim().toUpperCase();
+  const deviceId = String(intent.deviceId || '')
+    .trim()
+    .toUpperCase();
   if (deviceId) q.push(`reopenDeviceId=${encodeURIComponent(deviceId)}`);
   const threshold = Number(intent.thresholdCents);
   if (Number.isSafeInteger(threshold) && threshold > 0) q.push(`preauthCents=${threshold}`);
-  const channel = String(intent.entryChannel || '').trim().toUpperCase();
+  const channel = String(intent.entryChannel || '')
+    .trim()
+    .toUpperCase();
   if (channel === 'WECHAT' || channel === 'ALIPAY') q.push(`entryChannel=${channel}`);
   return q.length ? `/pages/recharge/recharge?${q.join('&')}` : '/pages/recharge/recharge';
 }
@@ -107,10 +115,14 @@ export function buildRechargeUrl(intent: Partial<RechargeIntent>): string {
 export function parseRechargeIntent(
   options: Record<string, string | undefined> | null | undefined
 ): RechargeIntent | null {
-  const deviceId = String(options?.reopenDeviceId || '').trim().toUpperCase();
+  const deviceId = String(options?.reopenDeviceId || '')
+    .trim()
+    .toUpperCase();
   if (!/^(?:EG[0-9]{12}|[0-9]{6,12})$/.test(deviceId)) return null;
   const threshold = Number(options?.preauthCents);
-  const channel = String(options?.entryChannel || '').trim().toUpperCase();
+  const channel = String(options?.entryChannel || '')
+    .trim()
+    .toUpperCase();
   return {
     deviceId,
     thresholdCents: Number.isSafeInteger(threshold) && threshold > 0 ? threshold : null,

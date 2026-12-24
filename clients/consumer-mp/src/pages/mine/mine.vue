@@ -333,22 +333,44 @@
       </view>
     </view>
 
-
     <view v-if="showPhoneBind" class="rebind-mask" role="button" @click="showPhoneBind = false">
       <view class="rebind-panel" role="button" @click.stop>
         <text class="rebind-title">绑定手机号</text>
         <text class="rebind-sub">绑定后可用手机号登录；号码已被其他账号占用时请联系客服合并</text>
         <!-- #ifdef MP-WEIXIN -->
-        <button class="bind-wx-btn" open-type="getPhoneNumber|agreePrivacyAuthorization" :disabled="bindBusy" @getphonenumber="onBindWxPhone">使用本机号码一键绑定</button>
+        <button
+          class="bind-wx-btn"
+          open-type="getPhoneNumber|agreePrivacyAuthorization"
+          :disabled="bindBusy"
+          @getphonenumber="onBindWxPhone"
+        >
+          使用本机号码一键绑定
+        </button>
         <!-- #endif -->
-        <input v-model="bindPhoneNum" class="rebind-input" type="number" maxlength="11" placeholder="手机号" />
+        <input
+          v-model="bindPhoneNum"
+          class="rebind-input"
+          type="number"
+          maxlength="11"
+          placeholder="手机号"
+        />
         <view class="rebind-row">
-          <input v-model="bindCode" class="rebind-input" type="number" maxlength="6" placeholder="短信验证码" />
-          <text role="button" class="rebind-send" @click="sendBindCode">{{ bindSending ? '发送中…' : bindCodeCooldown > 0 ? bindCodeCooldown + 's' : '获取验证码' }}</text>
+          <input
+            v-model="bindCode"
+            class="rebind-input"
+            type="number"
+            maxlength="6"
+            placeholder="短信验证码"
+          />
+          <text role="button" class="rebind-send" @click="sendBindCode">{{
+            bindSending ? '发送中…' : bindCodeCooldown > 0 ? bindCodeCooldown + 's' : '获取验证码'
+          }}</text>
         </view>
         <view class="rebind-actions">
           <text role="button" class="rebind-cancel" @click="showPhoneBind = false">取消</text>
-          <text role="button" class="rebind-submit" @click="submitPhoneBind">{{ bindBusy ? '绑定中…' : '确认绑定' }}</text>
+          <text role="button" class="rebind-submit" @click="submitPhoneBind">{{
+            bindBusy ? '绑定中…' : '确认绑定'
+          }}</text>
         </view>
       </view>
     </view>
@@ -356,14 +378,34 @@
     <view v-if="showPhoneRebind" class="rebind-mask" role="button" @click="showPhoneRebind = false">
       <view class="rebind-panel" role="button" @click.stop>
         <text class="rebind-title">更换手机号</text>
-        <text class="rebind-sub">先验证旧手机号，再验证新手机号；新号已被占用时请联系客服合并账号</text>
+        <text class="rebind-sub"
+          >先验证旧手机号，再验证新手机号；新号已被占用时请联系客服合并账号</text
+        >
         <view class="rebind-row">
-          <input v-model="rebindOldCode" class="rebind-input" type="number" maxlength="6" placeholder="旧手机号验证码" />
+          <input
+            v-model="rebindOldCode"
+            class="rebind-input"
+            type="number"
+            maxlength="6"
+            placeholder="旧手机号验证码"
+          />
           <text role="button" class="rebind-send" @click="sendRebindCode('OLD')">获取验证码</text>
         </view>
-        <input v-model="rebindNewPhone" class="rebind-input" type="number" maxlength="11" placeholder="新手机号" />
+        <input
+          v-model="rebindNewPhone"
+          class="rebind-input"
+          type="number"
+          maxlength="11"
+          placeholder="新手机号"
+        />
         <view class="rebind-row">
-          <input v-model="rebindNewCode" class="rebind-input" type="number" maxlength="6" placeholder="新手机号验证码" />
+          <input
+            v-model="rebindNewCode"
+            class="rebind-input"
+            type="number"
+            maxlength="6"
+            placeholder="新手机号验证码"
+          />
           <text role="button" class="rebind-send" @click="sendRebindCode('NEW')">获取验证码</text>
         </view>
         <view class="rebind-actions">
@@ -1006,9 +1048,7 @@ async function sendRebindCode(target: 'OLD' | 'NEW') {
     return;
   }
   try {
-    await consumerApi.sendPhoneRebindCode(
-      target === 'NEW' ? { target, newPhone } : { target }
-    );
+    await consumerApi.sendPhoneRebindCode(target === 'NEW' ? { target, newPhone } : { target });
     showSuccess('验证码已发送');
   } catch (e) {
     showLongError(e, '验证码发送失败');

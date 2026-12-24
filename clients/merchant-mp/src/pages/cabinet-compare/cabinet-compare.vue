@@ -1,11 +1,18 @@
 <template>
   <view class="page">
     <app-nav-bar title="柜间对比" home-url="/pages/home/home" />
-    <app-underline-tabs layout="auto" :items="periodTabs" :value="String(days)" @change="onPeriodTab" />
+    <app-underline-tabs
+      layout="auto"
+      :items="periodTabs"
+      :value="String(days)"
+      @change="onPeriodTab"
+    />
     <view class="page-body">
       <view class="card">
         <text class="section-title">多柜收入 / 毛利 / 订单 / 动销 / 覆盖对比</text>
-        <text class="section-sub">近{{ days }}天 · {{ periodRangeLabel }} · 无成交的柜也列出（记 0）</text>
+        <text class="section-sub"
+          >近{{ days }}天 · {{ periodRangeLabel }} · 无成交的柜也列出（记 0）</text
+        >
         <view class="sort-row">
           <text
             v-for="o in sortOptions"
@@ -19,16 +26,22 @@
           >
         </view>
         <text v-if="!degraded" class="meta note"
-          >口径：柜间对比专用接口，与经营分析主数字同源（营收净额、退款按订单日归期，毛利=营收净额−同口径成本）；动销率=窗口内有销量在架 SKU/在架 SKU，覆盖天数=当前库存/窗口日均件数，零销量时覆盖无法估算显示「—」。</text
+          >口径：柜间对比专用接口，与经营分析主数字同源（营收净额、退款按订单日归期，毛利=营收净额−同口径成本）；动销率=窗口内有销量在架
+          SKU/在架 SKU，覆盖天数=当前库存/窗口日均件数，零销量时覆盖无法估算显示「—」。</text
         >
         <text v-else class="meta note danger" role="alert"
-          >对比接口暂不可用，已降级为销售报表 CABINET 维度聚合（口径与经营分析主数字不同）；动销率/覆盖天数无此指标，显示「—」不记 0。{{ degradedReason }}</text
+          >对比接口暂不可用，已降级为销售报表 CABINET
+          维度聚合（口径与经营分析主数字不同）；动销率/覆盖天数无此指标，显示「—」不记 0。{{
+            degradedReason
+          }}</text
         >
       </view>
       <view v-if="loading && !rows.length" class="state">正在汇总各柜数据…</view>
       <error-state v-else-if="error && !rows.length" :title="error" @retry="() => load()" />
       <view v-else class="card">
-        <text v-if="error" class="meta danger" role="alert">刷新失败，仍显示上次数据：{{ error }}</text>
+        <text v-if="error" class="meta danger" role="alert"
+          >刷新失败，仍显示上次数据：{{ error }}</text
+        >
         <view
           v-for="(r, i) in sortedRows"
           :key="r.dimKey"
@@ -40,14 +53,21 @@
           <text class="rank">{{ i + 1 }}</text>
           <view class="cab-main">
             <text class="cab-name">{{ r.dimLabel || r.dimKey }}{{ statusSuffix(r) }}</text>
-            <text class="meta">订单 {{ r.orderCount || 0 }} 单 · {{ r.qty || 0 }} 件 · 客单 {{ money(r.avgOrderCents) }}</text>
-            <text class="meta">{{ sellThroughText(r) }} · {{ degraded ? '覆盖 —（降级口径）' : cabinetCoverText(r) }}</text>
+            <text class="meta"
+              >订单 {{ r.orderCount || 0 }} 单 · {{ r.qty || 0 }} 件 · 客单
+              {{ money(r.avgOrderCents) }}</text
+            >
+            <text class="meta"
+              >{{ sellThroughText(r) }} ·
+              {{ degraded ? '覆盖 —（降级口径）' : cabinetCoverText(r) }}</text
+            >
             <view class="bar-track"><view class="bar-fill" :style="barStyle(r)" /></view>
           </view>
           <view class="cab-data">
             <text class="cab-money">{{ money(r.revenueCents) }}</text>
             <text class="meta" :class="{ danger: (r.marginCents || 0) < 0 }"
-              >毛利 {{ money(r.marginCents) }} · {{ marginRatePercent(r.revenueCents, r.marginCents) }}</text
+              >毛利 {{ money(r.marginCents) }} ·
+              {{ marginRatePercent(r.revenueCents, r.marginCents) }}</text
             >
           </view>
         </view>
@@ -216,7 +236,10 @@ async function load() {
       error.value = '网络异常，暂时无法确认权限，请重试';
       return;
     }
-    if (!hasPerm(me.value, 'merchant:analytics:view') && !hasPerm(me.value, 'merchant:reports:view')) {
+    if (
+      !hasPerm(me.value, 'merchant:analytics:view') &&
+      !hasPerm(me.value, 'merchant:reports:view')
+    ) {
       showError('无经营分析权限');
       uni.navigateBack({ fail: () => uni.switchTab({ url: '/pages/home/home' }) });
       return;

@@ -53,7 +53,9 @@ export function judgePassthrough({ files, manifest, templateKeys }) {
   const bad = [];
   const fresh = buildManifest(files);
   if (Object.keys(fresh.vars).length < 50) {
-    bad.push(`compose 变量引用仅 ${Object.keys(fresh.vars).length} 个（疑似扫描失效，fail-closed）`);
+    bad.push(
+      `compose 变量引用仅 ${Object.keys(fresh.vars).length} 个（疑似扫描失效，fail-closed）`
+    );
   }
   if (JSON.stringify(fresh.vars) !== JSON.stringify(manifest?.vars ?? {})) {
     const a = new Set(Object.keys(fresh.vars));
@@ -100,7 +102,10 @@ function templateKeys() {
 
 function selfTest() {
   const files = [
-    { name: 'docker-compose.production.yml', src: 'a: ${REQ:?need}\nb: ${OPT:-x}\n# ${COMMENTED}\nc: $$NOT_VAR' },
+    {
+      name: 'docker-compose.production.yml',
+      src: 'a: ${REQ:?need}\nb: ${OPT:-x}\n# ${COMMENTED}\nc: $$NOT_VAR'
+    },
     { name: 'docker-compose.yml', src: 'd: ${PLAIN}' }
   ];
   const manifest = buildManifest(files);
@@ -110,7 +115,10 @@ function selfTest() {
       {
         files: [
           files[0],
-          { name: 'docker-compose.yml', src: Array.from({ length: 60 }, (_, i) => `v${i}: \${V${i}:-x}`).join('\n') }
+          {
+            name: 'docker-compose.yml',
+            src: Array.from({ length: 60 }, (_, i) => `v${i}: \${V${i}:-x}`).join('\n')
+          }
         ],
         manifest: null,
         templateKeys: new Set(['REQ'])
@@ -121,14 +129,17 @@ function selfTest() {
   // 合规对照：60+ 变量、清单新鲜、必填已登记
   const big = [
     files[0],
-    { name: 'docker-compose.yml', src: Array.from({ length: 60 }, (_, i) => `v${i}: \${V${i}:-x}`).join('\n') }
+    {
+      name: 'docker-compose.yml',
+      src: Array.from({ length: 60 }, (_, i) => `v${i}: \${V${i}:-x}`).join('\n')
+    }
   ];
   cases.push([{ files: big, manifest: buildManifest(big), templateKeys: new Set(['REQ']) }, false]);
   cases.push([{ files: big, manifest: buildManifest(big), templateKeys: new Set() }, true]); // 必填未登记
   let failed = 0;
   cases.forEach(([input, expectBad], i) => {
     const bad = judgePassthrough(input);
-    if ((bad.length > 0) !== expectBad) {
+    if (bad.length > 0 !== expectBad) {
       failed++;
       console.error(`  ✗ 用例${i + 1} ${expectBad ? '应红' : '应绿'}：${bad.join('; ')}`);
     }
@@ -158,7 +169,9 @@ function main() {
     for (const b of bad) console.error('  - ' + b);
     process.exit(1);
   }
-  console.log(`[check-env-passthrough] OK：${Object.keys(manifest.vars).length} 个透传变量清单一致，生产必填均已登记模板`);
+  console.log(
+    `[check-env-passthrough] OK：${Object.keys(manifest.vars).length} 个透传变量清单一致，生产必填均已登记模板`
+  );
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();

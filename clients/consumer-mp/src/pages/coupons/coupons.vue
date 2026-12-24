@@ -214,7 +214,6 @@ function goShop() {
 function goMarketing() {
   uni.navigateTo({ url: '/pages/marketing/index' });
 }
-
 </script>
 
 <style scoped>

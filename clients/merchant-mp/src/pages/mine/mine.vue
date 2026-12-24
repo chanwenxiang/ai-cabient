@@ -285,7 +285,7 @@ import { computed, ref } from 'vue';
 import AppSheet from '@/components/AppSheet.vue';
 import OfflineBar from '@/components/OfflineBar.vue';
 import { merchantRoleLabelFromPerms } from '@/utils/team-display';
-import { isMerchantMeFromServer } from '@/composables/useMerchantMe'; 
+import { isMerchantMeFromServer } from '@/composables/useMerchantMe';
 import {
   hasPerm,
   merchantApi,

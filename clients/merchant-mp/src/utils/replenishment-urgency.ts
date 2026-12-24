@@ -139,7 +139,9 @@ export function allocationShortfallText(item: PrepItemLike): string {
   if (shortfall <= 0) return '';
   const unit = String(item.unit || '件');
   const available =
-    item.warehouseAvailableQty == null ? '' : `（分仓可领 ${Number(item.warehouseAvailableQty) || 0}${unit}）`;
+    item.warehouseAvailableQty == null
+      ? ''
+      : `（分仓可领 ${Number(item.warehouseAvailableQty) || 0}${unit}）`;
   return `仓储分配不足：还缺 ${shortfall}${unit}${available}`;
 }
 

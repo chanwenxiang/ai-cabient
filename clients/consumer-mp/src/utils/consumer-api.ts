@@ -1138,7 +1138,7 @@ export const consumerApi = {
     request<LoginResponse>(ConsumerEndpoints.accountPhoneRebind, 'POST', body).then((data) => {
       applyTokenSession(data);
       return data;
-    }), 
+    }),
   // ⚠️ 以下三个方法当前页面未调用，但均对应真实后端端点（AccountController /invoices、
   // PublicConfigController /policies、ConsumerNotificationController /read-all）——
   // API client 层「有后端无调用方」不算死代码，2026-10-23 曾误删后恢复（教训：删前必须核后端端点存在性）

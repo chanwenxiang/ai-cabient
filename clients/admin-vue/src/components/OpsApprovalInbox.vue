@@ -269,8 +269,7 @@ const visible = computed(
  * 原先两数相加混成一个，读完消息角标还在、办完审批也看不出还剩多少未读。
  */
 const bellLabel = computed(
-  () =>
-    `待办与消息：未办结 ${pendingTaskCount.value}，未读消息 ${unreadMessageCount.value}`
+  () => `待办与消息：未办结 ${pendingTaskCount.value}，未读消息 ${unreadMessageCount.value}`
 );
 
 function loadInbox(): Promise<void> {
@@ -526,7 +525,9 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
         `供应商：${detail.supplierName || detail.supplierId || '-'} · 仓库：${detail.warehouseName || detail.warehouseId || '-'}`
       );
       if (detail.refNo) detailLines.push(`参考单号：${detail.refNo}`);
-      detailLines.push(`共 ${lines.length} 行，合计数量 ${totalQty}，采购金额 ${yuanText(totalCents)}`);
+      detailLines.push(
+        `共 ${lines.length} 行，合计数量 ${totalQty}，采购金额 ${yuanText(totalCents)}`
+      );
       for (const l of lines) {
         detailLines.push(
           `${l.skuId}：${l.orderedQty} × ${yuanText(l.unitCostCents)}${l.batchNo ? ` · 批次 ${l.batchNo}` : ''}`
@@ -553,11 +554,7 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
         ...detailLines.map((line) => h('div', { style: 'font-size: 13px; margin-top: 2px' }, line)),
         ...evidenceUrls.map((url, i) =>
           h('div', { style: 'font-size: 13px; margin-top: 4px' }, [
-            h(
-              'a',
-              { href: url, target: '_blank', rel: 'noopener noreferrer' },
-              `查看凭证 ${i + 1}`
-            )
+            h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, `查看凭证 ${i + 1}`)
           ])
         )
       ])
@@ -571,8 +568,7 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
       confirmButtonText: approve ? '通过' : '驳回',
       inputType: 'textarea',
       inputPlaceholder: approve ? '审批备注（选填）' : '驳回备注（必填，提交人可见）',
-      inputValidator: (value: string) =>
-        approve || (value || '').trim() ? true : '驳回备注必填'
+      inputValidator: (value: string) => (approve || (value || '').trim() ? true : '驳回备注必填')
     });
     remark = (result.value || '').trim();
   } catch {

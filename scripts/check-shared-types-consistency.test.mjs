@@ -44,7 +44,12 @@ function baseline() {
       'order-models': { OpenApiOrderReadModel: 'OrderReadModel' },
       'replenishment-models': { OpenApiExternalProductDto: 'ExternalProductDto' }
     },
-    indexExports: ['OrderReadModel', 'SessionDto', 'OpenApiOrderReadModel', 'DEFAULT_PREAUTH_CENTS'],
+    indexExports: [
+      'OrderReadModel',
+      'SessionDto',
+      'OpenApiOrderReadModel',
+      'DEFAULT_PREAUTH_CENTS'
+    ],
     directSchemaRefs: ['MerchantDto'],
     generatedImports: [{ file: 'order-models', name: 'OpenApiOrderReadModel' }],
     reexports: [{ file: 'order-models', names: ['OpenApiOrderReadModel'] }],
@@ -75,7 +80,10 @@ check('R1 生成 schema 新增字段手写没接 → 红', () => {
   const m = green();
   m.schemas.SessionDto.push('userId');
   const errs = gate.evaluate(m, OPTS);
-  assert.ok(errs.some((e) => e.startsWith('R1 SessionDto')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.startsWith('R1 SessionDto')),
+    errs.join('\n')
+  );
 });
 
 check('R1 手写新增兼容字段未登记 → 红', () => {
@@ -83,7 +91,10 @@ check('R1 手写新增兼容字段未登记 → 红', () => {
   m.handInterfaces.SessionDto.push('legacyState');
   m.dist.interfaces.SessionDto.push('legacyState');
   const errs = gate.evaluate(m, OPTS);
-  assert.ok(errs.some((e) => e.startsWith('R1 SessionDto')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.startsWith('R1 SessionDto')),
+    errs.join('\n')
+  );
 });
 
 check('R1 漂移已修复但登记册没缩小 → 红（陈旧）', () => {
@@ -91,7 +102,10 @@ check('R1 漂移已修复但登记册没缩小 → 红（陈旧）', () => {
   m.handInterfaces.OrderReadModel.push('lineSkuIds');
   m.dist.interfaces.OrderReadModel.push('lineSkuIds');
   const errs = gate.evaluate(m, OPTS);
-  assert.ok(errs.some((e) => e.startsWith('R1 OrderReadModel')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.startsWith('R1 OrderReadModel')),
+    errs.join('\n')
+  );
 });
 
 check('R1 登记册登记了已不存在的同名类型 → 红', () => {
@@ -99,7 +113,10 @@ check('R1 登记册登记了已不存在的同名类型 → 红', () => {
     ...OPTS,
     knownDrift: { ...OPTS.knownDrift, GhostDto: { handOnly: [], schemaOnly: ['x'] } }
   });
-  assert.ok(errs.some((e) => e.includes('GhostDto') && e.includes('陈旧')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.includes('GhostDto') && e.includes('陈旧')),
+    errs.join('\n')
+  );
 });
 
 check('R2 关键钱字段手写缺失（即使登记）→ 红', () => {
@@ -114,77 +131,110 @@ check('R2 关键钱字段手写缺失（即使登记）→ 红', () => {
       OrderReadModel: { handOnly: ['payTime'], schemaOnly: ['lineSkuIds', 'totalAmountCents'] }
     }
   });
-  assert.ok(errs.some((e) => e.startsWith('R2 OrderReadModel.totalAmountCents')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.startsWith('R2 OrderReadModel.totalAmountCents')),
+    errs.join('\n')
+  );
 });
 
 check('R3 index 直引不存在的 schema → 红', () => {
   const m = green();
   m.directSchemaRefs.push('RenamedAwayDto');
   const errs = gate.evaluate(m, OPTS);
-  assert.ok(errs.some((e) => e.startsWith('R3') && e.includes('RenamedAwayDto')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.startsWith('R3') && e.includes('RenamedAwayDto')),
+    errs.join('\n')
+  );
 });
 
 check('R3 re-export 生成文件里没有的名字 → 红', () => {
   const m = green();
   m.reexports[0].names.push('OpenApiGhostDto');
   const errs = gate.evaluate(m, OPTS);
-  assert.ok(errs.some((e) => e.startsWith('R3') && e.includes('OpenApiGhostDto')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.startsWith('R3') && e.includes('OpenApiGhostDto')),
+    errs.join('\n')
+  );
 });
 
 check('R4 新生成别名未浮出且未登记 → 红', () => {
   const m = green();
   m.aliasFiles['order-models'].OpenApiNewDto = 'MerchantDto';
   const errs = gate.evaluate(m, OPTS);
-  assert.ok(errs.some((e) => e.startsWith('R4') && e.includes('OpenApiNewDto')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.startsWith('R4') && e.includes('OpenApiNewDto')),
+    errs.join('\n')
+  );
 });
 
 check('R4 别名引用不存在的 schema → 红', () => {
   const m = green();
   m.aliasFiles['order-models'].OpenApiOrderReadModel = 'GhostSchema';
   const errs = gate.evaluate(m, OPTS);
-  assert.ok(errs.some((e) => e.startsWith('R4') && e.includes('GhostSchema')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.startsWith('R4') && e.includes('GhostSchema')),
+    errs.join('\n')
+  );
 });
 
 check('R5 dist 缺失 → 红（不许跳过报绿）', () => {
   const m = green();
   m.dist = null;
   const errs = gate.evaluate(m, OPTS);
-  assert.ok(errs.some((e) => e.startsWith('R5') && e.includes('build:packages')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.startsWith('R5') && e.includes('build:packages')),
+    errs.join('\n')
+  );
 });
 
 check('R5 dist 导出落后 src → 红', () => {
   const m = green();
   m.dist.exports = m.dist.exports.filter((n) => n !== 'SessionDto');
   const errs = gate.evaluate(m, OPTS);
-  assert.ok(errs.some((e) => e.startsWith('R5') && e.includes('SessionDto')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.startsWith('R5') && e.includes('SessionDto')),
+    errs.join('\n')
+  );
 });
 
 check('R5 dist 字段落后 src → 红', () => {
   const m = green();
   m.dist.interfaces.SessionDto = ['sessionId'];
   const errs = gate.evaluate(m, OPTS);
-  assert.ok(errs.some((e) => e.startsWith('R5 SessionDto')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.startsWith('R5 SessionDto')),
+    errs.join('\n')
+  );
 });
 
 check('R5 DEFAULT_PREAUTH_CENTS src/dist 不一致 → 红', () => {
   const m = green();
   m.dist.constValue = 1000;
   const errs = gate.evaluate(m, OPTS);
-  assert.ok(errs.some((e) => e.includes('DEFAULT_PREAUTH_CENTS')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.includes('DEFAULT_PREAUTH_CENTS')),
+    errs.join('\n')
+  );
 });
 
 check('R5 dist/generated 缺件 → 红', () => {
   const m = green();
   m.dist.generatedDts = ['openapi', 'order-models'];
   const errs = gate.evaluate(m, OPTS);
-  assert.ok(errs.some((e) => e.startsWith('R5 dist/generated')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.startsWith('R5 dist/generated')),
+    errs.join('\n')
+  );
 });
 
 check('R0 扫描面塌了 → 红', () => {
   const m = green();
   m.schemas = { OrderReadModel: m.schemas.OrderReadModel };
   const errs = gate.evaluate(m, OPTS);
-  assert.ok(errs.some((e) => e.startsWith('R0')), errs.join('\n'));
+  assert.ok(
+    errs.some((e) => e.startsWith('R0')),
+    errs.join('\n')
+  );
 });
 
 check('解析器：注释里的假字段/假导出不算数，CRLF 归一', () => {

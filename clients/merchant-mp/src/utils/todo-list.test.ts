@@ -4,7 +4,7 @@ import {
   merchantSafeTodoText,
   mergeTodoItems,
   sortTodoItems,
-  summarizeTodoItems, 
+  summarizeTodoItems,
   todoBadgeCount
 } from './todo-list';
 import type {
@@ -557,4 +557,4 @@ describe('sortTodoItems 默认排序：逾期 > 截止 > 优先级', () => {
       'no-due-high'
     ]);
   });
-}); 
+});

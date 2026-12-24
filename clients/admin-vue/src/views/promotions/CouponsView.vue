@@ -882,8 +882,7 @@ function openEdit(row: OpenApiCouponDefinitionDto) {
     scopeMerchantId: row.scopeMerchantId ?? null,
     scopeDeviceIds: row.scopeDeviceIds ?? [],
     scopeManagerIds: (row.scopeManagerIds || []).map(String),
-    costBearer:
-      (row as { costBearer?: string }).costBearer === 'PLATFORM' ? 'PLATFORM' : 'MERCHANT'
+    costBearer: (row as { costBearer?: string }).costBearer === 'PLATFORM' ? 'PLATFORM' : 'MERCHANT'
   };
   void loadActivityOptions();
   void loadLineManagers();

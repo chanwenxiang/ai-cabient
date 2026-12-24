@@ -359,7 +359,7 @@ async function load() {
   } catch (e) {
     if (seq !== loadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
-    if (list.value.length) showError(loadError.value); 
+    if (list.value.length) showError(loadError.value);
   } finally {
     // 2026-12-10 §22 P3：迟到的旧响应不得提前关掉新请求的 loading（与 §12 marketing/index 同口径）
     if (seq === loadSeq) loading.value = false;

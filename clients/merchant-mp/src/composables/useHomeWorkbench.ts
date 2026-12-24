@@ -134,7 +134,7 @@ export function useHomeWorkbench() {
   let aggRound = 0;
   function markAggFailed(key: keyof typeof aggFailed, round: number) {
     if (round === aggRound) aggFailed[key] = true;
-  } 
+  }
   const taskPreview = ref<TaskRow[]>([]);
   /** 首页备货清单（CB-072/073）：按柜机分模块，组内 SKU 聚合 + 件装数换算 */
   const prepList = ref<import('@aicabinet/shared-types').OpenApiMerchantPrepGroupDto[]>([]);
@@ -292,7 +292,7 @@ export function useHomeWorkbench() {
     return softErr(merchantApi.workbench(), EMPTY_WORKBENCH, '待办加载失败', {
       silent,
       onError: () => markAggFailed('workbench', round)
-    }); 
+    });
   }
 
   async function fetchHomeExceptions(silent?: boolean) {
@@ -332,7 +332,7 @@ export function useHomeWorkbench() {
     return softErr(merchantApi.analytics(7), null, '经营数据加载失败', {
       silent,
       onError: () => markAggFailed('analytics', round)
-    }); 
+    });
   }
 
   async function fetchHomeTrend(silent?: boolean) {
@@ -345,7 +345,7 @@ export function useHomeWorkbench() {
     const round = aggRound;
     aggFailed.stats = false;
     aggFailed.workbench = false;
-    aggFailed.analytics = false; 
+    aggFailed.analytics = false;
     // 消息未读角标（挂「我的」Tab）：首页落地即同步，不必先进消息中心；失败不改角标
     void softErr(merchantApi.notifications(100), null, '消息加载失败', { silent: true }).then(
       (rows) => {
@@ -355,7 +355,7 @@ export function useHomeWorkbench() {
     return Promise.all([
       softErr(merchantApi.stats(), {} as OpenApiMerchantDashboardStatsDto, '统计加载失败', {
         silent,
-        onError: () => markAggFailed('stats', round) 
+        onError: () => markAggFailed('stats', round)
       }),
       fetchHomeTrend(silent),
       fetchHomeWorkbench(silent),

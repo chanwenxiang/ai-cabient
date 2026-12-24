@@ -121,7 +121,7 @@
           >没有匹配的问题，可联系客服或在线留言</text
         >
         <view
-          v-for="(item, idx) in filteredFaqs" 
+          v-for="(item, idx) in filteredFaqs"
           :key="item.q"
           class="faq-item"
           role="button"
@@ -140,7 +140,8 @@
       <view class="card tip-card">
         <text class="tip-title">账单有疑问？</text>
         <text class="tip-body"
-          >可在「订单详情」或购物结果页提交申诉。运营将在 72 小时内完成审核处理，审核通过后按原支付渠道退回（余额支付退回账户余额，渠道支付原路退回）。</text
+          >可在「订单详情」或购物结果页提交申诉。运营将在 72
+          小时内完成审核处理，审核通过后按原支付渠道退回（余额支付退回账户余额，渠道支付原路退回）。</text
         >
         <view class="tip-card-cta">
           <app-button
@@ -170,7 +171,7 @@ const supportPhoneDial = ref('');
 const alipayPayLive = ref(false);
 // 2026-12-09：邮箱入口已按用户拍板移除，supportEmail 不再读取。
 const openIdx = ref<number | null>(0);
-const faqKeyword = ref(''); 
+const faqKeyword = ref('');
 
 /**
  * 仅微信小程序展示在线客服入口（open-type=contact 为微信特有）。

@@ -57,10 +57,19 @@ KEYS.forEach((_, i) => writeJava(`Fixture${i}.java`, ['run']));
 writeJava('Intruder.java', ['quiet'], false);
 // 裸调用夹具同理：上一轮留下的违规文件会污染本轮「基线齐 ⇒ 绿」的计数，先清掉。
 for (const name of [
-  'BareIntruder.java', 'BarePackage.java', 'BareQuiet.java', 'NonTxBare.java',
-  'ExternalBare.java', 'OverloadQuiet.java', 'OverloadHit.java',
-  'RecursiveQuiet.java', 'TwoHop.java', 'AfterCommitQuiet.java',
-  'AnonAfterCommitQuiet.java', 'FakeAfterCommit.java', 'EagerArgHit.java'
+  'BareIntruder.java',
+  'BarePackage.java',
+  'BareQuiet.java',
+  'NonTxBare.java',
+  'ExternalBare.java',
+  'OverloadQuiet.java',
+  'OverloadHit.java',
+  'RecursiveQuiet.java',
+  'TwoHop.java',
+  'AfterCommitQuiet.java',
+  'AnonAfterCommitQuiet.java',
+  'FakeAfterCommit.java',
+  'EagerArgHit.java'
 ]) {
   rmSync(join(SRC, name), { force: true });
 }
@@ -143,24 +152,32 @@ assert.equal(r3.length, 2, '扫描面塌陷未判红');
 // ── 裸调用展开：负向（事务内裸调 private/包内 helper，helper 直调渠道 ⇒ 红）──
 // 形态对齐 ProviderProfitSharingService.planForOrder → submitIfPossible(ins)
 // → channelClient.submitProfitSharing(ins)：旧版 selfCalls 只认 self./this.，整条漏检。
-writeRaw('BareIntruder.java', `
+writeRaw(
+  'BareIntruder.java',
+  `
     @Transactional
     public void planForOrder() {
         submitIfPossible(null);
     }
     private void submitIfPossible(Object ins) {
         weChatPayClient.submitProfitSharing(ins);
-    }`);
-writeRaw('BarePackage.java', `
+    }`
+);
+writeRaw(
+  'BarePackage.java',
+  `
     @Transactional
     public void plan() {
         submitPackage();
     }
     void submitPackage() {
         weChatPayClient.submitProfitSharing(null);
-    }`);
+    }`
+);
 // ── 裸调用展开：正向（不该误报的形态）──
-writeRaw('BareQuiet.java', `
+writeRaw(
+  'BareQuiet.java',
+  `
     @Transactional
     public void plan() {
         helper();
@@ -171,20 +188,29 @@ writeRaw('BareQuiet.java', `
     }
     private void submitIfPossible(Object ins) {
         weChatPayClient.submitProfitSharing(ins);
-    }`);
-writeRaw('NonTxBare.java', `
+    }`
+);
+writeRaw(
+  'NonTxBare.java',
+  `
     public void plan() {
         submitIfPossible(null);
     }
     private void submitIfPossible(Object ins) {
         weChatPayClient.submitProfitSharing(ins);
-    }`);
-writeRaw('ExternalBare.java', `
+    }`
+);
+writeRaw(
+  'ExternalBare.java',
+  `
     @Transactional
     public void plan() {
         submitIfPossible(null);
-    }`);
-writeRaw('OverloadQuiet.java', `
+    }`
+);
+writeRaw(
+  'OverloadQuiet.java',
+  `
     @Transactional
     public void plan() {
         submit(1);
@@ -194,8 +220,11 @@ writeRaw('OverloadQuiet.java', `
     }
     private void submit(int a, int b) {
         weChatPayClient.submitProfitSharing(null);
-    }`);
-writeRaw('OverloadHit.java', `
+    }`
+);
+writeRaw(
+  'OverloadHit.java',
+  `
     @Transactional
     public void plan() {
         submit(1, 2);
@@ -205,8 +234,11 @@ writeRaw('OverloadHit.java', `
     }
     private void submit(int a, int b) {
         weChatPayClient.submitProfitSharing(null);
-    }`);
-writeRaw('RecursiveQuiet.java', `
+    }`
+);
+writeRaw(
+  'RecursiveQuiet.java',
+  `
     @Transactional
     public void plan() {
         plan();
@@ -214,8 +246,11 @@ writeRaw('RecursiveQuiet.java', `
     }
     private void helper() {
         helper();
-    }`);
-writeRaw('TwoHop.java', `
+    }`
+);
+writeRaw(
+  'TwoHop.java',
+  `
     @Transactional
     public void plan() {
         first();
@@ -225,9 +260,12 @@ writeRaw('TwoHop.java', `
     }
     private void second() {
         weChatPayClient.submitProfitSharing(null);
-    }`);
+    }`
+);
 // afterCommit 延迟收口（并行修复后的 Provider 形态）：提交后才调渠道，不误报。
-writeRaw('AfterCommitQuiet.java', `
+writeRaw(
+  'AfterCommitQuiet.java',
+  `
     @Transactional
     public void plan() {
         scheduleAfterCommit(() -> submitIfPossible(null));
@@ -237,8 +275,11 @@ writeRaw('AfterCommitQuiet.java', `
     }
     private void submitIfPossible(Object ins) {
         weChatPayClient.submitProfitSharing(ins);
-    }`);
-writeRaw('AnonAfterCommitQuiet.java', `
+    }`
+);
+writeRaw(
+  'AnonAfterCommitQuiet.java',
+  `
     @Transactional
     public void plan() {
         TransactionSynchronizationManager.registerSynchronization(new Object() {
@@ -249,9 +290,12 @@ writeRaw('AnonAfterCommitQuiet.java', `
     }
     private void submitIfPossible(Object ins) {
         weChatPayClient.submitProfitSharing(ins);
-    }`);
+    }`
+);
 // 冒充 afterCommit：同名方法体里没有同步注册、立即执行，仍须判红。
-writeRaw('FakeAfterCommit.java', `
+writeRaw(
+  'FakeAfterCommit.java',
+  `
     @Transactional
     public void plan() {
         scheduleAfterCommit(() -> submitIfPossible(null));
@@ -261,9 +305,12 @@ writeRaw('FakeAfterCommit.java', `
     }
     private void submitIfPossible(Object ins) {
         weChatPayClient.submitProfitSharing(ins);
-    }`);
+    }`
+);
 // 注册器实参里急切求值的渠道调用在事务内执行，仍须判红。
-writeRaw('EagerArgHit.java', `
+writeRaw(
+  'EagerArgHit.java',
+  `
     @Transactional
     public void plan() {
         scheduleAfterCommit(weChatPayClient.submitProfitSharing(null), () -> helper());
@@ -273,12 +320,16 @@ writeRaw('EagerArgHit.java', `
     }
     private void helper() {
         int unused = 1;
-    }`);
+    }`
+);
 
 r = gate.evaluate();
 const offenderByKey = new Map(r.offenders.map((o) => [o.key, o]));
 const bareKey = 'services/trade-service/src/main/java/BareIntruder.java#planForOrder';
-assert.ok(offenderByKey.has(bareKey), `裸调用事务内渠道未被抓：${[...offenderByKey.keys()].join(' | ')}`);
+assert.ok(
+  offenderByKey.has(bareKey),
+  `裸调用事务内渠道未被抓：${[...offenderByKey.keys()].join(' | ')}`
+);
 assert.ok(
   offenderByKey.get(bareKey).hops.includes('submitIfPossible') &&
     offenderByKey.get(bareKey).calls.some((c) => c.includes('submitProfitSharing')),
@@ -289,7 +340,9 @@ assert.ok(
   '包内 helper 裸调用未被抓'
 );
 assert.ok(
-  gate.checkBaseline(r.offenders).some((e) => e.includes('BareIntruder.java#planForOrder') && e.includes('R1')),
+  gate
+    .checkBaseline(r.offenders)
+    .some((e) => e.includes('BareIntruder.java#planForOrder') && e.includes('R1')),
   '裸调用命中未走 R1 判红（无基线豁免时）'
 );
 for (const quiet of [
@@ -320,4 +373,6 @@ assert.ok(
   '注册器实参里急切调渠道未被抓'
 );
 
-console.log('[check-tx-boundary-channel-call.test] OK：29 项断言全过（含 R1/R2/R3 与裸调用展开负向）');
+console.log(
+  '[check-tx-boundary-channel-call.test] OK：29 项断言全过（含 R1/R2/R3 与裸调用展开负向）'
+);

@@ -3,8 +3,14 @@
 import { parseVarRefs, buildManifest, judgePassthrough } from './check-env-passthrough.mjs';
 
 let failed = 0;
-const refs = parseVarRefs('a: ${REQ:?need}\nb: ${OPT:-x}\nc: ${PLAIN}\n# ${COMMENTED}\nd: $$ESCAPED');
-if (!refs.get('REQ')?.has('required') || !refs.get('OPT')?.has('default') || !refs.get('PLAIN')?.has('plain')) {
+const refs = parseVarRefs(
+  'a: ${REQ:?need}\nb: ${OPT:-x}\nc: ${PLAIN}\n# ${COMMENTED}\nd: $$ESCAPED'
+);
+if (
+  !refs.get('REQ')?.has('required') ||
+  !refs.get('OPT')?.has('default') ||
+  !refs.get('PLAIN')?.has('plain')
+) {
   failed++;
   console.error('✗ parseVarRefs kind 判定不对');
 }
@@ -14,18 +20,32 @@ if (refs.has('COMMENTED') || refs.has('ESCAPED')) {
 }
 const big = [
   { name: 'docker-compose.production.yml', src: 'a: ${REQ:?need}' },
-  { name: 'docker-compose.yml', src: Array.from({ length: 60 }, (_, i) => `v${i}: \${V${i}:-x}`).join('\n') }
+  {
+    name: 'docker-compose.yml',
+    src: Array.from({ length: 60 }, (_, i) => `v${i}: \${V${i}:-x}`).join('\n')
+  }
 ];
-if (judgePassthrough({ files: big, manifest: buildManifest(big), templateKeys: new Set(['REQ']) }).length) {
+if (
+  judgePassthrough({ files: big, manifest: buildManifest(big), templateKeys: new Set(['REQ']) })
+    .length
+) {
   failed++;
   console.error('✗ 合规对照被误报');
 }
-if (!judgePassthrough({ files: big, manifest: buildManifest(big), templateKeys: new Set() }).length) {
+if (
+  !judgePassthrough({ files: big, manifest: buildManifest(big), templateKeys: new Set() }).length
+) {
   failed++;
   console.error('✗ 必填未登记未判红');
 }
 const drifted = [...big, { name: 'docker-compose.x.yml', src: 'z: ${NEW_VAR:-1}' }];
-if (!judgePassthrough({ files: drifted, manifest: buildManifest(big), templateKeys: new Set(['REQ']) }).length) {
+if (
+  !judgePassthrough({
+    files: drifted,
+    manifest: buildManifest(big),
+    templateKeys: new Set(['REQ'])
+  }).length
+) {
   failed++;
   console.error('✗ 清单漂移未判红');
 }

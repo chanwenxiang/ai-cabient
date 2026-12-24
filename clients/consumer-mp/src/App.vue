@@ -6,10 +6,7 @@ import { loadRuntimeDict } from '@/utils/dict-runtime';
 // 🔴 shared-uni 无 @dcloudio/uni-app 依赖，钩子在此导入后注入（见 app-guards.ts 注释）
 import { installAlipayPrivacyListener } from '@aicabinet/shared-uni/privacy-consent';
 import { installAppGuards } from '@aicabinet/shared-uni/app-guards';
-import {
-  createErrorReporter,
-  createUniRequestTransport
-} from '@aicabinet/shared-uni/error-report';
+import { createErrorReporter, createUniRequestTransport } from '@aicabinet/shared-uni/error-report';
 import { installUpdatePrompt } from '@aicabinet/shared-uni/update-prompt';
 import { onError, onPageNotFound, onUnhandledRejection } from '@dcloudio/uni-app';
 

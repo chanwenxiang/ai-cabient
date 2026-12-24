@@ -37,7 +37,7 @@ describe('A10 券包与领券', () => {
   it('券包默认可用、无设为优先使用、清旧残留', () => {
     expect(coupons).toContain("const activeTab = ref('UNUSED');");
     expect(coupons).not.toContain('pickForNextOpen');
-    expect(coupons).not.toContain("label=\"设为优先使用\"");
+    expect(coupons).not.toContain('label="设为优先使用"');
     expect(coupons).toContain("uni.removeStorageSync('preferred_coupon_id');");
   });
 

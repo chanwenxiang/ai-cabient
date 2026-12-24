@@ -225,11 +225,11 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
       return;
     deps.saving.value = true;
     try {
-      const result = await api.request<{ pendingApproval?: boolean; pendingApprovalDocNo?: string; docNo?: string }>(
-        AdminEndpoints.warehouseStocktakeAdjust(id),
-        'POST',
-        { responsibleParty }
-      );
+      const result = await api.request<{
+        pendingApproval?: boolean;
+        pendingApprovalDocNo?: string;
+        docNo?: string;
+      }>(AdminEndpoints.warehouseStocktakeAdjust(id), 'POST', { responsibleParty });
       const docNo = result?.pendingApprovalDocNo || result?.docNo;
       if (result?.pendingApproval) {
         ElMessage.success(`已转审批，待审批通过后生效${docNo ? `（单号 ${docNo}）` : ''}`);

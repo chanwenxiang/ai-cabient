@@ -252,9 +252,7 @@ describe('useOrderPay · 待支付单补缴', () => {
   it('准备阶段（拉开关未回）重复点击 ⇒ 只发一次扣款', async () => {
     const { useOrderPay } = await importModule();
     let releaseFlags: (v: unknown) => void = () => {};
-    H.loadConsumerFlags.mockImplementationOnce(
-      () => new Promise((r) => (releaseFlags = r))
-    );
+    H.loadConsumerFlags.mockImplementationOnce(() => new Promise((r) => (releaseFlags = r)));
     H.payOrder.mockResolvedValueOnce({ orderId: 'O-13' });
 
     const { payNow } = useOrderPay();

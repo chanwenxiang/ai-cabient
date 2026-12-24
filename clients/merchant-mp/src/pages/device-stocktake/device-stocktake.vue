@@ -102,11 +102,12 @@ const RESPONSIBLE_PARTIES = [
 ];
 const responsibleParty = ref('');
 const responsiblePartyIndex = computed(() =>
-  Math.max(0, RESPONSIBLE_PARTIES.findIndex((x) => x.value === responsibleParty.value))
+  Math.max(
+    0,
+    RESPONSIBLE_PARTIES.findIndex((x) => x.value === responsibleParty.value)
+  )
 );
-const hasLossDiff = computed(() =>
-  goods.value.some((g) => (diffMap.value[g.skuId] ?? 0) < 0)
-);
+const hasLossDiff = computed(() => goods.value.some((g) => (diffMap.value[g.skuId] ?? 0) < 0));
 function onResponsiblePartyChange(e: { detail: { value: number } }) {
   responsibleParty.value = RESPONSIBLE_PARTIES[Number(e.detail.value)]?.value || '';
 }
@@ -440,15 +441,16 @@ async function submitDoorStocktake() {
     return;
   }
   // B9 差值带商品名：此前只有一串 +2、-1，商户对不上是哪件商品
-  const diffText = changed
-    .slice(0, 5)
-    .map((l) => {
-      const row = goods.value.find((g) => g.skuId === l.skuId);
-      const book = row?.quantity ?? 0;
-      const d = l.countedQuantity - book;
-      return `${row?.skuName || l.skuId} ${d > 0 ? '+' : ''}${d}`;
-    })
-    .join('、') + (changed.length > 5 ? ` 等 ${changed.length} 行` : '');
+  const diffText =
+    changed
+      .slice(0, 5)
+      .map((l) => {
+        const row = goods.value.find((g) => g.skuId === l.skuId);
+        const book = row?.quantity ?? 0;
+        const d = l.countedQuantity - book;
+        return `${row?.skuName || l.skuId} ${d > 0 ? '+' : ''}${d}`;
+      })
+      .join('、') + (changed.length > 5 ? ` 等 ${changed.length} 行` : '');
   const hasGain = changed.some((l) => {
     const book = goods.value.find((g) => g.skuId === l.skuId)?.quantity ?? 0;
     return l.countedQuantity - book > 0;
@@ -500,7 +502,9 @@ async function doSubmitDoor(
     doorPendingDocNo.value = String(result.pendingApprovalDocNo || '');
     const hasPending = (doorPendingResult.value?.length ?? 0) > 0;
     showSuccess(
-      hasPending ? `盘点已提交，已转审批${doorPendingDocNo.value ? `（单号 ${doorPendingDocNo.value}）` : ''}` : '盘点已提交，账面已按实盘调整'
+      hasPending
+        ? `盘点已提交，已转审批${doorPendingDocNo.value ? `（单号 ${doorPendingDocNo.value}）` : ''}`
+        : '盘点已提交，账面已按实盘调整'
     );
     // keepResult=true：否则这里把刚拿到的调账结果清空，商户永远看不到本次改了哪几项
     await loadDevice(false, true);
@@ -628,7 +632,11 @@ async function doSubmitDoor(
               <text class="list-stat">{{ goods.length }} 项 · 待调 {{ pendingCount }}</text>
             </view>
             <!-- B9 一键一致/只看差异 -->
-            <view v-if="goods.length" class="st-tools" style="display:flex;gap:16rpx;flex-wrap:wrap;margin:12rpx 0">
+            <view
+              v-if="goods.length"
+              class="st-tools"
+              style="display: flex; gap: 16rpx; flex-wrap: wrap; margin: 12rpx 0"
+            >
               <app-button
                 variant="outline"
                 size="sm"
@@ -700,7 +708,9 @@ async function doSubmitDoor(
               </view>
             </view>
 
-            <text v-if="diffOnly && !visibleGoods.length" class="meta">无差异行，实盘与台账一致</text>
+            <text v-if="diffOnly && !visibleGoods.length" class="meta"
+              >无差异行，实盘与台账一致</text
+            >
             <view v-for="g in visibleGoods" :key="g.skuId" class="goods-row">
               <image
                 v-if="g.imageUrl"

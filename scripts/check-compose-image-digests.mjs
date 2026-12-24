@@ -48,7 +48,8 @@ export function judgeDigests({ files, allowlist }) {
       unpinned.get(ref).push(`infra/${name}:${line}`);
     }
   }
-  if (checked === 0) bad.push('生产路径 compose 未扫到任何 image 引用（文件被删/改名？fail-closed）');
+  if (checked === 0)
+    bad.push('生产路径 compose 未扫到任何 image 引用（文件被删/改名？fail-closed）');
   const allowed = new Map();
   for (const e of allowlist) {
     if (!e.image || !e.reason || !String(e.reason).trim()) {
@@ -98,14 +99,17 @@ function selfTest() {
     ],
     [{ files: [{ name: 'a.yml', src: 'services: {}' }], allowlist: [] }, true],
     [
-      { files: [{ name: 'a.yml', src: 'image: ai-cabinet/trade:${IMAGE_TAG:-local}' }], allowlist: [] },
+      {
+        files: [{ name: 'a.yml', src: 'image: ai-cabinet/trade:${IMAGE_TAG:-local}' }],
+        allowlist: []
+      },
       false
     ]
   ];
   let failed = 0;
   cases.forEach(([input, expectBad], i) => {
     const { bad } = judgeDigests(input);
-    if ((bad.length > 0) !== expectBad) {
+    if (bad.length > 0 !== expectBad) {
       failed++;
       console.error(`  ✗ 用例${i + 1} ${expectBad ? '应红' : '应绿'}：${bad.join('; ')}`);
     }
@@ -132,7 +136,9 @@ function main() {
   if (bad.length) {
     console.error('[check-compose-image-digests] FAIL:');
     for (const b of bad) console.error('  - ' + b);
-    console.error('修法：实测 digest 后钉版（docker buildx imagetools inspect <image>），或登记豁免并写理由。');
+    console.error(
+      '修法：实测 digest 后钉版（docker buildx imagetools inspect <image>），或登记豁免并写理由。'
+    );
     process.exit(1);
   }
   console.log(

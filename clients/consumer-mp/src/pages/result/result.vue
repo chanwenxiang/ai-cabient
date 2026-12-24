@@ -497,7 +497,9 @@ const {
   retryPay,
   closeChannelSheet
 } = useOrderPay();
-const reopenLabel = computed(() => (deviceId.value || order.value?.deviceId ? '再次开门' : '回首页'));
+const reopenLabel = computed(() =>
+  deviceId.value || order.value?.deviceId ? '再次开门' : '回首页'
+);
 function goRechargeForPay() {
   closeChannelSheet();
   uni.navigateTo({
@@ -736,7 +738,7 @@ async function loadBySession(sid: string) {
     // A7 快赢（2026-12-24）：会话与会话订单两查并行（原串行多等一趟 RTT）。
     // 手写 settle 而非 Promise.allSettled，避开老基础库兼容风险；错误口径不变：
     // 订单 404（ORDER_NOT_FOUND，未落单）才算识别中，401/5xx 落错误态（§22 P3）。
-    const settle = <T>(p: Promise<T>) =>
+    const settle = <T,>(p: Promise<T>) =>
       p.then(
         (value) => ({ ok: true as const, value }),
         (e: unknown) => ({ ok: false as const, e })

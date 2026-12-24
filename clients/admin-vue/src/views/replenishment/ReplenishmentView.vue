@@ -859,9 +859,7 @@ async function batchCreateFromExpiry(lineType: 'PULL_OFF' | 'RESTOCK') {
     const failed = results.filter((r) => !r.ok);
     const routes = new Set(ok.map((r) => r.routeId).filter(Boolean)).size;
     if (!failed.length) {
-      ElMessage.success(
-        `已生成 ${ok.length} 行（合并为 ${routes} 条路线），仍停留在临期页签`
-      );
+      ElMessage.success(`已生成 ${ok.length} 行（合并为 ${routes} 条路线），仍停留在临期页签`);
     } else {
       ElMessage.warning(
         `成功 ${ok.length} 行（${routes} 条路线），失败 ${failed.length} 行：${failed

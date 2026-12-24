@@ -74,7 +74,7 @@
                 :key="`${line.skuId}-${line.qty}-${qtyResetNonce}`"
                 class="qty-input"
                 type="number"
-                :value="String(line.qty)" 
+                :value="String(line.qty)"
                 :aria-label="`${line.skuName || line.skuId} 采购件数`"
                 @blur="onQtyInput(line, $event)"
                 @confirm="onQtyInput(line, $event)"
@@ -143,7 +143,7 @@
                     :key="`${line.skuId}-${line.receivedQty ?? line.orderedQty}-${qtyResetNonce}`"
                     class="qty-input"
                     type="number"
-                    :value="String(line.receivedQty ?? line.orderedQty)" 
+                    :value="String(line.receivedQty ?? line.orderedQty)"
                     :aria-label="`${line.skuId} 实收件数`"
                     @blur="onReceivedQtyInput(line, $event)"
                     @confirm="onReceivedQtyInput(line, $event)"
@@ -181,8 +181,7 @@
           />
           <text
             v-if="
-              canReceiveSatellitePurchase(order.status) &&
-              satelliteReceiveHint(order.lines || [])
+              canReceiveSatellitePurchase(order.status) && satelliteReceiveHint(order.lines || [])
             "
             class="hint"
             >{{ satelliteReceiveHint(order.lines || []) }}</text
@@ -200,7 +199,7 @@ import { showError, showSuccess } from '@/utils/notify';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
-import OfflineBar from '@/components/OfflineBar.vue'; 
+import OfflineBar from '@/components/OfflineBar.vue';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { fmtMoney } from '@aicabinet/shared-uni/format';
 import { requestActionErrorMessage } from '@/utils/self-replenish-submit';
@@ -353,7 +352,7 @@ const submitHint = computed(() =>
     supplierId: suppliers.value[supplierIndex.value]?.supplierId || '',
     lines: skuLines.value
   })
-); 
+);
 
 function onModeTab(value: string) {
   mode.value = value === 'list' ? 'list' : 'create';

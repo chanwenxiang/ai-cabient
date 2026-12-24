@@ -12,7 +12,7 @@
             <text class="summary-value">{{ summary?.availablePoints ?? '—' }}</text>
             <text class="summary-sub"
               >累计 {{ summary?.totalPoints ?? '—' }} · 已用 {{ summary?.usedPoints ?? '—'
-              }}{{ 
+              }}{{
                 summary && (summary.expiredPoints ?? 0) > 0
                   ? ` · 已过期 ${summary.expiredPoints ?? 0}`
                   : ''
@@ -32,7 +32,9 @@
             </view>
             <view class="meta-row">
               <text class="meta-label">积分倍率</text>
-              <text class="meta-value">{{ summary ? `¥1 = ${summary.pointsRate ?? 1} 积分` : '—' }}</text>
+              <text class="meta-value">{{
+                summary ? `¥1 = ${summary.pointsRate ?? 1} 积分` : '—'
+              }}</text>
             </view>
             <view v-if="summary && (summary.nextLevelPointsGap ?? 0) > 0" class="meta-row">
               <text class="meta-label">升级还差</text>
@@ -148,7 +150,7 @@ async function load() {
     if (seq !== loadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
     // 去双报：无数据时只留 error-state；已有数据刷新失败才 toast
-    if (summary.value) showError(loadError.value); 
+    if (summary.value) showError(loadError.value);
   } finally {
     if (seq === loadSeq) loading.value = false;
   }

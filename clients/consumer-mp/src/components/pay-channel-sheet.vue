@@ -4,15 +4,30 @@
     首页欠款补缴、订单列表、结果页共用：选渠道与失败重试都在本页直达，
     不再绕道订单详情页。渠道选项由 useOrderPay 按 utils/pay-channel 判据下发。
   -->
-  <view v-if="visible" class="sheet-mask" role="button" aria-label="关闭支付方式选择" @click="$emit('close')">
+  <view
+    v-if="visible"
+    class="sheet-mask"
+    role="button"
+    aria-label="关闭支付方式选择"
+    @click="$emit('close')"
+  >
     <view class="sheet-panel" role="dialog" aria-label="支付方式" @click.stop>
       <text class="sheet-title">{{ failureMessage ? '支付失败' : '选择支付方式' }}</text>
       <text v-if="failureMessage" class="sheet-failure">{{ failureMessage }}</text>
       <text class="sheet-sub">
-        {{ failureMessage ? '可直接重试，或换一个支付方式继续付款。' : '仅对本单生效。选「账户余额」先花掉余额；选免密则按所选渠道扣款。' }}
+        {{
+          failureMessage
+            ? '可直接重试，或换一个支付方式继续付款。'
+            : '仅对本单生效。选「账户余额」先花掉余额；选免密则按所选渠道扣款。'
+        }}
       </text>
       <view v-if="failureMessage" class="sheet-actions">
-        <app-button :loading="paying" :disabled="paying" :label="paying ? '支付中…' : '重试支付'" @click="$emit('retry')" />
+        <app-button
+          :loading="paying"
+          :disabled="paying"
+          :label="paying ? '支付中…' : '重试支付'"
+          @click="$emit('retry')"
+        />
       </view>
       <view v-if="options.length" class="chip-row">
         <view
@@ -23,12 +38,15 @@
           :class="{ busy: paying }"
           :aria-label="`用${opt.label}支付`"
           @click="onSelect(opt.key)"
-        >{{ opt.label }}</view>
+          >{{ opt.label }}</view
+        >
       </view>
       <view v-if="showRecharge" class="sheet-actions">
         <app-button variant="ghost" label="去充值" @click="$emit('recharge')" />
       </view>
-      <text role="button" class="sheet-cancel" aria-label="取消支付方式选择" @click="$emit('close')">取消</text>
+      <text role="button" class="sheet-cancel" aria-label="取消支付方式选择" @click="$emit('close')"
+        >取消</text
+      >
     </view>
   </view>
 </template>

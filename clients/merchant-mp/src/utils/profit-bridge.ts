@@ -51,8 +51,7 @@ export function monthlyBillBridge(input: {
   const cogs = n(input.cogsCents);
   const dataFee = n(input.dataFeeCents);
   const coupon = Math.max(0, n(input.merchantCouponCostCents));
-  const profit =
-    input.profitCents == null ? sales - cogs - dataFee - coupon : n(input.profitCents);
+  const profit = input.profitCents == null ? sales - cogs - dataFee - coupon : n(input.profitCents);
   const refundDisplay = n(input.instantRefundCents) + n(input.balanceRefundCents);
   const merchantLevel = input.dataFeeBasis === 'MERCHANT';
   return [

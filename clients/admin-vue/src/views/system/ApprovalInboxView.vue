@@ -103,9 +103,7 @@
       <ul class="detail-lines">
         <li v-for="item in reviewItems" :key="item.taskId">
           {{ item.title
-          }}<template v-if="item.amountCents != null">
-            · {{ yuanText(item.amountCents) }}</template
-          >
+          }}<template v-if="item.amountCents != null"> · {{ yuanText(item.amountCents) }}</template>
         </li>
       </ul>
       <el-form label-width="auto">
@@ -168,14 +166,21 @@ const bizLabel = (bizType?: string) => displayLabel('approval_biz_type', bizType
 /** 拉一单明细并回填金额/关键字段；失败抛错（盲批闭合：金额未知不许批量通过涉钱单） */
 async function enrichTask(task: ApprovalTask): Promise<string[]> {
   if (task.bizType === 'PURCHASE_ORDER') {
-    const detail = await api.request<AdminDynamicRow>(AdminEndpoints.purchaseOrder(task.bizId), 'GET');
+    const detail = await api.request<AdminDynamicRow>(
+      AdminEndpoints.purchaseOrder(task.bizId),
+      'GET'
+    );
     const lines = detail?.lines || [];
     if (!detail || !lines.length) throw new Error('采购单明细为空');
     const totalCents = lines.reduce(
-      (sum: number, l: AdminDynamicRow) => sum + Number(l.orderedQty || 0) * Number(l.unitCostCents || 0),
+      (sum: number, l: AdminDynamicRow) =>
+        sum + Number(l.orderedQty || 0) * Number(l.unitCostCents || 0),
       0
     );
-    const totalQty = lines.reduce((sum: number, l: AdminDynamicRow) => sum + Number(l.orderedQty || 0), 0);
+    const totalQty = lines.reduce(
+      (sum: number, l: AdminDynamicRow) => sum + Number(l.orderedQty || 0),
+      0
+    );
     task.amountCents = totalCents;
     task.keyFields = `${detail.supplierName || detail.supplierId || '-'} · ${
       detail.warehouseName || detail.warehouseId || '-'
@@ -266,7 +271,9 @@ const crud = useCrudTable<ApprovalTask>({
 });
 
 const selectedSupported = computed(() =>
-  crud.pickSelected(crud.displayItems).filter((r) => crud.selectedKeys.includes(r.taskId) && isSupported(r))
+  crud
+    .pickSelected(crud.displayItems)
+    .filter((r) => crud.selectedKeys.includes(r.taskId) && isSupported(r))
 );
 
 const detailVisible = ref(false);

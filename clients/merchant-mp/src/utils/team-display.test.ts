@@ -5,7 +5,7 @@ import {
   teamMemberTitle,
   teamRoleLabel,
   teamStatusLabel
-} from './team-display'; 
+} from './team-display';
 
 describe('team-display', () => {
   it('never surfaces English role keys', () => {
@@ -39,4 +39,4 @@ describe('team-display', () => {
     expect(merchantRoleLabelFromPerms(has('merchant:replenishment:view'), true)).toBe('补货员');
     expect(merchantRoleLabelFromPerms(has(), false)).toBe('');
   });
-}); 
+});

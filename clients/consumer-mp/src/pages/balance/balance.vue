@@ -77,7 +77,7 @@ import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
 const PAGE_SIZE = 20;
 const loading = ref(false);
-const balanceYuan = ref('—'); 
+const balanceYuan = ref('—');
 const frozenYuan = ref('¥0.00');
 const account = ref<AccountDto | null>(null);
 const transactions = ref<BalanceTransactionDto[]>([]);
@@ -156,7 +156,7 @@ async function loadAccount() {
     accountLoadFailed.value = false;
   } catch {
     if (seq !== accountSeq) return;
-    balanceYuan.value = '—'; 
+    balanceYuan.value = '—';
     frozenYuan.value = '¥0.00';
     // 2026-12-10 §21 P3：失败不再静默 —— 余额区给一行提示（不用 toast，避免 8s 轮询刷屏）
     accountLoadFailed.value = true;

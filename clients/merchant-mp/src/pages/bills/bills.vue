@@ -73,7 +73,9 @@
               <text class="bridge-label" :class="{ total: line.total }">{{ line.label }}</text>
               <text v-if="line.note" class="bridge-note">{{ line.note }}</text>
             </view>
-            <text class="bridge-amount" :class="{ total: line.total }">{{ money(line.cents) }}</text>
+            <text class="bridge-amount" :class="{ total: line.total }">{{
+              money(line.cents)
+            }}</text>
           </view>
         </view>
         <view class="bill-note">
@@ -421,13 +423,41 @@ async function scrollToFocusDay() {
   margin-bottom: var(--gap-sm);
 }
 /* 第六轮路C 利润勾稽桥 */
-.bridge { margin-top: var(--gap-sm); }
-.bridge-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16rpx; padding: 10rpx 0; border-bottom: 1rpx solid var(--color-border-subtle); }
-.bridge-main { display: flex; flex-direction: column; gap: 4rpx; min-width: 0; }
-.bridge-label { font-size: var(--font-size-sm); color: var(--text-primary); }
-.bridge-label.total, .bridge-amount.total { font-weight: 700; }
-.bridge-note { font-size: var(--font-size-xs); color: var(--text-muted); line-height: 1.45; }
-.bridge-amount { font-size: var(--font-size-sm); color: var(--text-primary); white-space: nowrap; }
+.bridge {
+  margin-top: var(--gap-sm);
+}
+.bridge-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16rpx;
+  padding: 10rpx 0;
+  border-bottom: 1rpx solid var(--color-border-subtle);
+}
+.bridge-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  min-width: 0;
+}
+.bridge-label {
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+}
+.bridge-label.total,
+.bridge-amount.total {
+  font-weight: 700;
+}
+.bridge-note {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+.bridge-amount {
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
 .bill-hero {
   display: flex;
   flex-direction: column;

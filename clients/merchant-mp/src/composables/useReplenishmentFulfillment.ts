@@ -436,7 +436,10 @@ export function useReplenishmentFulfillment(opts: {
       !opts.openSessionId.value
     ) {
       showError(
-        pullOffCopy('请先下发补货开门，到柜完成后再确认任务', '请先下发下架开门，到柜完成后再确认任务')
+        pullOffCopy(
+          '请先下发补货开门，到柜完成后再确认任务',
+          '请先下发下架开门，到柜完成后再确认任务'
+        )
       );
       return false;
     }

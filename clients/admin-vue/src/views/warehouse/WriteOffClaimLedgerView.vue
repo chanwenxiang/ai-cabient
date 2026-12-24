@@ -166,9 +166,7 @@ async function loadLossRate() {
 if (canView.value) void loadLossRate();
 
 function lossRateText(row: LossRateRow) {
-  return row.lossRateBps == null
-    ? '—（无出库成本）'
-    : (row.lossRateBps / 100).toFixed(2) + '%';
+  return row.lossRateBps == null ? '—（无出库成本）' : (row.lossRateBps / 100).toFixed(2) + '%';
 }
 
 function onPartyFilter() {
@@ -276,12 +274,22 @@ function locationLabel(r: ClaimRow) {
         </div>
       </template>
       <div class="hint" style="margin-bottom: 8px">
-        按人维度分母为当月全柜出库成本（贡献率，非个人考核率）；报损成本为空的记录单独计数，不按 0 吞掉。
+        按人维度分母为当月全柜出库成本（贡献率，非个人考核率）；报损成本为空的记录单独计数，不按 0
+        吞掉。
       </div>
       <el-table :data="lossRows" v-loading="lossLoading" data-testid="loss-rate-table">
-        <el-table-column label="柜机 / 操作人" min-width="180" class-name="col-text" label-class-name="col-text">
+        <el-table-column
+          label="柜机 / 操作人"
+          min-width="180"
+          class-name="col-text"
+          label-class-name="col-text"
+        >
           <template #default="{ row }">
-            {{ row.deviceId ? row.deviceName || row.deviceId : '操作人 ' + (row.operatorId ?? '未归属') }}
+            {{
+              row.deviceId
+                ? row.deviceName || row.deviceId
+                : '操作人 ' + (row.operatorId ?? '未归属')
+            }}
           </template>
         </el-table-column>
         <el-table-column prop="writeOffQty" label="报损件数" width="100" align="right" />
@@ -293,7 +301,9 @@ function locationLabel(r: ClaimRow) {
           <template #default="{ row }">{{ yuanText(row.outboundCostCents) }}</template>
         </el-table-column>
         <el-table-column label="货损率" width="150" align="right">
-          <template #default="{ row }"><b>{{ lossRateText(row) }}</b></template>
+          <template #default="{ row }"
+            ><b>{{ lossRateText(row) }}</b></template
+          >
         </el-table-column>
       </el-table>
     </el-card>

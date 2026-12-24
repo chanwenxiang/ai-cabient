@@ -4,7 +4,9 @@
   <view v-if="error" class="incident-card incident-error" role="alert">
     <text class="incident-title">离线/停售告警状态未知</text>
     <text class="incident-meta">{{ error }}</text>
-    <text class="incident-retry" role="button" aria-label="重试加载告警" @click="refresh">重试</text>
+    <text class="incident-retry" role="button" aria-label="重试加载告警" @click="refresh"
+      >重试</text
+    >
   </view>
   <view v-else-if="unacked.length" class="incident-card" role="alert">
     <text class="incident-title">待确认告警 {{ unacked.length }} 条</text>
@@ -17,7 +19,9 @@
           {{ incidentStatusLabel(a.status) }}
         </text>
         <text v-if="a.detail" class="incident-meta">{{ a.detail }}</text>
-        <text v-if="a.firstSeenAt" class="incident-meta">首次发现 {{ formatDateTimeShort(a.firstSeenAt) }}</text>
+        <text v-if="a.firstSeenAt" class="incident-meta"
+          >首次发现 {{ formatDateTimeShort(a.firstSeenAt) }}</text
+        >
       </view>
       <app-button
         class="incident-ack"

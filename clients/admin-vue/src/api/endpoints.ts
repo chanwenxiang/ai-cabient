@@ -1116,12 +1116,9 @@ export const AdminEndpoints = {
    * 第六轮【售后客服】新端点在 `/ops/admin/disputes` 下（与旧争议路径并存，勿混用）：
    * 证据包 / 回复消费者 / 历史聚合。字段契约见 utils/dispute-support 归一层。
    */
-  disputeEvidence: (ticketId: string) =>
-    `${ops}/disputes/${encodeURIComponent(ticketId)}/evidence`,
-  disputeReply: (ticketId: string) =>
-    `${ops}/disputes/${encodeURIComponent(ticketId)}/reply`,
-  disputeRelated: (ticketId: string) =>
-    `${ops}/disputes/${encodeURIComponent(ticketId)}/related`,
+  disputeEvidence: (ticketId: string) => `${ops}/disputes/${encodeURIComponent(ticketId)}/evidence`,
+  disputeReply: (ticketId: string) => `${ops}/disputes/${encodeURIComponent(ticketId)}/reply`,
+  disputeRelated: (ticketId: string) => `${ops}/disputes/${encodeURIComponent(ticketId)}/related`,
   restockOpenDoor: `${API_PREFIX}/ops/restock/open-door`,
 
   /**

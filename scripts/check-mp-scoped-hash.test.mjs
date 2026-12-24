@@ -92,7 +92,10 @@ async function runGate(args, env = {}) {
 // 4) CI 干净检出（无产物）：不再默默 SKIP，必须输出「已验接线」
 {
   const out = await runGate([], { MP_SCOPED_HASH_ROOTS: '__no_such_artifact_dir__' });
-  assert(/已验 consumer\/merchant/.test(out) && /build:mp-alipay/.test(out), `无产物时没有验接线：${out}`);
+  assert(
+    /已验 consumer\/merchant/.test(out) && /build:mp-alipay/.test(out),
+    `无产物时没有验接线：${out}`
+  );
   assert(!/SKIP/.test(out), `无产物时不许再 SKIP 冒充判过：${out}`);
 }
 

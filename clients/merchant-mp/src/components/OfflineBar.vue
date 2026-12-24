@@ -3,7 +3,9 @@
        明确「看到的是旧数据、操作类按钮已禁用」，恢复后自动消失。 -->
   <view v-if="offline" class="offline-bar" role="alert">
     <text class="offline-dot" />
-    <text class="offline-text">当前离线，数据可能不是最新；开门/确认等操作已暂停，恢复网络后继续</text>
+    <text class="offline-text"
+      >当前离线，数据可能不是最新；开门/确认等操作已暂停，恢复网络后继续</text
+    >
   </view>
 </template>
 

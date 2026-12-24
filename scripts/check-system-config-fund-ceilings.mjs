@@ -150,8 +150,7 @@ export function fundCeilingProblems(src) {
         continue;
       }
       const pair = new RegExp(`${key}\\s*,\\s*${escapeRegExp(ceiling)}\\b`);
-      if (!pair.test(yuanBlock))
-        problems.push(`FUND_YUAN_KEYS 的 ${key} 天花板不再是 ${ceiling}`);
+      if (!pair.test(yuanBlock)) problems.push(`FUND_YUAN_KEYS 的 ${key} 天花板不再是 ${ceiling}`);
     }
   }
   if (!/FUND_YUAN_KEYS\.containsKey\(key\)/.test(src)) {

@@ -74,7 +74,9 @@ if (parseProblems.length) {
   process.exit(1);
 }
 
-const sorted = Object.fromEntries(Object.entries(controllers).sort(([a], [b]) => a.localeCompare(b)));
+const sorted = Object.fromEntries(
+  Object.entries(controllers).sort(([a], [b]) => a.localeCompare(b))
+);
 const totalEndpoints = Object.values(sorted).reduce((n, c) => n + c.endpoints, 0);
 const totalAttributed = Object.values(sorted).reduce((n, c) => n + c.attributed, 0);
 const unattributed = totalEndpoints - totalAttributed;
@@ -86,7 +88,9 @@ for (const [file, c] of Object.entries(sorted)) {
   const o = oldControllers[file];
   if (!o) diffs.push(`+ 新控制器 ${file.split('/').pop()} ${c.attributed}/${c.endpoints}`);
   else if (o.endpoints !== c.endpoints || o.attributed !== c.attributed) {
-    diffs.push(`~ ${file.split('/').pop()} ${o.attributed}/${o.endpoints} -> ${c.attributed}/${c.endpoints}`);
+    diffs.push(
+      `~ ${file.split('/').pop()} ${o.attributed}/${o.endpoints} -> ${c.attributed}/${c.endpoints}`
+    );
   }
 }
 for (const file of Object.keys(oldControllers)) {

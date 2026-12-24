@@ -102,7 +102,7 @@ const CONTENTS: Record<PolicyType, PolicySection[]> = {
       ]
     },
     {
-      title: '五、支付方式、余额预授权与免密', 
+      title: '五、支付方式、余额预授权与免密',
       paragraphs: [PAYMENT_COPY, PAYMENT_PROVIDER_COPY]
     },
     {

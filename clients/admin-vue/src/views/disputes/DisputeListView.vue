@@ -351,7 +351,17 @@
         @close="approvalFeedback = ''"
       />
 
-      <div v-if="queueMode && selected" class="queue-bar" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px">
+      <div
+        v-if="queueMode && selected"
+        class="queue-bar"
+        style="
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 12px;
+          margin-bottom: 12px;
+        "
+      >
         <span>队列模式：处理完点「下一条」直接打开本页下一条，不用回列表</span>
         <el-button type="primary" size="small" @click="openNextInQueue">下一条</el-button>
       </div>
@@ -691,12 +701,7 @@
                         displayLabel('pay_channel', row.type, row.type || '—')
                       }}</template>
                     </el-table-column>
-                    <el-table-column
-                      label="金额"
-                      width="110"
-                      align="center"
-                      class-name="col-money"
-                    >
+                    <el-table-column label="金额" width="110" align="center" class-name="col-money">
                       <template #default="{ row }">{{
                         row.amountCents != null ? yuanTextZero(row.amountCents) : '—'
                       }}</template>
@@ -744,23 +749,21 @@
                   class="suggest-alert"
                 />
                 <div class="related-counts">
-                  <el-tag size="small" type="info"
-                    >同用户 {{ related.counts.sameUser }} 单</el-tag
-                  >
-                  <el-tag
-                    size="small"
-                    :type="related.badCabinetSuspect ? 'danger' : 'info'"
+                  <el-tag size="small" type="info">同用户 {{ related.counts.sameUser }} 单</el-tag>
+                  <el-tag size="small" :type="related.badCabinetSuspect ? 'danger' : 'info'"
                     >同柜 {{ related.counts.sameDevice }} 单</el-tag
                   >
                   <el-tag size="small" type="info">同 SKU {{ related.counts.sameSku }} 单</el-tag>
                 </div>
-                <div
-                  v-for="group in relatedGroups"
-                  :key="group.key"
-                  class="evidence-block"
-                >
+                <div v-for="group in relatedGroups" :key="group.key" class="evidence-block">
                   <div class="items-title">{{ group.label }}（{{ group.count }}）</div>
-                  <el-table v-if="group.items.length" :data="group.items" size="small" stripe border>
+                  <el-table
+                    v-if="group.items.length"
+                    :data="group.items"
+                    size="small"
+                    stripe
+                    border
+                  >
                     <el-table-column label="工单" min-width="130" class-name="col-text">
                       <template #default="{ row }">{{ row.id || '—' }}</template>
                     </el-table-column>
@@ -779,7 +782,12 @@
                         row.amountCents != null ? yuanTextZero(row.amountCents) : '—'
                       }}</template>
                     </el-table-column>
-                    <el-table-column label="创建时间" width="160" align="center" class-name="col-text">
+                    <el-table-column
+                      label="创建时间"
+                      width="160"
+                      align="center"
+                      class-name="col-text"
+                    >
                       <template #default="{ row }">{{
                         formatDateTime(row.createdAt) || '—'
                       }}</template>

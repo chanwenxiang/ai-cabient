@@ -276,8 +276,16 @@
                   <text v-if="s.pendingApproval" class="goods-badge goods-badge-low"
                     >盘盈待审批</text
                   >
-                  <text v-if="canAnalytics && coverLevelOf(s) === 'stagnant'" class="goods-badge goods-badge-oos">滞销</text>
-                  <text v-else-if="canAnalytics && coverLevelOf(s) === 'over-shelf'" class="goods-badge goods-badge-oos">覆盖超保质期</text>
+                  <text
+                    v-if="canAnalytics && coverLevelOf(s) === 'stagnant'"
+                    class="goods-badge goods-badge-oos"
+                    >滞销</text
+                  >
+                  <text
+                    v-else-if="canAnalytics && coverLevelOf(s) === 'over-shelf'"
+                    class="goods-badge goods-badge-oos"
+                    >覆盖超保质期</text
+                  >
                 </view>
                 <text class="meta"
                   >库存 {{ s.quantity }}/{{ s.capacity || '未设上限'
@@ -511,11 +519,11 @@ function coverInputOf(g: LedgerGood) {
   };
 }
 function coverLevelOf(g: LedgerGood) {
-  if (!velocityLoaded.value && (g.quantity ?? 0) > 0) return 'unknown'; 
+  if (!velocityLoaded.value && (g.quantity ?? 0) > 0) return 'unknown';
   return coverLevel(coverInputOf(g));
 }
 function coverLineText(g: LedgerGood) {
-  if (!velocityLoaded.value && (g.quantity ?? 0) > 0) return '覆盖 —（动销数据未取到）'; 
+  if (!velocityLoaded.value && (g.quantity ?? 0) > 0) return '覆盖 —（动销数据未取到）';
   const v = velocity.value.find((row) => row.skuId === g.skuId);
   const sold = v ? ` · 近7天卖 ${v.soldQty7d} 件` : '';
   return `${coverText(coverInputOf(g))}${sold}`;
@@ -687,7 +695,13 @@ async function loadDeviceExtras(seq: number) {
   // 将邑绑定判定只读（canView 已在此处为真）；非将邑柜机接口回 404 → 软兜底隐藏采集入口
   const [vel, gather, detail, kpi, faultRows] = await Promise.all([
     allowVelocity
-      ? merchantApi.skuVelocity(deviceId.value).then((rows) => { velocityLoaded.value = true; return rows; }).catch(() => [] as MerchantSkuVelocity[])
+      ? merchantApi
+          .skuVelocity(deviceId.value)
+          .then((rows) => {
+            velocityLoaded.value = true;
+            return rows;
+          })
+          .catch(() => [] as MerchantSkuVelocity[])
       : Promise.resolve([] as MerchantSkuVelocity[]),
     softFallback(
       merchantApi.jiangyiGatherStatus(deviceId.value),

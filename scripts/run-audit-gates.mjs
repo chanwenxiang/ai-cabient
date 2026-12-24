@@ -31,9 +31,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** 从一条 `pnpm a && pnpm b …` 链命令里按序提取 pnpm 引用名。 */
 export function parseChainRefs(chain) {
-  return [...String(chain || '').matchAll(/pnpm\s+(?:run\s+)?([A-Za-z0-9:_-]+)/g)].map(
-    (m) => m[1]
-  );
+  return [...String(chain || '').matchAll(/pnpm\s+(?:run\s+)?([A-Za-z0-9:_-]+)/g)].map((m) => m[1]);
 }
 
 /**
@@ -181,7 +179,9 @@ export function parseArgs(argv) {
       if (!Number.isInteger(value) || value < 1) throw new Error('--concurrency 需要正整数');
       opts.concurrency = value;
     } else {
-      throw new Error(`未知参数：${arg}（支持 --concurrency N / --serial / --only <子串> / --list）`);
+      throw new Error(
+        `未知参数：${arg}（支持 --concurrency N / --serial / --only <子串> / --list）`
+      );
     }
   }
   return opts;
@@ -223,7 +223,9 @@ async function main() {
     : 'check:audit-gates';
   const chain = scripts[chainName];
   if (!chain) {
-    console.error('[run-audit-gates] package.json 里没有 check:audit-gates:serial / check:audit-gates');
+    console.error(
+      '[run-audit-gates] package.json 里没有 check:audit-gates:serial / check:audit-gates'
+    );
     process.exit(1);
   }
   const seedNames = parseChainRefs(chain);

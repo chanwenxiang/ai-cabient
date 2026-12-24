@@ -302,9 +302,7 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     if (!purchaseForm.lines.length) {
       return ElMessage.warning('采购建议数量均为 0，无法生成采购单');
     }
-    purchaseForm.lines.forEach((_: WarehousePurchaseRow, i: number) =>
-      applyLastPurchasePrice(i)
-    );
+    purchaseForm.lines.forEach((_: WarehousePurchaseRow, i: number) => applyLastPurchasePrice(i));
     resetPurchaseFieldErrors();
     purchaseDialog.value = true;
     deps.dialogBootLoading.value = true;

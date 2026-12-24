@@ -205,7 +205,12 @@ import {
   formatMerchantPriceHistoryDetail
 } from '@aicabinet/shared-uni/format';
 import { hasPerm, merchantApi, isMerchantLoggedIn, softFallback } from '@/utils/merchant-api';
-import { marginLevel, marginLevelLabel, marginRateText, unitMarginCents } from '@/utils/pricing-insight';
+import {
+  marginLevel,
+  marginLevelLabel,
+  marginRateText,
+  unitMarginCents
+} from '@/utils/pricing-insight';
 import type { MerchantSkuVelocity } from '@aicabinet/shared-types';
 import {
   useMerchantMe,
@@ -224,7 +229,9 @@ const draft = ref<Record<string, string>>({});
 const devices = ref<{ deviceId: string; deviceName?: string }[]>([]);
 /** 第四轮 B2/B15：筛选记忆（柜机 + 搜索词），退出再进不重置 */
 const PRICING_FILTER_KEY = 'merchant-pricing-filter-v1';
-const rememberedFilter = readFilterMemory<{ deviceId: string; keyword: string }>(PRICING_FILTER_KEY);
+const rememberedFilter = readFilterMemory<{ deviceId: string; keyword: string }>(
+  PRICING_FILTER_KEY
+);
 const selectedDeviceId = ref(rememberedFilter.deviceId || '');
 const keyword = ref(rememberedFilter.keyword || '');
 const selectedKeys = ref<Record<string, boolean>>({});
@@ -451,8 +458,11 @@ async function loadVelocity7d(list: MerchantSkuPricing[], seq: number) {
   if (!deviceIds.length) return;
   const results = await Promise.all(
     deviceIds.map((deviceId) =>
-      softFallback(merchantApi.skuVelocity(deviceId), [] as MerchantSkuVelocity[], '近7天销量')
-        .then((rows) => ({ deviceId, rows }))
+      softFallback(
+        merchantApi.skuVelocity(deviceId),
+        [] as MerchantSkuVelocity[],
+        '近7天销量'
+      ).then((rows) => ({ deviceId, rows }))
     )
   );
   if (seq !== loadSeq) return;

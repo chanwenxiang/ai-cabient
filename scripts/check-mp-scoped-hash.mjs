@@ -137,9 +137,8 @@ export function findScopedHashMismatches(root) {
 /** 产物目录里的模板文件数（防空扫锚点）。 */
 export function countTemplates(root) {
   if (!existsSync(root)) return 0;
-  return walk(root).filter((f) =>
-    Object.keys(TEMPLATE_STYLE_EXT).some((ext) => f.endsWith(ext))
-  ).length;
+  return walk(root).filter((f) => Object.keys(TEMPLATE_STYLE_EXT).some((ext) => f.endsWith(ext)))
+    .length;
 }
 
 function main() {

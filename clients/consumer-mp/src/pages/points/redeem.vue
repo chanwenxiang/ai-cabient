@@ -127,7 +127,7 @@ async function load() {
   } catch (e) {
     if (seq !== loadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
-    if (items.value.length) showError(loadError.value); 
+    if (items.value.length) showError(loadError.value);
   } finally {
     if (seq === loadSeq) loading.value = false;
   }

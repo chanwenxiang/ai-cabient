@@ -317,9 +317,7 @@ const kfCardPath = computed(() => {
 });
 const rejectReason = computed(() => extractRejectReason(ticket.value));
 const canRate = computed(() => canRateDispute(ticket.value?.status));
-const existingRating = computed(
-  () => localRating.value || extractSatisfactionRating(ticket.value)
-);
+const existingRating = computed(() => localRating.value || extractSatisfactionRating(ticket.value));
 
 function reviewStepDetail(t: NonNullable<typeof ticket.value>, resolved: boolean): string {
   const note = (t as { operatorNote?: string }).operatorNote;

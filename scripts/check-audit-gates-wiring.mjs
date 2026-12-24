@@ -158,7 +158,12 @@ export function evaluateFixtureCoverage({ gateNames, registry, testExists, sourc
 export function resolveAggregateChain(scripts) {
   const aggregate = scripts?.['check:audit-gates'];
   if (!aggregate) {
-    return { chainName: 'check:audit-gates', refs: [], seeds: [], problems: ['package.json 里没有 check:audit-gates 脚本'] };
+    return {
+      chainName: 'check:audit-gates',
+      refs: [],
+      seeds: [],
+      problems: ['package.json 里没有 check:audit-gates 脚本']
+    };
   }
   const runnerMode = /scripts\/run-audit-gates\.mjs/.test(aggregate);
   const chainName = runnerMode ? 'check:audit-gates:serial' : 'check:audit-gates';
@@ -181,7 +186,6 @@ function main() {
   const pkgRaw = readFileSync(pkgPath, 'utf8');
   const pkg = JSON.parse(pkgRaw);
   const scripts = pkg.scripts || {};
-
 
   const workflowDir = join(root, '.github', 'workflows');
   const workflows = existsSync(workflowDir)

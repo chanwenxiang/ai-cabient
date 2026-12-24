@@ -92,9 +92,7 @@ describe('profit-bridge · 第六轮路C', () => {
     });
     const profit = lines.find((l) => l.label === '利润额');
     expect(profit?.cents).toBe(3500);
-    const sum = lines
-      .filter((l) => !l.total && !l.displayOnly)
-      .reduce((s, l) => s + l.cents, 0);
+    const sum = lines.filter((l) => !l.total && !l.displayOnly).reduce((s, l) => s + l.cents, 0);
     expect(sum).toBe(3500);
     expect(lines.find((l) => l.displayOnly)?.cents).toBe(1500);
     expect(PROFIT_PAGE_DIFFERENCE_NOTES.length).toBe(4);

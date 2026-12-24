@@ -66,13 +66,25 @@
       </view>
 
       <!-- 第六轮路B新手引导入口：进度读 guide 页缓存（home 不扇出接口）；全部完成或手动关闭后不再占首屏 -->
-      <view v-if="showGuideEntry" class="card guide-entry" role="button" aria-label="新手任务" @click="goGuide">
+      <view
+        v-if="showGuideEntry"
+        class="card guide-entry"
+        role="button"
+        aria-label="新手任务"
+        @click="goGuide"
+      >
         <view class="guide-copy">
           <text class="guide-title">新手任务 {{ guideProgressText }}</text>
           <text class="guide-desc">绑提醒、设定价、备货、看对账，照清单完成开店准备</text>
         </view>
         <text class="guide-go app-link-chevron">去完成</text>
-        <text class="guide-close" role="button" aria-label="关闭新手任务入口" @click.stop="dismissGuide">×</text>
+        <text
+          class="guide-close"
+          role="button"
+          aria-label="关闭新手任务入口"
+          @click.stop="dismissGuide"
+          >×</text
+        >
       </view>
 
       <!-- 竞品式主路径：扫码到柜 → 补货/查看（无补货权限时不展示，避免财务误操作） -->
@@ -261,12 +273,7 @@
           aria-label="柜机订单"
           @click="goOrders"
         >
-          <image
-            class="quick-icon"
-            :src="menuIcon('orders')"
-            mode="aspectFit"
-            aria-hidden="true"
-          />
+          <image class="quick-icon" :src="menuIcon('orders')" mode="aspectFit" aria-hidden="true" />
           <text class="quick-label">柜机订单</text>
         </view>
         <view
@@ -276,12 +283,7 @@
           aria-label="商户钱包"
           @click="goWallet"
         >
-          <image
-            class="quick-icon"
-            :src="menuIcon('wallet')"
-            mode="aspectFit"
-            aria-hidden="true"
-          />
+          <image class="quick-icon" :src="menuIcon('wallet')" mode="aspectFit" aria-hidden="true" />
           <text class="quick-label">商户钱包</text>
         </view>
         <view

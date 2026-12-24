@@ -723,9 +723,7 @@ onShow(() => {
   void incidentSection.value?.refresh();
 });
 onPullDownRefresh(() =>
-  Promise.all([load(), incidentSection.value?.refresh()]).finally(() =>
-    uni.stopPullDownRefresh()
-  )
+  Promise.all([load(), incidentSection.value?.refresh()]).finally(() => uni.stopPullDownRefresh())
 );
 
 /**

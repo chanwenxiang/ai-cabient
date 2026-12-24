@@ -39,6 +39,7 @@ export function refundChannelHint(payChannel: string | null | undefined): string
   const ch = String(payChannel || '').toUpperCase();
   if (ch === 'BALANCE') return '退款渠道：账户余额 · 即时到账';
   if (ch === 'WECHAT') return '退款渠道：微信原路退回 · 预计 1-7 个工作日到账（以微信处理为准）';
-  if (ch === 'ALIPAY') return '退款渠道：支付宝原路退回 · 预计 1-7 个工作日到账（以支付宝处理为准）';
+  if (ch === 'ALIPAY')
+    return '退款渠道：支付宝原路退回 · 预计 1-7 个工作日到账（以支付宝处理为准）';
   return '退款渠道：原支付渠道原路退回 · 渠道退款预计 1-7 个工作日到账，余额退款即时到账';
 }

@@ -20,9 +20,7 @@ export function useTableSelection<T>(
   /** 跨页已选行快照（key 字符串 → 行）：批量动作要拿到别页的行，不能只靠当前页过滤 */
   const selectedRowsByKey = new Map<string, T>();
   const selectedRows = computed<T[]>(() =>
-    selectedKeys.value
-      .map((k) => selectedRowsByKey.get(String(k)))
-      .filter((r): r is T => r != null)
+    selectedKeys.value.map((k) => selectedRowsByKey.get(String(k))).filter((r): r is T => r != null)
   );
 
   function validKeys(rows: T[]): Array<string | number> {

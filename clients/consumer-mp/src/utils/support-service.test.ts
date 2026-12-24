@@ -25,7 +25,13 @@ describe('support-service 消息串归一化', () => {
       messages: [
         { id: 1, sender: 'CONSUMER', content: '少了一瓶水', createdAt: '2026-12-24T10:00:00' },
         { id: 2, sender: 'MERCHANT', content: '正在核对库存', createdAt: '2026-12-24T11:00:00' },
-        { id: 3, sender: 'PLATFORM', content: '已退款', createdAt: '2026-12-24T12:00:00', unread: true }
+        {
+          id: 3,
+          sender: 'PLATFORM',
+          content: '已退款',
+          createdAt: '2026-12-24T12:00:00',
+          unread: true
+        }
       ]
     });
     expect(list.map((m) => m.kind)).toEqual(['mine', 'merchant', 'platform']);
@@ -34,7 +40,9 @@ describe('support-service 消息串归一化', () => {
   });
 
   it('旧反馈单条 reply 合成平台消息；replies 追加列表优先', () => {
-    expect(extractSupportMessages({ reply: '已处理', handledAt: '2026-12-24T12:00:00' })).toHaveLength(1);
+    expect(
+      extractSupportMessages({ reply: '已处理', handledAt: '2026-12-24T12:00:00' })
+    ).toHaveLength(1);
     const list = extractSupportMessages({
       reply: '旧回复',
       replies: [
@@ -81,7 +89,9 @@ describe('support-service 评价门槛', () => {
 
 describe('support-service 未读与客服配置', () => {
   it('新回复未读，本地已读覆盖后不再亮', () => {
-    const item = { replies: [{ sender: 'PLATFORM', content: '回复', createdAt: '2026-12-24T12:00:00' }] };
+    const item = {
+      replies: [{ sender: 'PLATFORM', content: '回复', createdAt: '2026-12-24T12:00:00' }]
+    };
     expect(feedbackUnreadState(item, '').unread).toBe(true);
     expect(feedbackUnreadState(item, '2026-12-24T12:00:00').unread).toBe(false);
     expect(feedbackUnreadState({ status: 'PENDING' }, '').unread).toBe(false);

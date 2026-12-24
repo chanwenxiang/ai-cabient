@@ -23,9 +23,7 @@ export function isUnackedIncident(row: IncidentAlertRow | null | undefined): boo
   return status === 'PENDING' || status === 'SENT';
 }
 
-export function unackedIncidents<T extends IncidentAlertRow>(
-  rows: T[] | null | undefined
-): T[] {
+export function unackedIncidents<T extends IncidentAlertRow>(rows: T[] | null | undefined): T[] {
   return (rows || []).filter(isUnackedIncident);
 }
 

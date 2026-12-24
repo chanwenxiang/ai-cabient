@@ -71,7 +71,10 @@ export interface ScanCodeResult {
   status: PlatformCallStatus;
 }
 
-function platformFailStatus(err?: unknown, kind: 'scan' | 'chooseImage' = 'scan'): PlatformCallStatus {
+function platformFailStatus(
+  err?: unknown,
+  kind: 'scan' | 'chooseImage' = 'scan'
+): PlatformCallStatus {
   const msg = String((err as { errMsg?: string })?.errMsg || '');
   if (/cancel/i.test(msg)) return 'cancelled';
   if (/auth deny|authorize|denied|permission/i.test(msg)) return 'denied';

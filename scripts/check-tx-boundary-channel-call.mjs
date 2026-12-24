@@ -108,8 +108,22 @@ const SELF_CALL_RE = /\b(?:self|this)\s*\.\s*(\w+)\s*\(/g;
 const BARE_CALL_RE = /\b([A-Za-z_$][\w$]*)\s*\(/g;
 /** 裸调用里不是方法调用的关键字（控制流/构造/断言），永不展开。 */
 const NON_CALL_KEYWORDS = new Set([
-  'if', 'for', 'while', 'switch', 'catch', 'synchronized', 'return', 'throw',
-  'new', 'assert', 'else', 'do', 'try', 'instanceof', 'super', 'this'
+  'if',
+  'for',
+  'while',
+  'switch',
+  'catch',
+  'synchronized',
+  'return',
+  'throw',
+  'new',
+  'assert',
+  'else',
+  'do',
+  'try',
+  'instanceof',
+  'super',
+  'this'
 ]);
 /** 展开深度上限：只展开 1 跳。被展开的方法体只查直调渠道，不再递归展开，
  *  自递归/互递归因此不会死循环；2 跳链是已知盲区，不靠加深换误报面。 */
@@ -491,8 +505,9 @@ export function selfTest() {
     '裸调用未识别（planForOrder→submitIfPossible 盲区）'
   );
   assert(
-    selfCalls('channel.submitIfPossible(ins); new Helper(); if (x) { helper(); }', known).join(',') ===
-      'helper',
+    selfCalls('channel.submitIfPossible(ins); new Helper(); if (x) { helper(); }', known).join(
+      ','
+    ) === 'helper',
     '外部同名/构造器/关键字被误认成裸调用'
   );
   assert(

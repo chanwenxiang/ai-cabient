@@ -188,11 +188,7 @@ import { isOrderTerminal, useAutoRefresh } from '@/composables/use-auto-refresh'
 import type { OpenApiOrderReadModelMerchant } from '@aicabinet/shared-types';
 import { cleanLineSummary } from '@aicabinet/shared-uni/product-image';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
-import {
-  clearFilterMemory,
-  readFilterMemory,
-  writeFilterMemory
-} from '@/utils/filter-memory';
+import { clearFilterMemory, readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
 
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const canList = computed(() => hasPerm(me.value, 'merchant:orders:list'));

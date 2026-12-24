@@ -69,12 +69,15 @@ function durationLabel(ms: number): string {
  * 否则用 slaDueAt 与当前时间算剩余；再退到 slaHoursRemaining（旧）。
  */
 export function slaState(
-  row: {
-    overdue?: unknown;
-    slaOverdue?: unknown;
-    slaDueAt?: unknown;
-    slaHoursRemaining?: unknown;
-  } | null | undefined,
+  row:
+    | {
+        overdue?: unknown;
+        slaOverdue?: unknown;
+        slaDueAt?: unknown;
+        slaHoursRemaining?: unknown;
+      }
+    | null
+    | undefined,
   now: number = Date.now()
 ): SlaState {
   const dueAt = asText(row?.slaDueAt);
@@ -276,11 +279,7 @@ export function normalizeMessages(...sources: unknown[]): DisputeMessage[] {
       const single =
         asText(rec.merchantMessage) || asText(rec.merchantReply) || asText(rec.content);
       if (single) {
-        push(
-          asText(rec.role) || 'MERCHANT',
-          single,
-          asText(rec.at) || asText(rec.createdAt)
-        );
+        push(asText(rec.role) || 'MERCHANT', single, asText(rec.at) || asText(rec.createdAt));
       }
     }
   }
@@ -370,7 +369,11 @@ function normalizeRelatedItems(raw: unknown): RelatedItem[] {
     return {
       id: asText(r.ticketId) || asText(r.id) || asText(r.disputeId) || asText(r.orderId),
       title:
-        asText(r.title) || asText(r.reason) || asText(r.summary) || asText(r.category) || '历史工单',
+        asText(r.title) ||
+        asText(r.reason) ||
+        asText(r.summary) ||
+        asText(r.category) ||
+        '历史工单',
       status: asText(r.status),
       createdAt: asText(r.createdAt) || asText(r.at),
       amountCents: Number.isFinite(cents) ? Math.trunc(cents) : null
@@ -421,8 +424,7 @@ export const DISPUTE_REPLY_TEMPLATES: ReadonlyArray<{ label: string; content: st
   },
   {
     label: '需补充凭证',
-    content:
-      '您好，为便于核实，麻烦您补充一下扣款截图或取货商品照片，我们收到后会尽快处理。'
+    content: '您好，为便于核实，麻烦您补充一下扣款截图或取货商品照片，我们收到后会尽快处理。'
   },
   {
     label: '设备故障致歉',

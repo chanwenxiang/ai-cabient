@@ -56,7 +56,14 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
   });
 
   function emptyLine(): TransferLineInput {
-    return { skuId: '', batchNo: '', expiryDate: '', fromBinId: null, quantity: 1, availableQty: null };
+    return {
+      skuId: '',
+      batchNo: '',
+      expiryDate: '',
+      fromBinId: null,
+      quantity: 1,
+      availableQty: null
+    };
   }
 
   function lineFromStock(row: WarehouseTransferRow): TransferLineInput {

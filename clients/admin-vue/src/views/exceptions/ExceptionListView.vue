@@ -290,7 +290,17 @@
       @closed="onDrawerClosed"
     >
       <div v-loading="detailLoading" class="exception-drawer-body">
-        <div v-if="queueMode && detail" class="queue-bar" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px">
+        <div
+          v-if="queueMode && detail"
+          class="queue-bar"
+          style="
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 12px;
+          "
+        >
           <span>队列模式：处理完点「下一条」直接打开本页下一条，不用回列表</span>
           <el-button type="primary" size="small" @click="openNextInQueue">下一条</el-button>
         </div>
@@ -826,7 +836,9 @@ async function batchAct(action: 'claim' | 'archive') {
   batchActing.value = true;
   try {
     const results = await api.request<BatchResult[]>(
-      action === 'claim' ? AdminEndpoints.exceptionsBatchClaim : AdminEndpoints.exceptionsBatchArchive,
+      action === 'claim'
+        ? AdminEndpoints.exceptionsBatchClaim
+        : AdminEndpoints.exceptionsBatchArchive,
       'POST',
       { exceptionIds: ids }
     );

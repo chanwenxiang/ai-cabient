@@ -137,12 +137,24 @@ function emptyHint() {
 function rowActions(row: InvoiceRow): CrudRowAction[] {
   if (row.status === 'ISSUED') {
     return [
-      { key: 'deliver', label: '确认交付', icon: CircleCheck, type: 'success', perm: 'ops:invoice:edit' }
+      {
+        key: 'deliver',
+        label: '确认交付',
+        icon: CircleCheck,
+        type: 'success',
+        perm: 'ops:invoice:edit'
+      }
     ];
   }
   if (row.status !== 'PENDING') return [];
   return [
-    { key: 'issue', label: '受理开具', icon: CircleCheck, type: 'success', perm: 'ops:invoice:edit' },
+    {
+      key: 'issue',
+      label: '受理开具',
+      icon: CircleCheck,
+      type: 'success',
+      perm: 'ops:invoice:edit'
+    },
     { key: 'reject', label: '驳回', icon: CircleClose, type: 'danger', perm: 'ops:invoice:edit' }
   ];
 }
@@ -188,7 +200,7 @@ async function onRowAction(key: string, row: InvoiceRow) {
       ElMessage.error(errorMessage(e, '确认交付失败'));
     }
     return;
-  } 
+  }
   if (key === 'reject') {
     let value = '';
     try {

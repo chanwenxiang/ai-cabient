@@ -120,8 +120,7 @@ export function coverText(input: {
   const cover = coverDays(input.quantity, input.avgDailySales);
   if (cover == null) return '覆盖 —';
   const days = cover < 10 ? cover.toFixed(1) : String(Math.round(cover));
-  if (level === 'over-shelf')
-    return `覆盖 ${days} 天 · 超保质期 ${input.shelfLifeDays} 天`;
+  if (level === 'over-shelf') return `覆盖 ${days} 天 · 超保质期 ${input.shelfLifeDays} 天`;
   if (level === 'high') return `覆盖 ${days} 天 · 偏高`;
   return `覆盖 ${days} 天`;
 }
@@ -154,7 +153,10 @@ function rankValue(row: RankRow, key: RankSortKey): number {
 }
 
 /** 畅销榜：按所选维度降序（毛利额/毛利率/销售额/销量），同值以销量、销售额兜底排序稳定。 */
-export function sortRankRows<T extends RankRow>(rows: T[] | null | undefined, key: RankSortKey): T[] {
+export function sortRankRows<T extends RankRow>(
+  rows: T[] | null | undefined,
+  key: RankSortKey
+): T[] {
   return [...(rows || [])].sort((a, b) => {
     const d = rankValue(b, key) - rankValue(a, key);
     if (d) return d;
@@ -174,12 +176,7 @@ export function sortSlowRows<T extends RankRow>(rows: T[] | null | undefined): T
 }
 
 export type CabinetSortKey =
-  | 'revenue'
-  | 'margin'
-  | 'marginRate'
-  | 'orders'
-  | 'sellThrough'
-  | 'cover';
+  'revenue' | 'margin' | 'marginRate' | 'orders' | 'sellThrough' | 'cover';
 
 export interface CabinetCompareRow {
   dimKey?: string;

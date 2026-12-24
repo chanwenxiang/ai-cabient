@@ -306,7 +306,9 @@
             maxlength="64"
             placeholder="个人姓名或公司全称"
           />
-          <text class="field-label">{{ invoiceTitleType === 'ENTERPRISE' ? '税号（企业必填）' : '税号（选填）' }}</text>
+          <text class="field-label">{{
+            invoiceTitleType === 'ENTERPRISE' ? '税号（企业必填）' : '税号（选填）'
+          }}</text>
           <input
             v-model="invoiceTaxNo"
             class="dispute-input"
@@ -697,7 +699,7 @@ const showInvoice = ref(false);
 const invoiceTitle = ref('');
 const invoiceTitleType = ref<'PERSONAL' | 'ENTERPRISE'>('PERSONAL');
 const invoiceTaxNo = ref('');
-const invoiceEmail = ref(''); 
+const invoiceEmail = ref('');
 const selectedCategory = ref('USER_APPEAL');
 const selectedChip = ref<DisputeReasonChip | null>(null);
 const evidence = ref<LocalEvidence[]>([]);
@@ -995,7 +997,7 @@ async function submitInvoice() {
     });
     invoiceDone.value = true;
     showInvoice.value = false;
-    showSuccess('开票申请已受理，承诺 5 个工作日内交付'); 
+    showSuccess('开票申请已受理，承诺 5 个工作日内交付');
   } catch (e: unknown) {
     showLongError(e, '提交失败');
   } finally {
@@ -1062,8 +1064,7 @@ const statusDetail = computed(() => {
       : '关门自动扣款成功，如有疑问请提交账单申诉，由运营审核后退款';
   }
   if (order.value?.status === 'REFUNDED') return refundHintText.value;
-  if (order.value?.status === 'PARTIAL_REFUNDED')
-    return `本单已部分退款 · ${refundHintText.value}`;
+  if (order.value?.status === 'PARTIAL_REFUNDED') return `本单已部分退款 · ${refundHintText.value}`;
   if (order.value?.status === 'DISPUTED') return '账单审核中，请耐心等待';
   if (order.value?.status === 'PENDING' || order.value?.status === 'PROCESSING') {
     return '订单待支付，请完成补扣后再继续购物';

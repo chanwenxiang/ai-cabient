@@ -58,7 +58,9 @@ function senderKind(raw: string): SupportSenderKind {
   if (['CONSUMER', 'USER', 'CUSTOMER', 'ME', 'SELF', 'BUYER', 'MEMBER'].includes(s)) return 'mine';
   if (['MERCHANT', 'SELLER', 'STORE', 'SHOP', 'VENDOR'].includes(s)) return 'merchant';
   if (
-    ['PLATFORM', 'SYSTEM', 'ADMIN', 'SUPPORT', 'SERVICE', 'CUSTOMER_SERVICE', 'OPERATOR'].includes(s)
+    ['PLATFORM', 'SYSTEM', 'ADMIN', 'SUPPORT', 'SERVICE', 'CUSTOMER_SERVICE', 'OPERATOR'].includes(
+      s
+    )
   )
     return 'platform';
   return 'other';
@@ -227,10 +229,7 @@ export function feedbackUnreadState(
 ): { unread: boolean; latestReplyAt: string } {
   const obj = asRecord(source);
   const replies = extractSupportMessages(obj).filter((m) => m.kind !== 'mine');
-  const latestReplyAt = replies.reduce(
-    (acc, m) => (m.createdAt > acc ? m.createdAt : acc),
-    ''
-  );
+  const latestReplyAt = replies.reduce((acc, m) => (m.createdAt > acc ? m.createdAt : acc), '');
   if (!replies.length) return { unread: false, latestReplyAt };
   if (seenAt && latestReplyAt && seenAt >= latestReplyAt) return { unread: false, latestReplyAt };
   const backendUnread = (obj ? messageUnread(obj) : false) || replies.some((m) => m.unread);
@@ -241,7 +240,9 @@ export function feedbackUnreadState(
  * 客服电话 / 工作时间只认配置下发（consumer.service_phone 等），无配置返回空串，
  * 页面据此不渲染号码、改给意见反馈出路——严禁写死或编造号码。
  */
-export function supportContactFromConfig(cfg: Record<string, string> | null | undefined): SupportContact {
+export function supportContactFromConfig(
+  cfg: Record<string, string> | null | undefined
+): SupportContact {
   const rec = (cfg || {}) as Rec;
   const phone = pickStr(rec, [
     'servicePhone',

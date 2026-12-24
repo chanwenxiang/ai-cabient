@@ -380,7 +380,6 @@ const feePreview = computed(() =>
   )
 );
 
-
 // H53：多商户绑定时的提现商户选择；单商户不渲染选择器、请求也不带 merchantId
 const { me, refresh: refreshMerchantMe } = useMerchantMe();
 const selectedMerchantId = ref('');

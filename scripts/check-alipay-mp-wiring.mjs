@@ -176,7 +176,9 @@ export function checkWiring(sources) {
       );
     }
     if (!/check-mp-scoped-hash\.mjs\s+dist\/build\/mp-alipay/.test(script)) {
-      fail(`${label} 未内嵌 check-mp-scoped-hash（带 dist/build/mp-alipay 路径）：axml/acss 哈希错位无人发现`);
+      fail(
+        `${label} 未内嵌 check-mp-scoped-hash（带 dist/build/mp-alipay 路径）：axml/acss 哈希错位无人发现`
+      );
     }
   }
   const ciYml = sources.ciYml;
@@ -301,7 +303,9 @@ function main() {
     for (const f of failures) console.error(`  - ${f}`);
     process.exit(1);
   }
-  console.log('✅ 支付宝小程序接线门禁通过（登录 / 支付 / 落地页 / 构建注入 / 扫码传参 / CI 编译门）');
+  console.log(
+    '✅ 支付宝小程序接线门禁通过（登录 / 支付 / 落地页 / 构建注入 / 扫码传参 / CI 编译门）'
+  );
 }
 
 // 被测试 import 时不执行主流程

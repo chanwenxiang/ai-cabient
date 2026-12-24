@@ -81,7 +81,7 @@
 import { computed, reactive } from 'vue';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import { isPullOffType as lineIsPullOff } from '@/composables/useReplenishmentDisplay';
-import { showError } from '@/utils/notify'; 
+import { showError } from '@/utils/notify';
 
 type Line = import('@aicabinet/shared-types').OpenApiReplenishmentTaskLineDto;
 type Fn<A extends unknown[], R> = ((...args: A) => R) | undefined;
@@ -156,7 +156,7 @@ function emitQtyInput(line: Line, e: any) {
     resetQtyInput(line);
     showError(`数量无效，已恢复为 ${qtyInputValue(line)}`);
     return;
-  } 
+  }
   // R-13：AFTER_QTY 输入的是补后总数，换算成本次补充量再交给页面封顶。
   const cap = afterModeCap(line);
   if (cap) {
@@ -165,7 +165,7 @@ function emitQtyInput(line: Line, e: any) {
       resetQtyInput(line);
       showError(`补后数量不能少于在架 ${onShelf}，已恢复为 ${qtyInputValue(line)}`);
       return;
-    } 
+    }
     value -= onShelf;
   }
   emit('set-qty', line, value);

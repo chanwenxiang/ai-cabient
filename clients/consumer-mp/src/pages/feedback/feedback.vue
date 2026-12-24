@@ -127,9 +127,7 @@
                   <text v-if="msg.unread" class="unread-badge">未读</text>
                 </view>
                 <text class="reply-body">{{ msg.content }}</text>
-                <text v-if="msg.createdAt" class="reply-time">{{
-                  formatTime(msg.createdAt)
-                }}</text>
+                <text v-if="msg.createdAt" class="reply-time">{{ formatTime(msg.createdAt) }}</text>
               </view>
             </view>
             <!-- 已回复/已处理后满意度评价，一次提交后只读 -->
@@ -263,10 +261,7 @@ function isUnread(item: UserFeedbackDto): boolean {
   return !!unreadIds.value[feedbackKey(item)];
 }
 
-async function submitRating(
-  item: UserFeedbackDto,
-  payload: { rating: number; comment: string }
-) {
+async function submitRating(item: UserFeedbackDto, payload: { rating: number; comment: string }) {
   const id = feedbackKey(item);
   if (!id || ratingSubmittingId.value || existingRating(item)) return;
   ratingSubmittingId.value = id;

@@ -142,7 +142,7 @@ import { softFallback } from '@/utils/soft-fallback';
 
 const profile = ref<MemberProfileDto | null>(null);
 const loading = ref(true);
-const loadError = ref(''); 
+const loadError = ref('');
 const couponCount = ref(0);
 const expireSoonCoupons = ref(0);
 
@@ -195,7 +195,7 @@ function formatYuan(n?: number | null) {
 }
 const spentText = computed(() =>
   profile.value ? formatYuan(Number(profile.value.totalSpent || 0)) : '—'
-); 
+);
 
 onShow(async () => {
   if (!(await ensureConsumerAuth())) {
@@ -213,7 +213,7 @@ let loadSeq = 0;
 async function load() {
   const seq = ++loadSeq;
   if (!profile.value) loading.value = true;
-  loadError.value = ''; 
+  loadError.value = '';
   try {
     /**
      * 🔴 2026-12-10 审查 §7 P3：原先为了算「7 天内到期」这一个数，与档案同批**全量**拉

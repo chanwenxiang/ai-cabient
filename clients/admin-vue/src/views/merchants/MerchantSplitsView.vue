@@ -1814,7 +1814,10 @@ async function toggleFlag(
   if (!canEdit.value) return;
   try {
     // 列表行已脱敏：开关回写前先拉详情，禁止把掩码电话/receiverId 写回。
-    const detail = await api.request<MerchantDto>(AdminEndpoints.merchantDetail(row.merchantId), 'GET');
+    const detail = await api.request<MerchantDto>(
+      AdminEndpoints.merchantDetail(row.merchantId),
+      'GET'
+    );
     await api.request(AdminEndpoints.merchants, 'POST', {
       merchantId: detail.merchantId,
       merchantName: detail.merchantName,

@@ -4,13 +4,25 @@
     <view class="page-body">
       <view class="card">
         <text class="section-title">首次任务清单</text>
-        <text class="section-sub">已完成 {{ progress.done }}/{{ progress.total }} · 完成状态按真实业务记录判定，接口取不到时显示未完成</text>
+        <text class="section-sub"
+          >已完成 {{ progress.done }}/{{ progress.total }} ·
+          完成状态按真实业务记录判定，接口取不到时显示未完成</text
+        >
         <view class="bar-track"><view class="bar-fill" :style="progressStyle" /></view>
         <text v-if="loading" class="meta">正在核对完成状态…</text>
-        <text v-else-if="unknownCount" class="meta warn">有 {{ unknownCount }} 项状态暂时取不到（网络或权限），先按未完成展示，可下拉重试。</text>
+        <text v-else-if="unknownCount" class="meta warn"
+          >有 {{ unknownCount }} 项状态暂时取不到（网络或权限），先按未完成展示，可下拉重试。</text
+        >
       </view>
       <view class="card">
-        <view v-for="t in tasks" :key="t.key" class="task-row" role="button" :aria-label="t.title" @click="goTask(t)">
+        <view
+          v-for="t in tasks"
+          :key="t.key"
+          class="task-row"
+          role="button"
+          :aria-label="t.title"
+          @click="goTask(t)"
+        >
           <view class="check" :class="{ on: t.done }">{{ t.done ? '✓' : '' }}</view>
           <view class="task-main">
             <text class="task-title" :class="{ done: t.done }">{{ t.title }}</text>
@@ -32,16 +44,37 @@
       </view>
       <view class="card">
         <text class="section-title">经营教程入口</text>
-        <view class="link-row" role="button" aria-label="经营分析" @click="go('/pages/business/business')">
-          <text>经营分析：看毛利、畅销慢销与 AI 洞察</text><text class="app-link-chevron">进入</text>
+        <view
+          class="link-row"
+          role="button"
+          aria-label="经营分析"
+          @click="go('/pages/business/business')"
+        >
+          <text>经营分析：看毛利、畅销慢销与 AI 洞察</text
+          ><text class="app-link-chevron">进入</text>
         </view>
-        <view class="link-row" role="button" aria-label="柜间对比" @click="go('/pages/cabinet-compare/cabinet-compare')">
+        <view
+          class="link-row"
+          role="button"
+          aria-label="柜间对比"
+          @click="go('/pages/cabinet-compare/cabinet-compare')"
+        >
           <text>柜间对比：多柜收入/毛利/订单排名</text><text class="app-link-chevron">进入</text>
         </view>
-        <view class="link-row" role="button" aria-label="点位定价" @click="go('/pages/pricing/pricing')">
+        <view
+          class="link-row"
+          role="button"
+          aria-label="点位定价"
+          @click="go('/pages/pricing/pricing')"
+        >
           <text>点位定价：成本、毛利率与改价预览</text><text class="app-link-chevron">进入</text>
         </view>
-        <view class="link-row" role="button" aria-label="通知公告" @click="go('/pages/announcements/announcements')">
+        <view
+          class="link-row"
+          role="button"
+          aria-label="通知公告"
+          @click="go('/pages/announcements/announcements')"
+        >
           <text>通知公告：平台维护与规则通知</text><text class="app-link-chevron">进入</text>
         </view>
       </view>

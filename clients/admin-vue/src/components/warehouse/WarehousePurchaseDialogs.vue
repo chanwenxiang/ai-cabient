@@ -8,7 +8,10 @@
   >
     <el-form v-loading="dialogBootLoading" label-width="auto">
       <div class="form-grid">
-        <el-form-item label="供应商（必选）" :class="{ 'field-invalid': purchaseFieldErrors.supplierId }">
+        <el-form-item
+          label="供应商（必选）"
+          :class="{ 'field-invalid': purchaseFieldErrors.supplierId }"
+        >
           <el-select
             v-model="purchaseForm.supplierId"
             filterable

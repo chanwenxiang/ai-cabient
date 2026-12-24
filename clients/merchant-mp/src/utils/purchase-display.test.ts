@@ -10,7 +10,7 @@ import {
   satellitePurchaseStatusLabel,
   satellitePurchaseSubmitHint,
   satelliteReceiveHint
-} from './purchase-display'; 
+} from './purchase-display';
 
 describe('purchase-display', () => {
   it('maps purchase status to Chinese without hash prefix', () => {
@@ -113,9 +113,9 @@ describe('purchase-display', () => {
   });
 
   it('禁用按钮给缺项原因（2026-12-24 体验审查）', () => {
-    expect(
-      satellitePurchaseSubmitHint({ warehouseId: '', supplierId: '', lines: [] })
-    ).toContain('选择仓库');
+    expect(satellitePurchaseSubmitHint({ warehouseId: '', supplierId: '', lines: [] })).toContain(
+      '选择仓库'
+    );
     expect(
       satellitePurchaseSubmitHint({
         warehouseId: 'WH-1',
@@ -130,4 +130,4 @@ describe('purchase-display', () => {
       satelliteReceiveHint([{ batchNo: 'B1', expiryDate: '2027-01-01', receivedQty: 1 }])
     ).toBe('');
   });
-}); 
+});

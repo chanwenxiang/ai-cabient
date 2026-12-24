@@ -27,13 +27,22 @@
       </view>
       <!-- 第六轮路B：AI洞察从帮助弹窗提到经营页顶部显眼入口（摘要直出，点开看依据全文）；柜间对比同排入口 -->
       <view class="card insight-entry">
-        <view class="insight-entry-main" role="button" aria-label="AI经营洞察" @click="explainInsight">
+        <view
+          class="insight-entry-main"
+          role="button"
+          aria-label="AI经营洞察"
+          @click="explainInsight"
+        >
           <text class="insight-entry-title">AI 经营洞察</text>
           <text class="insight-entry-desc">{{ insightSummary }}</text>
         </view>
         <view class="insight-entry-actions">
-          <text class="aux-link" role="button" aria-label="查看洞察依据" @click="explainInsight">看依据</text>
-          <text class="aux-link" role="button" aria-label="柜间对比" @click="goCabinetCompare">柜间对比</text>
+          <text class="aux-link" role="button" aria-label="查看洞察依据" @click="explainInsight"
+            >看依据</text
+          >
+          <text class="aux-link" role="button" aria-label="柜间对比" @click="goCabinetCompare"
+            >柜间对比</text
+          >
         </view>
       </view>
       <view v-if="loading && !analytics.topSkus?.length" class="state">正在汇总经营数据…</view>
@@ -127,7 +136,9 @@
               <text class="bridge-label" :class="{ total: line.total }">{{ line.label }}</text>
               <text v-if="line.note" class="bridge-note">{{ line.note }}</text>
             </view>
-            <text class="bridge-amount" :class="{ total: line.total }">{{ money(line.cents) }}</text>
+            <text class="bridge-amount" :class="{ total: line.total }">{{
+              money(line.cents)
+            }}</text>
           </view>
           <text v-for="note in profitNotes" :key="note" class="bridge-foot">{{ note }}</text>
         </view>
@@ -167,15 +178,43 @@
           </view>
           <!-- 第六轮路B：畅销/慢销榜 + 毛利维度排序（毛利额/毛利率）；慢销源=AI洞察全量在架商品（含0销量） -->
           <view class="chart-metrics rank-metrics">
-            <text class="aux-link" :class="{ active: rankMode === 'hot' }" role="button" aria-label="畅销榜" @click="rankMode = 'hot'">畅销榜</text>
-            <text class="aux-link" :class="{ active: rankMode === 'slow' }" role="button" aria-label="慢销榜" @click="rankMode = 'slow'">慢销榜</text>
+            <text
+              class="aux-link"
+              :class="{ active: rankMode === 'hot' }"
+              role="button"
+              aria-label="畅销榜"
+              @click="rankMode = 'hot'"
+              >畅销榜</text
+            >
+            <text
+              class="aux-link"
+              :class="{ active: rankMode === 'slow' }"
+              role="button"
+              aria-label="慢销榜"
+              @click="rankMode = 'slow'"
+              >慢销榜</text
+            >
           </view>
           <view v-if="rankMode === 'hot'" class="chart-metrics rank-metrics">
-            <text v-for="o in rankSortOptions" :key="o.value" class="aux-link" :class="{ active: rankSort === o.value }" role="button" :aria-label="o.label" @click="rankSort = o.value">{{ o.label }}</text>
+            <text
+              v-for="o in rankSortOptions"
+              :key="o.value"
+              class="aux-link"
+              :class="{ active: rankSort === o.value }"
+              role="button"
+              :aria-label="o.label"
+              @click="rankSort = o.value"
+              >{{ o.label }}</text
+            >
           </view>
           <view v-for="sku in rankRows" :key="sku.skuId" class="sku-row">
             <view class="sku-main">
-              <text class="sku-name">{{ skuTitleWithQty(sku.skuName, sku.qtySold) }}<text v-if="rankTag(sku)" class="rank-tag" :class="rankTagClass(sku)">{{ rankTag(sku) }}</text></text>
+              <text class="sku-name"
+                >{{ skuTitleWithQty(sku.skuName, sku.qtySold)
+                }}<text v-if="rankTag(sku)" class="rank-tag" :class="rankTagClass(sku)">{{
+                  rankTag(sku)
+                }}</text></text
+              >
               <text class="sku-rec"
                 >毛利 {{ money(sku.grossMarginCents) }} · 毛利率 {{ skuMarginRate(sku) }} · 件均
                 {{ money(skuUnitPrice(sku)) }}{{ sku.coverText ? ` · ${sku.coverText}` : '' }}</text
@@ -185,7 +224,11 @@
               <text class="sku-money">{{ money(sku.revenueCents) }}</text>
             </view>
           </view>
-          <empty-state v-if="!rankRows.length" compact :title="rankMode === 'slow' ? '暂无慢销数据（AI洞察未返回）' : '本柜该区间暂无成交记录'" />
+          <empty-state
+            v-if="!rankRows.length"
+            compact
+            :title="rankMode === 'slow' ? '暂无慢销数据（AI洞察未返回）' : '本柜该区间暂无成交记录'"
+          />
         </view>
         <view v-if="insightRows.length" class="card">
           <view class="section-head">
@@ -199,7 +242,8 @@
             <text class="sku-name">{{ p.skuName }}</text>
             <text class="meta"
               >{{ performanceLabel(p.performanceLevel) }} · 卖 {{ p.qtySold }} 件 · 毛利
-              {{ money(p.grossMarginCents) }} · 库存 {{ p.currentStock }}{{ p.daysOfCover != null ? ` · 覆盖 ${Math.round(p.daysOfCover)} 天` : '' }}</text
+              {{ money(p.grossMarginCents) }} · 库存 {{ p.currentStock
+              }}{{ p.daysOfCover != null ? ` · 覆盖 ${Math.round(p.daysOfCover)} 天` : '' }}</text
             >
             <text v-if="p.recommendation" class="meta">{{ p.recommendation }}</text>
           </view>
@@ -506,7 +550,11 @@ function rankTag(sku: RankDisplayRow) {
 }
 function rankTagClass(sku: RankDisplayRow) {
   const tag = rankTag(sku);
-  return tag === '亏本' || tag === '无销量' ? 'tag-danger' : tag === '低毛利' ? 'tag-warn' : 'tag-good';
+  return tag === '亏本' || tag === '无销量'
+    ? 'tag-danger'
+    : tag === '低毛利'
+      ? 'tag-warn'
+      : 'tag-good';
 }
 function goCabinetCompare() {
   uni.navigateTo({ url: `/pages/cabinet-compare/cabinet-compare?days=${days.value}` });

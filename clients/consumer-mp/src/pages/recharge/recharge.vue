@@ -15,7 +15,8 @@
           开门还差 {{ fmtMoney(intentShortfallCents) }}。{{ RECHARGE_UNAVAILABLE_HINT }}
         </text>
         <text v-else-if="intentShortfallCents > 0">
-          开门还差 {{ fmtMoney(intentShortfallCents) }}，已为你选好充值金额；充值成功后自动继续开门。
+          开门还差
+          {{ fmtMoney(intentShortfallCents) }}，已为你选好充值金额；充值成功后自动继续开门。
         </text>
         <text v-else>可用余额已达到开门门槛，可直接继续开门。</text>
         <app-button
@@ -223,8 +224,7 @@
         <text class="refund-title">申请退余额</text>
         <!-- #ifdef MP-ALIPAY -->
         <text class="refund-hint"
-          >仅可退回仍对应支付宝充值的可用余额；审核通过后原路退回，一般 1–7
-          个工作日到账。</text
+          >仅可退回仍对应支付宝充值的可用余额；审核通过后原路退回，一般 1–7 个工作日到账。</text
         >
         <!-- #endif -->
         <!-- #ifndef MP-ALIPAY -->
