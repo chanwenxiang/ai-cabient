@@ -1,5 +1,6 @@
 -- COMPETITOR_REF: CB-108
--- MIGRATION_KIND: feature + backfill（第五轮审查路A：全局刹车+活动门禁+短信配额+录像清理）
+-- MIGRATION_KIND: backfill
+-- 种类说明：feature + backfill（第五轮审查路A：全局刹车+活动门禁+短信配额+录像清理）（含存量回填/配置写入，按 backfill 显式声明）
 -- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24：全局停售默认关、活动日折扣熔断默认 ¥5000/活动/日、
 --           短信全局日配额默认 10000/IP 小时 20/IP 日 50、识别图清理默认关）

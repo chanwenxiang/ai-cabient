@@ -1,4 +1,5 @@
--- MIGRATION_KIND: schema（支付分完结对账 + 服务商模式分账指令骨架）
+-- MIGRATION_KIND: backfill
+-- 种类说明：schema（支付分完结对账 + 服务商模式分账指令骨架）（含存量回填/配置写入，按 backfill 显式声明）
 -- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 第三轮P0：完结超时落UNKNOWN查单补偿；货属商户、平台供柜收费，
 --   资金模式改微信支付服务商+特约商户，开关默认关、关时现行账本模式不变）

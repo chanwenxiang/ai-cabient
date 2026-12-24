@@ -1,4 +1,5 @@
--- MIGRATION_KIND: schema
+-- MIGRATION_KIND: backfill
+-- 种类说明：schema（含存量回填/配置写入，按 backfill 显式声明）
 -- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 商户治理拍板：退款/免单责任方 + 大额调账冻结待审 + 团队治理；存量默认 MERCHANT 零行为变化）
 -- LOCK_RISK: low（ADD COLUMN 带常量默认值 PG11+ 不重写表；wallet_ledger.ref_id VARCHAR(64)->(128) 为扩宽不重写；新表/索引小表；审批定义种子 ON CONFLICT DO NOTHING）

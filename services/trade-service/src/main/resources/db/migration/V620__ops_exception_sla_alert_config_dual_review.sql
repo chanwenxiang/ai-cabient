@@ -1,4 +1,5 @@
--- MIGRATION_KIND: feature（第五轮审查 路B：异常卡告警/SLA + 危险配置双人复核 + 脱敏）
+-- MIGRATION_KIND: backfill
+-- 种类说明：feature（第五轮审查 路B：异常卡告警/SLA + 危险配置双人复核 + 脱敏）（含存量回填/配置写入，按 backfill 显式声明）
 -- MIGRATION_REVIEWED: yes（2026-12-24 路B 拍板范围；指标口径为纯查询/代码修正，无 schema）
 -- LOCK_RISK: low（ops_exception 加带默认值/可空列，PG 11+ 仅改元数据；新建小表 system_config_change_request）
 -- ROLLBACK: 可逆——DROP 新增列与 system_config_change_request 表；已升级 severity 不回滚（处置事实）

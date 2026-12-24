@@ -1,4 +1,5 @@
--- MIGRATION_KIND: schema
+-- MIGRATION_KIND: backfill
+-- 种类说明：schema（含存量回填/配置写入，按 backfill 显式声明）
 -- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（供应商证照+SKU溯源+召回通知；仅新增可空列/索引/模板种子，存量供应商给30天宽限）
 -- LOCK_RISK: high（本批无生产数据，热表非并发 CREATE INDEX 在测试服停机窗口执行；ADD COLUMN 可空不重写表；索引普通 CREATE INDEX，表量小可接受；存量 UPDATE 一次）

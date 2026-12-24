@@ -1,5 +1,6 @@
 -- COMPETITOR_REF: CB-077,CB-102
--- MIGRATION_KIND: feature（第六轮路A：离线/停售告警必达台账 + 短信兜底配置 + 滞销阈值）
+-- MIGRATION_KIND: backfill
+-- 种类说明：feature（第六轮路A：离线/停售告警必达台账 + 短信兜底配置 + 滞销阈值）（含存量回填/配置写入，按 backfill 显式声明）
 -- MIGRATION_REVIEWED: yes（2026-12-24：边沿标记改发送成功后落、失败 PENDING 补报；
 --           未确认 45 分钟短信兜底（钳制 30..60）、每事件上限 2 轮/间隔 120 分钟、
 --           复用短信全局日配额；商户确认后停兜底；滞销覆盖阈值默认 30 天）

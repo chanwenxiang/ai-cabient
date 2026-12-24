@@ -1,4 +1,5 @@
--- MIGRATION_KIND: feature + backfill（第四轮审查 C1/C3/C4 钱与配置路）
+-- MIGRATION_KIND: backfill
+-- 种类说明：feature + backfill（第四轮审查 C1/C3/C4 钱与配置路）（含存量回填/配置写入，按 backfill 显式声明）
 -- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24：危险配置存量值 fail-closed 回落 0；订单行新增临期折扣留痕列）
 -- LOCK_RISK: low（cabinet_order_line 加带默认值的列，PG 11+ 仅改元数据；system_config 条件更新至多 3 行）

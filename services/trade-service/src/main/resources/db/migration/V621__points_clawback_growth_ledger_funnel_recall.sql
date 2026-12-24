@@ -1,4 +1,5 @@
--- MIGRATION_KIND: schema（积分待扣/兑换批次溯源/增长成本台账/召回对照组骨架）
+-- MIGRATION_KIND: backfill
+-- 种类说明：schema（积分待扣/兑换批次溯源/增长成本台账/召回对照组骨架）（含存量回填/配置写入，按 backfill 显式声明）
 -- MIGRATION_REVIEWED: yes（2026-12-24 第五轮路C拍板：积分封堵负债+增长台账+漏斗召回骨架）
 -- LOCK_RISK: low（既有表加可空/常量默认值列；新表新建；user_coupon status CHECK 若存在则重建含 FROZEN，
 --             需短暂 ACCESS EXCLUSIVE 于 user_coupon 业务小表）

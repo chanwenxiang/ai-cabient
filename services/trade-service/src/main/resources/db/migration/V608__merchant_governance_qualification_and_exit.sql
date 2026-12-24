@@ -1,4 +1,5 @@
--- MIGRATION_KIND: schema+data
+-- MIGRATION_KIND: backfill
+-- 种类说明：schema+data（含存量回填/配置写入，按 backfill 显式声明）
 -- NUMBERING: 原 V604 与 device_lifecycle/invoice 两份撞号，2026-12-24 收口改 V608（V604 留给 device_lifecycle_task_due_recall）
 -- MIGRATION_REVIEWED: yes（2026-12-24 业务审查第二轮拍板：商户退出四步清算 + 入驻资质审核状态机）
 -- LOCK_RISK: low（ADD COLUMN 带常量默认值，PG 11+ 只改元数据；存量 UPDATE 为全表小表更新；新表为空表建索引）

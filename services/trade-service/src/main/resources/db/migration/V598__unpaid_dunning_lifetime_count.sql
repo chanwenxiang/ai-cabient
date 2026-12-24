@@ -1,4 +1,5 @@
--- MIGRATION_KIND: schema
+-- MIGRATION_KIND: backfill
+-- 种类说明：schema（含存量回填/配置写入，按 backfill 显式声明）
 -- ROLLING_COMPAT: breaking（本批迁移尚无生产数据，测试服可停机窗口执行；迁移前停旧副本/停写，回滚方案见 ROLLBACK）
 -- MIGRATION_REVIEWED: yes（2026-12-24 业务规则落码：欠款还清改衰减 1 档，新增历史累计列）
 -- LOCK_RISK: low（ADD COLUMN 带默认值，PG 快速加列；回填 UPDATE 仅 unpaid_dunning_record 小表）
