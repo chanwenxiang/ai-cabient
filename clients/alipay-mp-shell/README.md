@@ -29,5 +29,7 @@
 - 服务电话 4000182992（官方会拨测，需可接通并确认商户名）
 - `mini.project.json` 的 `setting.urlCheck:false` 是**开发期默认**（CODE_REVIEW_2026-12 §05#42 复核结论）：
   该文件是源文件（非构建产物），`urlCheck:false` 供支付宝开发者工具连本地后端调试用；本壳当前为静态
-  占位页（无网络请求面）。注意支付宝侧**没有**微信端 `inject-miniapp-env.mjs` + `check-mp-release-bundle`
-  那样的「发布包 urlCheck 必须 true」门禁——若后续接入真实接口，上线前需人工确认域名校验已开启。
+  占位页（无网络请求面）。发布面已有机器门禁（均在 `pnpm check:audit-gates` 链内、CI 执行）：
+  `check:alipay-shell-gate`（+负向验证）钉内容红线（微信字样/网络调用/凭证不落仓/占位文案），
+  `check:alipay-shell-hygiene` 钉结构完整与「一旦出现网络请求面，`urlCheck` 必须为 true」
+  ——后续接入真实接口时若未开启域名校验，门禁会直接判红，不再靠人工确认。

@@ -134,6 +134,28 @@ class DoorEventDeduplicatorTest {
                 "窗口内名额全部过期后键必须被清掉");
     }
 
+    /**
+     * 批次A：Redis 正常时 mark 双写本地表，原先只有故障路径 localSeen 才淘汰 → 只增不减。
+     * mark 必须机会式清掉过期键（反射预置 300 条已过期记录驱动，不真等 60s）。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void mark_evictsExpiredLocalEntries() throws Exception {
+        DoorEventDeduplicator deduplicator = new DoorEventDeduplicator();
+        var recentField = DoorEventDeduplicator.class.getDeclaredField("recent");
+        recentField.setAccessible(true);
+        Map<String, Long> recent = (Map<String, Long>) recentField.get(deduplicator);
+        long expiredAt = System.currentTimeMillis() - 61_000;
+        for (int i = 0; i < 300; i++) {
+            recent.put("stale-" + i, expiredAt);
+        }
+
+        deduplicator.mark("S-FRESH", "OPEN", "seq:1");
+
+        assertEquals(1, recent.size(), "过期键应被 mark 触发的淘汰清掉，只剩刚写入的一条");
+        assertTrue(deduplicator.seen("S-FRESH", "OPEN", "seq:1"));
+    }
+
     /** §04#18：in-flight 抢占是原子的——在途期间同事件的第二份投递必须抢不到。 */
     @Test
     void tryClaimForward_isExclusiveWhileInFlight() {

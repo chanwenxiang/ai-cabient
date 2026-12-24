@@ -123,6 +123,30 @@ class PromotionPricingServiceTest {
     }
 
     @Test
+    @DisplayName("活动总单数配置损坏：fail-closed 不生效，不得读成不限（批次A快赢）")
+    void totalOrderLimit_malformedConfig_failsClosed() {
+        // 非法 JSON
+        candidates(activity(15, "SKU_REDUCE", 100, null, null, 0, "{totalOrderLimit:2"));
+        assertTrue(service.resolveUnitPrice(10001L, DEVICE, SKU, 1000).isEmpty(),
+                "rule_config 解析失败时活动不得生效（旧实现 fail-open 按不限优惠）");
+        // totalOrderLimit 非整数（字符串）
+        candidates(activity(16, "SKU_REDUCE", 100, null, null, 0, "{\"totalOrderLimit\":\"2\"}"));
+        assertTrue(service.resolveUnitPrice(10001L, DEVICE, SKU, 1000).isEmpty(),
+                "totalOrderLimit 非整数时活动不得生效");
+        // totalOrderLimit 小数
+        candidates(activity(17, "SKU_REDUCE", 100, null, null, 0, "{\"totalOrderLimit\":1.5}"));
+        assertTrue(service.resolveUnitPrice(10001L, DEVICE, SKU, 1000).isEmpty(),
+                "totalOrderLimit 为小数时活动不得生效");
+    }
+
+    @Test
+    @DisplayName("活动总单数缺失/null：仍为不限，活动正常生效")
+    void totalOrderLimit_absentOrNull_unlimited() {
+        candidates(activity(18, "SKU_REDUCE", 100, null, null, 0, "{\"totalOrderLimit\":null}"));
+        assertEquals(900, service.resolveUnitPrice(10001L, DEVICE, SKU, 1000).orElseThrow().unitPriceCents());
+    }
+
+    @Test
     @DisplayName("多个活动命中：取优惠更大的")
     void multipleActivities_pickBest() {
         candidates(

@@ -202,11 +202,17 @@ export class ApiClient {
         const token = this.getToken();
         if (token)
             headers.Authorization = `Bearer ${token}`;
+        // 批次A（2026-12-24 审查）：刷新必须带与普通请求相同的超时。旧写法无 signal，
+        // 刷新端点挂起时 refreshPromise 单飞永不落定，所有撞 401 的请求一起悬挂
+        // （后台整页假死）；超时中止后落入下方 catch 按 transient 处理，保会话可重试。
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), this.timeoutMs);
         try {
             const res = await this.fetchImpl(`${this.baseUrl}${API_PREFIX}/auth/refresh`, {
                 method: 'POST',
                 headers,
-                credentials: 'same-origin'
+                credentials: 'same-origin',
+                signal: controller.signal
             });
             if (res.status === 200) {
                 const body = (await res.json().catch(() => ({})));
@@ -227,6 +233,9 @@ export class ApiClient {
         catch {
             // 网络层失败/超时 = 瞬态，会话保留
             return { kind: 'transient' };
+        }
+        finally {
+            clearTimeout(timer);
         }
     }
     /** 兼容包装：true 仅当刷新成功；瞬态失败同样返回 false，但不清会话（见 refreshWithOutcome）。 */

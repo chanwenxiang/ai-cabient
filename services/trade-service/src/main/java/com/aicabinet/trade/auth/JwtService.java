@@ -294,7 +294,10 @@ public class JwtService {
     }
 
     private Claims parseClaims(String token) {
+        // GHSA-j78m-9g88-c867 缓解：本项目只签发/校验 HMAC 签名 JWS，从不用 JWE/压缩；
+        // 清空 zip 算法集禁用解压，带 zip 头的 token 在解压前即被拒，堵无界解压内存耗尽。
         return Jwts.parser()
+                .zip().clear().and()
                 .verifyWith(key)
                 .build()
                 .parseSignedClaims(token)

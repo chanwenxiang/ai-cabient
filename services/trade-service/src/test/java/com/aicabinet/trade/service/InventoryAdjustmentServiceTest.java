@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -313,5 +314,45 @@ class InventoryAdjustmentServiceTest {
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         verify(inventoryLotService, never()).addRestock(anyString(), anyString(), any());
         assertEquals(InventoryAdjustmentService.STATUS_PENDING, row.getStatus());
+    }
+
+    // ===== 批次A快赢：手工调库负数目标 / refId 防碰撞 =====
+
+    @Test
+    void applyManualTargetQuantity_negativeTarget_rejectsBeforeTouchingStock() {
+        InventoryAdjustmentService adjustment = org.mockito.Mockito.mock(InventoryAdjustmentService.class);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () ->
+                InventoryAdjustmentService.applyManualTargetQuantity(DEV, SKU, -3,
+                        InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY, 1L, "MANUAL-",
+                        adjustment, inventoryLotService, inventoryRepository));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(inventoryLotService, never()).pullOff(anyString(), anyString(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any(), anyString());
+        verify(adjustment, never()).requestGains(anyString(), anyString(), any(),
+                any(), any(), any(), any());
+    }
+
+    @Test
+    void applyManualTargetQuantity_refIdCarriesSkuAndDoesNotCollide() {
+        InventoryAdjustmentService adjustment = org.mockito.Mockito.mock(InventoryAdjustmentService.class);
+        when(inventoryRepository.findById(any())).thenReturn(Optional.empty());
+        when(adjustment.requestGains(anyString(), anyString(), any(), any(), any(), anyString(), any()))
+                .thenReturn(new InventoryAdjustmentService.GainRequestResult("IA-X", List.of()));
+
+        for (int i = 0; i < 2; i++) {
+            InventoryAdjustmentService.applyManualTargetQuantity(DEV, SKU, 5,
+                    InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY, 1L, "MANUAL-",
+                    adjustment, inventoryLotService, inventoryRepository);
+        }
+
+        var refCaptor = ArgumentCaptor.forClass(String.class);
+        verify(adjustment, times(2)).requestGains(eq(DEV),
+                eq(InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY), eq(1L),
+                anyString(), org.mockito.ArgumentMatchers.isNull(), refCaptor.capture(), any());
+        List<String> refIds = refCaptor.getAllValues();
+        assertTrue(refIds.get(0).contains("-" + SKU + "-"), refIds.get(0));
+        assertNotEquals(refIds.get(0), refIds.get(1), "同毫秒两次调库 refId 不得相同");
     }
 }

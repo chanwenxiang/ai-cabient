@@ -336,7 +336,75 @@ const WAIVED = new Set([
   //    · 若升级到 Boot 4.0.10+/4.1.3+ → 删除本豁免并复验。
   //    2026-12-23 风险接受。
   'GHSA-qrf8-rpgm-gx6r',
-  'CVE-2026-59414'
+  'CVE-2026-59414',
+
+  // GHSA-cqhh-73qg-8434 / CVE-2026-59313：Spring MVC 函数式端点 SSE 流损坏。2026-12-24 CI OSV 新命中。
+  // ① 不可利用依据：触发需函数式 Web 框架（RouterFunction/ServerResponse）+ SSE 流响应；本项目为注解式
+  //    @ResponseBody REST + 静态资源转发，无 SSE（SseEmitter/text/event-stream 零命中，见上方
+  //    GHSA-j9f9-w8pj-32f8 豁免 2026-10-08 实测），无函数式端点代码路径。
+  // ② 是否临时：否。6.2 线 last_affected=6.2.19 无 OSS fixed，唯一开源修复 7.0.9（Boot 4 线）；
+  //    与上方 Framework 6.2 EOL 族同一决策（不订阅、不为单条不可达 CVE 强升 Boot 4），长期风险接受。
+  // ③ 跟进：引入 SSE 或函数式端点前必须先处置/撤豁免；升 Boot 4.x（Framework 7.0.9+）时删除本豁免复验。
+  //    2026-12-24 风险接受。
+  'GHSA-cqhh-73qg-8434',
+  'CVE-2026-59313',
+
+  // GHSA-96vf-qc2m-7q49 / CVE-2026-59282：Spring 数据绑定无界列表增长 DoS（spring-beans）。2026-12-24 CI OSV 新命中。
+  // ① 不可利用依据：触发需用 Spring 数据绑定把用户供给的属性路径应用到目标对象（@ModelAttribute 表单绑定 /
+  //    WebDataBinder / BeanWrapper 直绑）；本项目全部对外接口为 @ResponseBody JSON（Jackson 反序列化 DTO），
+  //    不走表单数据绑定（2026-12-24 核查：GitHub 代码搜索 @ModelAttribute/WebDataBinder/BeanWrapper 零命中，
+  //    该索引 incomplete_results=true 故仅作旁证；结构性依据为上方多条豁免已实测的纯 REST 架构）。
+  // ② 是否临时：否。6.2 线 last_affected=6.2.19 无 OSS fixed，唯一开源修复 7.0.9（Boot 4 线）；
+  //    与上方 Framework 6.2 EOL 族同一决策，长期风险接受。
+  // ③ 跟进：引入 @ModelAttribute 表单绑定/WebDataBinder/BeanWrapper 处理用户输入前必须先处置/撤豁免并做
+  //    全仓 grep 复核；升 Boot 4.x（Framework 7.0.9+）时删除本豁免复验。2026-12-24 风险接受。
+  'GHSA-96vf-qc2m-7q49',
+  'CVE-2026-59282',
+
+  // GHSA-5jp2-w3vg-5w3x / CVE-2026-47863：Reactor Core Flux.bufferTimeout fair-backpressure 竞态致管道永久挂起。
+  // 2026-12-24 CI OSV 新命中。
+  // ① 不可利用依据：触发需业务代码使用 Flux.bufferTimeout 且开启 fairBackpressure；本项目 reactor-core 仅为
+  //    传递字节码依赖（见上方 GHSA-53cv-4frm-9p27 豁免：无 spring-webflux/Jetty 适配器，HTTP 出站走
+  //    RestClient 同步栈），无 Reactor 响应式业务代码路径，更无 bufferTimeout 调用面。
+  // ② 是否临时：是（相对）。3.7 线 last_affected=3.7.19，修复在 3.8.7；当前 reactor 版本由 Boot 3.5 BOM
+  //    管理，单独抬 3.8.x 跨 Boot 管理线有兼容风险，故先豁免，待 Boot 升级或 BOM 抬版时自然消除。
+  // ③ 跟进：引入 WebFlux/Reactor 响应式代码（尤其 bufferTimeout）前必须先抬 reactor-core 到 3.8.7+ 并撤豁免；
+  //    升 Boot 4.x 时删除本豁免复验。2026-12-24 风险接受。
+  'GHSA-5jp2-w3vg-5w3x',
+  'CVE-2026-47863',
+
+  // GHSA-p9xf-3946-vr35 / CVE-2026-47857：Reactor Core Flux.windowTimeout fair-backpressure 索引回绕致流永久挂起。
+  // 2026-12-24 CI OSV 新命中。
+  // ① 不可利用依据：同上一条——触发需 Flux.windowTimeout + fairBackpressure 业务代码；本项目无 Reactor
+  //    响应式业务代码路径（reactor-core 仅传递依赖，同步 RestClient 栈）。
+  // ② 是否临时：是（相对）。3.7 线 last_affected=3.7.19，修复在 3.8.7；同上一条，待 Boot/BOM 抬版消除。
+  // ③ 跟进：引入 windowTimeout 等 Reactor 操作符前先抬 reactor-core 到 3.8.7+ 并撤豁免；升 Boot 4.x 时
+  //    删除本豁免复验。2026-12-24 风险接受。
+  'GHSA-p9xf-3946-vr35',
+  'CVE-2026-47857',
+
+  // GHSA-7xcv-9qfj-9q57 / GHSA-ppj6-m59w-vr92：Kafka Broker 侧协议解析无界分配 OOM DoS
+  // （kafka-clients 3.9.2）。2026-12-24 CI OSV 新命中。
+  // ① 不可利用依据：触发面在 Broker 接受连接/解析请求路径；本项目只以客户端身份用
+  //    spring-kafka 做生产/消费（KafkaEnableConfig 仅 @EnableKafka 监听容器，通知异步消费），
+  //    不运行 Kafka Broker、不暴露 Broker 协议端口，kafka-clients 仅为客户端 jar。
+  // ② 是否临时：是。修复仅在 4.2.2/4.3.2，3.9 线无修复版；kafka-clients 版本由 Boot 3.5 BOM
+  //    管理，单独跨大版本抬 4.x 与 spring-kafka 兼容风险大于收益，待 Boot/BOM 抬版消除。
+  // ③ 跟进：若自建/内嵌 Broker 或升 Boot 带 kafka-clients 4.2.2+，删除本豁免复验。
+  //    2026-12-24 风险接受。
+  'GHSA-7xcv-9qfj-9q57',
+  'GHSA-ppj6-m59w-vr92',
+
+  // GHSA-j78m-9g88-c867 / CVE-2026-142242：JJWT JWE 无界解压内存耗尽（jjwt-impl）。
+  // 2026-12-24 CI OSV 新命中，无修复版（≤0.13.0 全受影响）。
+  // ① 不可利用依据 + 缓解已落码：本项目 JWT 只用 HMAC 签名 JWS（JwtService signWith/parseSignedClaims），
+  //    从不用 JWE/压缩；已升 jjwt 0.12.5→0.12.7 并在 parser 处 zip().clear() 禁用解压，
+  //    带 zip 头的 token 在解压前即被拒。
+  // ② 是否临时：是。待 JJWT 发布修复版后升版并删除本豁免（zip().clear() 保留无害）。
+  // ③ 跟进：引入 JWE/压缩 token 前必须先确认修复版已升；JJWT 出修复版时升版撤豁免复验。
+  //    2026-12-24 风险接受（缓解已落码）。
+  'GHSA-j78m-9g88-c867',
+  'CVE-2026-142242'
 ]);
 for (let i = 0; i < packages.length; i++) {
   const vulns = data.results?.[i]?.vulns || [];

@@ -37,7 +37,7 @@ import java.util.concurrent.CountDownLatch;
  * <ul>
  *   <li>{@code JIANGYI_GATEWAY_BASE} — gateway 基址，默认 {@code http://localhost:18084}
  *       （compose 端口；联调期填穿透域名 https://xxx）</li>
- *   <li>{@code JIANGYI_DEVICE_SN} — 设备 SN，默认 {@code 2b26552554fb7bf9}（测试柜工控机）</li>
+ *   <li>{@code JIANGYI_DEVICE_SN} — 设备 SN（必填，无默认值；禁止把真实柜机 SN 写进源码）</li>
  *   <li>{@code JIANGYI_SIM_CLASS_ID} — 模拟识别 classId，默认 {@code 1}</li>
  *   <li>{@code JIANGYI_SIM_QTY} — 模拟数量，默认 {@code 1}</li>
  *   <li>{@code JIANGYI_SIM_SHOPPING_MS} — 拉门到识别上报的间隔，默认 {@code 3000}</li>
@@ -85,7 +85,11 @@ public class JiangyiDeviceSimulator implements WebSocket.Listener {
 
     public static void main(String[] args) throws Exception {
         String base = env("JIANGYI_GATEWAY_BASE", "http://localhost:18084");
-        String deviceSn = env("JIANGYI_DEVICE_SN", "2b26552554fb7bf9");
+        String deviceSn = env("JIANGYI_DEVICE_SN", "");
+        if (deviceSn.isBlank()) {
+            throw new IllegalStateException(
+                    "缺少 JIANGYI_DEVICE_SN：请通过环境变量传入测试柜 SN，源码不再内置默认 SN");
+        }
         int classId = Integer.parseInt(env("JIANGYI_SIM_CLASS_ID", "1"));
         int qty = Integer.parseInt(env("JIANGYI_SIM_QTY", "1"));
         long shoppingMs = Long.parseLong(env("JIANGYI_SIM_SHOPPING_MS", "3000"));

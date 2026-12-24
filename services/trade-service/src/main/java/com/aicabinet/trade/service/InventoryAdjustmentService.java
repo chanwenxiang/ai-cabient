@@ -95,6 +95,12 @@ public class InventoryAdjustmentService {
         if (dev.isEmpty() || sku.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "deviceId/skuId 必填");
         }
+        // 批次A快赢：负数目标此前无校验，会走负向分支按 current-(-n) 超量 pullOff 报损；
+        // 与 requestGains 的 countedQuantity<0 拒绝口径对齐，在读库存/动账前直接 400。
+        if (targetQuantity != null && targetQuantity < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "目标数量不能为负：" + sku);
+        }
         DeviceSkuInventoryId id = new DeviceSkuInventoryId(dev, sku);
         DeviceSkuInventory inv = inventoryRepository.findById(id).orElse(null);
         int current = lotService.hasLotForSku(dev, sku)
@@ -103,7 +109,10 @@ public class InventoryAdjustmentService {
         if (targetQuantity == null || targetQuantity == current) {
             return new ManualTargetResult(current, current, inv, null);
         }
-        String refId = refPrefix + dev + "-" + System.currentTimeMillis();
+        // 批次A快赢：旧 refId 只有 refPrefix+dev+毫秒——同设备同毫秒调不同 SKU（或并发重试）
+        // 会撞同一关联号，盘盈审计/pullOff 流水无法区分。带上 sku 并用 BizIds 的
+        // 毫秒+9 位随机（与盘盈 docNo 同源）防碰撞；每次调用仍是独立调库动作，不做重试幂等承诺。
+        String refId = refPrefix + dev + "-" + sku + "-" + BizIds.nextNumeric();
         if (targetQuantity > current) {
             int delta = targetQuantity - current;
             String reason = "后台手工调库：台账 " + current + " → 目标 " + targetQuantity
