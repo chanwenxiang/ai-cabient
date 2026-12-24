@@ -533,7 +533,7 @@ public class WalletEngine {
         if (held != null && held <= 0L) {
             log.info("release skipped (freeze already released/consumed) domain={} owner={} ref={}/{} amount={}",
                     domain, ownerId, refType, refId, amountCents);
-            return null;
+            return;
         }
         long release = held == null ? amountCents : Math.min(held, amountCents);
         if (release < amountCents) {

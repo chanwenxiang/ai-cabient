@@ -2032,7 +2032,7 @@ public class ReplenishmentService {
      */
     public List<BatchExpiryItemResult> createTasksFromExpiryBatch(
             Long operatorId, List<Long> pullOffTaskIds, CreateFromExpiryRequest request,
-            java.util.Set<String> scopedDeviceIds) {
+            java.util.Collection<String> scopedDeviceIds) {
         if (pullOffTaskIds == null || pullOffTaskIds.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择临期行");
         }

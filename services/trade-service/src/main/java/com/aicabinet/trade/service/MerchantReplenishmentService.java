@@ -169,11 +169,11 @@ public class MerchantReplenishmentService {
         Map<String, String> warehouseByDevice = new java.util.HashMap<>();
         for (MerchantPrepPreviewGroupDto group : groups) {
             DeviceInfo device = deviceRepository.findById(group.deviceId()).orElse(null);
-            String warehouseId = device == null ? null : device.getHomeWarehouseId();
-            if (warehouseId == null || warehouseId.isBlank()) {
+            String homeWarehouseId = device == null ? null : device.getHomeWarehouseId();
+            if (homeWarehouseId == null || homeWarehouseId.isBlank()) {
                 continue;
             }
-            warehouseId = warehouseId.trim();
+            final String warehouseId = homeWarehouseId.trim();
             warehouseByDevice.put(group.deviceId(), warehouseId);
             if (!poolByWarehouse.containsKey(warehouseId)) {
                 Set<String> skuIds = groups.stream()

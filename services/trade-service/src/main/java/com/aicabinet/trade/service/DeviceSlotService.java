@@ -703,7 +703,8 @@ public class DeviceSlotService {
                 d.getLatitude(), d.getLongitude(), d.getAddress(),
                 d.getId(), d.getCurrentTempC(), d.getTargetTempC(), d.getFirmwareVersion(),
                 d.getSalesLockReason(), d.getSignalStrength(), d.getHomeWarehouseId(),
-                jiangyi == null ? null : jiangyi.getDeviceSn()
+                jiangyi == null ? null : jiangyi.getDeviceSn(),
+                d.getPreauthTier()
         );
     }
 

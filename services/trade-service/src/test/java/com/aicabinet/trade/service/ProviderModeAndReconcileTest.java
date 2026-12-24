@@ -8,6 +8,7 @@ import com.aicabinet.trade.domain.ProviderProfitSharingInstruction;
 import com.aicabinet.trade.mapper.MerchantPaymentOnboardingMapper;
 import com.aicabinet.trade.mapper.PayScoreOrderMapper;
 import com.aicabinet.trade.mapper.ProviderProfitSharingInstructionMapper;
+import com.aicabinet.trade.mapper.ProviderProfitSharingRefundEventMapper;
 import com.aicabinet.trade.payment.ProviderChannelClient;
 import com.aicabinet.trade.payment.WeChatPayScoreClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -68,7 +69,9 @@ class ProviderModeAndReconcileTest {
                     }
                 });
         return new ProviderProfitSharingService(new ProviderModeProperties(enabled, feeBps),
-                onboarding, instructions, new ProviderChannelClient.NoopProviderChannelClient());
+                onboarding, instructions,
+                proxy(ProviderProfitSharingRefundEventMapper.class, (p, m, a) -> null),
+                new ProviderChannelClient.NoopProviderChannelClient());
     }
 
     @Test

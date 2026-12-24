@@ -315,17 +315,17 @@ class MerchantFinanceServiceTest {
         when(orderLineRepository.merchantBillSalesByDay(
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-                .thenReturn(java.util.List.of(new Object[]{"2026-04-10", 7, 7000L, 2000L, 1}));
+                .thenReturn(java.util.List.<Object[]>of(new Object[]{"2026-04-10", 7, 7000L, 2000L, 1}));
         // c0=day c1=instant c2=balance c3=orders
         when(orderLineRepository.merchantBillRefundsByDay(
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-                .thenReturn(java.util.List.of(new Object[]{"2026-04-10", 3000L, 0L, 1}));
+                .thenReturn(java.util.List.<Object[]>of(new Object[]{"2026-04-10", 3000L, 0L, 1}));
         // 商户承担券成本 500（平台承担部分已在 SQL 排除）
         when(orderLineRepository.merchantBillCouponCostByDay(
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-                .thenReturn(java.util.List.of(new Object[]{"2026-04-10", 500L}));
+                .thenReturn(java.util.List.<Object[]>of(new Object[]{"2026-04-10", 500L}));
         when(feeLedgerRepository.sumAmountByMerchantsAndTypeAndMonth(
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))

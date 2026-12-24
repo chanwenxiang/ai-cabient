@@ -995,7 +995,7 @@ public class SystemConfigService {
     private GlobalSalesStopService globalSalesStopService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setGlobalSalesStopService(GlobalSalesStopService globalSalesStopService) {
+    public void setGlobalSalesStopService(@Lazy GlobalSalesStopService globalSalesStopService) {
         this.globalSalesStopService = globalSalesStopService;
     }
 

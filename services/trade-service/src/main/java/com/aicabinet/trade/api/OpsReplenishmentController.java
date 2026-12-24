@@ -244,9 +244,8 @@ public class OpsReplenishmentController {
     /** 临期批量生成（B7）：同柜合并一条路线，逐条结果；不跳页签由前端保证。 */
     @RequiresPermissions("ops:replenishment:edit")
     @PostMapping("/expiry/alerts/batch-create-replenishment")
-    public ApiResponse<List<com.aicabinet.trade.service.ReplenishmentService.BatchExpiryItemResult>>
-            batchCreateFromExpiry(HttpServletRequest request,
-                                  @RequestBody BatchExpiryRequest body) {
+    public ApiResponse<List<com.aicabinet.trade.service.ReplenishmentService.BatchExpiryItemResult>> batchCreateFromExpiry(
+            HttpServletRequest request, @RequestBody BatchExpiryRequest body) {
         Long operatorId = operatorId(request);
         var results = replenishmentAdminService.createTasksFromExpiryBatch(operatorId,
                 body == null ? null : body.taskIds(),

@@ -42,7 +42,7 @@ class MediaControllerTest {
     }
 
     @Test
-    void opsAvatar_unauthorized_shouldBe404AndNotStream() {
+    void opsAvatar_unauthorized_shouldBe404AndNotStream() throws Exception {
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(5L);
         when(privateMediaAccessService.requireOpsAvatarForViewer(5L, 9L))
                 .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "头像不存在"));
@@ -68,7 +68,7 @@ class MediaControllerTest {
     }
 
     @Test
-    void businessLicense_unauthorized_shouldBe404AndNotStream() {
+    void businessLicense_unauthorized_shouldBe404AndNotStream() throws Exception {
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(100_000_002L);
         when(privateMediaAccessService.requireBusinessLicenseForViewer(100_000_002L, 42L))
                 .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "营业执照照片不存在"));

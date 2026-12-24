@@ -519,6 +519,7 @@ public class InventoryAdjustmentService {
         if (category == null) {
             category = WriteOffReasonCategory.infer(reasonCode);
         }
+        final String resolvedCategory = category;
         List<String> skuIdsToLoad = lines.stream().map(l -> l.skuId().trim()).distinct().toList();
         List<SkuCatalog> loadedSkus = skuCatalogRepository.selectBatchIds(skuIdsToLoad);
         // 操作人日累计锁：同一操作人并发提交串行化，累计口径读+写不被拆单竞态绕过
@@ -580,7 +581,7 @@ public class InventoryAdjustmentService {
                     row.setCostCents(effectiveUnitCostCents);
                     row.setBatchNo(trimToNull(line.batchNo()));
                     row.setResponsibleParty(party);
-                    row.setReasonCategory(category);
+                    row.setReasonCategory(resolvedCategory);
                     row.setWriteOffReason(reasonCode);
                     row.setClaimNo(trimToNull(claimNo));
                     row.setClaimAmountCents(claimAmountCents);

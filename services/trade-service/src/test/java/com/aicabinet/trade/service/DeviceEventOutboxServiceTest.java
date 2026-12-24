@@ -139,7 +139,7 @@ class DeviceEventOutboxServiceTest {
     }
 
     @Test
-    void unparsablePayloadGoesStraightToDead() {
+    void unparsablePayloadGoesStraightToDead() throws Exception {
         DeviceEventOutbox row = recognitionRow(0);
         row.setPayloadJson("not-json");
         when(mapper.findDue(anyInt())).thenReturn(List.of(row));
