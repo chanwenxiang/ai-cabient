@@ -381,7 +381,30 @@ const WAIVED = new Set([
   // ③ 跟进：引入 windowTimeout 等 Reactor 操作符前先抬 reactor-core 到 3.8.7+ 并撤豁免；升 Boot 4.x 时
   //    删除本豁免复验。2026-12-24 风险接受。
   'GHSA-p9xf-3946-vr35',
-  'CVE-2026-47857'
+  'CVE-2026-47857',
+
+  // GHSA-7xcv-9qfj-9q57 / GHSA-ppj6-m59w-vr92：Kafka Broker 侧协议解析无界分配 OOM DoS
+  // （kafka-clients 3.9.2）。2026-12-24 CI OSV 新命中。
+  // ① 不可利用依据：触发面在 Broker 接受连接/解析请求路径；本项目只以客户端身份用
+  //    spring-kafka 做生产/消费（KafkaEnableConfig 仅 @EnableKafka 监听容器，通知异步消费），
+  //    不运行 Kafka Broker、不暴露 Broker 协议端口，kafka-clients 仅为客户端 jar。
+  // ② 是否临时：是。修复仅在 4.2.2/4.3.2，3.9 线无修复版；kafka-clients 版本由 Boot 3.5 BOM
+  //    管理，单独跨大版本抬 4.x 与 spring-kafka 兼容风险大于收益，待 Boot/BOM 抬版消除。
+  // ③ 跟进：若自建/内嵌 Broker 或升 Boot 带 kafka-clients 4.2.2+，删除本豁免复验。
+  //    2026-12-24 风险接受。
+  'GHSA-7xcv-9qfj-9q57',
+  'GHSA-ppj6-m59w-vr92',
+
+  // GHSA-j78m-9g88-c867 / CVE-2026-142242：JJWT JWE 无界解压内存耗尽（jjwt-impl）。
+  // 2026-12-24 CI OSV 新命中，无修复版（≤0.13.0 全受影响）。
+  // ① 不可利用依据 + 缓解已落码：本项目 JWT 只用 HMAC 签名 JWS（JwtService signWith/parseSignedClaims），
+  //    从不用 JWE/压缩；已升 jjwt 0.12.5→0.12.7 并在 parser 处 zip().clear() 禁用解压，
+  //    带 zip 头的 token 在解压前即被拒。
+  // ② 是否临时：是。待 JJWT 发布修复版后升版并删除本豁免（zip().clear() 保留无害）。
+  // ③ 跟进：引入 JWE/压缩 token 前必须先确认修复版已升；JJWT 出修复版时升版撤豁免复验。
+  //    2026-12-24 风险接受（缓解已落码）。
+  'GHSA-j78m-9g88-c867',
+  'CVE-2026-142242'
 ]);
 for (let i = 0; i < packages.length; i++) {
   const vulns = data.results?.[i]?.vulns || [];

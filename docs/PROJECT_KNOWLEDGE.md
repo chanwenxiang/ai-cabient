@@ -703,6 +703,10 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-24（CI OSV 真红因处置：kafka/jjwt 公告）
+- **kafka-clients 3.9.2** `GHSA-7xcv-9qfj-9q57`/`GHSA-ppj6-m59w-vr92`（Broker 侧协议解析 OOM DoS，修复仅 4.2.2/4.3.2）：本项目只以客户端身份用 spring-kafka 生产/消费、不运行 Broker，结构性不可达，按 WAIVED 三段注释豁免，待 Boot/BOM 抬版消除。
+- **jjwt-impl** `GHSA-j78m-9g88-c867`（JWE 无界解压内存耗尽，无修复版）：本项目只用 HMAC 签名 JWS、不用 JWE/压缩；升 jjwt 0.12.5→0.12.7 并在 `JwtService` parser 处 `zip().clear()` 禁用解压（带 zip 头 token 解压前即拒），缓解落码后豁免，待 JJWT 修复版升版撤豁免。
+
 ### 2026-12-24（CI 两处收口：批次0A登记 + OSV 新公告处置）
 - **批次0A登记**：`scripts/fix-batch-registry.json` 追加 commit `e864484f` 批次条目（12 items，report 本文件），修 `check:fix-batch-coverage` 未登记红。
 - **OSV 新公告（5 包 8 条，外部基线漂移）**：logback/micrometer 在根 `pom.xml` 以 Boot BOM 同名属性抬到修复版（`logback.version=1.5.34`、`micrometer.version=1.15.12`）并在 dependencyManagement 显式钉版防传递旧版；其余 4 条按既有 EOL 决策豁免并写入 `scripts/audit-backend-deps.mjs` WAIVED 三段注释——`GHSA-cqhh-73qg-8434`（MVC 函数式 SSE，本项目无 SSE/函数式端点）、`GHSA-96vf-qc2m-7q49`（spring-beans 数据绑定 DoS，本项目纯 JSON REST 不走表单绑定）、`GHSA-5jp2-w3vg-5w3x`/`GHSA-p9xf-3946-vr35`（Reactor bufferTimeout/windowTimeout，本项目无 Reactor 业务代码，修复在 3.8.7 待 Boot/BOM 抬版消除）。触发式复评：引入 SSE/函数式端点、表单数据绑定或 Reactor 响应式代码前必须先处置对应豁免；升 Boot 4.x 时一并撤销复验。
