@@ -68,14 +68,18 @@ services:
       # 柜门一码对外域名（admin 出码 + CabinetOpenLanding 中间页用）。
       # 🔴 此前生产链从未映射本键（只在 full.yml 有）⇒ Spring auto 探测容器内网 IP
       #    （2026-10-21 实证 http://172.19.0.8，Docker bridge）⇒ 柜门码全坏。生产必须显式设。
-      QR_PUBLIC_HOST: ${QR_PUBLIC_HOST:?set QR_PUBLIC_HOST in .env.production}
+      # 未显式配置时默认同 PUBLIC_BASE_URL（.env.production.example 实值即同域）；
+      # 此前 :? 必填导致服务器缺键时部署整体失败回滚（2026-12-24 实证），改可覆盖默认。
+      QR_PUBLIC_HOST: ${QR_PUBLIC_HOST:-${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL in .env.production}}
       # 支付宝支落点（CabinetOpenLanding 对 AlipayClient 的 302 目标）。
       # 🔴 此前生产链同样没映射本键：QrProperties.normalizedConsumerH5Base() 的兜底是
       #    「QR_PUBLIC_HOST 同主机 + :3002」——生产没有 :3002 服务，实测支付宝扫码
       #    302 到 https://<域名>:3002/ 直接连不上（2026-11-19 实锤）。
       #    键名以 application.yml 的 ${CONSUMER_H5_BASE:auto} 为准（带 QR_ 前缀不生效）。
       #    值必须是真部署了消费者 H5 的地址，形如 https://<域名>/h5/
-      CONSUMER_H5_BASE: ${CONSUMER_H5_BASE:?set CONSUMER_H5_BASE in .env.production}
+      # 空=未部署消费者 H5，QrProperties.hasConsumerH5()=false 时落地页降级引导页（不跳死地址）；
+      # H5 上线后在 .env.production 显式填真地址。必填曾致部署失败回滚（2026-12-24）。
+      CONSUMER_H5_BASE: ${CONSUMER_H5_BASE:-}
       # 支付宝**小程序**应用（消费者端 mp-alipay 编译产物用）。
       # 🔴 与 ALIPAY_APP_ID 不是同一个应用：网页应用只能 wap 支付，小程序内支付
       #    （alipay.trade.create + my.tradePay）必须用小程序应用的 app_id。
@@ -156,8 +160,9 @@ services:
       JIANGYI_SECRET: ${JIANGYI_SECRET:-}
       JIANGYI_API_BASE_URL: ${JIANGYI_API_BASE_URL:-https://lingshouapi.hunanjysmart.com}
       # 域名自钉（设计文档 §5 拍板 A）：设备轮询 domainConfig 时按此值回钉我方网关。
-      # 留空 ⇒ 两个 domainConfig 端点一起 404（不钉）。生产必须填固定公网域名（勿用穿透域名）。
-      JIANGYI_PUBLIC_BASE_URL: ${JIANGYI_PUBLIC_BASE_URL:?set JIANGYI_PUBLIC_BASE_URL in .env.production}
+      # 留空 ⇒ 两个 domainConfig 端点一起 404（不钉）。填时须固定公网域名（勿用穿透域名）。
+      # 空=不钉域名（domainConfig 404，见上）；确认钉域名后再在 .env.production 显式填。
+      JIANGYI_PUBLIC_BASE_URL: ${JIANGYI_PUBLIC_BASE_URL:-}
     logging:
       driver: json-file
       options:
