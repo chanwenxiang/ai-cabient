@@ -49,7 +49,7 @@ class AuthControllerSmsCodeCaptchaTest {
 
     @Test
     void consumerPurpose_atFailureThreshold_requiresCaptcha() {
-        when(loginThrottleService.failureCount("13800000001")).thenReturn(2L);
+        lenient().when(loginThrottleService.failureCount("13800000001")).thenReturn(2L);
 
         controller.sendSms("13800000001", "cid", "abcd", "consumer", null);
 

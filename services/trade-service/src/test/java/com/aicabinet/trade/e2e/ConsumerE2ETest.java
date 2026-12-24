@@ -201,6 +201,8 @@ class ConsumerE2ETest extends AbstractContainerE2ETest {
     @DisplayName("消费者完整购买链路：实名→充值→开柜→购物车→关门结算→支付")
     void consumer_fullPurchaseFlow() throws Exception {
         String token = consumerToken();
+        // V611 开门前录像单独同意服务端门禁（幂等）
+        grantVideoConsent(token);
 
         // 1) 实名（2026-10-20 契约：完整 18 位身份证号；mock 环境不外呼 vendor）
         mockMvc.perform(post("/api/v2/account/verify")
@@ -543,5 +545,15 @@ class ConsumerE2ETest extends AbstractContainerE2ETest {
                     .path("data").path("token").asText();
         }
         return consumerToken;
+    }
+
+    /** V611：首次开门前必须记录录像单独同意（服务端门禁，幂等）。 */
+    private void grantVideoConsent(String token) throws Exception {
+        mockMvc.perform(post("/api/v2/consents/video-recording")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agreed\":true,\"version\":\"2026-12\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
     }
 }

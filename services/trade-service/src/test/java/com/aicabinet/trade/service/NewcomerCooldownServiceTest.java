@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -98,6 +99,9 @@ class NewcomerCooldownServiceTest {
     void isPhoneInCooldown_legacyUnsaltedRowStillHits() {
         // 橙项B-4 双读：修复前落库的无盐 SHA-256 行在冷却期内仍须命中
         when(systemConfigService.getInt(NewcomerCooldownService.KEY_COOLDOWN_DAYS, 180)).thenReturn(180);
+        // 橙项B-4 双读先查 HMAC 新哈希、再查无盐旧哈希
+        lenient().when(deletionRecordRepository.findLatestDeletedAt(eq("PHONE"), anyString()))
+                .thenReturn(null);
         when(deletionRecordRepository.findLatestDeletedAt(eq("PHONE"),
                 eq(NewcomerCooldownService.legacyHashPhone("13800001111"))))
                 .thenReturn(Instant.now().minus(Duration.ofDays(10)));

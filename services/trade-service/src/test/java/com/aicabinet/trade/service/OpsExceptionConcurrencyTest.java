@@ -15,6 +15,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -120,6 +121,7 @@ class OpsExceptionConcurrencyTest {
         existing.setTitle("迟到分账");
         when(repository.findFirstByDedupKeyAndStatusIn(dedup, List.of("OPEN", "PROCESSING")))
                 .thenReturn(Optional.of(existing));
+        when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         var refs = new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null);
         service.report("SETTLEMENT_LATE_SPLIT", "LOW", refs, scope, "口径回填", "only-settled-diff");

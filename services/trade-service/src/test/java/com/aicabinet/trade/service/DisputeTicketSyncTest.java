@@ -44,6 +44,14 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class DisputeTicketSyncTest {
 
+    static {
+        // 批次B 争议裁决锁心跳续租用 LambdaUpdateWrapper<CabinetOrder>
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                CabinetOrder.class);
+    }
+
     @Mock DisputeTicketMapper disputeRepository;
     @Mock DisputeMessageMapper disputeMessageRepository;
     @Mock ShoppingSessionMapper sessionRepository;
@@ -211,7 +219,9 @@ class DisputeTicketSyncTest {
         final com.aicabinet.common.dto.ResolveDisputeResultDto result;
         try {
             result = service.resolveTicket(10001L, "D-KEEP-1",
-                    new ResolveDisputeRequest(List.of(), "KEEP", null, null, null, true)); // noVideoAck=true：session 无录像
+                    // V625：KEEP 裁决必须带具体理由（至少 4 字）
+                    new ResolveDisputeRequest(List.of(), "KEEP", null, null, null, true,
+                            null, null, "监控录像核对无误，维持原账单")); // noVideoAck=true：session 无录像
             // 售后通知不注册 afterCommit（NotificationService 自行提交后执行）；
             // 唯一注册的是裁决驳回风控计数（提交后才计，失败不阻断裁决）。
             assertEquals(1, TransactionSynchronizationManager.getSynchronizations().size());

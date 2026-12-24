@@ -95,7 +95,9 @@ class ProcurementServiceTest {
         assertEquals(1, dto.lines().size());
         assertEquals("SKU-A", dto.lines().get(0).skuId());
         assertEquals(10, dto.lines().get(0).receivedQty());
-        verify(permissionService).requirePermission(1L, "ops:procurement:list");
+        // 批次B 盲批闭合：明细读取放宽为任一列表/编辑/审批权限
+        verify(permissionService).requireAnyPermission(1L,
+                "ops:procurement:list", "ops:procurement:edit", "ops:approval:list");
     }
 
     @Test

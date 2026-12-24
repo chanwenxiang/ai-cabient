@@ -104,19 +104,22 @@ class RiskRuntimeConfigTest {
 
     @Test
     void disputeDecision_readsRuntimeThreshold() {
-        when(lockService.tryLock(anyString(), org.mockito.ArgumentMatchers.anyLong(),
-                org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
         when(configService.getPositiveLimit(SystemConfigService.RISK_MAX_DISPUTES_PER_7_DAYS, 3))
                 .thenReturn(5);
-        when(sessionRepository.countByUserIdAndStateAndCreatedAtAfter(
-                org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.eq(SessionState.DISPUTED),
-                any(Instant.class))).thenReturn(5L);
-        when(blacklistRepository.findByIdForUpdate(1L)).thenReturn(Optional.empty());
-
+        // 2026-12-24 拍板：申诉创建不再自动拉黑（不分责任的次数拉黑会误伤正当申诉）
         risk.onDisputeCreated(1L, "SESSION-1");
+        verify(blacklistRepository, never()).save(any(UserBlacklist.class));
 
-        verify(blacklistRepository).save(any(UserBlacklist.class));
-        verify(riskEventRepository, org.mockito.Mockito.times(3)).save(any(RiskEvent.class));
+        // 裁决驳回达阈值 ⇒ 降级 + 待人工确认拉黑，仍不自动拉黑
+        when(riskEventRepository.countByUserIdAndEventTypeAndCreatedAtAfter(
+                org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq("DISPUTE_REJECTED"), any(Instant.class))).thenReturn(5L);
+        when(riskEventRepository.countByUserIdAndEventTypeAndCreatedAtAfter(
+                org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq("DISPUTE_DEGRADED"), any(Instant.class))).thenReturn(0L);
+        risk.onDisputeRejected(1L, "SESSION-1");
+        verify(blacklistRepository, never()).save(any(UserBlacklist.class));
+        verify(riskEventRepository, org.mockito.Mockito.atLeast(3)).save(any(RiskEvent.class));
     }
 
     @Test

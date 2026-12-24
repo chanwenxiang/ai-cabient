@@ -56,6 +56,8 @@ class MerchantWalletFeeSplitTest {
     @BeforeEach
     void setUp() {
         engine = new WalletEngine(accountMapper, ledgerMapper, merchantMapper, distributedLockService);
+        // 橙项A：tx() 无代理 fail-closed，手工构造须显式注入 self（同 WalletWithdrawFreezeIdempotencyTest）
+        org.springframework.test.util.ReflectionTestUtils.setField(engine, "self", engine);
         lenient().when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
         // balance=100000 (¥1000), frozen=10000 (¥100)
         WalletAccount account = account(100_000L, 10_000L);

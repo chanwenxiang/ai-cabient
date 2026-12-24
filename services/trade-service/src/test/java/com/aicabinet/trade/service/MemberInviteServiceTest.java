@@ -193,7 +193,8 @@ class MemberInviteServiceTest {
 
         assertEquals(777L, service.settleInviterReward(10001L, 20002L, "O-1"));
         verify(couponIssuer).issueInviterReward(20002L, 10001L);
-        verify(couponIssuer, never()).issue(anyLong(), any());
+        // 批次B 补充：新人券首单支付后发（幂等），与邀请人券同轮触发
+        verify(couponIssuer).issue(10001L, InviteCouponIssuer.CODE_NEWCOMER);
     }
 
     /** 券模板下架时 issueInviterReward 返回 null ⇒ 结算返回 null（调用方保持「未结算」，等下次重试）。 */

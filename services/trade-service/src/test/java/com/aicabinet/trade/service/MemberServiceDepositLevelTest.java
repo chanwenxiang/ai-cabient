@@ -23,6 +23,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -39,6 +40,14 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 class MemberServiceDepositLevelTest {
+
+    static {
+        // 批次B 会员锁心跳续租用 LambdaUpdateWrapper<Member>
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                Member.class);
+    }
 
     @Mock private MemberMapper memberRepository;
     @Mock private MemberLevelRuleMapper levelRuleRepository;
@@ -303,8 +312,9 @@ class MemberServiceDepositLevelTest {
         member.setBenefitFrozenUntil(java.time.Instant.now().plusSeconds(86400));
         stubLockAndMember(userId, member);
         stubRules(defaultRules());
-        when(rechargeOrderRepository.sumNetRechargeByUser(userId)).thenReturn(0L);
-        when(memberRepository.save(any(Member.class))).thenAnswer(inv -> inv.getArgument(0));
+        // 消费额已撑起 GOLD，calculateMemberLevel 短路不读充值额
+        lenient().when(rechargeOrderRepository.sumNetRechargeByUser(userId)).thenReturn(0L);
+        // 批次B clearBenefitFreeze 改走 LambdaUpdateWrapper 清列，不再 save 整个实体
 
         memberService.freezeBenefitsAfterBalanceRefund(userId);
 

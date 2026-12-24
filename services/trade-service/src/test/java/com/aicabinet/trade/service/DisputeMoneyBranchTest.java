@@ -67,6 +67,11 @@ class DisputeMoneyBranchTest {
                 new org.apache.ibatis.builder.MapperBuilderAssistant(
                         new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
                 DisputeTicket.class);
+        // 批次B 锁心跳续租用 LambdaUpdateWrapper<CabinetOrder>
+        TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                CabinetOrder.class);
     }
 
     @Mock DisputeTicketMapper disputeRepository;
@@ -440,10 +445,11 @@ class DisputeMoneyBranchTest {
     }
 
     @Test
-    void executePartialRefund_policyInfersRestoreForUnclaimedGoods_keepsSessionOpenWhenPartial() {
+    void executePartialRefund_c15NoKeywordInference_keepsSessionOpenWhenPartial() {
         CabinetOrder o = partialOrderContext("PAID");
         var outcome = new SettlementService.PartialRefundResult(500, "PARTIAL_REFUNDED", false);
-        when(settlementService.partialRefund(eq(o), anyList(), eq(true), eq("没拿这个商品"), eq("CR-87654321")))
+        // C15：文案不参与回库判定，未传 reasonCode/restoreInventory 时运营侧默认 false
+        when(settlementService.partialRefund(eq(o), anyList(), eq(false), eq("没拿这个商品"), eq("CR-87654321")))
                 .thenReturn(outcome);
 
         var result = service.refundByOperator(1L, o.getOrderId(), partialReq("没拿这个商品", "CR-87654321", null));

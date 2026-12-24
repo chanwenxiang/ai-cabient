@@ -26,6 +26,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** 第三轮 P0：支付分查单对账 + 服务商模式骨架（开关/30%上限/退款回退/UNKNOWN处置）。 */
 class ProviderModeAndReconcileTest {
 
+    static {
+        // 批次B lock/reconcile 写侧用 LambdaUpdateWrapper，单测须预置实体表元信息
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                PayScoreOrder.class);
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                ProviderProfitSharingInstruction.class);
+    }
+
     @SuppressWarnings("unchecked")
     private static <T> T proxy(Class<T> type, java.lang.reflect.InvocationHandler h) {
         return (T) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, h);
@@ -60,7 +72,7 @@ class ProviderModeAndReconcileTest {
                             stored.set((ProviderProfitSharingInstruction) a[0]);
                             return 1;
                         }
-                        case "updateById" -> {
+                        case "updateById", "update" -> {
                             return 1;
                         }
                         default -> {
@@ -70,7 +82,9 @@ class ProviderModeAndReconcileTest {
                 });
         return new ProviderProfitSharingService(new ProviderModeProperties(enabled, feeBps),
                 onboarding, instructions,
-                proxy(ProviderProfitSharingRefundEventMapper.class, (p, m, a) -> null),
+                // V630：退款事件幂等键插入返回影响行数（1=新事件，0=重放）
+                proxy(ProviderProfitSharingRefundEventMapper.class,
+                        (p, m, a) -> "insertIfAbsent".equals(m.getName()) ? 1 : null),
                 new ProviderChannelClient.NoopProviderChannelClient());
     }
 
@@ -104,10 +118,11 @@ class ProviderModeAndReconcileTest {
         var stored = new AtomicReference<ProviderProfitSharingInstruction>();
         var svc = providerService(true, 1000, stored);
         svc.planForOrder(order("M1", 10000));
-        var after = svc.markRefundReturn("ORD-1", 5000).orElseThrow();
+        // V630：退款返还必须带 refundEventId 幂等键，否则 fail-closed 不累加
+        var after = svc.markRefundReturn("ORD-1", "REFUND-EVT-1", 5000).orElseThrow();
         assertEquals(500, after.getRefundReturnCents());
         assertEquals("RETURN_PENDING", after.getStatus());
-        var capped = svc.markRefundReturn("ORD-1", 100000).orElseThrow();
+        var capped = svc.markRefundReturn("ORD-1", "REFUND-EVT-2", 100000).orElseThrow();
         assertEquals(1000, capped.getRefundReturnCents());
     }
 

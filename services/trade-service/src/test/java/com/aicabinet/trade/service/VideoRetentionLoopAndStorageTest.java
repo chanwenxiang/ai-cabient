@@ -102,13 +102,14 @@ class VideoRetentionLoopAndStorageTest {
     @Test
     void heldRowsDoNotSpinLoop() {
         // 整批争议豁免：第二批返回同两行（seen 去重）后无进展停，不死循环、不重复计数
+        var service = retention(2, 50, 10_000);
         DisputeTicket ticket = new DisputeTicket();
         ticket.setStatus("OPEN");
         when(disputeTicketMapper.findBySessionId(anyString())).thenReturn(Optional.of(ticket));
         when(videoMapper.findReportedBefore(any(), anyInt()))
                 .thenReturn(List.of(row(1), row(2)));
 
-        VideoRetentionService.PurgeResult result = retention(2, 50, 10_000).purgeExpired(NOW);
+        VideoRetentionService.PurgeResult result = service.purgeExpired(NOW);
 
         assertEquals(0, result.jiangyiDeleted());
         assertEquals(2, result.heldForDispute());

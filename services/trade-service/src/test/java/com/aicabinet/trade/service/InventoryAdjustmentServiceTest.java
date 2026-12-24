@@ -60,8 +60,9 @@ class InventoryAdjustmentServiceTest {
         service = new InventoryAdjustmentService(adjustmentRepository, inventoryLotService,
                 approvalWorkflowService, auditService, skuCatalogRepository, merchantScopeService,
                 inventoryRepository, writeOffRepository, opsExceptionService, distributedLockService);
+        // 批次B 日累计锁改为 (String, long, long)：anyInt() 不匹配 Long 实参
         lenient().when(distributedLockService.tryLock(anyString(),
-                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
                 .thenReturn(true);
         lenient().when(writeOffRepository.save(any(
                         com.aicabinet.trade.domain.InventoryWriteOff.class)))

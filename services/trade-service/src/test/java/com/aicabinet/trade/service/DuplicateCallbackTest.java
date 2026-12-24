@@ -52,6 +52,7 @@ class DuplicateCallbackTest {
     @Mock CabinetOrderMapper orderRepository;
     @Mock OrderPaymentService orderPaymentService;
     @Mock DistributedLockService distributedLockService;
+    @Mock SystemConfigService systemConfigService;
 
     private SessionService sessionService;
     private DisputeService disputeService;
@@ -74,7 +75,7 @@ class DuplicateCallbackTest {
                 disputeRepository, null, repository, null, null, null, null, null, null,
                 riskControlService, permissionService, null, null, null, null,
                 new DisputeSlaProperties(24, 12, "", false), null, opsExceptionService, null, null,
-                orderPaymentService, null, null, null, null, cabinetMetrics, null);
+                orderPaymentService, distributedLockService, systemConfigService, null, null, cabinetMetrics, null);
         org.springframework.test.util.ReflectionTestUtils.setField(disputeService, "self", disputeService);
     }
 

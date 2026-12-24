@@ -64,7 +64,8 @@ class SettlementOrderLineOverflowTest {
         sku.setSkuName("测试商品-A");
         sku.setPurchaseCostCents(10);
         when(skuCatalogRepository.findById("SKU-A")).thenReturn(Optional.of(sku));
-        when(skuPricingService.resolveUnitPriceCents(isNull(), any())).thenReturn(unitPriceCents);
+        when(skuPricingService.resolveUnitPriceQuote(isNull(), any()))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(unitPriceCents, false, 0));
         when(memberService.applyMemberPriceDiscount(any(), anyInt()))
                 .thenAnswer(inv -> inv.getArgument(1));
     }

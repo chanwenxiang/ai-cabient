@@ -68,7 +68,7 @@ class ReplenishmentTimeoutSchedulerTest {
         verify(routeRepository, never()).save(any());
         // 被并发抢先的不算「本次取消」，计数保持 0
         verify(scheduledTaskService).finish(eq("replenishment-timeout"), eq("SUCCESS"),
-                contains("本次无超时"), anyLong());
+                contains("超时取消补货任务 0 条"), anyLong());
     }
 
     @Test

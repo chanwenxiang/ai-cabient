@@ -68,7 +68,7 @@ class SettlementWaiveCouponReturnTest {
         InOrder ordered = inOrder(couponService, orderRepository);
         ordered.verify(couponService).settleAfterFullRefund(order);
         ordered.verify(orderRepository).save(order);
-        verify(revenueSplitService).voidSplitOnFullRefund("O-147");
+        verify(revenueSplitService).voidSplitOnFullRefund("O-147", "MERCHANT");
     }
 
     @Test

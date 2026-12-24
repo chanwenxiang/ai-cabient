@@ -213,7 +213,8 @@ class InventoryServiceTest {
 
         assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
         assertTrue(ex.getReason().contains("sellable lot inventory insufficient"));
-        verify(inventoryRepository, never()).findById(any());
+        // V599：扣减前先读汇总行判 expirySaleBlockedAt（只读、不写）
+        verify(inventoryRepository).findById(any());
         verify(inventoryRepository, never()).save(any());
         verify(lockService).unlock(InventoryService.deviceLockKey("CAB-001"));
     }

@@ -75,6 +75,21 @@ class AdminInventoryQtyThroughLotTest {
             inv.setQuantity(inv.getQuantity() - qty);
             return null;
         }).when(inventoryLotService).pullOff(anyString(), anyString(), isNull(), anyInt(), any(), anyString());
+        // V600：负向手工调库统一走 requestLoss（责任方 UNDETERMINED），阈值内即时落账调用 pullOff
+        lenient().when(inventoryAdjustmentService.requestLoss(any(), any(), any(), any(), any(), any(),
+                        any(), any(), any(), any(), any(), any()))
+                .thenAnswer(x -> {
+                    @SuppressWarnings("unchecked")
+                    java.util.List<InventoryAdjustmentService.LossLine> lines = x.getArgument(11);
+                    InventoryAdjustmentService.LossLine line = lines.get(0);
+                    int delta = (line.expectedQuantity() == null ? 0 : line.expectedQuantity())
+                            - line.countedQuantity();
+                    if (delta > 0) {
+                        inventoryLotService.pullOff((String) x.getArgument(0), line.skuId(),
+                                null, delta, (Long) x.getArgument(2), "V600-LOSS");
+                    }
+                    return new InventoryAdjustmentService.LossRequestResult(null, false, 0L, List.of(), List.of());
+                });
     }
 
     @Test
@@ -102,6 +117,11 @@ class AdminInventoryQtyThroughLotTest {
         service.upsertDeviceSkuInventory(1L, DEV,
                 new UpsertDeviceSkuInventoryRequest(SKU, 1, 8, 2));
 
+        verify(inventoryAdjustmentService).requestLoss(eq(DEV),
+                eq(InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY), eq(1L), anyString(),
+                isNull(), anyString(), eq(InventoryAdjustmentService.PARTY_UNDETERMINED),
+                any(), isNull(), isNull(), eq("OTHER"),
+                eq(List.of(new InventoryAdjustmentService.LossLine(SKU, 1, 3, null))));
         verify(inventoryLotService).pullOff(eq(DEV), eq(SKU), isNull(), eq(2), eq(1L), anyString());
         verify(inventoryAdjustmentService, never()).requestGains(anyString(), anyString(), any(), any(), any(), any(), any());
         verify(inventoryLotService, never()).addRestock(anyString(), anyString(), any());
@@ -165,6 +185,11 @@ class AdminInventoryQtyThroughLotTest {
         service.upsertDeviceSkuInventory(1L, DEV,
                 new UpsertDeviceSkuInventoryRequest(SKU, 0, 8, 2));
 
+        verify(inventoryAdjustmentService).requestLoss(eq(DEV),
+                eq(InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY), eq(1L), anyString(),
+                isNull(), anyString(), eq(InventoryAdjustmentService.PARTY_UNDETERMINED),
+                any(), isNull(), isNull(), eq("OTHER"),
+                eq(List.of(new InventoryAdjustmentService.LossLine(SKU, 0, 3, null))));
         verify(inventoryLotService).pullOff(eq(DEV), eq(SKU), isNull(), eq(3), eq(1L), anyString());
         verify(inventoryAdjustmentService, never()).requestGains(anyString(), anyString(), any(), any(), any(), any(), any());
         assertEquals(0, inv.getQuantity());
