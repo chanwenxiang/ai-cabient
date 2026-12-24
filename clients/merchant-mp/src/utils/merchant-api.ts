@@ -788,6 +788,20 @@ export const merchantApi = {
       'PATCH',
       body
     ),
+  /** 第四轮 B2：勾选多柜同价批量保存，逐条回结果（单条失败不整批回滚） */
+  batchUpdatePricing: (
+    items: {
+      deviceId: string;
+      skuId: string;
+      priceCents: number | null;
+      expectedVersion?: number | null;
+    }[]
+  ) =>
+    request<import('@aicabinet/shared-types').BatchMerchantSkuPriceResult>(
+      MerchantEndpoints.pricingSkuBatch,
+      'POST',
+      { items }
+    ),
   workbench: () =>
     request<import('@aicabinet/shared-types').MerchantWorkbench>(MerchantEndpoints.workbench),
   opsConfig: (merchantId?: string) =>

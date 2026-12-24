@@ -506,9 +506,11 @@ const walletsCrud = useCrudTable<Wallet>({
   rowKey: (r) => r.staffUserId,
   sort: { prop: 'staffUserId', mode: 'local', defaultDir: 'asc' },
   fetchPage: async (p) => {
-    const all = await api.request<Wallet[]>(AdminEndpoints.staffWallets, 'GET');
-    const start = p.page * p.size;
-    return { items: all.slice(start, start + p.size), total: all.length };
+    const res = await api.request<{ items: Wallet[]; total: number }>(
+      AdminEndpoints.staffWallets(p.page, p.size),
+      'GET'
+    );
+    return { items: res.items ?? [], total: res.total ?? 0 };
   }
 });
 

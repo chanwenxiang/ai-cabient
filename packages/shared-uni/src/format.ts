@@ -133,8 +133,9 @@ export function shanghaiParts(value?: DateInput) {
  * dev 判定与 runtime-flags 同口径（uni build --mode development 时 DEV 仍为 false）。
  */
 function warnFractionalCents(fn: string, n: number) {
-  const isDev =
-    !!import.meta.env?.DEV || String(import.meta.env?.MODE || '').toLowerCase() === 'development';
+  // shared-api 等包编译本文件时没有 vite/client 类型（ImportMeta.env 不存在），故显式收窄
+  const meta = import.meta as unknown as { env?: { DEV?: boolean; MODE?: string } };
+  const isDev = !!meta.env?.DEV || String(meta.env?.MODE || '').toLowerCase() === 'development';
   if (isDev && !Number.isInteger(n) && typeof console !== 'undefined' && console.warn) {
     console.warn(`[${fn}] 收到非整数分 ${n}，已截断展示；金额契约应为整数分，请查上游口径`);
   }

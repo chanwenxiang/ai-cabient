@@ -258,6 +258,8 @@ export const MerchantEndpoints = {
   pricingSkusByDevice: (deviceId: string) =>
     `${API_PREFIX}/merchant/pricing/skus?deviceId=${encodeURIComponent(deviceId)}`,
   pricingSku: (skuId: string) => `${API_PREFIX}/merchant/pricing/skus/${encodeURIComponent(skuId)}`,
+  /** 第四轮 B2：勾选多柜同价批量保存（逐条独立落库、逐条回结果） */
+  pricingSkuBatch: `${API_PREFIX}/merchant/pricing/skus/batch`,
   pricingHistory: `${API_PREFIX}/merchant/pricing/history`,
   workbench: `${API_PREFIX}/merchant/workbench`,
   opsConfig: `${API_PREFIX}/merchant/ops-config`,

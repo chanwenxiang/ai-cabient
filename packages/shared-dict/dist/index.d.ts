@@ -657,6 +657,18 @@ export declare const DICT: {
         readonly XXL_JOB_WIRING_BROKEN: "XXL-JOB 执行器接线异常";
         readonly SPLIT_EXCEPTION: "分账待跟进";
         readonly VISION_ANOMALY: "视觉异常（端侧）";
+        readonly WRITE_OFF_UNDETERMINED: "报损责任待认定";
+        readonly APPROVAL_TIMEOUT: "审批超时未处理";
+        readonly SETTLEMENT_ANOMALY: "结算异常";
+        readonly DEVICE_EMPTY_ORDER_RATE: "柜机空单率异常";
+        readonly PAYSCORE_RECONCILE_STUCK: "支付分查单对账连续失败";
+        readonly RECOGNITION_CONTRADICTION: "终态后收到矛盾识别结果";
+        readonly INVENTORY_DRIFT_DEVICE: "柜机库存/识别漂移异常";
+        readonly RECOGNITION_SKU_DRIFT: "SKU识别率漂移异常";
+        readonly INVOICE_DELIVERY_OVERDUE: "发票交付逾期";
+        readonly CABINET_PNL_NEGATIVE_3M: "单柜连续3月P&L为负";
+        readonly RESTOCK_TASK_OVERDUE: "补货任务逾期未处理";
+        readonly WH_TRANSFER_OVERDUE: "仓间调拨逾期未处理";
     };
     readonly ops_exception_action: {
         readonly OPS_EXCEPTION_CLAIM: "领取异常";

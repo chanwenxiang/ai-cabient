@@ -76,15 +76,13 @@
         <text>{{ catalogNotice }}</text>
       </view>
 
-      <!-- 微信 scroll-view 专属属性条件编译隔离，勿进 axml -->
+      <!-- 微信 scroll-view 专属属性平台门控（仅 isMpWeixin 启用；起始标签内不能放条件编译注释，prettier/eslint 解析失败） -->
       <scroll-view
         scroll-y
         class="product-scroll"
         :show-scrollbar="false"
-        <!-- #ifdef MP-WEIXIN -->
-        enable-flex
-        enhanced
-        <!-- #endif -->
+        :enable-flex="isMpWeixin"
+        :enhanced="isMpWeixin"
       >
         <view v-if="products.length" class="catalog-tools">
           <view class="search-box">
@@ -329,7 +327,9 @@
       :title="flowOverlayTitle"
       :hint="flowOverlayHint"
       :device-label="deviceId ? deviceName || deviceId : ''"
-      :device-sub-label="deviceId && deviceName && deviceName !== deviceId ? `柜机编号 ${deviceId}` : ''" 
+      :device-sub-label="
+        deviceId && deviceName && deviceName !== deviceId ? `柜机编号 ${deviceId}` : ''
+      "
       :poll-capped="pollCapped"
       :poll-error="pollError"
       :show-refresh="!!((pollError || pollCapped) && sessionId)"
@@ -426,9 +426,7 @@
         <view class="landing-sheet-actions">
           <!-- 转发给好友（open-type=share 走 onShareAppMessage，带商品图卡片）；微信/支付宝双端，H5 条件编译裁掉 -->
           <!-- #ifdef MP-WEIXIN || MP-ALIPAY -->
-          <button class="detail-share-btn" open-type="share" :disabled="false">
-            转发给好友
-          </button>
+          <button class="detail-share-btn" open-type="share" :disabled="false">转发给好友</button>
           <!-- #endif -->
           <!--
             2026-12-17 按钮收敛：landing-sheet-btn（关闭）手写 <text> → app-button ghost。
@@ -577,10 +575,7 @@ import {
   loadConsumerFlags,
   productDetailEnabled
 } from '@/utils/feature-flags';
-import {
-  isRechargeAvailable,
-  RECHARGE_UNAVAILABLE_HINT
-} from '@/utils/recharge-availability';
+import { isRechargeAvailable, RECHARGE_UNAVAILABLE_HINT } from '@/utils/recharge-availability';
 import {
   isPayReady,
   parsePreauthCents,
@@ -1804,7 +1799,10 @@ async function prepareDeviceForOpen(cabinetId: string, prefetch: OpenPrefetch): 
     products.value = normalizeProducts(productsResult.value);
     clampSelectionToStock();
     markOpenFailed(cabinetId);
-    setLandingError('本柜商品已售空，正在补货中，暂不可开门。请稍后再试或换一台柜机。', 'device_busy');
+    setLandingError(
+      '本柜商品已售空，正在补货中，暂不可开门。请稍后再试或换一台柜机。',
+      'device_busy'
+    );
     return false;
   }
   return true;
@@ -2095,9 +2093,7 @@ function goReviewDetail() {
   uni.navigateTo({ url: `/pages/dispute/detail?${q}` });
 }
 
-function ensureCanOpenDoor(
-  prefetched?: PromiseSettledResult<AccountDto>
-): Promise<boolean> {
+function ensureCanOpenDoor(prefetched?: PromiseSettledResult<AccountDto>): Promise<boolean> {
   // A2：账户已并行预取；payReady 在此按当前柜门槛（devicePreauthCents）判定
   const accountPromise =
     prefetched?.status === 'fulfilled'

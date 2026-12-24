@@ -28,8 +28,12 @@ describe('支付宝门控文案分享', () => {
     const end = index.indexOf('async function startShoppingFlow', start);
     const body = index.slice(start, end);
     expect(body.indexOf('// #ifdef MP-WEIXIN')).toBeGreaterThan(-1);
-    expect(body.indexOf('// #ifdef MP-WEIXIN')).toBeLessThan(body.indexOf('requestOrderSubscribe('));
-    expect(body.lastIndexOf('// #endif')).toBeGreaterThan(body.lastIndexOf('requestOrderSubscribe('));
+    expect(body.indexOf('// #ifdef MP-WEIXIN')).toBeLessThan(
+      body.indexOf('requestOrderSubscribe(')
+    );
+    expect(body.lastIndexOf('// #endif')).toBeGreaterThan(
+      body.lastIndexOf('requestOrderSubscribe(')
+    );
   });
 
   it('verify 支付宝端标题与正文同口径（免密暂未开通），mine 免密收款入口仅微信，result 注记改词', () => {
@@ -42,17 +46,16 @@ describe('支付宝门控文案分享', () => {
   });
 
   it('open-type 平台隔离：login 手机号按钮微信专属，index 分享按钮双端，scroll-view 属性微信专属', () => {
-    expect(weixinTemplateBlocks(login)).toContain('open-type="getPhoneNumber|agreePrivacyAuthorization"');
+    expect(weixinTemplateBlocks(login)).toContain(
+      'open-type="getPhoneNumber|agreePrivacyAuthorization"'
+    );
     expect(login).not.toContain('v-if="isMpWeixin"\n          class="btn-wx');
     expect(index).toContain('<!-- #ifdef MP-WEIXIN || MP-ALIPAY -->');
     expect(index).toContain('open-type="share"');
     const scrollAt = index.indexOf('class="product-scroll"');
     const scrollTag = index.slice(scrollAt, index.indexOf('\n      >', scrollAt));
-    expect(scrollTag.indexOf('<!-- #ifdef MP-WEIXIN -->')).toBeGreaterThan(-1);
-    expect(scrollTag.indexOf('enable-flex')).toBeGreaterThan(
-      scrollTag.indexOf('<!-- #ifdef MP-WEIXIN -->')
-    );
-    expect(scrollTag.indexOf('enhanced')).toBeLessThan(scrollTag.indexOf('<!-- #endif -->'));
+    expect(scrollTag).toContain(':enable-flex="isMpWeixin"');
+    expect(scrollTag).toContain(':enhanced="isMpWeixin"');
   });
 
   it('分享恢复支付宝端：onShareAppMessage 不再被 MP-ALIPAY 裁掉，卡片图保留，朋友圈微信专属', () => {

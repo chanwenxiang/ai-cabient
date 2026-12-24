@@ -667,6 +667,25 @@ export interface MerchantSkuPricing {
   inventoryQty?: number;
 }
 
+/** 第四轮 B2：商户批量调价逐条结果（BatchMerchantSkuPriceResultDto；顺序与请求 items 一致） */
+export interface BatchMerchantSkuPriceItemResult {
+  deviceId: string;
+  skuId: string;
+  success: boolean;
+  /** 失败时的 HTTP 状态码（400 越界 / 403 无柜机权限 / 409 版本冲突）；成功为 null */
+  statusCode?: number | null;
+  /** 失败原因（可直接展示）；成功为 null */
+  message?: string | null;
+  /** 成功后的现行定价行（含新 priceVersion）；失败为 null */
+  pricing?: MerchantSkuPricing | null;
+}
+
+export interface BatchMerchantSkuPriceResult {
+  results: BatchMerchantSkuPriceItemResult[];
+  successCount: number;
+  failureCount: number;
+}
+
 export interface MerchantMe {
   userId: string;
   phoneNumber?: string;

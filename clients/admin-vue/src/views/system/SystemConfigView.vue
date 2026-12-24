@@ -166,7 +166,11 @@
             content="危险配置保存后不立即生效，须另一管理员批准；申请人不能批准/驳回自己的变更。"
             aria-label="双人复核说明"
           />
-          <el-button link type="primary" :loading="pendingChangeLoading" @click="loadPendingChangeRequests"
+          <el-button
+            link
+            type="primary"
+            :loading="pendingChangeLoading"
+            @click="loadPendingChangeRequests"
             >刷新</el-button
           >
         </div>
@@ -183,7 +187,8 @@
         </el-table-column>
         <el-table-column label="变更" min-width="220" class-name="col-text">
           <template #default="{ row }">
-            {{ row.oldValue ?? '（未配置）' }} → {{ row.action === 'DELETE' ? '（删除）' : (row.newValue ?? '（空）') }}
+            {{ row.oldValue ?? '（未配置）' }} →
+            {{ row.action === 'DELETE' ? '（删除）' : (row.newValue ?? '（空）') }}
           </template>
         </el-table-column>
         <el-table-column label="申请人" width="100" class-name="col-text">
@@ -394,6 +399,7 @@ import { useCrudTable, type CrudPageParams } from '@/composables/useCrudTable';
 import { useAuthStore } from '@/stores/auth';
 import { useBrandStore } from '@/stores/brand';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
+import { displayLabel } from '@aicabinet/shared-dict';
 import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import { registerUnsavedGuard } from '@/utils/unsaved-guard';
@@ -1104,7 +1110,7 @@ async function onReviewChangeRequest(row: ConfigChangeRequestRow, approve: boole
       'POST',
       { note }
     );
-    ElMessage.success(approve ? '已批准并生效' : '已驳回');
+    ElMessage.success(approve ? '已批准并生效' : displayLabel('balance_refund_status', 'REJECTED'));
     await loadPendingChangeRequests();
     if (approve) await crud.load();
   } catch (e) {
