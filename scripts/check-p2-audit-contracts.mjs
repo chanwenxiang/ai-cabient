@@ -114,7 +114,11 @@ export function checkWalletFreezeContract(engineSrc, revenueSrc, hasGuardClass) 
   const reverseTx = extractMethodBody(engineSrc, 'txReverseCreditAllowNegativeIfPresent');
   if (
     !reverse.includes('FROZEN_DEFERRED') &&
-    !(reverseTx && reverseTx.includes('FROZEN_DEFERRED'))
+    !(
+      reverseTx &&
+      reverseTx.includes('FROZEN_DEFERRED') &&
+      reverse.includes('txReverseCreditAllowNegativeIfPresent(')
+    )
   ) {
     problems.push(
       'B: reverseCreditAllowNegativeIfPresent 缺 FROZEN_DEFERRED 预检——冲正扣回不得击穿提现冻结（WA-061）'

@@ -41,7 +41,8 @@ import {
   evaluateReadAnchor,
   findConsumerlessFlags,
   makeReadRe,
-  maskCommentsOnly
+  maskCommentsOnly,
+  mergeSeedSqlInto
 } from './lib/feature-flags-read.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -287,17 +288,8 @@ for (const f of flags) {
 // 默认值种子已从 SystemConfigService.ensureDefaults() 迁到 V562 迁移（只读 GET 不再写库）；
 // 迁移里每行是 ('key', 'value', 'desc', NOW())，直接按字面量解析。
 const seeded = new Map();
-{
-  const re = /^\s*\('([a-z0-9_.]+)',\s*'([^']*)',/gm;
-  let m;
-  while ((m = re.exec(seedsSql)) !== null) {
-    seeded.set(m[1], m[2]);
-  }
-  re.lastIndex = 0;
-  while ((m = re.exec(postV562SeedSql)) !== null) {
-    seeded.set(m[1], m[2]);
-  }
-}
+mergeSeedSqlInto(seeded, seedsSql);
+mergeSeedSqlInto(seeded, postV562SeedSql);
 if (seeded.size < 40) {
   fail(`从 V562 默认值迁移只解析出 ${seeded.size} 个 seed（下限 40）—— 解析锚点可能已被重写`);
 }

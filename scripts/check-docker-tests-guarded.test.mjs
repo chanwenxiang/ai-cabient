@@ -302,4 +302,19 @@ assert(
   'why 必须点名 cancel_attempt_at 与 COALESCE 轮转排序这条 mock 单测抓不到的真库判据'
 );
 
+// 2026-12-24：双维度配额 Lua 真 Redis IT（V6xx 来源配额）必须登记在 integration 且 why 点名独立配额判据。
+const tokenQuota = entries.find(([, rel]) => rel.endsWith('DeviceTokenIssueGuardRedisIT.java'));
+assert(
+  !!tokenQuota,
+  'DeviceTokenIssueGuardRedisIT 必须在 GUARDED 登记（*IT.java 靠 failsafe，缺 Docker 时单测静默跳过）'
+);
+assert(
+  /job:\s*'integration'/.test(tokenQuota[2]),
+  'DeviceTokenIssueGuardRedisIT 属 *IT.java ⇒ job 必须是 integration'
+);
+assert(
+  /per-SN/.test(tokenQuota[2]) && /来源/.test(tokenQuota[2]),
+  'why 必须点名 per-SN 与来源维度的独立配额语义——否则 why 退化成空话'
+);
+
 console.log(`${TAG} OK：${checks} 项断言全过（GUARDED ${entries.length} 条逐条验真）`);

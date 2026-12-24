@@ -16,6 +16,7 @@ import {
   evaluateReadAnchor,
   findConsumerlessFlags,
   maskCommentsOnly,
+  mergeSeedSqlInto,
   POSITIVE_LIMIT_MIN_SITES
 } from './lib/feature-flags-read.mjs';
 
@@ -138,8 +139,6 @@ const REAL_SITES = [
   );
 }
 
-console.log(`\n[check-feature-flags.test] ${pass} 通过 / ${fail} 失败`);
-if (fail > 0) process.exit(1);
 // ── MA-201：R2 消费者判定改「剥注释、留字符串」后的行为钉 ─────────────────────
 {
   const flags = [
@@ -173,3 +172,29 @@ if (fail > 0) process.exit(1);
   const r5 = findConsumerlessFlags(flags, [], [''], '');
   check('deprecated 跳过', !r5.includes('demo.old'), JSON.stringify(r5));
 }
+
+// ── V562 基线 + V563+ 增量迁移种子合并（2026-12-24）：新键不判 R1 漏登、后迁移覆盖同键默认值 ──
+{
+  const baseSql = "\n  ('flag.base', 'true', '基线'),\n  ('flag.over', '100', '基线值')";
+  const incSql =
+    "\n  ('flag.new_v606', 'false', 'V606 新键'),\n  ('flag.over', '200', '后续迁移校准')";
+  const seeded = new Map();
+  mergeSeedSqlInto(seeded, baseSql);
+  mergeSeedSqlInto(seeded, incSql);
+  check(
+    'V563+ 新键种子并入 R1 真值源',
+    seeded.get('flag.new_v606') === 'false' && seeded.size === 3,
+    JSON.stringify([...seeded])
+  );
+  check(
+    '同键后写迁移覆盖默认值（保持 SQL 执行序）',
+    seeded.get('flag.over') === '200',
+    String(seeded.get('flag.over'))
+  );
+  // 连续调用两次不得受正则 lastIndex 残留影响而漏读首行
+  const again = mergeSeedSqlInto(new Map(), baseSql);
+  check('mergeSeedSqlInto 无跨调用 lastIndex 状态残留', again.size === 2, String(again.size));
+}
+
+console.log(`\n[check-feature-flags.test] ${pass} 通过 / ${fail} 失败`);
+if (fail > 0) process.exit(1);

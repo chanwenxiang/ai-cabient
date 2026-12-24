@@ -68,4 +68,27 @@ for (const [file, sig, label] of [
     'touch 注释含 updateById 不得误报 R2：' + JSON.stringify(errsRefund)
   );
 }
-console.log('[check-status-cas.test] OK：6 项断言全过（R1–R4 负向 + 注释脱敏双向）');
+// 2026-12-24：doForceCancelForOperations 放宽可见性修饰（去 private，适配代理/CGLIB）后仍须识别方法体。
+{
+  const publicForce = base[P + 'SessionService.java'].replace(
+    'private SessionDto doForceCancelForOperations(',
+    'SessionDto doForceCancelForOperations('
+  );
+  assert.ok(publicForce !== base[P + 'SessionService.java'], 'R4 签名注入必须真生效');
+  assert.deepEqual(
+    gate.evaluate(read({ [P + 'SessionService.java']: publicForce })),
+    [],
+    '无 private 修饰符的 doForceCancelForOperations 不得误判 R4'
+  );
+  // 负向对照：去掉修饰符后，方法体缺 CONFLICT 拒绝判据仍必须报 R4（防「宽松匹配把方法体读空」假绿）
+  const publicBroken = publicForce.replace('CONFLICT', 'OK');
+  assert.ok(
+    gate
+      .evaluate(read({ [P + 'SessionService.java']: publicBroken }))
+      .some((e) => e.includes('R4')),
+    '无 private 修饰的强杀方法缺 CONFLICT 拒绝必须判红 R4'
+  );
+}
+console.log(
+  '[check-status-cas.test] OK：全部断言通过（R1–R4 负向 + 注释脱敏双向 + 去 private 签名）'
+);
