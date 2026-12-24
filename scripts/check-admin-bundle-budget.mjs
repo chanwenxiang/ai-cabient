@@ -106,7 +106,15 @@ const BUDGET = {
   //      NotificationsView +0.6、LineManagerView +0.5、index +0.2，均为当日真实功能增量；
   //   ② 最大 route 仍为 WarehouseView 141.3KB（≤150），ui-vendor/index/leaflet/echarts 均未越界；
   //   ③ 无跨 chunk 重复内联、无整包误引入（ElementPlus 仍按需引入）⇒ 抬额度，不靠删功能压体积。
-  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3600)
+  // 2026-12-24 第九次校准（node:24 干净归档实测 3682.0KB，相对 origin/dev 3597.9KB +84.1KB = +2.3%）：
+  //   ① 已先把 WarehouseView 6 组弹窗改 defineAsyncComponent，主 chunk 151.4KB→107.3KB（现最大路由
+  //      DeviceDetailView 133.4KB ≤150），弹窗拆为独立 chunk（合计 +52KB）；
+  //   ② 业务增量来自本轮真实功能：DisputeListView +13.6KB 与 dispute-support 新 chunk +6.7KB（争议处理链路）、
+  //      ApprovalInboxView +10.2KB（审批操作增强）、index +6.7KB（新菜单路由/字典 FROZEN）、AdminLayout +5.6KB；
+  //   ③ ui-vendor(1051.6KB)/leaflet(179.7KB)/echarts(510.3KB) 与 origin/dev 持平，无第三方依赖整包误引入；
+  //      弹窗拆独立 chunk 后各 chunk 自带模块包装开销使总额净增 ≈15KB，属拆包机制成本而非重复内联业务代码；
+  //      ⇒ 抬 totalJsKb 到 3720（≈1.0% 余量）。
+  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3720)
 };
 
 function kb(bytes) {
