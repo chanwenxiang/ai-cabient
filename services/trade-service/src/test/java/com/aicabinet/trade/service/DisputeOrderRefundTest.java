@@ -43,11 +43,15 @@ class DisputeOrderRefundTest {
 
     static {
         // M01：reopenUpdateWrapper 用 LambdaUpdateWrapper（null 列更新），
-        // 纯 Mockito 环境需手动初始化 TableInfo 缓存（存量坑，2026-10-01 补）
-        TableInfoHelper.initTableInfo(
-                new org.apache.ibatis.builder.MapperBuilderAssistant(
-                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
-                DisputeTicket.class);
+        // 纯 Mockito 环境需手动初始化 TableInfo 缓存（存量坑，2026-10-01 补）。
+        // 2026-12-25 补 CabinetOrder：refundByOperator 内 orderRepository.update 也用
+        // Wrappers.<CabinetOrder>lambdaUpdate()；TableInfo 缓存是 JVM 静态共享，原先只靠
+        // 同 fork 排在前面跑的其他测试顺带初始化，dev push 检出顺序变化即报 lambda cache 缺失。
+        var assistant = new org.apache.ibatis.builder.MapperBuilderAssistant(
+                new com.baomidou.mybatisplus.core.MybatisConfiguration(), "");
+        for (Class<?> entity : new Class<?>[]{DisputeTicket.class, CabinetOrder.class}) {
+            TableInfoHelper.initTableInfo(assistant, entity);
+        }
     }
 
     @Mock DisputeTicketMapper disputeRepository;

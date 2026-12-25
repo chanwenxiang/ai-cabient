@@ -36,6 +36,17 @@ import static org.mockito.Mockito.when;
 @MockitoSettings(strictness = Strictness.LENIENT)
 class BatchRefundServiceTest {
 
+    static {
+        // 纯 Mockito 环境不启动 MyBatis，BatchRefundService 的 lambdaUpdate 需要 TableInfo 列缓存；
+        // 同 fork 若没有其他测试预先初始化就会抛 can not find lambda cache（按顺序偶发）。
+        // BatchRefund（认领批次）与 BatchRefundItem（回写明细）两条路径都要覆盖。
+        var assistant = new org.apache.ibatis.builder.MapperBuilderAssistant(
+                new com.baomidou.mybatisplus.core.MybatisConfiguration(), "");
+        for (Class<?> entity : new Class<?>[]{BatchRefund.class, BatchRefundItem.class}) {
+            com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, entity);
+        }
+    }
+
     @Mock private DriftMonitorMapper driftMonitorMapper;
     @Mock private BatchRefundMapper batchMapper;
     @Mock private BatchRefundItemMapper itemMapper;
