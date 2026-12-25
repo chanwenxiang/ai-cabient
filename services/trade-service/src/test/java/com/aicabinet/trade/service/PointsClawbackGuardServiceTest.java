@@ -22,6 +22,15 @@ import org.mockito.quality.Strictness;
 @MockitoSettings(strictness = Strictness.LENIENT)
 class PointsClawbackGuardServiceTest {
 
+    static {
+        // 纯 Mockito 环境不启动 MyBatis，freezeUnusedRedeemCouponsFromOrder 内
+        // Wrappers.<UserCoupon>lambdaUpdate() 需要 TableInfo 列缓存（不依赖同 JVM 其他测试先跑）。
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                UserCoupon.class);
+    }
+
     @Mock PointsRedeemLotAllocationMapper allocationRepository;
     @Mock UserCouponMapper userCouponRepository;
     private PointsClawbackGuardService service;

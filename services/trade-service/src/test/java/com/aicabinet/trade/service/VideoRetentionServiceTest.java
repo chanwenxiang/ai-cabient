@@ -33,6 +33,15 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class VideoRetentionServiceTest {
 
+    static {
+        // 纯 Mockito 环境需手动初始化 ShoppingSession 的 TableInfo：purgeExpired 里用
+        // Wrappers.<ShoppingSession>lambdaQuery()/lambdaUpdate() 解析列名，不依赖同 JVM 其他测试先跑。
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                ShoppingSession.class);
+    }
+
     private static final Instant NOW = Instant.parse("2026-12-24T00:00:00Z");
 
     @Mock private JiangyiOrderVideoMapper videoMapper;
