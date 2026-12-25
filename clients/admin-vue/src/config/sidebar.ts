@@ -41,6 +41,8 @@ export interface SidebarNode {
   icon: Component;
   path?: string;
   children?: SidebarNode[];
+  /** 菜单已停用但超管可见置灰（不可点击进入，去菜单管理恢复）。 */
+  disabled?: boolean;
 }
 
 const PATH_ICONS: Record<string, Component> = {
@@ -129,34 +131,39 @@ const PATH_ICONS: Record<string, Component> = {
 };
 
 const GROUP_META: { key: string; label: string; icon: Component }[] = [
-  { key: 'overview', label: '概览', icon: DataBoard },
-  { key: 'trade', label: '交易履约', icon: Document },
-  { key: 'device', label: '设备商品', icon: Monitor },
-  // 2026-12-09：合并「仓储+履约仓储」→「仓储履约」；拆「财务商户」→「财务结算/商户管理」
-  { key: 'warehouse', label: '仓储履约', icon: House },
+  { key: 'trade', label: '交易与客服', icon: Document },
+  { key: 'device', label: '柜机与商品', icon: Monitor },
+  { key: 'warehouse', label: '补货与仓储', icon: House },
+  { key: 'merchant', label: '商户与场地', icon: OfficeBuilding },
   { key: 'finance', label: '财务结算', icon: Coin },
-  { key: 'merchant', label: '商户管理', icon: OfficeBuilding },
-  { key: 'growth', label: '增长风控', icon: Lock },
-  { key: 'sys', label: '系统', icon: Setting },
+  { key: 'marketing', label: '营销与用户', icon: Promotion },
+  { key: 'data', label: '数据报表', icon: DataAnalysis },
+  { key: 'sys', label: '系统管理', icon: Setting },
   /** 未登记分组兜底：有权限的菜单仍可见，避免侧栏静默丢失 */
   { key: 'other', label: '其他', icon: Menu }
 ];
 
 const GROUP_KEY: Record<string, string> = {
-  概览: 'overview',
+  交易与客服: 'trade',
+  柜机与商品: 'device',
+  补货与仓储: 'warehouse',
+  商户与场地: 'merchant',
+  财务结算: 'finance',
+  营销与用户: 'marketing',
+  数据报表: 'data',
+  系统管理: 'sys',
+  其他: 'other',
+  // 旧分组兼容（历史书签/缓存指向旧组名，映射到最接近的新组）
+  概览: 'data',
   交易履约: 'trade',
   设备商品: 'device',
   仓储履约: 'warehouse',
-  // 旧分组兼容（历史书签/缓存指向旧组名）
   仓储: 'warehouse',
   履约仓储: 'warehouse',
-  财务结算: 'finance',
   商户管理: 'merchant',
   财务商户: 'finance',
-  增长风控: 'growth',
+  增长风控: 'marketing',
   系统: 'sys',
-  其他: 'other',
-  // 旧分组兼容（书签/缓存）
   业务: 'trade',
   运营: 'finance'
 };
@@ -172,20 +179,27 @@ function resolveGroupKey(group: string | undefined | null): string {
   return 'other';
 }
 
-function toLeaf(item: NavItem): SidebarNode {
+function toLeaf(item: NavItem, disabled = false): SidebarNode {
   return {
     key: item.path,
-    label: item.title,
+    label: disabled ? `${item.title}（已停用）` : item.title,
     path: item.path,
-    icon: PATH_ICONS[item.path] ?? Document
+    icon: PATH_ICONS[item.path] ?? Document,
+    disabled
   };
 }
 
-/** 按权限过滤后的树型侧栏（一级分类 → 叶子，与菜单管理一致） */
-export function buildSidebarTree(canAccess: (item: NavItem) => boolean): SidebarNode[] {
+/**
+ * 按权限过滤后的树型侧栏（一级分类 → 叶子，与菜单管理一致）。
+ * canSee 决定是否展示（含超管置灰项），isDisabled 决定置灰不可点。
+ */
+export function buildSidebarTree(
+  canSee: (item: NavItem) => boolean,
+  isDisabled: (item: NavItem) => boolean = () => false
+): SidebarNode[] {
   const accessible = NAV_ITEMS.filter((item) => {
     if (item.path === '/profile') return false;
-    return canAccess(item);
+    return canSee(item);
   });
 
   return GROUP_META.flatMap((group): SidebarNode[] => {
@@ -196,7 +210,7 @@ export function buildSidebarTree(canAccess: (item: NavItem) => boolean): Sidebar
         key: group.key,
         label: group.label,
         icon: group.icon,
-        children: groupItems.map(toLeaf)
+        children: groupItems.map((item) => toLeaf(item, isDisabled(item)))
       }
     ];
   });

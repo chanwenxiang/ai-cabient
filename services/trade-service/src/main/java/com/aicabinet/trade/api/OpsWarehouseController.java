@@ -1,6 +1,7 @@
 package com.aicabinet.trade.api;
 
 import com.aicabinet.common.dto.*;
+import com.aicabinet.trade.api.dto.DisplayEnrichedDtos;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.AdminAuditService;
@@ -44,6 +45,15 @@ public class OpsWarehouseController {
     private final OpsWarehouseAdminService warehouseAdminService;
     private final WarehouseMonthlyCloseSheetService monthlyCloseSheetService;
     private final AdminAuditService auditService;
+
+    /** 任务A统一展示回填（可选注入：不改构造器签名，手工构造的单测走占位名兜底）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.support.DisplayEnrichmentService displayEnrichmentService;
+
+    private com.aicabinet.trade.support.DisplayEnrichmentService display() {
+        return displayEnrichmentService != null ? displayEnrichmentService
+                : com.aicabinet.trade.support.DisplayEnrichmentService.fallback();
+    }
 
     public OpsWarehouseController(WarehouseStocktakeService warehouseStocktakeService,
                                   WarehouseBinService warehouseBinService,
@@ -179,14 +189,14 @@ public class OpsWarehouseController {
 
     @RequiresPermissions("ops:warehouse:list")
     @GetMapping("/warehouse/bins/stock")
-    public ApiResponse<PageResult<WarehouseBinStockDto>> binStock(
+    public ApiResponse<PageResult<DisplayEnrichedDtos.WarehouseBinStockEnriched>> binStock(
             HttpServletRequest request,
             @RequestParam(required = false) String warehouseId,
             @RequestParam(required = false) Long binId,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
-        return ApiResponse.ok(warehouseBinService.listBinStockPage(
-                operatorId(request), warehouseId, binId, page, size));
+        return ApiResponse.ok(display().enrichBinStock(warehouseBinService.listBinStockPage(
+                operatorId(request), warehouseId, binId, page, size)));
     }
 
     @RequiresPermissions("ops:warehouse:edit")
@@ -257,13 +267,13 @@ public class OpsWarehouseController {
 
     @RequiresPermissions(value = {"ops:warehouse:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
     @GetMapping("/warehouse/inventory")
-    public ApiResponse<PageResult<WarehouseInventoryDto>> warehouseInventory(
+    public ApiResponse<PageResult<DisplayEnrichedDtos.WarehouseInventoryEnriched>> warehouseInventory(
             HttpServletRequest request,
             @RequestParam(required = false) String warehouseId,
             @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
-        return ApiResponse.ok(warehouseAdminService.warehouseInventoryPage(operatorId(request), warehouseId, q, page, size));
+        return ApiResponse.ok(display().enrichWarehouseInventory(warehouseAdminService.warehouseInventoryPage(operatorId(request), warehouseId, q, page, size)));
     }
 
     /**
@@ -276,25 +286,25 @@ public class OpsWarehouseController {
      */
     @RequiresPermissions(value = {"ops:warehouse:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
     @GetMapping("/warehouse/expiry-alerts")
-    public ApiResponse<PageResult<WarehouseExpiryAlertDto>> warehouseExpiryAlerts(
+    public ApiResponse<PageResult<DisplayEnrichedDtos.WarehouseExpiryEnriched>> warehouseExpiryAlerts(
             HttpServletRequest request,
             @RequestParam(required = false) String warehouseId,
             @RequestParam(name = "daysAhead", required = false) Integer daysAhead,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
-        return ApiResponse.ok(warehouseAdminService.warehouseExpiryAlertsPage(
-                operatorId(request), warehouseId, daysAhead, page, size));
+        return ApiResponse.ok(display().enrichWarehouseExpiry(warehouseAdminService.warehouseExpiryAlertsPage(
+                operatorId(request), warehouseId, daysAhead, page, size)));
     }
 
     @RequiresPermissions(value = {"ops:warehouse:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
     @GetMapping("/warehouse/movements")
-    public ApiResponse<PageResult<WarehouseMovementDto>> warehouseMovements(
+    public ApiResponse<PageResult<DisplayEnrichedDtos.WarehouseMovementEnriched>> warehouseMovements(
             HttpServletRequest request,
             @RequestParam(required = false) String warehouseId,
             @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
-        return ApiResponse.ok(warehouseAdminService.warehouseMovementsPage(operatorId(request), warehouseId, q, page, size));
+        return ApiResponse.ok(display().enrichMovements(warehouseAdminService.warehouseMovementsPage(operatorId(request), warehouseId, q, page, size)));
     }
 
     /** 分仓月结一张表：应有/实盘/上柜件数，与结算 GMV 分开。 */
@@ -354,64 +364,65 @@ public class OpsWarehouseController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "approve 必填");
         }
         return ApiResponse.ok(warehouseAdminService.reviewWarehouseInboundAdjustment(
-                operatorId(request), docNo, body.approve(), body.remark()));
+                operatorId(request), docNo, body.approve(), body.effectiveRemark(),
+                Boolean.TRUE.equals(body.selfReviewConfirmed())));
     }
 
     @RequiresPermissions(value = {"ops:warehouse:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
     @GetMapping("/warehouse/outbounds")
-    public ApiResponse<PageResult<WarehouseOutboundDto>> warehouseOutbounds(
+    public ApiResponse<PageResult<DisplayEnrichedDtos.WarehouseOutboundEnriched>> warehouseOutbounds(
             HttpServletRequest request,
             @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "warehouseId", required = false) String warehouseId,
             @RequestParam(name = "status", required = false) String status,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
-        return ApiResponse.ok(warehouseAdminService.listWarehouseOutboundsPage(
-                operatorId(request), q, warehouseId, status, page, size));
+        return ApiResponse.ok(display().enrichOutbounds(warehouseAdminService.listWarehouseOutboundsPage(
+                operatorId(request), q, warehouseId, status, page, size)));
     }
 
     @RequiresPermissions(value = {"ops:warehouse:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
     @GetMapping("/warehouse/outbounds/{outboundId}")
-    public ApiResponse<WarehouseOutboundDto> warehouseOutbound(
+    public ApiResponse<DisplayEnrichedDtos.WarehouseOutboundEnriched> warehouseOutbound(
             HttpServletRequest request,
             @PathVariable Long outboundId) {
-        return ApiResponse.ok(warehouseAdminService.getWarehouseOutbound(operatorId(request), outboundId));
+        return ApiResponse.ok(display().enrichOutbound(warehouseAdminService.getWarehouseOutbound(operatorId(request), outboundId)));
     }
 
     @RequiresPermissions(value = {"ops:warehouse:edit", "ops:warehouse:import", "ops:replenishment:edit"}, logical = RequiresPermissions.Logical.OR)
     @PostMapping("/warehouse/outbounds/{outboundId}/pick")
-    public ApiResponse<WarehouseOutboundDto> pickOutbound(
+    public ApiResponse<DisplayEnrichedDtos.WarehouseOutboundEnriched> pickOutbound(
             HttpServletRequest request,
             @PathVariable Long outboundId) {
         Long operatorId = operatorId(request);
         WarehouseOutboundDto picked = warehouseAdminService.pickWarehouseOutbound(operatorId, outboundId);
         auditService.appendLog(operatorId, "WAREHOUSE_OUTBOUND_PICK", BIZ_WAREHOUSE_OUTBOUND,
                 String.valueOf(outboundId), "状态=" + (picked == null ? "无返回" : picked.status()));
-        return ApiResponse.ok(picked);
+        return ApiResponse.ok(display().enrichOutbound(picked));
     }
 
     @RequiresPermissions(value = {"ops:warehouse:edit", "ops:warehouse:import", "ops:replenishment:edit"}, logical = RequiresPermissions.Logical.OR)
     @PostMapping("/warehouse/outbounds/{outboundId}/ship")
-    public ApiResponse<WarehouseOutboundDto> shipOutbound(
+    public ApiResponse<DisplayEnrichedDtos.WarehouseOutboundEnriched> shipOutbound(
             HttpServletRequest request,
             @PathVariable Long outboundId) {
         Long operatorId = operatorId(request);
         WarehouseOutboundDto shipped = warehouseAdminService.shipWarehouseOutbound(operatorId, outboundId);
         auditService.appendLog(operatorId, "WAREHOUSE_OUTBOUND_SHIP", BIZ_WAREHOUSE_OUTBOUND,
                 String.valueOf(outboundId), "状态=" + (shipped == null ? "无返回" : shipped.status()));
-        return ApiResponse.ok(shipped);
+        return ApiResponse.ok(display().enrichOutbound(shipped));
     }
 
     @RequiresPermissions(value = {"ops:warehouse:edit", "ops:warehouse:import", "ops:replenishment:edit"}, logical = RequiresPermissions.Logical.OR)
     @PostMapping("/warehouse/outbounds/{outboundId}/cancel-unreceived")
-    public ApiResponse<WarehouseOutboundDto> cancelUnreceivedOutbound(
+    public ApiResponse<DisplayEnrichedDtos.WarehouseOutboundEnriched> cancelUnreceivedOutbound(
             HttpServletRequest request,
             @PathVariable Long outboundId) {
         Long operatorId = operatorId(request);
         WarehouseOutboundDto cancelled = warehouseAdminService.cancelUnreceivedWarehouseOutbound(operatorId, outboundId);
         auditService.appendLog(operatorId, "WAREHOUSE_OUTBOUND_CANCEL_UNRECEIVED", BIZ_WAREHOUSE_OUTBOUND,
                 String.valueOf(outboundId), "状态=" + (cancelled == null ? "无返回" : cancelled.status()));
-        return ApiResponse.ok(cancelled);
+        return ApiResponse.ok(display().enrichOutbound(cancelled));
     }
 
     /** 一键清理空草稿 / 终态路线未发运草稿 / 终态路线未签收且无已完成任务的 SHIPPED（安全 cancel-unreceived，不硬删）。 */
@@ -427,14 +438,14 @@ public class OpsWarehouseController {
 
     @RequiresPermissions(value = {"ops:warehouse:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
     @GetMapping("/warehouse/in-transit")
-    public ApiResponse<PageResult<WarehouseInTransitDto>> warehouseInTransit(
+    public ApiResponse<PageResult<DisplayEnrichedDtos.WarehouseInTransitEnriched>> warehouseInTransit(
             HttpServletRequest request,
             @RequestParam(name = "deviceId", required = false) String deviceId,
             @RequestParam(name = "overdueOnly", required = false) Boolean overdueOnly,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
-        return ApiResponse.ok(warehouseAdminService.listInTransitPage(
-                operatorId(request), deviceId, Boolean.TRUE.equals(overdueOnly), page, size));
+        return ApiResponse.ok(display().enrichInTransit(warehouseAdminService.listInTransitPage(
+                operatorId(request), deviceId, Boolean.TRUE.equals(overdueOnly), page, size)));
     }
     private static Long operatorId(HttpServletRequest request) {
         return (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);

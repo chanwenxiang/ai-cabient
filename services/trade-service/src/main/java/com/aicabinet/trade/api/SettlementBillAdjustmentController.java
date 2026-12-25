@@ -54,6 +54,21 @@ public class SettlementBillAdjustmentController {
                 Boolean.TRUE.equals(body.approve()), body.remark()));
     }
 
+    /** 取消待审批人工调整单；body {reason} 必填，理由进审计。 */
+    @PostMapping("/{adjustmentId}/cancel")
+    @RequiresPermissions("ops:merchant-withdraw:review")
+    public ApiResponse<SettlementBillAdjustmentDtos.Item> cancel(HttpServletRequest request,
+            @PathVariable String billNo, @PathVariable Long adjustmentId,
+            @RequestBody(required = false) java.util.Map<String, Object> body) {
+        String reason = body != null && body.get("reason") != null
+                ? String.valueOf(body.get("reason")).trim() : null;
+        if (reason == null || reason.isBlank()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "取消理由不能为空");
+        }
+        return ApiResponse.ok(service.cancel(operator(request), adjustmentId, billNo, reason));
+    }
+
     private Long operator(HttpServletRequest request) {
         return (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
     }

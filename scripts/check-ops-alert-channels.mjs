@@ -66,6 +66,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mergeSeedSqlInto } from './lib/feature-flags-read.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-ops-alert-channels]';
@@ -155,6 +156,16 @@ for (const f of [
 const dispatcher = readFileSync(DISPATCHER, 'utf8');
 const configService = readFileSync(CONFIG_SERVICE, 'utf8');
 const seedsSql = readFileSync(SEEDS_SQL, 'utf8');
+// 2026-12-25：V562 已发布不可回改，新批 ops.alert.* 键（V637 ops.alert.super_admin_phone）
+// 在各自迁移 seed；只认 V562 会把已 seed 的键误判成「未 seed ⇒ 运营台改不了」。
+// 真值源扩为 V562 ∪ 后续 V*.sql，解析与 check-feature-flags 同源（支持同行 VALUES 形态）。
+const seededKeys = mergeSeedSqlInto(new Map(), seedsSql);
+for (const name of readdirSync(dirname(SEEDS_SQL))) {
+  const mv = /^V(\d+)__.*\.sql$/i.exec(name);
+  if (mv && Number(mv[1]) > 562) {
+    mergeSeedSqlInto(seededKeys, readFileSync(join(dirname(SEEDS_SQL), name), 'utf8'));
+  }
+}
 const alertView = readFileSync(ALERT_VIEW, 'utf8');
 const controller = readFileSync(CONTROLLER, 'utf8');
 const endpoints = readFileSync(ENDPOINTS, 'utf8');
@@ -294,7 +305,7 @@ if (constants.size < MIN_ALERT_KEYS) {
     `只解析出 ${constants.size} 个 ops.alert.* 配置键（期望 ≥ ${MIN_ALERT_KEYS}）：常量格式可能已变`
   );
 }
-const seeded = new Set([...seedsSql.matchAll(/^\s*\('([^']+)',/gm)].map((m) => m[1]));
+const seeded = new Set(seededKeys.keys());
 for (const [key, constant] of constants) {
   if (!seeded.has(key)) {
     problems.push(

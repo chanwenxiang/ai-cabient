@@ -407,6 +407,9 @@ export const AdminEndpoints = {
   /** C2 理货记录台账（老系统 stock_operator_record 对位）：补货任务行粒度只读流水 */
   replenishmentTallyRecords: (query: URLSearchParams) =>
     `${ops}/replenishment-report/tally-records?${query.toString()}`,
+  /** 采购对比：采购收货 vs 补货上架/下架，按补货员 × SKU 只读聚合 */
+  replenishmentPurchaseCompare: (days: number | string) =>
+    `${ops}/replenishment-report/purchase-compare?days=${encodeURIComponent(String(days))}`,
   expiryAlerts: (query: URLSearchParams | string) =>
     typeof query === 'string'
       ? `${ops}/expiry/alerts?${query}`
@@ -559,6 +562,9 @@ export const AdminEndpoints = {
     `${ops}/purchase-orders/${encodeURIComponent(String(purchaseOrderId))}/review`,
   purchaseOrderReceive: (purchaseOrderId: string | number) =>
     `${ops}/purchase-orders/${encodeURIComponent(String(purchaseOrderId))}/receive`,
+  /** 取消（作废）采购单：仅 PENDING_APPROVAL / CREATED，body { reason }，已取消幂等。 */
+  purchaseOrderCancel: (purchaseOrderId: string | number) =>
+    `${ops}/purchase-orders/${encodeURIComponent(String(purchaseOrderId))}/cancel`,
   purchaseReturns: `${ops}/purchase-returns`,
   purchaseReturnSources: (purchaseOrderId: string | number) =>
     `${ops}/purchase-orders/${encodeURIComponent(String(purchaseOrderId))}/return-sources`,
@@ -602,10 +608,16 @@ export const AdminEndpoints = {
     `${ops}/platform-fund/accounts/${encodeURIComponent(String(accountId))}/sweep`,
   platformFundAdjust: (accountId: string | number) =>
     `${ops}/platform-fund/accounts/${encodeURIComponent(String(accountId))}/adjust`,
+  platformFundDisable: (accountId: string | number) =>
+    `${ops}/platform-fund/accounts/${encodeURIComponent(String(accountId))}/disable`,
+  platformFundEnable: (accountId: string | number) =>
+    `${ops}/platform-fund/accounts/${encodeURIComponent(String(accountId))}/enable`,
   settlementBillAdjustments: (billNo: string) =>
     `${ops}/settlement-bills/${encodeURIComponent(billNo)}/adjustments`,
   settlementBillAdjustmentReview: (billNo: string, adjustmentId: string | number) =>
     `${ops}/settlement-bills/${encodeURIComponent(billNo)}/adjustments/${encodeURIComponent(String(adjustmentId))}/review`,
+  settlementBillAdjustmentCancel: (billNo: string, adjustmentId: string | number) =>
+    `${ops}/settlement-bills/${encodeURIComponent(billNo)}/adjustments/${encodeURIComponent(String(adjustmentId))}/cancel`,
   /** CONFIRMED 月结单候选（调整单查询下拉，ops 端 merchant-settlement-bills） */
   merchantSettlementBills: `${ops}/merchant-settlement-bills`,
   /** 设备租赁闭环（CB-034）：押金收据化 + 月租应收账单（ops:fund:list / ops:rental:manage） */
@@ -662,6 +674,8 @@ export const AdminEndpoints = {
     `${ops}/machine-payee-bills/generate?billMonth=${encodeURIComponent(billMonth)}`,
   machinePayeeBillSettle: (billId: string | number) =>
     `${ops}/machine-payee-bills/${encodeURIComponent(String(billId))}/settle`,
+  machinePayeeBillVoid: (billId: string | number, reason: string) =>
+    `${ops}/machine-payee-bills/${encodeURIComponent(String(billId))}/void?reason=${encodeURIComponent(reason)}`,
   machinePayeeBillConfig: (deviceId: string) =>
     `${ops}/machine-payee-bills/config/${encodeURIComponent(deviceId)}`,
   /** 商户费用台账（V355/V380）：日扣留痕（扣款成功即 SETTLED）+ 人工结清 + 按日期重跑 */
@@ -793,6 +807,8 @@ export const AdminEndpoints = {
     `${ops}/departments/${encodeURIComponent(String(deptId))}`,
   departmentMembers: (deptId: string | number) =>
     `${ops}/departments/${encodeURIComponent(String(deptId))}/members`,
+  departmentDelete: (deptId: string | number) =>
+    `${ops}/departments/${encodeURIComponent(String(deptId))}/delete`,
 
   /** 系统配置 / 字典 / 定时任务 / 审批 / 组织 / DevOps / 审计 */
   systemConfigs: `${ops}/system-configs`,
@@ -849,6 +865,9 @@ export const AdminEndpoints = {
     `${ops}/inventory-adjustments/${encodeURIComponent(docNo)}/review`,
   approvalsTaskRead: (taskId: string | number) =>
     `${ops}/approvals/tasks/${encodeURIComponent(String(taskId))}/read`,
+  /** 超管转派待办：POST { toUserId, reason }，仅超级管理员（后端校验，前端仅超管可见入口） */
+  approvalsTaskReassign: (taskId: string | number) =>
+    `${ops}/approvals/tasks/${encodeURIComponent(String(taskId))}/reassign`,
   approvalsMessageRead: (messageId: string | number) =>
     `${ops}/approvals/messages/${encodeURIComponent(String(messageId))}/read`,
   /** 收件箱批量标已读（替代打开面板时逐条 POST 的 N+1） */
@@ -1019,6 +1038,16 @@ export const AdminEndpoints = {
     typeof query === 'string'
       ? `${ops}/reports/stock-health/export?${query}`
       : `${ops}/reports/stock-health/export?${query.toString()}`,
+  /** 补货记录明细导出（服务端整表，字段按系统实际补货行；query: fromDate/toDate=YYYY-MM-DD） */
+  replenishmentRecordsExport: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/replenishment-records/export?${query}`
+      : `${ops}/replenishment-records/export?${query.toString()}`,
+  /** 销售汇总导出（服务端整表，字段按系统实际销售汇总；query: fromDate/toDate=YYYY-MM-DD） */
+  salesSummaryExport: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/sales-summary/export?${query}`
+      : `${ops}/sales-summary/export?${query.toString()}`,
   inventoryWriteOff: `${ops}/inventory/write-off`,
   /**
    * V311 配套：待索赔台账（缺口 #4 方案 C）。

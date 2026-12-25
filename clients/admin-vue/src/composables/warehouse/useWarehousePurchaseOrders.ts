@@ -13,6 +13,8 @@ import {
   formatPurchaseReviewError
 } from '@/utils/purchase-order-sync';
 import type { AdminDynamicRow } from '@/types/admin-dynamic-row';
+import { isSelfSubmitted, selfReviewConfirmText } from '@/utils/approval-assignee';
+import { canCancelPurchaseOrder } from '@/utils/purchase-order-cancel';
 
 /** 仓储动态行（D15：禁止散落 Record<string, any>） */
 export type WarehousePurchaseRow = AdminDynamicRow;
@@ -72,7 +74,7 @@ function isManagedWarehouseId(warehouses: WarehousePurchaseRow[], warehouseId: u
 }
 
 /**
- * 采购单写路径：新建 / 建议生成 / 审批 / 收货 / 退货。
+ * 采购单写路径：新建 / 建议生成 / 审批 / 取消 / 收货 / 退货。
  * 列表加载与筛选项仍留在 WarehouseView。
  */
 export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps) {
@@ -394,13 +396,33 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     } catch {
       return;
     }
+    // 自审二次确认：行上 submitter 类字段（approvalSubmitterId/submitterId 等）与本人一致
+    // 或后端 selfSubmitted 标志命中时，须明示留痕，确认后才带 selfReviewConfirmed=true
+    const selfReview = isSelfSubmitted(row, useAuthStore().userId);
+    if (selfReview) {
+      try {
+        await ElMessageBox.confirm(
+          selfReviewConfirmText([`采购单 ${label}`], approve),
+          '自审确认',
+          {
+            type: 'warning',
+            appendTo: document.body,
+            confirmButtonText: '确认自审并继续',
+            cancelButtonText: '取消'
+          }
+        );
+      } catch {
+        return;
+      }
+    }
     try {
       const updated = await api.request<WarehousePurchaseRow>(
         AdminEndpoints.purchaseOrderReview(row.purchaseOrderId),
         'POST',
         {
           approve,
-          remark: remark || undefined
+          remark: remark || undefined,
+          ...(selfReview ? { selfReviewConfirmed: true } : {})
         }
       );
       patchPurchaseOrderRow(updated);
@@ -410,6 +432,52 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
       await deps.loadTab('purchase', true);
     } catch (e) {
       ElMessage.error(formatPurchaseReviewError(e));
+    }
+  }
+
+  /**
+   * 取消（作废）采购单：仅待审批/已创建未收货，原因必填并留审计。
+   * 与审批通过/驳回不同，不要求本人是当前节点处理人（提交人/运营可撤回）。
+   */
+  async function cancelPurchase(row: WarehousePurchaseRow) {
+    if (!canCancelPurchaseOrder(row.status, true)) {
+      ElMessage.warning('该采购单当前状态不可取消（已收货采购单请走退货）');
+      return;
+    }
+    const label = row.refNo || row.purchaseOrderId;
+    let reason = '';
+    try {
+      const result = await ElMessageBox.prompt(
+        `确认取消采购单 ${label}？取消是作废而非删除：单据与操作记录会保留并可审计；已收货（部分或全部）的采购单不能取消。`,
+        '取消采购单',
+        {
+          type: 'warning',
+          appendTo: document.body,
+          inputType: 'textarea',
+          inputPlaceholder: '取消原因（必填）',
+          inputValidator: (value: string) => ((value || '').trim() ? true : '取消原因必填'),
+          confirmButtonText: '确认取消',
+          cancelButtonText: '暂不取消'
+        }
+      );
+      reason = (result.value || '').trim();
+    } catch {
+      // 用户关闭/放弃弹窗：静默返回，不报错
+      return;
+    }
+    if (!reason) return;
+    try {
+      const updated = await api.request<WarehousePurchaseRow>(
+        AdminEndpoints.purchaseOrderCancel(row.purchaseOrderId),
+        'POST',
+        { reason }
+      );
+      if (updated && typeof updated === 'object') patchPurchaseOrderRow(updated);
+      ElMessage.success('采购单已取消');
+      deps.loadedTabs.value.delete('purchase');
+      await deps.loadTab('purchase', true);
+    } catch (e) {
+      ElMessage.error(errorMessage(e, '取消失败'));
     }
   }
 
@@ -604,6 +672,7 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     removePurchaseLine,
     savePurchase,
     reviewPurchase,
+    cancelPurchase,
     openReceive,
     receivePurchase,
     saveReceive,

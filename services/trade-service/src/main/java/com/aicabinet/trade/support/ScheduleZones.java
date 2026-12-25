@@ -195,7 +195,8 @@ public final class ScheduleZones {
             Map.entry("approval-timeout-scan", Duration.ofHours(3)),           // 60min ×3
             Map.entry("empty-order-rate-monitor", Duration.ofHours(3)),        // 60min ×3
             Map.entry("client-error-report-cleanup", Duration.ofHours(26)),    // 日 04:30 + 2h
-            Map.entry("device-event-outbox-retry", Duration.ofMinutes(5))      // 15s outbox，同 notification
+            Map.entry("device-event-outbox-retry", Duration.ofMinutes(5)),     // 15s outbox，同 notification
+            Map.entry("config-break-glass-apply", Duration.ofMinutes(10))     // V639：60s 破窗扫描 ×10
     );
 
     private ScheduleZones() {

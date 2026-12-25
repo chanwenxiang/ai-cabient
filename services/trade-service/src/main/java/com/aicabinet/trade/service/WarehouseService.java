@@ -80,6 +80,15 @@ public class WarehouseService {
     private final WarehouseBinStockMapper binStockRepository;
     private final WarehouseService self;
 
+    /** 任务A统一展示回填（可选注入，不改构造器签名）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.support.DisplayEnrichmentService displayEnrichmentService;
+
+    private com.aicabinet.trade.support.DisplayEnrichmentService display() {
+        return displayEnrichmentService != null ? displayEnrichmentService
+                : com.aicabinet.trade.support.DisplayEnrichmentService.fallback();
+    }
+
     public WarehouseService(WarehouseMapper warehouseRepository,
                             WarehouseInventoryMapper inventoryRepository,
                             WarehouseInboundMapper inboundRepository,
@@ -520,6 +529,13 @@ public class WarehouseService {
     @Transactional(readOnly = true)
     public List<ReplenishmentSuggestDto> suggestForDevice(String deviceId, boolean fillToPar) {
         return onlyOnShelf(doSuggestForDevice(deviceId, fillToPar));
+    }
+
+    /** 补货建议展示回填版：设备名/归属仓名/商品名/图 + 建议金额服务端汇总。 */
+    @Transactional(readOnly = true)
+    public List<com.aicabinet.trade.api.dto.DisplayEnrichedDtos.ReplenishmentSuggestEnriched>
+            suggestForDeviceEnriched(String deviceId) {
+        return display().enrichSuggests(self.suggestForDevice(deviceId));
     }
 
     /**
@@ -2286,16 +2302,21 @@ public class WarehouseService {
      * <p>姓名空回落「未命名」、手机号**掩码**——这两个值会原样进后台列表，
      * 回 null 会让运营看到空白并误判「没人负责」。</p>
      *
-     * <p>仓表是配置表（个位数行），每仓 1~3 人，故逐人查 user_info 的 N+1 可接受；
-     * 真要批量化应改成 IN 查询 + group by，而不是在这里堆缓存。</p>
+     * <p>姓名/手机号经 user_info 批量 IN 回填（任务A统一展示层口径），恒定 SQL。</p>
      */
     public List<WarehouseManagerDto> managerDtosOf(String warehouseId) {
         if (warehouseId == null || warehouseId.isBlank()) {
             return List.of();
         }
-        return warehouseManagerRepository.listByWarehouseId(warehouseId).stream()
+        List<WarehouseManager> managers = warehouseManagerRepository.listByWarehouseId(warehouseId);
+        // 任务A：负责人姓名/手机号批量 IN 回填，禁止逐人 selectById（恒定 1 条 SQL）。
+        Map<Long, UserInfo> userById = managers.isEmpty() ? Map.of()
+                : userInfoRepository.findByUserIdIn(
+                        managers.stream().map(WarehouseManager::getUserId).toList()).stream()
+                        .collect(Collectors.toMap(UserInfo::getUserId, u -> u, (a, b) -> a));
+        return managers.stream()
                 .map(m -> {
-                    UserInfo u = userInfoRepository.selectById(m.getUserId());
+                    UserInfo u = userById.get(m.getUserId());
                     if (u == null) {
                         // 账号被硬删后 FK 会级联清行，走不到这里；留着只为「历史脏数据不炸列表」
                         return new WarehouseManagerDto(m.getUserId(), "账号 " + m.getUserId() + "（已不存在）", "");

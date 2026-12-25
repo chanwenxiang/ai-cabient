@@ -15,6 +15,13 @@ import org.apache.ibatis.annotations.Select;
  * = cabinet_order.session_id；空单口径与 EmptyOrderRateMapper 一致
  * （0 元且无订单行）。deduct_shortfall_signals 来自 inventory_drift_signal
  * （识别扣减库存不足 409 时独立事务落信号，V611 起）。</p>
+ *
+ * <p>🔴 deviceId 可空（全局报表空参 / 调度扫描恒传 null）：MyBatis 把两处
+ * {@code #{deviceId}} 展开成两个独立的 {@code ?} 占位符，{@code ? IS NULL}
+ * 那个在 PostgreSQL 里没有任何类型上下文，null 时报
+ * 「could not determine data type of parameter」→ 报表 500、调度扫描被
+ * catch 后静默 0 告警。故 IS NULL 侧必须 CAST AS VARCHAR（并带
+ * jdbcType=VARCHAR）给参数定型，勿改回裸 {@code #{deviceId} IS NULL}。</p>
  */
 @Mapper
 public interface DriftMonitorMapper {
@@ -49,7 +56,8 @@ public interface DriftMonitorMapper {
                           GROUP BY device_id) card ON card.device_id = o.device_id
              WHERE o.created_at >= #{fromInclusive} AND o.created_at < #{toExclusive}
                AND o.device_id IS NOT NULL
-               AND (#{deviceId} IS NULL OR o.device_id = #{deviceId})
+               AND (CAST(#{deviceId,jdbcType=VARCHAR} AS VARCHAR) IS NULL
+                    OR o.device_id = #{deviceId,jdbcType=VARCHAR})
              GROUP BY o.device_id, sig.signal_count, card.card_count
              ORDER BY o.device_id
             """)
@@ -78,7 +86,8 @@ public interface DriftMonitorMapper {
                      ON sig.device_id = o.device_id AND sig.sku_id = l.sku_id
              WHERE o.created_at >= #{fromInclusive} AND o.created_at < #{toExclusive}
                AND o.device_id IS NOT NULL
-               AND (#{deviceId} IS NULL OR o.device_id = #{deviceId})
+               AND (CAST(#{deviceId,jdbcType=VARCHAR} AS VARCHAR) IS NULL
+                    OR o.device_id = #{deviceId,jdbcType=VARCHAR})
              GROUP BY o.device_id, l.sku_id, sig.signal_count
             HAVING COUNT(DISTINCT o.order_id) >= #{minSamples}
              ORDER BY o.device_id, l.sku_id

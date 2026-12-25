@@ -26,6 +26,7 @@ interface InvoiceRow {
   issuedAt?: string;
   titleType?: string;
   promisedDeliverAt?: string;
+  promiseWorkingDays?: number;
   deliveredAt?: string;
   statusLabel?: string;
   redFlushRefundCents?: number;
@@ -111,6 +112,20 @@ function statusLabel(s?: string) {
       return '已驳回';
     default:
       return s ? '未知状态' : '暂无';
+  }
+}
+
+/** titleType 后端一直下发此前未展示；未知枚举不裸显英文码 */
+function titleTypeLabel(t?: string) {
+  switch (String(t || '').toUpperCase()) {
+    case 'PERSONAL':
+    case 'INDIVIDUAL':
+      return '个人抬头';
+    case 'COMPANY':
+    case 'ENTERPRISE':
+      return '企业抬头';
+    default:
+      return t ? '抬头类型未知' : '';
   }
 }
 
@@ -418,19 +433,22 @@ function onStatusChange() {
             class-name="col-text"
             label-class-name="col-text"
           >
-            <template #default="{ row }">{{ row.userId ?? '' }}</template>
+            <template #default="{ row }">{{ row.userId ?? '暂无' }}</template>
           </el-table-column>
           <el-table-column label="抬头" min-width="140" class-name="col-text">
             <template #default="{ row }">
-              <span class="cell-ellipsis" :title="row.title || ''">{{ row.title }}</span>
+              <span class="cell-ellipsis" :title="row.title || ''">{{ row.title || '暂无' }}</span>
+              <div v-if="titleTypeLabel(row.titleType)" class="muted">
+                {{ titleTypeLabel(row.titleType) }}
+              </div>
             </template>
           </el-table-column>
           <el-table-column label="税号" width="140">
-            <template #default="{ row }">{{ row.taxNo || '' }}</template>
+            <template #default="{ row }">{{ row.taxNo || '未填' }}</template>
           </el-table-column>
           <el-table-column label="邮箱" min-width="140" class-name="col-text">
             <template #default="{ row }">
-              <span class="cell-ellipsis" :title="row.email || ''">{{ row.email || '' }}</span>
+              <span class="cell-ellipsis" :title="row.email || ''">{{ row.email || '未填' }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -440,7 +458,12 @@ function onStatusChange() {
             class-name="col-money"
             label-class-name="col-money"
           >
-            <template #default="{ row }">{{ yuan(row.amountCents) }}</template>
+            <template #default="{ row }">
+              <div>{{ yuan(row.amountCents) }}</div>
+              <div v-if="row.redFlushRefundCents" class="muted">
+                红冲退款 {{ yuan(row.redFlushRefundCents) }}
+              </div>
+            </template>
           </el-table-column>
           <el-table-column
             label="状态"
@@ -458,16 +481,33 @@ function onStatusChange() {
           <el-table-column label="驳回原因" min-width="120" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.rejectReason || ''">{{
-                row.rejectReason || ''
+                row.rejectReason || '暂无'
               }}</span>
             </template>
           </el-table-column>
           <el-table-column label="申请时间" width="150">
-            <template #default="{ row }">{{ formatDateTime(row.createdAt) || '' }}</template>
+            <template #default="{ row }">{{ formatDateTime(row.createdAt) || '暂无' }}</template>
           </el-table-column>
           <el-table-column label="开票时间" width="150">
             <template #default="{ row }">{{
-              row.issuedAt ? formatDateTime(row.issuedAt) : ''
+              row.issuedAt ? formatDateTime(row.issuedAt) : '未开具'
+            }}</template>
+          </el-table-column>
+          <!-- promisedDeliverAt/deliveredAt 后端一直下发，此前运营看不到承诺时限与实际交付 -->
+          <el-table-column label="承诺交付" width="170">
+            <template #default="{ row }">
+              <template v-if="row.promisedDeliverAt">
+                <div>{{ formatDateTime(row.promisedDeliverAt) }}</div>
+                <div v-if="row.promiseWorkingDays" class="muted">
+                  {{ row.promiseWorkingDays }} 个工作日内
+                </div>
+              </template>
+              <span v-else class="muted">未承诺</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="交付时间" width="150">
+            <template #default="{ row }">{{
+              row.deliveredAt ? formatDateTime(row.deliveredAt) : '未交付'
             }}</template>
           </el-table-column>
         </CrudTable>

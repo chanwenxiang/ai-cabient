@@ -2479,6 +2479,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/system-configs/change-requests/{requestId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["withdrawChangeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/system-configs/change-requests/{requestId}/reject": {
         parameters: {
             query?: never;
@@ -2489,6 +2505,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["rejectChangeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/system-configs/change-requests/{requestId}/break-glass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["breakGlassChangeRequest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2847,6 +2879,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["review"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/settlement-bills/{billNo}/adjustments/{adjustmentId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancel_2"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3317,6 +3365,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/purchase-orders/{purchaseOrderId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancelPurchaseOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/platform-fund/accounts": {
         parameters: {
             query?: never;
@@ -3359,6 +3423,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["recharge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/platform-fund/accounts/{accountId}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["enable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/platform-fund/accounts/{accountId}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["disable"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3422,7 +3518,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["disable"];
+        post: operations["disable_1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3678,7 +3774,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["cancel_2"];
+        post: operations["cancel_3"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4020,7 +4116,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["cancel_3"];
+        post: operations["cancel_4"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5582,6 +5678,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/departments/{deptId}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["delete_1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/data/{table}": {
         parameters: {
             query?: never;
@@ -5704,6 +5816,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["review_4"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/approvals/tasks/{taskId}/reassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reassignTask"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5943,7 +6071,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["cancel_4"];
+        post: operations["cancel_5"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7358,7 +7486,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/client-errors": {
+    "/api/csp-report": {
         parameters: {
             query?: never;
             header?: never;
@@ -7368,6 +7496,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/client-errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["report_1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8542,6 +8686,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/system-configs/change-requests/reviewer-availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["reviewerAvailability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/system-configs/change-requests/pending": {
         parameters: {
             query?: never;
@@ -8816,6 +8976,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/sales-summary/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["exportSalesSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/sales-reports": {
         parameters: {
             query?: never;
@@ -9064,6 +9240,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["staffReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/replenishment-report/purchase-compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["purchaseCompare"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/replenishment-records/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["exportReplenishmentRecords"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13184,7 +13392,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete: operations["delete_1"];
+        delete: operations["delete_2"];
         options?: never;
         head?: never;
         patch?: never;
@@ -13200,7 +13408,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete: operations["delete_2"];
+        delete: operations["delete_3"];
         options?: never;
         head?: never;
         patch?: never;
@@ -15683,11 +15891,36 @@ export interface components {
         ReplyFeedbackRequest: {
             reply: string;
         };
-        ApiResponseUserFeedbackDto: {
+        ApiResponseFeedbackEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["UserFeedbackDto"];
+            data?: components["schemas"]["FeedbackEnriched"];
+        };
+        FeedbackEnriched: {
+            /** Format: int64 */
+            feedbackId?: number;
+            /** Format: int64 */
+            userId?: number;
+            feedbackType?: string;
+            content?: string;
+            contactInfo?: string;
+            deviceId?: string;
+            sessionId?: string;
+            /** Format: int32 */
+            rating?: number;
+            status?: string;
+            /** Format: int64 */
+            handlerId?: number;
+            reply?: string;
+            /** Format: date-time */
+            handledAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            userName?: string;
+            userPhone?: string;
+            handlerName?: string;
+            deviceName?: string;
         };
         UserFeedbackDto: {
             /** Format: int64 */
@@ -15794,11 +16027,63 @@ export interface components {
             note?: string;
             priority?: string;
         };
-        ApiResponseDisputeTicketDto: {
+        ApiResponseDisputeEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["DisputeTicketDto"];
+            data?: components["schemas"]["DisputeEnriched"];
+        };
+        DisputeEnriched: {
+            ticketId?: string;
+            sessionId?: string;
+            deviceId?: string;
+            reason?: string;
+            status?: string;
+            suggestedItems?: components["schemas"]["OrderLineDto"][];
+            resolutionItems?: components["schemas"]["OrderLineDto"][];
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            resolvedAt?: string;
+            videoUri?: string;
+            videoPreviewUrl?: string;
+            sessionState?: string;
+            orderId?: string;
+            /** Format: int32 */
+            billedAmountCents?: number;
+            /** Format: date-time */
+            slaDueAt?: string;
+            slaOverdue?: boolean;
+            /** Format: int64 */
+            slaHoursRemaining?: number;
+            category?: string;
+            priority?: string;
+            operatorNote?: string;
+            /** Format: date-time */
+            closedAt?: string;
+            /** Format: date-time */
+            reopenedAt?: string;
+            messages?: components["schemas"]["DisputeMessageDto"][];
+            evidence?: components["schemas"]["FileAttachmentDto"][];
+            reviewCode?: string;
+            detectedClasses?: string[];
+            /** Format: int32 */
+            refundedAmountCents?: number;
+            /** Format: int32 */
+            claimedAmountCents?: number;
+            deviceName?: string;
+            assignee?: string;
+            consumerStatusLabel?: string;
+            consumerReviewTitle?: string;
+            consumerReviewDetail?: string;
+            amountDiffNote?: string;
+            videoPreviewUrls?: string[];
+            videoReviewRequired?: boolean;
+            /** Format: int64 */
+            userId?: number;
+            userName?: string;
+            userPhone?: string;
+            deviceDisplayName?: string;
         };
         DisputeMessageDto: {
             /** Format: int64 */
@@ -15914,34 +16199,45 @@ export interface components {
             /** Format: int32 */
             quantity?: number;
         };
-        ApiResponseWarehouseTransferDto: {
+        ApiResponseWarehouseTransferEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["WarehouseTransferDto"];
+            data?: components["schemas"]["WarehouseTransferEnriched"];
         };
-        WarehouseTransferDto: {
+        WarehouseTransferEnriched: {
             /** Format: int64 */
             transferId?: number;
             transferNo?: string;
             fromWarehouseId?: string;
+            fromWarehouseName?: string;
             toWarehouseId?: string;
+            toWarehouseName?: string;
             status?: string;
             notes?: string;
             /** Format: int64 */
             operatorId?: number;
+            operatorName?: string;
             /** Format: date-time */
             shippedAt?: string;
             /** Format: date-time */
             receivedAt?: string;
             /** Format: date-time */
             createdAt?: string;
-            lines?: components["schemas"]["WarehouseTransferLineDto"][];
+            /** Format: int32 */
+            totalQuantity?: number;
+            /** Format: int64 */
+            totalAmountCents?: number;
+            lines?: components["schemas"]["WarehouseTransferLineEnriched"][];
         };
-        WarehouseTransferLineDto: {
+        WarehouseTransferLineEnriched: {
             /** Format: int64 */
             lineId?: number;
             skuId?: string;
+            skuName?: string;
+            skuImageUrl?: string;
+            unit?: string;
+            spec?: string;
             batchNo?: string;
             /** Format: date */
             expiryDate?: string;
@@ -15949,8 +16245,12 @@ export interface components {
             quantity?: number;
             /** Format: int64 */
             fromBinId?: number;
+            fromBinCode?: string;
+            fromBinName?: string;
             /** Format: int64 */
             toBinId?: number;
+            toBinCode?: string;
+            toBinName?: string;
             /** Format: int32 */
             receivedQty?: number;
             /** Format: int32 */
@@ -15961,6 +16261,8 @@ export interface components {
             returnedQty?: number;
             /** Format: int32 */
             inTransitQty?: number;
+            /** Format: int64 */
+            lineAmountCents?: number;
         };
         ReceiveCommand: {
             lines?: components["schemas"]["ReceiveLine"][];
@@ -16020,33 +16322,46 @@ export interface components {
         AdjustStocktakeRequest: {
             lineIds?: number[];
         };
-        ApiResponseWarehouseOutboundDto: {
+        ApiResponseWarehouseOutboundEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["WarehouseOutboundDto"];
+            data?: components["schemas"]["WarehouseOutboundEnriched"];
         };
-        WarehouseOutboundDto: {
+        WarehouseOutboundEnriched: {
             /** Format: int64 */
             outboundId?: number;
             warehouseId?: string;
+            warehouseName?: string;
             /** Format: int64 */
             routeId?: number;
             status?: string;
             /** Format: int64 */
             assigneeUserId?: number;
+            assigneeName?: string;
+            assigneePhone?: string;
             notes?: string;
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
             shippedAt?: string;
-            lines?: components["schemas"]["WarehouseOutboundLineDto"][];
+            /** Format: int32 */
+            totalQuantity?: number;
+            /** Format: int64 */
+            totalAmountCents?: number;
+            lines?: components["schemas"]["WarehouseOutboundLineEnriched"][];
         };
-        WarehouseOutboundLineDto: {
+        WarehouseOutboundLineEnriched: {
             /** Format: int64 */
             lineId?: number;
             deviceId?: string;
+            deviceName?: string;
+            deviceDisplayName?: string;
             skuId?: string;
+            skuName?: string;
+            skuImageUrl?: string;
+            unit?: string;
+            spec?: string;
             batchNo?: string;
             /** Format: date */
             expiryDate?: string;
@@ -16057,7 +16372,12 @@ export interface components {
             picked?: boolean;
             handoverStatus?: string;
             slotId?: string;
-            deviceName?: string;
+            /** Format: int64 */
+            binId?: number;
+            binCode?: string;
+            binName?: string;
+            /** Format: int64 */
+            lineAmountCents?: number;
         };
         ApiResponseWarehouseStaleCleanupResultDto: {
             /** Format: int32 */
@@ -16146,6 +16466,10 @@ export interface components {
             approve?: boolean;
             /** @description 审批备注 */
             remark?: string;
+            /** @description 超管提交人自审二次确认（盘盈/入库审批共用；缺省 false 保持禁自审） */
+            selfReviewConfirmed?: boolean;
+            /** @description 单人模式自审理由（selfReviewConfirmed=true 时必填，记审计） */
+            selfReviewReason?: string;
         };
         DisposeLineRequest: {
             disposition?: string;
@@ -16291,9 +16615,6 @@ export interface components {
             /** Format: int64 */
             historyId?: number;
         };
-        ChangeReviewRequest: {
-            note?: string;
-        };
         ApiResponseChangeRequestView: {
             /** Format: int32 */
             code?: number;
@@ -16318,6 +16639,17 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             reviewedAt?: string;
+            breakGlass?: boolean;
+            breakGlassReason?: string;
+            /** Format: date-time */
+            effectiveAt?: string;
+        };
+        ChangeReviewRequest: {
+            note?: string;
+        };
+        BreakGlassRequest: {
+            totpCode?: string;
+            reason?: string;
         };
         ApiResponseFileAttachmentDto: {
             /** Format: int32 */
@@ -16617,7 +16949,13 @@ export interface components {
             approve: boolean;
             remark?: string;
         };
-        AdminSessionDto: {
+        ApiResponseSessionEnriched: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SessionEnriched"];
+        };
+        SessionEnriched: {
             sessionId?: string;
             /** Format: int64 */
             userId?: number;
@@ -16647,12 +16985,9 @@ export interface components {
             /** Format: int64 */
             recognitionDurationMs?: number;
             deviceName?: string;
-        };
-        ApiResponseAdminSessionDto: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["AdminSessionDto"];
+            userName?: string;
+            userPhone?: string;
+            deviceDisplayName?: string;
         };
         UpsertScheduledTaskRequest: {
             taskKey: string;
@@ -16903,6 +17238,32 @@ export interface components {
         RechargeRefundRequest: {
             reason?: string;
         };
+        ApiResponseUserEnrichedRechargeOrderDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UserEnrichedRechargeOrderDto"];
+        };
+        UserEnrichedRechargeOrderDto: {
+            orderId?: string;
+            /** Format: int64 */
+            userId?: number;
+            /** Format: int32 */
+            amountCents?: number;
+            channel?: string;
+            status?: string;
+            wxPrepayId?: string;
+            wxTransactionId?: string;
+            alipayTradeNo?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** Format: date-time */
+            refundedAt?: string;
+            userName?: string;
+            userPhone?: string;
+        };
         CreateOpsRoleRequest: {
             roleKey: string;
             roleName: string;
@@ -17031,6 +17392,9 @@ export interface components {
             returnedQty?: number;
             /** Format: int32 */
             packQty?: number;
+            skuName?: string;
+            imageUrl?: string;
+            unit?: string;
         };
         ApiResponsePurchaseOrderDto: {
             /** Format: int32 */
@@ -17057,6 +17421,10 @@ export interface components {
             lines?: components["schemas"]["PurchaseOrderLineDto"][];
             approvalCurrentNodeName?: string;
             approvalPendingForMe?: boolean;
+            approvalPendingAssigneeNames?: string[];
+            approvalSelfSubmitted?: boolean;
+            /** Format: int64 */
+            approvalSubmitterId?: number;
         };
         ReceivePurchaseOrderRequest: {
             lines: components["schemas"]["PurchaseOrderLineDto"][];
@@ -17155,11 +17523,62 @@ export interface components {
             notified?: boolean;
             blacklisted?: boolean;
         };
-        ApiResponseOrderReadModel_Admin: {
+        ApiResponseOrderEnriched_Admin: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["OrderReadModel_Admin"];
+            data?: components["schemas"]["OrderEnriched_Admin"];
+        };
+        OrderEnriched_Admin: {
+            orderId?: string;
+            sessionId?: string;
+            /** Format: int64 */
+            userId?: number;
+            deviceId?: string;
+            merchantId?: string;
+            deviceName?: string;
+            merchantName?: string;
+            /** Format: int32 */
+            totalAmountCents?: number;
+            /** Format: int32 */
+            originalAmountCents?: number;
+            /** Format: int32 */
+            couponDiscountCents?: number;
+            /** Format: int32 */
+            memberDiscountCents?: number;
+            /** Format: int32 */
+            activityDiscountCents?: number;
+            /** Format: int32 */
+            grossAmountCents?: number;
+            status?: string;
+            payChannel?: string;
+            /** Format: int32 */
+            lineCount?: number;
+            lineSummary?: string;
+            lineSkuIds?: string;
+            coverImageUrl?: string;
+            payTradeNo?: string;
+            paymentOperationId?: string;
+            /** Format: date-time */
+            refundedAt?: string;
+            /** Format: int32 */
+            refundedCents?: number;
+            inventoryDeducted?: boolean;
+            refundPolicy?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            paidAt?: string;
+            splitStatus?: string;
+            lines?: components["schemas"]["OrderLineDto_Consumer"][];
+            /** Format: int32 */
+            balanceBeforeCents?: number;
+            /** Format: int32 */
+            balanceAfterCents?: number;
+            userName?: string;
+            userPhone?: string;
+            deviceDisplayName?: string;
+            merchantDisplayName?: string;
         };
         CancelUnpaidOrderRequest: {
             reason: string;
@@ -17576,6 +17995,42 @@ export interface components {
         PullVideoRequest: {
             orderNo: string;
         };
+        ApiResponseUserEnrichedInvoiceRequestDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UserEnrichedInvoiceRequestDto"];
+        };
+        UserEnrichedInvoiceRequestDto: {
+            /** Format: int64 */
+            invoiceId?: number;
+            orderId?: string;
+            /** Format: int64 */
+            userId?: number;
+            title?: string;
+            taxNo?: string;
+            email?: string;
+            /** Format: int32 */
+            amountCents?: number;
+            status?: string;
+            rejectReason?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            issuedAt?: string;
+            titleType?: string;
+            /** Format: date-time */
+            promisedDeliverAt?: string;
+            /** Format: int32 */
+            promiseWorkingDays?: number;
+            /** Format: date-time */
+            deliveredAt?: string;
+            statusLabel?: string;
+            /** Format: int32 */
+            redFlushRefundCents?: number;
+            userName?: string;
+            userPhone?: string;
+        };
         WriteOffRequest: {
             deviceId?: string;
             warehouseId?: string;
@@ -17703,6 +18158,9 @@ export interface components {
             expiryDate?: string;
             /** Format: date-time */
             expiryVerifiedAt?: string;
+            warehouseId?: string;
+            /** Format: int64 */
+            binId?: number;
         };
         ApiResponseUserRecallResult: {
             /** Format: int32 */
@@ -17889,11 +18347,32 @@ export interface components {
             /** Format: int64 */
             assigneeUserId?: number;
         };
-        ApiResponsePullOffTaskDto: {
+        ApiResponsePullOffEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PullOffTaskDto"];
+            data?: components["schemas"]["PullOffEnriched"];
+        };
+        PullOffEnriched: {
+            /** Format: int64 */
+            taskId?: number;
+            deviceId?: string;
+            skuId?: string;
+            lotId?: string;
+            batchNo?: string;
+            /** Format: int32 */
+            quantity?: number;
+            reason?: string;
+            status?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: int32 */
+            restockHeadroom?: number;
+            doorCabinet?: boolean;
+            deviceName?: string;
+            skuName?: string;
+            skuImageUrl?: string;
+            unit?: string;
         };
         PullOffTaskDto: {
             /** Format: int64 */
@@ -17932,11 +18411,46 @@ export interface components {
             /** Format: int64 */
             routeId?: number;
         };
-        ApiResponseOpsExceptionDto: {
+        ApiResponseExceptionEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["OpsExceptionDto"];
+            data?: components["schemas"]["ExceptionEnriched"];
+        };
+        ExceptionEnriched: {
+            exceptionId?: string;
+            exceptionType?: string;
+            severity?: string;
+            status?: string;
+            deviceId?: string;
+            sessionId?: string;
+            orderId?: string;
+            /** Format: int64 */
+            userId?: number;
+            title?: string;
+            detail?: string;
+            /** Format: int64 */
+            assigneeUserId?: number;
+            resolution?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+            /** Format: date-time */
+            resolvedAt?: string;
+            /** Format: date-time */
+            slaDueAt?: string;
+            slaOverdue?: boolean;
+            archived?: boolean;
+            /** Format: date-time */
+            archivedAt?: string;
+            videoPreviewUrl?: string;
+            videoPreviewUrls?: string[];
+            videoReviewRequired?: boolean;
+            userName?: string;
+            userPhone?: string;
+            assigneeName?: string;
+            deviceName?: string;
         };
         TransferOpsExceptionRequest: {
             /** Format: int64 */
@@ -18122,6 +18636,8 @@ export interface components {
             homeWarehouseId?: string;
             jiangyiSn?: string;
             preauthTier?: string;
+            alertContactName?: string;
+            alertContactPhone?: string;
         };
         ApiResponseAdminDeviceDto: {
             /** Format: int32 */
@@ -18525,6 +19041,43 @@ export interface components {
             userName?: string;
             reviewerName?: string;
         };
+        ReassignTaskRequest: {
+            /** Format: int64 */
+            toUserId?: number;
+            reason?: string;
+        };
+        ApiResponseApprovalTaskDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ApprovalTaskDto"];
+        };
+        ApprovalTaskDto: {
+            /** Format: int64 */
+            taskId?: number;
+            /** Format: int64 */
+            instanceId?: number;
+            bizType?: string;
+            bizId?: string;
+            title?: string;
+            nodeName?: string;
+            /** Format: int32 */
+            nodeSeq?: number;
+            status?: string;
+            actionPath?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            readAt?: string;
+            assigneeNames?: string[];
+            /** Format: int64 */
+            submitterId?: number;
+            assignedToMe?: boolean;
+            selfSubmitted?: boolean;
+            /** Format: int64 */
+            amountCents?: number;
+            selfApprovedSingleMode?: boolean;
+        };
         CreateApprovalDefinitionRequest: {
             bizType: string;
             defName: string;
@@ -18711,6 +19264,12 @@ export interface components {
             /** Format: int32 */
             expiresInSeconds?: number;
         };
+        ApiResponseOpsExceptionDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["OpsExceptionDto"];
+        };
         MerchantReplyDisputeRequest: {
             body?: string;
         };
@@ -18726,6 +19285,12 @@ export interface components {
             canReply?: boolean;
             canResolve?: boolean;
             videoReviewRequired?: boolean;
+        };
+        ApiResponseDisputeTicketDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["DisputeTicketDto"];
         };
         MerchantDoorStocktakeRequest: {
             lines: components["schemas"]["StocktakeLine"][];
@@ -18843,6 +19408,12 @@ export interface components {
             sessionId?: string;
             /** Format: int32 */
             rating?: number;
+        };
+        ApiResponseUserFeedbackDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UserFeedbackDto"];
         };
         FileDisputeRequest: {
             sessionId: string;
@@ -19091,6 +19662,8 @@ export interface components {
             address?: string;
             homeWarehouseId?: string;
             preauthTier?: string;
+            alertContactName?: string;
+            alertContactPhone?: string;
         };
         UpdateMerchantUserRequest: {
             displayName?: string;
@@ -19400,14 +19973,14 @@ export interface components {
             orgName?: string;
             status?: string;
         };
-        ApiResponsePageResultUserFeedbackDto: {
+        ApiResponsePageResultFeedbackEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultUserFeedbackDto"];
+            data?: components["schemas"]["PageResultFeedbackEnriched"];
         };
-        PageResultUserFeedbackDto: {
-            items?: components["schemas"]["UserFeedbackDto"][];
+        PageResultFeedbackEnriched: {
+            items?: components["schemas"]["FeedbackEnriched"][];
             /** Format: int32 */
             page?: number;
             /** Format: int32 */
@@ -19415,14 +19988,14 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        ApiResponsePageResultDisputeTicketDto: {
+        ApiResponsePageResultDisputeEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultDisputeTicketDto"];
+            data?: components["schemas"]["PageResultDisputeEnriched"];
         };
-        PageResultDisputeTicketDto: {
-            items?: components["schemas"]["DisputeTicketDto"][];
+        PageResultDisputeEnriched: {
+            items?: components["schemas"]["DisputeEnriched"][];
             /** Format: int32 */
             page?: number;
             /** Format: int32 */
@@ -19548,14 +20121,14 @@ export interface components {
             /** Format: int64 */
             openExceptionCount?: number;
         };
-        ApiResponsePageResultWarehouseTransferDto: {
+        ApiResponsePageResultWarehouseTransferEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultWarehouseTransferDto"];
+            data?: components["schemas"]["PageResultWarehouseTransferEnriched"];
         };
-        PageResultWarehouseTransferDto: {
-            items?: components["schemas"]["WarehouseTransferDto"][];
+        PageResultWarehouseTransferEnriched: {
+            items?: components["schemas"]["WarehouseTransferEnriched"][];
             /** Format: int32 */
             page?: number;
             /** Format: int32 */
@@ -19578,14 +20151,14 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        ApiResponsePageResultWarehouseOutboundDto: {
+        ApiResponsePageResultWarehouseOutboundEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultWarehouseOutboundDto"];
+            data?: components["schemas"]["PageResultWarehouseOutboundEnriched"];
         };
-        PageResultWarehouseOutboundDto: {
-            items?: components["schemas"]["WarehouseOutboundDto"][];
+        PageResultWarehouseOutboundEnriched: {
+            items?: components["schemas"]["WarehouseOutboundEnriched"][];
             /** Format: int32 */
             page?: number;
             /** Format: int32 */
@@ -19593,14 +20166,14 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        ApiResponsePageResultWarehouseMovementDto: {
+        ApiResponsePageResultWarehouseMovementEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultWarehouseMovementDto"];
+            data?: components["schemas"]["PageResultWarehouseMovementEnriched"];
         };
-        PageResultWarehouseMovementDto: {
-            items?: components["schemas"]["WarehouseMovementDto"][];
+        PageResultWarehouseMovementEnriched: {
+            items?: components["schemas"]["WarehouseMovementEnriched"][];
             /** Format: int32 */
             page?: number;
             /** Format: int32 */
@@ -19608,14 +20181,20 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        WarehouseMovementDto: {
+        WarehouseMovementEnriched: {
             /** Format: int64 */
             movementId?: number;
             warehouseId?: string;
+            warehouseName?: string;
             skuId?: string;
+            skuName?: string;
+            skuImageUrl?: string;
+            unit?: string;
             batchNo?: string;
             /** Format: int64 */
             binId?: number;
+            binCode?: string;
+            binName?: string;
             movementType?: string;
             /** Format: int32 */
             deltaQty?: number;
@@ -19623,6 +20202,7 @@ export interface components {
             refId?: string;
             /** Format: int64 */
             operatorId?: number;
+            operatorName?: string;
             /** Format: date-time */
             createdAt?: string;
         };
@@ -19714,14 +20294,14 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        ApiResponsePageResultWarehouseInventoryDto: {
+        ApiResponsePageResultWarehouseInventoryEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultWarehouseInventoryDto"];
+            data?: components["schemas"]["PageResultWarehouseInventoryEnriched"];
         };
-        PageResultWarehouseInventoryDto: {
-            items?: components["schemas"]["WarehouseInventoryDto"][];
+        PageResultWarehouseInventoryEnriched: {
+            items?: components["schemas"]["WarehouseInventoryEnriched"][];
             /** Format: int32 */
             page?: number;
             /** Format: int32 */
@@ -19729,11 +20309,18 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        WarehouseInventoryDto: {
+        WarehouseInventoryEnriched: {
             /** Format: int64 */
             inventoryId?: number;
             warehouseId?: string;
+            warehouseName?: string;
             skuId?: string;
+            skuName?: string;
+            skuImageUrl?: string;
+            unit?: string;
+            spec?: string;
+            brand?: string;
+            barcode?: string;
             batchNo?: string;
             /** Format: date */
             productionDate?: string;
@@ -19741,6 +20328,8 @@ export interface components {
             expiryDate?: string;
             /** Format: int32 */
             quantity?: number;
+            /** Format: int64 */
+            stockAmountCents?: number;
         };
         ApiResponseWarehouseInboundApprovalDetailDto: {
             /** Format: int32 */
@@ -19782,14 +20371,14 @@ export interface components {
             /** Format: date-time */
             createdAt?: string;
         };
-        ApiResponsePageResultWarehouseInTransitDto: {
+        ApiResponsePageResultWarehouseInTransitEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultWarehouseInTransitDto"];
+            data?: components["schemas"]["PageResultWarehouseInTransitEnriched"];
         };
-        PageResultWarehouseInTransitDto: {
-            items?: components["schemas"]["WarehouseInTransitDto"][];
+        PageResultWarehouseInTransitEnriched: {
+            items?: components["schemas"]["WarehouseInTransitEnriched"][];
             /** Format: int32 */
             page?: number;
             /** Format: int32 */
@@ -19797,14 +20386,28 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        WarehouseInTransitDto: {
+        WarehouseInTransitEnriched: {
             /** Format: int64 */
             transitId?: number;
             /** Format: int64 */
             outboundId?: number;
+            warehouseId?: string;
+            warehouseName?: string;
             deviceId?: string;
+            deviceName?: string;
+            deviceDisplayName?: string;
             skuId?: string;
+            skuName?: string;
+            skuImageUrl?: string;
+            unit?: string;
+            spec?: string;
             batchNo?: string;
+            /** Format: date */
+            expiryDate?: string;
+            /** Format: int64 */
+            binId?: number;
+            binCode?: string;
+            binName?: string;
             /** Format: int32 */
             quantity?: number;
             status?: string;
@@ -19812,16 +20415,17 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             receivedAt?: string;
-            deviceName?: string;
+            /** Format: int64 */
+            lineAmountCents?: number;
         };
-        ApiResponsePageResultWarehouseExpiryAlertDto: {
+        ApiResponsePageResultWarehouseExpiryEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultWarehouseExpiryAlertDto"];
+            data?: components["schemas"]["PageResultWarehouseExpiryEnriched"];
         };
-        PageResultWarehouseExpiryAlertDto: {
-            items?: components["schemas"]["WarehouseExpiryAlertDto"][];
+        PageResultWarehouseExpiryEnriched: {
+            items?: components["schemas"]["WarehouseExpiryEnriched"][];
             /** Format: int32 */
             page?: number;
             /** Format: int32 */
@@ -19829,11 +20433,16 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        WarehouseExpiryAlertDto: {
+        WarehouseExpiryEnriched: {
             /** Format: int64 */
             inventoryId?: number;
             warehouseId?: string;
+            warehouseName?: string;
             skuId?: string;
+            skuName?: string;
+            skuImageUrl?: string;
+            unit?: string;
+            spec?: string;
             batchNo?: string;
             /** Format: date */
             expiryDate?: string;
@@ -19843,6 +20452,8 @@ export interface components {
             daysRemaining?: number;
             expired?: boolean;
             urgency?: string;
+            /** Format: int64 */
+            stockAmountCents?: number;
         };
         ApiResponsePageResultWarehouseCloseSheetDto: {
             /** Format: int32 */
@@ -19865,14 +20476,14 @@ export interface components {
             message?: string;
             data?: components["schemas"]["WarehouseBinDto"][];
         };
-        ApiResponsePageResultWarehouseBinStockDto: {
+        ApiResponsePageResultWarehouseBinStockEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultWarehouseBinStockDto"];
+            data?: components["schemas"]["PageResultWarehouseBinStockEnriched"];
         };
-        PageResultWarehouseBinStockDto: {
-            items?: components["schemas"]["WarehouseBinStockDto"][];
+        PageResultWarehouseBinStockEnriched: {
+            items?: components["schemas"]["WarehouseBinStockEnriched"][];
             /** Format: int32 */
             page?: number;
             /** Format: int32 */
@@ -19880,15 +20491,20 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        WarehouseBinStockDto: {
+        WarehouseBinStockEnriched: {
             /** Format: int64 */
             id?: number;
             /** Format: int64 */
             binId?: number;
             warehouseId?: string;
+            warehouseName?: string;
             binCode?: string;
+            binName?: string;
             skuId?: string;
             skuName?: string;
+            skuImageUrl?: string;
+            unit?: string;
+            spec?: string;
             batchNo?: string;
             /** Format: date */
             productionDate?: string;
@@ -19896,6 +20512,8 @@ export interface components {
             expiryDate?: string;
             /** Format: int32 */
             quantity?: number;
+            /** Format: int64 */
+            stockAmountCents?: number;
         };
         ApiResponsePageResultAdminUserDto: {
             /** Format: int32 */
@@ -20015,6 +20633,18 @@ export interface components {
         FeatureFlagOptionDto: {
             value?: string;
             label?: string;
+        };
+        ApiResponseReviewerAvailability: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ReviewerAvailability"];
+        };
+        ReviewerAvailability: {
+            hasAvailableReviewer?: boolean;
+            /** Format: int32 */
+            availableReviewerCount?: number;
+            warning?: string;
         };
         ApiResponseListChangeRequestView: {
             /** Format: int32 */
@@ -20300,14 +20930,14 @@ export interface components {
             pendingCount?: number;
             adjustments?: components["schemas"]["SettlementBillAdjustmentItem"][];
         };
-        ApiResponsePageResultAdminSessionDto: {
+        ApiResponsePageResultSessionEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultAdminSessionDto"];
+            data?: components["schemas"]["PageResultSessionEnriched"];
         };
-        PageResultAdminSessionDto: {
-            items?: components["schemas"]["AdminSessionDto"][];
+        PageResultSessionEnriched: {
+            items?: components["schemas"]["SessionEnriched"][];
             /** Format: int32 */
             page?: number;
             /** Format: int32 */
@@ -20657,6 +21287,27 @@ export interface components {
             /** Format: double */
             avgDailyTasks?: number;
         };
+        ApiResponseListPurchaseCompareRowDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PurchaseCompareRowDto"][];
+        };
+        PurchaseCompareRowDto: {
+            /** Format: int64 */
+            userId?: number;
+            userName?: string;
+            skuId?: string;
+            skuName?: string;
+            /** Format: int64 */
+            purchaseReceivedQty?: number;
+            /** Format: int64 */
+            restockQty?: number;
+            /** Format: int64 */
+            pullOffQty?: number;
+            /** Format: int64 */
+            differenceQty?: number;
+        };
         ApiResponsePageResultRepairTicketDto: {
             /** Format: int32 */
             code?: number;
@@ -20731,6 +21382,21 @@ export interface components {
             summary?: components["schemas"]["PaymentReconciliationDto"];
             detailJson?: string;
             lines?: components["schemas"]["PaymentPlatformBillLineDto"][];
+        };
+        ApiResponsePageResultUserEnrichedRechargeOrderDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageResultUserEnrichedRechargeOrderDto"];
+        };
+        PageResultUserEnrichedRechargeOrderDto: {
+            items?: components["schemas"]["UserEnrichedRechargeOrderDto"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
         };
         ApiResponseListOpsRoleDto: {
             /** Format: int32 */
@@ -21004,11 +21670,20 @@ export interface components {
             message?: string;
             data?: components["schemas"]["OrgNodeDto"][];
         };
-        ApiResponsePageResultOrderReadModel_Admin: {
+        ApiResponsePageResultOrderEnriched_Admin: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultOrderReadModel_Admin"];
+            data?: components["schemas"]["PageResultOrderEnriched_Admin"];
+        };
+        PageResultOrderEnriched_Admin: {
+            items?: components["schemas"]["OrderEnriched_Admin"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
         };
         ApiResponsePageResultMerchantDto: {
             /** Format: int32 */
@@ -21468,14 +22143,14 @@ export interface components {
             shotCount?: number;
             shotHints?: string[];
         };
-        ApiResponsePageResultInvoiceRequestDto: {
+        ApiResponsePageResultUserEnrichedInvoiceRequestDto: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultInvoiceRequestDto"];
+            data?: components["schemas"]["PageResultUserEnrichedInvoiceRequestDto"];
         };
-        PageResultInvoiceRequestDto: {
-            items?: components["schemas"]["InvoiceRequestDto"][];
+        PageResultUserEnrichedInvoiceRequestDto: {
+            items?: components["schemas"]["UserEnrichedInvoiceRequestDto"][];
             /** Format: int32 */
             page?: number;
             /** Format: int32 */
@@ -22092,14 +22767,14 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        ApiResponsePageResultPullOffTaskDto: {
+        ApiResponsePageResultPullOffEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultPullOffTaskDto"];
+            data?: components["schemas"]["PageResultPullOffEnriched"];
         };
-        PageResultPullOffTaskDto: {
-            items?: components["schemas"]["PullOffTaskDto"][];
+        PageResultPullOffEnriched: {
+            items?: components["schemas"]["PullOffEnriched"][];
             /** Format: int32 */
             page?: number;
             /** Format: int32 */
@@ -22107,14 +22782,14 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        ApiResponsePageResultOpsExceptionDto: {
+        ApiResponsePageResultExceptionEnriched: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultOpsExceptionDto"];
+            data?: components["schemas"]["PageResultExceptionEnriched"];
         };
-        PageResultOpsExceptionDto: {
-            items?: components["schemas"]["OpsExceptionDto"][];
+        PageResultExceptionEnriched: {
+            items?: components["schemas"]["ExceptionEnriched"][];
             /** Format: int32 */
             page?: number;
             /** Format: int32 */
@@ -22988,24 +23663,6 @@ export interface components {
             message?: string;
             data?: components["schemas"]["ApprovalTaskDto"][];
         };
-        ApprovalTaskDto: {
-            /** Format: int64 */
-            taskId?: number;
-            /** Format: int64 */
-            instanceId?: number;
-            bizType?: string;
-            bizId?: string;
-            title?: string;
-            nodeName?: string;
-            /** Format: int32 */
-            nodeSeq?: number;
-            status?: string;
-            actionPath?: string;
-            /** Format: date-time */
-            createdAt?: string;
-            /** Format: date-time */
-            readAt?: string;
-        };
         ApiResponseApprovalInboxDto: {
             /** Format: int32 */
             code?: number;
@@ -23028,6 +23685,9 @@ export interface components {
             actionPath?: string;
             /** Format: date-time */
             actedAt?: string;
+            /** Format: int64 */
+            amountCents?: number;
+            selfApprovedSingleMode?: boolean;
         };
         ApprovalInboxDto: {
             /** Format: int64 */
@@ -23953,6 +24613,21 @@ export interface components {
             code?: number;
             message?: string;
             data?: components["schemas"]["PullOffTaskDto"][];
+        };
+        ApiResponsePageResultOpsExceptionDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageResultOpsExceptionDto"];
+        };
+        PageResultOpsExceptionDto: {
+            items?: components["schemas"]["OpsExceptionDto"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
         };
         ApiResponsePageResultMerchantDisputeSummaryDto: {
             /** Format: int32 */
@@ -28634,7 +29309,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseUserFeedbackDto"];
+                    "*/*": components["schemas"]["ApiResponseFeedbackEnriched"];
                 };
             };
         };
@@ -28686,7 +29361,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseDisputeTicketDto"];
+                    "*/*": components["schemas"]["ApiResponseDisputeEnriched"];
                 };
             };
         };
@@ -28712,7 +29387,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseDisputeTicketDto"];
+                    "*/*": components["schemas"]["ApiResponseDisputeEnriched"];
                 };
             };
         };
@@ -28734,7 +29409,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseDisputeTicketDto"];
+                    "*/*": components["schemas"]["ApiResponseDisputeEnriched"];
                 };
             };
         };
@@ -28902,7 +29577,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseTransferDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseTransferEnriched"];
                 };
             };
         };
@@ -28926,7 +29601,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseWarehouseTransferDto"];
+                    "*/*": components["schemas"]["ApiResponseWarehouseTransferEnriched"];
                 };
             };
         };
@@ -28948,7 +29623,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseWarehouseTransferDto"];
+                    "*/*": components["schemas"]["ApiResponseWarehouseTransferEnriched"];
                 };
             };
         };
@@ -28974,7 +29649,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseWarehouseTransferDto"];
+                    "*/*": components["schemas"]["ApiResponseWarehouseTransferEnriched"];
                 };
             };
         };
@@ -28996,7 +29671,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseWarehouseTransferDto"];
+                    "*/*": components["schemas"]["ApiResponseWarehouseTransferEnriched"];
                 };
             };
         };
@@ -29159,7 +29834,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseWarehouseOutboundDto"];
+                    "*/*": components["schemas"]["ApiResponseWarehouseOutboundEnriched"];
                 };
             };
         };
@@ -29181,7 +29856,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseWarehouseOutboundDto"];
+                    "*/*": components["schemas"]["ApiResponseWarehouseOutboundEnriched"];
                 };
             };
         };
@@ -29203,7 +29878,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseWarehouseOutboundDto"];
+                    "*/*": components["schemas"]["ApiResponseWarehouseOutboundEnriched"];
                 };
             };
         };
@@ -29501,6 +30176,28 @@ export interface operations {
             };
         };
     };
+    withdrawChangeRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseChangeRequestView"];
+                };
+            };
+        };
+    };
     rejectChangeRequest: {
         parameters: {
             query?: never;
@@ -29513,6 +30210,32 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": components["schemas"]["ChangeReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseChangeRequestView"];
+                };
+            };
+        };
+    };
+    breakGlassChangeRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BreakGlassRequest"];
             };
         };
         responses: {
@@ -30155,6 +30878,35 @@ export interface operations {
             };
         };
     };
+    cancel_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                billNo: string;
+                adjustmentId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseSettlementBillAdjustmentItem"];
+                };
+            };
+        };
+    };
     cancelSession: {
         parameters: {
             query?: never;
@@ -30172,7 +30924,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseAdminSessionDto"];
+                    "*/*": components["schemas"]["ApiResponseSessionEnriched"];
                 };
             };
         };
@@ -30602,7 +31354,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseRechargeOrderDto"];
+                    "*/*": components["schemas"]["ApiResponseUserEnrichedRechargeOrderDto"];
                 };
             };
         };
@@ -31040,6 +31792,34 @@ export interface operations {
             };
         };
     };
+    cancelPurchaseOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                purchaseOrderId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePurchaseOrderDto"];
+                };
+            };
+        };
+    };
     accounts: {
         parameters: {
             query?: never;
@@ -31124,6 +31904,56 @@ export interface operations {
             cookie?: never;
         };
         requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePlatformFundAccount"];
+                };
+            };
+        };
+    };
+    enable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePlatformFundAccount"];
+                };
+            };
+        };
+    };
+    disable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
             content: {
                 "application/json": {
                     [key: string]: unknown;
@@ -31266,7 +32096,7 @@ export interface operations {
             };
         };
     };
-    disable: {
+    disable_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -31473,7 +32303,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseOrderReadModel_Admin"];
+                    "*/*": components["schemas"]["ApiResponseOrderEnriched_Admin"];
                 };
             };
         };
@@ -31701,7 +32531,7 @@ export interface operations {
             };
         };
     };
-    cancel_2: {
+    cancel_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -32258,7 +33088,7 @@ export interface operations {
             };
         };
     };
-    cancel_3: {
+    cancel_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -32709,7 +33539,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseInvoiceRequestDto"];
+                    "*/*": components["schemas"]["ApiResponseUserEnrichedInvoiceRequestDto"];
                 };
             };
         };
@@ -32731,7 +33561,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseInvoiceRequestDto"];
+                    "*/*": components["schemas"]["ApiResponseUserEnrichedInvoiceRequestDto"];
                 };
             };
         };
@@ -32753,7 +33583,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseInvoiceRequestDto"];
+                    "*/*": components["schemas"]["ApiResponseUserEnrichedInvoiceRequestDto"];
                 };
             };
         };
@@ -32775,7 +33605,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseInvoiceRequestDto"];
+                    "*/*": components["schemas"]["ApiResponseUserEnrichedInvoiceRequestDto"];
                 };
             };
         };
@@ -33236,7 +34066,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePullOffTaskDto"];
+                    "*/*": components["schemas"]["ApiResponsePullOffEnriched"];
                 };
             };
         };
@@ -33282,7 +34112,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseOpsExceptionDto"];
+                    "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
         };
@@ -33308,7 +34138,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseOpsExceptionDto"];
+                    "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
         };
@@ -33334,7 +34164,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseOpsExceptionDto"];
+                    "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
         };
@@ -33360,7 +34190,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseOpsExceptionDto"];
+                    "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
         };
@@ -33386,7 +34216,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseOpsExceptionDto"];
+                    "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
         };
@@ -33412,7 +34242,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseOpsExceptionDto"];
+                    "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
         };
@@ -33438,7 +34268,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseOpsExceptionDto"];
+                    "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
         };
@@ -33460,7 +34290,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseOpsExceptionDto"];
+                    "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
         };
@@ -33486,7 +34316,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseOpsExceptionDto"];
+                    "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
         };
@@ -33508,7 +34338,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseOpsExceptionDto"];
+                    "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
         };
@@ -35070,6 +35900,34 @@ export interface operations {
             };
         };
     };
+    delete_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deptId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseOpsDepartmentDto"];
+                };
+            };
+        };
+    };
     insertRow: {
         parameters: {
             query?: never;
@@ -35256,6 +36114,32 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseBalanceRefundRequestDto"];
+                };
+            };
+        };
+    };
+    reassignTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReassignTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseApprovalTaskDto"];
                 };
             };
         };
@@ -35716,7 +36600,7 @@ export interface operations {
             };
         };
     };
-    cancel_4: {
+    cancel_5: {
         parameters: {
             query?: never;
             header?: never;
@@ -37985,6 +38869,24 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
+                content?: never;
+            };
+        };
+    };
+    report_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
                 content: {
                     "*/*": {
                         [key: string]: unknown;
@@ -39089,7 +39991,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultUserFeedbackDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultFeedbackEnriched"];
                 };
             };
         };
@@ -39118,7 +40020,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultDisputeTicketDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultDisputeEnriched"];
                 };
             };
         };
@@ -39140,7 +40042,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseDisputeTicketDto"];
+                    "*/*": components["schemas"]["ApiResponseDisputeEnriched"];
                 };
             };
         };
@@ -39202,7 +40104,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseWarehouseTransferDto"];
+                    "*/*": components["schemas"]["ApiResponseWarehouseTransferEnriched"];
                 };
             };
         };
@@ -39250,7 +40152,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseOutboundDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseOutboundEnriched"];
                 };
             };
         };
@@ -39272,7 +40174,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseWarehouseOutboundDto"];
+                    "*/*": components["schemas"]["ApiResponseWarehouseOutboundEnriched"];
                 };
             };
         };
@@ -39297,7 +40199,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseMovementDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseMovementEnriched"];
                 };
             };
         };
@@ -39392,7 +40294,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseInventoryDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseInventoryEnriched"];
                 };
             };
         };
@@ -39439,7 +40341,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseInTransitDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseInTransitEnriched"];
                 };
             };
         };
@@ -39488,7 +40390,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseExpiryAlertDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseExpiryEnriched"];
                 };
             };
         };
@@ -39603,7 +40505,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseBinStockDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultWarehouseBinStockEnriched"];
                 };
             };
         };
@@ -39740,6 +40642,26 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseFeatureFlagCatalogDto"];
+                };
+            };
+        };
+    };
+    reviewerAvailability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseReviewerAvailability"];
                 };
             };
         };
@@ -40109,7 +41031,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultAdminSessionDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultSessionEnriched"];
                 };
             };
         };
@@ -40127,6 +41049,31 @@ export interface operations {
                 stuckOnly?: boolean;
                 stuckMinutes?: number;
                 kind?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+        };
+    };
+    exportSalesSummary: {
+        parameters: {
+            query?: {
+                fromDate?: string;
+                toDate?: string;
+                deviceId?: string;
+                merchantId?: string;
             };
             header?: never;
             path?: never;
@@ -40524,6 +41471,53 @@ export interface operations {
             };
         };
     };
+    purchaseCompare: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListPurchaseCompareRowDto"];
+                };
+            };
+        };
+    };
+    exportReplenishmentRecords: {
+        parameters: {
+            query?: {
+                fromDate?: string;
+                toDate?: string;
+                deviceId?: string;
+                merchantId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+        };
+    };
     byDevice: {
         parameters: {
             query?: {
@@ -40614,7 +41608,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultRechargeOrderDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultUserEnrichedRechargeOrderDto"];
                 };
             };
         };
@@ -40910,7 +41904,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultOrderReadModel_Admin"];
+                    "*/*": components["schemas"]["ApiResponsePageResultOrderEnriched_Admin"];
                 };
             };
         };
@@ -40932,7 +41926,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseOrderReadModel_Admin"];
+                    "*/*": components["schemas"]["ApiResponseOrderEnriched_Admin"];
                 };
             };
         };
@@ -41722,7 +42716,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultInvoiceRequestDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultUserEnrichedInvoiceRequestDto"];
                 };
             };
         };
@@ -42552,7 +43546,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultPullOffTaskDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultPullOffEnriched"];
                 };
             };
         };
@@ -42579,7 +43573,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultOpsExceptionDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultExceptionEnriched"];
                 };
             };
         };
@@ -46240,7 +47234,7 @@ export interface operations {
             };
         };
     };
-    delete_1: {
+    delete_2: {
         parameters: {
             query?: never;
             header?: never;
@@ -46262,7 +47256,7 @@ export interface operations {
             };
         };
     };
-    delete_2: {
+    delete_3: {
         parameters: {
             query?: {
                 confirm?: boolean;

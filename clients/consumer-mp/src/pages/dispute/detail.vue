@@ -38,7 +38,25 @@
         <text class="reason">{{ copy.detail }}</text>
         <view class="info-row">
           <text class="info-label">柜机</text>
-          <text class="info-value">{{ emptyDisplay(ticket.deviceId, 'device') }}</text>
+          <text class="info-value">{{
+            emptyDisplay(ticket.deviceName || ticket.deviceId, 'device')
+          }}</text>
+        </view>
+        <view v-if="ticket.orderId" class="info-row">
+          <text class="info-label">关联订单</text>
+          <text class="info-value">{{ idDisplay(ticket.orderId) }}</text>
+        </view>
+        <view v-if="ticket.claimedAmountCents != null" class="info-row">
+          <text class="info-label">识别参考金额</text>
+          <text class="info-value">{{ fmtMoney(ticket.claimedAmountCents) }}</text>
+        </view>
+        <view v-if="Number(ticket.refundedAmountCents ?? 0) > 0" class="info-row">
+          <text class="info-label">已退款</text>
+          <text class="info-value">{{ fmtMoney(ticket.refundedAmountCents) }}</text>
+        </view>
+        <view v-if="ticket.slaDueAt && !isResolved" class="info-row">
+          <text class="info-label">预计处理完成</text>
+          <text class="info-value">{{ formatTime(ticket.slaDueAt) }}</text>
         </view>
         <view class="info-row">
           <text class="info-label">购物单号</text>
@@ -129,7 +147,22 @@
         <text class="section-title">识别参考明细</text>
         <text class="section-sub">以下为系统识别结果，最终以人工审核为准</text>
         <view v-for="(line, i) in suggestedLines" :key="'s-' + i" class="line">
-          <text class="line-name">{{ line.skuName || line.skuId }} × {{ line.quantity }}</text>
+          <image
+            v-if="line.imageUrl"
+            class="line-thumb"
+            :src="absoluteImageUrl(line.imageUrl)"
+            mode="aspectFill"
+            aria-hidden="true"
+          />
+          <view v-else class="line-thumb line-mark" aria-hidden="true">{{
+            (line.skuName || '商').slice(0, 1)
+          }}</view>
+          <text class="line-name"
+            >{{ line.skuName || '商品' }} × {{ line.quantity }}{{ line.unit ? ` ${line.unit}` : ''
+            }}{{
+              line.unitPriceCents != null ? ` · 单价 ${fmtMoney(line.unitPriceCents)}` : ''
+            }}</text
+          >
           <text class="line-amt">{{ fmtLine(line) }}</text>
         </view>
       </view>
@@ -138,7 +171,23 @@
         <text class="section-title">审核结果</text>
         <view v-if="resolutionLines.length">
           <view v-for="(line, i) in resolutionLines" :key="'r-' + i" class="line">
-            <text class="line-name">{{ line.skuName || line.skuId }} × {{ line.quantity }}</text>
+            <image
+              v-if="line.imageUrl"
+              class="line-thumb"
+              :src="absoluteImageUrl(line.imageUrl)"
+              mode="aspectFill"
+              aria-hidden="true"
+            />
+            <view v-else class="line-thumb line-mark" aria-hidden="true">{{
+              (line.skuName || '商').slice(0, 1)
+            }}</view>
+            <text class="line-name"
+              >{{ line.skuName || '商品' }} × {{ line.quantity
+              }}{{ line.unit ? ` ${line.unit}` : ''
+              }}{{
+                line.unitPriceCents != null ? ` · 单价 ${fmtMoney(line.unitPriceCents)}` : ''
+              }}</text
+            >
             <text class="line-amt">{{ fmtLine(line) }}</text>
           </view>
         </view>
@@ -147,7 +196,9 @@
         <text v-else class="empty-lines">本次审核结果没有商品明细，最终扣款以下方金额为准</text>
         <view class="bill-row">
           <text class="bill-label">最终扣款</text>
-          <text class="bill-amount">{{ fmtMoney(ticket.billedAmountCents ?? 0) }}</text>
+          <text class="bill-amount">{{
+            ticket.billedAmountCents != null ? fmtMoney(ticket.billedAmountCents) : '—'
+          }}</text>
         </view>
         <text v-if="amountDiffNote" class="amount-diff">{{ amountDiffNote }}</text>
       </view>
@@ -251,6 +302,8 @@ import { parseQuery } from '@aicabinet/shared-uni/query';
 import { safeMakePhoneCall } from '@aicabinet/shared-uni/safe-uni-call';
 import type { DisputeTicketDto, FileAttachmentDto, OrderLineDto } from '@aicabinet/shared-types';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+// 明细行商品图：OrderLineDto.imageUrl 已由后端下发（相对路径，补域名口径与订单详情一致）
+import { absoluteImageUrl } from '@aicabinet/shared-uni/product-image';
 
 const loading = ref(true);
 const error = ref('');
@@ -381,9 +434,9 @@ const timeline = computed(() => {
           ? formatTime(t.resolvedAt || (t as { closedAt?: string }).closedAt)
           : '',
       detail: resolved
-        ? t.consumerStatusLabel ||
-          t.consumerReviewDetail ||
-          `最终扣款 ${fmtMoney(t.billedAmountCents ?? 0)}`
+        ? t.consumerStatusLabel || t.consumerReviewDetail || t.billedAmountCents != null
+          ? `最终扣款 ${fmtMoney(t.billedAmountCents)}`
+          : '审核已完成'
         : '结案后可在订单详情查看退款到账',
       done: resolved,
       current: false,
@@ -883,11 +936,29 @@ function previewEvidence(img: FileAttachmentDto) {
 }
 .line {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: var(--gap-sm);
   padding: 14rpx 0;
   border-bottom: 1rpx solid var(--color-border-subtle);
 }
+.line-thumb {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 12rpx;
+  flex-shrink: 0;
+  background: var(--color-bg-page);
+}
+.line-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+}
 .line-name {
+  flex: 1;
+  min-width: 0;
   color: var(--text-primary);
   font-size: var(--font-size-md);
 }

@@ -298,7 +298,7 @@ class ProcurementServiceTest {
     }
 
     @Test
-    void createSatellitePurchaseOrder_replayRejectsPackBatchAndExpiryChanges() {
+    void createSatellitePurchaseOrder_replayIgnoresClientPackAndCostButRejectsBatchAndExpiryChanges() {
         com.aicabinet.trade.domain.Warehouse mine = new com.aicabinet.trade.domain.Warehouse();
         mine.setWarehouseId("WH-MINE");
         when(warehouseRepository.findFirstActiveByManagerUserId(40L)).thenReturn(java.util.Optional.of(mine));
@@ -311,32 +311,193 @@ class ProcurementServiceTest {
         com.aicabinet.trade.domain.PurchaseOrderLine stored = new com.aicabinet.trade.domain.PurchaseOrderLine();
         stored.setSkuId("SKU-A");
         stored.setOrderedQty(8);
-        stored.setPackQty(1);
+        // 落库的是服务端快照：目录价 4800 分/件、件装数 24（客户端首提带的上次价/旧件装数已被覆盖）
+        stored.setPackQty(24);
         stored.setBatchNo("B1");
         stored.setExpiryDate(java.time.LocalDate.of(2027, 1, 1));
-        stored.setUnitCostCents(120);
+        stored.setUnitCostCents(4800);
         when(purchaseOrderLineRepository.findByPurchaseOrderIdOrderByLineIdAsc(777L)).thenReturn(List.of(stored));
         when(purchaseOrderRepository.findLatestByWarehouseIdAndRefNo("WH-MINE", "MP-REPLAY"))
                 .thenReturn(java.util.Optional.of(original));
+        // 客户端原样重试仍带上次价 4500 与旧件装数 1，与落库目录价 4800/快照 24 不等——
+        // 两者皆服务端权威字段，不进指纹，必须回放而非误 409。
         var base = new com.aicabinet.common.dto.CreatePurchaseOrderRequest("SUP-1", null, "MP-REPLAY", null,
                 List.of(new com.aicabinet.common.dto.PurchaseOrderLineDto(null, "SKU-A", "B1", null,
-                        java.time.LocalDate.of(2027, 1, 1), 8, 0, 120, 0, 1)));
+                        java.time.LocalDate.of(2027, 1, 1), 8, 0, 4500, 0, 1)));
         var mutations = List.of(
                 new com.aicabinet.common.dto.CreatePurchaseOrderRequest("SUP-1", null, "MP-REPLAY", null,
-                        List.of(new com.aicabinet.common.dto.PurchaseOrderLineDto(null, "SKU-A", "B1", null,
-                                java.time.LocalDate.of(2027, 1, 1), 8, 0, 120, 0, 24))),
-                new com.aicabinet.common.dto.CreatePurchaseOrderRequest("SUP-1", null, "MP-REPLAY", null,
                         List.of(new com.aicabinet.common.dto.PurchaseOrderLineDto(null, "SKU-A", "B2", null,
-                                java.time.LocalDate.of(2027, 1, 1), 8, 0, 120, 0, 1))),
+                                java.time.LocalDate.of(2027, 1, 1), 8, 0, 4500, 0, 1))),
                 new com.aicabinet.common.dto.CreatePurchaseOrderRequest("SUP-1", null, "MP-REPLAY", null,
                         List.of(new com.aicabinet.common.dto.PurchaseOrderLineDto(null, "SKU-A", "B1", null,
-                                java.time.LocalDate.of(2027, 2, 1), 8, 0, 120, 0, 1))));
+                                java.time.LocalDate.of(2027, 2, 1), 8, 0, 4500, 0, 1))));
         assertEquals(777L, service.createSatellitePurchaseOrder(40L, base).purchaseOrderId());
+        // 仅改客户端 unitCostCents/packQty（皆不采信）同样回放，不冲突
+        var clientOnlyChange = new com.aicabinet.common.dto.CreatePurchaseOrderRequest(
+                "SUP-1", null, "MP-REPLAY", null,
+                List.of(new com.aicabinet.common.dto.PurchaseOrderLineDto(null, "SKU-A", "B1", null,
+                        java.time.LocalDate.of(2027, 1, 1), 8, 0, 1, 0, 99)));
+        assertEquals(777L, service.createSatellitePurchaseOrder(40L, clientOnlyChange).purchaseOrderId());
         for (var mutation : mutations) {
             ResponseStatusException error = assertThrows(ResponseStatusException.class,
                     () -> service.createSatellitePurchaseOrder(40L, mutation));
             assertTrue(error.getReason().contains("内容与首次提交不一致"));
         }
+    }
+
+    /**
+     * 全链口径（金额整数分）：目录 packQty=24、purchaseCostCents=4800 分/件。
+     * 客户端带上次价 4500 与错误件装数 1 下单 1 件 → 服务端快照覆盖为 4800/24，
+     * 合计 4800；收货库存 +24 支、批次成本 200 分/支、供应商应付 4800 分。
+     */
+    @Test
+    void satellitePackQty24_catalogSnapshotThroughReceiveAndPayable() {
+        stubActiveSupplier();
+        com.aicabinet.trade.domain.Warehouse mine = new com.aicabinet.trade.domain.Warehouse();
+        mine.setWarehouseId("WH-MINE");
+        mine.setManagerUserId(40L);
+        mine.setStatus("ACTIVE");
+        when(warehouseRepository.findFirstActiveByManagerUserId(40L)).thenReturn(java.util.Optional.of(mine));
+        when(warehouseRepository.findById("WH-MINE")).thenReturn(java.util.Optional.of(mine));
+        when(warehouseService.hasAnyManager("WH-MINE")).thenReturn(true);
+
+        com.aicabinet.trade.domain.SkuCatalog sku = new com.aicabinet.trade.domain.SkuCatalog();
+        sku.setSkuId("SKU-A");
+        sku.setSkuName("整箱饮料");
+        sku.setImageUrl("https://example.invalid/sku-a.png");
+        sku.setUnit("瓶");
+        sku.setStatus("ACTIVE");
+        sku.setPackQty(24);
+        sku.setPurchaseCostCents(4800);
+        when(skuCatalogRepository.findById("SKU-A")).thenReturn(java.util.Optional.of(sku));
+        when(skuCatalogRepository.findAllByOrderBySkuIdAsc()).thenReturn(List.of(sku));
+        when(skuCatalogRepository.findBySkuIds(any())).thenReturn(List.of(sku));
+
+        // 目录口径：可选商品带每件价 4800 与件装数 24（合计按件计，不按支）
+        var options = service.listSatelliteSkus(40L);
+        assertEquals(1, options.size());
+        assertEquals(4800, options.get(0).unitCostCents());
+        assertEquals(24, options.get(0).packQty());
+        assertEquals("整箱饮料", options.get(0).skuName());
+        assertEquals("瓶", options.get(0).unit());
+
+        java.util.List<PurchaseOrderLine> persistedLines = new java.util.ArrayList<>();
+        when(purchaseOrderRepository.save(any(PurchaseOrder.class))).thenAnswer(inv -> {
+            PurchaseOrder order = inv.getArgument(0);
+            if (order.getPurchaseOrderId() == null) {
+                order.setPurchaseOrderId(888L);
+            }
+            return order;
+        });
+        when(purchaseOrderLineRepository.save(any(PurchaseOrderLine.class))).thenAnswer(inv -> {
+            PurchaseOrderLine line = inv.getArgument(0);
+            if (line.getLineId() == null) {
+                line.setLineId(11L);
+                persistedLines.add(line);
+            }
+            return line;
+        });
+        when(purchaseOrderLineRepository.findByPurchaseOrderIdOrderByLineIdAsc(888L))
+                .thenAnswer(inv -> List.copyOf(persistedLines));
+
+        java.time.LocalDate expiry = java.time.LocalDate.now().plusDays(90);
+        var created = service.createSatellitePurchaseOrder(40L,
+                new com.aicabinet.common.dto.CreatePurchaseOrderRequest(
+                        "SUP-1", null, "MP-PACK24", null,
+                        List.of(new PurchaseOrderLineDto(null, "SKU-A", "B1", null, expiry,
+                                1, 0, 4500, 0, 1))));
+
+        // 服务端快照覆盖客户端上次价/错误件装数；合计 = 1 件 × 4800 分/件
+        assertEquals(1, persistedLines.size());
+        assertEquals(24, persistedLines.get(0).getPackQty());
+        assertEquals(4800, persistedLines.get(0).getUnitCostCents());
+        assertEquals(4800L, created.lines().stream()
+                .mapToLong(l -> (long) l.orderedQty() * l.unitCostCents()).sum());
+        assertEquals(24, created.lines().get(0).packQty());
+        assertEquals("整箱饮料", created.lines().get(0).skuName());
+        assertEquals("https://example.invalid/sku-a.png", created.lines().get(0).imageUrl());
+        assertEquals("瓶", created.lines().get(0).unit());
+
+        // 审批通过后收货（状态推进由 review 路径覆盖，此处直接置 CREATED 走收货链）
+        PurchaseOrder order = new PurchaseOrder();
+        order.setPurchaseOrderId(888L);
+        order.setSupplierId("SUP-1");
+        order.setWarehouseId("WH-MINE");
+        order.setRefNo("MP-PACK24");
+        order.setStatus("CREATED");
+        when(purchaseOrderRepository.findByIdForUpdate(888L)).thenReturn(java.util.Optional.of(order));
+
+        var received = service.receiveSatellitePurchaseOrder(40L, 888L,
+                new com.aicabinet.common.dto.ReceivePurchaseOrderRequest(
+                        List.of(new PurchaseOrderLineDto(11L, "SKU-A", "B1", null, expiry,
+                                1, 1, 4500, 0, 1)), null, null));
+
+        assertEquals("RECEIVED", received.status());
+        assertEquals(1, received.lines().get(0).receivedQty());
+        // 收货库存按支 +24，批次成本 4800/24=200 分/支
+        var stockCaptor = org.mockito.ArgumentCaptor.forClass(
+                WarehouseService.PurchaseReceiveCommand.class);
+        verify(warehouseService).receivePurchaseStock(stockCaptor.capture());
+        assertEquals("WH-MINE", stockCaptor.getValue().warehouseId());
+        assertEquals(24, stockCaptor.getValue().qty());
+        assertEquals(200, stockCaptor.getValue().unitCostCents());
+        var allocationCaptor = org.mockito.ArgumentCaptor.forClass(
+                com.aicabinet.trade.domain.PurchaseReceiveAllocation.class);
+        verify(purchaseReceiveAllocationMapper).save(allocationCaptor.capture());
+        assertEquals(24, allocationCaptor.getValue().getReceivedQty());
+        // 应付按件计：1 件 × 4800 分/件（不是 24 支 × 4800）
+        verify(supplierPayableService).recordReceive(
+                org.mockito.ArgumentMatchers.eq(40L), any(PurchaseOrder.class),
+                org.mockito.ArgumentMatchers.eq(4800L));
+    }
+
+    /** DTO 展示字段批量回填（一次点查）+ SKU 已删除回落 null + 旧构造兼容。 */
+    @Test
+    void getPurchaseOrder_lineDisplayFieldsBatchFilledAndDeletedSkuFallsBack() {
+        PurchaseOrder order = new PurchaseOrder();
+        order.setPurchaseOrderId(2L);
+        order.setSupplierId("SUP-1");
+        order.setWarehouseId("WH-1");
+        order.setStatus("CREATED");
+        PurchaseOrderLine alive = new PurchaseOrderLine();
+        alive.setLineId(21L);
+        alive.setSkuId("SKU-A");
+        alive.setOrderedQty(1);
+        alive.setUnitCostCents(4800);
+        alive.setPackQty(24);
+        PurchaseOrderLine gone = new PurchaseOrderLine();
+        gone.setLineId(22L);
+        gone.setSkuId("SKU-GONE");
+        gone.setOrderedQty(2);
+        gone.setUnitCostCents(300);
+        gone.setPackQty(1);
+        when(purchaseOrderRepository.findById(2L)).thenReturn(java.util.Optional.of(order));
+        when(purchaseOrderLineRepository.findByPurchaseOrderIdOrderByLineIdAsc(2L))
+                .thenReturn(List.of(alive, gone));
+        com.aicabinet.trade.domain.SkuCatalog sku = new com.aicabinet.trade.domain.SkuCatalog();
+        sku.setSkuId("SKU-A");
+        sku.setSkuName("整箱饮料");
+        sku.setImageUrl("https://example.invalid/sku-a.png");
+        sku.setUnit("瓶");
+        // SKU-GONE 已删除：批量点查不返回该行
+        when(skuCatalogRepository.findBySkuIds(any())).thenReturn(List.of(sku));
+
+        var dto = service.getPurchaseOrder(1L, 2L);
+
+        assertEquals("整箱饮料", dto.lines().get(0).skuName());
+        assertEquals("https://example.invalid/sku-a.png", dto.lines().get(0).imageUrl());
+        assertEquals("瓶", dto.lines().get(0).unit());
+        assertEquals("SKU-GONE", dto.lines().get(1).skuId());
+        assertEquals(null, dto.lines().get(1).skuName());
+        assertEquals(null, dto.lines().get(1).imageUrl());
+        assertEquals(null, dto.lines().get(1).unit());
+        // 两行只批量查一次目录，防 N+1
+        verify(skuCatalogRepository, org.mockito.Mockito.times(1)).findBySkuIds(any());
+        // 兼容旧构造：展示字段为空
+        var legacy = new PurchaseOrderLineDto(null, "SKU-A", null, null, null, 1, 0, 4800, 0, 24);
+        assertEquals(null, legacy.skuName());
+        assertEquals(null, legacy.imageUrl());
+        assertEquals(null, legacy.unit());
     }
 
     @Test
@@ -518,7 +679,8 @@ class ProcurementServiceTest {
         assertEquals("CREATED", dto.status(), "无审批流配置必须单步直过，不得永久卡待审批");
         verify(approvalWorkflowService).completeApproved(
                 org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.eq("PURCHASE_ORDER"),
-                org.mockito.ArgumentMatchers.eq("9"), org.mockito.ArgumentMatchers.isNull());
+                org.mockito.ArgumentMatchers.eq("9"), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(false));
     }
 
     @Test
@@ -533,5 +695,120 @@ class ProcurementServiceTest {
         var dto = service.reviewPurchaseOrder(1L, 9L, true, null);
 
         assertEquals("PENDING_APPROVAL", dto.status(), "多节点链未走完不得提前 CREATED");
+    }
+
+    private PurchaseOrder orderWithStatus(String status, int receivedQty, int returnedQty) {
+        PurchaseOrder order = pendingOrder();
+        order.setStatus(status);
+        PurchaseOrderLine line = new PurchaseOrderLine();
+        line.setSkuId("SKU-A");
+        line.setOrderedQty(10);
+        line.setReceivedQty(receivedQty);
+        line.setReturnedQty(returnedQty);
+        org.mockito.Mockito.lenient()
+                .when(purchaseOrderLineRepository.findByPurchaseOrderIdOrderByLineIdAsc(9L))
+                .thenReturn(List.of(line));
+        when(purchaseOrderRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(order));
+        return order;
+    }
+
+    @Test
+    void cancelPurchaseOrder_pendingApproval_cancelsApprovalAndAudits() {
+        orderWithStatus("PENDING_APPROVAL", 0, 0);
+        when(purchaseOrderRepository.cancelIfStatus(9L, "PENDING_APPROVAL")).thenReturn(1);
+
+        var dto = service.cancelPurchaseOrder(1L, 9L, "供应商缺货");
+
+        assertEquals("CANCELLED", dto.status());
+        verify(approvalWorkflowService).cancelPending(1L, "PURCHASE_ORDER", "9", "供应商缺货");
+        verify(auditService).appendLog(1L, "PURCHASE_ORDER_CANCEL", "PURCHASE_ORDER", "9",
+                "from=PENDING_APPROVAL,reason=供应商缺货");
+        verify(permissionService).requirePermission(1L, "ops:procurement:edit");
+    }
+
+    @Test
+    void cancelPurchaseOrder_created_doesNotTouchApprovedInstance() {
+        orderWithStatus("CREATED", 0, 0);
+        when(purchaseOrderRepository.cancelIfStatus(9L, "CREATED")).thenReturn(1);
+
+        var dto = service.cancelPurchaseOrder(1L, 9L, "下错单");
+
+        assertEquals("CANCELLED", dto.status());
+        org.mockito.Mockito.verify(approvalWorkflowService, org.mockito.Mockito.never())
+                .cancelPending(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        verify(auditService).appendLog(1L, "PURCHASE_ORDER_CANCEL", "PURCHASE_ORDER", "9",
+                "from=CREATED,reason=下错单");
+    }
+
+    @Test
+    void cancelPurchaseOrder_alreadyCancelled_idempotentNoDuplicateAudit() {
+        orderWithStatus("CANCELLED", 0, 0);
+
+        var dto = service.cancelPurchaseOrder(1L, 9L, "重复作废");
+
+        assertEquals("CANCELLED", dto.status());
+        org.mockito.Mockito.verify(purchaseOrderRepository, org.mockito.Mockito.never())
+                .cancelIfStatus(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verify(auditService, org.mockito.Mockito.never())
+                .appendLog(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void cancelPurchaseOrder_receivedPartialOrRejected_conflict() {
+        for (String status : List.of("PARTIAL_RECEIVED", "RECEIVED", "REJECTED")) {
+            orderWithStatus(status, "REJECTED".equals(status) ? 0 : 5, 0);
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                    () -> service.cancelPurchaseOrder(1L, 9L, "作废"));
+            assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode(), status);
+        }
+        org.mockito.Mockito.verify(purchaseOrderRepository, org.mockito.Mockito.never())
+                .cancelIfStatus(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void cancelPurchaseOrder_createdButLineReceived_conflict() {
+        // 状态未推进但行已有收货量（数据不一致/并发收货）：行级守卫兜底，不得作废吞库存
+        orderWithStatus("CREATED", 3, 0);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.cancelPurchaseOrder(1L, 9L, "作废"));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
+        org.mockito.Mockito.verify(purchaseOrderRepository, org.mockito.Mockito.never())
+                .cancelIfStatus(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void cancelPurchaseOrder_missingReason_badRequest() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.cancelPurchaseOrder(1L, 9L, "  "));
+        assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
+
+    @Test
+    void createSatellitePurchaseOrder_replayCancelledRefNo_conflict() {
+        com.aicabinet.trade.domain.Warehouse mine = new com.aicabinet.trade.domain.Warehouse();
+        mine.setWarehouseId("WH-MINE");
+        when(warehouseRepository.findFirstActiveByManagerUserId(40L)).thenReturn(Optional.of(mine));
+        PurchaseOrder cancelled = new PurchaseOrder();
+        cancelled.setPurchaseOrderId(888L);
+        cancelled.setSupplierId("SUP-1");
+        cancelled.setWarehouseId("WH-MINE");
+        cancelled.setRefNo("MP-CANCELLED");
+        cancelled.setStatus("CANCELLED");
+        when(purchaseOrderRepository.findLatestByWarehouseIdAndRefNo("WH-MINE", "MP-CANCELLED"))
+                .thenReturn(Optional.of(cancelled));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.createSatellitePurchaseOrder(40L,
+                        new com.aicabinet.common.dto.CreatePurchaseOrderRequest(
+                                "SUP-1", null, "MP-CANCELLED", null,
+                                List.of(lineDto("SKU-A", null, null, 8)))));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("作废"));
     }
 }

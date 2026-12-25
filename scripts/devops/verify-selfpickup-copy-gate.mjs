@@ -249,8 +249,8 @@ const INJECTS = [
   {
     name: '路由 meta 与侧栏不同名',
     file: F.router,
-    from: "meta: { title: '领货与调拨', group: '仓储履约' }",
-    to: "meta: { title: '调拨与在途', group: '仓储履约' }",
+    from: "meta: { title: '领货与调拨', group: '补货与仓储' }",
+    to: "meta: { title: '调拨与在途', group: '补货与仓储' }",
     expect: '仍有「调拨与在途」'
   },
   {
@@ -314,9 +314,9 @@ const INJECTS = [
   {
     name: '左侧仓储菜单分组被删',
     file: F.sidebar,
-    // 2026-12-09 CB-085：仓储+履约仓储合并为「仓储履约」，注入锚点同步
-    from: "{ key: 'warehouse', label: '仓储履约', icon: House },",
-    to: "{ key: 'warehouse-hidden', label: '仓储履约', icon: House },",
+    // 2026-12-25 V641：仓储分组改名「补货与仓储」，注入锚点同步
+    from: "{ key: 'warehouse', label: '补货与仓储', icon: House },",
+    to: "{ key: 'warehouse-hidden', label: '补货与仓储', icon: House },",
     expect: '左侧仓储菜单分组被删掉了'
   },
   {

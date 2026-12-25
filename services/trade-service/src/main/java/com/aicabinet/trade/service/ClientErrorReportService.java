@@ -157,8 +157,9 @@ public class ClientErrorReportService {
         }
     }
 
-    /** 二次脱敏（与前端 sanitizeErrorText 同口径）：宁可多 scrub，不把凭证落库。 */
-    static String sanitize(String input, int maxLen) {
+    /** 二次脱敏（与前端 sanitizeErrorText 同口径）：宁可多 scrub，不把凭证落库。
+     *  public 供 CspReportController 复用同一脱敏口径，避免两处 scrub 规则漂移。 */
+    public static String sanitize(String input, int maxLen) {
         if (input == null) {
             return null;
         }

@@ -26,6 +26,8 @@ public class ProcurementService {
     private static final String PURCHASE_LINE_NOT_FOUND = "purchase line not found";
     private static final String PENDING_APPROVAL = "PENDING_APPROVAL";
     private static final String PARTIAL_RECEIVED = "PARTIAL_RECEIVED";
+    private static final String CREATED = "CREATED";
+    private static final String CANCELLED = "CANCELLED";
 
 
     private final PermissionService permissionService;
@@ -231,24 +233,28 @@ public class ProcurementService {
             if (replay.isPresent()) {
                 PurchaseOrder original = replay.get();
                 // R4-D2：回放必须校验状态与内容（铁律 82 ③层，对照提现回放的归属+金额闸同构）——
-                // ①终态单（已驳回）回放会被前端当「已提交」假成功；②同 refNo 但内容不同的新提交
+                // ①终态单（已驳回/已作废）回放会被前端当「已提交」假成功；②同 refNo 但内容不同的新提交
                 // 被旧单静默吞掉（改量/换供应商意图丢失）。
-                if ("REJECTED".equals(original.getStatus())) {
+                if ("REJECTED".equals(original.getStatus()) || CANCELLED.equals(original.getStatus())) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
-                            "该 refNo 对应的采购单已被驳回（单 " + original.getPurchaseOrderId()
+                            "该 refNo 对应的采购单已" + (CANCELLED.equals(original.getStatus()) ? "作废" : "驳回")
+                                    + "（单 " + original.getPurchaseOrderId()
                                     + "），请更换 refNo 重新提交");
                 }
+                // 指纹只比客户端意图字段（sku/件数/批次/日期）：unitCostCents 与 packQty
+                // 均为服务端权威值（fillSatelliteLineCosts 以目录采购价与 SKU 件装数快照
+                // 覆盖，客户端传值不采信）。若纳入指纹，客户端带「上次价」或旧件装数
+                // 重试时与落库的目录价/快照不一致，会误报 409 吞掉合法回放；目录价在
+                // 首次提交后变动同理不应让原样重试变冲突。
                 List<String> requestedLines = request.lines().stream()
                         .map(l -> java.util.stream.Stream.of(l.skuId().trim(), String.valueOf(l.orderedQty()),
-                                        String.valueOf(l.packQty() > 0 ? l.packQty() : 1), trimToNull(l.batchNo()),
-                                        l.productionDate(), l.expiryDate(), String.valueOf(l.unitCostCents()))
+                                        trimToNull(l.batchNo()), l.productionDate(), l.expiryDate())
                                 .map(String::valueOf).collect(java.util.stream.Collectors.joining("\u0001")))
                         .sorted().toList();
                 List<String> existingLines = purchaseOrderLineRepository
                         .findByPurchaseOrderIdOrderByLineIdAsc(original.getPurchaseOrderId()).stream()
                         .map(l -> java.util.stream.Stream.of(l.getSkuId(), String.valueOf(l.getOrderedQty()),
-                                        String.valueOf(l.getPackQty()), l.getBatchNo(), l.getProductionDate(),
-                                        l.getExpiryDate(), String.valueOf(l.getUnitCostCents()))
+                                        l.getBatchNo(), l.getProductionDate(), l.getExpiryDate())
                                 .map(String::valueOf).collect(java.util.stream.Collectors.joining("\u0001")))
                         .sorted().toList();
                 if (!java.util.Objects.equals(
@@ -339,9 +345,18 @@ public class ProcurementService {
     @Transactional
     public PurchaseOrderDto reviewPurchaseOrder(Long operatorId, Long purchaseOrderId,
                                                 boolean approve, String remark) {
+        return reviewPurchaseOrder(operatorId, purchaseOrderId, approve, remark, false);
+    }
+
+    /** selfReviewConfirmed 透传审批流自审确认通道（超管提交人二次确认后自审，记审计）。 */
+    @Transactional
+    public PurchaseOrderDto reviewPurchaseOrder(Long operatorId, Long purchaseOrderId,
+                                                boolean approve, String remark,
+                                                boolean selfReviewConfirmed) {
         requireWarehouseWrite(operatorId);
         return runWithPurchaseOrderLock(purchaseOrderId,
-                () -> doReviewPurchaseOrder(operatorId, purchaseOrderId, approve, remark));
+                () -> doReviewPurchaseOrder(operatorId, purchaseOrderId, approve, remark,
+                        selfReviewConfirmed));
     }
 
     /** Demo / 内部编排：按当前节点待办人依次通过，直至可收货。 */
@@ -358,14 +373,15 @@ public class ProcurementService {
                 if (actorId == null) {
                     actorId = operatorId;
                 }
-                doReviewPurchaseOrder(actorId, purchaseOrderId, true, "auto flow");
+                doReviewPurchaseOrder(actorId, purchaseOrderId, true, "auto flow", false);
             }
             return null;
         });
     }
 
     private PurchaseOrderDto doReviewPurchaseOrder(Long operatorId, Long purchaseOrderId,
-                                                   boolean approve, String remark) {
+                                                   boolean approve, String remark,
+                                                   boolean selfReviewConfirmed) {
         PurchaseOrder order = purchaseOrderRepository.findByIdForUpdate(purchaseOrderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, PURCHASE_ORDER_NOT_FOUND));
         if (!PENDING_APPROVAL.equals(order.getStatus())) {
@@ -373,7 +389,8 @@ public class ProcurementService {
         }
         String bizId = String.valueOf(purchaseOrderId);
         if (!approve) {
-            approvalWorkflowService.completeRejected(operatorId, BIZ_PURCHASE_ORDER, bizId, trimToNull(remark));
+            approvalWorkflowService.completeRejected(operatorId, BIZ_PURCHASE_ORDER, bizId,
+                    trimToNull(remark), selfReviewConfirmed);
             order.setStatus("REJECTED");
             purchaseOrderRepository.save(order);
             auditService.appendLog(operatorId, "PURCHASE_ORDER_REJECT", BIZ_PURCHASE_ORDER, bizId, trimToNull(remark));
@@ -382,7 +399,8 @@ public class ProcurementService {
         // P2-4：无启用审批定义时单步直过——否则 isInstanceApproved 恒 false，
         // 采购单会永远卡在 PENDING_APPROVAL（审了但状态不动）。配置了定义则走多节点链不变。
         boolean hasFlow = approvalWorkflowService.isDefinitionEnabled(BIZ_PURCHASE_ORDER);
-        approvalWorkflowService.completeApproved(operatorId, BIZ_PURCHASE_ORDER, bizId, trimToNull(remark));
+        approvalWorkflowService.completeApproved(operatorId, BIZ_PURCHASE_ORDER, bizId,
+                trimToNull(remark), selfReviewConfirmed);
         if (!hasFlow || approvalWorkflowService.isInstanceApproved(BIZ_PURCHASE_ORDER, bizId)) {
             order.setStatus("CREATED");
             auditService.appendLog(operatorId, "PURCHASE_ORDER_APPROVE", BIZ_PURCHASE_ORDER, bizId,
@@ -397,6 +415,63 @@ public class ProcurementService {
                     .get(bizId);
         }
         return toPurchaseDto(order, view);
+    }
+
+    /**
+     * 作废采购单：仅待审批 / 已创建且全行未收未退可作废。
+     *
+     * <p>待审批单同事务取消其 PENDING 审批实例（待办 SKIPPED、实例 CANCELLED）；
+     * 已创建单的 APPROVED 审批实例是历史留痕，不触碰。已作废重复调用幂等返回，
+     * 不重复审计。部分收货 / 已收货须走采购退货，已驳回为终态，均 409。
+     * 作废理由只进审计（PURCHASE_ORDER_CANCEL），不塞 notes 污染单据备注。
+     */
+    @Transactional
+    public PurchaseOrderDto cancelPurchaseOrder(Long operatorId, Long purchaseOrderId, String reason) {
+        requireWarehouseWrite(operatorId);
+        String cancelReason = trimToNull(reason);
+        if (cancelReason == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "作废理由不能为空");
+        }
+        return runWithPurchaseOrderLock(purchaseOrderId, () -> {
+            PurchaseOrder order = purchaseOrderRepository.findByIdForUpdate(purchaseOrderId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, PURCHASE_ORDER_NOT_FOUND));
+            String fromStatus = order.getStatus();
+            if (CANCELLED.equals(fromStatus)) {
+                return toPurchaseDto(order);
+            }
+            if ("REJECTED".equals(fromStatus)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "采购单已驳回（终态），无需作废");
+            }
+            if (PARTIAL_RECEIVED.equals(fromStatus) || "RECEIVED".equals(fromStatus)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "采购单已收货，不能作废；如需退回供应商请走采购退货");
+            }
+            if (!PENDING_APPROVAL.equals(fromStatus) && !CREATED.equals(fromStatus)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "当前状态（" + fromStatus + "）的采购单不能作废");
+            }
+            List<PurchaseOrderLine> lines = purchaseOrderLineRepository
+                    .findByPurchaseOrderIdOrderByLineIdAsc(purchaseOrderId);
+            boolean touched = lines.stream().anyMatch(line ->
+                    line.getReceivedQty() != 0 || line.getReturnedQty() != 0);
+            if (touched) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "采购单已有收货/退货记录，不能作废；如需退回供应商请走采购退货");
+            }
+            if (PENDING_APPROVAL.equals(fromStatus)) {
+                approvalWorkflowService.cancelPending(operatorId, BIZ_PURCHASE_ORDER,
+                        String.valueOf(purchaseOrderId), cancelReason);
+            }
+            int updated = purchaseOrderRepository.cancelIfStatus(purchaseOrderId, fromStatus);
+            if (updated != 1) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "采购单状态已变化，请刷新后重试");
+            }
+            order.setStatus(CANCELLED);
+            auditService.appendLog(operatorId, "PURCHASE_ORDER_CANCEL", BIZ_PURCHASE_ORDER,
+                    String.valueOf(purchaseOrderId),
+                    "from=" + fromStatus + ",reason=" + cancelReason);
+            return toPurchaseDto(order);
+        });
     }
 
     @Transactional(readOnly = true)
@@ -839,6 +914,16 @@ public class ProcurementService {
     }
 
     private PurchaseOrderDto toPurchaseDto(PurchaseOrder order, ApprovalWorkflowService.ApprovalPendingView view) {
+        List<PurchaseOrderLine> lines = purchaseOrderLineRepository
+                .findByPurchaseOrderIdOrderByLineIdAsc(order.getPurchaseOrderId());
+        // 商品展示字段（名称/图/单位）按 skuId 一次批量点查回填，禁逐行查目录（N+1）；
+        // SKU 已删除（逻辑删除不返回）或查不到时展示字段回落 null，调用方以 skuId 兜底，
+        // 历史单不因主数据删除让整页报错（与 supplierName/warehouseName 同口径）。
+        java.util.Map<String, SkuCatalog> skuById = lines.isEmpty() ? java.util.Map.of()
+                : skuCatalogRepository.findBySkuIds(
+                                lines.stream().map(PurchaseOrderLine::getSkuId).distinct().toList())
+                        .stream().collect(java.util.stream.Collectors.toMap(
+                                SkuCatalog::getSkuId, s -> s, (first, duplicate) -> first));
         return new PurchaseOrderDto(
                 order.getPurchaseOrderId(),
                 order.getSupplierId(),
@@ -851,19 +936,29 @@ public class ProcurementService {
                 order.getNotes(),
                 order.getCreatedAt(),
                 order.getReceivedAt(),
-                purchaseOrderLineRepository.findByPurchaseOrderIdOrderByLineIdAsc(order.getPurchaseOrderId())
-                        .stream().map(this::toPurchaseLineDto).toList(),
+                lines.stream().map(l -> toPurchaseLineDto(l, skuById.get(l.getSkuId()))).toList(),
                 view != null ? view.currentNodeName() : null,
-                view != null ? view.pendingForUser() : null
+                view != null ? view.pendingForUser() : null,
+                view != null ? view.pendingAssigneeNames() : List.of(),
+                view != null ? view.selfSubmitted() : null,
+                view != null ? view.submitterId() : null
         );
     }
 
     private PurchaseOrderLineDto toPurchaseLineDto(PurchaseOrderLine line) {
+        return toPurchaseLineDto(line, null);
+    }
+
+    /** sku 为 null（SKU 已删除/查不到/入参侧构造）时展示字段回落 null，不抛错。 */
+    private PurchaseOrderLineDto toPurchaseLineDto(PurchaseOrderLine line, SkuCatalog sku) {
         return new PurchaseOrderLineDto(
                 line.getLineId(), line.getSkuId(), line.getBatchNo(),
                 line.getProductionDate(), line.getExpiryDate(),
                 line.getOrderedQty(), line.getReceivedQty(), line.getUnitCostCents(),
-                line.getReturnedQty(), line.getPackQty()
+                line.getReturnedQty(), line.getPackQty(),
+                sku != null ? sku.getSkuName() : null,
+                sku != null ? sku.getImageUrl() : null,
+                sku != null ? sku.getUnit() : null
         );
     }
 
@@ -986,10 +1081,12 @@ public class ProcurementService {
             // 审计 P1-8：分仓采购单价一律以服务端目录价为准。请求里的 unitCostCents 不作信任——
             // 该路径面向无 ops:procurement:edit 权限的补货员，客户端传正单价照单全收会扭曲
             // 供应商应付（receivedValueCents → recordReceive）与成本口径。
-            int cost = skuCatalogRepository.findById(line.skuId().trim())
-                    .map(ProcurementService::catalogUnitCost)
+            // packQty 同理不信客户端：件装数决定收货件→支换算与每支成本，客户端传小
+            // 会少入库存、传大则凭空抬高库存；一律取服务端 SKU 快照落订单行。
+            SkuCatalog sku = skuCatalogRepository.findById(line.skuId().trim())
                     .orElseThrow(() -> new ResponseStatusException(
                             HttpStatus.BAD_REQUEST, "商品未维护采购价，无法下单"));
+            int cost = catalogUnitCost(sku);
             return new PurchaseOrderLineDto(
                     line.lineId(),
                     line.skuId(),
@@ -1000,7 +1097,10 @@ public class ProcurementService {
                     line.receivedQty(),
                     cost,
                     line.returnedQty(),
-                    line.packQty());
+                    Math.max(1, sku.getPackQty()),
+                    sku.getSkuName(),
+                    sku.getImageUrl(),
+                    sku.getUnit());
         }).toList();
     }
 

@@ -380,6 +380,14 @@
       "why": "批次列表拼接仅作报错提示文案，仓内无解析读侧"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsReportExportService.java",
+      "sep": ",",
+      "kind": "writer",
+      "count": 3,
+      "classification": "external",
+      "why": "外部格式（CSV 行分隔 + SQL 占位符）：两处导出（补货记录/销售汇总）用 String.join(\",\", ...) 拼 CSV 行，单元格全部过 CsvCells.escape（csv() 助手，check-csv-escape 已钉）；另一处为 SQL IN 占位符（?,?,?）。仓内无解析读侧，属对外 CSV 格式"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java",
       "sep": ",",
       "kind": "writer",
@@ -479,9 +487,9 @@
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/TallyLedgerService.java",
       "sep": ",",
       "kind": "writer",
-      "count": 1,
+      "count": 3,
       "classification": "external",
-      "why": "SQL 占位符列表（?,?,?）——R23X C44 理货台账设备范围下推时按集合长度生成；拼接结果直接交给 JDBC 驱动绑定参数，仓内无解析读侧，无写读往返（不是业务字符串格式）"
+      "why": "SQL 占位符列表（?,?,?）——R23X C44 理货台账设备范围下推 + 2026-12-25 采购对比 purchaseCompare 两处设备下推（t.device_id IN / home_warehouse_id IN）按集合长度生成；拼接结果直接交给 JDBC 驱动绑定参数，仓内无解析读侧，无写读往返（不是业务字符串格式）"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseMonthlyCloseService.java",

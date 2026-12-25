@@ -173,6 +173,12 @@
       "why": "匿名前端异常上报（/api/client-errors 非 /api/v2，限流+64KB 上限+聚合表 client_error_report 本身即流水），无运营写归因语义"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/api/CspReportController.java",
+      "writes": 1,
+      "cls": "CALLBACK",
+      "why": "匿名 CSP 违规上报（/api/csp-report 非 /api/v2，浏览器 report-uri 落点；16KB body 上限+IP 限流+只记脱敏日志不落库，恒 204），与 ClientErrorReportController 同属浏览器信标语义，无运营写归因语义"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/api/ConsumerVideoConsentController.java",
       "writes": 1,
       "cls": "CONSUMER_WRITE",

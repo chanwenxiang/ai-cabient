@@ -143,6 +143,24 @@ class OpsAlertDispatcherEscalationTest {
         verify(dispatcher, never()).postJson(anyString(), any());
     }
 
+    @Test
+    void emptyRosterWithSuperAdminPhone_fallsBackToSuperAdmin() {
+        // 值班表为空但配了超管回落号：P0 电话打给超管，不再无人接
+        enableEscalation("DISPUTE_SLA_OVERDUE", "", PHONE_URL);
+        when(systemConfigService.getValue(OpsAlertDispatcher.KEY_SUPER_ADMIN_PHONE, ""))
+                .thenReturn("13900000000");
+
+        OpsAlertDispatcher.EscalationOutcome outcome = dispatcher.escalateIfNeeded(
+                "DISPUTE_SLA_OVERDUE", "标题", "正文", false);
+
+        assertEquals(OpsAlertDispatcher.EscalationOutcome.SUPER_ADMIN_PHONE_SENT, outcome);
+        ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
+        verify(dispatcher).postJson(eq(PHONE_URL), payload.capture());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) payload.getValue();
+        assertEquals("13900000000", body.get("phoneNumber"));
+    }
+
     // ---------- 该升级的路径 ----------
 
     @Test

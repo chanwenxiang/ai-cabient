@@ -183,7 +183,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Edit, User } from '@element-plus/icons-vue';
+import { Delete, Edit, User } from '@element-plus/icons-vue';
+import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import HelpTip from '@/components/HelpTip.vue';
@@ -277,13 +278,37 @@ const transferData = computed<TransferItem[]>(() =>
 function rowActions(_row: DeptRow): CrudRowAction[] {
   return [
     { key: 'edit', label: '编辑', icon: Edit, type: 'primary', perm: 'ops:dept:edit' },
-    { key: 'members', label: '成员', icon: User, type: 'primary', perm: 'ops:dept:edit' }
+    { key: 'members', label: '成员', icon: User, type: 'primary', perm: 'ops:dept:edit' },
+    { key: 'delete', label: '删除', icon: Delete, type: 'danger', perm: 'ops:dept:edit' }
   ];
 }
 
 function onAction({ key, row }: { key: string; row: DeptRow }) {
   if (key === 'edit') openDept(row);
   else if (key === 'members') void openMembers(row);
+  else if (key === 'delete') void deleteDept(row);
+}
+
+async function deleteDept(row: DeptRow) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `删除部门「${row.deptName}」（${row.deptKey}，成员 ${row.memberCount} 人）？软删后列表不再展示，编码不释放；有成员/子部门时后端会拒绝。请输入删除理由`,
+      '删除部门',
+      {
+        inputValidator: (v: string) => v.trim().length > 0 || '删除理由不能为空',
+        inputErrorMessage: '删除理由不能为空',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消'
+      }
+    );
+    await api.request(AdminEndpoints.departmentDelete(row.deptId), 'POST', {
+      reason: value.trim()
+    });
+    ElMessage.success('已删除');
+    await crud.load();
+  } catch (e) {
+    if (!isUserDismiss(e)) ElMessage.error(errorMessage(e, '删除失败'));
+  }
 }
 
 function openDept(row?: DeptRow) {

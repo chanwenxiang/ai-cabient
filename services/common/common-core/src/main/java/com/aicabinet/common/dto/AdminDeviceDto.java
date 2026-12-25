@@ -52,8 +52,35 @@ public record AdminDeviceDto(
         /** 将邑厂商 SN（jiangyi_device.device_sn；非将邑柜=null）。厂商协议无 IMEI，列表/详情用它识别柜机 */
         String jiangyiSn,
         /** 预授权档位 STANDARD/HIGH */
-        String preauthTier
+        String preauthTier,
+        /** 柜级告警联系人（device_info.alert_contact_name）；null=未设置（回退商户级） */
+        String alertContactName,
+        /** 柜级告警联系电话（device_info.alert_contact_phone）；null=未设置（回退商户级） */
+        String alertContactPhone
 ) {
+    /** 旧 38 参构造（告警联系人加入前）：存量调用点保持兼容。 */
+    public AdminDeviceDto(
+            String deviceId, String deviceName, String deviceType, String sceneType,
+            String onlineStatus, String merchantId, String merchantName,
+            String activeSessionId, String activeSessionState, Instant updatedAt,
+            Instant lastOnlineAt, Instant lastOfflineAt, boolean replenishmentInProgress,
+            String refundPolicy, String effectiveRefundPolicy, boolean salesLocked,
+            String lifecycleStatus, String imei, String assetOwner, String coopMode,
+            Long depositCents, Long dataFeeCents, String opsTags, String routeCode,
+            Instant deployedAt, String lifecycleRemark, Double latitude, Double longitude,
+            String address, Long id, Integer currentTempC, Integer targetTempC,
+            String firmwareVersion, String salesLockReason, Integer signalStrength,
+            String homeWarehouseId, String jiangyiSn, String preauthTier
+    ) {
+        this(deviceId, deviceName, deviceType, sceneType, onlineStatus, merchantId, merchantName,
+                activeSessionId, activeSessionState, updatedAt, lastOnlineAt, lastOfflineAt,
+                replenishmentInProgress, refundPolicy, effectiveRefundPolicy, salesLocked,
+                lifecycleStatus, imei, assetOwner, coopMode, depositCents, dataFeeCents,
+                opsTags, routeCode, deployedAt, lifecycleRemark, latitude, longitude, address,
+                id, currentTempC, targetTempC, firmwareVersion, salesLockReason, signalStrength,
+                homeWarehouseId, jiangyiSn, preauthTier, null, null);
+    }
+
     public AdminDeviceDto(
             String deviceId,
             String deviceName,
@@ -71,7 +98,7 @@ public record AdminDeviceDto(
                 null, null, false,
                 null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null,
-                null, null);
+                null, null, null, null);
     }
 
     public AdminDeviceDto(
@@ -93,7 +120,7 @@ public record AdminDeviceDto(
                 refundPolicy, effectiveRefundPolicy, false,
                 null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null,
-                null, null);
+                null, null, null, null);
     }
 
     public AdminDeviceDto(
@@ -117,6 +144,6 @@ public record AdminDeviceDto(
                 refundPolicy, effectiveRefundPolicy, salesLocked,
                 null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null,
-                null, null);
+                null, null, null, null);
     }
 }

@@ -505,11 +505,16 @@ app:
     local-dir: ${APP_STORAGE_LOCAL_DIR:./data/attachments}
     local-fallback-enabled: ${APP_STORAGE_LOCAL_FALLBACK_ENABLED:true}
 
+# actuator 只暴露 health（探活）+ prometheus（内网抓取，公网网关 ^~ /actuator/ 403）。
+# 刻意不含 info：它无业务消费者，却是版本/构建指纹面；此前 include 含 info 且服务层
+# 无拦截 ⇒ 绕过/漏配网关时公网 GET /actuator/info 直接 200（空 {} 也算暴露面）。
+# 去掉后直连服务端口为 404，经网关仍 403（infra/gateway 三份 conf + 宿主 conf）。
+# 由 scripts/check-nginx-gateway-parity.mjs 判据⑩钉住：include 必须含 health、禁含 info/*。
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus
+        include: health,prometheus
 
 # ── Resilience4j: 熔断与重试 ──
 resilience4j:

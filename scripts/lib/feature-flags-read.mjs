@@ -68,10 +68,27 @@ export function evaluateReadAnchor(
  * 每次调用用局部正则（不带跨调用 lastIndex 状态），供 V562 基线与 V563+ 增量迁移依次合并。
  */
 export function mergeSeedSqlInto(target, sql) {
-  const re = /^\s*\('([a-z0-9_.]+)',\s*'([^']*)',/gm;
+  // 2026-12-25：V636 起新键种子写成同行 `VALUES ('key', 'val', ...)`，与 V562 换行
+  // 元组（行首 `(`）语义等价；旧锚点只认行首 `(` 会漏解析这类合法 seed（R5 假红
+  // 「注册表有但没 seed」）。现改为只解析 `INSERT INTO system_config` 语句段内的
+  // (键, 值) 二元组：不限表会把 sys_dict_data 等其他表的同行元组误当配置键（实测 4 个假红）。
+  const src = sql || '';
+  const startRe = /INSERT\s+INTO\s+system_config\b/gi;
+  const tupleRe = /\(\s*'([a-z0-9_.]+)',\s*'([^']*)',/g;
   let m;
-  while ((m = re.exec(sql || '')) !== null) {
-    target.set(m[1], m[2]);
+  while ((m = startRe.exec(src)) !== null) {
+    const from = m.index;
+    const semi = src.indexOf(';', from);
+    const bound = semi >= 0 ? semi : src.length;
+    const nextInsert = src.slice(from + 1).search(/\bINSERT\s+INTO\b/i);
+    const nextAbs = nextInsert >= 0 ? from + 1 + nextInsert : src.length;
+    // 剥行注释再取元组：SQL 注释里的示例 ('key', 'val', ...) 不算 seed（同铁律 84①）
+    const seg = src.slice(from, Math.min(bound, nextAbs)).replace(/--[^\n]*/g, ' ');
+    tupleRe.lastIndex = 0;
+    let t;
+    while ((t = tupleRe.exec(seg)) !== null) {
+      target.set(t[1], t[2]);
+    }
   }
   return target;
 }

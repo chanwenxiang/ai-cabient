@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.AdjustStocktakeRequest;
 import com.aicabinet.common.dto.CreateStocktakeRequest;
 import com.aicabinet.common.dto.UpdateStocktakeLineRequest;
+import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.domain.Warehouse;
 import com.aicabinet.trade.domain.WarehouseInventory;
 import com.aicabinet.trade.domain.WarehouseStocktake;
@@ -49,6 +50,7 @@ class WarehouseStocktakeServiceTest {
     @Mock private com.aicabinet.trade.mapper.WarehouseBinStockMapper binStockRepository;
     @Mock private SkuCatalogMapper skuCatalogRepository;
     @Mock private WarehouseService warehouseService;
+    @Mock private ApprovalWorkflowService approvalWorkflowService;
     @Mock private DistributedLockService distributedLockService;
 
     private WarehouseStocktakeService service;
@@ -58,9 +60,22 @@ class WarehouseStocktakeServiceTest {
         service = new WarehouseStocktakeService(permissionService, stocktakeRepository,
                 lineRepository, warehouseRepository, inventoryRepository,
                 binRepository, binStockRepository, skuCatalogRepository,
-                warehouseService, distributedLockService, null);
+                warehouseService, approvalWorkflowService, distributedLockService, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         lenient().when(distributedLockService.tryLock(any(), eq(60L), eq(5L))).thenReturn(true);
+        // V636：默认差异小额自过（单位成本 ¥10），大额用例在用例内改桩。
+        lenient().when(skuCatalogRepository.selectBatchIds(any()))
+                .thenAnswer(a -> {
+                    java.util.Collection<String> ids = a.getArgument(0);
+                    // 容错：mock 默认/空参调用（ids=null）返回空集，不掩盖真实空集语义
+                    if (ids == null || ids.isEmpty()) {
+                        return List.of();
+                    }
+                    return ids.stream().map(id -> sku(id, 1000)).toList();
+                });
+        lenient().when(approvalWorkflowService.startRequiredNewTx(
+                eq(WarehouseStocktakeService.BIZ_STOCKTAKE_DIFF), eq("1"), any(), any(), any()))
+                .thenReturn(true);
     }
 
     @Test
@@ -222,24 +237,89 @@ class WarehouseStocktakeServiceTest {
                 () -> service.adjust(1L, 1L, new AdjustStocktakeRequest(List.of(1L))));
     }
 
-    // ── P1-29（V549）：盘点双人复核 ──
+    // ── V636：盘点差异金额审批（替代 P1-29 无条件第二人过账）──
 
-    /** 录入人自己过账 ⇒ 403，且不得产生任何库存副作用。 */
+    /** 小额差异（3 件 × ¥10 = ¥30 ≤ ¥500）录入人本人可过账，发起须带金额+申请人。 */
     @Test
-    void adjust_rejectsCompleterPostingOwnStocktake() {
+    void adjust_smallDiffCompleterSelfPassesWithAmount() {
         WarehouseStocktake st = stocktake("COMPLETED");
         st.setCompletedBy(1L);
         WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
         line.setBinId(5L);
         when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
-        // 403 在行遍历之前抛出 ⇒ 行查询 stub 用不到，避免 UnnecessaryStubbing
-        org.mockito.Mockito.lenient().when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L))
-                .thenReturn(List.of(line));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
+        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+
+        service.adjust(1L, 1L, null);
+
+        verify(approvalWorkflowService).startRequiredNewTx(
+                eq(WarehouseStocktakeService.BIZ_STOCKTAKE_DIFF), eq("1"), eq(1L),
+                org.mockito.ArgumentMatchers.anyString(), eq(3000L));
+        assertEquals("ADJUSTED", st.getStatus());
+    }
+
+    /** 大额差异（3 件 × ¥200 = ¥600 > ¥500）未批准 ⇒ 409 且库存不动。 */
+    @Test
+    void adjust_largeDiffPendingApprovalRejectsPosting() {
+        WarehouseStocktake st = stocktake("COMPLETED");
+        st.setCompletedBy(1L);
+        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        line.setBinId(5L);
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
+        when(skuCatalogRepository.selectBatchIds(any()))
+                .thenReturn(List.of(sku("SKU-A", 20000)));
+        when(approvalWorkflowService.startRequiredNewTx(
+                eq(WarehouseStocktakeService.BIZ_STOCKTAKE_DIFF), eq("1"), any(), any(), any()))
+                .thenReturn(false);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.adjust(1L, 1L, null));
+                () -> service.adjust(2L, 1L, null));
 
-        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(approvalWorkflowService).startRequiredNewTx(
+                eq(WarehouseStocktakeService.BIZ_STOCKTAKE_DIFF), eq("1"), eq(1L),
+                org.mockito.ArgumentMatchers.anyString(), eq(60000L));
+        verify(warehouseService, org.mockito.Mockito.never())
+                .adjustStocktake(org.mockito.ArgumentMatchers.any());
+    }
+
+    /** 分批勾选过账：审批金额按整单未过账差异计，防拆单绕大额审批。 */
+    @Test
+    void adjust_partialSelectionAmountCoversWholeStocktake() {
+        WarehouseStocktake st = stocktake("COMPLETED");
+        st.setCompletedBy(1L);
+        WarehouseStocktakeLine first = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        WarehouseStocktakeLine second = line(st, "SKU-B", "B2", 10, 8, "DIFF");
+        second.setLineId(2L);
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L))
+                .thenReturn(List.of(first, second));
+        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+
+        service.adjust(1L, 1L, new AdjustStocktakeRequest(List.of(1L)));
+
+        // 整单 (3+2) 件 × ¥10 = 5000 分，而非勾选行 3000 分
+        verify(approvalWorkflowService).startRequiredNewTx(
+                eq(WarehouseStocktakeService.BIZ_STOCKTAKE_DIFF), eq("1"), eq(1L),
+                org.mockito.ArgumentMatchers.anyString(), eq(5000L));
+        verify(warehouseService, org.mockito.Mockito.times(1))
+                .adjustStocktake(org.mockito.ArgumentMatchers.any());
+    }
+
+    /** 经理审批只推进审批实例，不直接落库存。 */
+    @Test
+    void reviewDiffApproval_dispatchesToWorkflow() {
+        WarehouseStocktake st = stocktake("COMPLETED");
+        when(stocktakeRepository.findById(1L)).thenReturn(Optional.of(st));
+
+        service.reviewDiffApproval(9L, 1L, true, "同意", false);
+        service.reviewDiffApproval(9L, 1L, false, "驳回", false);
+
+        verify(approvalWorkflowService).completeApproved(9L,
+                WarehouseStocktakeService.BIZ_STOCKTAKE_DIFF, "1", "同意", false);
+        verify(approvalWorkflowService).completeRejected(9L,
+                WarehouseStocktakeService.BIZ_STOCKTAKE_DIFF, "1", "驳回", false);
         verify(warehouseService, org.mockito.Mockito.never())
                 .adjustStocktake(org.mockito.ArgumentMatchers.any());
     }
@@ -334,6 +414,15 @@ class WarehouseStocktakeServiceTest {
                 .requirePermission(any(), any());
     }
 
+    private static SkuCatalog sku(String skuId, int purchaseCostCents) {
+        SkuCatalog sku = new SkuCatalog();
+        sku.setSkuId(skuId);
+        sku.setSkuName(skuId);
+        sku.setPriceCents(purchaseCostCents);
+        sku.setPurchaseCostCents(purchaseCostCents);
+        return sku;
+    }
+
     private static Warehouse warehouse() {
         Warehouse w = new Warehouse();
         w.setWarehouseId("WH-001");
@@ -399,7 +488,7 @@ class WarehouseStocktakeServiceTest {
                 () -> service.completeAndAdjust(1L, 1L));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
-        assertTrue(String.valueOf(ex.getReason()).contains("第二人复核"), String.valueOf(ex.getReason()));
+        assertTrue(String.valueOf(ex.getReason()).contains("复盘调整"), String.valueOf(ex.getReason()));
         // 不得产生任何副作用
         verify(warehouseService, org.mockito.Mockito.never())
                 .adjustStocktake(org.mockito.ArgumentMatchers.any());

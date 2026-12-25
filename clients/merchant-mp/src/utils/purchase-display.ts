@@ -1,4 +1,4 @@
-import { shanghaiDateKey } from '@aicabinet/shared-uni/format';
+import { fmtMoney, shanghaiDateKey } from '@aicabinet/shared-uni/format';
 
 export function satellitePurchaseStatusLabel(status: string): string {
   const key = String(status || '')
@@ -86,40 +86,110 @@ export function parsePurchaseQtyInput(
   return Math.min(max, Math.max(min, value));
 }
 
-export interface PurchaseHistoryOrder {
-  purchaseOrderId: number;
-  supplierId?: string;
-  status?: string;
-  lines?: { skuId: string; unitCostCents?: number }[];
+/** 申请页目录采购价行（金额一律整数分；展示时才转元）。 */
+export interface PurchaseCatalogLine {
+  /** 目录每件采购价（分），提交价与合计唯一口径，不再带入上次采购价。 */
+  catalogUnitCostCents: number;
+  /** 单个计量单位售价（分/罐等）；缺失或 <=0 时不展示售价、不做疑似判定。 */
+  basePriceCents?: number;
+  unit?: string;
+  packQty?: number;
+}
+
+function purchaseUnitLabel(line: PurchaseCatalogLine): string {
+  const unit = String(line.unit || '').trim();
+  // 件装商品的计量单位应为罐/瓶等；目录 unit 缺失或误填「件」时按任务口径回落「罐」。
+  if (!unit || unit === '件') return '罐';
+  return unit;
+}
+
+function normalizedPackQty(packQty?: number): number {
+  const n = Math.trunc(Number(packQty));
+  return Number.isSafeInteger(n) && n > 0 ? n : 1;
 }
 
 /**
- * 上次采购单价（分）提取（第四轮 B8 单价带出上次价）：
- * 以 purchaseOrderId 最大（最新）一单为准；同供应商优先，无同供应商记录时回退任意供应商最新价。
- * 驳回/取消单不算「上次价」；单价 <=0 视为无记录。
+ * 申请页价格标签：每件采购价¥X（折合¥Y/罐）· 售价¥Z/罐。
+ * 折合单价 = 每件采购价 ÷ 件装数，仅展示，四舍五入到分后转元；不参与提交与合计。
+ * packQty<=1 时折合价与每件价相同，省略折合段；无售价时省略售价段。
  */
-export function lastPurchaseUnitCostCents(
-  orders: PurchaseHistoryOrder[],
-  skuId: string,
-  supplierId?: string
-): number | null {
-  let bestSameSupplier: { orderId: number; cents: number } | null = null;
-  let bestAny: { orderId: number; cents: number } | null = null;
-  for (const order of orders || []) {
-    const status = String(order.status || '').toUpperCase();
-    if (status === 'REJECTED' || status === 'CANCELLED') continue;
-    for (const line of order.lines || []) {
-      if (line.skuId !== skuId) continue;
-      const cents = Number(line.unitCostCents);
-      if (!Number.isSafeInteger(cents) || cents <= 0) continue;
-      const hit = { orderId: Number(order.purchaseOrderId) || 0, cents };
-      if (!bestAny || hit.orderId > bestAny.orderId) bestAny = hit;
-      if (supplierId && order.supplierId === supplierId) {
-        if (!bestSameSupplier || hit.orderId > bestSameSupplier.orderId) bestSameSupplier = hit;
-      }
-    }
+export function purchaseCatalogPriceLabel(line: PurchaseCatalogLine): string {
+  const unit = purchaseUnitLabel(line);
+  const packQty = normalizedPackQty(line.packQty);
+  const catalogCents = Math.trunc(Number(line.catalogUnitCostCents) || 0);
+  let label = `每件采购价${fmtMoney(catalogCents)}`;
+  if (packQty > 1) {
+    label += `（折合${fmtMoney(Math.round(catalogCents / packQty))}/${unit}）`;
   }
-  return (bestSameSupplier || bestAny)?.cents ?? null;
+  const baseCents = Math.trunc(Number(line.basePriceCents) || 0);
+  if (baseCents > 0) label += ` · 售价${fmtMoney(baseCents)}/${unit}`;
+  return label;
+}
+
+/**
+ * 疑似把单罐价录成每件采购价：件装数 >1 且每件采购价 <= 单罐售价。
+ * 无售价（<=0）时无从判断，不误报。
+ */
+export function isSuspectSingleUnitPurchaseCost(line: PurchaseCatalogLine): boolean {
+  const baseCents = Math.trunc(Number(line.basePriceCents) || 0);
+  if (normalizedPackQty(line.packQty) <= 1 || baseCents <= 0) return false;
+  return Math.trunc(Number(line.catalogUnitCostCents) || 0) <= baseCents;
+}
+
+/** 疑似录入提示文案（单位随目录 unit，缺失回落罐）。 */
+export function suspectSingleUnitPurchaseCostHint(line: PurchaseCatalogLine): string {
+  const unit = purchaseUnitLabel(line);
+  return `每件采购价不高于单${unit}售价，疑似按单${unit}录入，请在后台核对目录采购价`;
+}
+
+/** 申请页合计（分）：只按目录每件采购价 × 件数，不带入上次价。 */
+export function purchaseSelectedTotalCents(
+  lines: (PurchaseCatalogLine & { selected: boolean; qty: number })[]
+): number {
+  return (lines || []).reduce((sum, line) => {
+    if (!line.selected || !(line.qty > 0)) return sum;
+    return sum + Math.trunc(Number(line.catalogUnitCostCents) || 0) * Math.trunc(line.qty);
+  }, 0);
+}
+
+/** 单据行（金额整数分）。 */
+export interface PurchaseOrderLineAmount {
+  orderedQty: number;
+  unitCostCents?: number;
+  packQty?: number;
+  returnedQty?: number;
+}
+
+/** 单据行金额（分）= 采购件数 × 每件单价；退货数只展示，不冲减单据总额。 */
+export function purchaseLineAmountCents(line: PurchaseOrderLineAmount): number {
+  const qty = Math.trunc(Number(line.orderedQty) || 0);
+  const unitCostCents = Math.trunc(Number(line.unitCostCents) || 0);
+  return qty > 0 && unitCostCents > 0 ? qty * unitCostCents : 0;
+}
+
+/** 单据总额（分）= 各行金额之和。 */
+export function purchaseOrderTotalCents(lines?: PurchaseOrderLineAmount[] | null): number {
+  return (lines || []).reduce((sum, line) => sum + purchaseLineAmountCents(line), 0);
+}
+
+/** 行金额文案：单价缺失/非正显示「暂无」，不冒充 ¥0.00（与后台 purchase-cost-display 同口径）。 */
+export function purchaseLineAmountText(line: PurchaseOrderLineAmount): string {
+  if (!(Number(line.unitCostCents) > 0)) return '暂无';
+  return fmtMoney(purchaseLineAmountCents(line));
+}
+
+/** 整单合计文案：有行单价未填全时标注，不把不完整合计冒充整单金额；无行「暂无」。 */
+export function purchaseOrderTotalText(lines?: PurchaseOrderLineAmount[] | null): string {
+  if (!lines?.length) return '暂无';
+  const incomplete = lines.some((line) => !(Number(line.unitCostCents) > 0));
+  const total = fmtMoney(purchaseOrderTotalCents(lines));
+  return incomplete ? `${total}（单价未填全）` : total;
+}
+
+/** 单据行总瓶数（总计量单位数）= 采购件数 × 件装数。 */
+export function purchaseLineTotalUnits(line: PurchaseOrderLineAmount): number {
+  const qty = Math.trunc(Number(line.orderedQty) || 0);
+  return qty > 0 ? qty * normalizedPackQty(line.packQty) : 0;
 }
 
 export function canConfirmSatelliteReceive(

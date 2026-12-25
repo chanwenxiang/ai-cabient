@@ -192,6 +192,83 @@ class ConsumerPreauthServiceTest {
         assertEquals(2_000, service.resolvePreauthCents("D-1"), "存量默认标准档行为不变");
     }
 
+    // ==================== 2026-12-25 capture/release 终态同步回调用方 ====================
+
+    private static com.aicabinet.trade.domain.ShoppingSession frozenSession(String sessionId) {
+        com.aicabinet.trade.domain.ShoppingSession s = new com.aicabinet.trade.domain.ShoppingSession();
+        s.setSessionId(sessionId);
+        s.setUserId(20L);
+        s.setPreauthCents(10);
+        s.setPreauthStatus("FROZEN");
+        return s;
+    }
+
+    private static com.aicabinet.trade.domain.UserAccount account(int balanceCents, int frozenCents) {
+        com.aicabinet.trade.domain.UserAccount a = new com.aicabinet.trade.domain.UserAccount();
+        a.setUserId(20L);
+        a.setBalanceCents(balanceCents);
+        a.setFrozenCents(frozenCents);
+        return a;
+    }
+
+    private void stubPreauthLock() {
+        when(distributedLockService.tryLock(anyString(),
+                org.mockito.ArgumentMatchers.eq(60L),
+                org.mockito.ArgumentMatchers.eq(5L))).thenReturn(true);
+    }
+
+    /**
+     * 实锤场景：消费 ¥1、预授权 ¥0.10。capture 在 reload 副本上写 CAPTURED 后，
+     * 调用方持有的旧副本必须同步翻转，否则其后整行 save 把终态盖回 FROZEN 长期假冻结。
+     */
+    @Test
+    void captureForCharge_syncsCapturedOntoCallerEntity() {
+        stubPreauthLock();
+        com.aicabinet.trade.domain.ShoppingSession caller = frozenSession("S-CAP-1");
+        com.aicabinet.trade.domain.ShoppingSession reloaded = frozenSession("S-CAP-1");
+        com.aicabinet.trade.domain.ConsumerPreauthHold hold = hold("S-CAP-1", 10, "FROZEN");
+        com.aicabinet.trade.domain.UserAccount account = account(1_000, 10);
+        when(sessionRepository.findByIdForUpdate("S-CAP-1")).thenReturn(Optional.of(reloaded));
+        when(holdRepository.findByIdForUpdate("S-CAP-1")).thenReturn(Optional.of(hold));
+        when(holdRepository.findById("S-CAP-1")).thenReturn(Optional.of(hold));
+        when(accountRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(account));
+
+        ConsumerPreauthService.CaptureChargeResult result =
+                service.captureForCharge(caller, 100, "O-CAP-1");
+
+        assertEquals(10, result.capturedCents());
+        assertEquals(90, result.remainDebitCents());
+        assertEquals("CAPTURED", caller.getPreauthStatus(),
+                "调用方旧副本必须同步 CAPTURED，不得留 FROZEN 被整行 save 盖回");
+        assertEquals("CAPTURED", reloaded.getPreauthStatus());
+        assertEquals("CAPTURED", hold.getStatus());
+        assertEquals(990, account.getBalanceCents());
+        assertEquals(0, account.getFrozenCents());
+    }
+
+    /** 渠道腿兄弟入口：release 同样必须把 RELEASED 同步回调用方旧副本。 */
+    @Test
+    void releaseIfFrozen_syncsReleasedOntoCallerEntity() {
+        stubPreauthLock();
+        com.aicabinet.trade.domain.ShoppingSession caller = frozenSession("S-REL-1");
+        com.aicabinet.trade.domain.ShoppingSession reloaded = frozenSession("S-REL-1");
+        com.aicabinet.trade.domain.ConsumerPreauthHold hold = hold("S-REL-1", 10, "FROZEN");
+        com.aicabinet.trade.domain.UserAccount account = account(1_000, 10);
+        when(sessionRepository.findByIdForUpdate("S-REL-1")).thenReturn(Optional.of(reloaded));
+        when(holdRepository.findByIdForUpdate("S-REL-1")).thenReturn(Optional.of(hold));
+        when(holdRepository.findById("S-REL-1")).thenReturn(Optional.of(hold));
+        when(accountRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(account));
+
+        service.releaseIfFrozen(caller);
+
+        assertEquals("RELEASED", caller.getPreauthStatus(),
+                "调用方旧副本必须同步 RELEASED，不得留 FROZEN 被整行 save 盖回");
+        assertEquals("RELEASED", reloaded.getPreauthStatus());
+        assertEquals("RELEASED", hold.getStatus());
+        assertEquals(1_000, account.getBalanceCents());
+        assertEquals(0, account.getFrozenCents());
+    }
+
     @Test
     void normalizeTier_unknownReturnsNull() {
         assertEquals(null, ConsumerPreauthService.normalizeTier("VIP"));

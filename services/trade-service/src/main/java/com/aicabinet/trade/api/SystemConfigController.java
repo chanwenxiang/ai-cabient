@@ -207,6 +207,37 @@ public class SystemConfigController {
 
     public record ChangeReviewRequest(String note) {}
 
+    /** 提交时预警：是否存在另一名可用复核人（无则前端须显式提示，防提交后死锁）。 */
+    @RequiresPermissions(value = {"ops:config:list", "ops:config:edit"},
+            logical = RequiresPermissions.Logical.OR)
+    @GetMapping("/change-requests/reviewer-availability")
+    public ApiResponse<SystemConfigChangeReviewService.ReviewerAvailability> reviewerAvailability(
+            HttpServletRequest request) {
+        return ApiResponse.ok(changeReviewService.reviewerAvailability(operatorId(request)));
+    }
+
+    /** 申请人撤回自己单（破窗延迟窗口内撤回即取消生效）。 */
+    @RequiresPermissions(value = {"ops:config:edit", "ops:config:delete"},
+            logical = RequiresPermissions.Logical.OR)
+    @PostMapping("/change-requests/{requestId}/withdraw")
+    public ApiResponse<SystemConfigChangeReviewService.ChangeRequestView> withdrawChangeRequest(
+            HttpServletRequest request, @PathVariable("requestId") long requestId) {
+        return ApiResponse.ok(changeReviewService.withdraw(operatorId(request), requestId));
+    }
+
+    /** 超管破窗：无可用复核人时 TOTP+原因，1 小时延迟生效可撤回。 */
+    @RequiresPermissions("ops:config:edit")
+    @PostMapping("/change-requests/{requestId}/break-glass")
+    public ApiResponse<SystemConfigChangeReviewService.ChangeRequestView> breakGlassChangeRequest(
+            HttpServletRequest request, @PathVariable("requestId") long requestId,
+            @RequestBody BreakGlassRequest body) {
+        return ApiResponse.ok(changeReviewService.breakGlass(
+                operatorId(request), requestId,
+                body == null ? null : body.totpCode(), body == null ? null : body.reason()));
+    }
+
+    public record BreakGlassRequest(String totpCode, String reason) {}
+
     /** 取当前操作人；无鉴权上下文（理论上不会走到，端点都带 @RequiresPermissions）时按系统账号记。 */
     private static Long operatorId(HttpServletRequest request) {
         Object attr = request.getAttribute(AuthInterceptor.ATTR_USER_ID);

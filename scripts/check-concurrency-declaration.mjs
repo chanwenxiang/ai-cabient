@@ -42,8 +42,11 @@ const VERSION_RE = /version\s*=\s*version\s*\+\s*1|version\s*=|CAS|乐观锁/i;
 // 🔴 2026-12-12：裸 `ForUpdate`（`i` 标志、不剥注释）会把「注释里提了一句」「同名字段
 // getForUpdateTime」都当成锁证据 ⇒ 资金/库存写方法假绿。收紧为**调用形态** + 注解 SQL 的
 // `FOR UPDATE`，并对方法体先剥注释（judge 里 body 已 mask）。
+// 🔴 2026-12-25：补 `with{A}...Lock(` 同族包装（仓内 17 处 withDeviceLotLock 等，与
+// runWith*Lock 同为锁原语包装；InventoryAdjustmentService.requestGains 实际持锁被误判无证据）。
+// 只认驼峰 `with[A-Z]...Lock(`，不认 `withdrawLock` 之类小写续接避免误伤。
 const LOCK_RE =
-  /tryLock\s*\(|distributedLock\s*\(|runWith\w*Lock\s*\(|\w*ForUpdate\s*\(|FOR\s+UPDATE\b|lockKey\s*\(/;
+  /tryLock\s*\(|distributedLock\s*\(|runWith\w*Lock\s*\(|with[A-Z][A-Za-z0-9]*Lock\s*\(|\w*ForUpdate\s*\(|FOR\s+UPDATE\b|lockKey\s*\(/;
 
 /**
  * 剥 Java 注释（等长空格，保行号/列偏移），字符串字面量原样保留

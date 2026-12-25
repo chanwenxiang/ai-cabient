@@ -114,7 +114,16 @@ const BUDGET = {
   //   ③ ui-vendor(1051.6KB)/leaflet(179.7KB)/echarts(510.3KB) 与 origin/dev 持平，无第三方依赖整包误引入；
   //      弹窗拆独立 chunk 后各 chunk 自带模块包装开销使总额净增 ≈15KB，属拆包机制成本而非重复内联业务代码；
   //      ⇒ 抬 totalJsKb 到 3720（≈1.0% 余量）。
-  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3720)
+  // 2026-12-25 第十次校准（干净归档容器实测 3724.6KB，相对上一批产物 3681.9KB +42.8KB = +1.2%）：
+  //   ① 逐 chunk 归因（去掉 hash 按 chunk 名对比旧目录）：ReplenishmentStaffView +4.8
+  //      （采购成本展示）、AdminLayout +4.5（导航加载失败告警块/快捷入口）、index +3.8（新路由/菜单）、
+  //      ApprovalInboxView +3.7、ApprovalReassignDialog 新 +3.2（审批转派弹窗）、SystemConfigView +2.4
+  //      （破窗/复核人可用性提示）、DeviceDetailView +2.1（告警联系人）、WarehousePurchaseOrdersTab +1.7、
+  //      WarehouseView +1.7、purchase-cost-display 新 +1.6、approval-assignee 新 +1.2 等，均为真实功能增量；
+  //   ② 最大 route DeviceDetailView 135.5KB（≤150）、index 121.4（≤138）、ui-vendor 1051.6（≤1200）
+  //      与 leaflet/echarts 持平，无第三方整包误引入、无素材 base64 内联；
+  //   ③ 仅越界 4.6KB，按惯例抬额并留 ≈0.9% 余量（3760），不删功能压体积。
+  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3760)
 };
 
 function kb(bytes) {

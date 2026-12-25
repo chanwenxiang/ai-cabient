@@ -320,12 +320,33 @@
           }
         }
       ]
+    },
+    {
+      "root": "pages/invoices",
+      "pages": [
+        {
+          "path": "invoices",
+          "style": {
+            "navigationBarTitleText": "我的发票",
+            "enablePullDownRefresh": true,
+            "navigationStyle": "custom",
+            "transparentTitle": "always",
+            "titlePenetrate": "YES"
+          }
+        }
+      ]
     }
   ],
   "preloadRule": {
     "pages/mine/mine": {
       "network": "all",
-      "packages": ["pages/recharge", "pages/balance", "pages/help", "pages/policy"]
+      "packages": [
+        "pages/recharge",
+        "pages/balance",
+        "pages/help",
+        "pages/policy",
+        "pages/invoices"
+      ]
     },
     "pages/orders/orders": {
       "network": "all",

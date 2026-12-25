@@ -8,6 +8,7 @@ import com.aicabinet.trade.domain.OpsUserRoleId;
 import com.aicabinet.trade.metrics.CabinetMetrics;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.MerchantMapper;
+import com.aicabinet.trade.mapper.OpsPermissionMapper;
 import com.aicabinet.trade.mapper.OpsRoleMapper;
 import com.aicabinet.trade.mapper.OpsUserDeviceScopeMapper;
 import com.aicabinet.trade.mapper.OpsUserDeviceScopePrefMapper;
@@ -54,6 +55,8 @@ class MerchantScopeServiceTest {
     private OpsUserDeviceScopePrefMapper deviceScopePrefMapper;
     @Mock
     private CabinetMetrics cabinetMetrics;
+    @Mock
+    private OpsPermissionMapper permissionRepository;
 
     private MerchantScopeService merchantScopeService;
 
@@ -64,6 +67,9 @@ class MerchantScopeServiceTest {
                 deviceRepository, merchantRepository, deviceScopeMapper, deviceScopePrefMapper,
                 null, cabinetMetrics, null);
         org.springframework.test.util.ReflectionTestUtils.setField(merchantScopeService, "self", merchantScopeService);
+        merchantScopeService.setPermissionRepository(permissionRepository);
+        lenient().when(permissionRepository.findPermCodesByUserId(org.mockito.ArgumentMatchers.anyLong()))
+                .thenReturn(Set.of());
         lenient().when(merchantRepository.findAll()).thenReturn(List.of());
         lenient().when(deviceScopePrefMapper.findById(org.mockito.ArgumentMatchers.anyLong())).thenReturn(Optional.empty());
     }
@@ -75,6 +81,26 @@ class MerchantScopeServiceTest {
         assertTrue(merchantScopeService.isGlobalScope(ADMIN_USER));
         assertTrue(merchantScopeService.allowedMerchantIds(ADMIN_USER).isEmpty());
         assertDoesNotThrow(() -> merchantScopeService.requireDeviceAccess(ADMIN_USER, "CAB-OTHER"));
+    }
+
+    @Test
+    void opsAdminPermissionWithoutAdminRole_hasGlobalScope() {
+        // scope 统一：ops:admin 码与 admin 角色同为全局（此前只认角色，界面全局/数据零范围）
+        when(userRoleRepository.findByIdUserId(ADMIN_USER)).thenReturn(List.of());
+        when(permissionRepository.findPermCodesByUserId(ADMIN_USER)).thenReturn(Set.of("ops:admin"));
+
+        assertTrue(merchantScopeService.isGlobalScope(ADMIN_USER));
+        assertDoesNotThrow(() -> merchantScopeService.requireDeviceAccess(ADMIN_USER, "CAB-OTHER"));
+        assertNull(merchantScopeService.pushdownDeviceIds(ADMIN_USER, null));
+    }
+
+    @Test
+    void ordinaryPermissionWithoutAdminRole_notGlobalScope() {
+        when(userRoleRepository.findByIdUserId(ADMIN_USER)).thenReturn(List.of());
+        when(permissionRepository.findPermCodesByUserId(ADMIN_USER))
+                .thenReturn(Set.of("ops:device:list"));
+
+        assertFalse(merchantScopeService.isGlobalScope(ADMIN_USER));
     }
 
     @Test

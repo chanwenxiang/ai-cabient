@@ -48,8 +48,8 @@ import java.util.Map;
  * 告警场景下「重复」优于「丢失」，故接受。</p>
  *
  * <p><b>P0 升级链（O3）</b>：聊天渠道**一条都没真的送达**时，若该告警类型在升级白名单里，
- * 就按<b>值班表</b>把告警升级给当班人 —— 先短信、短信不成再电话。刻意「先查值班表、查不到就
- * 不升级」（fail-closed）：升级的收件人必须是此刻**真的在值班**的人，而不是某个写死的号码。
+ * 就按<b>值班表</b>把告警升级给当班人（电话）。值班表为空/无人当班时回落超管手机号
+ * （{@code ops.alert.super_admin_phone}，运营台可配）；回落号也未配才 fail-closed 不升级。
  * 总开关 {@code ops.alert.escalation_enabled} 默认关闭 ⇒ 默认零行为变化。</p>
  */
 @Service
@@ -64,6 +64,12 @@ public class OpsAlertDispatcher {
 
     /** 首次重试前的退避，之后按 2 倍递增（200ms → 400ms）。 */
     static final long RETRY_BASE_BACKOFF_MILLIS = 200L;
+
+    /**
+     * 值班表为空/无人当班时的 P0 回落超管手机号配置键（V637 种子，运营台系统参数可见）。
+     * 留空则维持 fail-closed 不升级；填了则 P0 电话打给超管，避免值班表未配时告警无人接。
+     */
+    public static final String KEY_SUPER_ADMIN_PHONE = "ops.alert.super_admin_phone";
 
     private record Channel(String name, String configKey) {
     }
@@ -324,9 +330,11 @@ public class OpsAlertDispatcher {
         CHAT_DELIVERED,
         /** 该类型不在升级白名单里。 */
         NOT_P0,
-        /** 此刻解析不出值班人 ⇒ **fail-closed 不升级**（不猜收件人）。 */
+        /** 此刻解析不出值班人且未配超管回落手机号 ⇒ **fail-closed 不升级**（不猜收件人）。 */
         NO_ONCALL,
         PHONE_SENT,
+        /** 值班表为空/无人当班，回落超管手机号并已送达。 */
+        SUPER_ADMIN_PHONE_SENT,
         /** 电话级失败（未配置或投递被业务码拒绝）。 */
         FAILED
     }
@@ -354,16 +362,29 @@ public class OpsAlertDispatcher {
                 .parse(systemConfigService.getValue(SystemConfigService.OPS_ALERT_ONCALL_ROSTER, ""))
                 .currentAt(now())
                 .orElse(null);
+        boolean superAdminFallback = false;
         if (onCall == null) {
-            // fail-closed：宁可这次不升级，也不半夜打给一个不在班／不存在的人。
-            log.warn("ops alert escalation skipped (no on-call person at now) type={}", type);
-            return EscalationOutcome.NO_ONCALL;
+            // 值班表为空/无人当班：回落超管手机号（运营台系统参数 ops.alert.super_admin_phone）。
+            // 未配回落号仍 fail-closed：宁可不升级，也不半夜打给一个不在班／不存在的人。
+            String fallbackPhone = systemConfigService.getValue(KEY_SUPER_ADMIN_PHONE, "");
+            if (fallbackPhone == null || fallbackPhone.isBlank()) {
+                log.warn("ops alert escalation skipped (no on-call person at now, "
+                        + "no super-admin fallback phone configured) type={}", type);
+                return EscalationOutcome.NO_ONCALL;
+            }
+            onCall = new OnCallRoster.Entry("超管（值班表为空回落）", fallbackPhone.trim(),
+                    java.util.Set.of(), 0, 24);
+            superAdminFallback = true;
+            log.warn("ops alert escalation falling back to super-admin phone {} type={} "
+                    + "(on-call roster empty or nobody on duty; configure ops.alert.oncall_roster)",
+                    OnCallRoster.maskPhone(onCall.phone()), type);
         }
         Object payload = escalationPayload(type, title, message, onCall);
         if (escalateTo(ESCALATION_PHONE, SystemConfigService.OPS_ALERT_ESCALATION_PHONE_WEBHOOK,
                 type, payload)) {
             log.error("ops alert escalated to PHONE type={} onCall={}", type, onCall.name());
-            return EscalationOutcome.PHONE_SENT;
+            return superAdminFallback
+                    ? EscalationOutcome.SUPER_ADMIN_PHONE_SENT : EscalationOutcome.PHONE_SENT;
         }
         log.error("ops alert escalation FAILED (phone level not delivered) type={} onCall={}",
                 type, onCall.name());

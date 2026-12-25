@@ -24,6 +24,9 @@
     "services/trade-service/src/main/java/com/aicabinet/trade/service/ApprovalWorkflowService.java#start": {
       "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
     },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/ApprovalWorkflowService.java#repairInvalidPendingAssignees": {
+      "why": "实例与待办均先 findByIdForUpdate 行锁读改写（锁内才判状态/改派/置 SKIPPED），与 repair 扫描无并发状态竞争"
+    },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/BalanceRefundService.java#rejectRefund": {
       "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
     },
@@ -216,9 +219,6 @@
     "services/trade-service/src/main/java/com/aicabinet/trade/service/BatchRefundService.java#executeItem": {
       "why": "逐单状态落库在 execute 独占认领批次内串行执行（逐单失败不整批回滚），以 item_id 条件 lambdaUpdate 显式 set 四列（含成功清 error null）"
     },
-    "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryAdjustmentService.java#review": {
-      "why": "先 adjustmentRepository.markReviewed CAS WHERE status=PENDING 占位（updated==0 抛 409），占位成功后仅回写 expiryVerifiedAt 等附属列，属已认领行的同事务补充更新"
-    },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/InvoiceService.java#deliver": {
       "why": "runWithInvoiceRequestLock 行锁内 findByIdForUpdate 读改写；状态前置校验 ISSUED 后才置 DELIVERED，锁内无并发状态竞争"
     },
@@ -230,6 +230,15 @@
     },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java#upsertSupplier": {
       "why": "供应商主数据 upsert（非状态机）：supplier.status 直接取请求入参，无版本/状态迁移；save 后同事务显式 update 清空可空证照列，无并发状态竞争语义"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/DepartmentService.java#deleteDepartment": {
+      "why": "软删条件 UPDATE：lambdaUpdate set status/deleted_at where dept_id=? and deleted_at is null，updated!=1 抛 409；幂等重放命中 isDeleted 提前返回"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/PlatformFundService.java#disableAccount": {
+      "why": "findByIdForUpdate 行锁内 + 条件 lambdaUpdate set status=INACTIVE where account_id=? and status=ACTIVE and balance_cents=0，updated!=1 抛 409"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/PlatformFundService.java#enableAccount": {
+      "why": "findByIdForUpdate 行锁内 + 条件 lambdaUpdate set status=ACTIVE where account_id=? and status=INACTIVE，updated!=1 抛 409"
     }
   }
 }

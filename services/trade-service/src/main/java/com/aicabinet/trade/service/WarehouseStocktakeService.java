@@ -8,6 +8,7 @@ import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.common.dto.StocktakeDto;
 import com.aicabinet.common.dto.StocktakeLineDto;
 import com.aicabinet.common.dto.UpdateStocktakeLineRequest;
+import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.domain.WarehouseInventory;
 import com.aicabinet.trade.domain.WarehouseBin;
 import com.aicabinet.trade.domain.WarehouseBinStock;
@@ -42,6 +43,8 @@ import java.util.Set;
 public class WarehouseStocktakeService {
     private static final String PERM_OPS_WAREHOUSE_EDIT = "ops:warehouse:edit";
     private static final String PERM_OPS_WAREHOUSE_LIST = "ops:warehouse:list";
+    /** V636 仓库盘点差异审批类型：差异金额 ≤¥500 带金额发起小额自过，>¥500 经理审核。 */
+    public static final String BIZ_STOCKTAKE_DIFF = "WAREHOUSE_STOCKTAKE_DIFF";
     private static final String STATUS_IN_PROGRESS = "IN_PROGRESS";
     private static final String ADJUSTED = "ADJUSTED";
     private static final String MATCHED = "MATCHED";
@@ -59,6 +62,7 @@ public class WarehouseStocktakeService {
     private final WarehouseBinStockMapper binStockRepository;
     private final SkuCatalogMapper skuCatalogRepository;
     private final WarehouseService warehouseService;
+    private final ApprovalWorkflowService approvalWorkflowService;
     private final DistributedLockService distributedLockService;
     private final WarehouseStocktakeService self;
 
@@ -71,6 +75,7 @@ public class WarehouseStocktakeService {
                                      WarehouseBinStockMapper binStockRepository,
                                      SkuCatalogMapper skuCatalogRepository,
                                      WarehouseService warehouseService,
+                                     ApprovalWorkflowService approvalWorkflowService,
                                      DistributedLockService distributedLockService,
                                      @Lazy WarehouseStocktakeService self) {
         this.permissionService = permissionService;
@@ -82,6 +87,7 @@ public class WarehouseStocktakeService {
         this.binStockRepository = binStockRepository;
         this.skuCatalogRepository = skuCatalogRepository;
         this.warehouseService = warehouseService;
+        this.approvalWorkflowService = approvalWorkflowService;
         this.distributedLockService = distributedLockService;
         this.self = self;
     }
@@ -296,13 +302,14 @@ public class WarehouseStocktakeService {
      * 等于自审自批，且失败时整事务回滚会让用户以为「完成也没生效」，成因不透明。
      *
      * <p>现在只保留签名给旧客户端一个可解释的 403（附正确操作路径）：
-     * 先「完成盘点」→ 由**另一位**运营在后台「复盘调整」过账。
+     * 先「完成盘点」→ 再「复盘调整」过账（V636：差异 ≤¥500 小额自过，
+     * >¥500 先走经理审批、批准后再过账，见 {@link #doAdjust}）。
      */
     @Transactional
     public StocktakeDto completeAndAdjust(Long operatorId, Long stocktakeId) {
         throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                "「完成并过账」已下线：盘点差异直接改库存且不可逆，过账必须由第二人复核——"
-                        + "请先「完成盘点」，再由另一位运营执行「复盘调整」");
+                "「完成并过账」已下线：盘点差异直接改库存且不可逆——"
+                        + "请先「完成盘点」，再执行「复盘调整」过账（大额差异须先经经理审批）");
     }
 
     @Transactional
@@ -316,50 +323,66 @@ public class WarehouseStocktakeService {
         if (!"COMPLETED".equals(st.getStatus())) {
             throw conflict("stocktake must be completed before adjusting");
         }
-        // 🔴 P1-29（V549，2026-12-05）：过账必须换人。
-        //   原实现「完成」与「过账」可由同一账号在一次请求里走完（completeAndAdjust），
-        //   仓管/商户自己制造盘亏就能把偷拿抹平，事后也没有第二人痕迹可查。
-        //   存量单 completed_by 为 null（历史未留痕）⇒ 放行：无法证明当时是谁录的，
-        //   拒绝反而把老单永远卡在「已完未调」。
-        if (st.getCompletedBy() != null && st.getCompletedBy().equals(operatorId)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "盘点过账需第二人复核：本单由你完成录入，不能由你过账（差异落库存不可逆）");
-        }
         Set<Long> selected = request != null && request.lineIds() != null && !request.lineIds().isEmpty()
                 ? new HashSet<>(request.lineIds())
                 : null;
         List<WarehouseStocktakeLine> lines = lineRepository.findByStocktakeIdOrderByLineIdAsc(stocktakeId);
-        for (WarehouseStocktakeLine line : lines) {
-            if (line.getCountedQty() != null && line.getDiffQty() != 0
-                    && !ADJUSTED.equals(line.getStatus())
-                    && (selected == null || selected.contains(line.getLineId()))) {
-                // 🔴 V312：先校验分类与差异方向一致，**再**过账。
-                //   顺序不能反 —— 先过账后校验失败，库存已改、分类没落，
-                //   就会留下一条「账已调但无归因」的记录，且没法自动补。
-                //   ⚠️ diffQty 是「建单时快照」算出的，而 adjustStocktake 内部
-                //   按**过账时刻账面**重算 delta（见其注释：快照会静默错账）。
-                //   方向校验用哪个都要紧；这里用 line.getDiffQty() 是因为它能
-                //   在过账前就拦住明显填反的情况。
-                if (!StocktakeDiffReason.matchesDirection(line.getDiffQty(), line.getDiffReason())) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                            "盘点差异原因与差异方向不匹配（行" + line.getLineId()
-                                    + " diffQty=" + line.getDiffQty()
-                                    + " 表示" + (line.getDiffQty() < 0 ? "盘亏" : "盘盈")
-                                    + "，但分类是 " + line.getDiffReason() + "）");
-                }
-                if (line.getBinId() == null) {
-                    throw badRequest("无货位历史库存不能直接过账，请先入库到货位后重新盘点");
-                }
-                warehouseService.adjustStocktake(new WarehouseService.StocktakeAdjustCommand(
-                        st.getWarehouseId(),
-                        new WarehouseService.LotSpec(line.getSkuId(), line.getBatchNo(),
-                                line.getProductionDate(), line.getExpiryDate()),
-                        line.getCountedQty(), line.getBinId(), operatorId, st.getStocktakeId(),
-                        line.getDiffReason()));
-                line.setStatus(ADJUSTED);
-                line.setAdjustedAt(Instant.now());
-                lineRepository.save(line);
+        List<WarehouseStocktakeLine> toAdjust = lines.stream()
+                .filter(line -> line.getCountedQty() != null && line.getDiffQty() != 0
+                        && !ADJUSTED.equals(line.getStatus())
+                        && (selected == null || selected.contains(line.getLineId())))
+                .toList();
+        // 🔴 V636（太严放宽，替代 P1-29 无条件第二人过账）：差异按整单未过账差异
+        //   总成本以 WAREHOUSE_STOCKTAKE_DIFF 带金额发起审批——≤¥500 引擎小额自过
+        //   （录入人本人亦可过账，审计留痕），>¥500 经理审核（禁自审，申请人为录入
+        //   完成人），未批准前本次过账整单拒绝且库存不动，批准后再次调用本方法过账。
+        //   金额按整单未过账差异计而非本次勾选行，防分批勾选拆单绕大额审批；审批
+        //   实例以 stocktakeId 为 bizId，批准后分批过账共用同一次批准。
+        //   先预校验本次行可过账（方向/货位），再发起审批，避免为不可过账单建待办。
+        for (WarehouseStocktakeLine line : toAdjust) {
+            if (!StocktakeDiffReason.matchesDirection(line.getDiffQty(), line.getDiffReason())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "盘点差异原因与差异方向不匹配（行" + line.getLineId()
+                                + " diffQty=" + line.getDiffQty()
+                                + " 表示" + (line.getDiffQty() < 0 ? "盘亏" : "盘盈")
+                                + "，但分类是 " + line.getDiffReason() + "）");
             }
+            if (line.getBinId() == null) {
+                throw badRequest("无货位历史库存不能直接过账，请先入库到货位后重新盘点");
+            }
+        }
+        if (!toAdjust.isEmpty()) {
+            Long diffAmountCents = stocktakeDiffAmountCents(lines);
+            Long submitterId = st.getCompletedBy() != null ? st.getCompletedBy() : operatorId;
+            String title = "仓库盘点差异审批 " + st.getStocktakeNo() + "（仓库 "
+                    + st.getWarehouseId() + "，差异 "
+                    + lines.stream().filter(l -> l.getCountedQty() != null && l.getDiffQty() != 0
+                            && !ADJUSTED.equals(l.getStatus())).count()
+                    + " 行，差异成本 " + (diffAmountCents == null ? "未知" : diffAmountCents + " 分") + "）";
+            // fail-closed：审批定义缺失/停用/无节点整单拒绝，不静默无审批过账。
+            // 必须独立事务发起：未批准即抛 409 回滚本事务，同事务发起会把刚建的
+            // 审批实例/待办一并回滚，成「报已发起却无单可批」的死单（2026-12-25 审查）。
+            boolean approved = approvalWorkflowService.startRequiredNewTx(BIZ_STOCKTAKE_DIFF,
+                    String.valueOf(stocktakeId), submitterId, title, diffAmountCents);
+            if (!approved) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "盘点差异已发起经理审批（差异成本 "
+                                + (diffAmountCents == null ? "未知" : diffAmountCents + " 分")
+                                + "），批准后请再次执行「复盘调整」过账；审批前库存未变化");
+            }
+        }
+        // 方向/货位已在发起审批前预校验（V312：校验失败不得先改库存），此处直接过账。
+        // diffQty 是建单快照，adjustStocktake 内部按过账时刻账面重算 delta。
+        for (WarehouseStocktakeLine line : toAdjust) {
+            warehouseService.adjustStocktake(new WarehouseService.StocktakeAdjustCommand(
+                    st.getWarehouseId(),
+                    new WarehouseService.LotSpec(line.getSkuId(), line.getBatchNo(),
+                            line.getProductionDate(), line.getExpiryDate()),
+                    line.getCountedQty(), line.getBinId(), operatorId, st.getStocktakeId(),
+                    line.getDiffReason()));
+            line.setStatus(ADJUSTED);
+            line.setAdjustedAt(Instant.now());
+            lineRepository.save(line);
         }
         refreshTotals(st);
         boolean anyDiffLeft = lines.stream().anyMatch(l -> l.getCountedQty() != null
@@ -375,6 +398,61 @@ public class WarehouseStocktakeService {
         }
         stocktakeRepository.save(st);
         return toDto(st);
+    }
+
+    /**
+     * 整单未过账差异总成本（分）：Σ|diffQty|×单位成本（无采购成本以售价估算兜底，
+     * 同盘亏口径防零成本绕审批）。任一差异行 SKU 缺失 ⇒ 返回 null（金额未知，
+     * 引擎按最严走经理审批，绝不小额自过）。
+     */
+    private Long stocktakeDiffAmountCents(List<WarehouseStocktakeLine> lines) {
+        long total = 0L;
+        // 批量预取 SKU 快照（原循环内 computeIfAbsent 逐条 findById = N+1；铁律 88②）
+        java.util.List<String> skuIds = lines.stream()
+                .filter(l -> l.getCountedQty() != null && l.getDiffQty() != 0
+                        && !ADJUSTED.equals(l.getStatus()))
+                .map(WarehouseStocktakeLine::getSkuId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        java.util.Map<String, SkuCatalog> skuById = skuIds.isEmpty()
+                ? java.util.Map.of()
+                : skuCatalogRepository.selectBatchIds(skuIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                SkuCatalog::getSkuId, s -> s, (a, b) -> a));
+        for (WarehouseStocktakeLine line : lines) {
+            if (line.getCountedQty() == null || line.getDiffQty() == 0
+                    || ADJUSTED.equals(line.getStatus())) {
+                continue;
+            }
+            SkuCatalog sku = skuById.get(line.getSkuId());
+            if (sku == null) {
+                return null;
+            }
+            Integer unitCost = sku.unitCostPerPieceCents();
+            int effectiveUnitCostCents = unitCost != null
+                    ? unitCost : Math.max(0, sku.getPriceCents());
+            total += (long) effectiveUnitCostCents * Math.abs(line.getDiffQty());
+        }
+        return total;
+    }
+
+    /**
+     * 经理审批盘点差异（审批收件箱/批量审批分发）：只推进审批实例，库存不在此落账；
+     * 批准后由过账人再次执行 adjust 过账，驳回则差异不得过账（再次 adjust 会重新发起）。
+     */
+    @Transactional
+    public void reviewDiffApproval(Long operatorId, Long stocktakeId, boolean approve,
+                                   String remark, boolean selfReviewConfirmed) {
+        WarehouseStocktake st = requireStocktake(stocktakeId);
+        authorize(operatorId, PERM_OPS_WAREHOUSE_LIST, st.getWarehouseId());
+        if (approve) {
+            approvalWorkflowService.completeApproved(operatorId, BIZ_STOCKTAKE_DIFF,
+                    String.valueOf(stocktakeId), remark, selfReviewConfirmed);
+        } else {
+            approvalWorkflowService.completeRejected(operatorId, BIZ_STOCKTAKE_DIFF,
+                    String.valueOf(stocktakeId), remark, selfReviewConfirmed);
+        }
     }
 
     @Transactional

@@ -175,6 +175,8 @@
           >
         </div>
       </template>
+      <!-- 即时提示：行内警告块替代常驻 el-alert（横幅棘轮只降不升，2026-12-25） -->
+      <div v-if="reviewerWarning" class="reviewer-warning">{{ reviewerWarning }}</div>
       <el-table v-loading="pendingChangeLoading" :data="pendingChangeRequests" border size="small">
         <el-table-column label="复核单" width="90" class-name="col-text">
           <template #default="{ row }">#{{ row.requestId }}</template>
@@ -183,6 +185,9 @@
           <template #default="{ row }">
             <span class="cell-id">{{ row.configKey }}</span>
             <el-tag v-if="row.action === 'DELETE'" type="danger" size="small">删除</el-tag>
+            <el-tag v-if="row.status === 'BREAK_GLASS_PENDING'" type="warning" size="small">
+              破窗待生效 {{ row.effectiveAt ? formatDateTime(row.effectiveAt) : '' }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="变更" min-width="220" class-name="col-text">
@@ -199,13 +204,14 @@
         </el-table-column>
         <el-table-column
           label="操作"
-          width="150"
+          width="280"
           align="center"
           class-name="col-action"
           fixed="right"
         >
           <template #default="{ row }">
             <el-button
+              v-if="row.status === 'PENDING'"
               v-hasPermi="['ops:config:edit']"
               link
               type="primary"
@@ -214,12 +220,34 @@
               >批准</el-button
             >
             <el-button
+              v-if="row.status === 'PENDING'"
               v-hasPermi="['ops:config:edit']"
               link
               type="danger"
               :loading="reviewingId === row.requestId"
               @click="onReviewChangeRequest(row, false)"
               >驳回</el-button
+            >
+            <el-button
+              v-if="String(row.requesterId) === auth.userId"
+              link
+              type="warning"
+              :loading="reviewingId === row.requestId"
+              @click="onWithdrawChangeRequest(row)"
+              >撤回</el-button
+            >
+            <el-button
+              v-if="
+                row.status === 'PENDING' &&
+                String(row.requesterId) === auth.userId &&
+                auth.isSuperAdmin &&
+                reviewerWarning
+              "
+              link
+              type="danger"
+              :loading="reviewingId === row.requestId"
+              @click="onBreakGlassChangeRequest(row)"
+              >破窗</el-button
             >
           </template>
         </el-table-column>
@@ -436,6 +464,9 @@ interface ConfigChangeRequestRow {
   requesterId?: number | null;
   status: string;
   createdAt?: string;
+  breakGlass?: boolean;
+  breakGlassReason?: string | null;
+  effectiveAt?: string | null;
 }
 
 /** 功能开关注册表（后端 ops/feature-flags.json）——只读元数据，用于分组筛选与类型化控件。 */
@@ -1069,6 +1100,8 @@ async function save() {
 
 const pendingChangeRequests = ref<ConfigChangeRequestRow[]>([]);
 const pendingChangeLoading = ref(false);
+/** 无可用复核人预警文案（提交时预警；为空表示有复核人或查询失败不误报）。 */
+const reviewerWarning = ref('');
 const reviewingId = ref<number | null>(null);
 
 async function loadPendingChangeRequests() {
@@ -1078,6 +1111,15 @@ async function loadPendingChangeRequests() {
       AdminEndpoints.systemConfigChangeRequestsPending,
       'GET'
     );
+    try {
+      const availability = await api.request<{ warning?: string | null }>(
+        changeRequestEndpoint('reviewer-availability'),
+        'GET'
+      );
+      reviewerWarning.value = availability.warning || '';
+    } catch {
+      reviewerWarning.value = '';
+    }
   } catch {
     // 无 ops:config:list 权限时静默不展示待复核区，不阻断参数配置主流程
     pendingChangeRequests.value = [];
@@ -1127,6 +1169,73 @@ async function onReviewChangeRequest(row: ConfigChangeRequestRow, approve: boole
   }
 }
 
+function changeRequestEndpoint(suffix: string) {
+  return AdminEndpoints.systemConfigChangeRequestsPending.replace(/\/pending$/, `/${suffix}`);
+}
+
+async function onWithdrawChangeRequest(row: ConfigChangeRequestRow) {
+  try {
+    await ElMessageBox.confirm(
+      `确认撤回危险配置「${row.configKey}」的变更（复核单 #${row.requestId}）？撤回后不会生效。`,
+      '撤回复核单',
+      { type: 'warning', confirmButtonText: '确认撤回' }
+    );
+  } catch {
+    return;
+  }
+  reviewingId.value = row.requestId;
+  try {
+    await api.request(changeRequestEndpoint(`${row.requestId}/withdraw`), 'POST', {});
+    ElMessage.success('已撤回');
+    await loadPendingChangeRequests();
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '撤回失败'));
+    await loadPendingChangeRequests();
+  } finally {
+    reviewingId.value = null;
+  }
+}
+
+async function onBreakGlassChangeRequest(row: ConfigChangeRequestRow) {
+  let reason = '';
+  let totpCode = '';
+  try {
+    const reasonResult = await ElMessageBox.prompt(
+      `破窗将绕过双人复核（当前无可用复核人）：配置「${row.configKey}」在 1 小时延迟后生效，` +
+        '窗口内可撤回，全程强审计并告警通知。请填写破窗原因（必填）。',
+      '超级管理员破窗',
+      { type: 'warning', confirmButtonText: '下一步', inputPlaceholder: '破窗原因（必填）' }
+    );
+    reason = reasonResult.value?.trim() || '';
+    if (!reason) {
+      ElMessage.warning('破窗原因必填');
+      return;
+    }
+    const codeResult = await ElMessageBox.prompt(
+      '请输入双因子认证动态码（TOTP）二次确认。未绑定 2FA 的账号不能破窗。',
+      'TOTP 二次确认',
+      { type: 'warning', confirmButtonText: '确认破窗', inputPlaceholder: '6 位动态码' }
+    );
+    totpCode = codeResult.value?.trim() || '';
+  } catch {
+    return;
+  }
+  reviewingId.value = row.requestId;
+  try {
+    await api.request(changeRequestEndpoint(`${row.requestId}/break-glass`), 'POST', {
+      totpCode,
+      reason
+    });
+    ElMessage.success('破窗已受理：1 小时后生效，窗口内可撤回');
+    await loadPendingChangeRequests();
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '破窗失败'));
+    await loadPendingChangeRequests();
+  } finally {
+    reviewingId.value = null;
+  }
+}
+
 // 首查前需先应用路由查询参数（applyRouteQuery），故 crud 配 autoLoad: false，由这里显式首查
 onMounted(() => {
   applyRouteQuery();
@@ -1155,6 +1264,17 @@ onActivated(() => {
 </script>
 
 <style scoped>
+/* 复核人不足/破窗等即时警告（替代常驻 el-alert；2026-12-25 横幅棘轮） */
+.reviewer-warning {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
 .page-card-head {
   display: flex;
   justify-content: space-between;

@@ -54,10 +54,67 @@ public class DepartmentService {
         this.self = self;
     }
 
+    /** 软删判据：deleted_at 非空（status 同步 INACTIVE，不扩状态域/字典族）。 */
+    private static boolean isDeleted(OpsDepartment row) {
+        return row.getDeletedAt() != null;
+    }
+
     @Transactional(readOnly = true)
     public List<OpsDepartmentDto> list(Long operatorId) {
         permissionService.requireAnyPermission(operatorId, "ops:dept:list", "ops:approval:config", "ops:rbac:assign");
-        return departmentRepository.findAllOrderBySort().stream().map(this::toDto).toList();
+        return departmentRepository.findAllOrderBySort().stream()
+                .filter(d -> !isDeleted(d))
+                .map(this::toDto).toList();
+    }
+
+    /**
+     * 删除部门（软删）：纯配置类可删，但有成员/有未删子部门时 409——
+     * 先移走成员、删/移子部门再删，避免审批按部门指派静默落空。
+     * 理由必填进审计；已删重复调用幂等返回、不重复审计。编码不释放
+     * （dept_key 唯一，删后重建同编码仍 409，防历史引用串到新部门）。
+     */
+    @Transactional
+    public OpsDepartmentDto deleteDepartment(Long operatorId, Long deptId, String reason) {
+        permissionService.requirePermission(operatorId, PERM_OPS_DEPT_EDIT);
+        String deleteReason = trimToNull(reason);
+        if (deleteReason == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "删除理由不能为空");
+        }
+        OpsDepartment row = departmentRepository.selectById(deptId);
+        if (row == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "部门不存在");
+        }
+        if (isDeleted(row)) {
+            return toDto(row);
+        }
+        long members = userDepartmentRepository.countByDeptId(deptId);
+        if (members > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "部门下还有 " + members + " 名成员，请先移走成员再删除（或先停用）");
+        }
+        Long children = departmentRepository.selectCount(Wrappers.<OpsDepartment>lambdaQuery()
+                .eq(OpsDepartment::getParentId, deptId)
+                .isNull(OpsDepartment::getDeletedAt));
+        if (children != null && children > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "部门下还有 " + children + " 个子部门，请先删除或移走子部门再删除");
+        }
+        Instant now = Instant.now();
+        int updated = departmentRepository.update(null, Wrappers.<OpsDepartment>lambdaUpdate()
+                .set(OpsDepartment::getStatus, "INACTIVE")
+                .set(OpsDepartment::getDeletedAt, now)
+                .set(OpsDepartment::getUpdatedAt, now)
+                .eq(OpsDepartment::getDeptId, deptId)
+                .isNull(OpsDepartment::getDeletedAt));
+        if (updated != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "部门状态已变化，请刷新后重试");
+        }
+        row.setStatus("INACTIVE");
+        row.setDeletedAt(now);
+        auditService.appendLog(operatorId, "OPS_DEPT_DELETE", "OPS_DEPT",
+                String.valueOf(deptId),
+                row.getDeptKey() + ":" + row.getDeptName() + ",reason=" + deleteReason);
+        return toDto(row);
     }
 
     @Transactional
@@ -91,7 +148,7 @@ public class DepartmentService {
             return row;
         }
         OpsDepartment row = departmentRepository.selectById(deptId);
-        if (row == null) {
+        if (row == null || isDeleted(row)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "部门不存在");
         }
         return row;
@@ -105,7 +162,7 @@ public class DepartmentService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "上级部门不能是自己");
         }
         OpsDepartment parent = departmentRepository.selectById(parentId);
-        if (parent == null) {
+        if (parent == null || isDeleted(parent)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "上级部门不存在");
         }
         if (deptId != null && isAncestorOf(deptId, parentId)) {
@@ -276,7 +333,7 @@ public class DepartmentService {
 
     private OpsDepartment requireDept(Long deptId) {
         OpsDepartment dept = departmentRepository.selectById(deptId);
-        if (dept == null) {
+        if (dept == null || isDeleted(dept)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "部门不存在");
         }
         return dept;

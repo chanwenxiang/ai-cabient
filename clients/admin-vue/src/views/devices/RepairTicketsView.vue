@@ -782,12 +782,23 @@ async function collectDoneTransitionInput(
 }
 
 async function collectOtherTransitionRemark(next: string): Promise<string | undefined | null> {
-  const { value } = await ElMessageBox.prompt(`将工单流转为「${statusLabel(next)}」`, '状态流转', {
-    inputPlaceholder: '可选备注',
-    confirmButtonText: '确认'
-  }).catch(() => ({ value: null as string | null }));
+  // 取消=作废：理由必填（后端同步校验）；其余流转备注可选
+  const cancelling = next === 'CANCELLED';
+  const { value } = await ElMessageBox.prompt(
+    cancelling ? '取消工单后不可恢复，请输入取消理由' : `将工单流转为「${statusLabel(next)}」`,
+    cancelling ? '取消工单' : '状态流转',
+    {
+      inputPlaceholder: cancelling ? '取消理由（必填）' : '可选备注',
+      inputValidator: cancelling
+        ? (v: string) => v.trim().length > 0 || '取消理由不能为空'
+        : undefined,
+      inputErrorMessage: '取消理由不能为空',
+      confirmButtonText: cancelling ? '确认取消' : '确认',
+      cancelButtonText: '返回'
+    }
+  ).catch(() => ({ value: null as string | null }));
   if (value === null) return null;
-  return value || undefined;
+  return value.trim() || undefined;
 }
 
 async function transition(row: Ticket, next: string) {

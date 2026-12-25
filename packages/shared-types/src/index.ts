@@ -1173,10 +1173,13 @@ export type OpenApiReplenishmentRouteDto =
   import('./generated/openapi').components['schemas']['ReplenishmentRouteDto'];
 export type OpenApiWarehouseDto =
   import('./generated/openapi').components['schemas']['WarehouseDto'];
+// 2026-12-25：控制器改为返回 DisplayEnrichedDtos.*Enriched（补展示字段）；
+// 旧 WarehouseOutboundDto/WarehouseTransferDto 不再出现在 OpenAPI components，
+// 别名同步指到新 schema（无消费者直接引用旧名，保留导出以免外部编译断）。
 export type OpenApiWarehouseOutboundDto =
-  import('./generated/openapi').components['schemas']['WarehouseOutboundDto'];
+  import('./generated/openapi').components['schemas']['WarehouseOutboundEnriched'];
 export type OpenApiWarehouseTransferDto =
-  import('./generated/openapi').components['schemas']['WarehouseTransferDto'];
+  import('./generated/openapi').components['schemas']['WarehouseTransferEnriched'];
 export type OpenApiWarehouseBinDto =
   import('./generated/openapi').components['schemas']['WarehouseBinDto'];
 export type OpenApiPurchaseOrderDto =

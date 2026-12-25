@@ -20,9 +20,11 @@ import org.springframework.web.server.ResponseStatusException;
  * 客服动钱额度守卫（第六轮售后客服）：免单/退款/改单/发券统一入口。
  *
  * <ul>
- *   <li>单笔 &gt; ¥50（{@code cs.money.single_limit_cents}，默认 5000 分）
- *       或单日累计 &gt; ¥500（{@code cs.money.daily_limit_cents}，默认 50000 分，
- *       Asia/Shanghai 自然日）或责任方 = PLATFORM → 须走既有审批流
+ *   <li>单笔 &gt; ¥100（{@code cs.money.single_limit_cents}，默认 10000 分）
+ *       或单日累计 &gt; ¥1000（{@code cs.money.daily_limit_cents}，默认 100000 分，
+ *       Asia/Shanghai 自然日）或责任方 = PLATFORM 且 &gt; ¥30
+ *       （{@code cs.money.platform_exempt_max_cents}，默认 3000 分；≤¥30 免审但仍记台账）
+ *       → 须走既有审批流
  *       （bizType {@code CS_MONEY_ACTION}，maker-checker，批准人 ≠ 申请人）：
  *       本方法落 PENDING_APPROVAL 台账行 + 发起审批后抛 409（消息带 actionId）；
  *       批准后申请人以相同参数重试，命中 APPROVED 行即消费放行。</li>
@@ -113,6 +115,8 @@ public class CsMoneyGuardService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ReserveOutcome reserveInTx(MoneyIntent intent) {
+        // CONCURRENCY: 唯一调用方 reserve() 已在 cs:money:{operatorId} 分布式锁（tryLock 30s/5s）内
+        // 调本方法（self 事务代理）；锁内读日累计并插台账串行化，防并发超额度。
         long amount = Math.max(0L, intent.amountCents());
         // 已批准/待审批的同一意图优先：批准后重试消费，待审批重复提交不建新单。
         var open = actionRepository.findOpenByIntent(
@@ -143,8 +147,10 @@ public class CsMoneyGuardService {
                     today.atStartOfDay(ZONE).toInstant(),
                     today.plusDays(1).atStartOfDay(ZONE).toInstant());
         }
+        int platformExemptMax = platformExemptMaxCents();
         boolean needApproval = !admin && CustomerServicePolicy.requiresApproval(
-                amount, dailyUsed, intent.responsibilityParty(), singleLimit, dailyLimit);
+                amount, dailyUsed, intent.responsibilityParty(), singleLimit, dailyLimit,
+                platformExemptMax);
 
         CsMoneyAction row = new CsMoneyAction();
         row.setActionType(intent.actionType());
@@ -162,7 +168,7 @@ public class CsMoneyGuardService {
             return new ReserveOutcome(new Permit(row.getActionId()), null, null);
         }
         String reason = approvalReason(amount, dailyUsed, intent.responsibilityParty(),
-                singleLimit, dailyLimit);
+                singleLimit, dailyLimit, platformExemptMax);
         // 既有审批流：定义/节点由 V625 种子；无审批人时 fail-closed 抛错并回滚本行，
         // 绝不降级为自审或静默放行。
         approvalWorkflowService.startRequired(BIZ_TYPE, String.valueOf(row.getActionId()),
@@ -176,10 +182,19 @@ public class CsMoneyGuardService {
         return new ReserveOutcome(null, row.getActionId(), reason);
     }
 
+    /** 平台担责小额免审上限（分）：配置缺失/非法回落默认 ¥30，不放大免审面。 */
+    private int platformExemptMaxCents() {
+        int value = systemConfigService.getInt(
+                CustomerServicePolicy.KEY_PLATFORM_EXEMPT_MAX_CENTS,
+                CustomerServicePolicy.DEFAULT_PLATFORM_EXEMPT_MAX_CENTS);
+        return value > 0 ? value : CustomerServicePolicy.DEFAULT_PLATFORM_EXEMPT_MAX_CENTS;
+    }
+
     private static String approvalReason(long amount, long dailyUsed, String responsibilityParty,
-                                         int singleLimit, int dailyLimit) {
-        if (responsibilityParty != null && "PLATFORM".equalsIgnoreCase(responsibilityParty.trim())) {
-            return "责任方为平台";
+                                         int singleLimit, int dailyLimit, int platformExemptMax) {
+        if (responsibilityParty != null && "PLATFORM".equalsIgnoreCase(responsibilityParty.trim())
+                && amount > Math.max(0, platformExemptMax)) {
+            return "责任方为平台且超小额免审上限";
         }
         if (amount > singleLimit) {
             return "单笔超额度";
@@ -203,7 +218,7 @@ public class CsMoneyGuardService {
      *
      * <p>高危2 修复：实际金额覆盖预留额前必须按实际金额重校验，防「预留小额、
      * 实际动大额」绕过审批——单笔上限、日累计（日累计已含本行预留额，按
-     * 实际金额增量折算：其他行累计 + 实际金额）、责任方 PLATFORM 一律复核，
+     * 实际金额增量折算：其他行累计 + 实际金额）、责任方 PLATFORM 超小额免审上限复核，
      * 口径与 {@link #reserveInTx} 一致（ops:admin 豁免但仍记台账）。已批准行
      * （approverId 非空，APPROVED 被消费转 RESERVED）仅覆盖预留额以内的实际
      * 金额，超出预留额且超额度部分未批准不得执行；待审批/已驳回/已释放行
@@ -214,6 +229,8 @@ public class CsMoneyGuardService {
      */
     @Transactional
     public void markExecuted(Permit permit, long actualAmountCents) {
+        // CONCURRENCY: Permit 为内存对象仅同请求事务内传递（不落库不跨请求）；台账 RESERVED→EXECUTED
+        // 单向推进、EXECUTED 幂等短路；实际额覆盖前 requireActualWithinGuard 同事务重校验。
         if (permit == null || permit.actionId() == null) {
             return;
         }
@@ -260,10 +277,11 @@ public class CsMoneyGuardService {
                 reserveDay.atStartOfDay(ZONE).toInstant(),
                 reserveDay.plusDays(1).atStartOfDay(ZONE).toInstant());
         long otherDailyUsed = Math.max(0L, dailyUsed - reservedCents);
+        int platformExemptMax = platformExemptMaxCents();
         if (CustomerServicePolicy.requiresApproval(actualAmountCents, otherDailyUsed,
-                row.getResponsibilityParty(), singleLimit, dailyLimit)) {
+                row.getResponsibilityParty(), singleLimit, dailyLimit, platformExemptMax)) {
             String reason = approvalReason(actualAmountCents, otherDailyUsed,
-                    row.getResponsibilityParty(), singleLimit, dailyLimit);
+                    row.getResponsibilityParty(), singleLimit, dailyLimit, platformExemptMax);
             rejectExecuted(row, actualAmountCents,
                     "实际金额超额度且未批准（" + reason + "），预留额=" + reservedCents
                             + " 分，实际额=" + actualAmountCents + " 分");
@@ -318,12 +336,22 @@ public class CsMoneyGuardService {
      */
     @Transactional
     public CsMoneyAction approve(Long approverId, Long actionId, String remark) {
+        // CONCURRENCY: 先经 approvalWorkflowService.completeApproved —— 内部 findByIdForUpdate
+        // 对审批实例行锁串行化（同实例并发审批排队）；随后按 instanceStatus 复核再落台账。
         permissionService.requirePermission(approverId, PERM_MONEY_APPROVE);
         CsMoneyAction row = requirePending(actionId);
         requireNotSelf(approverId, row);
         approvalWorkflowService.completeApproved(approverId, BIZ_TYPE,
                 String.valueOf(actionId), remark);
-        if (approvalWorkflowService.isInstanceApproved(BIZ_TYPE, String.valueOf(actionId))) {
+        // completeApproved 对无 PENDING 实例静默返回：实例缺失/已驳回/已取消时
+        // 不得假装批准成功返回 200，抛 409 让审批人知晓台账仍待处理（2026-12-25 审查）。
+        String instanceStatus = approvalWorkflowService
+                .instanceStatus(BIZ_TYPE, String.valueOf(actionId)).orElse(null);
+        if (!"APPROVED".equals(instanceStatus) && !"PENDING".equals(instanceStatus)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批实例状态为 " + instanceStatus + "，动钱单未批准：actionId=" + actionId);
+        }
+        if ("APPROVED".equals(instanceStatus)) {
             row.setStatus("APPROVED");
             row.setApproverId(approverId);
             row.setApprovalRemark(trimToNull(remark));
@@ -338,6 +366,8 @@ public class CsMoneyGuardService {
 
     @Transactional
     public CsMoneyAction reject(Long approverId, Long actionId, String remark) {
+        // CONCURRENCY: 同 approve —— completeRejected 内部 findByIdForUpdate 行锁串行化，
+        // 再按 instanceStatus 复核落台账；并发第二个驳回/批准按状态校验返回 409。
         permissionService.requirePermission(approverId, PERM_MONEY_APPROVE);
         if (remark == null || remark.trim().length() < 4) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "驳回审批须填写至少 4 字理由");
@@ -346,6 +376,13 @@ public class CsMoneyGuardService {
         requireNotSelf(approverId, row);
         approvalWorkflowService.completeRejected(approverId, BIZ_TYPE,
                 String.valueOf(actionId), remark.trim());
+        // 同 approve：实例未真 REJECTED 时不落台账终态，防台账与实例分叉。
+        String instanceStatus = approvalWorkflowService
+                .instanceStatus(BIZ_TYPE, String.valueOf(actionId)).orElse(null);
+        if (!"REJECTED".equals(instanceStatus)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批实例状态为 " + instanceStatus + "，动钱单未驳回：actionId=" + actionId);
+        }
         row.setStatus("REJECTED");
         row.setApproverId(approverId);
         row.setApprovalRemark(remark.trim());

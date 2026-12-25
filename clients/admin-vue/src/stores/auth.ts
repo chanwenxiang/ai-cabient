@@ -63,9 +63,13 @@ export const useAuthStore = defineStore('auth', () => {
   // 不从 localStorage 初始化权限：避免篡改缓存跳过路由 restore、抬权菜单
   const userId = ref(localStorage.getItem('admin_userId') || '');
   const permissions = ref<string[]>([]);
-  /** ACTIVE 菜单/目录权限码（系统级，停用后对所有人含超管隐藏导航） */
+  /** ACTIVE 菜单/目录权限码（停用后非超管隐藏、超管置灰可见，RBAC 入口恒可达） */
   const activeNavPerms = ref<string[]>([]);
   const activeNavLoaded = ref(false);
+  /** 导航（ACTIVE 菜单）加载失败显式标记：侧栏须展示重试入口，不得静默空导航 */
+  const navLoadFailed = ref(false);
+  /** 权限加载失败显式标记（软失败且未同步过） */
+  const rbacLoadFailed = ref(false);
   /** 本会话是否已成功从服务端拉取过 permissions */
   const rbacHydrated = ref(false);
   const phone = ref(localStorage.getItem('admin_phone') || '');
@@ -87,7 +91,8 @@ export const useAuthStore = defineStore('auth', () => {
   const dataScopeText = computed(() => {
     const p = profile.value;
     if (!p) return profileHydrated.value ? '数据范围未知' : '…';
-    if (p.globalDataScope !== false) return '全局数据范围';
+    // scope 统一：只有服务端明确 true 才报全局，undefined/缺失不得误报全局
+    if (p.globalDataScope === true) return '全局数据范围';
     const names = (p.merchantNames || []).filter(Boolean);
     if (names.length) return `商户范围：${names.join('、')}`;
     const ids = p.merchantIds || [];
@@ -145,6 +150,7 @@ export const useAuthStore = defineStore('auth', () => {
       const perms = await api.request<string[]>(AdminEndpoints.rbacMePermissions, 'GET');
       permissions.value = perms || [];
       rbacHydrated.value = true;
+      rbacLoadFailed.value = false;
       clearLegacyRbacCache();
     } catch (e) {
       // 401 already clears session via ApiClient; keep token only for soft failures
@@ -152,9 +158,11 @@ export const useAuthStore = defineStore('auth', () => {
       if (httpStatus(e) === 401 || !isLoggedIn()) {
         permissions.value = [];
         rbacHydrated.value = false;
+        rbacLoadFailed.value = false;
         clearLegacyRbacCache();
         return;
       }
+      rbacLoadFailed.value = true;
       permissions.value = permissionsAfterSoftFail(rbacHydrated.value, permissions.value);
     }
   }
@@ -164,20 +172,20 @@ export const useAuthStore = defineStore('auth', () => {
       const codes = await api.request<string[]>(AdminEndpoints.rbacMeNav, 'GET');
       activeNavPerms.value = codes || [];
       activeNavLoaded.value = true;
+      navLoadFailed.value = false;
       clearLegacyRbacCache();
     } catch (e) {
       // R11-A-N8：同上改结构化 status 判据
       if (httpStatus(e) === 401 || !isLoggedIn()) {
         activeNavPerms.value = [];
         activeNavLoaded.value = false;
+        navLoadFailed.value = false;
         clearLegacyRbacCache();
         return;
       }
-      // 未同步过：fail-closed（空 ACTIVE 列表），避免未加载时 isNavMenuActive 全放行
-      if (!activeNavLoaded.value) {
-        activeNavPerms.value = [];
-        activeNavLoaded.value = true;
-      }
+      // 加载失败显式标记供侧栏重试；未同步过保持未加载（fail-closed 不放行菜单），
+      // 已同步过保留上次 ACTIVE 列表不闪退。不得再把失败伪装成「已加载的空导航」。
+      navLoadFailed.value = true;
     }
   }
 
@@ -210,7 +218,7 @@ export const useAuthStore = defineStore('auth', () => {
         avatarUrl: me.avatarUrl || '',
         roleNames: me.roleNames,
         permissionCount: me.permissionCount,
-        globalDataScope: me.globalDataScope !== false,
+        globalDataScope: me.globalDataScope === true,
         merchantIds: me.merchantIds || [],
         merchantNames: me.merchantNames || []
       };
@@ -261,7 +269,7 @@ export const useAuthStore = defineStore('auth', () => {
       avatarUrl: me.avatarUrl || '',
       roleNames: me.roleNames,
       permissionCount: me.permissionCount,
-      globalDataScope: me.globalDataScope !== false,
+      globalDataScope: me.globalDataScope === true,
       merchantIds: me.merchantIds || [],
       merchantNames: me.merchantNames || []
     };
@@ -283,6 +291,8 @@ export const useAuthStore = defineStore('auth', () => {
     permissions.value = [];
     activeNavPerms.value = [];
     activeNavLoaded.value = false;
+    navLoadFailed.value = false;
+    rbacLoadFailed.value = false;
     rbacHydrated.value = false;
     phone.value = '';
     profile.value = null;
@@ -295,19 +305,59 @@ export const useAuthStore = defineStore('auth', () => {
     return matchPermission(permissions.value, code);
   }
 
-  /** 菜单是否在系统中启用（ACTIVE）。超管也不能绕过停用菜单；未加载前 fail-closed。 */
+  /** 超管判据与后端 scope 统一：ops:admin 权限码。 */
+  const isSuperAdmin = computed(() => permissions.value.includes('ops:admin'));
+
+  /** RBAC/菜单入口恒可达：停用菜单不得藏掉恢复入口（后端同步保护不可停用）。 */
+  const ALWAYS_REACHABLE_NAV_PERMS = ['ops:rbac:role', 'ops:rbac:menu', 'ops:rbac:assign'];
+
+  /** 菜单是否在系统中启用（ACTIVE）；RBAC 入口恒视为启用，未加载前其余 fail-closed。 */
   function isNavMenuActive(perm?: string | null) {
+    if (perm && ALWAYS_REACHABLE_NAV_PERMS.includes(perm)) return true;
     return isNavMenuActiveFor(perm, activeNavLoaded.value, activeNavPerms.value);
+  }
+
+  function requiredNavPerms(item: { perm?: string; perms?: string[] } | null | undefined) {
+    // P3-r19-6：perms 为 OR 语义（页面依赖多个模块接口时用）；perm 仍是旧的单码形态。
+    return item?.perms?.length ? item.perms : item?.perm ? [item.perm] : [];
   }
 
   function canAccessNav(item: { perm?: string; perms?: string[] } | null | undefined) {
     if (!item) return false;
-    // P3-r19-6：perms 为 OR 语义（页面依赖多个模块接口时用）；perm 仍是旧的单码形态。
-    const required = item.perms?.length ? item.perms : item.perm ? [item.perm] : [];
+    const required = requiredNavPerms(item);
     if (!required.length) return true;
     // 服务端 RBAC 未就绪前不放行带权限菜单（防本地缓存抬权）
     if (!rbacHydrated.value) return false;
     return required.some((code) => hasPerm(code) && isNavMenuActive(code));
+  }
+
+  /**
+   * 菜单停用但超管可见置灰：有权限、菜单已停用、且是超管 ⇒ 侧栏展示为禁用项
+   * （知道入口被停用、可去菜单管理恢复），路由仍不可进入（canAccessNav 为 false）。
+   * 非超管保持隐藏；RBAC 入口恒可达不进置灰态。
+   */
+  function isNavDisabledVisible(item: { perm?: string; perms?: string[] } | null | undefined) {
+    if (!item || !isSuperAdmin.value || !rbacHydrated.value || !activeNavLoaded.value) {
+      return false;
+    }
+    const required = requiredNavPerms(item);
+    if (!required.length) return false;
+    if (canAccessNav(item)) return false;
+    return required.some(
+      (code) =>
+        hasPerm(code) && !ALWAYS_REACHABLE_NAV_PERMS.includes(code) && !isNavMenuActive(code)
+    );
+  }
+
+  /** 侧栏可见性：可进入，或超管置灰可见。 */
+  function canSeeNav(item: { perm?: string; perms?: string[] } | null | undefined) {
+    return canAccessNav(item) || isNavDisabledVisible(item);
+  }
+
+  /** 导航/权限加载失败后显式重试（侧栏横幅按钮）。 */
+  async function retryNavLoad() {
+    await Promise.all([loadPermissions(), loadActiveNav()]);
+    return !navLoadFailed.value && !rbacLoadFailed.value;
   }
 
   /** 并发 restore 共用一个 Promise，避免 App/路由竞态双拉 RBAC */
@@ -338,7 +388,8 @@ export const useAuthStore = defineStore('auth', () => {
         }
       }
       await Promise.all([loadPermissions(), loadActiveNav(), loadProfile(), loadRuntimeDict()]);
-      return true;
+      // 导航/权限加载失败须让守卫走可重试页，不得伪装恢复成功后判无权
+      return rbacHydrated.value && !navLoadFailed.value;
     })().finally(() => {
       restoreInflight = null;
     });
@@ -350,7 +401,10 @@ export const useAuthStore = defineStore('auth', () => {
     permissions,
     activeNavPerms,
     activeNavLoaded,
+    navLoadFailed,
+    rbacLoadFailed,
     rbacHydrated,
+    isSuperAdmin,
     phone,
     email,
     avatarUrl,
@@ -371,6 +425,9 @@ export const useAuthStore = defineStore('auth', () => {
     restore,
     hasPerm,
     isNavMenuActive,
-    canAccessNav
+    canAccessNav,
+    isNavDisabledVisible,
+    canSeeNav,
+    retryNavLoad
   };
 });

@@ -77,8 +77,9 @@ public class SettlementConfidenceService {
      * 用金额/件数硬规则替代——单笔目录价合计超上限或总件数超上限即进争议先不扣。
      * 金额按 SKU 目录价 {@code priceCents} 估算（不含柜机价覆盖/活动/会员价，属异常判定
      * 而非结算定价，结算仍走 SettlementOrderSupport 全口径）；SKU 未命中无法核价，
-     * fail-closed 进人工。本方法即无重力柜真正生效的熔断（默认金额 &gt;¥100 / 件数 &gt;10 /
-     * 未命中目录）；{@code blocksSilentSettle} 的重力不一致判定只查 modelVersion 子串，
+     * fail-closed 进人工。本方法即无重力柜真正生效的熔断（默认金额 &gt;¥200 / 件数 &gt;20 /
+     * 未命中目录；2026-12-25 用户拍板由 ¥100/10 件放宽）；
+     * {@code blocksSilentSettle} 的重力不一致判定只查 modelVersion 子串，
      * 将邑链路从不写入该标记、单门柜无重力秤，故恒不触发，勿以为另有重力防护兜底。
      *
      * @return 非空=熔断原因（进 DISPUTED）；null=放行
@@ -88,7 +89,7 @@ public class SettlementConfidenceService {
             return null;
         }
         int maxItems = systemConfigService.getPositiveLimit(
-                SystemConfigService.SETTLEMENT_ANOMALY_MAX_ITEMS, 10);
+                SystemConfigService.SETTLEMENT_ANOMALY_MAX_ITEMS, 20);
         long totalQty = recognition.items().stream()
                 .mapToLong(item -> Math.max(0, item.quantity())).sum();
         if (totalQty > maxItems) {
@@ -96,7 +97,7 @@ public class SettlementConfidenceService {
                     totalQty, maxItems);
         }
         int maxAmountCents = systemConfigService.getPositiveLimit(
-                SystemConfigService.SETTLEMENT_ANOMALY_MAX_AMOUNT_CENTS, 10_000);
+                SystemConfigService.SETTLEMENT_ANOMALY_MAX_AMOUNT_CENTS, 20_000);
         List<String> skuIds = recognition.items().stream()
                 .map(RecognizedItem::skuId).distinct().toList();
         Map<String, SkuCatalog> skus = skuCatalogRepository.findAllById(skuIds).stream()

@@ -23,8 +23,13 @@ class ApprovalTimeoutSchedulerTest {
     private final OpsExceptionMapper exceptionMapper = mock(OpsExceptionMapper.class);
     private final OpsExceptionService exceptions = mock(OpsExceptionService.class);
     private final ScheduledTaskService taskService = mock(ScheduledTaskService.class);
+    private final ApprovalWorkflowService workflow = mock(ApprovalWorkflowService.class);
     private final ApprovalTimeoutScheduler scheduler = new ApprovalTimeoutScheduler(
             tasks, instances, exceptionMapper, exceptions, taskService);
+
+    {
+        scheduler.setApprovalWorkflowService(workflow);
+    }
 
     private static ApprovalTask task(long instanceId, int nodeSeq, long assignee, Instant createdAt) {
         ApprovalTask task = new ApprovalTask();
@@ -72,6 +77,9 @@ class ApprovalTimeoutSchedulerTest {
         scheduler.scanOnce(now);
 
         assertEquals(2, result[0]);
+        // 同轮扫描：失效指派补发 + 48h 升级通知超管（各一次，重复扫描各再一次）
+        verify(workflow, times(2)).repairInvalidPendingAssignees();
+        verify(workflow, times(2)).escalateOverdueToSuperAdmins(any());
         verify(exceptions, times(2)).report(eq("APPROVAL_TIMEOUT"), eq("MEDIUM"),
                 any(), eq("1:1"), contains("30"), contains("INVENTORY_LOSS_ADJUSTMENT/IL1"));
         verify(exceptions, times(2)).report(eq("APPROVAL_TIMEOUT"), eq("HIGH"),

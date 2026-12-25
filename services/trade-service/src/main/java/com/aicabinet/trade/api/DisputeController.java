@@ -9,6 +9,7 @@ import com.aicabinet.common.dto.ResolveDisputeRequest;
 import com.aicabinet.common.dto.ResolveDisputeResultDto;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
+import com.aicabinet.trade.api.dto.DisplayEnrichedDtos;
 import com.aicabinet.trade.service.DisputeService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -20,13 +21,22 @@ public class DisputeController {
 
     private final DisputeService disputeService;
 
+    /** 任务A统一展示回填（可选注入：不改构造器签名，手工构造的单测走占位名兜底）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.support.DisplayEnrichmentService displayEnrichmentService;
+
+    private com.aicabinet.trade.support.DisplayEnrichmentService display() {
+        return displayEnrichmentService != null ? displayEnrichmentService
+                : com.aicabinet.trade.support.DisplayEnrichmentService.fallback();
+    }
+
     public DisputeController(DisputeService disputeService) {
         this.disputeService = disputeService;
     }
 
     @RequiresPermissions("ops:dispute")
     @GetMapping
-    public ApiResponse<PageResult<DisputeTicketDto>> list(
+    public ApiResponse<PageResult<DisplayEnrichedDtos.DisputeEnriched>> list(
             HttpServletRequest request,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size,
@@ -37,27 +47,27 @@ public class DisputeController {
             @RequestParam(name = "category", required = false) String category,
             @RequestParam(name = "reviewCode", required = false) String reviewCode) {
         Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
-        return ApiResponse.ok(disputeService.listTickets(
+        return ApiResponse.ok(display().enrichDisputes(disputeService.listTickets(
                 operatorId, new DisputeService.DisputeTicketListQuery(
-                        page, size, status, sessionId, deviceId, orderId, category, reviewCode)));
+                        page, size, status, sessionId, deviceId, orderId, category, reviewCode))));
     }
 
     @RequiresPermissions("ops:dispute")
     @GetMapping("/{ticketId}")
-    public ApiResponse<DisputeTicketDto> get(
+    public ApiResponse<DisplayEnrichedDtos.DisputeEnriched> get(
             HttpServletRequest request,
             @PathVariable("ticketId") String ticketId) {
         Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
-        return ApiResponse.ok(disputeService.getTicket(operatorId, ticketId));
+        return ApiResponse.ok(display().enrichDispute(disputeService.getTicket(operatorId, ticketId)));
     }
 
     @RequiresPermissions("ops:dispute:resolve")
     @PostMapping("/{ticketId}/claim")
-    public ApiResponse<DisputeTicketDto> claim(
+    public ApiResponse<DisplayEnrichedDtos.DisputeEnriched> claim(
             HttpServletRequest request,
             @PathVariable("ticketId") String ticketId) {
         Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
-        return ApiResponse.ok(disputeService.claimTicket(operatorId, ticketId));
+        return ApiResponse.ok(display().enrichDispute(disputeService.claimTicket(operatorId, ticketId)));
     }
 
     public record BatchDisputeRequest(java.util.List<String> ticketIds) {}
@@ -135,21 +145,21 @@ public class DisputeController {
 
     @RequiresPermissions("ops:dispute:resolve")
     @PostMapping("/{ticketId}/close")
-    public ApiResponse<DisputeTicketDto> close(
+    public ApiResponse<DisplayEnrichedDtos.DisputeEnriched> close(
             HttpServletRequest request,
             @PathVariable("ticketId") String ticketId,
             @Valid @RequestBody(required = false) CloseDisputeRequest body) {
         Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
-        return ApiResponse.ok(disputeService.closeTicket(operatorId, ticketId, body));
+        return ApiResponse.ok(display().enrichDispute(disputeService.closeTicket(operatorId, ticketId, body)));
     }
 
     @RequiresPermissions("ops:dispute:resolve")
     @PostMapping("/{ticketId}/reopen")
-    public ApiResponse<DisputeTicketDto> reopen(
+    public ApiResponse<DisplayEnrichedDtos.DisputeEnriched> reopen(
             HttpServletRequest request,
             @PathVariable("ticketId") String ticketId,
             @Valid @RequestBody(required = false) ReopenDisputeRequest body) {
         Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
-        return ApiResponse.ok(disputeService.reopenTicket(operatorId, ticketId, body));
+        return ApiResponse.ok(display().enrichDispute(disputeService.reopenTicket(operatorId, ticketId, body)));
     }
 }

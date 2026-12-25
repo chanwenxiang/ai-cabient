@@ -29,6 +29,62 @@
       "description": "缺货自动建补货任务：定时扫描柜机，按设置的阈值触发（台账库存≤low_threshold/货道≤minLevel/销量补货点），同柜已有进行中任务即跳过"
     },
     {
+      "key": "inventory.loss.single_threshold_cents",
+      "group": "补货与签到",
+      "type": "NUMBER",
+      "default": "50000",
+      "description": "盘亏/核销放宽档单笔审批阈值（分，默认50000=¥500；盘亏/破损/过期带批次证据，超过须审批）"
+    },
+    {
+      "key": "inventory.loss.daily_threshold_cents",
+      "group": "补货与签到",
+      "type": "NUMBER",
+      "default": "200000",
+      "description": "盘亏/核销放宽档同操作人单日累计审批阈值（分，默认200000=¥2000）"
+    },
+    {
+      "key": "inventory.loss.strict_single_threshold_cents",
+      "group": "补货与签到",
+      "type": "NUMBER",
+      "default": "20000",
+      "description": "盘亏/核销严档单笔审批阈值（分，默认20000=¥200；THEFT/OTHER/无批次证据过期）"
+    },
+    {
+      "key": "inventory.loss.strict_daily_threshold_cents",
+      "group": "补货与签到",
+      "type": "NUMBER",
+      "default": "50000",
+      "description": "盘亏/核销严档同操作人单日累计审批阈值（分，默认50000=¥500）"
+    },
+    {
+      "key": "inventory.gain.auto_approve_max_cents",
+      "group": "补货与签到",
+      "type": "NUMBER",
+      "default": "20000",
+      "description": "盘盈小额免审单笔总成本上限（分，默认20000=¥200；免审自审留痕，成本未知不免审）"
+    },
+    {
+      "key": "inventory.gain.auto_approve_daily_max_cents",
+      "group": "补货与签到",
+      "type": "NUMBER",
+      "default": "50000",
+      "description": "盘盈免审同提交人单日累计上限（分，默认50000=¥500，防拆单）"
+    },
+    {
+      "key": "warehouse.inbound.auto_approve_max_cents",
+      "group": "补货与签到",
+      "type": "NUMBER",
+      "default": "20000",
+      "description": "仓库入库小额免审单笔总成本上限（分，默认20000=¥200；免审自审留痕，成本未知不免审）"
+    },
+    {
+      "key": "warehouse.inbound.auto_approve_daily_max_cents",
+      "group": "补货与签到",
+      "type": "NUMBER",
+      "default": "50000",
+      "description": "仓库入库免审同提交人单日累计上限（分，默认50000=¥500，防拆单）"
+    },
+    {
       "key": "notify.wechat.enabled",
       "group": "消息触达",
       "type": "BOOLEAN",
@@ -611,6 +667,13 @@
       "description": "值班表 JSON：[{\"name\":\"张三\",\"phone\":\"138...\",\"days\":[1,2,3,4,5],\"startHour\":9,\"endHour\":18}]；留空=无值班人=不升级"
     },
     {
+      "key": "ops.alert.super_admin_phone",
+      "group": "运营告警",
+      "type": "TEXT",
+      "default": "",
+      "description": "P0告警回落超管手机号：值班表（ops.alert.oncall_roster）为空或无人当班时电话打此号；留空则不升级，请在运营台填写"
+    },
+    {
       "key": "ops.alert.webhook",
       "group": "运营告警",
       "type": "TEXT",
@@ -1055,8 +1118,8 @@
       "key": "compensation.approval.auto_max_cents",
       "group": "退款",
       "type": "NUMBER",
-      "default": "2000",
-      "description": "客服赔付审批分级：客服自批上限（分，含）"
+      "default": "10000",
+      "description": "客服赔付审批分级（两级）：客服自批上限（分，含，默认10000=¥100），超出主管/经理批"
     },
     {
       "key": "compensation.approval.supervisor_max_cents",
@@ -1202,15 +1265,29 @@
       "key": "cs.money.single_limit_cents",
       "group": "交易与资金",
       "type": "NUMBER",
-      "default": "5000",
-      "description": "客服动钱单笔免审批额度（分，默认¥50）"
+      "default": "10000",
+      "description": "客服动钱单笔免审批额度（分，默认10000=¥100）"
     },
     {
       "key": "cs.money.daily_limit_cents",
       "group": "交易与资金",
       "type": "NUMBER",
-      "default": "50000",
-      "description": "客服动钱单日累计免审批额度（分，默认¥500）"
+      "default": "100000",
+      "description": "客服动钱单日累计免审批额度（分，默认100000=¥1000，Asia/Shanghai 自然日）"
+    },
+    {
+      "key": "cs.money.platform_exempt_max_cents",
+      "group": "交易与资金",
+      "type": "NUMBER",
+      "default": "3000",
+      "description": "客服动钱平台担责小额免审上限（分，默认3000=¥30；≤此额免审批但记台账，单笔/日累计额度仍约束）"
+    },
+    {
+      "key": "approval.self_approve.max_cents",
+      "group": "交易与资金",
+      "type": "NUMBER",
+      "default": "500000",
+      "description": "单人模式自批上限（分，默认500000=¥5000；提现/余额退款类适用，上限型键0/负数回落默认）"
     },
     {
       "key": "cs.bad_cabinet.dispute_threshold_7d",
@@ -1335,22 +1412,22 @@
       "key": "settlement.anomaly.max_items",
       "group": "结算与识别",
       "type": "NUMBER",
-      "default": "10",
-      "description": "结算异常自动处置商品数上限（默认10）"
+      "default": "20",
+      "description": "识别异常熔断单次总件数上限（默认20件；超限进争议先不扣，0/负数回落默认）"
     },
     {
       "key": "settlement.anomaly.max_amount_cents",
       "group": "结算与识别",
       "type": "NUMBER",
-      "default": "10000",
-      "description": "结算异常自动处置金额上限（分，默认10000）"
+      "default": "20000",
+      "description": "识别异常熔断单笔目录价合计上限（分，默认20000=¥200；超限进争议先不扣，0/负数回落默认）"
     },
     {
       "key": "dispute.open_block_threshold",
       "group": "争议工单",
       "type": "NUMBER",
-      "default": "2",
-      "description": "争议未结达阈值自动停售（默认2）"
+      "default": "3",
+      "description": "未结争议会话达到该笔数禁止开门（默认3；0=关闭该闸）"
     }
   ]
 }

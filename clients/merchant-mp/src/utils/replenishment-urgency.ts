@@ -86,6 +86,19 @@ export interface RouteSection<T> {
 }
 
 /**
+ * 分组标题展示脱敏：线路名/编码里常混入完整柜机号（如「建议-EG858564255060-2026-11-24」），
+ * 整串做标题太长、贴边溢出。仅把「字母前缀+10 位以上数字」或「12 位以上纯数字」的长编码
+ * 截为前 4…后 4（如 EG85…5060），日期与短线路码（A线、R20261224）原样保留。
+ * 只改展示文案：routeKey 分组键仍用原文，卡片内仍展示完整柜机号找柜。
+ */
+export function maskLongDeviceCodeInLabel(label: string): string {
+  return String(label || '').replace(
+    /[A-Za-z]{2,}\d{10,}|\d{12,}/g,
+    (token) => `${token.slice(0, 4)}…${token.slice(-4)}`
+  );
+}
+
+/**
  * 出车单分组：按线路编码（routeCode，缺失回落 routeName，再缺失「未归线」）分组，
  * 组内保持紧急度序并带顺序号（模板用 index+1 展示第几站）；组序=组内最紧急档 → 线路编码。
  */
@@ -99,7 +112,11 @@ export function groupTasksByRoute<T extends UrgencyTaskLike>(
     const code = String(task.routeCode || '').trim();
     const name = String(task.routeName || '').trim();
     const key = code || name || '__unassigned__';
-    const label = code ? `线路 ${code}` : name || '未归线';
+    const label = code
+      ? `线路 ${maskLongDeviceCodeInLabel(code)}`
+      : name
+        ? maskLongDeviceCodeInLabel(name)
+        : '未归线';
     if (!byKey.has(key)) byKey.set(key, { routeKey: key, routeLabel: label, tasks: [] });
     byKey.get(key)!.tasks.push(task);
   }

@@ -175,9 +175,10 @@ const REAL_SITES = [
 
 // ── V562 基线 + V563+ 增量迁移种子合并（2026-12-24）：新键不判 R1 漏登、后迁移覆盖同键默认值 ──
 {
-  const baseSql = "\n  ('flag.base', 'true', '基线'),\n  ('flag.over', '100', '基线值')";
+  const baseSql =
+    "INSERT INTO system_config (config_key, config_value, description, updated_at)\nVALUES\n  ('flag.base', 'true', '基线'),\n  ('flag.over', '100', '基线值');";
   const incSql =
-    "\n  ('flag.new_v606', 'false', 'V606 新键'),\n  ('flag.over', '200', '后续迁移校准')";
+    "INSERT INTO system_config (config_key, config_value, description, updated_at)\nVALUES\n  ('flag.new_v606', 'false', 'V606 新键'),\n  ('flag.over', '200', '后续迁移校准');";
   const seeded = new Map();
   mergeSeedSqlInto(seeded, baseSql);
   mergeSeedSqlInto(seeded, incSql);
@@ -194,6 +195,29 @@ const REAL_SITES = [
   // 连续调用两次不得受正则 lastIndex 残留影响而漏读首行
   const again = mergeSeedSqlInto(new Map(), baseSql);
   check('mergeSeedSqlInto 无跨调用 lastIndex 状态残留', again.size === 2, String(again.size));
+  // 2026-12-25：同行 VALUES 写法（V636 真实形态）必须同样解析出 seed，
+  // 否则 R5 会把已 seed 的键误判成「注册表有但没 seed」（V636 approval.self_approve.max_cents 实证）
+  const inlineSql =
+    '\nINSERT INTO system_config (config_key, config_value, description, updated_at)\n' +
+    "VALUES ('flag.inline', '500000', '同行写法', NOW())\nON CONFLICT (config_key) DO NOTHING;";
+  const inlineSeeded = mergeSeedSqlInto(new Map(), inlineSql);
+  check(
+    '同行 VALUES 元组可解析',
+    inlineSeeded.get('flag.inline') === '500000' && inlineSeeded.size === 1,
+    JSON.stringify([...inlineSeeded])
+  );
+  // 负向：其它表的同行 VALUES 元组不得当配置键（放宽后实测 sys_dict_data 4 个假红）
+  const otherTable = mergeSeedSqlInto(
+    new Map(),
+    "INSERT INTO sys_dict_data (dict_type, dict_value, dict_label) VALUES\n  ('t', 'unpaid_auto_collected', 'y');"
+  );
+  check('非 system_config 表元组不入选', otherTable.size === 0, JSON.stringify([...otherTable]));
+  // 负向：注释里的伪元组 / 无第二列值的单列元组不得混入
+  const decoy = mergeSeedSqlInto(
+    new Map(),
+    "INSERT INTO system_config (config_key, config_value, description) VALUES\n  -- ('flag.cmt', '1', 'x')\n  ('flag.onlyone');"
+  );
+  check('伪元组不入选', decoy.size === 0, JSON.stringify([...decoy]));
 }
 
 console.log(`\n[check-feature-flags.test] ${pass} 通过 / ${fail} 失败`);

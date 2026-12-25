@@ -776,12 +776,15 @@ public class MerchantWithdrawService {
             applyIdemKey(request);
             merchantWalletService.freezeForWithdraw(merchant.getMerchantId(), amountCents,
                     WITHDRAW, String.valueOf(request.getRequestId()), "提现申请冻结");
+            // V636 金额分级：带本单金额（分）+申请人 userId 发起，≤¥500（当日累计判定）
+            // 直达财务复核单节点，>¥500 双节点；单人自批上限亦按此金额校验。
             approvalWorkflowService.start(
                     BIZ_MERCHANT_WITHDRAW,
                     String.valueOf(request.getRequestId()),
                     submitterUserId,
                     "商户提现 " + request.getRequestNo() + " ¥"
-                            + yuan(amountCents));
+                            + yuan(amountCents),
+                    amountCents);
             return PayoutGate.done(toDto(request));
         }
         request.setStatus(STATUS_APPROVED);

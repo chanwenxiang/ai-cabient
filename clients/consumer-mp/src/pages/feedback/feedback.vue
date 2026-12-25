@@ -112,8 +112,11 @@
               }}</text>
             </view>
             <text class="history-content">{{ item.content }}</text>
-            <text v-if="item.deviceId" class="history-device">柜机 {{ item.deviceId }}</text>
-            <text class="history-time">{{ formatTime(item.createdAt) }}</text>
+            <text v-if="item.deviceId" class="history-device">{{ feedbackDeviceLabel(item) }}</text>
+            <text class="history-time">提交于 {{ formatTime(item.createdAt) }}</text>
+            <text v-if="item.handledAt" class="history-time"
+              >处理于 {{ formatTime(item.handledAt) }}</text
+            >
             <!-- 第六轮售后：回复追加式消息串（旧单条 reply 由归一化合成一条） -->
             <view v-if="feedbackMessages(item).length" class="reply-thread">
               <view
@@ -277,6 +280,18 @@ async function submitRating(item: UserFeedbackDto, payload: { rating: number; co
   } finally {
     ratingSubmittingId.value = '';
   }
+}
+
+/**
+ * 反馈柜机展示：UserFeedbackDto 无 deviceName（后端只下发 deviceId），
+ * 仅当与本地最近柜机一致时用已存柜名配对，其余明示为编号，不把编码冒充柜名。
+ */
+function feedbackDeviceLabel(item: UserFeedbackDto) {
+  const id = String(item.deviceId || '');
+  if (!id) return '';
+  const lastId = String(uni.getStorageSync('last_device_id') || '');
+  const lastName = String(uni.getStorageSync('last_device_name') || '');
+  return lastId === id && lastName ? `柜机 ${lastName}` : `柜机编号 ${id}`;
 }
 
 function typeLabel(t?: string) {

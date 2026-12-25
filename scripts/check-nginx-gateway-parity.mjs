@@ -23,6 +23,16 @@
  *      比如有人把 $uri 改回 $request，token 就回来了）
  *   ⑥ 凡含 `location /websocket/` 的文件，该 location 块内必须有 `access_log ... ws_noargs`
  *   ⑦ `limit_req_zone` 的行集合三份一致（P2-23 的死 zone 就是因为只改一份）
+ *   ⑧ 每份 server 级有 `absolute_redirect off`：根路径/`/admin` 的相对 302 若被
+ *      容器内 $scheme=http 绝对化，公网 https 入口会先跳明文 http 再被宿主 301 回来
+ *   ⑨ 每份 `= /actuator/info` 与 `^~ /actuator/` 均 return 403，且 `= /actuator/health`
+ *      仍 proxy_pass（探活保留）；宿主 conf 同样封 info
+ *   ⑩ trade-service application.yml 的 actuator exposure include 含 health、
+ *      不含 info/*（服务层不暴露，网关漏配也不至于公网 200）
+ *   ⑪ CSP 分阶段强制（2026-12-25）：三份网关都有 `= /api/csp-report` proxy
+ *      （report-uri 落点，缺了上报落根路径 302 全丢）；宿主 conf server 级
+ *      Report-Only 与 /admin/ 强制的策略串逐字同源、都带 report-uri，且含
+ *      高德 script 放行与 media-src（原策略 enforce 会打坏大屏地图与外部录像）
  *
  * 用法：
  *   node scripts/check-nginx-gateway-parity.mjs             # 检查真实文件
@@ -49,8 +59,11 @@ function stripComments(src) {
 
 /** 取 `location /xxx/ { ... }` 块的正文字符串（按大括号配平），返回 null 表示没有该 location */
 function locationBlock(lines, key) {
+  // key 是字面量（如 '= /actuator/info'、'^~ /actuator/'）：正则元字符必须转义，
+  // 否则 ^~ 里的 ^ 会被当锚点、永远匹配不上（假红/假绿都源于此）
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const startIdx = lines.findIndex((l) =>
-    new RegExp(`^\\s*location\\s+${key}\\s*\\{`).test(l.text)
+    new RegExp(`^\\s*location\\s+${escaped}\\s*\\{`).test(l.text)
   );
   if (startIdx < 0) return null;
   let depth = 0;
@@ -97,7 +110,7 @@ function bodySizeOf(serverScope) {
  * 校验一组文件内容（{name, src}）→ { problems: string[], ok: boolean }
  * 抽成纯函数是为了让 --self-test 能直接喂构造文本。
  */
-export function validate(sources) {
+export function validate(sources, extras = {}) {
   const problems = [];
   const parsed = sources.map(({ name, src }) => {
     const lines = stripComments(src);
@@ -119,6 +132,35 @@ export function validate(sources) {
     }
 
     const serverScope = serverLevel(lines);
+    // ⑧ 相对 302 不得被容器内 http 绝对化（见文件头）；只认 server 级，
+    // location 内写了不覆盖根路径 location 的继承问题排查成本更高
+    if (!/^\s*absolute_redirect\s+off\s*;/m.test(serverScope)) {
+      problems.push(
+        `${name}: server 级缺 \`absolute_redirect off\` —— 根路径 302 会跳 http 明文再被宿主 301 回 https`
+      );
+    }
+    // ⑨ actuator：info 与其余端点 403，health 保留 proxy
+    for (const key of ['= /actuator/info', '^~ /actuator/']) {
+      const body = locationBlock(lines, key);
+      if (body === null || !/return\s+403\s*;/.test(body)) {
+        problems.push(
+          `${name}: 缺 \`location ${key} { return 403; }\` —— actuator 指纹面会经网关外泄`
+        );
+      }
+    }
+    const healthBody = locationBlock(lines, '= /actuator/health');
+    if (healthBody === null || !/proxy_pass\s/.test(healthBody)) {
+      problems.push(
+        `${name}: \`location = /actuator/health\` 缺失或未 proxy_pass —— 外部探活会被误杀`
+      );
+    }
+    // ⑪ CSP 上报落点：不在 /api/v2/ 前缀下，缺 location 上报落根路径 302 全丢
+    const cspBody = locationBlock(lines, '= /api/csp-report');
+    if (cspBody === null || !/proxy_pass\s/.test(cspBody)) {
+      problems.push(
+        `${name}: \`location = /api/csp-report\` 缺失或未 proxy_pass —— CSP 违规上报全丢，观察期变盲`
+      );
+    }
     for (const h of SECURITY_HEADERS) {
       // 只认 server 级：location 内出现不算（location 的 add_header 会整组覆盖继承）
       if (!new RegExp(`add_header\\s+${h}\\s+`).test(serverScope)) {
@@ -176,6 +218,82 @@ export function validate(sources) {
     );
   }
 
+  // ⑨ 宿主 TLS 层 conf（结构不同、不进 FILES 同源比对，只钉 info 封堵）
+  if (extras.hostSrc != null) {
+    const hostLines = stripComments(extras.hostSrc);
+    const hostBody = locationBlock(hostLines, '= /actuator/info');
+    if (hostBody === null || !/return\s+403\s*;/.test(hostBody)) {
+      problems.push(
+        'host-nginx conf: 缺 `location = /actuator/info { return 403; }` —— 公网入口未封 info'
+      );
+    }
+    // ⑪ CSP 分阶段：server 级 Report-Only（其余路径观察）+ /admin/ 强制，策略串同源
+    const hostText = hostLines.map((l) => l.text).join('\n');
+    const reportOnly = hostText.match(
+      /add_header\s+Content-Security-Policy-Report-Only\s+"([^"]+)"/
+    )?.[1];
+    const adminBody = locationBlock(hostLines, '/admin/');
+    const enforced = adminBody?.match(/add_header\s+Content-Security-Policy\s+"([^"]+)"/)?.[1];
+    if (!reportOnly) {
+      problems.push(
+        'host-nginx conf: 缺 server 级 Content-Security-Policy-Report-Only —— 非 admin 路径无 CSP 观察'
+      );
+    }
+    if (!enforced) {
+      problems.push(
+        'host-nginx conf: /admin/ 缺强制 Content-Security-Policy —— admin 未进入强制阶段'
+      );
+    }
+    if (reportOnly && enforced && reportOnly !== enforced) {
+      problems.push(
+        'host-nginx conf: Report-Only 与 /admin/ 强制的 CSP 策略串不一致 —— 两处漂移，观察口径与强制口径脱节'
+      );
+    }
+    for (const [label, policy] of [
+      ['Report-Only', reportOnly],
+      ['/admin/ 强制', enforced]
+    ]) {
+      if (!policy) continue;
+      if (!policy.includes('report-uri /api/csp-report')) {
+        problems.push(
+          `host-nginx conf: ${label} CSP 缺 report-uri /api/csp-report —— 违规上报无落点`
+        );
+      }
+      if (!/script-src[^;]*https:\/\/webapi\.amap\.com/.test(policy)) {
+        problems.push(
+          `host-nginx conf: ${label} CSP script-src 未放行 webapi.amap.com —— 大屏高德地图被拦`
+        );
+      }
+      if (!/media-src[^;]*https:/.test(policy)) {
+        problems.push(`host-nginx conf: ${label} CSP 缺 media-src https: —— 外部签名录像被拦`);
+      }
+    }
+  }
+  // ⑩ trade-service 服务层不暴露 info（网关只是第二道）
+  if (extras.tradeYmlSrc != null) {
+    const m = extras.tradeYmlSrc.match(/exposure:\s*\n\s*include:\s*([^\n#]+)/);
+    if (!m) {
+      problems.push(
+        'trade application.yml: 未找到 management exposure include —— 判据失效须人工核（fail-loud）'
+      );
+    } else {
+      const included = m[1]
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (!included.includes('health')) {
+        problems.push(
+          `trade application.yml: actuator include=[${included}] 缺 health —— 探活会被误杀`
+        );
+      }
+      if (included.includes('info') || included.includes('*')) {
+        problems.push(
+          `trade application.yml: actuator include=[${included}] 含 info/* —— 服务层暴露指纹面`
+        );
+      }
+    }
+  }
+
   return { problems, ok: problems.length === 0 };
 }
 
@@ -189,17 +307,41 @@ server {
     listen 80;
     client_max_body_size 20m;
     server_tokens off;
+    absolute_redirect off;
     gzip on;
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "SAMEORIGIN" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
+    location = /api/csp-report {
+        proxy_pass http://x;
+    }
+    location = /actuator/health {
+        proxy_pass http://x;
+    }
+    location = /actuator/info {
+        return 403;
+    }
+    location ^~ /actuator/ {
+        return 403;
+    }
     location /websocket/ {
         access_log /var/log/nginx/access.log ws_noargs;
         proxy_pass http://x$uri$is_args$args;
     }
 }
 `;
+const HOST_CSP =
+  "default-src 'self'; script-src 'self' https://webapi.amap.com; " +
+  "media-src 'self' https:; report-uri /api/csp-report";
+const HOST_OK =
+  'server {\n' +
+  `    add_header Content-Security-Policy-Report-Only "${HOST_CSP}" always;\n` +
+  '    location = /actuator/info {\n        return 403;\n    }\n' +
+  '    location /admin/ {\n        proxy_pass http://x;\n' +
+  `        add_header Content-Security-Policy "${HOST_CSP}" always;\n    }\n}\n`;
+const YML_OK =
+  'management:\n  endpoints:\n    web:\n      exposure:\n        include: health,prometheus\n';
 
 function selfTest() {
   const cases = [
@@ -266,13 +408,108 @@ function selfTest() {
       desc: '文件没有 /websocket/（开发直连版）→ 不要求 ws_noargs 覆盖，仍绿',
       srcs: [BASE.replace(/    location \/websocket\/ \{[\s\S]*?\n    \}\n/, ''), BASE, BASE],
       expect: true
+    },
+    {
+      desc: '某份缺 absolute_redirect off → 红（根路径 302 跳明文）',
+      srcs: [BASE.replace('    absolute_redirect off;\n', ''), BASE, BASE],
+      expect: false
+    },
+    {
+      desc: '某份 actuator/info 改成 proxy → 红',
+      srcs: [
+        BASE.replace(
+          'location = /actuator/info {\n        return 403;',
+          'location = /actuator/info {\n        proxy_pass http://x;'
+        ),
+        BASE,
+        BASE
+      ],
+      expect: false
+    },
+    {
+      desc: '某份缺 ^~ /actuator/ 403 → 红（其余端点外泄）',
+      srcs: [
+        BASE.replace('    location ^~ /actuator/ {\n        return 403;\n    }\n', ''),
+        BASE,
+        BASE
+      ],
+      expect: false
+    },
+    {
+      desc: '某份 health 不 proxy → 红（探活误杀）',
+      srcs: [
+        BASE.replace(
+          'location = /actuator/health {\n        proxy_pass http://x;',
+          'location = /actuator/health {\n        return 403;'
+        ),
+        BASE,
+        BASE
+      ],
+      expect: false
+    },
+    {
+      desc: '宿主 conf 未封 info → 红',
+      srcs: [BASE, BASE, BASE],
+      extras: {
+        hostSrc: 'server {\n    location / { proxy_pass http://x; }\n}\n',
+        tradeYmlSrc: YML_OK
+      },
+      expect: false
+    },
+    {
+      desc: 'trade yml include 含 info → 红',
+      srcs: [BASE, BASE, BASE],
+      extras: {
+        hostSrc: HOST_OK,
+        tradeYmlSrc: YML_OK.replace('health,prometheus', 'health,info,prometheus')
+      },
+      expect: false
+    },
+    {
+      desc: 'trade yml include 缺 health → 红',
+      srcs: [BASE, BASE, BASE],
+      extras: { hostSrc: HOST_OK, tradeYmlSrc: YML_OK.replace('health,prometheus', 'prometheus') },
+      expect: false
+    },
+    {
+      desc: '某份网关缺 /api/csp-report location → 红（上报全丢）',
+      srcs: [
+        BASE.replace('    location = /api/csp-report {\n        proxy_pass http://x;\n    }\n', ''),
+        BASE,
+        BASE
+      ],
+      expect: false
+    },
+    {
+      desc: '宿主 /admin/ 强制策略与 Report-Only 漂移 → 红',
+      srcs: [BASE, BASE, BASE],
+      extras: {
+        hostSrc: HOST_OK.replace(
+          `add_header Content-Security-Policy "${HOST_CSP}"`,
+          'add_header Content-Security-Policy "default-src \'self\'"'
+        ),
+        tradeYmlSrc: YML_OK
+      },
+      expect: false
+    },
+    {
+      desc: '宿主 CSP 缺 report-uri → 红（观察变盲）',
+      srcs: [BASE, BASE, BASE],
+      extras: {
+        hostSrc: HOST_OK.replaceAll('; report-uri /api/csp-report', ''),
+        tradeYmlSrc: YML_OK
+      },
+      expect: false
     }
   ];
 
   let failed = 0;
   for (const [i, c] of cases.entries()) {
     const names = FILES.slice(0, c.srcs.length);
-    const r = validate(c.srcs.map((src, k) => ({ name: names[k], src })));
+    const r = validate(
+      c.srcs.map((src, k) => ({ name: names[k], src })),
+      c.extras ?? { hostSrc: HOST_OK, tradeYmlSrc: YML_OK }
+    );
     const pass = r.ok === c.expect;
     console.log(`${pass ? 'ok  ' : 'FAIL'} 用例 ${i + 1}：${c.desc}`);
     if (!pass) {
@@ -301,14 +538,20 @@ if (invokedDirectly) {
       name,
       src: readFileSync(join(GATEWAY_DIR, name), 'utf8')
     }));
-    const { problems, ok } = validate(sources);
+    const { problems, ok } = validate(sources, {
+      hostSrc: readFileSync(join(GATEWAY_DIR, 'host-nginx-cabinet.easygovm.com.conf'), 'utf8'),
+      tradeYmlSrc: readFileSync(
+        join(ROOT, 'services', 'trade-service', 'src', 'main', 'resources', 'application.yml'),
+        'utf8'
+      )
+    });
     const zones = sources
       .map((s) => `${s.name}=${limitZoneSet(stripComments(s.src)).length}`)
       .join(' ');
     console.log(`检查 infra/gateway/{${FILES.join(',')}}（zone 数 ${zones}）`);
     if (ok) {
       console.log(
-        '网关配置同源检查通过：server_tokens / gzip / 安全头 / body_size / ws_noargs / zone 全部一致'
+        '网关配置同源检查通过：server_tokens / gzip / 安全头 / body_size / ws_noargs / zone / absolute_redirect / actuator 封堵全部一致'
       );
     } else {
       console.error(`\n发现 ${problems.length} 处不一致：`);

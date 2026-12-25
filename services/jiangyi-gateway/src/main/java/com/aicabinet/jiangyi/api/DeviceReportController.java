@@ -9,6 +9,7 @@ import com.aicabinet.jiangyi.normalize.DoorStateNormalizer;
 import com.aicabinet.jiangyi.normalize.RecognitionNormalizer;
 import com.aicabinet.jiangyi.outbox.DeviceEventOutboxClient;
 import com.aicabinet.jiangyi.tracker.CommandTracker;
+import com.aicabinet.jiangyi.ws.DeviceWebSocketHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -53,18 +54,31 @@ public class DeviceReportController {
     private final CommandTracker commandTracker;
     private final ObjectMapper objectMapper;
     private final DeviceEventOutboxClient outboxClient;
+    /** 自动门磁刷新下行（可空：存量单测构造形态缺席时跳过，不改变回包语义）。 */
+    private final DeviceWebSocketHandler deviceWebSocketHandler;
 
     @org.springframework.beans.factory.annotation.Autowired
     public DeviceReportController(TradeInternalClient tradeInternalClient,
                                   RecognitionNormalizer recognitionNormalizer,
                                   CommandTracker commandTracker,
                                   ObjectMapper objectMapper,
-                                  DeviceEventOutboxClient outboxClient) {
+                                  DeviceEventOutboxClient outboxClient,
+                                  DeviceWebSocketHandler deviceWebSocketHandler) {
         this.tradeInternalClient = tradeInternalClient;
         this.recognitionNormalizer = recognitionNormalizer;
         this.commandTracker = commandTracker;
         this.objectMapper = objectMapper;
         this.outboxClient = outboxClient;
+        this.deviceWebSocketHandler = deviceWebSocketHandler;
+    }
+
+    DeviceReportController(TradeInternalClient tradeInternalClient,
+                           RecognitionNormalizer recognitionNormalizer,
+                           CommandTracker commandTracker,
+                           ObjectMapper objectMapper,
+                           DeviceEventOutboxClient outboxClient) {
+        this(tradeInternalClient, recognitionNormalizer, commandTracker, objectMapper,
+                outboxClient, null);
     }
 
     /** 存量单测构造形态：outbox 入队为 fire-and-forget，缺席时跳过（不改变回包语义）。 */
@@ -156,9 +170,11 @@ public class DeviceReportController {
         log.info("jiangyi device open-status deviceId={} openDoorStatus={} orderNo={}",
                 deviceId, status, orderNo);
         Boolean open = DoorStateNormalizer.normalize(status);
-        if (Boolean.TRUE.equals(open) && !isBlank(orderNo)) {
-            forwardDoorOpen(deviceId, orderNo);
-            return ok();
+        if (Boolean.TRUE.equals(open)) {
+            requestDoorMagnetRefresh(request, "device-open-status");
+            if (!isBlank(orderNo)) {
+                forwardDoorOpen(deviceId, orderNo);
+            }
         }
         return ok();
     }
@@ -187,14 +203,38 @@ public class DeviceReportController {
             return ok();
         }
         if (isBlank(orderNo)) {
+            requestDoorMagnetRefresh(request, "upload-door-state");
             log.info("jiangyi door OPEN (blank orderNo, audit only) deviceId={}", deviceId);
             return ok();
         }
+        requestDoorMagnetRefresh(request, "upload-door-state");
         forwardDoorOpen(deviceId, orderNo);
         // 登记关门 300s 兜底（识别转发后 complete；误登记由 watchdog→trade 幂等处置消化）
         commandTracker.register(CommandTracker.Kind.CLOSE, orderNo, deviceId,
                 String.valueOf(request.getAttribute(DeviceAuthInterceptor.ATTR_IDENTIFIER)));
         return ok();
+    }
+
+    /**
+     * 物理开/关门后自动刷门磁快照：下发 §4.3.2.12 getDoorState，设备经
+     * §4.2.16 getDoorInfo 回真实值落库。此前快照只靠运营手动「查询门磁」，
+     * 真实消费开门不更新 ⇒ 后台长期显示旧值（2026-12-25 实证停在 12-18）。
+     * 不拿事件推断值写快照（关门回执 yes 不可信，见 uploadOrderCloseStatus）；
+     * 下行可丢弃、失败只丢本次刷新，绝不影响开门/结算主链路。
+     */
+    private void requestDoorMagnetRefresh(HttpServletRequest request, String reason) {
+        if (deviceWebSocketHandler == null) {
+            return;
+        }
+        try {
+            String identifier = identifier(request);
+            if (identifier != null && deviceWebSocketHandler.sendDoorStateQuery(identifier)) {
+                log.info("jiangyi door-magnet auto-refresh dispatched reason={} deviceId={}",
+                        reason, device(request));
+            }
+        } catch (Exception e) {
+            log.warn("jiangyi door-magnet auto-refresh failed reason={}: {}", reason, e.getMessage());
+        }
     }
 
     private void forwardDoorOpen(String deviceId, String orderNo) {
@@ -261,6 +301,8 @@ public class DeviceReportController {
     public Map<String, Object> uploadOrderCloseStatus(HttpServletRequest request,
                                                       @RequestBody(required = false) Map<String, Object> body) {
         log.info("jiangyi order-close receipt (audit only) deviceId={} body={}", device(request), LogBodySummary.summarize(body));
+        // 回执值不可信不落快照，但可作触发器：查真实门磁回执刷新快照
+        requestDoorMagnetRefresh(request, "order-close-receipt");
         return ok();
     }
 
@@ -311,6 +353,7 @@ public class DeviceReportController {
                 return ok();
             }
             forwardDoorClosed(deviceId, sessionId);
+            requestDoorMagnetRefresh(request, "recognition-closed");
 
             // 复核闸口（V400）：classId 是 classes.txt 的行下标，重训会整体平移（台账 H-27）。
             // 未按柜机当前 classes 版本人工复核时，任何映射解析都可能「编号对、商品错」——
@@ -584,11 +627,18 @@ public class DeviceReportController {
      */
     @PostMapping("/jiangyi/api/deviceInfo/getDeviceSimInfo")
     public Map<String, Object> getDeviceSimInfo(HttpServletRequest request,
-                                                @RequestBody DeviceSimInfoRequest body) {
+                                                @RequestBody(required = false) Map<String, Object> body) {
         String deviceId = device(request);
-        Integer signal = parseSignalStrength(body.signalStrength());
+        // 宽容收 Map（同 uploadDeviceOpenStatus）：文档 signalStrength 为 String 0-4，
+        // 但固件口径不可信（铁律）——若厂商固件升级后实发数值型/多余字段，强类型 record
+        // 会整包 400 且无日志可查；Map 收下后只取 signalStrength，其余字段忽略。
+        Object raw = body == null ? null : body.get("signalStrength");
+        Integer signal = parseSignalStrength(raw == null ? null : String.valueOf(raw));
         if (signal == null) {
-            log.debug("jiangyi sim-info without signal deviceId={} body={}", deviceId, body);
+            // WARN 而非 debug：当前固件未实现本接口（2026-11-10 真机实测全史 0 次），
+            // 将来一旦有回执却解析不出，必须能在日志里看到原始值判口径，不能静默丢。
+            log.warn("jiangyi sim-info without usable signal deviceId={} signalStrength={} body={}",
+                    deviceId, raw, LogBodySummary.summarize(body));
             return ok();
         }
         try {
@@ -601,13 +651,14 @@ public class DeviceReportController {
         return ok();
     }
 
-    /** 文档 signalStrength 为 String 型 0-4；宽容解析（固件口径不可信，铁律）。 */
-    private static Integer parseSignalStrength(String raw) {
-        if (raw == null || raw.isBlank()) {
+    /** 文档 signalStrength 为 String 型 0-4；宽容解析（固件口径不可信，铁律）：数值型/字符串都收，越界丢弃。 */
+    private static Integer parseSignalStrength(Object raw) {
+        if (raw == null) {
             return null;
         }
         try {
-            int v = Integer.parseInt(raw.trim());
+            int v = raw instanceof Number n ? n.intValue()
+                    : Integer.parseInt(String.valueOf(raw).trim());
             return v >= 0 && v <= 4 ? v : null;
         } catch (NumberFormatException e) {
             return null;
@@ -723,14 +774,11 @@ public class DeviceReportController {
                              String bigModel, String BigModel) {}
     record DoubleDoorRequest(String orderNo, String doorPosition) {}
     record FaultOrderRequest(String orderNo, String errorCode, String errorMsg) {}
-    /**
-     * §4.2.15 字段照抄文档（signalStrength M 必报 0-4，String 型）。
-     * 🔴 无电源/电池字段（2026-12-24 核对 V16 文档与 DTO）：市电断供/低电量厂商不报，
-     * 电源感知只能靠运营手动停售，见 docs/ops/power-outage-runbook.md；
-     * 厂商补字段后在此加可选字段并转发 trade（DevicePowerService 已备接入点）。
-     */
-    record DeviceSimInfoRequest(String simNum, String temperature, String signalStrength,
-                                String location, String isMove) {}
+    // §4.2.15 无强类型 DTO：getDeviceSimInfo 以 Map 宽容收（signalStrength 文档为
+    // String 0-4，simNum/temperature/location/isMove 文档标注暂无法获取）。
+    // 🔴 无电源/电池字段（2026-12-24 核对 V16 文档）：市电断供/低电量厂商不报，
+    // 电源感知只能靠运营手动停售，见 docs/ops/power-outage-runbook.md；
+    // 厂商补字段后在 getDeviceSimInfo 里取可选字段并转发 trade（DevicePowerService 已备接入点）。
     /** §4.2.16 门磁：doorState/lockState ∈ open|close（文档 String 型）。 */
     record DoorInfoRequest(String doorState, String lockState) {}
     /** §4.2.17/18 网络状态：network ∈ online|offline。 */

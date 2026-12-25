@@ -144,10 +144,10 @@
                 v-if="row.deviceId"
                 type="button"
                 class="link-cell cell-ellipsis"
-                :title="row.deviceId"
+                :title="row.deviceName ? `${row.deviceName}（${row.deviceId}）` : row.deviceId"
                 @click="goDevice(row.deviceId)"
               >
-                {{ row.deviceId }}
+                {{ row.deviceName || row.deviceId }}
               </button>
               <span v-else class="muted">无</span>
             </template>
@@ -472,7 +472,8 @@
                   class="link-cell"
                   @click="goDevice(selected.deviceId)"
                 >
-                  {{ selected.deviceId }}
+                  {{ selected.deviceName || selected.deviceId }}
+                  <span v-if="selected.deviceName" class="muted">（{{ selected.deviceId }}）</span>
                 </button>
                 <span v-else class="muted">暂无</span>
               </el-descriptions-item>
@@ -1241,7 +1242,7 @@ const csvOptions: CrudCsvOptions = {
   toRows: (rows) =>
     rows.map((row) => [
       row.ticketId,
-      row.deviceId,
+      row.deviceName ? `${row.deviceName}（${row.deviceId}）` : row.deviceId,
       row.sessionId,
       row.orderId,
       displayLabel('dispute_status', row.status, '未知'),

@@ -41,13 +41,21 @@
               <text v-if="item.validityDays" class="item-coupon"
                 >领后 {{ item.validityDays }} 天有效 · {{ deviceScopeText(item.deviceScope) }}</text
               >
+              <text v-if="item.couponName && item.couponName !== item.title" class="item-coupon"
+                >兑换得「{{ item.couponName }}」</text
+              >
+              <text v-if="Number(item.perUserLimit ?? 0) > 0" class="item-coupon"
+                >每人限兑 {{ item.perUserLimit }} 份</text
+              >
               <text class="item-stock">{{
                 stockOf(item) > 0 ? `剩余 ${stockOf(item)} 份` : '已兑完'
               }}</text>
             </view>
           </view>
           <view class="item-side">
-            <text class="item-cost">{{ costOf(item) }} 积分</text>
+            <text class="item-cost">{{
+              item.pointsCost != null ? `${item.pointsCost} 积分` : '积分 —'
+            }}</text>
             <!--
               2026-12-17 按钮收敛：裸 <button class="redeem-btn">（60rpx，::after 扩热区被框架默认
               200%/scale(.5) 破坏 ⇒ 实际热区仍 60rpx 且上移）改为 app-button。

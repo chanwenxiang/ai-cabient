@@ -22,4 +22,6 @@ public class OpsDepartment {
     private String remark;
     private Instant createdAt = Instant.now();
     private Instant updatedAt = Instant.now();
+    /** 软删时刻；非空=已删除（status 同步置 INACTIVE，状态域不扩 DELETED）。 */
+    private Instant deletedAt;
 }

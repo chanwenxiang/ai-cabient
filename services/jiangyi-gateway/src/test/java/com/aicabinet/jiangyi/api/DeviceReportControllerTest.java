@@ -6,6 +6,7 @@ import com.aicabinet.jiangyi.auth.DeviceAuthInterceptor;
 import com.aicabinet.jiangyi.client.TradeInternalClient;
 import com.aicabinet.jiangyi.normalize.RecognitionNormalizer;
 import com.aicabinet.jiangyi.tracker.CommandTracker;
+import com.aicabinet.jiangyi.ws.DeviceWebSocketHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -300,6 +301,63 @@ class DeviceReportControllerTest {
 
         assertEquals(200, resp.get("status"));
         verifyNoInteractionsWithTradeAndTracker();
+    }
+
+    // ===== §4.2.15 信号强度回执（当前固件未实现，2026-11-10 真机实测；先钉我方收链） =====
+
+    @Test
+    void simInfoStringSignalForwardsToTrade() {
+        Map<String, Object> resp = controller.getDeviceSimInfo(authedRequest(),
+                Map.of("signalStrength", "3"));
+
+        assertEquals(200, resp.get("status"));
+        verify(trade).deviceSignal(DEVICE_ID, 3);
+    }
+
+    @Test
+    void simInfoNumericSignalForwardsToTrade() {
+        // 文档写 String 型，但固件口径不可信：数值型也必须收，不能整包 400
+        Map<String, Object> resp = controller.getDeviceSimInfo(authedRequest(),
+                Map.of("signalStrength", 4));
+
+        assertEquals(200, resp.get("status"));
+        verify(trade).deviceSignal(DEVICE_ID, 4);
+    }
+
+    @Test
+    void simInfoUnusableSignalReturnsOkWithoutForwarding() {
+        // 越界（疑似 CSQ 0-31 口径）/缺字段/空包：回 ok 让设备停重试，但不落库污染展示
+        assertEquals(200, controller.getDeviceSimInfo(authedRequest(),
+                Map.of("signalStrength", "25")).get("status"));
+        assertEquals(200, controller.getDeviceSimInfo(authedRequest(),
+                Map.of()).get("status"));
+        assertEquals(200, controller.getDeviceSimInfo(authedRequest(), null).get("status"));
+        verify(trade, never()).deviceSignal(anyString(), any());
+    }
+
+    /** 物理开门后自动下发门磁查询刷快照（此前只靠手动查询，快照长期停旧值）。 */
+    @Test
+    void doorOpenReportTriggersDoorMagnetRefresh() {
+        DeviceWebSocketHandler ws = Mockito.mock(DeviceWebSocketHandler.class);
+        DeviceReportController withWs = new DeviceReportController(trade,
+                new RecognitionNormalizer(trade), commandTracker, new ObjectMapper(), null, ws);
+        MockHttpServletRequest request = authedRequest();
+        request.setAttribute(DeviceAuthInterceptor.ATTR_IDENTIFIER, "IDENT-1");
+
+        withWs.uploadDoorState(request,
+                new DeviceReportController.DoorStateRequest(SESSION_ID, "success"));
+
+        verify(ws).sendDoorStateQuery("IDENT-1");
+    }
+
+    /** §4.2.16 门磁回执转发 trade 落快照。 */
+    @Test
+    void getDoorInfoForwardsToTrade() {
+        Map<String, Object> resp = controller.getDoorInfo(authedRequest(),
+                new DeviceReportController.DoorInfoRequest("close", "close"));
+
+        assertEquals(200, resp.get("status"));
+        verify(trade).deviceDoorState(DEVICE_ID, "close", "close");
     }
 
     private void verifyNoInteractionsWithTradeAndTracker() {

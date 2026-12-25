@@ -214,9 +214,21 @@
               <span v-else>{{ yuanTextZero(row.priceCents) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="成本" width="84" align="center" class-name="col-money">
+          <!-- purchaseCostCents 是每件成本、售价是每最小单位售价，列名与折合行必须标明口径 -->
+          <el-table-column
+            label="采购成本(元/件)"
+            width="150"
+            align="center"
+            class-name="col-money"
+          >
             <template #default="{ row }">
-              {{ row.purchaseCostCents != null ? `${yuanText(row.purchaseCostCents)}` : '无' }}
+              <template v-if="row.purchaseCostCents != null">
+                <div>{{ yuanText(row.purchaseCostCents) }}</div>
+                <div class="muted">
+                  {{ perUnitCostText(row.purchaseCostCents, row.packQty, row.unit) }}
+                </div>
+              </template>
+              <span v-else>无</span>
             </template>
           </el-table-column>
           <el-table-column prop="category" label="类目" min-width="88" class-name="col-text">
@@ -506,7 +518,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="成本(元)">
+            <el-form-item label="采购成本(元/件)">
               <el-input-number
                 v-model="form.costYuan"
                 :min="0"
@@ -514,6 +526,16 @@
                 :precision="2"
                 style="width: 100%"
               />
+              <div class="field-hint">
+                <template v-if="formPerUnitCostText">
+                  {{ formPerUnitCostText }}（1 件 = {{ form.packQty > 0 ? form.packQty : 1 }}
+                  {{ packUnitLabel }}）
+                </template>
+                <template v-else>
+                  按整件填写，不是每{{ packUnitLabel }}成本（1 件 =
+                  {{ form.packQty > 0 ? form.packQty : 1 }} {{ packUnitLabel }}）
+                </template>
+              </div>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -696,6 +718,7 @@ import {
   centsToYuanNumber
 } from '@/utils/display';
 import { validateImageFile } from '@/utils/upload-validate';
+import { needsPerCaseCostConfirm, perUnitCostText } from '@/utils/purchase-cost-display';
 import type {
   BarcodeLookupDto,
   FileAttachmentDto,
@@ -1031,6 +1054,12 @@ const packQtyHelp = computed(
   () =>
     `填写每件的${packUnitLabel.value}数（如 1 箱 = 24 ${packUnitLabel.value}则填 24）。采购下单/收货以「件」为单位，库存/销售以「${packUnitLabel.value}」为单位，成本自动折算为每${packUnitLabel.value}；默认 1 表示无箱规。`
 );
+/** 表单采购成本（元/件）实时折合每最小单位；未填成本时为空串，模板改显示口径提示。 */
+const formPerUnitCostText = computed(() => {
+  if (form.costYuan == null || Number.isNaN(form.costYuan)) return '';
+  const cents = yuanToCents(form.costYuan);
+  return cents == null ? '' : perUnitCostText(cents, form.packQty, packUnitLabel.value);
+});
 function packQtyCell(row: { packQty?: number; unit?: string }) {
   const p = Number(row.packQty) || 1;
   return p > 1 ? `${p} ${row.unit || '件'}/件` : '—';
@@ -1680,6 +1709,32 @@ async function saveEdit() {
     ElMessage.warning('请填写有效售价');
     return;
   }
+  const purchaseCostCents =
+    form.costYuan != null && !Number.isNaN(form.costYuan)
+      ? (yuanToCents(form.costYuan) ?? undefined)
+      : undefined;
+  // 强提醒：件装数>1 时每件成本不高于单支售价，通常是把每罐成本误填成每件成本，
+  // 会把成本低估 packQty 倍；必须经确认才保存，取消则停留在表单改数。
+  if (needsPerCaseCostConfirm({ packQty: form.packQty, purchaseCostCents, priceCents })) {
+    const pack = form.packQty > 0 ? form.packQty : 1;
+    try {
+      await ElMessageBox.confirm(
+        `件装数是 ${pack} ${packUnitLabel.value}/件，但采购成本 ${yuanText(purchaseCostCents)}/件 ` +
+          `不高于单${packUnitLabel.value}售价 ${yuanText(priceCents)}，` +
+          `${perUnitCostText(purchaseCostCents, pack, packUnitLabel.value)}。` +
+          `这通常是把「每${packUnitLabel.value}成本」误填成了「每件成本」。` +
+          `请确认填写的确实是整件采购成本，再继续保存。`,
+        '采购成本口径确认',
+        {
+          type: 'warning',
+          confirmButtonText: '确认按元/件保存',
+          cancelButtonText: '返回修改'
+        }
+      );
+    } catch {
+      return;
+    }
+  }
   saving.value = true;
   try {
     const body: UpsertSkuRequest = {
@@ -1698,10 +1753,7 @@ async function saveEdit() {
       status: form.status,
       imageUrl: form.imageUrl.trim(),
       description: form.description.trim(),
-      purchaseCostCents:
-        form.costYuan != null && !Number.isNaN(form.costYuan)
-          ? (yuanToCents(form.costYuan) ?? undefined)
-          : undefined,
+      purchaseCostCents,
       maxPriceCents:
         form.maxPriceYuan != null && !Number.isNaN(form.maxPriceYuan)
           ? (yuanToCents(form.maxPriceYuan) ?? undefined)

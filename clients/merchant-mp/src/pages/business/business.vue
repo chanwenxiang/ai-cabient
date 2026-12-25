@@ -358,7 +358,9 @@ const canViewBusiness = computed(
 provideEcharts(echarts);
 const chartsEnabled = ref(false);
 const chartMetric = ref<SalesChartMetric>('revenue');
-const chartMetricOptions = SALES_CHART_METRICS;
+// topSkus（MerchantSkuSales）无 orderCount 字段，「订单」指标恒为假 0，故本页不提供该指标；
+// SALES_CHART_METRICS 本身保留给带 orderCount 的销售报表行复用。
+const chartMetricOptions = SALES_CHART_METRICS.filter((m) => m.value !== 'orders');
 const canExport = computed(() => hasPerm(me.value, 'merchant:reports:export'));
 const exporting = ref(false);
 
@@ -573,7 +575,7 @@ const selectedCabinetName = computed(() => {
   const hit = cabinetOptions.value.find((c) => c.id === selectedDeviceId.value);
   return hit?.name || '请选择货柜';
 });
-const money = (cents = 0) => fmtMoney(cents);
+const money = (cents?: number | null) => fmtMoney(cents);
 
 function pickDefaultCabinet() {
   if (selectedDeviceId.value && cabinetOptions.value.some((c) => c.id === selectedDeviceId.value)) {

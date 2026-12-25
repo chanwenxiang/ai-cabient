@@ -142,6 +142,76 @@ class TallyLedgerServiceTest {
                 "动作=下架含历史别名（非 RESTOCK 一律按列表展示口径归下架）");
     }
 
+    @Test
+    void purchaseCompare_scopeEmpty_returnsEmptyWithoutQuerying() {
+        var rows = new TallyLedgerService(jdbc).purchaseCompare(30, List.of());
+
+        assertEquals(0, rows.size());
+        org.mockito.Mockito.verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void purchaseCompare_fullOuterJoin_warehouseManagerAttribution_andScopePushdown() {
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of());
+
+        new TallyLedgerService(jdbc).purchaseCompare(30, List.of("CAB-1", "CAB-2"));
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object[]> argsCaptor = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbc).query(sqlCaptor.capture(), any(RowMapper.class), argsCaptor.capture());
+        String sql = sqlCaptor.getValue();
+        assertTrue(sql.contains("FULL OUTER JOIN purchase p ON p.user_id = r.user_id AND p.sku_id = r.sku_id"),
+                "两侧须 FULL OUTER JOIN：只有采购或只有补货的行都不能丢");
+        assertTrue(sql.contains("t.status = 'COMPLETED' AND t.completed_at >= ?"),
+                "补货侧只算窗口内已完成任务");
+        assertTrue(sql.contains("l.applied IS TRUE"), "补货侧只算已应用行");
+        assertTrue(sql.contains("FILTER (WHERE l.line_type = 'RESTOCK')")
+                        && sql.contains("FILTER (WHERE COALESCE(l.line_type, '') <> 'RESTOCK')"),
+                "上架=RESTOCK、下架=非 RESTOCK，与理货台账同口径");
+        assertTrue(sql.contains("FROM purchase_receive_allocation a"),
+                "采购侧须来自收货 allocation");
+        assertTrue(sql.contains("GREATEST(COALESCE(a.received_qty, 0) - COALESCE(a.returned_qty, 0), 0)"),
+                "采购收货为净支数（收货-退货，逐行下限 0）");
+        assertTrue(sql.contains("LEFT JOIN LATERAL (SELECT wm.user_id FROM warehouse_manager wm")
+                        && sql.contains("ORDER BY wm.created_at ASC NULLS LAST, wm.manager_id ASC LIMIT 1"),
+                "采购按收货仓主责人（最早绑定者）归属，多负责人不得重复计数");
+        assertTrue(sql.contains("THEN '未归属'"), "仓无负责人须落未归属桶");
+        assertTrue(sql.contains("COALESCE(p.purchase_qty, 0) - COALESCE(r.restock_qty, 0)"
+                        + " + COALESCE(r.pull_off_qty, 0) AS difference_qty"),
+                "差额=采购收货-上架+下架");
+        assertTrue(sql.contains("t.device_id IN (?,?)"), "补货侧设备范围须下推");
+        assertTrue(sql.contains("btrim(a.warehouse_id) IN (SELECT btrim(d.home_warehouse_id)"
+                        + " FROM device_info d WHERE d.device_id IN (?,?))"),
+                "采购侧须经 home_warehouse_id 反推可见仓下推，不能读全平台采购量");
+        // 参数顺序：补货窗口起点、设备集、采购窗口起点、设备集（仓反推）
+        Object[] args = argsCaptor.getValue();
+        assertEquals(6, args.length);
+        assertTrue(args[0] instanceof java.sql.Timestamp && args[3] instanceof java.sql.Timestamp,
+                "两侧窗口起点均为 Timestamp");
+        assertEquals("CAB-1", args[1]);
+        assertEquals("CAB-2", args[2]);
+        assertEquals("CAB-1", args[4]);
+        assertEquals("CAB-2", args[5]);
+    }
+
+    @Test
+    void purchaseCompare_unrestrictedScope_noDeviceOrWarehousePredicate() {
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of());
+
+        new TallyLedgerService(jdbc).purchaseCompare(7, null);
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object[]> argsCaptor = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbc).query(sqlCaptor.capture(), any(RowMapper.class), argsCaptor.capture());
+        assertTrue(!sqlCaptor.getValue().contains("device_id IN"),
+                "全局范围（null）不得拼设备谓词");
+        assertTrue(!sqlCaptor.getValue().contains("home_warehouse_id"),
+                "全局范围（null）不得拼仓谓词");
+        assertEquals(2, argsCaptor.getValue().length, "全局范围只有两侧窗口起点两个参数");
+    }
+
     // PageResult 是 record，直接取 items 断言非空即可（避免引入额外断言依赖）
     private static final class PageResultAccess {
         private static void items(com.aicabinet.common.dto.PageResult<TallyRecordRowDto> result) {

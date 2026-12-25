@@ -74,6 +74,37 @@ class OpsProcurementControllerTest {
     }
 
     @Test
+    void cancelPurchaseOrder_keepsPermissionAndDelegates() throws Exception {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(11L);
+        Method method = OpsProcurementController.class.getMethod(
+                "cancelPurchaseOrder", HttpServletRequest.class, Long.class, java.util.Map.class);
+        assertEquals("ops:procurement:edit", method.getAnnotation(RequiresPermissions.class).value()[0]);
+        assertEquals("/purchase-orders/{purchaseOrderId}/cancel",
+                method.getAnnotation(org.springframework.web.bind.annotation.PostMapping.class).value()[0]);
+
+        com.aicabinet.common.dto.PurchaseOrderDto cancelled = new com.aicabinet.common.dto.PurchaseOrderDto(
+                9L, "SUP-1", null, "WH-1", null, "CANCELLED", null, 11L, null, null, null,
+                List.of(), null, null, List.of(), null, null);
+        when(procurementService.cancelPurchaseOrder(11L, 9L, "供应商缺货")).thenReturn(cancelled);
+        ApiResponse<?> response = controller.cancelPurchaseOrder(
+                request, 9L, java.util.Map.of("reason", "供应商缺货"));
+        assertEquals(0, response.code());
+        verify(procurementService).cancelPurchaseOrder(11L, 9L, "供应商缺货");
+    }
+
+    @Test
+    void cancelPurchaseOrder_missingReason_badRequest() {
+        org.springframework.web.server.ResponseStatusException ex =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> controller.cancelPurchaseOrder(request, 9L, java.util.Map.of()));
+        assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        org.mockito.Mockito.verify(procurementService, org.mockito.Mockito.never())
+                .cancelPurchaseOrder(org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
     void commercialController_noLongerOwnsSuppliers() {
         for (Method method : OpsCommercialController.class.getDeclaredMethods()) {
             GetMapping get = method.getAnnotation(GetMapping.class);

@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -87,5 +88,18 @@ class AdminDriftMonitorControllerTest {
         assertEquals(report, controller.driftReport(request, 7, "CAB-001").data());
         verify(merchantScopeService).requireDeviceFilter(OPERATOR_ID, "CAB-001");
         verify(driftMonitorService).report(7, "CAB-001");
+    }
+
+    @Test
+    void driftReport_scopedWithOutOfScopeDeviceId_forbiddenAndNeverQueriesReport() {
+        // 指名越界柜机：requireDeviceFilter 抛 403 后不得再查报表（防先查后拦/吞异常放行）。
+        doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.PERMISSION_DENIED))
+                .when(merchantScopeService).requireDeviceFilter(OPERATOR_ID, "CAB-OTHER");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> controller.driftReport(request, 7, "CAB-OTHER"));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        assertEquals(ApiMessages.PERMISSION_DENIED, ex.getReason());
+        verify(driftMonitorService, never()).report(anyInt(), any());
     }
 }

@@ -622,8 +622,11 @@ const showVideoConsent = ref(false);
 let videoConsentVersion = '';
 let videoConsentResolve: ((ok: boolean) => void) | null = null;
 
+let videoConsentRetryUsed = false;
+
 async function ensureVideoRecordingConsent(
-  prefetched?: PromiseSettledResult<{ consented: boolean; version: string }>
+  prefetched?: PromiseSettledResult<{ consented: boolean; version: string }>,
+  force = false
 ): Promise<boolean> {
   let status: { consented: boolean; version: string };
   try {
@@ -635,7 +638,7 @@ async function ensureVideoRecordingConsent(
     showError(formatError(e));
     return false;
   }
-  if (status.consented) return true;
+  if (status.consented && !force) return true;
   videoConsentVersion = status.version;
   showVideoConsent.value = true;
   return new Promise<boolean>((resolve) => {
@@ -655,6 +658,15 @@ async function onVideoConsentAccepted() {
   } finally {
     videoConsentResolve = null;
   }
+}
+
+/** 服务端门禁兜底拒绝（状态预取与建会话间版本/账号变化等）：识别后弹勾选窗自愈，不让用户对着错误码重试死循环。 */
+function isVideoConsentRequired(e: unknown): boolean {
+  const err = e as { code?: string; message?: string } | null;
+  return (
+    err?.code === 'VIDEO_CONSENT_REQUIRED' ||
+    String(err?.message || '').includes('VIDEO_CONSENT_REQUIRED')
+  );
 }
 
 function onVideoConsentDeclined() {
@@ -1670,6 +1682,29 @@ async function handleSessionOpenResult(
     }
   }
   if (await adoptOrphanSession(cabinetId, { pendingCreate })) return true;
+  // VIDEO_CONSENT_REQUIRED 自愈：强制弹勾选窗，同意落证据后只重试建会话一次。
+  if (
+    sessionResult.status === 'rejected' &&
+    isVideoConsentRequired(sessionResult.reason) &&
+    !videoConsentRetryUsed
+  ) {
+    videoConsentRetryUsed = true;
+    if (await ensureVideoRecordingConsent(undefined, true)) {
+      try {
+        const reopened = await withTimeout(
+          consumerApi.createSession(cabinetId, entryChannel.value),
+          OPEN_TIMEOUT_MS,
+          '开门请求超时，请检查网络后重试'
+        );
+        if (isAdoptableSession(reopened, cabinetId)) {
+          adoptSession(reopened);
+          return true;
+        }
+      } catch {
+        /* 重试仍失败：落下方错误卡 */
+      }
+    }
+  }
   markOpenFailed(cabinetId);
   const failReason =
     sessionResult.status === 'rejected' ? sessionResult.reason : new Error('开门失败');
@@ -1885,6 +1920,7 @@ async function startShoppingFlow(id: string, scanChannel?: string | null) {
   devicePreauthCents.value = null;
   prepAccount.value = null;
 
+  videoConsentRetryUsed = false;
   const generation = ++openFlowGeneration;
   try {
     if (!(await ensureAuthForOpen(cabinetId))) return;

@@ -192,7 +192,8 @@
               <view class="ledger-title-wrap">
                 <text class="ledger-title">{{ billPeriodLabel(b.periodMonth) }}</text>
                 <text class="ledger-sub"
-                  >{{ billStatusLabel(b.status) }} · {{ b.orderCount }} 笔</text
+                  >{{ billStatusLabel(b.status) }} · {{ b.orderCount }} 笔 · 账单
+                  {{ b.billNo }}</text
                 >
               </view>
               <text class="ledger-amount">{{ money(b.merchantCents) }}</text>
@@ -297,10 +298,9 @@ function isZeroMoneyRow(row: { grossCents?: number | null; merchantCents?: numbe
   return Number(row.grossCents || 0) === 0 && Number(row.merchantCents || 0) === 0;
 }
 
-/** 分金额展示；缺省/非法显示 ¥0.00，避免模板 NaN */
+/** 分金额展示；缺省/非法显示「暂无」，不冒充 ¥0.00 */
 function money(cents?: number | null) {
-  const n = Number(cents);
-  return fmtMoney(Number.isFinite(n) ? n : 0);
+  return fmtMoney(cents);
 }
 
 /** YYYY-MM-DD → 本地日起点时间戳，避免字符串字典序比较（M-26） */
@@ -340,8 +340,8 @@ function dayTitle(iso?: string) {
 
 function dayAvgOrder(d: MerchantDailySettlement) {
   const count = Number(d.orderCount || 0);
-  if (count <= 0) return money(0);
-  return money(Math.round(Number(d.grossCents ?? 0) / count));
+  if (count <= 0 || d.grossCents == null) return money(null);
+  return money(Math.round(Number(d.grossCents) / count));
 }
 
 function monthStartISO(d = new Date()) {

@@ -3,6 +3,13 @@ import type { AdminDynamicRow } from '@/types/admin-dynamic-row';
 import { dictLabel, dictTagType } from '@aicabinet/shared-dict';
 import { displayBizNo } from '@aicabinet/shared-uni/format';
 import { yuanText } from '@/utils/display';
+import {
+  purchaseLineSubtotalCents,
+  purchaseOrderTotalText,
+  purchaseQtyText,
+  purchaseUnitCostText
+} from '@/utils/purchase-cost-display';
+import { canCancelPurchaseOrder } from '@/utils/purchase-order-cancel';
 
 export type WarehousePurchaseOrderRow = AdminDynamicRow;
 
@@ -18,12 +25,24 @@ defineProps<{
   canReviewPurchaseRow: (row: WarehousePurchaseOrderRow) => boolean;
 }>();
 
+/** 审批节点待办归属文案：具体姓名，多人截断为「张三、李四等3人」。 */
+function approvalAssigneeText(row: WarehousePurchaseOrderRow): string {
+  const names = Array.isArray(row.approvalPendingAssigneeNames)
+    ? row.approvalPendingAssigneeNames.filter((n: unknown) => typeof n === 'string' && n.trim())
+    : [];
+  if (names.length === 1) return `（待${names[0]}处理）`;
+  if (names.length === 2) return `（待${names.join('、')}处理）`;
+  if (names.length > 2) return `（待${names.slice(0, 2).join('、')}等${names.length}人处理）`;
+  return row.approvalPendingForMe === false ? '（待他人处理）' : '';
+}
+
 const emit = defineEmits<{
   'selection-change': [rows: WarehousePurchaseOrderRow[]];
   print: [row: WarehousePurchaseOrderRow];
   'review-approve': [row: WarehousePurchaseOrderRow];
   'review-reject': [row: WarehousePurchaseOrderRow];
   receive: [row: WarehousePurchaseOrderRow];
+  cancel: [row: WarehousePurchaseOrderRow];
 }>();
 </script>
 
@@ -67,54 +86,89 @@ const emit = defineEmits<{
                   </template>
                 </el-table-column>
                 <el-table-column
-                  prop="batchNo"
                   label="批次"
                   min-width="140"
                   class-name="col-text"
                   label-class-name="col-text"
-                />
+                >
+                  <template #default="scope">{{ scope.row.batchNo || '暂无' }}</template>
+                </el-table-column>
+                <!-- 数量均为「件」，值内附最小单位换算：1 件（24 罐） -->
                 <el-table-column
-                  prop="orderedQty"
                   label="采购数"
-                  min-width="88"
+                  min-width="150"
                   align="center"
                   class-name="col-status"
                   label-class-name="col-status"
-                />
+                >
+                  <template #default="scope">
+                    {{ purchaseQtyText(scope.row.orderedQty, scope.row.packQty, scope.row.unit) }}
+                  </template>
+                </el-table-column>
                 <el-table-column
-                  prop="receivedQty"
                   label="已收数"
-                  min-width="88"
+                  min-width="150"
                   align="center"
                   class-name="col-status"
                   label-class-name="col-status"
-                />
+                >
+                  <template #default="scope">
+                    {{ purchaseQtyText(scope.row.receivedQty, scope.row.packQty, scope.row.unit) }}
+                  </template>
+                </el-table-column>
                 <el-table-column
-                  prop="returnedQty"
                   label="已退数"
-                  min-width="88"
+                  min-width="150"
                   align="center"
                   class-name="col-status"
                   label-class-name="col-status"
-                />
+                >
+                  <template #default="scope">
+                    {{ purchaseQtyText(scope.row.returnedQty, scope.row.packQty, scope.row.unit) }}
+                  </template>
+                </el-table-column>
+                <!-- unitCostCents 是每件单价（与新建采购弹窗「单价（元/件）」同口径），附折合每罐/瓶 -->
                 <el-table-column
-                  label="成本"
-                  min-width="96"
+                  label="单价（元/件）"
+                  min-width="210"
                   align="center"
                   class-name="col-money"
                   label-class-name="col-money"
                 >
-                  <template #default="scope">{{ yuanText(scope.row.unitCostCents) }}</template>
+                  <template #default="scope">
+                    {{
+                      purchaseUnitCostText(
+                        scope.row.unitCostCents,
+                        scope.row.packQty,
+                        scope.row.unit
+                      )
+                    }}
+                  </template>
                 </el-table-column>
                 <el-table-column
-                  prop="expiryDate"
+                  label="行小计（元）"
+                  min-width="110"
+                  align="center"
+                  class-name="col-money"
+                  label-class-name="col-money"
+                >
+                  <template #default="scope">
+                    {{ yuanText(purchaseLineSubtotalCents(scope.row), '暂无') }}
+                  </template>
+                </el-table-column>
+                <el-table-column
                   label="到期日期"
                   min-width="120"
                   align="center"
                   class-name="col-status"
                   label-class-name="col-status"
-                />
+                >
+                  <template #default="scope">{{ scope.row.expiryDate || '暂无' }}</template>
+                </el-table-column>
               </el-table>
+              <div class="expand-total">
+                整单合计：{{ purchaseOrderTotalText(row.lines || []) }}
+              </div>
             </div>
           </template>
         </el-table-column>
@@ -176,7 +230,7 @@ const emit = defineEmits<{
         <el-table-column
           v-if="canProcurementList"
           label="审批节点"
-          min-width="140"
+          min-width="210"
           align="center"
           class-name="col-status"
           label-class-name="col-status"
@@ -184,7 +238,9 @@ const emit = defineEmits<{
           <template #default="{ row }">
             <template v-if="row.status === 'PENDING_APPROVAL' && row.approvalCurrentNodeName">
               <span>{{ row.approvalCurrentNodeName }}</span>
-              <span v-if="row.approvalPendingForMe === false" class="muted"> （待他人处理） </span>
+              <span v-if="approvalAssigneeText(row)" class="muted">{{
+                approvalAssigneeText(row)
+              }}</span>
             </template>
             <span v-else-if="row.status === 'PENDING_APPROVAL'" class="muted">待审批</span>
             <span v-else class="muted">—</span>
@@ -193,7 +249,7 @@ const emit = defineEmits<{
         <el-table-column
           v-if="canEdit"
           label="操作"
-          min-width="220"
+          min-width="280"
           class-name="col-action"
           align="center"
           fixed="right"
@@ -228,6 +284,14 @@ const emit = defineEmits<{
               @click="emit('receive', row)"
               >采购收货</el-button
             >
+            <!-- 取消不依赖审批待办归属：提交人/运营可撤回待审批单，已批准未收货也可作废 -->
+            <el-button
+              v-if="canCancelPurchaseOrder(row.status, canEdit)"
+              link
+              type="danger"
+              @click="emit('cancel', row)"
+              >取消采购单</el-button
+            >
           </template>
         </el-table-column>
         <template #empty>
@@ -237,3 +301,11 @@ const emit = defineEmits<{
     </div>
   </div>
 </template>
+
+<style scoped>
+.expand-total {
+  padding: var(--space-2) var(--space-1) 0;
+  text-align: right;
+  font-weight: 600;
+}
+</style>

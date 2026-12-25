@@ -180,7 +180,7 @@
         />
         <view v-for="r in visibleRecords" :key="r.orderId" class="record-row">
           <view>
-            <text class="record-amount">{{ fmtMoney(r.amountCents ?? 0) }}</text>
+            <text class="record-amount">{{ fmtMoney(r.amountCents) }}</text>
             <view class="record-meta">
               <text class="record-channel">{{ channelText(r.channel) }}</text>
               <text class="record-id">{{ displayBizNo(r.orderId) }}</text>
@@ -262,12 +262,16 @@
                 >{{ refundStatusLabel(r.status)
                 }}{{ r.requestNo ? ` · ${displayBizNo(r.requestNo)}` : '' }}</text
               >
+              <text v-if="r.reason" class="refund-remark">申请原因：{{ r.reason }}</text>
               <text v-if="r.reviewRemark || r.failReason" class="refund-remark">{{
                 r.reviewRemark || r.failReason
               }}</text>
             </view>
             <view class="refund-right">
               <text class="refund-time">{{ formatRefundTime(r.createdAt) }}</text>
+              <text v-if="r.reviewedAt" class="refund-time"
+                >审核 {{ formatRefundTime(r.reviewedAt) }}</text
+              >
               <text v-if="r.refundedAt" class="refund-time done"
                 >到账 {{ formatRefundTime(r.refundedAt) }}</text
               >
@@ -346,7 +350,8 @@ const amounts = [
   { value: 20000 }
 ];
 
-const balanceYuan = ref('0.00');
+// 首载/失败显示 —，不显示假 0（与余额页/我的页同口径）
+const balanceYuan = ref('—');
 const frozenYuan = ref('¥0.00');
 /** 现有默认金额规则：无回流意图时默认 ¥20；有意图时按差额向上取整到档位（见 applyIntentDefaultAmount） */
 const DEFAULT_RECHARGE_CENTS = 2000;

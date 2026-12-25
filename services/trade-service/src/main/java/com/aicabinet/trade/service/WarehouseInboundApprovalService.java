@@ -30,6 +30,9 @@ import java.util.stream.Collectors;
  * 提交时只校验并落待审批单（bizType=WAREHOUSE_INBOUND，maker-checker 禁止自审），
  * 审批通过后才真正调用 {@link WarehouseService#inbound} / {@link WarehouseBinService#inboundToBin} 落库存；
  * 驳回或流程未走完前库存一分不动。
+ * 例外（V637 小额免审）：总成本 ≤¥200 且同提交人当日已批入库累计加本次 ≤¥500、
+ * 且每行单位成本已知时，免审自审留痕（approver=submitter + 审计）即时入库；
+ * 成本未知/超限仍走审批，防零成本与拆单绕过。金额整数分。
  */
 @Service
 public class WarehouseInboundApprovalService {
@@ -40,6 +43,13 @@ public class WarehouseInboundApprovalService {
     public static final String STATUS_PENDING = "PENDING";
     public static final String STATUS_APPROVED = "APPROVED";
     public static final String STATUS_REJECTED = "REJECTED";
+    /** 入库小额免审单笔总成本上限（分）：20000 = ¥200。配置 warehouse.inbound.auto_approve_max_cents。 */
+    public static final long AUTO_APPROVE_MAX_CENTS = 20_000L;
+    /** 入库免审单日累计上限（分，防拆单）：50000 = ¥500。配置 warehouse.inbound.auto_approve_daily_max_cents。 */
+    public static final long AUTO_APPROVE_DAILY_MAX_CENTS = 50_000L;
+    public static final String KEY_AUTO_APPROVE_MAX_CENTS = "warehouse.inbound.auto_approve_max_cents";
+    public static final String KEY_AUTO_APPROVE_DAILY_MAX_CENTS =
+            "warehouse.inbound.auto_approve_daily_max_cents";
 
     private static final Logger log = LoggerFactory.getLogger(WarehouseInboundApprovalService.class);
 
@@ -64,9 +74,106 @@ public class WarehouseInboundApprovalService {
         this.objectMapper = objectMapper;
     }
 
+    /** 小额免审成本计算（可选注入；未接线时不免审，全部走审批）。 */
+    private volatile com.aicabinet.trade.mapper.SkuCatalogMapper skuCatalogRepository;
+    private volatile SystemConfigService systemConfigService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSkuCatalogRepository(
+            com.aicabinet.trade.mapper.SkuCatalogMapper skuCatalogRepository) {
+        this.skuCatalogRepository = skuCatalogRepository;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSystemConfigService(SystemConfigService systemConfigService) {
+        this.systemConfigService = systemConfigService;
+    }
+
+    private long configThresholdCents(String key, long fallbackCents) {
+        SystemConfigService config = systemConfigService;
+        if (config == null) {
+            return fallbackCents;
+        }
+        int value = config.getInt(key, (int) Math.min(fallbackCents, Integer.MAX_VALUE));
+        return value > 0 ? value : fallbackCents;
+    }
+
+    /** 入库总成本（分）：任一 SKU 缺失/单位成本未知或非正返回 null（不免审）。 */
+    private Long inboundTotalCostCents(List<WarehouseInboundLineDto> lines) {
+        if (skuCatalogRepository == null || lines == null || lines.isEmpty()) {
+            return null;
+        }
+        long total = 0L;
+        for (WarehouseInboundLineDto line : lines) {
+            Long lineCost = skuLineCostCents(line.skuId(), line.quantity());
+            if (lineCost == null) {
+                return null;
+            }
+            total += lineCost;
+        }
+        return total;
+    }
+
+    private Long skuLineCostCents(String skuId, int quantity) {
+        if (skuCatalogRepository == null || skuId == null || quantity <= 0) {
+            return null;
+        }
+        var sku = skuCatalogRepository.findById(skuId.trim()).orElse(null);
+        if (sku == null || sku.unitCostPerPieceCents() == null
+                || sku.unitCostPerPieceCents() <= 0) {
+            return null;
+        }
+        return (long) sku.unitCostPerPieceCents() * quantity;
+    }
+
+    /** 小额免审判定：单笔 ≤¥200 且当日已批累计+本次 ≤¥500。 */
+    private boolean autoApproveEligible(Long operatorId, Long totalCostCents) {
+        if (operatorId == null || totalCostCents == null) {
+            return false;
+        }
+        if (totalCostCents > configThresholdCents(KEY_AUTO_APPROVE_MAX_CENTS, AUTO_APPROVE_MAX_CENTS)) {
+            return false;
+        }
+        java.time.ZoneId zone = java.time.ZoneId.of("Asia/Shanghai");
+        java.time.LocalDate today = java.time.LocalDate.now(zone);
+        long dailyBefore = adjustmentRepository.sumApprovedInboundCostCents(operatorId,
+                today.atStartOfDay(zone).toInstant(),
+                today.plusDays(1).atStartOfDay(zone).toInstant());
+        return dailyBefore + totalCostCents <= configThresholdCents(
+                KEY_AUTO_APPROVE_DAILY_MAX_CENTS, AUTO_APPROVE_DAILY_MAX_CENTS);
+    }
+
+    /** 免审自审落账：条件终态占位 + 按快照入库 + 审计留痕（同事务，失败整单回滚）。 */
+    private WarehouseInboundApprovalDto autoApproveInbound(Long operatorId,
+                                                           WarehouseInboundAdjustment row,
+                                                           String summary) {
+        String remark = "小额入库免审自审留痕（成本" + row.getTotalCostCents() + "分）";
+        Instant now = Instant.now();
+        int updated = adjustmentRepository.markReviewed(row.getAdjustmentId(), STATUS_APPROVED,
+                operatorId, remark, now);
+        if (updated == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "仓库入库审批单状态已变化，请刷新后重试：" + row.getDocNo());
+        }
+        applyApprovedInbound(row);
+        row.setStatus(STATUS_APPROVED);
+        row.setApproverId(operatorId);
+        row.setApprovalRemark(remark);
+        row.setFinishedAt(now);
+        if (auditService != null) {
+            auditService.appendLog(operatorId, "WAREHOUSE_INBOUND_AUTO_APPROVED", BIZ_TYPE,
+                    row.getDocNo(), summary + "；" + remark);
+        }
+        log.info("warehouse inbound auto-approved docNo={} warehouse={} costCents={}",
+                row.getDocNo(), row.getWarehouseId(), row.getTotalCostCents());
+        return toDto(row);
+    }
+
     /** 提交「其他入库」审批：只校验并落待审批单，不增加库存。 */
     @Transactional
     public WarehouseInboundApprovalDto submitManualInbound(Long operatorId, WarehouseInboundRequest request) {
+        // CONCURRENCY: 幂等由唯一索引 uq_warehouse_inbound_adjustment_request (submitter_id, request_id)
+        // 兜底（重放先查原单返回）；免审入账先 markReviewed 条件 UPDATE CAS（0 行即 409）再按快照入库。
         if (request == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "request body required");
         }
@@ -95,10 +202,16 @@ public class WarehouseInboundApprovalService {
         String docNo = "WIA" + BizIds.nextNumeric();
         WarehouseInboundAdjustment row = newAdjustment(docNo, KIND_MANUAL_INBOUND, wh, null,
                 request.requestId(), payload, summary, operatorId);
+        row.setTotalCostCents(inboundTotalCostCents(request.lines()));
         adjustmentRepository.insert(row);
+        if (autoApproveEligible(operatorId, row.getTotalCostCents())) {
+            return autoApproveInbound(operatorId, row,
+                    summary + "；明细=" + describeLines(request.lines()));
+        }
         String title = "仓库其他入库审批单 " + docNo + "（仓库 " + wh + "，共 " + request.lines().size()
                 + " 行，合计 " + totalQty + "）";
-        approvalWorkflowService.startRequired(BIZ_TYPE, docNo, operatorId, title);
+        approvalWorkflowService.startRequired(BIZ_TYPE, docNo, operatorId, title,
+                row.getTotalCostCents());
         if (auditService != null) {
             auditService.appendLog(operatorId, "WAREHOUSE_INBOUND_REQUEST", BIZ_TYPE, docNo,
                     summary + "；明细=" + describeLines(request.lines()));
@@ -151,6 +264,7 @@ public class WarehouseInboundApprovalService {
             String docNo = "WIA" + BizIds.nextNumeric();
             WarehouseInboundAdjustment candidate = newAdjustment(docNo, KIND_BIN_INBOUND, wh, binCode,
                     requestId, payload, summary, operatorId);
+            candidate.setTotalCostCents(skuLineCostCents(skuId, request.quantity()));
             int inserted = adjustmentRepository.insertBinPendingIgnoreConflict(candidate);
             if (inserted > 0) {
                 row = candidate;
@@ -176,10 +290,14 @@ public class WarehouseInboundApprovalService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "相同货位入库申请正在处理，请稍后刷新重试");
         }
+        if (autoApproveEligible(operatorId, row.getTotalCostCents())) {
+            return autoApproveInbound(operatorId, row, summary);
+        }
         String docNo = row.getDocNo();
         String title = "货位入库审批单 " + docNo + "（仓库 " + wh + " 货位 " + binCode + "，SKU " + skuId
                 + " × " + request.quantity() + "）";
-        approvalWorkflowService.startRequired(BIZ_TYPE, docNo, operatorId, title);
+        approvalWorkflowService.startRequired(BIZ_TYPE, docNo, operatorId, title,
+                row.getTotalCostCents());
         if (auditService != null) {
             auditService.appendLog(operatorId, "WAREHOUSE_BIN_INBOUND_REQUEST", BIZ_TYPE, docNo, summary);
         }
@@ -223,6 +341,13 @@ public class WarehouseInboundApprovalService {
      */
     @Transactional
     public WarehouseInboundApprovalDto review(Long operatorId, String docNo, boolean approve, String remark) {
+        return review(operatorId, docNo, approve, remark, false);
+    }
+
+    /** selfReviewConfirmed 透传审批流自审确认通道（超管提交人二次确认后自审，记审计）。 */
+    @Transactional
+    public WarehouseInboundApprovalDto review(Long operatorId, String docNo, boolean approve, String remark,
+                                              boolean selfReviewConfirmed) {
         if (docNo == null || docNo.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批单号必填");
         }
@@ -234,7 +359,8 @@ public class WarehouseInboundApprovalService {
         String trimmedRemark = trimToNull(remark);
         Instant now = Instant.now();
         if (approve) {
-            approvalWorkflowService.completeApproved(operatorId, BIZ_TYPE, id, trimmedRemark);
+            approvalWorkflowService.completeApproved(operatorId, BIZ_TYPE, id, trimmedRemark,
+                    selfReviewConfirmed);
             if (!approvalWorkflowService.isInstanceApproved(BIZ_TYPE, id)) {
                 log.info("warehouse inbound approval still pending multi-node docNo={}", id);
                 return toDto(row);
@@ -258,7 +384,16 @@ public class WarehouseInboundApprovalService {
             log.info("warehouse inbound approval approved docNo={} kind={} warehouse={} operator={}",
                     id, row.getKind(), row.getWarehouseId(), operatorId);
         } else {
-            approvalWorkflowService.completeRejected(operatorId, BIZ_TYPE, id, trimmedRemark);
+            approvalWorkflowService.completeRejected(operatorId, BIZ_TYPE, id, trimmedRemark,
+                    selfReviewConfirmed);
+            // completeRejected 对无 PENDING 实例静默返回：实例未真 REJECTED 时不落
+            // 入库单终态，防单据与审批实例分叉（2026-12-25 审查）。
+            String instanceStatus = approvalWorkflowService.instanceStatus(BIZ_TYPE, id)
+                    .orElse(null);
+            if (!STATUS_REJECTED.equals(instanceStatus)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "审批实例状态为 " + instanceStatus + "，入库单未驳回：" + id);
+            }
             int updated = adjustmentRepository.markReviewed(row.getAdjustmentId(), STATUS_REJECTED,
                     operatorId, trimmedRemark, now);
             if (updated == 0) {

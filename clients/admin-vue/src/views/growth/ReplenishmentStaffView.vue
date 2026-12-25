@@ -27,7 +27,38 @@
     <el-tabs v-model="activeTab" class="status-tabs">
       <el-tab-pane label="补货员效率" name="staff" />
       <el-tab-pane label="理货记录" name="tally" />
+      <el-tab-pane label="采购对比" name="purchase" />
     </el-tabs>
+
+    <!-- 服务端整表导出（与下方各 tab 的页内 CSV 不同：按系统实际字段出全量明细/汇总，不受分页与勾选影响） -->
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent>
+      <el-form-item label="导出区间">
+        <el-date-picker
+          v-model="exportRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          clearable
+        />
+      </el-form-item>
+      <el-form-item class="filter-item-actions">
+        <el-button
+          v-hasPermi="['ops:replenishment:export']"
+          :loading="exportingReplenishment"
+          :disabled="exportingSales"
+          @click="exportReplenishmentDetail"
+          >导出补货记录明细</el-button
+        >
+        <el-button
+          v-hasPermi="['ops:replenishment:export']"
+          :loading="exportingSales"
+          :disabled="exportingReplenishment"
+          @click="exportSalesSummary"
+          >导出销售汇总</el-button
+        >
+      </el-form-item>
+    </el-form>
 
     <template v-if="activeTab === 'staff'">
       <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
@@ -128,7 +159,7 @@
       </CrudTable>
     </template>
 
-    <template v-else>
+    <template v-else-if="activeTab === 'tally'">
       <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchTally">
         <el-form-item label="设备" class="filter-item-grow">
           <el-input
@@ -143,7 +174,7 @@
           <el-input
             v-model="tallyOperator"
             clearable
-            placeholder="留空=全部"
+            placeholder="数字工号，留空=全部"
             @keyup.enter="searchTally"
             @clear="searchTally"
           />
@@ -186,10 +217,8 @@
           </template>
         </el-table-column>
         <el-table-column prop="deviceId" label="设备" min-width="130" class-name="col-text" />
-        <el-table-column label="操作员" min-width="110" class-name="col-text">
-          <template #default="{ row }">{{
-            row.operatorName || row.operatorUserId || '暂无'
-          }}</template>
+        <el-table-column label="操作员" min-width="150" class-name="col-text">
+          <template #default="{ row }">{{ operatorLabel(row) }}</template>
         </el-table-column>
         <el-table-column label="动作" width="100" align="center" class-name="col-status">
           <template #default="{ row }">
@@ -226,18 +255,89 @@
         </el-table-column>
       </CrudTable>
     </template>
+
+    <template v-else>
+      <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchCompare">
+        <el-form-item label="时间窗">
+          <el-radio-group v-model="compareDays" @change="searchCompare">
+            <el-radio-button :value="1">今天</el-radio-button>
+            <el-radio-button :value="7">近 7 天</el-radio-button>
+            <el-radio-button :value="30">近 30 天</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item class="filter-item-actions">
+          <el-button type="primary" @click="searchCompare">查询</el-button>
+          <el-button @click="resetCompare">重置</el-button>
+        </el-form-item>
+      </el-form>
+
+      <p class="compare-note">
+        口径：采购收货为窗口内收货净支数（收货−退货），按收货仓主责人归属，仓无负责人落「未归属」；
+        上架/下架为已完成且已应用的补货支数。差额 = 采购收货 − 上架 + 下架；
+        负数多为消耗窗口前库存，不直接等同损耗。
+      </p>
+
+      <!-- row-key 由 useCrudTable 的 rowKey 函数提供（补货员×SKU 复合键，prop 只收字符串字段名） -->
+      <CrudTable
+        :table="compareCrud"
+        selectable
+        :csv="compareCsvOptions"
+        empty-text="时间窗内无采购或补货数据"
+      >
+        <el-table-column label="补货员" min-width="120" class-name="col-text">
+          <template #default="{ row }">{{ row.userName || '暂无' }}</template>
+        </el-table-column>
+        <el-table-column label="工号" width="110" class-name="col-text">
+          <template #default="{ row }">{{ row.userId != null ? row.userId : '—' }}</template>
+        </el-table-column>
+        <el-table-column label="SKU" min-width="180" class-name="col-text">
+          <template #default="{ row }">{{ skuLabel(row) }}</template>
+        </el-table-column>
+        <el-table-column
+          prop="purchaseReceivedQty"
+          label="采购收货"
+          width="100"
+          align="center"
+          class-name="col-status"
+          label-class-name="col-status"
+        />
+        <el-table-column
+          prop="restockQty"
+          label="补货上架"
+          width="100"
+          align="center"
+          class-name="col-status"
+          label-class-name="col-status"
+        />
+        <el-table-column
+          prop="pullOffQty"
+          label="下架"
+          width="80"
+          align="center"
+          class-name="col-status"
+          label-class-name="col-status"
+        />
+        <el-table-column label="差额" width="90" align="center" class-name="col-status">
+          <template #default="{ row }">
+            <span :class="{ 'cell-warn': row.differenceQty < 0 }">{{ row.differenceQty }}</span>
+          </template>
+        </el-table-column>
+      </CrudTable>
+    </template>
   </el-card>
 </template>
 
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { api } from '@/api/client';
+import { ElMessage } from 'element-plus';
+import { api, downloadAuthFile } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import HelpTip from '@/components/HelpTip.vue';
 import CrudTable, { type CrudCsvOptions } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
+import { csvFileName } from '@/utils/csv';
 
 type StaffRow = {
   userId: number;
@@ -253,7 +353,64 @@ type StaffRow = {
 
 const days = ref(30);
 const keyword = ref('');
-const activeTab = ref<'staff' | 'tally'>('staff');
+const activeTab = ref<'staff' | 'tally' | 'purchase'>('staff');
+
+// ── 服务端导出：补货记录明细 / 销售汇总 ─────────────────────────
+// 时间筛选独立于各 tab 的 days 时间窗：导出是整表口径，用明确起止日期避免「近 N 天」边界歧义。
+// 路径与参数对齐后端实际：replenishment-records/export、sales-summary/export，query 为 fromDate/toDate。
+function localDateStr(offsetDays: number) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+// 默认近 30 天（含今天，与销售报表 30d 预设口径一致）
+const exportRange = ref<[string, string] | null>([localDateStr(-29), localDateStr(0)]);
+const exportingReplenishment = ref(false);
+const exportingSales = ref(false);
+
+function exportQuery(): URLSearchParams | null {
+  const [fromDate, toDate] = exportRange.value ?? [];
+  if (!fromDate || !toDate) {
+    ElMessage.warning('请先选择导出时间区间');
+    return null;
+  }
+  if (fromDate > toDate) {
+    ElMessage.warning('开始日期不能晚于结束日期');
+    return null;
+  }
+  return new URLSearchParams({ fromDate, toDate });
+}
+
+async function exportReplenishmentDetail() {
+  const q = exportQuery();
+  if (!q || exportingReplenishment.value) return;
+  exportingReplenishment.value = true;
+  try {
+    await downloadAuthFile(
+      AdminEndpoints.replenishmentRecordsExport(q),
+      csvFileName('补货记录明细')
+    );
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '导出失败');
+  } finally {
+    exportingReplenishment.value = false;
+  }
+}
+
+async function exportSalesSummary() {
+  const q = exportQuery();
+  if (!q || exportingSales.value) return;
+  exportingSales.value = true;
+  try {
+    await downloadAuthFile(AdminEndpoints.salesSummaryExport(q), csvFileName('销售汇总'));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '导出失败');
+  } finally {
+    exportingSales.value = false;
+  }
+}
 
 // ── C2 理货记录台账 ────────────────────────────────────────────
 type TallyRow = {
@@ -321,9 +478,58 @@ function formatTallyTime(v?: string) {
   return formatDateTimeMinute(v);
 }
 
-// 首次切到台账 tab 时拉取（避免进页即多一次查询）
+/** 操作员展示：姓名（工号userId）；无姓名只显工号，两者皆无显 empty（表格「暂无」/ CSV 空）。 */
+function operatorLabel(row: TallyRow, empty = '暂无') {
+  if (row.operatorName && row.operatorUserId != null)
+    return `${row.operatorName}（工号${row.operatorUserId}）`;
+  if (row.operatorName) return row.operatorName;
+  if (row.operatorUserId != null) return `工号${row.operatorUserId}`;
+  return empty;
+}
+
+// ── 采购对比 ───────────────────────────────────────────────────
+type PurchaseCompareRow = {
+  userId?: number | null;
+  userName?: string;
+  skuId: string;
+  skuName?: string;
+  purchaseReceivedQty: number;
+  restockQty: number;
+  pullOffQty: number;
+  differenceQty: number;
+};
+const compareDays = ref(30);
+
+const compareCrud = useCrudTable<PurchaseCompareRow>({
+  // 行主键=补货员×SKU；未归属桶 userId 为 null，用固定占位避免与真实工号撞 key
+  rowKey: (r) => `${r.userId ?? 'unassigned'}:${r.skuId}`,
+  autoLoad: false, // 首次切到对比 tab 时再拉
+  fetchPage: async (params) => {
+    const list = await api.request<PurchaseCompareRow[]>(
+      AdminEndpoints.replenishmentPurchaseCompare(compareDays.value)
+    );
+    const start = params.page * params.size;
+    return { items: list.slice(start, start + params.size), total: list.length };
+  }
+});
+
+function searchCompare() {
+  void compareCrud.search();
+}
+
+function resetCompare() {
+  compareDays.value = 30;
+  searchCompare();
+}
+
+function skuLabel(row: PurchaseCompareRow) {
+  return row.skuName && row.skuName !== row.skuId ? `${row.skuName}（${row.skuId}）` : row.skuId;
+}
+
+// 首次切到台账/对比 tab 时拉取（避免进页即多一次查询）
 watch(activeTab, (tab) => {
   if (tab === 'tally' && !tallyCrud.hydrated) void tallyCrud.load();
+  if (tab === 'purchase' && !compareCrud.hydrated) void compareCrud.load();
 });
 
 /** 关键词为纯前端过滤（接口无该参数）：原 displayList 计算属性前移到取数处，切片前先过滤保证分页计数一致 */
@@ -382,12 +588,29 @@ const tallyCsvOptions: CrudCsvOptions = {
     rows.map((r) => [
       formatTallyTime(r.completedAt),
       r.deviceId,
-      r.operatorName || (r.operatorUserId != null ? String(r.operatorUserId) : ''),
+      operatorLabel(r, ''),
       r.lineType === 'RESTOCK' ? '上架' : '下架',
       r.skuName || r.skuId,
       signedQuantity(r),
       r.applied ? '是' : '否',
       String(r.taskId)
+    ])
+};
+
+/** 采购对比导出：列顺序与表头一致，未归属桶工号留空 */
+const compareCsvOptions: CrudCsvOptions = {
+  filePrefix: '采购对比',
+  exportPerm: 'ops:replenishment:export',
+  headers: ['补货员', '工号', 'SKU', '采购收货', '补货上架', '下架', '差额'],
+  toRows: (rows) =>
+    rows.map((r) => [
+      r.userName || '',
+      r.userId != null ? r.userId : '',
+      skuLabel(r),
+      r.purchaseReceivedQty,
+      r.restockQty,
+      r.pullOffQty,
+      r.differenceQty
     ])
 };
 
@@ -412,5 +635,11 @@ function pct(v?: number) {
 }
 .qty-pull-off {
   color: var(--el-color-danger);
+}
+.compare-note {
+  margin: 0 0 var(--space-3);
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.6;
 }
 </style>

@@ -37,7 +37,7 @@
              仅深链 ?deviceId= 筛选时出现，「清除」为文字按钮；非筛选态零显示。 -->
         <view v-if="filterDeviceId" class="filter-row">
           <text class="filter-tip">
-            当前筛选：{{ filterDeviceId }}
+            当前筛选：{{ deviceName(filterDeviceId) }}
             <text v-if="filterDeviceId === preferredId">（常驻柜）</text>
           </text>
           <view

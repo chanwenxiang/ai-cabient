@@ -33,7 +33,7 @@
             <view class="meta-row">
               <text class="meta-label">积分倍率</text>
               <text class="meta-value">{{
-                summary ? `¥1 = ${summary.pointsRate ?? 1} 积分` : '—'
+                summary?.pointsRate != null ? `¥1 = ${summary.pointsRate} 积分` : '—'
               }}</text>
             </view>
             <view v-if="summary && (summary.nextLevelPointsGap ?? 0) > 0" class="meta-row">
@@ -81,13 +81,14 @@
             <view v-for="l in logs" :key="l.id" class="log-row">
               <view class="log-main">
                 <text class="log-title">{{ l.description || logTypeText(l.pointsType) }}</text>
+                <text v-if="l.description" class="log-time">{{ logTypeText(l.pointsType) }}</text>
                 <text class="log-time">{{ formatTime(l.createdAt) }}</text>
                 <text v-if="l.expireAt && logPoints(l) > 0" class="log-expire"
                   >有效至 {{ formatTime(l.expireAt) }}</text
                 >
               </view>
               <text class="log-points" :class="logPoints(l) >= 0 ? 'income' : 'outcome'">{{
-                logPoints(l) >= 0 ? `+${logPoints(l)}` : logPoints(l)
+                l.points == null ? '—' : logPoints(l) >= 0 ? `+${logPoints(l)}` : logPoints(l)
               }}</text>
             </view>
             <!-- 接口一次性返回上限 100 条、无游标分页，超限旧记录不可见须显式说明（审计 M5） -->

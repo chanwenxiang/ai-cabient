@@ -25,6 +25,9 @@ export type DeviceAssetForm = DeviceLifecycleAsset & {
   longitude: number | undefined;
   address: string;
   deployedAt: string | undefined;
+  /** 柜级告警联系人/电话；空=未设置（回退商户级），清空后保存回传空串清除 */
+  alertContactName: string;
+  alertContactPhone: string;
 };
 
 export type UseDeviceAssetDeps = {
@@ -56,6 +59,8 @@ export function useDeviceAsset(deps: UseDeviceAssetDeps) {
     longitude: undefined,
     address: '',
     deployedAt: undefined,
+    alertContactName: '',
+    alertContactPhone: '',
     lifecycleRemark: '',
     merchantId: ''
   });
@@ -86,6 +91,14 @@ export function useDeviceAsset(deps: UseDeviceAssetDeps) {
     asset.deployedAt = row.deployedAt;
     asset.lifecycleRemark = row.lifecycleRemark || '';
     asset.merchantId = row.merchantId || '';
+    // 柜级告警联系人：后端同期加字段，生成类型（AdminDeviceDto）尚未包含，先 cast 读取
+    //（同 preauthTier 先例）；只回显柜级值，空时输入框显示占位，不回填商户级。
+    const alertContact = row as {
+      alertContactName?: string | null;
+      alertContactPhone?: string | null;
+    };
+    asset.alertContactName = alertContact.alertContactName || '';
+    asset.alertContactPhone = alertContact.alertContactPhone || '';
   }
 
   async function loadWarehouses() {
@@ -155,7 +168,10 @@ export function useDeviceAsset(deps: UseDeviceAssetDeps) {
           latitude: asset.latitude ?? null,
           longitude: asset.longitude ?? null,
           address: asset.address ?? null,
-          lifecycleRemark: asset.lifecycleRemark ?? null
+          lifecycleRemark: asset.lifecycleRemark ?? null,
+          // 柜级告警联系人：`?? null` 保留清空后的空串（=清除柜级值、回退商户级），同 assetOwner
+          alertContactName: asset.alertContactName ?? null,
+          alertContactPhone: asset.alertContactPhone ?? null
         }
       );
       fillAsset(row);

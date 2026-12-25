@@ -46,4 +46,30 @@ public interface ApprovalInstanceMapper extends BaseTradeMapper<ApprovalInstance
         return selectCount(Wrappers.<ApprovalInstance>lambdaQuery()
                 .eq(ApprovalInstance::getDefId, defId));
     }
+
+    /** 改定义在途警告：在途（PENDING）实例数。 */
+    default long countPendingByDefId(Long defId) {
+        Long c = selectCount(Wrappers.<ApprovalInstance>lambdaQuery()
+                .eq(ApprovalInstance::getDefId, defId)
+                .eq(ApprovalInstance::getStatus, "PENDING"));
+        return c == null ? 0L : c;
+    }
+
+    /**
+     * 日累计防拆单：同类型同提交人、since 起、未驳回/未取消实例的已登记金额（分）合计。
+     * excludeBizId 排除本单自身（重提重启时旧实例金额不重复计入）。
+     */
+    default long sumAmountCentsBySubmitterSince(String bizType, Long submitterId,
+                                                java.time.Instant since, String excludeBizId) {
+        return selectList(Wrappers.<ApprovalInstance>lambdaQuery()
+                .eq(ApprovalInstance::getBizType, bizType)
+                .eq(ApprovalInstance::getSubmitterId, submitterId)
+                .ge(ApprovalInstance::getCreatedAt, since)
+                .notIn(ApprovalInstance::getStatus, List.of("REJECTED", "CANCELLED"))
+                .ne(excludeBizId != null, ApprovalInstance::getBizId, excludeBizId)
+                .isNotNull(ApprovalInstance::getAmountCents))
+                .stream()
+                .mapToLong(i -> i.getAmountCents() == null ? 0L : i.getAmountCents())
+                .sum();
+    }
 }

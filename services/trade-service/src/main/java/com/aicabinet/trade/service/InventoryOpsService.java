@@ -54,6 +54,26 @@ public class InventoryOpsService {
     private final InventoryMovementMapper movementRepository;
     /** 2026-12-23 混合模式：盘点盘盈走调整单 + 审批，不即时加可售库存。 */
     private final InventoryAdjustmentService inventoryAdjustmentService;
+    /** V637 仓库报损超阈值待审批单落表（可选注入；未接线时超阈值 fail-closed 拒绝即时扣减）。 */
+    private volatile com.aicabinet.trade.mapper.InventoryAdjustmentMapper adjustmentRepository;
+    private volatile ApprovalWorkflowService approvalWorkflowService;
+    private volatile AdminAuditService auditService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAdjustmentRepository(
+            com.aicabinet.trade.mapper.InventoryAdjustmentMapper adjustmentRepository) {
+        this.adjustmentRepository = adjustmentRepository;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setApprovalWorkflowService(ApprovalWorkflowService approvalWorkflowService) {
+        this.approvalWorkflowService = approvalWorkflowService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditService(AdminAuditService auditService) {
+        this.auditService = auditService;
+    }
 
     public InventoryOpsService(InventoryLotService lotService,
                                DeviceValidationService deviceValidationService,
@@ -116,6 +136,9 @@ public class InventoryOpsService {
             merchantScopeService.requireDeviceAccess(operatorId, request.deviceId());
             return runWithDeviceInventoryLock(request.deviceId(), () -> doWriteOff(operatorId, request));
         }
+        // 仓库侧同理：warehouseId 在 body，须过仓库数据范围闸（2026-12-25 审查补齐，
+        // 此前仅靠控制器权限码，范围账号可报损全平台任意仓）。
+        merchantScopeService.requireWarehouseAccess(operatorId, request.warehouseId());
         return doWarehouseWriteOff(operatorId, request);
     }
 
@@ -135,11 +158,30 @@ public class InventoryOpsService {
         if (!WRITE_OFF_REASONS.contains(reason)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid write-off reason");
         }
-        // M-1：目录采购成本为每件价，报损数量按支 ⇒ 必须先折成每支成本再乘数量
-        Integer unitCost = skuCatalogRepository.findById(skuId)
-                .map(SkuCatalog::unitCostPerPieceCents)
-                .orElse(null);
-        int costCents = unitCost != null ? unitCost * request.quantity() : 0;
+        if (request.quantity() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "报损数量必须大于 0");
+        }
+        if (request.claimAmountCents() != null && request.claimAmountCents() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "claimAmountCents must be >= 0");
+        }
+        // M-1：目录采购成本为每件价，报损数量按支 ⇒ 必须先折成每支成本再乘数量。
+        // 无采购成本时按售价估算兜底（与设备侧同口径，防零成本绕过分级阈值）。
+        SkuCatalog sku = skuCatalogRepository.findById(skuId).orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "sku not found"));
+        Integer unitCost = sku.unitCostPerPieceCents();
+        int effectiveUnitCostCents = unitCost != null ? unitCost : Math.max(0, sku.getPriceCents());
+        long totalCostCents = (long) effectiveUnitCostCents * request.quantity();
+        int costCents = (int) Math.min(totalCostCents, Integer.MAX_VALUE);
+        String category = isNotBlank(request.reasonCategory())
+                ? request.reasonCategory() : WriteOffReasonCategory.infer(reason);
+        // V637 对齐设备侧分级审批：超单笔/单日阈值先落待审批单（库存不动），批准后才扣减。
+        long dailyBeforeCents = inventoryAdjustmentService.dailyLossCostCents(
+                operatorId, java.time.Instant.now());
+        if (inventoryAdjustmentService.warehouseLossNeedsApproval(
+                totalCostCents, dailyBeforeCents, reason, category, request.batchNo())) {
+            return submitWarehouseWriteOffApproval(operatorId, request, warehouseId, skuId,
+                    reason, category, effectiveUnitCostCents, totalCostCents, dailyBeforeCents);
+        }
 
         String refId = BizIds.nextNumeric();
         // 扣减仓库库存（内部已防负库存），并留流水 refType=WRITE_OFF 便于追溯
@@ -169,6 +211,62 @@ public class InventoryOpsService {
         return toDto(entry);
     }
 
+    /** 仓库报损超阈值：落 inventory_adjustment 待审批单 + 发起同设备侧审批流，库存不动。 */
+    private WriteOffDto submitWarehouseWriteOffApproval(Long operatorId, WriteOffRequest request,
+                                                        String warehouseId, String skuId,
+                                                        String reason, String category,
+                                                        int effectiveUnitCostCents,
+                                                        long totalCostCents, long dailyBeforeCents) {
+        if (adjustmentRepository == null || approvalWorkflowService == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "仓库报损成本 " + totalCostCents + " 分超分级阈值，须审批后落账（审批通道未接线）");
+        }
+        String docNo = "IL" + BizIds.nextNumeric();
+        com.aicabinet.trade.domain.InventoryAdjustment row =
+                new com.aicabinet.trade.domain.InventoryAdjustment();
+        row.setDocNo(docNo);
+        row.setWarehouseId(warehouseId);
+        row.setBinId(request.binId());
+        row.setSkuId(skuId);
+        row.setQuantityBefore(request.quantity());
+        row.setCountedQuantity(0);
+        row.setDelta(-request.quantity());
+        row.setSource(InventoryAdjustmentService.SOURCE_WAREHOUSE_WRITE_OFF);
+        row.setStatus(InventoryAdjustmentService.STATUS_PENDING);
+        row.setReason("仓库报损 " + reason + " ×" + request.quantity()
+                + "（仓库 " + warehouseId + "）");
+        row.setCostCents(effectiveUnitCostCents);
+        row.setBatchNo(blankToNull(request.batchNo()));
+        row.setResponsibleParty(InventoryAdjustmentService.requireResponsibleParty(
+                request.responsibleParty()));
+        row.setReasonCategory(category);
+        row.setWriteOffReason(reason);
+        row.setClaimNo(blankToNull(request.claimNo()));
+        row.setClaimAmountCents(request.claimAmountCents());
+        row.setSubmitterId(operatorId);
+        row.setCreatedAt(java.time.Instant.now());
+        adjustmentRepository.insert(row);
+        String title = "仓库报损审批 " + docNo + "（仓库 " + warehouseId + "，SKU " + skuId
+                + " ×" + request.quantity() + "，成本 " + totalCostCents + " 分，责任方 "
+                + row.getResponsibleParty() + "）";
+        approvalWorkflowService.startRequired(
+                InventoryAdjustmentService.LOSS_BIZ_TYPE, docNo, operatorId, title,
+                totalCostCents);
+        if (auditService != null) {
+            auditService.appendLog(operatorId, "INVENTORY_LOSS_REQUEST",
+                    InventoryAdjustmentService.LOSS_BIZ_TYPE, docNo,
+                    "warehouse=" + warehouseId + "；sku=" + skuId + "；数量=" + request.quantity()
+                            + "；成本分=" + totalCostCents + "；单日累计前分=" + dailyBeforeCents
+                            + "；责任方=" + row.getResponsibleParty() + "；超阈值待审批");
+        }
+        return new WriteOffDto(null, null, warehouseId, request.binId(), skuId,
+                request.batchNo(), request.quantity(), reason, category,
+                row.getResponsibleParty(), blankToNull(request.claimNo()),
+                request.claimAmountCents(),
+                (int) Math.min(totalCostCents, Integer.MAX_VALUE), operatorId,
+                java.time.Instant.now(), docNo);
+    }
+
     private static boolean isNotBlank(String s) {
         return s != null && !s.isBlank();
     }
@@ -184,8 +282,8 @@ public class InventoryOpsService {
         if (request.claimAmountCents() != null && request.claimAmountCents() < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "claimAmountCents must be >= 0");
         }
-        // V600 分级审批：单笔成本>20000 分或同操作人单日累计>50000 分先落盘亏单待审批
-        // （库存不动，pendingApprovalDocNo 回传）；阈值内即时核销并写报损台账。
+        // 分级审批（V637 原因分级）：放宽档单笔>¥500/单日>¥2000、严档单笔>¥200/单日>¥500
+        // 先落盘亏单待审批（库存不动，pendingApprovalDocNo 回传）；阈值内即时核销并写报损台账。
         String category = isNotBlank(request.reasonCategory())
                 ? request.reasonCategory() : WriteOffReasonCategory.infer(reason);
         var loss = inventoryAdjustmentService.requestLossQuantity(
@@ -395,7 +493,8 @@ public class InventoryOpsService {
                     java.util.List.of(new InventoryAdjustmentService.GainLine(
                             request.skuId(), request.countedQuantity(), current,
                             request.productionDate(), request.expiryDate()))); 
-            String docNo = gain == null ? null : gain.docNo();
+            // 小额盘盈免审已即时入账：不回传待审批单号，前端按已生效处理
+            String docNo = gain == null || gain.autoApproved() ? null : gain.docNo();
             return new StocktakeOutcome(inventoryRepository.findById(id).orElse(inv), docNo);
         }
         // V600：盘点盘亏责任方必填 + 分级审批（超阈值待审批库存不动，docNo 回传前端）

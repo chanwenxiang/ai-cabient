@@ -7,7 +7,12 @@
         <view class="summary-main">
           <text class="summary-label">可用余额</text>
           <text class="summary-value">{{ balanceYuan }}</text>
-          <text v-if="frozenYuan !== '¥0.00'" class="summary-sub">冻结 {{ frozenYuan }}</text>
+          <text v-if="frozenYuan !== '¥0.00'" class="summary-sub"
+            >冻结 {{ frozenYuan }}
+            <template v-if="totalCents != null">
+              · 总余额 {{ fmtMoney(totalCents) }}</template
+            ></text
+          >
           <text v-if="accountLoadFailed" class="summary-sub warn">余额刷新失败，请下拉重试</text>
         </view>
         <text class="summary-link app-link-chevron">{{
@@ -38,6 +43,7 @@
           <view v-for="item in transactions" :key="item.transactionId" class="log-row">
             <view class="log-main">
               <text class="log-title">{{ transactionLabel(item.businessType) }}</text>
+              <text v-if="item.reason" class="log-meta">{{ item.reason }}</text>
               <text class="log-time">{{ formatTransactionTime(item.createdAt) }}</text>
               <text v-if="item.businessId" class="log-meta"
                 >单号 {{ displayBizNo(item.businessId) }}</text
@@ -80,6 +86,13 @@ const loading = ref(false);
 const balanceYuan = ref('—');
 const frozenYuan = ref('¥0.00');
 const account = ref<AccountDto | null>(null);
+/** 账面总额（可用+冻结）：门禁 R1 禁页面直读账面字段，用唯一可用口径入口派生还原。 */
+const totalCents = computed<number | null>(() => {
+  const acc = account.value;
+  if (!acc) return null;
+  const frozen = Number(acc.frozenCents ?? 0);
+  return availableCents(acc) + (Number.isFinite(frozen) && frozen > 0 ? frozen : 0);
+});
 const transactions = ref<BalanceTransactionDto[]>([]);
 const loadError = ref('');
 const page = ref(0);

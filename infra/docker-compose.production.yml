@@ -86,6 +86,10 @@ services:
       #    未配置 ⇒ 支付宝小程序端充值 fail-closed（不退回 wap，小程序里表单会被拦）。
       ALIPAY_MP_ENABLED: ${ALIPAY_MP_ENABLED:-false}
       ALIPAY_MP_APP_ID: ${ALIPAY_MP_APP_ID:-}
+      # 高德地图 Web 服务 Key（投放地址地图解析/逆地理编码）。此前生产链未透传本键
+      # （仅 apps/full 有）⇒ 后台「地图解析未启用」只能手填坐标。空=未启用，降级手填；
+      # 在 .env.production 填真 Key 后重建 trade-service 即启用。
+      AMAP_WEB_KEY: ${AMAP_WEB_KEY:-}
     logging:
       driver: json-file
       options:

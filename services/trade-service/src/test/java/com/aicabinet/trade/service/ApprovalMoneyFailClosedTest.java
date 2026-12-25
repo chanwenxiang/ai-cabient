@@ -109,10 +109,29 @@ class ApprovalMoneyFailClosedTest {
     @Test
     void nonMoneyBiz_emptyApprover_stillFallsBackToSubmitter() {
         // 对照：非资金流程保持原「回退提交人」语义，证明本次修复未误伤。
+        stubEnabledSingleEmptyAssigneeDef("OPS_NOTICE", "OPS_NOTICE_APPROVE");
+
+        service.start("OPS_NOTICE", "77", 21L, "运营知会");
+        // 回退给提交人 → 至少建一条任务，且分配对象是 21
+        verify(taskRepository, times(1)).save(any(ApprovalTask.class));
+    }
+
+    @Test
+    void merchantOnboard_emptyApprover_failClosed_noSelfApproval() {
+        // 太松收口：商户进件纳入禁自审，空审批人且无超管可补发时 fail-closed。
         stubEnabledSingleEmptyAssigneeDef("MERCHANT_ONBOARD", "OPS_ONBOARD_APPROVE");
 
-        service.start("MERCHANT_ONBOARD", "77", 21L, "入驻申请");
-        // 回退给提交人 → 至少建一条任务，且分配对象是 21
+        assertThrows(ResponseStatusException.class,
+                () -> service.start("MERCHANT_ONBOARD", "77", 21L, "入驻申请"));
+        verify(taskRepository, never()).save(any(ApprovalTask.class));
+    }
+
+    @Test
+    void merchantWalletAdjust_notifyOnly_emptyApproverFallsBackToSubmitter() {
+        // 商户调账纯知会（调账已执行）：知会单不得阻断，空审批人回退提交人确认。
+        stubEnabledSingleEmptyAssigneeDef("MERCHANT_WALLET_ADJUST", "OPS_WALLET_ADJUST_NOTIFY");
+
+        service.start("MERCHANT_WALLET_ADJUST", "77", 21L, "调账知会");
         verify(taskRepository, times(1)).save(any(ApprovalTask.class));
     }
 

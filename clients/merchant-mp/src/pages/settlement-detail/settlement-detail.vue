@@ -55,6 +55,7 @@
               <text class="type">{{ feeTypeLabel(row.feeType) }}</text>
               <text class="amount">{{ money(row.amountCents) }}</text>
             </view>
+            <text v-if="feeMeta(row)" class="meta">{{ feeMeta(row) }}</text>
             <text v-if="row.remark" class="meta">{{ row.remark }}</text>
           </view>
         </template>
@@ -74,6 +75,7 @@
                 signedMoney(row.merchantDeltaCents)
               }}</text>
             </view>
+            <text v-if="adjMeta(row)" class="meta">{{ adjMeta(row) }}</text>
             <text v-if="row.reason" class="meta">原因：{{ row.reason }}</text>
             <text v-if="row.reviewRemark" class="meta">审批意见：{{ row.reviewRemark }}</text>
           </view>
@@ -86,7 +88,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app';
-import { fmtMoney } from '@aicabinet/shared-uni/format';
+import { fmtMoney, formatDateTimeShort } from '@aicabinet/shared-uni/format';
+import { adjustmentMeta, feeSettledLabel } from '@/utils/list-meta-display';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import ErrorState from '@aicabinet/shared-uni/components/error-state.vue';
@@ -129,9 +132,14 @@ const rows = computed<Array<FeeRow | AdjustRow>>(() =>
 const totalCount = computed(() => (tab.value === 'fee' ? feeTotal.value : adjustTotal.value));
 const truncated = computed(() => totalCount.value > rows.value.length);
 
-const money = (cents?: number) => fmtMoney(Number(cents || 0));
-const signedMoney = (cents?: number) => {
-  const v = Number(cents || 0);
+const formatTime = (t?: string | null) => formatDateTimeShort(t, '');
+const feeMeta = (row: { settledAt?: string }) => feeSettledLabel(row, formatTime);
+const adjMeta = (row: { billNo?: string; createdAt?: string; reviewedAt?: string }) =>
+  adjustmentMeta(row, formatTime);
+const money = (cents?: number | null) => fmtMoney(cents);
+const signedMoney = (cents?: number | null) => {
+  if (cents == null || !Number.isFinite(Number(cents))) return fmtMoney(null);
+  const v = Number(cents);
   return `${v >= 0 ? '+' : ''}${fmtMoney(v)}`;
 };
 const feeTypeLabel = (type?: string) =>

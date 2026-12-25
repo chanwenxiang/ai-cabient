@@ -80,7 +80,7 @@ class ApprovalInboxDedupeTest {
 
         when(taskRepository.findPendingByAssigneeUserId(eq(userId), anyInt())).thenReturn(List.of(pending));
         when(taskRepository.countPendingByAssigneeUserId(userId)).thenReturn(1L);
-        when(instanceRepository.findById(70L)).thenReturn(Optional.of(instance));
+        when(instanceRepository.selectBatchIds(org.mockito.ArgumentMatchers.anyCollection())).thenReturn(List.of(instance));
 
         NotificationDto dup = msg(1L, "审批提醒：商户要货 #40 · CAB-001",
                 "MERCHANT_REPLEN_REQUEST", "40", false);

@@ -542,7 +542,7 @@ function main() {
   }
 
   const problems = [...parseProblems, ...evaluate(snapshot, baseline, baselineJson)];
-  // 未归因总量棘轮（只许减）：存量 157 在册（557-400，算术见基线 note/arithmetic），
+  // 未归因总量棘轮（只许减）：存量 158 在册（563-405，算术见基线 note/arithmetic），
   // 新端点未归因/归因退化都会顶破
   const maxUnattr =
     typeof baselineJson.maxUnattributed === 'number' ? baselineJson.maxUnattributed : Infinity;

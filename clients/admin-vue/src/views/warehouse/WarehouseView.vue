@@ -439,6 +439,7 @@
             @review-approve="(row) => reviewPurchase(row, true)"
             @review-reject="(row) => reviewPurchase(row, false)"
             @receive="openReceive"
+            @cancel="cancelPurchase"
           />
         </el-tab-pane>
 
@@ -1703,6 +1704,7 @@ const {
   removePurchaseLine,
   savePurchase,
   reviewPurchase,
+  cancelPurchase,
   openReceive,
   receivePurchase,
   openReturn,

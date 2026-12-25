@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.domain.OpsRole;
 import com.aicabinet.trade.domain.OpsUserRole;
+import com.aicabinet.trade.mapper.OpsPermissionMapper;
 import com.aicabinet.trade.mapper.OpsRoleMapper;
 import com.aicabinet.trade.mapper.OpsUserMerchantMapper;
 import com.aicabinet.trade.mapper.OpsUserRoleMapper;
@@ -52,6 +53,7 @@ class OpsRbacSuperAdminProtectionTest {
     private static final Long ROLE_NORMAL_ID = 2L;
 
     private OpsRoleMapper roleRepository;
+    private OpsPermissionMapper permissionRepository;
     private OpsUserRoleMapper userRoleRepository;
     private OpsUserMerchantMapper userMerchantRepository;
     private MerchantScopeService merchantScopeService;
@@ -61,6 +63,10 @@ class OpsRbacSuperAdminProtectionTest {
     @BeforeEach
     void setUp() throws Exception {
         roleRepository = mock(OpsRoleMapper.class);
+        permissionRepository = mock(OpsPermissionMapper.class);
+        // 默认两名超管持有者（actor+target），摘除其一后仍剩 1 名，最后超管保护放行
+        when(permissionRepository.findUserIdsByRoleKey(ADMIN))
+                .thenReturn(List.of(ACTOR_ADMIN, TARGET_ADMIN));
         userRoleRepository = mock(OpsUserRoleMapper.class);
         userMerchantRepository = mock(OpsUserMerchantMapper.class);
         merchantScopeService = mock(MerchantScopeService.class);
@@ -69,7 +75,7 @@ class OpsRbacSuperAdminProtectionTest {
         // CB-101：userMerchantRepository / merchantScopeService 不能为 null ——
         // replaceUserRoles 授予 ADMIN 时要查目标是否已绑商户、是否已配收窄的货柜范围。
         service = new OpsRbacService(
-                roleRepository, null, null, userRoleRepository, userMerchantRepository, null, null,
+                roleRepository, permissionRepository, null, userRoleRepository, userMerchantRepository, null, null,
                 merchantScopeService,
                 null, null, null, null, null, null, null, null, null,
                 mock(AdminAuditService.class), null, null);
@@ -199,6 +205,45 @@ class OpsRbacSuperAdminProtectionTest {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> invoke(ACTOR_ADMIN, TARGET_NORMAL, List.of(999L)));
         assertTrue(ex.getStatusCode().is4xxClientError(), "必须是 4xx（400），实际：" + ex.getStatusCode());
+    }
+
+    /** 最后超管保护：唯一持有者被摘（清空分支）⇒ 409 且不删绑定。 */
+    @Test
+    void lastAdmin_cannotBeCleared() {
+        grant(ACTOR_ADMIN, ROLE_ADMIN_ID);
+        grant(TARGET_ADMIN, ROLE_ADMIN_ID);
+        when(permissionRepository.findUserIdsByRoleKey(ADMIN)).thenReturn(List.of(TARGET_ADMIN));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> invoke(ACTOR_ADMIN, TARGET_ADMIN, null));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(userRoleRepository, never()).deleteByIdUserId(anyLong());
+    }
+
+    /** 最后超管保护：唯一持有者被替换成普通角色（非 null 分支）⇒ 409。 */
+    @Test
+    void lastAdmin_cannotBeReplacedWithNormalRole() {
+        grant(ACTOR_ADMIN, ROLE_ADMIN_ID);
+        grant(TARGET_ADMIN, ROLE_ADMIN_ID);
+        when(permissionRepository.findUserIdsByRoleKey(ADMIN)).thenReturn(List.of(TARGET_ADMIN));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> invoke(ACTOR_ADMIN, TARGET_ADMIN, List.of(ROLE_NORMAL_ID)));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(userRoleRepository, never()).deleteByIdUserId(anyLong());
+    }
+
+    /** 保留 admin 的角色调整不受最后超管保护影响（唯一持有者加普通角色放行）。 */
+    @Test
+    void lastAdmin_keepingAdminRole_allowed() {
+        grant(ACTOR_ADMIN, ROLE_ADMIN_ID);
+        grant(TARGET_ADMIN, ROLE_ADMIN_ID);
+        when(permissionRepository.findUserIdsByRoleKey(ADMIN)).thenReturn(List.of(TARGET_ADMIN));
+
+        assertDoesNotThrow(() -> invoke(ACTOR_ADMIN, TARGET_ADMIN,
+                List.of(ROLE_ADMIN_ID, ROLE_NORMAL_ID)));
     }
 
     /** 审计必须留痕：清空分支要写 OPS_USER_ROLE_ASSIGN（防止修保护时把审计顺手删了）。 */

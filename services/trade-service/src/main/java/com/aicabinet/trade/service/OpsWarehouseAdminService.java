@@ -166,10 +166,18 @@ public class OpsWarehouseAdminService {
     /** 仓库手工入库审批：通过后落库存、驳回不改库存；范围闸先按单据归属仓判定。 */
     public WarehouseInboundApprovalDto reviewWarehouseInboundAdjustment(
             Long operatorId, String docNo, boolean approve, String remark) {
+        return reviewWarehouseInboundAdjustment(operatorId, docNo, approve, remark, false);
+    }
+
+    /** selfReviewConfirmed 透传入库审批自审确认通道，权限/范围闸同单条 review。 */
+    public WarehouseInboundApprovalDto reviewWarehouseInboundAdjustment(
+            Long operatorId, String docNo, boolean approve, String remark,
+            boolean selfReviewConfirmed) {
         // 默认审批节点挂 ops:approval:list（V591）：提交权限与审批权限分离，任一可审批
         permissionService.requireAnyPermission(operatorId, "ops:warehouse:edit", "ops:approval:list");
         requireWarehouseInScope(operatorId, warehouseInboundApprovalService.warehouseIdOf(docNo));
-        return warehouseInboundApprovalService.review(operatorId, docNo, approve, remark);
+        return warehouseInboundApprovalService.review(operatorId, docNo, approve, remark,
+                selfReviewConfirmed);
     }
 
     public List<WarehouseOutboundDto> listWarehouseOutbounds(Long operatorId) {

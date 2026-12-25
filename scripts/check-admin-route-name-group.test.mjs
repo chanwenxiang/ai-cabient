@@ -173,10 +173,19 @@ const OK_ENTRY =
     groups.length === 8,
     `真实 NAV_GROUPS 应为 8 个，实际 ${groups.length}：${groups.join(',')}`
   );
-  // 2026-12-09 CB-085：财务商户拆为「财务结算」+「商户管理」，仓储两组合并为「仓储履约」
-  assert(groups.includes('财务结算'), `NAV_GROUPS 应含「财务结算」，实际：${groups.join(',')}`);
-  assert(groups.includes('商户管理'), `NAV_GROUPS 应含「商户管理」，实际：${groups.join(',')}`);
-  assert(groups.includes('仓储履约'), `NAV_GROUPS 应含「仓储履约」，实际：${groups.join(',')}`);
+  // 2026-12-25 V641 导航重排：8 组新名（旧名 交易履约/设备商品/仓储履约/商户管理/增长风控/概览/系统 已停用）
+  for (const g of [
+    '交易与客服',
+    '柜机与商品',
+    '补货与仓储',
+    '商户与场地',
+    '财务结算',
+    '营销与用户',
+    '数据报表',
+    '系统管理'
+  ]) {
+    assert(groups.includes(g), `NAV_GROUPS 应含「${g}」，实际：${groups.join(',')}`);
+  }
 }
 
 // ── 10) 真实仓面必须零业务问题（锚点：修复后 82 条组件路由全合规） ─────────

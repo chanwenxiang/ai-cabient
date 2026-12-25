@@ -291,21 +291,33 @@
   color: var(--text-subtle);
   background: var(--page-bg);
 }
-/* 第六轮路C：出车单线路头 + 紧急度标签（售空红/临界橙/逾期红字） */
+/* 第六轮路C：出车单线路头 + 紧急度标签（售空红/临界橙/逾期红字）
+   分组头左右边距与下方 .task-card 同为 --page-gutter（原 0 贴屏幕边、与卡片不对齐）；
+   标题 flex:1 + min-width:0 可换行（长编码已在 groupTasksByRoute 展示层截断），
+   右侧站数 nowrap 不被长标题挤成竖排。层级：标题 md/700 主色，站数 sm 弱色。 */
 .route-head {
   display: flex;
   align-items: baseline;
   gap: 12rpx;
-  margin: var(--gap-md) 0 var(--gap-xs);
+  margin: var(--gap-md) var(--page-gutter) var(--gap-xs);
+  box-sizing: border-box;
 }
 .route-head-label {
+  flex: 1;
+  min-width: 0;
   font-size: var(--font-size-md);
   font-weight: 700;
   color: var(--text-primary);
+  line-height: 1.4;
+  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 .route-head-count {
-  font-size: var(--font-size-xs);
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
+  line-height: 1.4;
 }
 .urgency-chip.urgency-0 {
   background: var(--danger-soft);

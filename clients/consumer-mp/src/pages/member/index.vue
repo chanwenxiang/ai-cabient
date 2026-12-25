@@ -32,10 +32,11 @@
           <view class="progress-fill" :style="{ width: progressWidth }" />
         </view>
         <text class="progress-text">
-          <text v-if="profile?.nextLevelName"
+          <text v-if="profile?.nextLevelName && profile.spentToNextLevel != null"
             >距{{ profile.nextLevelName }}还差约
             {{ formatYuan(profile.spentToNextLevel) }} 消费</text
           >
+          <text v-else-if="profile?.nextLevelName">下一等级 {{ profile.nextLevelName }}</text>
           <text v-else>已达最高等级</text>
         </text>
       </view>
@@ -52,6 +53,12 @@
         >
         <text v-if="profile?.orderCount != null" class="hero-meta-item"
           >累计订单 {{ profile.orderCount }} 笔</text
+        >
+        <text v-if="profile?.totalPoints != null" class="hero-meta-item"
+          >累计积分 {{ profile.totalPoints }}</text
+        >
+        <text v-if="profile?.createdAt" class="hero-meta-item"
+          >入会 {{ shanghaiDateKey(profile.createdAt) }}</text
         >
         <text v-if="expireSoonCoupons > 0" class="hero-meta-item warn"
           >{{ expireSoonCoupons }} 张券即将过期</text
@@ -73,7 +80,7 @@
       <view role="button" class="quick" @click="goCoupons">
         <image class="quick-mark" :src="menuIcon('coupons')" mode="aspectFit" />
         <text class="quick-title">我的券</text>
-        <text class="quick-desc">{{ couponCount }} 张可用</text>
+        <text class="quick-desc">{{ couponCount ?? '—' }} 张可用</text>
       </view>
       <view role="button" class="quick" @click="goMarketing">
         <image class="quick-mark" :src="menuIcon('hot')" mode="aspectFit" />
@@ -119,7 +126,12 @@
             >累计消费 {{ formatYuan(Number(lv.minSpent || 0))
             }}{{ lv.maxSpent != null ? ' - ' + formatYuan(Number(lv.maxSpent)) : '+' }}</text
           >
-          <text class="level-rate">积分倍率 ¥1 = {{ lv.pointsRate }} 分</text>
+          <text v-if="lv.pointsRate != null" class="level-rate"
+            >积分倍率 ¥1 = {{ lv.pointsRate }} 分</text
+          >
+          <text v-if="Number(lv.minPoints ?? 0) > 0" class="level-rate"
+            >累计积分满 {{ lv.minPoints }} 可达</text
+          >
           <text v-if="Number(lv.priceDiscountPct || 0) > 0" class="level-rate"
             >会员价立减 {{ lv.priceDiscountPct }}%</text
           >
@@ -135,7 +147,7 @@ import { computed, ref } from 'vue';
 import { showError } from '@/utils/notify';
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
 import OfflinePill from '@/components/offline-pill.vue';
-import { fmtMoney } from '@aicabinet/shared-uni/format';
+import { fmtMoney, shanghaiDateKey } from '@aicabinet/shared-uni/format';
 import { consumerApi, ensureConsumerAuth, type MemberProfileDto } from '@/utils/consumer-api';
 import { menuIcon } from '@/utils/menu-icon';
 import { softFallback } from '@/utils/soft-fallback';
@@ -143,7 +155,7 @@ import { softFallback } from '@/utils/soft-fallback';
 const profile = ref<MemberProfileDto | null>(null);
 const loading = ref(true);
 const loadError = ref('');
-const couponCount = ref(0);
+const couponCount = ref<number | null>(null);
 const expireSoonCoupons = ref(0);
 
 const progressWidth = computed(() => {
@@ -233,7 +245,7 @@ async function load() {
     profile.value = p;
     couponCount.value = Number(count) || 0;
     expireSoonCoupons.value = 0;
-    if (couponCount.value > 0) {
+    if ((couponCount.value ?? 0) > 0) {
       const coupons = await softFallback(consumerApi.myCoupons('UNUSED'), [], '优惠券');
       if (seq !== loadSeq) return;
       const now = Date.now();

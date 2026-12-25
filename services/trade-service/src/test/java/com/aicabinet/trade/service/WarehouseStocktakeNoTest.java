@@ -62,7 +62,8 @@ class WarehouseStocktakeNoTest {
                 lineRepository, warehouseRepository, inventoryRepository,
                 org.mockito.Mockito.mock(com.aicabinet.trade.mapper.WarehouseBinMapper.class),
                 org.mockito.Mockito.mock(com.aicabinet.trade.mapper.WarehouseBinStockMapper.class), skuCatalogRepository,
-                warehouseService, distributedLockService, null);
+                warehouseService, org.mockito.Mockito.mock(ApprovalWorkflowService.class),
+                distributedLockService, null);
         ReflectionTestUtils.setField(service, "self", service);
         lenient().when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(true);
         lenient().when(warehouseRepository.findById("WH-001")).thenReturn(Optional.of(warehouse()));

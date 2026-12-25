@@ -363,21 +363,24 @@ function locationLabel(r: ClaimRow) {
         </template>
       </el-table-column>
       <el-table-column prop="batchNo" label="批次" min-width="120">
-        <template #default="{ row }">{{ row.batchNo || '—' }}</template>
+        <template #default="{ row }">{{ row.batchNo || '无批次' }}</template>
       </el-table-column>
       <el-table-column prop="quantity" label="数量" width="80" align="right" />
-      <el-table-column label="原因分类" width="120">
+      <el-table-column label="原因分类 / 报损原因" min-width="170">
         <template #default="{ row }">
           <el-tag size="small" :type="row.reasonCategory ? 'warning' : 'info'">
             {{ categoryLabel(row.reasonCategory) }}
           </el-tag>
+          <!-- reason 原文后端一直下发，此前只显分类，追偿时看不到具体事由 -->
+          <div v-if="row.reason" class="hint" :title="row.reason">{{ row.reason }}</div>
+          <div v-else class="hint">未填报损原因</div>
         </template>
       </el-table-column>
       <el-table-column label="责任方" width="160">
         <template #default="{ row }">{{ partyLabel(row.responsibleParty) }}</template>
       </el-table-column>
       <el-table-column label="理赔单号" min-width="140">
-        <template #default="{ row }">{{ row.claimNo || '—' }}</template>
+        <template #default="{ row }">{{ row.claimNo || '未建理赔单' }}</template>
       </el-table-column>
       <el-table-column label="索赔额" width="130" align="right">
         <template #default="{ row }">

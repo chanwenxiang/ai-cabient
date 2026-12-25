@@ -18,6 +18,17 @@ public interface PurchaseOrderMapper extends BaseTradeMapper<PurchaseOrder> {
     }
 
     /**
+     * 作废 CAS：仅当当前状态仍为快照态 {@code fromStatus} 时推进到 CANCELLED。
+     * 返回受影响行数，0 表示并发下状态已被他人推进，调用方须按冲突处理。
+     */
+    default int cancelIfStatus(Long purchaseOrderId, String fromStatus) {
+        return update(null, Wrappers.<PurchaseOrder>lambdaUpdate()
+                .eq(PurchaseOrder::getPurchaseOrderId, purchaseOrderId)
+                .eq(PurchaseOrder::getStatus, fromStatus)
+                .set(PurchaseOrder::getStatus, "CANCELLED"));
+    }
+
+    /**
      * 按「仓库 + 参考号」点查（R2-B14 商户端采购申请的幂等回放）。
      *
      * <p>取最新一条：ref_no 在库里对 `MP-` 前缀（客户端幂等键）有 V454 partial unique；人工参考号无约束（内部单号回填也复用它），

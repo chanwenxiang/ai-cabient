@@ -54,17 +54,16 @@
             </view>
             <view class="line-copy">
               <text class="sku-name">{{ line.skuName || line.skuId }}</text>
-              <!-- 2026-12-09：成本价用于算采购金额，基准售价供判断毛利；
-                   行小计与底部合计重复，按反馈去掉 -->
+              <!-- 单价/合计一律按目录采购价，不再带入上次价作提交价 -->
+              <text class="sku-meta">{{ purchaseCatalogPriceLabel(line) }}</text>
               <text class="sku-meta"
-                >{{ line.skuId }} · 每件成本 {{ money(line.unitCostCents)
-                }}<text v-if="line.lastPriceCents != null">（上次价，已带出）</text
-                ><text v-if="line.basePriceCents">
-                  · 售价 {{ money(line.basePriceCents) }}</text
+                >{{ line.skuId
+                }}<text v-if="line.packQty > 1">
+                  · 1 件 = {{ line.packQty }}{{ line.unit }}</text
                 ></text
               >
-              <text v-if="line.packQty > 1" class="sku-meta"
-                >1 件 = {{ line.packQty }}{{ line.unit }}</text
+              <text v-if="isSuspectSingleUnitPurchaseCost(line)" class="sku-warn"
+                >⚠ {{ suspectSingleUnitPurchaseCostHint(line) }}</text
               >
             </view>
             <view class="qty-box" @click.stop>
@@ -118,8 +117,15 @@
             }}</text>
           </view>
           <text class="req-meta"
-            >供应商 {{ order.supplierName || supplierName(order.supplierId) }}</text
+            >供应商 {{ order.supplierName || supplierName(order.supplierId)
+            }}<text v-if="order.createdAt">
+              · {{ formatDateTimeMinute(order.createdAt) }}</text
+            ></text
           >
+          <view v-if="order.lines?.length" class="total-row total-row--order">
+            <text class="total-label">单据总额</text>
+            <text class="total-amount">{{ purchaseOrderTotalText(order.lines) }}</text>
+          </view>
           <view v-if="order.lines?.length" class="line-list">
             <view
               v-for="line in order.lines"
@@ -127,11 +133,33 @@
               class="recv-line"
             >
               <view class="recv-line-head">
-                <text class="line-item"
-                  >{{ line.skuId }} · 采购 {{ line.orderedQty }} 件{{
-                    line.packQty && line.packQty > 1 ? `（1 件 = ${line.packQty}）` : ''
-                  }}{{ line.alreadyReceived ? ` · 已收 ${line.alreadyReceived} 件` : '' }}</text
-                >
+                <image
+                  v-if="line.imageUrl"
+                  class="sku-thumb"
+                  :src="thumbUrl(line.imageUrl, 200)"
+                  mode="aspectFill"
+                  lazy-load
+                />
+                <view v-else class="sku-thumb sku-thumb--fallback">
+                  <text class="sku-thumb-text">{{
+                    (line.skuName || line.skuId || '?').slice(0, 1)
+                  }}</text>
+                </view>
+                <view class="line-copy">
+                  <text class="sku-name">{{ line.skuName || line.skuId }}</text>
+                  <text class="sku-meta"
+                    >采购 {{ line.orderedQty }} 件 · 共 {{ purchaseLineTotalUnits(line)
+                    }}{{ line.unit || '罐' }} · 每件 {{ money(line.unitCostCents) }} · 行金额
+                    {{ purchaseLineAmountText(line) }}</text
+                  >
+                  <text class="sku-meta"
+                    >{{ line.skuId
+                    }}<text v-if="line.packQty && line.packQty > 1">
+                      · 1 件 = {{ line.packQty }}{{ line.unit || '罐' }}</text
+                    ><text v-if="line.alreadyReceived"> · 已收 {{ line.alreadyReceived }} 件</text
+                    ><text v-if="line.returnedQty"> · 已退 {{ line.returnedQty }} 件</text></text
+                  >
+                </view>
                 <view
                   v-if="canReceiveSatellitePurchase(order.status)"
                   role="button"
@@ -201,7 +229,7 @@ import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerc
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import OfflineBar from '@/components/OfflineBar.vue';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
-import { fmtMoney } from '@aicabinet/shared-uni/format';
+import { fmtMoney, formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 import { requestActionErrorMessage } from '@/utils/self-replenish-submit';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 import {
@@ -210,12 +238,17 @@ import {
   canSubmitSatellitePurchase,
   defaultSatelliteReceiveBatch,
   defaultSatelliteReceiveExpiry,
-  lastPurchaseUnitCostCents,
+  isSuspectSingleUnitPurchaseCost,
   parsePurchaseQtyInput,
+  purchaseCatalogPriceLabel,
+  purchaseLineAmountText,
+  purchaseLineTotalUnits,
+  purchaseOrderTotalText,
+  purchaseSelectedTotalCents,
   satellitePurchaseStatusLabel,
   satellitePurchaseSubmitHint,
   satelliteReceiveHint,
-  type PurchaseHistoryOrder
+  suspectSingleUnitPurchaseCostHint
 } from '@/utils/purchase-display';
 
 // 2026-12-07 修：app-underline-tabs 的 items 字段名是 key（其余 17 处页面都按 key 传），
@@ -280,11 +313,8 @@ type SupplierRow = { supplierId: string; supplierName: string };
 type SkuLine = {
   skuId: string;
   skuName: string;
-  /** 实际提交单价（分）：有上次采购价时带出上次价，否则目录成本价 */
-  unitCostCents: number;
+  /** 目录每件采购价（整数分）：提交价与合计唯一口径，不带入上次价 */
   catalogUnitCostCents: number;
-  /** 上次采购单价（分）；null=无历史采购记录 */
-  lastPriceCents: number | null;
   basePriceCents?: number;
   imageUrl?: string;
   /** 最小计量单位（罐/瓶…） */
@@ -303,8 +333,15 @@ const supplierLabels = computed(() => suppliers.value.map((s) => s.supplierName 
 type OrderLine = {
   lineId?: number;
   skuId: string;
+  skuName?: string;
+  imageUrl?: string;
+  /** 计量单位（罐/瓶…） */
+  unit?: string;
   orderedQty: number;
   receivedQty?: number;
+  /** 每件采购单价（整数分） */
+  unitCostCents?: number;
+  returnedQty?: number;
   /** 件装数快照：采购数按「件」，收货入库按 件×packQty 换算 */
   packQty?: number;
   /** 服务端累计已收数（hydrate 时快照；后端对 ≤该值的目标静默无操作）。 */
@@ -319,6 +356,8 @@ const orders = ref<
     supplierId: string;
     supplierName?: string;
     status: string;
+    createdAt?: string;
+    receivedAt?: string;
     lines?: OrderLine[];
   }[]
 >([]);
@@ -327,14 +366,9 @@ const listError = ref('');
 const receivingId = ref<number | null>(null);
 
 /** 金额（分→¥）。采购页此前没有任何金额展示，2026-12-09 补。 */
-const money = (cents = 0) => fmtMoney(cents);
+const money = (cents?: number | null) => fmtMoney(cents);
 const selectedCount = computed(() => skuLines.value.filter((l) => l.selected && l.qty > 0).length);
-const selectedTotalCents = computed(() =>
-  skuLines.value.reduce(
-    (sum, l) => (l.selected && l.qty > 0 ? sum + l.unitCostCents * l.qty : sum),
-    0
-  )
-);
+const selectedTotalCents = computed(() => purchaseSelectedTotalCents(skuLines.value));
 
 const canSubmit = computed(() =>
   canSubmitSatellitePurchase({
@@ -361,8 +395,7 @@ function onModeTab(value: string) {
 
 function onSupplierPick(e: { detail?: { value?: string | number } }) {
   supplierIndex.value = Number(e.detail?.value || 0);
-  // B8：换供应商后上次价按新供应商重新带出
-  applyLastPrices();
+  // 单价按目录采购价，与供应商无关，不再按供应商带入上次价
 }
 
 function toggleLine(line: SkuLine) {
@@ -389,18 +422,6 @@ function onQtyInput(line: SkuLine, e: unknown) {
   if (parsed !== Number(raw.trim())) showError(`数量已调整为 ${parsed} 件`);
   line.qty = parsed;
   line.selected = parsed > 0;
-}
-
-/** 历史采购单（带出上次价用；拉取失败不阻断申请页，单价回落目录成本） */
-const purchaseHistory = ref<PurchaseHistoryOrder[]>([]);
-
-/** 按当前供应商把上次价带入各行（同供应商优先）；无历史则目录成本价 */
-function applyLastPrices() {
-  const supplierId = suppliers.value[supplierIndex.value]?.supplierId || '';
-  for (const line of skuLines.value) {
-    line.lastPriceCents = lastPurchaseUnitCostCents(purchaseHistory.value, line.skuId, supplierId);
-    line.unitCostCents = line.lastPriceCents ?? line.catalogUnitCostCents;
-  }
 }
 
 function statusClass(status: string) {
@@ -488,12 +509,10 @@ async function loadCreate() {
   createLoading.value = true;
   pageError.value = '';
   try {
-    const [wh, sup, skus, history] = await Promise.all([
+    const [wh, sup, skus] = await Promise.all([
       merchantApi.satelliteWarehouse(),
       merchantApi.satellitePurchaseSuppliers(),
-      merchantApi.satellitePurchaseSkus(),
-      // B8 上次价数据源；失败只回落目录成本，不阻断申请页
-      merchantApi.satellitePurchaseOrders().catch(() => [])
+      merchantApi.satellitePurchaseSkus()
     ]);
     if (seq !== createSeq) return;
     warehouseId.value = wh.warehouseId || '';
@@ -507,9 +526,7 @@ async function loadCreate() {
       return {
         skuId: sku.skuId,
         skuName: sku.skuName,
-        unitCostCents: sku.unitCostCents,
         catalogUnitCostCents: sku.unitCostCents,
-        lastPriceCents: null,
         basePriceCents: sku.basePriceCents || 0,
         imageUrl: thumbUrl(sku.imageUrl, 200) || undefined,
         unit: String(sku.unit || '件').trim() || '件',
@@ -518,8 +535,6 @@ async function loadCreate() {
         qty: old ? old.qty : 0
       };
     });
-    purchaseHistory.value = history || [];
-    applyLastPrices();
   } catch (e) {
     if (seq !== createSeq) return;
     pageError.value = requestActionErrorMessage(e, '加载失败');
@@ -655,7 +670,8 @@ async function submit() {
     .map((line) => ({
       skuId: line.skuId,
       orderedQty: line.qty,
-      unitCostCents: line.unitCostCents,
+      // 提交价按目录采购价，不带入上次价
+      unitCostCents: line.catalogUnitCostCents,
       // CB-061：采购单行按「件」下单，携带件装数快照供收货时换算库存单位
       packQty: line.packQty
     }));

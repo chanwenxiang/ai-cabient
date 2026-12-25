@@ -38,7 +38,13 @@
             <div class="muted">{{ bizLabel(row.bizType) }} · 单号 {{ row.bizId }}</div>
           </template>
         </el-table-column>
-        <el-table-column prop="nodeName" label="当前节点" min-width="130" />
+        <el-table-column label="当前节点" min-width="160">
+          <template #default="{ row }">
+            <div>{{ row.nodeName }}</div>
+            <div v-if="assigneeText(row)" class="muted">{{ assigneeText(row) }}</div>
+            <div v-if="row.selfSubmitted" class="muted">本人提交</div>
+          </template>
+        </el-table-column>
         <el-table-column label="金额" width="150" align="right" class-name="col-money">
           <template #default="{ row }">
             <span v-if="row.amountCents != null">{{ yuanText(row.amountCents) }}</span>
@@ -51,9 +57,9 @@
         <el-table-column label="提交时间" width="170">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="170" align="center" class-name="col-action">
+        <el-table-column label="操作" width="230" align="center" class-name="col-action">
           <template #default="{ row }">
-            <template v-if="isSupported(row)">
+            <template v-if="isSupported(row) && row.assignedToMe !== false">
               <el-button
                 v-hasPermi="['ops:approval:list']"
                 size="small"
@@ -72,7 +78,11 @@
                 驳回
               </el-button>
             </template>
+            <span v-else-if="row.assignedToMe === false" class="muted">待他人处理</span>
             <span v-else class="muted">业务页处理</span>
+            <el-button v-if="isSuperAdmin" size="small" plain @click="openReassign(row)">
+              转派
+            </el-button>
           </template>
         </el-table-column>
       </CrudTable>
@@ -85,6 +95,8 @@
           <p class="muted">
             {{ bizLabel(detailTask.bizType) }} · 单号 {{ detailTask.bizId }} ·
             {{ detailTask.nodeName }}
+            <template v-if="assigneeText(detailTask)"> · {{ assigneeText(detailTask) }}</template>
+            <template v-if="detailTask.selfSubmitted"> · 本人提交</template>
           </p>
           <p v-if="detailTask.amountCents != null" class="detail-amount">
             金额 {{ yuanText(detailTask.amountCents) }}
@@ -92,7 +104,10 @@
           <ul class="detail-lines">
             <li v-for="(line, i) in detailLines" :key="i">{{ line }}</li>
           </ul>
-          <div v-if="isSupported(detailTask)" class="detail-actions">
+          <div
+            v-if="isSupported(detailTask) && detailTask.assignedToMe !== false"
+            class="detail-actions"
+          >
             <el-button
               v-hasPermi="['ops:approval:list']"
               type="primary"
@@ -107,6 +122,9 @@
             >
               驳回
             </el-button>
+          </div>
+          <div v-if="isSuperAdmin" class="detail-actions">
+            <el-button plain @click="openReassign(detailTask)">转派</el-button>
           </div>
         </template>
       </div>
@@ -123,6 +141,10 @@
           ，涉钱合计 <strong>{{ yuanText(reviewMoneyCents) }}</strong></template
         >。
       </p>
+      <!-- 即时行动提示：用行内警告块替代常驻 el-alert（横幅棘轮只降不升，2026-12-25） -->
+      <div v-if="reviewSelfItems.length" class="review-self-hint">
+        其中 {{ reviewSelfItems.length }} 单由你本人提交，提交时将再次确认自审并留痕
+      </div>
       <ul class="detail-lines">
         <li v-for="item in reviewItems" :key="item.taskId">
           {{ item.title
@@ -140,6 +162,16 @@
             :placeholder="reviewApprove ? '可填写通过说明' : '请填写驳回原因，提交人可见'"
           />
         </el-form-item>
+        <el-form-item v-if="reviewSelfItems.length" label="自审理由（必填）" required>
+          <el-input
+            v-model="reviewSelfReviewReason"
+            type="textarea"
+            :rows="2"
+            maxlength="500"
+            show-word-limit
+            placeholder="本人提交本人审批的理由，将记入审计"
+          />
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="reviewVisible = false">取消</el-button>
@@ -152,6 +184,13 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <ApprovalReassignDialog
+      v-model="reassignVisible"
+      :task-id="reassignTask?.taskId ?? null"
+      :task-title="reassignTask?.title"
+      @done="onReassigned"
+    />
   </div>
 </template>
 
@@ -161,6 +200,14 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { displayLabel } from '@aicabinet/shared-dict';
 import CrudTable from '@/components/CrudTable.vue';
+import ApprovalReassignDialog from '@/components/ApprovalReassignDialog.vue';
+import { useAuthStore } from '@/stores/auth';
+import {
+  approvalAssigneeText,
+  isSelfSubmitted,
+  isSuperAdminRoleNames,
+  selfReviewConfirmText
+} from '@/utils/approval-assignee';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -180,9 +227,28 @@ type ApprovalTask = {
   amountText?: string;
   keyFields?: string;
   detailLoaded?: boolean;
+  /** 当前节点处理人姓名（超管可见全部待办时据此区分归属） */
+  assigneeNames?: string[];
+  submitterId?: number | string;
+  assignedToMe?: boolean;
+  /** 本人提交、本人审批（自审须二次确认并留痕） */
+  selfSubmitted?: boolean;
 };
 
-const SUPPORTED = new Set(['PURCHASE_ORDER', 'INVENTORY_ADJUSTMENT', 'WAREHOUSE_INBOUND']);
+const auth = useAuthStore();
+const isSuperAdmin = computed(
+  () => auth.isSuperAdmin || isSuperAdminRoleNames(auth.profile?.roleNames)
+);
+const assigneeText = (row: ApprovalTask) =>
+  approvalAssigneeText(row.assigneeNames, row.assignedToMe);
+
+const SUPPORTED = new Set([
+  'PURCHASE_ORDER',
+  'INVENTORY_ADJUSTMENT',
+  'INVENTORY_LOSS_ADJUSTMENT',
+  'WAREHOUSE_STOCKTAKE_DIFF',
+  'WAREHOUSE_INBOUND'
+]);
 const isSupported = (row: ApprovalTask) => SUPPORTED.has(row.bizType) && !!row.bizId;
 const bizLabel = (bizType?: string) => displayLabel('approval_biz_type', bizType, '审批事项');
 
@@ -220,23 +286,51 @@ async function enrichTask(task: ApprovalTask): Promise<string[]> {
       ...(detail.notes ? [`备注：${detail.notes}`] : [])
     ];
   }
-  if (task.bizType === 'INVENTORY_ADJUSTMENT') {
+  if (task.bizType === 'INVENTORY_ADJUSTMENT' || task.bizType === 'INVENTORY_LOSS_ADJUSTMENT') {
     const rows = await api.request<AdminDynamicRow[]>(
       AdminEndpoints.inventoryAdjustmentDetail(task.bizId),
       'GET'
     );
-    if (!rows?.length) throw new Error('盘盈调整明细为空');
+    if (!rows?.length) throw new Error('库存调整明细为空');
     const delta = rows.reduce((sum, r) => sum + Number(r.delta || 0), 0);
-    task.amountCents = null;
-    task.amountText = `盘盈 ${delta} 件`;
-    task.keyFields = `${rows.length} 个 SKU · 合计盘盈 ${delta} 件`;
+    const totalCostCents = rows.reduce(
+      (sum, r) => sum + Math.abs(Number(r.delta || 0)) * Number(r.costCents || 0),
+      0
+    );
+    if (task.amountCents == null && totalCostCents > 0) task.amountCents = totalCostCents;
+    const location = rows[0].warehouseId
+      ? `仓库 ${rows[0].warehouseId}${rows[0].binId != null ? ` · 货位 ${rows[0].binId}` : ''}`
+      : `设备 ${rows[0].deviceId || '-'}`;
+    task.amountText = `${delta >= 0 ? '盘盈' : '盘亏'} ${Math.abs(delta)} 件`;
+    task.keyFields = `${location} · ${rows.length} 个 SKU · 合计${task.amountText}`;
     task.detailLoaded = true;
     return rows.map(
       (r) =>
-        `${r.skuId}：台账 ${r.quantityBefore} → 目标 ${r.countedQuantity}（+${r.delta}）${
-          r.reason ? `，原因：${r.reason}` : ''
-        }`
+        `${r.warehouseId ? `仓库 ${r.warehouseId}` : `设备 ${r.deviceId || '-'}`} · ${r.skuId}：台账 ${r.quantityBefore} → 目标 ${r.countedQuantity}（${Number(r.delta) > 0 ? '+' : ''}${r.delta}）${
+          r.responsibleParty ? `，责任方：${r.responsibleParty}` : ''
+        }${r.reason ? `，原因：${r.reason}` : ''}`
     );
+  }
+  if (task.bizType === 'WAREHOUSE_STOCKTAKE_DIFF') {
+    const detail = await api.request<AdminDynamicRow>(
+      AdminEndpoints.warehouseStocktake(task.bizId),
+      'GET'
+    );
+    if (!detail) throw new Error('盘点单明细为空');
+    const diffLines = (detail.lines || []).filter(
+      (l: AdminDynamicRow) => Number(l.diffQty || 0) !== 0
+    );
+    task.amountText = `差异 ${diffLines.length} 行`;
+    task.keyFields = `仓库 ${detail.warehouseName || detail.warehouseId || '-'} · 盘点单 ${detail.stocktakeNo || task.bizId} · ${task.amountText}`;
+    task.detailLoaded = true;
+    return [
+      `仓库：${detail.warehouseName || detail.warehouseId || '-'} · 状态：${detail.status || '-'}`,
+      ...diffLines.map(
+        (l: AdminDynamicRow) =>
+          `${l.skuName || l.skuId}：账面 ${l.bookQty} → 实盘 ${l.countedQty ?? '-'}（${Number(l.diffQty) > 0 ? '+' : ''}${l.diffQty}）${l.diffReason ? `，原因：${l.diffReason}` : ''}`
+      ),
+      '批准后由过账人再次执行「复盘调整」落库存，本次审批不直接改库存'
+    ];
   }
   if (task.bizType === 'WAREHOUSE_INBOUND') {
     const detail = await api.request<AdminDynamicRow>(
@@ -296,7 +390,9 @@ const crud = useCrudTable<ApprovalTask>({
 const selectedSupported = computed(() =>
   crud
     .pickSelected(crud.displayItems)
-    .filter((r) => crud.selectedKeys.includes(r.taskId) && isSupported(r))
+    .filter(
+      (r) => crud.selectedKeys.includes(r.taskId) && isSupported(r) && r.assignedToMe !== false
+    )
 );
 
 const detailVisible = ref(false);
@@ -322,9 +418,13 @@ const reviewVisible = ref(false);
 const reviewApprove = ref(true);
 const reviewItems = ref<ApprovalTask[]>([]);
 const reviewRemark = ref('');
+const reviewSelfReviewReason = ref('');
 const reviewing = ref(false);
 const reviewMoneyCents = computed(() =>
   reviewItems.value.reduce((sum, r) => sum + (r.amountCents || 0), 0)
+);
+const reviewSelfItems = computed(() =>
+  reviewItems.value.filter((r) => isSelfSubmitted(r, auth.userId))
 );
 
 async function prepareReview(items: ApprovalTask[], approve: boolean) {
@@ -350,6 +450,7 @@ async function prepareReview(items: ApprovalTask[], approve: boolean) {
   reviewItems.value = supported;
   reviewApprove.value = approve;
   reviewRemark.value = '';
+  reviewSelfReviewReason.value = '';
   reviewVisible.value = true;
 }
 
@@ -368,6 +469,34 @@ async function submitReview() {
     ElMessage.warning('驳回备注必填');
     return;
   }
+  const selfReviewReason = reviewSelfReviewReason.value.trim();
+  if (reviewSelfItems.value.length && !selfReviewReason) {
+    ElMessage.warning('自审理由必填');
+    return;
+  }
+  if (selfReviewReason.length > 500) {
+    ElMessage.warning('自审理由不超过 500 字');
+    return;
+  }
+  // 自审二次确认：本人提交本人审批须明示留痕，确认后才带 selfReviewConfirmed=true
+  if (reviewSelfItems.value.length) {
+    try {
+      await ElMessageBox.confirm(
+        selfReviewConfirmText(
+          reviewSelfItems.value.map((r) => r.title),
+          reviewApprove.value
+        ),
+        '自审确认',
+        {
+          type: 'warning',
+          confirmButtonText: '确认自审并继续',
+          cancelButtonText: '取消'
+        }
+      );
+    } catch {
+      return;
+    }
+  }
   // 涉钱批量二次确认：核对单数与合计金额（整数分展示）
   if (reviewApprove.value && reviewMoneyCents.value > 0 && reviewItems.value.length > 1) {
     try {
@@ -385,6 +514,7 @@ async function submitReview() {
     const result = await api.request<AdminDynamicRow>(AdminEndpoints.approvalsBatchReview, 'POST', {
       approve: reviewApprove.value,
       remark: remark || undefined,
+      ...(reviewSelfItems.value.length ? { selfReviewConfirmed: true, selfReviewReason } : {}),
       items: reviewItems.value.map((r) => ({ bizType: r.bizType, bizId: r.bizId }))
     });
     const succeeded = Number(result?.succeeded ?? 0);
@@ -405,6 +535,21 @@ async function submitReview() {
   } finally {
     reviewing.value = false;
   }
+}
+
+const reassignVisible = ref(false);
+const reassignTask = ref<ApprovalTask | null>(null);
+
+function openReassign(row: ApprovalTask) {
+  reassignTask.value = row;
+  detailVisible.value = false;
+  reassignVisible.value = true;
+}
+
+async function onReassigned() {
+  // 转派后归属已变：清勾选防拿旧归属批量审批，再刷新列表
+  crud.clearSelection();
+  await crud.load();
 }
 </script>
 
@@ -429,5 +574,16 @@ async function submitReview() {
   display: flex;
   gap: var(--space-2);
   margin-top: var(--space-4);
+}
+/* 自审提示行内警告块（替代常驻 el-alert；2026-12-25 横幅棘轮） */
+.review-self-hint {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
+  line-height: 1.6;
 }
 </style>

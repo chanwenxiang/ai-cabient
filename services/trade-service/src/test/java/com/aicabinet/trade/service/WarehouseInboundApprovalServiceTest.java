@@ -60,6 +60,11 @@ class WarehouseInboundApprovalServiceTest {
         objectMapper = new ObjectMapper().findAndRegisterModules();
         service = new WarehouseInboundApprovalService(adjustmentRepository, warehouseService,
                 warehouseBinService, approvalWorkflowService, auditService, objectMapper);
+        org.mockito.Mockito.lenient()
+                .when(approvalWorkflowService.instanceStatus(
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.Optional.of("REJECTED"));
     }
 
     private static WarehouseInboundRequest manualRequest(String requestId, int qty) {
@@ -104,9 +109,71 @@ class WarehouseInboundApprovalServiceTest {
         verify(warehouseService).validateManualInboundLines(any());
         verify(warehouseService, never()).inbound(anyLong(), any());
         verify(approvalWorkflowService).startRequired(
-                eq(WarehouseInboundApprovalService.BIZ_TYPE), eq(dto.docNo()), eq(SUBMITTER), anyString());
+                eq(WarehouseInboundApprovalService.BIZ_TYPE), eq(dto.docNo()), eq(SUBMITTER), anyString(),
+                any());
         verify(auditService).appendLog(eq(SUBMITTER), eq("WAREHOUSE_INBOUND_REQUEST"),
                 eq(WarehouseInboundApprovalService.BIZ_TYPE), eq(dto.docNo()), anyString());
+    }
+
+    private void wireSkuCost(int unitCostCents) {
+        var skuRepository = org.mockito.Mockito.mock(
+                com.aicabinet.trade.mapper.SkuCatalogMapper.class);
+        var sku = new com.aicabinet.trade.domain.SkuCatalog();
+        sku.setSkuId("SKU-1");
+        sku.setPurchaseCostCents(unitCostCents);
+        sku.setPackQty(1);
+        when(skuRepository.findById("SKU-1")).thenReturn(Optional.of(sku));
+        service.setSkuCatalogRepository(skuRepository);
+    }
+
+    @Test
+    void submitManualInbound_smallCost_autoApprovedSelfReviewWithTrace() {
+        // 总成本 1000×3=3000 分 ≤¥200：免审自审留痕即时入库，不发起审批流
+        wireSkuCost(1_000);
+        when(warehouseService.validateManualInboundWarehouse(SUBMITTER, "WH-1")).thenReturn("WH-1");
+        when(adjustmentRepository.findBySubmitterIdAndRequestId(SUBMITTER, "REQ-1"))
+                .thenReturn(Optional.empty());
+        when(adjustmentRepository.insert(any(WarehouseInboundAdjustment.class))).thenAnswer(inv -> {
+            WarehouseInboundAdjustment saved = inv.getArgument(0);
+            saved.setAdjustmentId(10L);
+            return 1;
+        });
+        when(adjustmentRepository.markReviewed(eq(10L),
+                eq(WarehouseInboundApprovalService.STATUS_APPROVED), eq(SUBMITTER),
+                anyString(), any(Instant.class))).thenReturn(1);
+
+        WarehouseInboundApprovalDto dto = service.submitManualInbound(SUBMITTER, manualRequest("REQ-1", 3));
+
+        assertEquals(WarehouseInboundApprovalService.STATUS_APPROVED, dto.status());
+        assertEquals(SUBMITTER, dto.approverId());
+        verify(approvalWorkflowService, never()).startRequired(anyString(), anyString(), anyLong(), anyString(), any());
+        verify(warehouseService).inboundOnApproved(eq(SUBMITTER), any());
+        verify(auditService).appendLog(eq(SUBMITTER), eq("WAREHOUSE_INBOUND_AUTO_APPROVED"),
+                eq(WarehouseInboundApprovalService.BIZ_TYPE), eq(dto.docNo()), anyString());
+    }
+
+    @Test
+    void submitManualInbound_smallCostButDailyCapExceeded_goesToApproval() {
+        // 当日已批入库 48000 分 + 本次 3000 分 > ¥500 日累计上限：防拆单，走审批
+        wireSkuCost(1_000);
+        when(adjustmentRepository.sumApprovedInboundCostCents(anyLong(), any(), any()))
+                .thenReturn(48_000L);
+        when(warehouseService.validateManualInboundWarehouse(SUBMITTER, "WH-1")).thenReturn("WH-1");
+        when(adjustmentRepository.findBySubmitterIdAndRequestId(SUBMITTER, "REQ-1"))
+                .thenReturn(Optional.empty());
+        when(adjustmentRepository.insert(any(WarehouseInboundAdjustment.class))).thenAnswer(inv -> {
+            WarehouseInboundAdjustment saved = inv.getArgument(0);
+            saved.setAdjustmentId(10L);
+            return 1;
+        });
+
+        WarehouseInboundApprovalDto dto = service.submitManualInbound(SUBMITTER, manualRequest("REQ-1", 3));
+
+        assertEquals(WarehouseInboundApprovalService.STATUS_PENDING, dto.status());
+        verify(approvalWorkflowService).startRequired(
+                eq(WarehouseInboundApprovalService.BIZ_TYPE), eq(dto.docNo()), eq(SUBMITTER), anyString(),
+                any());
+        verify(warehouseService, never()).inboundOnApproved(anyLong(), any());
     }
 
     @Test
@@ -127,7 +194,7 @@ class WarehouseInboundApprovalServiceTest {
 
         assertEquals(first.docNo(), second.docNo());
         verify(adjustmentRepository, times(1)).insert(any(WarehouseInboundAdjustment.class));
-        verify(approvalWorkflowService, times(1)).startRequired(anyString(), anyString(), anyLong(), anyString());
+        verify(approvalWorkflowService, times(1)).startRequired(anyString(), anyString(), anyLong(), anyString(), any());
         // 幂等重放直接返回原单，不再重复校验明细
         verify(warehouseService, times(1)).validateManualInboundLines(any());
     }
@@ -162,7 +229,7 @@ class WarehouseInboundApprovalServiceTest {
 
         assertEquals(WarehouseInboundApprovalService.STATUS_APPROVED, dto.status());
         verify(approvalWorkflowService).completeApproved(
-                APPROVER, WarehouseInboundApprovalService.BIZ_TYPE, "WIA-1", "同意");
+                APPROVER, WarehouseInboundApprovalService.BIZ_TYPE, "WIA-1", "同意", false);
         verify(warehouseService).inboundOnApproved(eq(SUBMITTER), eq(new WarehouseInboundRequest(
                 "WH-1", "REF-1", "盘盈补录", request.lines(), "REQ-1", null)));
         verify(warehouseService, never()).inbound(anyLong(), any());
@@ -197,13 +264,34 @@ class WarehouseInboundApprovalServiceTest {
 
         assertEquals(WarehouseInboundApprovalService.STATUS_REJECTED, dto.status());
         verify(approvalWorkflowService).completeRejected(
-                APPROVER, WarehouseInboundApprovalService.BIZ_TYPE, "WIA-2", "资料不全");
+                APPROVER, WarehouseInboundApprovalService.BIZ_TYPE, "WIA-2", "资料不全", false);
         verify(warehouseService, never()).inbound(anyLong(), any());
         verify(warehouseService, never()).inboundOnApproved(anyLong(), any());
         verify(warehouseBinService, never()).inboundToBin(anyLong(), any());
         verify(warehouseBinService, never()).inboundToBinOnApproved(anyLong(), any());
         verify(auditService).appendLog(eq(APPROVER), eq("WAREHOUSE_INBOUND_REJECT"),
                 eq(WarehouseInboundApprovalService.BIZ_TYPE), eq("WIA-2"), anyString());
+    }
+
+    @Test
+    void review_selfReviewConfirmed_passesThroughToCompleteOverloads() throws Exception {
+        WarehouseInboundAdjustment row = row("WIA-1", WarehouseInboundApprovalService.KIND_MANUAL_INBOUND,
+                objectMapper.writeValueAsString(manualRequest("REQ-1", 3)));
+        when(adjustmentRepository.findByDocNo("WIA-1")).thenReturn(Optional.of(row));
+        when(approvalWorkflowService.isInstanceApproved(WarehouseInboundApprovalService.BIZ_TYPE, "WIA-1"))
+                .thenReturn(false);
+
+        service.review(SUBMITTER, "WIA-1", true, "自审通过", true);
+
+        verify(approvalWorkflowService).completeApproved(
+                SUBMITTER, WarehouseInboundApprovalService.BIZ_TYPE, "WIA-1", "自审通过", true);
+
+        when(adjustmentRepository.markReviewed(eq(10L), eq(WarehouseInboundApprovalService.STATUS_REJECTED),
+                eq(SUBMITTER), eq("自审驳回"), any(Instant.class))).thenReturn(1);
+        service.review(SUBMITTER, "WIA-1", false, "自审驳回", true);
+
+        verify(approvalWorkflowService).completeRejected(
+                SUBMITTER, WarehouseInboundApprovalService.BIZ_TYPE, "WIA-1", "自审驳回", true);
     }
 
     @Test
@@ -243,7 +331,8 @@ class WarehouseInboundApprovalServiceTest {
         verify(warehouseBinService).validateBinInbound(request);
         verify(warehouseBinService, never()).inboundToBin(anyLong(), any());
         verify(approvalWorkflowService).startRequired(
-                eq(WarehouseInboundApprovalService.BIZ_TYPE), eq(dto.docNo()), eq(SUBMITTER), anyString());
+                eq(WarehouseInboundApprovalService.BIZ_TYPE), eq(dto.docNo()), eq(SUBMITTER), anyString(),
+                any());
     }
 
     @Test
@@ -261,7 +350,7 @@ class WarehouseInboundApprovalServiceTest {
         WarehouseInboundApprovalDto dto = service.submitBinInbound(SUBMITTER, request);
 
         assertEquals("WIA-EXIST", dto.docNo());
-        verify(approvalWorkflowService, never()).startRequired(anyString(), anyString(), any(), anyString());
+        verify(approvalWorkflowService, never()).startRequired(anyString(), anyString(), any(), anyString(), any());
     }
 
     @Test
@@ -369,7 +458,7 @@ class WarehouseInboundApprovalServiceTest {
         WarehouseInboundApprovalDto dto = service.submitBinInbound(SUBMITTER, request);
 
         assertEquals("WIA-PENDING", dto.docNo(), "同内容不同 requestId 仍按 payload_hash 复用 PENDING 原单");
-        verify(approvalWorkflowService, never()).startRequired(anyString(), anyString(), any(), anyString());
+        verify(approvalWorkflowService, never()).startRequired(anyString(), anyString(), any(), anyString(), any());
     }
 
     @Test
