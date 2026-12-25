@@ -176,7 +176,7 @@ class DeviceWebSocketHandlerTest {
     @Test
     void downloadModelNotify_objectMsgContentReportsModelConfirmed() {
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
 
         handler.handleTextMessage(session, new TextMessage(
                 "{\"msgType\":\"downloadModelNotify\",\"msgContent\":{\"modelName\":\"JY-DOOR-01-model\"}}"));
@@ -188,7 +188,7 @@ class DeviceWebSocketHandlerTest {
     void downloadModelNotify_textualMsgContentTolerated() {
         // 真实 msgContent 形态待真机实锤（CB-023 台账局限 2）——字符串形态也接受
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
 
         handler.handleTextMessage(session, new TextMessage(
                 "{\"msgType\":\"downloadModelNotify\",\"msgContent\":\"JY-DOOR-01-model\"}"));
@@ -199,7 +199,7 @@ class DeviceWebSocketHandlerTest {
     @Test
     void downloadModelNotify_missingModelNameIsDropped() {
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
 
         handler.handleTextMessage(session, new TextMessage(
                 "{\"msgType\":\"downloadModelNotify\",\"msgContent\":{\"foo\":1}}"));
@@ -210,7 +210,7 @@ class DeviceWebSocketHandlerTest {
     @Test
     void heartBeatRepliesWithPongEnvelope() throws Exception {
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
 
         handler.handleTextMessage(session, new TextMessage(
                 "{\"msgType\":\"heartBeat\",\"msgContent\":\"PONG\"}"));
@@ -229,7 +229,7 @@ class DeviceWebSocketHandlerTest {
         // 2026-10-19 log3 实证：真机发 msgContent=PING，真云固定回 PONG（不回显）——
         // 旧实现原样 echo 会把 PING 弹回设备
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
 
         handler.handleTextMessage(session, new TextMessage(
                 "{\"msgType\":\"heartBeat\",\"msgContent\":\"PING\"}"));
@@ -245,7 +245,7 @@ class DeviceWebSocketHandlerTest {
     void doorAckCompletesOpenTracking() {
         // 真机回执（log3 实证）：{"msgType":"sendOpenStockDoorSure","msgContent":"<单号>"}
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
 
         handler.handleTextMessage(session, new TextMessage(
                 "{\"msgType\":\"sendOpenStockDoorSure\",\"msgContent\":\"B260928565580001\"}"));
@@ -258,7 +258,7 @@ class DeviceWebSocketHandlerTest {
     void stockDoorAckForwardsRestockDoorOpenedToTrade() {
         // 2026-10-27 EG943322621391 实锤：补货回执是补货链路唯一开门信号，须转发 trade
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
         org.mockito.Mockito.when(commandTracker.complete(
                 com.aicabinet.jiangyi.tracker.CommandTracker.Kind.OPEN, "1793087802986299249096", DEVICE_ID))
                 .thenReturn(true);
@@ -276,7 +276,7 @@ class DeviceWebSocketHandlerTest {
         // 2026-10-30：网关不再凭 tracker 的 stock 标记判补货——watchdog 15s open-failed
         // 会先清登记，回执稍慢即丢。一律按 sessionId 转发，trade 侧非补货会话回 false 即忽略。
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
         org.mockito.Mockito.when(commandTracker.complete(
                 com.aicabinet.jiangyi.tracker.CommandTracker.Kind.OPEN, "S-1", DEVICE_ID))
                 .thenReturn(true);
@@ -292,7 +292,7 @@ class DeviceWebSocketHandlerTest {
     void doorAckForwardFailureIsSwallowed() {
         // 锁：trade 不可达不炸 WS 通道（90s 超时兜底仍在）
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
         org.mockito.Mockito.when(commandTracker.complete(
                 com.aicabinet.jiangyi.tracker.CommandTracker.Kind.OPEN, "S-2", DEVICE_ID))
                 .thenReturn(true);
@@ -309,7 +309,7 @@ class DeviceWebSocketHandlerTest {
     void modelAckCompletesModelTrackingByDevice() {
         // 真机回执（log3 实证）：{"msgType":"updateModelSure","msgContent":""}——空串无法对位 key
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
 
         handler.handleTextMessage(session, new TextMessage(
                 "{\"msgType\":\"updateModelSure\",\"msgContent\":\"\"}"));
@@ -337,7 +337,7 @@ class DeviceWebSocketHandlerTest {
     @Test
     void unknownUpstreamIsIgnoredWithoutBusinessCalls() {
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
 
         handler.handleTextMessage(session, new TextMessage(
                 "{\"msgType\":\"someFutureMessage\",\"msgContent\":\"x\"}"));
@@ -356,7 +356,7 @@ class DeviceWebSocketHandlerTest {
         ListAppender<ILoggingEvent> appender = attachAppender();
         try {
             WebSocketSession session = onlineSession();
-            handler.afterConnectionEstablished(session);
+            connectAndDrainDoorQuery(handler, session);
 
             handler.handleTextMessage(session, new TextMessage(
                     "{\"msgType\":\"uploadLogSure\",\"msgContent\":\"x\"}"));
@@ -384,7 +384,7 @@ class DeviceWebSocketHandlerTest {
         ListAppender<ILoggingEvent> appender = attachAppender();
         try {
             WebSocketSession session = onlineSession();
-            handler.afterConnectionEstablished(session);
+            connectAndDrainDoorQuery(handler, session);
 
             handler.handleTextMessage(session, new TextMessage(
                     "{\"msgType\":\"sendDeviceSoundSwitchSure\",\"msgContent\":\"0\"}"));
@@ -409,7 +409,7 @@ class DeviceWebSocketHandlerTest {
         ListAppender<ILoggingEvent> appender = attachAppender();
         try {
             WebSocketSession session = onlineSession();
-            handler.afterConnectionEstablished(session);
+            connectAndDrainDoorQuery(handler, session);
 
             handler.handleTextMessage(session, new TextMessage(
                     "{\"msgType\":\"heartBeat\",\"msgContent\":\"PING\"}"));
@@ -450,7 +450,7 @@ class DeviceWebSocketHandlerTest {
     @Test
     void disconnectReportsOffline() {
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
         handler.afterConnectionClosed(session, org.springframework.web.socket.CloseStatus.NORMAL);
         verify(tradeInternalClient, timeout(1000)).wsOffline(DEVICE_ID);
     }
@@ -557,10 +557,11 @@ class DeviceWebSocketHandlerTest {
     @Test
     void wa004_handshakeToConnectExpiryDoesNotReplaceExistingSession() throws Exception {
         WebSocketSession current = onlineSession(validToken, "current");
-        handler.afterConnectionEstablished(current);
+        connectAndDrainDoorQuery(handler, current);
         String expired = new DeviceTokenService(SECRET_32, -1).issue(device(0L));
         WebSocketSession stale = onlineSession(expired, "stale");
 
+        // 过期 token 建连鉴权失败不发门磁帧（直接建连，不等 drain）
         handler.afterConnectionEstablished(stale);
 
         verify(stale).close(org.springframework.web.socket.CloseStatus.POLICY_VIOLATION);
@@ -573,7 +574,8 @@ class DeviceWebSocketHandlerTest {
     void wa004_replacedSessionFailureCannotOfflineOrRemoveNewSession() throws Exception {
         WebSocketSession oldSession = onlineSession(validToken, "old");
         WebSocketSession newSession = onlineSession(validToken, "new");
-        handler.afterConnectionEstablished(oldSession);
+        connectAndDrainDoorQuery(handler, oldSession);
+        // 同 identifier 3s 内第二次建连被门磁查询节流抑制（不发帧），直接建连不等 drain
         handler.afterConnectionEstablished(newSession);
 
         handler.handleTextMessage(oldSession, new TextMessage(
@@ -590,7 +592,7 @@ class DeviceWebSocketHandlerTest {
         ListAppender<ILoggingEvent> appender = attachAppender();
         try {
             WebSocketSession session = onlineSession();
-            handler.afterConnectionEstablished(session);
+            connectAndDrainDoorQuery(handler, session);
             handler.handleTextMessage(session, new TextMessage(
                     "{\"msgType\":\"heartBeat\",\"msgContent\":\"PING\"}"));
             handler.afterConnectionClosed(session, org.springframework.web.socket.CloseStatus.NORMAL);
@@ -607,9 +609,13 @@ class DeviceWebSocketHandlerTest {
      * 2026-12-25：建连会自动下发一帧门磁查询（getDoorState，可丢弃下行）。
      * 排空该帧并清调用记录，让业务用例的 sendMessage 计数/载荷断言仍只针对被测指令。
      */
-    private void connectAndDrainDoorQuery(DeviceWebSocketHandler h, WebSocketSession s) throws Exception {
-        h.afterConnectionEstablished(s);
-        verify(s, timeout(1000)).sendMessage(any());
+    private void connectAndDrainDoorQuery(DeviceWebSocketHandler h, WebSocketSession s) {
+        try {
+            h.afterConnectionEstablished(s);
+            verify(s, timeout(1000)).sendMessage(any());
+        } catch (Exception e) {
+            throw new AssertionError("建连自动门磁帧（getDoorState）未按预期发出：" + e, e);
+        }
         org.mockito.Mockito.clearInvocations(s);
     }
 

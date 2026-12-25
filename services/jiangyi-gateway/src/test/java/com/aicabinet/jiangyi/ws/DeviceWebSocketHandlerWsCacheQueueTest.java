@@ -124,7 +124,7 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
     void ttlExpiry_rechecksTradeOnNextDownlink() {
         DeviceWebSocketHandler handler = handler(64, 5_000L);
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
         clearInvocations(tradeInternalClient);
 
         clock.addAndGet(TTL_MS + 1);
@@ -137,7 +137,7 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
     void revocation_tokenVersionBumpAppliesOnlyAfterTtl() throws Exception {
         DeviceWebSocketHandler handler = handler(64, 5_000L);
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
         when(tradeInternalClient.device(DEVICE_ID))
                 .thenReturn(Optional.of(device(DEVICE_ID, IDENTIFIER, 1L, true)));
 
@@ -155,7 +155,7 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
     void revocation_authEnabledOffAppliesAfterTtl() throws Exception {
         DeviceWebSocketHandler handler = handler(64, 5_000L);
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
         when(tradeInternalClient.device(DEVICE_ID))
                 .thenReturn(Optional.of(device(DEVICE_ID, IDENTIFIER, 0L, false)));
 
@@ -171,7 +171,7 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
     void heartbeatFastPath_pongAndReturnNotBlockedByTradeWhenCacheExpired() throws Exception {
         DeviceWebSocketHandler handler = handler(64, 5_000L);
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
         clock.addAndGet(TTL_MS + 1);
         clearInvocations(tradeInternalClient);
         CountDownLatch deviceEntered = new CountDownLatch(1);
@@ -198,7 +198,7 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
     void tradeUnavailable_withinCacheSendsAfterExpiryKeepsConnection() throws Exception {
         DeviceWebSocketHandler handler = handler(64, 5_000L);
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
         when(tradeInternalClient.device(DEVICE_ID))
                 .thenThrow(new ResourceAccessException("trade down"));
 
@@ -219,8 +219,8 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
         WebSocketSession fast = session(token2, DEVICE_ID_2, IDENTIFIER_2, "s2");
         lenient().when(tradeInternalClient.device(DEVICE_ID_2))
                 .thenReturn(Optional.of(device(DEVICE_ID_2, IDENTIFIER_2, 0L, true)));
-        handler.afterConnectionEstablished(slow);
-        handler.afterConnectionEstablished(fast);
+        connectAndDrainDoorQuery(handler, slow);
+        connectAndDrainDoorQuery(handler, fast);
 
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -251,7 +251,7 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
     void queueFull_criticalMessageClosesSessionInsteadOfSilentDrop() throws Exception {
         DeviceWebSocketHandler handler = handler(2, 5_000L);
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         doAnswer(invocation -> {
@@ -285,7 +285,7 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
     void sendTimeout_closesSlowClientAndReturnsFalse() throws Exception {
         DeviceWebSocketHandler handler = handler(64, 300L);
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
         CountDownLatch release = new CountDownLatch(1);
         doAnswer(invocation -> {
             release.await(5, TimeUnit.SECONDS);
@@ -367,9 +367,13 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
      * 2026-12-25：建连会自动下发一帧门磁查询（getDoorState，可丢弃下行）。
      * 排空该帧并清调用记录，让业务用例的 sendMessage 计数/载荷断言仍只针对被测指令。
      */
-    private void connectAndDrainDoorQuery(DeviceWebSocketHandler h, WebSocketSession s) throws Exception {
-        h.afterConnectionEstablished(s);
-        verify(s, timeout(1000)).sendMessage(any());
+    private void connectAndDrainDoorQuery(DeviceWebSocketHandler h, WebSocketSession s) {
+        try {
+            h.afterConnectionEstablished(s);
+            verify(s, timeout(1000)).sendMessage(any());
+        } catch (Exception e) {
+            throw new AssertionError("建连自动门磁帧（getDoorState）未按预期发出：" + e, e);
+        }
         org.mockito.Mockito.clearInvocations(s);
     }
 
