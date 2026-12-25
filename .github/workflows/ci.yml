@@ -413,6 +413,16 @@ jobs:
       - name: Admin bundle size budget
         run: node scripts/check-admin-bundle-budget.mjs
 
+      # CI 优化：缓存 pnpm store（内容寻址；key 含 lockfile hash，命中后 install 主要做链接）。
+      # 四个跑 pnpm install 的 job 共用同一 key——并发保存时先到者胜、其余仅警告不失败。
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
       # 契约对齐：启动刚构建的 jar，导出 /v3/api-docs 并校验 generated TS 已提交
       # 仓库 .npmrc 为 Windows 配了 script-shell=cmd.exe；Linux CI 须改回 bash
       - name: Verify OpenAPI-generated types are up-to-date
@@ -545,6 +555,7 @@ jobs:
           name: osv-findings
           path: target/osv-findings.json
           if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload test results
         if: always()
@@ -552,6 +563,7 @@ jobs:
         with:
           name: test-results
           path: '**/target/surefire-reports/*.xml'
+          retention-days: 7
 
   # ── 集成测试（Testcontainers；需要 Docker）─────────────────────────────────
   # 背景（2026-09-19 实测）：根 pom 此前只有 surefire，而 surefire 默认排除 `**/*IT.java`
@@ -572,12 +584,14 @@ jobs:
   # 不挂 postgres/redis services：device-service 的单测是纯 Mockito，IT 只用 Testcontainers。
   integration:
     runs-on: ubuntu-latest
-    needs: build
+    # CI 优化：不再 needs: build，与 build 并行（关键路径约 30→22min）。单测由 build job
+    # 覆盖且其失败照样红整个 run；本 job 只跑 failsafe IT（见下），不依赖 build 产物。
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          # CI 优化：本 job 无全历史依赖（无 migration/fix-batch 类门禁，只跑 IT+报告守卫）
+          fetch-depth: 1
 
       - uses: actions/setup-java@v5
         with:
@@ -585,14 +599,18 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      # `verify` 会先跑 surefire 单测再跑 failsafe 集成测试。刻意不复用 build job 的单测结果：
-      # 想「只跑 IT」就得用 -DskipTests，而 skipTests 会把 failsafe 一起跳过（那正是要防的静默跳过）。
+      # CI 优化：只跑 failsafe IT，surefire 单测已由并行的 build job 覆盖，不在此重复。
+      # ⚠️ 不能用 -DskipTests（surefire 3.5.4 下会连 failsafe 一起跳过，正是要防的静默跳过）；
+      # -Dsurefire.skip=true 单独用也是**空转**——根 pom 未把该属性接线到 surefire 的 <skip>，
+      # 插件本身无此 user property。真正生效的是 -Dsurefire.excludes='**/*'（surefire 专属
+      # 属性，failsafe 用 failsafe.excludes，不受影响）；surefire.skip 保留作 pom 将来接线时
+      # 的双保险。下方防 skip 守卫只查 failsafe 报告，与此兼容、无需改判据。
       # AU-178（2026-10-18 审计）：旧范围只 -pl device-service ⇒ trade 的 4 个资金级 SqlIT
       #（WalletRefIdempotencySqlIT/WarehouseDeviceLedgerBalanceSqlIT 等，Testcontainers 真库）
       # 与 jiangyi DeviceAuthIT（13 例激活闸鉴权，纯 MockMvc）在 CI 从未执行——「有 IT 守护」
       # 的资金防线上线证据不实。三模块一并纳管（runner 已有 Docker，device integration 同机制）。
       - name: Integration tests (device + trade SqlIT + jiangyi DeviceAuth)
-        run: mvn -B verify -pl services/device-service,services/trade-service,services/jiangyi-gateway -am
+        run: mvn -B verify -Dsurefire.skip=true '-Dsurefire.excludes=**/*' -pl services/device-service,services/trade-service,services/jiangyi-gateway -am
 
       - name: Verify integration tests ran (no silent skip)
         run: |
@@ -666,6 +684,7 @@ jobs:
           name: integration-test-results
           path: '**/target/failsafe-reports/*.xml'
           if-no-files-found: ignore
+          retention-days: 7
 
   # ── admin 产物新鲜度（stale-artifact gate）──────────────────────────────────
   # 背景：`services/trade-service/src/main/resources/static/admin` 是被 git 跟踪、
@@ -688,6 +707,16 @@ jobs:
         with:
           node-version: '24.18.0'
           package-manager-cache: false
+
+      # CI 优化：缓存 pnpm store（内容寻址；key 含 lockfile hash，命中后 install 主要做链接）。
+      # 四个跑 pnpm install 的 job 共用同一 key——并发保存时先到者胜、其余仅警告不失败。
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
 
       - name: Install dependencies
         run: |
@@ -724,7 +753,8 @@ jobs:
     # 三个端的所有 UI 用例都跑不起来——这是基础设施不兼容，不是产品缺陷，勿改用例或上调 UAT_MAX_FAIL。
     # 待 Playwright 支持新镜像后可改回 ubuntu-latest。
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # 正常全绿仅 4–5 分钟；收紧到 20 分钟，防 actions/checkout git fetch 网络挂死后空挂近 1 小时（2026-12-25 实测）。
+    timeout-minutes: 20
     # 仓库 .npmrc 为 Windows/Cursor 配置了 script-shell=cmd.exe；Linux CI 须改回 bash
     env:
       npm_config_script_shell: /bin/bash
@@ -746,6 +776,16 @@ jobs:
         run: |
           corepack enable
           corepack prepare pnpm@9.15.9 --activate
+
+      # CI 优化：缓存 pnpm store（内容寻址；key 含 lockfile hash，命中后 install 主要做链接）。
+      # 四个跑 pnpm install 的 job 共用同一 key——并发保存时先到者胜、其余仅警告不失败。
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -779,6 +819,16 @@ jobs:
           # 因此不降低防护强度。本轮实测：干净 HEAD 重建产物与提交产物 100% 一致。
           ADMIN_PAIR_PROVE_INERT: '1'
         run: pnpm check:audit-gates
+
+      # CI 优化：缓存 Playwright 浏览器（key 含 lockfile hash；--with-deps 的 apt 段不走缓存、照常执行）。
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-mini-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            playwright-mini-${{ runner.os }}-
+            playwright-
 
       - name: Install Playwright Chromium
         shell: bash
@@ -1055,6 +1105,16 @@ jobs:
           corepack enable
           corepack prepare pnpm@9.15.9 --activate
 
+      # CI 优化：缓存 pnpm store（内容寻址；key 含 lockfile hash，命中后 install 主要做链接）。
+      # 四个跑 pnpm install 的 job 共用同一 key——并发保存时先到者胜、其余仅警告不失败。
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         env:
@@ -1139,8 +1199,19 @@ jobs:
           done
 
       # 三类脚本解析到的 playwright 版本不同：admin 侧脚本走仓库根依赖（1.55.0），
-      # 两端小程序走各自 package.json（1.62.1）。两版本绑定的 chromium revision 不同，
-      # 只装一次会让另一批脚本报 "Executable doesn't exist"。必须按版本各装一次。
+      # 两端小程序走各自 package.json（同为 1.62.1）。两版本绑定的 chromium revision 不同，
+      # 必须按版本各装一次；consumer/merchant 同版本共用同一 revision 目录，装一次即可
+      #（原三连 install 中第三次纯属重复校验）。⚠️ 两端版本一旦分叉，须恢复第三次 install。
+      # CI 优化：缓存 Playwright 浏览器（key 含 lockfile hash；--with-deps 的 apt 段不走缓存、照常执行）。
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-e2e-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            playwright-e2e-${{ runner.os }}-
+            playwright-
+
       - name: Install Playwright Chromium
         shell: bash
         # 同上文（e2e-h5 安装步）：apt 镜像 DNS 抖动重试 + azure→archive 回退。
@@ -1152,8 +1223,7 @@ jobs:
             | sudo tee /etc/apt/apt.conf.d/99-aicabinet-apt-retries >/dev/null
           for i in 1 2 3; do
             if pnpm exec playwright install --with-deps chromium \
-               && (cd clients/consumer-mp && pnpm exec playwright install chromium) \
-               && (cd clients/merchant-mp && pnpm exec playwright install chromium); then ok=1; break; fi
+               && (cd clients/consumer-mp && pnpm exec playwright install chromium); then ok=1; break; fi
             echo "::warning::playwright install attempt $i failed (apt mirror DNS?), retrying"
             sleep 30
             sudo sed -i 's|azure.archive.ubuntu.com|archive.ubuntu.com|g' /etc/apt/apt-mirrors.txt 2>/dev/null || true
@@ -1311,3 +1381,4 @@ jobs:
             h5-3001.log
             h5-3002.log
           if-no-files-found: ignore
+          retention-days: 7
