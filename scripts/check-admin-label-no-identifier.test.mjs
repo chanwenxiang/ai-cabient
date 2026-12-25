@@ -11,24 +11,30 @@
  * （2026-12-02 CI mini-programs job 红因）。
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { runAsync } from './lib/async-spawn.mjs';
 
 const ROOT = process.cwd();
 const script = path.join(ROOT, 'scripts/check-admin-label-no-identifier.mjs');
-// 🔴 探针必须放在点开头子目录（.gate-probe）而非 views 直下：
-//    prettier format:check 的 glob `clients/**/*.vue` 会扫到 views 直下的探针，
-//    与 preflight 的 format:check 步骤竞态（2026-12-05 连续 3 次 preflight 假红）。
-//    prettier 默认不展开点开头目录，而门禁 walk() 不跳点目录（只跳 node_modules|dist）
-//    ⇒ 探针仍在门禁真实扫描面（views 子树）内，判据保真；对 prettier 隐身。
-const probeDir = path.join(ROOT, 'clients/admin-vue/src/views/.gate-probe');
+// 🔴 2026-12-25：探针移出仓库、放进 os.tmpdir() 沙箱（GATE_ROOT 传给门禁），不再写真实
+//    clients/admin-vue/src/views/.gate-probe。旧方案与并行执行的真实门禁
+//    check:admin-label-no-identifier 竞态：真门禁 walk 到探针后、readFileSync 前探针被删
+//    ⇒ 未捕获 ENOENT（CI mini-programs run 51696882744 实测），或误扫到 userId 探针假红。
+//    沙箱内目录结构保持 clients/admin-vue/src/{views,components} 不变 ⇒ 门禁判据完全保真。
+const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'aicabinet-label-gate-'));
+const probeDir = path.join(sandbox, 'clients/admin-vue/src/views/.gate-probe');
 fs.mkdirSync(probeDir, { recursive: true });
 const probe = path.join(probeDir, '__label_gate_probe__.vue');
 
 let checks = 0;
 async function runCase(fileContent, _expectExit) {
   fs.writeFileSync(probe, fileContent, 'utf8');
-  const r = await runAsync(process.execPath, [script], { cwd: ROOT, encoding: 'utf8' });
+  const r = await runAsync(process.execPath, [script], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: { ...process.env, GATE_ROOT: sandbox }
+  });
   checks++;
   return { exit: r.status ?? 1, out: (r.stdout || '') + (r.stderr || '') };
 }
@@ -37,6 +43,9 @@ try {
   // A：合法中文 label → 绿
   let r = await runCase('<template><el-table-column label="编号" /></template>', 0);
   if (r.exit !== 0) throw new Error(`中文 label 应绿，exit=${r.exit}\n${r.out}`);
+  if (!r.out.includes('1 个 .vue'))
+    throw new Error(`沙箱必须真扫到 1 个探针文件（防空目录假绿）：${r.out}`);
+  checks++;
   // B：全大写缩写 ID → 绿（合法）
   r = await runCase('<template><el-table-column label="ID" /></template>', 0);
   if (r.exit !== 0) throw new Error(`label="ID" 应绿，exit=${r.exit}\n${r.out}`);
@@ -62,7 +71,7 @@ try {
   }
   checks++;
 } finally {
-  fs.rmSync(probe, { force: true });
+  fs.rmSync(sandbox, { recursive: true, force: true });
 }
 
 console.log(

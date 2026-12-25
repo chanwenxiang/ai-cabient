@@ -1614,6 +1614,10 @@ async function main() {
     // —— TC-RPT-001/002 故障报修 ——
     await ensureLoggedIn(page);
     await gotoPath(page, '/pages/report/report');
+    // report.vue onLoad 会从 storage 自动带入最近使用的柜机（刻意产品体验：免手输 20 位编号）；
+    // 前面的深链/开门用例已写过最近柜机 ⇒ 测「空编号校验」前必须先显式清空输入框。
+    await fillByClassInput(page, '.device-input', '');
+    await page.waitForTimeout(200);
     await clickByText(page, '提交报修');
     await page.waitForTimeout(800);
     text = await bodyText(page);

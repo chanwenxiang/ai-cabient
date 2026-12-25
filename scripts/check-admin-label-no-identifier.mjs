@@ -21,7 +21,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const ROOT = process.cwd();
+// GATE_ROOT：负向夹具传临时沙箱目录，避免在真实 src/views 下写/删探针与并行真门禁竞态（2026-12-25 CI ENOENT）
+const ROOT = process.env.GATE_ROOT ? path.resolve(process.env.GATE_ROOT) : process.cwd();
 const SCAN_DIRS = [
   path.join(ROOT, 'clients/admin-vue/src/views'),
   path.join(ROOT, 'clients/admin-vue/src/components')
