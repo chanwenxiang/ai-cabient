@@ -289,7 +289,13 @@ const localRating = ref<SatisfactionRatingValue | null>(null);
 const evidenceLocalSrc = ref<Record<string, string>>({});
 
 const copy = computed(() => consumerDisputeReviewCopy(ticket.value));
-const isResolved = computed(() => ticket.value?.status === 'RESOLVED');
+// V625 起 RESOLVED 超期（cs.dispute.auto_close_days 默认 7 天）会自动归档为 CLOSED；
+// CLOSED 与 RESOLVED 同属结案态（与本页 timeline / canRate / shouldShowConsumerRefundChannel 同源），
+// 只认 RESOLVED 会把归档工单的「审核结果 / 最终扣款」整块藏掉，只剩时间线里的一句金额。
+const isResolved = computed(() => {
+  const s = String(ticket.value?.status || '').toUpperCase();
+  return s === 'RESOLVED' || s === 'CLOSED';
+});
 const suggestedLines = computed<OrderLineDto[]>(() => ticket.value?.suggestedItems || []);
 const resolutionLines = computed<OrderLineDto[]>(() => ticket.value?.resolutionItems || []);
 const refundChannelText = ref('');

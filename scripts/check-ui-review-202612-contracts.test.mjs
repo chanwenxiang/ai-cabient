@@ -299,6 +299,16 @@ const negativeCases = [
     // 批次B 增加了「无配置电话→意见反馈」第二条 contact-link：两处箭头都必须剥掉才算负向
     (s) => s.replaceAll('<text class="app-link-chevron">联系客服', '<text>联系客服')
   ],
+  [
+    'MA-507',
+    'disputeDetail',
+    (s) => s.replace("return s === 'RESOLVED' || s === 'CLOSED';", "return s === 'RESOLVED';")
+  ],
+  [
+    'MA-507',
+    'disputeDetail',
+    (s) => s.replace('<view v-if="isResolved" class="card">', '<view class="card">')
+  ],
   // ---------- MA-508 标签渐隐 ----------
   ['MA-508', 'underlineTabs', (s) => s.replace('class="wx-tabs-edge"', 'class="wx-tabs-edge-x"')],
   [
@@ -537,6 +547,15 @@ const commentDecoys = [
       s.replace(
         'filtersStyle = { top: `${readNavMetrics().total}px` };',
         '// filtersStyle = { top: `${readNavMetrics().total}px` };'
+      )
+  ],
+  [
+    'MA-507',
+    'disputeDetail',
+    (s) =>
+      s.replace(
+        "return s === 'RESOLVED' || s === 'CLOSED';",
+        "// return s === 'RESOLVED' || s === 'CLOSED';"
       )
   ]
 ];

@@ -1,5 +1,23 @@
 import { displayLabel } from '@aicabinet/shared-dict';
 
+/**
+ * shared-api 等包以 tsc 编译本文件时没有 vite/client 类型，ImportMeta.env 不存在。
+ * 与 vite/client 同形声明合并（DEV/MODE 不加 readonly，否则与 vite 声明修饰符冲突）；
+ * 有 vite/client 的端（admin/双小程序）合并后口径不变。
+ * 🔴 勿改成 `const meta = import.meta as ...` 别名读 env：Vite 只静态替换字面量
+ * `import.meta.env.DEV/MODE`，别名读法产物里保留裸 import.meta，运行时 env 为
+ * undefined ⇒ dev 小数分警告恒不触发（8ef18508 实测 admin 产物如此）。
+ */
+declare global {
+  interface ImportMetaEnv {
+    DEV: boolean;
+    MODE: string;
+  }
+  interface ImportMeta {
+    readonly env: ImportMetaEnv;
+  }
+}
+
 type DateInput = string | number | Date | null | undefined;
 
 /** 小程序/H5 空值文案（对齐运营后台「无 / 暂无」语义，避免裸 `-`） */
@@ -133,9 +151,8 @@ export function shanghaiParts(value?: DateInput) {
  * dev 判定与 runtime-flags 同口径（uni build --mode development 时 DEV 仍为 false）。
  */
 function warnFractionalCents(fn: string, n: number) {
-  // shared-api 等包编译本文件时没有 vite/client 类型（ImportMeta.env 不存在），故显式收窄
-  const meta = import.meta as unknown as { env?: { DEV?: boolean; MODE?: string } };
-  const isDev = !!meta.env?.DEV || String(meta.env?.MODE || '').toLowerCase() === 'development';
+  const isDev =
+    !!import.meta.env?.DEV || String(import.meta.env?.MODE || '').toLowerCase() === 'development';
   if (isDev && !Number.isInteger(n) && typeof console !== 'undefined' && console.warn) {
     console.warn(`[${fn}] 收到非整数分 ${n}，已截断展示；金额契约应为整数分，请查上游口径`);
   }

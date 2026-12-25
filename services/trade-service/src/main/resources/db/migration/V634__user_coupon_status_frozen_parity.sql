@@ -14,3 +14,10 @@ ALTER TABLE user_coupon DROP CONSTRAINT IF EXISTS chk_user_coupon_status;
 ALTER TABLE user_coupon
   ADD CONSTRAINT chk_user_coupon_status
   CHECK (status IN ('UNUSED', 'USED', 'EXPIRED', 'FROZEN')) NOT VALID;
+-- 同迁移内立即 VALIDATE：NOT VALID 只保证新写入受检，存量行未经校验时约束
+-- 在 pg_constraint.convalidated=false 状态下长期悬空，后续任何人都不敢断言
+-- 存量 status 全在值域内。VALIDATE 扫存量行（SHARE UPDATE EXCLUSIVE，不阻塞
+-- 读写）；若有值域外存量行则本迁移整体失败回滚（fail-closed），须先处置脏行
+-- 再重跑，而不是把未验证约束留给以后。V621 的 ck_ 约束值域同为四值，正常
+-- 存量应直接通过。
+ALTER TABLE user_coupon VALIDATE CONSTRAINT chk_user_coupon_status;

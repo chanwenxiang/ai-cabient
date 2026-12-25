@@ -76,7 +76,7 @@
         <text>{{ catalogNotice }}</text>
       </view>
 
-      <!-- 微信 scroll-view 专属属性平台门控（仅 isMpWeixin 启用；起始标签内不能放条件编译注释，prettier/eslint 解析失败） -->
+      <!-- 微信 scroll-view 专属属性平台门控（仅 isMpWeixin 启用；起始标签内不能放条件编译注释，prettier 解析失败。支付宝 axml 仍带该属性=false，未知属性被忽略，非条件编译隔离） -->
       <scroll-view
         scroll-y
         class="product-scroll"

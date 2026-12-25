@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 /**
  * 支付宝审查修复【前端门控文案分享】回归钉（源码契约，vitest 无条件编译预处理）：
  * ① requestOpenSubscribe 仅 MP-WEIXIN 执行；② verify/mine/result 免密口径与平台守卫；
- * ③ 微信专属 open-type / scroll-view 属性条件编译隔离，不进 axml；
+ * ③ 微信专属 open-type 条件编译隔离不进 axml；scroll-view 微信属性（enable-flex/
+ *    enhanced）起始标签内放不了条件编译注释（prettier 解析失败），改 :isMpWeixin
+ *    平台门控——axml 仍带该属性=false，支付宝忽略未知属性，非条件编译隔离；
  * ④ onShareAppMessage 支付宝端恢复（商品/活动卡片图保留），朋友圈仍微信专属。
  */
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
