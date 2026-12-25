@@ -44,6 +44,14 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class DisputeTicketSyncTest {
 
+    static {
+        // 批次B 争议裁决锁心跳续租用 LambdaUpdateWrapper<CabinetOrder>
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                CabinetOrder.class);
+    }
+
     @Mock DisputeTicketMapper disputeRepository;
     @Mock DisputeMessageMapper disputeMessageRepository;
     @Mock ShoppingSessionMapper sessionRepository;
@@ -151,6 +159,8 @@ class DisputeTicketSyncTest {
         assertEquals("[]", captor.getValue().getResolutionItems());
         verify(notificationService).notifyConsumer(eq(555L), eq("dispute_resolved"), anyMap(),
                 eq("DISPUTE"), eq("D-TEST-001"));
+        // WAIVE 不是驳回，不进风控驳回计数
+        verify(riskControlService, never()).onDisputeRejected(any(), any());
     }
 
     @Test
@@ -188,6 +198,7 @@ class DisputeTicketSyncTest {
 
         ShoppingSession session = new ShoppingSession();
         session.setSessionId("S-KEEP-1");
+        session.setUserId(555L);
         session.setDeviceId("CAB-001");
         session.setState(SessionState.DISPUTED);
 
@@ -208,9 +219,14 @@ class DisputeTicketSyncTest {
         final com.aicabinet.common.dto.ResolveDisputeResultDto result;
         try {
             result = service.resolveTicket(10001L, "D-KEEP-1",
-                    new ResolveDisputeRequest(List.of(), "KEEP", null, null, null, true)); // noVideoAck=true：session 无录像
-            assertTrue(TransactionSynchronizationManager.getSynchronizations().isEmpty(),
-                    "售后通知不得再注册 afterCommit：外部副作用统一由 NotificationService 提交后执行");
+                    // V625：KEEP 裁决必须带具体理由（至少 4 字）
+                    new ResolveDisputeRequest(List.of(), "KEEP", null, null, null, true,
+                            null, null, "监控录像核对无误，维持原账单")); // noVideoAck=true：session 无录像
+            // 售后通知不注册 afterCommit（NotificationService 自行提交后执行）；
+            // 唯一注册的是裁决驳回风控计数（提交后才计，失败不阻断裁决）。
+            assertEquals(1, TransactionSynchronizationManager.getSynchronizations().size());
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
         }
@@ -225,6 +241,8 @@ class DisputeTicketSyncTest {
         verify(orderPaymentService, never()).chargeOrder(any());
         verify(opsExceptionService).resolveOpenForSession(eq(10001L), eq("S-KEEP-1"),
                 eq("争议结案(KEEP)同步关闭异常"));
+        // KEEP=裁决驳回 ⇒ 提交后风控驳回计数一次
+        verify(riskControlService).onDisputeRejected(555L, "S-KEEP-1");
     }
 
     /** D6: 已退款订单禁止 reopen，防重复退。 */

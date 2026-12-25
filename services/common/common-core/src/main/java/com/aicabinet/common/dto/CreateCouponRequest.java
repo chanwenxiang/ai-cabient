@@ -19,8 +19,21 @@ public record CreateCouponRequest(
     /** V319：{@code scopeType=DEVICE} 时生效的柜机 ID 集合（空 = 不限制）。 */
     java.util.List<String> scopeDeviceIds,
     /** CB-106：{@code scopeType=LINE_MANAGER} 时必填的线长 ID 集合。 */
-    java.util.List<Long> scopeManagerIds
+    java.util.List<Long> scopeManagerIds,
+    /** 促销成本承担方 PLATFORM/MERCHANT；null/空白=创建默认 MERCHANT。 */
+    String costBearer
 ) {
+    /** 兼容旧调用方（带范围、无承担方字段）。 */
+    public CreateCouponRequest(
+            String couponName, String couponType, int denominationCents, int minSpendCents,
+            Integer discountPercent, int validityDays, int maxIssueCount, String description,
+            Long activityId, String scopeType, String scopeMerchantId,
+            java.util.List<String> scopeDeviceIds, java.util.List<Long> scopeManagerIds) {
+        this(couponName, couponType, denominationCents, minSpendCents, discountPercent,
+                validityDays, maxIssueCount, description, activityId, scopeType, scopeMerchantId,
+                scopeDeviceIds, scopeManagerIds, null);
+    }
+
     /** 兼容旧调用方（无活动绑定）。 */
     public CreateCouponRequest(
             String couponName,

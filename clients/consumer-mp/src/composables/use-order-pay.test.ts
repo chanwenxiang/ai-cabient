@@ -115,18 +115,47 @@ describe('useOrderPay · 待支付单补缴', () => {
     expect(H.payOrder).toHaveBeenCalledWith('O-4');
   });
 
-  it('补缴失败 ⇒ 提示错误且不回调 onPaid（不得伪装成功）', async () => {
+  it('补缴失败 ⇒ 落失败恢复态（重试/换渠道）且不回调 onPaid（不得伪装成功）', async () => {
     const { useOrderPay } = await importModule();
     const onPaid = vi.fn();
     H.payOrder.mockRejectedValueOnce(new Error('余额不足'));
+    H.account.mockResolvedValueOnce(accountDto({ payscoreEnabled: true }));
 
-    const { payNow, paying } = useOrderPay();
-    await payNow('O-5', { onPaid });
+    const { payNow, paying, payFailure, showChannelSheet, payChannelOptions, retryPay } =
+      useOrderPay();
+    const ok = await payNow('O-5', { onPaid });
 
-    // MA-580：服务端驳回文案长度不可控 ⇒ showLongError（≤20 字仍 toast）
-    expect(H.showLongError).toHaveBeenCalledWith(expect.any(Error), '支付失败');
+    expect(ok).toBe(false);
+    expect(payFailure.value?.orderId).toBe('O-5');
+    expect(payFailure.value?.message).toContain('余额不足');
+    expect(showChannelSheet.value).toBe(true);
     expect(onPaid).not.toHaveBeenCalled();
     expect(paying.value).toBe(false);
+    // 换渠道选项已补拉（余额 + 微信免密），失败恢复不绕道详情页
+    await vi.waitFor(() => expect(payChannelOptions.value.length).toBe(2));
+    // 重试成功 ⇒ 清恢复态并回调 onPaid（A1 自动续开靠它）
+    H.payOrder.mockResolvedValueOnce({ orderId: 'O-5' });
+    expect(await retryPay()).toBe(true);
+    expect(payFailure.value).toBeNull();
+    expect(onPaid).toHaveBeenCalledTimes(1);
+  });
+
+  it('开关开 + ≥2 渠道且未传 onNeedChannel ⇒ 本页弹渠道选择，不跳详情页', async () => {
+    const { useOrderPay } = await importModule();
+    H.payChannelSelectEnabled.mockReturnValue(true);
+    H.account.mockResolvedValueOnce(accountDto({ payscoreEnabled: true }));
+    const onPaid = vi.fn();
+
+    const { payNow, showChannelSheet, payWithChannel } = useOrderPay();
+    expect(await payNow('O-11', { onPaid })).toBe(false);
+    expect(showChannelSheet.value).toBe(true);
+    expect(H.payOrder).not.toHaveBeenCalled();
+
+    H.payOrder.mockResolvedValueOnce({ orderId: 'O-11' });
+    expect(await payWithChannel('WECHAT')).toBe(true);
+    expect(H.payOrder).toHaveBeenCalledWith('O-11', 'WECHAT');
+    expect(showChannelSheet.value).toBe(false);
+    expect(onPaid).toHaveBeenCalledTimes(1);
   });
 
   it('补缴 409 非待支付且查单为已取消 ⇒ 不得伪装「本单已支付」', async () => {
@@ -141,7 +170,7 @@ describe('useOrderPay · 待支付单补缴', () => {
 
     expect(H.getOrder).toHaveBeenCalledWith('O-7');
     expect(H.showSuccess).not.toHaveBeenCalledWith('本单已支付');
-    expect(H.showLongError).toHaveBeenCalledWith(conflict, '支付失败');
+    expect(H.showLongError).not.toHaveBeenCalled();
     expect(onPaid).not.toHaveBeenCalled();
   });
 
@@ -201,6 +230,36 @@ describe('useOrderPay · 待支付单补缴', () => {
     await payNow('O-6');
     release({ orderId: 'O-6' });
     await first;
+
+    expect(H.payOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('多单补缴：onPaid 内续缴下一单不得撞 paying 守卫被静默跳过', async () => {
+    const { useOrderPay } = await importModule();
+    H.payOrder.mockResolvedValue({});
+    const api = useOrderPay();
+    const onPaid = vi.fn(async () => {
+      await api.payNow('O-12b');
+    });
+
+    expect(await api.payNow('O-12a', { onPaid })).toBe(true);
+
+    expect(onPaid).toHaveBeenCalledTimes(1);
+    expect(H.payOrder.mock.calls).toEqual([['O-12a'], ['O-12b']]);
+    expect(api.paying.value).toBe(false);
+  });
+
+  it('准备阶段（拉开关未回）重复点击 ⇒ 只发一次扣款', async () => {
+    const { useOrderPay } = await importModule();
+    let releaseFlags: (v: unknown) => void = () => {};
+    H.loadConsumerFlags.mockImplementationOnce(() => new Promise((r) => (releaseFlags = r)));
+    H.payOrder.mockResolvedValueOnce({ orderId: 'O-13' });
+
+    const { payNow } = useOrderPay();
+    const first = payNow('O-13');
+    expect(await payNow('O-13')).toBe(false);
+    releaseFlags({});
+    expect(await first).toBe(true);
 
     expect(H.payOrder).toHaveBeenCalledTimes(1);
   });

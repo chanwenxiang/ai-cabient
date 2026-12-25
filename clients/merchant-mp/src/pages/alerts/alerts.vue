@@ -3,6 +3,9 @@
     <view class="nav-place" :style="navPlaceStyle">
       <app-nav-bar title="待办" home-url="/pages/home/home" />
     </view>
+    <OfflineBar />
+    <!-- 第六轮收口：P0 离线/停售未确认告警置顶，可一键确认（停补报/短信兜底） -->
+    <IncidentAlertAckSection ref="incidentSection" />
     <view v-if="deviceChips.length" class="device-tab-bar">
       <app-underline-tabs
         :items="deviceTabItems"
@@ -143,7 +146,10 @@
 <script setup lang="ts">
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
 import { showError, showSuccess, showLongError } from '@/utils/notify';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import OfflineBar from '@/components/OfflineBar.vue';
+import IncidentAlertAckSection from '@/components/IncidentAlertAckSection.vue';
+import { readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
@@ -158,6 +164,7 @@ import {
   countTodoCategories,
   matchTodoKpiCategory,
   mergeTodoItems,
+  sortTodoItems,
   todoBadgeCount,
   type TodoKpiKey
 } from '@/utils/todo-list';
@@ -172,6 +179,7 @@ import {
 } from '@/utils/todo-dismiss';
 
 const navPlaceStyle = getCustomNavPlaceStyle();
+const incidentSection = ref<InstanceType<typeof IncidentAlertAckSection> | null>(null);
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const canViewAlerts = computed(() => hasPerm(me.value, 'merchant:alerts:view'));
 const canResolveInventory = computed(() => hasPerm(me.value, 'merchant:inventory:view'));
@@ -339,9 +347,27 @@ function restoreDismissedTodos() {
   });
 }
 
-const deviceFilter = ref('');
+// 筛选记忆（2026-12-24 推广 filter-memory）：类别/柜机切走再回来不重置；
+// 首页 KPI 交接（consumeAlertsKpiHandoff）优先级高于记忆，onShow 时覆盖。
+const ALERTS_FILTER_KEY = 'merchant_alerts_filter';
+const savedAlertsFilter = readFilterMemory<{ category: string; deviceId: string }>(
+  ALERTS_FILTER_KEY
+);
+const deviceFilter = ref(savedAlertsFilter.deviceId || '');
 /** 点四卡筛下方列表；再点同一卡取消 */
-const categoryFilter = ref<TodoKpiKey | ''>('');
+const categoryFilter = ref<TodoKpiKey | ''>(
+  (['dispute', 'offline', 'stock', 'expiry'] as const).includes(
+    savedAlertsFilter.category as TodoKpiKey
+  )
+    ? (savedAlertsFilter.category as TodoKpiKey)
+    : ''
+);
+watch([categoryFilter, deviceFilter], () => {
+  writeFilterMemory(ALERTS_FILTER_KEY, {
+    category: categoryFilter.value,
+    deviceId: deviceFilter.value
+  });
+});
 const deviceNames = ref<Record<string, string>>({});
 
 const deviceChips = computed(() => {
@@ -378,8 +404,11 @@ const deviceFilteredItems = computed(() =>
 
 const visibleItems = computed(() => {
   const rows = deviceFilteredItems.value;
-  if (!categoryFilter.value) return rows;
-  return rows.filter((a) => matchTodoKpiCategory(a.type, categoryFilter.value as TodoKpiKey));
+  const filtered = !categoryFilter.value
+    ? rows
+    : rows.filter((a) => matchTodoKpiCategory(a.type, categoryFilter.value as TodoKpiKey));
+  // 默认排序：逾期 > 截止 > 优先级（utils/todo-list.ts:sortTodoItems）
+  return sortTodoItems(filtered);
 });
 
 /** 四卡数字只跟柜机 chip，不跟类别筛选（避免点卡后其它卡变 0） */
@@ -690,8 +719,12 @@ onShow(() => {
   const kpi = consumeAlertsKpiHandoff();
   if (kpi) categoryFilter.value = kpi;
   load();
+  // P0 告警不走 10s 自动刷新（避免与待办四源叠加扇出），切 Tab 回来/下拉时刷新
+  void incidentSection.value?.refresh();
 });
-onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
+onPullDownRefresh(() =>
+  Promise.all([load(), incidentSection.value?.refresh()]).finally(() => uni.stopPullDownRefresh())
+);
 
 /**
  * 待办由系统持续派发（低库存 / 设备离线 / 盘点差异 / 争议），停在待办页时新任务

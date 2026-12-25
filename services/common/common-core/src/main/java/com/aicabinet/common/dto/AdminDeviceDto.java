@@ -50,7 +50,9 @@ public record AdminDeviceDto(
         /** 所属分仓编号；空表示未归线 */
         String homeWarehouseId,
         /** 将邑厂商 SN（jiangyi_device.device_sn；非将邑柜=null）。厂商协议无 IMEI，列表/详情用它识别柜机 */
-        String jiangyiSn
+        String jiangyiSn,
+        /** 预授权档位 STANDARD/HIGH */
+        String preauthTier
 ) {
     public AdminDeviceDto(
             String deviceId,
@@ -69,7 +71,7 @@ public record AdminDeviceDto(
                 null, null, false,
                 null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null,
-                null);
+                null, null);
     }
 
     public AdminDeviceDto(
@@ -91,7 +93,7 @@ public record AdminDeviceDto(
                 refundPolicy, effectiveRefundPolicy, false,
                 null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null,
-                null);
+                null, null);
     }
 
     public AdminDeviceDto(
@@ -115,6 +117,6 @@ public record AdminDeviceDto(
                 refundPolicy, effectiveRefundPolicy, salesLocked,
                 null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null,
-                null);
+                null, null);
     }
 }

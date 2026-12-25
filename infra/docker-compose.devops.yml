@@ -61,6 +61,10 @@ services:
     image: ai-cabinet/github-runner:${GITHUB_RUNNER_IMAGE_TAG:-2.321.0}
     profiles: ["devops"]
     restart: unless-stopped
+    # 配置层最小硬化：禁止提权（docker CLI 经 sock 不受影响）；cap_drop/read_only 会打断
+    # 构建工具链，未加——根治路径见 infra/RUNNER_HARDENING.md。
+    security_opt:
+      - no-new-privileges:true
     environment:
       TZ: Asia/Shanghai
       REPO_URL: ${GITHUB_REPO_URL:-https://github.com/chanwenxiang/ai-cabient}
@@ -76,6 +80,10 @@ services:
       RUNNER_SCOPE: repo
       ORG_NAME: ""
       ENTERPRISE_NAME: ""
+      # 硬化开关（默认关，不改变现行行为）：EPHEMERAL=true 时 runner 跑完一个 job 即注销退出，
+      # 必须同时把 restart 改为 "no" 并由外部编排拉起新容器，否则会无限重启注册。
+      # 完整方案（socket-proxy / fine-grained PAT / 分机）见 infra/RUNNER_HARDENING.md。
+      EPHEMERAL: ${GITHUB_RUNNER_EPHEMERAL:-false}
     volumes:
       - runner_work:/tmp/runner/work
       # 审计 P1-11：docker.sock 等价宿主 root——不可改 :ro（Unix socket connect 需写权限，

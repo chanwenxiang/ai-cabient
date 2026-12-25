@@ -82,7 +82,8 @@ class InventoryLotConcurrencyTest {
         when(slotRepository.findByIdDeviceIdOrderByRowNoAscColNoAsc("DEV-LOT-3"))
                 .thenReturn(List.of());
         when(skuCatalogRepository.findById("SKU-3")).thenReturn(Optional.empty());
-        when(lotRepository.deductQuantityAtomic(anyString(), anyInt())).thenReturn(1);
+        // 集群就绪 P-1：FEFO 扣减改走带 status 谓词的 deductSellableQuantityAtomic
+        when(lotRepository.deductSellableQuantityAtomic(anyString(), anyInt())).thenReturn(1);
         org.springframework.test.util.ReflectionTestUtils.setField(
                 service, "self", mock(InventoryLotService.class));
 

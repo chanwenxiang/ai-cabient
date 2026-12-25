@@ -157,6 +157,75 @@
       </el-form>
     </el-card>
 
+    <!-- 危险配置双人复核：保存危险键返回 409 后在此待批，另一管理员批准才生效 -->
+    <el-card v-if="pendingChangeRequests.length" class="brand-card" shadow="never">
+      <template #header>
+        <div class="brand-card-head">
+          <span>待复核的危险配置变更（{{ pendingChangeRequests.length }}）</span>
+          <HelpTip
+            content="危险配置保存后不立即生效，须另一管理员批准；申请人不能批准/驳回自己的变更。"
+            aria-label="双人复核说明"
+          />
+          <el-button
+            link
+            type="primary"
+            :loading="pendingChangeLoading"
+            @click="loadPendingChangeRequests"
+            >刷新</el-button
+          >
+        </div>
+      </template>
+      <el-table v-loading="pendingChangeLoading" :data="pendingChangeRequests" border size="small">
+        <el-table-column label="复核单" width="90" class-name="col-text">
+          <template #default="{ row }">#{{ row.requestId }}</template>
+        </el-table-column>
+        <el-table-column label="配置键" min-width="200" class-name="col-text">
+          <template #default="{ row }">
+            <span class="cell-id">{{ row.configKey }}</span>
+            <el-tag v-if="row.action === 'DELETE'" type="danger" size="small">删除</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="变更" min-width="220" class-name="col-text">
+          <template #default="{ row }">
+            {{ row.oldValue ?? '（未配置）' }} →
+            {{ row.action === 'DELETE' ? '（删除）' : (row.newValue ?? '（空）') }}
+          </template>
+        </el-table-column>
+        <el-table-column label="申请人" width="100" class-name="col-text">
+          <template #default="{ row }">{{ row.requesterId }}</template>
+        </el-table-column>
+        <el-table-column label="提交时间" width="168" class-name="col-text">
+          <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+        </el-table-column>
+        <el-table-column
+          label="操作"
+          width="150"
+          align="center"
+          class-name="col-action"
+          fixed="right"
+        >
+          <template #default="{ row }">
+            <el-button
+              v-hasPermi="['ops:config:edit']"
+              link
+              type="primary"
+              :loading="reviewingId === row.requestId"
+              @click="onReviewChangeRequest(row, true)"
+              >批准</el-button
+            >
+            <el-button
+              v-hasPermi="['ops:config:edit']"
+              link
+              type="danger"
+              :loading="reviewingId === row.requestId"
+              @click="onReviewChangeRequest(row, false)"
+              >驳回</el-button
+            >
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
       <el-form-item label="关键词" class="filter-item-grow">
         <el-input
@@ -336,6 +405,7 @@ import { useCrudTable, type CrudPageParams } from '@/composables/useCrudTable';
 import { useAuthStore } from '@/stores/auth';
 import { useBrandStore } from '@/stores/brand';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
+import { displayLabel } from '@aicabinet/shared-dict';
 import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import { registerUnsavedGuard } from '@/utils/unsaved-guard';
@@ -353,6 +423,19 @@ interface SystemConfigRow {
   configValue: string;
   description?: string;
   updatedAt?: string;
+}
+
+/** 危险配置双人复核单（后端 ChangeRequestView，old/new 已脱敏）。 */
+interface ConfigChangeRequestRow {
+  requestId: number;
+  configKey: string;
+  action: string;
+  oldValue?: string | null;
+  newValue?: string | null;
+  reason?: string | null;
+  requesterId?: number | null;
+  status: string;
+  createdAt?: string;
 }
 
 /** 功能开关注册表（后端 ops/feature-flags.json）——只读元数据，用于分组筛选与类型化控件。 */
@@ -625,11 +708,20 @@ async function onDelete(row: SystemConfigRow) {
       '删除参数',
       { type: 'warning' }
     );
-    await api.request(AdminEndpoints.systemConfig(row.configKey), 'DELETE');
+    // 上方确认框即危险键删除的显式确认，传 confirm=true 后危险键进双人复核（409）
+    await api.request(`${AdminEndpoints.systemConfig(row.configKey)}?confirm=true`, 'DELETE');
     ElMessage.success('已删除');
     await crud.load();
   } catch (e: unknown) {
-    if (!isUserDismiss(e)) ElMessage.error(errorMessage(e, '删除失败'));
+    const requestId = dualReviewRequestId(e);
+    if (requestId) {
+      ElMessage.warning(
+        `该危险配置删除已提交双人复核（复核单 #${requestId}），须另一管理员在上方待复核区批准后才生效`
+      );
+      await loadPendingChangeRequests();
+    } else if (!isUserDismiss(e)) {
+      ElMessage.error(errorMessage(e, '删除失败'));
+    }
   }
 }
 
@@ -959,9 +1051,79 @@ async function save() {
       await brandStore.load();
     }
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '保存失败');
+    const requestId = dualReviewRequestId(e);
+    if (requestId) {
+      // 危险键未直接生效：已落待复核单，提示单号并刷新待复核区，避免误以为保存失败重提
+      ElMessage.warning(
+        `该危险配置已提交双人复核（复核单 #${requestId}），须另一管理员在上方待复核区批准后才生效`
+      );
+      dialogVisible.value = false;
+      await loadPendingChangeRequests();
+    } else {
+      ElMessage.error(e instanceof Error ? e.message : '保存失败');
+    }
   } finally {
     saving.value = false;
+  }
+}
+
+const pendingChangeRequests = ref<ConfigChangeRequestRow[]>([]);
+const pendingChangeLoading = ref(false);
+const reviewingId = ref<number | null>(null);
+
+async function loadPendingChangeRequests() {
+  pendingChangeLoading.value = true;
+  try {
+    pendingChangeRequests.value = await api.request<ConfigChangeRequestRow[]>(
+      AdminEndpoints.systemConfigChangeRequestsPending,
+      'GET'
+    );
+  } catch {
+    // 无 ops:config:list 权限时静默不展示待复核区，不阻断参数配置主流程
+    pendingChangeRequests.value = [];
+  } finally {
+    pendingChangeLoading.value = false;
+  }
+}
+
+/** 保存/删除危险键的 409 双人复核信号：消息含「双人复核」与 requestId。 */
+function dualReviewRequestId(e: unknown): string {
+  const message = e instanceof Error ? e.message : '';
+  if (!message.includes('双人复核')) return '';
+  const m = /requestId\s*=\s*(\d+)/.exec(message);
+  return m ? m[1] : '未知';
+}
+
+async function onReviewChangeRequest(row: ConfigChangeRequestRow, approve: boolean) {
+  const verb = approve ? '批准' : '驳回';
+  let note = '';
+  try {
+    const result = await ElMessageBox.prompt(
+      `确认${verb}危险配置「${row.configKey}」的变更（复核单 #${row.requestId}）？${approve ? '批准后立即生效。' : ''}申请人不能${verb}自己的变更。`,
+      `${verb}配置变更`,
+      { type: 'warning', confirmButtonText: `确认${verb}`, inputPlaceholder: '复核备注（可选）' }
+    );
+    note = result.value?.trim() || '';
+  } catch {
+    return;
+  }
+  reviewingId.value = row.requestId;
+  try {
+    await api.request(
+      approve
+        ? AdminEndpoints.systemConfigChangeRequestApprove(row.requestId)
+        : AdminEndpoints.systemConfigChangeRequestReject(row.requestId),
+      'POST',
+      { note }
+    );
+    ElMessage.success(approve ? '已批准并生效' : displayLabel('balance_refund_status', 'REJECTED'));
+    await loadPendingChangeRequests();
+    if (approve) await crud.load();
+  } catch (e) {
+    ElMessage.error(errorMessage(e, `${verb}失败`));
+    await loadPendingChangeRequests();
+  } finally {
+    reviewingId.value = null;
   }
 }
 
@@ -971,6 +1133,7 @@ onMounted(() => {
   void crud.load();
   void loadFeatureFlags();
   void loadRiskRuntimeConfig();
+  void loadPendingChangeRequests();
 });
 
 async function reloadFromRouteQuery() {

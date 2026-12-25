@@ -53,6 +53,38 @@ public class OpsFinanceController {
         return ApiResponse.ok(recon);
     }
 
+    public record ReconRunAllItem(String channel, boolean ok, String message,
+                                  PaymentReconciliationDto result) {}
+
+    /**
+     * 一键跑全部渠道（B14）：固定真实渠道 WECHAT/ALIPAY（MOCK 是聚合口径不单跑），
+     * 逐渠道走单条 run（权限/日锁/重跑原地更新幂等与单条一致），一渠道失败不连坐，
+     * 逐渠道回结果。日期由前端默认昨天传入，服务端不猜日期。
+     */
+    @RequiresPermissions("ops:reconciliation:run")
+    @PostMapping("/reconciliation/run-all")
+    public ApiResponse<List<ReconRunAllItem>> runAllReconciliation(
+            HttpServletRequest request,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        Long operatorId = operatorId(request);
+        List<ReconRunAllItem> results = new java.util.ArrayList<>();
+        for (String channel : List.of("WECHAT", "ALIPAY")) {
+            try {
+                PaymentReconciliationDto recon =
+                        financeAdminService.runReconciliation(operatorId, date, channel);
+                auditService.appendLog(operatorId, "RECON_RUN_MANUAL", "PAYMENT_RECONCILIATION",
+                        recon == null ? null : String.valueOf(recon.reconId()),
+                        "日期=" + date + " 渠道=" + channel + " 状态="
+                                + (recon == null ? "无返回" : recon.status()) + "（一键全部）");
+                results.add(new ReconRunAllItem(channel, true, "已执行", recon));
+            } catch (org.springframework.web.server.ResponseStatusException e) {
+                results.add(new ReconRunAllItem(channel, false,
+                        e.getReason() == null ? "执行失败" : e.getReason(), null));
+            }
+        }
+        return ApiResponse.ok(results);
+    }
+
     @RequiresPermissions("ops:reconciliation:list")
     @GetMapping("/reconciliation/{reconId}")
     public ApiResponse<PaymentReconciliationDetailDto> reconciliationDetail(

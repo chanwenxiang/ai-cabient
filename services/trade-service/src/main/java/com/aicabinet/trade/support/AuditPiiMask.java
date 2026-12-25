@@ -1,0 +1,196 @@
+package com.aicabinet.trade.support;
+
+import com.aicabinet.common.util.PhoneMask;
+import com.aicabinet.common.util.SensitiveMask;
+
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 审计 detail / DB 错误日志的 PII 脱敏（安全修复路1，2026-12-24）。
+ *
+ * <p>背景：通用数据通道的 DATA_UPDATE / DATA_DELETE 审计此前把列值原样拼进
+ * {@code admin_audit_log.detail}（删除甚至是整行 before，含凭据列），电话 / 证件 /
+ * 账号明文长期留存且可被审计查询页读出；PG duplicate key 的 Detail
+ * （{@code Key (phone_number)=(138...) already exists}）也原样进错误日志。
+ * 本工具是两处的共同脱敏口：按**列名**判敏感（{@link #maskColumnValue}）+
+ * 按**值形态**兜底扫描自由文本（{@link #maskText}）。
+ *
+ * <p>口径：脱敏后仍保留可对账的尾号（手机前3后4、账号后4、邮箱域名），
+ * 但凭据类（密码/密钥/token/openid/验证码）一律整值 {@code ***}，不留尾号。
+ */
+public final class AuditPiiMask {
+
+    private AuditPiiMask() {}
+
+    /** 整值抹掉的列名子串：凭据与身份标识，尾号也不留。 */
+    private static final java.util.List<String> SECRET_COLUMN_PATTERNS = java.util.List.of(
+            "password", "passwd", "secret", "token", "credential", "salt", "pepper",
+            "open_id", "openid", "union_id", "cipher");
+
+    private static final Set<String> SECRET_COLUMNS = Set.of(
+            "code", "verification_code", "sms_code", "session_key",
+            "alipay_user_id", "alipay_agreement_id", "payscore_contract_id");
+
+    /** 姓名类列：只留首字（法人/联系人/户名是自然人 PII；商户名/仓库名等业务名不在此列）。 */
+    private static final Set<String> NAME_COLUMNS = Set.of(
+            "legal_person", "contact_name", "alert_contact_name", "account_name",
+            "payee_name", "real_name", "holder_name");
+
+    private static final Pattern DB_KEY_VALUE =
+            Pattern.compile("Key \\(([^)]*)\\)=\\(([^)]*)\\)");
+    // (?!\() 排除 DB Detail 的 Key (col)=(value) 形态——那已由 DB_KEY_VALUE 先行脱敏，
+    // 再被 key=value 规则加工会把 (138****5678) 误当电话二次截断。
+    private static final Pattern SENSITIVE_ASSIGNMENT = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9_])(phone_number|contact_phone|alert_contact_phone|phone|mobile|"
+                    + "open_id|wx_open_id|wx_merchant_open_id|wx_official_open_id|union_id|"
+                    + "account_no|bank_account|tax_no|id_card|email|contact_email|"
+                    + "password|secret|token|code)\\s*=\\s*(?!\\()([^\\s,;\\]]+)");
+    private static final Pattern PHONE = Pattern.compile("(?<!\\d)1[3-9]\\d{9}(?!\\d)");
+    private static final Pattern ID_CARD = Pattern.compile("(?<!\\d)\\d{17}[\\dXx](?![\\dXx])");
+    private static final Pattern EMAIL =
+            Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
+    private static final Pattern LONG_DIGITS = Pattern.compile("(?<!\\d)\\d{16,19}(?!\\d)");
+
+    /** 该列值进审计时是否必须脱敏（列名判据；值形态兜底见 {@link #maskText}）。 */
+    public static boolean isSensitiveColumn(String column) {
+        if (column == null) {
+            return true;
+        }
+        String c = column.toLowerCase(Locale.ROOT);
+        return SECRET_COLUMNS.contains(c)
+                || NAME_COLUMNS.contains(c)
+                || c.endsWith("_hash")
+                || SECRET_COLUMN_PATTERNS.stream().anyMatch(c::contains)
+                || c.contains("phone") || c.contains("mobile")
+                || c.contains("account_no") || c.contains("bank_account")
+                || c.contains("tax_no") || c.contains("id_card")
+                || c.equals("email") || c.equals("contact_email")
+                || c.equals("address") || c.equals("contact_address")
+                || c.equals("business_license_url");
+    }
+
+    /** 单列值脱敏：先按列名分级，非敏感列再按值形态兜底扫描。null 原样返回。 */
+    public static String maskColumnValue(String column, Object value) {
+        if (value == null) {
+            return null;
+        }
+        String s = String.valueOf(value);
+        if (s.isEmpty() || "null".equals(s)) {
+            return s;
+        }
+        String c = column == null ? "" : column.toLowerCase(Locale.ROOT);
+        if (SECRET_COLUMNS.contains(c) || c.endsWith("_hash")
+                || SECRET_COLUMN_PATTERNS.stream().anyMatch(c::contains)) {
+            return "***";
+        }
+        if (c.contains("phone") || c.contains("mobile")) {
+            return PhoneMask.mask(s);
+        }
+        if (c.contains("id_card")) {
+            return SensitiveMask.idCard(s);
+        }
+        if (c.contains("account_no") || c.contains("bank_account") || c.contains("tax_no")) {
+            return SensitiveMask.bankCard(s);
+        }
+        if (c.equals("email") || c.equals("contact_email")) {
+            return maskEmail(s);
+        }
+        if (NAME_COLUMNS.contains(c)) {
+            return s.substring(0, 1) + "*";
+        }
+        if (c.equals("address") || c.equals("contact_address")) {
+            return s.length() <= 6 ? "***" : s.substring(0, 6) + "***";
+        }
+        if (c.equals("business_license_url")) {
+            // 执照图 URL 含自增 fileId，是枚举入口，审计里只记形态不记编号
+            return "***/business-licenses/***";
+        }
+        return maskText(s);
+    }
+
+    /**
+     * 自由文本脱敏：DB duplicate key / 外键 Detail 的列值、敏感 {@code key=value}、
+     * 以及裸露的手机号 / 身份证 / 邮箱 / 长账号数字串。非 PII 文本原样返回。
+     */
+    public static String maskText(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        String out = maskDbKeyValues(text);
+        out = replaceAll(out, SENSITIVE_ASSIGNMENT,
+                m -> m.group(1) + "=" + maskAssignmentValue(m.group(1), m.group(2)));
+        out = replaceAll(out, ID_CARD, m -> SensitiveMask.idCard(m.group()));
+        out = replaceAll(out, PHONE, m -> PhoneMask.mask(m.group()));
+        out = replaceAll(out, EMAIL, m -> maskEmail(m.group()));
+        out = replaceAll(out, LONG_DIGITS, m -> SensitiveMask.bankCard(m.group()));
+        return out;
+    }
+
+    /** PG Detail 形态 {@code Key (col1, col2)=(v1, v2)}：列名保留（排障要），列值逐个脱敏。 */
+    private static String maskDbKeyValues(String text) {
+        return replaceAll(text, DB_KEY_VALUE, m -> {
+            String[] values = m.group(2).split(", ", -1);
+            StringBuilder masked = new StringBuilder();
+            for (int i = 0; i < values.length; i++) {
+                if (i > 0) {
+                    masked.append(", ");
+                }
+                masked.append(maskLooseValue(values[i]));
+            }
+            return "Key (" + m.group(1) + ")=(" + masked + ")";
+        });
+    }
+
+    private static String maskAssignmentValue(String key, String value) {
+        // 审计 detail 的 col=old->new 形态：两侧分别脱敏，避免把箭头当值的一部分
+        int arrow = value.indexOf("->");
+        if (arrow >= 0) {
+            return maskColumnValue(key, value.substring(0, arrow))
+                    + "->" + maskColumnValue(key, value.substring(arrow + 2));
+        }
+        return maskColumnValue(key, value);
+    }
+
+    /** 无列名上下文的值：形态命中走对应脱敏，否则只留尾 4 位（短值整抹）。 */
+    private static String maskLooseValue(String value) {
+        if (value == null || value.isEmpty() || "null".equals(value)) {
+            return value;
+        }
+        if (PHONE.matcher(value).matches()) {
+            return PhoneMask.mask(value);
+        }
+        if (ID_CARD.matcher(value).matches()) {
+            return SensitiveMask.idCard(value);
+        }
+        if (EMAIL.matcher(value).matches()) {
+            return maskEmail(value);
+        }
+        String masked = maskText(value);
+        if (!masked.equals(value)) {
+            return masked;
+        }
+        return value.length() <= 4 ? "***" : "****" + value.substring(value.length() - 4);
+    }
+
+    private static String maskEmail(String email) {
+        int at = email.indexOf('@');
+        if (at <= 0) {
+            return "***";
+        }
+        return email.charAt(0) + "***" + email.substring(at);
+    }
+
+    private static String replaceAll(String text, Pattern pattern,
+                                     java.util.function.Function<Matcher, String> replacer) {
+        Matcher m = pattern.matcher(text);
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            m.appendReplacement(sb, Matcher.quoteReplacement(replacer.apply(m)));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+}

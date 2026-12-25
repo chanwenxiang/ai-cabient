@@ -242,15 +242,16 @@ function main() {
     // 10) 真仓：6 处 ↔ 5 条（markEarnLogsExpired count=2）
     const live = checkProject(ROOT);
     assert(live.ok, `真仓应绿，实际 ${JSON.stringify(live.findings)}`);
-    assert(live.hits.length === 6, `真仓应有 6 处读改写（F5 修复后），实际 ${live.hits.length}`);
-    // 9 条**键**覆盖 10 处：PointsExpiryScheduler#markEarnLogsExpired 一条 count=2
-    // （196/206 两处同一方法）。706dff7d 合并该对时把清单从 10 键降到 9 键，却没同步
-    // 改这里写死的 10 ⇒ CI 一路红到本次推送才被发现（那 65 笔提交从未推过、CI 从未跑过）。
-    // 所以除了钉死两个数，再加一条「Σcount == 站点数」的不变式：以后任何一次合并/新增
-    // 只要两边不匹配就红，不再依赖有人记得改魔术数。
     assert(
-      live.allowlistCount === 5,
-      `真仓应有 5 条清单（F5 修复后），实际 ${live.allowlistCount}`
+      live.hits.length === 8,
+      `真仓应有 8 处读改写（批次B SLA/积分过期后），实际 ${live.hits.length}`
+    );
+    // 7 条**键**覆盖 8 处：PointsExpiryScheduler#expireMemberLots 一条 count=2（262/278 两处）。
+    // 批次B 新增 CouponExpiryReminderScheduler#remind 与 OpsExceptionSlaScheduler 两条后已逐条登记原因，
+    // 同步更新硬编码锚点，并保留下方「Σcount == 站点数」不变式兜底。
+    assert(
+      live.allowlistCount === 7,
+      `真仓应有 7 条清单（批次B 同步后），实际 ${live.allowlistCount}`
     );
     const allowlistJson = JSON.parse(
       readFileSync(resolve(ROOT, 'scripts/scheduler-entity-save-allowlist.json'), 'utf8')

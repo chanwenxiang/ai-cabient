@@ -46,6 +46,14 @@ public interface UserInfoMapper extends BaseTradeMapper<UserInfo> {
     return Optional.ofNullable(selectOne(Wrappers.<UserInfo>lambdaQuery().eq(UserInfo::getPhoneNumber, phoneNumber)));
     }
 
+    /** 同手机号全部账号（邀请去重用）：phone_number 无唯一约束，禁止 selectOne。 */
+    default List<UserInfo> findAllByPhoneNumber(String phoneNumber) {
+        if (phoneNumber == null || phoneNumber.isBlank()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<UserInfo>lambdaQuery().eq(UserInfo::getPhoneNumber, phoneNumber));
+    }
+
     default Optional<UserInfo> findByWxOpenId(String wxOpenId) {
         if (wxOpenId == null || wxOpenId.isBlank()) {
             return Optional.empty();

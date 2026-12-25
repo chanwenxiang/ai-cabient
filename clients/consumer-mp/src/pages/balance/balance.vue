@@ -1,6 +1,7 @@
 <template>
   <view class="page-root">
     <app-nav-bar title="余额明细" />
+    <offline-pill />
     <view class="page-body">
       <view role="button" class="summary" @click="goRecharge">
         <view class="summary-main">
@@ -9,7 +10,9 @@
           <text v-if="frozenYuan !== '¥0.00'" class="summary-sub">冻结 {{ frozenYuan }}</text>
           <text v-if="accountLoadFailed" class="summary-sub warn">余额刷新失败，请下拉重试</text>
         </view>
-        <text class="summary-link app-link-chevron">去充值</text>
+        <text class="summary-link app-link-chevron">{{
+          rechargeUnavailable ? '充值暂未开通' : '去充值'
+        }}</text>
       </view>
 
       <view class="card">
@@ -23,10 +26,14 @@
           hint="请检查网络后重试"
           @retry="loadTransactions(true)"
         />
-        <view v-else-if="!transactions.length" class="empty">
-          <text class="empty-title">暂无余额流水</text>
-          <text class="empty-hint">购物扣款、退款与充值会出现在这里</text>
-        </view>
+        <empty-state
+          v-else-if="!transactions.length"
+          compact
+          title="暂无余额流水"
+          hint="购物扣款、退款与充值会出现在这里"
+        >
+          <app-button label="去充值" @click="goRecharge" />
+        </empty-state>
         <view v-else class="log-list">
           <view v-for="item in transactions" :key="item.transactionId" class="log-row">
             <view class="log-main">
@@ -55,19 +62,22 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
+import { loadConsumerFlags } from '@/utils/feature-flags';
+import { isRechargeAvailable } from '@/utils/recharge-availability';
 import { showError } from '@/utils/notify';
 import { onShow, onPullDownRefresh, onReachBottom } from '@dcloudio/uni-app';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
 import type { AccountDto, BalanceTransactionDto } from '@aicabinet/shared-types';
-import { formatDateTimeShort, fmtMoney, displayBizNo } from '@aicabinet/shared-uni/format';
+import { formatDateTimeMinute, fmtMoney, displayBizNo } from '@aicabinet/shared-uni/format';
+import OfflinePill from '@/components/offline-pill.vue';
 import { consumerApi, ensureConsumerAuth, isConsumerLoggedIn } from '@/utils/consumer-api';
 import { availableCents } from '@/utils/account';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
 const PAGE_SIZE = 20;
 const loading = ref(false);
-const balanceYuan = ref('--');
+const balanceYuan = ref('—');
 const frozenYuan = ref('¥0.00');
 const account = ref<AccountDto | null>(null);
 const transactions = ref<BalanceTransactionDto[]>([]);
@@ -78,6 +88,19 @@ const hasMore = ref(false);
 const accountLoading = ref(false);
 /** 账户取不到（2026-12-10 §21 P3）：原先只静默显示「--」，用户不知道余额没刷新 */
 const accountLoadFailed = ref(false);
+/** 2026-12-24 支付宝审查：支付未开通时不引导「去充值」死路。 */
+const alipayPayLive = ref(false);
+const configLoaded = ref(false);
+let isMpAlipay = false;
+// #ifdef MP-ALIPAY
+isMpAlipay = true;
+// #endif
+const rechargeUnavailable = computed(
+  () =>
+    isMpAlipay &&
+    configLoaded.value &&
+    !isRechargeAvailable({ alipayPayLive: String(alipayPayLive.value) }, 'alipay')
+);
 /** 账户请求的代际计数：迟到的旧响应不得覆盖新余额（列表侧已有 `txSeq`，账户侧原先没有） */
 let accountSeq = 0;
 
@@ -93,6 +116,10 @@ onShow(async () => {
     });
     return;
   }
+  void loadConsumerFlags().then((cfg) => {
+    alipayPayLive.value = cfg?.alipayPayLive === 'true';
+    configLoaded.value = true;
+  });
   await refreshAll();
 });
 
@@ -129,7 +156,7 @@ async function loadAccount() {
     accountLoadFailed.value = false;
   } catch {
     if (seq !== accountSeq) return;
-    balanceYuan.value = '--';
+    balanceYuan.value = '—';
     frozenYuan.value = '¥0.00';
     // 2026-12-10 §21 P3：失败不再静默 —— 余额区给一行提示（不用 toast，避免 8s 轮询刷屏）
     accountLoadFailed.value = true;
@@ -222,7 +249,8 @@ function transactionLabel(type?: string) {
 }
 
 function formatTransactionTime(value?: string) {
-  return formatDateTimeShort(value);
+  // 带年份，避免跨年歧义（2026-12-24 体验审查时间格式收敛）
+  return formatDateTimeMinute(value, '暂无');
 }
 
 function formatTransactionAmount(type?: string, cents?: number) {

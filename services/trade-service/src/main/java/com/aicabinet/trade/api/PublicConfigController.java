@@ -8,6 +8,7 @@ import com.aicabinet.trade.service.PublicLegalService;
 import com.aicabinet.trade.service.SystemConfigService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -52,9 +53,13 @@ public class PublicConfigController {
         return ApiResponse.ok(publicLegalService.help());
     }
 
-    /** 用户协议 / 隐私 / 退款 / 账单条款列表，游客可读。 */
+    /**
+     * 用户协议 / 隐私 / 退款 / 账单条款列表，游客可读。
+     * {@code channel=alipay|wechat} 按渠道分版；无参/未知值返回默认版，兼容老客户端。
+     */
     @GetMapping("/policies")
-    public ApiResponse<List<ConsumerPolicyDto>> policies() {
-        return ApiResponse.ok(publicLegalService.policies());
+    public ApiResponse<List<ConsumerPolicyDto>> policies(
+            @RequestParam(required = false) String channel) {
+        return ApiResponse.ok(publicLegalService.policies(channel));
     }
 }

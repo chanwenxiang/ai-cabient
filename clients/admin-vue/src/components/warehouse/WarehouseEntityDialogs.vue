@@ -88,6 +88,24 @@
           :precision="2"
           style="width: 100%"
       /></el-form-item>
+      <el-form-item label="营业执照号"
+        ><el-input v-model="supplierForm.businessLicenseNo" placeholder="统一社会信用代码"
+      /></el-form-item>
+      <el-form-item label="食品经营许可证号"
+        ><el-input v-model="supplierForm.foodBusinessLicenseNo"
+      /></el-form-item>
+      <el-form-item label="许可证有效期至">
+        <el-date-picker
+          v-model="supplierForm.licenseValidUntil"
+          type="date"
+          value-format="YYYY-MM-DD"
+          placeholder="到期前30天告警，过期禁止采购入库"
+          style="width: 100%"
+        />
+      </el-form-item>
+      <el-form-item label="证照图片URL"
+        ><el-input v-model="supplierForm.licenseImageUrl" placeholder="可选"
+      /></el-form-item>
       <el-form-item label="状态">
         <el-select v-model="supplierForm.status" style="width: 100%">
           <el-option

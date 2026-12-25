@@ -40,6 +40,8 @@ public class DeviceCommandTracker {
 
     /** H54：OPEN_DOOR ACK 超时通知 trade 置失败的原因文案。 */
     private static final String OPEN_DOOR_ACK_TIMEOUT_REASON = "开门指令确认超时";
+    /** 批次B：设备显式 ACK 失败通知 trade 置失败的原因文案。 */
+    private static final String OPEN_DOOR_ACK_FAILED_REASON = "开门指令被设备拒绝";
 
     private static final Logger log = LoggerFactory.getLogger(DeviceCommandTracker.class);
     /** ACK 判死阈值（ms）。默认 = SessionTimeouts 地板 70s，见 resolveAckTimeoutMs。 */
@@ -71,12 +73,9 @@ public class DeviceCommandTracker {
             local commandId = ARGV[4]
             local ttl = ARGV[5]
             if not status then
-              local unknownStatus = success == '1' and 'ACKED_UNKNOWN' or 'FAILED_UNKNOWN'
-              redis.call('HSET', KEYS[1], 'commandId', commandId, 'deviceId', '', 'sessionId', '',
-                         'status', unknownStatus, 'success', success, 'publishedAtMs', '', 'updatedAtMs', now)
-              redis.call('EXPIRE', KEYS[1], ttl)
-              redis.call('ZREM', KEYS[2], commandId)
-              return unknownStatus
+              -- 批次B：未知 commandId 不建 hash（此前 HSET+EXPIRE 使任意伪造 commandId
+              -- 都能在 Redis 落一个 1h TTL 的键，洪泛即内存放大）。只回 UNKNOWN 计数告警。
+              return 'UNKNOWN'
             end
             if status == 'PENDING' then
               local nextStatus = success == '1' and 'ACKED' or 'FAILED'
@@ -289,8 +288,7 @@ public class DeviceCommandTracker {
                     commandId, existing.deviceId(), expectedDeviceId);
             return false;
         }
-        handleMissingPendingAck(commandId, success);
-        return true;
+        return handleMissingPendingAck(commandId, success);
     }
 
     /** H55：expectedDeviceId 无法解析（null/blank/unknown）时不做校验；两者都非空才比对。 */
@@ -302,17 +300,16 @@ public class DeviceCommandTracker {
                 && !registeredDeviceId.equals(expectedDeviceId);
     }
 
-    private void handleMissingPendingAck(String commandId, boolean success) {
+    private boolean handleMissingPendingAck(String commandId, boolean success) {
         CommandStatus existing = recent.get(commandId);
         if (existing != null && isTerminal(existing.status())) {
             recordRepeatedAck(commandId, existing, success);
-            return;
+            return true;
         }
+        // 批次B：未知 commandId 只计数告警，不落 recent（与 Redis 路径不建 hash 对齐，防洪泛放大）
         metrics.recordCommandAckUnknown();
         log.warn("received ACK for unknown commandId={} success={}", commandId, success);
-        recent.put(commandId, new CommandStatus(commandId, null, null,
-                success ? "ACKED_UNKNOWN" : "FAILED_UNKNOWN", success, null, Instant.now().toEpochMilli()));
-        trimRecent();
+        return false;
     }
 
     private void recordRepeatedAck(String commandId, CommandStatus existing, boolean success) {
@@ -322,6 +319,9 @@ public class DeviceCommandTracker {
         trimRecent();
         log.info("received repeated ACK commandId={} previousStatus={} success={}",
                 commandId, existing.status(), success);
+        if (LATE_ACK.equals(status)) {
+            notifyLateAckAsync(commandId, existing);
+        }
     }
 
     private static String resolveRepeatedAckStatus(String previousStatus, boolean success) {
@@ -340,6 +340,9 @@ public class DeviceCommandTracker {
             metrics.recordCommandAckSuccess();
         } else {
             metrics.recordCommandAckFailure();
+            // 批次B：设备显式 ACK 失败即时通知 trade 置会话失败（此前只等 ACK 超时/兜底清扫，
+            // 会话在 OPENING 多挂最长一个超时窗口）。与超时通知同通道同幂等口径。
+            notifyOpenDoorFailedAsync(command.sessionId(), OPEN_DOOR_ACK_FAILED_REASON);
         }
         log.info("device command ACK commandId={} device={} session={} success={}",
                 commandId, command.deviceId(), command.sessionId(), success);
@@ -418,14 +421,48 @@ public class DeviceCommandTracker {
      * 把会话置为失败（不等 trade 侧 90s 兜底清扫）。HTTP 失败仅 warn，不影响 tracker 状态。
      */
     private void notifyOpenDoorTimeoutAsync(String sessionId) {
+        notifyOpenDoorFailedAsync(sessionId, OPEN_DOOR_ACK_TIMEOUT_REASON);
+    }
+
+    private void notifyOpenDoorFailedAsync(String sessionId, String reason) {
         if (tradeServiceClient == null || sessionId == null || sessionId.isBlank()) {
             return;
         }
         notifier.execute(() -> {
             try {
-                tradeServiceClient.openDoorFailed(sessionId, OPEN_DOOR_ACK_TIMEOUT_REASON);
+                tradeServiceClient.openDoorFailed(sessionId, reason);
             } catch (Exception e) {
-                log.warn("notify open-door timeout failed session={}: {}", sessionId, e.toString());
+                log.warn("notify open-door failed session={} reason={}: {}", sessionId, reason, e.toString());
+            }
+        });
+    }
+
+    /**
+     * 迟到成功 ACK 处置（2026-12-24 拍板）：命令已判 TIMEOUT 并通知 trade 置失败，
+     * 设备却迟到回成功——门可能已物理打开。转 trade 争议单人工处置（不自动复活/补扣）；
+     * 转争议调用失败时回落运营告警，信号不丢。
+     */
+    private void notifyLateAckAsync(String commandId, CommandStatus existing) {
+        log.warn("late ACK success after timeout commandId={} device={} session={} — needs manual reconciliation",
+                commandId, existing.deviceId(), existing.sessionId());
+        if (tradeServiceClient == null) {
+            return;
+        }
+        notifier.execute(() -> {
+            try {
+                tradeServiceClient.lateAck(existing.sessionId(), commandId, existing.deviceId());
+            } catch (Exception e) {
+                log.warn("notify late-ack dispute failed commandId={}: {}, fallback ops alert",
+                        commandId, e.toString());
+                try {
+                    tradeServiceClient.notifyOpsAlert("DEVICE_LATE_ACK",
+                            "开门指令超时判死后收到迟到成功ACK，转争议失败需人工对账 commandId=" + commandId
+                                    + " sessionId=" + existing.sessionId(),
+                            existing.deviceId());
+                } catch (Exception alertError) {
+                    log.warn("notify late-ack alert failed commandId={}: {}",
+                            commandId, alertError.toString());
+                }
             }
         });
     }
@@ -495,17 +532,28 @@ public class DeviceCommandTracker {
             log.warn("ACK deviceId mismatch, ignored commandId={} from={}", commandId, expectedDeviceId);
             return false;
         }
+        if ("UNKNOWN".equals(nextStatus)) {
+            // 批次B：未知 commandId 未建 hash，只计数告警
+            metrics.recordCommandAckUnknown();
+            log.warn("received ACK for unknown commandId={} success={}", commandId, success);
+            return false;
+        }
         if (ACKED.equals(nextStatus)) {
             metrics.recordCommandAckSuccess();
         } else if (CabinetConstants.ORDER_STATUS_FAILED.equals(nextStatus)) {
             metrics.recordCommandAckFailure();
-        } else if ("ACKED_UNKNOWN".equals(nextStatus) || "FAILED_UNKNOWN".equals(nextStatus)) {
-            metrics.recordCommandAckUnknown();
         }
         CommandStatus current = readStatus(commandId);
         if (current == null) {
             log.warn("received ACK commandId={} success={} status={}", commandId, success, nextStatus);
             return true;
+        }
+        if (CabinetConstants.ORDER_STATUS_FAILED.equals(nextStatus)) {
+            // 批次B：显式 ACK 失败即时通知 trade（与本地路径同口径）
+            notifyOpenDoorFailedAsync(current.sessionId(), OPEN_DOOR_ACK_FAILED_REASON);
+        }
+        if (LATE_ACK.equals(nextStatus)) {
+            notifyLateAckAsync(commandId, current);
         }
         if (isTerminal(nextStatus) && !ACKED.equals(nextStatus)
                 && !CabinetConstants.ORDER_STATUS_FAILED.equals(nextStatus)) {

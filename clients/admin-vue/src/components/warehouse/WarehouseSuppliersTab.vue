@@ -81,6 +81,12 @@ const emit = defineEmits<{
           class-name="col-status"
           label-class-name="col-status"
         />
+        <el-table-column label="证照有效期" min-width="150" align="center" class-name="col-status">
+          <template #default="{ row }">
+            <el-tag v-if="!row.licenseValidUntil" type="danger" size="small">未录入证照</el-tag>
+            <span v-else>{{ row.licenseValidUntil }}</span>
+          </template>
+        </el-table-column>
         <el-table-column
           label="状态"
           min-width="100"

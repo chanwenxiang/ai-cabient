@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { invoiceFormError } from './invoice-form';
 
 describe('invoice-form · T-02', () => {
-  it('抬头必填；税号/邮箱选填', () => {
+  it('抬头必填；个人税号/邮箱选填，企业税号必填（V604）', () => {
     expect(invoiceFormError({ title: '   ' })).toBe('请填写发票抬头');
     expect(invoiceFormError({ title: '张三' })).toBeNull();
-    expect(invoiceFormError({ title: '甲公司', taxNo: '  ', email: ' ' })).toBeNull();
+    expect(invoiceFormError({ title: '张三', titleType: 'PERSONAL', taxNo: '  ' })).toBeNull();
+    expect(invoiceFormError({ title: '甲公司', titleType: 'ENTERPRISE', taxNo: '  ' })).toBe(
+      '企业抬头必须填写纳税人识别号（税号）'
+    );
+    expect(
+      invoiceFormError({ title: '甲公司', titleType: 'ENTERPRISE', taxNo: '91330100MA27X8BJ0X' })
+    ).toBeNull();
   });
 
   it('税号填了须为 15-20 位数字或大写字母', () => {

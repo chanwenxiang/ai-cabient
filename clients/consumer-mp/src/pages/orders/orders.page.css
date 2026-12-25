@@ -8,7 +8,8 @@
 
 .search-input {
   flex: 1;
-  height: 64rpx;
+  height: 88rpx;
+  min-height: 88rpx;
   padding: 0 var(--page-gutter);
   border-radius: 8rpx;
   background: var(--surface-muted);
@@ -45,7 +46,7 @@
 }
 
 .discount {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-caption);
   color: var(--color-warning);
   font-weight: 600;
 }
@@ -206,8 +207,8 @@
   margin-top: 10rpx;
 }
 .review-time {
-  font-size: var(--font-size-sm);
-  color: var(--text-subtle);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
 }
 .review-link {
   font-size: var(--font-size-caption);
@@ -239,20 +240,34 @@
   gap: var(--gap-xs) 28rpx;
   padding: var(--gap-xs) 0 4rpx;
 }
+/* 时间筛选胶囊（2026-12-24 体验审查）：选中态不再只是变黑加粗 */
 .aux-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 88rpx;
-  min-height: 88rpx;
-  padding: 0 var(--gap-xs);
+  min-height: 64rpx;
+  padding: 0 var(--gap-md);
   box-sizing: border-box;
   font-size: 26rpx;
   color: var(--text-muted);
   line-height: 1.4;
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  border: 1rpx solid transparent;
+}
+.aux-link {
+  position: relative;
+}
+.aux-link::after {
+  content: '';
+  position: absolute;
+  inset: -12rpx 0;
 }
 .aux-link.active {
-  color: var(--text-primary);
+  color: var(--white);
+  background: var(--brand-deep);
+  border-color: var(--brand-deep);
   font-weight: 600;
 }
 
@@ -305,7 +320,7 @@
 }
 .chip.paid {
   background: var(--success-soft);
-  color: var(--color-success);
+  color: var(--brand-deep);
 }
 .chip.pending {
   background: var(--warning-soft);
@@ -377,7 +392,7 @@
 }
 .order-tag {
   white-space: nowrap;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-caption);
   color: var(--color-link-secondary);
   background: var(--surface-muted);
   padding: 2rpx 10rpx;
@@ -435,8 +450,8 @@
   flex-wrap: wrap;
 }
 .order-time {
-  font-size: var(--font-size-sm);
-  color: var(--text-subtle);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
 }
 .order-refund-amt {
   font-size: var(--font-size-sm);
@@ -457,18 +472,26 @@
  * 视觉跟其余提示一样是小字，热区按触控棘轮口径扩到 88rpx（显式 min-width/min-height
  * + 伪元素纵向负 inset，与 .aux-link 同族做法）；颜色走既有令牌，不新增裸色。
  */
+/* 去支付实心按钮（2026-12-24 体验审查）：支付优先级高于查看详情 */
 .pay-cta {
   position: relative;
-  min-width: 88rpx;
-  min-height: 32rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 144rpx;
+  min-height: 64rpx;
+  padding: 0 28rpx;
+  box-sizing: border-box;
+  border-radius: var(--radius-pill);
+  background: var(--brand-deep);
   font-size: var(--font-size-caption);
-  color: var(--color-link-secondary);
+  color: var(--white);
   font-weight: 600;
 }
 .pay-cta::after {
   content: '';
   position: absolute;
-  inset: -28rpx 0;
+  inset: -12rpx 0;
 }
 .load-more {
   padding: 20rpx 0 var(--gap-xs);

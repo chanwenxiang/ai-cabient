@@ -160,6 +160,39 @@ public class WeChatPayScoreClient {
         return v3Client.post("/v3/payscore/serviceorder/" + urlEncode(outOrderNo) + "/cancel", body);
     }
 
+    /**
+     * 服务商模式下单重载：带子商户号 sub_mchid，用户付款进商户子商户号。
+     * 开关关时调用方传空，走原直连口径。真实服务商参数待凭据联调核对。
+     */
+    public JsonNode createServiceOrder(String outOrderNo, String openid, String serviceIntroduction,
+                                       int riskAmountCents, Instant startTime, String notifyUrl,
+                                       String subMchId) {
+        if (subMchId == null || subMchId.isBlank()) {
+            return createServiceOrder(outOrderNo, openid, serviceIntroduction,
+                    riskAmountCents, startTime, notifyUrl);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("appid", weChatPayProperties.appId());
+        body.put("mchid", weChatPayProperties.mchId());
+        body.put("sub_mchid", subMchId.trim());
+        body.put("service_id", payScoreProperties.serviceId());
+        body.put("out_order_no", outOrderNo);
+        body.put("openid", openid);
+        body.put("need_user_confirm", false);
+        body.put("service_introduction", serviceIntroduction);
+        Map<String, Object> riskFund = new LinkedHashMap<>();
+        riskFund.put("name", "ESTIMATE_ORDER_COST");
+        riskFund.put("amount", riskAmountCents);
+        body.put("risk_fund", riskFund);
+        Map<String, Object> timeRange = new LinkedHashMap<>();
+        timeRange.put("start_time", rfc3339(startTime));
+        body.put("time_range", timeRange);
+        if (notifyUrl != null && !notifyUrl.isBlank()) {
+            body.put("notify_url", notifyUrl);
+        }
+        return v3Client.post("/v3/payscore/serviceorder", body);
+    }
+
     /** 按商户订单号查询支付分订单（对账/回调补偿用）。 */
     public JsonNode queryServiceOrder(String outOrderNo) {
         return v3Client.get("/v3/payscore/serviceorder?appid=" + urlEncode(weChatPayProperties.appId())

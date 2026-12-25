@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.BinInboundRequest;
+import com.aicabinet.common.dto.WarehouseInboundApprovalDetailDto;
 import com.aicabinet.common.dto.WarehouseInboundApprovalDto;
 import com.aicabinet.common.dto.WarehouseInboundLineDto;
 import com.aicabinet.common.dto.WarehouseInboundRequest;
@@ -191,6 +192,29 @@ public class WarehouseInboundApprovalService {
     @Transactional(readOnly = true)
     public String warehouseIdOf(String docNo) {
         return findByDocNo(docNo).getWarehouseId();
+    }
+
+    /**
+     * 审批前只读明细（批次B 盲批闭合）：按提交快照 payload 还原明细，
+     * 前端拉不到/解析失败即取消审批。范围闸门在调用方先过（同 review）。
+     */
+    @Transactional(readOnly = true)
+    public WarehouseInboundApprovalDetailDto detail(String docNo) {
+        WarehouseInboundAdjustment row = findByDocNo(docNo);
+        if (KIND_BIN_INBOUND.equals(row.getKind())) {
+            BinInboundRequest req = readPayload(row.getPayload(), BinInboundRequest.class);
+            return new WarehouseInboundApprovalDetailDto(
+                    row.getDocNo(), row.getKind(), row.getWarehouseId(), row.getBinCode(),
+                    row.getStatus(), row.getSummary(), null, null, List.of(),
+                    req.skuId(), req.batchNo(), req.productionDate(), req.expiryDate(),
+                    req.quantity(), row.getSubmitterId(), row.getCreatedAt());
+        }
+        WarehouseInboundRequest req = readPayload(row.getPayload(), WarehouseInboundRequest.class);
+        return new WarehouseInboundApprovalDetailDto(
+                row.getDocNo(), row.getKind(), row.getWarehouseId(), row.getBinCode(),
+                row.getStatus(), row.getSummary(), req.refNo(), req.notes(),
+                req.lines() == null ? List.of() : req.lines(),
+                null, null, null, null, null, row.getSubmitterId(), row.getCreatedAt());
     }
 
     /**

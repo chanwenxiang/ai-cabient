@@ -92,6 +92,25 @@ const persistedPendingDocNos = computed(() =>
 );
 
 const evidenceUrl = ref('');
+/** 盘亏责任方（后端必填，枚举与 admin 一致）；无盘亏行不传 */
+const RESPONSIBLE_PARTIES = [
+  { value: 'MERCHANT', label: '商户' },
+  { value: 'SUPPLIER', label: '供应商' },
+  { value: 'LOGISTICS', label: '物流' },
+  { value: 'NONE', label: '无责任方（自然损耗）' },
+  { value: 'UNDETERMINED', label: '待认定' }
+];
+const responsibleParty = ref('');
+const responsiblePartyIndex = computed(() =>
+  Math.max(
+    0,
+    RESPONSIBLE_PARTIES.findIndex((x) => x.value === responsibleParty.value)
+  )
+);
+const hasLossDiff = computed(() => goods.value.some((g) => (diffMap.value[g.skuId] ?? 0) < 0));
+function onResponsiblePartyChange(e: { detail: { value: number } }) {
+  responsibleParty.value = RESPONSIBLE_PARTIES[Number(e.detail.value)]?.value || '';
+}
 const uploadingEvidence = ref(false);
 // MA-519：柜型判定失败原因——区分「无权限(403)」「网络异常」与「真实非将邑柜(bound=false)」，
 // 避免把 403 降级渲染成「柜型不支持」误导商户。null=判定正常（含 bound=false 的真非开门柜）。
@@ -136,6 +155,38 @@ const pendingCount = computed(
 );
 
 const showDock = computed(() => !!deviceId.value && isDoorCabinet.value && goods.value.length > 0);
+
+/** B9 只看差异：差异行 + 未填/非法行（待处理行不能被过滤藏掉） */
+const diffOnly = ref(false);
+const visibleGoods = computed(() => {
+  if (!diffOnly.value) return goods.value;
+  return goods.value.filter((g) => {
+    const d = diffMap.value[g.skuId];
+    return d == null || d !== 0;
+  });
+});
+/** B9 一键一致：全部实盘回填台账数（清掉误填差异；有真差异时先确认防误抹） */
+function fillAllConsistent() {
+  const apply = () => {
+    const inputs: Record<string, string> = {};
+    goods.value.forEach((g) => {
+      inputs[g.skuId] = String(g.quantity ?? 0);
+    });
+    goodsInputs.value = inputs;
+    showSuccess('已全部填为台账数');
+  };
+  if (!pendingCount.value) {
+    apply();
+    return;
+  }
+  uni.showModal({
+    title: '一键一致',
+    content: `将把 ${pendingCount.value} 项待调行改回台账数，实盘差异会被清掉。确认？`,
+    success: (res) => {
+      if (res.confirm) apply();
+    }
+  });
+}
 
 // R11-M-N1：loadDevice 代际守卫——弱网下 A 柜在途时扫 B 柜，A 的迟到续体会把
 // isDoorCabinet/deviceName/goods/goodsInputs 写成 A 柜数据（B 柜错账基础数据）。
@@ -377,6 +428,10 @@ async function submitDoorStocktake() {
     );
     return;
   }
+  if (changed.some((l) => l.countedQuantity < l.expectedQuantity) && !responsibleParty.value) {
+    showError('存在盘亏行，必须选择责任方（可填待认定）');
+    return;
+  }
   if (!changed.length) {
     showError(
       blankRows
@@ -385,13 +440,17 @@ async function submitDoorStocktake() {
     );
     return;
   }
-  const diffText = changed
-    .map((l) => {
-      const book = goods.value.find((g) => g.skuId === l.skuId)?.quantity ?? 0;
-      const d = l.countedQuantity - book;
-      return `${d > 0 ? '+' : ''}${d}`;
-    })
-    .join('、');
+  // B9 差值带商品名：此前只有一串 +2、-1，商户对不上是哪件商品
+  const diffText =
+    changed
+      .slice(0, 5)
+      .map((l) => {
+        const row = goods.value.find((g) => g.skuId === l.skuId);
+        const book = row?.quantity ?? 0;
+        const d = l.countedQuantity - book;
+        return `${row?.skuName || l.skuId} ${d > 0 ? '+' : ''}${d}`;
+      })
+      .join('、') + (changed.length > 5 ? ` 等 ${changed.length} 行` : '');
   const hasGain = changed.some((l) => {
     const book = goods.value.find((g) => g.skuId === l.skuId)?.quantity ?? 0;
     return l.countedQuantity - book > 0;
@@ -422,8 +481,10 @@ async function doSubmitDoor(
       lines,
       photoEvidenceUrl: evidenceUrl.value || undefined,
       latitude: location?.latitude,
-      longitude: location?.longitude
-    })) as unknown as DoorStocktakeApiResult;
+      longitude: location?.longitude,
+      // shared-types 生成类型待 regen，先以扩展字段透传（后端已收 responsibleParty）
+      ...(responsibleParty.value ? { responsibleParty: responsibleParty.value } : {})
+    } as never)) as unknown as DoorStocktakeApiResult;
     doorResult.value = (result.lines ?? []).map((r) => ({
       skuId: String(r.skuId ?? ''),
       skuName: nameOf.get(String(r.skuId ?? '')) || String(r.skuId ?? ''),
@@ -441,7 +502,9 @@ async function doSubmitDoor(
     doorPendingDocNo.value = String(result.pendingApprovalDocNo || '');
     const hasPending = (doorPendingResult.value?.length ?? 0) > 0;
     showSuccess(
-      hasPending ? '盘点已提交；盘盈待平台审批通过后生效' : '盘点已提交，账面已按实盘调整'
+      hasPending
+        ? `盘点已提交，已转审批${doorPendingDocNo.value ? `（单号 ${doorPendingDocNo.value}）` : ''}`
+        : '盘点已提交，账面已按实盘调整'
     );
     // keepResult=true：否则这里把刚拿到的调账结果清空，商户永远看不到本次改了哪几项
     await loadDevice(false, true);
@@ -544,14 +607,52 @@ async function doSubmitDoor(
             </view>
           </view>
           <text class="op-hint"
-            >扫柜机码即自动开门，此按钮为手动兜底（带确认）；凭证需拍到柜内商品。盘亏即时调账，盘盈提交后需平台审批通过才入可售库存。</text
+            >扫柜机码即自动开门，此按钮为手动兜底（带确认）；凭证需拍到柜内商品。盘亏须选责任方，超阈值转审批；盘盈提交后需平台审批通过才入可售库存。</text
           >
+
+          <view v-if="hasLossDiff" class="card">
+            <text class="section">盘亏责任方（必填）</text>
+            <picker
+              :range="RESPONSIBLE_PARTIES"
+              range-key="label"
+              :value="responsiblePartyIndex"
+              @change="onResponsiblePartyChange"
+            >
+              <view class="meta">{{
+                RESPONSIBLE_PARTIES.find((x) => x.value === responsibleParty)?.label ||
+                '请选择责任方（可填待认定）'
+              }}</view>
+            </picker>
+          </view>
 
           <!-- ③ 实盘清单：台账与差值就在数量旁边 -->
           <view class="card">
             <view class="list-head">
               <text class="section">商品实盘</text>
               <text class="list-stat">{{ goods.length }} 项 · 待调 {{ pendingCount }}</text>
+            </view>
+            <!-- B9 一键一致/只看差异 -->
+            <view
+              v-if="goods.length"
+              class="st-tools"
+              style="display: flex; gap: var(--gap-sm); flex-wrap: wrap; margin: 12rpx 0"
+            >
+              <app-button
+                variant="outline"
+                size="sm"
+                shape="pill"
+                :block="false"
+                label="一键一致"
+                @click="fillAllConsistent"
+              />
+              <app-button
+                variant="outline"
+                size="sm"
+                shape="pill"
+                :block="false"
+                :label="diffOnly ? '显示全部' : '只看差异'"
+                @click="diffOnly = !diffOnly"
+              />
             </view>
             <text v-if="loading" class="meta">{{ UI_COPY.loading }}</text>
 
@@ -607,7 +708,10 @@ async function doSubmitDoor(
               </view>
             </view>
 
-            <view v-for="g in goods" :key="g.skuId" class="goods-row">
+            <text v-if="diffOnly && !visibleGoods.length" class="meta"
+              >无差异行，实盘与台账一致</text
+            >
+            <view v-for="g in visibleGoods" :key="g.skuId" class="goods-row">
               <image
                 v-if="g.imageUrl"
                 :src="g.imageUrl"

@@ -42,6 +42,7 @@
           empty-text="暂无反馈"
           sort-field-label="反馈编号"
           :csv="csvOptions"
+          :row-class-name="feedbackRowClass"
           @action="onFeedbackAction"
         >
           <el-table-column prop="feedbackId" label="反馈编号" width="100" class-name="col-text">
@@ -116,6 +117,38 @@
             </template>
           </el-table-column>
           <el-table-column
+            label="分类"
+            width="110"
+            align="center"
+            class-name="col-status"
+            label-class-name="col-status"
+          >
+            <template #default="{ row }">
+              <el-tag size="small" effect="plain" type="info">{{
+                feedbackCategoryLabel(row)
+              }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="SLA"
+            width="130"
+            align="center"
+            class-name="col-status"
+            label-class-name="col-status"
+          >
+            <template #default="{ row }">
+              <el-tag
+                v-if="slaState(row).label"
+                size="small"
+                :type="slaState(row).overdue ? 'danger' : slaState(row).urgent ? 'warning' : 'info'"
+                :effect="slaState(row).overdue ? 'dark' : 'plain'"
+                :title="slaState(row).dueAt ? `截止 ${formatDateTime(slaState(row).dueAt)}` : ''"
+                >{{ slaState(row).label }}</el-tag
+              >
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column
             align="center"
             label="时间"
             width="168"
@@ -163,8 +196,22 @@ import { useAuthStore } from '@/stores/auth';
 import { dictLabel, dictOptions, dictTagType } from '@aicabinet/shared-dict';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import type { UserFeedbackDto } from '@aicabinet/shared-types';
+import { feedbackCategoryLabel, slaState } from '@/utils/dispute-support';
 
-type Row = UserFeedbackDto;
+/** 第六轮后端新增字段（部署窗口容错：旧响应缺失时分类退 feedbackType、SLA 显示 —） */
+type Row = UserFeedbackDto & {
+  category?: string;
+  feedbackCategory?: string;
+  slaDueAt?: string;
+  overdue?: boolean;
+  slaOverdue?: boolean;
+  slaHoursRemaining?: number;
+  priority?: string;
+};
+
+function feedbackRowClass({ row }: { row: Row }): string {
+  return slaState(row).overdue ? 'row-sla-overdue' : '';
+}
 const route = useRoute();
 const { router, goPath } = useNavAccess();
 const auth = useAuthStore();
@@ -200,11 +247,13 @@ const crud = useCrudTable<Row>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '用户反馈',
   exportPerm: 'ops:feedback:export',
-  headers: ['ID', '类型', '内容', '用户', '设备', '评分', '状态', '时间'],
+  headers: ['ID', '类型', '分类', 'SLA', '内容', '用户', '设备', '评分', '状态', '时间'],
   toRows: (rows) =>
     rows.map((row) => [
       row.feedbackId,
       dictLabel('feedback_type', row.feedbackType),
+      feedbackCategoryLabel(row),
+      slaState(row).label,
       row.content,
       row.userId,
       row.deviceId,
@@ -377,6 +426,9 @@ onActivated(() => {
 .muted {
   color: var(--layout-muted);
   font-size: var(--admin-font-size-table);
+}
+:deep(.row-sla-overdue) > td.el-table__cell {
+  background: var(--el-color-danger-light-9) !important;
 }
 .reply-content {
   margin: 0 0 var(--space-3);

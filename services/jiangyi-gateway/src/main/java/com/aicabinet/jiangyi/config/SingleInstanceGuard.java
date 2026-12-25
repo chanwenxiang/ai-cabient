@@ -3,6 +3,7 @@ package com.aicabinet.jiangyi.config;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -48,11 +49,21 @@ public class SingleInstanceGuard {
     private final StringRedisTemplate redis;
     private final boolean enabled;
     private final String owner = UUID.randomUUID().toString();
+    /** 批次B：本实例是否曾成功抢到锁。丢锁停服只对「持有过」成立，未抢锁的本地/测试实例不受影响。 */
+    private volatile boolean held;
+    private final Runnable onLockLost;
 
+    @Autowired
     public SingleInstanceGuard(StringRedisTemplate redis,
                                @Value("${aicabinet.jiangyi.single-instance-lock-enabled:true}") boolean enabled) {
+        this(redis, enabled, () -> System.exit(1));
+    }
+
+    /** 测试注入停服动作，避免单测真退出 JVM。 */
+    SingleInstanceGuard(StringRedisTemplate redis, boolean enabled, Runnable onLockLost) {
         this.redis = redis;
         this.enabled = enabled;
+        this.onLockLost = onLockLost;
     }
 
     /**
@@ -68,6 +79,9 @@ public class SingleInstanceGuard {
      * 抢不到（已有兄弟实例）抛 {@link IllegalStateException}，由启动校验链 fail-loud。</p>
      */
     public boolean acquire() {
+        if (held) {
+            return true;
+        }
         if (!enabled) {
             log.warn("jiangyi-gateway single-instance lock DISABLED (aicabinet.jiangyi.single-instance-lock-enabled=false); "
                     + "multi-instance is allowed only after cross-instance session routing is implemented");
@@ -87,6 +101,7 @@ public class SingleInstanceGuard {
                             + "required, implement cross-instance session routing first, then set "
                             + "aicabinet.jiangyi.single-instance-lock-enabled=false explicitly.");
         }
+        held = true;
         log.info("jiangyi-gateway single-instance lock acquired (MA-436 anti-scale guard) owner={}", owner);
         return true;
     }
@@ -113,12 +128,18 @@ public class SingleInstanceGuard {
                             renewScript, Long.class),
                     java.util.List.of(LOCK_KEY), owner, String.valueOf(LOCK_TTL.toMillis()));
             if (renewed == null || renewed == 0L) {
-                // 锁已不是本实例的（过期后被新实例 SETNX 拿走）⇒ 绝不覆盖，只告警。
-                // 不在这里 exit：启动时 acquire 的语义已闭环，这里只暴露「双实例并存」这个事实。
+                // 批次B：曾持有锁却续租被拒 = 锁已被新实例接管，本实例继续服务就是双实例并存
+                // （WS 会话 JVM 本地，开门/下发在一侧静默失败）。绝不覆盖他人锁，且立即停服
+                // 让编排重启/告警；重启后 acquire 抢不到会 fail-loud，不会再并存。
+                // 未曾抢到锁（本地/测试未走 acquire）只告警不退出。
                 log.error("jiangyi-gateway single-instance lock renew REFUSED: lock is no longer owned "
-                        + "by this instance (owner={}); NOT overwriting. A second instance likely holds it — "
-                        + "device WS sessions are JVM-local, expect open-door/model-push to fail on one side.",
-                        owner);
+                        + "by this instance (owner={}, held={}); NOT overwriting.", owner, held);
+                if (held) {
+                    held = false;
+                    log.error("jiangyi-gateway single-instance lock LOST — shutting down to avoid "
+                            + "dual-instance WS session split");
+                    onLockLost.run();
+                }
             }
         } catch (Exception e) {
             // 续租失败只记 warn：下一轮重试；即便锁过期被他人抢走，acquire 语义已在本实例
@@ -130,6 +151,7 @@ public class SingleInstanceGuard {
 
     @PreDestroy
     public void release() {
+        held = false;
         if (!enabled || redis == null) {
             return;
         }

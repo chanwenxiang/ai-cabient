@@ -62,6 +62,36 @@ assert(
   '异常类残留必须报'
 );
 
+// 2026-12-24：预检下移到 txReverseCreditAllowNegativeIfPresent 形态——入口必须真实转发事务体
+const engineTxDelegate = `
+  public void debitIfAbsentAllowNegative() { adjust(); }
+  public WalletMutationOutcome reverseCreditAllowNegativeIfPresent() {
+    return runWithWalletLock(d, o, () -> tx().txReverseCreditAllowNegativeIfPresent(d, o));
+  }
+  public WalletMutationOutcome txReverseCreditAllowNegativeIfPresent() {
+    return WalletMutationOutcome.FROZEN_DEFERRED;
+  }
+  public WalletMutationOutcome debitIfAbsentGuarded() { return WalletMutationOutcome.FROZEN_DEFERRED; }
+`;
+assert(
+  checkWalletFreezeContract(engineTxDelegate, 'WalletMutationOutcome.FROZEN_DEFERRED', false)
+    .length === 0,
+  'FROZEN_DEFERRED 在事务体且入口转发到事务体 ⇒ 合规'
+);
+const engineTxOrphan = engineTxDelegate.replace(
+  'tx().txReverseCreditAllowNegativeIfPresent(d, o)',
+  'WalletMutationOutcome.APPLIED'
+);
+const orphanProblems = checkWalletFreezeContract(
+  engineTxOrphan,
+  'WalletMutationOutcome.FROZEN_DEFERRED',
+  false
+);
+assert(
+  orphanProblems.length === 1 && orphanProblems[0].includes('WA-061'),
+  `事务体有 FROZEN_DEFERRED 但入口未转发 ⇒ 必须报 WA-061，实际 ${JSON.stringify(orphanProblems)}`
+);
+
 // ── C 巡检 ──
 assert(
   checkTrackerSelfGuard('void expireCommands() { try { run(); } catch (Exception e) {} }')

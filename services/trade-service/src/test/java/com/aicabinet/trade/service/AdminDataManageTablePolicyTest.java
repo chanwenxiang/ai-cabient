@@ -51,7 +51,14 @@ class AdminDataManageTablePolicyTest {
             "ops_permission",
             "ops_2fa_recovery_code",
             "system_config",
-            "user_account");
+            "user_account",
+            // 安全修复路1 身份/凭据相邻表（整表排除，读写删皆禁）
+            "sms_verification_code", "phone_verify_log", "payout_account",
+            "settlement_payee_account", "merchant_tax_profile",
+            "device_mqtt_credential", "device_http_credential",
+            "device_settlement_credential", "account_deletion_record",
+            "system_config_history", "system_config_change_request",
+            "data_change_log");
 
     /** 整族前缀覆盖的表 —— 含**修复前漏掉**的那 6 张 */
     private static final Set<String> PREFIX_COVERED = Set.of(
@@ -164,7 +171,14 @@ class AdminDataManageTablePolicyTest {
                 "request_hash", // 历史 idempotency_key；表已删，列名仍按凭据列拦截
                 "api_token",
                 "credential_id",
-                "password_salt");
+                "password_salt",
+                // 安全修复路1 身份列：与凭据同级读写皆禁
+                "code", "verification_code",
+                "wx_open_id", "wx_merchant_open_id", "wx_official_open_id", "union_id",
+                "phone_number", "contact_phone", "alert_contact_phone", "phone", "mobile",
+                "account_no", "account_no_cipher", "bank_account", "tax_no", "id_card",
+                "account_type", "email", "legal_person", "business_license_url",
+                "storage_path", "alipay_user_id");
         List<String> missed = mustBlock.stream()
                 .filter(c -> !AdminDataManageService.isCredentialColumn(c))
                 .sorted()
@@ -182,7 +196,9 @@ class AdminDataManageTablePolicyTest {
         List<String> business = List.of(
                 "task_key", "dept_key", "role_key", "config_key", "dedup_key", "limit_key",
                 "idempotency_key", "template_key", "check_key", "table1_key",
-                "total_amount_cents", "status", "phone_number", "created_at", "remark");
+                "total_amount_cents", "status", "created_at", "remark",
+                // 精确列名判据不得误伤带 _code 的业务标识列
+                "template_code", "sku_code", "area_code", "bank_code", "merchant_name");
         List<String> wronglyBlocked = business.stream()
                 .filter(AdminDataManageService::isCredentialColumn)
                 .sorted()

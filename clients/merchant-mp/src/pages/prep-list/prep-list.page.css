@@ -160,6 +160,7 @@
   min-width: 0;
 }
 .check {
+  position: relative;
   width: 36rpx;
   height: 36rpx;
   border-radius: var(--radius-tag);
@@ -170,6 +171,11 @@
   font-size: var(--font-size-sm);
   color: var(--white);
   flex-shrink: 0;
+}
+.check::after {
+  content: '';
+  position: absolute;
+  inset: -26rpx;
 }
 .check.on {
   background: var(--brand);
@@ -420,6 +426,14 @@
 .filter-input {
   height: 88rpx;
   border-radius: var(--radius-control);
-  background: #f1f5f9;
+  background: var(--page-bg);
   padding: 0 28rpx;
+}
+
+/* 第六轮路C：仓储分配不足提示 */
+.sku-shortfall {
+  display: block;
+  color: var(--danger);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
 }

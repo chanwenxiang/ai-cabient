@@ -69,6 +69,14 @@ public class PayScoreService {
         this.cabinetOrderLineMapper = cabinetOrderLineMapper;
     }
 
+    /** 查单对账（setter 可选注入，手工构造夹具零改动；完结未知时落 UNKNOWN）。 */
+    private PayScoreReconcileService payScoreReconcileService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPayScoreReconcileService(PayScoreReconcileService payScoreReconcileService) {
+        this.payScoreReconcileService = payScoreReconcileService;
+    }
+
     public static boolean isActiveAlipayAgreementId(String agreementId) {
         return agreementId != null && !agreementId.isBlank() && !agreementId.startsWith(ALIPAY_PENDING_PREFIX);
     }
@@ -398,8 +406,18 @@ public class PayScoreService {
         List<Map<String, Object>> postDiscounts = discount > 0
                 ? List.of(Map.of("name", "优惠", "amount", -discount))
                 : null;
-        weChatPayScoreClient.completeServiceOrder(sessionId, postPayments, postDiscounts,
-                order.getTotalAmountCents(), po.getServiceStartTime(), java.time.Instant.now());
+        try {
+            weChatPayScoreClient.completeServiceOrder(sessionId, postPayments, postDiscounts,
+                    order.getTotalAmountCents(), po.getServiceStartTime(), java.time.Instant.now());
+        } catch (RuntimeException e) {
+            // 第三轮P0-1：完结超时/响应丢失=结果未知。先独立事务落 UNKNOWN 供查单补偿，
+            // 再上抛让结算事务回滚——不得假装已付，也不得把痕迹随回滚抹掉。
+            if (payScoreReconcileService != null) {
+                payScoreReconcileService.markCompleteUnknown(
+                        sessionId, order.getOrderId(), order.getTotalAmountCents());
+            }
+            throw e;
+        }
         po.setOrderState("USER_PAYING");
         po.setOrderId(order.getOrderId());
         po.setActualAmountCents(order.getTotalAmountCents());

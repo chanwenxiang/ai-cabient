@@ -225,10 +225,32 @@ public class CommandTracker {
                     List.of(modelDeviceKey(deviceId), zsetKey(kind)), deviceId, "jiangyi:cmd:model:");
             return completed != null && completed == 1L ? 1 : 0;
         }
+        if (deviceId == null || deviceId.isBlank()) {
+            return 0;
+        }
+        // P3 看门狗扫描无界：此前 due(MAX) 把全部 pending 拉回内存再逐条比对。
+        // 改分批分页扫描（每批 DUE_PAGE_SIZE），先收集本设备条目再 complete——
+        // complete 会删 ZSET 成员，边扫边删会让 offset 跳过条目。
+        java.util.List<String> mine = new java.util.ArrayList<>();
+        long offset = 0;
+        while (true) {
+            List<Pending> page = due(kind, Long.MAX_VALUE, offset, DUE_PAGE_SIZE);
+            if (page.isEmpty()) {
+                break;
+            }
+            for (Pending p : page) {
+                if (deviceId.equals(p.deviceId())) {
+                    mine.add(p.sessionId());
+                }
+            }
+            if (page.size() < DUE_PAGE_SIZE) {
+                break;
+            }
+            offset += page.size();
+        }
         int done = 0;
-        for (Pending p : due(kind, Long.MAX_VALUE)) {
-            if (deviceId != null && deviceId.equals(p.deviceId())
-                    && complete(kind, p.sessionId(), deviceId)) {
+        for (String sessionId : mine) {
+            if (complete(kind, sessionId, deviceId)) {
                 done++;
             }
         }
@@ -279,10 +301,22 @@ public class CommandTracker {
         redis.opsForHash().put(hkey, "pullFailed", "true");
     }
 
-    /** 取登记早于 cutoff 的超时会话（watchdog 扫描用）。 */
-    public List<Pending> due(Kind kind, long cutoffEpochMs) {
+    /** due 单批上限：watchdog 每 10s 一轮，积压再多也分轮处置，不一次全拉。 */
+    public static final int DUE_PAGE_SIZE = 200;
+
+    /**
+     * 取登记早于 cutoff 的超时会话（watchdog 扫描用），按登记时刻升序分页。
+     * P3：此前 rangeByScore 无 limit，积压/被刷时一轮把全部 pending + 逐条 hash
+     * 拉回内存，且处置循环串行调 trade 会长时间占住 watchdog 锁（30s 租约）。
+     * limit<=0 视为不取（fail-safe，不回退无界）。
+     */
+    public List<Pending> due(Kind kind, long cutoffEpochMs, long offset, long limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
         Set<ZSetOperations.TypedTuple<String>> hits =
-                redis.opsForZSet().rangeByScoreWithScores(zsetKey(kind), Double.NEGATIVE_INFINITY, cutoffEpochMs);
+                redis.opsForZSet().rangeByScoreWithScores(zsetKey(kind),
+                        Double.NEGATIVE_INFINITY, cutoffEpochMs, Math.max(0, offset), limit);
         if (hits == null || hits.isEmpty()) {
             return List.of();
         }

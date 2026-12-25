@@ -122,7 +122,7 @@ class OpsDeviceAdminServiceTest {
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.createDevice(10001L,
-                        new UpsertDeviceRequest(null, "柜A", null, "M-1", null, null, null, null, "OFFICE")));
+                        new UpsertDeviceRequest(null, "柜A", null, "M-1", null, null, null, null, "OFFICE", null)));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         assertEquals(ApiMessages.DEVICE_LOCATION_REQUIRED, ex.getReason());
@@ -134,7 +134,7 @@ class OpsDeviceAdminServiceTest {
     void createDevice_rejectsMissingSceneType() {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.createDevice(10001L,
-                        new UpsertDeviceRequest(null, "柜A", null, "M-1", 30.1, 120.2, null, null, "  ")));
+                        new UpsertDeviceRequest(null, "柜A", null, "M-1", 30.1, 120.2, null, null, "  ", null)));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         assertEquals("请选择投放场景", ex.getReason());
@@ -148,7 +148,7 @@ class OpsDeviceAdminServiceTest {
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.createDevice(10001L,
-                        new UpsertDeviceRequest(null, "柜A", null, null, 91.0, 121.0, null, null, "OFFICE")));
+                        new UpsertDeviceRequest(null, "柜A", null, null, 91.0, 121.0, null, null, "OFFICE", null)));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         assertEquals(ApiMessages.DEVICE_LOCATION_INVALID, ex.getReason());
@@ -162,7 +162,7 @@ class OpsDeviceAdminServiceTest {
         when(refundPolicyService.resolveForDevice("CAB-NEW")).thenReturn(RefundPolicy.AUTO_REFUND);
 
         service.createDevice(10001L,
-                new UpsertDeviceRequest(null, "柜A", null, null, null, null, null, null, "OFFICE"));
+                new UpsertDeviceRequest(null, "柜A", null, null, null, null, null, null, "OFFICE", null));
 
         var captor = org.mockito.ArgumentCaptor.forClass(DeviceLifecycleEvent.class);
         verify(lifecycleEventMapper).insert(captor.capture());
@@ -182,7 +182,7 @@ class OpsDeviceAdminServiceTest {
         when(refundPolicyService.resolveForDevice("CAB-NEW")).thenReturn(RefundPolicy.AUTO_REFUND);
 
         service.createDevice(10001L,
-                new UpsertDeviceRequest(null, "柜A", null, "M-1", 30.1, 120.2, null, null, "OFFICE"));
+                new UpsertDeviceRequest(null, "柜A", null, "M-1", 30.1, 120.2, null, null, "OFFICE", null));
 
         var captor = org.mockito.ArgumentCaptor.forClass(DeviceLifecycleEvent.class);
         verify(lifecycleEventMapper).insert(captor.capture());

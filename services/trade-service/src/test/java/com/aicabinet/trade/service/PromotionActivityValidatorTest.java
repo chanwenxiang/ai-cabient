@@ -169,8 +169,10 @@ class PromotionActivityValidatorTest {
     @Test
     void launch_skuActivity_withoutBanner_rejected() {
         PromotionActivity a = activity("SKU_REDUCE");
+        // 第五轮路A：先满足 ALL 范围双限门禁，才能走到轮播横幅 409 判据
+        a.setUserLimit(1);
         a.setReduceCents(100);
-        a.setRuleConfig("{\"skuIds\":[\"SKU-1\"]}");
+        a.setRuleConfig("{\"skuIds\":[\"SKU-1\"],\"totalOrderLimit\":10}");
         when(placementRepository.countByActivityIdAndPosition(1L, "BANNER")).thenReturn(0L);
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> validator.validateForLaunch(a));
@@ -180,8 +182,9 @@ class PromotionActivityValidatorTest {
     @Test
     void launch_skuActivity_withBanner_passes() {
         PromotionActivity a = activity("SKU_REDUCE");
+        a.setUserLimit(1);
         a.setReduceCents(100);
-        a.setRuleConfig("{\"skuIds\":[\"SKU-1\"]}");
+        a.setRuleConfig("{\"skuIds\":[\"SKU-1\"],\"totalOrderLimit\":10}");
         when(placementRepository.countByActivityIdAndPosition(1L, "BANNER")).thenReturn(1L);
         assertDoesNotThrow(() -> validator.validateForLaunch(a));
     }

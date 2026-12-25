@@ -79,6 +79,17 @@ public class JiangyiDevice {
 
     private Instant tokenIssuedAt;
 
+    /**
+     * 每机硬件拓扑 JSON（V594，批次C拓扑 per-device）：运营逐台建档的 getDetail 下发档案
+     * （doorNum / locks / usbNum / modelNum 等白名单字段，校验见 JiangyiTopologyService）。
+     * NULL = 未建档，gateway 回退保守缺省（单门一路锁），存量行为不变。
+     * 🔴 固件拿这组值当门锁/摄像头驱动用，建档错误会驱动不存在的执行器——写入必须过校验。
+     */
+    private String topologyJson;
+
+    /** 拓扑建档版本，每次更新 +1（下发对账/灰度识别）；NULL = 从未建档。 */
+    private Integer topologyVersion;
+
     private Instant lastWsOnlineAt;
 
     private Instant createdAt;

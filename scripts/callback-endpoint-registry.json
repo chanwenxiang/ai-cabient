@@ -82,6 +82,14 @@
       "whitelist": "trade",
       "signature": "Redis 存 SHA-256 的 5 分钟 state 票据，GET+DEL 原子消费；微信 OAuth code 一次性；appid 必须与票据一致",
       "outcome": "消费者服务号 openid 绑定；回调不返回 openid，失败页面转义并 no-store"
+    },
+    {
+      "path": "/api/v2/wechat/kf/callback",
+      "controller": "services/trade-service/src/main/java/com/aicabinet/trade/api/WeChatKfCallbackController.java",
+      "authMode": "SIGNATURE_BYPASS",
+      "whitelist": "trade",
+      "signature": "WeChatKfCallbackService.verifySignature（SHA1(token,timestamp,nonce) 恒定时间比对；未配置 callbackToken 时 503 fail-closed）",
+      "outcome": "接收微信客服消息/事件回调并落 wechat_kf_message；精确路径放行，勿放宽为 wechat/**"
     }
   ]
 }

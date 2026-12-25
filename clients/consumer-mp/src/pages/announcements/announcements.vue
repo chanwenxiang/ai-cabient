@@ -1,6 +1,7 @@
 <template>
   <view class="page page-root">
     <app-nav-bar title="通知公告" />
+    <offline-pill />
     <view class="page-body">
       <list-skeleton v-if="loading && !list.length" :rows="3" label="公告" />
       <view v-else-if="error && !list.length" class="state">
@@ -12,7 +13,9 @@
         icon="/static/menu/notice.png"
         title="暂无通知公告"
         hint="平台维护、活动与规则变更会在这里发布"
-      />
+      >
+        <app-button label="扫码购物" @click="goShop" />
+      </empty-state>
       <view v-else class="list">
         <view
           v-for="item in list"
@@ -48,7 +51,8 @@
 </template>
 
 <script setup lang="ts">
-import { onShow } from '@dcloudio/uni-app';
+import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
+import OfflinePill from '@/components/offline-pill.vue';
 import { useAnnouncementsList } from '@aicabinet/shared-uni/announcements';
 import { consumerApi } from '@/utils/consumer-api';
 
@@ -88,6 +92,12 @@ function expireHint(expireAt?: string) {
 onShow(() => {
   void load();
 });
+
+onPullDownRefresh(() => Promise.resolve(load()).finally(() => uni.stopPullDownRefresh()));
+
+function goShop() {
+  uni.switchTab({ url: '/pages/index/index' });
+}
 </script>
 
 <style scoped>
@@ -149,7 +159,7 @@ onShow(() => {
   font-weight: 600;
 }
 .tag.type {
-  color: var(--brand);
+  color: var(--brand-deep);
   background: var(--brand-soft);
 }
 .tag.high {
@@ -169,8 +179,8 @@ onShow(() => {
   border-radius: var(--radius-pill);
 }
 .time {
-  color: var(--text-subtle);
-  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
   margin-left: auto;
 }
 .title {

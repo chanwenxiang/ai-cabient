@@ -60,6 +60,12 @@ public class CabinetOrder {
     /** 累计已退款金额（分）；部分退可累加 */
     private int refundedCents;
 
+    /**
+     * V605 本轮退款责任方戳记（PLATFORM/MERCHANT/VENDOR/CONSUMER，默认 MERCHANT）。
+     * 运营入口在渠道退款前落库，续跑 finalize 重读订单行据此决定是否冲商户钱包。
+     */
+    private String refundResponsibilityParty = "MERCHANT";
+
     private Long couponId;
 
     private int couponDiscountCents;

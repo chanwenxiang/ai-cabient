@@ -396,7 +396,8 @@ class SettlementDisputeTest {
         when(orderRepository.findBySessionId("S-BAL-SETTLE")).thenReturn(java.util.Optional.empty());
         when(securityProperties.mockEnabled()).thenReturn(true);
         when(skuCatalogRepository.findById("SKU-DEMO-001")).thenReturn(java.util.Optional.of(sku));
-        when(skuPricingService.resolveUnitPriceCents("CAB-001", sku)).thenReturn(350);
+        when(skuPricingService.resolveUnitPriceQuote("CAB-001", sku))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(350, false, 0));
         when(memberService.applyMemberPriceDiscount(any(), anyInt())).thenAnswer(inv -> inv.getArgument(1));
         when(userValidationService.canChargeViaPasswordFree(any(), any())).thenReturn(false);
         doThrow(new BalanceInsufficientException(ApiMessages.INSUFFICIENT_BALANCE))
@@ -426,7 +427,8 @@ class SettlementDisputeTest {
         when(sessionRepository.findById("S-M5")).thenReturn(java.util.Optional.of(session));
         when(securityProperties.mockEnabled()).thenReturn(true);
         when(skuCatalogRepository.findById("SKU-DEMO-001")).thenReturn(java.util.Optional.of(sku));
-        when(skuPricingService.resolveUnitPriceCents("CAB-001", sku)).thenReturn(350);
+        when(skuPricingService.resolveUnitPriceQuote("CAB-001", sku))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(350, false, 0));
         when(memberService.applyMemberPriceDiscount(any(), anyInt())).thenAnswer(inv -> inv.getArgument(1));
         when(couponService.selectPreferredOrBest(eq(10001L), any(), eq(700), any()))
                 .thenReturn(java.util.Optional.of(new CouponService.BestCoupon(42L, 100, "满减券")));
@@ -468,7 +470,8 @@ class SettlementDisputeTest {
         when(sessionRepository.findById("S-M6")).thenReturn(java.util.Optional.of(session));
         when(securityProperties.mockEnabled()).thenReturn(true);
         when(skuCatalogRepository.findById("SKU-DEMO-001")).thenReturn(java.util.Optional.of(sku));
-        when(skuPricingService.resolveUnitPriceCents("CAB-001", sku)).thenReturn(350);
+        when(skuPricingService.resolveUnitPriceQuote("CAB-001", sku))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(350, false, 0));
         when(memberService.applyMemberPriceDiscount(any(), anyInt())).thenAnswer(inv -> inv.getArgument(1));
         when(couponService.selectPreferredOrBest(eq(10001L), any(), eq(700), any()))
                 .thenReturn(java.util.Optional.of(new CouponService.BestCoupon(7L, 100, "券")));
@@ -541,7 +544,8 @@ class SettlementDisputeTest {
         when(sessionRepository.findById("S-M4")).thenReturn(java.util.Optional.of(session));
         when(confidenceService.reviewReasonIfNeeded(any())).thenReturn(null);
         when(skuCatalogRepository.findById("SKU-DEMO-001")).thenReturn(java.util.Optional.of(sku));
-        when(skuPricingService.resolveUnitPriceCents("CAB-001", sku)).thenReturn(350);
+        when(skuPricingService.resolveUnitPriceQuote("CAB-001", sku))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(350, false, 0));
         when(memberService.applyMemberPriceDiscount(any(), anyInt())).thenAnswer(inv -> inv.getArgument(1));
         when(couponService.selectPreferredOrBest(eq(10001L), any(), eq(700), any()))
                 .thenReturn(java.util.Optional.of(new CouponService.BestCoupon(99L, 100, "满减")));
@@ -592,7 +596,8 @@ class SettlementDisputeTest {
         when(orderRepository.findBySessionId("S-VISION-ONLY")).thenReturn(java.util.Optional.empty());
         when(sessionRepository.findById("S-VISION-ONLY")).thenReturn(java.util.Optional.of(session));
         when(skuCatalogRepository.findById("SKU-DEMO-001")).thenReturn(java.util.Optional.of(sku));
-        when(skuPricingService.resolveUnitPriceCents("CAB-001", sku)).thenReturn(350);
+        when(skuPricingService.resolveUnitPriceQuote("CAB-001", sku))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(350, false, 0));
         when(memberService.applyMemberPriceDiscount(any(), anyInt())).thenAnswer(inv -> inv.getArgument(1));
         when(userValidationService.canChargeViaPasswordFree(any(), any())).thenReturn(true);
         stubSettleCollaborators();

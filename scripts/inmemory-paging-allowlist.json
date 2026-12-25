@@ -34,5 +34,9 @@
   "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseBinService.java#listBinStockPage": {
     "count": 1,
     "reason": "buildBinStockList 全量货位库存（含 SKU 展开）后才切片；需把货位/SKU 过滤下推到查询"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/service/CabinetMonthlyPnlService.java#list": {
+    "count": 1,
+    "reason": "rowsWithStreak 对范围内每柜聚合当月+前两月 P&L 并算连续负月 streak 后整体排序；分页切片只是出参，需把多期间聚合/streak 排序下推 SQL 单独立项"
   }
 }

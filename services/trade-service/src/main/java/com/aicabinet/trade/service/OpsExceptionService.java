@@ -50,6 +50,22 @@ public class OpsExceptionService {
     private final DistributedLockService distributedLockService;
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final OpsExceptionService self;
+    /**
+     * V620 路B 建卡告警：setter 注入（存量构造器/单测不变）。为 null 时不发告警，
+     * 生产由 Spring 注入 OpsAlertDispatcher + SystemConfigService（配置可调模式/开关）。
+     */
+    private OpsAlertDispatcher alertDispatcher;
+    private SystemConfigService systemConfigService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAlertDispatcher(OpsAlertDispatcher alertDispatcher) {
+        this.alertDispatcher = alertDispatcher;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSystemConfigService(SystemConfigService systemConfigService) {
+        this.systemConfigService = systemConfigService;
+    }
 
     public OpsExceptionService(OpsExceptionMapper repository, PermissionService permissionService,
                                MerchantScopeService merchantScopeService,
@@ -121,13 +137,16 @@ public class OpsExceptionService {
                 : first(request.refs().sessionId(), request.refs().orderId(),
                         request.refs().deviceId(), String.valueOf(request.refs().userId()));
         String dedup = request.type() + ":" + scope;
+        OpsExceptionSeverity severity = OpsExceptionSeverity.normalize(request.severity());
+        boolean invalidSeverity = OpsExceptionSeverity.parse(request.severity()) == null;
         return runWithDedupLock(dedup, () -> repository.findFirstByDedupKeyAndStatusIn(dedup, OPEN)
-                .map(existing -> upgradeIfSeverityRaised(existing, request))
+                .map(existing -> upgradeIfSeverityRaised(existing, request, severity, invalidSeverity))
                 .orElseGet(() -> {
+            Instant now = Instant.now();
             OpsException item = new OpsException();
             item.setExceptionId(BizIds.nextNumeric());
             item.setExceptionType(request.type());
-            item.setSeverity(request.severity());
+            item.setSeverity(severity.name());
             item.setStatus("OPEN");
             item.setDeviceId(request.refs().deviceId());
             item.setSessionId(request.refs().sessionId());
@@ -136,8 +155,13 @@ public class OpsExceptionService {
             item.setTitle(request.title());
             item.setDetail(trim(request.detail()));
             item.setDedupKey(dedup);
-            item.setSlaDueAt(slaDueFor(request.severity(), Instant.now()));
-            return toDto(repository.save(item));
+            item.setOccurrenceCount(1);
+            item.setLastSeenAt(now);
+            item.setSlaStartedAt(now);
+            item.setSlaDueAt(severity.slaDueFrom(now));
+            OpsException saved = repository.save(item);
+            alertOnCreated(saved, invalidSeverity ? request.severity() : null);
+            return toDto(saved);
         }));
     }
 
@@ -147,31 +171,81 @@ public class OpsExceptionService {
      * 一直顶着 LOW 文案，运营永远看不到更高一级的处置要求（MA-587 分级失效）。
      * 同级或更低直接复用旧卡，避免周期性上报刷屏。
      */
-    private OpsExceptionDto upgradeIfSeverityRaised(OpsException existing, ExceptionReport request) {
-        String incoming = normalizeSeverity(request.severity());
-        if (severityRank(incoming) <= severityRank(existing.getSeverity())) {
-            return toDto(existing);
+    private OpsExceptionDto upgradeIfSeverityRaised(OpsException existing, ExceptionReport request,
+                                                    OpsExceptionSeverity incoming,
+                                                    boolean invalidSeverity) {
+        // V620 去重命中恒计数+更新最近出现；同级/更低不重复告警（防刷），仅升级才告警。
+        Instant now = Instant.now();
+        existing.setOccurrenceCount(
+                (existing.getOccurrenceCount() == null ? 1 : existing.getOccurrenceCount()) + 1);
+        existing.setLastSeenAt(now);
+        if (incoming.rank() <= OpsExceptionSeverity.normalize(existing.getSeverity()).rank()) {
+            return toDto(repository.save(existing));
         }
-        existing.setSeverity(incoming);
+        existing.setSeverity(incoming.name());
         existing.setTitle(request.title());
         existing.setDetail(trim(request.detail()));
-        existing.setSlaDueAt(slaDueFor(incoming, Instant.now()));
-        return toDto(repository.save(existing));
+        // SLA 起点保留首次建卡（slaStartedAt/createdAt），截止按新严重度从起点重算且不晚于原截止。
+        Instant started = existing.getSlaStartedAt() != null
+                ? existing.getSlaStartedAt() : existing.getCreatedAt();
+        if (started != null) {
+            Instant recomputed = incoming.slaDueFrom(started);
+            if (existing.getSlaDueAt() == null || recomputed.isBefore(existing.getSlaDueAt())) {
+                existing.setSlaDueAt(recomputed);
+            }
+        }
+        OpsException saved = repository.save(existing);
+        alertOnCreated(saved, invalidSeverity ? request.severity() : null);
+        return toDto(saved);
+    }
+
+    /**
+     * V620 建卡/升级告警：CRITICAL/HIGH 即时；MEDIUM/LOW 按配置 DIGEST（留待 SLA 调度聚合，
+     * 不在此发）/OFF（不发）/IMMEDIATE（即时）。去重键进 extra 供渠道侧防刷；同卡同级重复
+     * 上报不进本方法。事务提交后发送，告警失败不回滚建卡。非法 severity 归一后额外标注告警。
+     */
+    private void alertOnCreated(OpsException item, String invalidRawSeverity) {
+        if (alertDispatcher == null) {
+            return;
+        }
+        boolean enabled = systemConfigService == null
+                || systemConfigService.getBoolean(SystemConfigService.OPS_EXCEPTION_ALERT_ENABLED, true);
+        if (!enabled) {
+            return;
+        }
+        OpsExceptionSeverity severity = OpsExceptionSeverity.normalize(item.getSeverity());
+        boolean immediate = severity.rank() >= OpsExceptionSeverity.HIGH.rank();
+        if (!immediate) {
+            String mode = systemConfigService == null ? "DIGEST"
+                    : systemConfigService.getValue(
+                            SystemConfigService.OPS_EXCEPTION_ALERT_LOW_MODE, "DIGEST");
+            if (!"IMMEDIATE".equalsIgnoreCase(mode == null ? "" : mode.trim())) {
+                return;
+            }
+        }
+        String title = "【异常卡 " + severity.name() + "】" + item.getTitle();
+        String message = "类型=" + item.getExceptionType()
+                + " 异常ID=" + item.getExceptionId()
+                + " SLA截止=" + item.getSlaDueAt()
+                + (item.getDetail() == null ? "" : "\n" + item.getDetail())
+                + (invalidRawSeverity == null ? ""
+                        : "\n⚠️ 上报 severity 非法（" + invalidRawSeverity + "），已归一为 " + severity.name());
+        Map<String, Object> extra = new HashMap<>();
+        extra.put("dedupKey", item.getDedupKey());
+        extra.put("exceptionId", item.getExceptionId());
+        extra.put("severity", severity.name());
+        item.setLastAlertedAt(Instant.now());
+        repository.save(item);
+        alertDispatcher.sendAfterCommit("OPS_EXCEPTION_CREATED", title, message, extra);
     }
 
     private static String normalizeSeverity(String severity) {
-        return severity == null || severity.isBlank() ? "" : severity.trim().toUpperCase();
+        return OpsExceptionSeverity.normalize(severity).name();
     }
 
-    /** 严重度排序：CRITICAL(4) > HIGH(3) > MEDIUM(2) > LOW(1) > 未知(0)。 */
+    /** 严重度排序（枚举单源，非法归一 MEDIUM）。 */
     private static int severityRank(String severity) {
-        return switch (normalizeSeverity(severity)) {
-            case "CRITICAL" -> 4;
-            case "HIGH" -> 3;
-            case "MEDIUM" -> 2;
-            case "LOW" -> 1;
-            default -> 0;
-        };
+        return OpsExceptionSeverity.normalize(severity).rank();
     }
 
     @Transactional(readOnly = true)
@@ -248,10 +322,78 @@ public class OpsExceptionService {
             OpsException item = requireForUpdate(exceptionId);
             requireScopedDeviceAccess(operatorId, item.getDeviceId());
             if (STATUS_RESOLVED.equals(item.getStatus())) return toDto(item);
-            item.setAssigneeUserId(operatorId); item.setStatus(PROCESSING); repository.save(item);
+            // V620 CAS 认领：他人已认领不得覆盖（转派走 transfer），并发下只有一个成功。
+            if (repository.claimCas(exceptionId, operatorId) == 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "异常已被他人认领（处理人=" + item.getAssigneeUserId() + "），请走转派");
+            }
+            item.setAssigneeUserId(operatorId); item.setStatus(PROCESSING); 
             support.auditService().appendLog(operatorId, "OPS_EXCEPTION_CLAIM", OPS_EXCEPTION, exceptionId, item.getExceptionType());
             return toDto(item);
         });
+    }
+
+    /** 批量动作逐条结果（B4）：失败不连坐，逐条回原因。 */
+    public record BatchItemResult(String id, boolean ok, String message) {}
+
+    /**
+     * 非涉钱异常白名单（B4）：只有设备/库存提示类可进批量领取/归档。
+     * 结算/退款/识别/余额/发票等涉钱或需人工核对的类型一律逐条拒绝、走单条处置，
+     * 未知新类型默认拒绝（fail-closed），新增类型须显式评估后加白。
+     */
+    private static final Set<String> BATCHABLE_EXCEPTION_TYPES = Set.of(
+            "DEVICE_FAULT", "DEVICE_OFFLINE", "DOOR_OPEN_TOO_LONG",
+            "LOW_STOCK", "REPLENISHMENT_REQUIRED");
+
+    private static List<String> normalizeBatchIds(List<String> ids) {
+        if (ids == null || ids.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择要批量处理的异常");
+        }
+        List<String> out = new java.util.ArrayList<>(new LinkedHashSet<>(
+                ids.stream().filter(id -> id != null && !id.isBlank()).map(String::trim).toList()));
+        if (out.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择要批量处理的异常");
+        }
+        if (out.size() > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单次批量最多 100 条");
+        }
+        return out;
+    }
+
+    private BatchItemResult batchOne(Long operatorId, String exceptionId, boolean archive) {
+        try {
+            OpsException item = require(exceptionId);
+            requireScopedDeviceAccess(operatorId, item.getDeviceId());
+            String type = item.getExceptionType() == null ? ""
+                    : item.getExceptionType().trim().toUpperCase(java.util.Locale.ROOT);
+            if (!BATCHABLE_EXCEPTION_TYPES.contains(type)) {
+                return new BatchItemResult(exceptionId, false,
+                        "涉钱或需单条核对的异常不进批量，请单条处理");
+            }
+            if (archive) {
+                self.archive(operatorId, exceptionId);
+            } else {
+                self.claim(operatorId, exceptionId);
+            }
+            return new BatchItemResult(exceptionId, true, archive ? "已归档" : "已领取");
+        } catch (ResponseStatusException e) {
+            return new BatchItemResult(exceptionId, false,
+                    e.getReason() == null ? "处理失败" : e.getReason());
+        }
+    }
+
+    /** 批量领取（B4）：逐条独立事务（self.claim），幂等——已领取/已解决重复领取不报错。 */
+    public List<BatchItemResult> batchClaim(Long operatorId, List<String> exceptionIds) {
+        requireExceptionHandle(operatorId);
+        return normalizeBatchIds(exceptionIds).stream()
+                .map(id -> batchOne(operatorId, id, false)).toList();
+    }
+
+    /** 批量归档（B4）：仅已解决可归档（单条 archive 内校验），重复归档幂等。 */
+    public List<BatchItemResult> batchArchive(Long operatorId, List<String> exceptionIds) {
+        requireExceptionHandle(operatorId);
+        return normalizeBatchIds(exceptionIds).stream()
+                .map(id -> batchOne(operatorId, id, true)).toList();
     }
 
     @Transactional
@@ -576,6 +718,8 @@ public class OpsExceptionService {
     private String applyManualResolution(ShoppingSession session, String resolutionType,
                                          List<ResolveDisputeRequest.ManualLineItem> lines, String reason) {
         String type = resolutionType == null ? "" : resolutionType.trim().toUpperCase();
+        // V605：本入口无责任方输入，默认 MERCHANT 并清上一轮戳记，防串轮。
+        support.disputeService().stampMerchantResponsibilityForSession(session.getSessionId());
         if ("WAIVE".equals(type)) {
             int refunded = support.settlementService().waiveAndRefund(session);
             return "人工免单，退回余额 " + refunded + " 分；原因=" + reason;

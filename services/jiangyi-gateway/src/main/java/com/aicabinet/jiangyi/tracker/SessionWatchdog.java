@@ -18,11 +18,14 @@ import java.util.UUID;
  * 将邑会话看门狗（CB-022，方案 §4.5 时序 5）：模式一设备侧无超时上报
  * （V16 §5.2.14 仅模式二且不用 token），三组超时兜底必须自建：
  * <ul>
- *   <li>开门无回执（lockStatus/doorStatus 均未到，阈值 {@code jiangyi.watchdog.open-timeout-ms}，
+ *   <li>开门无回执（lockStatus/doorStatus 均未到，阈值 {@code aicabinet.jiangyi.watchdog.open-timeout-ms}，
  *       默认 70s）→ trade open-failed；</li>
  *   <li>关门 300s 无识别结果 → trade recognize-timeout（RECOGNIZING→DISPUTED）；</li>
  *   <li>大模型复核 doing 悬挂 10min 无二次甄别 → trade recognize-timeout。</li>
  * </ul>
+ *
+ * <p>P3：每组每轮最多处置 {@code CommandTracker.DUE_PAGE_SIZE} 条（按登记升序），
+ * 积压分轮消化，避免一轮全量扫描+串行通知占满 30s 锁租约；未处置的下轮继续。</p>
  *
  * <p>处置幂等三重保险：① evict 先出队防重复处置；② trade 侧 markOpenDoorFailed /
  * markRecognitionTimeout 均按会话状态 CAS；③ 多实例由 Redis 锁互斥（单实例也开着，
@@ -72,7 +75,7 @@ public class SessionWatchdog {
     public SessionWatchdog(CommandTracker commandTracker,
                            TradeInternalClient tradeInternalClient,
                            StringRedisTemplate redis,
-                           @Value("${jiangyi.watchdog.open-timeout-ms:70000}") long openTimeoutMs) {
+                           @Value("${aicabinet.jiangyi.watchdog.open-timeout-ms:70000}") long openTimeoutMs) {
         this.commandTracker = commandTracker;
         this.tradeInternalClient = tradeInternalClient;
         this.redis = redis;
@@ -107,7 +110,7 @@ public class SessionWatchdog {
 
     private void sweepOpen(long now) {
         List<CommandTracker.Pending> due = commandTracker.due(
-                CommandTracker.Kind.OPEN, now - openTimeoutMs);
+                CommandTracker.Kind.OPEN, now - openTimeoutMs, 0, CommandTracker.DUE_PAGE_SIZE);
         for (CommandTracker.Pending p : due) {
             log.warn("jiangyi watchdog OPEN timeout sessionId={} deviceId={} — open-failed",
                     p.sessionId(), p.deviceId());
@@ -128,7 +131,7 @@ public class SessionWatchdog {
 
     private void sweepClose(long now) {
         List<CommandTracker.Pending> due = commandTracker.due(
-                CommandTracker.Kind.CLOSE, now - CLOSE_TIMEOUT_MS);
+                CommandTracker.Kind.CLOSE, now - CLOSE_TIMEOUT_MS, 0, CommandTracker.DUE_PAGE_SIZE);
         for (CommandTracker.Pending p : due) {
             log.warn("jiangyi watchdog CLOSE timeout sessionId={} — recognize-timeout", p.sessionId());
             try {
@@ -144,7 +147,7 @@ public class SessionWatchdog {
 
     private void sweepDoing(long now) {
         List<CommandTracker.Pending> due = commandTracker.due(
-                CommandTracker.Kind.DOING, now - DOING_TIMEOUT_MS);
+                CommandTracker.Kind.DOING, now - DOING_TIMEOUT_MS, 0, CommandTracker.DUE_PAGE_SIZE);
         for (CommandTracker.Pending p : due) {
             log.warn("jiangyi watchdog DOING timeout sessionId={} — recognize-timeout", p.sessionId());
             try {
@@ -161,7 +164,7 @@ public class SessionWatchdog {
     /** 模型下发超时（CB-023）：tracker key = deploymentId，超时置 deployment FAILED。 */
     private void sweepModel(long now) {
         List<CommandTracker.Pending> due = commandTracker.due(
-                CommandTracker.Kind.MODEL, now - MODEL_TIMEOUT_MS);
+                CommandTracker.Kind.MODEL, now - MODEL_TIMEOUT_MS, 0, CommandTracker.DUE_PAGE_SIZE);
         for (CommandTracker.Pending p : due) {
             log.warn("jiangyi watchdog MODEL timeout deploymentId={} deviceId={} — push-failed",
                     p.sessionId(), p.deviceId());

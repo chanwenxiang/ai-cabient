@@ -66,12 +66,23 @@
             }}</text>
           </view>
         </view>
+        <!-- 第六轮路C 勾稽桥：C3 口径销售额已净退款，退款展示额不再减（旧文案双减误导） -->
+        <view class="bridge">
+          <view v-for="line in bridgeLines" :key="line.label" class="bridge-row">
+            <view class="bridge-main">
+              <text class="bridge-label" :class="{ total: line.total }">{{ line.label }}</text>
+              <text v-if="line.note" class="bridge-note">{{ line.note }}</text>
+            </view>
+            <text class="bridge-amount" :class="{ total: line.total }">{{
+              money(line.cents)
+            }}</text>
+          </view>
+        </view>
         <view class="bill-note">
-          <text v-if="bill.dataFeeBasis === 'MERCHANT'"
-            >利润额（未扣商户级流量费）= 销售额 − 退款 −
-            商品成本（流量费为商户级，不按柜机分摊）</text
+          <text v-if="deviceIndex > 0 && bill.dataFeeBasis === 'MERCHANT'"
+            >单柜视图利润额未扣商户级流量费（不按柜机分摊），全量视图已扣。</text
           >
-          <text v-else>利润额 = 销售额 − 退款 − 商品成本 − 流量费</text>
+          <text v-else>利润额 = 销售额（已净退款）− 商品成本 − 流量费 − 商户承担券成本</text>
           <!-- 2026-12-09：与「经营分析」口径区分——两页都显示销售额/单数但算法不同，
                商户常问「为什么数字不一样」 -->
           <text class="bill-note-sub"
@@ -156,6 +167,7 @@ import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import type { MerchantMonthlyBill } from '@aicabinet/shared-types';
+import { monthlyBillBridge } from '@/utils/profit-bridge';
 
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const canView = computed(() => hasPerm(me.value, 'merchant:settlements:view'));
@@ -174,6 +186,7 @@ const deviceLabels = computed(() => [
   ...devices.value.map((d) => d.deviceName || d.deviceId)
 ]);
 const bill = ref<MerchantMonthlyBill | null>(null);
+const bridgeLines = computed(() => (bill.value ? monthlyBillBridge(bill.value) : []));
 const loading = ref(false);
 const loadError = ref('');
 /**
@@ -408,6 +421,42 @@ async function scrollToFocusDay() {
   border-radius: var(--radius-card);
   padding: var(--gap-md);
   margin-bottom: var(--gap-sm);
+}
+/* 第六轮路C 利润勾稽桥 */
+.bridge {
+  margin-top: var(--gap-sm);
+}
+.bridge-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--gap-sm);
+  padding: 10rpx 0;
+  border-bottom: 1rpx solid var(--color-border-subtle);
+}
+.bridge-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  min-width: 0;
+}
+.bridge-label {
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+}
+.bridge-label.total,
+.bridge-amount.total {
+  font-weight: 700;
+}
+.bridge-note {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+.bridge-amount {
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  white-space: nowrap;
 }
 .bill-hero {
   display: flex;

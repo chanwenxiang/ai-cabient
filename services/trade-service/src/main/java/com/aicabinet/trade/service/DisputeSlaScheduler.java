@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.trade.config.DisputeSlaProperties;
 import com.aicabinet.trade.domain.DisputeTicket;
 import com.aicabinet.trade.mapper.DisputeTicketMapper;
+import com.aicabinet.trade.support.CustomerServicePolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
@@ -83,7 +84,22 @@ public class DisputeSlaScheduler {
                 log.error("dispute sla scan failed ticket={}", ticket.getTicketId(), one);
             }
         }
-        summary = "扫描 " + openTickets.size() + " 张，提醒 " + reminders + "，逾期 " + overdue;
+        // V625：等待时长优先级升级（≥24h 至少 P1，≥48h P0）+ RESOLVED 超期自动 CLOSED
+        int escalated = 0;
+        for (DisputeTicket ticket : disputeRepository.findOpenForPriorityEscalation(
+                now.minus(24, ChronoUnit.HOURS), SCAN_BATCH)) {
+            try {
+                if (self.escalateOneTicket(ticket, now)) {
+                    escalated++;
+                }
+            } catch (Exception one) {
+                failures++;
+                log.error("dispute priority escalation failed ticket={}", ticket.getTicketId(), one);
+            }
+        }
+        int autoClosed = self.autoCloseResolved(now);
+        summary = "扫描 " + openTickets.size() + " 张，提醒 " + reminders + "，逾期 " + overdue
+                + "，优先级升级 " + escalated + "，自动关闭 " + autoClosed;
         if (failures > 0) {
             summary += ", failures=" + failures;
         }
@@ -116,15 +132,44 @@ public class DisputeSlaScheduler {
         return result;
     }
 
+    /** V625 等待升级单张事务体：只写 priority/sla_due_at 两列，CAS 限定仍 OPEN。 */
+    @Transactional
+    public boolean escalateOneTicket(DisputeTicket ticket, Instant now) {
+        String escalated = CustomerServicePolicy.escalateByWaiting(
+                ticket.getPriority(), ticket.getCreatedAt(), now);
+        if (escalated.equals(CustomerServicePolicy.normalizePriority(ticket.getPriority()))) {
+            return false;
+        }
+        int updated = disputeRepository.update(
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<DisputeTicket>lambdaUpdate()
+                        .eq(DisputeTicket::getTicketId, ticket.getTicketId())
+                        .eq(DisputeTicket::getStatus, "OPEN")
+                        .set(DisputeTicket::getPriority, escalated)
+                        .set(DisputeTicket::getSlaDueAt,
+                                CustomerServicePolicy.slaDueAt(escalated, ticket.getCreatedAt())));
+        return updated > 0;
+    }
+
+    /** V625 RESOLVED 超 N 天（默认 7，cs.dispute.auto_close_days）自动 CLOSED，使录像可删。 */
+    @Transactional
+    public int autoCloseResolved(Instant now) {
+        int days = systemConfigService.getPositiveLimit(
+                SystemConfigService.CS_DISPUTE_AUTO_CLOSE_DAYS, 7);
+        int closed = disputeRepository.closeResolvedBefore(now.minus(days, ChronoUnit.DAYS), now);
+        if (closed > 0) {
+            log.info("dispute auto-closed resolved>{}d count={}", days, closed);
+        }
+        return closed;
+    }
+
     SlaScanResult processTicketSla(DisputeTicket ticket, Instant now, Instant reminderThreshold) {
         boolean dirty = false;
         int reminders = 0;
         int overdue = 0;
         if (ticket.getSlaDueAt() == null) {
-            ticket.setSlaDueAt(ticket.getCreatedAt().plus(
-                    systemConfigService.getInt(SystemConfigService.DISPUTE_SLA_HOURS,
-                            disputeSlaProperties.hours()),
-                    ChronoUnit.HOURS));
+            // V625 统一分档 P0 4h/P1 24h/P2 48h/P3 72h（旧 dispute.sla.hours 不再决定截止）
+            ticket.setSlaDueAt(CustomerServicePolicy.slaDueAt(
+                    ticket.getPriority(), ticket.getCreatedAt()));
             dirty = true;
         }
         // H37：仅发送成功（至少一个渠道成功）才落 SLA 标记；失败时本轮不标记，下轮扫描重试

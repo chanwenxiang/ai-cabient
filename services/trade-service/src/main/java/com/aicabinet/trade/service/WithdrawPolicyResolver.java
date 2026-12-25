@@ -97,6 +97,19 @@ public class WithdrawPolicyResolver {
                 merchantProperties.reviewThresholdCents(), 50_000L);
     }
 
+    /** V605 大额调账冻结阈值配置键（分）。 */
+    public static final String MERCHANT_ADJUST_FREEZE_THRESHOLD_CENTS =
+            "merchant.wallet.adjust.freeze_threshold_cents";
+
+    /**
+     * V605：运营调账冻结待审阈值（分），默认 100000（¥1000）。
+     * 绝对值<b>超过</b>阈值才冻结待审；配置 0 = 不冻结（回落存量即时生效）。
+     * 与提现免审阈值 {@link #merchantReviewThresholdCents()} 是两个独立参数，不得混用。
+     */
+    public long merchantAdjustFreezeThresholdCents() {
+        return pick(MERCHANT_ADJUST_FREEZE_THRESHOLD_CENTS, 0L, 100_000L);
+    }
+
     public long merchantFeeCents() {
         return pick(SystemConfigService.MERCHANT_WITHDRAW_FEE_CENTS,
                 merchantProperties.feeCents(), 0L);

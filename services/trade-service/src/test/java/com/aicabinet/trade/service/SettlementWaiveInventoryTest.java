@@ -84,7 +84,7 @@ class SettlementWaiveInventoryTest {
         when(orderPaymentService.netCompletedCents("O-I3")).thenReturn(0);
         when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         doNothing().when(inventoryService).restoreForOrder(anyString(), anyList(), anyMap(), anyString());
-        doNothing().when(revenueSplitService).voidSplitOnFullRefund("O-I3");
+        doNothing().when(revenueSplitService).voidSplitOnFullRefund("O-I3", "MERCHANT");
 
         int refunded = settlementService.waiveAndRefund(session, true);
 
@@ -99,7 +99,7 @@ class SettlementWaiveInventoryTest {
                 argThat(batches -> "BATCH-A".equals(batches.get("SKU-A"))),
                 eq("O-I3"));
         verify(inventoryService, never()).recordRefundKeptGoods(anyString(), anyList(), anyMap(), anyString());
-        verify(revenueSplitService).voidSplitOnFullRefund("O-I3");
+        verify(revenueSplitService).voidSplitOnFullRefund("O-I3", "MERCHANT");
     }
 
     /** I4 对照: restore=false → REFUND_KEPT，保持 inventoryDeducted。 */
@@ -113,7 +113,7 @@ class SettlementWaiveInventoryTest {
         when(orderPaymentService.netCompletedCents("O-I4")).thenReturn(0);
         when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         doNothing().when(inventoryService).recordRefundKeptGoods(anyString(), anyList(), anyMap(), anyString());
-        doNothing().when(revenueSplitService).voidSplitOnFullRefund("O-I4");
+        doNothing().when(revenueSplitService).voidSplitOnFullRefund("O-I4", "MERCHANT");
 
         settlementService.waiveAndRefund(session, false);
 
@@ -162,7 +162,7 @@ class SettlementWaiveInventoryTest {
                     return true;
                 });
         when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        doNothing().when(revenueSplitService).voidSplitOnFullRefund("O-NOTIFY");
+        doNothing().when(revenueSplitService).voidSplitOnFullRefund("O-NOTIFY", "MERCHANT");
 
         int refunded = settlementService.waiveAndRefund(session, false);
 

@@ -25,5 +25,15 @@ public record MerchantPrepPreviewGroupDto(
          *（提示去任务页改量，而任务页里已经没有可改的任务）——R2-B1 残留。</p>
          */
         String lastTaskStatus,
-        List<MerchantPrepPreviewItemDto> items
-) {}
+        List<MerchantPrepPreviewItemDto> items,
+        /** 柜机线路编码（device_info.route_code）；空=未归线，出车单按此分组排序。 */
+        String routeCode,
+        /** 本柜最紧急一行的紧急度档（组排序用）；无行时 null。 */
+        Integer urgencyRank,
+        String urgencyLabel
+) {
+    public MerchantPrepPreviewGroupDto(String deviceId, String deviceName, String lastTaskStatus,
+                                       List<MerchantPrepPreviewItemDto> items) {
+        this(deviceId, deviceName, lastTaskStatus, items, null, null, null);
+    }
+}

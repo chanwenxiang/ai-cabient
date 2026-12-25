@@ -347,6 +347,17 @@
               </div>
             </el-form-item>
           </el-col>
+          <el-col :span="24">
+            <el-form-item label="成本承担方">
+              <el-radio-group v-model="form.costBearer">
+                <el-radio value="MERCHANT">商户承担</el-radio>
+                <el-radio value="PLATFORM">平台承担（仅自营柜机）</el-radio>
+              </el-radio-group>
+              <div v-if="form.costBearer === 'PLATFORM'" class="hint">
+                平台承担只能投自营柜机，投放范围含非自营柜时后端将拒绝保存/启用。
+              </div>
+            </el-form-item>
+          </el-col>
           <el-col v-if="form.deviceScope === 'SPECIFIC'" :span="24">
             <el-form-item label="选择柜机">
               <el-select
@@ -706,6 +717,7 @@ const emptyForm = () => ({
   userLimit: 1,
   totalOrderLimit: 0,
   deviceScope: 'ALL',
+  costBearer: 'MERCHANT',
   deviceIds: [] as string[],
   merchantIds: [] as string[],
   lineManagerIds: [] as string[],
@@ -971,6 +983,8 @@ function openEdit(row: PromotionRow) {
       row.deviceScope === 'LINE_MANAGER'
         ? row.deviceScope
         : 'ALL',
+    costBearer:
+      (row as { costBearer?: string }).costBearer === 'PLATFORM' ? 'PLATFORM' : 'MERCHANT',
     deviceIds: rule.deviceIds,
     merchantIds: rule.merchantIds,
     lineManagerIds: (row.lineManagerIds ?? rule.lineManagerIds).map(String),
@@ -1032,6 +1046,7 @@ async function onSubmit() {
     budgetCents: SKU_TYPES.has(f.activityType) ? 0 : (yuanToCents(f.budgetYuan) ?? 0),
     userLimit: f.userLimit,
     deviceScope: f.deviceScope,
+    costBearer: f.costBearer,
     ruleConfig: JSON.stringify({
       deviceIds: f.deviceScope === 'SPECIFIC' ? f.deviceIds : [],
       merchantIds: f.deviceScope === 'MERCHANT' ? f.merchantIds : [],

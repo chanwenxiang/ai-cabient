@@ -9,10 +9,12 @@ import com.aicabinet.trade.config.MerchantWithdrawProperties;
 import com.aicabinet.trade.domain.Merchant;
 import com.aicabinet.trade.domain.MerchantWalletAccount;
 import com.aicabinet.trade.domain.MerchantWalletLedger;
+import com.aicabinet.trade.domain.MerchantWalletAdjustHold;
 import com.aicabinet.trade.domain.MerchantWithdrawRequest;
 import com.aicabinet.trade.domain.OpsUserMerchant;
 import com.aicabinet.trade.domain.PayoutAccount;
 import com.aicabinet.trade.mapper.MerchantMapper;
+import com.aicabinet.trade.mapper.MerchantWalletAdjustHoldMapper;
 import com.aicabinet.trade.mapper.MerchantWithdrawRequestMapper;
 import com.aicabinet.trade.mapper.OpsUserMerchantMapper;
 import com.aicabinet.trade.mapper.OrderRevenueSplitMapper;
@@ -100,6 +102,14 @@ public class MerchantWithdrawService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setOpsExceptionService(OpsExceptionService opsExceptionService) {
         this.opsExceptionService = opsExceptionService;
+    }
+
+    /** V605 大额调账冻结待审单（setter 可选注入，避免动构造器与既有单测；生产必注入，缺失时大额调账 fail-closed）。 */
+    private MerchantWalletAdjustHoldMapper adjustHoldMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAdjustHoldMapper(MerchantWalletAdjustHoldMapper adjustHoldMapper) {
+        this.adjustHoldMapper = adjustHoldMapper;
     }
     /** MA-407 确认收款模式：待用户确认票据（24h UX 凭证，放 Redis）。 */
     private final PayoutConfirmTicketStore confirmTicketStore;
@@ -279,9 +289,44 @@ public class MerchantWithdrawService {
             // 并发同键：另一方刚落下流水。金额已在上面查重分支核对过，这里按回放处理。
             return toAccountDto(requireMerchant(merchantId));
         }
+        long freezeThreshold = policy.merchantAdjustFreezeThresholdCents();
+        boolean freezePendingReview = freezeThreshold > 0
+                && Math.abs(amountCents) > freezeThreshold;
+        if (freezePendingReview) {
+            // V605：大额调账先冻结待审，终审通过解冻、驳回反向冲正（reviewAdjustment）。
+            // 正调账入账后冻结同额（可用余额不变、不可提现）；负调账已扣减，驳回时补回。
+            // 冻结流水 refType 必须 WITHDRAW（uk 豁免多行），refId 用 ADJUST_HOLD 前缀与提现单号区分。
+            if (adjustHoldMapper == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "大额调账冻结待审未就绪（hold mapper 未注入），已拒绝落账");
+            }
+            if (amountCents > 0) {
+                merchantWalletService.freezeForWithdraw(merchantId, amountCents,
+                        WITHDRAW, adjustHoldRefId(requestNo), "大额调账冻结待审 " + requestNo);
+            }
+            MerchantWalletAdjustHold hold = new MerchantWalletAdjustHold();
+            hold.setRequestNo(requestNo);
+            hold.setMerchantId(merchantId);
+            hold.setAmountCents(amountCents);
+            hold.setStatus(MerchantWalletAdjustHold.STATUS_HELD);
+            hold.setOperatorId(operatorId);
+            hold.setCreatedAt(Instant.now());
+            hold.setUpdatedAt(Instant.now());
+            adjustHoldMapper.insert(hold);
+        }
         auditService.appendLog(operatorId, BIZ_WALLET_ADJUST, "MERCHANT_WALLET", merchantId,
-                "金额(分)=" + amountCents + "；备注=" + note + "；requestNo=" + requestNo);
-        if (Math.abs(amountCents) >= policy.merchantReviewThresholdCents()) {
+                "金额(分)=" + amountCents + "；备注=" + note + "；requestNo=" + requestNo
+                        + (freezePendingReview ? "；冻结待审" : ""));
+        if (freezePendingReview) {
+            Merchant merchant = requireMerchant(merchantId);
+            // fail-closed：无审批定义时整笔回滚，绝不留「冻结了却无人能审」的孤儿资金。
+            approvalWorkflowService.startRequired(
+                    BIZ_WALLET_ADJUST,
+                    requestNo,
+                    operatorId,
+                    "商户调账 " + merchant.getMerchantName() + " ¥"
+                            + yuan(amountCents));
+        } else if (Math.abs(amountCents) >= policy.merchantReviewThresholdCents()) {
             Merchant merchant = requireMerchant(merchantId);
             approvalWorkflowService.start(
                     BIZ_WALLET_ADJUST,
@@ -290,7 +335,7 @@ public class MerchantWithdrawService {
                     "商户调账 " + merchant.getMerchantName() + " ¥"
                             + yuan(amountCents));
         }
-        return toAccountDto(requireMerchant(merchantId));
+        return toAccountDto(requireMerchant(merchantId)); 
     }
 
     @Transactional(readOnly = true)
@@ -426,9 +471,9 @@ public class MerchantWithdrawService {
 
     /**
      * MA-166：大额调账审批（MERCHANT_WALLET_ADJUST 实例）的人工审批入口。
-     * 调账资金在发起时已即时生效（事后留痕语义），本审批驱动实例状态机：
-     * 通过=APPROVED（留痕完结）；驳回=REJECTED（留痕+审计提示运营人工评估资金冲回，
-     * 不自动反向调账——钱包余额可能已被消耗，自动冲回有透支风险）。
+     * V605 起超冻结阈值（默认 ¥1000）的调账先冻结待审：终审通过解冻、驳回自动反向冲正
+     * （冻结保证余额未被消耗，冲正不再有透支风险）。阈值内小额维持事后留痕语义：
+     * 通过=APPROVED（留痕完结）；驳回=REJECTED（留痕，资金已生效需运营另行调账冲回）。
      *
      * MA-166/F1 修（对齐 completeReview:354-359）：
      * ① 实例不存在（无定义/已禁用/未发起）⇒ 409「审批流未发起」；
@@ -440,6 +485,21 @@ public class MerchantWithdrawService {
      */
     public Map<String, Object> reviewAdjustment(Long operatorId, String bizId, boolean approve, String remark) {
         permissionService.requirePermission(operatorId, PERM_OPS_MERCHANT_WITHDRAW_REVIEW);
+        // V605：有冻结待审单时，审批推进与解冻/冲正必须同在商户钱包锁 + 同一事务内，
+        // 否则终审落库后进程崩溃会留下永久冻结。无 hold 的存量小额调账保持原路径。
+        MerchantWalletAdjustHold hold = adjustHoldMapper == null
+                ? null : adjustHoldMapper.selectByRequestNo(bizId);
+        if (hold != null) {
+            return runWithMerchantWalletLock(hold.getMerchantId(),
+                    () -> self.reviewAdjustmentLocked(operatorId, bizId, approve, remark));
+        }
+        return self.reviewAdjustmentLocked(operatorId, bizId, approve, remark);
+    }
+
+    /** V605：调账审批事务体（有 hold 时已持钱包锁）。必须经 self 代理调用。 */
+    @Transactional
+    public Map<String, Object> reviewAdjustmentLocked(Long operatorId, String bizId,
+                                                      boolean approve, String remark) {
         // ② 实例存在性 + 终态守卫。无实例时 completeApproved/completeRejected 是静默 no-op，
         //    必须挡在调用前，否则仍会走假 APPROVED/REJECTED 并写假审计行。
         java.util.Optional<String> before =
@@ -458,9 +518,52 @@ public class MerchantWithdrawService {
         }
         // ③ 读实例真实状态（双签：本节点过 → 实例移交下一节点仍 PENDING，非 APPROVED）
         String status = approvalWorkflowService.instanceStatus(BIZ_WALLET_ADJUST, bizId).orElse("");
+        // V605：仅终审（APPROVED/REJECTED）结算冻结；双签中间节点仍 PENDING 时资金继续冻结。
+        if (STATUS_APPROVED.equals(status) || "REJECTED".equals(status)) {
+            settleAdjustHold(operatorId, bizId, STATUS_APPROVED.equals(status));
+        }
         auditService.appendLog(operatorId, BIZ_WALLET_ADJUST + "_REVIEW", BIZ_WALLET_ADJUST, bizId,
                 "结果=" + status + "；备注=" + trim(remark));
         return Map.of("bizId", bizId, "status", status);
+    }
+
+    static String adjustHoldRefId(String requestNo) {
+        return "ADJUST_HOLD:" + requestNo;
+    }
+
+    /**
+     * V605 终审结算：通过解冻（正调账）；驳回反向冲正（正调账解冻后扣回、负调账补回）。
+     * hold 状态 CAS 先行：0 行 = 已结算，不再动钱。冲正流水幂等键 OPS_ADJUST_REV/requestNo。
+     */
+    private void settleAdjustHold(Long operatorId, String requestNo, boolean approved) {
+        if (adjustHoldMapper == null) {
+            return;
+        }
+        MerchantWalletAdjustHold hold = adjustHoldMapper.selectByRequestNo(requestNo);
+        if (hold == null || !MerchantWalletAdjustHold.STATUS_HELD.equals(hold.getStatus())) {
+            return;
+        }
+        String toStatus = approved
+                ? MerchantWalletAdjustHold.STATUS_RELEASED
+                : MerchantWalletAdjustHold.STATUS_REVERSED;
+        if (adjustHoldMapper.casSettle(requestNo, toStatus, operatorId, Instant.now()) == 0) {
+            return;
+        }
+        long amount = hold.getAmountCents();
+        if (amount > 0) {
+            merchantWalletService.releaseFrozen(hold.getMerchantId(), amount,
+                    WITHDRAW, adjustHoldRefId(requestNo),
+                    approved ? "大额调账终审通过解冻" : "大额调账驳回解冻冲正");
+            if (!approved) {
+                merchantWalletService.debitIfAbsentAllowNegative(hold.getMerchantId(), amount,
+                        "ADJUST_REVERSE", "OPS_ADJUST_REV", requestNo,
+                        "大额调账驳回反向冲正 " + requestNo);
+            }
+        } else if (!approved) {
+            merchantWalletService.creditIfAbsent(hold.getMerchantId(), -amount,
+                    "ADJUST_REVERSE", "OPS_ADJUST_REV", requestNo,
+                    "大额调账驳回补回 " + requestNo);
+        }
     }
 
     /** 审核短事务提交后，若终审通过再事务外打款。 */

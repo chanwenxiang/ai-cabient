@@ -159,6 +159,105 @@ class MerchantTeamAdminServiceTest {
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
     }
 
+    private com.aicabinet.trade.domain.UserInfo teamUser(long userId, String status) {
+        var user = new com.aicabinet.trade.domain.UserInfo();
+        user.setUserId(userId);
+        user.setPhoneNumber("1390000000" + userId);
+        user.setName("成员" + userId);
+        user.setStatus(status);
+        return user;
+    }
+
+    private com.aicabinet.trade.domain.OpsRole role(long roleId, String roleKey) {
+        var role = new com.aicabinet.trade.domain.OpsRole();
+        role.setRoleId(roleId);
+        role.setRoleKey(roleKey);
+        return role;
+    }
+
+    @Test
+    void updateTeamUser_roleChange_bumpsSessionEpoch() {
+        when(distributedLockService.tryLock(AccountService.userAccountLockKey(2L), 60L, 5L)).thenReturn(true);
+        when(merchantFeaturePackService.allowedMerchantIdsForPack(1L, MerchantFeaturePacks.TEAM))
+                .thenReturn(java.util.Set.of("M-1"));
+        when(userMerchantRepository.findByIdUserId(2L))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserMerchant(2L, "M-1")));
+        when(userInfoRepository.findByIdForUpdate(2L))
+                .thenReturn(java.util.Optional.of(teamUser(2L, "ACTIVE")));
+        when(userRoleRepository.findByIdUserId(2L))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(2L, 7L)))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(2L, 7L)))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(2L, 8L)));
+        when(roleRepository.findById(7L)).thenReturn(java.util.Optional.of(role(7L, "merchant_staff")));
+        when(roleRepository.findById(8L)).thenReturn(java.util.Optional.of(role(8L, "merchant_finance")));
+
+        service.updateTeamUser(1L, 2L,
+                new com.aicabinet.common.dto.UpdateMerchantUserRequest(null, "merchant_finance"));
+
+        verify(sessionRevocationService).bumpUserEpochQuietly(2L);
+    }
+
+    @Test
+    void disableTeamUser_lastAdmin_rejected() {
+        when(distributedLockService.tryLock(AccountService.userAccountLockKey(2L), 60L, 5L)).thenReturn(true);
+        when(merchantFeaturePackService.allowedMerchantIdsForPack(1L, MerchantFeaturePacks.TEAM))
+                .thenReturn(java.util.Set.of("M-1"));
+        when(userMerchantRepository.findByIdUserId(2L))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserMerchant(2L, "M-1")));
+        when(userInfoRepository.findByIdForUpdate(2L))
+                .thenReturn(java.util.Optional.of(teamUser(2L, "ACTIVE")));
+        when(userRoleRepository.findByIdUserId(2L))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(2L, 6L)));
+        when(roleRepository.findById(6L)).thenReturn(java.util.Optional.of(role(6L, "merchant")));
+        // 商户内只有目标一人绑定，排除目标后零管理员
+        when(userMerchantRepository.findByMerchantId("M-1"))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserMerchant(2L, "M-1")));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.disableTeamUser(1L, 2L));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    }
+
+    @Test
+    void transferOwnership_promotesTarget_demotesOperator_bumpsBoth() {
+        when(distributedLockService.tryLock(AccountService.userAccountLockKey(1L), 60L, 5L)).thenReturn(true);
+        when(distributedLockService.tryLock(AccountService.userAccountLockKey(2L), 60L, 5L)).thenReturn(true);
+        when(merchantFeaturePackService.allowedMerchantIdsForPack(1L, MerchantFeaturePacks.TEAM))
+                .thenReturn(java.util.Set.of("M-1"));
+        when(userMerchantRepository.findByIdUserId(2L))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserMerchant(2L, "M-1")));
+        when(userMerchantRepository.findByIdUserId(1L))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserMerchant(1L, "M-1")));
+        when(userInfoRepository.findByIdForUpdate(2L))
+                .thenReturn(java.util.Optional.of(teamUser(2L, "ACTIVE")));
+        // 操作人是管理员；转让后目标成为管理员（计数时目标在职且 roleId=6）
+        when(userRoleRepository.findByIdUserId(1L))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(1L, 6L)));
+        when(roleRepository.findById(6L)).thenReturn(java.util.Optional.of(role(6L, "merchant")));
+        when(userMerchantRepository.findByMerchantId("M-1")).thenReturn(List.of(
+                new com.aicabinet.trade.domain.OpsUserMerchant(1L, "M-1"),
+                new com.aicabinet.trade.domain.OpsUserMerchant(2L, "M-1")));
+        when(userInfoRepository.findByUserIdIn(List.of(2L)))
+                .thenReturn(List.of(teamUser(2L, "ACTIVE")));
+        when(userRoleRepository.findByIdUserIdIn(java.util.Set.of(2L)))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(2L, 6L)));
+        when(userRoleRepository.findByIdUserId(2L))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(2L, 6L)));
+
+        var dto = service.transferOwnership(1L, 2L);
+
+        assertEquals(2L, dto.userId());
+        verify(userRoleRepository).insert(org.mockito.ArgumentMatchers.argThat(
+                (com.aicabinet.trade.domain.OpsUserRole ur) ->
+                        ur.getId().getUserId() == 2L && ur.getId().getRoleId() == 6L));
+        verify(userRoleRepository).insert(org.mockito.ArgumentMatchers.argThat(
+                (com.aicabinet.trade.domain.OpsUserRole ur) ->
+                        ur.getId().getUserId() == 1L && ur.getId().getRoleId() == 7L));
+        verify(sessionRevocationService).bumpUserEpochQuietly(2L);
+        verify(sessionRevocationService).bumpUserEpochQuietly(1L);
+        verify(auditService).appendLog(1L, "MERCHANT_OWNER_TRANSFER", "USER", "2", "from=1,to=2");
+    }
+
     @Test
     void merchantTeamPhoneLockKey_facadeAliases() {
         assertEquals(

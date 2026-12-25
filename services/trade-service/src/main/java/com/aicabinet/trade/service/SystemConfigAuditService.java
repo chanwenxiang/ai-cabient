@@ -86,6 +86,10 @@ public class SystemConfigAuditService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "该版本是配置首次创建，没有更早的值可回滚");
         }
+        if (history.getOldValue().contains("****")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "该版本旧值已脱敏存储，不可直接回滚，请手工重新配置");
+        }
         return systemConfigService.upsert(key, history.getOldValue(), null, operatorId);
     }
 
@@ -115,8 +119,11 @@ public class SystemConfigAuditService {
         } else {
             name = "账号 " + opId;
         }
+        // V620 路B：读侧再脱敏一遍，覆盖脱敏上线前已落库的明文历史（如 oncall_roster 手机号）。
         return new SystemConfigHistoryDto(
-                row.getHistoryId(), row.getConfigKey(), row.getOldValue(), row.getNewValue(),
+                row.getHistoryId(), row.getConfigKey(),
+                SystemConfigService.maskValue(row.getConfigKey(), row.getOldValue()),
+                SystemConfigService.maskValue(row.getConfigKey(), row.getNewValue()),
                 opId, name, row.getCreatedAt());
     }
 }

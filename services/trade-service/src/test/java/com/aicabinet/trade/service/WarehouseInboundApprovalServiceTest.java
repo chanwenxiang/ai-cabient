@@ -371,4 +371,36 @@ class WarehouseInboundApprovalServiceTest {
         assertEquals("WIA-PENDING", dto.docNo(), "同内容不同 requestId 仍按 payload_hash 复用 PENDING 原单");
         verify(approvalWorkflowService, never()).startRequired(anyString(), anyString(), any(), anyString());
     }
+
+    @Test
+    void detail_manualInbound_returnsSnapshotLinesRefNoAndNotes() throws Exception {
+        String payload = objectMapper.writeValueAsString(manualRequest("REQ-1", 3));
+        WarehouseInboundAdjustment existing = row("WIA-DETAIL",
+                WarehouseInboundApprovalService.KIND_MANUAL_INBOUND, payload);
+        when(adjustmentRepository.findByDocNo("WIA-DETAIL")).thenReturn(Optional.of(existing));
+
+        var detail = service.detail("WIA-DETAIL");
+
+        assertEquals("WH-1", detail.warehouseId());
+        assertEquals("REF-1", detail.refNo());
+        assertEquals("盘盈补录", detail.notes());
+        assertEquals(1, detail.lines().size());
+        assertEquals("SKU-1", detail.lines().get(0).skuId());
+        assertEquals(3, detail.lines().get(0).quantity());
+    }
+
+    @Test
+    void detail_binInbound_returnsSkuBinAndQuantity() throws Exception {
+        WarehouseInboundAdjustment existing = row("WIA-BIN",
+                WarehouseInboundApprovalService.KIND_BIN_INBOUND, contentPayload(5));
+        when(adjustmentRepository.findByDocNo("WIA-BIN")).thenReturn(Optional.of(existing));
+
+        var detail = service.detail("WIA-BIN");
+
+        assertEquals("A-01", detail.binCode());
+        assertEquals("SKU-1", detail.skuId());
+        assertEquals("B-1", detail.batchNo());
+        assertEquals(5, detail.quantity());
+        assertTrue(detail.lines().isEmpty());
+    }
 }

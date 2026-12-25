@@ -50,6 +50,12 @@ export const ConsumerEndpoints = {
   wechatPayoutAuthorization: `${API_PREFIX}/payout/wechat/authorization`,
   payContractUnsign: `${API_PREFIX}/account/pay-contract/unsign`,
   accountDelete: `${API_PREFIX}/account/delete-account`,
+  /** A5 首次绑定手机号（须登录态，占位号账号） */
+  accountPhoneBind: `${API_PREFIX}/account/phone-bind`,
+  accountPhoneBindSendCode: `${API_PREFIX}/account/phone-bind/send-code`,
+  /** V604 手机号换绑（须登录态） */
+  accountPhoneRebind: `${API_PREFIX}/account/phone-rebind`,
+  accountPhoneRebindSendCode: `${API_PREFIX}/account/phone-rebind/send-code`,
   balanceRefunds: `${API_PREFIX}/account/balance-refunds`,
   rechargePrepay: `${API_PREFIX}/payment/recharge/prepay`,
   rechargeOrder: (orderId: string) =>
@@ -90,6 +96,12 @@ export const ConsumerEndpoints = {
   disputesMine: `${API_PREFIX}/disputes/mine`,
   disputesMineDetail: (query?: string) =>
     query ? `${API_PREFIX}/disputes/mine/detail?${query}` : `${API_PREFIX}/disputes/mine/detail`,
+  /** 第六轮售后：争议结案满意度评价（后端并行新增 /consumer 前缀口径） */
+  disputeRating: (ticketId: string) =>
+    `${API_PREFIX}/consumer/disputes/${encodeURIComponent(ticketId)}/rating`,
+  /** 评价口 404 时的兼容回退（既有争议前缀）；仅 404/405 时用，见 consumer-api。 */
+  disputeRatingLegacy: (ticketId: string) =>
+    `${API_PREFIX}/disputes/${encodeURIComponent(ticketId)}/rating`,
   /** 柜机 */
   deviceStatus: (deviceId: string) =>
     `${API_PREFIX}/devices/${encodeURIComponent(deviceId)}/status`,
@@ -108,9 +120,16 @@ export const ConsumerEndpoints = {
   publicHelp: `${API_PREFIX}/public/help`,
   /** 公开条款（PublicConfigController /policies，public-legal.json） */
   publicPolicies: `${API_PREFIX}/public/policies`,
+  /** V611 首次开门录像单独同意（GET 查状态 / POST 记录勾选） */
+  videoRecordingConsent: `${API_PREFIX}/consents/video-recording`,
   /** 反馈 */
   feedback: `${API_PREFIX}/feedback`,
   feedbackMine: `${API_PREFIX}/feedback/mine`,
+  /** 第六轮售后：反馈已回复/已处理后满意度评价（与争议评价同口径） */
+  feedbackRating: (feedbackId: string) =>
+    `${API_PREFIX}/consumer/feedback/${encodeURIComponent(feedbackId)}/rating`,
+  feedbackRatingLegacy: (feedbackId: string) =>
+    `${API_PREFIX}/feedback/${encodeURIComponent(feedbackId)}/rating`,
   /** 会员 / 积分 / 通知 */
   memberProfile: `${API_PREFIX}/member/profile`,
   memberPoints: `${API_PREFIX}/member/points`,

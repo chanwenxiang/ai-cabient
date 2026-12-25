@@ -203,8 +203,37 @@
               <text class="section">盘点明细</text>
               <text class="list-stat">{{ editRows.length }} 行</text>
             </view>
+            <!-- B9：一键一致/只看差异仅明盘；盲盘给「只看未录入」，绝不泄露账面方向 -->
+            <view
+              v-if="editRows.length && !isDone"
+              class="st-tools"
+              style="display: flex; gap: var(--gap-sm); flex-wrap: wrap; margin: 12rpx 0"
+            >
+              <app-button
+                v-if="!isBlindActive"
+                variant="outline"
+                size="sm"
+                shape="pill"
+                :block="false"
+                label="一键一致（未录入填账面）"
+                @click="fillAllConsistent"
+              />
+              <app-button
+                variant="outline"
+                size="sm"
+                shape="pill"
+                :block="false"
+                :label="diffOnly ? '显示全部' : isBlindActive ? '只看未录入' : '只看差异'"
+                @click="diffOnly = !diffOnly"
+              />
+            </view>
             <empty-state v-if="!editRows.length" compact title="该仓暂无有货批次，无需盘点" />
-            <view v-for="row in editRows" :key="row.lineId" class="line">
+            <empty-state
+              v-else-if="diffOnly && !visibleEditRows.length"
+              compact
+              :title="isBlindActive ? '全部已录入' : '无差异行'"
+            />
+            <view v-for="row in visibleEditRows" :key="row.lineId" class="line">
               <view class="line-top">
                 <text class="line-name">{{ row.skuName }}</text>
                 <text class="badge line-badge" :class="rowBadgeClass(row)">{{
@@ -427,6 +456,29 @@ const detailError = ref('');
 const editRows = ref<EditRow[]>([]);
 const photos = ref<PhotoView[]>([]);
 const acting = ref(false);
+/** B9 只看差异（明盘）/只看未录入（盲盘） */
+const diffOnly = ref(false);
+const visibleEditRows = computed(() => {
+  if (!diffOnly.value) return editRows.value;
+  // 盲盘：只按「录没录」过滤，读 hasDiff 会泄露账面方向
+  if (isBlindActive.value) return editRows.value.filter((r) => isRowBlank(r));
+  return editRows.value.filter((r) => hasDiff(r) || isRowBlank(r));
+});
+/**
+ * B9 一键一致（仅明盘）：未录入行填账面数；已录入的差异行不动（那是真盘结果，
+ * 不能一键抹掉）。填完仍走逐行保存/提交落库口径（persistUnsavedLines）。
+ */
+function fillAllConsistent() {
+  if (isBlindActive.value) return;
+  let filled = 0;
+  for (const row of editRows.value) {
+    if (rowEditable(row) && isRowBlank(row)) {
+      row.countedInput = String(row.bookQty);
+      filled += 1;
+    }
+  }
+  showSuccess(filled ? `已填 ${filled} 行为账面数` : '没有未录入行');
+}
 /** 详情请求序号守卫：快速切换盘点单时丢弃过期响应（修复 2026-10-14 竞态：A 单数据配 B 单照片）。 */
 let detailSeq = 0;
 // R3-B-R3-5/R4-A24：载入时留底稿 —— 过账前只回写「与底稿不同」的行；
@@ -948,6 +1000,16 @@ function confirmThen(
 }
 
 function doComplete() {
+  // B9 确认弹窗差值带商品名（明盘）；盲盘只报录入进度，不泄露差异方向
+  const diffLines = isBlindActive.value ? [] : editRows.value.filter((r) => hasDiff(r));
+  const diffText = diffLines.length
+    ? `差异 ${diffLines.length} 行：${diffLines
+        .slice(0, 5)
+        .map((r) => `${r.skuName} ${rowDiff(r)! > 0 ? '+' : ''}${rowDiff(r)}`)
+        .join('、')}${diffLines.length > 5 ? ` 等 ${diffLines.length} 行` : ''}。`
+    : isBlindActive.value
+      ? `已录入 ${enteredCount.value}/${editRows.value.length} 行。`
+      : '与账面全部一致。';
   confirmThen(
     async () => {
       acting.value = true;
@@ -963,7 +1025,7 @@ function doComplete() {
       }
     },
     '提交待复核',
-    '提交后本单不可再修改，须由运营在后台复盘调整。确认提交？',
+    `${diffText}提交后本单不可再修改，须由运营在后台复盘调整。确认提交？`,
     '确认提交'
   );
 }

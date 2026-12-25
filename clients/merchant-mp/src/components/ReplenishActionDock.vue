@@ -6,18 +6,20 @@
         v-if="!linesConfirmed"
         variant="outline"
         data-testid="replenish-confirm-lines"
-        :disabled="submitting || !hasLines"
-        label="确认商品与数量"
+        :disabled="submitting || !hasLines || offline"
+        :label="pullOff ? '确认清单并完成下架' : '确认清单并完成上架'"
         @click="$emit('confirm-lines')"
       />
       <app-button
         class="dock-btn"
         v-else
         data-testid="replenish-complete"
-        :disabled="submitting || !hasLines || !linesConfirmed"
+        :disabled="submitting || !hasLines || !linesConfirmed || offline"
         :label="pullOff ? '确认全部下架' : '确认全部上架'"
         @click="$emit('complete')"
       />
+      <!-- 禁用原因常驻（2026-12-24 体验审查）：离线/无明细不能只置灰不说明 -->
+      <text v-if="disabledHint" class="dock-hint">{{ disabledHint }}</text>
     </view>
     <view v-if="completed" class="complete-banner">
       {{ pullOff ? '下架流程已全部完成' : '补货流程已全部完成' }}
@@ -26,7 +28,10 @@
 </template>
 
 <script setup lang="ts">
-defineProps<{
+import { computed, onMounted, onUnmounted } from 'vue';
+import { useNetworkStatus } from '@aicabinet/shared-uni/use-network-status';
+
+const props = defineProps<{
   showDock: boolean;
   completed: boolean;
   linesConfirmed: boolean;
@@ -39,6 +44,17 @@ defineEmits<{
   'confirm-lines': [];
   complete: [];
 }>();
+
+// 离线禁用确认并说明（现场断网点了才报错、还可能误以为已提交）
+const { offline, startNetworkWatch, stopNetworkWatch } = useNetworkStatus();
+onMounted(startNetworkWatch);
+onUnmounted(stopNetworkWatch);
+
+const disabledHint = computed(() => {
+  if (offline.value) return '当前离线，确认已暂停；恢复网络后再确认，清单不会丢失';
+  if (!props.hasLines) return '暂无补货明细，无法确认';
+  return '';
+});
 </script>
 
 <style scoped>
@@ -60,6 +76,12 @@ defineEmits<{
   /* 2026-12-14 热区可证：按钮宿主补显式两轴 */
   min-width: 88rpx;
   min-height: 88rpx;
+}
+.dock-hint {
+  text-align: center;
+  font-size: var(--font-size-sm);
+  line-height: 1.4;
+  color: var(--warning);
 }
 .complete-banner {
   margin-top: var(--gap-xs);

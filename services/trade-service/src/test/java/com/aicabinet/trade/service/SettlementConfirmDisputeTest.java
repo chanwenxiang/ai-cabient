@@ -119,7 +119,8 @@ class SettlementConfirmDisputeTest {
         when(orderRepository.findBySessionId("S-D1")).thenReturn(Optional.of(order));
         when(orderRepository.findByIdForUpdate("O-D1")).thenReturn(Optional.of(order));
         when(skuCatalogRepository.findById("SKU-A")).thenReturn(Optional.of(sku));
-        when(skuPricingService.resolveUnitPriceCents("CAB-1", sku)).thenReturn(400);
+        when(skuPricingService.resolveUnitPriceQuote("CAB-1", sku))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(400, false, 0));
         when(memberService.applyMemberPriceDiscount(10001L, 400)).thenReturn(400);
         when(slotRepository.findByIdDeviceId("CAB-1")).thenReturn(List.of());
         when(userValidationService.canChargeViaPasswordFree(10001L, null)).thenReturn(true);
@@ -137,7 +138,7 @@ class SettlementConfirmDisputeTest {
         assertEquals(800, result.finalAmountCents());
         assertEquals(400, result.adjustmentCents());
         assertEquals("PAID", order.getStatus());
-        verify(revenueSplitService).adjustSplitAfterOrderChange(order, 400);
+        verify(revenueSplitService).adjustSplitAfterOrderChange(order, 400, "MERCHANT");
         verify(orderPaymentService).applyPaymentDelta(order, 400);
     }
 
@@ -165,7 +166,8 @@ class SettlementConfirmDisputeTest {
         when(orderRepository.findBySessionId("S-D2")).thenReturn(Optional.of(order));
         when(orderRepository.findByIdForUpdate("O-D2")).thenReturn(Optional.of(order));
         when(skuCatalogRepository.findById("SKU-A")).thenReturn(Optional.of(sku));
-        when(skuPricingService.resolveUnitPriceCents("CAB-1", sku)).thenReturn(400);
+        when(skuPricingService.resolveUnitPriceQuote("CAB-1", sku))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(400, false, 0));
         when(memberService.applyMemberPriceDiscount(10001L, 400)).thenReturn(400);
         when(slotRepository.findByIdDeviceId("CAB-1")).thenReturn(List.of());
         when(inventoryService.adjustForOrder(anyString(), anyList(), anyList(), anyMap(), any())).thenReturn(Map.of());
@@ -181,7 +183,7 @@ class SettlementConfirmDisputeTest {
         assertEquals(800, result.originalAmountCents());
         assertEquals(400, result.finalAmountCents());
         assertEquals(-400, result.adjustmentCents());
-        verify(revenueSplitService).adjustSplitAfterOrderChange(order, 800);
+        verify(revenueSplitService).adjustSplitAfterOrderChange(order, 800, "MERCHANT");
         verify(orderPaymentService).applyPaymentDelta(order, -400);
     }
 
@@ -212,7 +214,8 @@ class SettlementConfirmDisputeTest {
         when(orderRepository.findBySessionId("S-D3")).thenReturn(Optional.of(order));
         when(orderRepository.findByIdForUpdate("O-D3")).thenReturn(Optional.of(order));
         when(skuCatalogRepository.findById("SKU-A")).thenReturn(Optional.of(sku));
-        when(skuPricingService.resolveUnitPriceCents("CAB-1", sku)).thenReturn(400);
+        when(skuPricingService.resolveUnitPriceQuote("CAB-1", sku))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(400, false, 0));
         when(memberService.applyMemberPriceDiscount(10001L, 400)).thenReturn(400);
         when(slotRepository.findByIdDeviceId("CAB-1")).thenReturn(List.of());
         when(couponService.discountForOrderCoupon(99L, 1200)).thenReturn(200);
@@ -231,7 +234,7 @@ class SettlementConfirmDisputeTest {
         assertEquals(1000, result.finalAmountCents());
         assertEquals(400, result.adjustmentCents());
         assertEquals(200, order.getCouponDiscountCents());
-        verify(revenueSplitService).adjustSplitAfterOrderChange(order, 600);
+        verify(revenueSplitService).adjustSplitAfterOrderChange(order, 600, "MERCHANT");
     }
 
     /**
@@ -267,7 +270,8 @@ class SettlementConfirmDisputeTest {
         when(orderRepository.findBySessionId("S-D4")).thenReturn(Optional.of(order));
         when(orderRepository.findByIdForUpdate("O-D4")).thenReturn(Optional.of(order));
         when(skuCatalogRepository.findById("SKU-A")).thenReturn(Optional.of(sku));
-        when(skuPricingService.resolveUnitPriceCents("CAB-1", sku)).thenReturn(400);
+        when(skuPricingService.resolveUnitPriceQuote("CAB-1", sku))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(400, false, 0));
         when(memberService.applyMemberPriceDiscount(10001L, 400)).thenReturn(392);
         when(slotRepository.findByIdDeviceId("CAB-1")).thenReturn(List.of());
         when(userValidationService.canChargeViaPasswordFree(10001L, null)).thenReturn(true);
@@ -290,7 +294,7 @@ class SettlementConfirmDisputeTest {
         // 应付里会员只减过一次：恒等式 gross − member − activity − coupon = total
         assertEquals(1200 - 24 - 0 - 0, order.getTotalAmountCents());
         assertEquals(1176, order.getTotalAmountCents());
-        verify(revenueSplitService).adjustSplitAfterOrderChange(order, 784);
+        verify(revenueSplitService).adjustSplitAfterOrderChange(order, 784, "MERCHANT");
     }
 
     /** D3: CONFIRM 加价余额不足 → 412；库存与支付未动。 */
@@ -317,7 +321,8 @@ class SettlementConfirmDisputeTest {
 
         when(orderRepository.findBySessionId("S-D3-BAL")).thenReturn(Optional.of(order));
         when(skuCatalogRepository.findById("SKU-A")).thenReturn(Optional.of(sku));
-        when(skuPricingService.resolveUnitPriceCents("CAB-1", sku)).thenReturn(400);
+        when(skuPricingService.resolveUnitPriceQuote("CAB-1", sku))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(400, false, 0));
         when(memberService.applyMemberPriceDiscount(10001L, 400)).thenReturn(400);
         when(slotRepository.findByIdDeviceId("CAB-1")).thenReturn(List.of());
         when(userValidationService.canChargeViaPasswordFree(10001L, null)).thenReturn(false);
@@ -361,7 +366,8 @@ class SettlementConfirmDisputeTest {
 
         when(orderRepository.findBySessionId("S-D6-PAYFAIL")).thenReturn(Optional.of(order));
         when(skuCatalogRepository.findById("SKU-A")).thenReturn(Optional.of(sku));
-        when(skuPricingService.resolveUnitPriceCents("CAB-1", sku)).thenReturn(400);
+        when(skuPricingService.resolveUnitPriceQuote("CAB-1", sku))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(400, false, 0));
         when(memberService.applyMemberPriceDiscount(10001L, 400)).thenReturn(400);
         when(slotRepository.findByIdDeviceId("CAB-1")).thenReturn(List.of());
         when(userValidationService.canChargeViaPasswordFree(10001L, null)).thenReturn(true);

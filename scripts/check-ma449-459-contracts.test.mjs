@@ -51,6 +51,16 @@ const negativeCases = [
       s.replace('Math.max(0, uc.getDiscountCents())', 'Math.max(0, order.getCouponDiscountCents())')
   ],
   [
+    'MA-455',
+    'coupon',
+    // 2026-12-24：释放预算签名改为带 userCoupon（uc, def, actualDiscountCents），漏传 uc 必须判红
+    (s) =>
+      s.replaceAll(
+        'releasePromotionBudgetIfAny(uc, def, actualDiscountCents);',
+        'releasePromotionBudgetIfAny(def, actualDiscountCents);'
+      )
+  ],
+  [
     'MA-456',
     'merchant',
     (s) =>

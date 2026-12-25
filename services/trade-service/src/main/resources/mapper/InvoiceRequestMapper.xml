@@ -13,7 +13,7 @@
     <![CDATA[
     SELECT i.* FROM invoice_request i
     WHERE i.order_id = #{orderId}
-      AND i.status IN ('PENDING', 'ISSUED')
+      AND i.status IN ('PENDING', 'ISSUED', 'DELIVERED', 'RED_FLUSH_PENDING')
     ORDER BY i.invoice_id
     LIMIT 1
     FOR UPDATE

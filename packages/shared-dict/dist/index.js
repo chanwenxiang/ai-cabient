@@ -340,11 +340,12 @@ export const DICT = {
         SKIPPED: '已跳过',
         REJECTED: '已驳回'
     },
-    /** R20 P3-1 第 13 批：用户券状态（发放/核销/过期）。 */
+    /** R20 P3-1 第 13 批：用户券状态（发放/核销/过期；V621 退款冻结未用券 FROZEN）。 */
     coupon_status: {
         UNUSED: '待使用',
         USED: '已使用',
-        EXPIRED: '已过期'
+        EXPIRED: '已过期',
+        FROZEN: '已冻结'
     },
     /** R20 P3-1 第 14 批：OTA 发布/设备升级进度（升级域=OtaService ALLOWED_PROGRESS_STATUS 白名单，
      *  normalizeProgressStatus 对白名单外 fail-closed）；通知发送域单值 SENT（全仓写点恒 SENT，零 FAILED）。 */
@@ -590,7 +591,8 @@ export const DICT = {
         TRANSFER_IN: '调拨入库',
         // 审计 2026-12 §11 P2 #1/#2：货位间移库 / 调拨在途损耗流水的关联业务码。
         BIN_MOVE: '货位间移库',
-        TRANSFER: '调拨单'
+        TRANSFER: '调拨单',
+        TRANSFER_RETURN_IN: '调拨退回入库'
     },
     /** 审批待办 / approval_instance.biz_type（与 sys_dict approval_biz_type 对齐） */
     approval_biz_type: {
@@ -671,7 +673,27 @@ export const DICT = {
         SCHEDULING_POOL_CAPACITY_RISK: '调度并发超连接池上限',
         XXL_JOB_WIRING_BROKEN: 'XXL-JOB 执行器接线异常',
         SPLIT_EXCEPTION: '分账待跟进',
-        VISION_ANOMALY: '视觉异常（端侧）'
+        VISION_ANOMALY: '视觉异常（端侧）',
+        WRITE_OFF_UNDETERMINED: '报损责任待认定',
+        APPROVAL_TIMEOUT: '审批超时未处理',
+        SETTLEMENT_ANOMALY: '结算异常',
+        DEVICE_EMPTY_ORDER_RATE: '柜机空单率异常',
+        // 2026-12-24 本轮新异常卡：标签取各 report 站点 title 原文，与 SysDictBootstrap 对齐
+        PAYSCORE_RECONCILE_STUCK: '支付分查单对账连续失败',
+        RECOGNITION_CONTRADICTION: '终态后收到矛盾识别结果',
+        INVENTORY_DRIFT_DEVICE: '柜机库存/识别漂移异常',
+        RECOGNITION_SKU_DRIFT: 'SKU识别率漂移异常',
+        INVOICE_DELIVERY_OVERDUE: '发票交付逾期',
+        CABINET_PNL_NEGATIVE_3M: '单柜连续3月P&L为负',
+        RESTOCK_TASK_OVERDUE: '补货任务逾期未处理',
+        WH_TRANSFER_OVERDUE: '仓间调拨逾期未处理',
+        // 2026-12-24 批次B补字典：过期退积分会员缺失 / 供应商证照异常 / 调拨在途超时
+        POINTS_REFUND_MEMBER_ABSENT: '积分退回会员不存在',
+        SUPPLIER_CREDENTIAL: '供应商资质证照异常',
+        TRANSFER_IN_TRANSIT_OVERDUE: '调拨在途超时未收货',
+        BAD_CABINET_SUSPECT: '坏柜嫌疑',
+        DEVICE_EVENT_OUTBOX_DEAD: '设备事件投递死信',
+        INVOICE_RED_FLUSH_PENDING: '已开票订单退款待红冲'
     },
     ops_exception_action: {
         OPS_EXCEPTION_CLAIM: '领取异常',

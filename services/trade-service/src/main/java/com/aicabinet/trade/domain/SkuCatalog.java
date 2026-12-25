@@ -107,6 +107,21 @@ public class SkuCatalog {
     /** 经营归属（V349，字典 sku_operation_scope：DIRECT/NON_DIRECT；NULL=未分类，见 CB-036）。 */
     private String operationScope;
 
+    /** 下架模式（V604）：STOP_REPLENISH=停补卖完为止（默认），RECALL=召回立即停售+回收。 */
+    private String offShelfMode = "STOP_REPLENISH";
+
+    /** 召回时刻（V604）；null=未召回。 */
+    private Instant recalledAt;
+
+    /** V612 生产厂家；存量可空，召回/溯源展示用。 */
+    private String manufacturer;
+
+    /** V612 生产许可证号（SC 编号）；存量可空。 */
+    private String productionLicenseNo;
+
+    /** V612 产地；存量可空。 */
+    private String originPlace;
+
     public SkuCatalogDto toDto() {
         return toDto(null);
     }
@@ -143,7 +158,10 @@ public class SkuCatalog {
                 updatedByName,
                 operationScope,
                 packQty,
-                sceneLimits
+                sceneLimits,
+                manufacturer,
+                productionLicenseNo,
+                originPlace
         );
     }
 

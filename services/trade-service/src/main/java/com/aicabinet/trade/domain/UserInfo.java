@@ -70,7 +70,7 @@ public class UserInfo {
 
     private String alipayUserId;
 
-    /** 运营账号 TOTP 密钥（Base32，明文存储于服务端，仅用于校验动态码） */
+    /** 运营账号 TOTP 密钥密文（V623：PayoutFieldCipher AES-256-GCM，Base32 明文不落库） */
     private String totpSecret;
 
     /** 是否已启用运营双因子认证 */

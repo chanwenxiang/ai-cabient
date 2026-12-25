@@ -803,6 +803,7 @@ import { csvFileName } from '@/utils/csv';
 import { DEFAULT_DATETIME_RANGE_TIME } from '@/utils/date-time-presets';
 import { orderAmountDiffNote } from '@/utils/dispute-amount-note';
 import { buildOrderRefundBody, canRefundOrderStatus } from '@/utils/money-ui-contracts';
+import { confirmDanger } from '@/utils/danger-confirm';
 import { parseGoodsLines } from '@/utils/order-line-summary';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 const UNPAID_OVERDUE_MS = 30 * 60 * 1000;
@@ -1266,13 +1267,16 @@ async function promptRefundReason(row: {
       ? `本次退 ${amountText}（订单 ¥${money(row.totalAmountCents)}，已退 ¥${money(refunded)}）`
       : `全额 ${amountText}`;
   const { value } = await ElMessageBox.prompt(
-    `确认原路退回订单 ${displayBizNo(orderId)} 的${detailText}？`,
+    `将原路退回订单 ${displayBizNo(orderId)} 的${detailText}。\n` +
+      '本步只填原因、尚未出款；下一步确认库存处理后才真正退款，退款后不可撤销。',
     `全额退款 ${amountText}`,
     {
       inputPlaceholder: '请填写退款原因（至少4字）',
       inputValidator: (v) =>
         (!!String(v || '').trim() && String(v).trim().length >= 4) || '请填写至少4字原因',
-      confirmButtonText: '下一步',
+      confirmButtonText: '填好原因，继续确认',
+      cancelButtonText: '取消，不退款',
+      distinguishCancelAndClose: true,
       type: 'warning'
     }
   ).catch(() => ({ value: null as string | null }));
@@ -1280,15 +1284,27 @@ async function promptRefundReason(row: {
   return String(value).trim();
 }
 
-async function promptRefundInventoryRestore(): Promise<boolean | undefined> {
+/**
+ * 真正出款的确认面（审查 §三.13）：动作+对象+金额+后果同屏，两个业务分支各自写明，
+ * 禁止用「取消」承载「仅退款不回库」；放弃退款走右上角 X / Esc，文案明示。
+ */
+async function promptRefundInventoryRestore(row: {
+  orderId: string;
+  totalAmountCents?: number;
+  refundedCents?: number;
+}): Promise<boolean | undefined> {
+  const amountText = `¥${money(refundableCents(row))}`;
   try {
     await ElMessageBox.confirm(
-      '请选择库存处理（竞品口径）：\n「退货退款」= 货仍在柜/误识别，库存回库\n「仅退款」= 货已拿走，库存不回库',
-      '库存是否回库',
+      `确认退款 ${amountText}（订单 ${displayBizNo(row.orderId)}，原路退回）？退款后不可撤销。\n` +
+        '「退款并回库」= 货仍在柜/误识别，库存回库\n' +
+        '「仅退款不回库」= 货已拿走，库存不回库\n' +
+        '不想退款请点右上角 × 或按 Esc 关闭本框，不会执行任何退款。',
+      `确认退款 ${amountText} · 选择库存处理`,
       {
         distinguishCancelAndClose: true,
-        confirmButtonText: '退货退款（回库）',
-        cancelButtonText: '仅退款（不回库）',
+        confirmButtonText: '退款并回库',
+        cancelButtonText: '仅退款不回库',
         type: 'warning'
       }
     );
@@ -1308,7 +1324,7 @@ async function refundOrder(row: {
   try {
     const reason = await promptRefundReason(row);
     if (reason === null) return;
-    const restoreChoice = await promptRefundInventoryRestore();
+    const restoreChoice = await promptRefundInventoryRestore(row);
     if (restoreChoice === undefined) return;
     const restoreInventory = restoreChoice;
     refundingId.value = row.orderId;
@@ -1431,18 +1447,17 @@ async function submitPartialRefund() {
     return;
   }
   const qtySum = lines.reduce((s, l) => s + l.quantity, 0);
+  const restoreQty = lines.filter((l) => l.restoreInventory).reduce((s, l) => s + l.quantity, 0);
   // §12 #87：确认框原先只报「N 个 SKU、M 件」——退款金额才是不可逆的那一项。
   // 预估额 = Σ 行单价 × 本次退件数（服务端会按优惠分摊重算，故文案写明「预估」）
   const estimatedCents = partialEstimatedCents.value;
-  try {
-    await ElMessageBox.confirm(
-      `确认按行退款订单 ${displayBizNo(partialOrderId.value)}？共 ${lines.length} 个 SKU、${qtySum} 件，预估退款 ¥${money(estimatedCents)}（以服务端按优惠分摊后的结算额为准）。该操作会写入资金与审计记录。`,
-      '确认按行退款',
-      { type: 'warning', confirmButtonText: '确认退款', cancelButtonText: '取消' }
-    );
-  } catch {
-    return;
-  }
+  const confirmed = await confirmDanger({
+    action: '按行退款',
+    target: `订单 ${displayBizNo(partialOrderId.value)}（${lines.length} 个 SKU、${qtySum} 件）`,
+    amountText: `预估 ¥${money(estimatedCents)}（以服务端按优惠分摊后的结算额为准）`,
+    consequence: `将原路退回；其中回库 ${restoreQty} 件、仅退款不回库 ${qtySum - restoreQty} 件。`
+  });
+  if (!confirmed) return;
   try {
     refundingId.value = partialOrderId.value;
     const result = await api.request<{ message?: string }>(
@@ -1488,11 +1503,12 @@ async function remindOrder(row: { orderId: string }) {
 
 async function collectUnpaid(row: { orderId: string }) {
   try {
-    await ElMessageBox.confirm(
-      `确认对订单 ${row.orderId} 立即补扣？需用户余额/免密足够。`,
-      '补扣收款',
-      { confirmButtonText: '确认补扣', type: 'warning' }
-    );
+    const confirmed = await confirmDanger({
+      action: '补扣收款',
+      target: `订单 ${displayBizNo(row.orderId)}`,
+      consequence: '将立即从用户余额/免密渠道扣款（需余额/免密足够），扣款后如需退回须另走退款。'
+    });
+    if (!confirmed) return;
     pendingActionId.value = row.orderId;
     await api.request(AdminEndpoints.orderCollect(row.orderId), 'POST');
     ElMessage.success('补扣成功');
@@ -1519,19 +1535,25 @@ async function cancelUnpaid(row: { orderId: string }) {
         inputPlaceholder: '关单原因（至少4字）',
         inputValidator: (v) =>
           (!!String(v || '').trim() && String(v).trim().length >= 4) || '请填写至少4字原因',
-        confirmButtonText: '仅关单',
+        confirmButtonText: '填好原因，继续确认',
+        cancelButtonText: '取消，不关单',
         distinguishCancelAndClose: true,
         type: 'warning'
       }
     );
     let blacklist = false;
     try {
-      await ElMessageBox.confirm('是否同时拉黑该用户 30 天？', '风控联动', {
-        confirmButtonText: '关单并拉黑',
-        cancelButtonText: '仅关单',
-        distinguishCancelAndClose: true,
-        type: 'warning'
-      });
+      await ElMessageBox.confirm(
+        `确认关闭订单 ${displayBizNo(row.orderId)} 并回滚库存。是否同时拉黑该用户 30 天？\n` +
+          '不想关单请点右上角 × 或按 Esc 关闭本框，不会执行关单。',
+        '关单确认 · 是否拉黑',
+        {
+          confirmButtonText: '关单并拉黑',
+          cancelButtonText: '仅关单，不拉黑',
+          distinguishCancelAndClose: true,
+          type: 'warning'
+        }
+      );
       blacklist = true;
     } catch (error_: unknown) {
       // 🔴 ESC / 点 X 属于「放弃整个关单动作」：原实现把 close 与 cancel（仅关单）一视同仁，

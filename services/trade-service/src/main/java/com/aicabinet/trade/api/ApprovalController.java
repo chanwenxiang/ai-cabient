@@ -9,11 +9,18 @@ import com.aicabinet.common.dto.UpsertApprovalDefinitionRequest;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.ApprovalWorkflowService;
+import com.aicabinet.trade.service.InventoryAdjustmentService;
 import com.aicabinet.trade.service.NotificationService;
+import com.aicabinet.trade.service.OpsWarehouseAdminService;
+import com.aicabinet.trade.service.ProcurementService;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -23,11 +30,20 @@ public class ApprovalController {
 
     private final ApprovalWorkflowService approvalWorkflowService;
     private final NotificationService notificationService;
+    private final ProcurementService procurementService;
+    private final InventoryAdjustmentService inventoryAdjustmentService;
+    private final OpsWarehouseAdminService warehouseAdminService;
 
     public ApprovalController(ApprovalWorkflowService approvalWorkflowService,
-                                NotificationService notificationService) {
+                                NotificationService notificationService,
+                                ProcurementService procurementService,
+                                InventoryAdjustmentService inventoryAdjustmentService,
+                                OpsWarehouseAdminService warehouseAdminService) {
         this.approvalWorkflowService = approvalWorkflowService;
         this.notificationService = notificationService;
+        this.procurementService = procurementService;
+        this.inventoryAdjustmentService = inventoryAdjustmentService;
+        this.warehouseAdminService = warehouseAdminService;
     }
 
     @RequiresPermissions(value = {"ops:approval:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
@@ -64,6 +80,104 @@ public class ApprovalController {
     public ApiResponse<Void> markMessageRead(HttpServletRequest request, @PathVariable Long id) {
         notificationService.markOpsRead(operatorId(request), id);
         return ApiResponse.ok(null);
+    }
+
+    /**
+     * 批量标已读（批次B 收件箱 N+1 闭合）：面板打开一次请求标完可见待办+消息，
+     * 替代逐条 POST。body: {taskIds:[...], messageIds:[...]}，返回实际新标条数。
+     */
+    @RequiresPermissions(value = {"ops:approval:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
+    @PostMapping("/inbox/read")
+    public ApiResponse<Map<String, Integer>> markInboxRead(
+            HttpServletRequest request,
+            @RequestBody(required = false) Map<String, List<Long>> body) {
+        Long operatorId = operatorId(request);
+        List<Long> taskIds = body == null ? List.of() : body.getOrDefault("taskIds", List.of());
+        List<Long> messageIds = body == null ? List.of() : body.getOrDefault("messageIds", List.of());
+        int tasksMarked = approvalWorkflowService.markTasksRead(operatorId, taskIds);
+        int messagesMarked = notificationService.markOpsReadBatch(operatorId, messageIds);
+        return ApiResponse.ok(Map.of("tasksMarked", tasksMarked, "messagesMarked", messagesMarked));
+    }
+
+    /**
+     * B6 批量审批（独立审批页）：逐条分发到各业务既有 review 服务，
+     * 权限/节点/状态校验全部复用单条路径，不新开绕过口：
+     * 采购仍要 ops:procurement:edit（服务层），盘盈/入库仍走各自服务校验，
+     * 节点待办人校验在 ApprovalWorkflowService.complete* 内。
+     * 幂等：已办结单据单条 review 会冲突报错，逐条回结果不重复落账；
+     * 一条失败不回滚已成功条（与逐条点审批语义一致），结果逐条返回。
+     * body: {approve, remark, items:[{bizType, bizId}]}，上限 50 条，驳回 remark 必填。
+     */
+    @RequiresPermissions(value = {"ops:approval:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
+    @PostMapping("/batch-review")
+    public ApiResponse<Map<String, Object>> batchReview(
+            HttpServletRequest request,
+            @RequestBody(required = false) Map<String, Object> body) {
+        if (body == null || !(body.get("approve") instanceof Boolean approve)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "approve 必填");
+        }
+        String remark = body.get("remark") == null ? null : String.valueOf(body.get("remark")).trim();
+        if (!approve && (remark == null || remark.isBlank())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "驳回备注必填");
+        }
+        if (remark != null && remark.length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "备注过长（上限 500 字）");
+        }
+        Object rawItems = body.get("items");
+        if (!(rawItems instanceof List<?> items) || items.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "items 必填");
+        }
+        if (items.size() > 50) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单次批量审批上限 50 条");
+        }
+        Long operatorId = operatorId(request);
+        // 去重：同一单在一次请求里只审一次，防重复分发
+        Map<String, Map<?, ?>> deduped = new LinkedHashMap<>();
+        for (Object raw : items) {
+            if (raw instanceof Map<?, ?> item) {
+                String bizType = item.get("bizType") == null ? "" : String.valueOf(item.get("bizType"));
+                String bizId = item.get("bizId") == null ? "" : String.valueOf(item.get("bizId"));
+                deduped.putIfAbsent(bizType + "|" + bizId, item);
+            }
+        }
+        List<Map<String, Object>> results = new ArrayList<>();
+        int succeeded = 0;
+        for (Map<?, ?> item : deduped.values()) {
+            String bizType = item.get("bizType") == null ? "" : String.valueOf(item.get("bizType"));
+            String bizId = item.get("bizId") == null ? "" : String.valueOf(item.get("bizId"));
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("bizType", bizType);
+            result.put("bizId", bizId);
+            try {
+                switch (bizType) {
+                    case "PURCHASE_ORDER" -> procurementService.reviewPurchaseOrder(
+                            operatorId, Long.parseLong(bizId), approve, remark);
+                    case "INVENTORY_ADJUSTMENT" -> inventoryAdjustmentService.review(
+                            operatorId, bizId, approve, remark);
+                    case "WAREHOUSE_INBOUND" -> warehouseAdminService.reviewWarehouseInboundAdjustment(
+                            operatorId, bizId, approve, remark);
+                    default -> throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST, "该审批类型不支持批量审批，请到业务页处理");
+                }
+                result.put("ok", true);
+                succeeded++;
+            } catch (ResponseStatusException e) {
+                result.put("ok", false);
+                result.put("message", e.getReason() == null ? "审批失败" : e.getReason());
+            } catch (NumberFormatException e) {
+                result.put("ok", false);
+                result.put("message", "bizId 不合法");
+            } catch (RuntimeException e) {
+                result.put("ok", false);
+                result.put("message", e.getMessage() == null ? "审批失败" : e.getMessage());
+            }
+            results.add(result);
+        }
+        return ApiResponse.ok(Map.of(
+                "total", results.size(),
+                "succeeded", succeeded,
+                "failed", results.size() - succeeded,
+                "results", results));
     }
 
     @RequiresPermissions("ops:approval:config")

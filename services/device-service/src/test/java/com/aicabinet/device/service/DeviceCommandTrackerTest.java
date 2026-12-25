@@ -183,6 +183,57 @@ class DeviceCommandTrackerTest {
         }
     }
 
+    /** 批次B：未知 commandId 不落状态（防洪泛建键），返回 false。 */
+    @Test
+    void recordAck_unknownCommandId_doesNotCreateStatus() {
+        DeviceCommandTracker tracker = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()));
+        assertFalse(tracker.recordAck("cmd-unknown", true, "CAB-001"));
+        assertEquals(null, tracker.getStatus("cmd-unknown"));
+        tracker.stop();
+    }
+
+    /** 批次B：显式 ACK 失败即时通知 trade，不等超时。 */
+    @Test
+    void explicitAckFailure_notifiesTradeImmediately() {
+        TradeServiceClient tradeClient = mock(TradeServiceClient.class);
+        DeviceCommandTracker tracker = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()), null, tradeClient);
+        tracker.recordPublished("cmd-fail", "CAB-007", "sess-fail");
+        tracker.recordAck("cmd-fail", false, "CAB-007");
+        verify(tradeClient, timeout(2000)).openDoorFailed(eq("sess-fail"), anyString());
+        tracker.stop();
+    }
+
+    /** 2026-12-24 拍板：超时后迟到成功 ACK 优先转 trade 争议单人工处置（不直接落告警）。 */
+    @Test
+    void lateAckAfterTimeout_createsDispute() {
+        TradeServiceClient tradeClient = mock(TradeServiceClient.class);
+        DeviceCommandTracker tracker = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()), null, tradeClient);
+        tracker.recordPublished("cmd-late", "CAB-008", "sess-late");
+        tracker.forceExpireForTest("cmd-late");
+        tracker.recordAck("cmd-late", true, "CAB-008");
+        assertEquals("LATE_ACK", tracker.getStatus("cmd-late").status());
+        verify(tradeClient, timeout(2000)).lateAck("sess-late", "cmd-late", "CAB-008");
+        tracker.stop();
+    }
+
+    /** 2026-12-24 拍板兜底：转争议调用失败时回落运营告警，信号不丢。 */
+    @Test
+    void lateAckAfterTimeout_disputeFails_fallsBackToOpsAlert() {
+        TradeServiceClient tradeClient = mock(TradeServiceClient.class);
+        org.mockito.Mockito.doThrow(new RuntimeException("trade unavailable"))
+                .when(tradeClient).lateAck("sess-late", "cmd-late", "CAB-008");
+        DeviceCommandTracker tracker = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()), null, tradeClient);
+        tracker.recordPublished("cmd-late", "CAB-008", "sess-late");
+        tracker.forceExpireForTest("cmd-late");
+        tracker.recordAck("cmd-late", true, "CAB-008");
+        verify(tradeClient, timeout(2000)).notifyOpsAlert(eq("DEVICE_LATE_ACK"), anyString(), eq("CAB-008"));
+        tracker.stop();
+    }
+
     /** H54：无 sessionId 的命令（SET_TARGET_TEMP 等）超时不回调 trade。 */
     @Test
     void nonSessionCommandTimeout_doesNotNotifyTrade() throws Exception {

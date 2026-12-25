@@ -19,6 +19,7 @@ import com.aicabinet.trade.service.JiangyiOnboardingService;
 import com.aicabinet.trade.service.JiangyiOrderVideoService;
 import com.aicabinet.trade.service.JiangyiRecognitionReportService;
 import com.aicabinet.trade.service.JiangyiRecognitionTimeoutService;
+import com.aicabinet.trade.service.JiangyiTopologyService;
 import com.aicabinet.trade.service.SkuJiangyiLinkService;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -70,6 +71,7 @@ public class JiangyiInternalController {
     private final JiangyiDeviceOpsService jiangyiDeviceOpsService;
     private final SessionDoorService sessionDoorService;
     private final DeviceFaultOrderService deviceFaultOrderService;
+    private final JiangyiTopologyService jiangyiTopologyService;
 
     public JiangyiInternalController(JiangyiDeviceDirectory jiangyiDeviceDirectory,
                                      JiangyiClassMappingService jiangyiClassMappingService,
@@ -84,7 +86,8 @@ public class JiangyiInternalController {
                                      JiangyiMappingReviewService jiangyiMappingReviewService,
                                      JiangyiDeviceOpsService jiangyiDeviceOpsService,
                                      SessionDoorService sessionDoorService,
-                                     DeviceFaultOrderService deviceFaultOrderService) {
+                                     DeviceFaultOrderService deviceFaultOrderService,
+                                     JiangyiTopologyService jiangyiTopologyService) {
         this.jiangyiDeviceDirectory = jiangyiDeviceDirectory;
         this.jiangyiClassMappingService = jiangyiClassMappingService;
         this.jiangyiRecognitionTimeoutService = jiangyiRecognitionTimeoutService;
@@ -99,6 +102,7 @@ public class JiangyiInternalController {
         this.jiangyiDeviceOpsService = jiangyiDeviceOpsService;
         this.sessionDoorService = sessionDoorService;
         this.deviceFaultOrderService = deviceFaultOrderService;
+        this.jiangyiTopologyService = jiangyiTopologyService;
     }
 
     // ---------- 设备面 ----------
@@ -113,6 +117,21 @@ public class JiangyiInternalController {
     @GetMapping("/devices/by-sn/{deviceSn}")
     public ApiResponse<JiangyiDevice> deviceBySn(@PathVariable("deviceSn") String deviceSn) {
         return ApiResponse.ok(jiangyiDeviceDirectory.findByDeviceSn(deviceSn));
+    }
+
+    /**
+     * 每机拓扑建档（V594）：运营逐台登记硬件档案，gateway getDetail 优先下发建档值。
+     * topologyJson 为空 = 清除建档回退缺省。校验在 JiangyiTopologyService（白名单+上限），
+     * 非法 400 不落库。admin 维护页未做，先经内部接口建档。
+     */
+    @PostMapping("/devices/{deviceId}/topology")
+    public ApiResponse<Integer> saveTopology(@PathVariable("deviceId") String deviceId,
+                                             @RequestBody TopologyRequest body) {
+        int rows = jiangyiTopologyService.saveTopology(deviceId, body == null ? null : body.topologyJson());
+        if (rows == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "将邑设备不存在：" + deviceId);
+        }
+        return ApiResponse.ok(rows);
     }
 
     /** token 签发回执：只记签发时间（吊销走 /token-revoke，签发不 bump，方案 §3）。 */
@@ -465,4 +484,6 @@ public class JiangyiInternalController {
     record SignalRequest(Integer signalStrength) {}
     /** 与 gateway TradeInternalClient.DeviceDoorStateRequest 对齐（§4.2.16 doorState/lockState）。 */
     record DoorStateRequest(String doorState, String lockState) {}
+    /** 拓扑建档请求（V594）：topologyJson 为白名单字段 JSON 串，空=清除建档。 */
+    record TopologyRequest(String topologyJson) {}
 }

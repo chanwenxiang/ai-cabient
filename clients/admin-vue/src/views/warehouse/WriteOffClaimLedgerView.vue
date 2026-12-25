@@ -13,7 +13,7 @@ import { useAuthStore } from '@/stores/auth';
 import CrudTable, { type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
-import { yuanText, centsToYuanDigits } from '@/utils/display';
+import { yuanText, centsToYuanDigits, bpsText } from '@/utils/display';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 
 interface ClaimRow {
@@ -46,6 +46,21 @@ const auth = useAuthStore();
  */
 const canView = computed(() => auth.hasPerm('ops:replenishment:edit'));
 
+interface LossRateRow {
+  deviceId?: string | null;
+  deviceName?: string | null;
+  operatorId?: number | null;
+  writeOffQty: number;
+  writeOffCostCents: number;
+  missingCostCount: number;
+  outboundCostCents: number;
+  lossRateBps?: number | null;
+  outboundBasis: string;
+}
+const lossMonth = ref<string>('');
+const lossGroupBy = ref<string>('DEVICE');
+const lossRows = ref<LossRateRow[]>([]);
+const lossLoading = ref(false);
 const partyFilter = ref<string>('');
 const summary = ref<SummaryRow[]>([]);
 const summaryLoading = ref(false);
@@ -136,6 +151,24 @@ async function loadSummary() {
 }
 if (canView.value) void loadSummary();
 
+async function loadLossRate() {
+  lossLoading.value = true;
+  try {
+    const q = new URLSearchParams({ groupBy: lossGroupBy.value });
+    if (lossMonth.value) q.set('month', lossMonth.value);
+    lossRows.value = await api.request<LossRateRow[]>(AdminEndpoints.inventoryLossRate(q));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '加载货损率失败');
+  } finally {
+    lossLoading.value = false;
+  }
+}
+if (canView.value) void loadLossRate();
+
+function lossRateText(row: LossRateRow) {
+  return row.lossRateBps == null ? '—（无出库成本）' : bpsText(row.lossRateBps);
+}
+
 function onPartyFilter() {
   void crud.load();
   void loadSummary();
@@ -211,6 +244,74 @@ function locationLabel(r: ClaimRow) {
           <span class="muted">暂无待索赔记录</span>
         </el-descriptions-item>
       </el-descriptions>
+    </el-card>
+
+    <el-card v-if="canView" shadow="never" style="margin-bottom: 12px">
+      <template #header>
+        <div class="card-header">
+          <span>货损率报表（只读基线：报损成本 / 销售出库成本）</span>
+          <span>
+            <el-date-picker
+              v-model="lossMonth"
+              type="month"
+              value-format="YYYY-MM"
+              placeholder="当月"
+              style="width: 130px; margin-right: var(--space-2)"
+              data-testid="loss-rate-month"
+            />
+            <el-select
+              v-model="lossGroupBy"
+              style="width: 150px; margin-right: var(--space-2)"
+              data-testid="loss-rate-group"
+            >
+              <el-option label="按柜机" value="DEVICE" />
+              <el-option label="按报损操作人" value="OPERATOR" />
+            </el-select>
+            <el-button :loading="lossLoading" data-testid="loss-rate-refresh" @click="loadLossRate">
+              查询
+            </el-button>
+          </span>
+        </div>
+      </template>
+      <div class="hint" style="margin-bottom: 8px">
+        按人维度分母为当月全柜出库成本（贡献率，非个人考核率）；报损成本为空的记录单独计数，不按 0
+        吞掉。
+      </div>
+      <el-table :data="lossRows" v-loading="lossLoading" data-testid="loss-rate-table">
+        <el-table-column
+          label="柜机 / 操作人"
+          min-width="180"
+          class-name="col-text"
+          label-class-name="col-text"
+        >
+          <template #default="{ row }">
+            {{
+              row.deviceId
+                ? row.deviceName || row.deviceId
+                : '操作人 ' + (row.operatorId ?? '未归属')
+            }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="writeOffQty" label="报损件数" width="100" align="right" />
+        <el-table-column label="报损成本" width="130" align="right" class-name="col-money">
+          <template #default="{ row }">{{ yuanText(row.writeOffCostCents) }}</template>
+        </el-table-column>
+        <el-table-column
+          prop="missingCostCount"
+          label="成本缺失笔数"
+          width="120"
+          align="right"
+          class-name="col-money"
+        />
+        <el-table-column label="出库成本" width="130" align="right" class-name="col-money">
+          <template #default="{ row }">{{ yuanText(row.outboundCostCents) }}</template>
+        </el-table-column>
+        <el-table-column label="货损率" width="150" align="right">
+          <template #default="{ row }"
+            ><b>{{ lossRateText(row) }}</b></template
+          >
+        </el-table-column>
+      </el-table>
     </el-card>
 
     <el-form :inline="true" :model="{}" class="filter-bar filter-bar--responsive" @submit.prevent>

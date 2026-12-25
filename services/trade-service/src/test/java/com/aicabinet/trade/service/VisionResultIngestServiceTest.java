@@ -56,6 +56,7 @@ class VisionResultIngestServiceTest {
     @Mock private CabinetMetrics metrics;
     @Mock private OpsExceptionService opsExceptionService;
     @Mock private DisputeService disputeService;
+    @Mock private com.aicabinet.trade.mapper.RecognitionResultMapper recognitionResultMapper;
 
     /** 单测内自洽即可（mock 仓库无 DB）；禁止写死历史柜号（lessons #212/#224）。 */
     private static final String DEVICE_ID = "DEV-UT-0001";
@@ -65,7 +66,10 @@ class VisionResultIngestServiceTest {
     @BeforeEach
     void setUp() {
         service = new VisionResultIngestService(repository, sessionService, metrics,
-                opsExceptionService, disputeService);
+                opsExceptionService, disputeService, recognitionResultMapper,
+                new com.fasterxml.jackson.databind.ObjectMapper());
+        org.mockito.Mockito.lenient().when(recognitionResultMapper.findBySessionId(any()))
+                .thenReturn(Optional.empty());
     }
 
     // ---------- 采纳路径 ----------
@@ -192,6 +196,45 @@ class VisionResultIngestServiceTest {
         assertEquals(VisionIngestOutcome.ALREADY_HANDLED, response.outcome());
         assertEquals("COMPLETED", response.sessionState());
         verify(sessionService, never()).completeAsyncRecognition(any(), any());
+    }
+
+    @Test
+    void ingest_completedWithContradictoryItems_reportsOpsException() {
+        when(repository.findById("S-CONTRA")).thenReturn(
+                Optional.of(session("S-CONTRA", SessionState.COMPLETED)));
+        com.aicabinet.trade.domain.RecognitionResult settled =
+                new com.aicabinet.trade.domain.RecognitionResult();
+        settled.setItems("[{\"skuId\":\"SKU-A\",\"quantity\":1,\"confidence\":0.95}]");
+        when(recognitionResultMapper.findBySessionId("S-CONTRA"))
+                .thenReturn(Optional.of(settled));
+        VisionRecognitionResultDto correction = new VisionRecognitionResultDto(
+                "S-CONTRA", DEVICE_ID, "T-2", null,
+                List.of(new VisionRecognitionResultDto.Item("SKU-A", 3, 0.95)),
+                0.95, false, "QUECTEL-EDGE-1.2", List.of(), "QUECTEL", Instant.now());
+
+        VisionResultIngestResponseDto response = service.ingest(correction);
+
+        assertEquals(VisionIngestOutcome.ALREADY_HANDLED, response.outcome());
+        verify(sessionService, never()).completeAsyncRecognition(any(), any());
+        verify(opsExceptionService).report(eq("RECOGNITION_CONTRADICTION"), eq("HIGH"),
+                any(), org.mockito.ArgumentMatchers.startsWith("S-CONTRA:"), any(), any());
+    }
+
+    @Test
+    void ingest_completedWithIdenticalItems_noOpsException() {
+        when(repository.findById("S-SAME")).thenReturn(
+                Optional.of(session("S-SAME", SessionState.COMPLETED)));
+        com.aicabinet.trade.domain.RecognitionResult settled =
+                new com.aicabinet.trade.domain.RecognitionResult();
+        settled.setItems("[{\"skuId\":\"SKU-A\",\"quantity\":1,\"confidence\":0.95}]");
+        when(recognitionResultMapper.findBySessionId("S-SAME"))
+                .thenReturn(Optional.of(settled));
+
+        VisionResultIngestResponseDto response = service.ingest(result("S-SAME"));
+
+        assertEquals(VisionIngestOutcome.ALREADY_HANDLED, response.outcome());
+        verify(opsExceptionService, never()).report(eq("RECOGNITION_CONTRADICTION"),
+                any(), any(), any(), any(), any());
     }
 
     @Test

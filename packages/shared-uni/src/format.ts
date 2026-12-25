@@ -1,5 +1,23 @@
 import { displayLabel } from '@aicabinet/shared-dict';
 
+/**
+ * shared-api 等包以 tsc 编译本文件时没有 vite/client 类型，ImportMeta.env 不存在。
+ * 与 vite/client 同形声明合并（DEV/MODE 不加 readonly，否则与 vite 声明修饰符冲突）；
+ * 有 vite/client 的端（admin/双小程序）合并后口径不变。
+ * 🔴 勿改成 `const meta = import.meta as ...` 别名读 env：Vite 只静态替换字面量
+ * `import.meta.env.DEV/MODE`，别名读法产物里保留裸 import.meta，运行时 env 为
+ * undefined ⇒ dev 小数分警告恒不触发（8ef18508 实测 admin 产物如此）。
+ */
+declare global {
+  interface ImportMetaEnv {
+    DEV: boolean;
+    MODE: string;
+  }
+  interface ImportMeta {
+    readonly env: ImportMetaEnv;
+  }
+}
+
 type DateInput = string | number | Date | null | undefined;
 
 /** 小程序/H5 空值文案（对齐运营后台「无 / 暂无」语义，避免裸 `-`） */
@@ -128,12 +146,26 @@ export function shanghaiParts(value?: DateInput) {
 }
 
 /**
+ * 金额契约是整数分；小数分说明上游口径漂移（元误传/浮点残留）。
+ * 展示保持旧截断行为（不改生产），dev 构建 warn 点名，避免静默截断藏错账。
+ * dev 判定与 runtime-flags 同口径（uni build --mode development 时 DEV 仍为 false）。
+ */
+function warnFractionalCents(fn: string, n: number) {
+  const isDev =
+    !!import.meta.env?.DEV || String(import.meta.env?.MODE || '').toLowerCase() === 'development';
+  if (isDev && !Number.isInteger(n) && typeof console !== 'undefined' && console.warn) {
+    console.warn(`[${fn}] 收到非整数分 ${n}，已截断展示；金额契约应为整数分，请查上游口径`);
+  }
+}
+
+/**
  * 金额分 → 展示文本，**返回值自带 `¥`**（`-¥5.00` 表示负额）。
  * 🔴 因此模板里不要再写 `¥{{ fmtMoney(x) }}` —— 那会渲染成 `¥¥5.00`，
  * 负数更会变 `¥-¥5.00`。要「纯数字元」（输入框预填、列头已带「(元)」）用 {@link centsToYuanDigits}。
  */
 export function fmtMoney(cents?: number | null, empty: string = EMPTY.money) {
   if (cents == null || !Number.isFinite(Number(cents))) return empty;
+  warnFractionalCents('fmtMoney', Number(cents));
   const n = Math.trunc(Number(cents));
   const sign = n < 0 ? '-' : '';
   const abs = Math.abs(n);
@@ -148,6 +180,7 @@ export function fmtMoney(cents?: number | null, empty: string = EMPTY.money) {
  */
 export function centsToYuanDigits(cents?: number | null, empty = '0.00'): string {
   if (cents == null || !Number.isFinite(Number(cents))) return empty;
+  warnFractionalCents('centsToYuanDigits', Number(cents));
   const n = Math.trunc(Number(cents));
   const sign = n < 0 ? '-' : '';
   const abs = Math.abs(n);

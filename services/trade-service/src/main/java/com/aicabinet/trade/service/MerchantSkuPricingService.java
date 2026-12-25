@@ -1,5 +1,7 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.common.dto.BatchMerchantSkuPriceResultDto;
+import com.aicabinet.common.dto.BatchUpdateMerchantSkuPriceRequest;
 import com.aicabinet.common.dto.MerchantSkuPriceChangeDto;
 import com.aicabinet.common.dto.MerchantSkuPricingDto;
 import com.aicabinet.common.dto.UpdateMerchantSkuPriceRequest;
@@ -181,11 +183,61 @@ public class MerchantSkuPricingService {
     }
 
     /**
-     * 临期价优先：FEFO 首批可售批次处于临期窗口且配置了临期价时使用临期价。
+     * 定价结果（C4）：单价 + 是否临期绝对价 + 每件临期折扣额（原价−夹取后临期价）。
+     * 结算据 {@code nearExpiryApplied} 禁止再叠会员/活动折扣（券可叠），
+     * {@code nearExpiryDiscountPerUnitCents} 落订单行留痕。
+     */
+    public record PriceQuote(int unitPriceCents, boolean nearExpiryApplied,
+                             int nearExpiryDiscountPerUnitCents) {}
+
+    /** 带临期标记的取价（结算/快照用）；口径与 {@link #resolveUnitPriceCents(String, SkuCatalog)} 一致。 */
+    @Transactional(readOnly = true)
+    public PriceQuote resolveUnitPriceQuote(String deviceId, SkuCatalog sku) {
+        return resolveUnitPriceQuote(deviceId, sku, loadPromoPolicy());
+    }
+
+    /** 复用策略快照的 Quote 重载（目录循环内调用，避免逐 SKU 查配置）。 */
+    @Transactional(readOnly = true)
+    public PriceQuote resolveUnitPriceQuote(String deviceId, SkuCatalog sku, PricingPromoPolicy policy) {
+        if (sku == null) {
+            return new PriceQuote(0, false, 0);
+        }
+        int hour = java.time.LocalTime.now().getHour();
+        java.time.LocalDate today = TimeWindows.now();
+        if (deviceId == null) {
+            return new PriceQuote(
+                    applyTimeWindowDiscount(sku.getPriceCents(), discountFor(policy, hour)), false, 0);
+        }
+        DeviceSkuPrice override = priceRepository.findByDeviceIdAndSkuId(deviceId, sku.getSkuId())
+                .orElse(null);
+        int base = (override != null && override.isEnabled()) ? override.getPriceCents() : sku.getPriceCents();
+        boolean nearExpiry = inventoryLotService.peekFefoPrimarySellableLot(deviceId, sku.getSkuId())
+                .map(lot -> InventoryLotService.isNearExpiryByDate(
+                        lot.getExpiryDate(), sku.getNearExpiryDays(), today))
+                .orElse(false);
+        if (usesNearExpiryPrice(sku.getNearExpiryPriceCents(), nearExpiry)) {
+            int clamped = clampNearExpiryPriceCents(base, sku.getNearExpiryPriceCents());
+            return new PriceQuote(clamped, true, Math.max(0, base - clamped));
+        }
+        return new PriceQuote(resolveUnitPriceCents(deviceId, sku, policy, hour, today, override),
+                false, 0);
+    }
+
+    /**
+     * C4 临期价夹取：不得高于原价（防反向涨价）、不得低于 1 分。
+     * 成本下限不设——2026-10-14 已拍板否决成本硬线（见 SkuPriceBounds），清仓打穿成本须放行。
+     */
+    static int clampNearExpiryPriceCents(int basePriceCents, int nearExpiryPriceCents) {
+        int upper = Math.max(1, basePriceCents);
+        return Math.min(upper, Math.max(1, nearExpiryPriceCents));
+    }
+
+    /**
+     * 临期价优先：FEFO 首批可售批次处于临期窗口且配置了临期价时使用夹取后的临期价（C4）。
      */
     static int pickUnitPriceCents(int catalogOrOverridePrice, Integer nearExpiryPriceCents, boolean primaryLotNearExpiry) {
         return usesNearExpiryPrice(nearExpiryPriceCents, primaryLotNearExpiry)
-                ? nearExpiryPriceCents
+                ? clampNearExpiryPriceCents(catalogOrOverridePrice, nearExpiryPriceCents)
                 : catalogOrOverridePrice;
     }
 
@@ -293,8 +345,10 @@ public class MerchantSkuPricingService {
                     override != null ? override.getUpdatedAt() : null,
                     sku.getImageUrl(),
                     sku.getBarcode(),
-                    override != null ? override.getVersion() : 0L
-            ));
+                    override != null ? override.getVersion() : 0L,
+                    // 第六轮路B：每支成本（purchaseCostCents 为每件价，必须折支，见 SkuCatalog 注释）
+                    sku.unitCostPerPieceCents()
+            )); 
         }
         return rows;
     }
@@ -338,6 +392,66 @@ public class MerchantSkuPricingService {
         return runWithSkuPriceLock(deviceId, skuId, () -> doUpdatePricing(userId, skuId, deviceId, request));
     }
 
+    /** 批量调价单批上限：勾选多柜同价的正常量级，防一次请求放大成无界写。 */
+    static final int BATCH_PRICING_MAX_ITEMS = 200;
+
+    /**
+     * 商户批量调价（第四轮 B2）。
+     *
+     * <p><b>不加 {@code @Transactional}</b>：逐条经 {@code self.updatePricing} 各自开事务落库，
+     * 单条失败（越界/版本冲突/无柜机权限）在事务外捕获成逐条结果，不污染其余条目，
+     * 也避开「同事务内 catch 后 rollback-only」纪律。权限/商户范围/功能包校验与单条同源：
+     * 入口先验 {@code merchant:pricing:edit} + 门户 + 改价开关，每条再由 updatePricing
+     * 验该柜机功能包范围（requireDevicePack），越权柜机只失败该条。
+     * 幂等见 doUpdatePricing 的 unchanged 分支：同价重放回现行行不重复审计。
+     */
+    public BatchMerchantSkuPriceResultDto updatePricingBatch(Long userId,
+                                                             BatchUpdateMerchantSkuPriceRequest request) {
+        permissionService.requirePermission(userId, "merchant:pricing:edit");
+        merchantPortalGuard.requireAccess(userId);
+        merchantSelfServiceGate.requirePricingEdit(userId);
+        List<BatchUpdateMerchantSkuPriceRequest.Item> items =
+                request == null ? null : request.items();
+        if (items == null || items.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择要调价的柜机商品");
+        }
+        if (items.size() > BATCH_PRICING_MAX_ITEMS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "单批最多调价 " + BATCH_PRICING_MAX_ITEMS + " 条，请分批提交");
+        }
+        List<BatchMerchantSkuPriceResultDto.ItemResult> results = new ArrayList<>(items.size());
+        Set<String> seen = new HashSet<>();
+        int success = 0;
+        for (BatchUpdateMerchantSkuPriceRequest.Item item : items) {
+            String deviceId = item == null ? null : normalize(item.deviceId());
+            String skuId = item == null ? null : normalize(item.skuId());
+            if (deviceId == null || skuId == null) {
+                results.add(BatchMerchantSkuPriceResultDto.ItemResult.fail(
+                        deviceId, skuId, HttpStatus.BAD_REQUEST.value(), "柜机或商品不能为空"));
+                continue;
+            }
+            if (!seen.add(deviceId + "::" + skuId)) {
+                results.add(BatchMerchantSkuPriceResultDto.ItemResult.fail(
+                        deviceId, skuId, HttpStatus.BAD_REQUEST.value(), "同一柜机商品在本批重复提交"));
+                continue;
+            }
+            try {
+                MerchantSkuPricingDto updated = self.updatePricing(userId, skuId,
+                        new UpdateMerchantSkuPriceRequest(deviceId, item.priceCents(), item.expectedVersion()));
+                results.add(BatchMerchantSkuPriceResultDto.ItemResult.ok(deviceId, skuId, updated));
+                success++;
+            } catch (ResponseStatusException e) {
+                results.add(BatchMerchantSkuPriceResultDto.ItemResult.fail(
+                        deviceId, skuId, e.getStatusCode().value(),
+                        e.getReason() == null || e.getReason().isBlank() ? "保存失败" : e.getReason()));
+            } catch (RuntimeException e) {
+                results.add(BatchMerchantSkuPriceResultDto.ItemResult.fail(
+                        deviceId, skuId, HttpStatus.INTERNAL_SERVER_ERROR.value(), "保存失败，请重试"));
+            }
+        }
+        return new BatchMerchantSkuPriceResultDto(results, success, results.size() - success);
+    }
+
     private MerchantSkuPricingDto doUpdatePricing(Long userId, String skuId, String deviceId,
                                                   UpdateMerchantSkuPriceRequest request) {
         merchantFeaturePackService.requireDevicePack(userId, deviceId, MerchantFeaturePacks.BIZ);
@@ -351,11 +465,19 @@ public class MerchantSkuPricingService {
         Optional<DeviceSkuPrice> existing = priceRepository.findByDeviceIdAndSkuIdForUpdate(deviceId, skuId);
         Integer oldOverride = existing.map(DeviceSkuPrice::getPriceCents).orElse(null);
 
-        if (existing.isPresent()) {
+        // 第四轮 B2 幂等：目标价与现行已启用覆盖价相同（或本无覆盖价又取消覆盖）时直接回现行行，
+        // 不重复落库/写审计/涨版本——批量调价超时重试同一批、或单条失焦重复保存都安全。
+        // enabled=false 的预设价同值不算幂等命中：商户改价语义是「改价即启用」，必须走落库启用。
+        boolean unchanged = (newPrice == null && existing.isEmpty())
+                || (newPrice != null && existing.isPresent() && existing.get().isEnabled()
+                        && existing.get().getPriceCents() == newPrice);
+        if (!unchanged && existing.isPresent()) {
             requireMatchingExpectedVersion(request.expectedVersion(), existing.get().getVersion());
         }
 
-        if (newPrice == null) {
+        if (unchanged) {
+            // 落到下方统一组装 DTO（saved 重查现行行）
+        } else if (newPrice == null) {
             existing.ifPresent(priceRepository::delete);
             auditService.appendLog(userId, MERCHANT_SKU_PRICE, "SKU_PRICE", deviceId + ":" + skuId,
                     formatPriceChangeAuditDetail(sku.getPriceCents(), oldOverride, null));
@@ -399,7 +521,8 @@ public class MerchantSkuPricingService {
                 saved.map(DeviceSkuPrice::getUpdatedAt).orElse(null),
                 sku.getImageUrl(),
                 sku.getBarcode(),
-                saved.map(DeviceSkuPrice::getVersion).orElse(0L)
+                saved.map(DeviceSkuPrice::getVersion).orElse(0L),
+                sku.unitCostPerPieceCents()
         );
     }
 

@@ -13,6 +13,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import com.aicabinet.trade.domain.JiangyiDevice;
+import com.aicabinet.trade.service.InventoryLotService;
 import com.aicabinet.trade.mapper.JiangyiDeviceMapper;
 import com.aicabinet.trade.service.DemoDataService;
 import com.aicabinet.trade.service.JiangyiDeviceDirectory;
@@ -68,6 +69,8 @@ class MemberOrderChainE2ETest extends AbstractContainerE2ETest {
     private JiangyiDeviceMapper jiangyiDeviceMapper;
     @Autowired
     private JiangyiDeviceDirectory jiangyiDeviceDirectory;
+    @Autowired
+    private InventoryLotService inventoryLotService;
 
     @Value("${aicabinet.internal-api.key}")
     private String internalApiKey;
@@ -106,6 +109,8 @@ class MemberOrderChainE2ETest extends AbstractContainerE2ETest {
         String token = login.path("data").path("token").asText();
         long userId = login.path("data").path("userId").asLong();
         assertTrue(userId > 0, "wx-login 必须回 userId，实际=" + userId);
+        // V611 开门前录像单独同意服务端门禁（幂等）
+        grantVideoConsent(token);
 
         jdbc.update("INSERT INTO member (user_id, member_level) SELECT ?, 'SILVER' "
                 + "WHERE NOT EXISTS (SELECT 1 FROM member WHERE user_id = ?)", userId, userId);
@@ -151,6 +156,9 @@ class MemberOrderChainE2ETest extends AbstractContainerE2ETest {
         String deviceId = demo.deviceId();
         String skuId = demo.fallbackSkuId();
         assertNotNull(skuId);
+        // 共享单例容器：前置 ConsumerE2ETest 会消耗演示柜同一 SKU 的库存，
+        // 本例要加购 2 件，先补足（批次/汇总双模式，同 SettlementComboMatrixE2ETest）
+        ensureStock(deviceId, skuId, 10);
 
         mockMvc.perform(post("/internal/v1/devices/" + deviceId + "/heartbeat")
                         .header("X-Internal-Api-Key", internalApiKey)
@@ -345,5 +353,31 @@ class MemberOrderChainE2ETest extends AbstractContainerE2ETest {
             jiangyiRegisteredDeviceId = deviceId; // 只有本次插的才由 @AfterEach 撤
         }
         jiangyiDeviceDirectory.evict(deviceId);
+    }
+
+    /** 共享容器补足演示柜 SKU 可售库存（批次账本柜走 restoreToBatch，非批次直写汇总）。 */
+    private void ensureStock(String deviceId, String skuId, int qty) {
+        if (inventoryLotService.hasLotForSku(deviceId, skuId)) {
+            int have = inventoryLotService.sellableQuantity(deviceId, skuId);
+            if (have < qty) {
+                inventoryLotService.restoreToBatch(deviceId, skuId,
+                        "TEST-R11-" + System.currentTimeMillis(), qty - have, "TEST", "e2e-ensureStock");
+            }
+            return;
+        }
+        jdbc.update("INSERT INTO device_sku_inventory (device_id, sku_id, quantity, capacity) "
+                        + "VALUES (?,?,?,?) ON CONFLICT (device_id, sku_id) "
+                        + "DO UPDATE SET quantity = EXCLUDED.quantity",
+                deviceId, skuId, qty, Math.max(qty, 50));
+    }
+
+    /** V611：首次开门前必须记录录像单独同意（服务端门禁，幂等）。 */
+    private void grantVideoConsent(String token) throws Exception {
+        mockMvc.perform(post("/api/v2/consents/video-recording")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agreed\":true,\"version\":\"2026-12\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
     }
 }

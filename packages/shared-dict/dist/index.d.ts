@@ -323,11 +323,12 @@ export declare const DICT: {
         readonly SKIPPED: "已跳过";
         readonly REJECTED: "已驳回";
     };
-    /** R20 P3-1 第 13 批：用户券状态（发放/核销/过期）。 */
+    /** R20 P3-1 第 13 批：用户券状态（发放/核销/过期；V621 退款冻结未用券 FROZEN）。 */
     readonly coupon_status: {
         readonly UNUSED: "待使用";
         readonly USED: "已使用";
         readonly EXPIRED: "已过期";
+        readonly FROZEN: "已冻结";
     };
     /** R20 P3-1 第 14 批：OTA 发布/设备升级进度（升级域=OtaService ALLOWED_PROGRESS_STATUS 白名单，
      *  normalizeProgressStatus 对白名单外 fail-closed）；通知发送域单值 SENT（全仓写点恒 SENT，零 FAILED）。 */
@@ -569,6 +570,7 @@ export declare const DICT: {
         readonly TRANSFER_IN: "调拨入库";
         readonly BIN_MOVE: "货位间移库";
         readonly TRANSFER: "调拨单";
+        readonly TRANSFER_RETURN_IN: "调拨退回入库";
     };
     /** 审批待办 / approval_instance.biz_type（与 sys_dict approval_biz_type 对齐） */
     readonly approval_biz_type: {
@@ -657,6 +659,24 @@ export declare const DICT: {
         readonly XXL_JOB_WIRING_BROKEN: "XXL-JOB 执行器接线异常";
         readonly SPLIT_EXCEPTION: "分账待跟进";
         readonly VISION_ANOMALY: "视觉异常（端侧）";
+        readonly WRITE_OFF_UNDETERMINED: "报损责任待认定";
+        readonly APPROVAL_TIMEOUT: "审批超时未处理";
+        readonly SETTLEMENT_ANOMALY: "结算异常";
+        readonly DEVICE_EMPTY_ORDER_RATE: "柜机空单率异常";
+        readonly PAYSCORE_RECONCILE_STUCK: "支付分查单对账连续失败";
+        readonly RECOGNITION_CONTRADICTION: "终态后收到矛盾识别结果";
+        readonly INVENTORY_DRIFT_DEVICE: "柜机库存/识别漂移异常";
+        readonly RECOGNITION_SKU_DRIFT: "SKU识别率漂移异常";
+        readonly INVOICE_DELIVERY_OVERDUE: "发票交付逾期";
+        readonly CABINET_PNL_NEGATIVE_3M: "单柜连续3月P&L为负";
+        readonly RESTOCK_TASK_OVERDUE: "补货任务逾期未处理";
+        readonly WH_TRANSFER_OVERDUE: "仓间调拨逾期未处理";
+        readonly POINTS_REFUND_MEMBER_ABSENT: "积分退回会员不存在";
+        readonly SUPPLIER_CREDENTIAL: "供应商资质证照异常";
+        readonly TRANSFER_IN_TRANSIT_OVERDUE: "调拨在途超时未收货";
+        readonly BAD_CABINET_SUSPECT: "坏柜嫌疑";
+        readonly DEVICE_EVENT_OUTBOX_DEAD: "设备事件投递死信";
+        readonly INVOICE_RED_FLUSH_PENDING: "已开票订单退款待红冲";
     };
     readonly ops_exception_action: {
         readonly OPS_EXCEPTION_CLAIM: "领取异常";

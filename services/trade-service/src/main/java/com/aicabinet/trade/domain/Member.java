@@ -1,5 +1,7 @@
 package com.aicabinet.trade.domain;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.IdType;
@@ -25,6 +27,9 @@ public class Member {
     private Integer usedPoints = 0;
 
     private Integer expiredPoints = 0;
+
+    /** V621：退款追回积分不足时的待扣量；后续得积分先抵扣，available 永不为负。 */
+    private Integer pendingClawbackPoints = 0;
 
     /**
      * 累计消费，单位**元**（{@code DECIMAL(12,2)}）。P1-7 定下的分工：
@@ -71,6 +76,17 @@ public class Member {
     private Instant updatedAt;
 
     private Instant levelUpgradeAt;
+
+    /**
+     * V607 储值等级防刷：余额退款后、复核前实际生效的权益等级（会员价/积分倍率按此档）。
+     * NULL = 未冻结，权益按 {@link #memberLevel}。冻结口径见 MemberService.freezeBenefitsAfterBalanceRefund。
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String benefitLevel;
+
+    /** V607：权益冻结复核时点（退款后下月 1 日 00:00 Asia/Shanghai）；NULL = 未冻结。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Instant benefitFrozenUntil;
 
 
 

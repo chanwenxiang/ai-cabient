@@ -73,6 +73,47 @@ public class Merchant {
      */
     private String businessLicenseUrl;
 
+    /** V604 资质审核状态：PENDING 待审 / APPROVED 通过 / REJECTED 驳回。提现门禁认此字段，不再只认字段非空。 */
+    private String qualificationStatus = "PENDING";
+
+    /** V604 资质审核人（运营 user_id，取证列无外键）。 */
+    private Long qualificationReviewerId;
+
+    private Instant qualificationReviewedAt;
+
+    private String qualificationRejectReason;
+
+    /** V604 存量宽限截止（迁移时点+30天）；新建商户为 null=无宽限。宽限内 PENDING 可提现并告警。 */
+    private Instant qualificationGraceUntil;
+
+    /** V604 退出清算状态：NONE/EXIT_FROZEN/EXIT_OBSERVING/EXIT_SETTLED/EXIT_COMPLETED，每步 CAS 推进。 */
+    private String exitStatus = "NONE";
+
+    private Long exitOperatorId;
+
+    private Instant exitFrozenAt;
+
+    /** 观察期截止 = 冻结时点+30天；未到此点不得进入净额结算。 */
+    private Instant exitObservationEndsAt;
+
+    private Instant exitSettledAt;
+
+    private Instant exitCompletedAt;
+
+    /** 结算快照（分）：钱包 balance（含 frozen，结算时 frozen 须为 0）。 */
+    private Long exitWalletBalanceCents;
+
+    private Long exitWalletFrozenCents;
+
+    /** 结算快照（分）：HELD 押金剩余可退合计。 */
+    private Long exitDepositBalanceCents;
+
+    /** 结算净额（分）= 钱包 balance + HELD 押金合计；负数即欠款。 */
+    private Long exitNetCents;
+
+    /** 欠款额（分，正数）= max(0, -exitNetCents)，同步挂 merchant_debt_recovery 追偿记录。 */
+    private Long exitDebtCents = 0L;
+
     @TableField(fill = FieldFill.INSERT)
     private Instant createdAt;
 

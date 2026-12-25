@@ -45,7 +45,8 @@ public class ExpiryAutoWriteOffScheduler {
             ExpiryAutoWriteOffService.Result result = service.runOnce();
             summary = "过期自动报废 " + result.writtenOff() + " 批，跳过 " + result.skipped()
                     + " 批，失败 " + result.failed() + " 批；超期下架告警 "
-                    + result.overdueTasks() + " 条，无批次效期提示 " + result.untrackedSkus() + " 项";
+                    + result.overdueTasks() + " 条，无批次效期 " + result.untrackedSkus()
+                    + " 项（本轮新增自动停售 " + result.untrackedStopped() + " 项）";
             if (result.failed() > 0) {
                 failed = true;
                 taskService.finish(TASK_KEY, "FAILED", summary, start);

@@ -64,6 +64,10 @@ public class ShoppingSession {
     /** 扫码入口渠道 WECHAT / ALIPAY */
     private String entryChannel;
 
+    /** 开门时柜内价目快照 JSON：{skuId: 目录单价分}；结算以此为目录价基数，改价不影响在途会话。空=存量会话回落现价。 */
+    @TableField(typeHandler = JsonStringTypeHandler.class)
+    private String priceSnapshotJson;
+
     /** 开门预授权冻结金额（分） */
     private int preauthCents;
 

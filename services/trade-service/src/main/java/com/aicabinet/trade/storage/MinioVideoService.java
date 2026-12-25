@@ -2,6 +2,9 @@ package com.aicabinet.trade.storage;
 
 import com.aicabinet.trade.config.MinioProperties;
 import io.minio.GetObjectArgs;
+import io.minio.ListObjectsArgs;
+import io.minio.Result;
+import io.minio.messages.Item;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
@@ -428,6 +431,68 @@ public class MinioVideoService {
             }
         }
         return false;
+    }
+
+    /** 桶占用枚举结果：totalBytes=-1 表示枚举失败未知（不得当 0 算增速）。 */
+    public record BucketUsage(long objectCount, long totalBytes, boolean truncated) {}
+
+    /**
+     * 第五轮路A 存储快照：枚举本平台桶对象数/总字节（递归，扫描上限防大桶拖垮任务）。
+     * 达上限 truncated=true，计数为下限。枚举失败返回 totalBytes=-1。
+     */
+    public BucketUsage bucketUsage(int maxObjects) {
+        int cap = Math.max(1, maxObjects);
+        long count = 0;
+        long bytes = 0;
+        try {
+            for (Result<Item> result : client().listObjects(ListObjectsArgs.builder()
+                    .bucket(properties.bucket()).recursive(true).build())) {
+                Item item = result.get();
+                if (item.isDir()) {
+                    continue;
+                }
+                count++;
+                bytes += Math.max(0, item.size());
+                if (count >= cap) {
+                    return new BucketUsage(count, bytes, true);
+                }
+            }
+            return new BucketUsage(count, bytes, false);
+        } catch (Exception e) {
+            log.warn("minio bucketUsage failed bucket={}", properties.bucket(), e);
+            return new BucketUsage(count, -1, false);
+        }
+    }
+
+    /**
+     * 第五轮路A 识别图清理骨架：列举指定前缀下最后修改时间早于 cutoff 的对象 URI（限量）。
+     * 前缀为空直接返回空（调用方另有不安全前缀拦截，双保险防误清桶）。
+     */
+    public java.util.List<String> listObjectUrisModifiedBefore(String prefix,
+                                                               java.time.Instant cutoff,
+                                                               int limit) {
+        if (prefix == null || prefix.isBlank() || cutoff == null || limit <= 0) {
+            return java.util.List.of();
+        }
+        java.util.List<String> out = new java.util.ArrayList<>();
+        try {
+            for (Result<Item> result : client().listObjects(ListObjectsArgs.builder()
+                    .bucket(properties.bucket()).prefix(prefix.trim()).recursive(true).build())) {
+                Item item = result.get();
+                if (item.isDir() || item.lastModified() == null) {
+                    continue;
+                }
+                if (item.lastModified().toInstant().isBefore(cutoff)) {
+                    out.add(MINIO + properties.bucket() + "/" + item.objectName());
+                    if (out.size() >= limit) {
+                        break;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("minio listObjectUrisModifiedBefore failed prefix={}", prefix, e);
+        }
+        return out;
     }
 
     public record ParsedUri(String bucket, String objectKey) {}

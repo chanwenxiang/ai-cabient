@@ -29,6 +29,9 @@ import java.util.Set;
 @Service
 public class OpsAnalyticsQueryService {
 
+    /** V620 指标字典：自然日窗口统一 Asia/Shanghai，禁止 systemDefault。 */
+    private static final ZoneId ZONE =
+            com.aicabinet.trade.service.support.MetricsDictionary.ZONE;
     private static final String PERM_OPS_DASHBOARD_VIEW = "ops:dashboard:view";
     private static final String PERM_OPS_ANALYTICS_VIEW = "ops:analytics:view";
     private static final List<SessionState> CLOSED_STATES = List.of(
@@ -59,7 +62,7 @@ public class OpsAnalyticsQueryService {
     public AdminTrendDto orderTrend(Long operatorId, int days) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_DASHBOARD_VIEW, PERM_OPS_ANALYTICS_VIEW);
         int window = normalizeTrendDays(days);
-        ZoneId zone = ZoneId.systemDefault();
+        ZoneId zone = ZONE;
         LocalDate today = LocalDate.now(zone);
         LocalDate start = today.minusDays(window - 1L);
         Instant since = start.atStartOfDay(zone).toInstant();
@@ -68,12 +71,17 @@ public class OpsAnalyticsQueryService {
         for (int i = 0; i < window; i++) {
             buckets.put(start.plusDays(i), new long[]{0, 0});
         }
+        // V620 指标字典对齐：趋势订单数/金额为可计状态营收净额（退款按订单日归期），
+        // 与商户分析/财务净额同源；此前 total_amount 毛额且不过滤状态。
         for (CabinetOrder order : queryTrendOrders(operatorId, since)) {
+            if (!CommissionBaseCalc.countable(order)) {
+                continue;
+            }
             LocalDate day = order.getCreatedAt().atZone(zone).toLocalDate();
             long[] bucket = buckets.get(day);
             if (bucket != null) {
                 bucket[0]++;
-                bucket[1] += order.getTotalAmountCents();
+                bucket[1] += CommissionBaseCalc.netCents(order);
             }
         }
         List<AdminDailyStatDto> points = buckets.entrySet().stream()
@@ -88,16 +96,19 @@ public class OpsAnalyticsQueryService {
     public AdminChannelBreakdownDto channelBreakdown(Long operatorId, int days) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_DASHBOARD_VIEW, PERM_OPS_ANALYTICS_VIEW);
         int window = normalizeTrendDays(days);
-        ZoneId zone = ZoneId.systemDefault();
+        ZoneId zone = ZONE;
         LocalDate today = LocalDate.now(zone);
         Instant since = today.minusDays(window - 1L).atStartOfDay(zone).toInstant();
 
         Map<String, long[]> orderBuckets = new java.util.LinkedHashMap<>();
         for (CabinetOrder order : queryTrendOrders(operatorId, since)) {
+            if (!CommissionBaseCalc.countable(order)) {
+                continue;
+            }
             String channel = normalizePayChannel(order.getPayChannel());
             long[] bucket = orderBuckets.computeIfAbsent(channel, k -> new long[]{0, 0});
             bucket[0]++;
-            bucket[1] += Math.max(order.getTotalAmountCents(), 0);
+            bucket[1] += CommissionBaseCalc.netCents(order);
         }
 
         Map<String, long[]> rechargeBuckets = new java.util.LinkedHashMap<>();
@@ -124,7 +135,7 @@ public class OpsAnalyticsQueryService {
     public AdminOpsTrendDto opsTrend(Long operatorId, int days) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_DASHBOARD_VIEW, PERM_OPS_ANALYTICS_VIEW);
         int window = normalizeTrendDays(days);
-        ZoneId zone = ZoneId.systemDefault();
+        ZoneId zone = ZONE;
         LocalDate today = LocalDate.now(zone);
         LocalDate start = today.minusDays(window - 1L);
         Instant since = start.atStartOfDay(zone).toInstant();

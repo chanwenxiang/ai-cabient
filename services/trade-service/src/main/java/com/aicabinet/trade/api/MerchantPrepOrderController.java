@@ -95,6 +95,39 @@ public class MerchantPrepOrderController {
         return ApiResponse.ok(prepOrderService.lock(userId(request), prepOrderId));
     }
 
+    public record BatchLockRequest(List<Long> prepOrderIds) {}
+
+    public record BatchItemResult(Long id, boolean ok, String message) {}
+
+    /**
+     * 批量锁定（B5）：逐单走单条 lock（数据范围/状态机/幂等与单条一致——重复锁定
+     * 幂等返回），失败逐条回原因不连坐，单次上限 50 单。
+     */
+    @RequiresPermissions("merchant:replenishment:request")
+    @PostMapping("/batch-lock")
+    public ApiResponse<List<BatchItemResult>> batchLockPrepOrders(
+            HttpServletRequest request, @RequestBody BatchLockRequest body) {
+        List<Long> ids = body == null || body.prepOrderIds() == null ? List.of()
+                : body.prepOrderIds().stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (ids.isEmpty() || ids.size() > 50) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST,
+                    ids.isEmpty() ? "请选择要锁定的备货单" : "单次批量最多 50 单");
+        }
+        Long userId = userId(request);
+        List<BatchItemResult> results = new java.util.ArrayList<>();
+        for (Long id : ids) {
+            try {
+                prepOrderService.lock(userId, id);
+                results.add(new BatchItemResult(id, true, "已锁定"));
+            } catch (org.springframework.web.server.ResponseStatusException e) {
+                results.add(new BatchItemResult(id, false,
+                        e.getReason() == null ? "锁定失败" : e.getReason()));
+            }
+        }
+        return ApiResponse.ok(results);
+    }
+
     /** 撤销：DRAFT 直接作废；LOCKED 先取消补货任务（已开始会 409） */
     @RequiresPermissions("merchant:replenishment:request")
     @PostMapping("/{prepOrderId}/cancel")

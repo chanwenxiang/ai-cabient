@@ -48,7 +48,7 @@ public class OrderVideoReportController {
         String deviceId = attr(request, DeviceAuthInterceptor.ATTR_DEVICE_ID);
         if (body == null || body.orderNo() == null || body.orderNo().isBlank()
                 || body.serialNum() == null || body.videoQuantity() == null) {
-            log.warn("jiangyi uploadVideoUrl missing required fields deviceId={} body={}", deviceId, body);
+            log.warn("jiangyi uploadVideoUrl missing required fields deviceId={} body={}", deviceId, LogBodySummary.summarize(body));
             return Map.of("status", 400, "msg", "missing required fields", "data", "");
         }
         List<String> urls = body.videoUrls() == null ? List.of() : body.videoUrls();
@@ -118,7 +118,7 @@ public class OrderVideoReportController {
         }
 
         if (orderNo == null || orderNo.isBlank()) {
-            log.warn("jiangyi replenishmentHistoryVideo missing orderNo deviceId={} body={}", deviceId, body);
+            log.warn("jiangyi replenishmentHistoryVideo missing orderNo deviceId={} body={}", deviceId, LogBodySummary.summarize(body));
             return Map.of("status", 400, "msg", "missing required fields", "data", "");
         }
 

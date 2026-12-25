@@ -11,7 +11,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
-/** E2E / staging：从数据库读取最新未过期验证码（internal API，非生产用户接口）。 */
+/**
+ * E2E / staging：查询最新未过期验证码状态（internal API，非生产用户接口）。
+ * V623 起明文码不落库：mock 模式返回配置的 mock-code，非 mock 返回 code=null
+ * （仅证明有未过期码在途），脚本不得再依赖读库拿真实码。
+ */
 @RestController
 @RequestMapping("/internal/v1/sms")
 public class SmsInternalController {

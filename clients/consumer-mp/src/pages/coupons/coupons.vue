@@ -1,6 +1,7 @@
 <template>
   <view class="page-root">
     <app-nav-bar title="我的优惠券" />
+    <offline-pill />
     <app-underline-tabs
       layout="auto"
       :items="couponTabItems"
@@ -30,13 +31,12 @@
       </empty-state>
       <view v-else>
         <view
-          v-for="c in displayList"
+          v-for="c in list"
           :key="c.couponId"
           class="coupon-card"
           :class="{
             expired: c.status === 'EXPIRED',
-            used: c.status === 'USED',
-            preferred: preferredId === c.couponId
+            used: c.status === 'USED'
           }"
         >
           <view class="coupon-left">
@@ -58,18 +58,8 @@
             >
             <text class="coupon-scope">{{ deviceScopeText(c.deviceScope) }}</text>
             <text v-if="c.description" class="coupon-desc">{{ c.description }}</text>
-            <!--
-              2026-12-17 按钮收敛：coupon-pick 手写 <text>（48rpx，::after 扩区被框架破坏）→ app-button。
-              · 两态映射 variant：未选=soft（brand-soft 底+brand-deep 字）、已选=primary（brand 底+白字）。
-              · 默认 lg=88rpx 真正满足热区（原 48rpx）；:block="false" 券卡内自适应宽。
-            -->
-            <app-button
-              v-if="c.status === 'UNUSED'"
-              :variant="preferredId === c.couponId ? 'primary' : 'soft'"
-              :block="false"
-              :label="preferredId === c.couponId ? '已设为优先使用' : '设为优先使用'"
-              @click.stop="pickForNextOpen(c)"
-            />
+            <!-- A10 快赢（2026-12-24）：去掉「设为优先使用」——结算已自动择优，
+                 手动指定只会让用户误以为不设就不用券。 -->
           </view>
         </view>
         <!-- 2026-12-10 §24：后端列表查询已加有界上限，达到上限时必须明示截断（缺陷类门禁 G「静默截断」口径） -->
@@ -83,15 +73,17 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { showError, showSuccess } from '@/utils/notify';
-import { onLoad, onShow } from '@dcloudio/uni-app';
+import { showError } from '@/utils/notify';
+import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app';
+import OfflinePill from '@/components/offline-pill.vue';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { consumerApi, ensureConsumerAuth, type CouponDto } from '@/utils/consumer-api';
 import { formatDateTimeMinute, fmtMoney } from '@aicabinet/shared-uni/format';
 
+// A10 快赢（2026-12-24）：默认「可用」，不再全部状态混排；「全部」仍可手动切。
 const tabs = [
+  { key: 'UNUSED', label: '可用' },
   { key: '', label: '全部' },
-  { key: 'UNUSED', label: '未使用' },
   { key: 'USED', label: '已使用' },
   { key: 'EXPIRED', label: '已过期' }
 ];
@@ -99,9 +91,15 @@ const tabs = [
 const couponTabItems = computed(() => tabs.map((t) => ({ key: t.key, label: t.label })));
 function onCouponTab(key: string) {
   activeTab.value = key;
+  // 筛选会话级记忆（2026-12-24 体验审查）：进详情/切页回来不重置
+  try {
+    uni.setStorageSync('consumer_coupons_tab', key);
+  } catch {
+    /* ignore */
+  }
 }
 
-const activeTab = ref('');
+const activeTab = ref('UNUSED'); // A10：默认「可用」
 const loading = ref(false);
 const loadError = ref('');
 const list = ref<CouponDto[]>([]);
@@ -110,7 +108,6 @@ const list = ref<CouponDto[]>([]);
  * 达到上限时必须明示截断，避免用户以为看到的是全量。
  */
 const COUPON_LIST_CAP = 200;
-const preferredId = ref<number | null>(null);
 
 onLoad((opts) => {
   const q = (opts || {}) as Record<string, string | undefined>;
@@ -119,13 +116,23 @@ onLoad((opts) => {
     .toUpperCase();
   if (tab === 'UNUSED' || tab === 'USED' || tab === 'EXPIRED') {
     activeTab.value = tab;
+  } else {
+    // 无深链参数时恢复上次筛选（深链优先）
+    try {
+      const saved = String(uni.getStorageSync('consumer_coupons_tab') || '');
+      if (saved === '' || saved === 'UNUSED' || saved === 'USED' || saved === 'EXPIRED') {
+        if (uni.getStorageSync('consumer_coupons_tab') !== '') activeTab.value = saved;
+      }
+    } catch {
+      /* ignore */
+    }
   }
-  // 2026-12-10 §21 轻微：原先还读 fromMsg 写进 ref，但模板零引用（深链高亮实际靠
-  // preferredId + displayList 置顶）⇒ 死状态已删，消息中心的 &fromMsg=1 也一并去掉。
 });
 
+onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
+
 const emptyTitle = computed(() => {
-  if (activeTab.value === 'UNUSED') return '暂无未使用优惠券';
+  if (activeTab.value === 'UNUSED') return '暂无可用优惠券';
   if (activeTab.value === 'USED') return '暂无已使用优惠券';
   if (activeTab.value === 'EXPIRED') return '暂无已过期优惠券';
   return '暂无优惠券';
@@ -136,30 +143,20 @@ const emptyHint = computed(() =>
     : '可先去逛逛热门活动，或扫码购物后领取优惠券'
 );
 
-/** 优先券置顶，便于消息深链落地即看见 */
-const displayList = computed(() => {
-  const rows = list.value.slice();
-  const pid = preferredId.value;
-  if (!pid) return rows;
-  rows.sort((a, b) => {
-    if (a.couponId === pid) return -1;
-    if (b.couponId === pid) return 1;
-    return 0;
-  });
-  return rows;
-});
-
 // R11-C-N3：onShow 与切 tab 的 load 可并发——旧 tab 的响应晚到会覆盖新 tab 列表
 //（tab 高亮与内容错位）。声明先于 onShow 注册（TDZ 同科）。
 let couponLoadSeq = 0;
 
 onShow(async () => {
-  const raw = uni.getStorageSync('preferred_coupon_id');
-  const n = Number(raw);
-  preferredId.value = Number.isFinite(n) && n > 0 ? n : null;
+  // A10：清掉旧版「优先使用」的残留指定，结算统一自动择优
+  uni.removeStorageSync('preferred_coupon_id');
   if (!(await ensureConsumerAuth())) {
+    // A14：登录回跳带当前 tab，回来不丢筛选
+    const target = activeTab.value
+      ? `/pages/coupons/coupons?tab=${encodeURIComponent(activeTab.value)}`
+      : '/pages/coupons/coupons';
     uni.navigateTo({
-      url: '/pages/login/login?redirect=' + encodeURIComponent('/pages/coupons/coupons')
+      url: '/pages/login/login?redirect=' + encodeURIComponent(target)
     });
     return;
   }
@@ -217,20 +214,6 @@ function goShop() {
 function goMarketing() {
   uni.navigateTo({ url: '/pages/marketing/index' });
 }
-
-function pickForNextOpen(c: CouponDto) {
-  // 无 couponId 的券无法被「下次开门优先使用」，直接忽略（同时把 preferredId 收窄为 string）
-  if (!c.couponId) return;
-  if (preferredId.value === c.couponId) {
-    preferredId.value = null;
-    uni.removeStorageSync('preferred_coupon_id');
-    showSuccess('已取消指定券');
-    return;
-  }
-  preferredId.value = c.couponId;
-  uni.setStorageSync('preferred_coupon_id', c.couponId);
-  showSuccess('下次开门将优先用此券');
-}
 </script>
 
 <style scoped>
@@ -256,9 +239,6 @@ function pickForNextOpen(c: CouponDto) {
   overflow: hidden;
   border: none;
   box-shadow: var(--shadow-card);
-}
-.coupon-card.preferred {
-  box-shadow: inset 0 0 0 2rpx var(--brand);
 }
 .coupon-card.expired,
 .coupon-card.used {
@@ -313,8 +293,9 @@ function pickForNextOpen(c: CouponDto) {
   display: block;
 }
 .coupon-expire {
-  font-size: var(--font-size-sm);
-  color: var(--card-border);
+  font-size: var(--font-size-caption);
+  /* 2026-12-24 体验审查 S1：原误用边框色 --card-border（白底 1.23:1 基本不可见） */
+  color: var(--text-muted);
   margin-top: var(--gap-xs);
   display: block;
 }
@@ -322,8 +303,8 @@ function pickForNextOpen(c: CouponDto) {
 .coupon-desc {
   display: block;
   margin-top: 6rpx;
-  font-size: var(--font-size-sm);
-  color: var(--text-subtle);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
 }
 /* 2026-12-17：.coupon-pick / ::after / .on 已随按钮收敛到 app-button（soft↔primary 两态）删除。 */
 .coupon-status-badge {
@@ -347,8 +328,8 @@ function pickForNextOpen(c: CouponDto) {
   display: block;
   padding: 20rpx 0 var(--gap-xs);
   text-align: center;
-  font-size: var(--font-size-xs);
-  color: var(--text-subtle);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
 }
 
 /* 旧 WebView 不支持 flex gap：第二个空态按钮的间距兜底 */

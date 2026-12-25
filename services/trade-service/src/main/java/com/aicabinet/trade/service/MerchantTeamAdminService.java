@@ -193,8 +193,18 @@ public class MerchantTeamAdminService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不能修改自己的角色");
             }
             long roleId = resolveMerchantRoleId(request.roleKey());
+            boolean demotingAdmin = isAdminUser(targetUserId) && roleId != MERCHANT_ROLE_ID;
+            if (demotingAdmin) {
+                assertNotLastActiveAdmin(targetUserId);
+            }
+            String oldRoleKey = resolveMerchantRoleKey(targetUserId);
             userRoleRepository.deleteByIdUserId(targetUserId);
             userRoleRepository.insert(new OpsUserRole(targetUserId, roleId));
+            // V605：改角色即作废会话（同停用/重置密码先例），旧 token 的权限快照不得继续生效。
+            if (!oldRoleKey.equals(resolveMerchantRoleKey(targetUserId))
+                    && sessionRevocationService != null) {
+                sessionRevocationService.bumpUserEpochQuietly(targetUserId);
+            }
         }
         userInfoRepository.save(target);
         auditService.appendLog(operatorId, "MERCHANT_USER_UPDATE", "USER", String.valueOf(targetUserId),
@@ -216,7 +226,9 @@ public class MerchantTeamAdminService {
         UserInfo target = userInfoRepository.findByIdForUpdate(targetUserId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
         assertTeamMemberAccess(operatorId, targetUserId);
-        target.setStatus("INACTIVE");
+        // V605：至少保留一名在职管理员，停用最后一名管理员直接拒绝。
+        assertNotLastActiveAdmin(targetUserId);
+        target.setStatus("INACTIVE"); 
         userInfoRepository.save(target);
         // P1-10：停用即作废该用户全部会话
         if (sessionRevocationService != null) {
@@ -323,6 +335,112 @@ public class MerchantTeamAdminService {
         auditService.appendLog(userId, "MERCHANT_USER_CREATE", "USER", String.valueOf(newUserId),
                 "phone=" + PhoneMask.mask(phone) + ",role=" + request.roleKey());
         return toMerchantUserDto(user, false);
+    }
+
+    /**
+     * V605 owner 转让：当前商户管理员把管理员角色转给同商户在职成员，自己降为店员。
+     * 系统无独立 owner 列，商户管理员（roleId=6）即 owner 语义。先升目标、再降自己，
+     * 同事务内任一商户都不会出现零管理员；双方会话纪元都 bump，旧权限快照立即失效。
+     * 角色是全局单角色：若转让人在其它商户是唯一管理员，转让整体拒绝（防连带失管）。
+     */
+    @Transactional
+    public MerchantUserDto transferOwnership(Long operatorId, Long targetUserId) {
+        permissionService.requirePermission(operatorId, MERCHANT_USERS_EDIT);
+        merchantPortalGuard.requireAccess(operatorId);
+        if (targetUserId == null || targetUserId.equals(operatorId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不能把管理员转让给自己");
+        }
+        long first = Math.min(operatorId, targetUserId);
+        long second = Math.max(operatorId, targetUserId);
+        return runWithTeamUserLock(first,
+                () -> runWithTeamUserLock(second, () -> doTransferOwnership(operatorId, targetUserId)));
+    }
+
+    private MerchantUserDto doTransferOwnership(Long operatorId, Long targetUserId) {
+        UserInfo target = userInfoRepository.findByIdForUpdate(targetUserId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
+        assertTeamMemberAccess(operatorId, targetUserId);
+        if (!isAdminUser(operatorId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅商户管理员可转让管理员角色");
+        }
+        if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(target.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "只能转让给在职成员");
+        }
+        // 先升目标为管理员，再校验转让人在各商户降权后仍至少有一名管理员，最后降自己。
+        userRoleRepository.deleteByIdUserId(targetUserId);
+        userRoleRepository.insert(new OpsUserRole(targetUserId, MERCHANT_ROLE_ID));
+        Set<String> operatorMerchants = userMerchantRepository.findByIdUserId(operatorId).stream()
+                .map(m -> m.getId().getMerchantId())
+                .collect(Collectors.toSet());
+        for (String merchantId : operatorMerchants) {
+            if (countActiveAdmins(merchantId, operatorId) == 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "转让后商户 " + merchantId + " 将无管理员，请先为该商户指定另一名管理员");
+            }
+        }
+        userRoleRepository.deleteByIdUserId(operatorId);
+        userRoleRepository.insert(new OpsUserRole(operatorId, MERCHANT_STAFF_ROLE_ID));
+        if (sessionRevocationService != null) {
+            sessionRevocationService.bumpUserEpochQuietly(targetUserId);
+            sessionRevocationService.bumpUserEpochQuietly(operatorId);
+        }
+        auditService.appendLog(operatorId, "MERCHANT_OWNER_TRANSFER", "USER", String.valueOf(targetUserId),
+                "from=" + operatorId + ",to=" + targetUserId);
+        return toMerchantUserDto(target, false);
+    }
+
+    private boolean isAdminUser(Long userId) {
+        String roleKey = resolveMerchantRoleKey(userId);
+        return MERCHANT.equals(roleKey) || MERCHANT_ADMIN.equals(roleKey);
+    }
+
+    /** V605：停用/降权最后一名在职管理员时拒绝（按目标绑定的每个商户逐一校验）。 */
+    private void assertNotLastActiveAdmin(Long targetUserId) {
+        if (!isAdminUser(targetUserId)) {
+            return;
+        }
+        Set<String> merchants = userMerchantRepository.findByIdUserId(targetUserId).stream()
+                .map(m -> m.getId().getMerchantId())
+                .collect(Collectors.toSet());
+        for (String merchantId : merchants) {
+            if (countActiveAdmins(merchantId, targetUserId) == 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "商户至少保留一名管理员，请先指定或转让给另一名成员");
+            }
+        }
+    }
+
+    /** 某商户在职管理员数（可排除一人，用于停用/降权/转让后的存量校验）。 */
+    private long countActiveAdmins(String merchantId, Long excludeUserId) {
+        Set<Long> boundUserIds = userMerchantRepository.findByMerchantId(merchantId).stream()
+                .map(m -> m.getId().getUserId())
+                .filter(id -> excludeUserId == null || !excludeUserId.equals(id))
+                .collect(Collectors.toSet());
+        if (boundUserIds.isEmpty()) {
+            return 0;
+        }
+        Set<Long> activeUserIds = userInfoRepository.findByUserIdIn(new ArrayList<>(boundUserIds)).stream()
+                .filter(u -> CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(u.getStatus()))
+                .map(UserInfo::getUserId)
+                .collect(Collectors.toSet());
+        if (activeUserIds.isEmpty()) {
+            return 0;
+        }
+        Map<Long, String> roleKeyById = new java.util.HashMap<>();
+        return userRoleRepository.findByIdUserIdIn(activeUserIds).stream()
+                .filter(ur -> activeUserIds.contains(ur.getId().getUserId()))
+                .filter(ur -> {
+                    long roleId = ur.getId().getRoleId();
+                    if (roleId == MERCHANT_ROLE_ID) {
+                        return true;
+                    }
+                    String key = roleKeyById.computeIfAbsent(roleId,
+                            id -> roleRepository.findById(id).map(OpsRole::getRoleKey).orElse(""));
+                    return MERCHANT.equals(key) || MERCHANT_ADMIN.equals(key);
+                })
+                .map(ur -> ur.getId().getUserId())
+                .distinct()
+                .count();
     }
 
     private void assertTeamMemberAccess(Long operatorId, Long targetUserId) {

@@ -63,6 +63,25 @@
       <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
+        <!-- B4 批量：只领取/归档（关闭已解决），不结案不动钱；逐条结果 -->
+        <el-button
+          v-hasPermi="['ops:dispute:resolve']"
+          type="primary"
+          plain
+          :disabled="!crud.selectedKeys.length"
+          :loading="batchActing"
+          @click="batchAct('claim')"
+          >批量领取（{{ crud.selectedKeys.length }}）</el-button
+        >
+        <el-button
+          v-hasPermi="['ops:dispute:resolve']"
+          plain
+          :disabled="!crud.selectedKeys.length"
+          :loading="batchActing"
+          @click="batchAct('close')"
+          >批量归档（{{ crud.selectedKeys.length }}）</el-button
+        >
+        <el-checkbox v-model="queueMode">队列模式</el-checkbox>
       </el-form-item>
     </el-form>
 
@@ -79,6 +98,7 @@
           :empty-text="emptyHint"
           sort-field-label="工单号"
           :csv="csvOptions"
+          :row-class-name="disputeRowClass"
           @action="onRowAction"
         >
           <el-table-column prop="ticketId" label="工单号" min-width="140" class-name="col-text">
@@ -208,11 +228,12 @@
           >
             <template #default="{ row }">
               <el-tag
-                v-if="row.priority"
+                v-if="priorityMeta(row.priority)"
                 size="small"
-                :type="row.priority === 'HIGH' || row.priority === 'URGENT' ? 'danger' : 'info'"
+                :type="priorityMeta(row.priority)?.type"
+                :effect="priorityMeta(row.priority)?.type === 'danger' ? 'dark' : 'light'"
               >
-                {{ displayLabel('dispute_priority', row.priority, '未知') }}
+                {{ priorityMeta(row.priority)?.label }}
               </el-tag>
               <span v-else class="muted">无</span>
             </template>
@@ -238,19 +259,20 @@
           </el-table-column>
           <el-table-column
             label="SLA"
-            width="110"
+            width="132"
             align="center"
             class-name="col-status"
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              <el-tag v-if="row.slaOverdue" type="danger" size="small" effect="plain"
-                >已超时</el-tag
+              <el-tag
+                v-if="slaState(row).label"
+                size="small"
+                :type="slaState(row).overdue ? 'danger' : slaState(row).urgent ? 'warning' : 'info'"
+                :effect="slaState(row).overdue ? 'dark' : 'plain'"
+                :title="slaState(row).dueAt ? `截止 ${formatDateTime(slaState(row).dueAt)}` : ''"
+                >{{ slaState(row).label }}</el-tag
               >
-              <span v-else-if="row.slaHoursRemaining != null" class="muted"
-                >剩 {{ row.slaHoursRemaining }}h</span
-              >
-              <span v-else-if="row.slaDueAt" class="muted">{{ formatDateTime(row.slaDueAt) }}</span>
               <span v-else class="muted">—</span>
             </template>
           </el-table-column>
@@ -319,6 +341,20 @@
         class="resolve-feedback"
       />
 
+      <div
+        v-if="queueMode && selected"
+        class="queue-bar"
+        style="
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: var(--space-3);
+          margin-bottom: var(--space-3);
+        "
+      >
+        <span>队列模式：处理完点「下一条」直接打开本页下一条，不用回列表</span>
+        <el-button type="primary" size="small" @click="openNextInQueue">下一条</el-button>
+      </div>
       <div v-if="selected" class="workbench-stack">
         <div class="workbench-grid">
           <section class="workbench-media">
@@ -487,13 +523,33 @@
                 >
                 <span v-else class="muted">—</span>
               </el-descriptions-item>
-              <el-descriptions-item label="SLA">
-                <el-tag v-if="selected.slaOverdue" type="danger" size="small">已超时</el-tag>
-                <span v-else-if="selected.slaHoursRemaining != null"
-                  >剩余 {{ selected.slaHoursRemaining }} 小时</span
+              <el-descriptions-item label="优先级">
+                <el-tag
+                  v-if="priorityMeta(selected.priority)"
+                  size="small"
+                  :type="priorityMeta(selected.priority)?.type"
+                  >{{ priorityMeta(selected.priority)?.label }}</el-tag
                 >
-                <span v-else-if="selected.slaDueAt">{{ formatDateTime(selected.slaDueAt) }}</span>
                 <span v-else class="muted">—</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="SLA">
+                <el-tag
+                  v-if="slaState(selected).label"
+                  size="small"
+                  :type="
+                    slaState(selected).overdue
+                      ? 'danger'
+                      : slaState(selected).urgent
+                        ? 'warning'
+                        : 'info'
+                  "
+                  :effect="slaState(selected).overdue ? 'dark' : 'plain'"
+                  >{{ slaState(selected).label }}</el-tag
+                >
+                <span v-if="slaState(selected).dueAt" class="muted">
+                  截止 {{ formatDateTime(slaState(selected).dueAt) }}</span
+                >
+                <span v-if="!slaState(selected).label" class="muted">—</span>
               </el-descriptions-item>
               <el-descriptions-item label="状态">
                 <el-tag
@@ -534,6 +590,226 @@
             </el-descriptions>
           </section>
         </div>
+
+        <section class="workbench-support">
+          <el-tabs v-model="detailTab" @tab-change="onDetailTab">
+            <el-tab-pane label="证据与流水" name="evidence">
+              <div v-if="merchantMessages.length" class="message-block">
+                <div class="items-title">商户 / 消费者留言</div>
+                <div
+                  v-for="(msg, idx) in merchantMessages"
+                  :key="`${msg.role}-${idx}`"
+                  class="message-row"
+                >
+                  <el-tag size="small" effect="plain" type="info">{{ msg.roleLabel }}</el-tag>
+                  <span class="message-content">{{ msg.content }}</span>
+                  <span v-if="msg.at" class="muted">{{ formatDateTime(msg.at) }}</span>
+                </div>
+              </div>
+              <div v-if="evidenceLoading" class="muted">证据{{ UI_COPY.loading }}</div>
+              <div v-else-if="evidenceError" class="inline-error">
+                <span>{{ evidenceError }}</span>
+                <el-button size="small" link type="primary" @click="loadEvidence(true)"
+                  >重试加载证据</el-button
+                >
+              </div>
+              <template v-else-if="evidence">
+                <div v-if="evidence.images.length" class="evidence-block">
+                  <div class="items-title">证据图（点击预览大图）</div>
+                  <div class="evidence-grid">
+                    <figure
+                      v-for="(img, idx) in evidence.images"
+                      :key="img.url"
+                      class="evidence-figure"
+                    >
+                      <el-image
+                        :src="img.url"
+                        :preview-src-list="evidencePreviewList"
+                        :initial-index="idx"
+                        fit="cover"
+                        preview-teleported
+                        class="evidence-thumb"
+                      />
+                      <figcaption class="muted">{{ img.label || img.kind }}</figcaption>
+                    </figure>
+                  </div>
+                </div>
+                <div v-if="evidence.recognitionImages.length" class="evidence-block">
+                  <div class="items-title">识别图（点击预览大图）</div>
+                  <div class="evidence-grid">
+                    <figure
+                      v-for="(img, idx) in evidence.recognitionImages"
+                      :key="img.url"
+                      class="evidence-figure"
+                    >
+                      <el-image
+                        :src="img.url"
+                        :preview-src-list="recognitionPreviewList"
+                        :initial-index="idx"
+                        fit="cover"
+                        preview-teleported
+                        class="evidence-thumb"
+                      />
+                      <figcaption class="muted">{{ img.label || img.kind }}</figcaption>
+                    </figure>
+                  </div>
+                </div>
+                <div
+                  v-if="evidence.videoUrl && evidence.videoUrl !== embedVideoUrl"
+                  class="evidence-block"
+                >
+                  <div class="items-title">证据录像</div>
+                  <div class="video-wrap">
+                    <video :src="evidence.videoUrl" controls playsinline class="session-video" />
+                  </div>
+                </div>
+                <div v-if="evidence.timeline.length" class="evidence-block">
+                  <div class="items-title">开门时间线</div>
+                  <el-timeline>
+                    <el-timeline-item
+                      v-for="(item, idx) in evidence.timeline"
+                      :key="idx"
+                      :timestamp="item.at ? formatDateTime(item.at) : ''"
+                    >
+                      {{ item.label }}
+                    </el-timeline-item>
+                  </el-timeline>
+                </div>
+                <div v-if="evidence.payments.length" class="evidence-block">
+                  <div class="items-title">支付流水</div>
+                  <el-table :data="evidence.payments" size="small" stripe border>
+                    <el-table-column label="时间" min-width="150" class-name="col-text">
+                      <template #default="{ row }">{{ formatDateTime(row.at) || '—' }}</template>
+                    </el-table-column>
+                    <el-table-column label="类型" min-width="100" class-name="col-text">
+                      <template #default="{ row }">{{
+                        displayLabel('pay_channel', row.type, row.type || '—')
+                      }}</template>
+                    </el-table-column>
+                    <el-table-column label="金额" width="110" align="center" class-name="col-money">
+                      <template #default="{ row }">{{
+                        row.amountCents != null ? yuanTextZero(row.amountCents) : '—'
+                      }}</template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="110" align="center" class-name="col-text">
+                      <template #default="{ row }">{{ paymentStatusLabel(row.status) }}</template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+                <el-empty
+                  v-if="
+                    !evidence.images.length &&
+                    !evidence.recognitionImages.length &&
+                    !evidence.videoUrl &&
+                    !evidence.timeline.length &&
+                    !evidence.payments.length &&
+                    !merchantMessages.length
+                  "
+                  description="暂无证据"
+                  :image-size="64"
+                />
+              </template>
+            </el-tab-pane>
+
+            <el-tab-pane label="历史聚合" name="related">
+              <div v-if="relatedLoading" class="muted">历史聚合{{ UI_COPY.loading }}</div>
+              <div v-else-if="relatedError" class="inline-error">
+                <span>{{ relatedError }}</span>
+                <el-button size="small" link type="primary" @click="loadRelated(true)"
+                  >重试加载</el-button
+                >
+              </div>
+              <template v-else-if="related">
+                <div class="related-counts">
+                  <el-tag size="small" type="info">同用户 {{ related.counts.sameUser }} 单</el-tag>
+                  <el-tag size="small" :type="related.badCabinetSuspect ? 'danger' : 'info'"
+                    >同柜 {{ related.counts.sameDevice }} 单</el-tag
+                  >
+                  <HelpTip
+                    v-if="related.badCabinetSuspect"
+                    content="疑似问题柜机：同柜历史争议偏多，请优先排查设备识别/重力状态后再裁决。"
+                  />
+                  <el-tag size="small" type="info">同 SKU {{ related.counts.sameSku }} 单</el-tag>
+                </div>
+                <div v-for="group in relatedGroups" :key="group.key" class="evidence-block">
+                  <div class="items-title">{{ group.label }}（{{ group.count }}）</div>
+                  <el-table
+                    v-if="group.items.length"
+                    :data="group.items"
+                    size="small"
+                    stripe
+                    border
+                  >
+                    <el-table-column label="工单" min-width="130" class-name="col-text">
+                      <template #default="{ row }">{{ row.id || '—' }}</template>
+                    </el-table-column>
+                    <el-table-column label="摘要" min-width="160" class-name="col-text">
+                      <template #default="{ row }">
+                        <span class="cell-ellipsis" :title="row.title">{{ row.title }}</span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="100" align="center" class-name="col-text">
+                      <template #default="{ row }">{{
+                        displayLabel('dispute_status', row.status, row.status || '—')
+                      }}</template>
+                    </el-table-column>
+                    <el-table-column label="金额" width="100" align="center" class-name="col-money">
+                      <template #default="{ row }">{{
+                        row.amountCents != null ? yuanTextZero(row.amountCents) : '—'
+                      }}</template>
+                    </el-table-column>
+                    <el-table-column
+                      label="创建时间"
+                      width="160"
+                      align="center"
+                      class-name="col-text"
+                    >
+                      <template #default="{ row }">{{
+                        formatDateTime(row.createdAt) || '—'
+                      }}</template>
+                    </el-table-column>
+                  </el-table>
+                  <span v-else class="muted">暂无</span>
+                </div>
+              </template>
+            </el-tab-pane>
+
+            <el-tab-pane label="回复消费者" name="reply">
+              <div v-if="auth.hasPerm('ops:dispute:resolve')">
+                <div class="items-title">话术模板（点击预填，可编辑，不会直接发送）</div>
+                <div class="reply-templates">
+                  <el-button
+                    v-for="tpl in DISPUTE_REPLY_TEMPLATES"
+                    :key="tpl.label"
+                    size="small"
+                    plain
+                    @click="applyReplyTemplate(tpl.content)"
+                    >{{ tpl.label }}</el-button
+                  >
+                </div>
+                <el-input
+                  v-model="replyText"
+                  type="textarea"
+                  :rows="5"
+                  maxlength="2000"
+                  show-word-limit
+                  placeholder="回复消费者内容（发送前可编辑）"
+                />
+                <div class="reply-actions">
+                  <el-button
+                    v-hasPermi="['ops:dispute:resolve']"
+                    type="primary"
+                    :loading="replySending"
+                    :disabled="!replyText.trim()"
+                    @click="submitReply"
+                    >发送回复</el-button
+                  >
+                </div>
+              </div>
+              <span v-else class="muted">无回复权限（需 ops:dispute:resolve）</span>
+            </el-tab-pane>
+          </el-tabs>
+        </section>
 
         <section v-if="selected.suggestedItems?.length" class="workbench-suggest">
           <div class="items-title">识别建议（只读）</div>
@@ -618,6 +894,17 @@
               </div>
             </div>
           </div>
+          <div class="resolve-reason">
+            <div class="items-title">裁决理由（驳回/拒绝裁决必填）</div>
+            <el-input
+              v-model="resolveReason"
+              type="textarea"
+              :rows="3"
+              maxlength="500"
+              show-word-limit
+              placeholder="维持原账单（驳回/拒绝）时必须填写理由；其他裁决可填处理说明"
+            />
+          </div>
           <div class="workbench-settle-actions">
             <el-button
               v-hasPermi="['ops:dispute:resolve']"
@@ -694,7 +981,19 @@ import {
 import type { DisputeTicketDto, OrderLineDto, PageResult } from '@aicabinet/shared-types';
 import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
-import { api } from '@/api/client';
+import { api, postJsonKeepErrorData } from '@/api/client';
+import {
+  DISPUTE_REPLY_TEMPLATES,
+  extractApproval,
+  normalizeEvidence,
+  normalizeMessages,
+  normalizeRelated,
+  priorityMeta,
+  slaState,
+  validateRejectReason,
+  type DisputeEvidence,
+  type DisputeRelated
+} from '@/utils/dispute-support';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
 interface ResolveDisputeResultDto {
@@ -707,6 +1006,15 @@ interface ResolveDisputeResultDto {
 }
 
 type SkuOption = { skuId: string; skuName: string; priceCents?: number };
+
+/** 第六轮后端新增字段（部署窗口容错，旧响应缺失不报错） */
+type DisputeRow = DisputeTicketDto & {
+  overdue?: boolean;
+  merchantMessage?: string;
+  merchantMessages?: unknown;
+  messages?: unknown;
+  merchantReply?: string;
+};
 
 const route = useRoute();
 const router = useRouter();
@@ -721,7 +1029,7 @@ const categoryTab = ref('ALL');
 const reviewCodeTab = ref('ALL');
 const keyword = ref('');
 const focusDisputeId = ref('');
-const selected = ref<DisputeTicketDto | null>(null);
+const selected = ref<DisputeRow | null>(null);
 const detailVisible = ref(false);
 const resolving = ref(false);
 const claiming = ref(false);
@@ -737,6 +1045,155 @@ const sessionHasVideo = computed(() => {
 });
 const skus = ref<SkuOption[]>([]);
 const draftLines = ref<{ skuId: string; quantity: number }[]>([]);
+
+// 第六轮【售后客服】详情页签状态；detailSeq 防切单串数据（证据/聚合/详情三路共用）
+const detailTab = ref('evidence');
+const evidence = ref<DisputeEvidence | null>(null);
+const evidenceLoading = ref(false);
+const evidenceError = ref('');
+const related = ref<DisputeRelated | null>(null);
+const relatedLoading = ref(false);
+const relatedError = ref('');
+const replyText = ref('');
+const replySending = ref(false);
+const resolveReason = ref('');
+const approvalFeedback = ref('');
+let detailSeq = 0;
+
+const merchantMessages = computed(() =>
+  normalizeMessages(
+    selected.value?.merchantMessages,
+    selected.value?.messages,
+    selected.value?.merchantMessage,
+    selected.value?.merchantReply,
+    evidence.value?.messages
+  )
+);
+const evidencePreviewList = computed(() => evidence.value?.images.map((i) => i.url) ?? []);
+const recognitionPreviewList = computed(
+  () => evidence.value?.recognitionImages.map((i) => i.url) ?? []
+);
+const relatedGroups = computed(() => {
+  const r = related.value;
+  if (!r) return [];
+  return [
+    { key: 'sameUser', label: '同用户历史', count: r.counts.sameUser, items: r.sameUser },
+    { key: 'sameDevice', label: '同柜历史', count: r.counts.sameDevice, items: r.sameDevice },
+    { key: 'sameSku', label: '同 SKU 历史', count: r.counts.sameSku, items: r.sameSku }
+  ];
+});
+
+function disputeRowClass({ row }: { row: DisputeRow }): string {
+  return slaState(row).overdue ? 'row-sla-overdue' : '';
+}
+
+const PAYMENT_STATUS_LABELS: Record<string, string> = {
+  PAID: '已支付',
+  SUCCESS: '成功',
+  REFUNDED: '已退款',
+  PARTIAL_REFUNDED: '部分退款',
+  FAILED: '失败',
+  PENDING: '处理中',
+  WAIVED: '已免单'
+};
+function paymentStatusLabel(status?: string): string {
+  const raw = (status || '').trim();
+  if (!raw) return '—';
+  return PAYMENT_STATUS_LABELS[raw.toUpperCase()] || raw;
+}
+
+async function loadEvidence(force = false) {
+  const ticketId = selected.value?.ticketId;
+  if (!ticketId || evidenceLoading.value || (evidence.value && !force)) return;
+  const seq = detailSeq;
+  evidenceLoading.value = true;
+  evidenceError.value = '';
+  try {
+    const raw = await api.request<unknown>(AdminEndpoints.disputeEvidence(ticketId), 'GET');
+    if (seq !== detailSeq || selected.value?.ticketId !== ticketId) return;
+    evidence.value = normalizeEvidence(raw);
+  } catch (e) {
+    if (seq !== detailSeq) return;
+    evidenceError.value = `证据加载失败：${errorMessage(e, '请重试')}`;
+  } finally {
+    if (seq === detailSeq) evidenceLoading.value = false;
+  }
+}
+
+async function loadRelated(force = false) {
+  const ticketId = selected.value?.ticketId;
+  if (!ticketId || relatedLoading.value || (related.value && !force)) return;
+  const seq = detailSeq;
+  relatedLoading.value = true;
+  relatedError.value = '';
+  try {
+    const raw = await api.request<unknown>(AdminEndpoints.disputeRelated(ticketId), 'GET');
+    if (seq !== detailSeq || selected.value?.ticketId !== ticketId) return;
+    related.value = normalizeRelated(raw);
+  } catch (e) {
+    if (seq !== detailSeq) return;
+    relatedError.value = `历史聚合加载失败：${errorMessage(e, '请重试')}`;
+  } finally {
+    if (seq === detailSeq) relatedLoading.value = false;
+  }
+}
+
+function onDetailTab(name: string | number) {
+  if (name === 'evidence') void loadEvidence();
+  if (name === 'related') void loadRelated();
+}
+
+/** 话术模板只预填（可编辑），绝不直接发送。 */
+function applyReplyTemplate(content: string) {
+  replyText.value = content;
+}
+
+async function submitReply() {
+  const ticketId = selected.value?.ticketId;
+  const content = replyText.value.trim();
+  if (!ticketId || replySending.value) return;
+  if (!content) {
+    ElMessage.warning('请填写回复内容');
+    return;
+  }
+  replySending.value = true;
+  try {
+    await api.request(AdminEndpoints.disputeReply(ticketId), 'POST', { content });
+    ElMessage.success('回复已发送给消费者');
+    replyText.value = '';
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '回复发送失败'));
+  } finally {
+    replySending.value = false;
+  }
+}
+
+/**
+ * 打开详情后补拉详情本体并合并：列表行不带商户留言等字段，
+ * 此前只渲染列表行 ⇒ 商户消息「不渲染」。证据/聚合随详情一并预取，页签秒开。
+ */
+async function loadDetailExtras(ticketId: string) {
+  const seq = detailSeq;
+  void loadEvidence();
+  void loadRelated();
+  try {
+    const detail = await api.request<DisputeRow>(AdminEndpoints.dispute(ticketId), 'GET');
+    if (seq !== detailSeq || selected.value?.ticketId !== ticketId || resolveFeedback.value) {
+      return;
+    }
+    selected.value = { ...selected.value, ...detail };
+    // 详情带回识别建议且运营尚未编辑明细时，用建议回填调整行
+    if (
+      draftLines.value.length === 1 &&
+      !draftLines.value[0].skuId &&
+      detail.suggestedItems?.length
+    ) {
+      resetDraftFromSuggested();
+    }
+  } catch {
+    // 详情补拉失败不拖垮工作台：列表行字段仍可审单，证据页签有独立重试
+  }
+}
 
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 多选 / 竞态 / 空态 全部内建。
 // 首查依赖路由查询参数（status/category/reviewCode/keyword/ticketId）先落位，故 autoLoad:false，onMounted 显式首查。
@@ -790,22 +1247,75 @@ const csvOptions: CrudCsvOptions = {
       displayLabel('dispute_status', row.status, '未知'),
       row.assignee || '',
       displayLabel('dispute_category', row.category, '未知'),
-      displayLabel('dispute_priority', row.priority, '未知'),
+      priorityMeta(row.priority)?.label || '',
       money(row.billedAmountCents),
       row.claimedAmountCents != null ? money(row.claimedAmountCents) : '',
       row.refundedAmountCents != null ? money(row.refundedAmountCents) : '',
-      row.slaOverdue
-        ? '已超时'
-        : row.slaHoursRemaining != null
-          ? `剩${row.slaHoursRemaining}h`
-          : row.slaDueAt
-            ? formatDateTime(row.slaDueAt)
-            : '',
+      slaState(row).label,
       row.reason,
       formatDateTime(row.createdAt),
       formatDateTime(row.resolvedAt)
     ])
 };
+
+/** B4 批量/队列 */
+const batchActing = ref(false);
+const queueMode = ref(false);
+type BatchResult = { id: string; ok: boolean; message: string };
+
+async function batchAct(action: 'claim' | 'close') {
+  const ids = crud.selectedKeys.map(String);
+  if (!ids.length || batchActing.value) return;
+  try {
+    await ElMessageBox.confirm(
+      action === 'claim'
+        ? `批量领取 ${ids.length} 张工单？只领取不结案。`
+        : `批量归档 ${ids.length} 张工单？仅已解决可关闭，未解决逐条拒绝。`,
+      action === 'claim' ? '批量领取' : '批量归档',
+      { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  batchActing.value = true;
+  try {
+    const results = await api.request<BatchResult[]>(
+      action === 'claim' ? AdminEndpoints.disputesBatchClaim : AdminEndpoints.disputesBatchClose,
+      'POST',
+      { ticketIds: ids }
+    );
+    const ok = results.filter((r) => r.ok).length;
+    const failed = results.filter((r) => !r.ok);
+    if (!failed.length) {
+      ElMessage.success(`已${action === 'claim' ? '领取' : '归档'} ${ok} 张`);
+    } else {
+      ElMessage.warning(
+        `成功 ${ok} 张，拒绝 ${failed.length} 张：${failed
+          .slice(0, 3)
+          .map((r) => r.message)
+          .join('；')}${failed.length > 3 ? '…' : ''}`
+      );
+    }
+    crud.clearSelection();
+    await crud.load();
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof Error ? e.message : '批量处理失败');
+  } finally {
+    batchActing.value = false;
+  }
+}
+
+function openNextInQueue() {
+  const currentId = selected.value?.ticketId;
+  const items = crud.items;
+  const idx = items.findIndex((r) => r.ticketId === currentId);
+  const next = idx >= 0 ? items[idx + 1] : items[0];
+  if (!next) {
+    ElMessage.success('本页已处理完，可翻页继续或关闭队列模式');
+    return;
+  }
+  openDetail(next);
+}
 
 const emptyHint = computed(() => {
   if (categoryTab.value === 'RECOGNITION' && reviewCodeTab.value !== 'ALL') {
@@ -880,6 +1390,15 @@ function clearEmbedVideo() {
 }
 
 function onDetailClosed() {
+  detailSeq++;
+  evidence.value = null;
+  related.value = null;
+  evidenceError.value = '';
+  relatedError.value = '';
+  replyText.value = '';
+  resolveReason.value = '';
+  approvalFeedback.value = '';
+  detailTab.value = 'evidence';
   resolveFeedback.value = null;
   videoReviewed.value = false;
   noVideoAck.value = false;
@@ -1167,6 +1686,15 @@ function goExceptions() {
 }
 
 function openDetail(row: DisputeTicketDto) {
+  detailSeq++;
+  evidence.value = null;
+  related.value = null;
+  evidenceError.value = '';
+  relatedError.value = '';
+  replyText.value = '';
+  resolveReason.value = '';
+  approvalFeedback.value = '';
+  detailTab.value = 'evidence';
   resolveFeedback.value = null;
   videoReviewed.value = false;
   noVideoAck.value = false;
@@ -1176,6 +1704,7 @@ function openDetail(row: DisputeTicketDto) {
   detailVisible.value = true;
   resetDraftFromSuggested();
   void ensureSkusLoaded();
+  void loadDetailExtras(row.ticketId);
   if (row.sessionId && auth.hasPerm('ops:session:list')) {
     void loadEmbedVideo(row.sessionId, false, row.videoPreviewUrl);
   }
@@ -1283,14 +1812,23 @@ async function confirmResolveAction(
 }
 
 async function promptRestoreInventoryOnWaive(): Promise<boolean | undefined> {
+  const ticket = selected.value;
+  const target = ticket
+    ? `${ticket.deviceName || ticket.deviceId || `争议工单 ${ticket.ticketId}`}`
+    : '该争议';
+  const amountText =
+    ticket?.billedAmountCents != null ? `，退回已扣 ¥${money(ticket.billedAmountCents)}` : '';
   try {
     await ElMessageBox.confirm(
-      '免单库存处理：\n「退货退款」= 误识别/货仍在柜，回库\n「仅退款」= 顾客已拿走，不回库',
-      '免单是否回库',
+      `确认对「${target}」免单退款${amountText}？退款后不可撤销。\n` +
+        '「免单退款并回库」= 误识别/货仍在柜，库存回库\n' +
+        '「仅退款不回库」= 顾客已拿走，库存不回库\n' +
+        '不想免单请点右上角 × 或按 Esc 关闭本框，不会执行任何退款。',
+      '确认免单退款 · 选择库存处理',
       {
         distinguishCancelAndClose: true,
-        confirmButtonText: '退货退款（回库）',
-        cancelButtonText: '仅退款（不回库）',
+        confirmButtonText: '免单退款并回库',
+        cancelButtonText: '仅退款不回库',
         type: 'warning'
       }
     );
@@ -1327,9 +1865,9 @@ async function submitDisputeResolve(
     videoReviewed: videoReviewed.value,
     noVideoAck: noVideoAck.value
   });
-  const result = await api.request<ResolveDisputeResultDto>(
+  // 动钱通道保留 409 错误体（approvalRequired/requestId），普通 api.request 会吞掉
+  const result = await postJsonKeepErrorData<ResolveDisputeResultDto>(
     AdminEndpoints.disputeResolve(selected.value.ticketId),
-    'POST',
     buildDisputeResolveBody({
       resolutionType,
       restoreInventory,
@@ -1340,7 +1878,9 @@ async function submitDisputeResolve(
       // C 方案录像闸：前端已在 validateResolveVideoReview 拦截按钮点击；
       // 后端 validateVideoReviewGate 做二次校验防绕过。
       videoReviewed: videoAck?.videoReviewed,
-      noVideoAck: videoAck?.noVideoAck
+      noVideoAck: videoAck?.noVideoAck,
+      // 对齐后端 ResolveDisputeRequest.rejectReason（勿用 reason，后端无此字段）
+      rejectReason: resolveReason.value
     })
   );
   applyResolvedTicket(result);
@@ -1381,6 +1921,12 @@ async function claimSelected() {
 
 async function resolveSelected(resolutionType: DisputeResolutionType) {
   if (!selected.value || resolving.value) return;
+  // 驳回/拒绝（维持原账单）理由必填：前端先拦空，不发请求
+  const reasonCheck = validateRejectReason(resolutionType, resolveReason.value);
+  if (!reasonCheck.ok) {
+    ElMessage.warning(reasonCheck.message);
+    return;
+  }
   if (!validateResolveVideoReview()) return;
   const action = resolveActionLabel(resolutionType);
   if (!validateResolveDraftItems(resolutionType)) return;
@@ -1392,10 +1938,21 @@ async function resolveSelected(resolutionType: DisputeResolutionType) {
     restoreInventory = choice;
   }
   resolving.value = true;
+  approvalFeedback.value = '';
   try {
     await submitDisputeResolve(resolutionType, restoreInventory);
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '处理失败');
+    const approval = extractApproval(e);
+    if (approval.approvalRequired) {
+      // 超额度未直接动钱：已落待审批单（actionId），批准后须以相同参数重试才放行，
+      // 不会自动执行——明确告知单号与下一步，避免客服误以为已处理或重复提交新单
+      approvalFeedback.value = approval.actionId
+        ? `本次动钱超出客服额度，已提交待审批（审批单 actionId=${approval.actionId}），尚未动钱。请等待审批人批准后，以相同参数重新提交本次处理；批准前请勿重复提交。`
+        : '本次动钱超出客服额度，已提交待审批，尚未动钱。请等待批准后以相同参数重新提交；批准前请勿重复提交。';
+      ElMessage.warning(approvalFeedback.value);
+    } else {
+      ElMessage.error(e instanceof Error ? e.message : '处理失败');
+    }
   } finally {
     resolving.value = false;
   }
@@ -1656,6 +2213,7 @@ watch(
 let firstActivation = true;
 
 onActivated(async () => {
+  detailSeq++;
   detailVisible.value = false;
   selected.value = null;
   resolveFeedback.value = null;
@@ -1673,6 +2231,7 @@ onActivated(async () => {
   await openFocusedTicket();
 });
 onDeactivated(() => {
+  detailSeq++;
   detailVisible.value = false;
   selected.value = null;
   clearEmbedVideo();
@@ -1776,6 +2335,14 @@ onMounted(async () => {
 .suggest-alert {
   margin: 0 0 10px;
 }
+.inline-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  color: var(--el-color-danger);
+  font-size: 12px;
+}
 .no-video-guide {
   margin: var(--space-2) 0;
 }
@@ -1835,6 +2402,58 @@ onMounted(async () => {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+:deep(.row-sla-overdue) > td.el-table__cell {
+  background: var(--el-color-danger-light-9) !important;
+}
+.workbench-support {
+  padding: var(--space-3);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+}
+.evidence-block,
+.message-block {
+  margin-top: var(--space-3);
+}
+.evidence-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.evidence-figure {
+  margin: 0;
+  width: 140px;
+  text-align: center;
+}
+.evidence-thumb {
+  width: 140px;
+  height: 105px;
+  border-radius: 6px;
+  cursor: zoom-in;
+}
+.message-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.message-content {
+  flex: 1;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.5;
+}
+.related-counts,
+.reply-templates,
+.reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+.resolve-reason {
   margin-top: var(--space-3);
 }
 @media (max-width: 900px) {

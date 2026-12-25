@@ -1,32 +1,56 @@
+<!--
+  占位态：本页未接真实订单（2026-12-24 核实）。静态说明页，无订单数据、
+  无假订单展示、无网络请求；文案如实引导到支付宝账单 / 信用服务查扣款记录。
+  本壳定位是芝麻先享审核载体 + 守约链接承接页（见 ../../README.md），仓库
+  门禁 check-alipay-shell-gate 明文禁止壳内网络调用与真实订单渲染：接入
+  真实订单属新能力归属决策，须先重评并同步改门禁、重新过审评估，不得悄悄
+  把占位壳改成业务端。
+  缺口清单（上线前若对外宣称订单查询 / 去支付，必须逐项替换本占位并真机
+  验证；若仅作审核载体，文案不得宣称本页可查订单明细）：
+  1. 身份：需支付宝静默授权 authCode 调 POST /api/v2/auth/alipay/login 换
+     消费者会话（现有消费者端即此链路）；且须确认本壳应用下授权的用户身份
+     与实际购物链路订单归属为同一用户，未确认前接了也可能查不到单或串户。
+  2. 接口：订单契约在消费者端本地定义（GET /api/v2/orders?page 与 size，
+     Bearer 会话，分页 OrderSummary）；shared-api 只有通用 ApiClient、无订单
+     端点定义。本壳为原生静态工程、无构建链，不能直接复用消费者端代码与
+     共享包，须原生重写请求 / 会话 / 刷新逻辑或先迁构建链。
+  3. 域名校验：mini.project.json 的 urlCheck 当前为 false（仅限无网络静态
+     壳）；接入前必须改 true 并在支付宝后台配置合法请求域名。
+  4. 展示口径：金额为整数分（Cents 后缀字段），只能在展示层单点换算为元；
+     状态文案、分页、空态 / 错误态、待支付单去支付跳转参数、争议入口均未
+     在本壳定义，须与守约链接官方语义一并确认。
+-->
 <view class="page">
   <view class="head">
-    <view class="head-avatar">前</view>
+    <view class="head-avatar">易</view>
     <view class="head-main">
-      <view class="head-name">前海易购智能柜</view>
-      <view class="head-sub">开门取货 · 关门自动结算 · 全程免密</view>
+      <view class="head-name">易购智能柜</view>
+      <view class="head-sub">先享后付服务开通中 · 敬请期待</view>
     </view>
   </view>
 
   <view class="hint-card">
-    <view class="hint-title">我的取货订单</view>
+    <view class="hint-title">扫柜门二维码购物</view>
     <view class="hint-text">
-      本页用于「先享后付」服务的开通说明与守约入口。您在智能柜的取货扣款记录，
-      请在支付宝「账单」或「信用服务」中查询。
+      到柜购物时，请扫描柜门上的二维码，并按扫码后页面提示操作。
+      本页仅作服务说明，暂不提供开门购物功能。
     </view>
   </view>
 
-  <view class="empty">
-    <view class="empty-icon">🧾</view>
-    <view class="empty-title">订单查询入口</view>
-    <view class="empty-text">
-      扣款与履约记录请在支付宝「账单」或「信用服务」中查看
+  <view class="hint-card">
+    <view class="hint-title">取货订单说明</view>
+    <view class="hint-text">
+      「先享后付」服务正在开通中，敬请期待。开通前暂不能通过本服务开门购物，
+      具体开通状态以柜门扫码页面提示为准。本页用于服务开通说明与守约入口，
+      暂不展示您的取货订单明细，也不会在本页发起扣款。
+      您在智能柜的取货扣款记录，请在支付宝「账单」或「信用服务」中查询。
     </view>
   </view>
 
   <view class="foot-card">
     <view class="foot-row">
       <text class="foot-label">客服电话</text>
-      <text class="foot-value">4000182992</text>
+      <text class="foot-value foot-phone" onTap="callService">4000182992 点击拨打</text>
     </view>
     <view class="foot-row">
       <text class="foot-label">运营主体</text>

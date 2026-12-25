@@ -148,6 +148,8 @@ class SettlementComboMatrixE2ETest extends AbstractContainerE2ETest {
         String token = login.path("data").path("token").asText();
         long uid = login.path("data").path("userId").asLong();
         assertTrue(uid > 0);
+        // V611 开门前录像单独同意服务端门禁（幂等）
+        grantVideoConsent(token);
         String managerToken = merchantLogin();
         registerDemoAsJiangyiBound(deviceId);
         long activityId = seedActivity(skuId, 100);
@@ -608,5 +610,15 @@ class SettlementComboMatrixE2ETest extends AbstractContainerE2ETest {
 
     private static int asInt(Object v) {
         return v == null ? 0 : ((Number) v).intValue();
+    }
+
+    /** V611：首次开门前必须记录录像单独同意（服务端门禁，幂等）。 */
+    private void grantVideoConsent(String token) throws Exception {
+        mockMvc.perform(post("/api/v2/consents/video-recording")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agreed\":true,\"version\":\"2026-12\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
     }
 }

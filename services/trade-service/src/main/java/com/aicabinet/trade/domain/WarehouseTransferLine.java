@@ -38,4 +38,7 @@ public class WarehouseTransferLine {
 
     /** V314：在途损耗备注（理赔/说明）。 */
     private String lossNote;
+
+    /** V617 C10：累计退回调出仓数量。received+loss+returned <= quantity，差额即在途。 */
+    private int returnedQty;
 }

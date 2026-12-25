@@ -47,12 +47,19 @@ export function buildDisputeResolveBody<TItem>(input: {
   videoReviewed?: boolean;
   /** C 方案录像闸：无录像会话必须 true（运营确认无录像仍结案） */
   noVideoAck?: boolean;
+  /**
+   * 裁决理由：字段名对齐后端 `ResolveDisputeRequest.rejectReason`（V625，KEEP 必填至少 4 字，
+   * 后端 `DisputeService.requireRejectReasonIfKeep` 校验）；必填由 View 前端拦截；
+   * 填了才下发，避免空串覆盖后端默认文案。勿改回 `reason`——后端 DTO 无此字段，会被忽略致 KEEP 必 400。
+   */
+  rejectReason?: string;
 }): {
   resolutionType: DisputeResolutionType;
   restoreInventory?: boolean;
   items: TItem[];
   videoReviewed?: boolean;
   noVideoAck?: boolean;
+  rejectReason?: string;
 } {
   const needsItems = input.resolutionType === 'ADJUST' || input.resolutionType === 'CONFIRM';
   return {
@@ -60,7 +67,8 @@ export function buildDisputeResolveBody<TItem>(input: {
     restoreInventory: input.restoreInventory,
     items: needsItems ? (input.items ?? []) : [],
     videoReviewed: input.videoReviewed,
-    noVideoAck: input.noVideoAck
+    noVideoAck: input.noVideoAck,
+    ...(input.rejectReason?.trim() ? { rejectReason: input.rejectReason.trim() } : {})
   };
 }
 

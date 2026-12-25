@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.domain.Member;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.aicabinet.trade.domain.MemberLevelRule;
 import com.aicabinet.trade.domain.MemberPointsLog;
 import com.aicabinet.trade.mapper.MemberMapper;
@@ -22,6 +23,8 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
@@ -62,6 +65,21 @@ public class MemberService {
     private final DistributedLockService distributedLockService;
     private final FirstOrderInviteSettler inviteSettler;
     private final MemberService self;
+    /** V618（C12）：积分批次账（可选 setter 注入，避免改构造器签名打挂测试桩）。 */
+    private PointsLotService pointsLotService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPointsLotService(PointsLotService pointsLotService) {
+        this.pointsLotService = pointsLotService;
+    }
+
+    /** V621：原单退款冻结该单积分兑出的未用券（可选 setter 注入同上）。 */
+    private PointsClawbackGuardService pointsClawbackGuardService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPointsClawbackGuardService(PointsClawbackGuardService pointsClawbackGuardService) {
+        this.pointsClawbackGuardService = pointsClawbackGuardService;
+    }
 
     public MemberService(MemberMapper memberRepository,
                          MemberLevelRuleMapper levelRuleRepository,
@@ -147,6 +165,146 @@ public class MemberService {
         log.info("Member level upgraded: memberId={}, from={}, to={}",
                 member.getMemberId(), current, newLevel);
         return true;
+    }
+
+    // ── V607 储值等级防刷：余额退款后权益冻结至下周期复核 ──────────────────────
+    // 口径（2026-12-24 审查拍板）：充 1000 升铂金、退 1000 后「只升不降」会让铂金价永久白拿。
+    // 修法不是立刻降展示等级，而是：① 退款成功后立即把**权益**（会员价/积分倍率）冻结到
+    // 「退款后实际净充值 + 累计消费」对应的达标等级（benefit_level）；② 展示等级 member_level
+    // 保留到下周期复核时点（退款后下月 1 日 00:00 Asia/Shanghai，benefit_frozen_until）；
+    // ③ 复核时仍未达标 ⇒ member_level 正式降到实际达标档（这是只升不降的唯一例外，
+    //    且只发生在冻结期满的复核）；期间重新充值/消费达标 ⇒ 提前解冻。
+    // 复核触发：定时扫描（PointsExpiryScheduler 搭车）+ 充值/下单时惰性复核；即使复核迟到，
+    // effectiveBenefitLevel 在冻结期满后仍按实际达标档算权益，不会先恢复高档权益。
+
+    private static final ZoneId BENEFIT_ZONE = ZoneId.of("Asia/Shanghai");
+
+    /** 复核时点：退款时刻（Asia/Shanghai）所在月的下月 1 日 00:00。 */
+    static Instant nextBenefitReviewAt(Instant from) {
+        LocalDate firstOfNextMonth = from.atZone(BENEFIT_ZONE).toLocalDate()
+                .withDayOfMonth(1).plusMonths(1);
+        return firstOfNextMonth.atStartOfDay(BENEFIT_ZONE).toInstant();
+    }
+
+    /**
+     * 余额退款成功后冻结权益（调用方须在退款事务提交后调，失败不得连累退款）。
+     * REQUIRES_NEW + 会员锁，幂等：重复调用按当时实际净充值重算，结果一致。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void freezeBenefitsAfterBalanceRefund(Long userId) {
+        if (userId == null) {
+            return;
+        }
+        runWithMemberUserLock(userId, () -> {
+            Member member = memberRepository.findByUserIdForUpdate(userId).orElse(null);
+            if (member == null) {
+                return null;
+            }
+            String qualified = calculateMemberLevel(member.getTotalSpent(), netRechargeOf(userId));
+            if (sortOrderOf(qualified) >= sortOrderOf(member.getMemberLevel())) {
+                // 退款后仍达标（消费口径撑住或只退了一部分）：不冻结，并清掉旧冻结
+                clearBenefitFreeze(member);
+                return null;
+            }
+            member.setBenefitLevel(qualified);
+            member.setBenefitFrozenUntil(nextBenefitReviewAt(Instant.now()));
+            member.setUpdatedAt(Instant.now());
+            memberRepository.save(member);
+            log.info("member benefit frozen after balance refund userId={} level={} benefitLevel={} reviewAt={}",
+                    userId, member.getMemberLevel(), qualified, member.getBenefitFrozenUntil());
+            return null;
+        });
+    }
+
+    /** 冻结期满复核（定时扫描入口）：仍未达标正式降档，达标解冻。 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void reviewBenefitFreeze(Long userId) {
+        if (userId == null) {
+            return;
+        }
+        runWithMemberUserLock(userId, () -> {
+            Member member = memberRepository.findByUserIdForUpdate(userId).orElse(null);
+            if (member != null && reviewBenefitFreezeLocked(member)) {
+                memberRepository.save(member);
+            }
+            return null;
+        });
+    }
+
+    /**
+     * 锁内复核（调用方已持会员锁/行锁并负责 save）：冻结未到期或未冻结返回 false 不动；
+     * 到期则按实际达标档收口——未达标降 member_level，达标只解冻。
+     */
+    private boolean reviewBenefitFreezeLocked(Member member) {
+        if (member.getBenefitFrozenUntil() == null
+                || Instant.now().isBefore(member.getBenefitFrozenUntil())) {
+            return false;
+        }
+        String qualified = calculateMemberLevel(member.getTotalSpent(), netRechargeOf(member.getUserId()));
+        if (sortOrderOf(qualified) < sortOrderOf(member.getMemberLevel())) {
+            log.info("member level downgraded at benefit review memberId={} from={} to={}",
+                    member.getMemberId(), member.getMemberLevel(), qualified);
+            member.setMemberLevel(qualified);
+        }
+        member.setBenefitLevel(null);
+        member.setBenefitFrozenUntil(null);
+        member.setUpdatedAt(Instant.now());
+        return true;
+    }
+
+    /** 达标后提前解冻（充值/消费使实际达标档回到展示等级时）；锁内调用，负责 save 的是调用方。 */
+    private boolean clearBenefitFreezeIfQualified(Member member) {
+        if (member.getBenefitFrozenUntil() == null) {
+            return false;
+        }
+        String qualified = calculateMemberLevel(member.getTotalSpent(), netRechargeOf(member.getUserId()));
+        if (sortOrderOf(qualified) < sortOrderOf(member.getMemberLevel())) {
+            // 仍未达标：顺带把冻结权益档刷新到最新实际档（部分回充可能已升一档）
+            if (!qualified.equals(member.getBenefitLevel())) {
+                member.setBenefitLevel(qualified);
+                member.setUpdatedAt(Instant.now());
+                return true;
+            }
+            return false;
+        }
+        member.setBenefitLevel(null);
+        member.setBenefitFrozenUntil(null);
+        member.setUpdatedAt(Instant.now());
+        return true;
+    }
+
+    private void clearBenefitFreeze(Member member) {
+        if (member.getBenefitFrozenUntil() != null || member.getBenefitLevel() != null) {
+            Instant now = Instant.now();
+            member.setBenefitLevel(null);
+            member.setBenefitFrozenUntil(null);
+            member.setUpdatedAt(now);
+            // updateById 默认跳 null：解冻清列必须显式 wrapper set(col, null)（M01）
+            memberRepository.update(null, new LambdaUpdateWrapper<Member>()
+                    .eq(Member::getMemberId, member.getMemberId())
+                    .set(Member::getBenefitLevel, null)
+                    .set(Member::getBenefitFrozenUntil, null)
+                    .set(Member::getUpdatedAt, now));
+        }
+    }
+
+    /**
+     * 当前实际生效的权益等级：未冻结 = member_level；冻结期内 = benefit_level；
+     * 冻结期满但复核未落库时按实际达标档与展示等级取低，防高档权益先行恢复。
+     */
+    public String effectiveBenefitLevel(Member member) {
+        if (member == null || member.getMemberLevel() == null) {
+            return LEVEL_NORMAL;
+        }
+        if (member.getBenefitFrozenUntil() == null) {
+            return member.getMemberLevel();
+        }
+        if (Instant.now().isBefore(member.getBenefitFrozenUntil())) {
+            return member.getBenefitLevel() != null ? member.getBenefitLevel() : member.getMemberLevel();
+        }
+        String qualified = calculateMemberLevel(member.getTotalSpent(), netRechargeOf(member.getUserId()));
+        return sortOrderOf(qualified) < sortOrderOf(member.getMemberLevel())
+                ? qualified : member.getMemberLevel();
     }
 
     /** 等级权重：按 member_level_rule.sortorder（V283：NORMAL=1<SILVER=2<GOLD=3<PLATINUM=4）；
@@ -252,6 +410,10 @@ public class MemberService {
                 return null;
             }
             applyMemberStatsDelta(member, BigDecimal.valueOf(paidAmountCents, 2));
+            // V607：消费达标提前解冻 / 冻结到期惰性复核（随后 save 一并落库）
+            if (!reviewBenefitFreezeLocked(member)) {
+                clearBenefitFreezeIfQualified(member);
+            }
             // P1-7：双写「分」列（user_info.total_spent_cents）。此前该列**业务代码从未写过**
             // （报告 §03 P1-7「Java 侧零引用」），于是同名的累计消费在两个单位上各存一份且必然不等，
             // 而 DataConsistencyService 里 total_spent 出现 0 次 —— 没有任何巡检会发现。
@@ -316,7 +478,10 @@ public class MemberService {
         runWithMemberUserLock(userId, () -> {
             Member member = memberRepository.findByUserIdForUpdate(userId)
                     .orElseGet(() -> createMemberIfAbsent(userId));
-            if (applyLevelIfChanged(member)) {
+            // V607：充值可能使冻结用户重新达标（提前解冻）或冻结已到期（先复核再升级判定）
+            boolean freezeChanged = reviewBenefitFreezeLocked(member)
+                    || clearBenefitFreezeIfQualified(member);
+            if (applyLevelIfChanged(member) || freezeChanged) {
                 member.setUpdatedAt(Instant.now());
                 memberRepository.save(member);
             }
@@ -356,7 +521,8 @@ public class MemberService {
             log.info("points already earned, skip memberId={} source={}", member.getMemberId(), sourceId);
             return;
         }
-        MemberLevelRule rule = levelRuleRepository.findByLevelCode(member.getMemberLevel())
+        // V607：积分倍率按实际权益等级（冻结期为 benefit_level），防刷等级拿高倍率
+        MemberLevelRule rule = levelRuleRepository.findByLevelCode(effectiveBenefitLevel(member))
                 .orElse(null);
         BigDecimal rate = rule != null && rule.getPointsRate() != null
                 ? rule.getPointsRate()
@@ -370,12 +536,33 @@ public class MemberService {
             pointsLogRepository.save(orderEarnLog(member, 0, sourceId, rate));
             return;
         }
+        // V621：后续得积分先抵退款待扣。抵扣量归 used（与扣回归 used 同口径保恒等式），
+        // total 按毛额增、available 只增净额；批次按毛额建后优先冲本单批次抵扣量，
+        // 使 Σ批次剩余仍等于 available 且本单批次溯源不丢。
+        int offset = PointsClawbackMath.offsetOnEarn(nz(member.getPendingClawbackPoints()), points);
+        member.setPendingClawbackPoints(nz(member.getPendingClawbackPoints()) - offset);
         member.setTotalPoints(nz(member.getTotalPoints()) + points);
-        member.setAvailablePoints(nz(member.getAvailablePoints()) + points);
+        member.setAvailablePoints(nz(member.getAvailablePoints()) + points - offset);
+        if (offset > 0) {
+            member.setUsedPoints(nz(member.getUsedPoints()) + offset);
+        }
         member.setUpdatedAt(Instant.now());
         memberRepository.save(member);
 
-        pointsLogRepository.save(orderEarnLog(member, points, sourceId, rate));
+        MemberPointsLog earnLog = orderEarnLog(member, points, sourceId, rate);
+        pointsLogRepository.save(earnLog);
+        // V618（C12）：获得即建批次（到期日与 EARN 流水一致），过期只扣本批次剩余
+        if (pointsLotService != null) {
+            pointsLotService.earn(member.getMemberId(), points, "ORDER", sourceId,
+                    earnLog.getId(), earnLog.getExpireAt());
+            if (offset > 0) {
+                pointsLotService.consumeForOrderClawback(member.getMemberId(), offset, sourceId);
+            }
+        }
+        if (offset > 0) {
+            log.info("points earn offset pending clawback memberId={} earned={} offset={} pendingLeft={}",
+                    member.getMemberId(), points, offset, member.getPendingClawbackPoints());
+        }
     }
 
     /** 返积分流水（R20-10：带上发放时倍率，退款扣回按它算）。 */
@@ -451,11 +638,18 @@ public class MemberService {
             return;
         }
         int available = nz(member.getAvailablePoints());
-        int actual = Math.min(clawback, available);
-        if (actual <= 0) {
-            // 同上：available==0（用户已花完积分）时也落 0 值幂等凭据，防止重放重复扣 total_spent。
-            pointsLogRepository.save(clawbackLog(member, 0, sourceId, "退款扣回积分（可用积分为零）"));
-            return;
+        PointsClawbackMath.ClawbackPlan plan = PointsClawbackMath.planClawback(clawback, available);
+        int actual = plan.actualDeduct();
+        // V621 封堵套现：先冻结该单积分兑出的未用券，冻结券积分成本抵偿不足额；
+        // 仍不足记 pending 待扣（后续得积分先抵），不再像旧实现直接丢弃不足部分。
+        int freezeCredit = 0;
+        if (plan.shortfall() > 0 && pointsClawbackGuardService != null) {
+            freezeCredit = pointsClawbackGuardService
+                    .freezeUnusedRedeemCouponsFromOrder(member.getMemberId(), orderId);
+        }
+        int newPending = PointsClawbackMath.pendingAfterFreezeCredit(plan.shortfall(), freezeCredit);
+        if (newPending > 0) {
+            member.setPendingClawbackPoints(nz(member.getPendingClawbackPoints()) + newPending);
         }
         // 扣回是「消耗」而非「撤销发放」：total 只增不减，漏归 used 会破 POINTS_IDENTITY 恒等式（CB-058）
         member.setAvailablePoints(available - actual);
@@ -463,9 +657,16 @@ public class MemberService {
         member.setUpdatedAt(Instant.now());
         memberRepository.save(member);
 
-        pointsLogRepository.save(clawbackLog(member, -actual, sourceId, "退款扣回积分"));
-        log.info("points clawback memberId={} order={} refund={} points={}",
-                member.getMemberId(), orderId, refundAmountCents, actual);
+        // actual 可为 0：0 值行仍是 ORDER_REFUND 幂等凭据（防重放重复扣 total_spent/重复记待扣）
+        pointsLogRepository.save(clawbackLog(member, -actual, sourceId,
+                newPending > 0 ? "退款扣回积分（不足部分记待扣）" : "退款扣回积分"));
+        // V618（C12）：扣回优先冲原订单批次，不足 FIFO 冲其余，防到期时对同一批积分再扣一次
+        if (pointsLotService != null && actual > 0) {
+            pointsLotService.consumeForOrderClawback(member.getMemberId(), actual, orderId);
+        }
+        log.info("points clawback memberId={} order={} refund={} points={} shortfall={} freezeCredit={} newPending={}",
+                member.getMemberId(), orderId, refundAmountCents, actual,
+                plan.shortfall(), freezeCredit, newPending);
     }
 
     /** 退款扣回积分流水（points 可 0：0 值行是 ORDER_REFUND 幂等凭据，不进消费者明细）。 */
@@ -550,7 +751,8 @@ public class MemberService {
         if (member == null || member.getMemberLevel() == null) {
             return unitPriceCents;
         }
-        MemberLevelRule rule = levelRuleRepository.findByLevelCode(member.getMemberLevel()).orElse(null);
+        // V607：会员价按实际权益等级（冻结期为 benefit_level），防退款后继续享高档价
+        MemberLevelRule rule = levelRuleRepository.findByLevelCode(effectiveBenefitLevel(member)).orElse(null);
         if (rule == null || rule.getPriceDiscountPct() == null
                 || rule.getPriceDiscountPct().compareTo(BigDecimal.ZERO) <= 0) {
             return unitPriceCents;

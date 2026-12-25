@@ -1,6 +1,7 @@
 <template>
   <view class="page">
     <app-nav-bar title="采购入库" home-url="/pages/home/home" />
+    <OfflineBar />
     <app-underline-tabs layout="auto" :items="modeTabs" :value="mode" @change="onModeTab" />
     <view class="page-body">
       <view v-if="mode === 'create'" class="panel">
@@ -57,7 +58,8 @@
                    行小计与底部合计重复，按反馈去掉 -->
               <text class="sku-meta"
                 >{{ line.skuId }} · 每件成本 {{ money(line.unitCostCents)
-                }}<text v-if="line.basePriceCents">
+                }}<text v-if="line.lastPriceCents != null">（上次价，已带出）</text
+                ><text v-if="line.basePriceCents">
                   · 售价 {{ money(line.basePriceCents) }}</text
                 ></text
               >
@@ -65,9 +67,19 @@
                 >1 件 = {{ line.packQty }}{{ line.unit }}</text
               >
             </view>
-            <view role="button" class="qty-box" @click.stop>
+            <view class="qty-box" @click.stop>
               <text role="button" class="qty-btn" @click="adjustQty(line, -1)">−</text>
-              <text class="qty-val">{{ line.qty }}件</text>
+              <!-- 第四轮 B8：数量可直接输入（50 件不再点 50 次），失焦/确认时钳制 -->
+              <input
+                :key="`${line.skuId}-${line.qty}-${qtyResetNonce}`"
+                class="qty-input"
+                type="number"
+                :value="String(line.qty)"
+                :aria-label="`${line.skuName || line.skuId} 采购件数`"
+                @blur="onQtyInput(line, $event)"
+                @confirm="onQtyInput(line, $event)"
+              />
+              <text class="qty-unit">件</text>
               <text role="button" class="qty-btn" @click="adjustQty(line, 1)">+</text>
             </view>
           </view>
@@ -85,6 +97,7 @@
           label="提交采购申请"
           @click="submit"
         />
+        <text v-if="submitHint" class="hint">{{ submitHint }}</text>
       </view>
 
       <view v-else class="panel">
@@ -95,7 +108,7 @@
         <empty-state
           v-else-if="!orders.length"
           title="暂无采购单"
-          desc="提交后在这里查看审核进度"
+          hint="提交后在这里查看审核进度"
         />
         <view v-for="order in orders" :key="order.purchaseOrderId" class="card req-card">
           <view class="req-head">
@@ -126,7 +139,16 @@
                   @click.stop
                 >
                   <text role="button" class="qty-btn" @click="adjustReceivedQty(line, -1)">−</text>
-                  <text class="qty-val">{{ line.receivedQty ?? line.orderedQty }}件</text>
+                  <input
+                    :key="`${line.skuId}-${line.receivedQty ?? line.orderedQty}-${qtyResetNonce}`"
+                    class="qty-input"
+                    type="number"
+                    :value="String(line.receivedQty ?? line.orderedQty)"
+                    :aria-label="`${line.skuId} 实收件数`"
+                    @blur="onReceivedQtyInput(line, $event)"
+                    @confirm="onReceivedQtyInput(line, $event)"
+                  />
+                  <text class="qty-unit">件</text>
                   <text role="button" class="qty-btn" @click="adjustReceivedQty(line, 1)">+</text>
                 </view>
               </view>
@@ -157,6 +179,13 @@
             label="货已到仓，确认收货"
             @click="receive(order)"
           />
+          <text
+            v-if="
+              canReceiveSatellitePurchase(order.status) && satelliteReceiveHint(order.lines || [])
+            "
+            class="hint"
+            >{{ satelliteReceiveHint(order.lines || []) }}</text
+          >
         </view>
       </view>
     </view>
@@ -170,6 +199,7 @@ import { showError, showSuccess } from '@/utils/notify';
 import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
+import OfflineBar from '@/components/OfflineBar.vue';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { fmtMoney } from '@aicabinet/shared-uni/format';
 import { requestActionErrorMessage } from '@/utils/self-replenish-submit';
@@ -180,7 +210,12 @@ import {
   canSubmitSatellitePurchase,
   defaultSatelliteReceiveBatch,
   defaultSatelliteReceiveExpiry,
-  satellitePurchaseStatusLabel
+  lastPurchaseUnitCostCents,
+  parsePurchaseQtyInput,
+  satellitePurchaseStatusLabel,
+  satellitePurchaseSubmitHint,
+  satelliteReceiveHint,
+  type PurchaseHistoryOrder
 } from '@/utils/purchase-display';
 
 // 2026-12-07 修：app-underline-tabs 的 items 字段名是 key（其余 17 处页面都按 key 传），
@@ -245,7 +280,11 @@ type SupplierRow = { supplierId: string; supplierName: string };
 type SkuLine = {
   skuId: string;
   skuName: string;
+  /** 实际提交单价（分）：有上次采购价时带出上次价，否则目录成本价 */
   unitCostCents: number;
+  catalogUnitCostCents: number;
+  /** 上次采购单价（分）；null=无历史采购记录 */
+  lastPriceCents: number | null;
   basePriceCents?: number;
   imageUrl?: string;
   /** 最小计量单位（罐/瓶…） */
@@ -304,6 +343,16 @@ const canSubmit = computed(() =>
     lines: skuLines.value
   })
 );
+/** 禁用原因常驻按钮下方（缺仓库/供应商/商品时逐项指出） */
+/** 数量非法回滚时 bump，强制输入框按恢复值重渲染 */
+const qtyResetNonce = ref(0);
+const submitHint = computed(() =>
+  satellitePurchaseSubmitHint({
+    warehouseId: warehouseId.value,
+    supplierId: suppliers.value[supplierIndex.value]?.supplierId || '',
+    lines: skuLines.value
+  })
+);
 
 function onModeTab(value: string) {
   mode.value = value === 'list' ? 'list' : 'create';
@@ -312,6 +361,8 @@ function onModeTab(value: string) {
 
 function onSupplierPick(e: { detail?: { value?: string | number } }) {
   supplierIndex.value = Number(e.detail?.value || 0);
+  // B8：换供应商后上次价按新供应商重新带出
+  applyLastPrices();
 }
 
 function toggleLine(line: SkuLine) {
@@ -323,6 +374,33 @@ function adjustQty(line: SkuLine, delta: number) {
   const next = Math.max(0, line.qty + delta);
   line.qty = next;
   line.selected = next > 0;
+}
+
+/** 第四轮 B8：数量直输（失焦/键盘确认时解析钳制，非法恢复原值由 :value 回绑） */
+function onQtyInput(line: SkuLine, e: unknown) {
+  const raw = eventInput(e);
+  const parsed = parsePurchaseQtyInput(raw);
+  if (parsed == null) {
+    // 非法输入回滚必须告知（2026-12-24 体验审查）：静默恢复会让现场以为改成功
+    qtyResetNonce.value += 1;
+    showError(`数量无效，已恢复为 ${line.qty} 件`);
+    return;
+  }
+  if (parsed !== Number(raw.trim())) showError(`数量已调整为 ${parsed} 件`);
+  line.qty = parsed;
+  line.selected = parsed > 0;
+}
+
+/** 历史采购单（带出上次价用；拉取失败不阻断申请页，单价回落目录成本） */
+const purchaseHistory = ref<PurchaseHistoryOrder[]>([]);
+
+/** 按当前供应商把上次价带入各行（同供应商优先）；无历史则目录成本价 */
+function applyLastPrices() {
+  const supplierId = suppliers.value[supplierIndex.value]?.supplierId || '';
+  for (const line of skuLines.value) {
+    line.lastPriceCents = lastPurchaseUnitCostCents(purchaseHistory.value, line.skuId, supplierId);
+    line.unitCostCents = line.lastPriceCents ?? line.catalogUnitCostCents;
+  }
 }
 
 function statusClass(status: string) {
@@ -410,10 +488,12 @@ async function loadCreate() {
   createLoading.value = true;
   pageError.value = '';
   try {
-    const [wh, sup, skus] = await Promise.all([
+    const [wh, sup, skus, history] = await Promise.all([
       merchantApi.satelliteWarehouse(),
       merchantApi.satellitePurchaseSuppliers(),
-      merchantApi.satellitePurchaseSkus()
+      merchantApi.satellitePurchaseSkus(),
+      // B8 上次价数据源；失败只回落目录成本，不阻断申请页
+      merchantApi.satellitePurchaseOrders().catch(() => [])
     ]);
     if (seq !== createSeq) return;
     warehouseId.value = wh.warehouseId || '';
@@ -428,6 +508,8 @@ async function loadCreate() {
         skuId: sku.skuId,
         skuName: sku.skuName,
         unitCostCents: sku.unitCostCents,
+        catalogUnitCostCents: sku.unitCostCents,
+        lastPriceCents: null,
         basePriceCents: sku.basePriceCents || 0,
         imageUrl: thumbUrl(sku.imageUrl, 200) || undefined,
         unit: String(sku.unit || '件').trim() || '件',
@@ -436,6 +518,8 @@ async function loadCreate() {
         qty: old ? old.qty : 0
       };
     });
+    purchaseHistory.value = history || [];
+    applyLastPrices();
   } catch (e) {
     if (seq !== createSeq) return;
     pageError.value = requestActionErrorMessage(e, '加载失败');
@@ -493,6 +577,23 @@ function adjustReceivedQty(line: OrderLine, delta: number) {
   const floor = Math.max(1, line.alreadyReceived ?? 0);
   const current = Math.max(floor, Number(line.receivedQty) || line.orderedQty);
   line.receivedQty = Math.min(max, Math.max(floor, current + delta));
+}
+
+/** 第四轮 B8：实收数量直输，钳制口径与步进器一致（已收下限..采购上限） */
+function onReceivedQtyInput(line: OrderLine, e: unknown) {
+  const max = Math.max(1, line.orderedQty, line.alreadyReceived ?? 0);
+  const floor = Math.max(1, line.alreadyReceived ?? 0);
+  const raw = eventInput(e);
+  const parsed = parsePurchaseQtyInput(raw, { min: floor, max });
+  if (parsed == null) {
+    qtyResetNonce.value += 1;
+    showError(`实收数量无效，已恢复为 ${line.receivedQty ?? line.orderedQty} 件`);
+    return;
+  }
+  if (parsed !== Number(raw.trim())) {
+    showError(`实收数量须在 ${floor}–${max} 件之间，已调整为 ${parsed} 件`);
+  }
+  line.receivedQty = parsed;
 }
 
 async function receive(order: { purchaseOrderId: number; lines?: OrderLine[] }) {

@@ -361,7 +361,8 @@ public class SettlementPartialRefundService {
         if (full) {
             order.setRefundedAt(java.time.Instant.now());
         }
-        revenueSplitService.adjustSplitAfterPartialRefund(order, full);
+        // V605：责任方读订单行戳记（运营入口渠道退款前落库；续跑 finalize 同路重读）。
+        revenueSplitService.adjustSplitAfterPartialRefund(order, full, order.getRefundResponsibilityParty());
         orderRepository.save(order);
         orderSupport.replaceOrderLines(order);
         // 与 finalize 同事务落本笔 DONE 标记（CAS 幂等），杜绝「finalize 已提交但外层未标 DONE」时重复冲分账

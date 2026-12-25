@@ -7,6 +7,7 @@ import com.aicabinet.jiangyi.auth.DeviceAuthInterceptor;
 import com.aicabinet.jiangyi.client.TradeInternalClient;
 import com.aicabinet.jiangyi.normalize.DoorStateNormalizer;
 import com.aicabinet.jiangyi.normalize.RecognitionNormalizer;
+import com.aicabinet.jiangyi.outbox.DeviceEventOutboxClient;
 import com.aicabinet.jiangyi.tracker.CommandTracker;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -51,15 +52,27 @@ public class DeviceReportController {
     private final RecognitionNormalizer recognitionNormalizer;
     private final CommandTracker commandTracker;
     private final ObjectMapper objectMapper;
+    private final DeviceEventOutboxClient outboxClient;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public DeviceReportController(TradeInternalClient tradeInternalClient,
                                   RecognitionNormalizer recognitionNormalizer,
                                   CommandTracker commandTracker,
-                                  ObjectMapper objectMapper) {
+                                  ObjectMapper objectMapper,
+                                  DeviceEventOutboxClient outboxClient) {
         this.tradeInternalClient = tradeInternalClient;
         this.recognitionNormalizer = recognitionNormalizer;
         this.commandTracker = commandTracker;
         this.objectMapper = objectMapper;
+        this.outboxClient = outboxClient;
+    }
+
+    /** 存量单测构造形态：outbox 入队为 fire-and-forget，缺席时跳过（不改变回包语义）。 */
+    DeviceReportController(TradeInternalClient tradeInternalClient,
+                           RecognitionNormalizer recognitionNormalizer,
+                           CommandTracker commandTracker,
+                           ObjectMapper objectMapper) {
+        this(tradeInternalClient, recognitionNormalizer, commandTracker, objectMapper, null);
     }
 
     // ---------- §4.2.7 开锁状态 ----------
@@ -206,6 +219,11 @@ public class DeviceReportController {
             return true;
         } catch (Exception e) {
             log.error("jiangyi open-failed notify failed orderNo={}", orderNo, e);
+            // P2 durable outbox：直发失败入队 trade 重投（trade 不可达时 Redis 暂存补入队），
+            // 不再只靠 watchdog 超时重发（成因 pullFailed/reason 会丢）。回包与 tracker 语义不变。
+            if (outboxClient != null) {
+                outboxClient.enqueueOpenFailed(orderNo, reason, deviceId, pullFailed);
+            }
             return false;
         }
     }
@@ -229,7 +247,7 @@ public class DeviceReportController {
      * {@code /pokerOrder/uploadOrderCloseStatus} 拼写，且 {@code M_NAME ∈ {XY, YP, NO_NET}} 时整段跳过
      * （{@code control/lock/tool/UpDoorState:395-440}）⇒ 四种前缀拼写一律显式注册，少一种就是 catch-all 404。
      * 活体字段与 563 smali 已不一致（那边是 {@code doorStatus}，本机发 {@code lockStatus}），
-     * 故收原始 Map 全量入日志，不锁字段名。
+     * 故收原始 Map 不锁字段名，日志只记脱敏摘要（LogBodySummary）。
      *
      * <p><b>只审计、不推进会话</b>：该回执不能当「门锁卡到位」判据——16:19 那轮设备自报「开门时间过长」，
      * 4 分钟后仍回 {@code doorCloseStatus=yes}；固件 {@code UpDoorState.persistPhysicallyClosedReceipts}
@@ -242,7 +260,7 @@ public class DeviceReportController {
             "/jiangyi/api/device/pokerOrder/uploadOrderCloseStatus"})
     public Map<String, Object> uploadOrderCloseStatus(HttpServletRequest request,
                                                       @RequestBody(required = false) Map<String, Object> body) {
-        log.info("jiangyi order-close receipt (audit only) deviceId={} body={}", device(request), body);
+        log.info("jiangyi order-close receipt (audit only) deviceId={} body={}", device(request), LogBodySummary.summarize(body));
         return ok();
     }
 
@@ -268,6 +286,20 @@ public class DeviceReportController {
                                                    @RequestBody RecognitionRequest body) {
         String deviceId = device(request);
         String sessionId = body.orderNo();
+        // V611 inbox：原始报文先持久化再归一化——归一化/映射解析抛异常、映射未命中、
+        // trade 不可达时原文都已落 device_event_outbox（或 Redis 暂存补入队），
+        // trade 定时投递落留档台账；finally 里的处置留档保留（带 outcome/items 对照）。
+        // 入队 fire-and-forget 永不抛，不改变回包与结算时序。
+        if (outboxClient != null) {
+            try {
+                outboxClient.enqueueRecognitionRaw(
+                        isBlank(sessionId) ? null : sessionId, deviceId,
+                        objectMapper.writeValueAsString(body));
+            } catch (Exception e) {
+                log.warn("jiangyi recognition raw inbox persist failed deviceId={} orderNo={}",
+                        deviceId, sessionId, e);
+            }
+        }
         String outcome = OUTCOME_FORWARD_FAILED;
         List<VisionRecognitionResultDto.Item> items = List.of();
         try {
@@ -321,7 +353,9 @@ public class DeviceReportController {
                     null,
                     null,
                     items,
-                    1.0d,
+                    // 批次B置信度策略：将邑无置信信号，上报即终局（见 RecognitionNormalizer
+                    // VENDOR_FINAL_CONFIDENCE 的策略说明与补偿控制清单），非实测满分。
+                    RecognitionNormalizer.VENDOR_FINAL_CONFIDENCE,
                     false,
                     RecognitionNormalizer.modelVersion(tradeInternalClient.device(deviceId)
                             .map(TradeInternalClient.JiangyiDeviceView::modelName).orElse(null)),
@@ -360,6 +394,12 @@ public class DeviceReportController {
                 // trade 恢复后自动收口；设备侧已回 200 不重报属既有取舍（防重试风暴，注释留痕）。
                 log.warn("jiangyi edge-results forward incomplete, CLOSE watchdog retained deviceId={} sessionId={}",
                         deviceId, sessionId);
+                // P2 durable outbox：未受理的识别结果入队 trade 重投（TOO_EARLY/异常均覆盖；
+                // trade 不可达时 Redis 暂存补入队），赶在 300s watchdog 转 DISPUTED 前送达。
+                // 设备回包不变（仍 200），CLOSE watchdog 保留作最后兜底。
+                if (outboxClient != null) {
+                    outboxClient.enqueueRecognition(result);
+                }
             }
             return ok();
         } finally {
@@ -469,7 +509,7 @@ public class DeviceReportController {
     @PostMapping("/jiangyi/api/operationMode/sync")
     public Map<String, Object> operationModeSync(HttpServletRequest request,
                                                  @RequestBody(required = false) Map<String, Object> body) {
-        log.info("jiangyi operationMode sync deviceId={} body={}", device(request), body);
+        log.info("jiangyi operationMode sync deviceId={} body={}", device(request), LogBodySummary.summarize(body));
         return ok();
     }
 
@@ -523,7 +563,7 @@ public class DeviceReportController {
     @PostMapping("/jiangyi/api/order/uploadFaultOrder")
     public Map<String, Object> uploadFaultOrder(HttpServletRequest request,
                                                 @RequestBody FaultOrderRequest body) {
-        log.warn("jiangyi fault order deviceId={} body={}", device(request), body);
+        log.warn("jiangyi fault order deviceId={} body={}", device(request), LogBodySummary.summarize(body));
         try {
             tradeInternalClient.deviceFaultOrder(device(request), identifier(request),
                     body.orderNo(), body.errorCode(), body.errorMsg());
@@ -683,7 +723,12 @@ public class DeviceReportController {
                              String bigModel, String BigModel) {}
     record DoubleDoorRequest(String orderNo, String doorPosition) {}
     record FaultOrderRequest(String orderNo, String errorCode, String errorMsg) {}
-    /** §4.2.15 字段照抄文档（signalStrength M 必报 0-4，String 型）。 */
+    /**
+     * §4.2.15 字段照抄文档（signalStrength M 必报 0-4，String 型）。
+     * 🔴 无电源/电池字段（2026-12-24 核对 V16 文档与 DTO）：市电断供/低电量厂商不报，
+     * 电源感知只能靠运营手动停售，见 docs/ops/power-outage-runbook.md；
+     * 厂商补字段后在此加可选字段并转发 trade（DevicePowerService 已备接入点）。
+     */
     record DeviceSimInfoRequest(String simNum, String temperature, String signalStrength,
                                 String location, String isMove) {}
     /** §4.2.16 门磁：doorState/lockState ∈ open|close（文档 String 型）。 */

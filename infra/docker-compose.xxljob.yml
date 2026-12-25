@@ -3,12 +3,16 @@
 #     --profile apps up -d --build
 # 默认端口 18090，避免与 trade-service 宿主机 18080 冲突。
 # trade-service 需 XXL_JOB_ENABLED=true（compose apps 默认已开）。
+# ⚠️ 本文件弱默认仅供本地：生产必须叠加 docker-compose.production.yml（XXL 两密钥已改 :? fail-loud），
+# 且 trade 严格 profile 启动校验会拒绝开发默认 accessToken。PARAMS 传参是 xxl-job-admin 官方镜像
+# 唯一配置入口，密钥会出现在容器进程参数里——靠宿主机权限与强口令兜底，勿把 admin 端口暴露公网。
 services:
   xxl-job-mysql:
     stop_grace_period: 60s
     # 生产叠加层的调度库：宿主重启后必须自己回来，否则调度中心一起躺
     restart: unless-stopped
-    image: mysql:8.0
+    # digest 与 docker-compose.full.yml 同钉（仓内已验证值）；升级 mysql 时两处同步改
+    image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     environment:
       MYSQL_ROOT_PASSWORD: ${XXL_JOB_MYSQL_PASSWORD:-xxljob}

@@ -14,6 +14,8 @@ import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.mapper.WarehouseMapper;
 import com.aicabinet.trade.mapper.WarehouseMovementMapper;
 import com.aicabinet.trade.mapper.WarehouseTransferLineMapper;
+import com.aicabinet.trade.domain.WarehouseTransferInTransit;
+import com.aicabinet.trade.mapper.WarehouseTransferInTransitMapper;
 import com.aicabinet.trade.mapper.WarehouseTransferOrderMapper;
 import com.aicabinet.trade.util.BizIds;
 import org.springframework.context.annotation.Lazy;
@@ -45,8 +47,16 @@ public class WarehouseTransferService {
     private final InventoryWriteOffMapper writeOffMapper;
     /** 货值口径与报损链路一致：SKU 当前进价（purchase_cost_cents）× 损耗量。 */
     private final SkuCatalogMapper skuCatalogMapper;
+    /** V617 C10 在途资产账；旧构造（单测）为 null 时跳过账面镜像，行字段仍是真值。 */
+    private final WarehouseTransferInTransitMapper inTransitMapper;
+    /** V617 C10 超时异常卡；旧构造为 null 时扫描只计数不落卡。 */
+    private final OpsExceptionService opsExceptionService;
     private final WarehouseTransferService self;
 
+    /** 在途超时时限：发运后 72h 未结清落异常卡。 */
+    static final java.time.Duration IN_TRANSIT_DUE = java.time.Duration.ofHours(72); 
+
+    @org.springframework.beans.factory.annotation.Autowired
     public WarehouseTransferService(WarehouseTransferOrderMapper orderMapper,
                                     WarehouseTransferLineMapper lineMapper,
                                     WarehouseMapper warehouseMapper,
@@ -57,6 +67,8 @@ public class WarehouseTransferService {
                                     WarehouseMovementMapper movementMapper,
                                     InventoryWriteOffMapper writeOffMapper,
                                     SkuCatalogMapper skuCatalogMapper,
+                                    WarehouseTransferInTransitMapper inTransitMapper,
+                                    OpsExceptionService opsExceptionService,
                                     @Lazy WarehouseTransferService self) {
         this.orderMapper = orderMapper;
         this.lineMapper = lineMapper;
@@ -68,7 +80,26 @@ public class WarehouseTransferService {
         this.movementMapper = movementMapper;
         this.writeOffMapper = writeOffMapper;
         this.skuCatalogMapper = skuCatalogMapper;
+        this.inTransitMapper = inTransitMapper;
+        this.opsExceptionService = opsExceptionService;
         this.self = self;
+    }
+
+    /** 兼容存量单测构造（无在途账/异常卡依赖）。 */
+    public WarehouseTransferService(WarehouseTransferOrderMapper orderMapper,
+                                    WarehouseTransferLineMapper lineMapper,
+                                    WarehouseMapper warehouseMapper,
+                                    WarehouseService warehouseService,
+                                    PermissionService permissionService,
+                                    AdminAuditService auditService,
+                                    DistributedLockService distributedLockService,
+                                    WarehouseMovementMapper movementMapper,
+                                    InventoryWriteOffMapper writeOffMapper,
+                                    SkuCatalogMapper skuCatalogMapper,
+                                    @Lazy WarehouseTransferService self) {
+        this(orderMapper, lineMapper, warehouseMapper, warehouseService, permissionService,
+                auditService, distributedLockService, movementMapper, writeOffMapper,
+                skuCatalogMapper, null, null, self);
     }
 
     @Transactional(readOnly = true)
@@ -166,8 +197,29 @@ public class WarehouseTransferService {
                     new WarehouseService.LotSpec(line.getSkuId(), line.getBatchNo(), null, line.getExpiryDate()),
                     -line.getQuantity(), line.getFromBinId(), operatorId, "TRANSFER_OUT", String.valueOf(transferId)));
         }
+        // C10 在途资产账：调出仓已扣减，货物占用转入在途账直至收货/损耗/退回结清
+        Instant shippedAt = Instant.now();
+        if (inTransitMapper != null) {
+            for (WarehouseTransferLine line : lines) {
+                WarehouseTransferInTransit transit = new WarehouseTransferInTransit();
+                transit.setTransferId(transferId);
+                transit.setLineId(line.getLineId());
+                transit.setFromWarehouseId(order.getFromWarehouseId());
+                transit.setToWarehouseId(order.getToWarehouseId());
+                transit.setSkuId(line.getSkuId());
+                transit.setBatchNo(line.getBatchNo());
+                transit.setExpiryDate(line.getExpiryDate());
+                transit.setShippedQty(line.getQuantity());
+                transit.setStatus("IN_TRANSIT");
+                transit.setShippedAt(shippedAt);
+                transit.setDueAt(shippedAt.plus(IN_TRANSIT_DUE));
+                transit.setCreatedAt(shippedAt);
+                transit.setUpdatedAt(shippedAt);
+                inTransitMapper.insert(transit);
+            }
+        }
         order.setStatus("SHIPPED");
-        order.setShippedAt(Instant.now());
+        order.setShippedAt(shippedAt);
         order.setUpdatedAt(Instant.now());
         orderMapper.updateById(order);
         auditService.appendLog(operatorId, "WH_TRANSFER_SHIP", TRANSFER, order.getTransferNo(), null);
@@ -182,8 +234,8 @@ public class WarehouseTransferService {
     /**
      * V314：收货并登记在途损耗。
      *
-     * @param command 各行实收/损耗登记；<b>null 或行缺项 = 该行视为全部到齐</b>
-     *                （向后兼容旧的「只点收货」流程，不强制登记）
+     * @param command 各行实收/损耗登记；<b>必须逐行确认</b>（2026-12-24 拍板：
+     *                缺行/null 一律 400，前端可一键全填实收=发运量）
      */
     @Transactional
     public WarehouseTransferDto receive(Long operatorId, Long transferId, ReceiveCommand command) {
@@ -193,8 +245,8 @@ public class WarehouseTransferService {
 
     private WarehouseTransferDto doReceive(Long operatorId, Long transferId, ReceiveCommand command) {
         WarehouseTransferOrder order = requireOrderForUpdate(transferId);
-        if (!"SHIPPED".equals(order.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "仅已发运可收货");
+        if (!"SHIPPED".equals(order.getStatus()) && !"PARTIALLY_RECEIVED".equals(order.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "仅已发运/部分收货可收货");
         }
         // 运营登记的实收/ 损耗：key = lineId → 值。缺省的行按「全部到齐」处理。
         var reported = command == null || command.lines() == null
@@ -212,16 +264,25 @@ public class WarehouseTransferService {
                         "收货登记包含不属于本调拨单的行：lineId=" + reportedLineId);
             }
         }
+        if (!reported.keySet().containsAll(knownLineIds)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "WH_TRANSFER_RECEIVE_LINES_REQUIRED: 收货必须逐行确认实收数量，缺 "
+                            + (knownLineIds.size() - reported.size()) + " 行未登记");
+        }
+        boolean allSettled = true;
         for (WarehouseTransferLine line : lineMapper.findByTransferId(transferId)) {
             ReceiveLine r = reported.get(line.getLineId());
-            // 校验 + 归一化（算术护栏在 TransferLossValidator，可单测）
-            TransferLossValidator.Result res = TransferLossValidator.validate(
-                    line.getQuantity(),
+            // C10 部分收货：登记量是「本次」增量，剩余在途 = 发运 - 累计实收/损耗/退回。
+            // 本次未收齐时差额继续留在途账，单据 PARTIALLY_RECEIVED，可再次收货/退回。
+            int remaining = line.getQuantity() - line.getReceivedQty()
+                    - line.getLossQty() - line.getReturnedQty();
+            TransferLossValidator.PartialResult res = TransferLossValidator.validatePartial(
+                    remaining,
                     r == null ? null : r.receivedQty(),
                     r == null ? null : r.lossQty(),
+                    r == null ? null : r.returnedQty(),
                     r == null ? null : r.lossReason());
             int received = res.received();
-
             if (received > 0) {
                 Long toBinId = r == null ? null : r.toBinId();
                 warehouseService.requireBin(order.getToWarehouseId(), toBinId);
@@ -231,20 +292,44 @@ public class WarehouseTransferService {
                         received, toBinId, operatorId, "TRANSFER_IN", String.valueOf(transferId)));
                 line.setToBinId(toBinId);
             }
-            line.setReceivedQty(received);
-            line.setLossQty(res.loss());
-            line.setLossReason(res.lossReason());
-            line.setLossNote(r == null ? null : blankToNull(r.lossNote()));
+            if (res.returned() > 0) {
+                // 退回：入回调出仓原货位（fromBinId），在途占用同步解除
+                warehouseService.requireBin(order.getFromWarehouseId(), line.getFromBinId());
+                warehouseService.binStockChange(new WarehouseService.BinStockChangeCommand(
+                        order.getFromWarehouseId(),
+                        new WarehouseService.LotSpec(line.getSkuId(), line.getBatchNo(), null, line.getExpiryDate()),
+                        res.returned(), line.getFromBinId(), operatorId,
+                        "TRANSFER_RETURN_IN", String.valueOf(transferId)));
+            }
+            line.setReceivedQty(line.getReceivedQty() + received);
+            line.setLossQty(line.getLossQty() + res.loss());
+            line.setReturnedQty(line.getReturnedQty() + res.returned());
+            if (res.lossReason() != null) {
+                line.setLossReason(res.lossReason());
+            }
+            if (r != null && blankToNull(r.lossNote()) != null) {
+                line.setLossNote(blankToNull(r.lossNote()));
+            }
             lineMapper.updateById(line);
+            syncInTransitLedger(order, line, res.remainingAfter());
             if (res.loss() > 0) {
-                recordTransferLoss(order, line, res, operatorId);
+                recordTransferLoss(order, line,
+                        new TransferLossValidator.Result(received, res.loss(), res.lossReason()),
+                        operatorId);
+            }
+            if (res.remainingAfter() > 0) {
+                allSettled = false;
             }
         }
-        order.setStatus("RECEIVED");
-        order.setReceivedAt(Instant.now());
+        order.setStatus(allSettled ? "RECEIVED" : "PARTIALLY_RECEIVED");
+        if (allSettled) {
+            order.setReceivedAt(Instant.now());
+        }
         order.setUpdatedAt(Instant.now());
         orderMapper.updateById(order);
-        auditService.appendLog(operatorId, "WH_TRANSFER_RECEIVE", TRANSFER, order.getTransferNo(), null);
+        auditService.appendLog(operatorId,
+                allSettled ? "WH_TRANSFER_RECEIVE" : "WH_TRANSFER_PARTIAL_RECEIVE",
+                TRANSFER, order.getTransferNo(), null);
         return toDto(order);
     }
 
@@ -330,9 +415,91 @@ public class WarehouseTransferService {
         return "OTHER";
     }
 
-    /** V314 单行收货登记。 */
+    /** V314 单行收货登记；C10 起数量为本次增量，returnedQty=本次退回调出仓量。 */
     public record ReceiveLine(Long lineId, Integer receivedQty, Integer lossQty,
-                              String lossReason, String lossNote, Long toBinId) {}
+                              String lossReason, String lossNote, Long toBinId,
+                              Integer returnedQty) {
+        public ReceiveLine(Long lineId, Integer receivedQty, Integer lossQty,
+                           String lossReason, String lossNote, Long toBinId) {
+            this(lineId, receivedQty, lossQty, lossReason, lossNote, toBinId, null);
+        }
+    }
+
+    /** 在途账镜像同步（行字段为真值，账表供资产占用查询/超时扫描）。 */
+    private void syncInTransitLedger(WarehouseTransferOrder order, WarehouseTransferLine line,
+                                     int remainingAfter) {
+        if (inTransitMapper == null) {
+            return;
+        }
+        Instant now = Instant.now();
+        WarehouseTransferInTransit transit = inTransitMapper.findByLineId(line.getLineId())
+                .orElseGet(() -> {
+                    // 存量 SHIPPED 单在 V617 前发运、无账行：收货时补建（迁移亦回填，双保险）
+                    WarehouseTransferInTransit created = new WarehouseTransferInTransit();
+                    created.setTransferId(order.getTransferId());
+                    created.setLineId(line.getLineId());
+                    created.setFromWarehouseId(order.getFromWarehouseId());
+                    created.setToWarehouseId(order.getToWarehouseId());
+                    created.setSkuId(line.getSkuId());
+                    created.setBatchNo(line.getBatchNo());
+                    created.setExpiryDate(line.getExpiryDate());
+                    created.setShippedQty(line.getQuantity());
+                    created.setShippedAt(order.getShippedAt() == null ? now : order.getShippedAt());
+                    created.setDueAt(created.getShippedAt().plus(IN_TRANSIT_DUE));
+                    created.setCreatedAt(now);
+                    return created;
+                });
+        transit.setReceivedQty(line.getReceivedQty());
+        transit.setLossQty(line.getLossQty());
+        transit.setReturnedQty(line.getReturnedQty());
+        transit.setStatus(remainingAfter > 0 ? "PARTIALLY_RECEIVED"
+                : (line.getReceivedQty() > 0 ? "RECEIVED" : "CLOSED"));
+        transit.setLastReceivedAt(now);
+        transit.setUpdatedAt(now);
+        if (transit.getTransitId() == null) {
+            inTransitMapper.insert(transit);
+        } else {
+            inTransitMapper.updateById(transit);
+        }
+    }
+
+    /**
+     * C10 在途超时扫描：发运超 72h 仍有在途量的调拨单落异常卡（按单去重），
+     * 返回本次命中的在途行数。由 WarehouseTransferInTransitScheduler 周期调用。
+     */
+    @Transactional
+    public int scanOverdueInTransit() {
+        if (inTransitMapper == null) {
+            return 0;
+        }
+        Instant now = Instant.now();
+        List<WarehouseTransferInTransit> overdue = inTransitMapper.findOverdue(now, 200);
+        java.util.Map<Long, List<WarehouseTransferInTransit>> byTransfer = overdue.stream()
+                .filter(t -> t.inTransitQty() > 0)
+                .collect(java.util.stream.Collectors.groupingBy(
+                        WarehouseTransferInTransit::getTransferId));
+        int hit = 0;
+        for (var entry : byTransfer.entrySet()) {
+            hit += entry.getValue().size();
+            if (opsExceptionService != null) {
+                int qty = entry.getValue().stream()
+                        .mapToInt(WarehouseTransferInTransit::inTransitQty).sum();
+                opsExceptionService.report("TRANSFER_IN_TRANSIT_OVERDUE", "HIGH",
+                        new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
+                        "transfer:" + entry.getKey(),
+                        "调拨在途超时未收货（超72h）",
+                        "transferId=" + entry.getKey() + " 在途量=" + qty
+                                + " 明细行=" + entry.getValue().size()
+                                + "，请核实收货/退回/损耗登记");
+            }
+            for (WarehouseTransferInTransit t : entry.getValue()) {
+                t.setOverdueAlertedAt(now);
+                t.setUpdatedAt(now);
+                inTransitMapper.updateById(t);
+            }
+        }
+        return hit;
+    }
 
     @Transactional
     public WarehouseTransferDto cancel(Long operatorId, Long transferId) {
@@ -391,7 +558,10 @@ public class WarehouseTransferService {
                 .map(l -> new WarehouseTransferDto.WarehouseTransferLineDto(
                         l.getLineId(), l.getSkuId(), l.getBatchNo(), l.getExpiryDate(), l.getQuantity(),
                         l.getFromBinId(), l.getToBinId(),
-                        l.getReceivedQty(), l.getLossQty(), l.getLossReason(), l.getLossNote()))
+                        l.getReceivedQty(), l.getLossQty(), l.getLossReason(), l.getLossNote(),
+                        l.getReturnedQty(),
+                        Math.max(0, l.getQuantity() - l.getReceivedQty() - l.getLossQty()
+                                - l.getReturnedQty())))
                 .toList();
         return new WarehouseTransferDto(
                 order.getTransferId(), order.getTransferNo(),

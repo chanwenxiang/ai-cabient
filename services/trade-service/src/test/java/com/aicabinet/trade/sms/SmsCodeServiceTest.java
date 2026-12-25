@@ -64,11 +64,15 @@ class SmsCodeServiceTest {
         lenient().when(bucket.isExists()).thenReturn(false);
     }
 
+    private static final String SALT = "0123456789abcdef0123456789abcdef";
+
     private SmsVerificationCode entry(Instant expiresAt) {
         SmsVerificationCode e = new SmsVerificationCode();
         e.setId(1L);
         e.setPhoneNumber(PHONE);
-        e.setCode(CODE);
+        // V623：库里只有盐+哈希，测试行也按落库形态构造
+        e.setCodeSalt(SALT);
+        e.setCodeHash(service.hashCode(SALT, PHONE, CODE));
         e.setExpiresAt(expiresAt);
         return e;
     }
@@ -137,5 +141,56 @@ class SmsCodeServiceTest {
         verify(codeRepository).save(e);
         assertTrue(e.getUsedAt() != null, "第 5 次错码应把当前码烧掉");
         verify(failCounter).delete();
+    }
+
+    @Test
+    @DisplayName("V623：发码落库只有盐+哈希，明文码不进库；同码不同盐哈希不同")
+    void sendCode_persistsSaltedHashNotPlaintext() {
+        service.sendCode(PHONE);
+
+        org.mockito.ArgumentCaptor<SmsVerificationCode> captor =
+                org.mockito.ArgumentCaptor.forClass(SmsVerificationCode.class);
+        verify(codeRepository).save(captor.capture());
+        SmsVerificationCode row = captor.getValue();
+        assertTrue(row.getCodeSalt() != null && row.getCodeSalt().matches("[0-9a-f]{32}"),
+                "盐应为 16 字节 hex，实际=" + row.getCodeSalt());
+        assertTrue(row.getCodeHash() != null && row.getCodeHash().matches("[0-9a-f]{64}"),
+                "哈希应为 HMAC-SHA256 hex，实际=" + row.getCodeHash());
+        // 发给用户的明文码只能经 sender 出去，库行里不得出现
+        org.mockito.ArgumentCaptor<String> sentCode = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(smsSender).send(eq(PHONE), sentCode.capture());
+        assertFalse(row.getCodeHash().contains(sentCode.getValue()));
+        assertTrue(service.hashCode(row.getCodeSalt(), PHONE, sentCode.getValue())
+                .equals(row.getCodeHash()), "落库哈希须能由盐+手机号+明文码复算");
+        assertFalse(service.hashCode(SALT, PHONE, CODE)
+                .equals(service.hashCode("fedcba9876543210fedcba9876543210", PHONE, CODE)),
+                "同码不同盐哈希必须不同");
+    }
+
+    @Test
+    @DisplayName("V623：无盐/哈希的存量明文行（迁移前）校验一律失败，不回退明文比对")
+    void verify_legacyRowWithoutHash_fails() {
+        SmsVerificationCode legacy = new SmsVerificationCode();
+        legacy.setId(2L);
+        legacy.setPhoneNumber(PHONE);
+        legacy.setExpiresAt(Instant.now().plusSeconds(60));
+        when(codeRepository.findTopByPhoneNumberAndUsedAtIsNullOrderByCreatedAtDesc(PHONE))
+                .thenReturn(Optional.of(legacy));
+        when(failCounter.incrementAndGet()).thenReturn(1L);
+
+        assertFalse(service.verifyCode(PHONE, CODE));
+        verify(codeRepository, never()).markUsedIfUnused(any());
+    }
+
+    @Test
+    @DisplayName("V623：非 mock 时 latestActiveCode 不再回明文码（库里没有）")
+    void latestActiveCode_nonMock_returnsNullCode() {
+        when(codeRepository.findTopByPhoneNumberAndUsedAtIsNullOrderByCreatedAtDesc(PHONE))
+                .thenReturn(Optional.of(entry(Instant.now().plusSeconds(60))));
+
+        Optional<SmsCodeService.SmsCodeSnapshot> snapshot = service.latestActiveCode(PHONE);
+
+        assertTrue(snapshot.isPresent());
+        assertTrue(snapshot.get().code() == null, "明文码不落库后不得再读回");
     }
 }

@@ -63,6 +63,19 @@ export function evaluateReadAnchor(
  * 同一套「等长空格、行号不漂移」的思路，但**不剥字符串**：键出现在字符串字面量里
  * （如 @Value / map.put("…")）是真实消费者，剥掉会造成反假绿。
  */
+/**
+ * 把迁移 SQL 里的 ('key', 'value', ... 字面量种子元组并入 target（后写的覆盖先写的同键默认值）。
+ * 每次调用用局部正则（不带跨调用 lastIndex 状态），供 V562 基线与 V563+ 增量迁移依次合并。
+ */
+export function mergeSeedSqlInto(target, sql) {
+  const re = /^\s*\('([a-z0-9_.]+)',\s*'([^']*)',/gm;
+  let m;
+  while ((m = re.exec(sql || '')) !== null) {
+    target.set(m[1], m[2]);
+  }
+  return target;
+}
+
 export function maskCommentsOnly(src) {
   const out = src.split('');
   const blank = (from, to) => {

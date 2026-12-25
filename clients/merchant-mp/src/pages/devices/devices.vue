@@ -3,6 +3,7 @@
     <view class="nav-place" :style="navPlaceStyle">
       <app-nav-bar title="柜机" home-url="/pages/home/home" />
     </view>
+    <OfflineBar />
     <!-- 2026-12-14：首屏原先是「操作条 + 页签 + 搜索」三层（约 180px），一屏只剩一张卡。
          现把「扫码到柜 / 补货任务」并进搜索行：搜索框 flex:1，两个 88rpx 热区按钮贴右，
          少一整条白条，且滑动时（.filters 吸顶）两个主操作仍然常驻。 -->
@@ -188,7 +189,9 @@
 <script setup lang="ts">
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
 import { showError, showSuccess } from '@/utils/notify';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import OfflineBar from '@/components/OfflineBar.vue';
+import { readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import { softFallback } from '@/utils/soft-fallback';
@@ -230,8 +233,20 @@ let loadSeq = 0;
 // /api/v2/merchant/devices 实际返回 MerchantDeviceDto（含 oosSkuCount/lifecycleStatus 等），
 // 此前错标为 DeviceInfo(=AdminDeviceDto)，导致 stockSummary() 等读取被 vue-tsc 判为「无公共属性」
 const devices = ref<(MerchantDeviceInfo & { online?: boolean })[]>([]);
-const keyword = ref('');
-const filter = ref<'all' | 'online' | 'offline' | 'locked'>('all');
+// 筛选记忆（2026-12-24 推广 filter-memory）：巡柜切走再回来不重置状态/关键词
+const DEVICES_FILTER_KEY = 'merchant_devices_filter';
+const savedDeviceFilter = readFilterMemory<{ filter: string; keyword: string }>(DEVICES_FILTER_KEY);
+const keyword = ref(savedDeviceFilter.keyword || '');
+const filter = ref<'all' | 'online' | 'offline' | 'locked'>(
+  (['all', 'online', 'offline', 'locked'] as const).includes(
+    savedDeviceFilter.filter as 'all' | 'online' | 'offline' | 'locked'
+  )
+    ? (savedDeviceFilter.filter as 'all' | 'online' | 'offline' | 'locked')
+    : 'all'
+);
+watch([filter, keyword], () => {
+  writeFilterMemory(DEVICES_FILTER_KEY, { filter: filter.value, keyword: keyword.value });
+});
 const preferredId = ref('');
 const filters = [
   { label: '全部', value: 'all' as const },

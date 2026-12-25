@@ -29,38 +29,78 @@
         ref="inputRef"
         v-model="keyword"
         aria-label="搜索页面"
-        placeholder="输入页面名称、分组或关键词…"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls="global-search-results"
+        :aria-activedescendant="activeDescendantId"
+        placeholder="输入页面名称、分组或关键词…（↑↓ 选择，Enter 打开）"
         :prefix-icon="Search"
         clearable
-        @keydown.enter="pickFirst"
+        @keydown.enter.prevent="pickActive"
+        @keydown.down.prevent="moveActive(1)"
+        @keydown.up.prevent="moveActive(-1)"
         @keydown.esc.prevent="closePalette"
       />
-      <div class="result-list" aria-label="搜索结果">
-        <div v-if="results.length" class="result-section">页面</div>
+      <div id="global-search-results" class="result-list" role="listbox" aria-label="搜索结果">
+        <div v-if="!keyword && recentItems.length" class="result-section">最近访问</div>
         <button
-          v-for="item in results"
-          :key="item.path"
+          v-for="(item, idx) in keyword ? [] : recentItems"
+          :id="`global-search-option-${idx}`"
+          :key="'recent-' + item.path"
           type="button"
+          role="option"
+          :aria-selected="activeIndex === idx"
           class="result-item"
+          :class="{ 'is-active': activeIndex === idx }"
+          @mouseenter="activeIndex = idx"
           @click="go(item.path)"
         >
           <span class="result-title">{{ item.title }}</span>
           <span class="result-meta">{{ item.group }}</span>
         </button>
+        <div v-if="keyword && results.length" class="result-section">页面</div>
+        <button
+          v-for="(item, idx) in keyword ? results : []"
+          :id="`global-search-option-${idx}`"
+          :key="item.path"
+          type="button"
+          role="option"
+          :aria-selected="activeIndex === idx"
+          class="result-item"
+          :class="{ 'is-active': activeIndex === idx }"
+          @mouseenter="activeIndex = idx"
+          @click="go(item.path)"
+        >
+          <span class="result-title">
+            <template v-for="(part, pi) in highlightParts(item.title)" :key="pi">
+              <mark v-if="part.hit" class="result-mark">{{ part.text }}</mark>
+              <template v-else>{{ part.text }}</template>
+            </template>
+          </span>
+          <span class="result-meta">{{ item.group }}</span>
+        </button>
         <div v-if="recordResults.length" class="result-section">记录</div>
         <button
-          v-for="hit in recordResults"
+          v-for="(hit, idx) in recordResults"
+          :id="`global-search-option-${results.length + idx}`"
           :key="hit.type + hit.title"
           type="button"
+          role="option"
+          :aria-selected="activeIndex === results.length + idx"
           class="result-item"
+          :class="{ 'is-active': activeIndex === results.length + idx }"
+          @mouseenter="activeIndex = results.length + idx"
           @click="goRecord(hit)"
         >
           <span class="result-title">{{ hit.title }}</span>
           <span class="result-meta">{{ hit.meta }}</span>
         </button>
+        <div v-if="keyword && recordSearchFailed" class="hint" role="status">
+          部分记录搜索失败，结果可能不全，请稍后重试或到对应页面查询。
+        </div>
         <el-empty
-          v-if="keyword && !results.length && !recordResults.length"
-          description="无匹配结果"
+          v-if="keyword && !results.length && !recordResults.length && !recordSearching"
+          :description="recordSearchFailed ? '无匹配结果（且部分记录搜索失败）' : '无匹配结果'"
           :image-size="64"
         />
         <div v-if="!keyword" class="hint">可搜索：设备、订单、争议、对账、个人中心等</div>
@@ -105,9 +145,74 @@ const results = computed(() =>
   searchNavItems(keyword.value, (item) => auth.canAccessNav(item)).slice(0, 12)
 );
 
+/** 方向键高亮（审查 §三.6）：页面结果在前、记录结果在后，空关键词时为最近访问 */
+const activeIndex = ref(0);
+const recordSearching = ref(false);
+const recordSearchFailed = ref(false);
+// localStorage 键，不是权限码（用点号避免与权限码形状混淆）
+const RECENT_KEY = 'admin.globalSearch.recent';
+const recentPaths = ref<string[]>(loadRecentPaths());
+
+function loadRecentPaths(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    return Array.isArray(raw) ? raw.filter((p) => typeof p === 'string').slice(0, 6) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberRecent(path: string) {
+  recentPaths.value = [path, ...recentPaths.value.filter((p) => p !== path)].slice(0, 6);
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(recentPaths.value));
+  } catch {
+    // 本地存储不可用时仅保留内存态
+  }
+}
+
+const recentItems = computed(() => {
+  const accessible = searchNavItems('', (item) => auth.canAccessNav(item));
+  return recentPaths.value
+    .map((path) => accessible.find((i) => i.path === path))
+    .filter((item): item is NonNullable<typeof item> => !!item);
+});
+
+const flatCount = computed(() =>
+  keyword.value ? results.value.length + recordResults.value.length : recentItems.value.length
+);
+const activeDescendantId = computed(() =>
+  flatCount.value
+    ? `global-search-option-${Math.min(activeIndex.value, flatCount.value - 1)}`
+    : undefined
+);
+
+function moveActive(delta: number) {
+  if (!flatCount.value) return;
+  activeIndex.value = (activeIndex.value + delta + flatCount.value) % flatCount.value;
+  nextTick(() => {
+    document
+      .getElementById(`global-search-option-${activeIndex.value}`)
+      ?.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function highlightParts(title: string): { text: string; hit: boolean }[] {
+  const q = keyword.value.trim().toLowerCase();
+  if (!q) return [{ text: title, hit: false }];
+  const idx = title.toLowerCase().indexOf(q);
+  if (idx < 0) return [{ text: title, hit: false }];
+  return [
+    { text: title.slice(0, idx), hit: false },
+    { text: title.slice(idx, idx + q.length), hit: true },
+    { text: title.slice(idx + q.length), hit: false }
+  ].filter((part) => part.text);
+}
+
 function openPalette() {
   if (Date.now() < suppressOpenUntil) return;
   if (open.value) return;
+  activeIndex.value = 0;
   open.value = true;
 }
 
@@ -117,6 +222,7 @@ function closePalette() {
 }
 
 function go(path: string) {
+  rememberRecent(path);
   suppressOpenUntil = Date.now() + 250;
   open.value = false;
   keyword.value = '';
@@ -162,6 +268,8 @@ async function searchRecords(q: string) {
       })
       .catch((err) => {
         adminDevWarn('[admin] 全局搜索单路失败', err);
+        // 失败不再静默装无结果（审查 §三.6）：面板明示结果可能不全
+        if (seq === searchSeq) recordSearchFailed.value = true;
       });
     // 单路超时不拖垮整次搜索；慢接口被丢弃。
     // 🔴 定时器此前从不清理：每次搜索 5 路各留一个 8s 定时器。
@@ -262,18 +370,33 @@ async function searchRecords(q: string) {
 
 watch(keyword, (k) => {
   if (searchTimer) clearTimeout(searchTimer);
+  activeIndex.value = 0;
+  recordSearchFailed.value = false;
   const q = (k || '').trim();
   if (!q) {
     searchSeq += 1;
     recordResults.value = [];
+    recordSearching.value = false;
     return;
   }
-  searchTimer = setTimeout(() => void searchRecords(q), 250);
+  recordSearching.value = true;
+  searchTimer = setTimeout(() => {
+    void searchRecords(q).finally(() => {
+      recordSearching.value = false;
+    });
+  }, 250);
 });
 
-function pickFirst() {
-  if (results.value[0]) go(results.value[0].path);
-  else if (recordResults.value[0]) goRecord(recordResults.value[0]);
+function pickActive() {
+  if (!keyword.value) {
+    const item = recentItems.value[activeIndex.value] || recentItems.value[0];
+    if (item) go(item.path);
+    return;
+  }
+  const idx = Math.min(activeIndex.value, Math.max(flatCount.value - 1, 0));
+  if (idx < results.value.length) go(results.value[idx].path);
+  else if (recordResults.value[idx - results.value.length])
+    goRecord(recordResults.value[idx - results.value.length]);
 }
 
 function focusInput() {
@@ -378,8 +501,16 @@ onUnmounted(() => {
   border: 1px solid var(--layout-border);
   margin-bottom: var(--space-2);
 }
-.result-item:hover {
+.result-item:hover,
+.result-item.is-active {
   background: var(--layout-hover);
+  border-color: var(--el-color-primary);
+}
+.result-mark {
+  background: color-mix(in srgb, var(--el-color-primary) 22%, transparent);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
 }
 .result-item:focus-visible {
   outline: none;

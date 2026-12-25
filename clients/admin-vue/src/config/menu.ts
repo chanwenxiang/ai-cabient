@@ -64,17 +64,19 @@ const BASE_NAV: NavItem[] = [
   },
   {
     path: '/reports',
-    title: '设备报表',
+    // 命名去重（审查 §三.1）：与设备运维/档案/可用率区分，本页是营收报表
+    title: '柜机营收报表',
     group: '概览',
     perm: 'ops:report:device',
-    keywords: ['报表', 'report', '设备营收']
+    keywords: ['设备报表', '报表', 'report', '设备营收', '柜机营收']
   },
   {
     path: '/finance',
-    title: '财务毛利',
+    // 命名去重：本页是经营分析（概览组），与「财务结算」组（账单/提现/对账）区分
+    title: '经营毛利分析',
     group: '概览',
     perm: 'ops:finance:view',
-    keywords: ['财务', '毛利', '成本', 'finance']
+    keywords: ['财务毛利', '财务', '毛利', '成本', '利润', 'finance']
   },
   {
     path: '/sales-reports',
@@ -85,10 +87,11 @@ const BASE_NAV: NavItem[] = [
   },
   {
     path: '/stock-health',
-    title: '库存健康',
+    // 命名去重：本页看柜机侧缺货/临期预警，与仓储组「仓库存与盘点」（台账）区分
+    title: '柜机库存预警',
     group: '概览',
     perm: 'ops:stock-health:list',
-    keywords: ['缺货', '断货', '临期', '库存健康', 'stock']
+    keywords: ['库存健康', '缺货', '断货', '临期', '柜机库存', 'stock']
   },
   {
     path: '/user-analysis',
@@ -116,7 +119,9 @@ const BASE_NAV: NavItem[] = [
     path: '/disputes',
     title: '争议审核',
     group: '交易履约',
-    perm: 'ops:dispute',
+    // 客服角色常只授裁决码 ops:dispute:resolve：perms-only（OR），勿再加 perm 单码，
+    // 否则 decideNavAccess 先按 perm 判 denied，客服看不到菜单也进不来（第六轮）。
+    perms: ['ops:dispute', 'ops:dispute:resolve'],
     keywords: ['争议', 'dispute']
   },
   {
@@ -129,17 +134,18 @@ const BASE_NAV: NavItem[] = [
 
   {
     path: '/device-ops',
-    title: '设备运维',
+    // 设备三名去重（审查 §三.1）：运维处置 / 档案 / 可用率，各写清职能，旧名留关键词
+    title: '柜机运维处置',
     group: '设备商品',
     perm: 'ops:device-ops:list',
-    keywords: ['运维', '离线', '锁机', 'device-ops']
+    keywords: ['设备运维', '运维', '离线', '锁机', 'device-ops']
   },
   {
     path: '/devices',
-    title: '设备管理',
+    title: '柜机档案',
     group: '设备商品',
     perm: 'ops:device:list',
-    keywords: ['柜机', 'device']
+    keywords: ['设备管理', '设备列表', '柜机', 'device']
   },
   {
     path: '/device-map',
@@ -150,10 +156,10 @@ const BASE_NAV: NavItem[] = [
   },
   {
     path: '/device-kpi',
-    title: '设备可用性',
+    title: '柜机可用率',
     group: '设备商品',
     perm: 'ops:device-kpi:view',
-    keywords: ['设备', '可用性', 'KPI', '锁机', '恢复', '离线']
+    keywords: ['设备可用性', '设备', '可用性', '可用率', 'KPI', '锁机', '恢复', '离线']
   },
   {
     path: '/repair-tickets',
@@ -256,10 +262,11 @@ const BASE_NAV: NavItem[] = [
   },
   {
     path: '/warehouse/stock',
-    title: '库存与盘点',
+    // 命名去重：仓库台账侧，与概览组「柜机库存预警」（柜机侧缺货/临期）区分
+    title: '仓库存与盘点',
     group: '仓储履约',
     perm: 'ops:warehouse:list',
-    keywords: ['库存', '批次', '盘点', '流水', '月结', 'stock']
+    keywords: ['库存与盘点', '库存', '批次', '盘点', '流水', '月结', 'stock']
   },
   {
     path: '/warehouse/reconciliation',
@@ -509,7 +516,8 @@ const BASE_NAV: NavItem[] = [
     path: '/feedback',
     title: '用户反馈',
     group: '增长风控',
-    perm: 'ops:feedback',
+    // 同争议：客服只授回复码时也须可见（perms-only OR，见 /disputes 注释）
+    perms: ['ops:feedback', 'ops:feedback:reply'],
     keywords: ['反馈', '投诉', '建议', 'feedback']
   },
 
@@ -533,6 +541,13 @@ const BASE_NAV: NavItem[] = [
     group: '系统',
     perm: 'ops:dept:list',
     keywords: ['部门', '财务', '总部', '采购', '经理', 'department']
+  },
+  {
+    path: '/approval-inbox',
+    title: '审批待办',
+    group: '系统',
+    perm: 'ops:approval:list',
+    keywords: ['审批', '待办', '批量审批', 'approval', 'inbox']
   },
   {
     path: '/approvals',
@@ -623,9 +638,9 @@ export function findNavByPath(path: string) {
   if (path.startsWith('/devices/') && path !== '/devices') {
     return {
       path,
-      title: '设备详情',
+      title: '柜机详情',
       group: '设备商品',
-      parentTitle: '设备管理',
+      parentTitle: '柜机档案',
       parentPath: '/devices',
       perm: 'ops:device:list'
     };

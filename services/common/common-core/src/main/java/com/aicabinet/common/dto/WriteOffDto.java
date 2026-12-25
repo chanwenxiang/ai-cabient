@@ -22,5 +22,18 @@ public record WriteOffDto(
         Long claimAmountCents,
         Integer costCents,
         Long operatorId,
-        Instant createdAt
-) {}
+        Instant createdAt,
+        /** V600 非空=超阈值盘亏已提交审批（库存未动、writeOffId 为 null），审批通过后才落账。 */
+        String pendingApprovalDocNo
+) {
+    /** 兼容旧构造（已落账报损）。 */
+    public WriteOffDto(Long writeOffId, String deviceId, String warehouseId, Long binId,
+                       String skuId, String batchNo, int quantity, String reason,
+                       String reasonCategory, String responsibleParty, String claimNo,
+                       Long claimAmountCents, Integer costCents, Long operatorId,
+                       Instant createdAt) {
+        this(writeOffId, deviceId, warehouseId, binId, skuId, batchNo, quantity, reason,
+                reasonCategory, responsibleParty, claimNo, claimAmountCents, costCents,
+                operatorId, createdAt, null);
+    }
+}

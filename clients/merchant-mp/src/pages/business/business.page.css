@@ -372,6 +372,97 @@
   margin-top: 6rpx;
 }
 
+/* —— 第六轮路B：AI洞察入口 / 榜单标签 —— */
+.insight-entry {
+  padding: var(--gap-sm) var(--gap-lg);
+  background: var(--brand-soft);
+}
+.insight-entry-main {
+  min-width: 88rpx;
+  min-height: 88rpx;
+}
+.insight-entry-title {
+  display: block;
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  color: var(--brand-deep);
+}
+.insight-entry-desc {
+  display: block;
+  margin-top: 4rpx;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.insight-entry-actions {
+  display: flex;
+  gap: 12rpx;
+  margin-top: var(--gap-sm);
+  flex-wrap: wrap;
+}
+.rank-metrics {
+  flex-wrap: wrap;
+}
+.rank-tag {
+  margin-left: 10rpx;
+  padding: 2rpx 12rpx;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  vertical-align: middle;
+}
+.tag-danger {
+  background: var(--warning-soft);
+  color: var(--color-danger);
+}
+.tag-warn {
+  background: var(--warning-soft);
+  color: var(--color-warning);
+}
+.tag-good {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+/* 第六轮路C 利润勾稽桥 */
+.bridge-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--gap-sm);
+  padding: 12rpx 0;
+  border-bottom: 1rpx solid var(--border-color);
+}
+.bridge-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  min-width: 0;
+}
+.bridge-label {
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+}
+.bridge-label.total,
+.bridge-amount.total {
+  font-weight: 700;
+}
+.bridge-note,
+.bridge-foot {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+.bridge-foot {
+  display: block;
+  margin-top: 10rpx;
+}
+.bridge-amount {
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
 /* —— 加载态 —— */
 .state {
   margin: var(--gap-md);

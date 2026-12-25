@@ -127,7 +127,7 @@ docker compose --env-file infra\.env -f infra\docker-compose.full.yml -f infra\d
 > ⇒ **每次全新库都会把 CAB-001 建出来**（共 17 个迁移引用它）。所以：
 > - 🔴 **别再在任何脚本/文档里写死柜机号**（2026-09-20 改）：三端 UAT 已改为**运行时发现** —— 商家端从 `GET /api/v2/merchant/devices` 取本商户名下第一台柜机，取不到就 SKIP；`DEMO_DEVICE_ID` / `MERCHANT_DEVICE_ID` 只作「我要固定跑某台」的覆盖。此前 `M-10c` 硬编码 `CAB-001`，在 CI（全新库，`V15` 会把它绑给 `MCH-DEFAULT`）碰巧能过，在重建过的库里必 403 ⇒ 用例随环境红绿随机；
 > - **本地演示库**要订单/录像/在线态，请用 `330449777078`（UAT 支持 `DEMO_DEVICE_ID` / `MERCHANT_DEVICE_ID` 覆盖）；
-> - 想让它真正消失，得改迁移（此前已定策「刻意不动」，见 `docs/evidence/2026-09-19-legacy-triage/README.md`），不是改测试能了事的。
+> - 想让它真正消失，得改迁移（此前已定策「刻意不动」；对应历史证据目录已随证据瘦身删除），不是改测试能了事的。
 
 ### 商品
 

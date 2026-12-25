@@ -1,10 +1,22 @@
 <template>
   <view class="page-root">
-    <app-nav-bar title="开通支付" />
+    <!-- 标题与正文口径一致：支付宝免密（芝麻先享）暂未开通，标题不得再承诺「开通」 -->
+    <!-- #ifdef MP-ALIPAY -->
+    <app-nav-bar title="支付宝免密暂未开通" />
+    <!-- #endif -->
+    <!-- #ifndef MP-ALIPAY -->
+    <app-nav-bar title="开通免密支付" />
+    <!-- #endif -->
+    <offline-pill />
     <view class="page-body">
+      <!-- 标题去重：原顶栏/hero/步骤/卡标题四重同名，只留顶栏+卡标题 -->
       <view class="hero">
-        <text class="hero-title">开通免密支付</text>
+        <!-- #ifdef MP-ALIPAY -->
+        <text class="hero-sub">可先充值余额，扫码开门、关门自动扣款</text>
+        <!-- #endif -->
+        <!-- #ifndef MP-ALIPAY -->
         <text class="hero-sub">完成后即可扫码开门，关门自动扣款</text>
+        <!-- #endif -->
       </view>
 
       <!--
@@ -18,19 +30,13 @@
       -->
       <!-- 2026-12-13 CB-103 布局批：已完成态不再显示步骤条（单步「开通免密支付」已打勾，
            与下方成功卡的大对勾 + 「可以开门购物了」重复，且把主信息压到第二屏）。 -->
-      <view v-if="!payReady" class="steps">
-        <view class="step" :class="{ done: payReady, active: !payReady }">
-          <view class="step-dot">{{ payReady ? '✓' : '1' }}</view>
-          <text class="step-label">开通免密支付</text>
-        </view>
-      </view>
-
       <view v-if="!payReady" class="card">
-        <text class="card-title">开通免密支付</text>
         <!-- #ifdef MP-ALIPAY -->
         <text class="card-desc"
-          >开通后扫码即开门，关门后自动按实际取货金额扣款。支付宝先享后付需芝麻信用分达标；可用余额
-          ≥ ¥{{ needYuan }} 也可临时开门。</text
+          >支付宝免密（芝麻先享）暂未开通，暂无法签约。可先充值余额：可用余额 ≥ ¥{{
+            needYuan
+          }}
+          时可扫码开门，关门后按实际取货金额扣款。</text
         >
         <!-- #endif -->
         <!-- #ifndef MP-ALIPAY -->
@@ -149,6 +155,7 @@
 
 <script setup lang="ts">
 import { onLoad, onShow } from '@dcloudio/uni-app';
+import OfflinePill from '@/components/offline-pill.vue';
 import { showSuccess, showConfirm } from '@/utils/notify';
 import { computed, ref } from 'vue';
 import type { AccountDto } from '@aicabinet/shared-types';

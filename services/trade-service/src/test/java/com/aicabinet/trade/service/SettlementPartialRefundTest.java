@@ -108,7 +108,7 @@ class SettlementPartialRefundTest {
         when(orderRepository.findByIdForUpdate("O-C")).thenReturn(Optional.of(order));
         doNothing().when(orderLineRepository).deleteByOrderId(anyString());
         when(orderPaymentService.refundOrder(any(), anyInt(), anyString(), any(), any())).thenReturn(true);
-        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false));
+        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false), anyString());
         // CB-045 拍板（政府消费券式+比例摊）：oldSubtotal=1000 → newSubtotal=600（退 SKU-A 400），
         // 券抵扣按比例 200×0.6=120（不返券、不重算门槛），退款=800−(600−120)=320
         when(couponService.settleAfterPartialRefund(any(), eq(1000), eq(600))).thenReturn(120);
@@ -153,7 +153,7 @@ class SettlementPartialRefundTest {
         doNothing().when(orderLineRepository).deleteByOrderId(anyString());
         when(orderLineRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(orderPaymentService.refundOrder(any(), anyInt(), anyString(), any(), any())).thenReturn(true);
-        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false));
+        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false), anyString());
         doNothing().when(inventoryService).restoreForOrder(anyString(), anyList(), anyMap(), anyString());
         doNothing().when(inventoryService).recordRefundKeptGoods(anyString(), anyList(), anyMap(), anyString());
 
@@ -177,7 +177,7 @@ class SettlementPartialRefundTest {
                 eq("CAB-001"), argThat(list -> list != null && list.size() == 1), anyMap(), eq("O-1"));
         verify(inventoryService).recordRefundKeptGoods(
                 eq("CAB-001"), argThat(list -> list != null && list.size() == 1), anyMap(), eq("O-1"));
-        verify(revenueSplitService, never()).adjustSplitAfterPartialRefund(any(), eq(true));
+        verify(revenueSplitService, never()).adjustSplitAfterPartialRefund(any(), eq(true), anyString());
     }
 
     @Test
@@ -198,7 +198,7 @@ class SettlementPartialRefundTest {
         doNothing().when(orderLineRepository).deleteByOrderId(anyString());
         when(orderLineRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(orderPaymentService.refundOrder(any(), anyInt(), anyString(), any(), any())).thenReturn(true);
-        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), anyBoolean());
+        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), anyBoolean(), anyString());
         doNothing().when(inventoryService).recordRefundKeptGoods(anyString(), anyList(), anyMap(), anyString());
 
         var lines = List.of(new OrderRefundRequest.PartialRefundLine("SKU-A", 1, false));
@@ -271,7 +271,7 @@ class SettlementPartialRefundTest {
         doNothing().when(orderLineRepository).deleteByOrderId(anyString());
         when(orderLineRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(orderPaymentService.refundOrder(any(), anyInt(), anyString(), any(), any())).thenReturn(true);
-        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false));
+        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false), anyString());
 
         var result = settlementService.partialRefund(
                 order,
@@ -303,7 +303,7 @@ class SettlementPartialRefundTest {
         when(orderRepository.findByIdForUpdate("O-2")).thenReturn(Optional.of(order));
         doNothing().when(orderLineRepository).deleteByOrderId(anyString());
         when(orderPaymentService.refundOrder(any(), anyInt(), anyString(), any(), any())).thenReturn(true);
-        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(true));
+        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(true), anyString());
         doNothing().when(inventoryService).restoreForOrder(anyString(), anyList(), anyMap(), anyString());
 
         var result = settlementService.partialRefund(
@@ -318,7 +318,7 @@ class SettlementPartialRefundTest {
         assertTrue(result.anyInventoryRestored());
         assertTrue(order.getLines().isEmpty());
         assertFalse(order.isInventoryDeducted());
-        verify(revenueSplitService).adjustSplitAfterPartialRefund(order, true);
+        verify(revenueSplitService).adjustSplitAfterPartialRefund(order, true, "MERCHANT");
     }
 
     /** C04：渠道退款失败时本地零改动——不落库、不动库存/行/分账。 */
@@ -351,7 +351,7 @@ class SettlementPartialRefundTest {
         verify(orderRepository, never()).findByIdForUpdate(anyString());
         verify(orderLineRepository, never()).deleteByOrderId(anyString());
         verify(inventoryService, never()).restoreForOrder(anyString(), anyList(), anyMap(), anyString());
-        verify(revenueSplitService, never()).adjustSplitAfterPartialRefund(any(), anyBoolean());
+        verify(revenueSplitService, never()).adjustSplitAfterPartialRefund(any(), anyBoolean(), anyString());
     }
 
     /** CB-045：比例摊纯函数钉住——递推多次部分退等价于一次性比例摊（每元摊销恒定）。 */
@@ -424,7 +424,7 @@ class SettlementPartialRefundTest {
         when(orderRepository.findById("O-R")).thenReturn(Optional.of(order));
         when(orderRepository.findByIdForUpdate("O-R")).thenReturn(Optional.of(order));
         doNothing().when(orderLineRepository).deleteByOrderId(anyString());
-        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false));
+        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false), anyString());
         // 模拟 refundOrder 真实行为：短事务把本次退款累加进 refundedCents（余额渠道路径，:809 同型）
         when(orderPaymentService.refundOrder(any(), anyInt(), anyString(), any(), any())).thenAnswer(inv -> {
             CabinetOrder o = inv.getArgument(0);
@@ -462,7 +462,7 @@ class SettlementPartialRefundTest {
         verify(orderRepository, never()).save(any());
         verify(orderRepository, never()).findByIdForUpdate(anyString());
         verify(orderLineRepository, never()).deleteByOrderId(anyString());
-        verify(revenueSplitService, never()).adjustSplitAfterPartialRefund(any(), anyBoolean());
+        verify(revenueSplitService, never()).adjustSplitAfterPartialRefund(any(), anyBoolean(), anyString());
     }
 
     /** AU-175：按行部分退款的幂等键必须带行集指纹（同单同额不同行 = 合法两笔）。 */
@@ -473,7 +473,7 @@ class SettlementPartialRefundTest {
         when(orderRepository.findById("O-R")).thenReturn(Optional.of(order));
         when(orderRepository.findByIdForUpdate("O-R")).thenReturn(Optional.of(order));
         doNothing().when(orderLineRepository).deleteByOrderId(anyString());
-        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false));
+        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false), anyString());
         when(orderPaymentService.refundOrder(any(), anyInt(), anyString(), any(), any())).thenReturn(true);
 
         String clientRefundId = "a".repeat(128);
@@ -500,7 +500,7 @@ class SettlementPartialRefundTest {
         when(orderRepository.findById("O-R")).thenReturn(Optional.of(order));
         when(orderRepository.findByIdForUpdate("O-R")).thenReturn(Optional.of(order));
         doNothing().when(orderLineRepository).deleteByOrderId(anyString());
-        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), anyBoolean());
+        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), anyBoolean(), anyString());
         when(orderPaymentService.findCompletedRefundCentsByOperation(eq("O-R"), anyString(), any()))
                 .thenReturn(400);
 
@@ -535,7 +535,7 @@ class SettlementPartialRefundTest {
         when(orderRepository.findById("O-R")).thenReturn(Optional.of(order));
         when(orderRepository.findByIdForUpdate("O-R")).thenReturn(Optional.of(order));
         doNothing().when(orderLineRepository).deleteByOrderId(anyString());
-        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false));
+        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(false), anyString());
         when(orderPaymentService.isPartialRefundFinalized(eq("O-R"), anyString(), any())).thenReturn(false);
 
         List<OrderRefundRequest.PartialRefundLine> secondLines =
@@ -550,7 +550,7 @@ class SettlementPartialRefundTest {
         assertEquals(300, order.getTotalAmountCents());
         assertEquals(1, order.getLines().size());
         assertEquals(1, order.getLines().get(0).getQuantity());
-        verify(revenueSplitService).adjustSplitAfterPartialRefund(order, false);
+        verify(revenueSplitService).adjustSplitAfterPartialRefund(order, false, "MERCHANT");
         verify(orderPaymentService).markRefundContextDone("O-R", token);
     }
 
@@ -568,7 +568,7 @@ class SettlementPartialRefundTest {
         when(orderRepository.findById("O-R")).thenReturn(Optional.of(order));
         when(orderRepository.findByIdForUpdate("O-R")).thenReturn(Optional.of(order));
         doNothing().when(orderLineRepository).deleteByOrderId(anyString());
-        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(true));
+        doNothing().when(revenueSplitService).adjustSplitAfterPartialRefund(any(), eq(true), anyString());
         when(orderPaymentService.isPartialRefundFinalized(eq("O-R"), anyString(), any())).thenReturn(false);
 
         List<OrderRefundRequest.PartialRefundLine> finalLines =
@@ -581,7 +581,7 @@ class SettlementPartialRefundTest {
         assertEquals("REFUNDED", result.status());
         assertEquals("REFUNDED", order.getStatus());
         assertEquals(0, order.getTotalAmountCents());
-        verify(revenueSplitService).adjustSplitAfterPartialRefund(order, true);
+        verify(revenueSplitService).adjustSplitAfterPartialRefund(order, true, "MERCHANT");
         verify(orderPaymentService).markRefundContextDone("O-R", token);
     }
 
@@ -605,6 +605,6 @@ class SettlementPartialRefundTest {
         assertEquals(300, result.refundedCents());
         assertEquals("PARTIAL_REFUNDED", result.status());
         verify(orderRepository, never()).findByIdForUpdate(anyString());
-        verify(revenueSplitService, never()).adjustSplitAfterPartialRefund(any(), anyBoolean());
+        verify(revenueSplitService, never()).adjustSplitAfterPartialRefund(any(), anyBoolean(), anyString());
     }
 }

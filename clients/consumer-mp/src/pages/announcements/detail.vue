@@ -32,7 +32,7 @@
 </template>
 
 <script setup lang="ts">
-import { onLoad } from '@dcloudio/uni-app';
+import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app';
 import { useAnnouncementDetail } from '@aicabinet/shared-uni/announcements';
 import { consumerApi } from '@/utils/consumer-api';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
@@ -72,8 +72,20 @@ function scopeText(scope?: string) {
   return `适用范围：${scope}`;
 }
 
+let currentId = 0;
+
 onLoad((query) => {
-  load(Number(query?.id || 0));
+  currentId = Number(query?.id || 0);
+  load(currentId);
+});
+
+// 页面声明 enablePullDownRefresh：下拉重载并必须 stopPullDownRefresh，避免转圈不回
+onPullDownRefresh(async () => {
+  try {
+    await load(currentId);
+  } finally {
+    uni.stopPullDownRefresh();
+  }
 });
 </script>
 

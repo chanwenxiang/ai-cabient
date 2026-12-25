@@ -6,6 +6,12 @@
  * 999999999L 门禁照样绿（台账 MA-292 原文）。这里把「键 → 天花板常量」逐条钉死：
  * 换值、删条目、把元键塞进整数守卫族（Long.parseLong 会 400 掉合法小数）都判红。
  *
+ * 2026-12-24 收口：源码 FUND_KEY_CEILINGS 已扩到 47 条并改 java.util.Map.ofEntries(
+ * （Map.of 上限 10 对），旧锚点 Map.of( 对真实源码判红、夹具却对旧形态判绿——
+ * 锚点与判据同步到 ofEntries 形态，新增 40 条全部纳入；判据按「键+天花板」配对
+ * 匹配，不再分别 includes（多个条目同为 100L/3650L/10_000_000L，改一处旧判据
+ * 会被同值条目掩盖）。
+ *
  *   node scripts/check-system-config-fund-ceilings.mjs
  */
 import { readFileSync } from 'node:fs';
@@ -31,7 +37,51 @@ const FEN_CEILING_ENTRIES = [
   // 它决定「这笔分成能不能发分账请求」，属资金路由闸，必须与写/读两侧同口径。
   ['PROFIT_SHARING_RECEIVER_MAX_PERCENT', '100L'],
   // 2026-12-07 平台分成比例：bps 上限 10000=100%（超了等于平台拿走全部，属荒谬值）。
-  ['PLATFORM_COMMISSION_RATE_BPS', '10_000L']
+  ['PLATFORM_COMMISSION_RATE_BPS', '10_000L'],
+  // C1：充值赠送/折扣/时段/退款风控比例/通道费率/短信探针（与源码同序）
+  ['RECHARGE_BONUS_PERCENT', '100L'],
+  ['PRICING_CLEARANCE_DISCOUNT_PERCENT', '99L'],
+  ['PRICING_TIME_WINDOW_DISCOUNT_PERCENT', '99L'],
+  ['PRICING_CLEARANCE_STOCK_AGE_DAYS', '3650L'],
+  ['PRICING_TIME_WINDOW_START_HOUR', '23L'],
+  ['PRICING_TIME_WINDOW_END_HOUR', '23L'],
+  ['REFUND_SELF_RISK_MAX_RATIO_PERCENT', '100L'],
+  ['FUND_CHANNEL_FEE_BPS', '1000L'],
+  ['SMS_DELIVERY_PROBE_FAIL_ALERT_PERCENT', '100L'],
+  // 第五轮路A：活动折扣敞口/短信配额/识别图保留
+  ['PROMOTION_ALL_SCOPE_MAX_DISCOUNT_BPS', '9_999L'],
+  ['PROMOTION_DAILY_DISCOUNT_CAP_CENTS', '100_000_000L'],
+  ['SMS_GLOBAL_DAILY_LIMIT', '1_000_000L'],
+  ['SMS_IP_HOURLY_LIMIT', '10_000L'],
+  ['SMS_IP_DAILY_LIMIT', '100_000L'],
+  ['SMS_QUOTA_WARN_PERCENT', '100L'],
+  ['RECOGNITION_IMAGE_RETENTION_DAYS', '3650L'],
+  // 第六轮路A：P0 短信兜底/滞销阈值
+  ['MERCHANT_INCIDENT_SMS_FALLBACK_MINUTES', '1440L'],
+  ['MERCHANT_INCIDENT_SMS_INTERVAL_MINUTES', '10080L'],
+  ['MERCHANT_INCIDENT_SMS_MAX_PER_INCIDENT', '10L'],
+  ['MERCHANT_SLOW_MOVER_COVER_DAYS', '3650L'],
+  // 落码自审 B3：客服动钱额度/自助退款多维闸/识别异常熔断/自动免单/V606 赔付/注销冷却
+  ['CS_MONEY_SINGLE_LIMIT_CENTS', '1_000_000L'],
+  ['CS_MONEY_DAILY_LIMIT_CENTS', '10_000_000L'],
+  ['REFUND_SELF_MAX_HOURS', '8760L'],
+  ['REFUND_SELF_MAX_DAILY', '1000L'],
+  ['REFUND_SELF_RISK_WINDOW_DAYS', '3650L'],
+  ['REFUND_SELF_RISK_MAX_COUNT', '1000L'],
+  ['SETTLEMENT_ANOMALY_MAX_AMOUNT_CENTS', '10_000_000L'],
+  ['SETTLEMENT_ANOMALY_MAX_ITEMS', '1000L'],
+  ['DISPUTE_AUTO_WAIVE_HOURS', '8760L'],
+  ['DISPUTE_AUTO_WAIVE_MAX_PER_ROUND', '10_000L'],
+  ['DISPUTE_AUTO_WAIVE_PER_USER_MAX', '1000L'],
+  ['DISPUTE_AUTO_WAIVE_PER_USER_WINDOW_DAYS', '3650L'],
+  ['COMPENSATION_MISCHARGE_COUPON_CENTS', '10_000_000L'],
+  ['COMPENSATION_EXPIRED_ITEM_MULTIPLIER', '100L'],
+  ['COMPENSATION_EXPIRED_ITEM_CAP_CENTS', '10_000_000L'],
+  ['COMPENSATION_DISPUTE_OVERDUE_HOURS', '8760L'],
+  ['COMPENSATION_DISPUTE_OVERDUE_COUPON_CENTS', '10_000_000L'],
+  ['COMPENSATION_APPROVAL_AUTO_MAX_CENTS', '10_000_000L'],
+  ['COMPENSATION_APPROVAL_SUPERVISOR_MAX_CENTS', '10_000_000L'],
+  ['ACCOUNT_DELETE_NEWCOMER_COOLDOWN_DAYS', '3650L']
 ];
 /** MA-179 元单位键：键 → 天花板（分，字面量逐字一致）。 */
 const YUAN_CEILING_ENTRIES = [
@@ -48,24 +98,46 @@ function blockOf(src, anchor, endToken) {
   return src.slice(i, j + endToken.length);
 }
 
-/** 纯判据：喂掩码后的源码，返回违规列表（供 sibling 夹具直接驱动）。 */
+/** 正则转义（天花板常量含 `.`）。 */
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * 纯判据：喂掩码后的源码，返回违规列表（供 sibling 夹具直接驱动）。
+ * 天花板按「键 + 天花板」配对匹配 Map.entry(KEY, [(long)] CEILING)——
+ * 分别 includes 会被同值条目（多个 100L 等）掩盖单条换值。
+ */
 export function fundCeilingProblems(src) {
   const problems = [];
-  const fenBlock = blockOf(src, 'FUND_KEY_CEILINGS = java.util.Map.of(', ');');
+  const fenBlock = blockOf(src, 'FUND_KEY_CEILINGS = java.util.Map.ofEntries(', ');');
   if (fenBlock === null) {
     problems.push('找不到 FUND_KEY_CEILINGS 表——天花板判据失效，不得判绿');
   } else {
     for (const [key, ceiling] of FEN_CEILING_ENTRIES) {
-      if (!fenBlock.includes(key))
+      if (!fenBlock.includes(key)) {
         problems.push(`FUND_KEY_CEILINGS 缺少键 ${key}（删条目 = 天花板失效）`);
-      if (!fenBlock.includes(ceiling))
+        continue;
+      }
+      const pair = new RegExp(
+        `Map\\.entry\\(\\s*${key}\\s*,\\s*(?:\\(long\\)\\s*)?${escapeRegExp(ceiling)}\\s*\\)`
+      );
+      if (!pair.test(fenBlock))
         problems.push(`FUND_KEY_CEILINGS 的 ${key} 天花板不再是 ${ceiling}（换值须过评审）`);
     }
-    // 表内出现判据外的键 ⇒ 有人塞了未评审条目（Map.of 的行形态：`KEY, (long) X,`）
-    for (const m of fenBlock.matchAll(/^\s*([A-Z][A-Z0-9_]+),/gm)) {
-      if (!FEN_CEILING_ENTRIES.some(([k]) => k === m[1])) {
-        problems.push(`FUND_KEY_CEILINGS 出现判据外的键 ${m[1]}——请先补进本门禁再改值`);
+    // 表内条目与判据逐条对账：判据外键 = 未评审条目；条数不等 = 形态漂移/重复条目。
+    const foundKeys = [...fenBlock.matchAll(/Map\.entry\(\s*([A-Z][A-Z0-9_]+)\s*,/g)].map(
+      (m) => m[1]
+    );
+    for (const key of foundKeys) {
+      if (!FEN_CEILING_ENTRIES.some(([k]) => k === key)) {
+        problems.push(`FUND_KEY_CEILINGS 出现判据外的键 ${key}——请先补进本门禁再改值`);
       }
+    }
+    if (foundKeys.length !== FEN_CEILING_ENTRIES.length) {
+      problems.push(
+        `FUND_KEY_CEILINGS 条目数 ${foundKeys.length} 与判据 ${FEN_CEILING_ENTRIES.length} 不等（新增/删除/重复条目须同步本门禁）`
+      );
     }
   }
   const yuanBlock = blockOf(src, 'FUND_YUAN_KEYS = java.util.Map.of(', ');');
@@ -73,9 +145,12 @@ export function fundCeilingProblems(src) {
     problems.push('找不到 FUND_YUAN_KEYS 表（MA-179 元单位键守卫被删）');
   } else {
     for (const [key, ceiling] of YUAN_CEILING_ENTRIES) {
-      if (!yuanBlock.includes(key)) problems.push(`FUND_YUAN_KEYS 缺少元键 ${key}`);
-      if (!yuanBlock.includes(ceiling))
-        problems.push(`FUND_YUAN_KEYS 的 ${key} 天花板不再是 ${ceiling}`);
+      if (!yuanBlock.includes(key)) {
+        problems.push(`FUND_YUAN_KEYS 缺少元键 ${key}`);
+        continue;
+      }
+      const pair = new RegExp(`${key}\\s*,\\s*${escapeRegExp(ceiling)}\\b`);
+      if (!pair.test(yuanBlock)) problems.push(`FUND_YUAN_KEYS 的 ${key} 天花板不再是 ${ceiling}`);
     }
   }
   if (!/FUND_YUAN_KEYS\.containsKey\(key\)/.test(src)) {

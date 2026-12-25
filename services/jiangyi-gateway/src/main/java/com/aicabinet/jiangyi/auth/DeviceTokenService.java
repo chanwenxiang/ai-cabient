@@ -14,6 +14,8 @@ import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -72,6 +74,53 @@ public class DeviceTokenService {
     public Claims verify(String token) {
         return Jwts.parser().verifyWith(secretKey()).build()
                 .parseSignedClaims(token).getPayload();
+    }
+
+    /**
+     * 批次B鉴权收敛：HTTP 拦截器 / WS 握手 / WS 逐帧复核共用同一条 claim↔DB 校验链，
+     * 不再三处各写一半。此前三处共同缺口：不比对 sn/identifier/deviceId claim 与 DB 行、
+     * {@code authEnabled=false} 不吊销存量 token、tokenVersion 只用 {@code <} 拒绝
+     * （ver 高于 DB 的 token 也放行）。
+     *
+     * <p>版本语义：签发时 ver = 表内 token_version，吊销时表值 +1，故合法 token 的
+     * ver 必须与 DB <b>严格相等</b>；小于 = 已吊销（revoked），大于 = 与 DB 不一致
+     * （version_mismatch，如 DB 回滚/串环境），一律拒绝。</p>
+     *
+     * @return empty = 通过；非空 = 拒绝 outcome（供指标/日志分型，不含敏感值）
+     */
+    public Optional<String> validateAgainstDevice(Claims claims, JiangyiDeviceView device) {
+        if (device == null) {
+            return Optional.of("unknown_device");
+        }
+        // subject 必须严格一致；其余 claim 签发时恒写入，存在即必须与 DB 一致
+        // （缺席不单独拒绝，避免误杀字段上线前签发的存量 token，TTL 内自然淘汰）。
+        if (!Objects.equals(claims.getSubject(), device.deviceId())
+                || claimDiffers(claims.get(CLAIM_DEVICE_ID, String.class), device.deviceId())
+                || claimDiffers(claims.get(CLAIM_SN, String.class), device.deviceSn())
+                || claimDiffers(claims.get(CLAIM_IDENTIFIER, String.class), device.identifier())) {
+            return Optional.of("claim_mismatch");
+        }
+        if (!"BOUND".equals(device.status())) {
+            return Optional.of("not_bound");
+        }
+        // 仅显式 false 拒绝：字段缺席（旧版 trade 未下发）不全量锁死存量设备
+        if (Boolean.FALSE.equals(device.authEnabled())) {
+            return Optional.of("auth_disabled");
+        }
+        Long verClaim = claims.get(CLAIM_VER, Long.class);
+        long tokenVer = verClaim == null ? 0L : verClaim;
+        long dbVer = device.tokenVersion() == null ? 0L : device.tokenVersion();
+        if (tokenVer < dbVer) {
+            return Optional.of("revoked");
+        }
+        if (tokenVer > dbVer) {
+            return Optional.of("version_mismatch");
+        }
+        return Optional.empty();
+    }
+
+    private static boolean claimDiffers(String claim, String dbValue) {
+        return claim != null && !claim.equals(dbValue);
     }
 
     private SecretKey secretKey() {

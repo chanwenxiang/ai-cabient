@@ -31,6 +31,9 @@ public class CabinetOrderLine {
     private Long activityId;
     private int activityDiscountCents;
 
+    /** C4 临期折扣留痕：(原价-夹取后临期价)×数量；临期绝对价不叠会员/活动，券可叠。非临期行=0。 */
+    private int nearExpiryDiscountCents;
+
     private Float confidence;
 
     private String batchNo;

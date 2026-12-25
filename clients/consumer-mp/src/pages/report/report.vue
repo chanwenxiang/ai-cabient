@@ -3,7 +3,6 @@
     <app-nav-bar title="故障报修" />
     <view class="page-body">
       <view class="hero">
-        <text class="hero-title">故障报修</text>
         <text class="hero-sub">柜机异常？提交后运营会尽快处理</text>
       </view>
 

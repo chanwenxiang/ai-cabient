@@ -82,6 +82,7 @@ public class ProductionStartupValidator {
             return;
         }
         rejectMockFlagsInStrictProfile();
+        rejectWeakXxlJobAccessToken();
         requireSecret(authProperties.jwtSecret(), DEV_JWT_SECRET, "JWT_SECRET / aicabinet.auth.jwt-secret");
         requireSecret(internalApiProperties.key(), DEV_INTERNAL_KEY, "INTERNAL_API_KEY / aicabinet.internal-api.key");
         // VISION_API_KEY 强密钥检查已随旧云识别链退役删除（2026-10-11 批5/收尾）——消费方 VisionServiceClient 已不存在
@@ -433,6 +434,21 @@ public class ProductionStartupValidator {
                             + "Strict prod/staging profiles reject this; set a strong password before go-live.",
                     DEV_DATASOURCE_PASSWORD);
         }
+    }
+
+    /**
+     * XXL-JOB accessToken 是调度中心↔执行器的共享密钥：能触发资金/对账类托管任务。
+     * 严格 profile 且启用 XXL 时，开发默认 token / 占位符 / 短 token 一律拒绝启动
+     * （与 JWT、内部 API key 同口径 requireSecret）。未启用 XXL 不校验，避免无调度部署被误拦。
+     */
+    private void rejectWeakXxlJobAccessToken() {
+        boolean enabled = Boolean.TRUE.equals(
+                environment.getProperty("aicabinet.xxljob.enabled", Boolean.class, false));
+        if (!enabled) {
+            return;
+        }
+        requireSecret(environment.getProperty("xxl.job.access-token"), "dev-xxl-token",
+                "XXL_JOB_ACCESS_TOKEN / xxl.job.access-token");
     }
 
     private static void requireSecret(String actual, String forbiddenDefault, String name) {

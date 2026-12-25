@@ -1,0 +1,122 @@
+package com.aicabinet.trade.auth;
+
+import com.aicabinet.trade.service.AdminAuditService;
+import com.aicabinet.trade.service.ApiRateLimitService;
+import jakarta.servlet.http.HttpServletRequest;
+import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.Signature;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.MockedStatic;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.nio.charset.StandardCharsets;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** 安全路2：导出统一守卫——行数封顶、筛选脱敏、限流与审计留痕。 */
+@ExtendWith(MockitoExtension.class)
+class ExportGuardAspectTest {
+
+    private static final long OPERATOR = 100000001L;
+
+    @Mock private ApiRateLimitService rateLimitService;
+    @Mock private AdminAuditService auditService;
+    @Mock private HttpServletRequest request;
+    @Mock private ProceedingJoinPoint joinPoint;
+    @Mock private Signature signature;
+
+    private ExportGuardAspect aspect;
+    private MockedStatic<RequestContextHolder> requestContextHolder;
+
+    @BeforeEach
+    void setUp() {
+        aspect = new ExportGuardAspect(rateLimitService, auditService);
+        requestContextHolder = mockStatic(RequestContextHolder.class);
+        ServletRequestAttributes attrs = new ServletRequestAttributes(request);
+        requestContextHolder.when(RequestContextHolder::getRequestAttributes).thenReturn(attrs);
+    }
+
+    @AfterEach
+    void tearDown() {
+        requestContextHolder.close();
+    }
+
+    @Test
+    void capCsv_underLimit_unchanged() {
+        byte[] body = "a,b\n1,2\n3,4\n".getBytes(StandardCharsets.UTF_8);
+        ExportGuardAspect.CsvCap capped = ExportGuardAspect.capCsv(body);
+        assertEquals(2, capped.rows());
+        assertFalse(capped.truncated());
+        assertEquals(body.length, capped.body().length);
+    }
+
+    @Test
+    void capCsv_overLimit_truncatesToMaxRows() {
+        StringBuilder sb = new StringBuilder("a\n");
+        for (int i = 0; i < ExportGuardAspect.MAX_EXPORT_ROWS + 10; i++) {
+            sb.append(i).append('\n');
+        }
+        ExportGuardAspect.CsvCap capped = ExportGuardAspect.capCsv(
+                sb.toString().getBytes(StandardCharsets.UTF_8));
+        assertEquals(ExportGuardAspect.MAX_EXPORT_ROWS, capped.rows());
+        assertTrue(capped.truncated());
+        String text = new String(capped.body(), StandardCharsets.UTF_8);
+        assertEquals(ExportGuardAspect.MAX_EXPORT_ROWS + 1, text.split("\n").length);
+    }
+
+    @Test
+    void sanitizeFilter_masksSensitiveParams() {
+        when(request.getQueryString()).thenReturn("status=PAID&phone=13900000001&q=secret&from=2026-01-01");
+        String filter = ExportGuardAspect.sanitizeFilter(request);
+        assertTrue(filter.contains("status=PAID"));
+        assertTrue(filter.contains("phone=***"));
+        assertTrue(filter.contains("q=***"));
+        assertFalse(filter.contains("13900000001"));
+        assertFalse(filter.contains("secret"));
+    }
+
+    @Test
+    void guard_rateLimitsAndAuditsWithRowsAndFilter() throws Throwable {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(OPERATOR);
+        when(request.getRequestURI()).thenReturn("/api/v2/ops/admin/orders/export");
+        when(request.getQueryString()).thenReturn("status=PAID&phone=13900000001");
+        when(joinPoint.getSignature()).thenReturn(signature);
+        when(signature.getName()).thenReturn("exportOrders");
+        byte[] csv = "a\n1\n2\n".getBytes(StandardCharsets.UTF_8);
+        when(joinPoint.proceed()).thenReturn(ResponseEntity.ok()
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(csv));
+
+        Object result = aspect.guard(joinPoint);
+
+        verify(rateLimitService).assertExportAllowed(OPERATOR);
+        ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
+        verify(auditService).appendLogIndependent(
+                org.mockito.ArgumentMatchers.eq(OPERATOR),
+                org.mockito.ArgumentMatchers.eq("EXPORT"),
+                org.mockito.ArgumentMatchers.eq("EXPORT_CSV"),
+                org.mockito.ArgumentMatchers.contains("exportOrders"),
+                detail.capture());
+        assertTrue(detail.getValue().contains("rows=2"));
+        assertTrue(detail.getValue().contains("truncated=false"));
+        assertTrue(detail.getValue().contains("phone=***"));
+        assertFalse(detail.getValue().contains("13900000001"));
+        ResponseEntity<?> entity = (ResponseEntity<?>) result;
+        assertEquals("2", entity.getHeaders().getFirst(ExportGuardAspect.HEADER_EXPORT_ROWS));
+        assertEquals("false", entity.getHeaders().getFirst(ExportGuardAspect.HEADER_EXPORT_TRUNCATED));
+    }
+}

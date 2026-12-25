@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.apache.ibatis.annotations.Mapper;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -53,6 +54,28 @@ public interface InventoryAdjustmentMapper extends BaseTradeMapper<InventoryAdju
                 .orderByDesc(InventoryAdjustment::getAdjustmentId)
                 .last("LIMIT " + safeLimit);
         return selectList(query);
+    }
+
+    /**
+     * V600 防拆单：某操作人当日已提交待审批盘亏的成本合计（分）= Σ 单位成本快照 × 盘亏数量。
+     * 已落账部分由 inventory_write_off 统计，两者相加即单日累计（审批通过落账后从本口径移出，不双计）。
+     */
+    default long sumPendingLossCostCents(Long submitterId, Instant start, Instant end) {
+        if (submitterId == null) {
+            return 0L;
+        }
+        var rows = selectMaps(Wrappers.<InventoryAdjustment>query()
+                .select("COALESCE(SUM(cost_cents * (-delta)), 0) AS total_cents")
+                .eq("submitter_id", submitterId)
+                .eq("status", "PENDING")
+                .lt("delta", 0)
+                .ge("created_at", start)
+                .lt("created_at", end));
+        if (rows == null || rows.isEmpty()) {
+            return 0L;
+        }
+        Object v = rows.get(0).get("total_cents");
+        return v instanceof Number n ? n.longValue() : 0L;
     }
 
     /**

@@ -41,6 +41,26 @@ public class InvoiceAdminController {
         return ApiResponse.ok(invoiceService.issue(op, invoiceId));
     }
 
+    /** V604：确认票面已交付（ISSUED 仅为受理语义，交付后才置 DELIVERED）。 */
+    @RequiresPermissions("ops:invoice:edit")
+    @PostMapping("/{invoiceId}/deliver")
+    public ApiResponse<InvoiceRequestDto> deliver(
+            HttpServletRequest request,
+            @PathVariable Long invoiceId) {
+        Long op = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(invoiceService.deliver(op, invoiceId));
+    }
+
+    /** V618（C11）：确认红冲完成（终态），之后用户可按剩余金额重新申请开票。 */
+    @RequiresPermissions("ops:invoice:edit")
+    @PostMapping("/{invoiceId}/red-flush")
+    public ApiResponse<InvoiceRequestDto> redFlush(
+            HttpServletRequest request,
+            @PathVariable Long invoiceId) {
+        Long op = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(invoiceService.confirmRedFlush(op, invoiceId));
+    }
+
     @RequiresPermissions("ops:invoice:edit")
     @PostMapping("/{invoiceId}/reject")
     public ApiResponse<InvoiceRequestDto> reject(

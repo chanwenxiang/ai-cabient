@@ -205,12 +205,38 @@ public class DeviceTempPlanService {
             return;
         }
         if ("ONLINE".equalsIgnoreCase(device.getOnlineStatus())) {
-            try {
-                deviceClient.requestSetTargetTemp(deviceId, target);
-                log.info("temp plan applied device={} target={}", deviceId, target);
-            } catch (Exception e) {
-                log.warn("temp plan apply command failed device={}", deviceId, e);
+            // 渠道下发推迟到事务提交后（避免外部指令已发出而本地 targetTempC 回滚）
+            if (org.springframework.transaction.support.TransactionSynchronizationManager
+                            .isSynchronizationActive()
+                    && org.springframework.transaction.support.TransactionSynchronizationManager
+                            .isActualTransactionActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager
+                        .registerSynchronization(
+                                new org.springframework.transaction.support.TransactionSynchronization() {
+                                    @Override
+                                    public void afterCommit() {
+                                        try {
+                                            deviceClient.requestSetTargetTemp(deviceId, target);
+                                            log.info("temp plan applied device={} target={}",
+                                                    deviceId, target);
+                                        } catch (Exception e) {
+                                            log.warn("temp plan apply command failed device={}",
+                                                    deviceId, e);
+                                        }
+                                    }
+                                });
+            } else {
+                sendTargetTempNow(deviceId, target);
             }
+        }
+    }
+
+    private void sendTargetTempNow(String deviceId, int target) {
+        try {
+            deviceClient.requestSetTargetTemp(deviceId, target);
+            log.info("temp plan applied device={} target={}", deviceId, target);
+        } catch (Exception e) {
+            log.warn("temp plan apply command failed device={}", deviceId, e);
         }
     }
 

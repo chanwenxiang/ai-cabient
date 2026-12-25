@@ -39,6 +39,7 @@ class WithdrawEligibilityServiceTest {
         m.setMerchantId("MCH-A");
         m.setLegalPerson("张三");
         m.setBusinessLicenseUrl("https://file.example/license.pdf");
+        m.setQualificationStatus("APPROVED");
         return m;
     }
 
@@ -194,5 +195,65 @@ class WithdrawEligibilityServiceTest {
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service().requireMerchantWithdrawEligible("MCH-X", null));
         assertTrue(e.getStatusCode().value() == 404, "应为 404，实际 " + e.getStatusCode());
+    }
+
+    // ── V604 资质审核门禁 ────────────────────────────
+
+    private WithdrawEligibilityService serviceAt(java.time.Instant now) {
+        return new WithdrawEligibilityService(userInfoRepository, merchantRepository, () -> now);
+    }
+
+    @Test
+    @DisplayName("V604 字段齐全但待审且无宽限（新建商户）⇒ 403")
+    void pendingWithoutGrace_isRejected() {
+        Merchant m = qualifiedMerchant();
+        m.setQualificationStatus("PENDING");
+        m.setQualificationGraceUntil(null);
+        when(merchantRepository.findById("MCH-A")).thenReturn(Optional.of(m));
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service().requireMerchantWithdrawEligible("MCH-A", null));
+        assertTrue(e.getStatusCode().value() == 403);
+        assertTrue(e.getReason().contains("审核"), "消息应指出未审核通过：" + e.getReason());
+    }
+
+    @Test
+    @DisplayName("V604 待审但在存量宽限内 ⇒ 放行（告警日志）")
+    void pendingWithinGrace_passes() {
+        java.time.Instant now = java.time.Instant.parse("2027-01-10T00:00:00Z");
+        Merchant m = qualifiedMerchant();
+        m.setQualificationStatus("PENDING");
+        m.setQualificationGraceUntil(now.plus(java.time.Duration.ofDays(5)));
+        when(merchantRepository.findById("MCH-A")).thenReturn(Optional.of(m));
+
+        assertDoesNotThrow(() -> serviceAt(now).requireMerchantWithdrawEligible("MCH-A", null));
+    }
+
+    @Test
+    @DisplayName("V604 待审且宽限已过期 ⇒ 403")
+    void pendingGraceExpired_isRejected() {
+        java.time.Instant now = java.time.Instant.parse("2027-02-01T00:00:00Z");
+        Merchant m = qualifiedMerchant();
+        m.setQualificationStatus("PENDING");
+        m.setQualificationGraceUntil(now.minus(java.time.Duration.ofDays(1)));
+        when(merchantRepository.findById("MCH-A")).thenReturn(Optional.of(m));
+
+        assertThrows(ResponseStatusException.class,
+                () -> serviceAt(now).requireMerchantWithdrawEligible("MCH-A", null));
+    }
+
+    @Test
+    @DisplayName("V604 已驳回 ⇒ 403 且带驳回原因，宽限不覆盖驳回")
+    void rejected_isRejectedEvenWithinGrace() {
+        java.time.Instant now = java.time.Instant.parse("2027-01-10T00:00:00Z");
+        Merchant m = qualifiedMerchant();
+        m.setQualificationStatus("REJECTED");
+        m.setQualificationRejectReason("营业执照模糊");
+        m.setQualificationGraceUntil(now.plus(java.time.Duration.ofDays(5)));
+        when(merchantRepository.findById("MCH-A")).thenReturn(Optional.of(m));
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> serviceAt(now).requireMerchantWithdrawEligible("MCH-A", null));
+        assertTrue(e.getReason().contains("营业执照模糊"), "应带驳回原因：" + e.getReason());
     }
 }

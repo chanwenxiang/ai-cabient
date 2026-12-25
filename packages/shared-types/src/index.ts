@@ -573,6 +573,12 @@ export interface SkuCatalog {
   packQty?: number;
   /** 商品×场景上架限额（CB-049 扩展）：admin 读路径回填；其他消费方缺省 */
   sceneLimits?: SkuSceneLimitItem[];
+  /** V612 生产厂家；存量可空 */
+  manufacturer?: string;
+  /** V612 生产许可证号（SC 编号）；存量可空 */
+  productionLicenseNo?: string;
+  /** V612 产地；存量可空 */
+  originPlace?: string;
 }
 
 /** 商品×场景上架限额条目（CB-049 扩展） */
@@ -626,6 +632,12 @@ export interface UpsertSkuRequest {
   packQty?: number;
   /** 商品×场景上架限额（CB-049 扩展）：整单替换；新建必须非空，编辑 null=保留原限额 */
   sceneLimits?: SkuSceneLimitItem[];
+  /** V612 生产厂家；空串=清空，缺省=不改 */
+  manufacturer?: string;
+  /** V612 生产许可证号（SC 编号）；空串=清空，缺省=不改 */
+  productionLicenseNo?: string;
+  /** V612 产地；空串=清空，缺省=不改 */
+  originPlace?: string;
   /** 只读；写入时服务端忽略 */
   skuCode?: number;
 }
@@ -649,6 +661,29 @@ export interface MerchantSkuPricing {
   maxPriceCents?: number | null;
   /** 柜机改价乐观锁版本 */
   priceVersion?: number;
+  /** 第六轮路B：每支成本（分，已按件装数折支）；null/缺省=未录成本，不得按 0 算毛利 */
+  unitCostCents?: number | null;
+  /** 后端库存量（MerchantSkuPricingDto.inventoryQty）；旧 quantity 为兼容别名 */
+  inventoryQty?: number;
+}
+
+/** 第四轮 B2：商户批量调价逐条结果（BatchMerchantSkuPriceResultDto；顺序与请求 items 一致） */
+export interface BatchMerchantSkuPriceItemResult {
+  deviceId: string;
+  skuId: string;
+  success: boolean;
+  /** 失败时的 HTTP 状态码（400 越界 / 403 无柜机权限 / 409 版本冲突）；成功为 null */
+  statusCode?: number | null;
+  /** 失败原因（可直接展示）；成功为 null */
+  message?: string | null;
+  /** 成功后的现行定价行（含新 priceVersion）；失败为 null */
+  pricing?: MerchantSkuPricing | null;
+}
+
+export interface BatchMerchantSkuPriceResult {
+  results: BatchMerchantSkuPriceItemResult[];
+  successCount: number;
+  failureCount: number;
 }
 
 export interface MerchantMe {
@@ -822,7 +857,7 @@ export interface MerchantBillDay {
   profitCents: number;
 }
 
-/** 商户账单（月×设备，销售报表口径：利润=销售额−退款−成本−流量费） */
+/** 商户账单（月×设备，C3 口径：利润=剩余行销售额（已净退款）−成本−流量费−商户承担券成本；退款展示额不重复减） */
 export interface MerchantMonthlyBill {
   month: string;
   deviceId?: string | null;
@@ -837,6 +872,8 @@ export interface MerchantMonthlyBill {
   dataFeeCents: number;
   /** B4：流量费归集口径——DEVICE=该柜机逐台行合计；MERCHANT=商户级聚合（历史月）；NONE=无费用行。 */
   dataFeeBasis: 'DEVICE' | 'MERCHANT' | 'NONE';
+  /** 商户承担券成本（分）；平台承担不扣商户。旧后端可能缺失。 */
+  merchantCouponCostCents?: number;
   profitCents: number;
   days: MerchantBillDay[];
 }
@@ -1069,7 +1106,15 @@ export interface OrderRefundRequest {
     skuId: string;
     quantity: number;
     restoreInventory?: boolean;
+    /** 行级退款原因分类码（与生成 schema 对齐） */
+    reasonCode?: string;
   }>;
+  /** 客户端幂等键（同键重放不重复退款；服务端防重） */
+  clientRefundId?: string;
+  /** 退款责任方：PLATFORM/MERCHANT/VENDOR/CONSUMER（默认 MERCHANT，与历史口径一致） */
+  responsibilityParty?: string;
+  /** 退款原因分类码 */
+  reasonCode?: string;
 }
 
 export interface OrderRefundResultDto {

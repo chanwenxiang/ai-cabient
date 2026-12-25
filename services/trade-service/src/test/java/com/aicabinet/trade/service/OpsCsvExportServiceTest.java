@@ -95,7 +95,11 @@ class OpsCsvExportServiceTest {
     @Test
     @DisplayName("黑名单导出：导出码 + 列表码齐备 ⇒ 照常导出")
     void exportBlacklistCsv_allowsWhenBothPermissionsHeld() {
-        when(blacklistRepository.findAll()).thenReturn(List.of());
+        // 安全路2：黑名单导出改分页封顶查询（原 findAll 无上限）。
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.aicabinet.trade.domain.UserBlacklist> page =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, OpsCsvExportService.EXPORT_MAX_ROWS);
+        page.setRecords(List.of());
+        when(blacklistRepository.searchPage(0, OpsCsvExportService.EXPORT_MAX_ROWS)).thenReturn(page);    
 
         assertTrue(service.exportBlacklistCsv(OPERATOR).length > 0);
         verify(permissionService).requirePermission(OPERATOR, "ops:risk:export");
@@ -161,5 +165,33 @@ class OpsCsvExportServiceTest {
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         verifyNoInteractions(warehouseService);
+    }
+
+    // ── 安全路2：补货/仓库导出双码（导出码 + 列表码）──
+
+    @Test
+    @DisplayName("补货路线导出：只有导出码、没有 ops:replenishment:list ⇒ 403")
+    void exportReplenishmentRoutesCsv_deniesWhenListPermissionMissing() {
+        lenient().doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "无权限"))
+                .when(permissionService).requirePermission(OPERATOR, "ops:replenishment:list");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.exportReplenishmentRoutesCsv(OPERATOR));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(replenishmentService);
+    }
+
+    @Test
+    @DisplayName("仓库导出：只有导出码、没有 ops:warehouse:list ⇒ 403")
+    void exportWarehouseCsv_deniesWhenListPermissionMissing() {
+        lenient().doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "无权限"))
+                .when(permissionService).requirePermission(OPERATOR, "ops:warehouse:list");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.exportWarehouseCsv(OPERATOR, "warehouses", null, null));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(warehouseAdminService);
     }
 }

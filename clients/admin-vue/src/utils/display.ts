@@ -1,4 +1,16 @@
 /** 管理后台空值展示：不用「- / —」，给出可读中文。 */
+import { adminDevWarn } from '@/utils/admin-dev-log';
+
+/**
+ * 金额契约是整数分；出现小数分说明上游口径已漂移（元误传/浮点除法残留）。
+ * 展示仍按旧行为截断（不改生产行为），但 dev 下 warn 点名函数与原值，
+ * 避免静默截断把错账藏进 UI。
+ */
+function warnFractionalCents(fn: string, n: number) {
+  if (!Number.isInteger(n)) {
+    adminDevWarn(`[${fn}] 收到非整数分 ${n}，已截断展示；金额契约应为整数分，请查上游口径`);
+  }
+}
 
 export const EMPTY_TEXT = '暂无';
 export const EMPTY_STAT = '未统计';
@@ -83,6 +95,7 @@ export function yuanText(cents: unknown, empty = EMPTY_STAT): string {
   if (cents == null || cents === '') return empty;
   const n = Number(cents);
   if (!Number.isFinite(n)) return empty;
+  warnFractionalCents('yuanText', n);
   const sign = n < 0 ? '-' : '';
   const abs = Math.trunc(Math.abs(n));
   const whole = Math.floor(abs / 100);
@@ -125,11 +138,13 @@ export function bpsText(v: unknown, digits = 2, empty = EMPTY_STAT): string {
 export function centsToYuanNumber(cents: unknown): number {
   const n = Number(cents);
   if (!Number.isFinite(n)) return 0;
+  warnFractionalCents('centsToYuanNumber', n);
   return Math.trunc(n) / 100;
 }
 
 /** 金额分 → 元（无货币符号的两位小数，CSV 导出用）。 */
 export function centsToYuanFixed(cents: unknown): string {
+  warnFractionalCents('centsToYuanFixed', Number(cents) || 0);
   const n = Math.trunc(Number(cents) || 0);
   const sign = n < 0 ? '-' : '';
   const abs = Math.abs(n);

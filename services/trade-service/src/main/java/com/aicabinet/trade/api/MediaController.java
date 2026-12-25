@@ -4,7 +4,7 @@ import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.domain.FileAttachment;
 import com.aicabinet.trade.service.FileAttachmentService;
 import com.aicabinet.trade.service.MediaAssetService;
-import com.aicabinet.trade.service.OperatorAuth;
+import com.aicabinet.trade.service.PrivateMediaAccessService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,7 +17,8 @@ import java.io.IOException;
 /**
  * Media endpoints used by {@code <img src>} (no Authorization header).
  * Product catalog images, brand logos and ad-asset previews are public by opaque id;
- * ops avatars require an operator session (H43: 自增 fileId 不再可匿名枚举，同源 <img>
+ * ops avatars / business licenses are private media: ownership-checked per viewer
+ * (PrivateMediaAccessService，无权与不存在同回 404 防自增 fileId 枚举，同源 <img>
  * 经 HttpOnly 会话 Cookie 鉴权）。
  */
 @RestController
@@ -26,11 +27,14 @@ public class MediaController {
 
     private final FileAttachmentService fileAttachmentService;
     private final MediaAssetService mediaAssetService;
+    private final PrivateMediaAccessService privateMediaAccessService;
 
     public MediaController(FileAttachmentService fileAttachmentService,
-                           MediaAssetService mediaAssetService) {
+                           MediaAssetService mediaAssetService,
+                           PrivateMediaAccessService privateMediaAccessService) {
         this.fileAttachmentService = fileAttachmentService;
         this.mediaAssetService = mediaAssetService;
+        this.privateMediaAccessService = privateMediaAccessService;
     }
 
     @GetMapping("/sku-images/{fileId}")
@@ -41,14 +45,13 @@ public class MediaController {
         fileAttachmentService.stream(row, request, response);
     }
 
-    /** H43：运营头像不再公开——需运营会话（归属人本人/运营权限），防止按自增 fileId 匿名枚举。 */
+    /** H43+路1：运营头像私有——仅本人或平台管理员，无权 404 防枚举。 */
     @GetMapping("/ops-avatars/{fileId}")
     public void opsAvatar(HttpServletRequest request,
                           @PathVariable("fileId") Long fileId,
                           HttpServletResponse response) throws IOException {
-        Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
-        OperatorAuth.requireOperator(operatorId);
-        FileAttachment row = fileAttachmentService.requireOpsAvatar(fileId);
+        Long viewerId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        FileAttachment row = privateMediaAccessService.requireOpsAvatarForViewer(viewerId, fileId);
         fileAttachmentService.stream(row, request, response);
     }
 
@@ -60,14 +63,17 @@ public class MediaController {
         fileAttachmentService.stream(row, request, response);
     }
 
-    /** MA-404：商户营业执照图（提现资质）——需运营会话（生产 cookie 模式下 <img> 预览自动携带）。 */
+    /**
+     * MA-404+路1：商户营业执照图（提现资质）私有——平台侧须权限码
+     * ops:merchant:license:view + 商户范围，或所属商户本人/上传者；
+     * 无权 404 防枚举，访问落审计（见 PrivateMediaAccessService）。
+     */
     @GetMapping("/business-licenses/{fileId}")
     public void businessLicense(HttpServletRequest request,
                                 @PathVariable("fileId") Long fileId,
                                 HttpServletResponse response) throws IOException {
-        Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
-        OperatorAuth.requireOperator(operatorId);
-        FileAttachment row = fileAttachmentService.requireBusinessLicense(fileId);
+        Long viewerId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        FileAttachment row = privateMediaAccessService.requireBusinessLicenseForViewer(viewerId, fileId);
         fileAttachmentService.stream(row, request, response);
     }
 

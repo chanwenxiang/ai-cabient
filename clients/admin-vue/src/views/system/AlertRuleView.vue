@@ -253,7 +253,9 @@ const BUILTIN_GROUPS: Record<string, string[]> = {
     'ops.alert.escalation_enabled',
     'ops.alert.escalation_types',
     'ops.alert.oncall_roster',
-    'ops.alert.escalation_phone_webhook'
+    'ops.alert.escalation_phone_webhook',
+    'ops.alert.escalation_sms_webhook',
+    'ops.alert.escalation_sms_aliyun_template'
   ],
   卡点扫描: [
     'ops.scan.door_open_minutes',
@@ -284,6 +286,8 @@ const ALERT_KEY_LABELS: Record<string, string> = {
   'ops.alert.escalation_types': '触发升级的告警类型',
   'ops.alert.oncall_roster': '值班人员名单',
   'ops.alert.escalation_phone_webhook': '电话升级通道地址',
+  'ops.alert.escalation_sms_webhook': '短信升级网关地址',
+  'ops.alert.escalation_sms_aliyun_template': '短信升级阿里云模板 CODE',
   'ops.scan.door_open_minutes': '开门超时阈值',
   'ops.scan.recognition_stuck_minutes': '识别卡住阈值',
   'ops.scan.settlement_stuck_minutes': '结算卡住阈值',

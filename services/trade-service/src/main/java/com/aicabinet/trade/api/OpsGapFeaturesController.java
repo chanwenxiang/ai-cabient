@@ -114,7 +114,7 @@ public class OpsGapFeaturesController {
                 operatorId(request), fromDate, toDate, financialType, direction, keyword, page, size));
     }
 
-    @RequiresPermissions("ops:fund:export")
+    @RequiresPermissions(value = {"ops:fund:export", "ops:fund:list"}, logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/fund/daily-bills/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportDailyBills(
             HttpServletRequest request,
@@ -338,7 +338,8 @@ public class OpsGapFeaturesController {
                         dimension, merchantId, routeCode, lifecycleStatus, deviceId, page, size)));
     }
 
-    @RequiresPermissions("ops:stock-health:export")
+    @RequiresPermissions(value = {"ops:stock-health:export", "ops:stock-health:list"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/reports/stock-health/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportStockHealth(
             HttpServletRequest request,

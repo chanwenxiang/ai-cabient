@@ -162,4 +162,156 @@ class ApiRateLimitServiceTest {
         assertEquals(ApiMessages.TOO_MANY_FAULT_REPORTS, ex.getReason());
         verify(counter, never()).incrementAndGet();
     }
+
+    // ── 安全路2：导出/附近柜/验证码/退款等新动作 ──
+
+    @Test
+    void assertExportAllowed_whenAtLimit_rejects() {
+        when(redisson.getAtomicLong(eq("aicabinet:rate:export:10001"))).thenReturn(counter);
+        when(counter.get()).thenReturn((long) ApiRateLimitService.MAX_EXPORTS_PER_HOUR);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.assertExportAllowed(10001L));
+
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, ex.getStatusCode());
+        verify(counter, never()).incrementAndGet();
+    }
+
+    @Test
+    void assertNearbyAllowed_underLimit_countsUserKey() {
+        when(redisson.getAtomicLong(eq("aicabinet:rate:nearby:10001"))).thenReturn(counter);
+        when(counter.get()).thenReturn(0L);
+        when(counter.incrementAndGet()).thenReturn(1L);
+
+        service.assertNearbyAllowed(10001L);
+
+        verify(counter).expire(java.time.Duration.ofHours(1));
+    }
+
+    @Test
+    void assertCaptchaAllowed_whenIpAtLimit_rejectsBeforeRender() {
+        when(redisson.getAtomicLong(eq("aicabinet:rate:captcha:203.0.113.9"))).thenReturn(counter);
+        when(counter.get()).thenReturn((long) ApiRateLimitService.MAX_CAPTCHA_PER_MINUTE_PER_IP);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.assertCaptchaAllowed("203.0.113.9"));
+
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, ex.getStatusCode());
+        verify(counter, never()).incrementAndGet();
+    }
+
+    @Test
+    void assertCaptchaAllowed_blankIp_skips() {
+        service.assertCaptchaAllowed("  ");
+        verify(redisson, never()).getAtomicLong(anyString());
+    }
+
+    @Test
+    void assertRefundApplyAllowed_whenAtLimit_rejects() {
+        when(redisson.getAtomicLong(eq("aicabinet:rate:refund_apply:10001"))).thenReturn(counter);
+        when(counter.get()).thenReturn((long) ApiRateLimitService.MAX_REFUND_APPLIES_PER_HOUR);
+
+        assertThrows(ResponseStatusException.class, () -> service.assertRefundApplyAllowed(10001L));
+        verify(counter, never()).incrementAndGet();
+    }
+
+    // ── 高危4：@RateLimited 分发登记表 fail-closed ──
+
+    @Test
+    void assertUserActionAllowed_unknownAction_rejects500WithoutRedis() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.assertUserActionAllowed("not_a_real_action", 10001L));
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, ex.getStatusCode());
+        verify(redisson, never()).getAtomicLong(anyString());
+    }
+
+    @Test
+    void assertUserActionAllowed_blankAction_rejects500() {
+        assertThrows(ResponseStatusException.class,
+                () -> service.assertUserActionAllowed("  ", 10001L));
+        assertThrows(ResponseStatusException.class,
+                () -> service.assertUserActionAllowed(null, 10001L));
+        verify(redisson, never()).getAtomicLong(anyString());
+    }
+
+    @Test
+    void assertUserActionAllowed_ipOnlyOrDeviceAction_rejects500() {
+        assertThrows(ResponseStatusException.class,
+                () -> service.assertUserActionAllowed(ApiRateLimitService.ACTION_CAPTCHA, 10001L));
+        assertThrows(ResponseStatusException.class,
+                () -> service.assertUserActionAllowed(ApiRateLimitService.ACTION_OPEN_DOOR, 10001L));
+        verify(redisson, never()).getAtomicLong(anyString());
+    }
+
+    @Test
+    void assertUserActionAllowed_registeredSearch_countsUserKey() {
+        when(redisson.getAtomicLong(eq("aicabinet:rate:search:10001"))).thenReturn(counter);
+        when(counter.get()).thenReturn(0L);
+        when(counter.incrementAndGet()).thenReturn(1L);
+
+        service.assertUserActionAllowed(ApiRateLimitService.ACTION_SEARCH, 10001L);
+
+        verify(counter).expire(java.time.Duration.ofHours(1));
+    }
+
+    @Test
+    void assertIpActionAllowed_unknownAction_rejects500WithoutRedis() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.assertIpActionAllowed("not_a_real_action", "203.0.113.9"));
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, ex.getStatusCode());
+        verify(redisson, never()).getAtomicLong(anyString());
+    }
+
+    @Test
+    void assertIpActionAllowed_searchBeyondCaptcha_ipLimitApplies() {
+        when(redisson.getAtomicLong(eq("aicabinet:rate:search:203.0.113.9"))).thenReturn(counter);
+        when(counter.get()).thenReturn((long) ApiRateLimitService.MAX_SEARCHES_PER_HOUR);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.assertIpActionAllowed(ApiRateLimitService.ACTION_SEARCH, "203.0.113.9"));
+
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, ex.getStatusCode());
+        verify(counter, never()).incrementAndGet();
+    }
+
+    @Test
+    void assertIpActionAllowed_uploadUnderLimit_countsIpKeyMinuteWindow() {
+        when(redisson.getAtomicLong(eq("aicabinet:rate:upload:203.0.113.9"))).thenReturn(counter);
+        when(counter.get()).thenReturn(0L);
+        when(counter.incrementAndGet()).thenReturn(1L);
+
+        service.assertIpActionAllowed(ApiRateLimitService.ACTION_UPLOAD, "203.0.113.9");
+
+        verify(counter).expire(java.time.Duration.ofMinutes(1));
+    }
+
+    @Test
+    void assertIpActionAllowed_openLandingAtLimit_rejects() {
+        when(redisson.getAtomicLong(eq("aicabinet:rate:open_landing:203.0.113.9"))).thenReturn(counter);
+        when(counter.get()).thenReturn((long) ApiRateLimitService.MAX_OPEN_LANDING_PER_MINUTE_PER_IP);
+
+        assertThrows(ResponseStatusException.class,
+                () -> service.assertIpActionAllowed(ApiRateLimitService.ACTION_OPEN_LANDING, "203.0.113.9"));
+        verify(counter, never()).incrementAndGet();
+    }
+
+    @Test
+    void assertIpActionAllowed_blankIp_rejects500WithoutRedis() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.assertIpActionAllowed(ApiRateLimitService.ACTION_CAPTCHA, "  "));
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, ex.getStatusCode());
+        verify(redisson, never()).getAtomicLong(anyString());
+    }
+
+    @Test
+    void assertIpActionAllowed_unknownActionStillRejectedWhenDisabled() {
+        service = new ApiRateLimitService(redisson, new RateLimitProperties(false, 2, 2, 20, 30, 60, 2));
+
+        assertThrows(ResponseStatusException.class,
+                () -> service.assertIpActionAllowed("not_a_real_action", "203.0.113.9"));
+        verify(redisson, never()).getAtomicLong(anyString());
+    }
 }

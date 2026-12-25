@@ -2,6 +2,7 @@ package com.aicabinet.trade.config;
 
 import com.aicabinet.trade.api.AlipayNotifyController;
 import com.aicabinet.trade.api.PayScoreNotifyController;
+import com.aicabinet.trade.api.WeChatKfCallbackController;
 import com.aicabinet.trade.api.WeChatNotifyController;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,7 @@ class AuthWhitelistTest {
         assertMapped(WeChatNotifyController.class, "/refund-notify");
         assertMapped(AlipayNotifyController.class, "/notify");
         assertMapped(PayScoreNotifyController.class, "/notify");
+        assertMapped(WeChatKfCallbackController.class, "/callback");
     }
 
     private static void assertMapped(Class<?> controller, String methodPath) {

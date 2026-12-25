@@ -13,6 +13,7 @@ import com.aicabinet.trade.service.FeatureFlagCatalogService;
 import com.aicabinet.trade.service.FileAttachmentService;
 import com.aicabinet.trade.service.OpsAlertDispatcher;
 import com.aicabinet.trade.service.SystemConfigAuditService;
+import com.aicabinet.trade.service.SystemConfigChangeReviewService;
 import com.aicabinet.trade.service.SystemConfigService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -87,7 +88,12 @@ public class SystemConfigController {
             HttpServletRequest request,
             @RequestPart("file") MultipartFile file) {
         Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
-        return ApiResponse.ok(fileAttachmentService.uploadOpsBrandLogo(operatorId, file));
+        FileAttachmentDto uploaded = fileAttachmentService.uploadOpsBrandLogo(operatorId, file);
+        // ADMIN_DEBT 销账：品牌 Logo 上传此前零留痕（写入配置的 upsert 有审计，上传本身没有）
+        auditService.appendLog(operatorId, "BRAND_LOGO_UPLOAD", "SYSTEM_CONFIG",
+                String.valueOf(uploaded.fileId()),
+                "fileName=" + uploaded.fileName() + ",fileSize=" + uploaded.fileSize());
+        return ApiResponse.ok(uploaded);
     }
 
     /**
@@ -110,12 +116,26 @@ public class SystemConfigController {
                 "这是一条测试消息；收到即表示该渠道配置正确。"));
     }
 
+    /**
+     * C1 影响预览（简版）：保存前看旧值/新值/危险标记/受影响说明，不落库。
+     * 校验与保存同源（危险键范围、白名单），预览报错即保存也会报错。
+     */
+    @RequiresPermissions("ops:config:edit")
+    @PostMapping("/preview")
+    public ApiResponse<java.util.Map<String, Object>> preview(
+            @Valid @RequestBody UpsertSystemConfigRequest body) {
+        return ApiResponse.ok(systemConfigService.previewChange(body.configKey(), body.configValue()));
+    }
+
     @RequiresPermissions("ops:config:delete")
     @DeleteMapping("/{configKey:.+}")
     public ApiResponse<Void> delete(
             HttpServletRequest request,
-            @PathVariable("configKey") String configKey) {
-        systemConfigService.delete(configKey, operatorId(request));
+            @PathVariable("configKey") String configKey,
+            @org.springframework.web.bind.annotation.RequestParam(
+                    value = "confirm", required = false, defaultValue = "false") boolean confirm) {
+        // C1：危险键删除须 confirm=true（删除回落默认值）；所有删除恒留痕。
+        systemConfigService.delete(configKey, operatorId(request), confirm);
         return ApiResponse.ok(null);
     }
 
@@ -148,6 +168,44 @@ public class SystemConfigController {
 
     /** 回滚请求体：{@code historyId} 来自历史列表。 */
     public record ConfigRollbackRequest(long historyId) {}
+
+    /** V620 路B 双人复核服务（setter 注入，存量构造器不变）。 */
+    private SystemConfigChangeReviewService changeReviewService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setChangeReviewService(SystemConfigChangeReviewService changeReviewService) {
+        this.changeReviewService = changeReviewService;
+    }
+
+    /** 危险配置待复核列表（脱敏展示）。 */
+    @RequiresPermissions("ops:config:list")
+    @GetMapping("/change-requests/pending")
+    public ApiResponse<List<SystemConfigChangeReviewService.ChangeRequestView>> pendingChangeRequests(
+            HttpServletRequest request) {
+        return ApiResponse.ok(changeReviewService.listPending(operatorId(request)));
+    }
+
+    /** 批准危险配置变更（申请人不能自批，批准即生效）。 */
+    @RequiresPermissions("ops:config:edit")
+    @PostMapping("/change-requests/{requestId}/approve")
+    public ApiResponse<SystemConfigChangeReviewService.ChangeRequestView> approveChangeRequest(
+            HttpServletRequest request, @PathVariable("requestId") long requestId,
+            @RequestBody(required = false) ChangeReviewRequest body) {
+        return ApiResponse.ok(changeReviewService.approve(
+                operatorId(request), requestId, body == null ? null : body.note()));
+    }
+
+    /** 驳回危险配置变更（不生效）。 */
+    @RequiresPermissions("ops:config:edit")
+    @PostMapping("/change-requests/{requestId}/reject")
+    public ApiResponse<SystemConfigChangeReviewService.ChangeRequestView> rejectChangeRequest(
+            HttpServletRequest request, @PathVariable("requestId") long requestId,
+            @RequestBody(required = false) ChangeReviewRequest body) {
+        return ApiResponse.ok(changeReviewService.reject(
+                operatorId(request), requestId, body == null ? null : body.note()));
+    }
+
+    public record ChangeReviewRequest(String note) {}
 
     /** 取当前操作人；无鉴权上下文（理论上不会走到，端点都带 @RequiresPermissions）时按系统账号记。 */
     private static Long operatorId(HttpServletRequest request) {

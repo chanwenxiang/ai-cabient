@@ -6,8 +6,12 @@ import com.aicabinet.common.enums.SessionState;
 import com.aicabinet.common.enums.VisionIngestOutcome;
 import com.aicabinet.trade.recognition.RecognizedItem;
 import com.aicabinet.trade.recognition.RecognitionOutcome;
+import com.aicabinet.trade.domain.RecognitionResult;
 import com.aicabinet.trade.domain.ShoppingSession;
+import com.aicabinet.trade.mapper.RecognitionResultMapper;
 import com.aicabinet.trade.mapper.ShoppingSessionMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.aicabinet.trade.metrics.CabinetMetrics;
 import com.aicabinet.trade.support.ApiMessages;
 import org.slf4j.Logger;
@@ -16,8 +20,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * 端侧识别结果直报入站（第三方端侧盒子识别完成后上报，见 {@code QuectelRecognizer} 契约自述）。
@@ -56,15 +65,30 @@ public class VisionResultIngestService {
     private final CabinetMetrics metrics;
     private final OpsExceptionService opsExceptionService;
     private final DisputeService disputeService;
+    private final RecognitionResultMapper recognitionResultMapper;
+    private final ObjectMapper objectMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public VisionResultIngestService(ShoppingSessionMapper repository, SessionService sessionService,
                                      CabinetMetrics metrics, OpsExceptionService opsExceptionService,
-                                     @org.springframework.context.annotation.Lazy DisputeService disputeService) {
+                                     @org.springframework.context.annotation.Lazy DisputeService disputeService,
+                                     RecognitionResultMapper recognitionResultMapper,
+                                     ObjectMapper objectMapper) {
         this.repository = repository;
         this.sessionService = sessionService;
         this.metrics = metrics;
         this.opsExceptionService = opsExceptionService;
         this.disputeService = disputeService;
+        this.recognitionResultMapper = recognitionResultMapper;
+        this.objectMapper = objectMapper;
+    }
+
+    /** 存量单测构造形态：无识别结果读口时终态带商品一律按矛盾留痕（不静默丢）。 */
+    VisionResultIngestService(ShoppingSessionMapper repository, SessionService sessionService,
+                              CabinetMetrics metrics, OpsExceptionService opsExceptionService,
+                              DisputeService disputeService) {
+        this(repository, sessionService, metrics, opsExceptionService, disputeService,
+                null, new ObjectMapper());
     }
 
     /**
@@ -106,6 +130,14 @@ public class VisionResultIngestService {
             }
             if (hasItems && (stateBefore == SessionState.CANCELLED || stateBefore == SessionState.FAILED)) {
                 reportLateRecognition(sessionId, request, stateBefore);
+            }
+            // 终态后更正/矛盾识别不静默丢：COMPLETED/DISPUTED（及结算中 SETTLING）收到与
+            // 已落库识别结果不一致的商品（或 explicitEmpty 与已有商品矛盾）时，结算不重算
+            // （防重复扣款），但必须进运营异常卡人工核对差额；与已落库完全一致的重复投递
+            // 是正常幂等重报，不建卡防刷屏。无已落库识别行时无法证明一致，同样建卡。
+            if (stateBefore == SessionState.COMPLETED || stateBefore == SessionState.DISPUTED
+                    || stateBefore == SessionState.SETTLING) {
+                reportContradictoryRecognition(sessionId, request, stateBefore);
             }
             log.info("端侧识别结果未采纳 session={} state={} outcome={}",
                     sessionId, stateBefore, outcome);
@@ -184,6 +216,86 @@ public class VisionResultIngestService {
                             + "识别商品: " + items + "，请人工核实兜账");
         } catch (Exception e) {
             log.error("终态会话迟到识别上报留痕失败 session={} items={}", sessionId, items, e);
+        }
+    }
+
+    /**
+     * 终态后更正/矛盾识别 → HIGH 运营异常卡（dedup 按会话+本次商品哈希，重复投递同
+     * 矛盾只一张卡；不同更正各一张）。仅留痕不抛出、不重算结算。
+     */
+    private void reportContradictoryRecognition(String sessionId,
+                                                VisionRecognitionResultDto request,
+                                                SessionState state) {
+        try {
+            Map<String, Integer> incoming = quantityBySku(request);
+            Map<String, Integer> settled = settledQuantityBySku(sessionId);
+            if (settled != null && settled.equals(incoming)) {
+                return;
+            }
+            if (incoming.isEmpty() && settled == null && !request.explicitEmpty()) {
+                // 无商品且非明确空报（如 needReview 空结果重报）：无资金线索，不建卡
+                return;
+            }
+            String dedupScope = sessionId + ":" + sha256Hex16(incoming.toString()
+                    + "|explicitEmpty=" + request.explicitEmpty());
+            opsExceptionService.report(
+                    "RECOGNITION_CONTRADICTION",
+                    "HIGH",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                            request.deviceId(), sessionId, null, null),
+                    dedupScope,
+                    "终态后收到矛盾识别结果",
+                    "会话已 " + state.name() + "，又收到与已落库识别不一致的结果（更正/二次甄别/矛盾上报），"
+                            + "结算未重算以防重复扣款，请人工核对差额后走争议/退款/补扣流程。"
+                            + "已落库: " + (settled == null ? "无识别结果行" : settled)
+                            + "；本次: " + incoming
+                            + (request.explicitEmpty() ? "（explicitEmpty 明确 0 件）" : "")
+                            + "；provider=" + request.provider()
+                            + " modelVersion=" + request.modelVersion());
+        } catch (Exception e) {
+            log.error("终态矛盾识别上报留痕失败 session={}", sessionId, e);
+        }
+    }
+
+    private static Map<String, Integer> quantityBySku(VisionRecognitionResultDto request) {
+        Map<String, Integer> bySku = new TreeMap<>();
+        if (request.items() != null) {
+            for (VisionRecognitionResultDto.Item item : request.items()) {
+                bySku.merge(item.skuId().trim(), item.quantity(), Integer::sum);
+            }
+        }
+        return bySku;
+    }
+
+    /** 已落库识别商品（sku→qty）；无行/读口缺席/解析失败返回 null（无法证明一致）。 */
+    private Map<String, Integer> settledQuantityBySku(String sessionId) {
+        if (recognitionResultMapper == null) {
+            return null;
+        }
+        RecognitionResult row = recognitionResultMapper.findBySessionId(sessionId).orElse(null);
+        if (row == null || row.getItems() == null || row.getItems().isBlank()) {
+            return null;
+        }
+        try {
+            Map<String, Integer> bySku = new TreeMap<>();
+            for (JsonNode item : objectMapper.readTree(row.getItems())) {
+                bySku.merge(item.path("skuId").asText(), item.path("quantity").asInt(),
+                        Integer::sum);
+            }
+            return bySku;
+        } catch (Exception e) {
+            log.warn("已落库识别结果解析失败 session={} items={}", sessionId, row.getItems(), e);
+            return null;
+        }
+    }
+
+    private static String sha256Hex16(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest).substring(0, 16);
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
         }
     }
 

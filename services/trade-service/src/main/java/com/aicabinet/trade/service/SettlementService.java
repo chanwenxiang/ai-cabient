@@ -93,7 +93,13 @@ public class SettlementService {
         return settleOrchestrator.processRecognitionResult(session, recognition, allowDevFallback);
     }
 
-    /** mock / gravity-mismatch / gravity-fill 不得静默按「生产精度」扣款。 */
+    /**
+     * mock / gravity-mismatch / gravity-fill 不得静默按「生产精度」扣款。
+     * <p>⚠️ 重力标记仅查 {@code modelVersion} 子串：现行单门柜无重力秤，将邑链路从不写入
+     * {@code gravity-mismatch}/{@code gravity-fill}，故无重力柜上重力熔断恒不触发，勿当作
+     * 在线防护。真正生效的异常熔断是 {@link SettlementConfidenceService#anomalyReasonIfNeeded}
+     * 的金额（默认 &gt;¥100）/件数（默认 &gt;10）/未命中商品目录三条；重力标记仅为自有柜预留。</p>
+     */
     static boolean blocksSilentSettle(RecognitionOutcome recognition) {
         String version = recognition.modelVersion() != null ? recognition.modelVersion().toLowerCase() : "";
         return version.contains("mock")

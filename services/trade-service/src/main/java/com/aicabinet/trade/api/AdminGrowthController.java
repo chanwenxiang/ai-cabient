@@ -55,6 +55,45 @@ public class AdminGrowthController {
     private final MarketingRoiService marketingRoiService;
     private final PlatformCouponCostLedgerService platformCouponCostLedgerService;
 
+    /** V621 路C 报表服务（可选 setter 注入，避免改构造器签名打挂测试桩）。 */
+    private com.aicabinet.trade.service.PointsLiabilityService pointsLiabilityService;
+    private com.aicabinet.trade.service.GrowthCostLedgerService growthCostLedgerService;
+    private com.aicabinet.trade.service.FunnelReportService funnelReportService;
+    private com.aicabinet.trade.service.RecallExperimentService recallExperimentService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPointsLiabilityService(
+            com.aicabinet.trade.service.PointsLiabilityService pointsLiabilityService) {
+        this.pointsLiabilityService = pointsLiabilityService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setGrowthCostLedgerService(
+            com.aicabinet.trade.service.GrowthCostLedgerService growthCostLedgerService) {
+        this.growthCostLedgerService = growthCostLedgerService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFunnelReportService(
+            com.aicabinet.trade.service.FunnelReportService funnelReportService) {
+        this.funnelReportService = funnelReportService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRecallExperimentService(
+            com.aicabinet.trade.service.RecallExperimentService recallExperimentService) {
+        this.recallExperimentService = recallExperimentService;
+    }
+
+    /** 数据范围闸（V621 报表）：可选 setter 注入避免改构造器打挂测试桩。 */
+    private com.aicabinet.trade.service.MerchantScopeService merchantScopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMerchantScopeService(
+            com.aicabinet.trade.service.MerchantScopeService merchantScopeService) {
+        this.merchantScopeService = merchantScopeService;
+    }
+
     public AdminGrowthController(PointsRedeemService pointsRedeemService,
                                  SkuDelistReviewService skuReviewService,
                                  UserBehaviorAnalyticsService userBehaviorAnalyticsService,
@@ -293,6 +332,51 @@ public class AdminGrowthController {
             @RequestBody Map<String, String> body) {
         return ApiResponse.ok(memberLevelAdminService.setStatus(
                 operatorId(request), id, body.getOrDefault("status", "INACTIVE")));
+    }
+
+    // ---------- V621 路C：积分负债 / 增长台账 / 漏斗 / 召回对照 ----------
+
+    /** 积分负债报表：总负债/面值估算/到期分布/预计核销/待扣。复用积分读权限。 */
+    @RequiresPermissions("ops:points:list")
+    @GetMapping("/points-liability")
+    public ApiResponse<Map<String, Object>> pointsLiability() {
+        return ApiResponse.ok(pointsLiabilityService.liabilityReport());
+    }
+
+    /** 增长成本月账单拆分（商户×来源，平台/商户承担分）。复用营销报表读权限。 */
+    @RequiresPermissions("ops:marketing-roi:view")
+    @GetMapping("/growth-cost/monthly-bill")
+    public ApiResponse<List<Map<String, Object>>> growthCostMonthlyBill(
+            HttpServletRequest request,
+            @RequestParam(required = false) String merchantId,
+            @RequestParam(required = false) String month) {
+        // 范围闸：merchantId 在查询串（拦截器看不见），显式校验当前运营可访问该商户（越权 403；未传且非全局账号 fail-closed）
+        Long operatorId = operatorId(request);
+        if (merchantScopeService != null) {
+            merchantScopeService.requireMerchantAccess(operatorId, merchantId);
+        }
+        java.time.YearMonth ym = month == null || month.isBlank() ? null
+                : java.time.YearMonth.parse(month.trim());
+        return ApiResponse.ok(growthCostLedgerService.monthlyBillSplit(merchantId, ym));
+    }
+
+    /** 首单漏斗：注册→扫码/开门→首单→7/30天二单，按 day/device/merchant 拆。 */
+    @RequiresPermissions("ops:user-analysis:view")
+    @GetMapping("/funnel")
+    public ApiResponse<List<Map<String, Object>>> funnel(
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "day") String groupBy) {
+        return ApiResponse.ok(funnelReportService.funnel(from, to, groupBy));
+    }
+
+    /** 召回批次汇总（治疗/对照/冷却/发券计数）。 */
+    @RequiresPermissions("ops:user-analysis:view")
+    @GetMapping("/recall-batches/{batchId}")
+    public ApiResponse<Map<String, Object>> recallBatch(@PathVariable Long batchId) {
+        return ApiResponse.ok(recallExperimentService.batchSummary(batchId));
     }
 
     private static Long operatorId(HttpServletRequest request) {

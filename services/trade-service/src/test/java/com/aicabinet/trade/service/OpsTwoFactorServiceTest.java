@@ -64,6 +64,12 @@ class OpsTwoFactorServiceTest {
     @Mock private com.aicabinet.trade.auth.LoginThrottleService loginThrottleService;
     @Mock private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
+    /** V623：真实 cipher，测试行按落库密文形态构造。 */
+    private final com.aicabinet.trade.payout.PayoutFieldCipher cipher =
+            new com.aicabinet.trade.payout.PayoutFieldCipher(
+                    new com.aicabinet.trade.payout.PayoutEncryptionProperties(
+                            java.util.Base64.getEncoder().encodeToString(new byte[32])));
+
     private OpsTwoFactorService service;
 
     @BeforeEach
@@ -76,7 +82,8 @@ class OpsTwoFactorServiceTest {
                 new AuthProperties(JWT_SECRET, 3600L, false, false, 5, 15, null, AuthProperties.DEFAULT_REFRESH_GRACE_SECONDS, AuthProperties.DEFAULT_MAX_SESSION_SECONDS),
                 org.mockito.Mockito.mock(com.aicabinet.trade.service.AdminAuditService.class),
                 loginThrottleService,
-                passwordEncoder);
+                passwordEncoder,
+                cipher); 
     }
 
     /** §04#13 step-up stub：给用户挂密码哈希并让 passwordEncoder 对 "pw" 放行。 */
@@ -92,7 +99,8 @@ class OpsTwoFactorServiceTest {
         u.setUserId(OPERATOR_ID);
         u.setPhoneNumber("13900000001");
         u.setTotpEnabled(enabled);
-        u.setTotpSecret(secret);
+        // V623：库里是密文，入参 secret 为明文语义，落到实体上先加密
+        u.setTotpSecret(secret == null ? null : cipher.encrypt(secret));
         return u;
     }
 
@@ -106,6 +114,9 @@ class OpsTwoFactorServiceTest {
         TwoFactorEnrollDto dto = service.enroll(OPERATOR_ID);
 
         assertEquals(SECRET, dto.secret());
+        // V623：响应给明文供扫码，落库必须是密文且能解回同一 secret
+        assertFalse(SECRET.equals(user.getTotpSecret()), "totp_secret 不得明文落库");
+        assertEquals(SECRET, cipher.decrypt(user.getTotpSecret()));
         assertEquals(8, dto.recoveryCodes().size());
         assertTrue(dto.recoveryCodes().stream().allMatch(c -> c.matches("[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}")));
         ArgumentCaptor<OpsTwoFactorRecoveryCode> captor = ArgumentCaptor.forClass(OpsTwoFactorRecoveryCode.class);

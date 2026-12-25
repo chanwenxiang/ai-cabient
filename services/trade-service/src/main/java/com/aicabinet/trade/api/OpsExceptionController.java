@@ -57,6 +57,26 @@ public class OpsExceptionController {
     @PostMapping("/{id}/claim") public ApiResponse<OpsExceptionDto> claim(HttpServletRequest request, @PathVariable String id) {
         return ApiResponse.ok(service.claim(operator(request), id));
     }
+    public record BatchExceptionRequest(List<String> exceptionIds) {}
+
+    /** 批量领取（B4）：涉钱异常服务端逐条拒绝，返回逐条结果。路径字面量优先于 /{id}。 */
+    @RequiresPermissions("ops:exception:handle")
+    @PostMapping("/batch-claim")
+    public ApiResponse<List<OpsExceptionService.BatchItemResult>> batchClaim(
+            HttpServletRequest request, @RequestBody BatchExceptionRequest body) {
+        return ApiResponse.ok(service.batchClaim(operator(request),
+                body == null ? null : body.exceptionIds()));
+    }
+
+    /** 批量归档（B4）：同上。 */
+    @RequiresPermissions("ops:exception:handle")
+    @PostMapping("/batch-archive")
+    public ApiResponse<List<OpsExceptionService.BatchItemResult>> batchArchive(
+            HttpServletRequest request, @RequestBody BatchExceptionRequest body) {
+        return ApiResponse.ok(service.batchArchive(operator(request),
+                body == null ? null : body.exceptionIds()));
+    }
+
     @RequiresPermissions("ops:exception:handle")
     @PostMapping("/{id}/transfer") public ApiResponse<OpsExceptionDto> transfer(HttpServletRequest request,
             @PathVariable String id, @Valid @RequestBody TransferOpsExceptionRequest body) {

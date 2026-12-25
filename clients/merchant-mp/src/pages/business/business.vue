@@ -25,6 +25,26 @@
           </view>
         </picker>
       </view>
+      <!-- 第六轮路B：AI洞察从帮助弹窗提到经营页顶部显眼入口（摘要直出，点开看依据全文）；柜间对比同排入口 -->
+      <view class="card insight-entry">
+        <view
+          class="insight-entry-main"
+          role="button"
+          aria-label="AI经营洞察"
+          @click="explainInsight"
+        >
+          <text class="insight-entry-title">AI 经营洞察</text>
+          <text class="insight-entry-desc">{{ insightSummary }}</text>
+        </view>
+        <view class="insight-entry-actions">
+          <text class="aux-link" role="button" aria-label="查看洞察依据" @click="explainInsight"
+            >看依据</text
+          >
+          <text class="aux-link" role="button" aria-label="柜间对比" @click="goCabinetCompare"
+            >柜间对比</text
+          >
+        </view>
+      </view>
       <view v-if="loading && !analytics.topSkus?.length" class="state">正在汇总经营数据…</view>
       <error-state
         v-else-if="error && !analytics.topSkus?.length"
@@ -103,12 +123,31 @@
             >
           </view>
         </view>
+        <!-- 第六轮路C 勾稽桥：毛利怎么来、与月账单/结算为什么不一样 -->
+        <view class="card">
+          <view class="section-head">
+            <view class="title-with-help">
+              <text class="section-title">利润勾稽</text>
+              <text class="section-sub">近{{ days }}天 · 与月账单/结算对账口径差异</text>
+            </view>
+          </view>
+          <view v-for="line in bridgeLines" :key="line.label" class="bridge-row">
+            <view class="bridge-main">
+              <text class="bridge-label" :class="{ total: line.total }">{{ line.label }}</text>
+              <text v-if="line.note" class="bridge-note">{{ line.note }}</text>
+            </view>
+            <text class="bridge-amount" :class="{ total: line.total }">{{
+              money(line.cents)
+            }}</text>
+          </view>
+          <text v-for="note in profitNotes" :key="note" class="bridge-foot">{{ note }}</text>
+        </view>
         <view class="card">
           <!-- 导出是低频动作：改前是卡片底部的整行实心主按钮，和「看数据」抢主次；改为标题行右侧文字按钮 -->
           <view class="sku-head">
             <view class="sku-head-main">
               <text class="section-title">商品经营表现</text>
-              <text class="section-sub">本柜全部成交 · 按销售额</text>
+              <text class="section-sub">{{ rankSubText }}</text>
             </view>
             <app-button
               v-if="canExport"
@@ -137,19 +176,59 @@
             </view>
             <uni-echarts :custom-style="chartCustomStyle" :option="chartOption" />
           </view>
-          <view v-for="sku in analytics.topSkus || []" :key="sku.skuId" class="sku-row">
+          <!-- 第六轮路B：畅销/慢销榜 + 毛利维度排序（毛利额/毛利率）；慢销源=AI洞察全量在架商品（含0销量） -->
+          <view class="chart-metrics rank-metrics">
+            <text
+              class="aux-link"
+              :class="{ active: rankMode === 'hot' }"
+              role="button"
+              aria-label="畅销榜"
+              @click="rankMode = 'hot'"
+              >畅销榜</text
+            >
+            <text
+              class="aux-link"
+              :class="{ active: rankMode === 'slow' }"
+              role="button"
+              aria-label="慢销榜"
+              @click="rankMode = 'slow'"
+              >慢销榜</text
+            >
+          </view>
+          <view v-if="rankMode === 'hot'" class="chart-metrics rank-metrics">
+            <text
+              v-for="o in rankSortOptions"
+              :key="o.value"
+              class="aux-link"
+              :class="{ active: rankSort === o.value }"
+              role="button"
+              :aria-label="o.label"
+              @click="rankSort = o.value"
+              >{{ o.label }}</text
+            >
+          </view>
+          <view v-for="sku in rankRows" :key="sku.skuId" class="sku-row">
             <view class="sku-main">
-              <text class="sku-name">{{ skuTitleWithQty(sku.skuName, sku.qtySold) }}</text>
+              <text class="sku-name"
+                >{{ skuTitleWithQty(sku.skuName, sku.qtySold)
+                }}<text v-if="rankTag(sku)" class="rank-tag" :class="rankTagClass(sku)">{{
+                  rankTag(sku)
+                }}</text></text
+              >
               <text class="sku-rec"
                 >毛利 {{ money(sku.grossMarginCents) }} · 毛利率 {{ skuMarginRate(sku) }} · 件均
-                {{ money(skuUnitPrice(sku)) }}</text
+                {{ money(skuUnitPrice(sku)) }}{{ sku.coverText ? ` · ${sku.coverText}` : '' }}</text
               >
             </view>
             <view class="sku-data">
               <text class="sku-money">{{ money(sku.revenueCents) }}</text>
             </view>
           </view>
-          <empty-state v-if="!analytics.topSkus?.length" compact title="本柜该区间暂无成交记录" />
+          <empty-state
+            v-if="!rankRows.length"
+            compact
+            :title="rankMode === 'slow' ? '暂无慢销数据（AI洞察未返回）' : '本柜该区间暂无成交记录'"
+          />
         </view>
         <view v-if="insightRows.length" class="card">
           <view class="section-head">
@@ -162,8 +241,11 @@
           <view v-for="p in insightRows" :key="p.skuId" class="insight-sku">
             <text class="sku-name">{{ p.skuName }}</text>
             <text class="meta"
-              >{{ performanceLabel(p.performanceLevel) }} · {{ p.recommendation || '' }}</text
+              >{{ performanceLabel(p.performanceLevel) }} · 卖 {{ p.qtySold }} 件 · 毛利
+              {{ money(p.grossMarginCents) }} · 库存 {{ p.currentStock
+              }}{{ p.daysOfCover != null ? ` · 覆盖 ${Math.round(p.daysOfCover)} 天` : '' }}</text
             >
+            <text v-if="p.recommendation" class="meta">{{ p.recommendation }}</text>
           </view>
         </view>
         <view
@@ -255,7 +337,9 @@ import {
   type SalesChartMetric
 } from '@/utils/sales-chart';
 import { showSuccess } from '@/utils/notify';
+import { sortRankRows, sortSlowRows, type RankSortKey } from '@/utils/pricing-insight';
 import { reportDateRange } from '@/utils/business-display';
+import { businessBridge, PROFIT_PAGE_DIFFERENCE_NOTES } from '@/utils/profit-bridge';
 import { isMerchantMeFromServer } from '@/composables/useMerchantMe';
 import type {
   MerchantAnalyticsOverview,
@@ -388,7 +472,93 @@ const marginRate = computed(() =>
 const hasRevenueChange = computed(() => formatChange(analytics.value.revenueChangePct) !== '暂无');
 const hasMarginChange = computed(() => formatChange(analytics.value.marginChangePct) !== '暂无');
 const periodRangeLabel = computed(() => formatPeriodRangeLabel(days.value));
+const bridgeLines = computed(() =>
+  businessBridge({
+    revenueCents: analytics.value.revenueCents,
+    cogsCents: analytics.value.cogsCents,
+    grossMarginCents: analytics.value.grossMarginCents
+  })
+);
+const profitNotes = PROFIT_PAGE_DIFFERENCE_NOTES;
 const insightRows = computed(() => aiInsight.value?.skuPerformance || []);
+/** 第六轮路B：AI洞察摘要直出顶部入口（全文仍在「看依据」弹窗）；无数据时如实提示不编造。 */
+const insightSummary = computed(() => {
+  const text = (aiInsight.value?.insight || '').trim();
+  if (text) return text.length > 60 ? `${text.slice(0, 60)}…` : text;
+  if (insightRows.value.length) {
+    const slow = insightRows.value.filter((p) => (p.qtySold ?? 0) === 0).length;
+    return `已分析 ${insightRows.value.length} 个在架商品${slow ? `，其中 ${slow} 个近${days.value}天无销量` : ''}，点开看依据`;
+  }
+  return '暂无洞察数据，产生销售后自动生成畅销/慢销建议';
+});
+const rankMode = ref<'hot' | 'slow'>('hot');
+const rankSort = ref<RankSortKey>('revenue');
+const rankSortOptions: { value: RankSortKey; label: string }[] = [
+  { value: 'revenue', label: '按销售额' },
+  { value: 'margin', label: '按毛利额' },
+  { value: 'marginRate', label: '按毛利率' },
+  { value: 'qty', label: '按销量' }
+];
+const rankSubText = computed(() =>
+  rankMode.value === 'slow'
+    ? '在架商品按销量升序 · 含0销量（AI洞察口径）'
+    : `本柜成交商品 · ${rankSortOptions.find((o) => o.value === rankSort.value)?.label || ''}`
+);
+type RankDisplayRow = {
+  skuId: string;
+  skuName: string;
+  qtySold: number;
+  revenueCents: number;
+  grossMarginCents: number;
+  coverText?: string;
+};
+const rankRows = computed<RankDisplayRow[]>(() => {
+  if (rankMode.value === 'slow') {
+    return sortSlowRows(
+      insightRows.value.map((p) => ({
+        skuId: p.skuId,
+        skuName: p.skuName,
+        qtySold: p.qtySold ?? 0,
+        revenueCents: p.revenueCents ?? 0,
+        grossMarginCents: p.grossMarginCents ?? 0,
+        coverText:
+          p.daysOfCover != null
+            ? `库存 ${p.currentStock} · 覆盖 ${Math.round(p.daysOfCover)} 天`
+            : `库存 ${p.currentStock}`
+      }))
+    );
+  }
+  return sortRankRows(
+    (analytics.value.topSkus || []).map((s) => ({
+      skuId: s.skuId,
+      skuName: s.skuName,
+      qtySold: s.qtySold ?? 0,
+      revenueCents: s.revenueCents ?? 0,
+      grossMarginCents: s.grossMarginCents ?? 0
+    })),
+    rankSort.value
+  );
+});
+/** 毛利标签：亏本/低毛利(<15%)/高毛利(≥30%)，与定价页同一条线。 */
+function rankTag(sku: RankDisplayRow) {
+  if (!sku.revenueCents) return rankMode.value === 'slow' && !sku.qtySold ? '无销量' : '';
+  const rate = sku.grossMarginCents / sku.revenueCents;
+  if (rate <= 0) return '亏本';
+  if (rate < 0.15) return '低毛利';
+  if (rate >= 0.3) return '高毛利';
+  return '';
+}
+function rankTagClass(sku: RankDisplayRow) {
+  const tag = rankTag(sku);
+  return tag === '亏本' || tag === '无销量'
+    ? 'tag-danger'
+    : tag === '低毛利'
+      ? 'tag-warn'
+      : 'tag-good';
+}
+function goCabinetCompare() {
+  uni.navigateTo({ url: `/pages/cabinet-compare/cabinet-compare?days=${days.value}` });
+}
 const cabinetOptions = computed(() =>
   (deviceReports.value || [])
     .filter((d) => d.deviceId)

@@ -49,7 +49,18 @@ class SessionOpenFreezeCriterionTest {
         return svc;
     }
 
+    private void stubFinalizeReload() {
+        // 三段式③ finalize 行锁复读 CREATED 会话
+        when(repository.findByIdForUpdate(anyString())).thenAnswer(inv -> {
+            ShoppingSession s = new ShoppingSession();
+            s.setSessionId(inv.getArgument(0));
+            s.setState(com.aicabinet.common.enums.SessionState.CREATED);
+            return java.util.Optional.of(s);
+        });
+    }
+
     private ArgumentCaptor<Boolean> open(String entryChannel, boolean payscoreOrderCreated) {
+        stubFinalizeReload();
         when(consumerPreauthService.resolvePreauthCents("CAB-001")).thenReturn(1000);
         when(payScoreService.hasOpenWechatOrderForSession(anyString())).thenReturn(payscoreOrderCreated);
 
@@ -76,6 +87,7 @@ class SessionOpenFreezeCriterionTest {
 
     @Test
     void payscoreOrderIsCreatedBeforeFreezeDecision() {
+        stubFinalizeReload();
         when(consumerPreauthService.resolvePreauthCents("CAB-001")).thenReturn(1000);
         when(payScoreService.hasOpenWechatOrderForSession(anyString())).thenReturn(true);
 

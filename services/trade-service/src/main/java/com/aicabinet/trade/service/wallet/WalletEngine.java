@@ -11,6 +11,8 @@ import com.aicabinet.trade.support.ApiMessages;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,6 +45,35 @@ public class WalletEngine {
     private final DistributedLockService distributedLockService;
 
     /**
+     * 批次B：自注入代理，先抢钱包锁再经代理开事务（原 @Transactional 外层包等锁占连接池）。
+     * 橙项A：注入为必填（required=true 为 @Autowired 默认，此处显式写明防误改 optional）；
+     * 无代理时 fail-closed——旧实现 tx() 退回 this 会静默绕过事务边界（余额更新与流水
+     * 不再原子），手工构造的单测须显式注入 self（见 WalletWithdrawFreezeIdempotencyTest）。
+     */
+    private WalletEngine self;
+
+    @Autowired(required = true)
+    void setSelf(@Lazy WalletEngine self) {
+        this.self = self;
+    }
+
+    /** 生产装配校验：Spring 生命周期内 self 未注入即启动失败，不带病上线。 */
+    @jakarta.annotation.PostConstruct
+    void verifySelfInjected() {
+        if (self == null) {
+            throw new IllegalStateException("WalletEngine 自注入代理未装配，钱包写原语禁止无事务运行");
+        }
+    }
+
+    private WalletEngine tx() {
+        WalletEngine proxy = self;
+        if (proxy == null) {
+            throw new IllegalStateException("WalletEngine 自注入代理未装配，钱包写原语禁止无事务运行");
+        }
+        return proxy;
+    }
+
+    /**
      * 会改动「冻结占用额」的流水类型：冻结记负、释放/扣款记正 ⇒ 本单占用额 = {@code -Σamount}。
      * 新增任何动冻结的 entryType 必须加进来，否则该单的幂等判据会把占用额算小（多释放）。
      *
@@ -63,9 +94,13 @@ public class WalletEngine {
 
     // ==== 建户 / 读 ====
 
-    @Transactional
     public WalletAccount ensureAccount(WalletDomain domain, String ownerId) {
-        return runWithWalletLock(domain, ownerId, () -> doEnsureAccount(domain, ownerId));
+        return runWithWalletLock(domain, ownerId, () -> tx().txEnsureAccount(domain, ownerId));
+    }
+
+    @Transactional
+    public WalletAccount txEnsureAccount(WalletDomain domain, String ownerId) {
+        return doEnsureAccount(domain, ownerId);
     }
 
     /** 只读查询：不自动建户（readOnly 事务防 INSERT 失败）。 */
@@ -79,6 +114,24 @@ public class WalletEngine {
         return accountMapper.selectList(Wrappers.<WalletAccount>lambdaQuery()
                 .eq(WalletAccount::getDomain, domain.column())
                 .orderByDesc(WalletAccount::getBalanceCents));
+    }
+
+    /** 批次B：钱包列表分页（余额降序），替代全量 listWallets 给运营列表用。 */
+    @Transactional(readOnly = true)
+    public List<WalletAccount> listWalletsPaged(WalletDomain domain, int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 200));
+        return accountMapper.selectList(Wrappers.<WalletAccount>lambdaQuery()
+                .eq(WalletAccount::getDomain, domain.column())
+                .orderByDesc(WalletAccount::getBalanceCents)
+                .last("LIMIT " + safeSize + " OFFSET " + (safePage * safeSize)));
+    }
+
+    @Transactional(readOnly = true)
+    public long countWallets(WalletDomain domain) {
+        Long n = accountMapper.selectCount(Wrappers.<WalletAccount>lambdaQuery()
+                .eq(WalletAccount::getDomain, domain.column()));
+        return n == null ? 0L : n;
     }
 
     @Transactional(readOnly = true)
@@ -135,34 +188,48 @@ public class WalletEngine {
 
     // ==== 入账 ====
 
-    /** 非幂等入账（商户/线长历史口径保留：每次调用都记一笔）。 */
-    @Transactional
+    /**
+     * 非幂等入账（商户/线长历史口径保留：每次调用都记一笔）。
+     * @deprecated 批次B：新调用一律用 {@link #creditIfAbsent} 带幂等键；本入口仅供
+     * 历史同 ref 多笔语义的存量调用方，调用方未穷举前不改语义，重复 ref 只告警留痕。
+     */
+    @Deprecated
     public void credit(WalletDomain domain, String ownerId, long amountCents, String entryType,
                        String refType, String refId, String remark) {
         runWithWalletLock(domain, ownerId, () -> {
-            doCredit(domain, ownerId, amountCents, entryType, refType, refId, remark);
+            tx().txCredit(domain, ownerId, amountCents, entryType, refType, refId, remark);
             return null;
         });
     }
 
-    /** 幂等入账：相同 refType+refId 已存在流水则跳过。@return true=本次新入账。 */
     @Transactional
+    public void txCredit(WalletDomain domain, String ownerId, long amountCents, String entryType,
+                       String refType, String refId, String remark) {
+        doCredit(domain, ownerId, amountCents, entryType, refType, refId, remark);
+    }
+
+    /** 幂等入账：相同 refType+refId 已存在流水则跳过。@return true=本次新入账。 */
     public boolean creditIfAbsent(WalletDomain domain, String ownerId, long amountCents, String entryType,
                                   String refType, String refId, String remark) {
-        return runWithWalletLock(domain, ownerId, () -> {
-            requirePositive(amountCents);
-            if (refType != null && refId != null
-                    && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
-                return false;
-            }
-            doCredit(domain, ownerId, amountCents, entryType, refType, refId, remark);
-            return true;
-        });
+        return runWithWalletLock(domain, ownerId, () -> tx().txCreditIfAbsent(domain, ownerId, amountCents, entryType, refType, refId, remark));
+    }
+
+    @Transactional
+    public boolean txCreditIfAbsent(WalletDomain domain, String ownerId, long amountCents, String entryType,
+                                  String refType, String refId, String remark) {
+        requirePositive(amountCents);
+        if (refType != null && refId != null
+                && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
+            return false;
+        }
+        doCredit(domain, ownerId, amountCents, entryType, refType, refId, remark);
+        return true;
     }
 
     private void doCredit(WalletDomain domain, String ownerId, long amountCents, String entryType,
                           String refType, String refId, String remark) {
         requirePositive(amountCents);
+        warnIfDuplicateRef(domain, ownerId, refType, refId, "credit");
         WalletAccount account = reload(domain, ownerId);
         long balance = value(account.getBalanceCents()) + amountCents;
         persistBalances(domain, ownerId, balance, value(account.getFrozenCents()));
@@ -172,29 +239,41 @@ public class WalletEngine {
 
     // ==== 扣款 ====
 
-    /** 非幂等扣款（可用余额校验）。 */
-    @Transactional
+    /**
+     * 非幂等扣款（可用余额校验）。
+     * @deprecated 批次B：新调用一律用 {@link #debitIfAbsent} 带幂等键；存量语义保留，重复 ref 只告警。
+     */
+    @Deprecated
     public void debit(WalletDomain domain, String ownerId, long amountCents, String entryType,
                       String refType, String refId, String remark) {
         runWithWalletLock(domain, ownerId, () -> {
-            doDebit(domain, ownerId, amountCents, entryType, refType, refId, remark);
+            tx().txDebit(domain, ownerId, amountCents, entryType, refType, refId, remark);
             return null;
         });
     }
 
-    /** 幂等扣款（可用余额校验）。@return true=本次新扣款。 */
     @Transactional
+    public void txDebit(WalletDomain domain, String ownerId, long amountCents, String entryType,
+                      String refType, String refId, String remark) {
+        doDebit(domain, ownerId, amountCents, entryType, refType, refId, remark);
+    }
+
+    /** 幂等扣款（可用余额校验）。@return true=本次新扣款。 */
     public boolean debitIfAbsent(WalletDomain domain, String ownerId, long amountCents, String entryType,
                                  String refType, String refId, String remark) {
-        return runWithWalletLock(domain, ownerId, () -> {
-            requirePositive(amountCents);
-            if (refType != null && refId != null
-                    && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
-                return false;
-            }
-            doDebit(domain, ownerId, amountCents, entryType, refType, refId, remark);
-            return true;
-        });
+        return runWithWalletLock(domain, ownerId, () -> tx().txDebitIfAbsent(domain, ownerId, amountCents, entryType, refType, refId, remark));
+    }
+
+    @Transactional
+    public boolean txDebitIfAbsent(WalletDomain domain, String ownerId, long amountCents, String entryType,
+                                 String refType, String refId, String remark) {
+        requirePositive(amountCents);
+        if (refType != null && refId != null
+                && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
+            return false;
+        }
+        doDebit(domain, ownerId, amountCents, entryType, refType, refId, remark);
+        return true;
     }
 
     /**
@@ -208,28 +287,32 @@ public class WalletEngine {
      * 表达撞冻结，不动账不抛异常——异常穿事务代理即 rollback-only，复核 2026-11-29）。
      * @return true=本次新扣款。
      */
-    @Transactional
     public boolean debitIfAbsentAllowNegative(WalletDomain domain, String ownerId, long amountCents,
                                               String entryType, String refType, String refId, String remark) {
-        return runWithWalletLock(domain, ownerId, () -> {
-            requirePositive(amountCents);
-            if (refType != null && refId != null
-                    && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
-                return false;
-            }
-            WalletAccount account = reload(domain, ownerId);
-            long frozen = value(account.getFrozenCents());
-            long balance = value(account.getBalanceCents()) - amountCents;
-            persistBalances(domain, ownerId, balance, frozen);
-            appendLedger(domain, ownerId, entryType, -amountCents,
-                    new BalanceSnapshot(balance, frozen), refType, refId, remark);
-            return true;
-        });
+        return runWithWalletLock(domain, ownerId, () -> tx().txDebitIfAbsentAllowNegative(domain, ownerId, amountCents, entryType, refType, refId, remark));
+    }
+
+    @Transactional
+    public boolean txDebitIfAbsentAllowNegative(WalletDomain domain, String ownerId, long amountCents,
+                                              String entryType, String refType, String refId, String remark) {
+        requirePositive(amountCents);
+        if (refType != null && refId != null
+                && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
+            return false;
+        }
+        WalletAccount account = reload(domain, ownerId);
+        long frozen = value(account.getFrozenCents());
+        long balance = value(account.getBalanceCents()) - amountCents;
+        persistBalances(domain, ownerId, balance, frozen);
+        appendLedger(domain, ownerId, entryType, -amountCents,
+                new BalanceSnapshot(balance, frozen), refType, refId, remark);
+        return true;
     }
 
     private void doDebit(WalletDomain domain, String ownerId, long amountCents, String entryType,
                          String refType, String refId, String remark) {
         requirePositive(amountCents);
+        warnIfDuplicateRef(domain, ownerId, refType, refId, "debit");
         WalletAccount account = reload(domain, ownerId);
         long available = value(account.getBalanceCents()) - value(account.getFrozenCents());
         if (available < amountCents) {
@@ -245,46 +328,53 @@ public class WalletEngine {
      * 标记线下打款出账（补货员提现）：按<b>余额</b>（非可用额，无冻结）校验，不足即失败——
      * 对齐「没存钱就会提现失败」口径。幂等 refType+refId 查重。@return true=本次新出账。
      */
-    @Transactional
     public boolean payoutIfAbsent(WalletDomain domain, String ownerId, long amountCents, String entryType,
                                   String refType, String refId, String remark) {
-        return runWithWalletLock(domain, ownerId, () -> {
-            requirePositive(amountCents);
-            if (refType != null && refId != null
-                    && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
-                return false;
-            }
-            WalletAccount account = reload(domain, ownerId);
-            if (value(account.getBalanceCents()) < amountCents) {
-                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "余额不足，提现失败");
-            }
-            long balance = value(account.getBalanceCents()) - amountCents;
-            long frozen = value(account.getFrozenCents());
-            persistBalances(domain, ownerId, balance, frozen);
-            appendLedger(domain, ownerId, entryType, -amountCents,
-                    new BalanceSnapshot(balance, frozen), refType, refId, remark);
-            return true;
-        });
+        return runWithWalletLock(domain, ownerId, () -> tx().txPayoutIfAbsent(domain, ownerId, amountCents, entryType, refType, refId, remark));
+    }
+
+    @Transactional
+    public boolean txPayoutIfAbsent(WalletDomain domain, String ownerId, long amountCents, String entryType,
+                                  String refType, String refId, String remark) {
+        requirePositive(amountCents);
+        if (refType != null && refId != null
+                && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
+            return false;
+        }
+        WalletAccount account = reload(domain, ownerId);
+        if (value(account.getBalanceCents()) < amountCents) {
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "余额不足，提现失败");
+        }
+        long balance = value(account.getBalanceCents()) - amountCents;
+        long frozen = value(account.getFrozenCents());
+        persistBalances(domain, ownerId, balance, frozen);
+        appendLedger(domain, ownerId, entryType, -amountCents,
+                new BalanceSnapshot(balance, frozen), refType, refId, remark);
+        return true;
     }
 
     /** 幂等冲正入账：仅当原始 ref 流水存在、且冲正 ref 未记过时，按可用余额扣回。 */
-    @Transactional
     public boolean reverseCreditIfPresent(WalletDomain domain, String ownerId, long amountCents, String entryType,
                                           String reverseRefType, String reverseRefId,
                                           String originalRefType, String originalRefId, String remark) {
-        return runWithWalletLock(domain, ownerId, () -> {
-            requirePositive(amountCents);
-            if (originalRefType == null || originalRefId == null
-                    || ledgerMapper.findByRef(domain.column(), ownerId, originalRefType, originalRefId).isEmpty()) {
-                return false;
-            }
-            if (reverseRefType != null && reverseRefId != null
-                    && ledgerMapper.findByRef(domain.column(), ownerId, reverseRefType, reverseRefId).isPresent()) {
-                return false;
-            }
-            doDebit(domain, ownerId, amountCents, entryType, reverseRefType, reverseRefId, remark);
-            return true;
-        });
+        return runWithWalletLock(domain, ownerId, () -> tx().txReverseCreditIfPresent(domain, ownerId, amountCents, entryType, reverseRefType, reverseRefId, originalRefType, originalRefId, remark));
+    }
+
+    @Transactional
+    public boolean txReverseCreditIfPresent(WalletDomain domain, String ownerId, long amountCents, String entryType,
+                                          String reverseRefType, String reverseRefId,
+                                          String originalRefType, String originalRefId, String remark) {
+        requirePositive(amountCents);
+        if (originalRefType == null || originalRefId == null
+                || ledgerMapper.findByRef(domain.column(), ownerId, originalRefType, originalRefId).isEmpty()) {
+            return false;
+        }
+        if (reverseRefType != null && reverseRefId != null
+                && ledgerMapper.findByRef(domain.column(), ownerId, reverseRefType, reverseRefId).isPresent()) {
+            return false;
+        }
+        doDebit(domain, ownerId, amountCents, entryType, reverseRefType, reverseRefId, remark);
+        return true;
     }
 
     /**
@@ -298,35 +388,40 @@ public class WalletEngine {
      * <b>不再抛任何异常</b>（抛了就穿事务代理边界 ⇒ rollback-only ⇒ 外层 catch 照样回滚），
      * 由 {@code RevenueSplitService.reverseWalletCredit} 捕获后落人工跟进 + 告警，退款 finalize 继续。
      */
-    @Transactional
     public WalletMutationOutcome reverseCreditAllowNegativeIfPresent(WalletDomain domain, String ownerId, long amountCents,
                                                        String entryType, String reverseRefType,
                                                        String reverseRefId, String originalRefType,
                                                        String originalRefId, String remark) {
-        return runWithWalletLock(domain, ownerId, () -> {
-            requirePositive(amountCents);
-            if (originalRefType == null || originalRefId == null
-                    || ledgerMapper.findByRef(domain.column(), ownerId, originalRefType, originalRefId).isEmpty()) {
-                return WalletMutationOutcome.IDEMPOTENT_SKIP;
-            }
-            if (reverseRefType != null && reverseRefId != null
-                    && ledgerMapper.findByRef(domain.column(), ownerId, reverseRefType, reverseRefId).isPresent()) {
-                return WalletMutationOutcome.IDEMPOTENT_SKIP;
-            }
-            WalletAccount account = reload(domain, ownerId);
-            long frozen = value(account.getFrozenCents());
-            // 🔴 WA-061 复核版（2026-11-29）：冻结预检<b>内联在锁内</b>、以返回值表达分歧——
-            //    绝不在 @Transactional 方法内抛异常（穿代理边界即 rollback-only，外层 catch 救不回）。
-            //    撞冻结 = 未动账 + FROZEN_DEFERRED，调用方转人工（failureReason + 告警）。
-            if (value(account.getBalanceCents()) - amountCents < frozen) {
-                return WalletMutationOutcome.FROZEN_DEFERRED;
-            }
-            long balance = value(account.getBalanceCents()) - amountCents;
-            persistBalances(domain, ownerId, balance, frozen);
-            appendLedger(domain, ownerId, entryType, -amountCents,
-                    new BalanceSnapshot(balance, frozen), reverseRefType, reverseRefId, remark);
-            return WalletMutationOutcome.APPLIED;
-        });
+        return runWithWalletLock(domain, ownerId, () -> tx().txReverseCreditAllowNegativeIfPresent(domain, ownerId, amountCents, entryType, reverseRefType, reverseRefId, originalRefType, originalRefId, remark));
+    }
+
+    @Transactional
+    public WalletMutationOutcome txReverseCreditAllowNegativeIfPresent(WalletDomain domain, String ownerId, long amountCents,
+                                                       String entryType, String reverseRefType,
+                                                       String reverseRefId, String originalRefType,
+                                                       String originalRefId, String remark) {
+        requirePositive(amountCents);
+        if (originalRefType == null || originalRefId == null
+                || ledgerMapper.findByRef(domain.column(), ownerId, originalRefType, originalRefId).isEmpty()) {
+            return WalletMutationOutcome.IDEMPOTENT_SKIP;
+        }
+        if (reverseRefType != null && reverseRefId != null
+                && ledgerMapper.findByRef(domain.column(), ownerId, reverseRefType, reverseRefId).isPresent()) {
+            return WalletMutationOutcome.IDEMPOTENT_SKIP;
+        }
+        WalletAccount account = reload(domain, ownerId);
+        long frozen = value(account.getFrozenCents());
+        // 🔴 WA-061 复核版（2026-11-29）：冻结预检<b>内联在锁内</b>、以返回值表达分歧——
+        //    绝不在 @Transactional 方法内抛异常（穿代理边界即 rollback-only，外层 catch 救不回）。
+        //    撞冻结 = 未动账 + FROZEN_DEFERRED，调用方转人工（failureReason + 告警）。
+        if (value(account.getBalanceCents()) - amountCents < frozen) {
+            return WalletMutationOutcome.FROZEN_DEFERRED;
+        }
+        long balance = value(account.getBalanceCents()) - amountCents;
+        persistBalances(domain, ownerId, balance, frozen);
+        appendLedger(domain, ownerId, entryType, -amountCents,
+                new BalanceSnapshot(balance, frozen), reverseRefType, reverseRefId, remark);
+        return WalletMutationOutcome.APPLIED;
     }
 
     /**
@@ -335,26 +430,29 @@ public class WalletEngine {
      * 返回 {@link WalletMutationOutcome#FROZEN_DEFERRED} 交调用方转人工。
      * 日扣费/佣金/租赁等挂账原语继续用 {@code debitIfAbsentAllowNegative}（无闸，2026-10-14 拍板）。
      */
-    @Transactional
     public WalletMutationOutcome debitIfAbsentGuarded(WalletDomain domain, String ownerId, long amountCents,
                                                       String entryType, String refType, String refId, String remark) {
-        return runWithWalletLock(domain, ownerId, () -> {
-            requirePositive(amountCents);
-            if (refType != null && refId != null
-                    && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
-                return WalletMutationOutcome.IDEMPOTENT_SKIP;
-            }
-            WalletAccount account = reload(domain, ownerId);
-            long frozen = value(account.getFrozenCents());
-            if (value(account.getBalanceCents()) - amountCents < frozen) {
-                return WalletMutationOutcome.FROZEN_DEFERRED;
-            }
-            long balance = value(account.getBalanceCents()) - amountCents;
-            persistBalances(domain, ownerId, balance, frozen);
-            appendLedger(domain, ownerId, entryType, -amountCents,
-                    new BalanceSnapshot(balance, frozen), refType, refId, remark);
-            return WalletMutationOutcome.APPLIED;
-        });
+        return runWithWalletLock(domain, ownerId, () -> tx().txDebitIfAbsentGuarded(domain, ownerId, amountCents, entryType, refType, refId, remark));
+    }
+
+    @Transactional
+    public WalletMutationOutcome txDebitIfAbsentGuarded(WalletDomain domain, String ownerId, long amountCents,
+                                                      String entryType, String refType, String refId, String remark) {
+        requirePositive(amountCents);
+        if (refType != null && refId != null
+                && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
+            return WalletMutationOutcome.IDEMPOTENT_SKIP;
+        }
+        WalletAccount account = reload(domain, ownerId);
+        long frozen = value(account.getFrozenCents());
+        if (value(account.getBalanceCents()) - amountCents < frozen) {
+            return WalletMutationOutcome.FROZEN_DEFERRED;
+        }
+        long balance = value(account.getBalanceCents()) - amountCents;
+        persistBalances(domain, ownerId, balance, frozen);
+        appendLedger(domain, ownerId, entryType, -amountCents,
+                new BalanceSnapshot(balance, frozen), refType, refId, remark);
+        return WalletMutationOutcome.APPLIED;
     }
 
     /** 某业务动作实际扣减金额（分，正数），无流水返回 0（展示口径 F-5）。 */
@@ -373,22 +471,27 @@ public class WalletEngine {
 
     // ==== 提现冻结生命周期（仅商户/线长调用）====
 
-    @Transactional
     public void freezeForWithdraw(WalletDomain domain, String ownerId, long amountCents,
                                   String refType, String refId, String remark) {
         runWithWalletLock(domain, ownerId, () -> {
-            requirePositive(amountCents);
-            WalletAccount account = reload(domain, ownerId);
-            long available = value(account.getBalanceCents()) - value(account.getFrozenCents());
-            if (available < amountCents) {
-                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "可用余额不足");
-            }
-            long frozen = value(account.getFrozenCents()) + amountCents;
-            persistBalances(domain, ownerId, value(account.getBalanceCents()), frozen);
-            appendLedger(domain, ownerId, "WITHDRAW_FREEZE", -amountCents,
-                    new BalanceSnapshot(value(account.getBalanceCents()), frozen), refType, refId, remark);
+            tx().txFreezeForWithdraw(domain, ownerId, amountCents, refType, refId, remark);
             return null;
         });
+    }
+
+    @Transactional
+    public void txFreezeForWithdraw(WalletDomain domain, String ownerId, long amountCents,
+                                  String refType, String refId, String remark) {
+        requirePositive(amountCents);
+        WalletAccount account = reload(domain, ownerId);
+        long available = value(account.getBalanceCents()) - value(account.getFrozenCents());
+        if (available < amountCents) {
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "可用余额不足");
+        }
+        long frozen = value(account.getFrozenCents()) + amountCents;
+        persistBalances(domain, ownerId, value(account.getBalanceCents()), frozen);
+        appendLedger(domain, ownerId, "WITHDRAW_FREEZE", -amountCents,
+                new BalanceSnapshot(value(account.getBalanceCents()), frozen), refType, refId, remark);
     }
 
     /**
@@ -413,35 +516,39 @@ public class WalletEngine {
      * 提现冻结流水按 V388 被 {@code uk_wallet_ledger_ref} 显式排除（一 ref 多行），DB 唯一键**不兜**这一类，
      * 所以顺序本身就是判据，不得调换。
      */
-    @Transactional
     public void releaseFrozen(WalletDomain domain, String ownerId, long amountCents,
                               String refType, String refId, String remark) {
         runWithWalletLock(domain, ownerId, () -> {
-            requirePositive(amountCents);
-            WalletAccount account = reload(domain, ownerId);
-            Long held = heldFrozenCents(domain, ownerId, refType, refId);
-            if (held != null && held <= 0L) {
-                log.info("release skipped (freeze already released/consumed) domain={} owner={} ref={}/{} amount={}",
-                        domain, ownerId, refType, refId, amountCents);
-                return null;
-            }
-            long release = held == null ? amountCents : Math.min(held, amountCents);
-            if (release < amountCents) {
-                log.warn("release clamped to held freeze domain={} owner={} ref={}/{} request={} held={}",
-                        domain, ownerId, refType, refId, amountCents, held);
-            }
-            if (value(account.getFrozenCents()) < release) {
-                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "冻结金额不足");
-            }
-            long frozen = value(account.getFrozenCents()) - release;
-            persistBalances(domain, ownerId, value(account.getBalanceCents()), frozen);
-            appendLedger(domain, ownerId, "WITHDRAW_RELEASE", release,
-                    new BalanceSnapshot(value(account.getBalanceCents()), frozen), refType, refId, remark);
+            tx().txReleaseFrozen(domain, ownerId, amountCents, refType, refId, remark);
             return null;
         });
     }
 
     @Transactional
+    public void txReleaseFrozen(WalletDomain domain, String ownerId, long amountCents,
+                              String refType, String refId, String remark) {
+        requirePositive(amountCents);
+        WalletAccount account = reload(domain, ownerId);
+        Long held = heldFrozenCents(domain, ownerId, refType, refId);
+        if (held != null && held <= 0L) {
+            log.info("release skipped (freeze already released/consumed) domain={} owner={} ref={}/{} amount={}",
+                    domain, ownerId, refType, refId, amountCents);
+            return;
+        }
+        long release = held == null ? amountCents : Math.min(held, amountCents);
+        if (release < amountCents) {
+            log.warn("release clamped to held freeze domain={} owner={} ref={}/{} request={} held={}",
+                    domain, ownerId, refType, refId, amountCents, held);
+        }
+        if (value(account.getFrozenCents()) < release) {
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "冻结金额不足");
+        }
+        long frozen = value(account.getFrozenCents()) - release;
+        persistBalances(domain, ownerId, value(account.getBalanceCents()), frozen);
+        appendLedger(domain, ownerId, "WITHDRAW_RELEASE", release,
+                new BalanceSnapshot(value(account.getBalanceCents()), frozen), refType, refId, remark);
+    }
+
     public void consumeFrozen(WalletDomain domain, String ownerId, long amountCents,
                               String refType, String refId, String remark) {
         consumeFrozenSplit(domain, ownerId, amountCents, 0L, refType, refId, remark);
@@ -452,47 +559,52 @@ public class WalletEngine {
      * {@code WITHDRAW_PAID -net} + {@code WITHDRAW_FEE -fee}，两行相加==毛额。
      * {@code fee=0} 时只记一行（行为等同拆分前）。
      */
-    @Transactional
     public void consumeFrozenSplit(WalletDomain domain, String ownerId, long netCents, long feeCents,
                                    String refType, String refId, String remark) {
         runWithWalletLock(domain, ownerId, () -> {
-            long net = Math.max(0L, netCents);
-            long fee = Math.max(0L, feeCents);
-            long gross = net + fee;
-            if (gross < 0L) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "提现金额不合法");
-            }
-            requirePositive(gross);
-            // MA-262 另一半：账户冻结合计够 ≠ **本单**冻结够。本单冻结被别处释放/被吃后，
-            // 只判合计会扣掉别的在途单的冻结额 ⇒ 那张单打款成功时回滚（钱已出账、余额未扣）。
-            // 有冻结流水时按 ref 判：本单占用不足即拒付，把资损挡在渠道调用之前。
-            // 🔴 MA-313：与 releaseFrozen 同纪律——行锁先于 held 读，否则并发下读到的是别人未提交的旧值。
-            WalletAccount account = reload(domain, ownerId);
-            Long held = heldFrozenCents(domain, ownerId, refType, refId);
-            if (held != null && held < gross) {
-                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
-                        "本单冻结不足：可扣 " + held + " 分 < 应付 " + gross + " 分");
-            }
-            // 2026-12-03：仅校验冻结额（held + frozen >= gross），不再以 balance < gross 阻断——
-            // WA-060 明确放开日扣费/押金扣款/线长佣金冲回的无冻结闸负扣（debitIfAbsentAllowNegative），
-            // 在途提现期间挂账扣费可令 balance < frozen；若此处拦 balance < gross，外部真实打款成功后的
-            // 收尾事务会被 412 回滚（「钱出账、钱包未扣」）。消费冻结后 balance 允许落负以体现欠费挂账。
-            if (value(account.getFrozenCents()) < gross) {
-                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "冻结金额不足");
-            }
-            long balance = value(account.getBalanceCents()) - gross;
-            long frozen = value(account.getFrozenCents()) - gross;
-            persistBalances(domain, ownerId, balance, frozen);
-            if (net > 0L) {
-                appendLedger(domain, ownerId, "WITHDRAW_PAID", -net,
-                        new BalanceSnapshot(balance + fee, frozen + fee), refType, refId, remark);
-            }
-            if (fee > 0L) {
-                appendLedger(domain, ownerId, "WITHDRAW_FEE", -fee,
-                        new BalanceSnapshot(balance, frozen), refType, refId, remark);
-            }
+            tx().txConsumeFrozenSplit(domain, ownerId, netCents, feeCents, refType, refId, remark);
             return null;
         });
+    }
+
+    @Transactional
+    public void txConsumeFrozenSplit(WalletDomain domain, String ownerId, long netCents, long feeCents,
+                                   String refType, String refId, String remark) {
+        long net = Math.max(0L, netCents);
+        long fee = Math.max(0L, feeCents);
+        long gross = net + fee;
+        if (gross < 0L) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "提现金额不合法");
+        }
+        requirePositive(gross);
+        // MA-262 另一半：账户冻结合计够 ≠ **本单**冻结够。本单冻结被别处释放/被吃后，
+        // 只判合计会扣掉别的在途单的冻结额 ⇒ 那张单打款成功时回滚（钱已出账、余额未扣）。
+        // 有冻结流水时按 ref 判：本单占用不足即拒付，把资损挡在渠道调用之前。
+        // 🔴 MA-313：与 releaseFrozen 同纪律——行锁先于 held 读，否则并发下读到的是别人未提交的旧值。
+        WalletAccount account = reload(domain, ownerId);
+        Long held = heldFrozenCents(domain, ownerId, refType, refId);
+        if (held != null && held < gross) {
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
+                    "本单冻结不足：可扣 " + held + " 分 < 应付 " + gross + " 分");
+        }
+        // 2026-12-03：仅校验冻结额（held + frozen >= gross），不再以 balance < gross 阻断——
+        // WA-060 明确放开日扣费/押金扣款/线长佣金冲回的无冻结闸负扣（debitIfAbsentAllowNegative），
+        // 在途提现期间挂账扣费可令 balance < frozen；若此处拦 balance < gross，外部真实打款成功后的
+        // 收尾事务会被 412 回滚（「钱出账、钱包未扣」）。消费冻结后 balance 允许落负以体现欠费挂账。
+        if (value(account.getFrozenCents()) < gross) {
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "冻结金额不足");
+        }
+        long balance = value(account.getBalanceCents()) - gross;
+        long frozen = value(account.getFrozenCents()) - gross;
+        persistBalances(domain, ownerId, balance, frozen);
+        if (net > 0L) {
+            appendLedger(domain, ownerId, "WITHDRAW_PAID", -net,
+                    new BalanceSnapshot(balance + fee, frozen + fee), refType, refId, remark);
+        }
+        if (fee > 0L) {
+            appendLedger(domain, ownerId, "WITHDRAW_FEE", -fee,
+                    new BalanceSnapshot(balance, frozen), refType, refId, remark);
+        }
     }
 
     // ==== 内部原语 ====
@@ -592,6 +704,16 @@ public class WalletEngine {
     }
 
     private record BalanceSnapshot(long balanceAfter, long frozenAfter) {}
+
+    /** 批次B：非幂等入口重复 ref 告警（不改语义），供收口存量调用方时取证。 */
+    private void warnIfDuplicateRef(WalletDomain domain, String ownerId,
+                                    String refType, String refId, String op) {
+        if (refType != null && refId != null
+                && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
+            log.warn("non-idempotent wallet {} with duplicate ref domain={} owner={} ref={}/{}"
+                    + " - migrate caller to IfAbsent variant", op, domain, ownerId, refType, refId);
+        }
+    }
 
     private static void requirePositive(long amountCents) {
         if (amountCents <= 0) {

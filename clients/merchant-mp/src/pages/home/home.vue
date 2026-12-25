@@ -4,6 +4,7 @@
          2026-12-13 曾按「底栏已有工作台，不重复标题」去掉，问候语删除后顶部整块空白，
          只剩胶囊和状态栏，用户看不出这是哪个页面。与「我的」同款（hide-back + 品牌绿顶栏）。 -->
     <app-nav-bar title="工作台" hide-back home-url="/pages/home/home" />
+    <OfflineBar />
     <view v-if="loading && !meName" class="card"
       ><text>{{ UI_COPY.loading }}</text></view
     >
@@ -30,11 +31,12 @@
       -->
       <view v-if="canFinanceKpi || canDevices" class="card">
         <template v-if="canFinanceKpi">
-          <text class="hero-kicker">今日营收</text>
+          <text class="hero-kicker">今日营收 · {{ todayLabel }}（自然日）</text>
+          <text v-if="orgNote" class="hero-org-note">{{ orgNote }}</text>
           <text class="hero-amount">{{ revenueToday }}</text>
           <view class="hero-stats">
-            <view v-if="stats?.ordersToday != null" class="hero-stat">
-              <text class="hero-stat-v">{{ stats.ordersToday }}</text>
+            <view class="hero-stat">
+              <text class="hero-stat-v">{{ stats?.ordersToday ?? '—' }}</text>
               <text class="hero-stat-l">今日订单</text>
             </view>
             <view class="hero-stat">
@@ -63,8 +65,38 @@
         </template>
       </view>
 
+      <!-- 第六轮路B新手引导入口：进度读 guide 页缓存（home 不扇出接口）；全部完成或手动关闭后不再占首屏 -->
+      <view
+        v-if="showGuideEntry"
+        class="card guide-entry"
+        role="button"
+        aria-label="新手任务"
+        @click="goGuide"
+      >
+        <view class="guide-copy">
+          <text class="guide-title">新手任务 {{ guideProgressText }}</text>
+          <text class="guide-desc">绑提醒、设定价、备货、看对账，照清单完成开店准备</text>
+        </view>
+        <text class="guide-go app-link-chevron">去完成</text>
+        <text
+          class="guide-close"
+          role="button"
+          aria-label="关闭新手任务入口"
+          @click.stop="dismissGuide"
+          >×</text
+        >
+      </view>
+
       <!-- 竞品式主路径：扫码到柜 → 补货/查看（无补货权限时不展示，避免财务误操作） -->
-      <view v-if="canReplenishment" class="scan-card">
+      <!-- 2026-12-24 体验审查：扫码整卡可点（单手/抱货时不必精准点小按钮）；内层按钮 @click.stop 防双触发 -->
+      <view
+        v-if="canReplenishment"
+        class="scan-card"
+        role="button"
+        aria-label="扫码到柜"
+        hover-class="btn-hover"
+        @click="onScan"
+      >
         <view class="scan-copy">
           <text class="scan-title">扫码到柜</text>
           <text class="scan-desc">扫描柜门二维码，查看库存或开始补货</text>
@@ -132,7 +164,16 @@
       </view>
 
       <view
-        v-if="canReplenishment || canDevices || canAlerts || canBusiness || canStocktake"
+        v-if="
+          canReplenishment ||
+          canDevices ||
+          canAlerts ||
+          canBusiness ||
+          canStocktake ||
+          canOrders ||
+          canWallet ||
+          canPricing
+        "
         class="quick-row"
       >
         <view
@@ -224,25 +265,45 @@
           />
           <text class="quick-label">经营分析</text>
         </view>
-      </view>
-
-      <!-- 备货单入口（CB-072/073）：明细搬进独立页面，首页只留一行概览 + 跳转。
-           备货在去柜之前，故排在「今日补货」上方。 -->
-      <view
-        v-if="showPrepList"
-        class="card prep-entry"
-        role="button"
-        aria-label="备货单"
-        hover-class="task-row-hover"
-        @click="goPrepList"
-      >
-        <view class="prep-entry-copy">
-          <text class="prep-entry-title">备货单</text>
-          <text class="prep-entry-sub">{{ prepSummaryText }}</text>
+        <!-- 第四轮 B15：订单/钱包/定价此前只藏在「我的」，首页首屏补入口（权限同导航配置） -->
+        <view
+          v-if="canOrders"
+          class="quick-item"
+          role="button"
+          aria-label="柜机订单"
+          @click="goOrders"
+        >
+          <image class="quick-icon" :src="menuIcon('orders')" mode="aspectFit" aria-hidden="true" />
+          <text class="quick-label">柜机订单</text>
         </view>
-        <text class="task-go app-link-chevron">查看</text>
+        <view
+          v-if="canWallet"
+          class="quick-item"
+          role="button"
+          aria-label="商户钱包"
+          @click="goWallet"
+        >
+          <image class="quick-icon" :src="menuIcon('wallet')" mode="aspectFit" aria-hidden="true" />
+          <text class="quick-label">商户钱包</text>
+        </view>
+        <view
+          v-if="canPricing"
+          class="quick-item"
+          role="button"
+          aria-label="点位定价"
+          @click="goPricing"
+        >
+          <image
+            class="quick-icon"
+            :src="menuIcon('pricing')"
+            mode="aspectFit"
+            aria-hidden="true"
+          />
+          <text class="quick-label">点位定价</text>
+        </view>
       </view>
 
+      <!-- 第四轮 B15：备货单此前快捷入口 + 独立卡重复出现，删卡只留快捷入口（带台数角标）。 -->
       <view v-if="canReplenishment" class="card section-card">
         <view class="section-head">
           <text class="section">今日补货</text>
@@ -363,6 +424,15 @@ import { writeAlertsKpiHandoff } from '@/utils/alerts-kpi-handoff';
 import { hasPerm, merchantApi } from '@/utils/merchant-api';
 import { useHomeWorkbench } from '@/composables/useHomeWorkbench';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
+import OfflineBar from '@/components/OfflineBar.vue';
+import { shanghaiParts } from '@aicabinet/shared-uni/format';
+import { ONBOARDING_DISMISSED_KEY, ONBOARDING_PROGRESS_KEY } from '@/utils/pricing-insight';
+
+/** 营收日期口径：东八区自然日，与后端 revenueToday 同口径标注 */
+const todayLabel = computed(() => {
+  const p = shanghaiParts(new Date().toISOString());
+  return p ? `${Number(p.month)}月${Number(p.day)}日` : '今日';
+});
 
 const { showPrivacy, refreshPrivacyGate, onPrivacyAccepted, onPrivacyDeclined } =
   usePrivacyConsentModal();
@@ -375,6 +445,7 @@ const {
   scanning,
   error,
   meName,
+  orgNote,
   me,
   revenueToday,
   salesQty7d,
@@ -401,6 +472,9 @@ const {
   canDisputes,
   lockedCount,
   canBusiness,
+  canPricing,
+  canOrders,
+  canWallet,
   canFinanceKpi,
   deviceLabel,
   statusLabel,
@@ -408,6 +482,9 @@ const {
   goReplenishment,
   goDisputes,
   goBusiness,
+  goPricing,
+  goOrders,
+  goWallet,
   goAnnouncementDetail,
   onScan,
   load,
@@ -435,14 +512,6 @@ function badgeText(count?: number | null) {
 }
 /** 盘点门（与盘点页、柜机详情同一条：merchant:slots:edit） */
 const canStocktake = computed(() => hasPerm(me.value, 'merchant:slots:edit'));
-const prepSkuCount = computed(() =>
-  prepList.value.reduce((sum, g) => sum + (g.items?.length || 0), 0)
-);
-const prepSummaryText = computed(() =>
-  prepGroupCount.value
-    ? `${prepGroupCount.value} 台柜机 · ${prepSkuCount.value} 种商品待备`
-    : '暂无待备货，可按「补满」手动生成'
-);
 
 /**
  * 今日补货按柜机聚合：同一台柜可能有多个进行中任务（运营按建议建一张 + 商户自主发起一张），
@@ -502,7 +571,39 @@ function goDeviceStocktake() {
   uni.navigateTo({ url: '/pages/device-stocktake/device-stocktake' });
 }
 
+/** 新手入口显隐：未关闭且未全部完成才显示；无缓存（首次）默认显示。 */
+const guideDismissed = ref(false);
+const guideDone = ref(0);
+const guideTotal = ref(5);
+const showGuideEntry = computed(() => !guideDismissed.value && guideDone.value < guideTotal.value);
+const guideProgressText = computed(() => `${guideDone.value}/${guideTotal.value}`);
+function refreshGuideEntry() {
+  try {
+    guideDismissed.value = uni.getStorageSync(ONBOARDING_DISMISSED_KEY) === '1';
+    const raw = uni.getStorageSync(ONBOARDING_PROGRESS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(String(raw)) as { done?: number; total?: number };
+      guideDone.value = Number(parsed.done ?? 0);
+      guideTotal.value = Number(parsed.total ?? 5) || 5;
+    }
+  } catch {
+    /* 缓存损坏按首次处理，入口照常显示 */
+  }
+}
+function goGuide() {
+  uni.navigateTo({ url: '/pages/guide/guide' });
+}
+function dismissGuide() {
+  guideDismissed.value = true;
+  try {
+    uni.setStorageSync(ONBOARDING_DISMISSED_KEY, '1');
+  } catch {
+    /* 本次隐藏即可 */
+  }
+}
+
 onShow(async () => {
+  refreshGuideEntry();
   refreshPrivacyGate();
   await load();
   // MA-573：等 load() 拿到真实权限后再同步开关——冷启动 me 未就绪时直接调会被 canReplenishment 门掉
@@ -520,7 +621,7 @@ useAutoRefresh({
   // 轮询走静默版：弱网下失败不再每 15s 弹 toast（接口层审计 H4，auto-refresh 契约）
   load: loadSilent,
   shouldContinue: () =>
-    pendingCount.value > 0 || pendingTaskCount.value > 0 || offlineCount.value > 0,
+    pendingCount.value > 0 || pendingTaskCount.value > 0 || Number(offlineCount.value) > 0,
   maxDurationMs: 300_000,
   canRefresh: () => !loading.value && !scanning.value
 });
@@ -535,7 +636,51 @@ useAutoRefresh({
 /* 2026-12-14：顶部改由 app-nav-bar 承担（固定 + 等高占位 + 品牌绿底 + 居中标题），
    原先自绘的 .dash-top-guard 遮罩 / .dash-spacer 占位块随问候语一起删除。 */
 
+/* 第六轮路B新手任务入口 */
+.guide-entry {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding: var(--gap-sm) 18rpx;
+  background: var(--brand-soft);
+}
+.guide-copy {
+  flex: 1;
+  min-width: 0;
+}
+.guide-title {
+  display: block;
+  font-size: var(--font-size-md);
+  font-weight: 700;
+  color: var(--brand-deep);
+}
+.guide-desc {
+  display: block;
+  margin-top: 4rpx;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+.guide-go {
+  flex-shrink: 0;
+  color: var(--brand);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+.guide-close {
+  flex-shrink: 0;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: var(--font-size-h2);
+}
 .scan-card {
+  min-width: 88rpx;
+  min-height: 88rpx;
+
   margin: 12rpx var(--page-gutter) 0;
   position: relative;
   z-index: 2;
@@ -571,15 +716,14 @@ useAutoRefresh({
 }
 
 .quick-row {
-  display: flex;
-  flex-wrap: wrap;
+  /* 2026-12-24 体验审查：固定 3 列不撑宽，权限多少入口位置都不漂移（肌肉记忆） */
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12rpx;
   margin: 14rpx var(--page-gutter) 0;
 }
 .quick-item {
   position: relative;
-  /* 一排三个：6 个入口正好两行；权限少的账号剩余项自动撑宽 */
-  flex: 1 1 calc((100% - 24rpx) / 3);
   /* 2026-12-14 热区可证：快捷入口整格可点，显式给足 88rpx（视觉由内容撑开，实际远大于此） */
   min-width: 88rpx;
   min-height: 88rpx;
@@ -922,7 +1066,7 @@ useAutoRefresh({
   color: var(--color-warning);
 }
 .ov-label {
-  font-size: 20rpx;
+  font-size: 22rpx;
   color: var(--text-subtle);
   text-align: center;
   line-height: 1.3;
@@ -938,6 +1082,13 @@ useAutoRefresh({
   display: block;
   font-size: var(--font-size-sm);
   color: var(--text-muted);
+  text-align: center;
+}
+.hero-org-note {
+  display: block;
+  margin-top: 4rpx;
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
   text-align: center;
 }
 .hero-amount {

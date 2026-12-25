@@ -4,9 +4,15 @@ import com.aicabinet.trade.domain.Merchant;
 import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.MerchantMapper;
 import com.aicabinet.trade.mapper.UserInfoMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Instant;
+import java.util.function.Supplier;
 
 /**
  * V321 提现资质门禁：实名 + 商户主体资质。
@@ -26,13 +32,24 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class WithdrawEligibilityService {
 
+    private static final Logger log = LoggerFactory.getLogger(WithdrawEligibilityService.class);
+
     private final UserInfoMapper userInfoRepository;
     private final MerchantMapper merchantRepository;
+    private final Supplier<Instant> clock;
 
+    @Autowired
     public WithdrawEligibilityService(UserInfoMapper userInfoRepository,
                                       MerchantMapper merchantRepository) {
+        this(userInfoRepository, merchantRepository, Instant::now);
+    }
+
+    WithdrawEligibilityService(UserInfoMapper userInfoRepository,
+                               MerchantMapper merchantRepository,
+                               Supplier<Instant> clock) {
         this.userInfoRepository = userInfoRepository;
         this.merchantRepository = merchantRepository;
+        this.clock = clock;
     }
 
     /**
@@ -88,6 +105,37 @@ public class WithdrawEligibilityService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "商户资质不完整：缺营业执照，无法发起提现；请先在「商户管理」补齐");
         }
+        requireQualificationApproved(m);
+    }
+
+    /**
+     * V604 资质审核门禁：APPROVED 放行；PENDING 仅存量宽限内放行并告警；
+     * REJECTED / 宽限过期 / 无宽限一律拒绝。宽限起算迁移时点（V604 回填）。
+     */
+    private void requireQualificationApproved(Merchant m) {
+        String status = m.getQualificationStatus() == null || m.getQualificationStatus().isBlank()
+                ? MerchantGovernanceService.QUAL_PENDING
+                : m.getQualificationStatus().trim().toUpperCase();
+        if (MerchantGovernanceService.QUAL_APPROVED.equals(status)) {
+            return;
+        }
+        if (MerchantGovernanceService.QUAL_PENDING.equals(status)
+                && m.getQualificationGraceUntil() != null
+                && clock.get().isBefore(m.getQualificationGraceUntil())) {
+            log.warn("merchant withdraw allowed under qualification grace merchant={} graceUntil={} "
+                    + "(资质待审宽限内提现，请尽快完成审核)",
+                    m.getMerchantId(), m.getQualificationGraceUntil());
+            return;
+        }
+        if (MerchantGovernanceService.QUAL_REJECTED.equals(status)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "商户资质审核未通过，无法发起提现；请按驳回原因补件后联系运营复审"
+                            + (m.getQualificationRejectReason() == null
+                            || m.getQualificationRejectReason().isBlank()
+                            ? "" : "（驳回原因：" + m.getQualificationRejectReason() + "）"));
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "商户资质尚未审核通过，无法发起提现；请联系运营完成资质审核");
     }
 
     private void requireUserVerified(Long userId, String roleLabel) {

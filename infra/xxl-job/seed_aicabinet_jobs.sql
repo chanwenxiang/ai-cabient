@@ -34,7 +34,7 @@
 --   而是让后一行把前一行**就地覆盖** ⇒ 前一个 job 在调度中心永不存在、且没有任何报错痕迹。
 --   实证（2026-10-26 G8-38）：id=133 同时排给 disputeAutoWaiveJob 与 platformFundDailyJob，活库
 --   xxl_job_info 只剩后者，37 条种子实落 36 条 ⇒ 争议超时自动免单在 XXL 档下永不触发。
---   现由 check-xxl-job-wiring.mjs 的 id 唯一性规则拦截；新增任务取当前最大 id+1（现为 143）。
+--   现由 check-xxl-job-wiring.mjs 的 id 唯一性规则拦截；新增任务取当前最大 id+1（现为 158）。
 
 INSERT INTO `xxl_job_group`(`id`, `app_name`, `title`, `address_type`, `address_list`, `update_time`)
 VALUES (10, 'trade-service', 'AI Cabinet trade-service', 0, NULL, now())
@@ -185,7 +185,45 @@ INSERT INTO `xxl_job_info`(
 -- 混在一起的结局是半夜把商户叫醒，然后对方关掉提醒。
 (145, 10, '商户经营日报（微信）', now(), now(), 'aicabinet', '',
  'CRON', '0 30 7 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
- 'merchantDailyReportJob', '', 'SERIAL_EXECUTION', 600, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0)
+ 'merchantDailyReportJob', '', 'SERIAL_EXECUTION', 600, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
+-- 2026-12-24 落码自审 A3：12 个新托管任务（cron 与 ScheduleZones.XXL_CRON_BY_TASK 逐条一致；
+-- device-event-outbox-retry 为 Spring 常驻，不排期）
+(147, 10, '商户P0事件告警补报', now(), now(), 'aicabinet', '',
+ 'CRON', '0 0/5 * * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'merchantIncidentAlertRetryJob', '', 'SERIAL_EXECUTION', 600, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
+(148, 10, '录像90天到期删除', now(), now(), 'aicabinet', '',
+ 'CRON', '0 40 3 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
+ 'videoRetentionPurgeJob', '', 'SERIAL_EXECUTION', 1800, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
+(149, 10, '活动日折扣额熔断', now(), now(), 'aicabinet', '',
+ 'CRON', '0 0/10 * * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'promotionDailyDiscountCircuitJob', '', 'SERIAL_EXECUTION', 900, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
+(150, 10, '异常卡SLA扫描', now(), now(), 'aicabinet', '',
+ 'CRON', '0 0/15 * * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'opsExceptionSlaJob', '', 'SERIAL_EXECUTION', 900, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
+(151, 10, '调拨在途超时异常扫描', now(), now(), 'aicabinet', '',
+ 'CRON', '0 12 * * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'transferInTransitOverdueJob', '', 'SERIAL_EXECUTION', 1200, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
+(152, 10, '库存/识别漂移监控', now(), now(), 'aicabinet', '',
+ 'CRON', '0 7 * * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'recognitionDriftMonitorJob', '', 'SERIAL_EXECUTION', 1200, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
+(153, 10, '供应商证照到期扫描', now(), now(), 'aicabinet', '',
+ 'CRON', '0 30 8 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
+ 'supplierCredentialAlertJob', '', 'SERIAL_EXECUTION', 1800, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
+(154, 10, '微信支付分查单对账', now(), now(), 'aicabinet', '',
+ 'CRON', '0 0/5 * * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'payscoreOrderReconcileJob', '', 'SERIAL_EXECUTION', 600, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
+(155, 10, '单柜P&L连续负月预警', now(), now(), 'aicabinet', '',
+ 'CRON', '0 30 2 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
+ 'cabinetMonthlyPnlNegativeStreakJob', '', 'SERIAL_EXECUTION', 1800, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
+(156, 10, '审批超时提醒扫描', now(), now(), 'aicabinet', '',
+ 'CRON', '0 17 * * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'approvalTimeoutScanJob', '', 'SERIAL_EXECUTION', 1200, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
+(157, 10, '柜机空单率监控', now(), now(), 'aicabinet', '',
+ 'CRON', '0 22 * * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'emptyOrderRateMonitorJob', '', 'SERIAL_EXECUTION', 1200, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
+(158, 10, '前端异常聚合清理', now(), now(), 'aicabinet', '',
+ 'CRON', '0 30 4 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
+ 'clientErrorReportCleanupJob', '', 'SERIAL_EXECUTION', 1800, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0)
 ON DUPLICATE KEY UPDATE
   `job_desc`=VALUES(`job_desc`),
   `schedule_conf`=VALUES(`schedule_conf`),

@@ -8,6 +8,8 @@ import com.aicabinet.trade.config.CheckoutProperties;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.MerchantOpsConfigMapper;
+import com.aicabinet.trade.mapper.ShoppingSessionMapper;
+import com.aicabinet.common.enums.SessionState;
 import com.aicabinet.trade.mapper.UserAccountMapper;
 import com.aicabinet.trade.mapper.UserInfoMapper;
 import com.aicabinet.trade.support.ApiMessages;
@@ -28,6 +30,13 @@ public class UserValidationService {
     private final MerchantOpsConfigMapper opsConfigRepository;
     private final CabinetOrderMapper orderRepository;
     private final SystemConfigService systemConfigService;
+    /** 争议会话计数；setter 注入避免构造夹具全量改动，未注入时回落订单口径。 */
+    private ShoppingSessionMapper sessionRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSessionRepository(ShoppingSessionMapper sessionRepository) {
+        this.sessionRepository = sessionRepository;
+    }
 
     public UserValidationService(UserInfoMapper userInfoRepository,
                                  UserAccountMapper userAccountRepository,
@@ -69,6 +78,7 @@ public class UserValidationService {
         }
 
         riskControlService.validateCanOpenDoor(userId, deviceId);
+        enforceOpenDisputeBlock(userId);
         enforceUnpaidDebtBlock(userId);
         enforceMaxInflightOrders(userId, deviceId);
 
@@ -95,8 +105,12 @@ public class UserValidationService {
         UserInfo user = userInfoRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
 
-        // 真实业务：优先按扫码渠道的免密能力开门；余额仅兜底
+        // 真实业务：优先按扫码渠道的免密能力开门；余额仅兜底。
+        // 纠纷降级用户（2026-12-24 拍板：驳回达阈值先降级不自动拉黑）不走免密放行，
+        // 强制余额冻结预授权；用户侧只看到通用余额不足文案，不透传降级原因。
+        // 真正的冻结在 SessionOpenService（降级时不建支付分单），此处只负责余额闸。
         if (!checkoutProperties.balanceOnly()
+                && !riskControlService.isDisputeDegraded(userId)
                 && payScoreService.isPasswordFreeReadyForChannel(user, entryChannel)) {
             return;
         }
@@ -109,6 +123,24 @@ public class UserValidationService {
             throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
                     "可用余额不足，开门需预授权冻结 ¥" + String.format("%.2f", need / 100.0)
                             + "（可用 ¥" + String.format("%.2f", available / 100.0) + "）");
+        }
+    }
+
+    /**
+     * 争议中开门上限（2026-12-24 拍板）：未结争议会话达到阈值（默认 2）禁止开门，
+     * 防批量制造争议单囤货；1 笔未结可继续购物。dispute.open_block_threshold=0 关闭。
+     */
+    private void enforceOpenDisputeBlock(Long userId) {
+        int threshold = systemConfigService.getInt(SystemConfigService.DISPUTE_OPEN_BLOCK_THRESHOLD, 2);
+        if (threshold <= 0) {
+            return;
+        }
+        long disputed = sessionRepository != null
+                ? sessionRepository.countByUserIdAndState(userId, SessionState.DISPUTED)
+                : orderRepository.countByUserIdAndStatus(userId, "DISPUTED");
+        if (disputed >= threshold) {
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
+                    "您有 " + disputed + " 笔账单争议处理中，请等待处理结果后再开门");
         }
     }
 
@@ -149,6 +181,11 @@ public class UserValidationService {
             throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
                     "待支付订单已达上限（" + pending + "/" + max + "），请先完成支付后再开门");
         }
+    }
+
+    /** 纠纷降级（驳回达阈值，30 天内）：开门须冻结预授权。供 SessionOpenService 决定是否建支付分单。 */
+    public boolean isDisputeDegraded(Long userId) {
+        return riskControlService.isDisputeDegraded(userId);
     }
 
     public boolean isPasswordFreeReady(Long userId, String entryChannel) {

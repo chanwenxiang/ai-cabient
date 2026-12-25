@@ -117,6 +117,8 @@ importers:
         specifier: ^2.0.19
         version: 2.2.12(typescript@5.9.3)
 
+  clients/alipay-mp-shell: {}
+
   clients/consumer-mp:
     dependencies:
       '@aicabinet/shared-dict':
@@ -266,6 +268,9 @@ importers:
 
   packages/shared-dict:
     devDependencies:
+      tsx:
+        specifier: ^4.19.0
+        version: 4.23.5
       typescript:
         specifier: ^5.4.5
         version: 5.9.3
@@ -3095,11 +3100,6 @@ packages:
 
   css-system-font-keywords@1.0.0:
     resolution: {integrity: sha512-1umTtVd/fXS25ftfjB71eASCrYhilmEsvDEI6wG/QplnmlfmVM5HkZ/ZX46DT5K3eblFPgLUHt5BRCb0YXkSFA==}
-
-  cssesc@3.0.0:
-    resolution: {integrity: sha512-/Tb/JcjK111nNScGob5MNtsntNM1aCNUDipB/TkwZFhyDrrE47SOx/18wF2bbjgc3ZzCSKW1T5nt5EbFoAz/Vg==}
-    engines: {node: '>=4'}
-    hasBin: true
 
   cssom@0.3.8:
     resolution: {integrity: sha512-b0tGHbfegbhPJpxpiBPU2sCkigAqtM9O121le6bbOlgyV+NyGyCmVfJ6QW9eRjz8CpNfWEOYBIMIGRYkLwsIYg==}
@@ -8707,8 +8707,6 @@ snapshots:
   css-list-helpers@2.0.0: {}
 
   css-system-font-keywords@1.0.0: {}
-
-  cssesc@3.0.0: {}
 
   cssom@0.3.8: {}
 

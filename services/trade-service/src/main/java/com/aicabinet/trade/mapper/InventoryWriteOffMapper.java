@@ -21,4 +21,22 @@ public interface InventoryWriteOffMapper extends BaseTradeMapper<InventoryWriteO
 
         long sumCostCentsByDeviceIdsBetween( @Param("deviceIds") Collection<String> deviceIds, @Param("start") Instant start, @Param("end") Instant end);
 
+        /** V600 防拆单：某操作人当日已落账报损成本合计（分）。 */
+        default long sumCostCentsByOperatorBetween(Long operatorId, Instant start, Instant end) {
+            if (operatorId == null) {
+                return 0L;
+            }
+            var rows = selectMaps(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                    .<InventoryWriteOff>query()
+                    .select("COALESCE(SUM(cost_cents), 0) AS total_cents")
+                    .eq("operator_id", operatorId)
+                    .ge("created_at", start)
+                    .lt("created_at", end));
+            if (rows == null || rows.isEmpty()) {
+                return 0L;
+            }
+            Object v = rows.get(0).get("total_cents");
+            return v instanceof Number n ? n.longValue() : 0L;
+        }
+
 }

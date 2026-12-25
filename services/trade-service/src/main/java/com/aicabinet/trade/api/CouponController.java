@@ -92,7 +92,7 @@ public class CouponController {
         return ApiResponse.ok(couponService.setDefinitionStatus(operatorId(request), id, status));
     }
 
-    @RequiresPermissions("ops:coupon:create")
+    @RequiresPermissions(value = {"ops:coupon:create", "ops:coupon:issue"}, logical = RequiresPermissions.Logical.OR)
     @PostMapping("/issue")
     public ApiResponse<CouponDto> issue(
             HttpServletRequest request,
@@ -100,7 +100,7 @@ public class CouponController {
         return ApiResponse.ok(couponService.issueToUser(operatorId(request), body.userId(), body.couponDefId()));
     }
 
-    @RequiresPermissions("ops:coupon:create")
+    @RequiresPermissions(value = {"ops:coupon:create", "ops:coupon:issue"}, logical = RequiresPermissions.Logical.OR)
     @PostMapping("/batch-issue")
     public ApiResponse<List<CouponDto>> batchIssue(
             HttpServletRequest request,

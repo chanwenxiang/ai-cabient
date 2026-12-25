@@ -460,6 +460,19 @@ export function findUiReviewViolations(sources, trace) {
     'MA-507',
     '「联系客服」必须带 app-link-chevron 可点标识（箭头类挂内层 text）'
   );
+  // V625 起 RESOLVED 超期（cs.dispute.auto_close_days 默认 7 天）自动 CLOSED：归档态也是结案态，
+  // 审核结果/最终扣款卡片必须继续展示（曾只判 RESOLVED，归档后整卡消失只剩时间线金额）。
+  const isResolvedDecl =
+    /(const isResolved\s*=\s*computed\([\s\S]*?\}\s*\);?)\s*\n\s*const suggestedLines/.exec(
+      disputeDetail
+    )?.[1] || '';
+  need(
+    isResolvedDecl.includes('RESOLVED') &&
+      isResolvedDecl.includes('CLOSED') &&
+      /<view v-if="isResolved" class="card">[\s\S]*?<text class="bill-amount">/.test(disputeDetail),
+    'MA-507',
+    '审核单详情 isResolved 必须同时覆盖 RESOLVED 与 CLOSED 并驱动含 bill-amount 的审核结果卡片'
+  );
 
   // ---------- MA-508 横向标签行溢出提示（右缘渐隐）----------
   const tabs = src('underlineTabs');

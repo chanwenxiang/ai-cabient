@@ -276,11 +276,25 @@
                   <text v-if="s.pendingApproval" class="goods-badge goods-badge-low"
                     >盘盈待审批</text
                   >
+                  <text
+                    v-if="canAnalytics && coverLevelOf(s) === 'stagnant'"
+                    class="goods-badge goods-badge-oos"
+                    >滞销</text
+                  >
+                  <text
+                    v-else-if="canAnalytics && coverLevelOf(s) === 'over-shelf'"
+                    class="goods-badge goods-badge-oos"
+                    >覆盖超保质期</text
+                  >
                 </view>
                 <text class="meta"
                   >库存 {{ s.quantity }}/{{ s.capacity || '未设上限'
                   }}{{ s.unit ? ` ${s.unit}` : '' }}</text
                 >
+                <!-- 第六轮路B覆盖展示：覆盖=库存/日均(velocity活跃天口径)；滞销/覆盖>保质期标红 -->
+                <text v-if="canAnalytics" class="meta cover-line" :class="coverClass(s)">
+                  {{ coverLineText(s) }}
+                </text>
                 <text v-if="s.pendingApproval" class="meta" data-testid="goods-pending-approval"
                   >盘盈待平台审批{{
                     s.pendingApprovalDocNo ? ` · ${s.pendingApprovalDocNo}` : ''
@@ -370,6 +384,7 @@ import { UI_COPY, onlineLabel } from '@aicabinet/shared-uni/ui-copy';
 import { centsToYuanDigits, formatDateTime } from '@aicabinet/shared-uni/format';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { menuIcon } from '@/utils/menu-icon';
+import { coverLevel, coverText } from '@/utils/pricing-insight';
 import AppConfirmDialog from '@/components/AppConfirmDialog.vue';
 import { useAppConfirmDialog } from '@/composables/useAppConfirmDialog';
 import type {
@@ -411,6 +426,8 @@ const formName = ref('');
 const formRemark = ref('');
 const saving = ref(false);
 const velocity = ref<MerchantSkuVelocity[]>([]);
+/** velocity 是否成功取到（区分「真零销量空表」与「接口失败空表」，防误判滞销） */
+const velocityLoaded = ref(false);
 // CB-077：设备侧故障记录（固件自报）。有故障才渲染卡片。
 const faults = ref<DeviceFaultOrderItem[]>([]);
 const isPreferred = ref(false);
@@ -474,6 +491,8 @@ type LedgerGood = {
   /** E-02：该 SKU 有待审批盘盈调整单（服务端下发，审批通过后消失） */
   pendingApproval?: boolean | null;
   pendingApprovalDocNo?: string | null;
+  /** 第六轮路B：保质期天数（DeviceInventoryDto.shelfLifeDays，null=未录） */
+  shelfLifeDays?: number | null;
 };
 const ledgerGoods = ref<LedgerGood[]>([]);
 /**
@@ -484,6 +503,38 @@ function stockLevelOf(g: { quantity?: number; lowThreshold?: number }): 'OOS' | 
   const qty = Number(g.quantity ?? 0);
   if (qty <= 0) return 'OOS';
   return qty <= Math.max(Number(g.lowThreshold ?? 0), 0) ? 'LOW' : 'OK';
+}
+/**
+ * 第六轮路B覆盖判定：日均取 velocity.avgDailySales（活跃天口径）；
+ * velocity 只回近14天有销量的 SKU，故不在表内 = 近14天无销量（有货即滞销）。
+ * velocity 接口失败时整表为空会误判滞销——故以 velocityLoaded 区分成功空表与失败空表，
+ * 未取到时 coverLineText 显示「覆盖 —」不标红。
+ */
+function coverInputOf(g: LedgerGood) {
+  const v = velocity.value.find((row) => row.skuId === g.skuId);
+  return {
+    quantity: g.quantity ?? 0,
+    avgDailySales: v ? v.avgDailySales : velocityLoaded.value ? 0 : null,
+    shelfLifeDays: g.shelfLifeDays ?? null
+  };
+}
+function coverLevelOf(g: LedgerGood) {
+  if (!velocityLoaded.value && (g.quantity ?? 0) > 0) return 'unknown';
+  return coverLevel(coverInputOf(g));
+}
+function coverLineText(g: LedgerGood) {
+  if (!velocityLoaded.value && (g.quantity ?? 0) > 0) return '覆盖 —（动销数据未取到）';
+  const v = velocity.value.find((row) => row.skuId === g.skuId);
+  const sold = v ? ` · 近7天卖 ${v.soldQty7d} 件` : '';
+  return `${coverText(coverInputOf(g))}${sold}`;
+}
+function coverClass(g: LedgerGood) {
+  const level = coverLevelOf(g);
+  return level === 'stagnant' || level === 'over-shelf'
+    ? 'cover-danger'
+    : level === 'high'
+      ? 'cover-warn'
+      : '';
 }
 const { confirmDialog, askConfirm, resolveConfirm } = useAppConfirmDialog();
 
@@ -644,7 +695,13 @@ async function loadDeviceExtras(seq: number) {
   // 将邑绑定判定只读（canView 已在此处为真）；非将邑柜机接口回 404 → 软兜底隐藏采集入口
   const [vel, gather, detail, kpi, faultRows] = await Promise.all([
     allowVelocity
-      ? softFallback(merchantApi.skuVelocity(deviceId.value), [] as MerchantSkuVelocity[], '动销')
+      ? merchantApi
+          .skuVelocity(deviceId.value)
+          .then((rows) => {
+            velocityLoaded.value = true;
+            return rows;
+          })
+          .catch(() => [] as MerchantSkuVelocity[])
       : Promise.resolve([] as MerchantSkuVelocity[]),
     softFallback(
       merchantApi.jiangyiGatherStatus(deviceId.value),
@@ -1143,6 +1200,18 @@ async function saveSettings() {
 .goods-badge-low {
   background: var(--warning-soft);
   color: var(--warning);
+}
+/* 第六轮路B覆盖行 */
+.cover-line {
+  display: block;
+}
+.cover-danger {
+  color: var(--danger);
+  font-weight: 700;
+}
+.cover-warn {
+  color: var(--warning);
+  font-weight: 600;
 }
 .goods-name {
   font-size: var(--font-size-body);

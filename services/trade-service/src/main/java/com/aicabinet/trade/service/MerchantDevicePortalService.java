@@ -295,7 +295,7 @@ public class MerchantDevicePortalService {
             if (delta > 0) {
                 // 2026-12-23 混合模式：盘盈不即时加可售库存，统一进入调整单待审批
                 gainLines.add(new InventoryAdjustmentService.GainLine(
-                        line.skuId(), line.countedQuantity(), line.expectedQuantity()));
+                        line.skuId(), line.countedQuantity(), line.expectedQuantity(), line.productionDate(), line.expiryDate()));
                 pendingGainLines.add(new MerchantDoorStocktakeResult.PendingGainLine(
                         line.skuId(), beforeQty, line.countedQuantity(), delta));
                 continue;
@@ -485,27 +485,39 @@ public class MerchantDevicePortalService {
     public byte[] exportDeviceReportsCsv(Long userId) {
         permissionService.requirePermission(userId, "merchant:reports:export");
         merchantPortalGuard.requireAccess(userId);
+        // 第六轮路C 对账中文化：中文表头、柜名在前、金额元+分、枚举中文、合计行
         StringBuilder sb = new StringBuilder(
-                "deviceId,deviceName,onlineStatus,routeCode,address,salesLocked,salesLockReason,currentTempC,firmwareVersion,orderTotal,revenueTotalCents,avgOrderValueTotalCents,orderToday,revenueTodayCents,avgOrderValueTodayCents,sessionTotal,sessionActive\n");
+                "货柜名称,货柜编号,在线状态,线路编码,地址,是否锁机,锁机原因,当前温度(℃),固件版本,累计订单数,累计营收(元),累计营收(分),累计客单价(元),累计客单价(分),今日订单数,今日营收(元),今日营收(分),今日客单价(元),今日客单价(分),累计会话数,进行中会话数\n");
+        long orderTotal = 0, revenueTotal = 0, orderToday = 0, revenueToday = 0;
         for (MerchantDeviceReportDto r : deviceReports(userId)) {
-            sb.append(csv(r.deviceId())).append(',')
-                    .append(csv(r.deviceName())).append(',')
-                    .append(csv(r.onlineStatus())).append(',')
+            orderTotal += r.orderTotal();
+            revenueTotal += r.revenueTotalCents();
+            orderToday += r.orderToday();
+            revenueToday += r.revenueTodayCents();
+            sb.append(csv(r.deviceName() == null || r.deviceName().isBlank()
+                            ? r.deviceId() : r.deviceName())).append(',')
+                    .append(csv(r.deviceId())).append(',')
+                    .append(csv(onlineStatusLabel(r.onlineStatus()))).append(',')
                     .append(csv(r.routeCode())).append(',')
                     .append(csv(r.address())).append(',')
-                    .append(r.salesLocked()).append(',')
+                    .append(r.salesLocked() ? "是" : "否").append(',')
                     .append(csv(DeviceSalesLockService.displayLockReason(r.salesLockReason()))).append(',')
                     .append(r.currentTempC() == null ? "" : r.currentTempC()).append(',')
                     .append(csv(r.firmwareVersion())).append(',')
-                    .append(r.orderTotal()).append(',')
-                    .append(r.revenueTotalCents()).append(',')
-                    .append(r.avgOrderValueTotalCents()).append(',')
-                    .append(r.orderToday()).append(',')
-                    .append(r.revenueTodayCents()).append(',')
-                    .append(r.avgOrderValueTodayCents()).append(',')
-                    .append(r.sessionTotal()).append(',')
-                    .append(r.sessionActive()).append('\n');
+                    .append(r.orderTotal());
+            appendYuanCents(sb, r.revenueTotalCents());
+            appendYuanCents(sb, r.avgOrderValueTotalCents());
+            sb.append(',').append(r.orderToday());
+            appendYuanCents(sb, r.revenueTodayCents());
+            appendYuanCents(sb, r.avgOrderValueTodayCents());
+            sb.append(',').append(r.sessionTotal())
+                    .append(',').append(r.sessionActive()).append('\n');
         }
+        sb.append("合计,,,,,,,,,").append(orderTotal);
+        appendYuanCents(sb, revenueTotal);
+        sb.append(",,").append(',').append(orderToday);
+        appendYuanCents(sb, revenueToday);
+        sb.append(",,,,\n");
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -632,6 +644,22 @@ public class MerchantDevicePortalService {
     private static String blankToNull(String s) {
         if (s == null || s.isBlank()) return null;
         return s.trim();
+    }
+
+    private static void appendYuanCents(StringBuilder sb, long cents) {
+        sb.append(',').append(com.aicabinet.trade.service.support.ReconciliationCsv.yuan(cents))
+                .append(',').append(cents);
+    }
+
+    private static String onlineStatusLabel(String status) {
+        if (status == null || status.isBlank()) {
+            return "未知";
+        }
+        return switch (status.trim().toUpperCase()) {
+            case "ONLINE" -> "在线";
+            case "OFFLINE" -> "离线";
+            default -> status.trim();
+        };
     }
 
     private static String csv(String value) {

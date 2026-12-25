@@ -90,7 +90,11 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
     contactPhone: '',
     paymentTermsDays: 30,
     creditLimitYuan: 0,
-    status: 'ACTIVE'
+    status: 'ACTIVE',
+    businessLicenseNo: '',
+    foodBusinessLicenseNo: '',
+    licenseValidUntil: '',
+    licenseImageUrl: ''
   });
   const paymentForm = reactive<WarehouseEntityRow>({
     payableId: null,
@@ -235,7 +239,11 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
       contactPhone: row?.contactPhone || '',
       paymentTermsDays: row?.paymentTermsDays || 30,
       creditLimitYuan: row?.creditLimitCents == null ? 0 : centsToYuanNumber(row.creditLimitCents),
-      status: row?.status || 'ACTIVE'
+      status: row?.status || 'ACTIVE',
+      businessLicenseNo: row?.businessLicenseNo || '',
+      foodBusinessLicenseNo: row?.foodBusinessLicenseNo || '',
+      licenseValidUntil: row?.licenseValidUntil || '',
+      licenseImageUrl: row?.licenseImageUrl || ''
     });
     supplierDialog.value = true;
   }
@@ -257,7 +265,11 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
         contactPhone: supplierForm.contactPhone,
         paymentTermsDays: Number(supplierForm.paymentTermsDays) || 30,
         creditLimitCents: yuanToCents(supplierForm.creditLimitYuan) ?? 0,
-        status: supplierForm.status
+        status: supplierForm.status,
+        businessLicenseNo: supplierForm.businessLicenseNo.trim(),
+        foodBusinessLicenseNo: supplierForm.foodBusinessLicenseNo.trim(),
+        licenseValidUntil: supplierForm.licenseValidUntil || null,
+        licenseImageUrl: supplierForm.licenseImageUrl.trim()
       });
       supplierDialog.value = false;
       ElMessage.success(supplierForm.editing ? '供应商已保存' : '供应商已创建（编号由系统分配）');

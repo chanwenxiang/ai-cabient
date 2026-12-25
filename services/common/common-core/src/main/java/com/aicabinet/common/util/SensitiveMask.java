@@ -27,6 +27,44 @@ public final class SensitiveMask {
     }
 
     /**
+     * 姓名（法人/联系人）：保留首字，其余 *。例：张三丰 → 张**；单字 → *。
+     */
+    public static String name(String name) {
+        if (name == null || name.isBlank()) {
+            return name;
+        }
+        String normalized = name.trim();
+        if (normalized.length() == 1) {
+            return "*";
+        }
+        return normalized.charAt(0) + "*".repeat(normalized.length() - 1);
+    }
+
+    /**
+     * 账号类标识（微信 receiverId 等）：保留前 3 后 4，与 {@link PhoneMask} 同口径。
+     */
+    public static String identifier(String value) {
+        if (value == null || value.isBlank()) {
+            return value;
+        }
+        String normalized = value.trim();
+        if (normalized.length() < 8) {
+            return "***";
+        }
+        return normalized.substring(0, 3) + "****" + normalized.substring(normalized.length() - 4);
+    }
+
+    /**
+     * 资质文件 URL（营业执照等）：列表只示「已上传」，不暴露可直达的地址；详情按权限看全。
+     */
+    public static String url(String url) {
+        if (url == null || url.isBlank()) {
+            return url;
+        }
+        return "***";
+    }
+
+    /**
      * 银行卡：保留后 4 位。
      * 例：6222021234567890 → ****7890
      */

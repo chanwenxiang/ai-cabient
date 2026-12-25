@@ -11,7 +11,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Instant;
+import java.util.Optional;
+
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -21,6 +26,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class UserConsentLogServiceTest {
@@ -126,6 +132,53 @@ class UserConsentLogServiceTest {
     void privacyConsent_nullUser_skipsWrite() {
         service().recordPrivacyConsent(null);
         verify(consentLogMapper, never()).insertIgnoreConflict(anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    void videoConsent_notRecorded_statusFalseWithCurrentVersion() {
+        when(consentLogMapper.findByUserTypeVersion(100L, UserConsentLog.TYPE_VIDEO_RECORDING,
+                UserConsentLogService.VIDEO_RECORDING_CONSENT_VERSION))
+                .thenReturn(Optional.empty());
+
+        var status = service().videoRecordingConsentStatus(100L);
+
+        assertFalse(status.consented());
+        assertEquals(UserConsentLogService.VIDEO_RECORDING_CONSENT_VERSION, status.version());
+        assertNull(status.consentedAt());
+        assertFalse(service().hasVideoRecordingConsent(100L));
+    }
+
+    @Test
+    void videoConsent_record_insertsAndReturnsConsentedAt() {
+        UserConsentLog row = new UserConsentLog();
+        row.setConsentedAt(Instant.parse("2026-12-24T01:00:00Z"));
+        when(consentLogMapper.findByUserTypeVersion(100L, UserConsentLog.TYPE_VIDEO_RECORDING,
+                UserConsentLogService.VIDEO_RECORDING_CONSENT_VERSION))
+                .thenReturn(Optional.of(row));
+
+        var status = service().recordVideoRecordingConsent(100L,
+                UserConsentLogService.VIDEO_RECORDING_CONSENT_VERSION);
+
+        assertTrue(status.consented());
+        assertEquals(Instant.parse("2026-12-24T01:00:00Z"), status.consentedAt());
+        verify(consentLogMapper).insertIgnoreConflict(100L,
+                UserConsentLog.TYPE_VIDEO_RECORDING,
+                UserConsentLogService.VIDEO_RECORDING_CONSENT_VERSION);
+    }
+
+    @Test
+    void videoConsent_staleVersion_rejectedWithoutWrite() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service().recordVideoRecordingConsent(100L, "2020-01"));
+        verify(consentLogMapper, never()).insertIgnoreConflict(anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    void videoConsent_writeFailure_throwsSoDoorStaysClosed() {
+        doThrow(new RuntimeException("db down")).when(consentLogMapper)
+                .insertIgnoreConflict(anyLong(), anyString(), anyString());
+        assertThrows(RuntimeException.class, () -> service().recordVideoRecordingConsent(100L,
+                UserConsentLogService.VIDEO_RECORDING_CONSENT_VERSION));
     }
 
     @Test

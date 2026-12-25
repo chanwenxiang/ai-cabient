@@ -19,6 +19,21 @@ import { setupStableTabs } from './directives/stableTabs';
 import { installTableCellNativeTitle } from './utils/table-cell-native-title';
 import { installAuthTabSync } from './utils/auth-tab-sync';
 import { installUnsavedRouteGuard } from './utils/unsaved-guard';
+import {
+  createErrorReporter,
+  createFetchTransport,
+  installBrowserErrorHandlers
+} from '@aicabinet/shared-uni/error-report';
+
+// 前端异常可观测性：全局异常入本地队列（上限/去重/采样/脱敏，见 shared-uni/error-report.ts）。
+// 🔴 后端 POST /api/client-errors 尚不存在：未配置 VITE_CLIENT_ERROR_REPORT_URL
+//    （如 /api/client-errors）时只入队不发请求，不臆造已通；不带 token/凭证。
+const errorReporter = createErrorReporter({
+  app: 'admin-vue',
+  transport: createFetchTransport(import.meta.env.VITE_CLIENT_ERROR_REPORT_URL),
+  getRoute: () => globalThis.location?.pathname
+});
+installBrowserErrorHandlers(errorReporter);
 
 normalizeAdminIndexHtmlHash();
 installMessageBoxDefaults();
@@ -41,6 +56,7 @@ useSettingsStore(pinia).init();
 // 在此落 console，不再无声消失；保持不弹窗——渲染期连续异常弹窗会成骚扰。
 app.config.errorHandler = (err, _instance, info) => {
   console.error('[admin] 全局异常：', err, '·', info);
+  errorReporter.capture(err, 'vue', info);
 };
 
 app.mount('#app');

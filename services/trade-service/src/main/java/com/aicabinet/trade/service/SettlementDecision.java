@@ -14,9 +14,9 @@ public enum SettlementDecision {
     FINALIZE,
     /** 模拟/兜底模型，需人工。 */
     HUMAN_REVIEW_MOCK,
-    /** 视觉与重力不一致。 */
+    /** 视觉与重力不一致（自有柜 modelVersion 标记；将邑无重力柜从不写入，恒不触发）。 */
     HUMAN_REVIEW_MISMATCH,
-    /** 视觉空、仅重力填补。 */
+    /** 视觉空、仅重力填补（自有柜 modelVersion 标记；将邑无重力柜从不写入，恒不触发）。 */
     HUMAN_REVIEW_GRAVITY_FILL,
     /** 其它 need_review。 */
     HUMAN_REVIEW_GENERIC;

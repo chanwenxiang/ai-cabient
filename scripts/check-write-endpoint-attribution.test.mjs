@@ -341,6 +341,38 @@ assert(
     }
   }
 
+  // C9) 显式人工归因第三条 OpsRiskController.updateRiskRuntimeConfig（2026-12-25 补夹具）：
+  //     静态解析确实打不通（锁 lambda + 深度>4 + 重载 self），命中精确类名.方法名才归因；
+  //     换个类名套同一方法体就不得归因（防名单变成方法名级泛化豁免）。
+  {
+    const src = readFileSync(
+      resolve(
+        ROOT,
+        'services/trade-service/src/main/java/com/aicabinet/trade/api/OpsRiskController.java'
+      ),
+      'utf8'
+    );
+    const { endpoints } = controllerEndpoints(src);
+    const ep = endpoints.find((e) => e.name === 'updateRiskRuntimeConfig');
+    assert(ep && ep.attributed, 'OpsRiskController.updateRiskRuntimeConfig 人工归因后必须算归因');
+    assert(
+      reachable('OpsRiskAdminService', 'updateRiskRuntimeConfig', 1, new Set()) === false,
+      'OpsRiskAdminService.updateRiskRuntimeConfig 应仍是静态解析盲区（否则应走自动归因而非人工名单）'
+    );
+    const renamed = src.replace(
+      'public class OpsRiskController',
+      'public class OpsRiskControllerCopy'
+    );
+    assert(renamed !== src, '负向夹具类名替换须生效');
+    const copyEp = controllerEndpoints(renamed).endpoints.find(
+      (e) => e.name === 'updateRiskRuntimeConfig'
+    );
+    assert(
+      copyEp && !copyEp.attributed,
+      '换类名后同名方法不得被 MANUAL_ATTRIBUTED 泛化豁免（须人工审计或精确复核）'
+    );
+  }
+
   // C5) 真实仓面全量不变量：写注解数 == 写端点数（每个控制器逐个对账）。
   //     这是 C06 这类「解析器盲区」的类级判据——只要有一个签名解析不出来就红，
   //     不依赖基线（基线是解析器的输出，自己产自己验会自证）。

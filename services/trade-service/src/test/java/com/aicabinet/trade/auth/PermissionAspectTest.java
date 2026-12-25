@@ -128,15 +128,25 @@ class PermissionAspectTest {
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
     }
 
+    /** 批次B：空权限码 fail-closed（原 emptyValue_skipsCheck 把静默放行钉成预期，已反转）。 */
     @Test
-    void emptyValue_skipsCheck() {
+    void emptyValue_forbidden() {
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(USER_ID);
         RequiresPermissions ann = mockAnnotation(new String[]{}, RequiresPermissions.Logical.AND);
 
-        aspect.checkMethod(ann);
-
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> aspect.checkMethod(ann));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         verify(permissionService, never()).requirePermission(anyLong(), anyString());
         verify(permissionService, never()).requireAnyPermission(anyLong(), any());
+    }
+
+    @Test
+    void blankValue_forbidden() {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(USER_ID);
+        RequiresPermissions ann = mockAnnotation(new String[]{"  "}, RequiresPermissions.Logical.OR);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> aspect.checkMethod(ann));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
     }
 
     private static RequiresPermissions mockAnnotation(String[] value, RequiresPermissions.Logical logical) {

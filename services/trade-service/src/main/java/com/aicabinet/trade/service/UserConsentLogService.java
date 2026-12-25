@@ -11,6 +11,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Instant;
+
 /**
  * 用户同意留痕（AU-149，V394）。
  *
@@ -25,6 +27,12 @@ public class UserConsentLogService {
 
     /** 隐私政策当前版本（改版时递增：YYYY-MM）。 */
     public static final String PRIVACY_POLICY_VERSION = "2026-10";
+
+    /**
+     * V611 录像单独同意文案版本（与隐私政策版本解耦：录像告知改版只升此号，
+     * 老用户下次开门重新勾选；唯一键含版本号天然重放）。
+     */
+    public static final String VIDEO_RECORDING_CONSENT_VERSION = "2026-12";
 
     private final UserConsentLogMapper consentLogMapper;
     private final UserConsentLogService self;
@@ -76,6 +84,50 @@ public class UserConsentLogService {
             // afterCommit 已无法回滚注销主流程；写失败只告警，不能把成功的注销读成失败。
             log.warn("account delete consent log write failed (non-blocking) userId={}", userId, e);
         }
+    }
+
+    /** V611 录像单独同意状态（版本+同意时刻；未同意 consentedAt=null）。 */
+    public record VideoRecordingConsentStatus(boolean consented, String version, Instant consentedAt) {}
+
+    /** 当前版本录像同意状态（首次开门弹窗判据 + 举证查询）。 */
+    public VideoRecordingConsentStatus videoRecordingConsentStatus(Long userId) {
+        if (userId == null) {
+            return new VideoRecordingConsentStatus(false, VIDEO_RECORDING_CONSENT_VERSION, null);
+        }
+        return consentLogMapper.findByUserTypeVersion(userId, UserConsentLog.TYPE_VIDEO_RECORDING,
+                        VIDEO_RECORDING_CONSENT_VERSION)
+                .map(row -> new VideoRecordingConsentStatus(true, VIDEO_RECORDING_CONSENT_VERSION,
+                        row.getConsentedAt()))
+                .orElseGet(() -> new VideoRecordingConsentStatus(false,
+                        VIDEO_RECORDING_CONSENT_VERSION, null));
+    }
+
+    /** 开门服务端门禁判据：当前版本已同意才放行。 */
+    public boolean hasVideoRecordingConsent(Long userId) {
+        return videoRecordingConsentStatus(userId).consented();
+    }
+
+    /**
+     * 记录录像单独同意（首次开门勾选后调用）。与隐私总同意不同：本方法是开门前置证据，
+     * 写失败必须向上抛（前端据此不放行开门），绝不吞异常假装已同意。
+     * 版本必须与当前版一致——旧版客户端弹窗文案已过期，拒收并让前端刷新重弹。
+     * 幂等：重复提交返回首次同意时刻。
+     */
+    @Transactional
+    public VideoRecordingConsentStatus recordVideoRecordingConsent(Long userId, String version) {
+        if (userId == null) {
+            throw new IllegalArgumentException("未登录不能记录录像同意");
+        }
+        if (!VIDEO_RECORDING_CONSENT_VERSION.equals(version == null ? null : version.trim())) {
+            throw new IllegalArgumentException("录像同意文案版本已更新，请刷新后重新确认");
+        }
+        consentLogMapper.insertIgnoreConflict(userId, UserConsentLog.TYPE_VIDEO_RECORDING,
+                VIDEO_RECORDING_CONSENT_VERSION);
+        VideoRecordingConsentStatus status = videoRecordingConsentStatus(userId);
+        if (!status.consented()) {
+            throw new IllegalStateException("录像同意记录失败");
+        }
+        return status;
     }
 
     private void record(Long userId, String type, String version) {

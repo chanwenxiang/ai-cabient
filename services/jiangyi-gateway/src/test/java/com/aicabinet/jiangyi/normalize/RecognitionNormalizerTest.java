@@ -95,6 +95,35 @@ class RecognitionNormalizerTest {
         assertEquals(1, items.size());
     }
 
+    /** 批次B：总件数超上限整单拒绝且不打内部接口。 */
+    @Test
+    void totalQuantityOverLimit_rejectedWithoutAnyInternalCall() {
+        List<VisionRecognitionResultDto.Item> items = normalizer.normalize("D1",
+                List.of(form(7, RecognitionNormalizer.MAX_TOTAL_QUANTITY), form(9, 1)));
+        assertTrue(items.isEmpty());
+        verifyNoInteractions(trade);
+    }
+
+    /** 批次B：负价/负 classId 整单拒绝。 */
+    @Test
+    void negativePriceOrClassId_rejected() {
+        assertTrue(normalizer.normalize("D1",
+                List.of(fullForm(7, 1, null, -1, "x"))).isEmpty());
+        assertTrue(normalizer.normalize("D1", List.of(form(-1, 1))).isEmpty());
+        verifyNoInteractions(trade);
+    }
+
+    /** 批次B：同 SKU 多行合并求和。 */
+    @Test
+    void duplicateSku_merged() {
+        when(trade.resolveMapping("D1", 7)).thenReturn(
+                Optional.of(new MappingView(7, "可乐", "SKU-7", "ACTIVE", "MANUAL")));
+        List<VisionRecognitionResultDto.Item> items = normalizer.normalize("D1",
+                List.of(form(7, 2), form(7, 3)));
+        assertEquals(1, items.size());
+        assertEquals(5, items.get(0).quantity());
+    }
+
     @Test
     void allHitMapsToItemsWithUnitConfidence() {
         when(trade.resolveMapping("D1", 7)).thenReturn(Optional.of(new MappingView(7, "可乐", "SKU-7", "ACTIVE", "MANUAL")));

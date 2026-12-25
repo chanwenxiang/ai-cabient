@@ -12,6 +12,14 @@
       "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
     },
     {
+      "file": "services/common/common-core/src/main/java/com/aicabinet/common/security/DeviceSettlementCredentialProvider.java",
+      "sep": "[,;\\\\n]",
+      "kind": "reader",
+      "count": 1,
+      "classification": "external",
+      "why": "设备结算凭据密文头格式（外部签发协议，仓内只读，split 兼容 ,/;/换行三种历史分隔）"
+    },
+    {
       "file": "services/common/common-core/src/main/java/com/aicabinet/common/security/InternalApiAuthInterceptor.java",
       "sep": ",",
       "kind": "reader",
@@ -52,12 +60,28 @@
       "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
     },
     {
+      "file": "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/auth/DeviceTokenIssueGuard.java",
+      "sep": ",",
+      "kind": "reader",
+      "count": 1,
+      "classification": "external",
+      "why": "X-Forwarded-For HTTP 头（外部代理协议格式，仓内只读首个 IP）"
+    },
+    {
       "file": "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/ws/DeviceHandshakeInterceptor.java",
       "sep": "&",
       "kind": "reader",
       "count": 1,
       "classification": "external",
       "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/auth/ExportGuardAspect.java",
+      "sep": "&",
+      "kind": "reader",
+      "count": 1,
+      "classification": "external",
+      "why": "URL query string（HTTP 协议外部格式，导出权限检查只读）"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/config/AdminUiController.java",
@@ -148,6 +172,14 @@
       "why": "P0-2 列级写保护：String.join(\", \", hit) 仅拼异常消息，列出被拒的列名，仓内无对应解析读侧"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/AlertChannelGuard.java",
+      "sep": "、",
+      "kind": "writer",
+      "count": 1,
+      "classification": "DISPLAY_ONLY",
+      "why": "仅展示文案：告警渠道全空时 String.join(\"、\", status.missing()) 拼站内异常描述（ExceptionReport message），全仓无「、」解析读侧，无写读往返"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/AmapGeocodeService.java",
       "sep": ",",
       "kind": "reader",
@@ -156,12 +188,44 @@
       "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
     },
     {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/AlertChannelGuard.java",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ApprovalTimeoutScheduler.java",
+      "sep": ":",
+      "kind": "reader",
+      "count": 1,
+      "classification": "external",
+      "why": "ops_exception.dedup_key 的 instanceId:nodeSeq 段；写侧即本类 entry.getKey()（同文件同分隔符），读侧对持久化外部契约解析"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/CouponExpiryReminderScheduler.java",
       "sep": "、",
       "kind": "writer",
       "count": 1,
       "classification": "DISPLAY_ONLY",
-      "why": "仅展示文案：告警渠道全空时 String.join(\"、\", status.missing()) 拼站内异常描述（ExceptionReport message），全仓无「、」解析读侧，无写读往返"
+      "why": "券名列表转通知展示文案，仓内无解析读侧"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/CustomerServiceOpsService.java",
+      "sep": ",",
+      "kind": "writer",
+      "count": 1,
+      "classification": "external",
+      "why": "SQL IN 占位符 ?,?,? 拼接（驱动/SQL 协议格式，非业务组合字面量）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
+      "sep": "\\\\.",
+      "kind": "reader",
+      "count": 1,
+      "classification": "internal",
+      "why": "P1-7 次生 INT_MONEY_OVERFLOW：write 侧把 table+'.'+column 拼成 col_key（见同方法内 UNION ALL 拼接），read 侧用 split(\"\\.\") 拆回 table 做 tableName；写读同源、同一方法内配对，无跨层格式耦合"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceRecoveryHandshakeService.java",
+      "sep": "；",
+      "kind": "writer",
+      "count": 1,
+      "classification": "DISPLAY_ONLY",
+      "why": "设备恢复握手不一致明细拼接仅作异常文案，仓内无解析读侧"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannelFileParser.java",
@@ -202,6 +266,14 @@
       "count": 1,
       "classification": "external",
       "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiMappingAutoBindService.java",
+      "sep": "、",
+      "kind": "writer",
+      "count": 1,
+      "classification": "DISPLAY_ONLY",
+      "why": "仅展示文案：buildMessage 柜机编号清单（编号 5、26），全仓无「、」解析读侧"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiOrderVideoService.java",
@@ -260,20 +332,20 @@
       "why": "仅展示文案：微信订阅消息模板参数（thing2），sha256 去重不解析，全仓无空格 split 读侧"
     },
     {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantPrepOrderService.java",
-      "sep": "、",
-      "kind": "writer",
-      "count": 1,
-      "classification": "DISPLAY_ONLY",
-      "why": "仅展示文案：锁定前拦「已下架商品」时 String.join(\"、\", offShelf) 拼 400 报错回显，全仓无「、」解析读侧，无写读往返"
-    },
-    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantPortalService.java",
       "sep": ",",
       "kind": "writer",
       "count": 1,
       "classification": "external",
       "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantPrepOrderService.java",
+      "sep": "、",
+      "kind": "writer",
+      "count": 1,
+      "classification": "DISPLAY_ONLY",
+      "why": "仅展示文案：锁定前拦「已下架商品」时 String.join(\"、\", offShelf) 拼 400 报错回显，全仓无「、」解析读侧，无写读往返"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/NotificationService.java",
@@ -290,6 +362,22 @@
       "count": 2,
       "classification": "external",
       "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsAlertDispatcher.java",
+      "sep": "、",
+      "kind": "writer",
+      "count": 1,
+      "classification": "DISPLAY_ONLY",
+      "why": "仅展示文案：告警邮件正文 List 值用「、」连接（extraValueText），全仓无「、」解析读侧"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsCatalogAdminService.java",
+      "sep": "、",
+      "kind": "writer",
+      "count": 1,
+      "classification": "DISPLAY_ONLY",
+      "why": "批次列表拼接仅作报错提示文案，仓内无解析读侧"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java",
@@ -324,12 +412,28 @@
       "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/PrivateMediaAccessService.java",
+      "sep": ",",
+      "kind": "writer",
+      "count": 1,
+      "classification": "DISPLAY_ONLY",
+      "why": "商户列表拼接仅作日志文案，仓内无解析读侧"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/PromotionActivityValidator.java",
       "sep": "/",
       "kind": "writer",
       "count": 1,
       "classification": "external",
       "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/PromotionCostBearerGuard.java",
+      "sep": "、",
+      "kind": "writer",
+      "count": 2,
+      "classification": "DISPLAY_ONLY",
+      "why": "限制集合/违规集合拼接仅作报错文案（2 处），仓内无解析读侧"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/SiteRentSplitService.java",
@@ -396,28 +500,12 @@
       "why": "仅展示文案：log.warn 补货半满足日志 + assertOutboundCoversRequest 缺口列表，全仓无「；」解析读侧"
     },
     {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsAlertDispatcher.java",
-      "sep": "、",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/WeChatKfCallbackService.java",
+      "sep": "",
       "kind": "writer",
-      "count": 1,
-      "classification": "DISPLAY_ONLY",
-      "why": "仅展示文案：告警邮件正文 List 值用「、」连接（extraValueText），全仓无「、」解析读侧"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiMappingAutoBindService.java",
-      "sep": "、",
-      "kind": "writer",
-      "count": 1,
-      "classification": "DISPLAY_ONLY",
-      "why": "仅展示文案：buildMessage 柜机编号清单（编号 5、26），全仓无「、」解析读侧"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/wechat/WeChatOfficialAccountClient.java",
-      "sep": "/callback",
-      "kind": "reader",
       "count": 1,
       "classification": "external",
-      "why": "2026-12-02 服务号绑定桥接修复（bridgeUrl 从 redirectUri 同路径推导桥地址）：redirectUri 由运营在 env 配置（WeChatOfficialAccountProperties.resolveRedirectUri 纯透传），写侧不在仓内——路径/协议类外部格式，故 external"
+      "why": "微信客服回调 SHA-1 签名原串拼接（外部平台协议，空分隔符）"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/storage/MinioVideoService.java",
@@ -428,12 +516,12 @@
       "why": "If-None-Match 请求头逗号分隔多值解析（RFC 9110 §8.8.3.2，HTTP 协议外部格式；仓内无写侧配对，弱比较按标准逐项比对）"
     },
     {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DataConsistencyService.java",
-      "sep": "\\\\.",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/wechat/WeChatOfficialAccountClient.java",
+      "sep": "/callback",
       "kind": "reader",
       "count": 1,
-      "classification": "internal",
-      "why": "P1-7 次生 INT_MONEY_OVERFLOW：write 侧把 table+'.'+column 拼成 col_key（见同方法内 UNION ALL 拼接），read 侧用 split(\"\\.\") 拆回 table 做 tableName；写读同源、同一方法内配对，无跨层格式耦合"
+      "classification": "external",
+      "why": "2026-12-02 服务号绑定桥接修复（bridgeUrl 从 redirectUri 同路径推导桥地址）：redirectUri 由运营在 env 配置（WeChatOfficialAccountProperties.resolveRedirectUri 纯透传），写侧不在仓内——路径/协议类外部格式，故 external"
     }
   ]
 }

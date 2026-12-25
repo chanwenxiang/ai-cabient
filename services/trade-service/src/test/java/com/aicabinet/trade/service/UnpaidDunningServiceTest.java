@@ -158,7 +158,7 @@ class UnpaidDunningServiceTest {
 
     @Test
     @DisplayName("🔴 欠款还清 ⇒ 阶梯归零（否则等于永久失信，违反 CB-011 的最小化限制原则）")
-    void cleared_resetsTier() {
+    void cleared_decaysOneTier() {
         when(dunningRepository.findByIdForUpdate(1001L))
                 .thenReturn(Optional.of(existing(1001L, 3, UnpaidDunningService.TIER_RESTRICT_PREAUTH)));
 
@@ -166,8 +166,9 @@ class UnpaidDunningServiceTest {
 
         ArgumentCaptor<UnpaidDunningRecord> cap = ArgumentCaptor.forClass(UnpaidDunningRecord.class);
         verify(dunningRepository).save(cap.capture());
-        assertEquals(0, cap.getValue().getUnpaidCount());
-        assertEquals(0, cap.getValue().getTier());
+        // 2026-12-24 拍板：还清衰减 1 档不清零（3→2，解除免密冻结但保留反复逃单记忆）
+        assertEquals(2, cap.getValue().getUnpaidCount());
+        assertEquals(UnpaidDunningService.TIER_RESTRICT, cap.getValue().getTier());
     }
 
     @Test

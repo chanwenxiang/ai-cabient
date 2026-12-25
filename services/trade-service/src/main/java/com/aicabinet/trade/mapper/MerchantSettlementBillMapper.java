@@ -4,6 +4,8 @@ import com.aicabinet.trade.domain.MerchantSettlementBill;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDate;
 import java.util.Collection;
@@ -27,10 +29,15 @@ public interface MerchantSettlementBillMapper extends BaseTradeMapper<MerchantSe
     @Insert("""
             INSERT INTO merchant_settlement_bill (merchant_id, period_month, bill_no, status, order_count,
                                                   gross_cents, platform_cents, merchant_cents, settled_cents,
-                                                  pending_cents, failed_count, computed_at)
+                                                  pending_cents, failed_count, computed_at,
+                                                  promotion_discount_cents,
+                                                  platform_promotion_discount_cents,
+                                                  merchant_promotion_discount_cents)
             VALUES (#{merchantId}, #{periodMonth}, #{billNo}, 'PENDING', #{orderCount},
                     #{grossCents}, #{platformCents}, #{merchantCents}, #{settledCents},
-                    #{pendingCents}, #{failedCount}, #{computedAt})
+                    #{pendingCents}, #{failedCount}, #{computedAt},
+                    #{promotionDiscountCents}, #{platformPromotionDiscountCents},
+                    #{merchantPromotionDiscountCents})
             ON CONFLICT (merchant_id, period_month) DO UPDATE SET
                 order_count = EXCLUDED.order_count,
                 gross_cents = EXCLUDED.gross_cents,
@@ -39,10 +46,47 @@ public interface MerchantSettlementBillMapper extends BaseTradeMapper<MerchantSe
                 settled_cents = EXCLUDED.settled_cents,
                 pending_cents = EXCLUDED.pending_cents,
                 failed_count = EXCLUDED.failed_count,
-                computed_at = EXCLUDED.computed_at
+                computed_at = EXCLUDED.computed_at,
+                promotion_discount_cents = EXCLUDED.promotion_discount_cents,
+                platform_promotion_discount_cents = EXCLUDED.platform_promotion_discount_cents,
+                merchant_promotion_discount_cents = EXCLUDED.merchant_promotion_discount_cents
             WHERE merchant_settlement_bill.status <> 'CONFIRMED'
             """)
     int upsertSnapshot(MerchantSettlementBill row);
+
+    /**
+     * 当期促销让利按商户汇总（月结展示行，2026-12-24）。
+     *
+     * <p>口径与账单主体一致：订单 created_at 归月、只算有非冲正分账的订单
+     * （VOIDED/REVERSED 全额冲正单的让利不进月结）。让利 = 活动优惠
+     * （cabinet_order.activity_discount_cents，承担方取 promotion_activity.cost_bearer）
+     * + 券抵扣（coupon_discount_cents，承担方取 coupon_definition.cost_bearer，
+     * 经 user_coupon 关联）；活动/券已删或历史无承担方时按 MERCHANT 计（迁移默认口径）。
+     * 金额整数分；仅展示，不改变分账/实付。</p>
+     */
+    @Select("""
+            SELECT o.merchant_id AS merchant_id,
+                   COALESCE(SUM(COALESCE(o.activity_discount_cents, 0)
+                              + COALESCE(o.coupon_discount_cents, 0)), 0) AS promotion_discount_cents,
+                   COALESCE(SUM(
+                       CASE WHEN UPPER(COALESCE(pa.cost_bearer, 'MERCHANT')) = 'PLATFORM'
+                            THEN COALESCE(o.activity_discount_cents, 0) ELSE 0 END
+                     + CASE WHEN UPPER(COALESCE(cd.cost_bearer, 'MERCHANT')) = 'PLATFORM'
+                            THEN COALESCE(o.coupon_discount_cents, 0) ELSE 0 END), 0)
+                       AS platform_promotion_discount_cents
+            FROM cabinet_order o
+            LEFT JOIN promotion_activity pa ON pa.activity_id = o.promotion_id
+            LEFT JOIN user_coupon uc ON uc.coupon_id = o.coupon_id
+            LEFT JOIN coupon_definition cd ON cd.coupon_def_id = uc.coupon_def_id
+            WHERE o.created_at >= #{from} AND o.created_at < #{to}
+              AND o.merchant_id IS NOT NULL AND o.merchant_id <> ''
+              AND EXISTS (SELECT 1 FROM order_revenue_split s
+                          WHERE s.order_id = o.order_id
+                            AND UPPER(COALESCE(s.status, '')) NOT IN ('VOIDED', 'REVERSED'))
+            GROUP BY o.merchant_id
+            """)
+    java.util.List<java.util.Map<String, Object>> sumPromotionDiscountByMerchant(
+            @Param("from") java.time.Instant from, @Param("to") java.time.Instant to);
 
     /** 联合主键点查（实体无 @TableId，禁用 selectById）。 */
     default MerchantSettlementBill findByMerchantAndPeriod(String merchantId, LocalDate periodMonth) {

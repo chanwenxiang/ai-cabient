@@ -8,6 +8,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Claims;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -17,7 +20,18 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 import java.io.IOException;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 /**
  * 将邑设备 WS 通道（CB-022）：identifier → 会话登记 + 开门指令下发。
@@ -30,9 +44,15 @@ import java.util.concurrent.ConcurrentHashMap;
  * addRecognitionGoodsToOrder 等），WS 上行预期只有心跳/回执类消息——心跳按 V16 §4.3.1
  * 回发 PONG 并节流转报 trade 维持在线态；其余宽松解析记 debug 不做业务处理
  * （铁律：未知消息宁可忽略也不误当业务数据）。建连/断开同步 trade 设备在线状态。</p>
+ *
+ * <p>P2（WS 鉴权缓存+异步发送）：连接级复核走 {@link WsAuthCache} 短 TTL 缓存
+ * （握手/建连仍全量校验；DB 侧吊销最迟 TTL 后生效，语义见该类）；心跳快速路径不查 trade，
+ * 只做本地验签+更新活跃时间，缓存过期时异步复核；下行走 per-session 有界异步队列
+ * （{@link SessionSendQueue}），关键指令有界等待真实发送结果，队列满/超时断开慢会话
+ * 而非静默丢弃，PONG 可丢。</p>
  */
 @Component
-public class DeviceWebSocketHandler extends TextWebSocketHandler {
+public class DeviceWebSocketHandler extends TextWebSocketHandler implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(DeviceWebSocketHandler.class);
 
@@ -66,12 +86,89 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
      *  60s 上报一次留足冗余；将邑真机心跳周期见 V16 §4.3.1。 */
     private static final long ONLINE_REPORT_INTERVAL_MS = 60_000L;
 
+    /** 鉴权缓存默认 TTL：吊销最迟 10s 后对已建连接生效（见 WsAuthCache 吊销语义）。 */
+    static final long DEFAULT_AUTH_CACHE_TTL_MS = 10_000L;
+    /** per-session 下行队列默认容量：正常下行低频，64 已远超突发量，满即慢客户端信号。 */
+    static final int DEFAULT_SEND_QUEUE_CAPACITY = 64;
+    /** 下行排队+发送默认截止：开门回执 watchdog 为 15s，5s 内未发出按慢客户端断开。 */
+    static final long DEFAULT_SEND_TIMEOUT_MS = 5_000L;
+
+    private final WsAuthCache authCache;
+    private final int sendQueueCapacity;
+    private final long sendTimeoutMs;
+    private final LongSupplier clock;
+
+    /** sessionId → 该会话下行队列（与 sessions 登记同生命周期，顶替/断开/failClosed 时关闭）。 */
+    private final Map<String, SessionSendQueue> senders = new ConcurrentHashMap<>();
+
+    /** identifier → 最近心跳时刻（ms，本地时钟）。心跳快速路径只更新此表，不查 trade。 */
+    private final Map<String, Long> lastSeenAt = new ConcurrentHashMap<>();
+
+    /** 心跳触发的异步复核 single-flight + 节流（identifier 维度）。 */
+    private final Set<String> revalidating = ConcurrentHashMap.newKeySet();
+    private final Map<String, Long> lastRevalidateAt = new ConcurrentHashMap<>();
+
+    /** drain/异步复核线程池：慢会话只占自己一条 drain 线程，不阻塞其他会话。 */
+    private final ExecutorService sendExecutor =
+            Executors.newCachedThreadPool(daemonThreads("jiangyi-ws-send-"));
+    /** 发送超时 watchdog：到截止时刻仍阻塞在 sendMessage 即断开慢客户端。 */
+    private final ScheduledExecutorService sendWatchdog =
+            Executors.newScheduledThreadPool(1, daemonThreads("jiangyi-ws-watchdog-"));
+
+    private final AtomicLong pongDroppedCount = new AtomicLong();
+    private final AtomicLong queueFullCount = new AtomicLong();
+    private final AtomicLong sendTimeoutCount = new AtomicLong();
+
+    @Autowired
+    public DeviceWebSocketHandler(TradeInternalClient tradeInternalClient,
+                                  DeviceTokenService deviceTokenService,
+                                  CommandTracker commandTracker,
+                                  @Value("${aicabinet.jiangyi.ws.auth-cache-ttl-ms:10000}")
+                                  long authCacheTtlMs,
+                                  @Value("${aicabinet.jiangyi.ws.send-queue-capacity:64}")
+                                  int sendQueueCapacity,
+                                  @Value("${aicabinet.jiangyi.ws.send-timeout-ms:5000}")
+                                  long sendTimeoutMs) {
+        this(tradeInternalClient, deviceTokenService, commandTracker,
+                authCacheTtlMs, sendQueueCapacity, sendTimeoutMs, System::currentTimeMillis);
+    }
+
     public DeviceWebSocketHandler(TradeInternalClient tradeInternalClient,
                                   DeviceTokenService deviceTokenService,
                                   CommandTracker commandTracker) {
+        this(tradeInternalClient, deviceTokenService, commandTracker,
+                DEFAULT_AUTH_CACHE_TTL_MS, DEFAULT_SEND_QUEUE_CAPACITY,
+                DEFAULT_SEND_TIMEOUT_MS, System::currentTimeMillis);
+    }
+
+    /** 测试构造：可注入 TTL/队列容量/发送超时与时钟，验证缓存过期与慢客户端语义。 */
+    DeviceWebSocketHandler(TradeInternalClient tradeInternalClient,
+                           DeviceTokenService deviceTokenService,
+                           CommandTracker commandTracker,
+                           long authCacheTtlMs, int sendQueueCapacity, long sendTimeoutMs,
+                           LongSupplier clock) {
         this.tradeInternalClient = tradeInternalClient;
         this.deviceTokenService = deviceTokenService;
         this.commandTracker = commandTracker;
+        this.clock = clock;
+        this.authCache = new WsAuthCache(authCacheTtlMs, clock);
+        this.sendQueueCapacity = Math.max(1, sendQueueCapacity);
+        this.sendTimeoutMs = Math.max(100L, sendTimeoutMs);
+    }
+
+    @Override
+    public void destroy() {
+        sendWatchdog.shutdownNow();
+        sendExecutor.shutdownNow();
+    }
+
+    private static ThreadFactory daemonThreads(String prefix) {
+        AtomicInteger seq = new AtomicInteger();
+        return runnable -> {
+            Thread thread = new Thread(runnable, prefix + seq.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        };
     }
 
     @Override
@@ -81,21 +178,11 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
             return;
         }
         // WA-004：握手与建连之间 token 可能过期/吊销；先复核再顶替旧连接，失败不触碰旧登记。
-        synchronized (session) {
-            if (!authorize(session, identifier, true)) {
-                return;
-            }
-            WebSocketSession prev = sessions.put(identifier, session);
-            if (prev != null && prev.isOpen() && !prev.getId().equals(session.getId())) {
-                log.info("jiangyi ws replacing stale session identifier={} prevSession={}",
-                        identifier, prev.getId());
-                try {
-                    prev.close(CloseStatus.POLICY_VIOLATION);
-                } catch (IOException e) {
-                    log.debug("jiangyi ws stale session close failed identifier={}", identifier, e);
-                }
-            }
+        // P2：建连复核强制全量（不读鉴权缓存，与握手同级），通过后写入缓存供后续帧/下行复用。
+        if (!authorize(session, identifier, true, true)) {
+            return;
         }
+        register(session, identifier);
         log.info("jiangyi ws connected identifier={} session={} onlineDevices={}",
                 identifier, session.getId(), sessions.size());
         // 2026-10-09 联调缺陷⑥：建连即上报 trade（此前 wsOnline 是死代码，trade 侧
@@ -113,8 +200,11 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
         // AU-190（2026-10-18 批次 5）：remove 双参判定成功 = 本连接仍是当前登记会话才报离线；
         // 旧实现无条件 reportOffline ⇒ 新连接顶替后旧连接关闭把仍在线的设备误报离线。
         boolean wasCurrent = sessions.remove(identifier, session);
+        closeSender(session);
         if (wasCurrent) {
             lastOnlineReportAt.remove(identifier);
+            lastSeenAt.remove(identifier);
+            lastRevalidateAt.remove(identifier);
         }
         log.info("jiangyi ws disconnected identifier={} session={} status={} wasCurrent={} onlineDevices={}",
                 identifier, session.getId(), status, wasCurrent, sessions.size());
@@ -131,13 +221,121 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
         if (identifier == null) {
             return;
         }
-        // WA-004：每条上行先复核；与下行共用 session 锁，避免撤销后仍处理回执/心跳。
-        synchronized (session) {
-            if (!authorize(session, identifier, false)) {
+        JsonNode node;
+        try {
+            node = objectMapper.readTree(message.getPayload());
+        } catch (Exception e) {
+            // 非 JSON 帧不做业务处理也不触发鉴权（原实现先鉴权后解析；无业务面可达，
+            // 吊销由下一合法帧/心跳本地验签/下行复核收口）。
+            log.debug("jiangyi ws upstream non-JSON identifier={} len={}",
+                    identifier, message.getPayload().length());
+            return;
+        }
+        if ("heartBeat".equalsIgnoreCase(node.path("msgType").asText())) {
+            handleHeartbeat(session, identifier);
+            return;
+        }
+        // WA-004：非心跳上行先复核（P2：TTL 内走鉴权缓存，不查 trade）。
+        if (!authorize(session, identifier, false, false)) {
+            return;
+        }
+        registerIfMissing(session, identifier);
+        handleAuthorizedTextMessage(session, message, node, identifier);
+    }
+
+    /**
+     * 心跳快速路径（P2）：不查 trade/DB。基本帧校验 = JSON 已解析且 msgType=heartBeat
+     * （调用方保证）+ token 存在且本地验签/exp/身份声明与会话属性一致（本地计算，无 IO）。
+     * 只更新活跃时间；PONG 走可丢异步队列。缓存有效时节流上报 trade 在线态；
+     * 缓存过期时不阻塞心跳线程查 trade，改异步复核（single-flight+节流），
+     * 复核通过后补报在线、被拒则 failClosed、依赖不可用保持连接（P1-13）。
+     * 未登记会话（建连时 trade 不可用未登记）走同步全量复核+补登记，保留既有自愈路径；
+     * 已被顶替的旧会话心跳按 WA-004 拒绝并只关闭旧会话。
+     */
+    private void handleHeartbeat(WebSocketSession session, String identifier) {
+        WebSocketSession current = sessions.get(identifier);
+        if (current == null) {
+            if (!authorize(session, identifier, false, false)) {
                 return;
             }
             registerIfMissing(session, identifier);
-            handleAuthorizedTextMessage(session, message, identifier);
+        } else if (!session.equals(current)) {
+            authorize(session, identifier, false, false);
+            return;
+        } else if (!verifyTokenLocally(session, identifier)) {
+            return;
+        }
+        lastSeenAt.put(identifier, clock.getAsLong());
+        String token = attrToken(session);
+        if (authCache.isValid(token, attrDeviceId(session), identifier)) {
+            // 心跳桥接：V16「心跳保持则机器在线」→ trade 巡检按 device_info.updated_at
+            // 判活（2 分钟），节流转发心跳维持在线态（缺陷⑥ 的持续侧；断开侧见 closed）。
+            reportOnlineThrottled(identifier, attrDeviceId(session));
+        } else {
+            // 缓存过期：不向 trade 刷新在线态（避免已吊销设备被心跳续命），异步复核收口。
+            scheduleRevalidate(session, identifier);
+        }
+        // 🔴 电源感知厂商缺口（2026-12-24 核对）：心跳帧只有 PING，无市电/电池字段；
+        // 状态上报（getDeviceSimInfo 等）同样无 power/battery/voltage。备用电池约半小时
+        // 供电期间本网关无从感知断供，trade 侧 DevicePowerService 无信号恒不触发，
+        // 现场断电靠运营手动停售（docs/ops/power-outage-runbook.md）。
+        // 将邑若补电源字段，在此解析并转发 trade 心跳 mainsPower/batteryLevelPercent。
+        // 心跳契约（2026-10-19 log3 修订）：真机发 {msgType:"heartBeat",msgContent:"PING"}，
+        // 将邑云固定回 {status:200,msgType:"heartBeat",msgContent:"PONG"}——固件日志对
+        // heartBeat 帧统一记「收到心跳消息」，msgContent 值比对行为未定义；按真云行为
+        // 固定回 PONG（不回显 PING），status 恒带（真云全带）。
+        enqueueDroppable(session, identifier, Map.of(
+                "status", 200,
+                "msgType", "heartBeat",
+                "msgContent", "PONG"));
+    }
+
+    /** 心跳本地验签：签名/exp/身份声明失配即 failClosed；不查 trade。 */
+    private boolean verifyTokenLocally(WebSocketSession session, String identifier) {
+        try {
+            String token = attrToken(session);
+            String deviceId = attrDeviceId(session);
+            if (token == null || token.isBlank() || deviceId == null) {
+                throw new IllegalStateException("missing token");
+            }
+            Claims claims = deviceTokenService.verify(token);
+            if (!deviceId.equals(claims.getSubject())
+                    || !identifier.equals(claims.get(DeviceTokenService.CLAIM_IDENTIFIER, String.class))) {
+                throw new IllegalStateException("token identity mismatch");
+            }
+            return true;
+        } catch (Exception e) {
+            failClosed(session, identifier, e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /** 缓存过期后的异步全量复核：心跳线程不等待 trade；节流避免 trade 故障时每心跳一打。 */
+    private void scheduleRevalidate(WebSocketSession session, String identifier) {
+        long now = clock.getAsLong();
+        Long last = lastRevalidateAt.get(identifier);
+        if (last != null && now - last < Math.max(1_000L, sendTimeoutMs)) {
+            return;
+        }
+        if (!revalidating.add(identifier)) {
+            return;
+        }
+        lastRevalidateAt.put(identifier, now);
+        try {
+            sendExecutor.execute(() -> {
+                try {
+                    // 仅当仍是当前登记会话才复核/补报，避免顶替后误伤新连接。
+                    if (session.equals(sessions.get(identifier))
+                            && authorize(session, identifier, false, true)) {
+                        reportOnlineThrottled(identifier, attrDeviceId(session));
+                    }
+                } finally {
+                    revalidating.remove(identifier);
+                }
+            });
+        } catch (RuntimeException e) {
+            revalidating.remove(identifier);
+            log.debug("jiangyi ws revalidate rejected identifier={}", identifier);
         }
     }
 
@@ -145,45 +343,39 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
      * 补登记（2026-12-12）：建连时若 trade 不可用，{@code authorize} 的「依赖不可用」分支按 P1-13
      * 保持连接、返回 false ⇒ {@code afterConnectionEstablished} 直接 return，**连接保留但不登记**。
      * 此后心跳复核通过也不补登记 ⇒ 网关 {@code isOnline} 恒 false、开门恒 503，而 trade 侧已显示在线，
-     * 设备有 PONG 无重连动机，可长期卡住。这里在心跳复核通过后补登记 + 上报在线。
+     * 设备有 PONG 无重连动机，可长期卡住。这里在复核通过后补登记 + 上报在线。
      */
     private void registerIfMissing(WebSocketSession session, String identifier) {
         if (session.equals(sessions.get(identifier))) {
             return;
         }
-        WebSocketSession prev = sessions.put(identifier, session);
-        if (prev != null && prev.isOpen() && !prev.getId().equals(session.getId())) {
-            log.info("jiangyi ws late register replacing stale session identifier={} prevSession={}",
-                    identifier, prev.getId());
-            try {
-                prev.close(CloseStatus.POLICY_VIOLATION);
-            } catch (IOException e) {
-                log.debug("jiangyi ws stale session close failed identifier={}", identifier, e);
-            }
-        }
+        register(session, identifier);
         log.info("jiangyi ws late registered identifier={} session={} onlineDevices={}",
                 identifier, session.getId(), sessions.size());
         reportOnline(identifier, attrDeviceId(session));
     }
 
-    private void handleAuthorizedTextMessage(WebSocketSession session, TextMessage message,
-                                             String identifier) {
-        try {
-            JsonNode node = objectMapper.readTree(message.getPayload());
-            // 心跳契约（2026-10-19 log3 修订）：真机发 {msgType:"heartBeat",msgContent:"PING"}，
-            // 将邑云固定回 {status:200,msgType:"heartBeat",msgContent:"PONG"}——固件日志对
-            // heartBeat 帧统一记「收到心跳消息」，msgContent 值比对行为未定义；按真云行为
-            // 固定回 PONG（不回显 PING），status 恒带（真云全带）。
-            if ("heartBeat".equalsIgnoreCase(node.path("msgType").asText())) {
-                // 心跳桥接：V16「心跳保持则机器在线」→ trade 巡检按 device_info.updated_at
-                // 判活（2 分钟），节流转发心跳维持在线态（缺陷⑥ 的持续侧；断开侧见 closed）。
-                reportOnlineThrottled(identifier, attrDeviceId(session));
-                send(session, identifier, Map.of(
-                        "status", 200,
-                        "msgType", "heartBeat",
-                        "msgContent", "PONG"));
-                return;
+    /** 登记为当前会话并顶替旧连接（旧连接的发送队列先关，待发关键指令以 false 完成）。 */
+    private void register(WebSocketSession session, String identifier) {
+        WebSocketSession prev = sessions.put(identifier, session);
+        senderFor(session, identifier);
+        if (prev != null && !prev.getId().equals(session.getId())) {
+            closeSender(prev);
+            if (prev.isOpen()) {
+                log.info("jiangyi ws replacing stale session identifier={} prevSession={}",
+                        identifier, prev.getId());
+                try {
+                    prev.close(CloseStatus.POLICY_VIOLATION);
+                } catch (IOException e) {
+                    log.debug("jiangyi ws stale session close failed identifier={}", identifier, e);
+                }
             }
+        }
+    }
+
+    private void handleAuthorizedTextMessage(WebSocketSession session, TextMessage message,
+                                             JsonNode node, String identifier) {
+        try {
             // 真机回执分发（2026-10-19 log3 实证，V15/V16 文档均无 *Sure 帧）：
             // sendOpenStockDoorSure msgContent=下单发出去的单号原样回 → 撤销 OPEN 15s 超时登记。
             if ("sendOpenStockDoorSure".equalsIgnoreCase(node.path("msgType").asText())
@@ -242,7 +434,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
             log.warn("JIANGYI_WS_MSG_UNHANDLED identifier={} msgType={} payload={}",
                     identifier, node.path("msgType").asText(""), message.getPayload());
         } catch (Exception e) {
-            log.debug("jiangyi ws upstream non-JSON identifier={} len={}",
+            log.debug("jiangyi ws upstream dispatch failed identifier={} len={}",
                     identifier, message.getPayload().length());
         }
     }
@@ -343,54 +535,150 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
         return send(session, identifier, payload);
     }
 
+    /**
+     * 下行统一入口（P2 异步队列）：入队前复核授权（TTL 内走缓存，不查 trade；
+     * drain 发送时不再复核，排队延迟以 sendTimeoutMs 为界，吊销生效界 = TTL + 排队截止）。
+     * 关键消息（非心跳）有界等待真实发送结果，true=已发出，与既有调用方语义一致
+     * （OpenDoor/DeviceCommand/ModelPush 均以 false→503 且撤 tracker 登记）；
+     * 队列满/超时不静默丢弃，断开会话触发重连并返回 false。心跳 PONG 可丢，入队即返。
+     */
     private boolean send(WebSocketSession session, String identifier, Map<String, Object> payload) {
-        synchronized (session) {
-            // WA-004：开门、模型、心跳 PONG 等所有下行均在发送前重新验签/exp/吊销。
-            if (!authorize(session, identifier, false)) {
+        boolean critical = !"heartBeat".equalsIgnoreCase(String.valueOf(payload.get("msgType")));
+        // WA-004：开门、模型、心跳 PONG 等所有下行均在发送前重新验签/exp/吊销（P2：TTL 内缓存放行）。
+        if (!authorize(session, identifier, false, false)) {
+            return false;
+        }
+        String json = serialize(session, identifier, payload);
+        if (json == null) {
+            return false;
+        }
+        if (!critical) {
+            return enqueueDroppableJson(session, identifier, json);
+        }
+        SessionSendQueue sender = senderFor(session, identifier);
+        CompletableFuture<Boolean> result = sender.offer(json, true);
+        if (result == null) {
+            if (sender.isClosed()) {
                 return false;
             }
-            try {
-                String json = objectMapper.writeValueAsString(payload);
-                session.sendMessage(new TextMessage(json));
-                log.info("jiangyi ws downstream identifier={} payload={}", identifier, json);
-                return true;
-            } catch (IOException e) {
-                log.error("jiangyi ws send failed identifier={}", identifier, e);
-                failClosed(session, identifier, "send-failed");
-                return false;
-            }
+            queueFullCount.incrementAndGet();
+            log.warn("jiangyi ws send queue full, closing session identifier={} session={} cumulative={}",
+                    identifier, session.getId(), queueFullCount.get());
+            failClosed(session, identifier, "send-queue-full");
+            return false;
+        }
+        try {
+            // 截止由队列 watchdog 在 sendTimeoutMs 处收口；此处多留 1s 仅作结果回收兜底。
+            return result.get(sendTimeoutMs + 1_000L, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            log.warn("jiangyi ws send wait timeout (backstop) identifier={} session={}",
+                    identifier, session.getId());
+            failClosed(session, identifier, "send-timeout");
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 心跳 PONG 入队（可丢）：已在心跳快速路径完成本地验签，此处不再复核、不等待。 */
+    private boolean enqueueDroppable(WebSocketSession session, String identifier,
+                                     Map<String, Object> payload) {
+        String json = serialize(session, identifier, payload);
+        return json != null && enqueueDroppableJson(session, identifier, json);
+    }
+
+    private boolean enqueueDroppableJson(WebSocketSession session, String identifier, String json) {
+        if (senderFor(session, identifier).offer(json, false) == null) {
+            pongDroppedCount.incrementAndGet();
+            log.warn("jiangyi ws pong dropped (queue full/closed) identifier={} cumulative={}",
+                    identifier, pongDroppedCount.get());
+            return false;
+        }
+        return true;
+    }
+
+    private String serialize(WebSocketSession session, String identifier, Map<String, Object> payload) {
+        try {
+            return objectMapper.writeValueAsString(payload);
+        } catch (IOException e) {
+            log.error("jiangyi ws send serialize failed identifier={}", identifier, e);
+            failClosed(session, identifier, "send-failed");
+            return null;
+        }
+    }
+
+    private SessionSendQueue senderFor(WebSocketSession session, String identifier) {
+        return senders.computeIfAbsent(session.getId(), key -> new SessionSendQueue(
+                session, identifier, sendQueueCapacity, sendTimeoutMs, sendExecutor, sendWatchdog,
+                new SessionSendQueue.Callbacks() {
+                    @Override
+                    public void onSendFailure() {
+                        failClosed(session, identifier, "send-failed");
+                    }
+
+                    @Override
+                    public void onCriticalTimeout() {
+                        sendTimeoutCount.incrementAndGet();
+                        log.warn("jiangyi ws send timeout, closing slow session identifier={} "
+                                        + "session={} cumulative={}",
+                                identifier, session.getId(), sendTimeoutCount.get());
+                        failClosed(session, identifier, "send-timeout");
+                    }
+
+                    @Override
+                    public void onDroppableExpired() {
+                        pongDroppedCount.incrementAndGet();
+                        log.warn("jiangyi ws pong expired in queue, dropped identifier={} cumulative={}",
+                                identifier, pongDroppedCount.get());
+                    }
+                }));
+    }
+
+    private void closeSender(WebSocketSession session) {
+        SessionSendQueue sender = senders.remove(session.getId());
+        if (sender != null) {
+            sender.close();
         }
     }
 
     /**
      * WA-004：连接级授权复核。token 只从 session attributes 读取，异常/缺失/失配一律拒绝。
-     * tokenVersion 沿用握手语义：claims.ver &lt; DB ver 表示已吊销。
+     * tokenVersion/claim/authEnabled 沿用握手同一校验链（validateAgainstDevice）。
+     *
+     * <p>P2：{@code forceFull=false} 时先查 {@link WsAuthCache}——TTL 内同 token 指纹直接放行，
+     * 不查 trade（DB 侧吊销最迟 TTL 后生效）；握手/建连/心跳异步复核传 {@code forceFull=true}
+     * 全量校验并刷新缓存。trade 不可达时：缓存内放行；缓存过期后沿用 P1-13 不断连语义
+     * （返回 false 跳过本次处理、不续期缓存）。</p>
      */
-    private boolean authorize(WebSocketSession session, String identifier, boolean allowReplace) {
+    private boolean authorize(WebSocketSession session, String identifier,
+                              boolean allowReplace, boolean forceFull) {
         try {
-            Object token = session.getAttributes().get(DeviceHandshakeInterceptor.ATTR_TOKEN);
+            String token = attrToken(session);
             String deviceId = attrDeviceId(session);
             WebSocketSession current = sessions.get(identifier);
-            if (!(token instanceof String value) || value.isBlank() || deviceId == null
+            if (token == null || token.isBlank() || deviceId == null
                     || (!allowReplace && current != null && !session.equals(current))) {
                 throw new IllegalStateException("missing token or stale session");
             }
-            Claims claims = deviceTokenService.verify(value);
+            if (!forceFull && authCache.isValid(token, deviceId, identifier)) {
+                return true;
+            }
+            Claims claims = deviceTokenService.verify(token);
             if (!deviceId.equals(claims.getSubject())
                     || !identifier.equals(claims.get(DeviceTokenService.CLAIM_IDENTIFIER, String.class))) {
                 throw new IllegalStateException("token identity mismatch");
             }
-            Long verClaim = claims.get(DeviceTokenService.CLAIM_VER, Long.class);
-            long tokenVer = verClaim == null ? 0L : verClaim;
             TradeInternalClient.JiangyiDeviceView device = tradeInternalClient.device(deviceId)
                     .orElseThrow(() -> new IllegalStateException("device missing"));
-            if (!"BOUND".equals(device.status())) {
-                throw new IllegalStateException("device not bound");
+            // 批次B：与 HTTP/握手共用同一校验链（claim↔DB / authEnabled / 版本严格相等）
+            var rejectOutcome = deviceTokenService.validateAgainstDevice(claims, device);
+            if (rejectOutcome.isPresent()) {
+                throw new IllegalStateException("device auth rejected: " + rejectOutcome.get());
             }
-            long dbVer = device.tokenVersion() == null ? 0L : device.tokenVersion();
-            if (tokenVer < dbVer) {
-                throw new IllegalStateException("token revoked");
-            }
+            authCache.put(token, deviceId, identifier);
             return true;
         } catch (Exception e) {
             // 🔴 P1-13（2026-12-05）：**「依赖不可用」不是「认证失败」**。
@@ -411,6 +699,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
                 return false;
             }
             // 不记录异常消息/堆栈，避免第三方异常或未来日志改动夹带 token 本体。
+            authCache.invalidate(attrToken(session), attrDeviceId(session), identifier);
             failClosed(session, identifier, e.getClass().getSimpleName());
             return false;
         }
@@ -442,8 +731,11 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
     /** 撤销/依赖异常时立即摘除本连接登记并报离线；旧连接关闭不能误伤顶替它的新连接。 */
     private void failClosed(WebSocketSession session, String identifier, String reason) {
         boolean wasCurrent = sessions.remove(identifier, session);
+        closeSender(session);
         if (wasCurrent) {
             lastOnlineReportAt.remove(identifier);
+            lastSeenAt.remove(identifier);
+            lastRevalidateAt.remove(identifier);
             reportOffline(identifier, attrDeviceId(session));
         }
         log.warn("jiangyi ws authorization/send rejected identifier={} session={} reason={} wasCurrent={}",
@@ -467,6 +759,37 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
                 .orElse(null);
     }
 
+    private static String attrToken(WebSocketSession session) {
+        Object token = session.getAttributes().get(DeviceHandshakeInterceptor.ATTR_TOKEN);
+        return token instanceof String value ? value : null;
+    }
+
+    // —— P2 观测计数（供健康检查/单测；与 dependencyUnavailableCount 同款不引入 metric 依赖）——
+
+    long authCacheHitCount() {
+        return authCache.hitCount();
+    }
+
+    long authCacheMissCount() {
+        return authCache.missCount();
+    }
+
+    long pongDroppedCount() {
+        return pongDroppedCount.get();
+    }
+
+    long queueFullCount() {
+        return queueFullCount.get();
+    }
+
+    long sendTimeoutCount() {
+        return sendTimeoutCount.get();
+    }
+
+    Long lastSeenAt(String identifier) {
+        return lastSeenAt.get(identifier);
+    }
+
     /** 建连/心跳 → trade ws-online；失败仅告警（WS 已建立，上报失败不应断开设备）。 */
     private void reportOnline(String identifier, String deviceId) {
         if (deviceId == null) {
@@ -474,7 +797,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
         }
         try {
             tradeInternalClient.wsOnline(deviceId);
-            lastOnlineReportAt.put(identifier, System.currentTimeMillis());
+            lastOnlineReportAt.put(identifier, clock.getAsLong());
             log.info("jiangyi ws online reported deviceId={} identifier={}", deviceId, identifier);
         } catch (Exception e) {
             log.warn("jiangyi ws online report failed deviceId={} identifier={}: {}",
@@ -487,7 +810,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
         if (deviceId == null) {
             return;
         }
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         Long last = lastOnlineReportAt.get(identifier);
         if (last != null && now - last < ONLINE_REPORT_INTERVAL_MS) {
             return;

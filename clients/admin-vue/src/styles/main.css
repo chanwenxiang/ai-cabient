@@ -319,7 +319,8 @@
   --el-font-size-large: 14px;
   --el-font-size-extra-large: 16px;
   --el-menu-item-font-size: 13px;
-  --admin-font-size-xs: 10px;
+  /* 信息字下限 11px（审查 §三.10）：小字档极小字不再压到 10px */
+  --admin-font-size-xs: 11px;
   --admin-font-size-sm: 11px;
   --admin-font-size-table: 12px;
   --admin-font-size-title: 14px;

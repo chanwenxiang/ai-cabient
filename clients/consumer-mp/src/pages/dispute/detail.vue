@@ -77,6 +77,33 @@
         </view>
       </view>
 
+      <!-- 第六轮售后：驳回理由必须单独可见，不能只藏在时间线副文案里 -->
+      <view v-if="rejectReason" class="card reject-card">
+        <text class="section-title">驳回理由</text>
+        <text class="reject-body">{{ rejectReason }}</text>
+        <text class="section-sub">如对结果有疑问，可通过下方客服电话或意见反馈联系我们</text>
+      </view>
+
+      <!-- 第六轮售后：平台/商户/我的消息串，样式区分发送方 -->
+      <view v-if="disputeMessages.length" class="card">
+        <text class="section-title">沟通记录</text>
+        <view
+          v-for="msg in disputeMessages"
+          :key="msg.key"
+          class="msg-row"
+          :class="'msg-row--' + msg.kind"
+        >
+          <view class="msg-bubble" :class="'msg-bubble--' + msg.kind">
+            <view class="msg-head">
+              <text class="msg-sender">{{ msg.senderLabel }}</text>
+              <text v-if="msg.unread" class="msg-unread">未读</text>
+            </view>
+            <text class="msg-content">{{ msg.content }}</text>
+            <text v-if="msg.createdAt" class="msg-time">{{ formatTime(msg.createdAt) }}</text>
+          </view>
+        </view>
+      </view>
+
       <view v-if="ticket.evidence?.length" class="card">
         <text class="section-title">申诉附图</text>
         <!-- 🔴 2026-12-10 审查 P3：本地路径未就绪时 evidenceSrc 返回 ''，原先仍渲染
@@ -125,6 +152,16 @@
         <text v-if="amountDiffNote" class="amount-diff">{{ amountDiffNote }}</text>
       </view>
 
+      <!-- 第六轮售后：结案（RESOLVED/CLOSED）后满意度评价，一次提交后只读 -->
+      <view v-if="canRate" class="card">
+        <satisfaction-rating
+          :submitted-rating="existingRating?.rating || 0"
+          :submitted-comment="existingRating?.comment || ''"
+          :submitting="ratingSubmitting"
+          @submit="submitRating"
+        />
+      </view>
+
       <view class="actions">
         <app-button v-if="ticket.orderId" label="查看账单订单" @click="goOrder" />
         <app-button
@@ -132,6 +169,23 @@
           label="返回订单列表"
           @click="goOrders"
         />
+        <!-- 微信原生客服（CB-039）：open-type=contact 唤起微信客服会话（用户已在微信后台开通客服）。
+             session-from 只带争议单号（无单号时购物会话号），不带手机号/金额/身份信息；
+             消息卡片回跳本争议详情。支付宝/H5 无此能力，条件编译隐藏，仍走下方电话/反馈。 -->
+        <!-- #ifdef MP-WEIXIN -->
+        <button
+          v-if="isMpWeixin"
+          class="kf-contact-btn"
+          hover-class="kf-contact-btn-hover"
+          open-type="contact"
+          :session-from="kfSessionFrom"
+          send-message-title="AI开门柜 · 售后咨询"
+          :send-message-path="kfCardPath"
+          show-message-card
+        >
+          在线客服（微信）
+        </button>
+        <!-- #endif -->
         <!-- 与订单详情「客服电话 ›」同一形态：可点行带箭头 + 链接色（原来是无任何点击标识的灰字）。
              箭头类挂内层 text：热区门禁按「可点元素的每个类」计数，外层只留能量出 88rpx 的 .contact-link。 -->
         <view
@@ -143,6 +197,19 @@
         >
           <text class="app-link-chevron">联系客服 {{ servicePhone }}</text>
         </view>
+        <text v-if="servicePhone && serviceHours" class="service-hours">
+          客服工作时间：{{ serviceHours }}
+        </text>
+        <!-- 无配置电话时不编造号码，给意见反馈出路（支付宝端无在线客服入口时同此口径，严禁跨端引导） -->
+        <view
+          v-if="!servicePhone"
+          role="button"
+          aria-label="意见反馈"
+          class="contact-link"
+          @click="goFeedback"
+        >
+          <text class="app-link-chevron">联系客服（意见反馈）</text>
+        </view>
         <!-- 2026-12-09 用户拍板：只留客服电话，去掉邮箱入口。 -->
       </view>
     </view>
@@ -151,7 +218,17 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { showError } from '@/utils/notify';
+import { showError, showLongError, showSuccess } from '@/utils/notify';
+import SatisfactionRating from '@/components/satisfaction-rating.vue';
+import {
+  canRateDispute,
+  extractRejectReason,
+  extractSatisfactionRating,
+  extractSupportMessages,
+  supportContactFromConfig,
+  wechatKfSessionFrom,
+  type SatisfactionRating as SatisfactionRatingValue
+} from '@/utils/support-service';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
 import { consumerApi, isConsumerLoggedIn, requireConsumerAuth } from '@/utils/consumer-api';
@@ -202,18 +279,51 @@ const ticketId = ref('');
 const unresolvable = ref(false);
 // 2026-10-27 用户拍板：客服电话不写死，consumer.service_phone 配置下发；未配置不渲染入口
 const servicePhone = ref('');
+const servicePhoneDial = ref('');
+const serviceHours = ref('');
+const ratingSubmitting = ref(false);
+/** 本次提交成功的评价（后端详情未回带 rating 时靠它切只读，不等刷新） */
+const localRating = ref<SatisfactionRatingValue | null>(null);
 // 2026-12-09：邮箱入口已按用户拍板移除。
 /** fileId/url -> 本地临时路径，避免 image src 带 token */
 const evidenceLocalSrc = ref<Record<string, string>>({});
 
 const copy = computed(() => consumerDisputeReviewCopy(ticket.value));
-const isResolved = computed(() => ticket.value?.status === 'RESOLVED');
+// V625 起 RESOLVED 超期（cs.dispute.auto_close_days 默认 7 天）会自动归档为 CLOSED；
+// CLOSED 与 RESOLVED 同属结案态（与本页 timeline / canRate / shouldShowConsumerRefundChannel 同源），
+// 只认 RESOLVED 会把归档工单的「审核结果 / 最终扣款」整块藏掉，只剩时间线里的一句金额。
+const isResolved = computed(() => {
+  const s = String(ticket.value?.status || '').toUpperCase();
+  return s === 'RESOLVED' || s === 'CLOSED';
+});
 const suggestedLines = computed<OrderLineDto[]>(() => ticket.value?.suggestedItems || []);
 const resolutionLines = computed<OrderLineDto[]>(() => ticket.value?.resolutionItems || []);
 const refundChannelText = ref('');
 const orderDiscount = ref<{ memberDiscountCents?: number; couponDiscountCents?: number }>({});
 const amountDiffNote = computed(() => disputeAmountDiffNote(ticket.value, orderDiscount.value));
 const statusText = computed(() => consumerDisputeStatusLabel(ticket.value));
+const disputeMessages = computed(() => extractSupportMessages(ticket.value));
+/** 仅微信小程序展示在线客服入口（open-type=contact 为微信特有，编译期判定同 help 页）。 */
+let isMpWeixin = false;
+// #ifdef MP-WEIXIN
+isMpWeixin = true;
+// #endif
+const kfSessionFrom = computed(() =>
+  ticket.value?.ticketId || ticketId.value
+    ? wechatKfSessionFrom('dispute', ticket.value?.ticketId || ticketId.value)
+    : wechatKfSessionFrom('dispute-session', ticket.value?.sessionId || sessionId.value)
+);
+const kfCardPath = computed(() => {
+  const tid = ticket.value?.ticketId || ticketId.value;
+  const sid = ticket.value?.sessionId || sessionId.value;
+  const q = tid
+    ? `ticketId=${encodeURIComponent(tid)}`
+    : `sessionId=${encodeURIComponent(sid || '')}`;
+  return `/pages/dispute/detail?${q}`;
+});
+const rejectReason = computed(() => extractRejectReason(ticket.value));
+const canRate = computed(() => canRateDispute(ticket.value?.status));
+const existingRating = computed(() => localRating.value || extractSatisfactionRating(ticket.value));
 
 function reviewStepDetail(t: NonNullable<typeof ticket.value>, resolved: boolean): string {
   const note = (t as { operatorNote?: string }).operatorNote;
@@ -377,7 +487,10 @@ async function loadServicePhone() {
     // 🔴 2026-12-10 审查 P3：原先每次 onShow 直打 consumerPublicConfig()；
     // 改走 flags 缓存（模块级缓存 + 失败重试窗口），与其它页同口径。
     const cfg = await loadConsumerFlags();
-    if (cfg?.servicePhone) servicePhone.value = cfg.servicePhone;
+    const contact = supportContactFromConfig(cfg);
+    servicePhone.value = contact.phone;
+    servicePhoneDial.value = contact.dial;
+    serviceHours.value = contact.hours;
   } catch {
     /* keep default */
   }
@@ -553,8 +666,31 @@ function goOrders() {
 function contactOps() {
   // C9：H5 无拨号实现，降级提示
   if (!servicePhone.value) return;
-  if (!safeMakePhoneCall(servicePhone.value)) {
+  if (!safeMakePhoneCall(servicePhoneDial.value || servicePhone.value)) {
     showError(`请拨打 ${servicePhone.value}`);
+  }
+}
+
+function goFeedback() {
+  uni.navigateTo({ url: '/pages/feedback/feedback' });
+}
+
+async function submitRating(payload: { rating: number; comment: string }) {
+  const id = ticket.value?.ticketId || ticketId.value;
+  if (!id || ratingSubmitting.value || existingRating.value) return;
+  ratingSubmitting.value = true;
+  try {
+    await consumerApi.rateDispute(id, {
+      rating: payload.rating,
+      comment: payload.comment || undefined
+    });
+    localRating.value = payload;
+    showSuccess('评价已提交');
+    void reload();
+  } catch (e) {
+    showLongError(e, '评价提交失败，请稍后重试');
+  } finally {
+    ratingSubmitting.value = false;
   }
 }
 
@@ -822,6 +958,28 @@ function previewEvidence(img: FileAttachmentDto) {
 .btn-hover {
   opacity: 0.88;
 }
+/* 微信原生客服 button（open-type=contact）：去默认边框，与次要按钮同形、热区 88rpx */
+.kf-contact-btn {
+  width: 100%;
+  min-height: 88rpx;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  background: var(--card-bg);
+  color: var(--text-muted);
+  border: 1rpx solid var(--color-border);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-lg);
+  line-height: 1.2;
+}
+.kf-contact-btn::after {
+  border: none;
+}
+.kf-contact-btn-hover {
+  opacity: 0.88;
+}
 .contact-link {
   /* 可点行：链接色 + 箭头（app-link-chevron），热区纵向凑满 88rpx */
   display: flex;
@@ -838,5 +996,86 @@ function previewEvidence(img: FileAttachmentDto) {
   padding: 12rpx 0 var(--gap-xs);
   font-size: var(--font-size-body);
   color: var(--color-link);
+}
+.service-hours {
+  display: block;
+  text-align: center;
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
+}
+.reject-card {
+  border: 1rpx solid var(--warning-soft);
+}
+.reject-body {
+  display: block;
+  font-size: var(--font-size-body);
+  color: var(--text-primary);
+  line-height: 1.55;
+  margin-bottom: var(--gap-xs);
+}
+.msg-row {
+  display: flex;
+  margin-top: var(--gap-sm);
+}
+.msg-row--mine {
+  justify-content: flex-end;
+}
+.msg-bubble {
+  max-width: 86%;
+  padding: 18rpx 20rpx;
+  border-radius: var(--radius-panel);
+  background: var(--page-bg);
+  box-sizing: border-box;
+}
+.msg-bubble--platform {
+  background: var(--brand-soft);
+}
+.msg-bubble--merchant {
+  background: var(--warning-soft);
+}
+.msg-bubble--mine {
+  background: var(--brand);
+}
+.msg-head {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: 6rpx;
+}
+.msg-sender {
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+  color: var(--brand);
+}
+.msg-bubble--merchant .msg-sender {
+  color: var(--warning);
+}
+.msg-bubble--mine .msg-sender {
+  color: var(--white);
+}
+.msg-unread {
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+  color: var(--color-danger);
+}
+.msg-content {
+  display: block;
+  font-size: var(--font-size-body);
+  color: var(--text-primary);
+  line-height: 1.55;
+  word-break: break-all;
+}
+.msg-bubble--mine .msg-content {
+  color: var(--white);
+}
+.msg-time {
+  display: block;
+  margin-top: var(--gap-xs);
+  font-size: var(--font-size-sm);
+  color: var(--text-subtle);
+}
+.msg-bubble--mine .msg-time {
+  color: var(--white);
+  opacity: 0.85;
 }
 </style>

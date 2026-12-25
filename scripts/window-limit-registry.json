@@ -100,6 +100,27 @@
       "count": 1,
       "cls": "BATCH",
       "why": "调拨近单内部通知消费（findRecent→NotificationService.adminRecent，adminRecent 无端点直接调用）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/mapper/DeviceEventOutboxMapper.java",
+      "limit": "200",
+      "count": 1,
+      "cls": "BATCH",
+      "why": "设备事件 outbox 定时投递取批（findDue，内部 batch 消费；上限 200 为单轮防爆量，非用户列表）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/mapper/MerchantIncidentAlertMapper.java",
+      "limit": "200",
+      "count": 2,
+      "cls": "BATCH",
+      "why": "商户告警活跃列表/全局活跃查询内部限 200 条防爆量（deviceIds 已 SQL 下推范围，非分页面截断）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/mapper/UserFeedbackMessageMapper.java",
+      "limit": "200",
+      "count": 1,
+      "cls": "BATCH",
+      "why": "反馈消息时间线单次取前 200 条（按创建时间升序，内部详情展示用，非全量取数）"
     }
   ],
   "windowEntries": [
@@ -279,13 +300,6 @@
       "why": "KPI 固定口径（文案「近7/14天」即设计）"
     },
     {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/SalesVelocityService.java",
-      "unit": "Days(14)",
-      "count": 1,
-      "cls": "KPI_FIXED",
-      "why": "KPI 固定口径（文案「近7/14天」即设计）"
-    },
-    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/SlaMetricsService.java",
       "unit": "Days(1)",
       "count": 1,
@@ -340,6 +354,48 @@
       "count": 1,
       "cls": "BATCH",
       "why": "重启补跑器计算昨日业务日（FinanceMarginDailyLock 幂等判据，内部定时消费，非用户面取数窗口）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/CabinetMonthlyPnlService.java",
+      "unit": "Months(1)",
+      "count": 2,
+      "cls": "DATE_ARITHMETIC",
+      "why": "自然月环比上月/下月边界计算，非取数窗口截断"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/CabinetMonthlyPnlService.java",
+      "unit": "Months(2)",
+      "count": 1,
+      "cls": "DATE_ARITHMETIC",
+      "why": "连续 3 月为负预警取前两月边界，日期计算"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DriftMonitorService.java",
+      "unit": "Days(1)",
+      "count": 2,
+      "cls": "DATE_ARITHMETIC",
+      "why": "按自然日切日窗口与昨日对比边界"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/EmptyOrderRateMonitorService.java",
+      "unit": "Days(1)",
+      "count": 1,
+      "cls": "DATE_ARITHMETIC",
+      "why": "昨日/今日两日窗口边界"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/FunnelReportService.java",
+      "unit": "Days(29)",
+      "count": 1,
+      "cls": "KPI_FIXED",
+      "why": "转化漏斗默认近 30 天（含今日）固定口径"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java",
+      "unit": "Days(1)",
+      "count": 1,
+      "cls": "DATE_ARITHMETIC",
+      "why": "到期日缺失按昨日兜底（日期边界，非取数窗口）"
     }
   ]
 }

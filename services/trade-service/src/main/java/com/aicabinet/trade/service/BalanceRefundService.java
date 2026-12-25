@@ -78,6 +78,9 @@ public class BalanceRefundService {
     /** 后台列表展示用户/审批人姓名；字段注入避免既有大量构造夹具同步改动。 */
     @Autowired
     private UserInfoMapper userInfoMapper;
+    /** V607 储值等级防刷：退款成功后冻结会员权益；字段注入同上，避免改构造器签名。 */
+    @Autowired(required = false)
+    private MemberService memberService;
 
     private static final String BIZ_BALANCE_REFUND = "BALANCE_REFUND";
 
@@ -566,6 +569,10 @@ public class BalanceRefundService {
         req.setStatus(anyProcessing ? STATUS_PROCESSING : (anySucceeded ? STATUS_PARTIAL : STATUS_FAILED));
         req.setUpdatedAt(Instant.now());
         requestMapper.updateById(req);
+        if (anySucceeded) {
+            // V607：部分切片已真退回，权益先按实际净充值冻结，不等整单结案
+            scheduleBenefitFreeze(req);
+        }
         return req;
     }
 
@@ -720,6 +727,7 @@ public class BalanceRefundService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "退款申请不存在"));
         if (STATUS_REFUNDED.equals(req.getStatus())) {
             notifyRefundFinalized(req);
+            scheduleBenefitFreeze(req);
             return req;
         }
         req.setStatus(STATUS_REFUNDED);
@@ -739,7 +747,42 @@ public class BalanceRefundService {
                         + " ¥" + String.format("%.2f", req.getAmountCents() / 100.0));
         log.info("balance refund succeeded request={} amount={}", req.getRequestNo(), req.getAmountCents());
         notifyRefundFinalized(req);
+        scheduleBenefitFreeze(req);
         return req;
+    }
+
+    /**
+     * V607：退款（全部或部分切片）成功后冻结会员权益至下周期复核。
+     * 必须等本事务提交后再调：冻结按 recharge_order.refunded_cents 聚合净充值，
+     * 且冻结失败绝不能把退款事务标 rollback-only（同 notifyRefundFinalized 的 afterCommit 口径）。
+     * 无事务时直接执行；异常只记日志，冻结本身幂等，下一次退款/复核扫描可补。
+     */
+    private void scheduleBenefitFreeze(BalanceRefundRequest req) {
+        if (memberService == null || req.getUserId() == null) {
+            return;
+        }
+        Long userId = req.getUserId();
+        Runnable action = () -> {
+            try {
+                memberService.freezeBenefitsAfterBalanceRefund(userId);
+            } catch (Exception e) {
+                log.warn("benefit freeze after balance refund failed userId={} request={}",
+                        userId, req.getRequestNo(), e);
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(
+                            new org.springframework.transaction.support.TransactionSynchronization() {
+                                @Override
+                                public void afterCommit() {
+                                    action.run();
+                                }
+                            });
+        } else {
+            action.run();
+        }
     }
 
     private void notifyRefundFinalized(BalanceRefundRequest req) {
@@ -803,6 +846,9 @@ public class BalanceRefundService {
         requestMapper.updateById(req);
         log.error("balance refund failed request={} reversed={} succeeded={} processing={}",
                 req.getRequestNo(), reverseCents, succeededCents, processingCents, cause);
+        if (succeededCents > 0) {
+            scheduleBenefitFreeze(req);
+        }
         return req;
     }
 

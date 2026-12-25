@@ -387,6 +387,12 @@ const bizChildren: RouteRecordRaw[] = [
     meta: { title: '部门管理', group: '系统' }
   },
   {
+    path: 'approval-inbox',
+    name: 'approval-inbox',
+    component: () => import('@/views/system/ApprovalInboxView.vue'),
+    meta: { title: '审批待办', group: '系统' }
+  },
+  {
     path: 'approvals',
     name: 'approvals',
     component: () => import('@/views/system/ApprovalConfigView.vue'),

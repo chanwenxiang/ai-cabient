@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Update;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
@@ -121,6 +122,15 @@ public interface OpsExceptionMapper extends BaseTradeMapper<OpsException> {
     return new org.springframework.data.domain.PageImpl<>(result.getRecords(), pageable, result.getTotal());
     }
 
+    /** 某类型未关闭异常卡（超时扫描关闭已处理节点卡用，限量）。 */
+    default List<OpsException> findOpenByExceptionType(String exceptionType, int limit) {
+        return selectList(Wrappers.<OpsException>lambdaQuery()
+                .eq(OpsException::getExceptionType, exceptionType)
+                .in(OpsException::getStatus, List.of("OPEN", "PROCESSING"))
+                .orderByAsc(OpsException::getCreatedAt)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 1000))));
+    }
+
     default long countByExceptionTypeAndCreatedAtBetween(
             String exceptionType, Instant start, Instant end) {
         Long c = selectCount(Wrappers.<OpsException>lambdaQuery()
@@ -155,6 +165,43 @@ public interface OpsExceptionMapper extends BaseTradeMapper<OpsException> {
                 .lt(OpsException::getCreatedAt, windowEnd)
                 .and(w -> w.isNull(OpsException::getResolvedAt)
                         .or(w2 -> w2.gt(OpsException::getResolvedAt, windowStart))));
+    }
+
+    /**
+     * V620 认领 CAS：仅未认领（assignee 为空）或本人已认领、且未解决时可认领，
+     * 防并发认领覆盖他人（此前 claim 无条件 setAssignee）。返回影响行数。
+     */
+    @Update("UPDATE ops_exception SET assignee_user_id = #{operatorId}, status = 'PROCESSING', "
+            + "updated_at = NOW() WHERE exception_id = #{exceptionId} "
+            + "AND status IN ('OPEN', 'PROCESSING') "
+            + "AND (assignee_user_id IS NULL OR assignee_user_id = #{operatorId})")
+    int claimCas(@Param("exceptionId") String exceptionId, @Param("operatorId") Long operatorId);
+
+    /** V620 SLA 扫描：未关闭卡按 SLA 截止升序限量（临期/超时/催办共用）。 */
+    default List<OpsException> findOpenForSlaScan(int limit) {
+        return selectList(Wrappers.<OpsException>lambdaQuery()
+                .in(OpsException::getStatus, List.of("OPEN", "PROCESSING"))
+                .eq(OpsException::getArchived, false)
+                .orderByAsc(OpsException::getSlaDueAt)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 1000))));
+    }
+
+    /** V620 积压计数：未关闭且未归档。 */
+    default long countOpen() {
+        Long c = selectCount(Wrappers.<OpsException>lambdaQuery()
+                .in(OpsException::getStatus, List.of("OPEN", "PROCESSING"))
+                .eq(OpsException::getArchived, false));
+        return c == null ? 0 : c;
+    }
+
+    /** V620 摘要待发：MEDIUM/LOW 且从未告警的未关闭卡（DIGEST 模式聚合发送后标记）。 */
+    default List<OpsException> findOpenUnalertedLowSeverity(int limit) {
+        return selectList(Wrappers.<OpsException>lambdaQuery()
+                .in(OpsException::getStatus, List.of("OPEN", "PROCESSING"))
+                .in(OpsException::getSeverity, List.of("MEDIUM", "LOW"))
+                .isNull(OpsException::getLastAlertedAt)
+                .orderByAsc(OpsException::getCreatedAt)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 1000))));
     }
 
 }

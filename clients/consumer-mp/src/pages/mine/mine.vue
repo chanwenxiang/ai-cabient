@@ -1,6 +1,7 @@
 <template>
   <view class="mine-page">
     <app-nav-bar title="我的" hide-back home-url="/pages/index/index" />
+    <offline-pill />
     <view
       class="profile-cell"
       hover-class="wx-cell-hover"
@@ -33,7 +34,7 @@
           <text v-if="frozenYuan !== '¥0.00'" class="menu-desc">冻结 {{ frozenYuan }}</text>
         </view>
         <text class="wallet-amt">{{ balanceYuan }}</text>
-        <text class="wallet-go">充值</text>
+        <text class="wallet-go">{{ rechargeUnavailable ? '充值暂未开通' : '充值' }}</text>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
     </view>
@@ -96,7 +97,13 @@
         <image class="quick-icon" :src="menuIcon('member')" mode="aspectFit" aria-hidden="true" />
         <text class="quick-label">会员</text>
       </view>
-      <view role="button" class="quick-item" aria-label="充值" @click="goRecharge">
+      <view
+        v-if="!rechargeUnavailable"
+        role="button"
+        class="quick-item"
+        aria-label="充值"
+        @click="goRecharge"
+      >
         <image class="quick-icon" :src="menuIcon('recharge')" mode="aspectFit" aria-hidden="true" />
         <text class="quick-label">充值</text>
       </view>
@@ -130,21 +137,7 @@
         </view>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
-    </view>
-    <view class="menu-group-label">消息与公告</view>
-    <view class="menu-list">
-      <view role="button" class="menu-cell" @click="goMessages">
-        <image class="menu-icon" :src="menuIcon('notice')" mode="aspectFit" />
-        <view class="menu-text">
-          <text class="menu-title">消息中心</text>
-          <text class="menu-desc">订单支付 · 充值到账 · 售后提醒</text>
-        </view>
-        <!-- 2026-12-09：未读数字从 tabBar 移到真正的消息入口（用户拍板） -->
-        <text v-if="unreadCount > 0" class="menu-badge">{{
-          unreadCount > 99 ? '99+' : unreadCount
-        }}</text>
-        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
-      </view>
+      <!-- 分组归位（2026-12-24 体验审查）：余额/免密收款属资产，不再挂「消息与公告」 -->
       <view v-if="authed" role="button" class="menu-cell" @click="goBalance">
         <image class="menu-icon" :src="menuIcon('balance')" mode="aspectFit" />
         <view class="menu-text">
@@ -153,6 +146,8 @@
         </view>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
+      <!-- 免密收款为微信免密收款授权，支付宝端无需/不支持，入口条件编译隔离 -->
+      <!-- #ifdef MP-WEIXIN -->
       <view
         v-if="authed && canUsePayoutAuthorization"
         role="button"
@@ -166,11 +161,48 @@
         </view>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
+      <!-- #endif -->
+    </view>
+    <view class="menu-group-label">消息与公告</view>
+    <view class="menu-list">
+      <view role="button" class="menu-cell" @click="goMessages">
+        <image class="menu-icon" :src="menuIcon('notice')" mode="aspectFit" />
+        <view class="menu-text">
+          <text class="menu-title">消息中心</text>
+          <text class="menu-desc">订单支付 · 充值到账 · 售后提醒</text>
+        </view>
+        <!-- 2026-12-09：未读数字从 tabBar 移到真正的消息入口（用户拍板） -->
+        <text v-if="unreadCount > 0" class="menu-badge unread-badge">{{
+          unreadCount > 99 ? '99+' : unreadCount
+        }}</text>
+        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
+      </view>
       <view role="button" class="menu-cell" @click="goAnnouncements">
         <image class="menu-icon" :src="menuIcon('billing')" mode="aspectFit" />
         <view class="menu-text">
           <text class="menu-title">通知公告</text>
           <text class="menu-desc">平台维护、活动与规则变更</text>
+        </view>
+        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
+      </view>
+    </view>
+    <!-- A5：绑手机号恢复正式菜单。此前只有 dev 区「手机号验证（兜底）」跳登录页，
+         生产包无入口；且已登录用户进登录页会被 onShow 直接送回本页，根本绑不了。 -->
+    <view v-if="authed && account" class="menu-group-label">账号与安全</view>
+    <view v-if="authed && account" class="menu-list">
+      <view v-if="!maskedPhone" role="button" class="menu-cell" @click="openPhoneBind">
+        <image class="menu-icon" :src="menuIcon('phone')" mode="aspectFit" />
+        <view class="menu-text">
+          <text class="menu-title">绑定手机号</text>
+          <text class="menu-desc">未绑定 · 绑定后可用手机号登录</text>
+        </view>
+        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
+      </view>
+      <view v-else role="button" class="menu-cell" @click="openPhoneRebind">
+        <image class="menu-icon" :src="menuIcon('phone')" mode="aspectFit" />
+        <view class="menu-text">
+          <text class="menu-title">更换手机号</text>
+          <text class="menu-desc">当前 {{ maskedPhone }}，换绑后旧设备会话将失效</text>
         </view>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
@@ -301,6 +333,90 @@
       </view>
     </view>
 
+    <view v-if="showPhoneBind" class="rebind-mask" role="button" @click="showPhoneBind = false">
+      <view class="rebind-panel" role="button" @click.stop>
+        <text class="rebind-title">绑定手机号</text>
+        <text class="rebind-sub">绑定后可用手机号登录；号码已被其他账号占用时请联系客服合并</text>
+        <!-- #ifdef MP-WEIXIN -->
+        <button
+          class="bind-wx-btn"
+          open-type="getPhoneNumber|agreePrivacyAuthorization"
+          :disabled="bindBusy"
+          @getphonenumber="onBindWxPhone"
+        >
+          使用本机号码一键绑定
+        </button>
+        <!-- #endif -->
+        <input
+          v-model="bindPhoneNum"
+          class="rebind-input"
+          type="number"
+          maxlength="11"
+          placeholder="手机号"
+        />
+        <view class="rebind-row">
+          <input
+            v-model="bindCode"
+            class="rebind-input"
+            type="number"
+            maxlength="6"
+            placeholder="短信验证码"
+          />
+          <text role="button" class="rebind-send" @click="sendBindCode">{{
+            bindSending ? '发送中…' : bindCodeCooldown > 0 ? bindCodeCooldown + 's' : '获取验证码'
+          }}</text>
+        </view>
+        <view class="rebind-actions">
+          <text role="button" class="rebind-cancel" @click="showPhoneBind = false">取消</text>
+          <text role="button" class="rebind-submit" @click="submitPhoneBind">{{
+            bindBusy ? '绑定中…' : '确认绑定'
+          }}</text>
+        </view>
+      </view>
+    </view>
+
+    <view v-if="showPhoneRebind" class="rebind-mask" role="button" @click="showPhoneRebind = false">
+      <view class="rebind-panel" role="button" @click.stop>
+        <text class="rebind-title">更换手机号</text>
+        <text class="rebind-sub"
+          >先验证旧手机号，再验证新手机号；新号已被占用时请联系客服合并账号</text
+        >
+        <view class="rebind-row">
+          <input
+            v-model="rebindOldCode"
+            class="rebind-input"
+            type="number"
+            maxlength="6"
+            placeholder="旧手机号验证码"
+          />
+          <text role="button" class="rebind-send" @click="sendRebindCode('OLD')">获取验证码</text>
+        </view>
+        <input
+          v-model="rebindNewPhone"
+          class="rebind-input"
+          type="number"
+          maxlength="11"
+          placeholder="新手机号"
+        />
+        <view class="rebind-row">
+          <input
+            v-model="rebindNewCode"
+            class="rebind-input"
+            type="number"
+            maxlength="6"
+            placeholder="新手机号验证码"
+          />
+          <text role="button" class="rebind-send" @click="sendRebindCode('NEW')">获取验证码</text>
+        </view>
+        <view class="rebind-actions">
+          <text role="button" class="rebind-cancel" @click="showPhoneRebind = false">取消</text>
+          <text role="button" class="rebind-submit" @click="submitPhoneRebind">
+            {{ rebindBusy ? '换绑中…' : '确认换绑' }}
+          </text>
+        </view>
+      </view>
+    </view>
+
     <view v-if="authed" class="menu-list">
       <view role="button" class="menu-cell" @click="onDeleteAccount">
         <image class="menu-icon" :src="menuIcon('help')" mode="aspectFit" />
@@ -329,7 +445,8 @@
 </template>
 
 <script setup lang="ts">
-import { onShow } from '@dcloudio/uni-app';
+import { onShow, onUnload, onPullDownRefresh } from '@dcloudio/uni-app';
+import OfflinePill from '@/components/offline-pill.vue';
 import { showError, showSuccess, showConfirm, showLongError } from '@/utils/notify';
 import { computed, ref } from 'vue';
 import type { AccountDto } from '@aicabinet/shared-types';
@@ -344,6 +461,7 @@ import { fmtMoney } from '@aicabinet/shared-uni/format';
 import { getRuntimeApi } from '@aicabinet/shared-uni/runtime-api';
 import { menuIcon } from '@/utils/menu-icon';
 import { loadConsumerFlags } from '@/utils/feature-flags';
+import { isRechargeAvailable } from '@/utils/recharge-availability';
 import {
   availableCents,
   canUsePayoutAuthorization as canAccessPayoutAuthorization,
@@ -385,6 +503,27 @@ const mockRechargeEnabled = ref(false);
 const alipayRechargeEnabled = ref(false);
 const wechatRechargeEnabled = ref(false);
 const wechatPayLive = ref(false);
+const alipayPayLive = ref(false);
+const configLoaded = ref(false);
+let isMpAlipay = false;
+// #ifdef MP-ALIPAY
+isMpAlipay = true;
+// #endif
+/** 2026-12-24 支付宝审查：支付未开通时充值入口隐藏/改客服引导，不引导死路。 */
+const rechargeAvailable = computed(() =>
+  isRechargeAvailable(
+    {
+      alipayPayLive: String(alipayPayLive.value),
+      wechatPayLive: String(wechatPayLive.value),
+      wechatRechargeEnabled: String(wechatRechargeEnabled.value)
+    },
+    isMpAlipay ? 'alipay' : 'wechat',
+    { devMockAvailable: devTools && (mockRechargeEnabled.value || alipayRechargeEnabled.value) }
+  )
+);
+const rechargeUnavailable = computed(
+  () => isMpAlipay && configLoaded.value && !rechargeAvailable.value
+);
 const configPreauthCents = ref<number | null>(null);
 
 const preauthCents = computed(() =>
@@ -404,11 +543,16 @@ const displayName = computed(
   () => account.value?.nickname || account.value?.name || maskedPhone.value || '我的账户'
 );
 const avatarText = computed(() => displayName.value.slice(0, 1) || '我');
-/** 手机号掩码（138****8000）；微信用户 phoneNumber 是 openid 占位，不展示 */
+/**
+ * 手机号掩码（138****8000）。
+ * 🔴 A5：wechatUser 只表示「有 openid」，已绑真实号的微信账号同样为 true——
+ * 原先据此一律返回空串，已绑用户也看不到脱敏号与换绑入口。占位号是
+ * wx{id}/ali{id}，非 11 位纯数字即未绑定（与 verify.vue displayPhone 同口径）。
+ */
 const maskedPhone = computed(() => {
-  if (!account.value || account.value.wechatUser) return '';
+  if (!account.value) return '';
   const p = String(account.value.phoneNumber || '');
-  return /^\d{11}$/.test(p) ? `${p.slice(0, 3)}****${p.slice(7)}` : '';
+  return /^1\d{10}$/.test(p) ? `${p.slice(0, 3)}****${p.slice(7)}` : '';
 });
 /**
  * 微信建档账号的副标题。
@@ -565,7 +709,7 @@ function syncBalanceDisplay(acc: AccountDto | null) {
 /** 2026-12-10 §22 P3：onShow 链的代际守卫 —— 并发 onShow 时旧链的响应不得覆盖新链的账户。 */
 let showSeq = 0;
 
-onShow(async () => {
+async function loadMine() {
   const seq = ++showSeq;
   uni.showTabBar({ animation: false });
   // tabBar 皮肤是持久设置（首页落地页会换成深绿），切到本页必须显式套回浅色
@@ -586,6 +730,8 @@ onShow(async () => {
     mockRechargeEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
     alipayRechargeEnabled.value = resolveSandboxRecharge(cfg?.alipayRechargeEnabled);
     wechatPayLive.value = cfg?.wechatPayLive === 'true';
+    alipayPayLive.value = cfg?.alipayPayLive === 'true';
+    configLoaded.value = true;
     wechatRechargeEnabled.value = resolveWechatRechargeVisible({
       wechatRechargeEnabled: cfg?.wechatRechargeEnabled,
       wechatPayLive: cfg?.wechatPayLive
@@ -626,7 +772,13 @@ onShow(async () => {
   } finally {
     if (seq === showSeq) accountLoading.value = false;
   }
+}
+
+onShow(() => {
+  void loadMine();
 });
+
+onPullDownRefresh(() => loadMine().finally(() => uni.stopPullDownRefresh()));
 
 async function refreshAccount() {
   account.value = await consumerApi.account();
@@ -729,13 +881,19 @@ function goBalance() {
   uni.navigateTo({ url: '/pages/balance/balance' });
 }
 
-/** MA-407：开通微信免确认收款授权（一次性，之后提现免逐笔确认）。 */
+/** MA-407：开通微信免密收款授权（一次性，之后提现免逐笔确认）。 */
 function goPayoutAuthorization() {
+  // 平台守卫（与模板入口同口径）：免密收款仅微信端，支付宝/H5 直接提示不跳转。
+  // #ifndef MP-WEIXIN
+  showError('免密收款仅支持在微信小程序中开通');
+  // #endif
+  // #ifdef MP-WEIXIN
   if (!canUsePayoutAuthorization.value) {
     showError('仅商户或运营账号可开通免密收款');
     return;
   }
   uni.navigateTo({ url: '/pages/payout-authorization/authorization' });
+  // #endif
 }
 
 function goMessages() {
@@ -772,6 +930,157 @@ function goFeedback() {
 
 function goPolicy(type: 'agreement' | 'privacy' | 'refund' | 'billing') {
   uni.navigateTo({ url: `/pages/policy/detail?type=${type}` });
+}
+
+// A5 首次绑定手机号（短信验证码，或 mp-weixin 本机号码一键绑定走后端 wxPhoneCode 换号）
+const showPhoneBind = ref(false);
+const bindBusy = ref(false);
+const bindSending = ref(false);
+const bindPhoneNum = ref('');
+const bindCode = ref('');
+const bindCodeCooldown = ref(0);
+let bindCodeTimer: ReturnType<typeof setInterval> | null = null;
+
+function clearBindCodeTimer() {
+  if (bindCodeTimer) {
+    clearInterval(bindCodeTimer);
+    bindCodeTimer = null;
+  }
+}
+
+onUnload(clearBindCodeTimer);
+
+function openPhoneBind() {
+  bindPhoneNum.value = '';
+  bindCode.value = '';
+  showPhoneBind.value = true;
+}
+
+async function sendBindCode() {
+  if (bindSending.value || bindCodeCooldown.value > 0) return;
+  const phone = bindPhoneNum.value.trim();
+  if (!/^1\d{10}$/.test(phone)) {
+    showError('请填写正确的手机号');
+    return;
+  }
+  bindSending.value = true;
+  try {
+    await consumerApi.sendPhoneBindCode(phone);
+    showSuccess('验证码已发送');
+    clearBindCodeTimer();
+    bindCodeCooldown.value = 60;
+    bindCodeTimer = setInterval(() => {
+      bindCodeCooldown.value -= 1;
+      if (bindCodeCooldown.value <= 0) clearBindCodeTimer();
+    }, 1000);
+  } catch (e) {
+    showLongError(e, '验证码发送失败');
+  } finally {
+    bindSending.value = false;
+  }
+}
+
+async function finishPhoneBind() {
+  showPhoneBind.value = false;
+  showSuccess('手机号已绑定');
+  await refreshAccount();
+}
+
+async function submitPhoneBind() {
+  if (bindBusy.value) return;
+  const phone = bindPhoneNum.value.trim();
+  if (!/^1\d{10}$/.test(phone)) {
+    showError('请填写正确的手机号');
+    return;
+  }
+  if (!bindCode.value.trim()) {
+    showError('请填写短信验证码');
+    return;
+  }
+  bindBusy.value = true;
+  try {
+    await consumerApi.bindPhone({ phone, code: bindCode.value.trim() });
+    await finishPhoneBind();
+  } catch (e) {
+    showLongError(e, '绑定失败，请稍后重试');
+  } finally {
+    bindBusy.value = false;
+  }
+}
+
+/** mp-weixin 一键绑定：授权码交后端换号（不信客户端明文）；拒绝授权则留在面板走短信。 */
+async function onBindWxPhone(e: unknown) {
+  if (bindBusy.value) return;
+  const detail = (e as { detail?: { code?: string } } | null)?.detail || {};
+  if (!detail.code) {
+    showError('未授权本机号码，可改用短信验证码绑定');
+    return;
+  }
+  bindBusy.value = true;
+  try {
+    await consumerApi.bindPhone({ wxPhoneCode: detail.code });
+    await finishPhoneBind();
+  } catch (err) {
+    showLongError(err, '绑定失败，请稍后重试');
+  } finally {
+    bindBusy.value = false;
+  }
+}
+
+// V604 手机号换绑（旧号验证码 + 新号验证码；微信授权路径由后端 wxPhoneCode 支持，本页先走双短信）
+const showPhoneRebind = ref(false);
+const rebindBusy = ref(false);
+const rebindOldCode = ref('');
+const rebindNewPhone = ref('');
+const rebindNewCode = ref('');
+
+function openPhoneRebind() {
+  rebindOldCode.value = '';
+  rebindNewPhone.value = '';
+  rebindNewCode.value = '';
+  showPhoneRebind.value = true;
+}
+
+async function sendRebindCode(target: 'OLD' | 'NEW') {
+  const newPhone = rebindNewPhone.value.trim();
+  if (target === 'NEW' && !/^1\d{10}$/.test(newPhone)) {
+    showError('请先填写正确的新手机号');
+    return;
+  }
+  try {
+    await consumerApi.sendPhoneRebindCode(target === 'NEW' ? { target, newPhone } : { target });
+    showSuccess('验证码已发送');
+  } catch (e) {
+    showLongError(e, '验证码发送失败');
+  }
+}
+
+async function submitPhoneRebind() {
+  if (rebindBusy.value) return;
+  const newPhone = rebindNewPhone.value.trim();
+  if (!/^1\d{10}$/.test(newPhone)) {
+    showError('请填写正确的新手机号');
+    return;
+  }
+  if (!rebindOldCode.value.trim() || !rebindNewCode.value.trim()) {
+    showError('请填写旧号与新号验证码');
+    return;
+  }
+  rebindBusy.value = true;
+  try {
+    await consumerApi.rebindPhone({
+      oldCode: rebindOldCode.value.trim(),
+      newPhone,
+      newCode: rebindNewCode.value.trim()
+    });
+    showPhoneRebind.value = false;
+    showSuccess('手机号已换绑，旧设备会话已失效');
+    await refreshAccount();
+  } catch (e) {
+    showLongError(e, '换绑失败，请稍后重试');
+  } finally {
+    rebindBusy.value = false;
+  }
 }
 
 async function onLogout() {

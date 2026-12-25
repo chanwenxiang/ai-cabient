@@ -60,6 +60,40 @@ public class CouponService {
     private final AdminAuditService auditService;
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final CouponService self;
+    /** 成本承担方守卫：可选 setter 注入（不改既有构造器签名，避免打挂测试桩）。 */
+    private PromotionCostBearerGuard costBearerGuard;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCostBearerGuard(PromotionCostBearerGuard costBearerGuard) {
+        this.costBearerGuard = costBearerGuard;
+    }
+
+    /** V607：过期券不恢复时通知用户；可选 setter 注入同上，避免改构造器签名打挂测试桩。 */
+    private NotificationService notificationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setNotificationService(NotificationService notificationService) {
+        this.notificationService = notificationService;
+    }
+
+    /** V607：过期兑换券退积分（afterCommit 调用，扫描兜底）；可选 setter 注入同上。 */
+    private PointsCouponRefundService pointsCouponRefundService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPointsCouponRefundService(PointsCouponRefundService pointsCouponRefundService) {
+        this.pointsCouponRefundService = pointsCouponRefundService;
+    }
+
+    /** V625 客服动钱额度守卫（可选 setter 注入同上；系统发券 operatorId=null 不进守卫）。 */
+    private CsMoneyGuardService csMoneyGuardService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCsMoneyGuardService(CsMoneyGuardService csMoneyGuardService) {
+        this.csMoneyGuardService = csMoneyGuardService;
+    }
+
+    /** V625 批量发券已按总额 reserve 时内层单发跳过守卫防双计。 */
+    private final ThreadLocal<Boolean> batchMoneyGuardActive = new ThreadLocal<>();
 
     @org.springframework.beans.factory.annotation.Autowired
     public CouponService(ScheduledTaskService taskService,
@@ -134,7 +168,7 @@ public class CouponService {
         def.setDescription(request.description());
         applyActivityId(def, request.activityId());
         applyScope(def, request.scopeType(), request.scopeMerchantId(), request.scopeDeviceIds(),
-                request.scopeManagerIds());
+                request.scopeManagerIds(), request.costBearer());
         def.setStatus(CabinetConstants.PROMOTION_STATUS_ACTIVE);
         definitionRepository.save(def);
         log.info("coupon definition created id={} name={} activityId={}",
@@ -173,7 +207,7 @@ public class CouponService {
         def.setDescription(request.description());
         applyActivityId(def, request.activityId());
         applyScope(def, request.scopeType(), request.scopeMerchantId(), request.scopeDeviceIds(),
-                request.scopeManagerIds());
+                request.scopeManagerIds(), request.costBearer());
         definitionRepository.save(def);
         // R2-E2：save=updateById 跳过 null ⇒ 券型切换/活动解绑的清空不落库（旧 discount_percent 仍在
         // 定义 DTO 里、旧 activity_id 仍吃预算记账）。显式 UPDATE 收口这两列。
@@ -213,6 +247,11 @@ public class CouponService {
         }
         CouponDefinition def = definitionRepository.findById(couponDefId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
+        if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(normalized)) {
+            // 重新启用复检：停用期间柜机归属可能已变（自营转加盟），平台承担不得带病上线
+            applyCostBearer(def, def.getCostBearer(), def.getScopeType(),
+                    def.getScopeDeviceIds(), def.getScopeManagerIds());
+        }
         def.setStatus(normalized);
         definitionRepository.save(def);
         log.info("coupon definition status id={} status={}", couponDefId, normalized);
@@ -263,6 +302,17 @@ public class CouponService {
                     return toDto(existing.get(), def);
                 }
             }
+            // V625 客服动钱额度：运营发券按面额/预算占用额守卫（系统发券 operatorId=null 豁免，
+            // 批量已按总额守卫时跳过防双计）；超额度抛 409 待审批，批准后相同参数重试放行。
+            CsMoneyGuardService.Permit moneyPermit = CsMoneyGuardService.Permit.none();
+            if (csMoneyGuardService != null && operatorId != null
+                    && !Boolean.TRUE.equals(batchMoneyGuardActive.get())) {
+                moneyPermit = csMoneyGuardService.reserve(new CsMoneyGuardService.MoneyIntent(
+                        operatorId, "COUPON_ISSUE", couponDefId + ":" + userId, null, null,
+                        PromotionService.budgetReserveCents(def), "MERCHANT",
+                        "couponDefId=" + couponDefId + "; userId=" + userId));
+            }
+            try {
             if (def.getMaxIssueCount() > 0 && userCouponRepository.countByCouponDefId(couponDefId) >= def.getMaxIssueCount()) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "优惠券已发完");
             }
@@ -283,6 +333,9 @@ public class CouponService {
             // 原写法 validityDays=1 在 20:00 发放 ⇒ 次日 20:00 就失效，用户以为「明天还有一天」，
             // 上午还能用、下午突然用不了（P3-6 报的「到期当天少用近一天」）。
             uc.setExpireAt(expireAtEndOfDay(def.getValidityDays()));
+            // V618（C7）：发券即快照面额/门槛/类型/折扣/有效天数/券名——定义编辑只影响新发，
+            // 已发券核销/选券/展示/预算释放一律按快照（expire_at 本就是发放时快照）。
+            applySnapshot(uc, def);
             uc.setStatus(CabinetConstants.COUPON_STATUS_UNUSED);
             uc.setSourceRef(sourceRef);
             if (sourceRef != null) {
@@ -290,11 +343,14 @@ public class CouponService {
                 if (rows == 0) {
                     // WA-052：并发兜底——预查与插入之间别人已插入同 (user_id, sourceRef)。
                     // 本次预算预留落空要释放；回查已有券原样返回，不报错。
-                    releasePromotionBudgetIfAny(def, PromotionService.budgetReserveCents(def));
+                    releasePromotionBudgetIfAny(uc, def, PromotionService.budgetReserveCents(def));
                     UserCoupon winner = userCouponRepository.findByUserIdAndSourceRef(userId, sourceRef)
                             .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "发券繁忙，请稍后重试"));
                     log.info("coupon insert conflict resolved userId={} sourceRef={} couponId={}",
                             userId, sourceRef, winner.getCouponId());
+                    if (csMoneyGuardService != null) {
+                        csMoneyGuardService.release(moneyPermit);
+                    }
                     return toDto(winner, def);
                 }
             } else {
@@ -311,7 +367,17 @@ public class CouponService {
                     String.valueOf(uc.getCouponId()),
                     "userId=" + userId + ",couponDefId=" + couponDefId
                             + (operatorId == null ? ",by=system" : ""));
+            if (csMoneyGuardService != null) {
+                csMoneyGuardService.markExecuted(moneyPermit,
+                        PromotionService.budgetReserveCents(def));
+            }
             return toDto(uc, def);
+            } catch (RuntimeException e) {
+                if (csMoneyGuardService != null) {
+                    csMoneyGuardService.release(moneyPermit);
+                }
+                throw e;
+            }
         } finally {
             distributedLockService.unlock(lockKey);
         }
@@ -319,7 +385,37 @@ public class CouponService {
 
     @Transactional
     public List<CouponDto> batchIssue(Long operatorId, Long couponDefId, List<Long> userIds) {
-        return userIds.stream().map(uid -> self.issueToUser(operatorId, uid, couponDefId)).toList();
+        // V625 批量发券按总额计额度（防拆单）：总额一次 reserve，内层单发跳过守卫。
+        CsMoneyGuardService.Permit moneyPermit = CsMoneyGuardService.Permit.none();
+        long totalCents = 0L;
+        if (csMoneyGuardService != null && operatorId != null
+                && userIds != null && !userIds.isEmpty()) {
+            CouponDefinition def = definitionRepository.findById(couponDefId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
+            // long 乘法防批量总额 int 溢出绕过动钱额度（面额 int × 人数可超 Integer.MAX_VALUE）
+            totalCents = (long) PromotionService.budgetReserveCents(def) * userIds.size();
+            String bizRef = couponDefId + ":batch:"
+                    + Integer.toHexString(userIds.stream().sorted().toList().hashCode());
+            moneyPermit = csMoneyGuardService.reserve(new CsMoneyGuardService.MoneyIntent(
+                    operatorId, "COUPON_BATCH_ISSUE", bizRef, null, null, totalCents, "MERCHANT",
+                    "couponDefId=" + couponDefId + "; count=" + userIds.size()));
+        }
+        batchMoneyGuardActive.set(Boolean.TRUE);
+        try {
+            List<CouponDto> issued = userIds.stream()
+                    .map(uid -> self.issueToUser(operatorId, uid, couponDefId)).toList();
+            if (csMoneyGuardService != null) {
+                csMoneyGuardService.markExecuted(moneyPermit, totalCents);
+            }
+            return issued;
+        } catch (RuntimeException e) {
+            if (csMoneyGuardService != null) {
+                csMoneyGuardService.release(moneyPermit);
+            }
+            throw e;
+        } finally {
+            batchMoneyGuardActive.remove();
+        }
     }
 
     /**
@@ -428,7 +524,7 @@ public class CouponService {
                 () -> lineManagerIdsOf(scopeDeviceId))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "优惠券不适用于该订单设备/商户/线长范围");
         }
-        int discount = requireApplicableDiscount(def, order);
+        int discount = requireApplicableDiscount(uc, def, order);
         int subtotal = resolveOrderLineSubtotal(order);
 
         uc.setStatus("USED");
@@ -438,7 +534,7 @@ public class CouponService {
         uc.setDiscountCents(discount);
         userCouponRepository.save(uc);
 
-        reconcilePromotionBudgetOnUse(def, discount);
+        reconcilePromotionBudgetOnUse(uc, def, discount);
 
         order.setCouponId(uc.getCouponId());
         order.setCouponDiscountCents(discount);
@@ -501,13 +597,13 @@ public class CouponService {
         return order;
     }
 
-    private int requireApplicableDiscount(CouponDefinition def, CabinetOrder order) {
+    private int requireApplicableDiscount(UserCoupon uc, CouponDefinition def, CabinetOrder order) {
         int subtotal = resolveOrderLineSubtotal(order);
-        int minSpend = Math.max(0, def.getMinSpendCents());
+        int minSpend = Math.max(0, effectiveMinSpendCents(uc, def));
         if (subtotal < minSpend) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未满足满减门槛");
         }
-        int discount = resolveDiscount(def, subtotal);
+        int discount = resolveDiscount(uc, def, subtotal);
         if (discount <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "优惠券不可用于该订单");
         }
@@ -538,6 +634,87 @@ public class CouponService {
         return Math.max(0, Math.min(raw, cappedSubtotal));
     }
 
+    /** V618（C7）：按发券快照算抵扣；快照缺失（存量未回填行）回落定义值。 */
+    public int resolveDiscount(UserCoupon uc, CouponDefinition def, int subtotalCents) {
+        if (uc == null || uc.getSnapshotCouponType() == null) {
+            return resolveDiscount(def, subtotalCents);
+        }
+        String type = uc.getSnapshotCouponType();
+        if (subtotalCents == Integer.MAX_VALUE) {
+            return "PERCENT_OFF".equals(type) ? 0
+                    : Math.max(0, nzInt(uc.getSnapshotDenominationCents()));
+        }
+        int cappedSubtotal = Math.max(0, subtotalCents);
+        int raw = switch (type) {
+            case "AMOUNT_OFF" -> nzInt(uc.getSnapshotDenominationCents());
+            case "PERCENT_OFF" -> (int) ((long) cappedSubtotal
+                    * nzInt(uc.getSnapshotDiscountPercent()) / 100L);
+            default -> nzInt(uc.getSnapshotDenominationCents());
+        };
+        return Math.max(0, Math.min(raw, cappedSubtotal));
+    }
+
+    private static int nzInt(Integer v) {
+        return v == null ? 0 : v;
+    }
+
+    /** V618（C7）：发券快照写入（单源，普通发券与 sourceRef 幂等发券共用同一 uc 构造）。 */
+    static void applySnapshot(UserCoupon uc, CouponDefinition def) {
+        uc.setSnapshotCouponName(def.getCouponName());
+        uc.setSnapshotCouponType(def.getCouponType());
+        uc.setSnapshotDenominationCents(def.getDenominationCents());
+        uc.setSnapshotMinSpendCents(def.getMinSpendCents());
+        uc.setSnapshotDiscountPercent(def.getDiscountPercent());
+        uc.setSnapshotValidityDays(def.getValidityDays());
+    }
+
+    static int effectiveMinSpendCents(UserCoupon uc, CouponDefinition def) {
+        if (uc != null && uc.getSnapshotMinSpendCents() != null) {
+            return uc.getSnapshotMinSpendCents();
+        }
+        return def == null ? 0 : def.getMinSpendCents();
+    }
+
+    static int effectiveDenominationCents(UserCoupon uc, CouponDefinition def) {
+        if (uc != null && uc.getSnapshotDenominationCents() != null) {
+            return uc.getSnapshotDenominationCents();
+        }
+        return def == null ? 0 : def.getDenominationCents();
+    }
+
+    static String effectiveCouponName(UserCoupon uc, CouponDefinition def) {
+        if (uc != null && uc.getSnapshotCouponName() != null && !uc.getSnapshotCouponName().isBlank()) {
+            return uc.getSnapshotCouponName();
+        }
+        return def == null ? null : def.getCouponName();
+    }
+
+    static String effectiveCouponType(UserCoupon uc, CouponDefinition def) {
+        if (uc != null && uc.getSnapshotCouponType() != null && !uc.getSnapshotCouponType().isBlank()) {
+            return uc.getSnapshotCouponType();
+        }
+        return def == null ? null : def.getCouponType();
+    }
+
+    /**
+     * V618（C7）：发券时预留的活动预算额（按快照复算，与
+     * {@link PromotionService#budgetReserveCents} 同口径）；定义被编辑后释放/核销对账
+     * 仍以预留时金额为准，不多退不少退。快照缺失回落定义口径。
+     */
+    static int snapshotBudgetReserveCents(UserCoupon uc, CouponDefinition def) {
+        if (uc == null || uc.getSnapshotCouponType() == null) {
+            return PromotionService.budgetReserveCents(def);
+        }
+        if (nzInt(uc.getSnapshotDenominationCents()) > 0) {
+            return uc.getSnapshotDenominationCents();
+        }
+        if ("PERCENT_OFF".equals(uc.getSnapshotCouponType())
+                && uc.getSnapshotDiscountPercent() != null) {
+            return Math.max(0, uc.getSnapshotDiscountPercent()) * 100;
+        }
+        return 0;
+    }
+
     /** 争议改单后按已绑券重算抵扣（USED 券仍有效）。 */
     public int discountForOrderCoupon(Long couponId, int subtotalCents) {
         if (couponId == null || subtotalCents <= 0) {
@@ -548,10 +725,10 @@ public class CouponService {
             return 0;
         }
         CouponDefinition def = definitionRepository.findById(uc.getCouponDefId()).orElse(null);
-        if (def == null || subtotalCents < Math.max(0, def.getMinSpendCents())) {
+        if (def == null || subtotalCents < Math.max(0, effectiveMinSpendCents(uc, def))) {
             return 0;
         }
-        return resolveDiscount(def, subtotalCents);
+        return resolveDiscount(uc, def, subtotalCents);
     }
 
     /**
@@ -680,14 +857,14 @@ public class CouponService {
         if (!withinScope(def, deviceId, resolvedMerchantId, () -> resolvedManagerIds)) {
             return Optional.empty();
         }
-        if (subtotalCents < def.getMinSpendCents()) {
+        if (subtotalCents < effectiveMinSpendCents(uc, def)) {
             return Optional.empty();
         }
-        int discount = resolveDiscount(def, subtotalCents);
+        int discount = resolveDiscount(uc, def, subtotalCents);
         if (discount <= 0) {
             return Optional.empty();
         }
-        return Optional.of(new BestCoupon(uc.getCouponId(), discount, def.getCouponName()));
+        return Optional.of(new BestCoupon(uc.getCouponId(), discount, effectiveCouponName(uc, def)));
     }
 
     /**
@@ -783,11 +960,9 @@ public class CouponService {
             int actualDiscountCents = uc != null && uc.getDiscountCents() != null
                     ? Math.max(0, uc.getDiscountCents())
                     : Math.max(0, order.getCouponDiscountCents());
-            if (uc != null && "USED".equalsIgnoreCase(uc.getStatus())
-                    && userCouponRepository.restoreUsedToUnused(couponId) > 0) {
-                releasePromotionBudgetIfAny(def, actualDiscountCents);
-                log.info("coupon restored after full refund order={} couponId={}",
-                        order.getOrderId(), couponId);
+            if (uc != null && "USED".equalsIgnoreCase(uc.getStatus())) {
+                // V607：已过期不恢复（防续命套利），翻 EXPIRED + 通知；未过期照旧恢复
+                settleUsedCouponOnReturn(uc, def, actualDiscountCents, order.getOrderId());
             }
             order.setCouponId(null);
             order.setCouponDiscountCents(0);
@@ -818,11 +993,90 @@ public class CouponService {
         return settleAfterPartialRefund(order, 0, 0);
     }
 
-    private void releasePromotionBudgetIfAny(CouponDefinition def, int actualDiscountCents) {
+    /**
+     * V607：USED 券因退款/改单/错绑被「退回」时的统一结清（全额退款、改单未生效、
+     * 一致性释放三条同族路径共用，防只修一条漏其余）。
+     *
+     * <p>口径（2026-12-24 审查拍板）：券已过 {@code expire_at} ⇒ <b>不恢复、不顺延</b>，
+     * CAS 翻 EXPIRED 并通知用户（规则明示，消除「恢复但已过期」的体验落差与续命套利）；
+     * 未过期（或 expire_at 为空的历史行）⇒ 照旧恢复 UNUSED。两条路都只在 CAS 成功时
+     * 释放活动预算，重复调用不重复释放/通知。兑换券过期另退积分（afterCommit）。
+     *
+     * @return 1 = 已恢复 UNUSED；0 = 已过期翻 EXPIRED；-1 = CAS 未命中（并发已处理）
+     */
+    private int settleUsedCouponOnReturn(UserCoupon uc, CouponDefinition def,
+                                         int actualDiscountCents, String orderId) {
+        boolean expired = uc.getExpireAt() != null && uc.getExpireAt().isBefore(Instant.now());
+        if (!expired) {
+            if (userCouponRepository.restoreUsedToUnused(uc.getCouponId()) > 0) {
+                releasePromotionBudgetIfAny(uc, def, actualDiscountCents);
+                log.info("coupon restored order={} couponId={}", orderId, uc.getCouponId());
+                return 1;
+            }
+            return -1;
+        }
+        if (userCouponRepository.expireUsedCoupon(uc.getCouponId()) <= 0) {
+            return -1;
+        }
+        releasePromotionBudgetIfAny(uc, def, actualDiscountCents);
+        log.info("coupon expired, not restored order={} couponId={} expireAt={}",
+                orderId, uc.getCouponId(), uc.getExpireAt());
+        notifyExpiredCouponNotRestoredAfterCommit(uc, def, orderId);
+        return 0;
+    }
+
+    /**
+     * 过期不恢复的通知 + 兑换积分退回：登记到当前事务提交后执行。
+     * 通知落库是 REQUIRED 事务，若在本退款事务内直接调，通知失败会把共享事务标
+     * rollback-only，连退款一起回滚（资金纪律）；afterCommit 后通知自成短事务，
+     * 失败只记日志。退分同理（且 CAS 认领保证与扫描兜底不重复退）。无事务时直接执行。
+     */
+    private void notifyExpiredCouponNotRestoredAfterCommit(UserCoupon uc, CouponDefinition def,
+                                                           String orderId) {
+        Long userId = uc.getUserId();
+        Long couponId = uc.getCouponId();
+        String couponName = def != null && def.getCouponName() != null ? def.getCouponName() : "优惠券";
+        Runnable action = () -> {
+            if (notificationService != null && userId != null) {
+                try {
+                    notificationService.notifyConsumer(userId, "coupon_expired_not_restored",
+                            Map.of("couponName", couponName,
+                                    "orderId", orderId == null ? "" : orderId),
+                            "COUPON", String.valueOf(couponId));
+                } catch (Exception e) {
+                    log.warn("expired coupon notification failed userId={} couponId={}",
+                            userId, couponId, e);
+                }
+            }
+            if (pointsCouponRefundService != null) {
+                try {
+                    pointsCouponRefundService.refundForExpiredCoupon(couponId);
+                } catch (Exception e) {
+                    log.warn("expired coupon points refund failed couponId={} (scan will retry)",
+                            couponId, e);
+                }
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(
+                            new org.springframework.transaction.support.TransactionSynchronization() {
+                                @Override
+                                public void afterCommit() {
+                                    action.run();
+                                }
+                            });
+        } else {
+            action.run();
+        }
+    }
+
+    private void releasePromotionBudgetIfAny(UserCoupon uc, CouponDefinition def, int actualDiscountCents) {
         if (def == null || def.getActivityId() == null) {
             return;
         }
-        int reserved = PromotionService.budgetReserveCents(def);
+        int reserved = snapshotBudgetReserveCents(uc, def);
         promotionService.releaseBudget(def.getActivityId(), Math.max(0, Math.min(reserved, actualDiscountCents)));
     }
 
@@ -845,12 +1099,10 @@ public class CouponService {
         if (uc == null || uc.getCouponId() == null) {
             return;
         }
-        if (userCouponRepository.restoreUsedToUnused(uc.getCouponId()) <= 0) {
-            return;
-        }
         CouponDefinition def = definitionRepository.findById(uc.getCouponDefId()).orElse(null);
-        releasePromotionBudgetIfAny(def, uc.getDiscountCents());
-        log.info("coupon released from order couponId={}", uc.getCouponId());
+        // V607：与全额退款同口径——已过期不恢复，翻 EXPIRED + 通知
+        settleUsedCouponOnReturn(uc, def,
+                uc.getDiscountCents() == null ? 0 : uc.getDiscountCents(), uc.getOrderId());
     }
 
     /**
@@ -872,30 +1124,30 @@ public class CouponService {
         if (uc == null || !"USED".equalsIgnoreCase(uc.getStatus())) {
             return false;
         }
-        if (userCouponRepository.restoreUsedToUnused(couponId) <= 0) {
+        CouponDefinition def = definitionRepository.findById(uc.getCouponDefId()).orElse(null);
+        // R21-8（P3）：预算释放取核销时实际折扣真值 uc.discountCents（内部已 clamp）。
+        // V607：已过期不恢复（翻 EXPIRED + 通知），但订单券链接照样清掉。
+        int settled = settleUsedCouponOnReturn(uc, def,
+                uc.getDiscountCents() == null ? 0 : uc.getDiscountCents(), order.getOrderId());
+        if (settled < 0) {
             return false;
         }
-        CouponDefinition def = definitionRepository.findById(uc.getCouponDefId()).orElse(null);
-        // R21-8（P3）：原传字面量 0，releasePromotionBudgetIfAny 内 Math.min(reserved, 0) 恒 0，
-        // 完全没有释放核销时占用的活动预算。取核销时实际折扣真值 uc.discountCents
-        // （releasePromotionBudgetIfAny 内部已 Math.max(0, Math.min(reserved, …)) clamp，无需外层再 clamp）。
-        releasePromotionBudgetIfAny(def, uc.getDiscountCents() == null ? 0 : uc.getDiscountCents());
         order.setCouponId(null);
         order.setCouponDiscountCents(0);
         if (order.getOrderId() != null) {
             orderRepository.clearOrderCouponColumns(order.getOrderId(), java.time.Instant.now());
         }
-        log.info("unapplied coupon restored after order adjust orderId={} couponId={}",
-                order.getOrderId(), couponId);
-        return true;
+        log.info("unapplied coupon settled after order adjust orderId={} couponId={} restored={}",
+                order.getOrderId(), couponId, settled == 1);
+        return settled == 1;
     }
 
     /** 核销时释放领券预留与实际抵扣的差额（如折扣券实抵小于面额）。 */
-    private void reconcilePromotionBudgetOnUse(CouponDefinition def, int actualDiscountCents) {
+    private void reconcilePromotionBudgetOnUse(UserCoupon uc, CouponDefinition def, int actualDiscountCents) {
         if (def == null || def.getActivityId() == null) {
             return;
         }
-        int reserved = PromotionService.budgetReserveCents(def);
+        int reserved = snapshotBudgetReserveCents(uc, def);
         reconcilePromotionBudgetDelta(def, Math.max(0, reserved - actualDiscountCents));
     }
 
@@ -966,7 +1218,7 @@ public class CouponService {
         uc.setDiscountCents(Math.max(0, discountCents));
         userCouponRepository.save(uc);
         CouponDefinition def = definitionRepository.findById(uc.getCouponDefId()).orElse(null);
-        reconcilePromotionBudgetOnUse(def, Math.max(0, discountCents));
+        reconcilePromotionBudgetOnUse(uc, def, Math.max(0, discountCents));
         log.info("coupon marked used userId={} couponId={} order={} discount={}",
                 userId, couponId, orderId, discountCents);
     }
@@ -1061,7 +1313,7 @@ public class CouponService {
             // 已被并发核销/返还抢先：保持对方的结果，本次不释放预算（释放权只归真正翻转的行）
             return false;
         }
-        releasePromotionBudgetIfAny(def, PromotionService.budgetReserveCents(def));
+        releasePromotionBudgetIfAny(uc, def, snapshotBudgetReserveCents(uc, def));
         return true;
     }
 
@@ -1184,11 +1436,38 @@ public class CouponService {
      * 这里对不自洽的配置直接 400（MERCHANT 却没选商户），因为「静默接受」会让人
      * 以为范围配好了，实际判定时被跳过。
      */
+    /**
+     * 成本承担方落库 + 平台承担范围拦截（创建/编辑共用；重新启用在 setDefinitionStatus 复检）。
+     * 入参 null/空白保持 def 现值（创建时实体默认 MERCHANT，编辑时不被老客户端翻回）。
+     */
+    private void applyCostBearer(CouponDefinition def, String costBearer, String scopeType,
+                                 String[] scopeDeviceIds, Long[] scopeManagerIds) {
+        String raw = costBearer == null || costBearer.isBlank() ? def.getCostBearer() : costBearer;
+        String bearer;
+        try {
+            bearer = com.aicabinet.common.constants.PromotionCostBearer.normalize(raw);
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+        def.setCostBearer(bearer);
+        if (!com.aicabinet.common.constants.PromotionCostBearer.PLATFORM.equals(bearer)) {
+            return;
+        }
+        if (costBearerGuard == null) {
+            throw new IllegalStateException("成本承担方校验服务未装配");
+        }
+        costBearerGuard.validateCouponScope(bearer, scopeType,
+                scopeDeviceIds == null ? List.of() : java.util.Arrays.asList(scopeDeviceIds),
+                def.getScopeMerchantId(),
+                scopeManagerIds == null ? List.of() : java.util.Arrays.asList(scopeManagerIds));
+    }
+
     private void applyScope(CouponDefinition def,
                             String scopeType,
                             String scopeMerchantId,
                             java.util.List<String> scopeDeviceIds,
-                            java.util.List<Long> scopeManagerIds) {
+                            java.util.List<Long> scopeManagerIds,
+                            String costBearer) {
         String type = com.aicabinet.common.constants.CouponScopeType.normalize(scopeType);
         String[] ids = scopeDeviceIds == null || scopeDeviceIds.isEmpty()
                 ? new String[0]
@@ -1216,6 +1495,7 @@ public class CouponService {
                         ? managerIdArray : new Long[0]);
         // 🔴 同步清掉历史死字段，避免它与新范围并存造成「两处配置看起来矛盾」。
         def.setDeviceScope(type);
+        applyCostBearer(def, costBearer, type, ids, managerIdArray);
     }
 
     private CouponDefinitionDto toDefDto(CouponDefinition d) {
@@ -1228,7 +1508,8 @@ public class CouponService {
                 d.getScopeMerchantId(),
                 d.getScopeDeviceIds() == null ? java.util.List.of() : java.util.Arrays.asList(d.getScopeDeviceIds()),
                 d.getScopeManagerIds() == null ? java.util.List.of()
-                        : java.util.Arrays.stream(d.getScopeManagerIds()).map(String::valueOf).toList());
+                        : java.util.Arrays.stream(d.getScopeManagerIds()).map(String::valueOf).toList(),
+                com.aicabinet.common.constants.PromotionCostBearer.normalize(d.getCostBearer()));
     }
 
     private Map<Long, CouponDefinition> loadDefinitionsByIds(Collection<Long> defIds) {
@@ -1270,17 +1551,18 @@ public class CouponService {
     }
 
     private CouponDto toDto(UserCoupon uc, CouponDefinition def, Instant now) {
-        String name = def != null ? def.getCouponName() : "未知优惠券";
-        String type = def != null ? def.getCouponType() : "AMOUNT_OFF";
+        // V618（C7）：展示面额/门槛/券名/类型按发券快照，定义编辑不追溯已发券
+        String name = effectiveCouponName(uc, def) != null ? effectiveCouponName(uc, def) : "未知优惠券";
+        String type = effectiveCouponType(uc, def) != null ? effectiveCouponType(uc, def) : "AMOUNT_OFF";
         int denomination;
-        if (def != null) {
-            denomination = def.getDenominationCents();
+        if (uc.getSnapshotDenominationCents() != null || def != null) {
+            denomination = effectiveDenominationCents(uc, def);
         } else if (uc.getDiscountCents() != null) {
             denomination = uc.getDiscountCents();
         } else {
             denomination = 0;
         }
-        int minSpend = def != null ? def.getMinSpendCents() : 0;
+        int minSpend = effectiveMinSpendCents(uc, def);
         return new CouponDto(
                 uc.getCouponId(),
                 name,

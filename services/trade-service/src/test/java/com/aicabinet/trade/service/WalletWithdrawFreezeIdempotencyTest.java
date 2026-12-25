@@ -64,6 +64,9 @@ class WalletWithdrawFreezeIdempotencyTest {
     @BeforeEach
     void setUp() {
         engine = new WalletEngine(accountMapper, ledgerMapper, merchantMapper, distributedLockService);
+        // 橙项A：tx() 无代理 fail-closed，手工构造须显式注入 self（本单测无 Spring 事务，
+        // 自引用即直调 tx* 方法体；生产由 @Autowired @Lazy 注入事务代理）
+        org.springframework.test.util.ReflectionTestUtils.setField(engine, "self", engine);
         lenient().when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
         lenient().when(accountMapper.findByOwnerRaw(anyString(), anyString()))
                 .thenAnswer(inv -> account());

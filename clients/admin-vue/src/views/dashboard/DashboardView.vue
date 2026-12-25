@@ -25,15 +25,37 @@
               >争议审核</el-button
             >
             <el-button v-hasPermi="['ops:device:list']" plain @click="goPath('/devices')"
-              >设备管理</el-button
+              >柜机档案</el-button
             >
             <el-button v-hasPermi="['ops:device-kpi:view']" plain @click="goPath('/device-kpi')"
-              >设备可用性</el-button
+              >柜机可用率</el-button
             >
             <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
           </div>
         </div>
       </template>
+
+      <!-- 今日需处理优先级带（审查 §三.2）：全页唯一的待办总数出口，按处置优先级排前四类；
+           下方 KPI/分区/明细不再重复报总数。零待办折叠为一行正常态。 -->
+      <div v-if="listHydrated" class="today-band" role="status" aria-label="今日需处理">
+        <span class="today-band__label">今日需处理</span>
+        <template v-if="totalIssues > 0">
+          <strong class="today-band__total">{{ totalIssues }}</strong>
+          <span v-if="urgentActionCount > 0" class="today-band__urgent">
+            其中紧急明细 {{ urgentActionCount }} 条
+          </span>
+          <el-button
+            v-for="item in priorityLinks"
+            :key="item.label"
+            size="small"
+            class="today-band__chip"
+            @click="goQuick(item)"
+          >
+            {{ item.label }} <strong>{{ item.count }}</strong>
+          </el-button>
+        </template>
+        <span v-else class="today-band__ok">暂无待办，运行正常</span>
+      </div>
 
       <el-row :gutter="12" class="stats-row">
         <el-col :xs="12" :sm="6">
@@ -120,7 +142,7 @@
               <template v-else-if="statsNoPerm">当前账号无统计权限</template>
               <template v-else-if="!listHydrated">{{ kpiPendingLabel }}</template>
               <template v-else>{{
-                canAccessPath('/finance') ? '查看财务毛利' : '今日快照'
+                canAccessPath('/finance') ? '查看经营毛利分析' : '今日快照'
               }}</template>
             </div>
           </div>
@@ -151,16 +173,11 @@
               <template v-if="exceptionCountFailed">异常数加载失败</template>
               <template v-else-if="exceptionNoPerm">当前账号无异常页权限</template>
               <template v-else-if="!listHydrated">{{ kpiPendingLabel }}</template>
+              <!-- 待办总数只在顶部优先级带报一次，此处不再重复「其它待办 N」 -->
               <template v-else-if="canAccessPath('/exceptions')">
-                {{
-                  openExceptionCount
-                    ? '进入异常中心'
-                    : totalIssues
-                      ? `其它待办 ${totalIssues}`
-                      : '运行正常'
-                }}
+                {{ openExceptionCount ? '进入异常中心' : '异常中心暂无待处理' }}
               </template>
-              <template v-else>{{ totalIssues ? `其它待办 ${totalIssues}` : '运行正常' }}</template>
+              <template v-else>{{ openExceptionCount ? '待处理' : '运行正常' }}</template>
             </div>
           </div>
         </el-col>
@@ -176,15 +193,12 @@
                 <div class="zone-title">{{ zone.title }}</div>
                 <div class="zone-hint">{{ zone.hint }}</div>
               </div>
+              <!-- 分区内每项已报数、顶部带已报总数，分区头不再叠一个合计角标 -->
               <el-tag
-                v-if="listHydrated && zone.total > 0"
-                type="danger"
+                v-if="listHydrated && zone.total === 0"
+                type="success"
                 size="small"
-                effect="light"
-              >
-                {{ zone.total }}
-              </el-tag>
-              <el-tag v-else-if="listHydrated" type="success" size="small" effect="plain"
+                effect="plain"
                 >正常</el-tag
               >
             </div>
@@ -241,8 +255,7 @@
 
       <div class="table-toolbar">
         <span class="table-meta"
-          >待处理明细 {{ listHydrated ? sortedActions.length : '…' }} 条 · 入口合计
-          {{ listHydrated ? totalIssues : '…' }}</span
+          >待处理明细 {{ listHydrated ? sortedActions.length : '…' }} 条（按严重程度排序）</span
         >
         <el-radio-group v-model="severityFilter" size="small">
           <el-radio-button value="all">全部</el-radio-button>
@@ -486,7 +499,7 @@ const workZones = computed(() => {
       items: fund,
       total: fund.reduce((s, i) => s + i.count, 0),
       extraPath: '/finance',
-      extraLabel: '财务看板',
+      extraLabel: '经营毛利分析',
       extraQuery: undefined as Record<string, string> | undefined
     },
     {
@@ -507,7 +520,7 @@ const workZones = computed(() => {
       items: device,
       total: device.reduce((s, i) => s + i.count, 0),
       extraPath: '/devices',
-      extraLabel: '设备列表',
+      extraLabel: '柜机档案',
       extraQuery: undefined
     },
     {
@@ -559,9 +572,41 @@ const onlineRate = computed(() =>
   stats.value.deviceTotal ? ((stats.value.deviceOnline || 0) / stats.value.deviceTotal) * 100 : 0
 );
 
-const totalIssues = computed(() =>
-  accessibleQuickLinks.value.reduce((sum, item) => sum + item.count, 0)
+const totalIssues = computed(
+  () => accessibleQuickLinks.value.reduce((sum, item) => sum + item.count, 0) + onboardPending.value
 );
+
+/** 今日需处理优先级：先资金与争议（动钱/客诉），再异常与设备，最后库存与补货 */
+const PRIORITY_ORDER = [
+  '对账差异',
+  '分账异常',
+  '待审争议',
+  '进件待办',
+  '超时待支付',
+  '异常中心',
+  '异常会话',
+  '离线设备',
+  '停售货柜',
+  '未上柜超时',
+  '缺货柜/SKU',
+  '临期批次',
+  '补货任务'
+];
+const priorityLinks = computed(() => {
+  const links = [...accessibleQuickLinks.value];
+  if (onboardPending.value > 0 && canAccessPath('/merchant-onboarding')) {
+    links.push({
+      label: '进件待办',
+      count: onboardPending.value,
+      path: '/merchant-onboarding',
+      query: { status: 'SUBMITTED' }
+    });
+  }
+  return links
+    .filter((item) => item.count > 0)
+    .sort((a, b) => PRIORITY_ORDER.indexOf(a.label) - PRIORITY_ORDER.indexOf(b.label))
+    .slice(0, 4);
+});
 
 const sortedActions = computed(() => {
   const items = [...(workbench.value?.actionItems || [])];
@@ -571,6 +616,10 @@ const sortedActions = computed(() => {
     return (a.title || '').localeCompare(b.title || '');
   });
 });
+
+const urgentActionCount = computed(
+  () => sortedActions.value.filter((row) => priority(row.severity).score >= 3).length
+);
 
 const filteredActions = computed(() => {
   if (severityFilter.value !== 'urgent') return sortedActions.value;
@@ -874,6 +923,48 @@ onMounted(() => load({ silent: true }));
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);
   line-height: 1.4;
+}
+.today-band {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--layout-border);
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+  font-size: var(--admin-font-size-table);
+}
+.today-band__label {
+  font-weight: 600;
+}
+.today-band__total {
+  font-size: var(--font-size-lg, 16px);
+  color: var(--danger);
+}
+.today-band__urgent {
+  color: var(--danger);
+}
+.today-band__ok {
+  color: var(--layout-muted);
+}
+.today-band__chip {
+  border: 1px solid var(--layout-border);
+  background: var(--el-fill-color-blank);
+  border-radius: 999px;
+  padding: var(--space-1) 10px;
+  cursor: pointer;
+  font-size: var(--admin-font-size-sm);
+  color: var(--layout-text);
+}
+.today-band__chip:hover,
+.today-band__chip:focus-visible {
+  border-color: var(--el-color-primary);
+  outline: none;
+}
+.today-band__chip strong {
+  color: var(--danger);
 }
 .zone-row {
   margin-top: var(--space-3);

@@ -17,10 +17,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -66,7 +68,7 @@ class InventoryOpsConcurrencyTest {
                 .thenReturn(false);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.writeOff(1L, new WriteOffRequest("CAB-INV", null, null, "SKU1", null, 1, "EXPIRED", null, null, null, null)));
+                () -> service.writeOff(1L, new WriteOffRequest("CAB-INV", null, null, "SKU1", null, 1, "EXPIRED", null, "MERCHANT", null, null)));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
     }
@@ -83,7 +85,7 @@ class InventoryOpsConcurrencyTest {
                 .when(merchantScopeService).requireDeviceAccess(1L, "CAB-OUT");
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.writeOff(1L, new WriteOffRequest("CAB-OUT", null, null, "SKU1", null, 1, "EXPIRED", null, null, null, null)));
+                () -> service.writeOff(1L, new WriteOffRequest("CAB-OUT", null, null, "SKU1", null, 1, "EXPIRED", null, "MERCHANT", null, null)));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         org.mockito.Mockito.verifyNoInteractions(distributedLockService);
@@ -158,6 +160,10 @@ class InventoryOpsConcurrencyTest {
         existing.setQuantity(5);
         existing.setVersion(0);
         when(inventoryRepository.findById(id)).thenReturn(Optional.of(existing), Optional.of(existing));
+        // V600：盘亏统一走分级审批原语，责任方必填、库存不直接覆写
+        when(inventoryAdjustmentService.requestLoss(any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any()))
+                .thenReturn(new InventoryAdjustmentService.LossRequestResult(null, false, 0L, List.of(), List.of()));
 
         service.stocktakeAdjust(1L, new com.aicabinet.common.dto.StocktakeAdjustRequest(
                 "CAB-MIXED", "SKU-A", 3, null, null, 0L));
@@ -165,7 +171,11 @@ class InventoryOpsConcurrencyTest {
         verify(lotService).hasLotForSku("CAB-MIXED", "SKU-A");
         verify(lotService, never()).deviceUsesLotLedger("CAB-MIXED");
         verify(lotService, never()).sellableQuantity("CAB-MIXED", "SKU-A");
-        verify(lotService).stocktakeAdjust(eq("CAB-MIXED"), eq("SKU-A"), eq(3), eq(1L), anyString());
+        verify(lotService, never()).stocktakeAdjust(anyString(), anyString(), anyInt(), anyLong(), anyString());
+        verify(inventoryAdjustmentService).requestLoss(eq("CAB-MIXED"),
+                eq(InventoryAdjustmentService.SOURCE_OPS_STOCKTAKE), eq(1L), anyString(),
+                any(), anyString(), any(), any(), any(), any(), eq("OTHER"),
+                eq(List.of(new InventoryAdjustmentService.LossLine("SKU-A", 3, 5, null))));
     }
 
     @Test

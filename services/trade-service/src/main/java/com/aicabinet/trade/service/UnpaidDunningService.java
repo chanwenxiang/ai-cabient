@@ -114,6 +114,9 @@ public class UnpaidDunningService {
             }
             int count = (record.getUnpaidCount() == null ? 0 : record.getUnpaidCount()) + 1;
             record.setUnpaidCount(count);
+            // 历史累计只增不减：还清衰减的是当前阶梯计数，运营画像看 lifetime。
+            record.setLifetimeUnpaidCount(
+                    (record.getLifetimeUnpaidCount() == null ? 0 : record.getLifetimeUnpaidCount()) + 1);
             record.setTier(tierFor(count));
             record.setLastDunningAt(Instant.now());
             record.setUpdatedAt(Instant.now());
@@ -149,11 +152,10 @@ public class UnpaidDunningService {
     }
 
     /**
-     * 欠款还清后阶梯降级（自愈）。
-     *
-     * <p>为什么要降级而不是直接删：留着计数让「反复逃单」可被识别；
-     * 但<b>必须让用户能通过还清恢复使用</b>，否则等于永久失信（与 CB-011 的
-     * 「冻结的是该平台免密能力、不是征信」一致）。
+     * 欠款还清后阶梯<b>衰减 1 档</b>（2026-12-24 用户拍板，推翻原清零）：
+     * 原实现直接清零与「留着计数让反复逃单可被识别」的注释自相矛盾——每次欠 2 笔、
+     * 还清、再欠 2 笔永远到不了冻结档。衰减后：还清可恢复使用（3→2 即解除免密冻结），
+     * 但反复逃单会逐步爬回高档；历史累计 {@code lifetimeUnpaidCount} 永不清零供运营画像。
      */
     @Transactional
     public void onUnpaidCleared(Long userId) {
@@ -162,15 +164,33 @@ public class UnpaidDunningService {
         }
         try {
             dunningRepository.findByIdForUpdate(userId).ifPresent(record -> {
-                record.setUnpaidCount(0);
-                record.setTier(0);
+                int decayed = decayedCount(record.getUnpaidCount());
+                record.setUnpaidCount(decayed);
+                record.setTier(tierFor(decayed));
                 record.setUpdatedAt(Instant.now());
                 dunningRepository.save(record);
-                log.info("unpaid dunning cleared userId={}", userId);
+                log.info("unpaid dunning decayed userId={} count={} tier={} lifetime={}",
+                        userId, decayed, record.getTier(), record.getLifetimeUnpaidCount());
             });
         } catch (Exception ex) {
             log.warn("unpaid dunning clear failed userId={}", userId, ex);
         }
+    }
+
+    /** 还清衰减纯函数：当前计数降 1，下限 0。 */
+    public static int decayedCount(Integer unpaidCount) {
+        int count = unpaidCount == null ? 0 : unpaidCount;
+        return Math.max(0, count - 1);
+    }
+
+    /** 历史累计欠款次数（只增不减）；无记录视为 0。 */
+    public int lifetimeUnpaidCount(Long userId) {
+        if (userId == null) {
+            return 0;
+        }
+        return dunningRepository.findByUserId(userId)
+                .map(r -> r.getLifetimeUnpaidCount() == null ? 0 : r.getLifetimeUnpaidCount())
+                .orElse(0);
     }
 
     /** 当前阶梯等级；无记录视为 0。 */

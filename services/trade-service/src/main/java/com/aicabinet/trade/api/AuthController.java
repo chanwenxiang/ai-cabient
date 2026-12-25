@@ -11,6 +11,8 @@ import com.aicabinet.common.dto.RecoveryTwoFactorRequest;
 import com.aicabinet.common.dto.VerifyTwoFactorRequest;
 import com.aicabinet.common.dto.WxLoginRequest;
 import com.aicabinet.trade.auth.JwtService;
+import com.aicabinet.trade.auth.RateLimited;
+import com.aicabinet.trade.service.ApiRateLimitService;
 import com.aicabinet.trade.auth.LoginThrottleService;
 import com.aicabinet.trade.auth.SessionCookieService;
 import com.aicabinet.trade.service.AuthService;
@@ -59,6 +61,8 @@ public class AuthController {
         }
     }
 
+    // 安全路2：匿名端点按 IP 限流，须在渲染图片/写 Redis 之前拦截（切面 @Before）。
+    @RateLimited(value = ApiRateLimitService.ACTION_CAPTCHA, ip = true)
     @GetMapping("/captcha")
     public ApiResponse<CaptchaResponse> captcha() {
         return ApiResponse.ok(captchaService.create());
@@ -67,17 +71,37 @@ public class AuthController {
     @PostMapping("/sms-code")
     public ApiResponse<Void> sendSms(@RequestParam("phoneNumber") String phoneNumber,
                                      @RequestParam(value = "captchaId", required = false) String captchaId,
-                                     @RequestParam(value = "captchaCode", required = false) String captchaCode) {
+                                     @RequestParam(value = "captchaCode", required = false) String captchaCode,
+                                     @RequestParam(value = "purpose", required = false) String purpose,
+                                     HttpServletRequest httpRequest) {
+        // 第五轮路A IP 配额：只信 remoteAddr，不解析 X-Forwarded-For（可伪造轮换绕过 IP 限流；
+        // 反代部署须靠 server.forward-headers-strategy 让 remoteAddr 还原真实 IP）
+        String clientIp = httpRequest == null ? null : httpRequest.getRemoteAddr();
         boolean hasCaptcha = (captchaId != null && !captchaId.isBlank())
                 || (captchaCode != null && !captchaCode.isBlank());
+        if ("consumer".equals(purpose)) {
+            // A5：消费者短信登录发码不再无条件强制图形验证码——与密码登录同口径，
+            // 该手机号登录失败累计达 CAPTCHA_AFTER_FAILURES 次后才要求（前端收到
+            // 「请输入图形验证码」后展示图形码再重发）。防刷不降：发码本身仍有
+            // SmsCodeService 60s 冷却 + 每小时 5 次上限，未注册号发码计入登录失败
+            // 计数（requireExistingUser），刷号很快撞上图形码与锁定。
+            if (hasCaptcha
+                    || loginThrottleService.failureCount(phoneNumber) >= CAPTCHA_AFTER_FAILURES) {
+                captchaService.verifyOrThrow(captchaId, captchaCode);
+            }
+            authService.sendSmsCode(phoneNumber, clientIp);
+            return ApiResponse.ok(null);
+        }
         if (!hasCaptcha) {
             // 忘记密码（运营/商户号）只用短信验证码，不再要求图形验证码；
-            // 无图形码请求统一走运营重置发码（对未注册/非运营号静默成功，防手机号枚举）。
-            authService.sendOperatorResetSmsCode(phoneNumber);
+            // 无图形码且无 purpose 的旧请求统一走运营重置发码（对未注册/非运营号
+            // 静默成功，防手机号枚举）——消费者端必须带 purpose=consumer，
+            // 否则会落到这里「假成功不发码」。
+            authService.sendOperatorResetSmsCode(phoneNumber, clientIp);
             return ApiResponse.ok(null);
         }
         captchaService.verifyOrThrow(captchaId, captchaCode);
-        authService.sendSmsCode(phoneNumber);
+        authService.sendSmsCode(phoneNumber, clientIp);
         return ApiResponse.ok(null);
     }
 

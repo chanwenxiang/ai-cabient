@@ -238,4 +238,28 @@ class CommandTrackerTest {
                         CommandTracker.modelDeviceKey("D-1"))), eq("9"));
         verify(redis, never()).delete("jiangyi:cmd:model:9");
     }
+
+    /** P3 看门狗扫描无界：due 必须把 offset/limit 透传给 ZSET 分页查询。 */
+    @Test
+    void due_passesOffsetAndLimitToZsetPageQuery() {
+        // double 参数必须用浮点字面量匹配：eq(1_000L) 类型为 Long，与 Double(1000.0) equals 不等
+        when(zSet.rangeByScoreWithScores(eq("jiangyi:cmd:open:pending"),
+                eq(Double.NEGATIVE_INFINITY), eq(1_000.0), eq(0L), eq(200L)))
+                .thenReturn(Set.of(new DefaultTypedTuple<>("s-1", 500.0)));
+        when(hash.entries("jiangyi:cmd:open:s-1"))
+                .thenReturn(Map.of("deviceId", "D-1", "identifier", "id-1"));
+
+        List<CommandTracker.Pending> due = tracker.due(CommandTracker.Kind.OPEN, 1_000L, 0, 200);
+
+        assertEquals(1, due.size());
+        assertEquals("s-1", due.get(0).sessionId());
+        verify(zSet, never()).rangeByScoreWithScores(anyString(), anyDouble(), anyDouble());
+    }
+
+    @Test
+    void due_nonPositiveLimitReturnsEmptyWithoutQuery() {
+        assertTrue(tracker.due(CommandTracker.Kind.OPEN, 1_000L, 0, 0).isEmpty());
+        verify(zSet, never()).rangeByScoreWithScores(anyString(), anyDouble(), anyDouble(),
+                anyLong(), anyLong());
+    }
 }

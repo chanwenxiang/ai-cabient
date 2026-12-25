@@ -61,10 +61,6 @@
       "count": 5
     },
     {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsAnalyticsQueryService.java",
-      "count": 3
-    },
-    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsDeviceAdminService.java",
       "count": 4
     },

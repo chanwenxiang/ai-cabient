@@ -79,11 +79,13 @@ public class OpsReplenishmentAdminService {
                 return replenishmentService.upsertInventory(operatorId, effective);
             }
             // m-1：与 AdminDashboardService 共用同一份「正向→盘盈单 / 负向→pullOff / 持平不动」口径
+            // V600：运营库存编辑页无责任方字段，负向调库统一记 UNDETERMINED（待认定）
             InventoryAdjustmentService.ManualTargetResult target =
                     InventoryAdjustmentService.applyManualTargetQuantity(
                             body.deviceId(), body.skuId(), body.quantity(),
                             InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY, operatorId,
-                            "REPL-INV-ADJ-", inventoryAdjustmentService, inventoryLotService, inventoryRepository);
+                            "REPL-INV-ADJ-", inventoryAdjustmentService, inventoryLotService, inventoryRepository,
+                            InventoryAdjustmentService.PARTY_UNDETERMINED);
             if (target.pendingApproval() || target.quantityAfter() != target.quantityBefore()) {
                 DeviceSkuInventory latest = target.inventory();
                 // M-9：requestGains/pullOff 后已由统一入口回读最新行，取最新 version 保存元数据，
@@ -201,6 +203,18 @@ public class OpsReplenishmentAdminService {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
         return replenishmentService.createTaskFromPullOff(operatorId, pullOffTaskId, body);
     }
+
+    /**
+     * 临期批量生成（B7）：数据范围集合（告警列表同口径 pushdown，null=全量可见）
+     * 下传服务层，越权柜整柜逐条拒绝、不进生成，其余同柜合并。
+     */
+    public List<ReplenishmentService.BatchExpiryItemResult> createTasksFromExpiryBatch(
+            Long operatorId, List<Long> taskIds, CreateFromExpiryRequest body) {
+        permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
+        return replenishmentService.createTasksFromExpiryBatch(operatorId, taskIds, body,
+                merchantScopeService.pushdownDeviceIds(operatorId, null));
+    }
+
 
     /** CB-018 ①：补货建议一键生成补货任务（写操作，与计划补货同权限码）。 */
     public ReplenishmentRouteDto createTaskFromSuggestion(Long operatorId, String deviceId, Long assigneeUserId) {

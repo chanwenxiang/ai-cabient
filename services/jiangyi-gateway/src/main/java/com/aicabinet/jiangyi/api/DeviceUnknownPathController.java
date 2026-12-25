@@ -51,7 +51,7 @@ public class DeviceUnknownPathController {
                           @RequestBody(required = false) Map<String, Object> body) {
         String uri = request.getRequestURI();
         Object deviceId = request.getAttribute(DeviceAuthInterceptor.ATTR_DEVICE_ID);
-        log.warn("JIANGYI_PATH_UNIMPLEMENTED uri={} deviceId={} body={}", uri, deviceId, body);
+        log.warn("JIANGYI_PATH_UNIMPLEMENTED uri={} deviceId={} body={}", uri, deviceId, LogBodySummary.summarize(body));
         // 与鉴权失败同一条出口：JiangyiApiExceptionHandler 渲染成 HTTP 404 +
         // envelope {status:404,msg:"not found",data:""}（体内码给设备判成败，HTTP 码给监控判）
         throw new ResponseStatusException(HttpStatus.NOT_FOUND, "jiangyi path not implemented: " + uri);

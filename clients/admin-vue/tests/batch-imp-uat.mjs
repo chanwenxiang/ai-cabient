@@ -142,7 +142,7 @@ async function main() {
             '待索赔台账',
             '仓库近效期预警',
             '月结单台账',
-            '库存与盘点',
+            '仓库存与盘点',
             '供应商对账单',
             '领货与调拨'
           ].includes(label)
@@ -163,7 +163,7 @@ async function main() {
       wh.desc === '' &&
       /未上柜|柜机|补货|回仓/.test(wh.hint) &&
       /仓→柜|未上柜/.test(wh.pageHint) &&
-      wh.sidebarItems.includes('库存与盘点') &&
+      wh.sidebarItems.includes('仓库存与盘点') &&
       wh.topSiblingNavCount === 0;
     const eWh = await shot(page, '01-warehouse-transit');
     record('B-01', '仓库分组+领货上柜文案', whOk ? 'PASS' : 'FAIL', JSON.stringify(wh), eWh);

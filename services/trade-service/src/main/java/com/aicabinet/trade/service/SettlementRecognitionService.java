@@ -143,6 +143,17 @@ public class SettlementRecognitionService {
             return new RecognitionPlan(null, recognition.items());
         }
 
+        // 识别异常熔断（2026-12-24 拍板）：金额/件数超阈值先不扣进争议 + 运营异常卡。
+        // 不受 dispute.auto_open 开关影响（熔断是资金保险，不是自动开单偏好）。
+        String anomalyReason = confidenceService.anomalyReasonIfNeeded(recognition);
+        if (anomalyReason != null) {
+            opsAlertDispatcher.sendAfterCommit("SETTLEMENT_ANOMALY",
+                    "识别异常熔断转争议",
+                    "sessionId=" + session.getSessionId() + " deviceId=" + session.getDeviceId()
+                            + " reason=" + anomalyReason);
+            escalateToDispute(session, recognition, anomalyReason);
+        }
+
         String confidenceReason = confidenceService.reviewReasonIfNeeded(recognition);
         if (confidenceReason != null
                 && systemConfigService.getBoolean(SystemConfigService.DISPUTE_AUTO_OPEN, true)) {

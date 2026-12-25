@@ -74,6 +74,11 @@
               }}</view>
               <view class="group-copy">
                 <text class="group-name">{{ group.deviceName }}</text>
+                <text v-if="group.routeCode || group.urgencyLabel" class="group-meta"
+                  >{{ group.routeCode ? `线路 ${group.routeCode}` : ''
+                  }}{{ group.routeCode && group.urgencyLabel ? ' · ' : ''
+                  }}{{ group.urgencyLabel || '' }}</text
+                >
                 <text class="group-meta"
                   >待补 {{ group.items.length }} 种 · 确认
                   {{
@@ -118,8 +123,13 @@
                 >
                 <text class="sku-stock"
                   >当前库存 {{ item.currentQty }}{{ item.unit }} · 容量
-                  {{ item.capacity > 0 ? `${item.capacity}${item.unit}` : '未设' }}</text
+                  {{ item.capacity > 0 ? `${item.capacity}${item.unit}` : '未设' }}
+                  <text v-if="item.urgencyLabel"> · {{ item.urgencyLabel }}</text>
+                  <text v-if="coverageText(item)"> · {{ coverageText(item) }}</text></text
                 >
+                <text v-if="allocationShortfallText(item)" class="sku-shortfall">{{
+                  allocationShortfallText(item)
+                }}</text>
               </view>
               <!--
                 2026-12-15 审查修复：生成只落待锁定单据，确认量在备货单详情页改。
@@ -185,6 +195,26 @@
         <text v-if="prepOrdersTruncated" class="window-tip"
           >备货单超过单页 200 张，此处只显示最近的部分（更早的单请在后台查询）</text
         >
+        <!-- B5 批量锁定：勾选待锁定单一次锁定，不必逐柜进详情 -->
+        <view v-if="draftPrepOrders.length && canRequest" class="prep-toolbar">
+          <app-button
+            class="split-btn"
+            variant="outline"
+            size="sm"
+            shape="pill"
+            :label="allDraftPicked ? '取消全选待锁定' : `全选待锁定（${draftPrepOrders.length}）`"
+            @click="togglePickAllDrafts"
+          />
+          <app-button
+            class="split-btn"
+            size="sm"
+            shape="pill"
+            :disabled="!pickedPrepIds.length"
+            :loading="batchLocking"
+            :label="`批量锁定（${pickedPrepIds.length}）`"
+            @click="batchLockPicked"
+          />
+        </view>
         <!-- 备货单列表：DRAFT 待锁定可编辑，LOCKED 已锁定可去补货/撤销 -->
         <view v-for="o in visiblePrepOrders" :key="o.prepOrderId" class="card prep-order-card">
           <view
@@ -202,6 +232,15 @@
                 >生成于 {{ formatDateTimeShort(o.generatedAt || '', '') }}</text
               >
             </view>
+            <view
+              v-if="o.status === 'DRAFT' && canRequest"
+              class="check"
+              :class="{ on: isPrepPicked(o) }"
+              role="button"
+              :aria-label="`选择 ${o.deviceName} 备货单批量锁定`"
+              @click.stop="togglePickPrep(o)"
+              >{{ isPrepPicked(o) ? '✓' : '' }}</view
+            >
             <text
               class="po-status"
               :class="
@@ -409,6 +448,11 @@ import { matchDeviceKeyword } from '@/utils/prep-filter';
 import { sortByGeneratedAt, sortByGeneratedTime, taskTimeMs } from '@/utils/prep-order';
 import { formatDateTimeShort } from '@aicabinet/shared-uni/format';
 import { prepPackText, prepQtyText } from '@/utils/prep-pack';
+import {
+  allocationShortfallText,
+  coverageText,
+  sortPrepItems
+} from '@/utils/replenishment-urgency';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { showError, showSuccess, showLongError } from '@/utils/notify';
 import type {
@@ -424,6 +468,10 @@ interface PrepGroupView {
   deviceName: string;
   /** 本柜最近一张补货任务的状态（预览快照；无任务时 null），供改量重提判据 */
   lastTaskStatus?: string | null;
+  /** 线路编码（出车单分组）；空=未归线 */
+  routeCode?: string | null;
+  urgencyRank?: number | null;
+  urgencyLabel?: string | null;
   checked: boolean;
   /** 全柜在架商品的账面合计（含已满、不在下方列表里的 SKU） */
   currentTotal: number;
@@ -445,6 +493,11 @@ interface PrepGroupView {
     currentQty: number;
     capacity: number;
     inTransitQty: number;
+    coverageDays?: number | null;
+    urgencyRank?: number | null;
+    urgencyLabel?: string | null;
+    allocationShortfallQty?: number | null;
+    warehouseAvailableQty?: number | null;
   }[];
 }
 
@@ -699,6 +752,65 @@ function goPrepSummary() {
   uni.navigateTo({ url: '/pages/prep-summary/prep-summary' });
 }
 
+/** B5 批量锁定勾选态（只勾 DRAFT；列表刷新后剔除已非 DRAFT 的 id） */
+const pickedPrepIds = ref<number[]>([]);
+const batchLocking = ref(false);
+const draftPrepOrders = computed(() =>
+  visiblePrepOrders.value.filter((o) => o.status === 'DRAFT' && o.prepOrderId)
+);
+const allDraftPicked = computed(
+  () =>
+    draftPrepOrders.value.length > 0 &&
+    draftPrepOrders.value.every((o) => pickedPrepIds.value.includes(Number(o.prepOrderId)))
+);
+function isPrepPicked(order: OpenApiMerchantPrepOrderDto) {
+  return pickedPrepIds.value.includes(Number(order.prepOrderId));
+}
+function togglePickPrep(order: OpenApiMerchantPrepOrderDto) {
+  const id = Number(order.prepOrderId);
+  if (!id) return;
+  pickedPrepIds.value = isPrepPicked(order)
+    ? pickedPrepIds.value.filter((x) => x !== id)
+    : [...pickedPrepIds.value, id];
+}
+function togglePickAllDrafts() {
+  pickedPrepIds.value = allDraftPicked.value
+    ? []
+    : draftPrepOrders.value.map((o) => Number(o.prepOrderId));
+}
+function batchLockPicked() {
+  const ids = [...pickedPrepIds.value];
+  if (!ids.length || batchLocking.value) return;
+  uni.showModal({
+    title: '批量锁定备货单',
+    content: `锁定 ${ids.length} 张备货单并生成补货任务？锁定后数量不能再改。`,
+    success: async (res) => {
+      if (!res.confirm) return;
+      batchLocking.value = true;
+      try {
+        const results = await merchantApi.batchLockPrepOrders(ids);
+        const ok = results.filter((r) => r.ok).length;
+        const failed = results.filter((r) => !r.ok);
+        if (!failed.length) showSuccess(`已锁定 ${ok} 张备货单`);
+        else
+          showLongError(
+            `成功 ${ok} 张，失败 ${failed.length} 张：${failed
+              .slice(0, 3)
+              .map((r) => r.message)
+              .join('；')}`,
+            '批量锁定部分失败'
+          );
+        pickedPrepIds.value = failed.map((r) => r.id);
+        await Promise.all([loadPrepOrders(), loadPreview(), loadGenerated()]);
+      } catch (e) {
+        showLongError(e, '批量锁定失败');
+      } finally {
+        batchLocking.value = false;
+      }
+    }
+  });
+}
+
 function goPrepOrderDetail(order: OpenApiMerchantPrepOrderDto) {
   uni.navigateTo({ url: `/pages/prep-order-detail/prep-order-detail?id=${order.prepOrderId}` });
 }
@@ -827,15 +939,26 @@ function toView(rows: OpenApiMerchantPrepPreviewGroupDto[]): PrepGroupView[] {
             suggestQty,
             currentQty: Number(item.currentQty) || 0,
             capacity: Number(item.capacity) || 0,
-            inTransitQty: Number(item.inTransitQty) || 0
+            inTransitQty: Number(item.inTransitQty) || 0,
+            // 第六轮路C 新字段（生成类型未更新时兜底读）
+            coverageDays: (item as { coverageDays?: number | null }).coverageDays ?? null,
+            urgencyRank: (item as { urgencyRank?: number | null }).urgencyRank ?? null,
+            urgencyLabel: (item as { urgencyLabel?: string | null }).urgencyLabel ?? null,
+            allocationShortfallQty:
+              (item as { allocationShortfallQty?: number | null }).allocationShortfallQty ?? 0,
+            warehouseAvailableQty:
+              (item as { warehouseAvailableQty?: number | null }).warehouseAvailableQty ?? null
           };
         });
-        const items = all.filter((item) => item.suggestQty > 0);
+        const items = sortPrepItems(all.filter((item) => item.suggestQty > 0));
         const hadChecked = prevChecked.get(deviceId);
         return {
           deviceId,
           deviceName: String(group.deviceName || group.deviceId),
           lastTaskStatus: group.lastTaskStatus ?? null,
+          routeCode: (group as { routeCode?: string | null }).routeCode ?? null,
+          urgencyRank: (group as { urgencyRank?: number | null }).urgencyRank ?? null,
+          urgencyLabel: (group as { urgencyLabel?: string | null }).urgencyLabel ?? null,
           currentTotal: all.reduce((sum, item) => sum + item.currentQty, 0),
           inTransitTotal: all.reduce((sum, item) => sum + item.inTransitQty, 0),
           checked: hadChecked == null ? items.length > 0 : hadChecked,
@@ -844,6 +967,16 @@ function toView(rows: OpenApiMerchantPrepPreviewGroupDto[]): PrepGroupView[] {
       })
       // 全柜已满的柜在备货单里没有可备的行，不展示
       .filter((group) => group.items.length > 0)
+      // 出车单序：线路编码（未归线最后）→ 组紧急度 → 柜机
+      .sort((a, b) => {
+        const ra = a.routeCode?.trim() ? a.routeCode.trim() : '\uffff';
+        const rb = b.routeCode?.trim() ? b.routeCode.trim() : '\uffff';
+        if (ra !== rb) return ra.localeCompare(rb);
+        const ua = a.urgencyRank == null ? 4 : Number(a.urgencyRank);
+        const ub = b.urgencyRank == null ? 4 : Number(b.urgencyRank);
+        if (ua !== ub) return ua - ub;
+        return a.deviceId.localeCompare(b.deviceId);
+      })
   );
 }
 

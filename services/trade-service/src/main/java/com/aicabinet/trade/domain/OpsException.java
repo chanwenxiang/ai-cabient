@@ -32,6 +32,14 @@ public class OpsException {
     private Instant slaDueAt;
     private Boolean archived;
     private Instant archivedAt;
+    /** V620 去重命中累计（含首次=1）/ 最近出现 / SLA 起点 / 告警与催办标记。 */
+    private Integer occurrenceCount;
+    private Instant lastSeenAt;
+    private Instant slaStartedAt;
+    private Instant lastAlertedAt;
+    private Instant slaReminderAt;
+    private Instant slaEscalatedAt;
+    private Instant lastRemindedAt;
 
     public void setExceptionId(String v) { exceptionId = v; }
     public void setExceptionType(String v) { exceptionType = v; }

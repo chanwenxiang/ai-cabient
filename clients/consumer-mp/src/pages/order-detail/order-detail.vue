@@ -84,6 +84,8 @@
             <text class="discount-label">优惠券抵扣</text>
             <text class="discount-amount">减{{ fmtMoney(couponShownCents) }}</text>
           </view>
+          <!-- 优惠未用解释行：数据面无未用原因字段，按已有三档推导（见 bill-copy） -->
+          <text v-if="discountHintText" class="discount-hint">{{ discountHintText }}</text>
           <view class="total-row pay">
             <text class="total-label">实付</text>
             <text class="total-amount">{{ fmtMoney(order?.totalAmountCents ?? 0) }}</text>
@@ -144,8 +146,19 @@
           >
             <text class="info-label">退款时间</text>
             <text class="info-value">{{
-              order?.refundedAt ? formatTime(order.refundedAt) : '暂无'
+              order?.refundedAt ? formatTime(order.refundedAt) : '处理中'
             }}</text>
+          </view>
+          <view
+            v-if="
+              order?.status === 'REFUNDED' ||
+              order?.status === 'PARTIAL_REFUNDED' ||
+              refundCents > 0
+            "
+            class="info-row"
+          >
+            <text class="info-label">退款进度</text>
+            <text class="info-value refund-hint">{{ refundHintText }}</text>
           </view>
           <view class="info-row"
             ><text class="info-label">订单编号</text
@@ -160,6 +173,34 @@
         </view>
 
         <view class="actions">
+          <!-- A4 支付失败恢复：重试 / 换渠道直达（渠道弹层就在本页），不只弹 toast -->
+          <view v-if="payFailureMessage" class="pay-failure">
+            <text class="pay-failure-title">支付失败</text>
+            <text class="pay-failure-detail">{{ payFailureMessage }}</text>
+            <view class="pay-failure-actions">
+              <app-button
+                :block="false"
+                :loading="paying"
+                :disabled="paying"
+                label="重试支付"
+                @click="retryPay"
+              />
+              <app-button
+                v-if="payChannelOptions.length >= 2"
+                variant="ghost"
+                :block="false"
+                label="换支付方式"
+                @click="showPayChannel = true"
+              />
+              <app-button
+                v-if="/余额不足/.test(payFailureMessage)"
+                variant="ghost"
+                :block="false"
+                label="去充值"
+                @click="goRechargeForPay"
+              />
+            </view>
+          </view>
           <!-- 2026-12-13 CB-103 布局批：主行动通栏一行；退款 / 申诉 / 开票三个次要入口两列并排；
                帮助与客服降级为文字入口（改前 6 个整宽按钮竖排，占掉近半屏且主次不分）。 -->
           <view class="actions-main">
@@ -211,6 +252,23 @@
             </view>
           </view>
           <app-button variant="text" label="帮助与客服" @click="goHelp" />
+          <!-- 微信原生客服（CB-039）：open-type=contact 唤起微信客服会话（用户已在微信后台开通客服）。
+               session-from 只带订单号（非敏感标识），不带手机号/金额/身份信息；
+               消息卡片回跳本单，客服点卡片直达该订单详情。支付宝/H5 无此能力，条件编译隐藏。 -->
+          <!-- #ifdef MP-WEIXIN -->
+          <button
+            v-if="isMpWeixin && order?.orderId"
+            class="kf-contact-btn"
+            hover-class="kf-contact-btn-hover"
+            open-type="contact"
+            :session-from="kfSessionFrom"
+            send-message-title="AI开门柜 · 订单咨询"
+            :send-message-path="kfCardPath"
+            show-message-card
+          >
+            在线客服（微信）
+          </button>
+          <!-- #endif -->
         </view>
 
         <!-- 2026-12-09 用户拍板：已有「帮助与客服」按钮直达客服页，底部这两行客服链接是冗余入口，删除。 -->
@@ -225,7 +283,22 @@
       >
         <view role="button" class="dispute-panel" @click.stop>
           <text class="dispute-title">申请开票</text>
-          <text class="dispute-sub">提交后由运营开具电子发票，并发送至您填写的邮箱</text>
+          <text class="dispute-sub">提交即受理，承诺 5 个工作日内交付电子发票至您填写的邮箱</text>
+          <text class="field-label">抬头类型</text>
+          <view class="chip-row">
+            <text
+              role="button"
+              :class="['reason-chip', invoiceTitleType === 'PERSONAL' ? 'on' : '']"
+              @click="invoiceTitleType = 'PERSONAL'"
+              >个人</text
+            >
+            <text
+              role="button"
+              :class="['reason-chip', invoiceTitleType === 'ENTERPRISE' ? 'on' : '']"
+              @click="invoiceTitleType = 'ENTERPRISE'"
+              >企业</text
+            >
+          </view>
           <text class="field-label">发票抬头</text>
           <input
             v-model="invoiceTitle"
@@ -233,7 +306,9 @@
             maxlength="64"
             placeholder="个人姓名或公司全称"
           />
-          <text class="field-label">税号（企业选填）</text>
+          <text class="field-label">{{
+            invoiceTitleType === 'ENTERPRISE' ? '税号（企业必填）' : '税号（选填）'
+          }}</text>
           <input
             v-model="invoiceTaxNo"
             class="dispute-input"
@@ -359,6 +434,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { absoluteImageUrl } from '@aicabinet/shared-uni/product-image';
 import { showError, showSuccess, showConfirm, showLongError } from '@/utils/notify';
 import { invoiceFormError } from '@/utils/invoice-form';
+import { discountUnusedHint, refundChannelHint } from '@/utils/bill-copy';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { consumerApi } from '@/utils/consumer-api';
@@ -366,9 +442,11 @@ import {
   emptyDisplay,
   displayBizNo,
   formatDateTimeMinute,
+  formatError,
   orderStatusLabel,
   fmtMoney
 } from '@aicabinet/shared-uni/format';
+import { buildRechargeUrl } from '@/utils/open-funnel';
 import { queryGet } from '@aicabinet/shared-uni/query';
 import { getRuntimeApi } from '@aicabinet/shared-uni/runtime-api';
 import { isOrderTerminal, useAutoRefresh } from '@/composables/use-auto-refresh';
@@ -408,13 +486,17 @@ import {
   type LocalEvidence
 } from '@/utils/dispute-evidence';
 import OrderAppealSheet from '@/components/order-appeal-sheet.vue';
+import { wechatKfSessionFrom } from '@/utils/support-service';
 const orderId = ref('');
-/**
- * 在线客服（CB-039）开关与卡片路径：仅微信小程序展示；
- * 消息卡片回跳本单，客服在会话里点卡片直达该订单详情。
- * 编译期平台判定，替代已弃用的 getSystemInfoSync().uniPlatform 运行时探测。
- */
 const order = ref<OrderDetailDto | null>(null);
+/**
+ * 在线客服（CB-039）session-from 与卡片路径：仅微信小程序展示（isMpWeixin 见下方编译期判定）；
+ * session-from 只带订单号，消息卡片回跳本单，客服在会话里点卡片直达该订单详情。
+ */
+const kfSessionFrom = computed(() => wechatKfSessionFrom('order', order.value?.orderId));
+const kfCardPath = computed(
+  () => `/pages/order-detail/order-detail?orderId=${encodeURIComponent(order.value?.orderId || '')}`
+);
 
 /**
  * MA-024：把「会员 / 活动 / 券」三档摊开，且保证「商品合计 − 各档 = 实付」用户能自己算平。
@@ -460,6 +542,17 @@ const memberShownCents = computed(() => {
   const total = Math.max(0, Number(o.totalAmountCents ?? 0));
   return Math.max(0, grossCents.value - total - activityShownCents.value - couponShownCents.value);
 });
+const discountHintText = computed(() =>
+  discountUnusedHint({
+    grossCents: grossCents.value,
+    totalCents: order.value?.totalAmountCents,
+    memberDiscountCents: memberShownCents.value,
+    activityDiscountCents: activityShownCents.value,
+    couponDiscountCents: couponShownCents.value
+  })
+);
+/** 退款进度：明示渠道 + 预计到账（原支付渠道推导，见 bill-copy） */
+const refundHintText = computed(() => refundChannelHint(order.value?.payChannel));
 const loading = ref(true);
 const error = ref('');
 /**
@@ -589,6 +682,9 @@ function clearPartialRefundId(orderId: string) {
 }
 
 const paying = ref(false);
+/** A4：支付失败恢复态（重试沿用上次渠道，换渠道走本页弹层） */
+const payFailureMessage = ref('');
+let lastPayChannel: string | null = null;
 /** F6：结算页渠道选择弹层可见性 */
 const showPayChannel = ref(false);
 /** F6：账号状态（渠道就绪判据）；仅在开关打开时拉取，未取到时为 null ⇒ 不显示选择 */
@@ -601,6 +697,7 @@ const invoiceLoading = ref(false);
 const invoiceDone = ref(false);
 const showInvoice = ref(false);
 const invoiceTitle = ref('');
+const invoiceTitleType = ref<'PERSONAL' | 'ENTERPRISE'>('PERSONAL');
 const invoiceTaxNo = ref('');
 const invoiceEmail = ref('');
 const selectedCategory = ref('USER_APPEAL');
@@ -869,6 +966,7 @@ const canInvoice = computed(() => {
 
 function openInvoice() {
   invoiceTitle.value = '';
+  invoiceTitleType.value = 'PERSONAL';
   invoiceTaxNo.value = '';
   invoiceEmail.value = '';
   showInvoice.value = true;
@@ -884,7 +982,7 @@ async function submitInvoice() {
   const title = invoiceTitle.value.trim();
   const taxNo = invoiceTaxNo.value.trim();
   const email = invoiceEmail.value.trim();
-  const formErr = invoiceFormError({ title, taxNo, email });
+  const formErr = invoiceFormError({ title, taxNo, email, titleType: invoiceTitleType.value });
   if (formErr) {
     showError(formErr);
     return;
@@ -893,12 +991,13 @@ async function submitInvoice() {
   try {
     await consumerApi.applyInvoice(oid, {
       title,
+      titleType: invoiceTitleType.value,
       taxNo: taxNo || undefined,
       email: email || undefined
     });
     invoiceDone.value = true;
     showInvoice.value = false;
-    showSuccess('开票申请已提交');
+    showSuccess('开票申请已受理，承诺 5 个工作日内交付');
   } catch (e: unknown) {
     showLongError(e, '提交失败');
   } finally {
@@ -964,8 +1063,8 @@ const statusDetail = computed(() => {
       ? '关门自动扣款成功，如有疑问可立即退款或提交申诉'
       : '关门自动扣款成功，如有疑问请提交账单申诉，由运营审核后退款';
   }
-  if (order.value?.status === 'REFUNDED') return '已退款至原支付渠道或账户余额';
-  if (order.value?.status === 'PARTIAL_REFUNDED') return '本单已部分退款，可在账单明细中核对金额';
+  if (order.value?.status === 'REFUNDED') return refundHintText.value;
+  if (order.value?.status === 'PARTIAL_REFUNDED') return `本单已部分退款 · ${refundHintText.value}`;
   if (order.value?.status === 'DISPUTED') return '账单审核中，请耐心等待';
   if (order.value?.status === 'PENDING' || order.value?.status === 'PROCESSING') {
     return '订单待支付，请完成补扣后再继续购物';
@@ -1055,22 +1154,36 @@ async function payNow() {
 async function submitPay(channel: string | null) {
   if (!order.value?.orderId || paying.value) return;
   paying.value = true;
+  lastPayChannel = channel;
   try {
     await consumerApi.payOrder(order.value.orderId, channel || undefined);
     showPayChannel.value = false;
+    payFailureMessage.value = '';
     showSuccess('支付成功');
     await reload();
   } catch (e) {
     if (isOrderNotPendingError(e) && (await isOrderPaidOnServer(order.value.orderId))) {
       showPayChannel.value = false;
+      payFailureMessage.value = '';
       showSuccess('本单已支付');
       await reload();
       return;
     }
-    showLongError(e, '支付失败');
+    // A4：失败落恢复横幅（重试/换渠道/去充值直达），并补拉渠道选项供换渠道
+    showPayChannel.value = false;
+    payFailureMessage.value = formatError(e);
+    if (!account.value) void loadPayChannels();
   } finally {
     paying.value = false;
   }
+}
+
+function retryPay() {
+  void submitPay(lastPayChannel);
+}
+
+function goRechargeForPay() {
+  uni.navigateTo({ url: buildRechargeUrl({ deviceId: order.value?.deviceId }) });
 }
 
 function closePayChannel() {
@@ -1435,6 +1548,17 @@ function goHelp() {
   font-size: var(--font-size-caption);
   color: var(--brand);
 }
+.discount-hint {
+  display: block;
+  font-size: var(--font-size-caption);
+  color: var(--text-subtle);
+  line-height: 1.5;
+  padding: var(--gap-xs) 0;
+}
+.refund-hint {
+  text-align: right;
+  line-height: 1.5;
+}
 .info-row {
   display: flex;
   justify-content: space-between;
@@ -1474,6 +1598,28 @@ function goHelp() {
   flex-direction: column;
   gap: 20rpx;
   padding: 10rpx 0;
+}
+.pay-failure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  padding: var(--gap-md);
+  border-radius: var(--radius-card);
+  background: var(--warning-soft);
+}
+.pay-failure-title {
+  font-weight: 650;
+  color: var(--color-danger);
+}
+.pay-failure-detail {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+}
+.pay-failure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-xs);
 }
 .actions-main {
   display: flex;
@@ -1517,6 +1663,28 @@ function goHelp() {
   flex-grow: 0;
   margin-left: auto;
   margin-right: auto;
+}
+/* 微信原生客服 button（open-type=contact）：去默认边框，次要入口权重、热区 88rpx */
+.kf-contact-btn {
+  width: 100%;
+  min-height: 88rpx;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  background: var(--card-bg);
+  color: var(--text-muted);
+  border: 1rpx solid var(--color-border);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-md);
+  line-height: 1.2;
+}
+.kf-contact-btn::after {
+  border: none;
+}
+.kf-contact-btn-hover {
+  opacity: 0.88;
 }
 .btn-outline {
   width: 100%;

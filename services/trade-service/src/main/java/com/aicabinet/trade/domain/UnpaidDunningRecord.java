@@ -34,6 +34,9 @@ public class UnpaidDunningRecord {
     /** 累计欠款关单次数（阶梯判据）。 */
     private Integer unpaidCount = 0;
 
+    /** 历史累计欠款次数（V598，只增不减；还清只衰减 unpaidCount，画像看本列）。 */
+    private Integer lifetimeUnpaidCount = 0;
+
     /** 当前阶梯：0 无 / 1 提醒 / 2 限制额度 / 3 限制免密先享。 */
     private Integer tier = 0;
 

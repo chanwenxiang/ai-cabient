@@ -10,7 +10,9 @@ import com.aicabinet.common.dto.RevenueSplitDto;
 import com.aicabinet.common.dto.SubmitProfitSharingRequest;
 import com.aicabinet.common.dto.UpsertMerchantRequest;
 import com.aicabinet.trade.auth.AuthInterceptor;
+import com.aicabinet.trade.auth.RateLimited;
 import com.aicabinet.trade.auth.RequiresPermissions;
+import com.aicabinet.trade.service.ApiRateLimitService;
 import com.aicabinet.trade.service.AdminAuditService;
 import com.aicabinet.trade.service.FileAttachmentService;
 import com.aicabinet.trade.service.MerchantService;
@@ -41,6 +43,7 @@ public class MerchantAdminController {
     }
 
     @RequiresPermissions("ops:merchant:list")
+    @RateLimited(ApiRateLimitService.ACTION_SEARCH)
     @GetMapping
     public ApiResponse<PageResult<MerchantDto>> list(
             HttpServletRequest request,
@@ -48,6 +51,15 @@ public class MerchantAdminController {
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         return ApiResponse.ok(merchantService.listMerchantsPage(operatorId(request), page, size, q));
+    }
+
+    /** 商户详情（全量未脱敏）：列表已脱敏，编辑页打开时按编辑权限拉详情。 */
+    @RequiresPermissions("ops:merchant:edit")
+    @GetMapping("/{merchantId}")
+    public ApiResponse<MerchantDto> detail(
+            HttpServletRequest request,
+            @PathVariable String merchantId) {
+        return ApiResponse.ok(merchantService.getMerchantDetail(operatorId(request), merchantId));
     }
 
     @RequiresPermissions("ops:merchant:edit")
@@ -60,6 +72,7 @@ public class MerchantAdminController {
 
     /** MA-404：商户营业执照图上传（提现资质）。资质字段此前是手贴 URL 文本框，运营无图床 ⇒ 恒空 ⇒ 提现资质门禁恒拦。 */
     @RequiresPermissions("ops:merchant:edit")
+    @RateLimited(ApiRateLimitService.ACTION_UPLOAD)
     @PostMapping(value = "/license-upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<FileAttachmentDto> uploadBusinessLicense(
             HttpServletRequest request,
@@ -90,7 +103,8 @@ public class MerchantAdminController {
         return ApiResponse.ok(merchantService.listSplits(operatorId(request), page, size, merchantId, status));
     }
 
-    @RequiresPermissions("ops:merchant:export")
+    @RequiresPermissions(value = {"ops:merchant:export", "ops:merchant:split"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/revenue-splits/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportRevenueSplits(
             HttpServletRequest request,

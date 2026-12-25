@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -51,6 +51,9 @@ type Candidate = {
   periodMonth: string;
   status: string;
   grossCents: number;
+  promotionDiscountCents?: number;
+  platformPromotionDiscountCents?: number;
+  merchantPromotionDiscountCents?: number;
   confirmedAt?: string;
 };
 
@@ -76,6 +79,9 @@ const dialog = ref(false);
 const candidates = ref<Candidate[]>([]);
 const candidatesLoading = ref(false);
 const candidatesLoaded = ref(false);
+const selectedCandidate = computed(
+  () => candidates.value.find((c) => c.billNo === billNo.value) || null
+);
 const form = reactive({
   sourceType: 'MANUAL',
   sourceId: '',
@@ -350,6 +356,12 @@ onMounted(() => {
       <p class="meta">
         商户 {{ summary.merchantName || summary.merchantId }} · 账单状态
         {{ billStatusLabel(summary.billStatus) }} · 待审批 {{ summary.pendingCount }} 笔
+      </p>
+      <p v-if="selectedCandidate" class="meta">
+        促销让利：总 {{ centsToYuanDigits(selectedCandidate.promotionDiscountCents ?? 0) }} 元 ·
+        平台承担 {{ centsToYuanDigits(selectedCandidate.platformPromotionDiscountCents ?? 0) }} 元 ·
+        商户承担 {{ centsToYuanDigits(selectedCandidate.merchantPromotionDiscountCents ?? 0) }} 元
+        （让利已体现在券后实付与分账中，仅展示、不另扣商户）
       </p>
       <table class="summary-table">
         <thead>

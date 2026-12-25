@@ -1,9 +1,10 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.domain.Member;
-import com.aicabinet.trade.domain.MemberPointsLog;
+import com.aicabinet.trade.domain.MemberPointsLot;
 import com.aicabinet.trade.mapper.MemberMapper;
 import com.aicabinet.trade.mapper.MemberPointsLogMapper;
+import com.aicabinet.trade.mapper.MemberPointsLotMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -21,16 +22,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.when;
 
 /**
- * R20-5：积分过期「部分结转」判据钉测。
+ * V618（C12）：积分过期按批次 FIFO 判据钉测。
  *
- * <p>真事故形态：EARN=100、当前可用余额 10 ⇒ 本轮只过期 10。旧实现因为
- * {@code pts > remaining} 整条跳过且不写 {@code expired_at}，下一轮同一行按 100 重算，
- * 用户新赚 100 后再扣 100 ⇒ 同一笔 EARN 累计过期 110 &gt; 100（直接多扣用户资产）。</p>
- *
- * <p>判据（报告 R20-5）：**同一 EARN 行累计过期 ≤ 其 points**。</p>
+ * <p>旧事故形态：到期 EARN 面额 100、用户已花掉旧积分、余额 10 来自新批次，
+ * 到期日按面额扣余额 ⇒ 新积分被清零（多扣）。新口径：消费 FIFO 冲批次剩余，
+ * 过期只扣到期批次剩余——到期批次剩多少过期多少，其余批次不动。</p>
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -38,6 +38,7 @@ class PointsExpiryPartialTest {
 
     @Mock MemberPointsLogMapper pointsLogRepository;
     @Mock MemberMapper memberRepository;
+    @Mock MemberPointsLotMapper lotRepository;
     @Mock NotificationService notificationService;
     @Mock ScheduledTaskService taskService;
 
@@ -47,82 +48,101 @@ class PointsExpiryPartialTest {
     void setUp() {
         scheduler = new PointsExpiryScheduler(
                 pointsLogRepository, memberRepository, notificationService, null, taskService);
+        scheduler.setLotRepository(lotRepository);
+        scheduler.setPointsLotService(new PointsLotService(lotRepository));
     }
 
-    private static Member member(int available) {
+    private static Member member(long memberId, long userId, int available) {
         Member m = new Member();
-        m.setMemberId(1L);
-        m.setUserId(10001L);
+        m.setMemberId(memberId);
+        m.setUserId(userId);
         m.setAvailablePoints(available);
         m.setExpiredPoints(0);
         return m;
     }
 
-    private static MemberPointsLog earn(int points, Instant expireAt) {
-        MemberPointsLog l = new MemberPointsLog();
-        l.setMemberId(1L);
-        l.setPoints(points);
-        l.setPointsType("EARN");
-        l.setExpireAt(expireAt);
-        return l;
+    private static MemberPointsLot lot(long lotId, long memberId, int earned, int remaining,
+                                       Instant expireAt) {
+        MemberPointsLot lot = new MemberPointsLot();
+        lot.setLotId(lotId);
+        lot.setMemberId(memberId);
+        lot.setEarnedPoints(earned);
+        lot.setRemainingPoints(remaining);
+        lot.setExpiredPoints(0);
+        lot.setExpireAt(expireAt);
+        lot.setCreatedAt(Instant.now().minus(300, ChronoUnit.DAYS));
+        return lot;
     }
 
     @Test
-    void partialExpiry_marksOnlyBudget_andSameEarnNeverExpiresTwice() {
+    void expire_onlyDueLotRemaining_newerLotUntouched() {
         Instant past = Instant.now().minus(1, ChronoUnit.DAYS);
-        MemberPointsLog earn = earn(100, past);
-        Member member = member(10);
-        when(pointsLogRepository.findEarnExpiredBefore(any())).thenReturn(List.of(earn));
+        Instant future = Instant.now().plus(300, ChronoUnit.DAYS);
+        // 旧批次面额 100 已花 90 只剩 10 到期；新批次 100 未到期。余额 110。
+        MemberPointsLot due = lot(1L, 1L, 100, 10, past);
+        MemberPointsLot newer = lot(2L, 1L, 100, 100, future);
+        Member member = member(1L, 10001L, 110);
+        when(lotRepository.findDueLots(any(), anyInt())).thenReturn(List.of(due));
+        when(lotRepository.findRemainingByMemberId(1L)).thenReturn(List.of(due, newer));
         when(memberRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(member));
 
-        scheduler.expire();
+        int affected = scheduler.expire();
 
-        assertEquals(0, member.getAvailablePoints(), "余额只有 10 ⇒ 本轮只能扣 10");
-        assertEquals(10, earn.getExpiredPoints(), "部分结转必须记住这 10 分已过期");
-        assertNull(earn.getExpiredAt(), "整行未耗尽不能置 expired_at——置了就再也不会被重算，剩余 90 永久不过期");
-
-        // 用户新赚 100 ⇒ 余额回到 100；同一 EARN 行仍入选（expired_at 为空）
-        member.setAvailablePoints(100);
-        scheduler.expire();
-
-        assertEquals(100, earn.getExpiredPoints(), "累计过期封顶在面额 100（第二轮补扣 90）");
-        assertEquals(10, member.getAvailablePoints(), "100（新赚）− 90（补扣）= 10");
-        assertNotNull(earn.getExpiredAt(), "整行耗尽后置 expired_at");
+        assertEquals(1, affected);
+        assertEquals(100, member.getAvailablePoints(), "只过期到期批次剩余 10，不得按面额扣 100");
+        assertEquals(10, member.getExpiredPoints());
+        assertEquals(0, due.getRemainingPoints());
+        assertEquals(10, due.getExpiredPoints());
+        assertNotNull(due.getExpiredAt());
+        assertEquals(100, newer.getRemainingPoints(), "未到期批次不得被动");
     }
 
     @Test
-    void budget_ignoresAlreadyExpiredPart() {
+    void expire_dueLotFullySpent_expiresNothing() {
         Instant past = Instant.now().minus(1, ChronoUnit.DAYS);
-        MemberPointsLog earn = earn(100, past);
-        earn.setExpiredPoints(60);
-        Member member = member(500);
-        when(pointsLogRepository.findEarnExpiredBefore(any())).thenReturn(List.of(earn));
+        // 到期批次已被 FIFO 花光（remaining=0 不入选），余额全来自新批次
+        MemberPointsLot newer = lot(2L, 1L, 100, 100, Instant.now().plus(300, ChronoUnit.DAYS));
+        Member member = member(1L, 10001L, 100);
+        when(lotRepository.findDueLots(any(), anyInt())).thenReturn(List.of());
         when(memberRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(member));
 
-        scheduler.expire();
-
-        // 预算 = min(余额, 本行剩余 40)；若按原始 100 求和会把已过期的 60 再扣一次
-        assertEquals(100, earn.getExpiredPoints(), "只补扣剩余 40，累计到面额 100");
-        assertEquals(460, member.getAvailablePoints());
+        assertEquals(0, scheduler.expire());
+        assertEquals(100, member.getAvailablePoints());
+        assertEquals(100, newer.getRemainingPoints());
     }
 
-    /**
-     * 2026-12-12 回归钉：单条通知落库抛异常时，其余成员照常处理（不再整批回滚）。
-     *
-     * <p>旧形态：scan/remind 带事务 ⇒ persistInAppLog 抛错把共享事务标 rollback-only ⇒
-     * catch 吞掉 ⇒ finish(SUCCESS) 先提交 ⇒ 外层提交抛 UnexpectedRollbackException，
-     * 整批提醒标记与过期结转全回滚而运营台记 SUCCESS。</p>
-     */
+    /** 提醒金额按临期批次剩余（实际将过期量），不按获得面额虚高。 */
     @Test
-    void remind_singleNotificationFailure_otherMembersStillProcessed() {
+    void remind_amountIsLotRemainingNotEarnedFace() {
         Instant future = Instant.now().plus(3, ChronoUnit.DAYS);
-        MemberPointsLog first = earn(100, future);
-        first.setMemberId(1L);
-        MemberPointsLog second = earn(50, future);
-        second.setMemberId(2L);
-        when(pointsLogRepository.findEarnExpiringBetween(any(), any())).thenReturn(List.of(first, second));
-        when(memberRepository.findById(1L)).thenReturn(Optional.of(memberOf(1L, 10001L)));
-        when(memberRepository.findById(2L)).thenReturn(Optional.of(memberOf(2L, 10002L)));
+        MemberPointsLot lot = lot(1L, 1L, 100, 30, future);
+        when(lotRepository.findExpiringBetween(any(), any())).thenReturn(List.of(lot));
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(member(1L, 10001L, 30)));
+        org.mockito.ArgumentCaptor<java.util.Map> vars =
+                org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+
+        int reminded = scheduler.remind(7);
+
+        assertEquals(1, reminded);
+        org.mockito.Mockito.verify(notificationService).notifyConsumer(
+                org.mockito.ArgumentMatchers.eq(10001L),
+                org.mockito.ArgumentMatchers.eq("points_expiring"),
+                vars.capture(),
+                org.mockito.ArgumentMatchers.eq("POINTS"),
+                org.mockito.ArgumentMatchers.eq("expire-1"));
+        assertEquals("30", vars.getValue().get("points"), "面额 100 已花 70，只提醒将过期的 30");
+        assertNotNull(lot.getRemindedAt());
+    }
+
+    /** 发送失败不标记已提醒（可重试）、不计数；其余成员照常。 */
+    @Test
+    void remind_singleNotificationFailure_notMarkedAndOthersStillProcessed() {
+        Instant future = Instant.now().plus(3, ChronoUnit.DAYS);
+        MemberPointsLot first = lot(1L, 1L, 100, 100, future);
+        MemberPointsLot second = lot(2L, 2L, 50, 50, future);
+        when(lotRepository.findExpiringBetween(any(), any())).thenReturn(List.of(first, second));
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(member(1L, 10001L, 100)));
+        when(memberRepository.findById(2L)).thenReturn(Optional.of(member(2L, 10002L, 50)));
         org.mockito.Mockito.doThrow(new IllegalStateException("通知落库失败"))
                 .when(notificationService)
                 .notifyConsumer(org.mockito.ArgumentMatchers.eq(10001L),
@@ -133,7 +153,8 @@ class PointsExpiryPartialTest {
 
         int reminded = scheduler.remind(7);
 
-        assertEquals(2, reminded, "单条通知失败不得让其余成员被跳过");
+        assertEquals(1, reminded, "失败者不计已提醒");
+        assertNull(first.getRemindedAt(), "发送失败不得标记已提醒，下一轮重试");
         assertNotNull(second.getRemindedAt(), "另一成员必须照常标记已提醒");
     }
 
@@ -144,14 +165,12 @@ class PointsExpiryPartialTest {
         when(taskService.tryBegin(org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
         Instant future = Instant.now().plus(3, ChronoUnit.DAYS);
-        MemberPointsLog first = earn(100, future);
-        first.setMemberId(1L);
-        MemberPointsLog second = earn(50, future);
-        second.setMemberId(2L);
-        when(pointsLogRepository.findEarnExpiringBetween(any(), any())).thenReturn(List.of(first, second));
-        when(pointsLogRepository.findEarnExpiredBefore(any())).thenReturn(List.of());
-        when(memberRepository.findById(1L)).thenReturn(Optional.of(memberOf(1L, 10001L)));
-        when(memberRepository.findById(2L)).thenReturn(Optional.of(memberOf(2L, 10002L)));
+        MemberPointsLot first = lot(1L, 1L, 100, 100, future);
+        MemberPointsLot second = lot(2L, 2L, 50, 50, future);
+        when(lotRepository.findExpiringBetween(any(), any())).thenReturn(List.of(first, second));
+        when(lotRepository.findDueLots(any(), anyInt())).thenReturn(List.of());
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(member(1L, 10001L, 100)));
+        when(memberRepository.findById(2L)).thenReturn(Optional.of(member(2L, 10002L, 50)));
         org.mockito.Mockito.doThrow(new IllegalStateException("通知落库失败"))
                 .when(notificationService)
                 .notifyConsumer(org.mockito.ArgumentMatchers.eq(10001L),
@@ -162,6 +181,7 @@ class PointsExpiryPartialTest {
 
         scheduler.scan();
 
+        assertNull(first.getRemindedAt(), "发送失败不得标记已提醒");
         assertNotNull(second.getRemindedAt(), "另一成员必须照常标记已提醒");
         org.mockito.Mockito.verify(taskService).finish(
                 org.mockito.ArgumentMatchers.eq("points-expiry"),
@@ -182,14 +202,5 @@ class PointsExpiryPartialTest {
         assertNotNull(PointsExpiryScheduler.class.getMethod("expire")
                         .getAnnotation(org.springframework.transaction.annotation.Transactional.class),
                 "expire 必须保留事务：findByIdForUpdate 行锁不能丢");
-    }
-
-    private static Member memberOf(long memberId, long userId) {
-        Member m = new Member();
-        m.setMemberId(memberId);
-        m.setUserId(userId);
-        m.setAvailablePoints(0);
-        m.setExpiredPoints(0);
-        return m;
     }
 }

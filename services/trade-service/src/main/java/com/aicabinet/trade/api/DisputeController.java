@@ -60,6 +60,69 @@ public class DisputeController {
         return ApiResponse.ok(disputeService.claimTicket(operatorId, ticketId));
     }
 
+    public record BatchDisputeRequest(java.util.List<String> ticketIds) {}
+
+    public record BatchItemResult(String id, boolean ok, String message) {}
+
+    private static java.util.List<String> normalizeBatchIds(java.util.List<String> ids) {
+        if (ids == null || ids.isEmpty()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "请选择要批量处理的工单");
+        }
+        java.util.List<String> out = new java.util.ArrayList<>(new java.util.LinkedHashSet<>(
+                ids.stream().filter(id -> id != null && !id.isBlank()).map(String::trim).toList()));
+        if (out.isEmpty() || out.size() > 100) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST,
+                    out.isEmpty() ? "请选择要批量处理的工单" : "单次批量最多 100 条");
+        }
+        return out;
+    }
+
+    /**
+     * 批量领取（B4）：只领取不结案、不动钱；逐条走单条 claim（权限/数据范围/状态机
+     * 与单条完全一致），失败逐条回原因不连坐。重复领取幂等（同人重复领取不报错）。
+     */
+    @RequiresPermissions("ops:dispute:resolve")
+    @PostMapping("/batch-claim")
+    public ApiResponse<java.util.List<BatchItemResult>> batchClaim(
+            HttpServletRequest request, @RequestBody BatchDisputeRequest body) {
+        Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        java.util.List<BatchItemResult> results = new java.util.ArrayList<>();
+        for (String ticketId : normalizeBatchIds(body == null ? null : body.ticketIds())) {
+            try {
+                disputeService.claimTicket(operatorId, ticketId);
+                results.add(new BatchItemResult(ticketId, true, "已领取"));
+            } catch (org.springframework.web.server.ResponseStatusException e) {
+                results.add(new BatchItemResult(ticketId, false,
+                        e.getReason() == null ? "领取失败" : e.getReason()));
+            }
+        }
+        return ApiResponse.ok(results);
+    }
+
+    /**
+     * 批量归档（B4）：争议侧即批量关闭——仅已解决工单可关（单条 close 内校验，
+     * 未解决逐条拒绝），关闭不动钱。已关闭重复关闭逐条回原因。
+     */
+    @RequiresPermissions("ops:dispute:resolve")
+    @PostMapping("/batch-close")
+    public ApiResponse<java.util.List<BatchItemResult>> batchClose(
+            HttpServletRequest request, @RequestBody BatchDisputeRequest body) {
+        Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        java.util.List<BatchItemResult> results = new java.util.ArrayList<>();
+        for (String ticketId : normalizeBatchIds(body == null ? null : body.ticketIds())) {
+            try {
+                disputeService.closeTicket(operatorId, ticketId, null);
+                results.add(new BatchItemResult(ticketId, true, "已归档（关闭）"));
+            } catch (org.springframework.web.server.ResponseStatusException e) {
+                results.add(new BatchItemResult(ticketId, false,
+                        e.getReason() == null ? "归档失败" : e.getReason()));
+            }
+        }
+        return ApiResponse.ok(results);
+    }
+
     @RequiresPermissions("ops:dispute:resolve")
     @PostMapping("/{ticketId}/resolve")
     public ApiResponse<ResolveDisputeResultDto> resolve(

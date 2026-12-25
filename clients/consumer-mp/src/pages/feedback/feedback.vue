@@ -6,9 +6,22 @@
     <app-underline-tabs layout="equal" :items="tabItems" :value="tab" @change="onTabChange" />
     <view class="page-body">
       <view v-if="tab === 'submit'">
+        <!-- 标题去重：顶栏已有「意见反馈」，hero 只留说明 -->
         <view class="hero">
-          <text class="hero-title">意见反馈</text>
-          <text class="hero-sub">投诉、建议或表扬，我们都会认真查看</text>
+          <text class="hero-sub">投诉、建议或表扬，我们都会认真查看，回复会同步到「我的反馈」</text>
+          <!-- 客服电话/工作时间只认配置下发，无配置不渲染号码（支付宝端以本页反馈为出路） -->
+          <view
+            v-if="servicePhone"
+            class="hero-support"
+            role="button"
+            aria-label="拨打客服电话"
+            @click="callSupport"
+          >
+            <text class="app-link-chevron">
+              急需帮助可拨打客服电话 {{ servicePhone }}
+              <text v-if="serviceHours">（{{ serviceHours }}）</text>
+            </text>
+          </view>
         </view>
 
         <view class="card">
@@ -93,6 +106,7 @@
           <view v-for="item in history" :key="item.feedbackId" class="card history-card">
             <view class="history-head">
               <text class="history-type">{{ typeLabel(item.feedbackType) }}</text>
+              <text v-if="isUnread(item)" class="unread-badge">未读回复</text>
               <text class="history-status" :class="statusClass(item.status)">{{
                 statusLabel(item.status)
               }}</text>
@@ -100,10 +114,30 @@
             <text class="history-content">{{ item.content }}</text>
             <text v-if="item.deviceId" class="history-device">柜机 {{ item.deviceId }}</text>
             <text class="history-time">{{ formatTime(item.createdAt) }}</text>
-            <view v-if="item.reply" class="reply-box">
-              <text class="reply-label">运营回复</text>
-              <text class="reply-body">{{ item.reply }}</text>
-              <text v-if="item.handledAt" class="reply-time">{{ formatTime(item.handledAt) }}</text>
+            <!-- 第六轮售后：回复追加式消息串（旧单条 reply 由归一化合成一条） -->
+            <view v-if="feedbackMessages(item).length" class="reply-thread">
+              <view
+                v-for="msg in feedbackMessages(item)"
+                :key="msg.key"
+                class="reply-box"
+                :class="'reply-box--' + msg.kind"
+              >
+                <view class="reply-head">
+                  <text class="reply-label">{{ msg.senderLabel }}</text>
+                  <text v-if="msg.unread" class="unread-badge">未读</text>
+                </view>
+                <text class="reply-body">{{ msg.content }}</text>
+                <text v-if="msg.createdAt" class="reply-time">{{ formatTime(msg.createdAt) }}</text>
+              </view>
+            </view>
+            <!-- 已回复/已处理后满意度评价，一次提交后只读 -->
+            <view v-if="canRateItem(item)" class="rating-wrap">
+              <satisfaction-rating
+                :submitted-rating="existingRating(item)?.rating || 0"
+                :submitted-comment="existingRating(item)?.comment || ''"
+                :submitting="ratingSubmittingId === feedbackKey(item)"
+                @submit="submitRating(item, $event)"
+              />
             </view>
           </view>
         </view>
@@ -114,7 +148,7 @@
 
 <script setup lang="ts">
 import { onLoad, onShow } from '@dcloudio/uni-app';
-import { showError, showSuccess } from '@/utils/notify';
+import { showError, showLongError, showSuccess } from '@/utils/notify';
 import { ref, computed } from 'vue';
 import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
 import { consumerApi, ensureConsumerAuth } from '@/utils/consumer-api';
@@ -122,14 +156,35 @@ import { eventInputValue, readDomFieldValue, readDomTextarea } from '@/utils/for
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 import type { UserFeedbackDto } from '@aicabinet/shared-types';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
-import { safeScanCodeWithReason, scanCodeErrorMessage } from '@aicabinet/shared-uni/safe-uni-call';
+import {
+  safeMakePhoneCall,
+  safeScanCodeWithReason,
+  scanCodeErrorMessage
+} from '@aicabinet/shared-uni/safe-uni-call';
+import SatisfactionRating from '@/components/satisfaction-rating.vue';
+import { loadConsumerFlags } from '@/utils/feature-flags';
+import {
+  canRateFeedback,
+  extractSatisfactionRating,
+  extractSupportMessages,
+  feedbackUnreadState,
+  supportContactFromConfig,
+  type SatisfactionRating as SatisfactionRatingValue
+} from '@/utils/support-service';
 import { parseCabinetScan } from '@aicabinet/shared-uni/qrcode';
 
 const tab = ref<'submit' | 'mine'>('submit');
-const tabItems = [
+const unreadIds = ref<Record<string, boolean>>({});
+const unreadCount = computed(() => Object.values(unreadIds.value).filter(Boolean).length);
+const tabItems = computed(() => [
   { key: 'submit', label: '提交反馈' },
-  { key: 'mine', label: '我的反馈' }
-];
+  { key: 'mine', label: unreadCount.value ? `我的反馈（${unreadCount.value}条未读）` : '我的反馈' }
+]);
+const servicePhone = ref('');
+const servicePhoneDial = ref('');
+const serviceHours = ref('');
+const ratingSubmittingId = ref('');
+const localRatings = ref<Record<string, SatisfactionRatingValue>>({});
 const feedbackType = ref('SUGGESTION');
 const content = ref('');
 const contactInfo = ref('');
@@ -163,8 +218,66 @@ onLoad((opts) => {
 });
 
 onShow(() => {
+  void loadSupportContact();
   if (tab.value === 'mine') void loadHistory();
 });
+
+async function loadSupportContact() {
+  try {
+    const contact = supportContactFromConfig(await loadConsumerFlags());
+    servicePhone.value = contact.phone;
+    servicePhoneDial.value = contact.dial;
+    serviceHours.value = contact.hours;
+  } catch {
+    /* 无配置不渲染号码，反馈页本身即出路 */
+  }
+}
+
+function callSupport() {
+  if (!servicePhone.value) return;
+  if (!safeMakePhoneCall(servicePhoneDial.value || servicePhone.value)) {
+    showError(`请拨打 ${servicePhone.value}`);
+  }
+}
+
+function feedbackKey(item: UserFeedbackDto): string {
+  const raw = item as unknown as Record<string, unknown>;
+  return String(raw.feedbackId ?? raw.id ?? '');
+}
+
+function feedbackMessages(item: UserFeedbackDto) {
+  return extractSupportMessages(item);
+}
+
+function canRateItem(item: UserFeedbackDto): boolean {
+  return canRateFeedback(item);
+}
+
+function existingRating(item: UserFeedbackDto) {
+  return localRatings.value[feedbackKey(item)] || extractSatisfactionRating(item);
+}
+
+function isUnread(item: UserFeedbackDto): boolean {
+  return !!unreadIds.value[feedbackKey(item)];
+}
+
+async function submitRating(item: UserFeedbackDto, payload: { rating: number; comment: string }) {
+  const id = feedbackKey(item);
+  if (!id || ratingSubmittingId.value || existingRating(item)) return;
+  ratingSubmittingId.value = id;
+  try {
+    await consumerApi.rateFeedback(id, {
+      rating: payload.rating,
+      comment: payload.comment || undefined
+    });
+    localRatings.value = { ...localRatings.value, [id]: payload };
+    showSuccess('评价已提交');
+  } catch (e) {
+    showLongError(e, '评价提交失败，请稍后重试');
+  } finally {
+    ratingSubmittingId.value = '';
+  }
+}
 
 function typeLabel(t?: string) {
   return displayLabel('feedback_type', t, '反馈');
@@ -207,6 +320,36 @@ function onTabChange(key: string) {
  */
 let historySeq = 0;
 
+/**
+ * 未读标记：本次列表先按后端 unread / 本地已读时间亮徽标，随后把最新回复时间
+ * 落本地已读——下次进入不再亮，除非又有新回复（后端暂无已读上报口时的收口）。
+ */
+function markUnreadReplies(list: UserFeedbackDto[]) {
+  const storageKey = 'feedback_reply_seen_v1';
+  let seen: Record<string, string> = {};
+  try {
+    const raw = uni.getStorageSync(storageKey);
+    if (raw && typeof raw === 'object') seen = raw as Record<string, string>;
+    else if (typeof raw === 'string' && raw) seen = JSON.parse(raw) as Record<string, string>;
+  } catch {
+    seen = {};
+  }
+  const nextUnread: Record<string, boolean> = {};
+  for (const item of list) {
+    const id = feedbackKey(item);
+    if (!id) continue;
+    const state = feedbackUnreadState(item, seen[id] || '');
+    nextUnread[id] = state.unread;
+    if (state.latestReplyAt) seen[id] = state.latestReplyAt;
+  }
+  unreadIds.value = nextUnread;
+  try {
+    uni.setStorageSync(storageKey, seen);
+  } catch {
+    /* 本地已读落盘失败只影响徽标，不阻断列表 */
+  }
+}
+
 async function loadHistory() {
   const seq = ++historySeq;
   historyLoading.value = true;
@@ -224,6 +367,7 @@ async function loadHistory() {
     const list = (await consumerApi.listMyFeedback()) || [];
     if (seq !== historySeq) return;
     history.value = list;
+    markUnreadReplies(list);
   } catch (e) {
     if (seq !== historySeq) return;
     history.value = [];
@@ -532,5 +676,51 @@ async function onSubmit() {
   margin-top: var(--gap-xs);
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
+}
+.hero-support {
+  display: flex;
+  align-items: center;
+  min-height: 88rpx;
+  min-width: 88rpx;
+  font-size: var(--font-size-body);
+  color: var(--color-link);
+}
+.unread-badge {
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+  color: var(--white);
+  background: var(--color-danger);
+  padding: 4rpx 12rpx;
+  border-radius: var(--radius-pill);
+}
+.reply-thread {
+  display: flex;
+  flex-direction: column;
+}
+.reply-head {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: var(--gap-xs);
+}
+.reply-head .reply-label {
+  margin-bottom: 0;
+}
+.reply-box--merchant {
+  background: var(--warning-soft);
+}
+.reply-box--merchant .reply-label {
+  color: var(--warning);
+}
+.reply-box--mine {
+  background: var(--page-bg);
+}
+.reply-box--mine .reply-label {
+  color: var(--text-muted);
+}
+.rating-wrap {
+  margin-top: var(--gap-sm);
+  padding-top: var(--gap-sm);
+  border-top: 1rpx solid var(--color-border-subtle);
 }
 </style>

@@ -1,5 +1,6 @@
 package com.aicabinet.jiangyi.oss;
 
+import com.aicabinet.common.http.OutboundHttp;
 import com.aicabinet.jiangyi.config.OssStsProperties;
 import com.aliyuncs.CommonRequest;
 import com.aliyuncs.CommonResponse;
@@ -20,6 +21,14 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.net.URI;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.time.Instant;
@@ -171,6 +180,95 @@ public class OssStsService {
         } catch (Exception e) {
             log.error("jiangyi sts read session parse failed: {}", e.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * 删除本桶单个对象（V611 录像 90 天到期删除；trade 不持 OSS 凭据，经内部面调用）。
+     *
+     * <p>与读路径同构：AssumeRole + inline Policy 收窄到「仅 {@code oss:DeleteObject}、
+     * 仅这一个对象」，会话凭证即使泄露也删不了别的录像。对象不存在（404）视为已删除
+     * （幂等，支撑 trade 侧「对象删成功但 DB 删失败后重试」）。
+     * 未配置 / key 越界 / STS 或 OSS 调用失败一律 false，调用方保留 DB 行下轮重试。</p>
+     *
+     * <p>⚠️ 前置条件：RAM 角色本身须被授予 oss:DeleteObject（inline Policy 只能收窄不能扩权）；
+     * 未授权时本方法恒 false、trade 侧异常卡告警，不会误删或假装删成功。</p>
+     */
+    public boolean deleteObject(String objectKey) {
+        if (!properties.isConfigured()) {
+            log.warn("jiangyi oss sts not configured, reject delete");
+            return false;
+        }
+        String key = normalizeObjectKey(objectKey);
+        if (key == null) {
+            log.warn("jiangyi oss delete rejected: key out of scope or invalid");
+            return false;
+        }
+        String policy = deletePolicyJson(properties.getBucket(), key);
+        String body = callSts(properties.getRoleArn(), sessionName("delete"),
+                sessionSeconds(), policy);
+        if (body == null) {
+            return false;
+        }
+        try {
+            JsonNode cred = MAPPER.readTree(body).path("Credentials");
+            String ak = cred.path("AccessKeyId").asText(null);
+            String sk = cred.path("AccessKeySecret").asText(null);
+            String token = cred.path("SecurityToken").asText(null);
+            if (ak == null || sk == null || token == null) {
+                log.error("jiangyi sts delete session missing credentials");
+                return false;
+            }
+            int status = callOssDelete(properties.getBucket(), properties.getRegion(), key, ak, sk, token);
+            if (status == 200 || status == 204 || status == 404) {
+                return true;
+            }
+            log.warn("jiangyi oss delete failed key={} status={}", key, status);
+            return false;
+        } catch (Exception e) {
+            log.error("jiangyi oss delete failed key={}: {}", key, e.getMessage());
+            return false;
+        }
+    }
+
+    /** inline Policy：会话只许 DeleteObject 这一个对象（与 readPolicyJson 同口径）。 */
+    static String deletePolicyJson(String bucket, String objectKey) {
+        return policyJson("oss:DeleteObject", "acs:oss:*:*:" + bucket + "/" + objectKey);
+    }
+
+    /**
+     * 真正的 OSS DELETE HTTP 调用（包级可见可覆写，单测不出网）。
+     * V1 头签名：{@code DELETE\n\n\n{Date}\nx-oss-security-token:{token}\n/{bucket}/{key}}。
+     *
+     * @return HTTP 状态码；网络异常返回 -1
+     */
+    int callOssDelete(String bucket, String region, String key,
+                      String accessKeyId, String accessKeySecret, String securityToken) {
+        try {
+            String date = DateTimeFormatter.RFC_1123_DATE_TIME.withLocale(Locale.US)
+                    .format(ZonedDateTime.now(ZoneOffset.UTC));
+            String stringToSign = "DELETE\n\n\n" + date
+                    + "\nx-oss-security-token:" + securityToken
+                    + "\n/" + bucket + "/" + key;
+            String authorization = "OSS " + accessKeyId + ":"
+                    + hmacSha1Base64(accessKeySecret, stringToSign);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create("https://" + bucket + ".oss-" + region + ".aliyuncs.com/"
+                            + encodePath(key)))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Date", date)
+                    .header("x-oss-security-token", securityToken)
+                    .header("Authorization", authorization)
+                    .DELETE()
+                    .build();
+            HttpResponse<Void> response = OutboundHttp
+                    .jdk(OutboundHttp.CONNECT_PUBLIC_MS)
+                    .build()
+                    .send(request, HttpResponse.BodyHandlers.discarding());
+            return response.statusCode();
+        } catch (Exception e) {
+            log.error("jiangyi oss delete http call failed: {}", e.getMessage());
+            return -1;
         }
     }
 

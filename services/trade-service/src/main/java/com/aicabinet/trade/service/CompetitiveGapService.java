@@ -729,21 +729,46 @@ public class CompetitiveGapService {
     }
 
     public String salesReportCsv(List<SalesReportRowDto> rows) {
+        // 第六轮路C 对账中文化：中文表头、金额元+分并存、合计行。柜维 dimLabel 已是柜名、
+        // dimKey 为柜机编号，两列并存勾稽；净额口径同 MetricsDictionary（退款已冲减）。
         StringBuilder sb = new StringBuilder(
-                "dimKey,dimLabel,orderCount,qty,revenueCents,cogsCents,marginCents,refundedCents,refundOrderCount,netRevenueCents\n");
-        for (SalesReportRowDto r : rows) {
+                "编号,名称,订单数,销售件数,销售额(元),销售额(分),商品成本(元),商品成本(分),毛利(元),毛利(分),退款(元),退款(分),退款订单数,营收净额(元),营收净额(分)\n");
+        long orders = 0, qty = 0, revenue = 0, cogs = 0, margin = 0, refunded = 0, refundOrders = 0, net = 0;
+        for (SalesReportRowDto r : rows == null ? List.<SalesReportRowDto>of() : rows) {
+            orders += r.orderCount();
+            qty += r.qty();
+            revenue += r.revenueCents();
+            cogs += r.cogsCents();
+            margin += r.marginCents();
+            refunded += r.refundedCents();
+            refundOrders += r.refundOrderCount();
+            net += r.netRevenueCents();
             sb.append(csv(r.dimKey())).append(',')
                     .append(csv(r.dimLabel())).append(',')
                     .append(r.orderCount()).append(',')
-                    .append(r.qty()).append(',')
-                    .append(r.revenueCents()).append(',')
-                    .append(r.cogsCents()).append(',')
-                    .append(r.marginCents()).append(',')
-                    .append(r.refundedCents()).append(',')
-                    .append(r.refundOrderCount()).append(',')
-                    .append(r.netRevenueCents()).append('\n');
+                    .append(r.qty());
+            appendYuanCents(sb, r.revenueCents());
+            appendYuanCents(sb, r.cogsCents());
+            appendYuanCents(sb, r.marginCents());
+            appendYuanCents(sb, r.refundedCents());
+            sb.append(',').append(r.refundOrderCount());
+            appendYuanCents(sb, r.netRevenueCents());
+            sb.append('\n');
         }
+        sb.append("合计,,").append(orders).append(',').append(qty);
+        appendYuanCents(sb, revenue);
+        appendYuanCents(sb, cogs);
+        appendYuanCents(sb, margin);
+        appendYuanCents(sb, refunded);
+        sb.append(',').append(refundOrders);
+        appendYuanCents(sb, net);
+        sb.append('\n');
         return sb.toString();
+    }
+
+    private static void appendYuanCents(StringBuilder sb, long cents) {
+        sb.append(',').append(com.aicabinet.trade.service.support.ReconciliationCsv.yuan(cents))
+                .append(',').append(cents);
     }
 
     private static String csv(String v) {

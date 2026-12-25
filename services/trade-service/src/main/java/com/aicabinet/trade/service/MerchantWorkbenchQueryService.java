@@ -74,6 +74,7 @@ public class MerchantWorkbenchQueryService {
     private final PullOffTaskMapper pullOffTaskRepository;
     private final ReplenishmentTaskMapper replenishmentTaskRepository;
     private final SkuCatalogMapper skuCatalogRepository;
+    private final MerchantSlowMoverService slowMoverService;
 
     public MerchantWorkbenchQueryService(PermissionService permissionService,
                                          MerchantPortalGuard merchantPortalGuard,
@@ -86,7 +87,8 @@ public class MerchantWorkbenchQueryService {
                                          DeviceSkuInventoryMapper inventoryRepository,
                                          PullOffTaskMapper pullOffTaskRepository,
                                          ReplenishmentTaskMapper replenishmentTaskRepository,
-                                         SkuCatalogMapper skuCatalogRepository) {
+                                         SkuCatalogMapper skuCatalogRepository,
+                                         MerchantSlowMoverService slowMoverService) {
         this.permissionService = permissionService;
         this.merchantPortalGuard = merchantPortalGuard;
         this.merchantFeaturePackService = merchantFeaturePackService;
@@ -99,6 +101,7 @@ public class MerchantWorkbenchQueryService {
         this.pullOffTaskRepository = pullOffTaskRepository;
         this.replenishmentTaskRepository = replenishmentTaskRepository;
         this.skuCatalogRepository = skuCatalogRepository;
+        this.slowMoverService = slowMoverService;
     }
 
     public MerchantDashboardStatsDto getStats(Long userId) {
@@ -236,6 +239,7 @@ public class MerchantWorkbenchQueryService {
         long lowStock = appendLowStockItems(items, deviceIds);
         long expiry = appendExpiryItems(items, deviceIds);
         appendReplenishmentItems(items, deviceIds);
+        appendSlowMoverItems(items, deviceIds);
 
         long pendingSplits = merchantIds == null ? 0
                 : splitRepository.countByMerchantIdInAndStatusIn(merchantIds, PENDING_SPLIT_STATUSES);
@@ -370,6 +374,35 @@ public class MerchantWorkbenchQueryService {
                         task.getDeviceId(), null, null, task.getSkuId(),
                         task.getTaskId(), task.getCreatedAt(), null)));
         return expiry;
+    }
+
+    /**
+     * 滞销待办（第六轮路A）：柜×SKU 覆盖天数超阈 / 覆盖超剩余保质期。
+     * 条目进 actionItems（type=SLOW_MOVER），订阅推送按条目计数（同 REPLENISHMENT 范式）。
+     */
+    private void appendSlowMoverItems(List<OpsActionItemDto> items, Set<String> deviceIds) {
+        List<DeviceInfo> allDevices = deviceIds != null ? null
+                : deviceRepository.findAllOrderByDeviceIdAsc();
+        Set<String> scopeIds = deviceIds != null ? deviceIds
+                : allDevices == null ? Set.of()
+                : allDevices.stream()
+                        .map(DeviceInfo::getDeviceId)
+                        .collect(Collectors.toSet());
+        if (scopeIds.isEmpty()) {
+            return;
+        }
+        List<MerchantSlowMoverService.SlowMoverItem> slow = slowMoverService.slowMovers(scopeIds);
+        if (slow == null) {
+            return;
+        }
+        for (MerchantSlowMoverService.SlowMoverItem item : slow) {
+            boolean expiryRisk = MerchantSlowMoverService.LEVEL_EXPIRY_RISK.equals(item.level());
+            items.add(new OpsActionItemDto(
+                    "SLOW_MOVER", expiryRisk ? "HIGH" : MEDIUM,
+                    expiryRisk ? "滞销效期风险" : "滞销压仓",
+                    item.skuName() + " · " + item.detail(),
+                    item.deviceId(), null, null, item.skuId(), null, null, null));
+        }
     }
 
     private void appendReplenishmentItems(List<OpsActionItemDto> items, Set<String> deviceIds) {

@@ -1,6 +1,7 @@
 <template>
   <view class="page page-root page-fill" :style="alipayRootStyle">
     <app-nav-bar title="热门活动" />
+    <offline-pill />
     <view class="page-scroll">
       <view class="page-body">
         <!-- 单图时指示点无意义（2026-12-05 UI 审查）：≥2 张横幅才显示指示点 -->
@@ -123,7 +124,14 @@ const alipayRootSys = uni.getSystemInfoSync();
 alipayRootStyle.value = `height:${alipayRootSys.windowHeight}px`;
 // #endif
 import { showError, showSuccess, showLongError } from '@/utils/notify';
-import { onShareAppMessage, onShareTimeline, onLoad, onShow } from '@dcloudio/uni-app';
+import {
+  onShareAppMessage,
+  onShareTimeline,
+  onLoad,
+  onShow,
+  onPullDownRefresh
+} from '@dcloudio/uni-app';
+import OfflinePill from '@/components/offline-pill.vue';
 import {
   consumerApi,
   isConsumerLoggedIn,
@@ -148,8 +156,8 @@ const SHARE_PATH = '/pages/marketing/index';
 
 const banners = ref<MarketingBannerDto[]>([]);
 
-// F-12：支付宝小程序不支持微信分享生命周期，按平台裁剪，避免微信分享卡逻辑进支付宝包。
-// #ifndef MP-ALIPAY
+// onShareAppMessage 微信/支付宝双端恢复（支付宝端同样支持好友分享卡片，活动图保留）；
+// 朋友圈 onShareTimeline 为微信专属，单独条件编译隔离。
 /** 分享卡带图：优先取广告横幅图，兜底品牌静态分享图（官方卡片规范 5:4） */
 onShareAppMessage(() => ({
   title: SHARE_TITLE,
@@ -158,6 +166,7 @@ onShareAppMessage(() => ({
     thumbUrl(banners.value.find((b) => !!b.imageUrl)?.imageUrl, 400) || '/static/share-card.jpg'
 }));
 // 朋友圈分享只认 query（不认 path）；邀请归因已下线，这里不再拼参数
+// #ifdef MP-WEIXIN
 onShareTimeline(() => ({ title: SHARE_TITLE }));
 // #endif
 
@@ -205,6 +214,8 @@ const couponEntrySub = computed(() =>
 let loadSeq = 0;
 
 onShow(() => load());
+
+onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
 
 async function load() {
   const seq = ++loadSeq;
@@ -299,15 +310,16 @@ async function onCampaignClick(c: MarketingCampaignDto) {
     } catch {
       /* keep previous count */
     }
-    setTimeout(() => openPath(c.ctaPath || '/pages/coupons/coupons'), 400);
+    // A10 快赢（2026-12-24）：领券成功留在当前页提示，不强制跳券包；
+    // 按钮已变「查看券包」，想看的人自己点。
   } catch (e) {
     const msg = e instanceof Error ? e.message : '领取失败';
     showError(msg);
     if (String(msg).includes('已领取')) {
+      // A10：已领取同样不强制跳券包，留在当前页（按钮变「查看券包」供自愿点）
       c.claimed = true;
       c.claimable = false;
       c.ctaLabel = '查看券包';
-      openPath(c.ctaPath || '/pages/coupons/coupons');
     }
   } finally {
     claimingId.value = null;

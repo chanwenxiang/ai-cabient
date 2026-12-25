@@ -14,6 +14,7 @@ import {
   deviceStatusLabel,
   isAdoptableSession,
   isCabinetIdInvalid,
+  isCabinetSoldOut,
   isEndedSessionReplayConflict,
   isNetworkishErrorMessage,
   isTerminalSessionState,
@@ -185,5 +186,14 @@ describe('landing-session · C5/C5b/C5c', () => {
     expect(isEndedSessionReplayConflict(new Error('会话已结束'))).toBe(false);
     expect(isEndedSessionReplayConflict(null)).toBe(false);
     expect(isEndedSessionReplayConflict('会话已结束')).toBe(false);
+  });
+
+  it('isCabinetSoldOut：空清单/全零库存才售空，未知库存不误拦', () => {
+    expect(isCabinetSoldOut([])).toBe(true);
+    expect(isCabinetSoldOut([{ quantity: 0 }, { quantity: 0 }])).toBe(true);
+    expect(isCabinetSoldOut([{ quantity: 0 }, { quantity: 2 }])).toBe(false);
+    expect(isCabinetSoldOut([{ quantity: undefined }])).toBe(false);
+    expect(isCabinetSoldOut(null)).toBe(false);
+    expect(isCabinetSoldOut(undefined)).toBe(false);
   });
 });

@@ -372,3 +372,61 @@
   min-width: 88rpx;
   min-height: 88rpx;
 }
+
+/* 第四轮 B12 队列模式 + 回复模板 */
+.queue-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  margin-bottom: var(--gap-sm);
+  padding: var(--gap-sm) 20rpx;
+  border-radius: var(--radius-control);
+  background: var(--card-bg);
+}
+.queue-label {
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.queue-switch {
+  min-width: 88rpx;
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--page-bg);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+.queue-switch.on {
+  background: var(--brand);
+  color: var(--white);
+}
+.queue-progress {
+  display: block;
+  margin-top: var(--gap-sm);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+.reply-templates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-xs);
+  margin-top: var(--gap-sm);
+}
+.reply-template-chip {
+  min-width: 88rpx;
+
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 20rpx;
+  border-radius: var(--radius-pill);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}

@@ -17,6 +17,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -76,7 +77,9 @@ class AdminDeviceOpsServiceLockMessageTest {
         DeviceInfo staleUnlocked = device(false);
         when(deviceRepository.findById(DEVICE_ID)).thenReturn(Optional.of(staleUnlocked));
         // applySalesLock updates DB via its own reload; does not mutate the caller-held entity
-        when(salesLockService.applySalesLock(eq(OPERATOR_ID), eq(staleUnlocked), eq(true), anyString(), eq(true)))
+        // 批次B 锁机原因代码/恢复时刻入参 + 内部 reload：不再绑定调用方持有的旧实体
+        when(salesLockService.applySalesLock(eq(OPERATOR_ID), any(DeviceInfo.class), eq(true),
+                anyString(), eq(true), any(), any()))
                 .thenReturn("CMD-LOCK");
 
         DeviceOpsCommandResultDto result = service.execute(
@@ -92,7 +95,8 @@ class AdminDeviceOpsServiceLockMessageTest {
     void unlockCommand_messageReflectsUnlockEvenWhenCallerDeviceObjectStale() {
         DeviceInfo staleLocked = device(true);
         when(deviceRepository.findById(DEVICE_ID)).thenReturn(Optional.of(staleLocked));
-        when(salesLockService.applySalesLock(eq(OPERATOR_ID), eq(staleLocked), eq(false), anyString(), eq(true)))
+        when(salesLockService.applySalesLock(eq(OPERATOR_ID), any(DeviceInfo.class), eq(false),
+                anyString(), eq(true), any(), any()))
                 .thenReturn("CMD-UNLOCK");
 
         DeviceOpsCommandResultDto result = service.execute(

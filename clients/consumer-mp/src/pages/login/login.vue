@@ -36,8 +36,9 @@
           未同步同意隐私协议的用户点此按钮即弹「勾选隐私协议 + 授权手机号」耦合窗，一次点击同时
           完成两件事；已同步用户行为不变。无需 bindagreeprivacyauthorization 额外处理。
         -->
+        <!-- 微信专属 open-type 条件编译隔离：不得进支付宝 axml（运行时 v-if 裁不掉属性） -->
+        <!-- #ifdef MP-WEIXIN -->
         <button
-          v-if="isMpWeixin"
           class="btn-wx btn-wx--native"
           :class="{ disabled: loading }"
           data-testid="login-wx"
@@ -47,8 +48,9 @@
         >
           {{ loading && wxMode ? '授权中…' : wxBtnLabel }}
         </button>
+        <!-- #endif -->
+        <!-- #ifndef MP-WEIXIN -->
         <view
-          v-else
           class="btn-wx"
           role="button"
           data-testid="login-wx"
@@ -57,6 +59,7 @@
         >
           {{ loading && wxMode ? '授权中…' : wxBtnLabel }}
         </view>
+        <!-- #endif -->
 
         <view class="divider" role="separator" aria-hidden="true">
           <view class="divider-line" />
@@ -165,7 +168,9 @@
             把短信登录的「图形验证码+短信验证码」错渲染进密码表单（真机截图实锤）。
           -->
           <template v-else-if="mode === 'sms'">
-            <view class="field field-auth">
+            <!-- A5：短信发码不再无条件强制图形验证码；登录失败累计达阈值
+                 （后端同口径 2 次）或后端明确要求后才出现，防刷靠发码频控兜底。 -->
+            <view v-if="smsCaptchaRequired" class="field field-auth">
               <text class="field-label">图形验证码</text>
               <view class="row">
                 <input
@@ -305,7 +310,7 @@ const showPhoneForm = ref(false);
 // #ifdef H5
 showPhoneForm.value = true;
 // #endif
-/** 编译期平台判定：支付宝端授权通道与按钮文案不同（与 isMpWeixin 同口径）。 */
+/** 编译期平台判定：支付宝端授权通道与按钮文案不同。 */
 let isMpAlipay = false;
 // #ifdef MP-ALIPAY
 isMpAlipay = true;
@@ -340,6 +345,11 @@ const captchaImage = ref('');
 const captchaCode = ref('');
 // P2：连续登录失败后后端要求图形验证码（拦撞库）
 const captchaRequired = ref(false);
+// A5：短信模式图形验证码同样失败后才要求（阈值与后端 CAPTCHA_AFTER_FAILURES=2 对齐；
+// 后端按手机号跨端累计，本机计数只是提前展示，后端要求时由发码错误兜底点亮）
+const smsCaptchaRequired = ref(false);
+const smsLoginFailures = ref(0);
+const SMS_CAPTCHA_AFTER_FAILURES = 2;
 const captchaLoading = ref(false);
 const loading = ref(false);
 const sendingCode = ref(false);
@@ -372,7 +382,8 @@ async function loadCaptcha() {
 watch(
   () =>
     showPhoneForm.value &&
-    (mode.value === 'sms' || (mode.value === 'password' && captchaRequired.value)),
+    ((mode.value === 'sms' && smsCaptchaRequired.value) ||
+      (mode.value === 'password' && captchaRequired.value)),
   (need) => {
     if (need && !captchaImage.value && !captchaLoading.value) {
       void loadCaptcha();
@@ -545,15 +556,6 @@ async function onWxLogin() {
 }
 
 /**
- * 仅微信小程序展示原生 getPhoneNumber 按钮（企业主体能力，H5/支付宝端走 v-else 视图）。
- * 与 messages.vue/help.vue 的 isMpWeixin 同口径：编译期平台判定，替代已弃用的 getSystemInfoSync().uniPlatform 运行时探测。
- */
-let isMpWeixin = false;
-// #ifdef MP-WEIXIN
-isMpWeixin = true;
-// #endif
-
-/**
  * 一键登录：getPhoneNumber 授权码 + wx.login code 一起走 /auth/wx-login（phoneCode）。
  * 🔴 用户拒绝手机号授权（detail.code 为空）⇒ 回退纯微信登录——登录本身不因拒绝绑号而失败；
  * 手机号也可后续在「我的」里走短信绑定。
@@ -601,7 +603,7 @@ async function onSendCode() {
     focusInput('phone');
     return;
   }
-  if (!captchaId.value || !captchaCode.value.trim()) {
+  if (smsCaptchaRequired.value && (!captchaId.value || !captchaCode.value.trim())) {
     err.value = '请先填写图形验证码';
     if (!captchaImage.value) void loadCaptcha();
     focusInput('captcha');
@@ -610,7 +612,11 @@ async function onSendCode() {
   sendingCode.value = true;
   err.value = '';
   try {
-    await sendSmsCode(phoneNum, captchaId.value, captchaCode.value.trim());
+    await sendSmsCode(
+      phoneNum,
+      smsCaptchaRequired.value ? captchaId.value : undefined,
+      smsCaptchaRequired.value ? captchaCode.value.trim() : undefined
+    );
     clearCodeTimer();
     codeCooldown.value = 60;
     codeTimer = setInterval(() => {
@@ -618,10 +624,20 @@ async function onSendCode() {
       if (codeCooldown.value <= 0) clearCodeTimer();
     }, 1000);
     showSuccess('验证码已发送');
-    void loadCaptcha();
+    // 图形验证码一次性消费：仅已点亮时才刷新下一张
+    if (smsCaptchaRequired.value) void loadCaptcha();
   } catch (e) {
-    err.value = e instanceof Error ? e.message : '发送失败';
-    void loadCaptcha();
+    const message = e instanceof Error ? e.message : '发送失败';
+    if (message.includes('图形验证码')) {
+      // 后端按手机号累计失败已达阈值（可能来自其他端）：点亮图形码后由用户填好重发
+      smsCaptchaRequired.value = true;
+      err.value = '失败次数较多，请填写图形验证码后重新获取';
+      void loadCaptcha();
+      focusInput('captcha');
+    } else {
+      err.value = message;
+      if (smsCaptchaRequired.value) void loadCaptcha();
+    }
   } finally {
     sendingCode.value = false;
   }
@@ -704,7 +720,16 @@ async function performPhoneLogin(phoneNum: string) {
       throw e;
     }
   } else {
-    await consumerSmsLogin(phoneNum, code.value.trim());
+    try {
+      await consumerSmsLogin(phoneNum, code.value.trim());
+    } catch (e) {
+      smsLoginFailures.value += 1;
+      if (smsLoginFailures.value >= SMS_CAPTCHA_AFTER_FAILURES && !smsCaptchaRequired.value) {
+        smsCaptchaRequired.value = true;
+        void loadCaptcha();
+      }
+      throw e;
+    }
   }
   finishLogin();
 }

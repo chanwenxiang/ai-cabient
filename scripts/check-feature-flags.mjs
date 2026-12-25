@@ -41,7 +41,8 @@ import {
   evaluateReadAnchor,
   findConsumerlessFlags,
   makeReadRe,
-  maskCommentsOnly
+  maskCommentsOnly,
+  mergeSeedSqlInto
 } from './lib/feature-flags-read.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -66,6 +67,16 @@ if (!existsSync(join(root, SEEDS_SQL_REL))) fail(`找不到默认值迁移 ${SEE
 const registry = JSON.parse(readFileSync(registryPath, 'utf8'));
 const scs = readFileSync(join(root, SCS_REL), 'utf8');
 const seedsSql = readFileSync(join(root, SEEDS_SQL_REL), 'utf8');
+// 2026-12-24：V562 之后的批次把新配置键默认值种子放在各自新迁移（V594+），不再回改 V562。
+// 种子真值源 = V562 ∪ 后续所有 V*.sql（同 tuple 字面量形态），避免新批新键 R5 假红/R1 漏登。
+const MIGRATION_DIR = join(root, 'services/trade-service/src/main/resources/db/migration');
+const postV562SeedSql = existsSync(MIGRATION_DIR)
+  ? readdirSync(MIGRATION_DIR)
+      .filter((n) => /^V(\d+)__.*\.sql$/i.test(n) && Number(/^V(\d+)/.exec(n)[1]) > 562)
+      .sort((a, b) => Number(/^V(\d+)/.exec(a)[1]) - Number(/^V(\d+)/.exec(b)[1]))
+      .map((n) => readFileSync(join(MIGRATION_DIR, n), 'utf8'))
+      .join('\n')
+  : '';
 const problems = [];
 
 // ── 共用解析（与 SystemConfigService 的实际写法对齐） ──────────────────────
@@ -277,13 +288,8 @@ for (const f of flags) {
 // 默认值种子已从 SystemConfigService.ensureDefaults() 迁到 V562 迁移（只读 GET 不再写库）；
 // 迁移里每行是 ('key', 'value', 'desc', NOW())，直接按字面量解析。
 const seeded = new Map();
-{
-  const re = /^\s*\('([a-z0-9_.]+)',\s*'([^']*)',/gm;
-  let m;
-  while ((m = re.exec(seedsSql)) !== null) {
-    seeded.set(m[1], m[2]);
-  }
-}
+mergeSeedSqlInto(seeded, seedsSql);
+mergeSeedSqlInto(seeded, postV562SeedSql);
 if (seeded.size < 40) {
   fail(`从 V562 默认值迁移只解析出 ${seeded.size} 个 seed（下限 40）—— 解析锚点可能已被重写`);
 }
@@ -441,6 +447,20 @@ if (unregisteredReads.length) {
 
 // 动态键站点：按「文件 → 表达式多重集」精确比对（刻意不用行号）
 const EXPECTED_DYNAMIC_SITES = new Map([
+  [
+    'services/trade-service/src/main/java/com/aicabinet/trade/service/CompensationPolicyService.java',
+    {
+      exprs: ['key'],
+      why: 'positive(key, fallback) 的 key 全部来自 SystemConfigService.COMPENSATION_* 常量（V606 种子，8 键均已登记在册），只做 >0 兜底'
+    }
+  ],
+  [
+    'services/trade-service/src/main/java/com/aicabinet/trade/service/AutoReplenishmentTaskService.java',
+    {
+      exprs: ['key'],
+      why: 'positiveConfig(key, fallback) 仅传 replenishment.task.soldout_due_hours / low_due_hours 两个字面量键（均已登记在册）'
+    }
+  ],
   [
     'services/trade-service/src/main/java/com/aicabinet/trade/service/NotifyChannelSwitchService.java',
     {

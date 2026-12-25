@@ -24,6 +24,11 @@ interface InvoiceRow {
   rejectReason?: string;
   createdAt?: string;
   issuedAt?: string;
+  titleType?: string;
+  promisedDeliverAt?: string;
+  deliveredAt?: string;
+  statusLabel?: string;
+  redFlushRefundCents?: number;
 }
 
 const auth = useAuthStore();
@@ -85,17 +90,23 @@ const crud = useCrudTable<InvoiceRow>({
 
 const statusOptions = [
   { value: '', label: '全部' },
-  { value: 'PENDING', label: '待开具' },
-  { value: 'ISSUED', label: '已开具' },
+  { value: 'PENDING', label: '已受理待开具' },
+  { value: 'ISSUED', label: '开具已受理交付中' },
+  { value: 'DELIVERED', label: '已交付' },
+  { value: 'RED_FLUSH_PENDING', label: '待红冲' },
   { value: 'REJECTED', label: '已驳回' }
 ];
 
 function statusLabel(s?: string) {
   switch (String(s || '').toUpperCase()) {
     case 'PENDING':
-      return '待开具';
+      return '已受理待开具';
     case 'ISSUED':
-      return '已开具';
+      return '开具已受理交付中';
+    case 'DELIVERED':
+      return '已交付';
+    case 'RED_FLUSH_PENDING':
+      return '待红冲';
     case 'REJECTED':
       return '已驳回';
     default:
@@ -103,12 +114,15 @@ function statusLabel(s?: string) {
   }
 }
 
-function statusTag(s?: string): 'success' | 'warning' | 'info' {
+function statusTag(s?: string): 'success' | 'warning' | 'info' | 'danger' {
   switch (String(s || '').toUpperCase()) {
     case 'PENDING':
-      return 'warning';
     case 'ISSUED':
+      return 'warning';
+    case 'DELIVERED':
       return 'success';
+    case 'RED_FLUSH_PENDING':
+      return 'danger';
     default:
       return 'info';
   }
@@ -121,9 +135,26 @@ function emptyHint() {
 }
 
 function rowActions(row: InvoiceRow): CrudRowAction[] {
+  if (row.status === 'ISSUED') {
+    return [
+      {
+        key: 'deliver',
+        label: '确认交付',
+        icon: CircleCheck,
+        type: 'success',
+        perm: 'ops:invoice:edit'
+      }
+    ];
+  }
   if (row.status !== 'PENDING') return [];
   return [
-    { key: 'issue', label: '开具', icon: CircleCheck, type: 'success', perm: 'ops:invoice:edit' },
+    {
+      key: 'issue',
+      label: '受理开具',
+      icon: CircleCheck,
+      type: 'success',
+      perm: 'ops:invoice:edit'
+    },
     { key: 'reject', label: '驳回', icon: CircleClose, type: 'danger', perm: 'ops:invoice:edit' }
   ];
 }
@@ -137,18 +168,36 @@ async function onRowAction(key: string, row: InvoiceRow) {
   if (key === 'issue') {
     try {
       await ElMessageBox.confirm(
-        `确认将订单 ${displayBizNo(row.orderId)} 标记为已开具？\n（仅改状态，不生成税控 PDF / 不发邮件）`,
-        '开具发票（仅状态）'
+        `确认受理订单 ${displayBizNo(row.orderId)} 的开具？\n（受理≠交付：不生成税控 PDF / 不发邮件，票面交付后另点「确认交付」）`,
+        '受理开具（仅状态）'
       );
     } catch {
       return;
     }
     try {
       await api.request(AdminEndpoints.invoiceIssue(row.invoiceId), 'POST');
-      ElMessage.success('已标记为已开具（未对接税控）');
+      ElMessage.success('开具已受理，请在承诺时限内交付');
       await crud.load();
     } catch (e) {
-      ElMessage.error(errorMessage(e, '开具发票失败'));
+      ElMessage.error(errorMessage(e, '受理开具失败'));
+    }
+    return;
+  }
+  if (key === 'deliver') {
+    try {
+      await ElMessageBox.confirm(
+        `确认订单 ${displayBizNo(row.orderId)} 的发票票面已交付用户？`,
+        '确认交付'
+      );
+    } catch {
+      return;
+    }
+    try {
+      await api.request(AdminEndpoints.invoiceDeliver(row.invoiceId), 'POST');
+      ElMessage.success('已确认交付');
+      await crud.load();
+    } catch (e) {
+      ElMessage.error(errorMessage(e, '确认交付失败'));
     }
     return;
   }
@@ -186,8 +235,8 @@ async function batchIssue() {
   }
   try {
     await ElMessageBox.confirm(
-      `确认批量标记开具 ${targets.length} 张？\n（仅改状态，不生成税控 PDF / 不发邮件）`,
-      '批量开具（仅状态）',
+      `确认批量受理开具 ${targets.length} 张？\n（受理≠交付，不生成税控 PDF / 不发邮件）`,
+      '批量受理开具（仅状态）',
       {
         type: 'warning'
       }
@@ -202,8 +251,8 @@ async function batchIssue() {
     );
     const ok = results.filter((r) => r.status === 'fulfilled').length;
     const fail = results.length - ok;
-    if (fail === 0) ElMessage.success(`已开具 ${ok} 张`);
-    else ElMessage.warning(`批量开具完成：成功 ${ok}，失败 ${fail}`);
+    if (fail === 0) ElMessage.success(`已受理开具 ${ok} 张`);
+    else ElMessage.warning(`批量受理完成：成功 ${ok}，失败 ${fail}`);
     crud.clearSelection();
     await crud.load();
   } finally {
@@ -273,7 +322,7 @@ function onStatusChange() {
           <div class="page-card-head__title">
             <span class="title"
               >开票申请<HelpTip
-                content="仅状态流转：开具=PENDING→ISSUED，不生成税控 PDF、不发邮件；商户税号在商户端维护。仅已支付/已完成/部分退款订单可申请；同一订单同时只允许一张待处理或已开具申请，驳回后可重新申请。驳回未填原因时默认记「不符合开票条件」。开票只留痕并写审计，不改动余额。"
+                content="受理语义：PENDING=已受理待开具，受理开具→ISSUED=交付处理中（不生成税控 PDF、不发邮件），票面交付后点「确认交付」→DELIVERED；承诺受理后 5 个工作日内交付，超期自动建运营异常卡。已开具后订单退款自动标记待红冲并建卡。企业抬头强制税号。仅已支付/已完成/部分退款订单可申请；同一订单同时只允许一张有效申请，驳回后可重新申请。"
                 aria-label="开票申请口径"
             /></span>
           </div>

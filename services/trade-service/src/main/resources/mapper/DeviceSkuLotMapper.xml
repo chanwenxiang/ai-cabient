@@ -10,11 +10,18 @@
     各看各的，两侧数字不一致且不报红。当前库内全为大写存量，此改动 dev 数字不变，
     防的是「第一次小写写入时静默生效」。
   -->
+  <!-- 第四轮 C8：可售量必须与 FEFO 可扣量同口径（InventoryLotService.isSellable：
+       quantity>0、非 BLOCKED/DEPLETED、expiry_date > today + block_sale_days_before_expiry）。
+       此前只看 status，过期/临界批次 status 未被扫描置 BLOCKED 时仍计可售，
+       显示有货、结算 FEFO 扣不到。sku_catalog 缺行时 block 天数按 0（与 Java 侧 sku==null 同口径）。 -->
   <select id="sumSellableQuantity" resultType="int">
     <![CDATA[
     SELECT COALESCE(SUM(l.quantity), 0) FROM device_sku_lot l
+    LEFT JOIN sku_catalog sc ON sc.sku_id = l.sku_id
     WHERE l.device_id = #{deviceId} AND l.sku_id = #{skuId}
       AND UPPER(l.status) IN ('ON_SALE', 'NEAR_EXPIRY')
+      AND l.quantity > 0
+      AND l.expiry_date > CURRENT_DATE + COALESCE(sc.block_sale_days_before_expiry, 0)
     ]]>
   </select>
 
@@ -27,8 +34,10 @@
     <![CDATA[
     SELECT l.sku_id AS c0, COALESCE(SUM(l.quantity), 0) AS c1
     FROM device_sku_lot l
+    LEFT JOIN sku_catalog sc ON sc.sku_id = l.sku_id
     WHERE l.device_id = #{deviceId}
       AND UPPER(l.status) IN ('ON_SALE', 'NEAR_EXPIRY') AND l.quantity > 0
+      AND l.expiry_date > CURRENT_DATE + COALESCE(sc.block_sale_days_before_expiry, 0)
     GROUP BY l.sku_id
     ]]>
   </select>
@@ -50,8 +59,10 @@
     LEFT JOIN device_slot s
            ON s.device_id = l.device_id
           AND UPPER(s.slot_code) = UPPER(l.slot_id)
+    LEFT JOIN sku_catalog sc ON sc.sku_id = l.sku_id
     WHERE l.device_id = #{deviceId}
       AND UPPER(l.status) IN ('ON_SALE', 'NEAR_EXPIRY') AND l.quantity > 0
+      AND l.expiry_date > CURRENT_DATE + COALESCE(sc.block_sale_days_before_expiry, 0)
       AND COALESCE(s.enabled, true) = true
     GROUP BY l.sku_id
     ]]>
@@ -67,9 +78,11 @@
     LEFT JOIN device_slot s
            ON s.device_id = l.device_id
           AND UPPER(s.slot_code) = UPPER(l.slot_id)
+    LEFT JOIN sku_catalog sc ON sc.sku_id = l.sku_id
     WHERE l.device_id IN
     <foreach collection="deviceIds" item="d" open="(" separator="," close=")">#{d}</foreach>
       AND UPPER(l.status) IN ('ON_SALE', 'NEAR_EXPIRY') AND l.quantity > 0
+      AND l.expiry_date > CURRENT_DATE + COALESCE(sc.block_sale_days_before_expiry, 0)
       AND COALESCE(s.enabled, true) = true
     GROUP BY l.device_id, l.sku_id
   </select>

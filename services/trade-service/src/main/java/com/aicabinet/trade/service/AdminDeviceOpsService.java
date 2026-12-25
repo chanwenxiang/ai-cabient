@@ -76,8 +76,9 @@ public class AdminDeviceOpsService {
 
         return switch (cmd) {
             case "OPEN_DOOR" -> remoteOpen(operatorId, device, reason);
-            case "LOCK" -> lock(operatorId, device, reason, true);
-            case "UNLOCK" -> lock(operatorId, device, reason, false);
+            case "LOCK" -> lock(operatorId, device, reason, true,
+                    request.reasonCode(), request.expectedRecoveryAt());
+            case "UNLOCK" -> lock(operatorId, device, reason, false, null, null);
             case "REBOOT" -> reboot(operatorId, device, reason);
             case "SET_TEMP" -> setTemp(operatorId, device, reason, request.targetTempC());
             // V308 端侧自检早已实现，此前缺云端触发入口（图2 对照「货柜检测」，2026-10-15 补）
@@ -182,6 +183,9 @@ public class AdminDeviceOpsService {
         if (!distributedLockService.tryLock(lockKey, 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "设备开门处理中，请稍后重试");
         }
+        // 运维开门临界区含落库+下发指令等待，可能超 60s 租约：心跳续租防锁过期双开
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                distributedLockService.startHeartbeat(lockKey, 60);
         try {
             return action.get();
         } catch (ResponseStatusException e) {
@@ -189,12 +193,13 @@ public class AdminDeviceOpsService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
+            distributedLockService.stopHeartbeat(heartbeat);
             distributedLockService.unlock(lockKey);
         }
     }
 
-    private DeviceOpsCommandResultDto lock(Long operatorId, DeviceInfo device, String reason, boolean locked) {
-        String commandId = salesLockService.applySalesLock(operatorId, device, locked, reason, true);
+    private DeviceOpsCommandResultDto lock(Long operatorId, DeviceInfo device, String reason, boolean locked, String reasonCode, java.time.Instant expectedRecoveryAt) {
+        String commandId = salesLockService.applySalesLock(operatorId, device, locked, reason, true, reasonCode, expectedRecoveryAt);
         // applySalesLock 内部 reload 写库，勿用调用方持有的旧实体判断结果
         return new DeviceOpsCommandResultDto(device.getDeviceId(), locked ? "LOCK" : "UNLOCK", commandId,
                 locked ? "已锁机，消费者无法开门" : "已解锁，恢复营业", locked);

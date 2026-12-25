@@ -3,6 +3,7 @@ import {
   matchTodoKpiCategory,
   merchantSafeTodoText,
   mergeTodoItems,
+  sortTodoItems,
   summarizeTodoItems,
   todoBadgeCount
 } from './todo-list';
@@ -442,7 +443,27 @@ describe('todoBadgeCount · 徽标 = 四卡合计 = 列表行数（R19-10 穷尽
     'PLATFORM_FUND_PAYOUT_MISSING',
     'NOTIFICATION_DEAD',
     'SWEEP_PREAUTH_RELEASE_FAILED',
-    'NOTIFICATION_NO_CARRIER'
+    'NOTIFICATION_NO_CARRIER',
+    'APPROVAL_TIMEOUT',
+    'BAD_CABINET_SUSPECT',
+    'CABINET_PNL_NEGATIVE_3M',
+    'DEVICE_EMPTY_ORDER_RATE',
+    'DEVICE_EVENT_OUTBOX_DEAD',
+    'INVENTORY_DRIFT_DEVICE',
+    'INVOICE_DELIVERY_OVERDUE',
+    'INVOICE_RED_FLUSH_PENDING',
+    'PAYSCORE_CANCEL_FAILED',
+    'PAYSCORE_RECONCILE_STUCK',
+    'PAYSCORE_REFUND_REQUIRED',
+    'POINTS_REFUND_MEMBER_ABSENT',
+    'RECOGNITION_CONTRADICTION',
+    'RECOGNITION_SKU_DRIFT',
+    'RESTOCK_TASK_OVERDUE',
+    'SETTLEMENT_ANOMALY',
+    'SUPPLIER_CREDENTIAL',
+    'TRANSFER_IN_TRANSIT_OVERDUE',
+    'WH_TRANSFER_OVERDUE',
+    'WRITE_OFF_UNDETERMINED'
   ];
   const KPI_KEYS: TodoKpiKey[] = ['dispute', 'offline', 'stock', 'expiry'];
   const rows = (types: string[]) =>
@@ -525,5 +546,35 @@ describe('merchantSafeTodoText · 商户端待办术语脱敏', () => {
   it('普通中文文案不被误改', () => {
     expect(merchantSafeTodoText('门未关好')).toBe('门未关好');
     expect(merchantSafeTodoText('')).toBe('');
+  });
+});
+
+describe('sortTodoItems 默认排序：逾期 > 截止 > 优先级', () => {
+  const item = (patch: Partial<TodoListItem>): TodoListItem => ({
+    type: 'X',
+    typeLabel: 'X',
+    title: 't',
+    detail: '',
+    ...patch
+  });
+  it('逾期最前且逾期越久越靠前，无截止靠后，同档按优先级', () => {
+    const now = new Date('2026-12-24T12:00:00+08:00').getTime();
+    const sorted = sortTodoItems(
+      [
+        item({ title: 'no-due-high', severity: 'HIGH' }),
+        item({ title: 'due-later', dueAt: '2026-12-25T12:00:00+08:00', severity: 'CRITICAL' }),
+        item({ title: 'overdue-1h', dueAt: '2026-12-24T11:00:00+08:00' }),
+        item({ title: 'overdue-1d', dueAt: '2026-12-23T12:00:00+08:00' }),
+        item({ title: 'due-soon', dueAt: '2026-12-24T13:00:00+08:00', severity: 'LOW' })
+      ],
+      now
+    );
+    expect(sorted.map((i) => i.title)).toEqual([
+      'overdue-1d',
+      'overdue-1h',
+      'due-soon',
+      'due-later',
+      'no-due-high'
+    ]);
   });
 });

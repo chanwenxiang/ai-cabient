@@ -78,7 +78,8 @@ class SettlementMemberDiscountOnceTest {
         sku.setSkuId(skuId);
         sku.setSkuName(skuId);
         when(skuCatalogRepository.findById(skuId)).thenReturn(Optional.of(sku));
-        when(skuPricingService.resolveUnitPriceCents(deviceId, sku)).thenReturn(listUnitPrice);
+        when(skuPricingService.resolveUnitPriceQuote(deviceId, sku))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(listUnitPrice, false, 0));
         when(memberService.applyMemberPriceDiscount(10001L, listUnitPrice)).thenReturn(memberUnitPrice);
         when(slotRepository.findByIdDeviceId(deviceId)).thenReturn(List.of());
     }

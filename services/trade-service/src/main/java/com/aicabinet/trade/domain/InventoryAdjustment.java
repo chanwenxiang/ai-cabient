@@ -7,10 +7,12 @@ import lombok.Getter;
 import lombok.Setter;
 
 import java.time.Instant;
+import java.time.LocalDate;
 
 /**
- * 库存盘盈调整单（V589）：盘点盘盈 / 后台正向调库先落单，审批通过后才生成盘盈凭据批次并入可售库存。
- * <p>混合模式（2026-12-23）：盘亏/减库存仍即时走 FEFO 报损，不进本表（delta 恒大于 0）。</p>
+ * 库存调整单（V589 盘盈 / V600 盘亏分级审批）：盘盈先落单审批后入可售；
+ * 盘亏超阈值（单笔成本 &gt;20000 分或同操作人单日累计 &gt;50000 分）先落单审批后才报损落账，
+ * 阈值内即时落账并写 inventory_write_off。delta 正=盘盈、负=盘亏（恒非 0）。
  */
 @TableName("inventory_adjustment")
 @Getter
@@ -46,8 +48,32 @@ public class InventoryAdjustment {
     /** 提交时快照的商品单位成本（分）。 */
     private Integer costCents;
 
-    /** 审批通过后生成的盘盈凭据批次号。 */
+    /** 盘盈审批通过后生成的凭据批次号；盘亏为指定报损批次号（可空=FEFO）。 */
     private String batchNo;
+
+    /** V600 盘亏责任方（MERCHANT/SUPPLIER/LOGISTICS/NONE/UNDETERMINED），盘亏必填，盘盈为空。 */
+    private String responsibleParty;
+
+    /** V600 盘亏原因分类（WriteOffReasonCategory），落账时写入 inventory_write_off。 */
+    private String reasonCategory;
+
+    /** V600 盘亏报损原因码（EXPIRED/DAMAGED/THEFT/OTHER），落账时写入 inventory_write_off.reason。 */
+    private String writeOffReason;
+
+    /** V600 理赔单号，落账时写入 inventory_write_off。 */
+    private String claimNo;
+
+    /** V600 索赔金额（分），落账时写入 inventory_write_off。 */
+    private Long claimAmountCents;
+
+    /** V617 C9 盘盈实物实际生产日期（盘点录入；null=未录入，审批后入 BLOCKED 待核）。 */
+    private LocalDate productionDate;
+
+    /** V617 C9 盘盈实物实际到期日期；null=未录入。禁止用 today+shelfLife 伪造新鲜效期。 */
+    private LocalDate expiryDate;
+
+    /** V617 C9 效期核实放行时刻（BLOCKED 盘盈批次核实实际效期后置位）。 */
+    private Instant expiryVerifiedAt;
 
     private Long submitterId;
 

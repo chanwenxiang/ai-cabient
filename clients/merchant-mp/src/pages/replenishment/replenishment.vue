@@ -1,6 +1,7 @@
 <template>
   <view class="page">
     <app-nav-bar title="补货任务" home-url="/pages/home/home" />
+    <OfflineBar />
     <view class="page-body">
       <view class="hero">
         <!-- 2026-11-10 重排：eyebrow「现场补货」+ title「补货任务」与导航栏标题三重重复，删标题只留数字与流程提示 -->
@@ -157,65 +158,67 @@
           <app-button :block="false" label="扫码找柜" @click="onScan" />
         </view>
       </empty-state>
-      <view
-        v-for="task in tasks"
-        :key="task.taskId"
-        class="task-card"
-        hover-class="task-card-hover"
-        role="button"
-        @click="openTask(task)"
-      >
-        <view class="task-accent" />
-        <view class="task-kicker">
-          <text>任务 {{ task.taskId }}</text>
-          <text class="task-kicker-dot">·</text>
-          <text>{{ formatTime(task.createdAt) }}</text>
-        </view>
-        <view class="task-head">
-          <view class="task-head-main">
-            <text class="device-name">{{ deviceName(task.deviceId, task.deviceName) }}</text>
-            <text class="device-code">{{ task.deviceId }}</text>
-            <text v-if="deviceAddressLine(task.deviceId)" class="task-addr">{{
-              deviceAddressLine(task.deviceId)
-            }}</text>
-          </view>
-          <text class="status" :class="(task.status || '').toLowerCase()">
-            {{ displayLabel('replenishment_task_status', task.status, '未知状态') }}
-          </text>
+      <!-- 第六轮路C 出车单：按线路编码分组，组内紧急度序（第几站即顺序） -->
+      <block v-for="section in routeSections" :key="section.routeKey">
+        <view v-if="routeSections.length > 1" class="route-head">
+          <text class="route-head-label">{{ section.routeLabel }}</text>
+          <text class="route-head-count">{{ section.tasks.length }} 站</text>
         </view>
         <view
-          v-if="
-            routeLabel(task) ||
-            task.plannedDate ||
-            task.checkInAt ||
-            task.outboundId ||
-            evidenceCountOf(task.taskId) > 0 ||
-            task.status === 'COMPLETED'
-          "
-          class="task-chips"
+          v-for="(task, taskIdx) in section.tasks"
+          :key="task.taskId"
+          class="task-card"
+          hover-class="task-card-hover"
+          role="button"
+          @click="openTask(task)"
         >
-          <text v-if="routeLabel(task)" class="task-chip">{{ routeLabel(task) }}</text>
-          <text v-if="task.plannedDate" class="task-chip"
-            >计划 {{ formatDateOnly(task.plannedDate) }}</text
-          >
-          <text v-if="task.checkInAt" class="task-chip">已签到</text>
-          <text v-if="task.outboundId" class="task-chip">领货 {{ task.outboundId }}</text>
-          <text v-if="evidenceCountOf(task.taskId) > 0" class="task-chip">
-            凭证 {{ evidenceCountOf(task.taskId) }} 张
-          </text>
-          <text v-else-if="task.status === 'COMPLETED'" class="task-chip muted">无现场照片</text>
+          <view class="task-accent" />
+          <view class="task-kicker">
+            <text>任务 {{ task.taskId }}</text>
+            <text class="task-kicker-dot">·</text>
+            <text>{{ formatTime(task.createdAt) }}</text>
+          </view>
+          <view class="task-head">
+            <view class="task-head-main">
+              <text class="device-name">{{ deviceName(task.deviceId, task.deviceName) }}</text>
+              <text class="device-code">{{ task.deviceId }}</text>
+              <text v-if="deviceAddressLine(task.deviceId)" class="task-addr">{{
+                deviceAddressLine(task.deviceId)
+              }}</text>
+            </view>
+            <text class="status" :class="(task.status || '').toLowerCase()">
+              {{ displayLabel('replenishment_task_status', task.status, '未知状态') }}
+            </text>
+          </view>
+          <view class="task-chips">
+            <text v-if="routeSections.length > 1" class="task-chip">第 {{ taskIdx + 1 }} 站</text>
+            <text class="task-chip urgency-chip" :class="'urgency-' + urgencyRankOf(task)">{{
+              urgencyOf(task)
+            }}</text>
+            <text v-if="dueTextOf(task)" class="task-chip">{{ dueTextOf(task) }}</text>
+            <text v-if="routeLabel(task)" class="task-chip">{{ routeLabel(task) }}</text>
+            <text v-if="task.plannedDate" class="task-chip"
+              >计划 {{ formatDateOnly(task.plannedDate) }}</text
+            >
+            <text v-if="task.checkInAt" class="task-chip">已签到</text>
+            <text v-if="task.outboundId" class="task-chip">领货 {{ task.outboundId }}</text>
+            <text v-if="evidenceCountOf(task.taskId) > 0" class="task-chip">
+              凭证 {{ evidenceCountOf(task.taskId) }} 张
+            </text>
+            <text v-else-if="task.status === 'COMPLETED'" class="task-chip muted">无现场照片</text>
+          </view>
+          <view v-if="displayTaskNotes(task.notes)" class="task-note">{{
+            displayTaskNotes(task.notes)
+          }}</view>
+          <view class="task-foot">
+            <text v-if="lineSummaryOf(task.taskId)" class="task-lines">{{
+              lineSummaryOf(task.taskId)
+            }}</text>
+            <view v-else class="task-lines-spacer" />
+            <view class="detail-link app-link-chevron">{{ taskActionLabel(task) }}</view>
+          </view>
         </view>
-        <view v-if="displayTaskNotes(task.notes)" class="task-note">{{
-          displayTaskNotes(task.notes)
-        }}</view>
-        <view class="task-foot">
-          <text v-if="lineSummaryOf(task.taskId)" class="task-lines">{{
-            lineSummaryOf(task.taskId)
-          }}</text>
-          <view v-else class="task-lines-spacer" />
-          <view class="detail-link app-link-chevron">{{ taskActionLabel(task) }}</view>
-        </view>
-      </view>
+      </block>
 
       <text v-if="hasMoreTasks" role="button" class="task-more" @click="loadMoreTasks">{{
         loadingMoreTasks ? '加载中…' : `加载更多历史任务（已显示 ${tasks.length}）`
@@ -280,7 +283,9 @@
             :pull-off="detailIsPullOff"
           />
           <!-- 履约过程中一次只推进一个步骤：前置未完成时不展示后续步骤内容，避免跨步操作 -->
-          <text v-if="strictSteps && step === 1" class="door-tip">第 1 步：到柜后先现场签到</text>
+          <text v-if="strictSteps && step === 1" class="door-tip"
+            >第 1 步：扫柜码自动签到，或点下方现场签到</text
+          >
           <text v-else-if="strictSteps && step === 2" class="door-tip"
             >第 2 步：{{ detailIsPullOff ? '下架' : '补货' }}开门后再核对商品</text
           >
@@ -353,7 +358,7 @@
             <app-button
               v-if="canRequest && selected?.status !== 'COMPLETED' && !selected?.checkInAt"
               data-testid="replenish-checkin"
-              :disabled="submitting || deviceCoordsMissing"
+              :disabled="submitting || deviceCoordsMissing || netOffline"
               label="现场签到"
               @click="checkIn"
             />
@@ -361,7 +366,7 @@
               v-if="canRequest && selected?.status !== 'COMPLETED' && selected?.checkInAt"
               :variant="doorOpened ? 'ghost' : 'primary'"
               data-testid="replenish-open-door"
-              :disabled="submitting"
+              :disabled="submitting || netOffline"
               :label="doorOpened ? '同步门状态' : detailIsPullOff ? '下架开门' : '补货开门'"
               @click="onDoorButtonClick"
             />
@@ -371,11 +376,14 @@
               "
               data-testid="replenish-cancel"
               variant="danger"
-              :disabled="submitting"
+              :disabled="submitting || netOffline"
               label="取消任务"
               @click="cancelTask"
             />
           </view>
+          <text v-if="netOffline && selected?.status !== 'COMPLETED'" class="door-tip">
+            当前离线，签到/开门/确认已暂停；恢复网络后继续，已填数量不会丢失
+          </text>
           <text v-if="!canRequest && selected?.status !== 'COMPLETED'" class="door-tip">
             只读查看，需补货操作权限方可签到/开门/{{ detailIsPullOff ? '下架' : '上架' }}
           </text>
@@ -435,7 +443,7 @@
           :has-lines="!!lines.length"
           :submitting="submitting"
           :pull-off="detailIsPullOff"
-          @confirm-lines="confirmLines"
+          @confirm-lines="confirmLinesAndComplete"
           @complete="completeTask"
         />
       </ReplenishDetailSheet>
@@ -471,6 +479,9 @@ import ReplenishEvidenceSection from '@/components/ReplenishEvidenceSection.vue'
 import ReplenishLinesSection from '@/components/ReplenishLinesSection.vue';
 import ReplenishStepBar from '@/components/ReplenishStepBar.vue';
 import ReplenishVideoSection from '@/components/ReplenishVideoSection.vue';
+import OfflineBar from '@/components/OfflineBar.vue';
+import { useNetworkStatus } from '@aicabinet/shared-uni/use-network-status';
+import { shanghaiParts } from '@aicabinet/shared-uni/format';
 import { hasPerm, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe } from '@/composables/useMerchantMe';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
@@ -491,9 +502,18 @@ import { getSkipCheckInLocation, setSkipCheckInLocation } from '@/utils/checkin-
 import { showDevTools } from '@/utils/runtime-flags';
 import { showSuccess } from '@/utils/notify';
 import { doorHeadroomForSku } from '@/utils/replenishment-headroom';
+import {
+  groupTasksByRoute,
+  taskUrgencyLabel,
+  taskUrgencyRank,
+  type UrgencyTaskLike
+} from '@/utils/replenishment-urgency';
 import type { OpenApiReplenishmentHeadroomDto } from '@aicabinet/shared-types';
 
 const { me, refresh: refreshMe } = useMerchantMe();
+/** 离线禁用签到/开门/取消/确认（确认在 ReplenishActionDock 内同口径） */
+const { offline: netOffline, startNetworkWatch } = useNetworkStatus();
+startNetworkWatch();
 const canReplenish = computed(() => hasPerm(me.value, 'merchant:replenishment:view'));
 const canRequest = computed(() => hasPerm(me.value, 'merchant:replenishment:request'));
 /** 系统参数控制；缺省 true（与后端一致） */
@@ -545,6 +565,24 @@ const {
   ensureSkuCatalog,
   loadError
 } = useReplenishmentList({ preferredId });
+
+/** 出车单分组（线路编码）+ 紧急度标签；新字段旧类型未生成时走 UrgencyTaskLike 兜底读。 */
+const routeSections = computed(() =>
+  groupTasksByRoute(tasks.value as Array<Task & UrgencyTaskLike>)
+);
+function urgencyOf(task: Task): string {
+  return taskUrgencyLabel(task as Task & UrgencyTaskLike);
+}
+function urgencyRankOf(task: Task): number {
+  return taskUrgencyRank(task as Task & UrgencyTaskLike);
+}
+function dueTextOf(task: Task): string {
+  const dueAt = (task as Task & UrgencyTaskLike).dueAt;
+  if (!dueAt) return '';
+  const p = shanghaiParts(dueAt);
+  if (!p) return '';
+  return `截止 ${p.month}-${p.day} ${p.hour}:${p.minute}`;
+}
 
 const detailLoading = ref(false);
 const submitting = ref(false);
@@ -741,38 +779,45 @@ function openTaskVideos() {
   uni.navigateTo({ url: `/pages/video/video?${query}` });
 }
 
-const { checkIn, openDoor, adjustQty, setLineQty, confirmLines, completeTask, cancelTask } =
-  useReplenishmentFulfillment({
-    selected,
-    lines,
-    linesConfirmed,
-    evidenceItems,
-    submitting,
-    doorOpened,
-    openSessionId,
-    skipLocationCheck,
-    lineSummaryMap,
-    allTasks,
-    canRequest,
-    canSkipLocation,
-    requireReplenishmentEvidence,
-    requireReplenishmentDoor,
-    requireReplenishmentCheckInLocation,
-    checkInMaxDistanceM,
-    detailIsPullOff,
-    askConfirm,
-    getSkipCheckInLocation,
-    persistDoorState,
-    clearDoorState,
-    syncTaskInList,
-    reloadList: load,
-    addEvidence,
-    isPullOffType,
-    isDoorCabinet: () => doorCabinet.value,
-    inventoryCaps,
-    headroomBySku,
-    formatLineSummary
-  });
+const {
+  checkIn,
+  openDoor,
+  adjustQty,
+  setLineQty,
+  confirmLinesAndComplete,
+  completeTask,
+  cancelTask
+} = useReplenishmentFulfillment({
+  selected,
+  lines,
+  linesConfirmed,
+  evidenceItems,
+  submitting,
+  doorOpened,
+  openSessionId,
+  skipLocationCheck,
+  lineSummaryMap,
+  allTasks,
+  canRequest,
+  canSkipLocation,
+  requireReplenishmentEvidence,
+  requireReplenishmentDoor,
+  requireReplenishmentCheckInLocation,
+  checkInMaxDistanceM,
+  detailIsPullOff,
+  askConfirm,
+  getSkipCheckInLocation,
+  persistDoorState,
+  clearDoorState,
+  syncTaskInList,
+  reloadList: load,
+  addEvidence,
+  isPullOffType,
+  isDoorCabinet: () => doorCabinet.value,
+  inventoryCaps,
+  headroomBySku,
+  formatLineSummary
+});
 
 /** R-08：门已开时按钮降级为「同步门状态」，不再重复下发开门指令导致必然 409。 */
 async function onDoorButtonClick() {
@@ -825,6 +870,13 @@ const { verifyCabinetScan, onScan, scanProduct } = useReplenishmentScan({
   canRequest,
   askConfirm,
   openTask,
+  // B3 扫码自动签到：仅未签到/未终态/有权限时触发，服务端校验不变
+  autoCheckIn: async () => {
+    const task = selected.value;
+    if (!task || task.checkInAt || !canRequest.value) return;
+    if (task.status === 'COMPLETED' || task.status === 'CANCELLED') return;
+    await checkIn();
+  },
   openSelfReplenish: (deviceId) => {
     uni.navigateTo({
       url: `/pages/self-replenish/self-replenish?deviceId=${encodeURIComponent(deviceId)}`

@@ -31,6 +31,20 @@
     ]]>
   </select>
 
+  <select id="selectActiveSalesDaysBySkuSince" resultType="java.util.LinkedHashMap">
+    <![CDATA[
+    SELECT l.sku_id AS c0,
+           COUNT(DISTINCT (o.created_at AT TIME ZONE 'Asia/Shanghai')::date) AS c1
+    FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
+    WHERE o.device_id = #{deviceId} AND o.created_at >= #{since}
+      AND o.status IN
+    ]]>
+    <foreach collection="statuses" item="st" open="(" separator="," close=")">#{st}</foreach>
+    <![CDATA[
+    GROUP BY l.sku_id
+    ]]>
+  </select>
+
   <select id="selectSumSoldQtyAllSince" resultType="java.util.LinkedHashMap">
     <![CDATA[
     SELECT l.sku_id AS c0, COALESCE(SUM(l.quantity), 0) AS c1
@@ -349,13 +363,14 @@
        R22-4（2026-11-12）：to_char 必须带 AT TIME ZONE 'Asia/Shanghai'——PG 会话时区为 UTC，
        裸 to_char 得到 UTC 日 ⇒ 上海 00:00–07:59 的成交记到前一天、月界整笔落上月（实测 4 笔跨日）。
        与 MerchantFinanceService 的 ScheduleZones.ZONE 月窗口必须同源，改一边会变成跨日+跨窗。
-       审计 §14#100（2026-12-06）：销售额状态集由 status <> 'FAILED' 补集改为白名单正集
-       UPPER(status) IN ('PAID','COMPLETED','PARTIAL_REFUNDED','REFUNDED')
-       = CommissionBaseCalc.COUNTABLE_STATUSES ∪ {REFUNDED}——原补集会把 CANCELLED/长期 PENDING
-       与未来新增状态默认计入销售额。全额退款单（REFUNDED）必须与下方退款查询【同集】保留：
-       退款按 refund_flow 归日（MA-271），若销售侧排除 REFUNDED 而退款侧不排，跨月减法链
-       「销售额 − 退款」会把同一笔退款多减一遍；两边同集才能保证 毛额−退款=净额 不翻红。
-       下拉 selectMerchantBillRefundsByDay 必须与这里逐字同集，改一边必改另一边。 -->
+       审计 §14#100（2026-12-06）：销售额状态集由 status <> 'FAILED' 补集改为白名单正集，
+       原补集会把 CANCELLED/长期 PENDING 与未来新增状态默认计入销售额。
+       橙项A（2026-12-24）：C3 后利润公式不再减退款展示额，销售额必须是剩余行口径——
+       部分退满额剩余行为空、券额归零，排除 REFUNDED 无影响；但争议免单/运营全额退
+       （SettlementWaiveRefundService）置 REFUNDED 时不改写订单行，保留 REFUNDED 会把
+       已全额退款单的销售额与 COGS 全额计入利润（退款又不减）⇒ 销售/券成本两侧排除
+       REFUNDED。退款展示查询仍保留 REFUNDED（当期退款发生额，与利润公式无关），
+       两侧自此【不同集】，勿再按 §14#100 旧减法链改回同集。 -->
   <select id="selectMerchantBillSalesByDay" resultType="java.util.LinkedHashMap">
     SELECT to_char(o.created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD') AS c0,
            COALESCE(SUM(l.quantity), 0) AS c1,
@@ -364,7 +379,7 @@
            COUNT(DISTINCT o.order_id) AS c4
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
-      AND UPPER(o.status) IN ('PAID', 'COMPLETED', 'PARTIAL_REFUNDED', 'REFUNDED')
+      AND UPPER(o.status) IN ('PAID', 'COMPLETED', 'PARTIAL_REFUNDED')
       AND o.merchant_id IN
       <foreach collection="merchantIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
     <if test="deviceIds != null and deviceIds.size() &gt; 0">
@@ -412,8 +427,8 @@
     JOIN cabinet_order o ON o.order_id = rf.order_id
     WHERE rf.refunded_at &gt;= #{start}
       AND rf.refunded_at &lt; #{end}
-      <!-- 审计 §14#100：与上方 selectMerchantBillSalesByDay 逐字同集（COUNTABLE_STATUSES ∪ {REFUNDED}），
-           保证「销售额 − 退款」减法两侧对同一批订单取数，恒等式不翻红；原 <> 'FAILED' 补集废弃。 -->
+      <!-- 退款展示额保留 REFUNDED（全额退款当期发生额须可见）；与销售侧不同集，
+           理由见上方 selectMerchantBillSalesByDay 橙项A注释，勿改回同集。 -->
       AND UPPER(o.status) IN ('PAID', 'COMPLETED', 'PARTIAL_REFUNDED', 'REFUNDED')
       AND rf.merchant_id IN
       <foreach collection="merchantIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
@@ -422,6 +437,31 @@
       <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
     </if>
     GROUP BY to_char(rf.refunded_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')
+    ORDER BY c0
+  </select>
+
+  <!-- C3 商户月账单：商户承担券成本按日聚合（订单级，不 join 行防重复计数）。
+       状态集与 selectMerchantBillSalesByDay 逐字同集（橙项A：均排除 REFUNDED——
+       全额退券额本应归零，未归零的历史/旁路单也不得再扣商户）；承担方 PLATFORM
+       不扣商户，其余/无承担方按 MERCHANT（同月结让利口径）。coupon_discount_cents
+       为部分退比例摊后的剩余券额，与剩余行销售额同口径。 -->
+  <select id="selectMerchantBillCouponCostByDay" resultType="java.util.LinkedHashMap">
+    SELECT to_char(o.created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD') AS c0,
+           COALESCE(SUM(CASE WHEN UPPER(COALESCE(cd.cost_bearer, 'MERCHANT')) = 'PLATFORM'
+                             THEN 0 ELSE COALESCE(o.coupon_discount_cents, 0) END), 0) AS c1
+    FROM cabinet_order o
+    LEFT JOIN user_coupon uc ON uc.coupon_id = o.coupon_id
+    LEFT JOIN coupon_definition cd ON cd.coupon_def_id = uc.coupon_def_id
+    WHERE o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
+      AND UPPER(o.status) IN ('PAID', 'COMPLETED', 'PARTIAL_REFUNDED')
+      AND COALESCE(o.coupon_discount_cents, 0) &gt; 0
+      AND o.merchant_id IN
+      <foreach collection="merchantIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    <if test="deviceIds != null and deviceIds.size() &gt; 0">
+      AND o.device_id IN
+      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    </if>
+    GROUP BY to_char(o.created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')
     ORDER BY c0
   </select>
 

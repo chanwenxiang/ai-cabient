@@ -4,11 +4,19 @@
  *
  *   node scripts/check-mp-scoped-hash.test.mjs
  */
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { runAsync } from './lib/async-spawn.mjs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BUILD_HOOK_TARGETS, missingBuildHooks } from './check-mp-scoped-hash.mjs';
+import {
+  BUILD_HOOKS,
+  BUILD_HOOK_TARGETS,
+  countTemplates,
+  findScopedHashMismatches,
+  missingBuildHooks
+} from './check-mp-scoped-hash.mjs';
 
 const TAG = '[check-mp-scoped-hash.test]';
 let checks = 0;
@@ -21,6 +29,9 @@ const GATE = resolve(ROOT, 'scripts/check-mp-scoped-hash.mjs');
 
 const goodHook =
   'uni build -p mp-weixin && node ../../scripts/check-mp-scoped-hash.mjs dist/build/mp-weixin';
+const goodAlipayHook =
+  'uni build -p mp-alipay && node ../../scripts/check-mp-scoped-hash.mjs dist/build/mp-alipay';
+const goodScripts = { 'build:mp-weixin': goodHook, 'build:mp-alipay': goodAlipayHook };
 
 // 🔴 check-gate-runtime-hygiene：Windows 下递归 spawn 同 exe 会 EBUSY，
 // 同步子进程会把「根本没跑起来」记成「全红」⇒ 一律走 async-spawn。
@@ -37,15 +48,17 @@ async function runGate(args, env = {}) {
 
 // 1) 两侧都内嵌产物级检查 ⇒ 无缺失
 {
-  const missing = missingBuildHooks(() => ({ scripts: { 'build:mp-weixin': goodHook } }));
+  const missing = missingBuildHooks(() => ({ scripts: goodScripts }));
   assert(missing.length === 0, `接线齐全却报缺失：${missing.join(',')}`);
   assert(BUILD_HOOK_TARGETS.length === 2, '必须同时盯住 consumer 与 merchant 两侧');
+  assert(BUILD_HOOKS.length === 3, '必须同时盯住 consumer 微信/支付宝与 merchant 微信三条构建');
 }
 
 // 2) 少一侧 / 脚本被改成不带产物路径 ⇒ 必须报缺失（这是 MA-280 的护栏）
 {
   const missing = missingBuildHooks((rel) => ({
     scripts: {
+      ...goodScripts,
       'build:mp-weixin': rel.includes('merchant') ? 'uni build -p mp-weixin' : goodHook
     }
   }));
@@ -54,12 +67,23 @@ async function runGate(args, env = {}) {
     `只删商户侧应报 1 条：${missing}`
   );
   const noPath = missingBuildHooks(() => ({
-    scripts: { 'build:mp-weixin': 'node ../../scripts/check-mp-scoped-hash.mjs' }
+    scripts: {
+      'build:mp-weixin': 'node ../../scripts/check-mp-scoped-hash.mjs',
+      'build:mp-alipay': 'node ../../scripts/check-mp-scoped-hash.mjs'
+    }
   }));
-  assert(noPath.length === 2, `没带 dist/build/mp-weixin 路径应两侧都报：${noPath}`);
+  assert(noPath.length === 3, `没带产物路径应三条构建都报：${noPath}`);
+  // 支付宝构建单独删掉内嵌检查 ⇒ 必须点名 build:mp-alipay（防 dist 过期无人发现的护栏）
+  const noAlipay = missingBuildHooks(() => ({
+    scripts: { 'build:mp-weixin': goodHook, 'build:mp-alipay': 'uni build -p mp-alipay' }
+  }));
+  assert(
+    noAlipay.length === 1 && noAlipay[0].includes('build:mp-alipay'),
+    `只删支付宝侧应报 1 条且点名：${noAlipay}`
+  );
 }
 
-// 3) 真仓面：两个 package.json 的 build:mp-weixin 都必须内嵌检查
+// 3) 真仓面：三条 release 构建都必须内嵌检查
 {
   const missing = missingBuildHooks((rel) => JSON.parse(readFileSync(resolve(ROOT, rel), 'utf8')));
   assert(missing.length === 0, `真仓面接线缺失：${missing.join(',')}`);
@@ -68,7 +92,10 @@ async function runGate(args, env = {}) {
 // 4) CI 干净检出（无产物）：不再默默 SKIP，必须输出「已验接线」
 {
   const out = await runGate([], { MP_SCOPED_HASH_ROOTS: '__no_such_artifact_dir__' });
-  assert(/已验 consumer\/merchant/.test(out), `无产物时没有验接线：${out}`);
+  assert(
+    /已验 consumer\/merchant/.test(out) && /build:mp-alipay/.test(out),
+    `无产物时没有验接线：${out}`
+  );
   assert(!/SKIP/.test(out), `无产物时不许再 SKIP 冒充判过：${out}`);
 }
 
@@ -82,6 +109,31 @@ async function runGate(args, env = {}) {
     assert(/构建没产出|不得判绿/.test(String(e.stderr || '')), `报错文案不对：${e.stderr}`);
   }
   assert(red, '显式路径不存在时竟然 exit 0');
+}
+
+// 6) 支付宝 axml/acss 配对：同哈希绿、哈希不一致红、无 acss 红、空目录计数为 0
+{
+  const dir = mkdtempSync(join(tmpdir(), 'mp-scoped-hash-'));
+  try {
+    writeFileSync(join(dir, 'page.axml'), '<view class="x data-v-aaaa1111"/>', 'utf8');
+    writeFileSync(join(dir, 'page.acss'), '.x.data-v-aaaa1111{color:red}', 'utf8');
+    assert(countTemplates(dir) === 1, 'axml 应计入模板数');
+    assert(findScopedHashMismatches(dir).length === 0, 'axml/acss 同哈希应绿');
+    writeFileSync(join(dir, 'page.acss'), '.x.data-v-bbbb2222{color:red}', 'utf8');
+    const bad = findScopedHashMismatches(dir);
+    assert(
+      bad.length === 1 && bad[0].missing.includes('aaaa1111'),
+      `axml/acss 哈希不一致应红：${JSON.stringify(bad)}`
+    );
+    rmSync(join(dir, 'page.acss'));
+    const noStyle = findScopedHashMismatches(dir);
+    assert(
+      noStyle.length === 1 && noStyle[0].missing[0].includes('acss missing'),
+      `有 axml 无 acss 应红：${JSON.stringify(noStyle)}`
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log(`${TAG} OK：${checks} 项断言全过`);

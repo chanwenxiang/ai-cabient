@@ -92,6 +92,14 @@
               >批次报损</el-button
             >
             <el-button
+              v-if="canWarehouseEdit && tab === 'inventory'"
+              type="primary"
+              plain
+              data-testid="inventory-transfer-selected"
+              @click="openTransferFromInventory"
+              >勾选调拨{{ selectedKeys.length ? ` (${selectedKeys.length})` : '' }}</el-button
+            >
+            <el-button
               v-if="canEdit && tab === 'outbounds'"
               :loading="cleanupStaleLoading"
               data-testid="cleanup-stale-outbounds"
@@ -699,6 +707,8 @@
         :warehouse-name="warehouseName"
         :sku-name="skuName"
         @add-purchase-line="addPurchaseLine"
+        @duplicate-purchase-line="duplicatePurchaseLine"
+        @purchase-sku-change="applyLastPurchasePrice"
         @remove-purchase-line="removePurchaseLine"
         @clear-purchase-line-error="clearPurchaseLineError"
         @save-purchase="savePurchase"
@@ -712,8 +722,13 @@
         :saving="saving"
         v-model:transfer-form="transferForm"
         :warehouses="warehouses"
-        :from-bin-options="fromBinOptions"
-        @load-from-bins="loadFromBins"
+        :from-stock-rows="fromStockRows"
+        :from-stock-loading="fromStockLoading"
+        :sku-name="skuName"
+        @from-warehouse-change="onFromWarehouseChange"
+        @add-line="addTransferLine"
+        @remove-line="removeTransferLine"
+        @bring-in-stock="addStockRowsToTransfer"
         @save-transfer="saveTransfer"
       />
 
@@ -745,12 +760,25 @@ import { type CrudRowAction } from '@/components/CrudTable.vue';
 import type { TableAction } from '@/components/TableActions.vue';
 import PagePager from '@/components/PagePager.vue';
 import HelpTip from '@/components/HelpTip.vue';
-import WarehouseBinDialogs from '@/components/warehouse/WarehouseBinDialogs.vue';
-import WarehouseEntityDialogs from '@/components/warehouse/WarehouseEntityDialogs.vue';
-import WarehouseOutboundDialogs from '@/components/warehouse/WarehouseOutboundDialogs.vue';
-import WarehousePurchaseDialogs from '@/components/warehouse/WarehousePurchaseDialogs.vue';
-import WarehouseStocktakeDialogs from '@/components/warehouse/WarehouseStocktakeDialogs.vue';
-import WarehouseTransferDialogs from '@/components/warehouse/WarehouseTransferDialogs.vue';
+/** 弹窗组异步化：6 组弹窗源码合计约 60KB，拆出主 chunk 以守住 route chunk ≤150KB 门禁 */
+const WarehouseBinDialogs = defineAsyncComponent(
+  () => import('@/components/warehouse/WarehouseBinDialogs.vue')
+);
+const WarehouseEntityDialogs = defineAsyncComponent(
+  () => import('@/components/warehouse/WarehouseEntityDialogs.vue')
+);
+const WarehouseOutboundDialogs = defineAsyncComponent(
+  () => import('@/components/warehouse/WarehouseOutboundDialogs.vue')
+);
+const WarehousePurchaseDialogs = defineAsyncComponent(
+  () => import('@/components/warehouse/WarehousePurchaseDialogs.vue')
+);
+const WarehouseStocktakeDialogs = defineAsyncComponent(
+  () => import('@/components/warehouse/WarehouseStocktakeDialogs.vue')
+);
+const WarehouseTransferDialogs = defineAsyncComponent(
+  () => import('@/components/warehouse/WarehouseTransferDialogs.vue')
+);
 
 /** Tab 懒加载：压 WarehouseView 路由 chunk 进 ≤150KB 门禁（sync 时 151.7KB OVER） */
 const WarehouseBinsTab = defineAsyncComponent(
@@ -956,6 +984,28 @@ function openWriteOff() {
 }
 
 /** 报损后刷新批次库存 + 流水（报损会产生一条 WRITE_OFF 流水）。 */
+/**
+ * B1 批次库存勾选带入调拨：须先勾选且同仓（调拨单只有一个调出仓），
+ * SKU/批次/效期带入多行明细，货位在弹窗内按库存补选/自动带出。
+ */
+function openTransferFromInventory() {
+  if (!selectedKeys.value.length) {
+    ElMessage.warning('请先在「批次库存」里勾选要调拨的批次');
+    return;
+  }
+  const rows = pickSelected(inventory.value).filter((r) => r.skuId && Number(r.quantity) > 0);
+  if (!rows.length) {
+    ElMessage.warning('勾选行无可用库存，无法调拨');
+    return;
+  }
+  const warehouseIds = new Set(rows.map((r) => String(r.warehouseId || '')));
+  if (warehouseIds.size > 1) {
+    ElMessage.warning('勾选批次跨多个仓库，请只勾选同一调出仓的批次');
+    return;
+  }
+  void openTransferCreate(rows);
+}
+
 function onWriteOffDone() {
   loadedTabs.value.delete('inventory');
   loadedTabs.value.delete('movements');
@@ -1648,6 +1698,8 @@ const {
   openPurchase,
   openPurchaseFromSuggestions,
   addPurchaseLine,
+  duplicatePurchaseLine,
+  applyLastPurchasePrice,
   removePurchaseLine,
   savePurchase,
   reviewPurchase,
@@ -1753,9 +1805,13 @@ const {
 const {
   transferDialog,
   transferForm,
-  fromBinOptions,
+  fromStockRows,
+  fromStockLoading,
   openTransferCreate,
-  loadFromBins,
+  onFromWarehouseChange,
+  addTransferLine,
+  removeTransferLine,
+  addStockRowsToTransfer,
   saveTransfer,
   shipTransfer,
   receiveTransfer: _receiveTransfer,

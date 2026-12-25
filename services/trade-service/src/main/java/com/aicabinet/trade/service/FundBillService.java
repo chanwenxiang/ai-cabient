@@ -441,7 +441,9 @@ public class FundBillService {
 
     @Transactional(readOnly = true)
     public byte[] exportDailyBillsCsv(Long operatorId, String fromDate, String toDate) {
-        permissionService.requireAnyPermission(operatorId, "ops:fund:export", PERM_OPS_FUND_LIST, PERM_OPS_FINANCE_VIEW);
+        // 导出必须同时持导出码与列表码（安全路2；不再用 OR 放宽）
+        permissionService.requirePermission(operatorId, "ops:fund:export");
+        permissionService.requirePermission(operatorId, PERM_OPS_FUND_LIST);
         StringBuilder sb = new StringBuilder(
                 "bizDate,merchantId,merchantName,orderPaidCents,platformFeeCents,channelFeeCents,creditedCents,pendingCents,orderCount,solidified\n");
         for (FundDailyBillDto d : self.listDailyBills(operatorId, fromDate, toDate)) {

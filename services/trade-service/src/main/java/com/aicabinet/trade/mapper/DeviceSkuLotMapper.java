@@ -180,6 +180,21 @@ public interface DeviceSkuLotMapper extends BaseTradeMapper<DeviceSkuLot> {
     int deductQuantityAtomic(@Param("lotId") String lotId, @Param("take") int take);
 
     /**
+     * 销售扣减专用：status 谓词与数量谓词同语句（只扣 ON_SALE/NEAR_EXPIRY）。
+     * 堵「读到可售 → 并发被过期扫描置 BLOCKED → 仍按旧快照扣售」的竞态窗口。
+     * 下架/报损/盘亏必须能扣 BLOCKED 批次，继续走 {@link #deductQuantityAtomic}，勿合并。
+     */
+    @org.apache.ibatis.annotations.Update(
+            "UPDATE device_sku_lot SET quantity = quantity - #{take}, "
+                    + "status = CASE WHEN quantity - #{take} <= 0 THEN 'DEPLETED' ELSE status END, "
+                    + "updated_at = NOW() "
+                    + "WHERE lot_id = #{lotId} AND quantity >= #{take} "
+                    + "AND status IN ('ON_SALE', 'NEAR_EXPIRY') "
+                    + "AND expiry_date > CURRENT_DATE + COALESCE((SELECT block_sale_days_before_expiry "
+                    + "FROM sku_catalog WHERE sku_id = device_sku_lot.sku_id), 0)")
+    int deductSellableQuantityAtomic(@Param("lotId") String lotId, @Param("take") int take);
+
+    /**
      * R18-2（四端审计 2026-11-12）：批次量<b>单语句原子累加</b>（回补/退款），勿改回
      * 「读→算→写」——实体无 version，{@code save} 是绝对覆盖，与下架/报损/FEFO 扣减并发时
      * 后写者用旧快照覆盖已扣量（账面虚高、可再卖）。

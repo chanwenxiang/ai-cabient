@@ -37,6 +37,14 @@ public class ReplenishmentTimeoutScheduler {
     private final SessionService sessionService;
     private final OpsExceptionService opsExceptionService;
     private final ScheduledTaskService taskService;
+    /** 调拨超时扫描（setter 可选注入，手工构造零改动）。 */
+    private com.aicabinet.trade.mapper.WarehouseTransferOrderMapper transferOrderMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTransferOrderMapper(
+            com.aicabinet.trade.mapper.WarehouseTransferOrderMapper transferOrderMapper) {
+        this.transferOrderMapper = transferOrderMapper;
+    }
 
     public ReplenishmentTimeoutScheduler(ReplenishmentTaskMapper taskRepository,
                                          ReplenishmentTaskLineMapper taskLineRepository,
@@ -71,7 +79,10 @@ public class ReplenishmentTimeoutScheduler {
                 n++;
             }
         }
-        summary = n <= 0 ? "本次无超时补货任务" : "超时取消补货任务 " + n + " 条";
+        int pendingExpired = expireOverduePendingTasks();
+        int transferOverdue = reportOverdueTransfers();
+        summary = "超时取消补货任务 " + n + " 条，PENDING 过期终结 " + pendingExpired
+                + " 条，调拨在途超时告警 " + transferOverdue + " 条";
         if (n > 0) {
             log.info("expired stale checked-in replenishment tasks count={}", n);
         }
@@ -84,6 +95,60 @@ public class ReplenishmentTimeoutScheduler {
                 taskService.finish(REPLENISHMENT_TIMEOUT, "SUCCESS", summary, start);
             }
         }
+    }
+
+    /**
+     * PENDING 过截止未签到：终结释放同柜自动补货防重（否则遗忘任务永久挡新任务），
+     * 并落异常卡升级。条件取消防并发覆盖已推进状态。
+     */
+    int expireOverduePendingTasks() {
+        int done = 0;
+        for (ReplenishmentTask task : taskRepository.findPendingOverdue(Instant.now(), 100)) {
+            String note = "补货任务超过截止时间未处理，系统自动取消并释放自动补货";
+            String prev = task.getNotes();
+            String merged = prev == null || prev.isBlank() ? note : prev + "；" + note;
+            int rows = taskRepository.cancelIfStatus(task.getTaskId(), "PENDING",
+                    TextTruncate.safeTruncate(merged, 256));
+            if (rows <= 0) {
+                continue;
+            }
+            finalizeRouteIfReady(task.getRouteId());
+            opsExceptionService.report("RESTOCK_TASK_OVERDUE",
+                    "HIGH".equals(task.getPriority()) ? "HIGH" : "MEDIUM",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                            task.getDeviceId(), null, null, null),
+                    "补货任务超时未处理",
+                    "任务 " + task.getTaskId() + "（" + task.getPriority()
+                            + "）超过截止 " + task.getDueAt() + " 未签到，已自动取消");
+            done++;
+        }
+        return done;
+    }
+
+    /** SHIPPED 超 72h 未收货：异常卡告警（同单重复扫描靠异常台去重口径收敛）。 */
+    int reportOverdueTransfers() {
+        if (transferOrderMapper == null) {
+            return 0;
+        }
+        Instant cutoff = Instant.now().minus(72, ChronoUnit.HOURS);
+        var overdue = transferOrderMapper.selectList(
+                com.baomidou.mybatisplus.core.toolkit.Wrappers
+                        .<com.aicabinet.trade.domain.WarehouseTransferOrder>lambdaQuery()
+                        .eq(com.aicabinet.trade.domain.WarehouseTransferOrder::getStatus, "SHIPPED")
+                        .isNotNull(com.aicabinet.trade.domain.WarehouseTransferOrder::getShippedAt)
+                        .lt(com.aicabinet.trade.domain.WarehouseTransferOrder::getShippedAt, cutoff)
+                        .last("LIMIT 100"));
+        if (overdue == null) {
+            return 0;
+        }
+        for (var order : overdue) {
+            opsExceptionService.report("WH_TRANSFER_OVERDUE", "HIGH",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
+                    "调拨在途超时",
+                    "调拨单 " + order.getTransferNo() + " 发运于 " + order.getShippedAt()
+                            + "，超过 72 小时未收货，请核查在途损耗");
+        }
+        return overdue.size();
     }
 
     private boolean expireStaleTaskSafely(ReplenishmentTask task) {

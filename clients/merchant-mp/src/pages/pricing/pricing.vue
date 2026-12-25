@@ -32,7 +32,51 @@
           <text v-if="!canEdit" class="meta warn"
             >定价只读：请运营后台「商户」打开「商户改价」，且账号具备改价权限后重新进入本页</text
           >
-          <text v-else class="meta tip">点右侧价格框改价，离开即保存；清空则恢复基准价</text>
+          <text v-else class="meta tip"
+            >点右侧价格框改价，离开即保存；勾选多柜可一次同价批量保存，清空批量价则恢复基准价</text
+          >
+          <!-- 第四轮 B2：搜索（商品/柜机）+ 筛选记忆；20 柜同价不再逐柜逐行 -->
+          <view class="search-row">
+            <input
+              v-model="keyword"
+              class="search-input"
+              type="text"
+              placeholder="搜索商品名 / 编码 / 柜机"
+              confirm-type="search"
+              @input="persistFilterMemory"
+            />
+            <text v-if="keyword" role="button" class="search-clear" @click="clearKeyword"
+              >清除</text
+            >
+          </view>
+          <view v-if="canEdit" class="batch-bar">
+            <text role="button" class="batch-toggle" @click="toggleSelectAllFiltered">{{
+              allFilteredSelected ? '取消全选' : `全选当前 ${filteredRows.length} 条`
+            }}</text>
+            <text class="batch-count">已选 {{ selectedRows.length }} 条</text>
+            <view class="batch-price">
+              <text class="yen">¥</text>
+              <input
+                v-model="batchPriceYuan"
+                class="batch-input"
+                type="digit"
+                placeholder="统一价"
+                :disabled="batchSaving"
+              />
+            </view>
+            <app-button
+              size="sm"
+              shape="pill"
+              :block="false"
+              :loading="batchSaving"
+              :disabled="!selectedRows.length"
+              label="批量保存"
+              @click="saveBatch"
+            />
+          </view>
+          <text v-if="canEdit && batchMarginWarning" class="meta batch-warn">
+            {{ batchMarginWarning }}
+          </text>
         </view>
 
         <list-skeleton v-if="loading && !rows.length" :rows="4" label="价格" />
@@ -44,7 +88,17 @@
               >重试</text
             >
           </view>
-          <view v-for="p in rows" :key="draftKey(p)" class="card row">
+          <view v-for="p in filteredRows" :key="draftKey(p)" class="card row">
+            <view
+              v-if="canEdit"
+              class="check"
+              :class="{ on: isSelected(p) }"
+              role="checkbox"
+              :aria-checked="isSelected(p)"
+              :aria-label="`勾选 ${p.deviceName || p.deviceId} ${p.skuName}`"
+              @click="toggleSelect(p)"
+              >{{ isSelected(p) ? '✓' : '' }}</view
+            >
             <view class="row-main">
               <text class="name">{{ p.skuName }}</text>
               <text class="meta">{{ p.deviceName || p.deviceId }}</text>
@@ -55,6 +109,10 @@
                     p.maxPriceCents != null ? money(p.maxPriceCents) : '未设'
                   }}
                 </text>
+              </text>
+              <!-- 第六轮路B定价洞察：成本(每支)/现价毛利率/近7天销量；成本未录如实标注不按0算 -->
+              <text class="meta insight" :class="marginClass(p.effectivePriceCents, p)">
+                {{ insightText(p) }}
               </text>
             </view>
             <view class="price-col">
@@ -70,6 +128,13 @@
                   @blur="savePrice(p)"
                 />
               </view>
+              <!-- 改价实时预览：草稿价（清空=基准价）对应的毛利率，亏本/低毛利标红黄，只警示不拦截 -->
+              <text
+                v-if="canEdit && previewText(p)"
+                class="price-preview"
+                :class="marginClass(previewPriceCents(p), p)"
+                >{{ previewText(p) }}</text
+              >
               <text v-if="canEdit" class="price-hint">{{
                 savingKey === draftKey(p)
                   ? '保存中…'
@@ -80,10 +145,10 @@
             </view>
           </view>
           <empty-state
-            v-if="!rows.length"
+            v-if="!filteredRows.length"
             icon="/static/menu/pricing.png"
-            title="暂无定价数据"
-            hint="选择柜机后可查看 SKU 基准价与覆盖价"
+            :title="rows.length ? '当前筛选暂无定价' : '暂无定价数据'"
+            :hint="rows.length ? '试试清除搜索或切换柜机' : '选择柜机后可查看 SKU 基准价与覆盖价'"
           />
         </view>
 
@@ -139,13 +204,21 @@ import {
   formatSkuNameWithSpec,
   formatMerchantPriceHistoryDetail
 } from '@aicabinet/shared-uni/format';
-import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
+import { hasPerm, merchantApi, isMerchantLoggedIn, softFallback } from '@/utils/merchant-api';
+import {
+  marginLevel,
+  marginLevelLabel,
+  marginRateText,
+  unitMarginCents
+} from '@/utils/pricing-insight';
+import type { MerchantSkuVelocity } from '@aicabinet/shared-types';
 import {
   useMerchantMe,
   canEditPricingWithPerm,
   seedMerchantMeDisplayCache
 } from '@/composables/useMerchantMe';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
 import type { MerchantSkuPriceChange, MerchantSkuPricing } from '@aicabinet/shared-types';
 
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
@@ -154,7 +227,31 @@ const error = ref('');
 const rows = ref<MerchantSkuPricing[]>([]);
 const draft = ref<Record<string, string>>({});
 const devices = ref<{ deviceId: string; deviceName?: string }[]>([]);
-const selectedDeviceId = ref('');
+/** 第四轮 B2/B15：筛选记忆（柜机 + 搜索词），退出再进不重置 */
+const PRICING_FILTER_KEY = 'merchant-pricing-filter-v1';
+const rememberedFilter = readFilterMemory<{ deviceId: string; keyword: string }>(
+  PRICING_FILTER_KEY
+);
+const selectedDeviceId = ref(rememberedFilter.deviceId || '');
+const keyword = ref(rememberedFilter.keyword || '');
+const selectedKeys = ref<Record<string, boolean>>({});
+const batchPriceYuan = ref('');
+const batchSaving = ref(false);
+/** 第六轮路B：近7天销量（velocity 按柜拉取，key=deviceId::skuId）；无 analytics 权限/失败时为空，行内显示「销量—」 */
+const soldQty7dByKey = ref<Record<string, number>>({});
+const velocityLoaded = ref(false);
+
+function persistFilterMemory() {
+  writeFilterMemory(PRICING_FILTER_KEY, {
+    deviceId: selectedDeviceId.value,
+    keyword: keyword.value.trim()
+  });
+}
+
+function clearKeyword() {
+  keyword.value = '';
+  persistFilterMemory();
+}
 const gated = ref(false);
 const savingKey = ref('');
 const historyVisible = ref(false);
@@ -182,9 +279,98 @@ function draftKey(p: { skuId: string; deviceId: string }) {
   return `${p.deviceId}::${p.skuId}`;
 }
 
+/** 搜索过滤：商品名/编码/柜机名/柜机号任一命中（大小写不敏感） */
+const filteredRows = computed(() => {
+  const kw = keyword.value.trim().toLowerCase();
+  if (!kw) return rows.value;
+  return rows.value.filter((p) =>
+    [p.skuName, p.skuId, p.deviceName, p.deviceId].some((v) =>
+      String(v || '')
+        .toLowerCase()
+        .includes(kw)
+    )
+  );
+});
+
+const selectedRows = computed(() => rows.value.filter((p) => selectedKeys.value[draftKey(p)]));
+const allFilteredSelected = computed(
+  () =>
+    filteredRows.value.length > 0 &&
+    filteredRows.value.every((p) => selectedKeys.value[draftKey(p)])
+);
+
+function isSelected(p: MerchantSkuPricing) {
+  return !!selectedKeys.value[draftKey(p)];
+}
+
+function toggleSelect(p: MerchantSkuPricing) {
+  const key = draftKey(p);
+  selectedKeys.value = { ...selectedKeys.value, [key]: !selectedKeys.value[key] };
+}
+
+function toggleSelectAllFiltered() {
+  const next = { ...selectedKeys.value };
+  const target = !allFilteredSelected.value;
+  for (const p of filteredRows.value) next[draftKey(p)] = target;
+  selectedKeys.value = next;
+}
+
 function money(cents?: number | null) {
   return fmtMoney(cents);
 }
+
+/** 行内洞察：成本(每支) · 现价毛利率(单件毛利) · 近7天销量。成本未录/销量未取到如实标注。 */
+function insightText(p: MerchantSkuPricing) {
+  const sold = soldQty7dByKey.value[draftKey(p)];
+  const soldText = velocityLoaded.value ? `近7天卖 ${sold ?? 0} 件` : '近7天销量 —';
+  if (p.unitCostCents == null) return `成本未录 · ${soldText}`;
+  const margin = unitMarginCents(p.effectivePriceCents, p.unitCostCents);
+  return `成本 ${money(p.unitCostCents)} · 毛利率 ${marginRateText(p.effectivePriceCents, p.unitCostCents)}（单件 ${money(margin)}） · ${soldText}`;
+}
+
+function marginClass(priceCents: number | null, p: MerchantSkuPricing) {
+  const level = marginLevel(priceCents, p.unitCostCents);
+  return level === 'loss' ? 'margin-loss' : level === 'low' ? 'margin-low' : '';
+}
+
+/** 草稿预览价（分）：输入中取草稿，清空=恢复基准价，无草稿变化返回 null 不显示预览。 */
+function previewPriceCents(p: MerchantSkuPricing): number | null {
+  const raw = (draft.value[draftKey(p)] || '').trim();
+  if (raw === draftValueFor(p)) return null;
+  if (raw === '') return p.basePriceCents;
+  return yuanToCents(raw);
+}
+
+function previewText(p: MerchantSkuPricing) {
+  const price = previewPriceCents(p);
+  if (price == null) return '';
+  if (p.unitCostCents == null) return '成本未录，无法预览毛利';
+  const level = marginLevel(price, p.unitCostCents);
+  const warn = level === 'loss' ? ' · 亏本！' : level === 'low' ? ' · 低毛利' : '';
+  return `改后毛利率 ${marginRateText(price, p.unitCostCents)}${warn}`;
+}
+
+/** 批量统一价预览：已选行中亏本/低毛利条数（成本未录不计入，单独提示）。 */
+const batchMarginWarning = computed(() => {
+  const raw = batchPriceYuan.value.trim();
+  if (!raw || !selectedRows.value.length) return '';
+  const price = yuanToCents(raw);
+  if (price == null) return '';
+  let loss = 0;
+  let low = 0;
+  let unknown = 0;
+  for (const p of selectedRows.value) {
+    const level = marginLevel(price, p.unitCostCents);
+    if (level === 'loss') loss++;
+    else if (level === 'low') low++;
+    else if (level === 'unknown') unknown++;
+  }
+  const parts: string[] = [];
+  if (loss) parts.push(`${loss} 条亏本`);
+  if (low) parts.push(`${low} 条${marginLevelLabel('low')}`);
+  if (unknown) parts.push(`${unknown} 条成本未录无法判断`);
+  return parts.length ? `统一价预览：${parts.join(' · ')}（只警示，不拦截保存）` : '';
+});
 
 function pricePlaceholder(p: MerchantSkuPricing) {
   const cents = p.effectivePriceCents ?? p.basePriceCents;
@@ -258,6 +444,34 @@ async function runPricingLoad(seq: number) {
   const list = await fetchPricingRows(seq);
   if (!list || seq !== loadSeq) return;
   applyPricingRows(list);
+  void loadVelocity7d(list, seq);
+}
+
+/**
+ * 近7天销量：velocity 是按柜接口，全部柜机时逐柜拉（上限 20 柜防扇出失控，超出柜行显示销量—）。
+ * 无 merchant:analytics:view 时不发请求（避免 403 噪音，与柜详情同纪律）；失败软兜底不阻塞定价。
+ */
+async function loadVelocity7d(list: MerchantSkuPricing[], seq: number) {
+  velocityLoaded.value = false;
+  if (!hasPerm(me.value, 'merchant:analytics:view')) return;
+  const deviceIds = [...new Set(list.map((p) => p.deviceId).filter(Boolean))].slice(0, 20);
+  if (!deviceIds.length) return;
+  const results = await Promise.all(
+    deviceIds.map((deviceId) =>
+      softFallback(
+        merchantApi.skuVelocity(deviceId),
+        [] as MerchantSkuVelocity[],
+        '近7天销量'
+      ).then((rows) => ({ deviceId, rows }))
+    )
+  );
+  if (seq !== loadSeq) return;
+  const next: Record<string, number> = {};
+  for (const { deviceId, rows } of results) {
+    for (const v of rows || []) next[`${deviceId}::${v.skuId}`] = v.soldQty7d ?? 0;
+  }
+  soldQty7dByKey.value = next;
+  velocityLoaded.value = true;
 }
 
 async function load(soft = false) {
@@ -322,10 +536,16 @@ async function fetchPricingRows(seq: number) {
 function applyPricingRows(list: MerchantSkuPricing[]) {
   rows.value = list;
   const next: Record<string, string> = {};
+  const alive = new Set<string>();
   for (const p of list) {
     next[draftKey(p)] = draftValueFor(p);
+    alive.add(draftKey(p));
   }
   draft.value = next;
+  // 勾选只保留仍在列表里的行（切柜机后旧勾选不串到新列表）
+  selectedKeys.value = Object.fromEntries(
+    Object.entries(selectedKeys.value).filter(([key, on]) => on && alive.has(key))
+  );
 }
 
 function finishPricingLoad(seq: number) {
@@ -340,6 +560,7 @@ function finishPricingLoad(seq: number) {
 function onDevicePick(e: { detail: { value: string } }) {
   const idx = Number(e.detail.value);
   selectedDeviceId.value = deviceOptions.value[idx]?.deviceId || '';
+  persistFilterMemory();
   void load(false);
 }
 
@@ -412,6 +633,61 @@ async function savePrice(p: MerchantSkuPricing, silent = false) {
     if (savingKey.value === key) savingKey.value = '';
   }
 }
+/**
+ * 第四轮 B2 批量同价保存：显式点「批量保存」才提交（与逐行失焦保存并存）。
+ * 统一价为空 = 批量取消覆盖恢复基准价。服务端逐条落库逐条回结果：
+ * 成功行回填新价/版本并取消勾选，失败行保留勾选并汇总首个失败原因。
+ */
+async function saveBatch() {
+  if (!canEdit.value || batchSaving.value || !selectedRows.value.length) return;
+  const raw = batchPriceYuan.value.trim();
+  const priceCents = raw === '' ? null : yuanToCents(raw);
+  if (raw !== '' && (priceCents == null || priceCents < 0)) {
+    showError('统一价无效');
+    return;
+  }
+  const targets = [...selectedRows.value];
+  batchSaving.value = true;
+  try {
+    const result = await merchantApi.batchUpdatePricing(
+      targets.map((p) => ({
+        deviceId: p.deviceId,
+        skuId: p.skuId,
+        priceCents,
+        expectedVersion: p.priceVersion ?? 0
+      }))
+    );
+    const nextSelected = { ...selectedKeys.value };
+    let firstFailure = '';
+    for (const item of result.results || []) {
+      const key = `${item.deviceId}::${item.skuId}`;
+      if (item.success && item.pricing) {
+        const idx = rows.value.findIndex((r) => draftKey(r) === key);
+        if (idx >= 0) {
+          rows.value[idx] = { ...rows.value[idx], ...item.pricing };
+          draft.value[key] = draftValueFor(rows.value[idx]);
+        }
+        nextSelected[key] = false;
+      } else if (!firstFailure) {
+        firstFailure = item.message || '部分保存失败';
+      }
+    }
+    selectedKeys.value = nextSelected;
+    if (result.failureCount > 0) {
+      showLongError(
+        `成功 ${result.successCount} 条，失败 ${result.failureCount} 条：${firstFailure}（失败行已保留勾选）`,
+        '批量调价部分失败'
+      );
+    } else {
+      batchPriceYuan.value = '';
+      showSuccess(`已批量更新 ${result.successCount} 条`);
+    }
+  } catch (e) {
+    showLongError(e, '批量保存失败');
+  } finally {
+    batchSaving.value = false;
+  }
+}
 </script>
 
 <style scoped>
@@ -424,6 +700,94 @@ async function savePrice(p: MerchantSkuPricing, silent = false) {
 .toolbar-main {
   flex: 1;
   min-width: 0;
+}
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-sm);
+}
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 72rpx;
+  padding: 0 20rpx;
+  border-radius: var(--radius-pill);
+  background: var(--page-bg);
+  border: 1rpx solid var(--color-border);
+  box-sizing: border-box;
+  font-size: var(--font-size-md);
+}
+.search-clear {
+  color: var(--brand);
+  font-size: var(--font-size-sm);
+  min-width: 88rpx;
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.batch-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-sm);
+  flex-wrap: wrap;
+}
+.batch-toggle {
+  min-width: 88rpx;
+
+  color: var(--brand);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+}
+.batch-count {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+.batch-price {
+  display: flex;
+  align-items: center;
+  gap: 4rpx;
+  height: 72rpx;
+  padding: 0 var(--gap-sm);
+  border-radius: var(--radius-pill);
+  background: var(--page-bg);
+  border: 1rpx solid var(--color-border);
+  box-sizing: border-box;
+}
+.batch-input {
+  width: 140rpx;
+  height: 72rpx;
+  line-height: 72rpx;
+  text-align: right;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+}
+.check {
+  flex-shrink: 0;
+  width: 44rpx;
+  height: 44rpx;
+  border-radius: 50%;
+  border: 2rpx solid var(--color-border);
+  color: var(--white);
+  font-size: 28rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+.check::after {
+  content: '';
+  position: absolute;
+  inset: -22rpx;
+}
+.check.on {
+  background: var(--brand);
+  border-color: var(--brand);
 }
 
 /* 2026-12-17：.history-btn / ::after 已随「调价历史」收敛到 app-button 删除（模板无引用）。 */
@@ -586,6 +950,32 @@ async function savePrice(p: MerchantSkuPricing, silent = false) {
   font-size: 20rpx;
   color: var(--text-subtle);
   line-height: 1.3;
+}
+/* 第六轮路B定价洞察 */
+.meta.insight {
+  white-space: normal;
+  line-height: 1.4;
+}
+.price-preview {
+  display: block;
+  margin-top: var(--gap-xs);
+  font-size: var(--font-size-caption);
+  color: var(--brand);
+  line-height: 1.3;
+}
+.margin-loss {
+  color: var(--color-danger) !important;
+  font-weight: 700;
+}
+.margin-low {
+  color: var(--color-warning) !important;
+  font-weight: 600;
+}
+.meta.batch-warn {
+  white-space: normal;
+  color: var(--color-danger);
+  font-weight: 600;
+  margin-top: var(--gap-sm);
 }
 .banner-err {
   margin: 0 0 12rpx;

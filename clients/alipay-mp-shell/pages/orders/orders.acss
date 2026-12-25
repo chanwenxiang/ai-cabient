@@ -47,27 +47,6 @@
   color: #475569;
   line-height: 1.8;
 }
-.empty {
-  background: #fff;
-  border-radius: 20rpx;
-  padding: 60rpx 28rpx;
-  text-align: center;
-  margin-bottom: 20rpx;
-}
-.empty-icon {
-  font-size: 64rpx;
-  margin-bottom: 16rpx;
-}
-.empty-title {
-  font-size: 30rpx;
-  font-weight: 500;
-  color: #334155;
-}
-.empty-text {
-  font-size: 24rpx;
-  color: #94a3b8;
-  margin-top: 10rpx;
-}
 .foot-row {
   display: flex;
   justify-content: space-between;
@@ -83,6 +62,10 @@
   font-size: 24rpx;
   color: #0f172a;
   text-align: right;
+}
+.foot-phone {
+  color: #0d9488;
+  padding: 12rpx 0 12rpx 24rpx;
 }
 .nav {
   text-align: center;

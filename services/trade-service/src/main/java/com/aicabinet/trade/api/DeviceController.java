@@ -8,6 +8,8 @@ import com.aicabinet.common.dto.DeviceStatusDto;
 import com.aicabinet.common.dto.NearbyDeviceDto;
 import com.aicabinet.common.dto.ScreenContentDto;
 import com.aicabinet.trade.auth.AuthInterceptor;
+import com.aicabinet.trade.auth.RateLimited;
+import com.aicabinet.trade.service.ApiRateLimitService;
 import com.aicabinet.trade.service.AdCampaignService;
 import com.aicabinet.trade.service.DeviceCatalogService;
 import com.aicabinet.trade.service.DeviceFaultReportService;
@@ -51,6 +53,7 @@ public class DeviceController {
     }
 
     /** 附近柜机：按经纬度距离排序，含库存预览（需登录）。 */
+    @RateLimited(ApiRateLimitService.ACTION_NEARBY)
     @GetMapping("/nearby")
     public ApiResponse<List<NearbyDeviceDto>> nearby(
             @RequestParam("lat") double lat,

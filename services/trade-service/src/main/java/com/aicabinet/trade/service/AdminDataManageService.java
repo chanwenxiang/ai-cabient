@@ -1,5 +1,8 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.trade.support.AuditPiiMask;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -43,6 +46,8 @@ import java.util.regex.Pattern;
 @Service
 public class AdminDataManageService {
 
+    private static final Logger log = LoggerFactory.getLogger(AdminDataManageService.class);
+
     /**
      * 禁止通过通用通道增删改的表 —— **显式清单**部分。
      *
@@ -74,7 +79,22 @@ public class AdminDataManageService {
             // 系统配置：含 balance.refund.max_cents / checkout.preauth_cents 等资金风控参数与业务开关
             "system_config",
             // 资金账户（balance_cents / frozen_cents）：经此通道改余额不经过任何业务校验
-            "user_account");
+            "user_account",
+            // ↓ 安全修复路1（2026-12-24）身份/凭据相邻表全盘点：整表排除（读写删皆禁）。
+            //   此前这些表可经通用通道读出/改写——短信码可读出直接登录、提现账户
+            //   account_no 密文可被替换成攻击者账号、设备凭据 hash 可换成自知钥匙。
+            "sms_verification_code",      // 短信验证码（phone + code/code_hash）：读=接管登录
+            "phone_verify_log",           // 手机号验证留痕（user + phone）
+            "payout_account",             // 提现收款账户（account_no 密文/户名/税号）
+            "settlement_payee_account",   // 结算收款账户（account_no_cipher/户名）
+            "merchant_tax_profile",       // 商户税务档案（tax_no/银行账号/电话）
+            "device_mqtt_credential",     // 设备 MQTT 凭据（secret 密文）
+            "device_http_credential",     // 设备面 HTTP 凭据（原仅写保护，读仍露 hash/salt 形态）
+            "device_settlement_credential", // 设备结算凭据（同上）
+            "account_deletion_record",    // 注销身份哈希：删行即绕过重注册冷却期
+            "system_config_history",      // 配置历史值（与 system_config 同级敏感）
+            "system_config_change_request", // 危险配置双人复核单（old/new 原值，改单即绕过复核）
+            "data_change_log");           // 数据变更日志（old/new 值快照，审计类）
 
     /**
      * 整族排除的表名前缀 —— 后台账号 / 角色绑定体系。
@@ -105,7 +125,13 @@ public class AdminDataManageService {
      * <p>故表级白名单之外必须再加一道**列级**判据（两者正交，缺一不可）。</p>
      */
     private static final List<String> CREDENTIAL_COLUMN_PATTERNS = List.of(
-            "password", "passwd", "pwd", "secret", "token", "credential", "salt", "pepper");
+            "password", "passwd", "pwd", "secret", "token", "credential", "salt", "pepper",
+            // ↓ 安全修复路1：身份标识列与凭据同级（读写皆禁）。open_id/union_id 是
+            //   第三方身份主键，改写即把他人微信身份绑到自己账号；phone/mobile 是
+            //   登录标识 + PII，通用通道订正走业务接口（带验证），不走裸表通道；
+            //   account_no/bank_account/tax_no/id_card 是证件/账号，cipher 是密文列。
+            "open_id", "openid", "union_id", "phone", "mobile",
+            "account_no", "bank_account", "tax_no", "id_card", "cipher");
 
     /**
      * 哈希类后缀。取值是单向摘要、**不可能**是需要人工订正的业务数据，
@@ -119,7 +145,18 @@ public class AdminDataManageService {
      * {@code task_key}/{@code dept_key}/{@code role_key}/{@code config_key}/{@code dedup_key}
      * 等一大批**业务标识**列（都是运营订正数据的正常对象）。
      */
-    private static final Set<String> CREDENTIAL_COLUMNS = Set.of("session_key");
+    private static final Set<String> CREDENTIAL_COLUMNS = Set.of(
+            "session_key",
+            // ↓ 安全修复路1 精确列名（子串会误伤业务列，故逐个登记）：
+            "code",               // sms_verification_code.code 明文码（整表已排除，列级再兜底）
+            "verification_code", "sms_code",
+            "account_type",       // user_info.account_type 改写=消费者升运营；payout 账户类型同理
+            "email", "contact_email",
+            "legal_person",       // 商户法人姓名（自然人 PII）
+            "business_license_url", // 执照图 fileId 指针：读=枚举入口，写=换执照
+            "storage_path",       // file_attachment 对象存储路径（绕过媒体归属校验直达文件）
+            "alipay_user_id", "alipay_agreement_id", "payscore_contract_id",
+            "wx_consumer_app_id", "wx_merchant_app_id", "wx_official_app_id");
 
     /**
      * 派生列：由业务侧同步，单表直写会造成「两份真相」漂移，故本通道**读写两侧都排除**。
@@ -251,7 +288,58 @@ public class AdminDataManageService {
             "ad_revenue_daily", "jiangyi_recognition_report",
             // ↓ 2026-12-23 混合模式：盘盈调整单/仓库手工入库审批单审批通过即改动可售/仓库库存，
             //   运营只能经审批接口变更，通用数据通道禁止直改 status/payload。
-            "inventory_adjustment", "warehouse_inbound_adjustment");
+            "inventory_adjustment", "warehouse_inbound_adjustment",
+            // ↓ 2026-12-24 P2：结算凭据表（盐+哈希）只能经签发/轮换/吊销接口变更，
+            //   通用通道直改 hash 等于给任意柜机换一把自己知道的结算钥匙。
+            "device_settlement_credential",
+            // ↓ 2026-12-24 服务商分账指令（V611）：直改等于伪造分账/回退事实。
+            "provider_profit_sharing_instruction",
+            // ↓ 2026-12-24 服务商分账退款事件幂等台账（V630）：直改等于伪造退款回退事实。
+            "provider_profit_sharing_refund_event",
+            // ↓ 2026-12-24 补登记：设备面 HTTP 凭据表（V367）此前漏登记，风险同上——
+            //   通用通道直改 hash 等于给任意柜机换一把自己知道的设备面钥匙（OTA/屏显/广告）。
+            "device_http_credential",
+            // ↓ 2026-12-24：前端异常聚合表由上报端点 upsert 维护，通用通道直改
+            //   等于伪造/抹除异常事实，运营核对走只读。
+            "client_error_report",
+            // ↓ 2026-12-24 第四轮 C2：库存真值表整表写保护。device_sku_lot（批次量/效期）、
+            //   device_sku_inventory（柜汇总量）、warehouse_inventory（仓批次量/效期）此前不在
+            //   清单内，通用通道可直改 quantity/expiry_date 绕过盘点审批、FEFO 与库存流水，
+            //   甚至把过期批次效期改成未来「洗」成新货。订正一律走盘点/盘盈审批/报损/调拨等
+            //   业务接口；本通道只保留读。warehouse_bin_stock 是货位维度同一真值，同理挡。
+            "device_sku_lot", "device_sku_inventory",
+            "warehouse_inventory", "warehouse_bin_stock",
+            // ↓ V617 调拨在途资产账：发出/在途/收货占用真值，直改等于伪造在途资产。
+            "warehouse_transfer_in_transit",
+            // ↓ V621：积分溯源/增长台账/召回实验表整表写保护（growth_cost_ledger 已命中
+            //   _ledger 后缀删除保护，这里显式登记写保护；直改等于伪造负债/成本/对照组事实）。
+            "points_redeem_lot_allocation", "growth_cost_ledger",
+            "growth_cost_share_config", "recall_batch", "recall_target",
+            "member_points_lot",
+            // ↓ 安全修复路1：审批体系直改 status/assignee 即绕过 maker-checker
+            //   （自批自审）；黑名单直改 expires_at 即自我解封；附件直改
+            //   ref_type/ref_id/storage_path 即把私有文件挂到公开命名空间。
+            //   三者保留读（运营排障），写一律走业务接口。
+            "approval_definition", "approval_instance", "approval_node", "approval_task",
+            "user_blacklist", "file_attachment",
+            // ↓ V625 第六轮：客服动钱台账/待审批与反馈追加消息整表写保护——
+            //   通用通道直改 status/amount 等于伪造审批通过或抹除客服回复事实，
+            //   变更一律走 CsMoneyGuardService 审批与反馈回复业务接口；本通道只读。
+            "cs_money_action", "user_feedback_message",
+            // ↓ 2026-12-24 落码自审 A9：V594-V627 新表全盘点补登记（此前漏登记者）。
+            //   merchant_incident_alert（V626 商户事件告警台账）直改等于抹除/伪造告警事实；
+            //   wechat_kf_message（V627 微信客服消息）直改等于伪造客服会话事实；
+            //   device_event_outbox（V596）直改 status/payload 等于伪造或重放设备事件；
+            //   merchant_wallet_adjust_hold（V605 调账冻结）/ merchant_debt_recovery（V608
+            //   退场债务追偿）直改 amount/status 等于改钱；batch_refund/batch_refund_item
+            //   （V614 批量退款）直改等于伪造退款事实；inventory_drift_signal（V614 漂移
+            //   信号）与 video_storage_snapshot（V619 存储快照）是系统聚合事实，只读核对。
+            //   platform_refund_cost_ledger 已命中 _ledger 后缀判据，这里显式登记求可见。
+            "merchant_incident_alert", "wechat_kf_message",
+            "device_event_outbox", "merchant_wallet_adjust_hold",
+            "merchant_debt_recovery", "batch_refund", "batch_refund_item",
+            "inventory_drift_signal", "video_storage_snapshot",
+            "platform_refund_cost_ledger");
 
     /**
      * P0-2 补漏（2026-12-04）：**写保护列** —— 只挡写、不挡读。
@@ -301,7 +389,7 @@ public class AdminDataManageService {
                     "member_discount_cents", "activity_discount_cents", "coupon_discount_cents",
                     "balance_before_cents", "balance_after_cents")),
             Map.entry("user_info", Set.of("total_spent_cents")),
-            Map.entry("invoice_request", Set.of("amount_cents")),
+            Map.entry("invoice_request", Set.of("amount_cents", "red_flush_refund_cents")),
             Map.entry("payment_reconciliation", Set.of(
                     "platform_total", "ledger_total", "diff_cents", "channel_fee_cents")),
             // ↓ 实库盘点补漏（2026-12-04）：运营要订正的是**非金额**业务列
@@ -323,20 +411,26 @@ public class AdminDataManageService {
                     "price_cents", "max_price_cents", "min_price_cents",
                     "near_expiry_price_cents", "purchase_cost_cents")),
             Map.entry("slot_template_line", Set.of("price_cents")),
-            Map.entry("user_coupon", Set.of("discount_cents")),
+            Map.entry("user_coupon", Set.of("discount_cents", "snapshot_denomination_cents", "snapshot_min_spend_cents")),
             Map.entry("warehouse_inbound_line", Set.of("unit_cost_cents")),
             // ↓ 配置值（2026-12-04，§15.2 签字前按常见情况先定）：这些列运营**该配**，
             //    但该走各自的业务页面/接口（券管理、活动管理、定价、点位、线路、等级规则）——
             //    通用通道无业务校验、无幂等、无业务上下文审计，所以挡金额列、留其余列订正能力。
-            Map.entry("coupon_definition", Set.of("denomination_cents", "min_spend_cents")),
+            // cost_bearer 决定让利由谁承担且带范围校验（PromotionCostBearerGuard），通用通道直改可绕过拦截
+            Map.entry("coupon_definition", Set.of("denomination_cents", "min_spend_cents", "cost_bearer")),
             Map.entry("promotion_activity", Set.of(
-                    "budget_cents", "used_cents", "fixed_price_cents", "reduce_cents")),
+                    "budget_cents", "used_cents", "fixed_price_cents", "reduce_cents", "cost_bearer")),
+            Map.entry("merchant_settlement_bill", Set.of(
+                    "promotion_discount_cents", "platform_promotion_discount_cents",
+                    "merchant_promotion_discount_cents")),
             Map.entry("member_level_rule", Set.of("max_spent", "min_spent")),
             Map.entry("line_route_member", Set.of("commission_per_unit_cents")),
             Map.entry("line_promo_task", Set.of("bounty_cents")),
             Map.entry("machine_position_config", Set.of("electric_amount_cents")),
             Map.entry("device_sku_price", Set.of("price_cents")),
-            Map.entry("merchant", Set.of("min_settle_amount_cents")));
+            Map.entry("merchant", Set.of("min_settle_amount_cents",
+                    "exit_debt_cents", "exit_deposit_balance_cents", "exit_net_cents",
+                    "exit_wallet_balance_cents", "exit_wallet_frozen_cents")));
 
     /** 该表不可经本通道**写入**的列（读不受影响）；无则空集。包级可见：纯逻辑单测可钉。 */
     static Set<String> writeProtectedColumns(String table) {
@@ -513,6 +607,11 @@ public class AdminDataManageService {
                 table, table);
         List<ColumnMeta> out = new ArrayList<>();
         for (Map<String, Object> r : rows) {
+            // 凭据/身份列不进列元数据：表单不该提供「看得见却保存必 403」的列，
+            // 与 rowDetail 不回吐、validatedColumns 拒绝写入三侧口径一致。
+            if (isCredentialColumn(String.valueOf(r.get("name")))) {
+                continue;
+            }
             Object comment = r.get("col_comment");
             out.add(new ColumnMeta(
                     String.valueOf(r.get("name")),
@@ -542,6 +641,10 @@ public class AdminDataManageService {
         PkColumn pk = primaryKey(table);
         StringBuilder select = new StringBuilder();
         for (String col : columnTypes(table).keySet()) {
+            // 凭据/身份列与派生列连 SELECT 都不进：不把 secret 读进内存再删键。
+            if (isCredentialColumn(col) || derivedColumns(table).contains(col)) {
+                continue;
+            }
             if (select.length() > 0) {
                 select.append(", ");
             }
@@ -554,8 +657,9 @@ public class AdminDataManageService {
         if (rows.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "记录不存在：" + table + "." + id);
         }
-        // 凭据列一律不回吐：拿到 totp_secret 就等于拿到该账号的 2FA 一次性密码，
-        // 拿到 password_hash 可离线爆破；而这张表里就躺着后台管理员账号。
+        // 凭据/身份列一律不回吐（SELECT 已排除，这里再删键兜底）：
+        // 拿到 totp_secret 就等于拿到该账号的 2FA 一次性密码，拿到 password_hash
+        // 可离线爆破；而这张表里就躺着后台管理员账号。
         Map<String, Object> row = new LinkedHashMap<>(rows.get(0));
         row.keySet().removeIf(AdminDataManageService::isCredentialColumn);
         // 派生列不回吐：编辑框没有它 ⇒ 保存时不会把它原样写回（否则「编辑仓库名称」会顺手
@@ -576,7 +680,12 @@ public class AdminDataManageService {
         // R22-5（四端审计 2026-11-12）：删除审计补 before 全值——此前只记 pk=xxx，
         // 事后既不知道删了多少钱、也无法重建（对齐 DATA_UPDATE 的 before/after 口径）。
         // 行取不到时不提前抛 404：继续走删除的原有「0 行 → 404」路径（与 updateRow 同款语义）。
-        Map<String, Object> beforeRow = selectRowAsText(table, pk, id, types.keySet());
+        // before 快照只取非凭据/身份列：此前整行进审计 detail，password_hash/
+        // totp_secret/phone/open_id 明文长期留在 admin_audit_log 里。
+        java.util.Set<String> beforeCols = new LinkedHashSet<>(types.keySet());
+        beforeCols.removeIf(AdminDataManageService::isCredentialColumn);
+        Map<String, Object> beforeRow = beforeCols.isEmpty()
+                ? null : selectRowAsText(table, pk, id, beforeCols);
         // §05#28（2026-12-06）：带 is_deleted 标记的表（@TableLogic 软删语义，见 V238 基线）改走
         // **软删**（UPDATE is_deleted = true），不再硬 DELETE。硬删会绕过软删除语义并触发级联：
         // 实测危害链是 DELETE user_info → V218 的 member_user_id_fkey **ON DELETE CASCADE**
@@ -602,7 +711,7 @@ public class AdminDataManageService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "记录不存在：" + table + "." + id);
         }
         auditService.appendLog(operatorId, "DATA_DELETE", table.toUpperCase(), id,
-                "mode=" + mode + "; pk=" + pk.name() + "; before=" + beforeRow);
+                "mode=" + mode + "; pk=" + pk.name() + "; before=" + maskedRowDetail(beforeRow));
     }
 
     @Transactional
@@ -682,13 +791,28 @@ public class AdminDataManageService {
     /** 单值在审计 detail 里的截断上限：防长文本列撑爆 512 字符的 detail 字段。 */
     private static final int AUDIT_VALUE_MAX = 120;
 
-    /** 审计值形态：null → "null"，超长截断并标注（appendLog 仍有 512 兜底）。 */
-    private static String auditValue(Object v) {
+    /** 审计值形态：先按列名/值形态脱敏 PII（AuditPiiMask），再截断（appendLog 仍有 512 兜底）。 */
+    private static String auditValue(String column, Object v) {
         if (v == null) {
             return "null";
         }
-        String s = String.valueOf(v);
+        String s = AuditPiiMask.maskColumnValue(column, v);
         return s.length() <= AUDIT_VALUE_MAX ? s : s.substring(0, AUDIT_VALUE_MAX) + "...(截断)";
+    }
+
+    /** 删除 before 快照的审计形态：逐列脱敏后拼 col=value，凭据列已在取数侧排除。 */
+    static String maskedRowDetail(Map<String, Object> row) {
+        if (row == null) {
+            return "null";
+        }
+        StringBuilder sb = new StringBuilder("{");
+        for (Map.Entry<String, Object> e : row.entrySet()) {
+            if (sb.length() > 1) {
+                sb.append(", ");
+            }
+            sb.append(e.getKey()).append("=").append(auditValue(e.getKey(), e.getValue()));
+        }
+        return sb.append("}").toString();
     }
 
     /**
@@ -702,8 +826,8 @@ public class AdminDataManageService {
                 sb.append(", ");
             }
             sb.append(e.getKey()).append("=")
-                    .append(auditValue(oldRow.get(e.getKey()))).append("->")
-                    .append(auditValue(e.getValue()));
+                    .append(auditValue(e.getKey(), oldRow.get(e.getKey()))).append("->")
+                    .append(auditValue(e.getKey(), e.getValue()));
         }
         return sb.toString();
     }
@@ -923,6 +1047,10 @@ public class AdminDataManageService {
     public ResponseStatusException translateIntegrity(DataIntegrityViolationException e) {
         Throwable root = e.getMostSpecificCause();
         String detail = root != null ? String.valueOf(root.getMessage()) : "";
+        // DB 错误只以脱敏形态进日志：duplicate key 的 Detail 带列值
+        // （Key (phone_number)=(138...)），原样落日志等于把 PII 写进日志系统。
+        // 不打堆栈——堆栈的 cause message 同样带未脱敏 Detail。
+        log.warn("data manage integrity violation: {}", AuditPiiMask.maskText(detail));
         String state = root instanceof SQLException se ? se.getSQLState() : null;
         Matcher m = FK_DETAIL.matcher(detail);
         if (m.find()) {

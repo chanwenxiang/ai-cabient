@@ -334,3 +334,44 @@ export function todoBadgeCount(items: TodoListItem[]): number {
   const c = countTodoCategories(items);
   return c.disputes + c.offline + c.lowStock + c.expiry;
 }
+
+const TODO_SEVERITY_RANK: Record<string, number> = {
+  CRITICAL: 0,
+  HIGH: 1,
+  MEDIUM: 2,
+  LOW: 3
+};
+
+function todoDueTime(item: Pick<TodoListItem, 'dueAt'>): number | null {
+  if (!item.dueAt) return null;
+  const t = new Date(item.dueAt).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+
+/**
+ * 待办默认排序（2026-12-24 体验审查）：逾期 > 截止时间 > 优先级。
+ * - 已逾期（dueAt < now）排最前，逾期越久越靠前（dueAt 升序天然满足）；
+ * - 未逾期但有截止的按截止升序；无截止时间的排在有截止之后；
+ * - 同档内按 severity（CRITICAL>HIGH>MEDIUM>LOW，未知/缺失靠后），
+ *   再按 updatedAt 降序（新动态优先），最后标题稳定序。
+ * 纯函数不改原数组；now 可注入便于测试。
+ */
+export function sortTodoItems<T extends TodoListItem>(items: T[], now = Date.now()): T[] {
+  return [...(items || [])].sort((a, b) => {
+    const dueA = todoDueTime(a);
+    const dueB = todoDueTime(b);
+    const overdueA = dueA != null && dueA < now ? 0 : 1;
+    const overdueB = dueB != null && dueB < now ? 0 : 1;
+    if (overdueA !== overdueB) return overdueA - overdueB;
+    if (dueA != null && dueB != null && dueA !== dueB) return dueA - dueB;
+    if (dueA != null && dueB == null) return -1;
+    if (dueA == null && dueB != null) return 1;
+    const sevA = TODO_SEVERITY_RANK[String(a.severity || '').toUpperCase()] ?? 4;
+    const sevB = TODO_SEVERITY_RANK[String(b.severity || '').toUpperCase()] ?? 4;
+    if (sevA !== sevB) return sevA - sevB;
+    const updA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+    const updB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+    if (updA !== updB) return updB - updA;
+    return String(a.title || '').localeCompare(String(b.title || ''));
+  });
+}

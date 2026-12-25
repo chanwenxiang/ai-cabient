@@ -628,9 +628,26 @@
               <el-form-item label="当前库存">
                 <el-input-number v-model="invForm.quantity" :min="0" style="width: 100%" />
                 <div class="scene-limit-hint">
-                  增加库存将提交盘盈调整单，平台审批通过后生成盘盈凭据并入可售库存；减少库存会二次确认后即时按
-                  FEFO 报损。
+                  增加库存将提交盘盈调整单待审批；减少库存须填责任方，超阈值转盘亏审批、阈值内即时报损。
                 </div>
+              </el-form-item>
+              <el-form-item
+                v-if="invMode === 'edit' && invForm.quantity < invOriginalQty"
+                label="责任方"
+                required
+              >
+                <el-select
+                  v-model="invForm.responsibleParty"
+                  placeholder="选择盘亏责任方"
+                  style="width: 100%"
+                >
+                  <el-option
+                    v-for="p in RESPONSIBLE_PARTIES"
+                    :key="p.value"
+                    :label="p.label"
+                    :value="p.value"
+                  />
+                </el-select>
               </el-form-item>
               <el-form-item label="商品容量" :error="invCapacityError">
                 <el-input-number v-model="invForm.capacity" :min="0" style="width: 100%" />
@@ -1227,7 +1244,21 @@ const skuCards = computed<SkuCard[]>(() =>
 const invDialogVisible = ref(false);
 const invMode = ref<'create' | 'edit'>('create');
 const invSaving = ref(false);
-const invForm = reactive({ skuId: '', quantity: 0, capacity: 0, lowThreshold: 2 });
+const invForm = reactive({
+  skuId: '',
+  quantity: 0,
+  capacity: 0,
+  lowThreshold: 2,
+  responsibleParty: ''
+});
+const RESPONSIBLE_PARTIES = [
+  { value: 'MERCHANT', label: '商户' },
+  { value: 'SUPPLIER', label: '供应商' },
+  { value: 'LOGISTICS', label: '物流' },
+  { value: 'NONE', label: '无责任方（自然损耗）' },
+  { value: 'UNDETERMINED', label: '待认定' }
+];
+
 /** E-03：编辑时打开弹窗那一刻的库存——目标值更小（含清零）保存前必须二次确认（即时 FEFO 报损、不可撤回） */
 const invOriginalQty = ref(0);
 
@@ -1265,6 +1296,7 @@ function openInvCreate() {
   invForm.quantity = 0;
   invForm.capacity = 0;
   invForm.lowThreshold = 2;
+  invForm.responsibleParty = '';
   invOriginalQty.value = 0;
   invDialogVisible.value = true;
 }
@@ -1275,6 +1307,7 @@ function openInvEdit(card: SkuCard) {
   invForm.quantity = card.quantity;
   invForm.capacity = card.capacity;
   invForm.lowThreshold = card.lowThreshold;
+  invForm.responsibleParty = '';
   invOriginalQty.value = card.quantity;
   invDialogVisible.value = true;
 }
@@ -1294,13 +1327,17 @@ async function submitInventory() {
   }
   // E-03：减库存/清零会立即按 FEFO 报损且不可撤回（不走审批），误填 0 代价极高 ⇒ 保存前二次确认
   const targetQty = Number(invForm.quantity) || 0;
+  if (invMode.value === 'edit' && targetQty < invOriginalQty.value && !invForm.responsibleParty) {
+    ElMessage.warning('减少库存必须选择责任方（可填待认定）');
+    return;
+  }
   if (invMode.value === 'edit' && targetQty < invOriginalQty.value) {
     const goingZero = targetQty === 0;
     try {
       await ElMessageBox.confirm(
         goingZero
-          ? `将把「${invSelectedSkuName.value}」的当前库存从 ${invOriginalQty.value} 清零为 0：保存后立即按 FEFO 报损全部可售库存，不可撤回，也不走审批。是否继续？`
-          : `将把「${invSelectedSkuName.value}」的当前库存从 ${invOriginalQty.value} 调减为 ${targetQty}：减少的 ${invOriginalQty.value - targetQty} 件会立即按 FEFO 报损，不可撤回，也不走审批。是否继续？`,
+          ? `将把「${invSelectedSkuName.value}」的当前库存从 ${invOriginalQty.value} 清零为 0：保存后按盘亏处理：超阈值转审批（库存暂不变），阈值内即时报损。是否继续？`
+          : `将把「${invSelectedSkuName.value}」的当前库存从 ${invOriginalQty.value} 调减为 ${targetQty}：减少的 ${invOriginalQty.value - targetQty} 件按盘亏处理：超阈值转审批（库存暂不变），阈值内即时报损。是否继续？`,
         goingZero ? '确认清零库存' : '确认减少库存',
         {
           type: 'warning',
@@ -1321,12 +1358,16 @@ async function submitInventory() {
         skuId: invForm.skuId,
         quantity: invForm.quantity,
         capacity: invForm.capacity,
-        lowThreshold: invForm.lowThreshold
+        lowThreshold: invForm.lowThreshold,
+        responsibleParty:
+          invMode.value === 'edit' && targetQty < invOriginalQty.value
+            ? invForm.responsibleParty
+            : undefined
       }
     );
     if (saved?.pendingApproval) {
       ElMessage.success(
-        `盘盈调整已提交，待审批通过后生效${saved.pendingApprovalDocNo ? `（单号 ${saved.pendingApprovalDocNo}）` : ''}`
+        `已转审批，待审批通过后生效${saved.pendingApprovalDocNo ? `（单号 ${saved.pendingApprovalDocNo}）` : ''}`
       );
     } else {
       ElMessage.success('已保存');

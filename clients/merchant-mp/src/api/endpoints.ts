@@ -92,6 +92,8 @@ export const MerchantEndpoints = {
     withQuery(`${API_PREFIX}/merchant/settlements/monthly-bill`, { month, deviceId }),
   /** 经营分析 */
   analyticsOverview: `${API_PREFIX}/merchant/analytics/overview`,
+  /** 柜间对比（第六轮收口）：收入/毛利/订单/动销/覆盖同口径，sort=revenue|margin|orders|sellThrough|cover */
+  analyticsDeviceCompare: `${API_PREFIX}/merchant/analytics/device-compare`,
   analyticsSalesReports: `${API_PREFIX}/merchant/analytics/sales-reports`,
   analyticsSalesReportsExport: `${API_PREFIX}/merchant/analytics/sales-reports/export`,
   analyticsSkuSales: `${API_PREFIX}/merchant/analytics/sku-sales`,
@@ -131,6 +133,8 @@ export const MerchantEndpoints = {
     `${API_PREFIX}/merchant/prep-orders/${encodeURIComponent(String(id))}/items`,
   prepOrderLock: (id: number | string) =>
     `${API_PREFIX}/merchant/prep-orders/${encodeURIComponent(String(id))}/lock`,
+  /** B5 备货单批量锁定，逐单结果 */
+  prepOrdersBatchLock: `${API_PREFIX}/merchant/prep-orders/batch-lock`,
   prepOrderCancel: (id: number | string) =>
     `${API_PREFIX}/merchant/prep-orders/${encodeURIComponent(String(id))}/cancel`,
   /**
@@ -254,6 +258,8 @@ export const MerchantEndpoints = {
   pricingSkusByDevice: (deviceId: string) =>
     `${API_PREFIX}/merchant/pricing/skus?deviceId=${encodeURIComponent(deviceId)}`,
   pricingSku: (skuId: string) => `${API_PREFIX}/merchant/pricing/skus/${encodeURIComponent(skuId)}`,
+  /** 第四轮 B2：勾选多柜同价批量保存（逐条独立落库、逐条回结果） */
+  pricingSkuBatch: `${API_PREFIX}/merchant/pricing/skus/batch`,
   pricingHistory: `${API_PREFIX}/merchant/pricing/history`,
   workbench: `${API_PREFIX}/merchant/workbench`,
   opsConfig: `${API_PREFIX}/merchant/ops-config`,
@@ -283,6 +289,10 @@ export const MerchantEndpoints = {
     `${API_PREFIX}/merchant/exceptions/${encodeURIComponent(id)}/resolve`,
   revenueSplits: `${API_PREFIX}/merchant/revenue-splits`,
   expiryAlerts: `${API_PREFIX}/merchant/expiry-alerts`,
+  /** P0 离线/停售告警确认（第六轮收口）：活跃列表含 ACKED，前端只展示未确认；ack 后停补报与短信兜底 */
+  incidentAlerts: `${API_PREFIX}/merchant/incident-alerts`,
+  incidentAlertAck: (deviceId: string, alertType: string) =>
+    `${API_PREFIX}/merchant/incident-alerts/${encodeURIComponent(deviceId)}/${encodeURIComponent(alertType)}/ack`,
   deviceReports: `${API_PREFIX}/merchant/device-reports`,
   profile: `${API_PREFIX}/merchant/profile`,
   notifications: (limit: number) => `${API_PREFIX}/merchant/notifications?limit=${limit}`,
@@ -317,5 +327,6 @@ export const MERCHANT_ENDPOINT_PILOT_LITERALS = [
   '/api/v2/merchant/notify/',
   '/api/v2/merchant/exceptions',
   '/api/v2/merchant/notifications',
+  '/api/v2/merchant/incident-alerts',
   '/api/v2/merchant/satellite-'
 ] as const;

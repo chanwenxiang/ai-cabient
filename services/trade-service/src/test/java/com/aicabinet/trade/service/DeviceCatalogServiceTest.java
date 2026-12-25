@@ -88,8 +88,10 @@ class DeviceCatalogServiceTest {
         when(skuCatalogRepository.findAllById(any()))
                 .thenReturn(List.of(sku("SKU-DEMO-001", "可口可乐 330ml"), sku("SKU-SODA-001", "雪碧 500ml")));
         when(skuPricingService.loadPromoPolicy()).thenReturn(null);
-        when(skuPricingService.resolveUnitPriceCents(anyString(), any(SkuCatalog.class),
-                nullable(PricingPromoPolicy.class))).thenReturn(350);
+        // C4：目录与结算同取 PriceQuote（含临期标记），本夹具非临期
+        when(skuPricingService.resolveUnitPriceQuote(anyString(), any(SkuCatalog.class),
+                nullable(PricingPromoPolicy.class)))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(350, false, 0));
 
         List<DeviceProductDto> out = service.listProducts(DEVICE_ID);
 
@@ -118,8 +120,9 @@ class DeviceCatalogServiceTest {
         when(skuCatalogRepository.findAllById(any()))
                 .thenReturn(List.of(sku("SKU-WATER-001", "矿泉水 550ml")));
         when(skuPricingService.loadPromoPolicy()).thenReturn(null);
-        when(skuPricingService.resolveUnitPriceCents(anyString(), any(SkuCatalog.class),
-                nullable(PricingPromoPolicy.class))).thenReturn(200);
+        when(skuPricingService.resolveUnitPriceQuote(anyString(), any(SkuCatalog.class),
+                nullable(PricingPromoPolicy.class)))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(200, false, 0));
 
         List<DeviceProductDto> out = service.listProducts(DEVICE_ID);
 
@@ -157,8 +160,10 @@ class DeviceCatalogServiceTest {
         sprite.setUnit("罐");
         when(skuCatalogRepository.findAllById(any())).thenReturn(List.of(sprite));
         when(skuPricingService.loadPromoPolicy()).thenReturn(null);
-        when(skuPricingService.resolveUnitPriceCents(anyString(), any(SkuCatalog.class),
-                nullable(PricingPromoPolicy.class))).thenReturn(350);
+        // C4：目录与结算同取 PriceQuote（含临期标记），本夹具非临期
+        when(skuPricingService.resolveUnitPriceQuote(anyString(), any(SkuCatalog.class),
+                nullable(PricingPromoPolicy.class)))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(350, false, 0));
 
         DeviceProductDto p = service.listProducts(DEVICE_ID).get(0);
 
@@ -181,8 +186,10 @@ class DeviceCatalogServiceTest {
         noCategory.setCategory(" ");
         when(skuCatalogRepository.findAllById(any())).thenReturn(List.of(dictCoded, freeText, noCategory));
         when(skuPricingService.loadPromoPolicy()).thenReturn(null);
-        when(skuPricingService.resolveUnitPriceCents(anyString(), any(SkuCatalog.class),
-                nullable(PricingPromoPolicy.class))).thenReturn(350);
+        // C4：目录与结算同取 PriceQuote（含临期标记），本夹具非临期
+        when(skuPricingService.resolveUnitPriceQuote(anyString(), any(SkuCatalog.class),
+                nullable(PricingPromoPolicy.class)))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(350, false, 0));
         when(sysDictService.labelMapOf("category_code")).thenReturn(java.util.Map.of("1", "饮料"));
 
         List<DeviceProductDto> out = service.listProducts(DEVICE_ID);
@@ -204,8 +211,10 @@ class DeviceCatalogServiceTest {
         when(skuCatalogRepository.findAllById(any()))
                 .thenReturn(List.of(sku("SKU-MEMBER-001", "雪碧柠檬味汽水330ml")));
         when(skuPricingService.loadPromoPolicy()).thenReturn(null);
-        when(skuPricingService.resolveUnitPriceCents(anyString(), any(SkuCatalog.class),
-                nullable(PricingPromoPolicy.class))).thenReturn(350);
+        // C4：目录与结算同取 PriceQuote（含临期标记），本夹具非临期
+        when(skuPricingService.resolveUnitPriceQuote(anyString(), any(SkuCatalog.class),
+                nullable(PricingPromoPolicy.class)))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(350, false, 0));
         // 会员 98 折：350 → 343（与结算侧 SettlementOrderSupport 走同一个函数，这里钉的是「同判据」）
         when(memberService.applyMemberPriceDiscount(10001L, 350)).thenReturn(343);
         // 活动立减 1.00 的计价基准是**目录价** 350 ⇒ 活动价 250，再与会员价 343 取优 ⇒ 250
@@ -232,8 +241,10 @@ class DeviceCatalogServiceTest {
         when(skuCatalogRepository.findAllById(any()))
                 .thenReturn(List.of(sku("SKU-MEMBER-002", "可乐330ml")));
         when(skuPricingService.loadPromoPolicy()).thenReturn(null);
-        when(skuPricingService.resolveUnitPriceCents(anyString(), any(SkuCatalog.class),
-                nullable(PricingPromoPolicy.class))).thenReturn(350);
+        // C4：目录与结算同取 PriceQuote（含临期标记），本夹具非临期
+        when(skuPricingService.resolveUnitPriceQuote(anyString(), any(SkuCatalog.class),
+                nullable(PricingPromoPolicy.class)))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(350, false, 0));
         when(memberService.applyMemberPriceDiscount(10001L, 350)).thenReturn(343);
         // 真实判据（活动价 349 仍高于会员价 343）由 PromotionPricingService.resolveBest 拦掉，此处模拟「未命中」
         when(promotionPricingService.resolveBest(10001L, DEVICE_ID, null, "SKU-MEMBER-002", 350, 343))

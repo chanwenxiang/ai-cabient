@@ -342,3 +342,46 @@ The Step 4 gate must verify:
 - [ ] **S9 端点级归因**：D 类 41 端点已修（MA-301..310）；B 29 全部清零（`{id}` 8 + provider 15 + 重载/this/失败类 10 + OpsRbac 2 条人工复核显式归因）；归因 304→332（baseline 477/332/145）；剩余 C 19 语义豁免 + 非 S9 面 126 条（设备/网关/内部等），不得把盲区当审计缺失。
 
 **已知接受（不在 gate 内，但复核时须确认未变）**：MA-016 原 wontfix 已被 2026-11-16 修复取代；MA-300 维持「退款不改状态」；R19-5 仅 dev 保留；R22 §8.4 已改 EMPTY。
+
+## 8. 下次部署前必做：Flyway repair（2026-12-25，≤V631 已应用迁移被改注释）
+
+> **原因**：测试服已应用到 **V631** 后，WorkBuddy 又原位改写了若干 ≤V631 迁移文件
+> （补 `MIGRATION_KIND` / `ROLLING_COMPAT` 等头注释声明；后续同类注释订正若再改
+> ≤V631 文件，漂移集合还会扩大）。Flyway checksum 按**文件全文**计算，纯注释改动
+> 同样改变 checksum；测试服 `flyway_schema_history` 里存的是改写前的值。
+> 不 repair 就部署新 jar，`validate-on-migrate` 会报 `Migration checksum mismatch`
+> 并拒绝启动——这不是新迁移 V632+ 的问题，不要去改 V632+ 或关 validate 绕过。
+> V632–V634 尚未在测试服应用，改它们不产生漂移、无需为它们 repair。
+
+**执行顺序（下次部署测试服前，一次做完；所有 ≤V631 注释改动合并冻结后再跑，
+不要改一批 repair 一批）：**
+
+- [ ] **先证明漂移只是注释**：在工作树对每个被改的 ≤V631 文件看 `git diff`，
+      逐 hunk 确认只有 `--` 注释行变化、无 DDL/DML 语句变化。**有任何非注释
+      hunk ⇒ 停下，不要 repair**——repair 会把 checksum 对齐到新文件、掩盖
+      「已应用的 DDL 与文件不一致」，正解是新增一条修正迁移。
+      （2026-12-25 本条落档时无法在此核 git diff，纯注释一事**尚未核实**，
+      本步就是补这个核实，不可跳过。）
+- [ ] **停旧副本/停写**，并备份台账：
+      `CREATE TABLE flyway_schema_history_bak_20261225 AS TABLE flyway_schema_history;`
+      记录 repair 前 `SELECT count(*), count(*) FILTER (WHERE type='DELETE') FROM flyway_schema_history;`
+- [ ] **预检点名漂移集合**（权威判据，不靠手写清单）：
+      `node scripts/flyway-drift-check.mjs`，或按 `scripts/flyway-repair-precheck.mjs`
+      头注释设 `FLYWAY_REPAIR_DB_*` 环境变量跑预检；期望它报出 checksum 漂移版本，
+      与上一步 git diff 的文件集合对得上。对不上（多出没改过的文件）⇒ 停下排查。
+- [ ] **repair**：按 `scripts/devops/flyway-repair/README.md` 跑 `Repair.java`，
+      两个坑必须避开——① `-Dseed.env=` 必须等于测试服实际 `SEED_ENV`
+      （漏传/传错则 repair「成功」但重启照旧 mismatch）；
+      ② locations 必须同时含 `db/migration` 与 `db/seed` 两目录
+      （漏 `db/seed` 会给已应用的 R__ 种子写 `type='DELETE'` 历史行、静默改历史）。
+      期望输出 `REPAIR_OK`。
+- [ ] **repair 后对账**（只看 `REPAIR_OK` 不算完）：
+      `type='DELETE'` 行数与 repair 前一致（不得增加）；跑 `ValidateCheck.java`
+      （同样带 `-Dseed.env=`）期望 `VALIDATE=PASS`；再正常部署新 jar，
+      启动日志应为 `Successfully validated N migrations` 后应用 V632+。
+- [ ] 部署验证通过后删除备份表 `flyway_schema_history_bak_20261225` 并在本节勾选留痕；
+      此后**禁止再原位改 ≤V634 已应用迁移**（含纯注释），声明订正只许写新迁移或文档。
+
+> 本节只适用于已应用过改写前版本的**测试服**（及同类 dev 库）。将来生产若已应用
+> 某版本，禁止用改历史文件 + repair 的方式订正注释，见
+> `scripts/devops/flyway-repair/README.md`「什么时候不要用它」。

@@ -296,7 +296,18 @@ const negativeCases = [
   [
     'MA-507',
     'disputeDetail',
-    (s) => s.replace('<text class="app-link-chevron">联系客服', '<text>联系客服')
+    // 批次B 增加了「无配置电话→意见反馈」第二条 contact-link：两处箭头都必须剥掉才算负向
+    (s) => s.replaceAll('<text class="app-link-chevron">联系客服', '<text>联系客服')
+  ],
+  [
+    'MA-507',
+    'disputeDetail',
+    (s) => s.replace("return s === 'RESOLVED' || s === 'CLOSED';", "return s === 'RESOLVED';")
+  ],
+  [
+    'MA-507',
+    'disputeDetail',
+    (s) => s.replace('<view v-if="isResolved" class="card">', '<view class="card">')
   ],
   // ---------- MA-508 标签渐隐 ----------
   ['MA-508', 'underlineTabs', (s) => s.replace('class="wx-tabs-edge"', 'class="wx-tabs-edge-x"')],
@@ -433,7 +444,8 @@ const negativeCases = [
       )
   ],
   ['MA-510', 'mine', (s) => s.replace('class="wallet-amt"', 'class="wallet-amt profile-bal"')],
-  ['MA-510', 'recharge', (s) => s.replace('class="refund-entry"', 'class="refund-entry-old"')],
+  // 批次B 充值页有两处 refund-entry（notice/else-if 两分支），两处都已改才构成负向
+  ['MA-510', 'recharge', (s) => s.replaceAll('class="refund-entry"', 'class="refund-entry-old"')],
   [
     'MA-510',
     'recharge',
@@ -505,7 +517,7 @@ for (const [id, key, mutate] of negativeCases) {
   const problems = findUiReviewViolations({ ...sources, [key]: changed });
   assert.ok(
     problems.some((problem) => problem.startsWith(id)),
-    `${id} ${key} 负向夹具必须报错`
+    `${id} ${key} 负向夹具必须报错（实得 ${problems.map((x) => x.slice(0, 40)).join('|')}）`
   );
   problems.forEach((problem) => hit.add(problem));
 }
@@ -535,6 +547,15 @@ const commentDecoys = [
       s.replace(
         'filtersStyle = { top: `${readNavMetrics().total}px` };',
         '// filtersStyle = { top: `${readNavMetrics().total}px` };'
+      )
+  ],
+  [
+    'MA-507',
+    'disputeDetail',
+    (s) =>
+      s.replace(
+        "return s === 'RESOLVED' || s === 'CLOSED';",
+        "// return s === 'RESOLVED' || s === 'CLOSED';"
       )
   ]
 ];

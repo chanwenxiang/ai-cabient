@@ -76,14 +76,21 @@ public class DeviceValidationService {
         String activeSessionState = active.isEmpty() ? null : active.get(0).getState().name();
         boolean replenishment = hasInProgressReplenishmentTask(deviceId);
         boolean locked = device.salesLockedEnabled();
+        boolean deployed = isDeployed(device);
         boolean online = "ONLINE".equalsIgnoreCase(device.getOnlineStatus());
         // available 语义 = 「消费者现在能开门」：无占用会话、无进行中补货、未锁机、且在线。
         // 离线不折入会让附近页/状态卡把离线柜标成可售（C-P1：available 只看占用不看连通性）。
-        boolean available = online && active.isEmpty() && !replenishment && !locked;
+        // 电池将尽（有断供信号才成立）同样不可售：覆盖断供中被人工解锁的绕过情形。
+        boolean powerLow = DevicePowerService.isBatteryCritical(device, java.time.Instant.now());
+        boolean available = deployed && online && active.isEmpty() && !replenishment && !locked && !powerLow;
         String busyReason = "NONE";
         if (!available) {
-            if (!online) {
+            if (!deployed) {
+                busyReason = "NOT_DEPLOYED";
+            } else if (!online) {
                 busyReason = "OFFLINE";
+            } else if (powerLow) {
+                busyReason = "POWER_LOW";
             } else if (locked) {
                 busyReason = "LOCKED";
             } else {
@@ -136,7 +143,11 @@ public class DeviceValidationService {
             // 设备行缺失 ⇒ 不可售（与 getDeviceStatus 抛 404 的失败方向一致：宁可少标，不可错标）
             boolean online = d != null && "ONLINE".equalsIgnoreCase(d.getOnlineStatus());
             boolean locked = d != null && d.salesLockedEnabled();
-            out.put(id, online && !locked && !busy.contains(id) && !restocking.contains(id));
+            boolean deployed = d != null && isDeployed(d);
+            // 与 getDeviceStatus 逐字同源：电池将尽（有断供信号才成立）不可售。
+            boolean powerLow = d != null
+                    && DevicePowerService.isBatteryCritical(d, java.time.Instant.now());
+            out.put(id, deployed && online && !locked && !powerLow && !busy.contains(id) && !restocking.contains(id));
         }
         return out;
     }
@@ -148,11 +159,17 @@ public class DeviceValidationService {
 
     public void ensureConsumerShoppingAllowed(String deviceId) {
         DeviceInfo device = ensureDeviceOnline(deviceId);
+        if (!isDeployed(device)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "DEVICE_NOT_DEPLOYED: 该柜机未投放营业，请换一台柜机");
+        }
         ensureMerchantActiveForShopping(device);
         ensureJiangyiOnlyShopping(deviceId);
         if (device.salesLockedEnabled()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "设备已暂停营业，请稍后再试");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, salesLockConsumerMessage(device));
         }
+        // 电池将尽第二道闸（有断供信号才拦；无信号恒放行，见 DevicePowerService）。
+        DevicePowerService.ensureBatteryNotCritical(device, java.time.Instant.now());
         ensureNoBlockingSession(deviceId);
         if (hasInProgressReplenishmentTask(deviceId)) {
             // 与结算冻结文案一致，避免消费者误以为柜机故障
@@ -190,6 +207,44 @@ public class DeviceValidationService {
         if (status != null && !"ACTIVE".equalsIgnoreCase(status.trim())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.MERCHANT_NOT_ACTIVE);
         }
+        // V604 退出清算冻结：exit_status 非 NONE 即冻结消费者新开门。
+        // 冻结步已把 status 置 INACTIVE（上行已拦），此处再显式认 exit_status，
+        // 防运营误把 status 改回 ACTIVE 后退出中商户恢复卖货分账。
+        String exitStatus = merchant.getExitStatus();
+        if (exitStatus != null && !exitStatus.isBlank()
+                && !MerchantGovernanceService.EXIT_NONE.equalsIgnoreCase(exitStatus.trim())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.MERCHANT_NOT_ACTIVE);
+        }
+    }
+
+    /** 生命周期判据与 DeviceAssetService.normalizeLifecycle 同源：空/未知=DEPLOYED（存量兼容）。 */
+    static boolean isDeployed(DeviceInfo device) {
+        String s = device.getLifecycleStatus();
+        if (s == null || s.isBlank()) {
+            return true;
+        }
+        String v = s.trim().toUpperCase(java.util.Locale.ROOT);
+        return !Set.of("INBOUND", "IDLE", "RETURNING", "RETIRED").contains(v);
+    }
+
+    /** 锁机消费者文案按原因枚举区分（维修带预计恢复时间）。 */
+    static String salesLockConsumerMessage(DeviceInfo device) {
+        String code = device.getSalesLockReasonCode();
+        if ("MAINTENANCE".equals(code)) {
+            return device.getSalesLockExpectedRecoveryAt() != null
+                    ? "柜机维修中，预计 " + device.getSalesLockExpectedRecoveryAt()
+                            .atZone(java.time.ZoneId.of("Asia/Shanghai"))
+                            .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+                            + " 恢复，请稍后再试"
+                    : "柜机维修中，请稍后再试";
+        }
+        if ("OFFLINE".equals(code)) {
+            return "柜机暂时离线，请稍后再试或换一台柜机";
+        }
+        if ("POWER".equals(code)) {
+            return "柜机供电异常，暂停营业，请稍后再试或换一台柜机";
+        }
+        return "设备已暂停营业，请稍后再试";
     }
 
     /** 补货开门：校验任务归属/状态，允许同一任务在门关闭后再次开门。 */

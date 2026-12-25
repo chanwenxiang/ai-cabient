@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.domain.Member;
 import com.aicabinet.trade.domain.MemberPointsLog;
+import com.aicabinet.trade.domain.MemberPointsLot;
 import com.aicabinet.trade.mapper.MemberMapper;
 import com.aicabinet.trade.mapper.MemberPointsLogMapper;
 import org.slf4j.Logger;
@@ -38,6 +39,33 @@ public class PointsExpiryScheduler {
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final PointsExpiryScheduler self;
     private final ScheduledTaskService taskService;
+    /** V607：兑换券过期退分扫描（可选 setter 注入，避免改构造器签名）。 */
+    private PointsCouponRefundService pointsCouponRefundService;
+    /** V607：会员权益冻结到期复核扫描（可选 setter 注入同上）。 */
+    private MemberService memberService;
+    /** V618（C12）：积分批次账（可选 setter 注入同上；生产必装配，提醒/过期按批次走）。 */
+    private com.aicabinet.trade.mapper.MemberPointsLotMapper lotRepository;
+    private PointsLotService pointsLotService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLotRepository(com.aicabinet.trade.mapper.MemberPointsLotMapper lotRepository) {
+        this.lotRepository = lotRepository;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPointsLotService(PointsLotService pointsLotService) {
+        this.pointsLotService = pointsLotService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPointsCouponRefundService(PointsCouponRefundService pointsCouponRefundService) {
+        this.pointsCouponRefundService = pointsCouponRefundService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMemberService(MemberService memberService) {
+        this.memberService = memberService;
+    }
 
     public PointsExpiryScheduler(MemberPointsLogMapper pointsLogRepository,
                                  MemberMapper memberRepository,
@@ -73,7 +101,13 @@ public class PointsExpiryScheduler {
         try {
             int reminded = self.remind(7);
             int expired = self.expire();
-            summary = "提醒 " + reminded + " 人，过期结转 " + expired + " 人";
+            // V607 搭车扫描（各自短事务、单条失败不影响积分过期主流程，下一轮重试）：
+            // ① 兑换券已过期未退分 ⇒ 退回积分；② 会员权益冻结到期 ⇒ 复核降档/解冻
+            int couponPointsRefunded = refundExpiredCouponPointsQuietly();
+            int benefitReviewed = reviewDueBenefitFreezesQuietly();
+            summary = "提醒 " + reminded + " 人，过期结转 " + expired + " 人"
+                    + "，兑换券过期退分 " + couponPointsRefunded + " 张"
+                    + "，权益冻结复核 " + benefitReviewed + " 人";
             if (reminded > 0 || expired > 0) {
                 log.info("points expiry scan reminded={} expired={}", reminded, expired);
             }
@@ -88,6 +122,38 @@ public class PointsExpiryScheduler {
         }
     }
 
+    private int refundExpiredCouponPointsQuietly() {
+        if (pointsCouponRefundService == null) {
+            return 0;
+        }
+        try {
+            return pointsCouponRefundService.refundExpiredCouponPoints(200);
+        } catch (Exception e) {
+            log.error("expired coupon points refund scan failed", e);
+            return 0;
+        }
+    }
+
+    private int reviewDueBenefitFreezesQuietly() {
+        if (memberService == null) {
+            return 0;
+        }
+        int reviewed = 0;
+        try {
+            for (Member member : memberRepository.findBenefitFreezeDue(Instant.now(), 200)) {
+                try {
+                    memberService.reviewBenefitFreeze(member.getUserId());
+                    reviewed++;
+                } catch (Exception e) {
+                    log.error("benefit freeze review failed userId={}", member.getUserId(), e);
+                }
+            }
+        } catch (Exception e) {
+            log.error("benefit freeze review scan failed", e);
+        }
+        return reviewed;
+    }
+
     /**
      * 到期前 remindDays 提醒一次，返回提醒的用户数。
      *
@@ -98,24 +164,29 @@ public class PointsExpiryScheduler {
     public int remind(int remindDays) {
         Instant now = Instant.now();
         Instant end = now.plus(remindDays, ChronoUnit.DAYS);
-        List<MemberPointsLog> logs = pointsLogRepository.findEarnExpiringBetween(now, end);
-        Map<Long, List<MemberPointsLog>> byMember = groupByMember(logs);
+        // V618（C12）：按批次提醒——金额 = 临期批次剩余之和（已花掉的部分不在剩余里，
+        // 不再按 EARN 面额虚高）；发送失败不标记已提醒，下一轮重试。
+        List<MemberPointsLot> lots = lotRepository == null
+                ? List.of() : lotRepository.findExpiringBetween(now, end);
+        Map<Long, List<MemberPointsLot>> byMember = new LinkedHashMap<>();
+        for (MemberPointsLot lot : lots) {
+            byMember.computeIfAbsent(lot.getMemberId(), k -> new ArrayList<>()).add(lot);
+        }
         int remindedUsers = 0;
-        for (Map.Entry<Long, List<MemberPointsLog>> e : byMember.entrySet()) {
+        for (Map.Entry<Long, List<MemberPointsLot>> e : byMember.entrySet()) {
             Long memberId = e.getKey();
             Member member = memberRepository.findById(memberId).orElse(null);
             if (member == null || member.getUserId() == null) {
                 continue;
             }
-            // R20-5：提醒的是「还没过期掉的余额」，部分结转过的行只报剩余部分
             int points = e.getValue().stream()
-                    .mapToInt(l -> Math.max(0, nz(l.getPoints()) - nz(l.getExpiredPoints())))
+                    .mapToInt(l -> Math.max(0, l.getRemainingPoints()))
                     .sum();
             if (points <= 0) {
                 continue;
             }
             Instant expireAt = e.getValue().stream()
-                    .map(MemberPointsLog::getExpireAt)
+                    .map(MemberPointsLot::getExpireAt)
                     .filter(java.util.Objects::nonNull)
                     .min(Instant::compareTo)
                     .orElse(end);
@@ -127,47 +198,61 @@ public class PointsExpiryScheduler {
                         "POINTS",
                         "expire-" + memberId);
             } catch (Exception ex) {
+                // 发送失败不标记、不计数，下一轮扫描重试（旧实现失败也标记，提醒永久丢失）
                 log.warn("points expiry remind failed member={}", memberId, ex);
+                continue;
             }
-            for (MemberPointsLog l : e.getValue()) {
-                l.setRemindedAt(now);
-                pointsLogRepository.save(l);
+            for (MemberPointsLot lot : e.getValue()) {
+                lot.setRemindedAt(now);
+                lot.setUpdatedAt(now);
+                lotRepository.save(lot);
             }
             remindedUsers++;
         }
         return remindedUsers;
     }
 
-    /** 过期结转：可用→过期并写 EXPIRE 日志，返回受影响用户数。 */
+    /**
+     * 过期结转（V618 C12 批次口径）：只扣到期批次的剩余量。
+     * 旧实现按到期 EARN 面额扣可用余额——用户已花掉旧积分、余额来自新批次时，
+     * 到期日会把新积分扣掉（多扣清零）。现在消费已按 FIFO 冲减批次剩余，
+     * 到期批次剩余多少就过期多少，其余批次与余额不受影响。
+     */
     @Transactional
     public int expire() {
         Instant now = Instant.now();
-        Map<Long, List<MemberPointsLog>> byMember = groupByMember(
-                pointsLogRepository.findEarnExpiredBefore(now));
+        if (lotRepository == null) {
+            return 0;
+        }
+        Map<Long, List<MemberPointsLot>> byMember = new LinkedHashMap<>();
+        for (MemberPointsLot lot : lotRepository.findDueLots(now, 2000)) {
+            byMember.computeIfAbsent(lot.getMemberId(), k -> new ArrayList<>()).add(lot);
+        }
         int affected = 0;
-        for (Map.Entry<Long, List<MemberPointsLog>> e : byMember.entrySet()) {
-            if (expireMemberPoints(e.getKey(), e.getValue(), now)) {
+        for (Long memberId : byMember.keySet()) {
+            if (expireMemberLots(memberId, now)) {
                 affected++;
             }
         }
         return affected;
     }
 
-    private boolean expireMemberPoints(Long memberId, List<MemberPointsLog> logs, Instant now) {
+    private boolean expireMemberLots(Long memberId, Instant now) {
         Member member = memberRepository.findByIdForUpdate(memberId).orElse(null);
         if (member == null) {
             return false;
         }
-        // R20-5：预算只算「本行还没过期掉的部分」——部分结转过的行会再次入选，
-        // 用原始 points 求和会把已过期额度重复计入预算，进而多扣用户积分。
-        int expirePoints = logs.stream()
-                .mapToInt(l -> Math.max(0, nz(l.getPoints()) - nz(l.getExpiredPoints())))
-                .sum();
-        if (expirePoints <= 0) {
-            return false;
+        // 对账兜底：旁路增减造成的批次/余额漂移先收敛（多余批次 FIFO 冲减视为已消费），
+        // 再按收敛后的到期批次剩余结转，绝不多扣。
+        if (pointsLotService != null) {
+            pointsLotService.reconcile(member);
         }
+        List<MemberPointsLot> due = lotRepository.findRemainingByMemberId(memberId).stream()
+                .filter(l -> l.getExpireAt() != null && !l.getExpireAt().isAfter(now))
+                .toList();
+        int dueRemaining = due.stream().mapToInt(l -> Math.max(0, l.getRemainingPoints())).sum();
         int available = nz(member.getAvailablePoints());
-        int actualExpire = Math.min(available, expirePoints);
+        int actualExpire = Math.min(available, dueRemaining);
         if (actualExpire <= 0) {
             return false;
         }
@@ -175,52 +260,42 @@ public class PointsExpiryScheduler {
         member.setExpiredPoints(nz(member.getExpiredPoints()) + actualExpire);
         member.setUpdatedAt(now);
         memberRepository.save(member);
-        markEarnLogsExpired(logs, actualExpire, now);
+        int remaining = actualExpire;
+        for (MemberPointsLot lot : due) {
+            if (remaining <= 0) {
+                break;
+            }
+            int take = Math.min(Math.max(0, lot.getRemainingPoints()), remaining);
+            if (take <= 0) {
+                continue;
+            }
+            lot.setRemainingPoints(lot.getRemainingPoints() - take);
+            lot.setExpiredPoints(nz(lot.getExpiredPoints()) + take);
+            if (lot.getRemainingPoints() <= 0) {
+                lot.setExpiredAt(now);
+            }
+            lot.setUpdatedAt(now);
+            lotRepository.save(lot);
+            syncEarnLogExpired(lot, take, now);
+            remaining -= take;
+        }
         writeExpireLog(memberId, actualExpire, now);
         return true;
     }
 
-    /**
-     * 按行标记已过期积分（R20-5）。
-     *
-     * <p>旧实现的两种标记是「全或无」：{@code pts <= remaining} 就整行置 {@code expired_at}，
-     * 否则整行跳过 —— 而 {@code actualExpire = min(available, Σ)} 常常小于某一行面额，
-     * 于是这行既不标记也不扣减额度，下一轮又被整额重算，同一笔 EARN 被反复过期
-     * （EARN=100、余额 10 ⇒ 本轮扣 10、下轮再扣 100，累计 110 &gt; 100）。</p>
-     *
-     * <p>现在每行记 {@code expired_points} 累计已过期数：可过期额 = {@code points − 已过期}，
-     * 本轮取 {@code min(可过期额, 预算余量)}；整行耗尽才置 {@code expired_at}（并因此不再入选
-     * {@code findEarnExpiredBefore}）。判据：同一 EARN 行累计过期 ≤ 其 points。</p>
-     */
-    private void markEarnLogsExpired(List<MemberPointsLog> logs, int actualExpire, Instant now) {
-        int remaining = actualExpire;
-        for (MemberPointsLog l : logs) {
-            if (remaining <= 0) {
-                break;
-            }
-            int pts = nz(l.getPoints());
-            if (pts <= 0) {
-                continue;
-            }
-            int alreadyExpired = nz(l.getExpiredPoints());
-            int expireLeft = pts - alreadyExpired;
-            if (expireLeft <= 0) {
-                // 存量数据兜底：已整额过期但 expired_at 缺失（V459 回填之后不应出现）
-                if (l.getExpiredAt() == null) {
-                    l.setExpiredAt(now);
-                    pointsLogRepository.save(l);
-                }
-                continue;
-            }
-            int take = Math.min(expireLeft, remaining);
-            int totalExpired = alreadyExpired + take;
-            l.setExpiredPoints(totalExpired);
-            if (totalExpired >= pts) {
-                l.setExpiredAt(now);
-            }
-            pointsLogRepository.save(l);
-            remaining -= take;
+    /** 同步来源 EARN 流水的已过期量（历史读面/对账口径保持一致）。 */
+    private void syncEarnLogExpired(MemberPointsLot lot, int take, Instant now) {
+        if (lot.getSourceLogId() == null) {
+            return;
         }
+        pointsLogRepository.findById(lot.getSourceLogId()).ifPresent(logRow -> {
+            int total = nz(logRow.getExpiredPoints()) + take;
+            logRow.setExpiredPoints(total);
+            if (logRow.getPoints() != null && total >= logRow.getPoints()) {
+                logRow.setExpiredAt(now);
+            }
+            pointsLogRepository.save(logRow);
+        });
     }
 
     private void writeExpireLog(Long memberId, int actualExpire, Instant now) {
@@ -233,14 +308,6 @@ public class PointsExpiryScheduler {
         expireLog.setDescription("积分过期");
         expireLog.setExpiredAt(now);
         pointsLogRepository.save(expireLog);
-    }
-
-    private static Map<Long, List<MemberPointsLog>> groupByMember(List<MemberPointsLog> logs) {
-        Map<Long, List<MemberPointsLog>> map = new LinkedHashMap<>();
-        for (MemberPointsLog l : logs) {
-            map.computeIfAbsent(l.getMemberId(), k -> new ArrayList<>()).add(l);
-        }
-        return map;
     }
 
     private static int nz(Integer v) {

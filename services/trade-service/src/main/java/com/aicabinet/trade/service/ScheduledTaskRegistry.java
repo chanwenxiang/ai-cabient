@@ -92,7 +92,20 @@ public class ScheduledTaskRegistry {
                                  NotificationDispatchOutboxScheduler notificationDispatchOutboxScheduler,
          PrepOrderCompletionSweeper prepOrderCompletionSweeper,
                                  ExpiryAutoWriteOffScheduler expiryAutoWriteOffScheduler,
-                                 ObjectProvider<RestartCatchupJob> restartCatchupJobProvider) {
+                                 ObjectProvider<RestartCatchupJob> restartCatchupJobProvider,
+                                 MerchantIncidentAlertScheduler merchantIncidentAlertScheduler,
+                                 VideoRetentionScheduler videoRetentionScheduler,
+                                 PromotionDailyDiscountCircuitScheduler promotionDailyDiscountCircuitScheduler,
+                                 OpsExceptionSlaScheduler opsExceptionSlaScheduler,
+                                 WarehouseTransferInTransitScheduler warehouseTransferInTransitScheduler,
+                                 DriftMonitorScheduler driftMonitorScheduler,
+                                 SupplierCredentialAlertScheduler supplierCredentialAlertScheduler,
+                                 PayScoreReconcileScheduler payScoreReconcileScheduler,
+                                 CabinetMonthlyPnlScheduler cabinetMonthlyPnlScheduler,
+                                 ApprovalTimeoutScheduler approvalTimeoutScheduler,
+                                 EmptyOrderRateMonitorScheduler emptyOrderRateMonitorScheduler,
+                                 ClientErrorReportCleanupScheduler clientErrorReportCleanupScheduler,
+                                 DeviceEventOutboxScheduler deviceEventOutboxScheduler) {
         register("device-presence", "设备离线巡检", "DEVICE", V_60, 600,
                 devicePresenceService::markStaleDevicesOffline);
         register("session-opening-expire", "开门超时会话清理", TRADE, V_30, 600,
@@ -262,6 +275,34 @@ public class ScheduledTaskRegistry {
         // 用 ObjectProvider 打破与 RestartCatchupJob（本类反向依赖）的构造器循环。
         register("restart-catchup", "重启漏跑补跑", "SYSTEM", V_5, 600,
                 () -> restartCatchupJobProvider.getIfAvailable().runOnce());
+        // 2026-12-24 落码自审 A3：13 个新调度器接线（12 个 XXL 托管 +
+        // device-event-outbox-retry Spring 常驻）。key 必须写字面量（门禁静态解析）。
+        register("merchant-incident-alert-retry", "商户P0事件告警补报", "OPS", V_5, 300,
+                merchantIncidentAlertScheduler::retryUnacked);
+        register("video-retention-purge", "录像90天到期删除", "DEVICE",
+                ScheduleZones.desc("每日 03:40"), 1800, videoRetentionScheduler::purge);
+        register("promotion-daily-discount-circuit", "活动日折扣额熔断", TRADE, "每 10 分钟", 600,
+                promotionDailyDiscountCircuitScheduler::scan);
+        register("ops-exception-sla", "异常卡SLA扫描", "OPS", V_15, 600,
+                opsExceptionSlaScheduler::scan);
+        register("transfer-in-transit-overdue", "调拨在途超时异常扫描", "WAREHOUSE", "每 60 分钟", 600,
+                warehouseTransferInTransitScheduler::scanOverdue);
+        register("recognition-drift-monitor", "库存/识别漂移监控", TRADE, "每 60 分钟", 600,
+                driftMonitorScheduler::monitorDrift);
+        register("supplier-credential-alert", "供应商证照到期扫描", "WAREHOUSE",
+                ScheduleZones.desc("每日 08:30"), 600, supplierCredentialAlertScheduler::scanDaily);
+        register("payscore-order-reconcile", "微信支付分查单对账", FINANCE, V_5, 300,
+                payScoreReconcileScheduler::reconcile);
+        register("cabinet-monthly-pnl-negative-streak", "单柜P&L连续负月预警", FINANCE,
+                ScheduleZones.desc("每日 02:30"), 1800, cabinetMonthlyPnlScheduler::scan);
+        register("approval-timeout-scan", "审批超时提醒扫描", "OPS", "每 60 分钟", 600,
+                approvalTimeoutScheduler::scanApprovalTimeouts);
+        register("empty-order-rate-monitor", "柜机空单率监控", TRADE, "每 60 分钟", 600,
+                emptyOrderRateMonitorScheduler::monitorEmptyOrderRate);
+        register("client-error-report-cleanup", "前端异常聚合清理", SYSTEM,
+                ScheduleZones.desc("每日 04:30"), 300, clientErrorReportCleanupScheduler::cleanup);
+        register("device-event-outbox-retry", "设备事件outbox投递", SYSTEM, "每 15 秒", 300,
+                deviceEventOutboxScheduler::retry);
     }
 
     public Optional<TaskDescriptor> get(String key) {

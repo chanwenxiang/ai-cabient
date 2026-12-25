@@ -78,6 +78,17 @@ public class StaffWalletService {
         return engine.listWallets(DOMAIN).stream().map(StaffWalletService::toAccount).toList();
     }
 
+    /** 批次B：补货员钱包分页列表（对齐商户钱包 PageResult 先例，替代全量返回）。 */
+    @Transactional(readOnly = true)
+    public com.aicabinet.common.dto.PageResult<StaffWalletAccount> listWalletsPaged(int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 200));
+        var items = engine.listWalletsPaged(DOMAIN, safePage, safeSize).stream()
+                .map(StaffWalletService::toAccount).toList();
+        return new com.aicabinet.common.dto.PageResult<>(items, safePage, safeSize,
+                engine.countWallets(DOMAIN));
+    }
+
     /** 某补货员钱包流水（新在前）。 */
     @Transactional(readOnly = true)
     public List<StaffWalletLedger> listLedger(long staffUserId) {

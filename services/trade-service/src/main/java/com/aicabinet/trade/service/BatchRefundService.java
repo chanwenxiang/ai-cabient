@@ -1,0 +1,334 @@
+package com.aicabinet.trade.service;
+
+import com.aicabinet.common.dto.BatchRefundRequest;
+import com.aicabinet.common.dto.BatchRefundResultDto;
+import com.aicabinet.common.dto.OrderRefundRequest;
+import com.aicabinet.common.dto.OrderRefundResultDto;
+import com.aicabinet.trade.domain.BatchRefund;
+import com.aicabinet.trade.domain.BatchRefundItem;
+import com.aicabinet.trade.mapper.BatchRefundItemMapper;
+import com.aicabinet.trade.mapper.BatchRefundMapper;
+import com.aicabinet.trade.mapper.DriftMonitorMapper;
+import com.aicabinet.trade.support.RefundResponsibility;
+import com.aicabinet.trade.util.BizIds;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/**
+ * 运营批量退款通道（V611）：按柜 + 时段筛选已付订单，逐单复用单笔运营退款
+ * {@link DisputeService#refundByOperator}（库存回滚口径、责任方戳记、渠道幂等
+ * 全部与单笔一致，批量层不另写钱货逻辑、不绕过 responsibilityParty）。
+ *
+ * <p><b>门禁</b>：ops:order:refund 权限 + 设备范围 + 创建二次确认（confirm=true）
+ * + 单批金额/单数上限（配置，超限拒绝拆批）；若已配置启用 BATCH_ORDER_REFUND
+ * 审批流定义，则创建后进 PENDING_APPROVAL，审批通过前执行 409（复用既有审批流，
+ * 未配置时以上述权限+确认+上限为门禁，不静默假装已审批）。</p>
+ *
+ * <p><b>幂等</b>：clientBatchId 唯一键防重复建批；执行以批次状态 CAS 防并发双跑；
+ * 逐单 clientRefundId 由 batchId+orderId 确定性派生，失败单同批重试时单笔退款
+ * 自身状态/渠道幂等防双退。执行不开外层事务（同单笔 P2-2 理由），逐单落明细，
+ * 失败清单随批次返回。</p>
+ */
+@Service
+public class BatchRefundService {
+
+    private static final Logger log = LoggerFactory.getLogger(BatchRefundService.class);
+    static final String APPROVAL_BIZ_TYPE = "BATCH_ORDER_REFUND";
+    static final String PERMISSION = "ops:order:refund";
+
+    private final DriftMonitorMapper driftMonitorMapper;
+    private final BatchRefundMapper batchMapper;
+    private final BatchRefundItemMapper itemMapper;
+    private final DisputeService disputeService;
+    private final PermissionService permissionService;
+    private final MerchantScopeService merchantScopeService;
+    private final ApprovalWorkflowService approvalWorkflowService;
+    private final long maxTotalCents;
+    private final int maxOrders;
+
+    @Autowired
+    public BatchRefundService(DriftMonitorMapper driftMonitorMapper,
+                              BatchRefundMapper batchMapper,
+                              BatchRefundItemMapper itemMapper,
+                              DisputeService disputeService,
+                              PermissionService permissionService,
+                              MerchantScopeService merchantScopeService,
+                              ApprovalWorkflowService approvalWorkflowService,
+                              @Value("${aicabinet.batch-refund.max-total-cents:500000}")
+                              long maxTotalCents,
+                              @Value("${aicabinet.batch-refund.max-orders:200}") int maxOrders) {
+        this.driftMonitorMapper = driftMonitorMapper;
+        this.batchMapper = batchMapper;
+        this.itemMapper = itemMapper;
+        this.disputeService = disputeService;
+        this.permissionService = permissionService;
+        this.merchantScopeService = merchantScopeService;
+        this.approvalWorkflowService = approvalWorkflowService;
+        this.maxTotalCents = Math.max(1, maxTotalCents);
+        this.maxOrders = Math.max(1, Math.min(maxOrders, 1000));
+    }
+
+    /** 兼容单测构造：默认上限 500000 分 / 200 单。 */
+    BatchRefundService(DriftMonitorMapper driftMonitorMapper, BatchRefundMapper batchMapper,
+                       BatchRefundItemMapper itemMapper, DisputeService disputeService,
+                       PermissionService permissionService,
+                       MerchantScopeService merchantScopeService,
+                       ApprovalWorkflowService approvalWorkflowService) {
+        this(driftMonitorMapper, batchMapper, itemMapper, disputeService, permissionService,
+                merchantScopeService, approvalWorkflowService, 500_000L, 200);
+    }
+
+    @Transactional(readOnly = true)
+    public BatchRefundResultDto preview(Long operatorId, BatchRefundRequest request) {
+        Validated validated = validate(operatorId, request, false);
+        List<Candidate> candidates = candidates(validated);
+        return toPreview(validated, candidates);
+    }
+
+    @Transactional
+    public BatchRefundResultDto create(Long operatorId, BatchRefundRequest request) {
+        Validated validated = validate(operatorId, request, true);
+        if (!Boolean.TRUE.equals(request.confirm())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "批量退款须二次确认（confirm=true），请先预览核对单数与总金额");
+        }
+        var existing = batchMapper.findByClientBatchId(validated.clientBatchId());
+        if (existing.isPresent()) {
+            return toResult(existing.get());
+        }
+        List<Candidate> candidates = candidates(validated);
+        if (candidates.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "该柜该时段无可退的已付订单");
+        }
+        long totalCents = candidates.stream().mapToLong(Candidate::amountCents).sum();
+        if (candidates.size() > maxOrders || totalCents > maxTotalCents) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "批量退款超上限：单数 " + candidates.size() + "/" + maxOrders
+                            + "，总金额 " + totalCents + " 分/" + maxTotalCents
+                            + " 分，请缩小时间窗拆批");
+        }
+        Instant now = Instant.now();
+        BatchRefund batch = new BatchRefund();
+        batch.setBatchId(BizIds.nextNumeric());
+        batch.setClientBatchId(validated.clientBatchId());
+        batch.setDeviceId(validated.deviceId());
+        batch.setWindowFrom(validated.from());
+        batch.setWindowTo(validated.to());
+        batch.setReason(validated.reason());
+        batch.setRestoreInventory(request.restoreInventory());
+        batch.setResponsibilityParty(validated.responsibilityParty());
+        boolean approvalRequired = approvalWorkflowService.isDefinitionEnabled(APPROVAL_BIZ_TYPE);
+        batch.setStatus(approvalRequired ? "PENDING_APPROVAL" : "APPROVED");
+        batch.setTotalOrders(candidates.size());
+        batch.setTotalAmountCents(totalCents);
+        batch.setOperatorId(operatorId);
+        batch.setCreatedAt(now);
+        batch.setUpdatedAt(now);
+        batchMapper.insert(batch);
+        for (Candidate candidate : candidates) {
+            BatchRefundItem item = new BatchRefundItem();
+            item.setBatchId(batch.getBatchId());
+            item.setOrderId(candidate.orderId());
+            item.setAmountCents(candidate.amountCents());
+            item.setStatus("PENDING");
+            item.setCreatedAt(now);
+            item.setUpdatedAt(now);
+            itemMapper.insert(item);
+        }
+        if (approvalRequired) {
+            approvalWorkflowService.startRequired(APPROVAL_BIZ_TYPE, batch.getBatchId(), operatorId,
+                    "批量退款 " + batch.getBatchId() + " 柜 " + validated.deviceId()
+                            + " 共 " + candidates.size() + " 单 " + totalCents + " 分");
+        }
+        return toResult(batch);
+    }
+
+    /** 执行（或重试失败单）。不开外层事务：逐单走单笔三段式，逐单落明细。 */
+    public BatchRefundResultDto execute(Long operatorId, String batchId) {
+        permissionService.requirePermission(operatorId, PERMISSION);
+        BatchRefund batch = requireBatch(batchId);
+        merchantScopeService.requireDeviceAccess(operatorId, batch.getDeviceId());
+        if ("PENDING_APPROVAL".equals(batch.getStatus())) {
+            if (!approvalWorkflowService.isInstanceApproved(APPROVAL_BIZ_TYPE, batch.getBatchId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "批量退款待审批通过后才能执行");
+            }
+            batch.setStatus("APPROVED");
+        }
+        if ("COMPLETED".equals(batch.getStatus())) {
+            return toResult(batch);
+        }
+        int claimed = batchMapper.update(null, Wrappers.<BatchRefund>lambdaUpdate()
+                .eq(BatchRefund::getBatchId, batch.getBatchId())
+                .in(BatchRefund::getStatus, List.of("APPROVED", "PARTIAL_FAILED", "FAILED"))
+                .set(BatchRefund::getStatus, "EXECUTING")
+                .set(BatchRefund::getUpdatedAt, Instant.now()));
+        if (claimed == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "批量退款当前状态不可执行或正在执行：" + batch.getStatus());
+        }
+        batch.setStatus("EXECUTING");
+        for (BatchRefundItem item : itemMapper.findByBatchId(batch.getBatchId())) {
+            if ("SUCCESS".equals(item.getStatus())) {
+                continue;
+            }
+            executeItem(operatorId, batch, item);
+        }
+        List<BatchRefundItem> items = itemMapper.findByBatchId(batch.getBatchId());
+        long refunded = items.stream().mapToLong(BatchRefundItem::getRefundedCents).sum();
+        int success = (int) items.stream().filter(i -> "SUCCESS".equals(i.getStatus())).count();
+        int failure = items.size() - success;
+        batch.setRefundedCents(refunded);
+        batch.setSuccessCount(success);
+        batch.setFailureCount(failure);
+        batch.setStatus(failure == 0 ? "COMPLETED" : (success == 0 ? "FAILED" : "PARTIAL_FAILED"));
+        batch.setExecutedAt(Instant.now());
+        batch.setUpdatedAt(Instant.now());
+        batchMapper.updateById(batch);
+        log.info("batch refund executed batch={} success={} failure={} refundedCents={}",
+                batch.getBatchId(), success, failure, refunded);
+        return toResult(batch, items);
+    }
+
+    @Transactional(readOnly = true)
+    public BatchRefundResultDto get(Long operatorId, String batchId) {
+        permissionService.requirePermission(operatorId, PERMISSION);
+        BatchRefund batch = requireBatch(batchId);
+        merchantScopeService.requireDeviceAccess(operatorId, batch.getDeviceId());
+        return toResult(batch);
+    }
+
+    private void executeItem(Long operatorId, BatchRefund batch, BatchRefundItem item) {
+        try {
+            OrderRefundResultDto result = disputeService.refundByOperator(operatorId, item.getOrderId(),
+                    new OrderRefundRequest(batch.getReason(), null, batch.getRestoreInventory(),
+                            null, clientRefundId(batch.getBatchId(), item.getOrderId()),
+                            batch.getResponsibilityParty()));
+            item.setStatus("SUCCESS");
+            item.setRefundedCents(result.refundedCents());
+            item.setErrorMessage(null);
+        } catch (RuntimeException e) {
+            item.setStatus("FAILED");
+            item.setErrorMessage(truncate(e.getMessage()));
+            log.warn("batch refund item failed batch={} order={}: {}",
+                    batch.getBatchId(), item.getOrderId(), e.toString());
+        }
+        item.setUpdatedAt(Instant.now());
+        // updateById 忽略 null：成功清错误信息需显式 set null
+        itemMapper.update(null, Wrappers.<BatchRefundItem>lambdaUpdate()
+                .eq(BatchRefundItem::getItemId, item.getItemId())
+                .set(BatchRefundItem::getStatus, item.getStatus())
+                .set(BatchRefundItem::getRefundedCents, item.getRefundedCents())
+                .set(BatchRefundItem::getErrorMessage, item.getErrorMessage())
+                .set(BatchRefundItem::getUpdatedAt, item.getUpdatedAt()));
+    }
+
+    static String clientRefundId(String batchId, String orderId) {
+        String raw = "batch-" + batchId + "-" + orderId;
+        return raw.length() <= 128 ? raw : raw.substring(0, 128);
+    }
+
+    private record Candidate(String orderId, long amountCents) {}
+
+    private record Validated(String deviceId, Instant from, Instant to, String reason,
+                             Boolean restoreInventory, String responsibilityParty,
+                             String clientBatchId) {}
+
+    private Validated validate(Long operatorId, BatchRefundRequest request, boolean forCreate) {
+        permissionService.requirePermission(operatorId, PERMISSION);
+        if (request == null || request.deviceId() == null || request.deviceId().isBlank()
+                || request.fromInclusive() == null || request.toExclusive() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "deviceId 与时间窗必填");
+        }
+        if (!request.toExclusive().isAfter(request.fromInclusive())
+                || Duration.between(request.fromInclusive(), request.toExclusive()).toDays() > 31) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "时间窗须为正且不超过 31 天");
+        }
+        String reason = request.reason() == null ? "" : request.reason().trim();
+        if (reason.length() < 4) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请填写至少 4 字退款原因");
+        }
+        String clientBatchId = request.clientBatchId() == null ? "" : request.clientBatchId().trim();
+        if (forCreate && !clientBatchId.matches("[A-Za-z0-9_-]{8,128}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "创建批量退款缺少有效 clientBatchId 幂等键，请刷新后重试");
+        }
+        merchantScopeService.requireDeviceAccess(operatorId, request.deviceId().trim());
+        return new Validated(request.deviceId().trim(), request.fromInclusive(),
+                request.toExclusive(), reason, request.restoreInventory(),
+                RefundResponsibility.normalize(request.responsibilityParty()), clientBatchId);
+    }
+
+    private List<Candidate> candidates(Validated validated) {
+        List<Candidate> out = new ArrayList<>();
+        // 多取 1 行判断是否超单数上限（预览展示 exceedsCap，创建直接拒绝）
+        List<LinkedHashMap<String, Object>> rows = driftMonitorMapper.selectBatchRefundCandidates(
+                validated.deviceId(), validated.from(), validated.to(), maxOrders + 1);
+        if (rows != null) {
+            for (Map<String, Object> row : rows) {
+                Object amount = row.get("amount_cents");
+                out.add(new Candidate(String.valueOf(row.get("order_id")),
+                        amount instanceof Number n ? n.longValue() : 0L));
+            }
+        }
+        return out;
+    }
+
+    private BatchRefundResultDto toPreview(Validated validated, List<Candidate> candidates) {
+        long total = candidates.stream().mapToLong(Candidate::amountCents).sum();
+        List<BatchRefundResultDto.Item> items = candidates.stream()
+                .map(c -> new BatchRefundResultDto.Item(c.orderId(), c.amountCents(), 0, "PENDING", null))
+                .toList();
+        return new BatchRefundResultDto(null, "PREVIEW", validated.deviceId(), validated.from(),
+                validated.to(), validated.reason(), null, validated.responsibilityParty(),
+                candidates.size(), total, 0, 0, 0,
+                candidates.size() > maxOrders || total > maxTotalCents,
+                maxTotalCents, maxOrders, items);
+    }
+
+    private BatchRefund requireBatch(String batchId) {
+        if (batchId == null || batchId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "batchId 必填");
+        }
+        return batchMapper.findById(batchId.trim())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "批量退款批次不存在"));
+    }
+
+    private BatchRefundResultDto toResult(BatchRefund batch) {
+        return toResult(batch, itemMapper.findByBatchId(batch.getBatchId()));
+    }
+
+    private BatchRefundResultDto toResult(BatchRefund batch, List<BatchRefundItem> items) {
+        List<BatchRefundResultDto.Item> dtoItems = items.stream()
+                .map(i -> new BatchRefundResultDto.Item(i.getOrderId(), i.getAmountCents(),
+                        i.getRefundedCents(), i.getStatus(), i.getErrorMessage()))
+                .toList();
+        return new BatchRefundResultDto(batch.getBatchId(), batch.getStatus(), batch.getDeviceId(),
+                batch.getWindowFrom(), batch.getWindowTo(), batch.getReason(),
+                batch.getRestoreInventory(), batch.getResponsibilityParty(),
+                batch.getTotalOrders(), batch.getTotalAmountCents(), batch.getRefundedCents(),
+                batch.getSuccessCount(), batch.getFailureCount(), false,
+                maxTotalCents, maxOrders, dtoItems);
+    }
+
+    private static String truncate(String s) {
+        if (s == null || s.isBlank()) {
+            return "退款失败（无错误信息）";
+        }
+        return s.length() <= 500 ? s : s.substring(0, 500);
+    }
+}

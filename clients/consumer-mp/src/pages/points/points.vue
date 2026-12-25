@@ -1,17 +1,17 @@
 ﻿<template>
   <view class="page-root">
     <app-nav-bar title="积分明细" />
+    <offline-pill />
     <view class="page-body">
-      <view v-if="loading && !summary" class="loading"
-        ><text>{{ UI_COPY.loading }}</text></view
-      >
+      <list-skeleton v-if="loading && !summary" :rows="3" label="积分" />
       <template v-else>
         <view class="summary">
           <view class="summary-main">
             <text class="summary-label">可用积分</text>
-            <text class="summary-value">{{ summary?.availablePoints ?? 0 }}</text>
+            <!-- 2026-12-24 体验审查 S2：拉不到显示「—」，永不显示假 0 -->
+            <text class="summary-value">{{ summary?.availablePoints ?? '—' }}</text>
             <text class="summary-sub"
-              >累计 {{ summary?.totalPoints ?? 0 }} · 已用 {{ summary?.usedPoints ?? 0
+              >累计 {{ summary?.totalPoints ?? '—' }} · 已用 {{ summary?.usedPoints ?? '—'
               }}{{
                 summary && (summary.expiredPoints ?? 0) > 0
                   ? ` · 已过期 ${summary.expiredPoints ?? 0}`
@@ -27,12 +27,14 @@
                 (summary?.levelCode && !/^[A-Z0-9_]+$/.test(String(summary.levelCode))
                   ? summary.levelCode
                   : '') ||
-                '普通会员'
+                (summary ? '普通会员' : '—')
               }}</text>
             </view>
             <view class="meta-row">
               <text class="meta-label">积分倍率</text>
-              <text class="meta-value">¥1 = {{ summary?.pointsRate ?? 1 }} 积分</text>
+              <text class="meta-value">{{
+                summary ? `¥1 = ${summary.pointsRate ?? 1} 积分` : '—'
+              }}</text>
             </view>
             <view v-if="summary && (summary.nextLevelPointsGap ?? 0) > 0" class="meta-row">
               <text class="meta-label">升级还差</text>
@@ -72,7 +74,9 @@
             compact
             title="暂无积分记录"
             hint="购物支付后自动返积分，可在结算后查看"
-          />
+          >
+            <app-button label="扫码购物" @click="goShop" />
+          </empty-state>
           <view v-else class="log-list">
             <view v-for="l in logs" :key="l.id" class="log-row">
               <view class="log-main">
@@ -98,7 +102,8 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { showError } from '@/utils/notify';
-import { onShow } from '@dcloudio/uni-app';
+import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
+import OfflinePill from '@/components/offline-pill.vue';
 import {
   consumerApi,
   ensureConsumerAuth,
@@ -106,7 +111,6 @@ import {
   type MemberPointsSummaryDto
 } from '@/utils/consumer-api';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
-import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
 const loading = ref(false);
 const loadError = ref('');
@@ -145,7 +149,8 @@ async function load() {
   } catch (e) {
     if (seq !== loadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
-    showError(loadError.value);
+    // 去双报：无数据时只留 error-state；已有数据刷新失败才 toast
+    if (summary.value) showError(loadError.value);
   } finally {
     if (seq === loadSeq) loading.value = false;
   }
@@ -170,6 +175,12 @@ function formatTime(t?: string) {
 function goRedeem() {
   uni.navigateTo({ url: '/pages/points/redeem' });
 }
+
+function goShop() {
+  uni.switchTab({ url: '/pages/index/index' });
+}
+
+onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
 </script>
 
 <style scoped>
@@ -300,7 +311,7 @@ function goRedeem() {
 }
 .card-link {
   font-size: var(--font-size-caption);
-  color: var(--brand);
+  color: var(--brand-deep);
   /* 2026-12-14 热区可证（卡内文字链） */
   display: inline-flex;
   align-items: center;
@@ -327,13 +338,13 @@ function goRedeem() {
 .log-time {
   display: block;
   margin-top: 6rpx;
-  font-size: var(--font-size-sm);
-  color: var(--text-subtle);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
 }
 .log-expire {
   display: block;
   margin-top: 4rpx;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-caption);
   color: var(--warning);
 }
 .log-points {
@@ -341,7 +352,7 @@ function goRedeem() {
   font-weight: 700;
 }
 .log-points.income {
-  color: var(--brand);
+  color: var(--brand-deep);
 }
 .log-points.outcome {
   color: var(--color-danger);
@@ -350,7 +361,7 @@ function goRedeem() {
   display: block;
   margin-top: var(--gap-sm);
   text-align: center;
-  font-size: var(--font-size-xs);
-  color: var(--text-subtle);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
 }
 </style>

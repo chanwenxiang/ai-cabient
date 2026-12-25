@@ -26,7 +26,12 @@
  *      `hasConsumerH5()` 之前（先小程序、后 H5 兜底）；
  *   7. 启动参数同时认微信 `q` 与支付宝 `qrCode`（两个字段不同名，且 qrCode 分支要兜底 ALIPAY）；
  *   8. 首页必须用 `uni.getLaunchOptionsSync()` 兜底取启动参数（支付宝的码值**不进**页面 onLoad）；
- *   9. 防空转：任一目标文件缺失 ⇒ 红（改名/移目录时不许静默绿）。
+ *   9. 防空转：任一目标文件缺失 ⇒ 红（改名/移目录时不许静默绿）；
+ *  10. CI 门禁：build:mp-alipay 与 build:mp-alipay:dev 都内嵌产物级
+ *      check-alipay-mp-leak + check-mp-scoped-hash（带 dist/build/mp-alipay 路径，
+ *      严格档），且 ci.yml mini-programs 无条件跑 build:mp-alipay:dev 编译门
+ *      （失败即红）+ secrets 齐备时跑 build:mp-alipay release 门——否则
+ *      mp-alipay 产物过期/编译坏了无人发现，聚合链 leak 门禁无产物恒 SKIP。
  *
  * 用法：node scripts/check-alipay-mp-wiring.mjs
  * 负向验证：scripts/check-alipay-mp-wiring.test.mjs（内存夹具，不起仓库文件）
@@ -121,6 +126,7 @@ export function checkWiring(sources) {
   if (typeof manifestSrc !== 'string') missing.push('src/manifest.json');
   if (typeof pkgSrc !== 'string') missing.push('package.json');
   for (const rel of [
+    'ciYml',
     'consumerApi',
     'recharge',
     'paymentService',
@@ -157,6 +163,36 @@ export function checkWiring(sources) {
     fail('package.json 缺 scripts.build:mp-alipay');
   } else if (!alipayBuild.includes('inject-alipay-mp-env.mjs')) {
     fail('build:mp-alipay 未接 appid 注入（产物会带 touristappid，真机不可用）');
+  }
+  // 10) 构建链内嵌产物门禁 + CI 编译门（删任一环都必须红，不许静默退回「没人构建」）
+  const alipayDevBuild = String(pkg?.scripts?.['build:mp-alipay:dev'] || '');
+  for (const [label, script] of [
+    ['build:mp-alipay', alipayBuild],
+    ['build:mp-alipay:dev', alipayDevBuild]
+  ]) {
+    if (!/check-alipay-mp-leak\.mjs\s+dist\/build\/mp-alipay/.test(script)) {
+      fail(
+        `${label} 未内嵌 check-alipay-mp-leak（带 dist/build/mp-alipay 路径）：竞品字样泄漏只能靠聚合链无产物 SKIP 假绿`
+      );
+    }
+    if (!/check-mp-scoped-hash\.mjs\s+dist\/build\/mp-alipay/.test(script)) {
+      fail(
+        `${label} 未内嵌 check-mp-scoped-hash（带 dist/build/mp-alipay 路径）：axml/acss 哈希错位无人发现`
+      );
+    }
+  }
+  const ciYml = sources.ciYml;
+  if (!ciYml.includes('Consumer MP alipay build (compile gate)')) {
+    fail('ci.yml 缺 Consumer MP alipay build (compile gate) 步骤：mp-alipay 编译坏了 CI 不红');
+  }
+  if (!/run build:mp-alipay:dev\b/.test(ciYml)) {
+    fail('ci.yml 未无条件跑 build:mp-alipay:dev：mp-alipay 产物过期无人发现');
+  }
+  if (!ciYml.includes('Consumer MP alipay release build (release gate)')) {
+    fail('ci.yml 缺 Consumer MP alipay release build (release gate) 步骤');
+  }
+  if (!/run build:mp-alipay(?!:dev)\b/.test(ciYml)) {
+    fail('ci.yml 未在 secrets 齐备时跑 build:mp-alipay release 构建');
   }
 
   const api = maskComments(sources.consumerApi);
@@ -243,6 +279,7 @@ function readSource(relPath) {
 function main() {
   const consumer = 'clients/consumer-mp';
   const failures = checkWiring({
+    ciYml: readSource('.github/workflows/ci.yml'),
     manifest: readSource(`${consumer}/src/manifest.json`),
     pkg: readSource(`${consumer}/package.json`),
     consumerApi: readSource(`${consumer}/src/utils/consumer-api.ts`),
@@ -266,7 +303,9 @@ function main() {
     for (const f of failures) console.error(`  - ${f}`);
     process.exit(1);
   }
-  console.log('✅ 支付宝小程序接线门禁通过（登录 / 支付 / 落地页 / 构建注入 / 扫码传参）');
+  console.log(
+    '✅ 支付宝小程序接线门禁通过（登录 / 支付 / 落地页 / 构建注入 / 扫码传参 / CI 编译门）'
+  );
 }
 
 // 被测试 import 时不执行主流程

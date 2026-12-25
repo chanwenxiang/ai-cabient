@@ -48,7 +48,10 @@ public enum SessionState {
                     || target == RECOGNIZING;
             case COMPLETED -> target == DISPUTED;
             case DISPUTED -> target == COMPLETED || target == FAILED || target == RECOGNIZING;
-            case FAILED -> target == RECOGNIZING || target == COMPLETED || target == CANCELLED;
+            // FAILED → DISPUTED（2026-12-24 拍板）：开门指令超时判死后迟到成功 ACK，
+            // 门可能已物理打开，转争议人工处置（不自动复活/补扣）。
+            case FAILED -> target == RECOGNIZING || target == COMPLETED || target == CANCELLED
+                    || target == DISPUTED;
             // CANCELLED → DISPUTED（2026-11-12 兜账 v2，真机事故 1794452035347297629828）：
             // 开门超时误杀的会话收到带商品的迟到识别上报时，自动转争议单人工兜账——用户开门
             // 时已做预授权（=同意取货扣款），识别+视频是取货证据，钱不能静默丢。仅此一条出边。

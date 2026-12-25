@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 import {
   evaluateFixtureCoverage,
   extendReachability,
-  findUnwiredGateTests
+  findUnwiredGateTests,
+  resolveAggregateChain
 } from './check-audit-gates-wiring.mjs';
 
 const TAG = '[check-audit-gates-wiring.test]';
@@ -294,6 +295,39 @@ function run({ gates, tests = [], sources = {}, files = [], registry }) {
       .length === 0,
     '两个夹具都接线应绿'
   );
+}
+
+// 17) 聚合链解析：并行执行器形态认 serial 链定义，缺失 fail-closed；旧串行形态不变
+{
+  const runner = resolveAggregateChain({
+    'check:audit-gates': 'node scripts/run-audit-gates.mjs',
+    'check:audit-gates:serial': 'pnpm check:audit-gates:part1 && pnpm check:audit-gates:part2'
+  });
+  assert(
+    runner.problems.length === 0 &&
+      runner.chainName === 'check:audit-gates:serial' &&
+      runner.refs.join(',') === 'check:audit-gates:part1,check:audit-gates:part2' &&
+      runner.seeds[0] === 'check:audit-gates:serial',
+    `执行器形态应解析 serial 链并把 serial 计入可达种子：${JSON.stringify(runner)}`
+  );
+  const broken = resolveAggregateChain({
+    'check:audit-gates': 'node scripts/run-audit-gates.mjs'
+  });
+  assert(
+    broken.problems.length === 1 && broken.refs.length === 0,
+    '执行器形态缺 serial 链定义必须 fail-closed'
+  );
+  const legacy = resolveAggregateChain({
+    'check:audit-gates': 'pnpm check:audit-gates:part1 && pnpm check:audit-gates:part2'
+  });
+  assert(
+    legacy.problems.length === 0 &&
+      legacy.chainName === 'check:audit-gates' &&
+      legacy.refs.length === 2,
+    '旧串行形态解析不变'
+  );
+  const missing = resolveAggregateChain({});
+  assert(missing.problems.length === 1, '无 check:audit-gates 必须 fail-closed');
 }
 
 console.log(`${TAG} OK：${checks} 项断言全过`);

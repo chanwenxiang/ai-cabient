@@ -341,9 +341,10 @@ function bodiesOf(clsName, methodName) {
 
 /**
  * 2026-11-16 S9 显式人工归因（极小名单，带证据/理由）。
- * 两条端点的业务审计在 OpsRbacService.replaceUserRoles / OpsRbacService.assignMerchants 的
+ * 前两条端点的业务审计在 OpsRbacService.replaceUserRoles / OpsRbacService.assignMerchants 的
  * 直接 appendLog（OPS_USER_ROLE_ASSIGN / OPS_USER_MERCHANT_ASSIGN），但调用链是
  * runWithOperatorLock 的 lambda + 同名重载，端点级静态解析无法证明；人工复核后显式归因。
+ * 第三条（OpsRisk 阈值）同理，证据链见条目内注释。
  */
 const MANUAL_ATTRIBUTED = new Map([
   [
@@ -353,6 +354,17 @@ const MANUAL_ATTRIBUTED = new Map([
   [
     'OpsRbacController.assignMerchants',
     'service assignMerchants appendLog OPS_USER_MERCHANT_ASSIGN; lock lambda parser blind'
+  ],
+  [
+    // ADMIN_DEBT 销账（2026-12-25）：真实审计已在链内，不再重复补一层控制器审计。
+    // 链：OpsRiskController.updateRiskRuntimeConfig → OpsRiskAdminService
+    // .updateRiskRuntimeConfig → RiskControlService.updateMaxDisputesPer7Days →
+    // SystemConfigService.upsert(key,value,desc,operatorId) → runWithConfigLock
+    // lambda → doUpsert → recordChangeIfEnabled 内 auditService.appendLog
+    // (action=CONFIG_UPSERT，恒留痕)。深度 >4 + 同名重载 self 递归 + 锁 lambda，
+    // 端点级静态解析无法证明，人工逐跳复核后显式归因。
+    'OpsRiskController.updateRiskRuntimeConfig',
+    'service chain to SystemConfigService.recordChangeIfEnabled appendLog CONFIG_UPSERT; depth>4/lock lambda/overload parser blind'
   ]
 ]);
 
@@ -530,7 +542,8 @@ function main() {
   }
 
   const problems = [...parseProblems, ...evaluate(snapshot, baseline, baselineJson)];
-  // 未归因总量棘轮（只许减）：存量 222 在册，新端点未归因/归因退化都会顶破
+  // 未归因总量棘轮（只许减）：存量 157 在册（557-400，算术见基线 note/arithmetic），
+  // 新端点未归因/归因退化都会顶破
   const maxUnattr =
     typeof baselineJson.maxUnattributed === 'number' ? baselineJson.maxUnattributed : Infinity;
   const totalEp = snapshot.reduce((n, s) => n + s.endpoints, 0);

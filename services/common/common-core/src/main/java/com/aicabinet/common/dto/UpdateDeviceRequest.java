@@ -24,16 +24,18 @@ public record UpdateDeviceRequest(
         Double longitude,
         String address,
         /** 所属分仓；空串清除，null 表示不改 */
-        String homeWarehouseId
+        String homeWarehouseId,
+        /** 预授权档位 STANDARD/HIGH；null=不改，未知值服务层拒绝 */
+        String preauthTier
 ) {
     public UpdateDeviceRequest(String deviceName, String deviceType, String merchantId) {
         // 19 参：deviceName, deviceType, sceneType=null, merchantId, refundPolicy, imei, assetOwner,
         // coopMode, depositCents, dataFeeCents, rentCents, rentStartYm, opsTags, routeCode,
         // lifecycleRemark, latitude, longitude, address, homeWarehouseId
-        this(deviceName, deviceType, null, merchantId, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        this(deviceName, deviceType, null, merchantId, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public UpdateDeviceRequest(String deviceName, String deviceType, String merchantId, String refundPolicy) {
-        this(deviceName, deviceType, null, merchantId, refundPolicy, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        this(deviceName, deviceType, null, merchantId, refundPolicy, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 }

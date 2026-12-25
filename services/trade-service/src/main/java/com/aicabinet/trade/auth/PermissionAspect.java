@@ -14,6 +14,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Aspect
 @Component
+// 安全路2：显式高优先级，保证权限判定先于限流/导出守卫切面（无权限不消耗限流配额）。
+@org.springframework.core.annotation.Order(10)
 public class PermissionAspect {
 
     private final PermissionService permissionService;
@@ -38,8 +40,12 @@ public class PermissionAspect {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, ApiMessages.MISSING_TOKEN);
         }
         String[] codes = requiresPermissions.value();
-        if (codes == null || codes.length == 0) {
-            return;
+        // 批次B fail-closed：value() 无默认值，空数组/全空白只能是显式误写——
+        // 原实现直接放行（仅验登录），注解写错即静默失去权限门。仅登录语义的端点
+        // 不应挂本注解；确有存量空码调用方会在测试环境以 403 显式暴露，而非静默放行。
+        if (codes == null || codes.length == 0
+                || java.util.Arrays.stream(codes).allMatch(c -> c == null || c.isBlank())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "权限配置缺失，拒绝访问");
         }
         if (requiresPermissions.logical() == RequiresPermissions.Logical.OR) {
             permissionService.requireAnyPermission(userId, codes);

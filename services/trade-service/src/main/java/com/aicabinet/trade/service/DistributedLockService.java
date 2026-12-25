@@ -9,7 +9,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.Collections;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 基于 Redisson 的分布式锁。
@@ -81,8 +86,40 @@ public class DistributedLockService {
         return tryLock(lockKey, leaseTime, 0);
     }
 
-    /** 当前线程持有时释放锁。 */
+    /**
+     * 当前线程持有时释放锁。
+     *
+     * <p>🔴 2026-12-24 落码自审（系统性）：大量调用方是「{@code @Transactional} 方法体内
+     * tryLock → finally unlock」形态，finally 执行时事务<b>尚未提交</b>（代理在方法返回后才
+     * commit）。此刻释放锁，第二笔请求可抢锁并读到未提交的旧值做读改写 ⇒ 锁形同虚设。
+     * 故本方法在事务活跃时把真正解锁<b>延后到 afterCompletion</b>（提交/回滚后、同线程执行，
+     * Redisson 持锁线程校验仍成立）；无事务时立即解锁（锁在事务外、内层短事务已提交的
+     * 既有范式不受影响）。每次 unlock 调用对应一次持锁计数，各注册一个回调，不合并。
+     *
+     * <p>延后期间心跳已被调用方停掉，注册时先续租一轮覆盖提交窗口，防租约在 commit
+     * 前到期被他人接管。续租失败只记日志（renew 内部已分级），解锁回调照常注册。</p>
+     */
     public void unlock(String lockKey) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()
+                && isHeldByCurrentThread(lockKey)) {
+            renew(lockKey, DEFERRED_UNLOCK_LEASE_SECONDS, Thread.currentThread().getId());
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    doUnlock(lockKey);
+                }
+            });
+            log.debug("解锁延后到事务完成 key={}", LOCK_PREFIX + lockKey);
+            return;
+        }
+        doUnlock(lockKey);
+    }
+
+    /** 延后解锁时续租的租约秒数：只需覆盖 commit 窗口，取与主流调用方一致的 60s。 */
+    private static final long DEFERRED_UNLOCK_LEASE_SECONDS = 60;
+
+    private void doUnlock(String lockKey) {
         String fullKey = LOCK_PREFIX + lockKey;
         RLock lock = redissonClient.getLock(fullKey);
 
@@ -91,6 +128,30 @@ public class DistributedLockService {
             log.debug("解锁成功 key={}", fullKey);
         } else {
             log.warn("解锁跳过：当前线程未持有 key={}", fullKey);
+        }
+    }
+
+    /** 按租约缓存心跳器（租约/3 周期续租）；守护线程，随进程存活，不逐次新建。 */
+    private final Map<Long, LockHeartbeat> heartbeats = new ConcurrentHashMap<>();
+
+    /**
+     * 启动锁心跳续租（盘点/运维等长临界区用）：持锁线程为调用线程，
+     * finally 里 {@link #stopHeartbeat} 后再 unlock。租约 ≤0 直接拒绝。
+     */
+    public ScheduledFuture<?> startHeartbeat(String lockKey, long leaseSeconds) {
+        if (leaseSeconds <= 0) {
+            throw new IllegalArgumentException("租约时间必须大于 0");
+        }
+        LockHeartbeat heartbeat = heartbeats.computeIfAbsent(leaseSeconds,
+                lease -> new LockHeartbeat(this, lease, Math.max(1, lease / 3),
+                        "distributed-lock-heartbeat-" + lease + "s"));
+        return heartbeat.start(lockKey, Thread.currentThread().getId());
+    }
+
+    /** 停止心跳（null 安全；已取消的任务再取消是幂等的）。 */
+    public void stopHeartbeat(ScheduledFuture<?> future) {
+        if (future != null) {
+            future.cancel(false);
         }
     }
 

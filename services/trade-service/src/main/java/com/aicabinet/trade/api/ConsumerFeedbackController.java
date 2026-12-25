@@ -4,6 +4,8 @@ import com.aicabinet.common.dto.ApiResponse;
 import com.aicabinet.common.dto.SubmitFeedbackRequest;
 import com.aicabinet.common.dto.UserFeedbackDto;
 import com.aicabinet.trade.auth.AuthInterceptor;
+import com.aicabinet.trade.auth.RateLimited;
+import com.aicabinet.trade.service.ApiRateLimitService;
 import com.aicabinet.trade.service.UserFeedbackService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -25,6 +27,7 @@ public class ConsumerFeedbackController {
         this.feedbackService = feedbackService;
     }
 
+    @RateLimited(ApiRateLimitService.ACTION_FEEDBACK)
     @PostMapping
     public ApiResponse<UserFeedbackDto> submit(
             HttpServletRequest request,

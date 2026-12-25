@@ -12,7 +12,7 @@
   padding: var(--gap-lg) var(--gap-lg) 28rpx;
   border-radius: 0;
   color: var(--text-primary);
-  background: #fff;
+  background: var(--card-bg);
   border: none;
   box-shadow: none;
   text-align: left;
@@ -290,6 +290,35 @@
 .task-chip.muted {
   color: var(--text-subtle);
   background: var(--page-bg);
+}
+/* 第六轮路C：出车单线路头 + 紧急度标签（售空红/临界橙/逾期红字） */
+.route-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12rpx;
+  margin: var(--gap-md) 0 var(--gap-xs);
+}
+.route-head-label {
+  font-size: var(--font-size-md);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.route-head-count {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+.urgency-chip.urgency-0 {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.urgency-chip.urgency-1,
+.urgency-chip.urgency-3 {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.urgency-chip.urgency-2 {
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 .task-lines {
   flex: 1;

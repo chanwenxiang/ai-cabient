@@ -6,13 +6,33 @@ import { loadRuntimeDict } from '@/utils/dict-runtime';
 // 🔴 shared-uni 无 @dcloudio/uni-app 依赖，钩子在此导入后注入（见 app-guards.ts 注释）
 import { installAlipayPrivacyListener } from '@aicabinet/shared-uni/privacy-consent';
 import { installAppGuards } from '@aicabinet/shared-uni/app-guards';
+import { createErrorReporter, createUniRequestTransport } from '@aicabinet/shared-uni/error-report';
 import { installUpdatePrompt } from '@aicabinet/shared-uni/update-prompt';
 import { onError, onPageNotFound, onUnhandledRejection } from '@dcloudio/uni-app';
+
+// 前端异常可观测性：全局异常入本地队列（上限/去重/采样/脱敏，见 error-report.ts）。
+// 🔴 后端 POST /api/client-errors 尚不存在：未配置 VITE_CLIENT_ERROR_REPORT_URL
+//    （全地址，如 https://<域名>/api/client-errors）时只入队不发请求，不臆造已通。
+const errorReporter = createErrorReporter({
+  app: 'consumer-mp',
+  transport: createUniRequestTransport(import.meta.env.VITE_CLIENT_ERROR_REPORT_URL),
+  getRoute: () => {
+    try {
+      const pages = getCurrentPages();
+      return pages[pages.length - 1]?.route;
+    } catch {
+      return undefined;
+    }
+  }
+});
 
 installAppGuards(
   { onError, onUnhandledRejection, onPageNotFound },
   {
-    homePath: '/pages/index/index'
+    homePath: '/pages/index/index',
+    report: (err, kind) => {
+      errorReporter.capture(err, kind);
+    }
   }
 );
 installUpdatePrompt();
@@ -101,7 +121,8 @@ uni-page-body {
   --color-primary: var(--brand);
   --color-primary-deep: var(--brand-deep);
   --color-primary-soft: var(--brand-soft);
-  --color-link: var(--brand);
+  /* 绿字用 brand-deep（brand 白底 3.74:1 不达标） */
+  --color-link: var(--brand-deep);
   --color-danger: var(--danger);
   --color-link-secondary: #576b95;
   --color-text-primary: var(--text-primary);
@@ -109,6 +130,7 @@ uni-page-body {
   --color-text-muted: var(--text-subtle);
   --color-bg-page: var(--page-bg);
   --page-bg: #f5f6f8;
+  --z-modal: 10060;
   --page-gutter: 24rpx;
   --spacing-sm: 12rpx;
   --spacing-md: 16rpx;
@@ -129,7 +151,10 @@ uni-page-body {
   --font-size-display-sm: 36rpx;
   --font-size-display: 48rpx;
   --text-muted: #64748b;
-  --text-subtle: #94a3b8;
+  /* 2026-12-24 体验审查 M25：subtle 原 #94a3b8 白底 2.56:1 却被用于正文级信息；
+     加深至与 muted 同档（4.76:1），subtle 只保留语义层级不再牺牲可读性。
+     ⚠️ shared-uni/theme.css 同名令牌需同步（不在 consumer-mp 范围，已上报）。 */
+  --text-subtle: #64748b;
   /* 小程序圆角用 rpx，对齐共享 4 档 token；2026-12-13 CB-103 与商家端同口径卡片 24rpx */
   --radius-pill: 999rpx;
   --radius-card: 24rpx;

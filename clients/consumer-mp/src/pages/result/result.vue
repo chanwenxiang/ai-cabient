@@ -63,7 +63,7 @@
           ><text class="balance-number strong">{{ fmtMoney(order.balanceAfterCents) }}</text></view
         >
         <!-- #ifdef MP-ALIPAY -->
-        <text class="trial-note">账户余额仅供参考；免密支付以支付宝账单为准</text>
+        <text class="trial-note">账户余额仅供参考；实际扣款以支付宝账单为准</text>
         <!-- #endif -->
         <!-- #ifndef MP-ALIPAY -->
         <text class="trial-note">账户余额仅供参考；免密支付以微信/支付宝账单为准</text>
@@ -106,9 +106,7 @@
           <text class="sum-label">优惠券抵扣</text>
           <text class="sum-value">减{{ fmtMoney(order.couponDiscountCents) }}</text>
         </view>
-        <text v-if="Number(order.activityDiscountCents ?? 0) > 0" class="coupon-hint"
-          >本单已享活动价，不再叠加优惠券</text
-        >
+        <text v-if="discountUnusedText" class="coupon-hint">{{ discountUnusedText }}</text>
         <text
           v-else-if="
             Number(order.couponDiscountCents ?? 0) > 0 || Number(order.memberDiscountCents ?? 0) > 0
@@ -148,6 +146,18 @@
             }}{{ order.refundedAt ? ` · ${formatPayTime(order.refundedAt)}` : '' }}</text
           >
         </view>
+        <view
+          v-if="
+            order.refundedAt ||
+            order.status === 'REFUNDED' ||
+            order.status === 'PARTIAL_REFUNDED' ||
+            refundCents(order) > 0
+          "
+          class="info-row"
+        >
+          <text class="info-label">退款进度</text>
+          <text class="info-value">{{ refundHintText }}</text>
+        </view>
       </view>
 
       <view class="footer-actions">
@@ -163,13 +173,17 @@
             :label="paying ? '支付中…' : '去支付'"
             @click="onPayNow"
           />
-          <app-button label="返回本柜" @click="continueShop" />
+          <!-- A13：再次开门直达开门（reopen 自动续开），不绕道浏览价目；待支付时先付款 -->
+          <app-button v-if="!canPayNow" :label="reopenLabel" @click="reopenShopDirect" />
         </view>
         <view class="footer-sub">
           <!-- 🔴 2026-12-14 CB-103 支付宝端修正：同订单详情，次要入口包一层页面级 .footer-cell
                （页面作用域样式够不到 app-button 根节点，支付宝端原先的并排规则静默失效）。 -->
           <view class="footer-cell">
             <app-button variant="ghost" label="查看订单" @click="goOrders" />
+          </view>
+          <view v-if="deviceId || order.deviceId" class="footer-cell">
+            <app-button variant="ghost" label="浏览价目" @click="continueShop" />
           </view>
           <!-- 账单通知订阅（2026-10-24 审计留置②收口）：requestSubscribeMessage 必须在
                用户点击上下文中调用才稳定弹窗，故从 index.vue 关门结算异步链迁到这里 -->
@@ -242,6 +256,18 @@
       </view>
     </view>
 
+    <PayChannelSheet
+      :visible="showPayChannelSheet"
+      :options="payChannelOptions"
+      :paying="paying"
+      :failure-message="payFailure?.message || ''"
+      :show-recharge="!!payFailure && /余额不足/.test(payFailure.message)"
+      @select="payWithChannel"
+      @retry="retryPay"
+      @recharge="goRechargeForPay"
+      @close="closeChannelSheet"
+    />
+
     <OrderAppealSheet
       :visible="showDispute"
       surface="result"
@@ -303,6 +329,7 @@ import {
 } from '@/utils/order-appeal';
 import { consumerAppealErrorMessage } from '@/utils/dispute-copy';
 import { createPopupSeenStore, todayKey } from '@/utils/popup-seen';
+import { discountUnusedHint, refundChannelHint } from '@/utils/bill-copy';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import {
   pickAndUploadEvidence,
@@ -312,6 +339,8 @@ import {
 } from '@/utils/dispute-evidence';
 import OrderAppealSheet from '@/components/order-appeal-sheet.vue';
 import { useOrderPay } from '@/composables/use-order-pay';
+import PayChannelSheet from '@/components/pay-channel-sheet.vue';
+import { buildRechargeUrl } from '@/utils/open-funnel';
 
 const loading = ref(true);
 const error = ref('');
@@ -458,7 +487,25 @@ const canRefundNow = computed(() =>
 /**
  * 待支付单可补缴（PENDING = 结算单待支付，UNPAID = 另一类应付单；与订单详情页同判据）。
  */
-const { paying, payNow } = useOrderPay();
+const {
+  paying,
+  payNow,
+  payChannelOptions,
+  showChannelSheet: showPayChannelSheet,
+  payFailure,
+  payWithChannel,
+  retryPay,
+  closeChannelSheet
+} = useOrderPay();
+const reopenLabel = computed(() =>
+  deviceId.value || order.value?.deviceId ? '再次开门' : '回首页'
+);
+function goRechargeForPay() {
+  closeChannelSheet();
+  uni.navigateTo({
+    url: buildRechargeUrl({ deviceId: deviceId.value || order.value?.deviceId })
+  });
+}
 const canPayNow = computed(() => {
   const s = String(order.value?.status || '').toUpperCase();
   return (s === 'PENDING' || s === 'UNPAID') && !!order.value?.orderId;
@@ -497,6 +544,16 @@ const baseCents = computed(() => {
   if (gross > 0) return gross;
   return Math.max(0, Number(o.originalAmountCents ?? 0));
 });
+const discountUnusedText = computed(() =>
+  discountUnusedHint({
+    grossCents: baseCents.value,
+    totalCents: order.value?.totalAmountCents,
+    memberDiscountCents: order.value?.memberDiscountCents,
+    activityDiscountCents: order.value?.activityDiscountCents,
+    couponDiscountCents: order.value?.couponDiscountCents
+  })
+);
+const refundHintText = computed(() => refundChannelHint(order.value?.payChannel));
 
 function formatPayTime(t?: string) {
   return formatDateTimeMinute(t, '暂无');
@@ -678,21 +735,33 @@ function applyOrderSnapshot(next: OrderDetailDto) {
 
 async function loadBySession(sid: string) {
   try {
-    const sess = await consumerApi.getSession(sid);
-    deviceId.value = sess.deviceId || '';
-    try {
-      const found = await consumerApi.getSessionOrder(sid);
-      if (found?.orderId) {
-        applyOrderSnapshot(found);
-      } else {
-        // 后端识别/结算还没落单：这不是错误，交给轮询跟进，
-        // 别把「稍等一下」渲染成「加载失败」让用户去手动刷新。
-        recognizing.value = true;
-      }
-    } catch (e) {
-      // 2026-12-10 §22 P3：原先把所有错误都当「识别中」⇒ 500 / 401 时页面长期停在「账单生成中」，
-      // 轮询 180s 封顶后仍无错误态。后端「订单还没生成」是 404（ORDER_NOT_FOUND，见
-      // SettlementOrderSupport.getOrderBySession），只有它才算识别中，其余必须落错误态。
+    // A7 快赢（2026-12-24）：会话与会话订单两查并行（原串行多等一趟 RTT）。
+    // 手写 settle 而非 Promise.allSettled，避开老基础库兼容风险；错误口径不变：
+    // 订单 404（ORDER_NOT_FOUND，未落单）才算识别中，401/5xx 落错误态（§22 P3）。
+    const settle = <T,>(p: Promise<T>) =>
+      p.then(
+        (value) => ({ ok: true as const, value }),
+        (e: unknown) => ({ ok: false as const, e })
+      );
+    const [sessResult, orderResult] = await Promise.all([
+      settle(consumerApi.getSession(sid)),
+      settle(consumerApi.getSessionOrder(sid))
+    ]);
+    if (sessResult.ok) deviceId.value = sessResult.value.deviceId || '';
+    if (orderResult.ok && orderResult.value?.orderId) {
+      applyOrderSnapshot(orderResult.value);
+      return;
+    }
+    if (!sessResult.ok) {
+      // mp 请求层把 HTTP 状态码挂在 e.status 上；404 ⇒ 会话不存在，重试必然再 404
+      const e = sessResult.e;
+      errorUnrecoverable.value = (e as { status?: number } | null)?.status === 404;
+      needsLogin.value = (e as { status?: number } | null)?.status === 401;
+      error.value = e instanceof Error ? e.message : '加载失败';
+      return;
+    }
+    if (!orderResult.ok) {
+      const e = orderResult.e;
       if ((e as { status?: number } | null)?.status === 404) {
         recognizing.value = true;
       } else {
@@ -700,12 +769,10 @@ async function loadBySession(sid: string) {
         needsLogin.value = (e as { status?: number } | null)?.status === 401;
         error.value = e instanceof Error ? e.message : '加载失败';
       }
+      return;
     }
-  } catch (e) {
-    // mp 请求层（createMpApiError）把 HTTP 状态码挂在 e.status 上；404 ⇒ 会话不存在，重试必然再 404
-    errorUnrecoverable.value = (e as { status?: number }).status === 404;
-    needsLogin.value = (e as { status?: number }).status === 401;
-    error.value = e instanceof Error ? e.message : '加载失败';
+    // 后端识别/结算还没落单：不是错误，交给轮询跟进，别渲染成「加载失败」
+    recognizing.value = true;
   } finally {
     loading.value = false;
   }
@@ -948,6 +1015,16 @@ function continueShop() {
   uni.switchTab({ url: '/pages/index/index' });
 }
 
+/** A13：再次开门直达开门（首页 reopen 自动续开机制），不绕道浏览价目。 */
+function reopenShopDirect() {
+  const id = deviceId.value || order.value?.deviceId;
+  if (id) {
+    uni.setStorageSync('reopen_device_id', id);
+    uni.setStorageSync('last_device_id', id);
+  }
+  uni.switchTab({ url: '/pages/index/index' });
+}
+
 function goHome() {
   uni.switchTab({ url: '/pages/index/index' });
 }
@@ -961,8 +1038,16 @@ function goOrders() {
  * 永远同一个 401，用户被困在错误态。
  */
 function goLogin() {
+  // A14 快赢（2026-12-24）：回跳带原参数，登录后回本页不丢 sessionId/orderId
+  const qs = [
+    sessionId.value ? `sessionId=${encodeURIComponent(sessionId.value)}` : '',
+    order.value?.orderId ? `orderId=${encodeURIComponent(order.value.orderId)}` : ''
+  ]
+    .filter(Boolean)
+    .join('&');
+  const target = qs ? `/pages/result/result?${qs}` : '/pages/result/result';
   uni.navigateTo({
-    url: '/pages/login/login?redirect=' + encodeURIComponent('/pages/result/result')
+    url: '/pages/login/login?redirect=' + encodeURIComponent(target)
   });
 }
 

@@ -21,7 +21,7 @@ import { orgDeviceScope, keepRowsInOrg } from '@/utils/org-scope';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { fmtMoney } from '@aicabinet/shared-uni/format';
 import { formatMerchantNames, merchantBindingState } from '@/utils/merchant-display';
-import { setAlertsTabBadge } from '@/utils/todo-badge';
+import { setAlertsTabBadge, setMessagesTabBadge } from '@/utils/todo-badge';
 import {
   mergeTodoItems,
   todoBadgeCount,
@@ -51,9 +51,11 @@ function softErr<T>(
   promise: Promise<T>,
   fallback: T,
   label: string,
-  opts?: { silent?: boolean }
+  opts?: { silent?: boolean; onError?: () => void }
 ): Promise<T> {
   return promise.catch((e) => {
+    // 2026-12-24 体验审查：聚合失败不能与真 0 同貌，调用方靠 onError 置失败标记显示「—」
+    opts?.onError?.();
     // 接口层审计（2026-10-20）H4：轮询路径必须静默（auto-refresh 契约），否则弱网下
     // 每 15s 弹一次 toast 互相覆盖。silent 时仅回退值，错误交由页面 error 态承载。
     // MA-580：原写法 `.slice(0, 40)` 先截 40 字再交给 toast，而 toast 又只留 19 字；
@@ -83,6 +85,9 @@ export function useHomeWorkbench() {
   const canSettlements = computed(() => bizOk('settlements'));
   const canDisputes = computed(() => bizOk('disputes'));
   const canBusiness = computed(() => bizOk('business'));
+  // 第四轮 B15：首页补订单/钱包入口（定价 canPricing 已有），权限与导航配置同源
+  const canOrders = computed(() => bizOk('orders'));
+  const canWallet = computed(() => bizOk('wallet'));
   const canTrend = computed(
     () => hasPack(me.value, 'biz') && hasPerm(me.value, 'merchant:trend:view')
   );
@@ -110,19 +115,26 @@ export function useHomeWorkbench() {
   /** CB-079 档 A：选了组织时页头标注概览口径为全树合计（KPI 数据面不收窄）。 */
   const orgNote = ref('');
   const merchantNames = ref('');
-  const revenueToday = ref('暂无');
-  /** 近 N 日销量件数（analytics.itemQtySold），首页「近7天销量」 */
-  const salesQty7d = ref('0');
+  const revenueToday = ref('—');
+  /** 近 N 日销量件数（analytics.itemQtySold），首页「近7天销量」；拉不到显示「—」不显示假 0 */
+  const salesQty7d = ref('—');
   const analyticsDays = ref(7);
   const pendingCount = ref(0);
-  const offlineCount = ref(0);
-  const lockedCount = ref(0);
+  /** 展示计数：未加载/聚合失败为「—」，与真 0 区分（2026-12-24 体验审查） */
+  const offlineCount = ref<number | string>('—');
+  const lockedCount = ref<number | string>('—');
   const pendingTaskCount = ref(0);
   const actionItems = ref<TodoSummaryItem[]>([]);
-  const refundOrders = ref(0);
-  const openDisputeCount = ref(0);
-  const lowStockCount = ref(0);
-  const expiryCount = ref(0);
+  const refundOrders = ref<number | string>('—');
+  const openDisputeCount = ref<number | string>('—');
+  const lowStockCount = ref<number | string>('—');
+  const expiryCount = ref<number | string>('—');
+  /** 本轮聚合各源是否失败（softErr 回退值与真 0 不可分，靠标记分流展示） */
+  const aggFailed = { stats: false, workbench: false, analytics: false };
+  let aggRound = 0;
+  function markAggFailed(key: keyof typeof aggFailed, round: number) {
+    if (round === aggRound) aggFailed[key] = true;
+  }
   const taskPreview = ref<TaskRow[]>([]);
   /** 首页备货清单（CB-072/073）：按柜机分模块，组内 SKU 聚合 + 件装数换算 */
   const prepList = ref<import('@aicabinet/shared-types').OpenApiMerchantPrepGroupDto[]>([]);
@@ -133,8 +145,8 @@ export function useHomeWorkbench() {
   const onlineText = computed(() => {
     const on = stats.value.deviceOnline;
     const total = stats.value.deviceTotal;
-    if (on == null && total == null) return '暂无';
-    return `${on ?? 0} / ${total ?? 0}`;
+    if (on == null || total == null) return '—';
+    return `${on} / ${total}`;
   });
 
   const bindingState = computed(() => merchantBindingState(me.value));
@@ -182,6 +194,14 @@ export function useHomeWorkbench() {
 
   function goPricing() {
     uni.navigateTo({ url: '/pages/pricing/pricing' });
+  }
+
+  function goOrders() {
+    uni.navigateTo({ url: '/pages/orders/orders' });
+  }
+
+  function goWallet() {
+    uni.navigateTo({ url: '/pages/wallet/wallet' });
   }
 
   function goSettlements() {
@@ -268,7 +288,11 @@ export function useHomeWorkbench() {
 
   async function fetchHomeWorkbench(silent?: boolean) {
     if (!canAlerts.value) return EMPTY_WORKBENCH;
-    return softErr(merchantApi.workbench(), EMPTY_WORKBENCH, '待办加载失败', { silent });
+    const round = aggRound;
+    return softErr(merchantApi.workbench(), EMPTY_WORKBENCH, '待办加载失败', {
+      silent,
+      onError: () => markAggFailed('workbench', round)
+    });
   }
 
   async function fetchHomeExceptions(silent?: boolean) {
@@ -304,7 +328,11 @@ export function useHomeWorkbench() {
 
   async function fetchHomeAnalytics(silent?: boolean) {
     if (!canBusiness.value) return null;
-    return softErr(merchantApi.analytics(7), null, '经营数据加载失败', { silent });
+    const round = aggRound;
+    return softErr(merchantApi.analytics(7), null, '经营数据加载失败', {
+      silent,
+      onError: () => markAggFailed('analytics', round)
+    });
   }
 
   async function fetchHomeTrend(silent?: boolean) {
@@ -313,9 +341,21 @@ export function useHomeWorkbench() {
   }
 
   async function fetchHomeDashboardBundle(silent?: boolean) {
+    aggRound += 1;
+    const round = aggRound;
+    aggFailed.stats = false;
+    aggFailed.workbench = false;
+    aggFailed.analytics = false;
+    // 消息未读角标（挂「我的」Tab）：首页落地即同步，不必先进消息中心；失败不改角标
+    void softErr(merchantApi.notifications(100), null, '消息加载失败', { silent: true }).then(
+      (rows) => {
+        if (rows) setMessagesTabBadge(rows.filter((m) => !m.read).length);
+      }
+    );
     return Promise.all([
       softErr(merchantApi.stats(), {} as OpenApiMerchantDashboardStatsDto, '统计加载失败', {
-        silent
+        silent,
+        onError: () => markAggFailed('stats', round)
       }),
       fetchHomeTrend(silent),
       fetchHomeWorkbench(silent),
@@ -334,15 +374,18 @@ export function useHomeWorkbench() {
     analytics: { days?: number; itemQtySold?: number | null } | null,
     _days: { date?: string; revenueCents?: number }[] | null | undefined
   ) {
-    revenueToday.value = canFinanceKpi.value ? fmtMoney(s.revenueTodayCents) : '暂无';
+    // 聚合失败/字段缺失显示「—」，永不显示假 ¥0.00（2026-12-24 体验审查）
+    revenueToday.value =
+      canFinanceKpi.value && !aggFailed.stats && s.revenueTodayCents != null
+        ? fmtMoney(s.revenueTodayCents)
+        : '—';
     analyticsDays.value = Number(analytics?.days || 7);
     // 与昨晚删柱图后一致：销量走 overview.itemQtySold，不再展示商户收入/客单/趋势柱
     salesQty7d.value =
-      canBusiness.value && analytics?.itemQtySold != null
+      canBusiness.value && !aggFailed.analytics && analytics?.itemQtySold != null
         ? String(Number(analytics.itemQtySold) || 0)
-        : canBusiness.value
-          ? '0'
-          : '暂无';
+        : '—';
+    if (aggFailed.stats) stats.value = {};
   }
 
   function applyHomeAlerts(
@@ -351,13 +394,19 @@ export function useHomeWorkbench() {
     exceptionPage: { items?: TodoSourceException[] },
     expiryRows: TodoSourceExpiry[]
   ) {
+    // workbench 聚合失败时四卡/离线显示「—」而非假 0；无 alerts 权限走 stats 口径，stats 失败同样「—」
+    const wbOk = canAlerts.value && !aggFailed.workbench;
     offlineCount.value = canAlerts.value
-      ? workbench.offlineDevices || 0
-      : Number(s.deviceOffline || 0);
-    refundOrders.value = canAlerts.value ? workbench.refundOrders || 0 : 0;
-    openDisputeCount.value = canAlerts.value ? workbench.openDisputes || 0 : 0;
-    lowStockCount.value = canAlerts.value ? workbench.lowStockItems || 0 : 0;
-    expiryCount.value = canAlerts.value ? workbench.expiryAlerts || 0 : 0;
+      ? wbOk
+        ? workbench.offlineDevices || 0
+        : '—'
+      : aggFailed.stats || s.deviceOffline == null
+        ? '—'
+        : Number(s.deviceOffline);
+    refundOrders.value = wbOk ? workbench.refundOrders || 0 : '—';
+    openDisputeCount.value = wbOk ? workbench.openDisputes || 0 : '—';
+    lowStockCount.value = wbOk ? workbench.lowStockItems || 0 : '—';
+    expiryCount.value = wbOk ? workbench.expiryAlerts || 0 : '—';
     const mergedTodos = canAlerts.value
       ? mergeTodoItems({
           exceptions: exceptionPage.items || [],
@@ -372,9 +421,10 @@ export function useHomeWorkbench() {
     pendingCount.value = badge;
     setAlertsTabBadge(badge);
     // F1-UX：概况卡补货员分支需要「停售柜机」数
-    lockedCount.value = mergedTodos.filter(
-      (a) => String(a.type).toUpperCase() === 'SALES_LOCKED'
-    ).length;
+    lockedCount.value =
+      canAlerts.value && !aggFailed.workbench
+        ? mergedTodos.filter((a) => String(a.type).toUpperCase() === 'SALES_LOCKED').length
+        : '—';
     // 按类型聚合再截断：直接 slice 会让同柜机同类工单（如 9 张待审核单）占满首屏，
     // 把柜机离线/库存偏低挤到看不见（详见 utils/todo-list.ts:summarizeTodoItems）
     actionItems.value = canAlerts.value ? summarizeTodoItems(mergedTodos, 3) : [];
@@ -532,6 +582,8 @@ export function useHomeWorkbench() {
     canSettlements,
     canDisputes,
     canBusiness,
+    canOrders,
+    canWallet,
     canTrend,
     canFinanceKpi,
     deviceLabel,
@@ -540,6 +592,8 @@ export function useHomeWorkbench() {
     goReplenishment,
     goRequest,
     goPricing,
+    goOrders,
+    goWallet,
     goSettlements,
     goDisputes,
     goBusiness,

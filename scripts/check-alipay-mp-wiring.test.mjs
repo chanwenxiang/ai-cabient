@@ -12,7 +12,8 @@
  *  ④ 落地页先判 H5 后判小程序 ⇒ 红；
  *  ⑤ 目标文件缺失 ⇒ 防空转红；
  *  ⑥ 注释里写正确做法、代码没改 ⇒ 仍红（maskComments 生效）；
- *  ⑦ 字符串字面量不被抹掉（'MINI_APP' 能命中）。
+ *  ⑦ 字符串字面量不被抹掉（'MINI_APP' 能命中）；
+ *  ⑧ 构建链删 leak/scoped 内嵌、CI 删 alipay 编译门 ⇒ 红。
  *
  *   node scripts/check-alipay-mp-wiring.test.mjs
  */
@@ -37,6 +38,7 @@ function read(rel) {
 function baseSources() {
   const consumer = 'clients/consumer-mp';
   return {
+    ciYml: read('.github/workflows/ci.yml'),
     manifest: read(`${consumer}/src/manifest.json`),
     pkg: read(`${consumer}/package.json`),
     consumerApi: read(`${consumer}/src/utils/consumer-api.ts`),
@@ -171,6 +173,38 @@ function expectFail(sources, fragment, label) {
   assert(masked.includes("'MINI_APP'"), '字符串字面量被误抹：判据会永远红');
   assert(masked.split("'MINI_APP'").length - 1 === 1, '注释里的字面量未被抹掉');
   assert(masked.split('\n').length === 2, '抹注释必须保留行数');
+}
+
+// —— ⑧ CI 门禁接线 ——
+{
+  const s = baseSources();
+  const pkg = JSON.parse(s.pkg);
+  pkg.scripts['build:mp-alipay'] = pkg.scripts['build:mp-alipay'].replace(
+    / && node \.\.\/\.\.\/scripts\/check-alipay-mp-leak\.mjs dist\/build\/mp-alipay/,
+    ''
+  );
+  s.pkg = JSON.stringify(pkg);
+  expectFail(s, '未内嵌 check-alipay-mp-leak', 'release 构建删 leak 内嵌');
+}
+{
+  const s = baseSources();
+  const pkg = JSON.parse(s.pkg);
+  pkg.scripts['build:mp-alipay:dev'] = pkg.scripts['build:mp-alipay:dev'].replace(
+    / && node \.\.\/\.\.\/scripts\/check-mp-scoped-hash\.mjs dist\/build\/mp-alipay/,
+    ''
+  );
+  s.pkg = JSON.stringify(pkg);
+  expectFail(s, '未内嵌 check-mp-scoped-hash', 'dev 构建删 scoped-hash 内嵌');
+}
+{
+  const s = baseSources();
+  s.ciYml = s.ciYml.replace(/run build:mp-alipay:dev/g, 'run build:h5');
+  expectFail(s, '未无条件跑 build:mp-alipay:dev', 'CI 删 alipay 编译门');
+}
+{
+  const s = baseSources();
+  s.ciYml = null;
+  expectFail(s, '目标文件缺失', 'ci.yml 缺失防空转');
 }
 
 console.log(`✅ ${TAG} 通过（${checks} 条断言）`);

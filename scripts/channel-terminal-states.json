@@ -22,8 +22,8 @@
       "field": "trade_status",
       "terminals": ["TRADE_SUCCESS", "TRADE_FINISHED", "TRADE_CLOSED"],
       "nonTerminals": ["WAIT_BUYER_PAY"],
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OrderPaymentService.java",
-      "why": "支付宝 native 查单（queryAlipayNative）trade_status 终态全集：TRADE_SUCCESS/TRADE_FINISHED⇒成功、TRADE_CLOSED⇒失败；WAIT_BUYER_PAY 是在途态。"
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OrderChargeQueryService.java",
+      "why": "支付宝 native 查单（OrderChargeQueryService.queryAlipayNative，批次B 从 OrderPaymentService 拆出）trade_status 终态全集：TRADE_SUCCESS/TRADE_FINISHED⇒成功、TRADE_CLOSED⇒失败；WAIT_BUYER_PAY 是在途态。"
     }
   ]
 }

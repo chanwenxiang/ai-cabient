@@ -37,5 +37,30 @@ public record SkuCatalogDto(
         /** 件装数（CB-061）：每件的支数，用于采购按件、库存/销售按支的换算；默认 1 表示无箱规。 */
         int packQty,
         /** 商品×场景上架限额（CB-049 扩展）：admin 读路径回填；其他消费方为 null */
-        List<SkuSceneLimitItem> sceneLimits
-) {}
+        List<SkuSceneLimitItem> sceneLimits,
+        /** V612 生产厂家；存量可空 */
+        String manufacturer,
+        /** V612 生产许可证号（SC 编号）；存量可空 */
+        String productionLicenseNo,
+        /** V612 产地；存量可空 */
+        String originPlace
+) {
+    /** 兼容旧构造点（溯源字段未提供=null）。 */
+    public SkuCatalogDto(String skuId, Long skuCode, String skuName, int priceCents,
+                         Integer weightGrams, boolean visionEnabled, String imageUrl,
+                         String description, String category, String barcode, String brand,
+                         String spec, String unit, String status, Integer shelfLifeDays,
+                         int nearExpiryDays, int blockSaleDaysBeforeExpiry, String storageType,
+                         Integer purchaseCostCents, Integer nearExpiryPriceCents,
+                         Integer maxPriceCents, Integer minPriceCents, float minChargeConfidence,
+                         Float detectionMinConfidence, Instant createdAt, Long updatedByUserId,
+                         String updatedByName, String operationScope, int packQty,
+                         List<SkuSceneLimitItem> sceneLimits) {
+        this(skuId, skuCode, skuName, priceCents, weightGrams, visionEnabled, imageUrl,
+                description, category, barcode, brand, spec, unit, status, shelfLifeDays,
+                nearExpiryDays, blockSaleDaysBeforeExpiry, storageType, purchaseCostCents,
+                nearExpiryPriceCents, maxPriceCents, minPriceCents, minChargeConfidence,
+                detectionMinConfidence, createdAt, updatedByUserId, updatedByName,
+                operationScope, packQty, sceneLimits, null, null, null);
+    }
+}

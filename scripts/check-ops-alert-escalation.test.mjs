@@ -51,6 +51,7 @@ const FILES = [
   `${SVC}/OrderPaymentService.java`,
   `${SVC}/WeChatRefundReconciler.java`,
   `${SVC}/ProfitSharingReturnAlertService.java`,
+  `${SVC}/OrderPayScoreService.java`,
   `${SVC}/SysDictBootstrap.java`
 ];
 const INJECT = `${SVC}/OpsAlertDispatcher.java`;

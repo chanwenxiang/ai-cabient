@@ -170,7 +170,8 @@ public class SettlementWaiveRefundService {
         orderRepository.save(order);
         // N-002：全额退已清券并归零抵扣，同步平台券成本台账（剩余成本归零、已冲回=原始）。
         platformCouponCostLedgerService.syncCostForOrder(order);
-        revenueSplitService.voidSplitOnFullRefund(order.getOrderId());
+        // V605：责任方读订单行戳记（运营入口渠道退款前落库；续跑 finalize 同路重读）。
+        revenueSplitService.voidSplitOnFullRefund(order.getOrderId(), order.getRefundResponsibilityParty());
         log.info("争议免单退款完成 order={} refund={} channel={} restoreInventory={}",
                 order.getOrderId(), prep.refundCents(), order.getPayChannel(), prep.restoreInventory());
         notifyRefundFinalized(order, prep.refundCents());

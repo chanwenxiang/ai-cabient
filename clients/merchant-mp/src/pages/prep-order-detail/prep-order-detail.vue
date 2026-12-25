@@ -60,7 +60,7 @@
                 @click="openBatch()"
               />
             </view>
-            <text v-else class="list-tip">改确认值后点「保存」</text>
+            <text v-if="editable" class="list-tip">{{ autoSaveTip }}</text>
           </view>
           <view v-for="row in rows" :key="row.skuId" class="line-row">
             <image
@@ -122,7 +122,7 @@
         </view>
 
         <block v-if="editable">
-          <app-button :loading="saving" label="保存备货单" @click="save" />
+          <!-- B5：保存按钮多余（锁定本就先保存）——改自动保存，状态见上方提示 -->
           <app-button :loading="locking" label="锁定备货单（生成补货任务）" @click="lock" />
           <app-button
             variant="ghost"
@@ -399,6 +399,7 @@ function addRow(s: MerchantSkuPricing) {
     checked: false
   });
   showAdd.value = false;
+  scheduleAutoSave();
 }
 
 /** 批量移除：整行勾选 + 底部操作栏常驻；只改前端 rows，点「保存备货单」才落库 */
@@ -436,7 +437,8 @@ function removePicked() {
   rows.value = rows.value.filter((r) => !picked.has(r.skuId));
   batchPicked.value = [];
   showBatch.value = false;
-  showSuccess(`已移除 ${picked.size} 种，点「保存备货单」生效`);
+  showSuccess(`已移除 ${picked.size} 种，正在自动保存`);
+  scheduleAutoSave();
 }
 
 /** MA-576：写操作必须整页有权限表达——无补货发起权限时只读，按钮不出现 */
@@ -528,11 +530,13 @@ function onQtyInput(row: PrepRow, e: any) {
   const next = Math.max(0, Math.min(max, Math.round(raw)));
   if (raw > max) showError(`最多 ${max}${row.unit}（放不进柜）`);
   row.confirmQty = next;
+  scheduleAutoSave();
 }
 
 function toggleChecked(row: PrepRow) {
   if (!editable.value) return;
   row.checked = !row.checked;
+  scheduleAutoSave();
 }
 
 /**
@@ -545,30 +549,63 @@ function assertRowsNotEmpty(): boolean {
   return false;
 }
 
-async function save() {
-  if (!detail.value || saving.value) return;
-  if (!assertRowsNotEmpty()) return;
-  saving.value = true;
+/** B5 自动保存：改量/核对/加品/移除后防抖落库；不置 saving（editable 依赖它，会闪没输入框） */
+const autoSaving = ref(false);
+const autoSaveState = ref<'idle' | 'pending' | 'saved' | 'failed'>('idle');
+let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+const autoSaveTip = computed(() => {
+  if (autoSaving.value || autoSaveState.value === 'pending') return '正在自动保存…';
+  if (autoSaveState.value === 'saved') return '已自动保存';
+  if (autoSaveState.value === 'failed') return '自动保存失败，改动后将重试';
+  return '改确认值后自动保存';
+});
+function scheduleAutoSave() {
+  if (!detail.value || detail.value.status !== 'DRAFT' || !rows.value.length) return;
+  autoSaveState.value = 'pending';
+  if (autoSaveTimer) clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => {
+    autoSaveTimer = null;
+    void save(true);
+  }, 800);
+}
+
+async function save(silent = false) {
+  if (!detail.value || saving.value || autoSaving.value) return;
+  if (!rows.value.length) {
+    if (!silent) assertRowsNotEmpty();
+    return;
+  }
+  if (silent) autoSaving.value = true;
+  else saving.value = true;
   try {
-    detail.value = await merchantApi.savePrepOrderItems(prepOrderId, {
+    const saved = await merchantApi.savePrepOrderItems(prepOrderId, {
       items: rows.value.map((r) => ({
         skuId: r.skuId,
         confirmQty: r.confirmQty,
         checked: r.checked
       }))
     });
-    rows.value = toRows(detail.value);
-    showSuccess('已保存');
+    detail.value = saved;
+    // 自动保存不重建 rows：重建会打断正在输入的下一行；手动/锁定路径才重建
+    if (!silent) rows.value = toRows(saved);
+    autoSaveState.value = 'saved';
+    if (!silent) showSuccess('已保存');
   } catch (e) {
+    autoSaveState.value = 'failed';
     showLongError(e, '保存失败');
   } finally {
     saving.value = false;
+    autoSaving.value = false;
   }
 }
 
 async function lock() {
   if (!detail.value || locking.value) return;
   if (!assertRowsNotEmpty()) return;
+  if (autoSaveTimer) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
   locking.value = true;
   try {
     // 先保存再锁：锁定后后端不再接受改量，避免「改了没存」被丢

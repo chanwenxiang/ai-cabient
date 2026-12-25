@@ -39,4 +39,26 @@ class SensitiveMaskTest {
         assertEquals(null, SensitiveMask.bankCard(null));
         assertEquals("  ", SensitiveMask.bankCard("  "));
     }
+
+    @Test
+    void name_keepsOnlyFirstChar() {
+        assertEquals("张**", SensitiveMask.name("张三丰"));
+        assertEquals("张*", SensitiveMask.name("张三"));
+        assertEquals("*", SensitiveMask.name("张"));
+        assertEquals(null, SensitiveMask.name(null));
+    }
+
+    @Test
+    void identifier_sameShapeAsPhoneMask() {
+        assertEquals("rec****3456", SensitiveMask.identifier("receiver-123456"));
+        assertEquals("***", SensitiveMask.identifier("short"));
+        assertEquals(null, SensitiveMask.identifier(null));
+    }
+
+    @Test
+    void url_hidesWholeAddressButSignalsPresence() {
+        assertEquals("***", SensitiveMask.url("https://example.com/license/secret.png"));
+        assertEquals(null, SensitiveMask.url(null));
+        assertEquals("", SensitiveMask.url(""));
+    }
 }

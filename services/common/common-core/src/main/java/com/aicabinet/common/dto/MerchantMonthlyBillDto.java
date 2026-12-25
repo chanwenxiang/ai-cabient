@@ -12,8 +12,10 @@ import java.util.List;
  *   流量费   = merchant_fee_ledger 该月 DATA 行合计（日结批真实扣过的钱，MA-272）；
  *              指定设备时退化为 device_data_fee_bill 该设备非 VOID 出账 —— 费用台账只有
  *              「商户×日」粒度、无 device 维度，尚未归集到设备（MA-299）
- *   利润额   = 销售额 − 退款合计 − 商品成本 − 流量费（老系统账单页同构；
- *              老系统样例 1383−13−126−成本=681.5，成本口径一致可对上）
+ *   利润额   = 销售额 − 商品成本 − 流量费 − 商户承担券成本（C3 修正：销售额是
+ *              部分退款改写后的剩余行口径，已净掉退款，利润不得再减退款合计——
+ *              此前双减；退款字段仅作当期发生额展示。券成本按 cost_bearer：
+ *              PLATFORM 承担不扣商户，其余扣商户）
  */
 public record MerchantMonthlyBillDto(
         String month,
@@ -33,6 +35,8 @@ public record MerchantMonthlyBillDto(
          * 前端显示「商户级」）；NONE=当月无费用行。
          */
         String dataFeeBasis,
+        /** C3：商户承担的券成本（分）；平台承担券不计入，利润已扣本项。 */
+        long merchantCouponCostCents,
         long profitCents,
         List<MerchantBillDayDto> days
 ) {}

@@ -29,6 +29,7 @@ class WebConfigCorsTest {
                 mock(ApiVersionInterceptor.class),
                 corsProperties,
                 mock(com.aicabinet.trade.service.DeviceHttpCredentialService.class),
+                mock(com.aicabinet.trade.service.DeviceSettlementCredentialService.class),
                 mock(com.aicabinet.trade.auth.OpsDeviceScopeInterceptor.class));
     }
 

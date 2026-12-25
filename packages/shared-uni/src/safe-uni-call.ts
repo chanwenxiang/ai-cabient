@@ -71,10 +71,27 @@ export interface ScanCodeResult {
   status: PlatformCallStatus;
 }
 
-function platformFailStatus(err?: unknown): PlatformCallStatus {
+function platformFailStatus(
+  err?: unknown,
+  kind: 'scan' | 'chooseImage' = 'scan'
+): PlatformCallStatus {
   const msg = String((err as { errMsg?: string })?.errMsg || '');
   if (/cancel/i.test(msg)) return 'cancelled';
   if (/auth deny|authorize|denied|permission/i.test(msg)) return 'denied';
+  // 支付宝端 fail 只给数字错误码（errMsg 常无 cancel/denied 字样），不补则用户主动
+  // 取消会被误判 failed，扫码页随即误弹手输兜底。官方口径：my.scan error=10 用户
+  // 取消、11 操作失败、2001 未授权；my.chooseImage error=11 用户取消、2001 未授权。
+  // #ifdef MP-ALIPAY
+  const rawCode =
+    (err as { error?: unknown; errCode?: unknown; code?: unknown })?.error ??
+    (err as { errCode?: unknown })?.errCode ??
+    (err as { code?: unknown })?.code;
+  const codeMatch = /(?:error|errCode)[:= ]*(10|11|2001)\b/.exec(msg);
+  const code = Number(rawCode ?? codeMatch?.[1]);
+  if (code === 2001) return 'denied';
+  if (kind === 'scan' && code === 10) return 'cancelled';
+  if (kind === 'chooseImage' && code === 11) return 'cancelled';
+  // #endif
   return 'failed';
 }
 
@@ -155,7 +172,7 @@ export function safeChooseImageWithReason(
           resolve({ paths, denied: false, status: paths.length ? 'success' : 'failed' });
         },
         fail: (err) => {
-          const status = platformFailStatus(err);
+          const status = platformFailStatus(err, 'chooseImage');
           resolve({ paths: [], denied: status === 'denied', status });
         }
       });
@@ -167,7 +184,14 @@ export function safeChooseImageWithReason(
 
 export function chooseImageErrorMessage(result: ChooseImageResult, action = '选图'): string {
   if (result.status === 'denied') return `${action}失败，请允许相机或相册权限后重试`;
-  if (result.status === 'unsupported') return '当前环境不支持选图，请在微信小程序中操作';
+  if (result.status === 'unsupported') {
+    // unsupported 文案按平台：支付宝端不得再引导去微信小程序。
+    let hint = '当前环境不支持选图，请在微信小程序中操作';
+    // #ifdef MP-ALIPAY
+    hint = '当前环境不支持选图，请在支付宝小程序中操作';
+    // #endif
+    return hint;
+  }
   if (result.status === 'cancelled') return `已取消${action}`;
   return `${action}失败，请检查相机或相册后重试`;
 }

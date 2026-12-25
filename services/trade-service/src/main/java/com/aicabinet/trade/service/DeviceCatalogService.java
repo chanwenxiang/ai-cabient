@@ -95,13 +95,19 @@ public class DeviceCatalogService {
             SkuCatalog sku = skuMap.get(skuId);
             int qty = qtyBySku.getOrDefault(skuId, 0);
             if (sku != null && qty > 0) {
-                int basePrice = skuPricingService.resolveUnitPriceCents(dev, sku, promoPolicy);
+                var quote = skuPricingService.resolveUnitPriceQuote(dev, sku, promoPolicy);
+                int basePrice = quote.unitPriceCents();
                 // 会员价与活动价**不叠加、取优**（2026-11-12 拍板，与结算链
                 // SettlementOrderSupport.applyItemsToOrder 同口径）：活动价按目录价算，再与会员价
                 // 取更低者；活动价不优于会员价时 activityPriceCents 下发 null ⇒ 卡片只显示会员价。
-                int memberPrice = memberService.applyMemberPriceDiscount(userId, basePrice);
-                var applied = promotionPricingService.resolveBest(userId, dev, merchantId, skuId,
-                        basePrice, memberPrice);
+                // C4：临期绝对价展示与结算同口径——不再叠会员/活动。
+                int memberPrice = quote.nearExpiryApplied()
+                        ? basePrice
+                        : memberService.applyMemberPriceDiscount(userId, basePrice);
+                var applied = quote.nearExpiryApplied()
+                        ? java.util.Optional.<PromotionPricingService.Applied>empty()
+                        : promotionPricingService.resolveBest(userId, dev, merchantId, skuId,
+                                basePrice, memberPrice);
                 result.add(new DeviceProductDto(
                     sku.getSkuId(),
                     sku.getSkuName(),
@@ -164,7 +170,8 @@ public class DeviceCatalogService {
         List<String> legacy = ids.stream().filter(id -> !withLots.contains(id)).toList();
         if (!legacy.isEmpty()) {
             for (DeviceSkuInventory inv : inventoryRepository.findByIdDeviceIdIn(legacy)) {
-                if (inv.getQuantity() > 0) {
+                // V599：已自动停售的无批次效期品不进附近柜预览（与 listProducts 同口径）
+                if (inv.getQuantity() > 0 && inv.getExpirySaleBlockedAt() == null) {
                     qtyByDevice.computeIfAbsent(inv.getId().getDeviceId(), k -> new HashMap<>())
                             .put(inv.getId().getSkuId(), inv.getQuantity());
                 }
@@ -198,8 +205,10 @@ public class DeviceCatalogService {
                             qtyBySku.getOrDefault(b.getSkuId(), 0), qtyBySku.getOrDefault(a.getSkuId(), 0)))
                     .limit(topN)
                     .map(sku -> {
-                        int base = skuPricingService.resolveUnitPriceCents(dev, sku, promoPolicy);
-                        int memberPrice = memberService.applyMemberPriceDiscount(userId, base);
+                        var quote = skuPricingService.resolveUnitPriceQuote(dev, sku, promoPolicy);
+                        int memberPrice = quote.nearExpiryApplied()
+                                ? quote.unitPriceCents()
+                                : memberService.applyMemberPriceDiscount(userId, quote.unitPriceCents());
                         return new NearbyDeviceDto.PreviewSku(
                                 sku.getSkuId(), sku.getSkuName(),
                                 qtyBySku.getOrDefault(sku.getSkuId(), 0), memberPrice);
@@ -230,7 +239,8 @@ public class DeviceCatalogService {
     private Map<String, Integer> inventoryQtyBySku(String deviceId) {
         Map<String, Integer> map = new HashMap<>();
         for (DeviceSkuInventory row : inventoryRepository.findByIdDeviceId(deviceId)) {
-            if (row.getQuantity() > 0) {
+            // V599：无批次账本效期品已自动停售 ⇒ 消费者不可见（扣减入口另有守卫）
+            if (row.getQuantity() > 0 && row.getExpirySaleBlockedAt() == null) {
                 map.put(row.getId().getSkuId(), row.getQuantity());
             }
         }

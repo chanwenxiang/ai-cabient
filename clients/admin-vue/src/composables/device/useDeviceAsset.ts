@@ -15,6 +15,8 @@ export type DeviceAssetForm = DeviceLifecycleAsset & {
   assetOwner: string;
   coopMode: string;
   depositCents: number | undefined;
+  /** 预授权档位 STANDARD/HIGH */
+  preauthTier: string;
   dataFeeCents: number | undefined;
   opsTags: string;
   routeCode: string;
@@ -45,6 +47,7 @@ export function useDeviceAsset(deps: UseDeviceAssetDeps) {
     assetOwner: '',
     coopMode: '',
     depositCents: undefined,
+    preauthTier: 'STANDARD',
     dataFeeCents: undefined,
     opsTags: '',
     routeCode: '',
@@ -72,6 +75,7 @@ export function useDeviceAsset(deps: UseDeviceAssetDeps) {
     asset.assetOwner = row.assetOwner || '';
     asset.coopMode = row.coopMode || '';
     asset.depositCents = row.depositCents == null ? undefined : Number(row.depositCents);
+    asset.preauthTier = (row as { preauthTier?: string }).preauthTier || 'STANDARD';
     asset.dataFeeCents = row.dataFeeCents == null ? undefined : Number(row.dataFeeCents);
     asset.opsTags = row.opsTags || '';
     asset.routeCode = row.routeCode || '';
@@ -143,6 +147,7 @@ export function useDeviceAsset(deps: UseDeviceAssetDeps) {
           assetOwner: asset.assetOwner ?? null,
           coopMode: asset.coopMode ?? null,
           depositCents: asset.depositCents ?? null,
+          preauthTier: asset.preauthTier || 'STANDARD',
           dataFeeCents: asset.dataFeeCents ?? null,
           opsTags: asset.opsTags ?? null,
           routeCode: asset.routeCode ?? null,

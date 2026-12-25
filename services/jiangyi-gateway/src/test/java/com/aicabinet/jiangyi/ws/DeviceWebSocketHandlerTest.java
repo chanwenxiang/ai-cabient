@@ -86,6 +86,12 @@ class DeviceWebSocketHandlerTest {
         return session;
     }
 
+    /** P2：TTL=0 禁用鉴权缓存，复核回到逐帧/逐发送全量校验（WA-004 原语义）。 */
+    private DeviceWebSocketHandler handlerWithoutAuthCache() {
+        return new DeviceWebSocketHandler(tradeInternalClient, tokenService, commandTracker,
+                0L, 64, 5_000L, System::currentTimeMillis);
+    }
+
     // —— P1-13：依赖不可用 ≠ 认证失败 ————————————————————————————————
 
     /**
@@ -440,6 +446,8 @@ class DeviceWebSocketHandlerTest {
 
     @Test
     void wa004_revokedTokenCannotSendOpenDoor() throws Exception {
+        // P2：缓存禁用（等价 TTL 已过期）时吊销立即生效；TTL 内放行语义见 WsCacheQueueTest。
+        DeviceWebSocketHandler handler = handlerWithoutAuthCache();
         WebSocketSession session = onlineSession();
         handler.afterConnectionEstablished(session);
         when(tradeInternalClient.device(DEVICE_ID)).thenReturn(Optional.of(device(1L)));
@@ -454,6 +462,7 @@ class DeviceWebSocketHandlerTest {
 
     @Test
     void wa004_unboundDeviceCannotSendOpenDoor() throws Exception {
+        DeviceWebSocketHandler handler = handlerWithoutAuthCache();
         WebSocketSession session = onlineSession();
         handler.afterConnectionEstablished(session);
         JiangyiDeviceView unbound = new JiangyiDeviceView(DEVICE_ID, "SN-1", IDENTIFIER,
@@ -469,6 +478,9 @@ class DeviceWebSocketHandlerTest {
 
     @Test
     void wa004_tradeDependencyFailureClosesBeforeDownstream() throws Exception {
+        // IllegalStateException 非依赖不可用类型（见 P1-13 分型）⇒ 拒绝并断连；
+        // 缓存禁用时下行复核必打 trade，故仍在发送前收口。
+        DeviceWebSocketHandler handler = handlerWithoutAuthCache();
         WebSocketSession session = onlineSession();
         handler.afterConnectionEstablished(session);
         when(tradeInternalClient.device(DEVICE_ID)).thenThrow(new IllegalStateException("trade down"));
@@ -482,18 +494,22 @@ class DeviceWebSocketHandlerTest {
     }
 
     @Test
-    void wa004_tradeDependencyFailureOnHeartbeatClosesWithoutPong() throws Exception {
+    void p2_tradeUnavailableWithinCacheHeartbeatStillPongsAndKeepsConnection() throws Exception {
+        // P2 心跳快速路径：缓存有效期内心跳不查 trade，trade 故障不影响 PONG 与连接；
+        // 缓存过期后异步复核的依赖不可用语义（不断连）见 WsCacheQueueTest。
         WebSocketSession session = onlineSession();
         handler.afterConnectionEstablished(session);
-        when(tradeInternalClient.device(DEVICE_ID)).thenThrow(new IllegalStateException("trade down"));
+        // 缓存命中路径本就不查 trade（桩不会触发，故 lenient 防 Mockito 严格模式误报）
+        org.mockito.Mockito.lenient().when(tradeInternalClient.device(DEVICE_ID)).thenThrow(
+                new org.springframework.web.client.ResourceAccessException("trade down"));
 
         handler.handleTextMessage(session, new TextMessage(
                 "{\"msgType\":\"heartBeat\",\"msgContent\":\"PING\"}"));
 
-        verify(session).close(org.springframework.web.socket.CloseStatus.POLICY_VIOLATION);
-        verify(tradeInternalClient).wsOffline(DEVICE_ID);
-        verify(session, never()).sendMessage(any());
-        assertFalse(handler.isOnline(IDENTIFIER));
+        verify(session, timeout(1000)).sendMessage(any());
+        verify(session, never()).close(any());
+        verify(tradeInternalClient, never()).wsOffline(DEVICE_ID);
+        assertTrue(handler.isOnline(IDENTIFIER));
     }
 
     @Test

@@ -220,7 +220,7 @@ class DoorCabinetStockLevelConsistencyTest {
                 mock(CabinetOrderMapper.class), mock(OrderRevenueSplitMapper.class),
                 mock(ShoppingSessionMapper.class), mock(DisputeTicketMapper.class), inventory,
                 mock(PullOffTaskMapper.class), mock(ReplenishmentTaskMapper.class),
-                catalog);
+                catalog, mock(MerchantSlowMoverService.class));
 
         List<OpsActionItemDto> items = new ArrayList<>();
         long count = svc.appendLowStockItems(items, Set.of(DEV));

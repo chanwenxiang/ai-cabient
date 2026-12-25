@@ -69,6 +69,27 @@ export function lineWithdrawMinCents(): number | null {
   return nonNegativeCents(cache.value?.lineWithdrawMinCents);
 }
 
+function feeParams(prefix: 'merchant' | 'line') {
+  const flatFeeCents = nonNegativeCents(cache.value?.[`${prefix}WithdrawFeeCents`]);
+  const feeBps = nonNegativeCents(cache.value?.[`${prefix}WithdrawFeeBps`]);
+  const feeCapCents = nonNegativeCents(cache.value?.[`${prefix}WithdrawFeeCapCents`]);
+  if (flatFeeCents == null || feeBps == null || feeCapCents == null) return null;
+  return { flatFeeCents, feeBps, feeCapCents };
+}
+
+/**
+ * 商户提现手续费参数（固定分/万分比/封顶分，B13 预览用）；null=未取到，不展示预览。
+ * 个别商户有覆盖费率时此为全局参数，预览文案须标预估。
+ */
+export function merchantWithdrawFeeParams() {
+  return feeParams('merchant');
+}
+
+/** 线长提现手续费参数；语义同商户端。 */
+export function lineWithdrawFeeParams() {
+  return feeParams('line');
+}
+
 /** 商户端经营分析图表（`merchant.charts.enabled`）。 */
 export function merchantChartsEnabled(): boolean {
   return enabled(cache.value?.chartsEnabled);

@@ -104,6 +104,32 @@ describe('safe-uni-call（C9 平台守卫）', () => {
     await expect(safeScanCodeWithReason()).resolves.toEqual({ result: 'CAB-1', status: 'success' });
   });
 
+  it('支付宝数字错误码：扫码取消(10)/未授权(2001)、选图取消(11) 不误判 failed', async () => {
+    // 支付宝 fail 只给数字 error、errMsg 无 cancel 字样；取消误判 failed 会让扫码页误弹手输。
+    fakeUni.scanCode = (o: { fail?: (e: unknown) => void }) => o.fail?.({ error: 10 });
+    await expect(safeScanCodeWithReason()).resolves.toMatchObject({ status: 'cancelled' });
+    fakeUni.scanCode = (o: { fail?: (e: unknown) => void }) => o.fail?.({ error: 2001 });
+    await expect(safeScanCodeWithReason()).resolves.toMatchObject({ status: 'denied' });
+    fakeUni.scanCode = (o: { fail?: (e: unknown) => void }) => o.fail?.({ error: 11 });
+    await expect(safeScanCodeWithReason()).resolves.toMatchObject({ status: 'failed' });
+
+    fakeUni.chooseImage = (o: { fail?: (e: unknown) => void }) => o.fail?.({ error: 11 });
+    await expect(safeChooseImageWithReason()).resolves.toMatchObject({ status: 'cancelled' });
+    fakeUni.chooseImage = (o: { fail?: (e: unknown) => void }) => o.fail?.({ error: 2001 });
+    await expect(safeChooseImageWithReason()).resolves.toMatchObject({
+      status: 'denied',
+      denied: true
+    });
+  });
+
+  it('选图 unsupported 文案按平台（支付宝端不引导去微信）', () => {
+    // vitest 无条件编译预处理，MP-ALIPAY 块在源码里直接执行 ⇒ 断言支付宝口径；
+    // 微信/H5 构建时该块被裁掉，保留「微信小程序」原文案。
+    const msg = chooseImageErrorMessage({ paths: [], denied: false, status: 'unsupported' });
+    expect(msg).toContain('支付宝小程序');
+    expect(msg).not.toContain('微信');
+  });
+
   it('API 实现同步抛错时吞掉并降级', () => {
     fakeUni.makePhoneCall = () => {
       throw new Error('not implemented');

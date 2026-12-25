@@ -3,6 +3,8 @@ package com.aicabinet.trade.mapper;
 import com.aicabinet.trade.domain.DeviceRentalDeposit;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.util.Optional;
@@ -40,4 +42,9 @@ public interface DeviceRentalDepositMapper extends BaseTradeMapper<DeviceRentalD
     @Update("UPDATE device_rental_deposit SET balance_cents = balance_cents + #{deltaCents}, "
             + "updated_at = now() WHERE deposit_id = #{depositId} AND balance_cents + #{deltaCents} >= 0")
     int adjustBalance(Long depositId, long deltaCents);
+
+    /** V604 退出净额结算：该商户 HELD 押金剩余可退合计（分），无押金为 0。 */
+    @Select("SELECT COALESCE(SUM(balance_cents), 0) FROM device_rental_deposit "
+            + "WHERE merchant_id = #{merchantId} AND status = 'HELD'")
+    long sumHeldBalanceByMerchant(@Param("merchantId") String merchantId);
 }

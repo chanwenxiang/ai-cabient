@@ -230,6 +230,18 @@ public interface ReplenishmentTaskMapper extends BaseTradeMapper<ReplenishmentTa
                 .last("LIMIT " + lim));
     }
 
+    /** PENDING 且已过截止（V604）：超时终结释放同柜防重，HIGH 优先处理。 */
+    default List<ReplenishmentTask> findPendingOverdue(Instant now, int limit) {
+        int lim = Math.max(1, Math.min(limit, 500));
+        return selectList(Wrappers.<ReplenishmentTask>lambdaQuery()
+                .eq(ReplenishmentTask::getStatus, "PENDING")
+                .isNotNull(ReplenishmentTask::getDueAt)
+                .lt(ReplenishmentTask::getDueAt, now)
+                .orderByDesc(ReplenishmentTask::getPriority)
+                .orderByAsc(ReplenishmentTask::getDueAt)
+                .last("LIMIT " + lim));
+    }
+
     Instant selectLastCompletedAtByDeviceId(@Param("deviceId") String deviceId);
 
     /**

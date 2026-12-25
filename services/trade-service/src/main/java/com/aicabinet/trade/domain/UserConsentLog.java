@@ -17,6 +17,8 @@ public class UserConsentLog {
 
     public static final String TYPE_PRIVACY_POLICY = "PRIVACY_POLICY";
     public static final String TYPE_ACCOUNT_DELETE = "ACCOUNT_DELETE";
+    /** V611：首次开门前录像单独同意（与隐私政策总同意分开留痕，证据链可独立举证）。 */
+    public static final String TYPE_VIDEO_RECORDING = "VIDEO_RECORDING";
 
     @TableId(type = IdType.AUTO)
     private Long logId;

@@ -20,10 +20,6 @@
     {
       "key": "services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreService.java#cancelWechatOrderForSession",
       "reason": "支付分取消是**释放**资金授权，失败留 CANCEL_FAILED 痕迹供对账；与扣款方向相反，回滚不会造成多扣。排期同 F3b 拆段。"
-    },
-    {
-      "key": "services/trade-service/src/main/java/com/aicabinet/trade/service/SessionOpenService.java#persistConsumerOpeningSession",
-      "reason": "2026-12-15 审查补齐跨方法闸门后显式暴露：事务内调 payScoreService.openServiceOrderForShopping（建支付分单 HTTP，其自身已在本表 PayScoreService#openServiceOrderForShopping 登记）。同属 F3b 拆段排期：把建单 HTTP 挪到会话创建/唯一幂等键提交之后、冻结与 OPENING 迁移的事务之前。"
     }
   ]
 }

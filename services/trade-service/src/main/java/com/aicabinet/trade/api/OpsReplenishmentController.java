@@ -103,7 +103,8 @@ public class OpsReplenishmentController {
                 operatorId(request), deviceId, status, keyword, unassignedOnly, page, size));
     }
 
-    @RequiresPermissions("ops:replenishment:export")
+    @RequiresPermissions(value = {"ops:replenishment:export", "ops:replenishment:list"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/replenishment/routes/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportReplenishmentRoutes(HttpServletRequest request) {
         byte[] csv = csvExportService.exportReplenishmentRoutesCsv(operatorId(request));
@@ -236,6 +237,24 @@ public class OpsReplenishmentController {
                 created == null ? null : String.valueOf(created.routeId()),
                 "临期任务转补货 告警任务=" + taskId);
         return ApiResponse.ok(created);
+    }
+
+    public record BatchExpiryRequest(List<Long> taskIds, String lineType, Long assigneeUserId) {}
+
+    /** 临期批量生成（B7）：同柜合并一条路线，逐条结果；不跳页签由前端保证。 */
+    @RequiresPermissions("ops:replenishment:edit")
+    @PostMapping("/expiry/alerts/batch-create-replenishment")
+    public ApiResponse<List<com.aicabinet.trade.service.ReplenishmentService.BatchExpiryItemResult>> batchCreateFromExpiry(
+            HttpServletRequest request, @RequestBody BatchExpiryRequest body) {
+        Long operatorId = operatorId(request);
+        var results = replenishmentAdminService.createTasksFromExpiryBatch(operatorId,
+                body == null ? null : body.taskIds(),
+                new CreateFromExpiryRequest(body == null ? null : body.lineType(),
+                        body == null ? null : body.assigneeUserId()));
+        long ok = results.stream().filter(r -> r.ok()).count();
+        auditService.appendLog(operatorId, "REPLENISH_TASK_FROM_EXPIRY_BATCH", "PULL_OFF_TASK",
+                null, "临期批量生成 成功=" + ok + " 失败=" + (results.size() - ok));
+        return ApiResponse.ok(results);
     }
 
     /**

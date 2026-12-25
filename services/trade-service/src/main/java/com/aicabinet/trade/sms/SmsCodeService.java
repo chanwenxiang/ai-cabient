@@ -16,9 +16,16 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.security.InvalidKeyException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.Optional;
 
 @Component
@@ -40,11 +47,20 @@ public class SmsCodeService {
     private static final String SEND_HOUR_KEY = "aicabinet:sms:send:hr:";
     private static final String VERIFY_FAIL_KEY = "aicabinet:sms:verify:fail:";
 
+    /** 盐长与设备结算凭据一致（DeviceSettlementCredentialService：16 字节随机盐 hex）。 */
+    private static final int SALT_BYTES = 16;
+
     private final AuthProperties authProperties;
     private final SecurityProperties securityProperties;
     private final SmsSender smsSender;
     private final SmsVerificationCodeMapper codeRepository;
     private final RedissonClient redisson;
+    /**
+     * 验证码哈希 pepper（V623）：6 位码熵低，只加盐拖库后仍可离线穷举（每行 10^6 次哈希），
+     * 必须叠加服务端 pepper。口径与 2FA 恢复码一致：HMAC-SHA256 以 JWT_SECRET 为密钥。
+     * 轮换 JWT_SECRET 会使在途验证码（TTL 分钟级）全部失效，用户重发即可。
+     */
+    private final byte[] codePepper;
 
     public SmsCodeService(AuthProperties authProperties,
                           SecurityProperties securityProperties,
@@ -56,12 +72,49 @@ public class SmsCodeService {
         this.smsSender = smsSender;
         this.codeRepository = codeRepository;
         this.redisson = redisson;
+        String secret = authProperties == null ? null : authProperties.jwtSecret();
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("aicabinet.auth.jwt-secret required for sms code hash pepper");
+        }
+        this.codePepper = secret.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** 第五轮路A 全局/IP 配额：setter 注入免改构造器；生产由 Spring 注入。 */
+    private SmsQuotaService smsQuotaService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSmsQuotaService(SmsQuotaService smsQuotaService) {
+        this.smsQuotaService = smsQuotaService;
     }
 
     @Transactional
     public void sendCode(String phoneNumber) {
+        sendCode(phoneNumber, null);
+    }
+
+    /** 带来源 IP 的发码入口（匿名发码端点透传；IP 缺失只计全局配额）。 */
+    @Transactional
+    public void sendCode(String phoneNumber, String clientIp) {
         String normalized = normalizePhone(phoneNumber);
         assertSendAllowed(normalized);
+        // 全局/IP 配额预留（mock 环境不烧真实配额）；发送失败回退，见下方 catch
+        SmsQuotaService.Reservation quota = smsQuotaService == null
+                || securityProperties.mockEnabled()
+                ? null : smsQuotaService.reserve(clientIp);
+        try {
+            doSendCode(normalized);
+        } catch (RuntimeException e) {
+            if (quota != null) {
+                smsQuotaService.release(quota);
+            }
+            throw e;
+        }
+        if (quota != null) {
+            smsQuotaService.onSendSucceeded(quota);
+        }
+    }
+
+    private void doSendCode(String normalized) {
         String code = generateCode();
         Instant expiresAt = Instant.now().plusSeconds(authProperties.sms().ttlSeconds());
         persistCode(normalized, code, expiresAt);
@@ -70,7 +123,7 @@ public class SmsCodeService {
             // L03：验证码属敏感信息，降为 debug 且只打掩码（前 2 位 + ****）
             markSendSucceeded(normalized);
             String masked = maskPhone(normalized);
-            log.debug("DEV SMS code for {}: {} (stored in DB)", masked, maskCode(code));
+            log.debug("DEV SMS code for {}: {} (hash stored in DB)", masked, maskCode(code));
             return;
         }
         // R22-2（四端审计 2026-11-12）：先发送后计额度。此前 markSendSucceeded 在 send 之前，
@@ -107,7 +160,7 @@ public class SmsCodeService {
             recordVerifyFailure(normalized);
             return false;
         }
-        if (!entry.getCode().equals(code)) {
+        if (!matchesCode(entry, normalized, code)) {
             if (recordVerifyFailure(normalized) >= VERIFY_MAX_FAILURES) {
                 entry.setUsedAt(Instant.now());
                 codeRepository.save(entry);
@@ -126,12 +179,19 @@ public class SmsCodeService {
         return true;
     }
 
+    /**
+     * E2E/staging 探活：V623 起明文码不落库，无法再从库里读回。mock 模式下码即配置的
+     * mock-code，可原样返回供旧脚本联调；非 mock（含 staging 真发码）返回 code=null，
+     * 脚本须改走 mock-code 或真实短信通道，不得再依赖读库拿码。
+     */
     @Transactional(readOnly = true)
     public Optional<SmsCodeSnapshot> latestActiveCode(String phoneNumber) {
         String normalized = normalizePhone(phoneNumber);
         return codeRepository.findTopByPhoneNumberAndUsedAtIsNullOrderByCreatedAtDesc(normalized)
                 .filter(e -> e.getExpiresAt().isAfter(Instant.now()))
-                .map(e -> new SmsCodeSnapshot(e.getPhoneNumber(), e.getCode(), e.getExpiresAt()));
+                .map(e -> new SmsCodeSnapshot(e.getPhoneNumber(),
+                        securityProperties.mockEnabled() ? authProperties.sms().mockCode() : null,
+                        e.getExpiresAt()));
     }
 
     private void assertSendAllowed(String phone) {
@@ -172,12 +232,45 @@ public class SmsCodeService {
     }
 
     private void persistCode(String phoneNumber, String code, Instant expiresAt) {
+        String salt = randomSaltHex();
         SmsVerificationCode row = new SmsVerificationCode();
         row.setPhoneNumber(phoneNumber);
-        row.setCode(code);
+        row.setCodeSalt(salt);
+        row.setCodeHash(hashCode(salt, phoneNumber, code));
         row.setExpiresAt(expiresAt);
         codeRepository.save(row);
     }
+
+    /** 校验比对哈希：盐/哈希缺失的坏行（含 V623 前存量行）一律判失败，不回退明文比对。 */
+    private boolean matchesCode(SmsVerificationCode entry, String phoneNumber, String code) {
+        if (code == null || entry.getCodeSalt() == null || entry.getCodeSalt().isBlank()
+                || entry.getCodeHash() == null || entry.getCodeHash().isBlank()) {
+            return false;
+        }
+        byte[] provided = hashCode(entry.getCodeSalt(), phoneNumber, code)
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] expected = entry.getCodeHash().getBytes(StandardCharsets.UTF_8);
+        return MessageDigest.isEqual(provided, expected);
+    }
+
+    private String randomSaltHex() {
+        byte[] bytes = new byte[SALT_BYTES];
+        RANDOM.nextBytes(bytes);
+        return HexFormat.of().formatHex(bytes);
+    }
+
+    /** HMAC-SHA256(pepper, salt:phone:code) hex。包级可见供单测钉住「只存哈希不存明文」。 */
+    String hashCode(String saltHex, String phoneNumber, String code) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(codePepper, "HmacSHA256"));
+            byte[] digest = mac.doFinal((saltHex + ":" + phoneNumber + ":" + code)
+                    .getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException | InvalidKeyException e) {
+            throw new IllegalStateException("HMAC-SHA256 unavailable", e);
+        }
+    } 
 
     private void markLatestUsed(String phoneNumber) {
         codeRepository.findTopByPhoneNumberAndUsedAtIsNullOrderByCreatedAtDesc(phoneNumber)

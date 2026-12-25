@@ -46,6 +46,8 @@ public class LineWalletService {
                 .toList();
     }
 
+    /** @deprecated 批次B：新调用用 {@link #creditIfAbsent}；存量同 ref 多笔语义保留。 */
+    @Deprecated
     @Transactional
     public void credit(long managerId, long amountCents, String entryType,
                        String refType, String refId, String remark) {
@@ -71,6 +73,8 @@ public class LineWalletService {
         return engine.debitIfAbsentAllowNegative(DOMAIN, key(managerId), amountCents, entryType, refType, refId, remark);
     }
 
+    /** @deprecated 批次B：新调用用 {@link #debitIfAbsent}；存量语义保留。 */
+    @Deprecated
     @Transactional
     public void debit(long managerId, long amountCents, String entryType,
                       String refType, String refId, String remark) {

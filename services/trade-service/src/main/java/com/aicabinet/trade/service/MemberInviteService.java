@@ -19,8 +19,9 @@ import java.time.Instant;
  * <ol>
  *   <li><b>只有「零消费记录」能绑</b>：绑定要求 {@code order_count = 0}，否则老用户会被"补录"成新客，
  *       等于给存量用户倒送拉新成本。</li>
- *   <li><b>新人券在绑定时发，邀请人券在被邀请人首单支付后发</b>：新人券要能在**首单**用掉才有意义，
- *       首单之后再发就变成"二单券"；邀请人券则必须等真实成交，防止「注册即套利」。</li>
+ *   <li><b>新人券与邀请人券都在被邀请人首单支付后发</b>（2026-12-24 用户拍板，推翻原「绑定即发」）：
+ *       绑定即发可被多账号互邀零成本批量领券；首单后发的新人券实际是二单券，
+ *       以拉新成本真实性优先。绑定时另做手机号去重（同一手机号只参与一次）。</li>
  *   <li><b>结算幂等靠 {@code member.invite_settled_at}</b>：支付成功的三条路径
  *       （支付分回调 / 落单结算 / 欠款补缴）都会调 {@code MemberService.onOrderPaid}，
  *       没有这个标记就会重复发券。</li>
@@ -38,9 +39,35 @@ public class MemberInviteService implements FirstOrderInviteSettler {
     /** 邀请活动总开关（2026-11-23 产品下线，默认关；关闭后 bind 直接拒、结算不发券，但已有券不回收）。 */
     public static final String KEY_ENABLED = "marketing.invite.enabled";
 
+    /** 邀请人奖励月上限（张/自然月，Asia/Shanghai）；系统配置可调，默认 20。 */
+    public static final String KEY_INVITER_MONTHLY_CAP = "marketing.invite.inviter_monthly_cap";
+    public static final int DEFAULT_INVITER_MONTHLY_CAP = 20;
+
     private final MemberMapper memberRepository;
     private final InviteCouponIssuer couponIssuer;
     private final SystemConfigService systemConfigService;
+
+    /** 手机号去重/月上限计数走 setter 可选注入，保留既有三参构造器与单测夹具；为 null 时跳过对应校验。 */
+    private com.aicabinet.trade.mapper.UserInfoMapper userInfoRepository;
+    private com.aicabinet.trade.mapper.UserCouponMapper userCouponRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUserInfoRepository(com.aicabinet.trade.mapper.UserInfoMapper userInfoRepository) {
+        this.userInfoRepository = userInfoRepository;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUserCouponRepository(com.aicabinet.trade.mapper.UserCouponMapper userCouponRepository) {
+        this.userCouponRepository = userCouponRepository;
+    }
+
+    /** 第二轮审查 #13：注销重注册新人冷却判定，setter 可选注入同上口径；为 null 时跳过。 */
+    private NewcomerCooldownService newcomerCooldownService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setNewcomerCooldownService(NewcomerCooldownService newcomerCooldownService) {
+        this.newcomerCooldownService = newcomerCooldownService;
+    }
 
     public MemberInviteService(MemberMapper memberRepository,
                                InviteCouponIssuer couponIssuer,
@@ -61,7 +88,6 @@ public class MemberInviteService implements FirstOrderInviteSettler {
         if (me == null) {
             return new MemberInviteSummaryDto(null, 0, 0, enabled());
         }
-        repairInviteeCouponIfMissing(me);
         return new MemberInviteSummaryDto(
                 ensureInviteCode(me),
                 (int) memberRepository.countByInvitedBy(userId),
@@ -112,48 +138,15 @@ public class MemberInviteService implements FirstOrderInviteSettler {
         if (userId.equals(inviter.getUserId())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不能绑定自己的邀请码");
         }
+        assertPhoneNotUsedForInvite(userId);
         // 条件更新把「已绑过 / 刚下了单」的并发情况关在一条 SQL 里，避免「读-判-写」之间的缝隙
         int rows = memberRepository.bindInviter(userId, inviter.getUserId(), Instant.now());
         if (rows == 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "绑定失败：状态已变化，请刷新后重试");
         }
-        // 先绑定后发券：绑定失败时不能白送券（券是真金白银）。发券失败则留待下次打开邀请页补发。
-        try {
-            Long couponId = couponIssuer.issue(userId, InviteCouponIssuer.CODE_NEWCOMER);
-            if (couponId != null) {
-                memberRepository.writeInviteeCouponId(userId, couponId);
-            }
-        } catch (Exception e) {
-            log.warn("invite newcomer coupon failed userId={}", userId, e);
-        }
+        // 2026-12-24 拍板：绑定只记归因、不发新人券；新人券改首单支付后与邀请人券一起发
+        // （见 settleInviterReward），堵多账号互邀零成本领券。
         return summary(userId);
-    }
-
-    /**
-     * 绑了但券没发成（券发完 / 模板下架后又上架）时，打开邀请页补一次。
-     *
-     * <p>WA-051：补发路径同样必须挂邀请总开关。邀请活动已整体下线（V502 把券模板置
-     * INACTIVE 只是第二道闸——运营误把模板改回 ACTIVE 时不能漏发）；summary 只是
-     * 用户打开邀请页的只读入口，开关关闭时绝不触发 {@code couponIssuer.issue}。</p>
-     */
-    private void repairInviteeCouponIfMissing(Member me) {
-        if (!enabled()) {
-            return; // 邀请下线后补发路径也被总开关拦住，不能绕过
-        }
-        if (me.getInvitedBy() == null || me.getInviteeCouponId() != null) {
-            return;
-        }
-        if (me.getOrderCount() != null && me.getOrderCount() > 0) {
-            return; // 已消费过：新人券已经用不上了，不再补
-        }
-        try {
-            Long couponId = couponIssuer.issue(me.getUserId(), InviteCouponIssuer.CODE_NEWCOMER);
-            if (couponId != null) {
-                memberRepository.writeInviteeCouponId(me.getUserId(), couponId);
-            }
-        } catch (Exception e) {
-            log.warn("invite newcomer coupon repair failed userId={}", me.getUserId(), e);
-        }
     }
 
     // ── 首单结算 ──────────────────────────────────────────
@@ -173,6 +166,26 @@ public class MemberInviteService implements FirstOrderInviteSettler {
         if (!enabled() || inviterUserId == null || inviterUserId.equals(inviteeUserId)) {
             return null;
         }
+        // 第二轮审查 #13 纵深防御：绑定处已拦冷却期账号，此处再拦一次——
+        // 冷却期内被邀请人不视为新人，新人券与邀请人券都不发。
+        if (newcomerCooldownService != null && newcomerCooldownService.isUserInCooldown(inviteeUserId)) {
+            log.info("invite settle skipped: invitee in newcomer cooldown invitee={} inviter={}",
+                    inviteeUserId, inviterUserId);
+            return null;
+        }
+        // 新人券首单支付后发（幂等键 INVITE_NEWCOMER:<inviteeUserId>，重放只拿回已有券）。
+        // 发券失败不阻断邀请人结算：与绑定期旧口径一致，只记 warn。
+        try {
+            couponIssuer.issue(inviteeUserId, InviteCouponIssuer.CODE_NEWCOMER);
+        } catch (Exception e) {
+            log.warn("invite newcomer coupon after first order failed invitee={}", inviteeUserId, e);
+        }
+        if (inviterMonthlyCapReached(inviterUserId)) {
+            // 本月已达上限：不发邀请人券且返回 null，外层不写 invite_settled_at，
+            // 下月被邀请人再下单时仍可结算（若外层只在首单触发，则本奖励放弃——见交付报告）。
+            log.info("invite inviter monthly cap reached inviter={} invitee={}", inviterUserId, inviteeUserId);
+            return null;
+        }
         Long couponId = couponIssuer.issueInviterReward(inviterUserId, inviteeUserId);
         if (couponId == null) {
             return null;
@@ -180,6 +193,60 @@ public class MemberInviteService implements FirstOrderInviteSettler {
         log.info("invite reward settled invitee={} inviter={} order={} coupon={}",
                 inviteeUserId, inviterUserId, orderId, couponId);
         return couponId;
+    }
+
+    /**
+     * 手机号去重：领新人权益前必须有手机号，且同一手机号下其他账号未参与过邀请
+     * （已绑邀请人或已领新人券）。开门不要求绑手机，只在绑定邀请时校验，不伤转化。
+     * user_info.phone_number 由短信登录写入；无手机号说明未走短信登录，拒绝绑定。
+     */
+    private void assertPhoneNotUsedForInvite(Long userId) {
+        if (userInfoRepository == null) {
+            return;
+        }
+        String phone = userInfoRepository.findById(userId)
+                .map(com.aicabinet.trade.domain.UserInfo::getPhoneNumber)
+                .orElse(null);
+        if (phone == null || phone.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请先绑定手机号再参与邀请活动");
+        }
+        java.util.List<Long> samePhoneUserIds = userInfoRepository.findAllByPhoneNumber(phone.trim()).stream()
+                .map(com.aicabinet.trade.domain.UserInfo::getUserId)
+                .filter(id -> id != null && !id.equals(userId))
+                .toList();
+        if (samePhoneUserIds.isEmpty()) {
+            return;
+        }
+        boolean used = memberRepository.findByUserIds(samePhoneUserIds).stream()
+                .anyMatch(m -> m.getInvitedBy() != null || m.getInviteeCouponId() != null);
+        if (used) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该手机号已参与过邀请活动");
+        }
+    }
+
+    /**
+     * 第二轮审查 #13：注销后冷却期内（默认 180 天）以同一手机号/微信重注册不视为新人，
+     * 拒绝绑定邀请人——堵「注销→重注册→再领新人/邀请权益」套利。正常消费不受影响。
+     */
+    private void assertNotInNewcomerCooldown(Long userId) {
+        if (newcomerCooldownService != null && newcomerCooldownService.isUserInCooldown(userId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该账号处于注销重注册冷却期（" + newcomerCooldownService.cooldownDays()
+                            + " 天内不视为新人），暂不支持参与邀请活动");
+        }
+    }
+
+    /** 邀请人本月已领奖励券数是否达上限（按 user_coupon source_ref 前缀 + 自然月起点计数）。 */
+    private boolean inviterMonthlyCapReached(Long inviterUserId) {
+        if (userCouponRepository == null) {
+            return false;
+        }
+        int cap = systemConfigService.getPositiveLimit(KEY_INVITER_MONTHLY_CAP, DEFAULT_INVITER_MONTHLY_CAP);
+        Instant monthStart = java.time.YearMonth.now(java.time.ZoneId.of("Asia/Shanghai"))
+                .atDay(1).atStartOfDay(java.time.ZoneId.of("Asia/Shanghai")).toInstant();
+        long issued = userCouponRepository.countByUserIdAndSourceRefPrefixSince(
+                inviterUserId, InviteCouponIssuer.SOURCE_REF_INVITER_PREFIX, monthStart);
+        return issued >= cap;
     }
 
     private boolean enabled() {

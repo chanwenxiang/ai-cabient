@@ -3,6 +3,7 @@ package com.aicabinet.trade.api;
 import com.aicabinet.common.dto.ApiResponse;
 import com.aicabinet.common.dto.InventoryAdjustmentDto;
 import com.aicabinet.common.dto.ReviewInventoryAdjustmentRequest;
+import com.aicabinet.common.dto.VerifyGainExpiryRequest;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.InventoryAdjustmentService;
@@ -58,6 +59,21 @@ public class InventoryAdjustmentController {
         }
         return ApiResponse.ok(inventoryAdjustmentService.review(
                 operatorId(request), docNo, body.approve(), body.remark()));
+    }
+
+    /** C9：BLOCKED 待核盘盈批次录入实际效期后放行（前端待接：审批列表对 expiryVerifiedAt=null 的已批盘盈单展示核实入口）。 */
+    @RequiresPermissions(value = {"ops:replenishment:edit", "ops:approval:list"},
+            logical = RequiresPermissions.Logical.OR)
+    @PostMapping("/{docNo}/verify-expiry")
+    public ApiResponse<List<InventoryAdjustmentDto>> verifyGainExpiry(
+            HttpServletRequest request,
+            @PathVariable String docNo,
+            @RequestBody VerifyGainExpiryRequest body) {
+        if (body == null || body.expiryDate() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "expiryDate 必填（实际到期日期）");
+        }
+        return ApiResponse.ok(inventoryAdjustmentService.verifyGainExpiry(
+                operatorId(request), docNo, body.productionDate(), body.expiryDate()));
     }
 
     private static Long operatorId(HttpServletRequest request) {

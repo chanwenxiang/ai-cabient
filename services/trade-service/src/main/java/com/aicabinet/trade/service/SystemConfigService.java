@@ -14,6 +14,8 @@ import com.aicabinet.trade.config.WeChatWebProperties;
 import com.aicabinet.trade.config.WeChatMiniAppProperties;
 import com.aicabinet.trade.domain.SystemConfig;
 import com.aicabinet.trade.domain.SystemConfigHistory;
+import com.aicabinet.trade.domain.SystemConfigChangeRequest;
+import com.aicabinet.trade.mapper.SystemConfigChangeRequestMapper;
 import com.aicabinet.trade.mapper.SystemConfigHistoryMapper;
 import com.aicabinet.trade.mapper.SystemConfigMapper;
 import com.aicabinet.trade.support.CommissionParamBounds;
@@ -22,6 +24,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -44,12 +47,22 @@ public class SystemConfigService {
     public static final String MERCHANT_SERVICE_PHONE = "merchant.service_phone";
     public static final String OPS_SUPPORT_EMAIL = "ops.support_email";
     public static final String SETTLEMENT_MIN_CONFIDENCE = "settlement.min_confidence";
+    /** 识别异常熔断：单笔目录价合计上限（分），默认 10000=¥100，超限进争议先不扣（2026-12-24 拍板）。 */
+    public static final String SETTLEMENT_ANOMALY_MAX_AMOUNT_CENTS = "settlement.anomaly.max_amount_cents";
+    /** 识别异常熔断：单次总件数上限，默认 10，超限进争议先不扣。 */
+    public static final String SETTLEMENT_ANOMALY_MAX_ITEMS = "settlement.anomaly.max_items";
     public static final String DISPUTE_AUTO_OPEN = "dispute.auto_open";
     public static final String REFUND_DEFAULT_POLICY = "refund.default_policy";
     public static final String REFUND_SELF_MAX_HOURS = "refund.self.max_hours";
     /** 单笔自助退款上限（分）；默认 ¥5000。DC-6：上限型键不允许 0=不限制（同 {@link #RECHARGE_MAX_CENTS}）。 */
     public static final String REFUND_SELF_MAX_CENTS = "refund.self.max_cents";
     public static final String REFUND_SELF_MAX_DAILY = "refund.self.max_daily";
+    /** 自助退款风控窗口（天），默认 30。 */
+    public static final String REFUND_SELF_RISK_WINDOW_DAYS = "refund.self.risk_window_days";
+    /** 窗口内退款次数达到该值转人工，默认 5。 */
+    public static final String REFUND_SELF_RISK_MAX_COUNT = "refund.self.risk_max_count";
+    /** 窗口内退款金额占消费金额百分比超过该值转人工，默认 30。 */
+    public static final String REFUND_SELF_RISK_MAX_RATIO_PERCENT = "refund.self.risk_max_ratio_percent";
     /**
      * 单次充值上限（分）；默认 ¥5000。DC-6（2026-10-19 拍板）：<b>上限型键不允许「0=不限制」</b>——
      * 配 0/负数读取侧回落默认值（fail-safe），写侧直接 400；确需调整就配一个足够大的正数（上限必须存在）。
@@ -206,7 +219,40 @@ public class SystemConfigService {
     /** 柜机离线/停售即时通知冷却分钟数（同柜同类型），0=不冷却. */
     public static final String MERCHANT_INCIDENT_NOTIFY_COOLDOWN_MINUTES =
             "merchant.notify.incident_cooldown_minutes";
+    /** P0 事件（离线/停售）未确认短信兜底延迟分钟（V626）：读侧钳制 30..60，0=关闭兜底。 */
+    public static final String MERCHANT_INCIDENT_SMS_FALLBACK_MINUTES =
+            "merchant.incident.sms_fallback_minutes";
+    /** 同一 P0 事件两条兜底短信最小间隔分钟（V626，默认 120，防短信刷屏/成本失控）。 */
+    public static final String MERCHANT_INCIDENT_SMS_INTERVAL_MINUTES =
+            "merchant.incident.sms_interval_minutes";
+    /** 同一 P0 事件兜底短信上限条数（V626，默认 2；商户确认后立即停）。 */
+    public static final String MERCHANT_INCIDENT_SMS_MAX_PER_INCIDENT =
+            "merchant.incident.sms_max_per_incident";
+    /** P0 兜底短信总开关（V626，默认 true；仍须配模板码 + 阿里云通道才真发）。 */
+    public static final String MERCHANT_INCIDENT_SMS_ENABLED =
+            "merchant.incident.sms_enabled";
+    /** P0 兜底短信阿里云通知模板 CODE（V626，变量 device/title/detail/time；空=不发只留痕）。 */
+    public static final String MERCHANT_INCIDENT_SMS_TEMPLATE_CODE =
+            "merchant.incident.sms_template_code";
+    /** 滞销待办覆盖天数阈值（V626，默认 30：柜×SKU 覆盖超阈生成待办；0=关闭阈值腿，效期腿不受影响）。 */
+    public static final String MERCHANT_SLOW_MOVER_COVER_DAYS =
+            "merchant.slow_mover.cover_days_threshold";
+    /** 旧统一 SLA 小时数：V625 起仅作未知优先级兜底，现行分档 P0 4h/P1 24h/P2 48h/P3 72h。 */
     public static final String DISPUTE_SLA_HOURS = "dispute.sla.hours";
+    /** V625 客服动钱单笔免审批额度（分，默认 5000=¥50）。 */
+    public static final String CS_MONEY_SINGLE_LIMIT_CENTS = "cs.money.single_limit_cents";
+    /** V625 客服动钱单日累计免审批额度（分，默认 50000=¥500，Asia/Shanghai 自然日）。 */
+    public static final String CS_MONEY_DAILY_LIMIT_CENTS = "cs.money.daily_limit_cents";
+    /** V625 坏柜嫌疑阈值：同柜 7 天争议单数（默认 5）。 */
+    public static final String CS_BAD_CABINET_DISPUTE_THRESHOLD_7D = "cs.bad_cabinet.dispute_threshold_7d";
+    /** V625 争议 RESOLVED 超 N 天自动 CLOSED（默认 7，使录像可删）。 */
+    public static final String CS_DISPUTE_AUTO_CLOSE_DAYS = "cs.dispute.auto_close_days";
+    /** 消费者申诉窗口（天，自订单/会话创建起），默认 30，与录像保留期对齐（2026-12-24 拍板）。 */
+    public static final String DISPUTE_APPEAL_WINDOW_DAYS = "dispute.appeal.window_days";
+    /** 申诉结案后可重开一次的窗口（天），默认 7。 */
+    public static final String DISPUTE_APPEAL_REOPEN_DAYS = "dispute.appeal.reopen_days";
+    /** 未结争议会话达到该笔数禁止开门，默认 2；0=关闭该闸。 */
+    public static final String DISPUTE_OPEN_BLOCK_THRESHOLD = "dispute.open_block_threshold";
     public static final String DISPUTE_AUTO_WAIVE_ENABLED = "dispute.auto_waive.enabled";
     public static final String DISPUTE_AUTO_WAIVE_HOURS = "dispute.auto_waive.hours";
     public static final String DISPUTE_AUTO_WAIVE_MAX_PER_ROUND = "dispute.auto_waive.max_per_round";
@@ -234,6 +280,39 @@ public class SystemConfigService {
     public static final String OPS_SCAN_DOOR_OPEN_MINUTES = "ops.scan.door_open_minutes";
     public static final String OPS_SCAN_RECOGNITION_STUCK_MINUTES = "ops.scan.recognition_stuck_minutes";
     public static final String OPS_SCAN_SETTLEMENT_STUCK_MINUTES = "ops.scan.settlement_stuck_minutes";
+    /** V620 路B：异常卡建卡告警总开关（默认开；CRITICAL/HIGH 即时，其余按 low 模式）。 */
+    public static final String OPS_EXCEPTION_ALERT_ENABLED = "ops.exception.alert.enabled";
+    /** V620 路B：MEDIUM/LOW 告警模式 DIGEST（摘要聚合）/OFF（不发）/IMMEDIATE（即时）。 */
+    public static final String OPS_EXCEPTION_ALERT_LOW_MODE = "ops.exception.alert.low_severity_mode";
+    /** V620 路B：异常卡 SLA 临期提醒提前分钟数。 */
+    public static final String OPS_EXCEPTION_SLA_REMINDER_MINUTES = "ops.exception.sla.reminder_minutes";
+    /** V620 路B：异常卡超时周期催办间隔小时数。 */
+    public static final String OPS_EXCEPTION_SLA_REMIND_INTERVAL_HOURS = "ops.exception.sla.remind_interval_hours";
+    /** V620 路B：未关闭异常卡积压告警阈值（0=关闭）。 */
+    public static final String OPS_EXCEPTION_BACKLOG_THRESHOLD = "ops.exception.backlog.threshold";
+    /** V620 路B：危险配置双人复核开关（默认开；关它本身也是危险变更、需另一人批准）。 */
+    public static final String OPS_CONFIG_DUAL_REVIEW_ENABLED = "ops.config.dual_review.enabled";
+    /** V606 注销重注册新人冷却天数（默认 180）；删行后须可重建，故在此注册（落码自审 B4）。 */
+    public static final String ACCOUNT_DELETE_NEWCOMER_COOLDOWN_DAYS =
+            "account.delete.newcomer_cooldown_days";
+    // V606 客服赔付标准 compensation.*：键常量单源在此注册（删行可重建、入危险族校验+复核），
+    // CompensationPolicyService.KEY_* 仅作别名引用本处，禁止再写字面量分叉。
+    public static final String COMPENSATION_MISCHARGE_FULL_REFUND =
+            "compensation.mischarge.full_refund";
+    public static final String COMPENSATION_MISCHARGE_COUPON_CENTS =
+            "compensation.mischarge.coupon_cents";
+    public static final String COMPENSATION_EXPIRED_ITEM_MULTIPLIER =
+            "compensation.expired_item.multiplier";
+    public static final String COMPENSATION_EXPIRED_ITEM_CAP_CENTS =
+            "compensation.expired_item.cap_cents";
+    public static final String COMPENSATION_DISPUTE_OVERDUE_HOURS =
+            "compensation.dispute_overdue.hours";
+    public static final String COMPENSATION_DISPUTE_OVERDUE_COUPON_CENTS =
+            "compensation.dispute_overdue.coupon_cents";
+    public static final String COMPENSATION_APPROVAL_AUTO_MAX_CENTS =
+            "compensation.approval.auto_max_cents";
+    public static final String COMPENSATION_APPROVAL_SUPERVISOR_MAX_CENTS =
+            "compensation.approval.supervisor_max_cents";
     /** 运营后台品牌标题（登录页主标题 / 浏览器标题前缀）。 */
     public static final String OPS_BRAND_TITLE = "ops.brand.title";
     /** 运营后台副标题（登录页副文案）。 */
@@ -517,6 +596,39 @@ public class SystemConfigService {
     /** 线长提现手续费单笔封顶（分）。0=不封顶。语义同 {@link #MERCHANT_WITHDRAW_FEE_CAP_CENTS}。 */
     public static final String LINE_WITHDRAW_FEE_CAP_CENTS = "line.withdraw.fee_cap_cents";
 
+    // ── 第五轮路A：全局刹车 + 活动门禁 + 短信配额 + 识别图保留 ──
+    /**
+     * 全局停售开关（默认关）：开启后消费者建会话/开门一律 503 拒绝，补货/盘点不受影响。
+     * 刻意不入 {@link #AUDIT_FORCED_SWITCH_KEYS}（危险键族）：危险键变更走双人复核，
+     * 而紧急刹车必须单人即时生效；审计不受影响——C1 后所有配置变更恒留痕，
+     * 开启时另有公告草稿 + SALES_GLOBAL_STOP_ENABLED 审计（GlobalSalesStopService）。
+     */
+    public static final String SALES_GLOBAL_STOP = "sales.global_stop";
+    /** 全局停售原因（开启前先填；进拒绝文案后缀与公告草稿正文）。 */
+    public static final String SALES_GLOBAL_STOP_REASON = "sales.global_stop.reason";
+    /** ALL 范围 SKU_DISCOUNT 活动折扣幅度上限（bps，5000=五折）；超限须两限必填。 */
+    public static final String PROMOTION_ALL_SCOPE_MAX_DISCOUNT_BPS =
+            "promotion.all_scope.max_discount_bps";
+    /** SKU 定价活动日折扣额熔断阈值（分/活动/日）；默认 500000，0=关闭熔断。 */
+    public static final String PROMOTION_DAILY_DISCOUNT_CAP_CENTS =
+            "promotion.daily_discount.cap_cents";
+    /** 短信全局日配额（条/日）；默认 10000，0=关闭。 */
+    public static final String SMS_GLOBAL_DAILY_LIMIT = "sms.global.daily_limit";
+    /** 短信单 IP 小时上限（条）；默认 20，0=关闭。 */
+    public static final String SMS_IP_HOURLY_LIMIT = "sms.ip.hourly_limit";
+    /** 短信单 IP 日上限（条）；默认 50，0=关闭。 */
+    public static final String SMS_IP_DAILY_LIMIT = "sms.ip.daily_limit";
+    /** 短信全局配额预警百分比；默认 80。 */
+    public static final String SMS_QUOTA_WARN_PERCENT = "sms.quota.warn_percent";
+    /** 识别图保留天数；默认 90。 */
+    public static final String RECOGNITION_IMAGE_RETENTION_DAYS =
+            "recognition.image.retention_days";
+    /** 识别图到期清理开关（默认关，骨架双闸之一；开启属删证据动作，入危险键族）。 */
+    public static final String RECOGNITION_IMAGE_PURGE_ENABLED =
+            "recognition.image.purge_enabled";
+    /** 识别图 MinIO 对象前缀（默认 recognition/；为空/根路径拒绝执行防误清桶）。 */
+    public static final String RECOGNITION_IMAGE_PREFIX = "recognition.image.prefix";
+
     /**
      * 资金阈值键族（AU-048）：写侧受两道守卫——
      * ① 值必须是 [0, Integer.MAX_VALUE] 的整数（读取侧走 {@code getInt}，超范围或非数值会当场炸读取；
@@ -537,7 +649,39 @@ public class SystemConfigService {
             // MA-389：分账接收方上限决定「钱走分账还是走钱包」——资金路由键，必须留痕且可审计。
             PROFIT_SHARING_RECEIVER_MAX_PERCENT,
             // 2026-12-07：平台分成比例直接决定每单平台/商户切分，属资金路由键，必须留痕。
-            PLATFORM_COMMISSION_RATE_BPS);
+            PLATFORM_COMMISSION_RATE_BPS,
+            // C1（第四轮审查）：充值赠送比例此前无上限（误填 1000=充 100 送 1000）、
+            // 清仓/时段折扣 99 即时全平台生效——同入守卫族（整数校验+天花板+强制留痕）。
+            RECHARGE_BONUS_PERCENT,
+            PRICING_CLEARANCE_DISCOUNT_PERCENT, PRICING_CLEARANCE_STOCK_AGE_DAYS,
+            PRICING_TIME_WINDOW_DISCOUNT_PERCENT,
+            PRICING_TIME_WINDOW_START_HOUR, PRICING_TIME_WINDOW_END_HOUR,
+            // 退款风控比例/通道费率同为百分比型危险键，一并收口。
+            REFUND_SELF_RISK_MAX_RATIO_PERCENT, FUND_CHANNEL_FEE_BPS,
+            SMS_DELIVERY_PROBE_FAIL_ALERT_PERCENT,
+            // 第五轮路A：活动折扣敞口/短信配额/识别图保留同为危险数值键（整数校验+天花板+留痕）。
+            PROMOTION_ALL_SCOPE_MAX_DISCOUNT_BPS, PROMOTION_DAILY_DISCOUNT_CAP_CENTS,
+            SMS_GLOBAL_DAILY_LIMIT, SMS_IP_HOURLY_LIMIT, SMS_IP_DAILY_LIMIT,
+            SMS_QUOTA_WARN_PERCENT, RECOGNITION_IMAGE_RETENTION_DAYS,
+            // 第六轮路A：P0 短信兜底条数/间隔直接决定短信成本，滞销阈值决定待办量，同入守卫族。
+            MERCHANT_INCIDENT_SMS_FALLBACK_MINUTES, MERCHANT_INCIDENT_SMS_INTERVAL_MINUTES,
+            MERCHANT_INCIDENT_SMS_MAX_PER_INCIDENT, MERCHANT_SLOW_MOVER_COVER_DAYS,
+            // 落码自审 B3 补漏：客服动钱免审批额度——调大即单人可动大额，必须校验+双人复核。
+            CS_MONEY_SINGLE_LIMIT_CENTS, CS_MONEY_DAILY_LIMIT_CENTS,
+            // 自助退款多维闸（单笔上限/风险比例已在族内）：时限/日次数/风控窗口与次数同族。
+            REFUND_SELF_MAX_HOURS, REFUND_SELF_MAX_DAILY,
+            REFUND_SELF_RISK_WINDOW_DAYS, REFUND_SELF_RISK_MAX_COUNT,
+            // 识别异常熔断阈值：调大即异常大额直接扣款，属资金闸。
+            SETTLEMENT_ANOMALY_MAX_AMOUNT_CENTS, SETTLEMENT_ANOMALY_MAX_ITEMS,
+            // 自动免单数值闸（开关已在 AUDIT_FORCED_SWITCH_KEYS）：小时数调小/额度调大即放钱。
+            DISPUTE_AUTO_WAIVE_HOURS, DISPUTE_AUTO_WAIVE_MAX_PER_ROUND,
+            DISPUTE_AUTO_WAIVE_PER_USER_MAX, DISPUTE_AUTO_WAIVE_PER_USER_WINDOW_DAYS,
+            // V606 赔付标准数值键（布尔键在 AUDIT_FORCED_SWITCH_KEYS）+ 注销冷却天数。
+            COMPENSATION_MISCHARGE_COUPON_CENTS, COMPENSATION_EXPIRED_ITEM_MULTIPLIER,
+            COMPENSATION_EXPIRED_ITEM_CAP_CENTS, COMPENSATION_DISPUTE_OVERDUE_HOURS,
+            COMPENSATION_DISPUTE_OVERDUE_COUPON_CENTS, COMPENSATION_APPROVAL_AUTO_MAX_CENTS,
+            COMPENSATION_APPROVAL_SUPERVISOR_MAX_CENTS,
+            ACCOUNT_DELETE_NEWCOMER_COOLDOWN_DAYS);
 
     /**
      * DC-6（2026-10-19 拍板）：上限型资金键——<b>0 不再表示「不限制」</b>。
@@ -546,7 +690,16 @@ public class SystemConfigService {
      * 有合法语义（免收、全部人工审核等，多为 2026-10-16 拍板），不在本集合。
      */
     static final java.util.Set<String> FUND_POSITIVE_LIMIT_KEYS = java.util.Set.of(
-            RECHARGE_MAX_CENTS, BALANCE_REFUND_MAX_CENTS, REFUND_SELF_MAX_CENTS);
+            RECHARGE_MAX_CENTS, BALANCE_REFUND_MAX_CENTS, REFUND_SELF_MAX_CENTS,
+            // 落码自审 B3：0 在这些键上不是合法关闭语义——异常熔断 0=全量进争议（假配置）、
+            // 自动免单小时 0=立即免单（放钱）、窗口 0=防薅窗口失效、赔付键读侧 ≤0 回落默认
+            // （写 0 以为关了其实没关）。一律写侧拒绝；确需停用走各自总开关。
+            SETTLEMENT_ANOMALY_MAX_AMOUNT_CENTS, SETTLEMENT_ANOMALY_MAX_ITEMS,
+            DISPUTE_AUTO_WAIVE_HOURS, DISPUTE_AUTO_WAIVE_PER_USER_WINDOW_DAYS,
+            COMPENSATION_MISCHARGE_COUPON_CENTS, COMPENSATION_EXPIRED_ITEM_MULTIPLIER,
+            COMPENSATION_EXPIRED_ITEM_CAP_CENTS, COMPENSATION_DISPUTE_OVERDUE_HOURS,
+            COMPENSATION_DISPUTE_OVERDUE_COUPON_CENTS, COMPENSATION_APPROVAL_AUTO_MAX_CENTS,
+            COMPENSATION_APPROVAL_SUPERVISOR_MAX_CENTS);
 
     /**
      * S12 扩面（2026-11-14 拍板，docs/PENDING_DECISIONS_R23_2026-11-14.md ⑧）：资金键<b>天花板</b>——
@@ -556,16 +709,62 @@ public class SystemConfigService {
      * {@code merchant.withdraw.fee_bps.{merchantId}} 不在本 Map（前缀无法穷举），
      * 由 {@link #validateFundKeyValue} 的前缀分支单独挂同一天花板。
      */
-    static final java.util.Map<String, Long> FUND_KEY_CEILINGS = java.util.Map.of(
-            MERCHANT_WITHDRAW_FEE_BPS, (long) CommissionParamBounds.WITHDRAW_FEE_BPS_MAX,
-            LINE_WITHDRAW_FEE_BPS, (long) CommissionParamBounds.WITHDRAW_FEE_BPS_MAX,
-            BALANCE_REFUND_MAX_CENTS, (long) CommissionParamBounds.REFUND_LIMIT_CENTS_CEILING,
-            BALANCE_REFUND_MIN_CENTS, (long) CommissionParamBounds.REFUND_LIMIT_CENTS_CEILING,
-            CHECKOUT_PREAUTH_CENTS, (long) CommissionParamBounds.PREAUTH_CENTS_CEILING,
+    static final java.util.Map<String, Long> FUND_KEY_CEILINGS = java.util.Map.ofEntries(
+            java.util.Map.entry(MERCHANT_WITHDRAW_FEE_BPS, (long) CommissionParamBounds.WITHDRAW_FEE_BPS_MAX),
+            java.util.Map.entry(LINE_WITHDRAW_FEE_BPS, (long) CommissionParamBounds.WITHDRAW_FEE_BPS_MAX),
+            java.util.Map.entry(BALANCE_REFUND_MAX_CENTS, (long) CommissionParamBounds.REFUND_LIMIT_CENTS_CEILING),
+            java.util.Map.entry(BALANCE_REFUND_MIN_CENTS, (long) CommissionParamBounds.REFUND_LIMIT_CENTS_CEILING),
+            java.util.Map.entry(CHECKOUT_PREAUTH_CENTS, (long) CommissionParamBounds.PREAUTH_CENTS_CEILING),
             // MA-389：百分数，>100 无意义（接收方拿不回超过订单毛额）
-            PROFIT_SHARING_RECEIVER_MAX_PERCENT, 100L,
+            java.util.Map.entry(PROFIT_SHARING_RECEIVER_MAX_PERCENT, 100L),
             // 2026-12-07：bps 上限 10000 = 100%，超了等于平台拿走全部，属荒谬值
-            PLATFORM_COMMISSION_RATE_BPS, 10_000L);
+            java.util.Map.entry(PLATFORM_COMMISSION_RATE_BPS, 10_000L),
+            // C1：充值赠送比例上限 100%（充 100 最多送 100），超限拒绝保存；存量超限 V616 回落 0
+            java.util.Map.entry(RECHARGE_BONUS_PERCENT, 100L),
+            // C1：折扣比例 0=关闭、1-99 生效，>=100 拒绝保存（100% 折扣=白送，fail-closed）
+            java.util.Map.entry(PRICING_CLEARANCE_DISCOUNT_PERCENT, 99L),
+            java.util.Map.entry(PRICING_TIME_WINDOW_DISCOUNT_PERCENT, 99L),
+            java.util.Map.entry(PRICING_CLEARANCE_STOCK_AGE_DAYS, 3650L),
+            java.util.Map.entry(PRICING_TIME_WINDOW_START_HOUR, 23L),
+            java.util.Map.entry(PRICING_TIME_WINDOW_END_HOUR, 23L),
+            java.util.Map.entry(REFUND_SELF_RISK_MAX_RATIO_PERCENT, 100L),
+            // 通道费估算费率：注释口径上界 1000bps，写侧同界
+            java.util.Map.entry(FUND_CHANNEL_FEE_BPS, 1000L),
+            java.util.Map.entry(SMS_DELIVERY_PROBE_FAIL_ALERT_PERCENT, 100L),
+            // 第五轮路A天花板：折扣幅度 bps <10000；日折扣熔断/短信配额防手填荒谬值放大敞口
+            java.util.Map.entry(PROMOTION_ALL_SCOPE_MAX_DISCOUNT_BPS, 9_999L),
+            java.util.Map.entry(PROMOTION_DAILY_DISCOUNT_CAP_CENTS, 100_000_000L),
+            java.util.Map.entry(SMS_GLOBAL_DAILY_LIMIT, 1_000_000L),
+            java.util.Map.entry(SMS_IP_HOURLY_LIMIT, 10_000L),
+            java.util.Map.entry(SMS_IP_DAILY_LIMIT, 100_000L),
+            java.util.Map.entry(SMS_QUOTA_WARN_PERCENT, 100L),
+            java.util.Map.entry(RECOGNITION_IMAGE_RETENTION_DAYS, 3650L),
+            // 第六轮路A天花板：兜底延迟读侧另钳 30..60；间隔/条数防手填放大短信成本。
+            java.util.Map.entry(MERCHANT_INCIDENT_SMS_FALLBACK_MINUTES, 1440L),
+            java.util.Map.entry(MERCHANT_INCIDENT_SMS_INTERVAL_MINUTES, 10080L),
+            java.util.Map.entry(MERCHANT_INCIDENT_SMS_MAX_PER_INCIDENT, 10L),
+            java.util.Map.entry(MERCHANT_SLOW_MOVER_COVER_DAYS, 3650L),
+            // 落码自审 B3 天花板（防手填多一个 0 放大敞口；均为宽松上限，超限须改代码评审）：
+            java.util.Map.entry(CS_MONEY_SINGLE_LIMIT_CENTS, 1_000_000L),
+            java.util.Map.entry(CS_MONEY_DAILY_LIMIT_CENTS, 10_000_000L),
+            java.util.Map.entry(REFUND_SELF_MAX_HOURS, 8760L),
+            java.util.Map.entry(REFUND_SELF_MAX_DAILY, 1000L),
+            java.util.Map.entry(REFUND_SELF_RISK_WINDOW_DAYS, 3650L),
+            java.util.Map.entry(REFUND_SELF_RISK_MAX_COUNT, 1000L),
+            java.util.Map.entry(SETTLEMENT_ANOMALY_MAX_AMOUNT_CENTS, 10_000_000L),
+            java.util.Map.entry(SETTLEMENT_ANOMALY_MAX_ITEMS, 1000L),
+            java.util.Map.entry(DISPUTE_AUTO_WAIVE_HOURS, 8760L),
+            java.util.Map.entry(DISPUTE_AUTO_WAIVE_MAX_PER_ROUND, 10_000L),
+            java.util.Map.entry(DISPUTE_AUTO_WAIVE_PER_USER_MAX, 1000L),
+            java.util.Map.entry(DISPUTE_AUTO_WAIVE_PER_USER_WINDOW_DAYS, 3650L),
+            java.util.Map.entry(COMPENSATION_MISCHARGE_COUPON_CENTS, 10_000_000L),
+            java.util.Map.entry(COMPENSATION_EXPIRED_ITEM_MULTIPLIER, 100L),
+            java.util.Map.entry(COMPENSATION_EXPIRED_ITEM_CAP_CENTS, 10_000_000L),
+            java.util.Map.entry(COMPENSATION_DISPUTE_OVERDUE_HOURS, 8760L),
+            java.util.Map.entry(COMPENSATION_DISPUTE_OVERDUE_COUPON_CENTS, 10_000_000L),
+            java.util.Map.entry(COMPENSATION_APPROVAL_AUTO_MAX_CENTS, 10_000_000L),
+            java.util.Map.entry(COMPENSATION_APPROVAL_SUPERVISOR_MAX_CENTS, 10_000_000L),
+            java.util.Map.entry(ACCOUNT_DELETE_NEWCOMER_COOLDOWN_DAYS, 3650L));
 
     /**
      * MA-179：元单位资金键（元字符串，可带 ≤2 位小数）——不能进 {@link #FUND_GUARDED_KEYS}
@@ -586,7 +785,108 @@ public class SystemConfigService {
      * {@code admin_audit_log} ⇒ 「谁把自动免单打开了」无从追。登记在这里的键走强制留痕（MA-068）。</p>
      */
     static final java.util.Set<String> AUDIT_FORCED_SWITCH_KEYS = java.util.Set.of(
-            DISPUTE_AUTO_WAIVE_ENABLED, RISK_MAX_DISPUTES_PER_7_DAYS);
+            DISPUTE_AUTO_WAIVE_ENABLED, RISK_MAX_DISPUTES_PER_7_DAYS,
+            // C1：关审计开关本身强制留痕、不可关——此前把 ops.config.audit.enabled 置 false
+            // 的那一次写入因「新值已生效」零留痕，谁关的审计无从追。
+            OPS_CONFIG_AUDIT_ENABLED,
+            // C1：清仓/时段折扣总开关一开即全平台改价，同属危险开关。
+            PRICING_CLEARANCE_ENABLED, PRICING_TIME_WINDOW_ENABLED,
+            REFUND_SELF_PARTIAL_ENABLED, DISPUTE_AUTO_OPEN,
+            // 第五轮路A：识别图清理一开即删证据对象，属危险开关（双人复核+删除确认）。
+            // 全局停售刻意不在此集（紧急刹车须即时生效，见 SALES_GLOBAL_STOP 注释）。
+            RECOGNITION_IMAGE_PURGE_ENABLED,
+            // 落码自审 B1：双人复核开关本身入危险族——关闭它必须经另一人复核，
+            // 单人改 false/拼错值不得全量直写（与 V620 种子描述对齐）。
+            OPS_CONFIG_DUAL_REVIEW_ENABLED,
+            // V606 误扣全额退开关：关掉即误扣不全退，属资金开关。
+            COMPENSATION_MISCHARGE_FULL_REFUND);
+
+    /**
+     * 写侧必须做布尔形态校验的危险开关（落码自审 B1/B3）：拼错值读侧 getBoolean 按 false
+     * 处理，对双人复核/自动免单等开关等于单人静默关闭守卫。只收录无空串三态语义的开关；
+     * 带空串=未表态的键（如 tracing）不在此集，避免误伤存量三态。
+     */
+    static final java.util.Set<String> BOOLEAN_SWITCH_KEYS = java.util.Set.of(
+            OPS_CONFIG_DUAL_REVIEW_ENABLED, OPS_CONFIG_AUDIT_ENABLED,
+            DISPUTE_AUTO_WAIVE_ENABLED, DISPUTE_AUTO_OPEN, REFUND_SELF_PARTIAL_ENABLED,
+            COMPENSATION_MISCHARGE_FULL_REFUND,
+            PRICING_CLEARANCE_ENABLED, PRICING_TIME_WINDOW_ENABLED,
+            SALES_GLOBAL_STOP, RECOGNITION_IMAGE_PURGE_ENABLED);
+
+    /**
+     * C1 已注册配置键白名单：本类全部 {@code public static final String} 键常量
+     * + 历史迁移种子中未在本类声明的键（V562 核对清单）。任意新键名写入一律拒绝——
+     * 拼错键名此前会静默落一行无人读的配置，运营以为改了其实没改；真要新增键先在
+     * 此注册（代码评审）。存量已落库的未注册键仍可编辑/删除（grandfather，见
+     * doUpsert），不因白名单锁死存量。
+     * <p>橙项A：键常量判据收紧为「public static final + 值全串匹配小写蛇形点分」
+     * （{@link #CONFIG_KEY_PATTERN}）。旧判据仅要求含 '.' 且不以 '.' 结尾，本类今后
+     * 新增的 URL/描述/版本号等含点常量会被误纳为可写配置键；审计 action/掩码/
+     * 前缀常量（以 '.' 结尾）同样被全串匹配排除。存量键常量均符合该形态。
+     */
+    static final java.util.regex.Pattern CONFIG_KEY_PATTERN =
+            java.util.regex.Pattern.compile("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+");
+
+    static final java.util.Set<String> REGISTERED_KEYS = buildRegisteredKeys();
+
+    /** 值是否为配置键形态（全串小写蛇形点分）；URL/描述/版本串一律不是。 */
+    static boolean isConfigKeyConstant(String value) {
+        return value != null && CONFIG_KEY_PATTERN.matcher(value).matches();
+    }
+
+    private static java.util.Set<String> buildRegisteredKeys() {
+        java.util.Set<String> keys = new java.util.HashSet<>(java.util.Set.of(
+                // V562 种子键中未在本类声明者（2026-12-24 核对）
+                "debt.block_open_on_pending", "device.rental.monthly_bill.enabled",
+                "feebill.auto_generate.enabled", "feebill.site_rent.auto_generate.enabled",
+                "line_route.chief_manager_ids", "merchant.overdue.lock_days",
+                "merchant.wallet_arrears.alert_after_days", "merchant.wallet_arrears.lock_after_days",
+                "ops.alert.escalation_sms_aliyun_template", "ops.alert.escalation_sms_webhook",
+                "ops.log_retention.notify_months", "ops.log_retention.points_months",
+                "ops.log_retention.temperature_days", "wechat.consumer.unpaid_template",
+                "wechat.official.unpaid_template"));
+        for (java.lang.reflect.Field f : SystemConfigService.class.getFields()) {
+            if (f.getType() == String.class
+                    && java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                    && java.lang.reflect.Modifier.isFinal(f.getModifiers())) {
+                try {
+                    String v = (String) f.get(null);
+                    if (isConfigKeyConstant(v)) {
+                        keys.add(v);
+                    }
+                } catch (IllegalAccessException ignored) {
+                    // public 常量不会不可达；跳过即可
+                }
+            }
+        }
+        return java.util.Set.copyOf(keys);
+    }
+
+    /** 是否已注册键（含按商户费率前缀形态 merchant.withdraw.fee_bps.{merchantId}）。 */
+    static boolean isRegisteredKey(String key) {
+        return key != null && (REGISTERED_KEYS.contains(key)
+                || (key.startsWith(MERCHANT_WITHDRAW_FEE_BPS_PREFIX)
+                    && key.length() > MERCHANT_WITHDRAW_FEE_BPS_PREFIX.length()));
+    }
+
+    /** 危险键：删除需显式确认、预览标注影响（资金守卫族 + 强制审计开关 + 元单位资金键）。 */
+    static boolean isDangerousKey(String key) {
+        return key != null && (FUND_GUARDED_KEYS.contains(key)
+                || AUDIT_FORCED_SWITCH_KEYS.contains(key)
+                || FUND_YUAN_KEYS.containsKey(key)
+                || key.startsWith(MERCHANT_WITHDRAW_FEE_BPS_PREFIX));
+    }
+
+    /**
+     * 写侧是否须走 {@link #validateFundKeyValue}。落码自审 B2：元单位键不在
+     * {@link #FUND_GUARDED_KEYS}（整数校验会误杀小数），此前调用点只判守卫族+前缀，
+     * 元键分支永不触发（死代码）；所有调用点统一走本判据，元键校验才真生效。
+     */
+    static boolean requiresFundValidation(String key) {
+        return key != null && (FUND_GUARDED_KEYS.contains(key)
+                || FUND_YUAN_KEYS.containsKey(key)
+                || key.startsWith(MERCHANT_WITHDRAW_FEE_BPS_PREFIX));
+    }
 
     /**
      * 资金键值校验：非负整数且不超 int（读取侧 getInt 的硬约束）；S12 扩面追加<b>天花板</b>校验
@@ -676,6 +976,42 @@ public class SystemConfigService {
     private final MerchantDailyReportProperties merchantDailyReportProperties;
     private final DistributedLockService distributedLockService;
     private final SystemConfigService self;
+    /**
+     * V620 路B 双人复核单 Mapper：setter 注入以免改动既有构造器（存量单测手工构造）。
+     * 生产由 Spring 注入；为 null 时（纯单测）危险键走旧直写路径——上线前须确认注入在位。
+     */
+    private SystemConfigChangeRequestMapper changeRequestRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setChangeRequestRepository(SystemConfigChangeRequestMapper changeRequestRepository) {
+        this.changeRequestRepository = changeRequestRepository;
+    }
+
+    /**
+     * 第五轮路A 全局停售跃变钩子（公告草稿+审计）：setter 注入避免构造器循环
+     * （GlobalSalesStopService 构造依赖本服务）。为 null 时（纯单测）开关仍生效、
+     * 仅不生成公告草稿——生产由 Spring 注入，上线前须确认在位。
+     */
+    private GlobalSalesStopService globalSalesStopService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setGlobalSalesStopService(@Lazy GlobalSalesStopService globalSalesStopService) {
+        this.globalSalesStopService = globalSalesStopService;
+    }
+
+    /** 布尔开关写侧校验：拼错值（如 ture）读侧 getBoolean 会按 false 处理，刹车假生效比不生效更危险。 */
+    private static void validateBooleanSwitch(String key, String value) {
+        String v = value == null ? "" : value.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!v.equals("true") && !v.equals("false") && !v.equals("1") && !v.equals("0")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "开关配置 " + key + " 必须是 true/false，当前值非法：" + value);
+        }
+    }
+
+    private static boolean parseBooleanSwitch(String value) {
+        String v = value == null ? "" : value.trim();
+        return "true".equalsIgnoreCase(v) || "1".equals(v);
+    }
 
     /**
      * P3-7：配置读缓存（进程内 TTL）。
@@ -796,6 +1132,21 @@ public class SystemConfigService {
         return value;
     }
 
+    /**
+     * C1：充值赠送比例读侧夹取 [0,100]——写侧已拒绝超限、V616 已回落存量超限值，
+     * 这里再兜一层直改 DB 的脏值：超限/负数一律按 0（不赠送，fail-closed），不夹到 100。
+     */
+    @Transactional(readOnly = true)
+    public int getRechargeBonusPercent() {
+        int value = getInt(RECHARGE_BONUS_PERCENT, 0);
+        if (value < 0 || value > 100) {
+            log.warn("CONFIG {} has out-of-range value {}; treating as 0 (C1 guard)",
+                    RECHARGE_BONUS_PERCENT, value);
+            return 0;
+        }
+        return value;
+    }
+
     @Transactional(readOnly = true)
     public int getBalanceRefundMinCents() {
         int maxCents = getPositiveLimit(BALANCE_REFUND_MAX_CENTS, 500_000);
@@ -843,6 +1194,8 @@ public class SystemConfigService {
         map.put("wechatSubscribeTemplateId",
                 wechatSubscribeOk ? weChatMiniAppProperties.resolveConsumerTemplateId() : "");
         map.put("mockEnabled", String.valueOf(securityProperties.mockEnabled()));
+        // 第五轮路A：全局停售仅由后端闸判定（建会话/开门 503 + 原因文案）；C 端零消费方，
+        // 不下发死键（check:feature-flags R6：下发却无人读＝白送字段）。前端要提前展示横幅时连同消费方一起加。
         // S12/DC-6：上限型资金键的下发必须与判定侧同源。成因：此前两处用裸 getInt，
         // 存量荒谬值（超天花板）与非正值（旧口径「0=不限制」）会原样下发给客户端，
         // 而判定侧走 getPositiveLimit 已回落默认 ⇒ 展示值与真实上限分叉（复核轻项 3）。
@@ -916,6 +1269,15 @@ public class SystemConfigService {
         if (lineWithdrawMin != null) {
             map.put("lineWithdrawMinCents", lineWithdrawMin);
         }
+        // 第四轮 B13：提现手续费预览参数（固定分/万分比/封顶分）。
+        // 只在固定费与万分比都在 sys_config 显式配置时才整组下发：任一缺失时后端会回落
+        // properties 默认，下发半组会让前端算出错误预览；缺失即不下发，前端不展示预览。
+        // 封顶无 properties 回落（默认 0=不封顶），缺失按 0 下发。个别商户覆盖费率不在此列，
+        // 前端预览文案须标预估。
+        putWithdrawFeeParams(map, "merchant", MERCHANT_WITHDRAW_FEE_CENTS,
+                MERCHANT_WITHDRAW_FEE_BPS, MERCHANT_WITHDRAW_FEE_CAP_CENTS);
+        putWithdrawFeeParams(map, "line", LINE_WITHDRAW_FEE_CENTS,
+                LINE_WITHDRAW_FEE_BPS, LINE_WITHDRAW_FEE_CAP_CENTS);
         // CB-018④：商户端客服触点（「我的」页帮助与客服入口；空串 ⇒ 前端不渲染该入口，fail-closed）
         map.put("servicePhone", self.getValue(MERCHANT_SERVICE_PHONE, "").trim());
         map.put("supportEmail", self.getValue(OPS_SUPPORT_EMAIL, "").trim());
@@ -930,6 +1292,19 @@ public class SystemConfigService {
                 ? merchantDailyReportProperties.resolveTemplateId() : "";
         map.put("wechatDailyReportTemplateId", dailyReportTmpl);
         return map;
+    }
+
+    private void putWithdrawFeeParams(Map<String, String> map, String prefix,
+                                      String flatKey, String bpsKey, String capKey) {
+        String flat = nonNegativeIntConfig(flatKey);
+        String bps = nonNegativeIntConfig(bpsKey);
+        if (flat == null || bps == null) {
+            return;
+        }
+        String cap = nonNegativeIntConfig(capKey);
+        map.put(prefix + "WithdrawFeeCents", flat);
+        map.put(prefix + "WithdrawFeeBps", bps);
+        map.put(prefix + "WithdrawFeeCapCents", cap == null ? "0" : cap);
     }
 
     private String nonNegativeIntConfig(String key) {
@@ -1005,21 +1380,176 @@ public class SystemConfigService {
 
     @Transactional
     public SystemConfigDto upsert(String key, String value, String description, Long operatorId) {
-        return runWithConfigLock(key, () -> doUpsert(key, value, description, operatorId));
+        return runWithConfigLock(key,
+                () -> doUpsert(key, value, description, operatorId, false, null, false));
     }
 
-    private SystemConfigDto doUpsert(String key, String value, String description, Long operatorId) {
+    /**
+     * V620 路B：双人复核批准后生效入口（仅 SystemConfigChangeReviewService 调用）。
+     * approved=true 跳过复核拦截，其余校验/留痕与普通 upsert 完全同源。
+     */
+    @Transactional
+    public SystemConfigDto applyApprovedChange(String key, String value, String description,
+                                               Long approverId) {
+        return runWithConfigLock(key,
+                () -> doUpsert(key, value, description, approverId, true, null, false));
+    }
+
+    /**
+     * 双人复核批准生效（验旧值版，落码自审 B 路 P1）：在同键锁内、落库前核对当前值仍等于
+     * 申请时的 oldValue；期间已被他人改过 ⇒ 409 陈旧批准拒绝覆盖新配置，复核单因同事务
+     * 回滚仍为 PENDING，须驳回后按新旧值重提。
+     */
+    @Transactional
+    public SystemConfigDto applyApprovedChange(String key, String value, String description,
+                                               Long approverId, String expectedOldValue) {
+        return runWithConfigLock(key,
+                () -> doUpsert(key, value, description, approverId, true, expectedOldValue, true));
+    }
+
+    /** 双人复核批准删除（验旧值版）：锁内核对当前值仍等于申请时 oldValue 才删。 */
+    @Transactional
+    public void applyApprovedDelete(String key, Long approverId, String expectedOldValue) {
+        runWithConfigLock(key, () -> {
+            SystemConfig existing = repository.findByIdForUpdate(key)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                            "危险配置 " + key + " 已不存在，复核单已陈旧，请驳回后重新提交"));
+            if (!java.util.Objects.equals(expectedOldValue, existing.getConfigValue())) {
+                throw staleChangeRequest(key);
+            }
+            deleteExistingLocked(key, existing, approverId);
+            return null;
+        });
+    }
+
+    private static ResponseStatusException staleChangeRequest(String key) {
+        return new ResponseStatusException(HttpStatus.CONFLICT,
+                "危险配置 " + key + " 当前值已不同于复核单申请时的旧值，"
+                        + "陈旧批准不得覆盖新配置，请驳回该单后重新提交");
+    }
+
+    /** 双人复核单时效：超期未审结的批准一律拒绝（须重新提交），防陈旧意图隔月生效。 */
+    public static final java.time.Duration CHANGE_REQUEST_TTL = java.time.Duration.ofHours(72);
+
+    static boolean isChangeRequestExpired(SystemConfigChangeRequest req, Instant now) {
+        return req.getCreatedAt() == null
+                || !req.getCreatedAt().plus(CHANGE_REQUEST_TTL).isAfter(now);
+    }
+
+    /**
+     * 双人复核总开关读侧（fail-closed）：缺行/空串默认开；只有显式 false/0 才关；
+     * 拼错值（如 ture）按开处理——存量脏值不得等同于单人关闭守卫（落码自审 B1）。
+     */
+    boolean dualReviewEnabled() {
+        String raw = getValue(OPS_CONFIG_DUAL_REVIEW_ENABLED, null);
+        if (raw == null || raw.isBlank()) {
+            return true;
+        }
+        String v = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        return !v.equals(FALSE) && !v.equals("0");
+    }
+
+    /** 危险键 + 真人操作 + 复核开启 + Mapper 在位 ⇒ 必须走待复核（系统账号/内部任务不拦）。 */
+    boolean requiresDualReview(String key, Long operatorId) {
+        return requiresDualReview(key, operatorId, null);
+    }
+
+    /**
+     * 带新值的复核判据：把双人复核开关本身写成关闭态（false/0）恒须复核——即使当前已关
+     * 或存量值拼错（读侧按开），把关闭正式落库也必须有第二人批准，单人不可关闭（B1）。
+     */
+    boolean requiresDualReview(String key, Long operatorId, String incomingValue) {
+        if (changeRequestRepository == null
+                || operatorId == null || operatorId <= SYSTEM_OPERATOR_ID
+                || !isDangerousKey(key)) {
+            return false;
+        }
+        if (OPS_CONFIG_DUAL_REVIEW_ENABLED.equals(key) && incomingValue != null
+                && !parseBooleanSwitch(incomingValue)) {
+            return true;
+        }
+        return dualReviewEnabled();
+    }
+
+    /**
+     * 落待复核单（独立事务）：随后调用方抛 409 回滚外层写事务，待审单不能被连带回滚。
+     * 预览快照存脱敏文本；old/new 存原值供批准生效，展示侧脱敏。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public long createChangeRequest(String key, String action, String oldValue, String newValue,
+                                    String description, String reason, Long requesterId) {
+        // 去重（落码自审 B 路 P1）：同键同动作至多一张 PENDING 单（DB 部分唯一索引兜底）。
+        // 同申请人同旧/新值的重复提交幂等返回已有单号；意图不同则 409 指向已有单，
+        // 须先审结/驳回，禁止多张待审单互相覆盖生效顺序。超期单先置 EXPIRED 再建新单。
+        Instant now = Instant.now();
+        java.util.Optional<SystemConfigChangeRequest> pending =
+                changeRequestRepository.findPendingByKeyAction(key, action);
+        if (pending.isPresent()) {
+            SystemConfigChangeRequest existingReq = pending.get();
+            if (isChangeRequestExpired(existingReq, now)) {
+                changeRequestRepository.expirePending(existingReq.getRequestId(), now);
+            } else if (java.util.Objects.equals(existingReq.getRequesterId(), requesterId)
+                    && java.util.Objects.equals(existingReq.getOldValue(), oldValue)
+                    && java.util.Objects.equals(existingReq.getNewValue(), newValue)) {
+                return existingReq.getRequestId();
+            } else {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "危险配置 " + key + " 已有待复核单（requestId=" + existingReq.getRequestId()
+                                + "），须先由另一管理员批准/驳回后才能提交新的变更");
+            }
+        }
+        SystemConfigChangeRequest req = new SystemConfigChangeRequest();
+        req.setConfigKey(key);
+        req.setAction(action);
+        req.setOldValue(oldValue);
+        req.setNewValue(newValue);
+        req.setDescription(description);
+        req.setReason(reason);
+        req.setPreviewSnapshot("old=" + maskValue(key, oldValue)
+                + ", new=" + maskValue(key, newValue)
+                + ", impact=" + impactDescription(key, newValue));
+        req.setRequesterId(requesterId);
+        req.setStatus("PENDING");
+        req.setCreatedAt(now);
+        try {
+            changeRequestRepository.insert(req);
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            // 并发提交撞部分唯一索引：已有 PENDING 单在先，本次拒绝（不覆盖其意图）。
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "危险配置 " + key + " 已有待复核单，须先审结后才能提交新的变更");
+        }
+        auditService.appendLog(requesterId, "CONFIG_CHANGE_REQUEST", CONFIG_AUDIT_TARGET_TYPE, key,
+                "危险配置变更待复核 requestId=" + req.getRequestId()
+                        + " " + describeChange(maskValue(key, oldValue), maskValue(key, newValue)));
+        return req.getRequestId();
+    }
+
+    private SystemConfigDto doUpsert(String key, String value, String description, Long operatorId,
+                                     boolean approved, String expectedOldValue,
+                                     boolean checkExpectedOldValue) {
+        if (key == null || key.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "配置键不能为空");
+        }
         // CONCURRENCY: 外层 Redis 同键锁串行化，行内 findByIdForUpdate 再保护并发覆盖与审计旧值。
         // AU-048：资金阈值键写侧校验——放在任何写副作用之前，违规零落库。
         // S12 扩面：按商户费率覆盖键 merchant.withdraw.fee_bps.{merchantId} 不在
         // FUND_GUARDED_KEYS（前缀无法穷举），按前缀命中同一校验（含 S12 天花板）。
-        if (FUND_GUARDED_KEYS.contains(key) || key.startsWith(MERCHANT_WITHDRAW_FEE_BPS_PREFIX)) {
+        if (requiresFundValidation(key)) {
             validateFundKeyValue(key, value);
         }
         if (RISK_MAX_DISPUTES_PER_7_DAYS.equals(key)) {
             validateRiskMaxDisputes(value);
         }
+        if (BOOLEAN_SWITCH_KEYS.contains(key)) {
+            validateBooleanSwitch(key, value);
+        }
         java.util.Optional<SystemConfig> existing = repository.findByIdForUpdate(key);
+        // C1 白名单：未注册的新键名拒绝写入（防拼错键静默落行、任意键名污染）；
+        // 存量已落库键 grandfather 可继续编辑。新增键须先在 SystemConfigService 注册。
+        if (!isRegisteredKey(key) && existing.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "未注册的配置键拒绝写入：" + key + "（新增配置项须先在代码中注册键常量并评审）");
+        }
         // 覆盖前先留旧值：这才是「版本」的全部信息量（写入后旧值即不可追）。
         String oldValue = existing.map(SystemConfig::getConfigValue).orElse(null);
         boolean created = existing.isEmpty();
@@ -1029,6 +1559,29 @@ public class SystemConfigService {
         String incoming = value == null ? "" : value;
         if (isSensitiveKey(key) && MASKED_VALUE.equals(incoming)) {
             incoming = oldValue == null ? "" : oldValue;
+        }
+        if (oldValue != null && incoming.indexOf('*') >= 0 && incoming.equals(maskValue(key, oldValue))) {
+            incoming = oldValue;
+        }
+        if (checkExpectedOldValue && !java.util.Objects.equals(expectedOldValue, oldValue)) {
+            throw staleChangeRequest(key);
+        }
+        if (!approved && OPS_CONFIG_DUAL_REVIEW_ENABLED.equals(key)
+                && operatorId != null && operatorId > SYSTEM_OPERATOR_ID
+                && !parseBooleanSwitch(incoming)
+                && !java.util.Objects.equals(oldValue, incoming)
+                && changeRequestRepository == null) {
+            // 复核单存储未就绪时关闭守卫一律拒绝（fail-closed），不得退化为单人直写关闭。
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "双人复核单存储未就绪，拒绝单人关闭危险配置双人复核");
+        }
+        if (!approved && requiresDualReview(key, operatorId, incoming)
+                && !java.util.Objects.equals(oldValue, incoming)) {
+            long requestId = self.createChangeRequest(key, "UPSERT", oldValue, incoming,
+                    description, description, operatorId);
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "危险配置 " + key + " 已提交双人复核（requestId=" + requestId
+                            + "），须另一管理员批准后才生效");
         }
         config.setConfigValue(incoming);
         if (description != null && !description.isBlank()) {
@@ -1041,12 +1594,44 @@ public class SystemConfigService {
         configCache.remove(key); // P3-7：写后精准失效，避免读到 30s TTL 内的旧值
         recordChangeIfEnabled(key, created ? null : oldValue, saved.configValue(),
                 operatorId, CONFIG_ACTION_UPSERT);
+        // 第五轮路A：全局停售跃变钩子（开启自动生成公告草稿+审计；独立事务，失败不回滚刹车）
+        if (SALES_GLOBAL_STOP.equals(key) && globalSalesStopService != null) {
+            boolean wasStopped = parseBooleanSwitch(oldValue);
+            boolean nowStopped = parseBooleanSwitch(saved.configValue());
+            if (!wasStopped && nowStopped) {
+                globalSalesStopService.onStopEnabled(operatorId);
+            } else if (wasStopped && !nowStopped) {
+                globalSalesStopService.onStopDisabled(operatorId);
+            }
+        }
         return saved;
     }
 
     @Transactional
     public void delete(String configKey) {
         delete(configKey, null);
+    }
+
+    /**
+     * C1：危险键删除须显式确认——删除后读取侧回落代码默认值，等于一次未声明的改值。
+     * 非危险键删除恒留痕（recordChangeIfEnabled），confirmed 不作要求。
+     */
+    @Transactional
+    public void delete(String configKey, Long operatorId, boolean confirmed) {
+        if (isDangerousKey(configKey) && !confirmed) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "危险配置 " + configKey + " 删除后将回落代码默认值，须显式确认（confirm=true）后删除");
+        }
+        if (requiresDualReview(configKey, operatorId)) {
+            String oldValue = repository.findById(configKey)
+                    .map(SystemConfig::getConfigValue).orElse(null);
+            long requestId = self.createChangeRequest(configKey, "DELETE", oldValue, null,
+                    null, "删除危险配置", operatorId);
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "危险配置 " + configKey + " 删除已提交双人复核（requestId=" + requestId
+                            + "），须另一管理员批准后才生效");
+        }
+        delete(configKey, operatorId); 
     }
 
     /** 带操作人的删除重载；删除同样留一条历史（newValue 为 null）。 */
@@ -1058,12 +1643,94 @@ public class SystemConfigService {
         runWithConfigLock(configKey, () -> {
             SystemConfig existing = repository.findByIdForUpdate(configKey)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "参数不存在"));
-            repository.deleteById(configKey);
-            configCache.remove(configKey); // P3-7：删除后精准失效
-            recordChangeIfEnabled(configKey, existing.getConfigValue(), null,
-                    operatorId, CONFIG_ACTION_DELETE);
+            deleteExistingLocked(configKey, existing, operatorId);
             return null;
         });
+    }
+
+    /** 持同键锁删除已锁定行：删行 + 缓存失效 + 恒留痕（普通删除与复核批准删除共用）。 */
+    private void deleteExistingLocked(String configKey, SystemConfig existing, Long operatorId) {
+        repository.deleteById(configKey);
+        configCache.remove(configKey); // P3-7：删除后精准失效
+        recordChangeIfEnabled(configKey, existing.getConfigValue(), null,
+                operatorId, CONFIG_ACTION_DELETE);
+    }
+
+    /**
+     * C1 影响预览（简版）：保存前返回旧值/新值/是否危险/受影响说明，不落库。
+     * 校验与 doUpsert 同源（危险键范围、白名单），预览通过不等于已保存。
+     * 灰度/分批生效未做（待办：配置无版本分发通道，现为全平台即时生效，靠守卫+留痕兜底）。
+     */
+    @Transactional(readOnly = true)
+    public java.util.Map<String, Object> previewChange(String key, String value) {
+        if (key == null || key.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "配置键不能为空");
+        }
+        if (requiresFundValidation(key)) {
+            validateFundKeyValue(key, value);
+        }
+        if (BOOLEAN_SWITCH_KEYS.contains(key)) {
+            validateBooleanSwitch(key, value);
+        }
+        java.util.Optional<SystemConfig> existing = repository.findById(key);
+        if (!isRegisteredKey(key) && existing.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "未注册的配置键拒绝写入：" + key);
+        }
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("configKey", key);
+        out.put("oldValue", maskValue(key, existing.map(SystemConfig::getConfigValue).orElse(null)));
+        out.put("newValue", maskValue(key, value));
+        out.put("registered", isRegisteredKey(key));
+        out.put("dangerous", isDangerousKey(key));
+        out.put("requiresConfirmOnDelete", isDangerousKey(key));
+        out.put("requiresDualReview", isDangerousKey(key)
+                && (dualReviewEnabled()
+                    || (OPS_CONFIG_DUAL_REVIEW_ENABLED.equals(key)
+                        && !parseBooleanSwitch(value))));
+        out.put("impact", impactDescription(key, value));
+        out.put("audit", "保存后恒留痕（system_config_history + admin_audit_log），审计开关不可关闭");
+        return out;
+    }
+
+    /** 危险键影响说明（预览用；未登记的键给通用说明）。 */
+    static String impactDescription(String key, String value) {
+        if (RECHARGE_BONUS_PERCENT.equals(key)) {
+            return "全平台充值赠送比例即时变为 " + value + "%（充 100 送 " + value
+                    + "），上限 100；已到账赠送不回收";
+        }
+        if (PRICING_CLEARANCE_DISCOUNT_PERCENT.equals(key) || PRICING_CLEARANCE_ENABLED.equals(key)) {
+            return "清仓折扣即时对全平台滞销 SKU 生效（临期价不叠加）；折扣上限 99%";
+        }
+        if (PRICING_TIME_WINDOW_DISCOUNT_PERCENT.equals(key) || PRICING_TIME_WINDOW_ENABLED.equals(key)) {
+            return "时段折扣即时对全平台生效（临期价不叠加）；折扣上限 99%";
+        }
+        if (OPS_CONFIG_DUAL_REVIEW_ENABLED.equals(key)) {
+            return parseBooleanSwitch(value)
+                    ? "开启后危险配置变更须另一管理员批准才生效"
+                    : "关闭后危险配置可单人直写；关闭本身须另一管理员批准，单人不可关闭";
+        }
+        if (OPS_CONFIG_AUDIT_ENABLED.equals(key)) {
+            return "审计开关已不可关闭配置变更留痕；本次变更本身恒留痕";
+        }
+        if (PLATFORM_COMMISSION_RATE_BPS.equals(key)) {
+            return "平台分成比例即时影响此后每单平台/商户切分";
+        }
+        if (SALES_GLOBAL_STOP.equals(key)) {
+            return parseBooleanSwitch(value)
+                    ? "开启后全平台消费者立即无法建会话/开门（补货不受影响），并自动生成公告草稿；紧急刹车即时生效不走双人复核"
+                    : "关闭后恢复消费者开门销售";
+        }
+        if (PROMOTION_DAILY_DISCOUNT_CAP_CENTS.equals(key)) {
+            return "SKU 定价活动单日折扣额达到 " + value + " 分即自动暂停活动（0=关闭熔断）";
+        }
+        if (SMS_GLOBAL_DAILY_LIMIT.equals(key)) {
+            return "短信验证码全局日配额变为 " + value + " 条（0=关闭），超限当日拒绝发码";
+        }
+        if (isDangerousKey(key)) {
+            return "资金/危险配置，保存后全平台即时生效并恒留痕；删除须显式确认并回落默认值";
+        }
+        return "保存后全平台即时生效（最差 30s 缓存可见）并恒留痕";
     }
 
     /**
@@ -1080,10 +1747,10 @@ public class SystemConfigService {
      */
     private void recordChangeIfEnabled(String key, String oldValue, String newValue,
                                       Long operatorId, String action) {
-        boolean on = self.getBoolean(OPS_CONFIG_AUDIT_ENABLED, true);
-        if (!on && !FUND_GUARDED_KEYS.contains(key) && !AUDIT_FORCED_SWITCH_KEYS.contains(key)) {
-            return;
-        }
+        // C1（第四轮审查）：所有 sys_config 变更恒留痕（谁/旧值/新值/时间），
+        // ops.config.audit.enabled 不再能关闭配置变更审计——此前关开关本身零留痕，
+        // 且非资金键可在关审计后任意改。开关键保留仅为兼容存量配置行/前端展示，
+        // 对本方法无节制作用（改它本身同样留痕）。
         long op = operatorId == null ? SYSTEM_OPERATOR_ID : operatorId;
         SystemConfigHistory history = new SystemConfigHistory();
         history.setConfigKey(key);
@@ -1135,8 +1802,29 @@ public class SystemConfigService {
                 || k.contains("webhook");
     }
 
+    /** V620 路B：含手机号的配置（值班表 oncall_roster 等）——列表/历史/预览必须脱敏手机号。 */
+    static boolean isPhoneBearingKey(String key) {
+        if (key == null) return false;
+        String k = key.toLowerCase(java.util.Locale.ROOT);
+        return k.contains("oncall") || k.contains("roster")
+                || k.contains("phone") || k.contains("mobile");
+    }
+
+    private static final java.util.regex.Pattern PHONE_PATTERN =
+            java.util.regex.Pattern.compile("1[3-9]\\d{9}");
+
+    /** 手机号脱敏：138****1234，保留结构可辨认值班人尾号，不外泄全号。 */
+    static String maskPhones(String value) {
+        if (value == null) return null;
+        return PHONE_PATTERN.matcher(value).replaceAll(m ->
+                m.group().substring(0, 3) + "****" + m.group().substring(7));
+    }
+
     static String maskValue(String key, String value) {
-        return isSensitiveKey(key) && value != null && !value.isBlank() ? MASKED_VALUE : value;
+        if (value == null || value.isBlank()) return value;
+        if (isSensitiveKey(key)) return MASKED_VALUE;
+        if (isPhoneBearingKey(key)) return maskPhones(value);
+        return value;
     }
 
     private static SystemConfigDto toDto(SystemConfig config) {

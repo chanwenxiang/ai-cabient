@@ -63,6 +63,8 @@ public class PromotionService {
         a.setReduceCents(request.reduceCents());
         a.setDiscountBps(request.discountBps());
         a.setFixedPriceCents(request.fixedPriceCents());
+        // 成本承担方：创建时 null 由 validator 归一为 MERCHANT；非法值 validator 转 400
+        a.setCostBearer(request.costBearer());
         a.setStatus("DRAFT");
         validator.validateForSave(a);
         repository.save(a);
@@ -107,6 +109,12 @@ public class PromotionService {
     public PromotionActivityDto updateStatus(Long operatorId, Long activityId, String status) {
         PromotionActivity a = repository.findById(activityId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
+        // 第五轮路A：直改 ACTIVE 不得绕过上线门禁（限购/横幅/范围校验与 launch 同源）
+        if (status != null && CabinetConstants.PROMOTION_STATUS_ACTIVE
+                .equalsIgnoreCase(status.trim())
+                && !CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(a.getStatus())) {
+            validator.validateForLaunch(a);
+        }
         a.setStatus(status);
         repository.save(a);
         log.info("promotion {} status={}", activityId, status);
@@ -142,6 +150,10 @@ public class PromotionService {
         a.setReduceCents(request.reduceCents());
         a.setDiscountBps(request.discountBps());
         a.setFixedPriceCents(request.fixedPriceCents());
+        // 编辑时老客户端不传 costBearer（null）保持原值，不静默把 PLATFORM 翻回 MERCHANT
+        if (request.costBearer() != null && !request.costBearer().isBlank()) {
+            a.setCostBearer(request.costBearer());
+        }
         validator.validateForSave(a);
         repository.save(a);
         log.info("promotion updated id={}", activityId);
@@ -259,7 +271,8 @@ public class PromotionService {
                 a.getBudgetCents(), a.getUsedCents(), a.getUserLimit(),
                 a.getDeviceScope(), a.getRuleConfig(), a.getDescription(),
                 a.getReduceCents(), a.getDiscountBps(), a.getFixedPriceCents(),
-                validator.managerIds(a).stream().map(String::valueOf).toList());
+                validator.managerIds(a).stream().map(String::valueOf).toList(),
+                com.aicabinet.common.constants.PromotionCostBearer.normalize(a.getCostBearer()));
     }
     /**
      * MA-085：活动类型必填入库前先归一大写。判定侧多处用 equalsIgnoreCase 看着没事，

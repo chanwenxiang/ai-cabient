@@ -142,6 +142,27 @@ public interface DeviceInfoMapper extends BaseTradeMapper<DeviceInfo> {
                 .set(DeviceInfo::getSalesLockReason, null));
     }
 
+    /** 解锁/非维修锁时清空锁因枚举与预计恢复时间（updateById 跳 null，须显式 SQL）。 */
+    default void clearSalesLockExpectedRecoveryAt(String deviceId) {
+        update(null, Wrappers.<DeviceInfo>lambdaUpdate()
+                .eq(DeviceInfo::getDeviceId, deviceId)
+                .set(DeviceInfo::getSalesLockExpectedRecoveryAt, null));
+    }
+
+    /** 市电恢复时清空断供起始时刻（V622，updateById 跳 null 须显式 SQL）。 */
+    default void clearPowerOutageSince(String deviceId) {
+        update(null, Wrappers.<DeviceInfo>lambdaUpdate()
+                .eq(DeviceInfo::getDeviceId, deviceId)
+                .set(DeviceInfo::getPowerOutageSince, null));
+    }
+
+    default void clearSalesLockMeta(String deviceId) {
+        update(null, Wrappers.<DeviceInfo>lambdaUpdate()
+                .eq(DeviceInfo::getDeviceId, deviceId)
+                .set(DeviceInfo::getSalesLockReasonCode, null)
+                .set(DeviceInfo::getSalesLockExpectedRecoveryAt, null));
+    }
+
     /** 锁机中且已稳定在线超过 cutff 的设备（用于稳定在线自动解锁）。 */
     default List<DeviceInfo> findByOnlineStatusAndSalesLockedTrueAndOnlineSinceBefore(
             String onlineStatus, java.time.Instant cutoff, int limit) {

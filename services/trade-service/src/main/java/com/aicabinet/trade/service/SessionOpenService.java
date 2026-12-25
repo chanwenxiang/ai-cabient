@@ -33,6 +33,43 @@ public class SessionOpenService {
     private final DistributedLockService distributedLockService;
     private final OpsAlertDispatcher opsAlertDispatcher;
     private final PayScoreService payScoreService;
+    private PriceSnapshotService priceSnapshotService;
+    /** 经 Spring 代理调用本类 @Transactional 短事务，避免自调用失效；单测未注入时回落 this。 */
+    private SessionOpenService self;
+    private PayChannelCircuitBreaker payChannelCircuitBreaker;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSelf(@Lazy SessionOpenService self) {
+        this.self = self;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPayChannelCircuitBreaker(PayChannelCircuitBreaker payChannelCircuitBreaker) {
+        this.payChannelCircuitBreaker = payChannelCircuitBreaker;
+    }
+
+    private SessionOpenService selfOrThis() {
+        return self != null ? self : this;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPriceSnapshotService(PriceSnapshotService priceSnapshotService) {
+        this.priceSnapshotService = priceSnapshotService;
+    }
+
+    /** 第五轮路A 全局停售闸：setter 注入免改构造器；生产由 Spring 注入。 */
+    private GlobalSalesStopService globalSalesStopService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setGlobalSalesStopService(GlobalSalesStopService globalSalesStopService) {
+        this.globalSalesStopService = globalSalesStopService;
+    }
+
+    private void assertSalesAllowed() {
+        if (globalSalesStopService != null) {
+            globalSalesStopService.assertSalesAllowed();
+        }
+    }
 
     public SessionOpenService(ShoppingSessionMapper repository,
                               UserValidationService userValidationService,
@@ -59,8 +96,131 @@ public class SessionOpenService {
     /** 进行中会话的守卫窗口（分钟）：超过则视为卡死会话，不再拦新开门。 */
     private static final long INFLIGHT_GUARD_MINUTES = 30;
 
-    @Transactional
+    /**
+     * 开门三段式（渠道 HTTP 移出事务）：
+     * ① 短事务落 CREATED 会话（校验/守卫/价目快照）；
+     * ② 事务外调支付渠道建单（熔断保护，失败/熔断降级余额冻结，不再直接拒开门）；
+     * ③ 短事务冻结（或跳过）+ 转 OPENING。
+     * ③ 失败走补偿：标记会话 FAILED 释放冻结，并取消已建的支付分单，防双收/悬空单。
+     * <p>残余：{@code PayScoreService.openServiceOrderForShopping} 自身仍是
+     * {@code @Transactional} 且 HTTP 在其事务内（该文件属支付分并行路，本路不改）；
+     * 本次已把会话/冻结的长事务与行锁从渠道等待中摘出，渠道事务只剩建单本身。</p>
+     */
     public SessionDto persistConsumerOpeningSession(Long userId, CreateSessionRequest request) {
+        ShoppingSession session = selfOrThis().persistCreatedSession(userId, request);
+        boolean passwordFree = openPayScoreOrderOutsideTx(session, request);
+        try {
+            return selfOrThis().finalizeOpeningSession(session.getSessionId(), passwordFree);
+        } catch (RuntimeException e) {
+            compensateFailedOpening(session.getSessionId(), passwordFree);
+            throw e;
+        }
+    }
+
+    /**
+     * 事务外渠道建单 + 熔断降级。返回 true = 已有支付分单（跳过余额冻结，判据与结算同源）；
+     * 熔断打开或渠道失败返回 false 降级余额路径，最终由冻结闸（余额不足 412）决定能否开门。
+     */
+    private boolean openPayScoreOrderOutsideTx(ShoppingSession session, CreateSessionRequest request) {
+        // 纠纷降级用户不建支付分单、强制余额冻结（与 validateCanOpenDoor 的余额闸同源判据）；
+        // 返回 false 后 finalizeOpeningSession 走 freezeForOpen(session, false) 真冻结。
+        if (userValidationService.isDisputeDegraded(session.getUserId())) {
+            log.info("dispute degraded user, skip payscore order and force balance freeze session={}",
+                    session.getSessionId());
+            return false;
+        }
+        if (payChannelCircuitBreaker != null && !payChannelCircuitBreaker.tryAcquire()) {
+            log.warn("pay channel circuit open, degrade to balance freeze session={} device={}",
+                    session.getSessionId(), request.deviceId());
+            return false;
+        }
+        try {
+            payScoreService.openServiceOrderForShopping(session,
+                    consumerPreauthService.resolvePreauthCents(request.deviceId()));
+            if (payChannelCircuitBreaker != null) {
+                payChannelCircuitBreaker.recordSuccess();
+            }
+            return payScoreService.hasOpenWechatOrderForSession(session.getSessionId());
+        } catch (RuntimeException e) {
+            if (payChannelCircuitBreaker != null) {
+                payChannelCircuitBreaker.recordFailure();
+            }
+            log.warn("payscore open failed, degrade to balance freeze session={} err={}",
+                    session.getSessionId(), e.getMessage());
+            // 补偿：渠道可能已建单但本地落库失败/状态不明——本地有单则取消，
+            // 避免降级余额冻结后结算再走支付分双收；本地无单时取消为 no-op。
+            try {
+                if (payScoreService.hasOpenWechatOrderForSession(session.getSessionId())) {
+                    payScoreService.cancelWechatOrderForSession(session.getSessionId(),
+                            "开门支付渠道失败，降级余额冻结");
+                }
+            } catch (RuntimeException cancelEx) {
+                log.error("payscore cancel after degrade failed session={}",
+                        session.getSessionId(), cancelEx);
+            }
+            return false;
+        }
+    }
+
+    /** ③ 短事务：行锁复读 CREATED 会话，冻结判据落定后转 OPENING。 */
+    @Transactional
+    public SessionDto finalizeOpeningSession(String sessionId, boolean passwordFree) {
+        ShoppingSession session = repository.findByIdForUpdate(sessionId)
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.NOT_FOUND, "开门会话不存在"));
+        if (session.getState() != SessionState.CREATED) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT,
+                    "开门会话状态已变化: " + session.getState());
+        }
+        // 第五轮路A：停售在建会话与收尾之间开启时在此拦截，调用方补偿标 FAILED+取消支付分单
+        assertSalesAllowed();
+        consumerPreauthService.freezeForOpen(session, passwordFree);
+        sessionService.transition(session, SessionState.OPENING);
+        return sessionService.toDto(session);
+    }
+
+    /** 开门收尾失败补偿：会话标 FAILED（内含释放冻结）+ 取消支付分单；各自失败只记日志。 */
+    private void compensateFailedOpening(String sessionId, boolean passwordFree) {
+        if (passwordFree) {
+            try {
+                payScoreService.cancelWechatOrderForSession(sessionId, "开门收尾失败");
+            } catch (RuntimeException e) {
+                log.error("payscore cancel on opening compensation failed session={}", sessionId, e);
+            }
+        }
+        try {
+            selfOrThis().markOpenDoorFailed(sessionId, "开门支付/冻结失败");
+        } catch (RuntimeException e) {
+            log.error("mark open door failed on compensation failed session={}", sessionId, e);
+        }
+    }
+
+    /** ① 短事务：只落 CREATED 会话状态，不做任何渠道 HTTP。 */
+    @Transactional
+    public ShoppingSession persistCreatedSession(Long userId, CreateSessionRequest request) {
+        // 幂等重放先查（2026-12-24 落码自审）：同键已有会话时绝不能落到 inflight 守卫
+        // 抛 412、也不能撞唯一键抛 500——抛 409 回放信号，由 SessionService 捕获后
+        // 按 validateIdempotentReplay 返回已有会话（OPENING/SHOPPING 原样返回，
+        // CREATED 提示稍后重试，已结束/键被他人占用明确 409）。
+        String replayKey = normalizeIdempotencyKey(request.idempotencyKey());
+        if (replayKey != null) {
+            var existing = repository.findByIdempotencyKey(replayKey);
+            if (existing.isPresent()) {
+                ShoppingSession found = existing.get();
+                if (!found.getUserId().equals(userId)
+                        || !found.getDeviceId().equalsIgnoreCase(request.deviceId())) {
+                    throw new org.springframework.web.server.ResponseStatusException(
+                            org.springframework.http.HttpStatus.CONFLICT,
+                            "幂等键已用于其他开门请求");
+                }
+                throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.CONFLICT,
+                        "开门请求已受理（幂等重放），请勿重复提交");
+            }
+        }
+        // 第五轮路A：全局停售闸在一切校验/落库之前（补货不走本入口，不受影响）
+        assertSalesAllowed();
         String entryChannel = resolveEntryChannel(request.entryChannel());
         userValidationService.validateCanOpenDoor(userId, request.deviceId(), entryChannel);
         // 🔴 2026-12-07（用户实测场景触发）：**已有进行中会话时禁止再开新门**。
@@ -68,8 +228,12 @@ public class SessionOpenService {
         // 新建第二个会话 ⇒ 双冻结、双结算、库存重复扣。余额不足时这洞被"余额拦截"掩盖，
         // 余额充足就会真出问题（用户问"扣完 3 元后返回再点开门会怎样"时发现）。
         // 守卫窗口 30 分钟：覆盖正常取货时长；超窗视为卡死会话，交给既有超时收敛任务处理。
+        // 守卫状态含 CREATED：会话先以 CREATED 落库再转 OPENING，只查 OPENING/SHOPPING 时
+        // 「已落库未转态」的窗口（及转态失败残留的 CREATED）不拦人，同用户可再开第二柜。
+        // 先查后插的竞态由调用方 SessionService 的用户级开门锁串行化消除（锁跨事务提交），
+        // 本方法不得被绕过用户锁直接调用新增开门入口。
         ShoppingSession inflight = repository.findFirstByUserIdAndStateInOrderByCreatedAtDesc(userId,
-                java.util.List.of(SessionState.OPENING, SessionState.SHOPPING)).orElse(null);
+                java.util.List.of(SessionState.CREATED, SessionState.OPENING, SessionState.SHOPPING)).orElse(null);
         if (inflight != null && inflight.getCreatedAt() != null
                 && inflight.getCreatedAt().isAfter(java.time.Instant.now().minus(
                         INFLIGHT_GUARD_MINUTES, java.time.temporal.ChronoUnit.MINUTES))) {
@@ -95,21 +259,22 @@ public class SessionOpenService {
         session.setIdempotencyKey(normalizeIdempotencyKey(request.idempotencyKey()));
         // 先强制写入唯一幂等键，再改变状态和下发开门命令。并发重复请求会在这里失败，
         // 不会出现两个事务都先向同一台柜机发送开门命令、最后才在提交时发现冲突。
+        // 开门锁定价目快照：结算按快照目录价，商户中途改价不影响本会话。
+        // 抓取失败不阻断开门（结算回落现价+告警计数），避免价目查询抖动锁死柜机。
+        if (priceSnapshotService != null) {
+            try {
+                session.setPriceSnapshotJson(priceSnapshotService.capture(request.deviceId()));
+            } catch (Exception e) {
+                log.warn("price snapshot capture failed device={} session={}", request.deviceId(), session.getSessionId(), e);
+            }
+        }
         repository.saveAndFlush(session);
 
-        // F3b：冻结与否的唯一判据是「本次会话是否真的创建了微信支付分单」，不再是扫码渠道的
-        // 「免密是否就绪」。此前按 entryChannel 判：用户只有支付宝签约、从支付宝码进来时
-        // passwordFree=true ⇒ 不冻余额；但 openServiceOrderForShopping 只认微信支付分，不会建单，
-        // 结算回落余额时账户里一分钱没冻 ⇒ 应收落空。先建单再读「单在不在」，判据与结算侧
-        // OrderPaymentService#shouldCompleteWeChatPayScore 完全同源（同一张 payscore_order 表）。
-        // 注意：openServiceOrderForShopping 失败会抛 412，整个开门事务回滚，不存在「建单失败却跳过冻结」。
-        payScoreService.openServiceOrderForShopping(session,
-                consumerPreauthService.resolvePreauthCents(request.deviceId()));
-        boolean passwordFree = payScoreService.hasOpenWechatOrderForSession(session.getSessionId());
-        consumerPreauthService.freezeForOpen(session, passwordFree);
-
-        sessionService.transition(session, SessionState.OPENING);
-        return sessionService.toDto(session);
+        // F3b 判据不变：冻结与否只看「本次会话是否真的创建了微信支付分单」
+        // （openPayScoreOrderOutsideTx 建单后读 hasOpenWechatOrderForSession，
+        // 与结算侧 OrderPaymentService#shouldCompleteWeChatPayScore 同源）。
+        // 变化仅在时序：建单移出本事务，渠道失败降级余额冻结而非整单回滚拒开门。
+        return session;
     }
 
     /**

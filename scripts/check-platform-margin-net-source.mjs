@@ -55,8 +55,8 @@ const DECLARATION_TARGETS = [
   },
   {
     rel: 'services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantAnalyticsService.java',
-    mustContain: '不对账',
-    why: '商户分析销售额必须声明「毛额趋势口径，不对账」'
+    mustContain: '营收净额',
+    why: '商户分析销售额必须声明「营收净额」口径（V620 指标字典统一，已切净额同源）'
   },
   {
     rel: 'services/trade-service/src/main/java/com/aicabinet/trade/service/FinanceReportService.java',

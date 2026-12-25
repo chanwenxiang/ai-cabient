@@ -8,11 +8,15 @@
   >
     <el-form v-loading="dialogBootLoading" label-width="auto">
       <div class="form-grid">
-        <el-form-item label="供应商" :class="{ 'field-invalid': purchaseFieldErrors.supplierId }">
+        <el-form-item
+          label="供应商（必选）"
+          :class="{ 'field-invalid': purchaseFieldErrors.supplierId }"
+        >
           <el-select
             v-model="purchaseForm.supplierId"
             filterable
             style="width: 100%"
+            placeholder="请选择供应商"
             @change="purchaseFieldErrors.supplierId = false"
           >
             <el-option
@@ -48,12 +52,15 @@
         <el-form-item label="备注"><el-input v-model="purchaseForm.notes" /></el-form-item>
       </div>
       <div class="section-title">
-        <span>采购商品</span>
+        <span>采购商品（{{ purchaseForm.lines.length }} 行，合计 {{ purchaseTotalText }}）</span>
         <el-button link type="primary" @click="emit('addPurchaseLine')">添加一行</el-button>
       </div>
       <div v-for="(line, index) in purchaseForm.lines" :key="index" class="purchase-line-card">
         <div class="line-card-head">
           <strong>明细 {{ index + 1 }}</strong>
+          <el-button link type="primary" @click="emit('duplicatePurchaseLine', index)"
+            >复制一行</el-button
+          >
           <el-button
             link
             type="danger"
@@ -72,7 +79,10 @@
               v-model="line.skuId"
               filterable
               placeholder="选择商品"
-              @change="emit('clearPurchaseLineError', index, 'skuId')"
+              @change="
+                emit('clearPurchaseLineError', index, 'skuId');
+                emit('purchaseSkuChange', index);
+              "
             >
               <el-option
                 v-for="sku in skus"
@@ -97,15 +107,21 @@
             ><el-input-number v-model="line.orderedQty" :min="1" controls-position="right" />
             <small v-if="packHint(line.skuId)" class="form-hint">{{ packHint(line.skuId) }}</small>
           </div>
-          <div class="line-field">
-            <span>单价（元/件）</span
+          <div
+            class="line-field"
+            :class="{ 'field-invalid': purchaseFieldErrors.lineErrors[index]?.unitCostYuan }"
+          >
+            <span>单价（元/件，必填）</span
             ><el-input-number
               v-model="line.unitCostYuan"
               :min="0.01"
               :step="0.01"
               :precision="2"
               controls-position="right"
+              placeholder="必填"
+              @change="emit('clearPurchaseLineError', index, 'unitCostYuan')"
             />
+            <small class="form-hint">选商品后自动带出上次采购价，可改</small>
           </div>
           <label class="line-field"
             ><span>生产日期</span
@@ -439,7 +455,9 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import type { WarehousePurchaseRow } from '@/composables/warehouse/useWarehousePurchaseOrders';
+import { yuanText, yuanToCents } from '@/utils/display';
 
 const props = defineProps<{
   purchaseDialog: boolean;
@@ -460,10 +478,30 @@ const props = defineProps<{
 const purchaseForm = defineModel<WarehousePurchaseRow>('purchaseForm', { required: true });
 const purchaseFieldErrors = defineModel<{
   supplierId: boolean;
-  lineErrors: Array<{ skuId?: boolean; batchNo?: boolean; expiryDate?: boolean }>;
+  lineErrors: Array<{
+    skuId?: boolean;
+    batchNo?: boolean;
+    expiryDate?: boolean;
+    unitCostYuan?: boolean;
+  }>;
 }>('purchaseFieldErrors', { required: true });
 const receiveForm = defineModel<WarehousePurchaseRow>('receiveForm', { required: true });
 const returnForm = defineModel<WarehousePurchaseRow>('returnForm', { required: true });
+
+/** 合计按整数分累加（数量 × 单价分），单价未填行不计入并提示不完整 */
+const purchaseTotalText = computed(() => {
+  let totalCents = 0;
+  let incomplete = false;
+  for (const line of purchaseForm.value.lines || []) {
+    const cents = yuanToCents(line.unitCostYuan);
+    if (cents == null || cents <= 0) {
+      incomplete = true;
+      continue;
+    }
+    totalCents += cents * (Number(line.orderedQty) || 0);
+  }
+  return incomplete ? `${yuanText(totalCents)}（单价未填全）` : yuanText(totalCents);
+});
 
 /**
  * CB-026：选了生产日期后按商品保质期自动预填到期日期（可手工修改）。
@@ -517,8 +555,13 @@ const emit = defineEmits<{
   'update:receiveDialog': [value: boolean];
   'update:returnDialog': [value: boolean];
   addPurchaseLine: [];
+  duplicatePurchaseLine: [index: number];
+  purchaseSkuChange: [index: number];
   removePurchaseLine: [index: number];
-  clearPurchaseLineError: [index: number, field: 'skuId' | 'batchNo' | 'expiryDate'];
+  clearPurchaseLineError: [
+    index: number,
+    field: 'skuId' | 'batchNo' | 'expiryDate' | 'unitCostYuan'
+  ];
   savePurchase: [];
   receivePurchase: [];
   returnPurchase: [];

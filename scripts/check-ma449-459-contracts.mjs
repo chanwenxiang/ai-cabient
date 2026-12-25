@@ -147,7 +147,7 @@ export function findMa449459Violations(input) {
   requireAll(problems, 'MA-455', sources.coupon || '', [
     'uc != null && uc.getDiscountCents() != null',
     'Math.max(0, uc.getDiscountCents())',
-    'releasePromotionBudgetIfAny(def, actualDiscountCents);'
+    'releasePromotionBudgetIfAny(uc, def, actualDiscountCents);'
   ]);
   const partialCoupon = methodBody(
     sources.coupon || '',

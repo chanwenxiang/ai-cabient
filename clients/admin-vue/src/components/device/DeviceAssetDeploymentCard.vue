@@ -194,6 +194,19 @@ const dataFeeYuan = computed({
           </el-form-item>
         </el-col>
         <el-col :xs="24" :sm="12" :md="8">
+          <el-form-item required>
+            <template #label
+              >预授权档位<HelpTip
+                content="标准档冻结¥20；含酒水/高价品选高价档，冻结下限¥100。"
+                aria-label="预授权档位说明"
+            /></template>
+            <el-select v-model="asset.preauthTier" :disabled="!canEditDevice" style="width: 100%">
+              <el-option label="标准档（饮料零食，冻结 ¥20）" value="STANDARD" />
+              <el-option label="高价档（含酒水/高价品，冻结下限 ¥100）" value="HIGH" />
+            </el-select>
+          </el-form-item>
+        </el-col>
+        <el-col :xs="24" :sm="12" :md="8">
           <el-form-item label="补货路线">
             <el-select
               v-model="asset.routeCode"

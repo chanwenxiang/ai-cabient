@@ -41,7 +41,10 @@ class OpsTwoFactorConcurrencyTest {
                 new AuthProperties("ai-cabinet-test-secret-key-32bytes!!", 3600L, false, false, 5, 15, null, AuthProperties.DEFAULT_REFRESH_GRACE_SECONDS, AuthProperties.DEFAULT_MAX_SESSION_SECONDS),
                 org.mockito.Mockito.mock(com.aicabinet.trade.service.AdminAuditService.class),
                 org.mockito.Mockito.mock(com.aicabinet.trade.auth.LoginThrottleService.class),
-                passwordEncoder);
+                passwordEncoder,
+                new com.aicabinet.trade.payout.PayoutFieldCipher(
+                        new com.aicabinet.trade.payout.PayoutEncryptionProperties(
+                                java.util.Base64.getEncoder().encodeToString(new byte[32]))));
     }
 
     @Test

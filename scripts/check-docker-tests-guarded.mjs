@@ -248,6 +248,13 @@ const GUARDED = new Map([
     }
   ],
   [
+    'services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/auth/DeviceTokenIssueGuardRedisIT.java',
+    {
+      job: 'integration',
+      why: 'failsafe 跑（*IT.java）；真 Redis 钉双维度配额 Lua 语义：未知来源刷量打满 per-SN 总量后已知来源仍可领取（独立配额）、per-SN+来源阈值对各来源独立生效'
+    }
+  ],
+  [
     'services/jiangyi-gateway/src/test/java/com/aicabinet/jiangyi/tracker/CommandTrackerRedisIT.java',
     {
       job: 'integration',

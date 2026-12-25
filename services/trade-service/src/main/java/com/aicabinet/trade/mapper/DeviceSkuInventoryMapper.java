@@ -60,9 +60,49 @@ public interface DeviceSkuInventoryMapper extends BaseTradeMapper<DeviceSkuInven
 
     /**
      * N-001 配套告警：有货、配了保质期（shelf_life_days 非空），但该柜该 SKU 没有批次账本行
-     * ⇒ 效期不可控（不自动停售，只提示）。返回列：device_id / sku_id / quantity / shelf_life_days。
+     * ⇒ 效期不可控（宽限期满自动停售，V599）。返回列含 expiry_untracked_first_seen_at /
+     * expiry_sale_blocked_at 标记列。
      */
     List<LinkedHashMap<String, Object>> selectUntrackedShelfLifeInventory(@Param("limit") int limit);
+
+    /**
+     * V599：无批次账本效期品首次发现落标（宽限起算点）。仅首次写入（IS NULL 谓词），
+     * 并发/重复巡检不刷新起算点；version 同步递增防实体级 CAS 失明（同 R18-5）。
+     */
+    @org.apache.ibatis.annotations.Update(
+            "UPDATE device_sku_inventory SET expiry_untracked_first_seen_at = #{now}, "
+                    + "version = version + 1, updated_at = NOW() "
+                    + "WHERE device_id = #{deviceId} AND sku_id = #{skuId} "
+                    + "AND expiry_untracked_first_seen_at IS NULL")
+    int markExpiryUntrackedFirstSeen(@Param("deviceId") String deviceId,
+                                     @Param("skuId") String skuId,
+                                     @Param("now") java.time.Instant now);
+
+    /** V599：宽限期满自动停售（柜+SKU 粒度）。仅首次置位，返回 1=本轮新增停售。 */
+    @org.apache.ibatis.annotations.Update(
+            "UPDATE device_sku_inventory SET expiry_sale_blocked_at = #{now}, "
+                    + "version = version + 1, updated_at = NOW() "
+                    + "WHERE device_id = #{deviceId} AND sku_id = #{skuId} "
+                    + "AND expiry_sale_blocked_at IS NULL")
+    int blockExpiryUntrackedSale(@Param("deviceId") String deviceId,
+                                 @Param("skuId") String skuId,
+                                 @Param("now") java.time.Instant now);
+
+    /**
+     * V599：清除已失效的无批次标记并恢复可售——批次账本已补建、库存归零、
+     * 或 SKU 保质期配置已移除时，首次发现/停售标记不再成立。
+     */
+    @org.apache.ibatis.annotations.Update(
+            "UPDATE device_sku_inventory i SET expiry_untracked_first_seen_at = NULL, "
+                    + "expiry_sale_blocked_at = NULL, version = version + 1, updated_at = NOW() "
+                    + "WHERE (i.expiry_untracked_first_seen_at IS NOT NULL "
+                    + "OR i.expiry_sale_blocked_at IS NOT NULL) "
+                    + "AND (i.quantity <= 0 "
+                    + "OR EXISTS (SELECT 1 FROM device_sku_lot l "
+                    + "WHERE l.device_id = i.device_id AND l.sku_id = i.sku_id) "
+                    + "OR NOT EXISTS (SELECT 1 FROM sku_catalog c "
+                    + "WHERE c.sku_id = i.sku_id AND c.shelf_life_days IS NOT NULL))")
+    int clearStaleExpiryUntrackedMarkers();
 
     default List<LinkedHashMap<String, Object>> findUntrackedShelfLifeInventory(int limit) {
         int lim = Math.max(1, Math.min(limit, 500));

@@ -430,6 +430,21 @@ onMounted(load);
   color: #c0c4cc;
 }
 @media print {
+  @page {
+    margin: 12mm;
+  }
+  /* 打印深灰（审查 §三.10）：屏幕 muted 浅灰（#909399/#c0c4cc）打出来接近消失，
+     打印时统一压到深灰，正文信息不靠灰度区分层级 */
+  .print-sheet,
+  .sheet-head p,
+  .sheet-foot,
+  .label-row,
+  .muted {
+    color: var(--el-text-color-primary);
+  }
+  .label-card {
+    border-color: var(--el-text-color-regular);
+  }
   body * {
     visibility: hidden;
   }

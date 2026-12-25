@@ -7,16 +7,24 @@
     "count": 1,
     "reason": "逐积分日志 set reminded_at 后整实体 save；同上，应列级条件更新避免覆盖并发字段"
   },
-  "services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java#expireMemberPoints": {
-    "count": 1,
-    "reason": "findByIdForUpdate 行锁内改 available/expired/updated_at 后整实体 save；锁内无丢更新，但写放大到全列，应改列级更新"
-  },
-  "services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java#markEarnLogsExpired": {
-    "count": 2,
-    "reason": "逐日志 set expired_at 后整实体 save（196/206 两处）；应 update set expired_at where log_id=? and expired_at is null"
-  },
   "services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentTimeoutScheduler.java#finalizeRouteIfReady": {
     "count": 1,
     "reason": "读 route 改 status 后整实体 save；应列级 update where route_id=? and status not in 终态"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsExceptionSlaScheduler.java#flushLowSeverityDigest": {
+    "count": 1,
+    "reason": "MEDIUM/LOW 摘要批：逐行 set lastAlertedAt 后整实体 save；同一事务批量标记，仅改 last_alerted_at，建议后续改列级 update set last_alerted_at where exception_id=? and last_alerted_at is null"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java#expireMemberLots": {
+    "count": 2,
+    "reason": "行锁内改 member.available/expired/updated_at 与逐批次 lot.remaining/expired 后整实体 save；与旧 expireMemberPoints 同族（锁内串行无丢更新），建议后续列级 update 收敛写放大"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java#syncEarnLogExpired": {
+    "count": 1,
+    "reason": "逐来源流水 set expired_points/expired_at 后整实体 save；应列级 update set expired_points=?, expired_at=? where log_id=?（历史幂等回填，锁内已串行）"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsExceptionSlaScheduler.java#scanOne": {
+    "count": 1,
+    "reason": "SLA 扫描单张异常卡：set lastNotifiedAt 后整实体 save；仅改单列，建议 update set last_notified_at where exception_id=? and status=期望态"
   }
 }

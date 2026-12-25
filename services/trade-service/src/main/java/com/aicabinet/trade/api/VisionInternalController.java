@@ -5,8 +5,10 @@ import com.aicabinet.common.dto.OpsExceptionDto;
 import com.aicabinet.common.dto.VisionAnomalyEventDto;
 import com.aicabinet.common.dto.VisionRecognitionResultDto;
 import com.aicabinet.common.dto.VisionResultIngestResponseDto;
+import com.aicabinet.trade.auth.SettlementDeviceCredentialInterceptor;
 import com.aicabinet.trade.service.VisionAnomalyIngestService;
 import com.aicabinet.trade.service.VisionResultIngestService;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -15,7 +17,9 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 视觉端侧接入（内部 API，由 InternalApiAuthInterceptor 统一鉴权）。
+ * 视觉端侧接入（内部 API）。anomaly-events 走 fleet 共享 key
+ * （InternalApiAuthInterceptor）；edge-results 走 P2 一机一密兼容层
+ * （SettlementDeviceCredentialInterceptor：单机凭据优先、回退共享 key 并告警）。
  */
 @RestController
 @RequestMapping("/internal/v1/vision")
@@ -53,7 +57,11 @@ public class VisionInternalController {
      */
     @PostMapping("/edge-results")
     public ApiResponse<VisionResultIngestResponseDto> edgeResults(
+            HttpServletRequest httpRequest,
             @RequestBody VisionRecognitionResultDto result) {
+        // P2 一机一密兼容层：单机模式绑定凭据 deviceId=body deviceId；回退共享 key 打告警
+        SettlementDeviceCredentialInterceptor.assertBindingAndAuditFallback(
+                httpRequest, result.deviceId());
         return ApiResponse.ok(visionResultIngestService.ingest(result));
     }
 }
