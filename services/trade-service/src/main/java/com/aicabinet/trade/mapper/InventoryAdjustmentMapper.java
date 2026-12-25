@@ -79,6 +79,28 @@ public interface InventoryAdjustmentMapper extends BaseTradeMapper<InventoryAdju
     }
 
     /**
+     * V637 盘盈免审防拆单：某提交人当日已批准盘盈成本合计（分）= Σ 单位成本快照 × 盘盈数量
+     * （含免审自审与审批通过；成本未知行按 0 计——免审本身已要求成本已知）。
+     */
+    default long sumApprovedGainCostCents(Long submitterId, Instant start, Instant end) {
+        if (submitterId == null) {
+            return 0L;
+        }
+        var rows = selectMaps(Wrappers.<InventoryAdjustment>query()
+                .select("COALESCE(SUM(COALESCE(cost_cents, 0) * delta), 0) AS total_cents")
+                .eq("submitter_id", submitterId)
+                .eq("status", "APPROVED")
+                .gt("delta", 0)
+                .ge("created_at", start)
+                .lt("created_at", end));
+        if (rows == null || rows.isEmpty()) {
+            return 0L;
+        }
+        Object v = rows.get(0).get("total_cents");
+        return v instanceof Number n ? n.longValue() : 0L;
+    }
+
+    /**
      * 条件终态写入（2026-12-23）：仅当行仍为 PENDING 才更新，避免并发/重复审批重复入账。
      * @return 更新行数；0=已被他人处理或状态不符
      */

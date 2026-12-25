@@ -83,10 +83,12 @@
         </el-table-column>
         <el-table-column label="结清时间" width="160">
           <template #default="{ row }">{{
-            row.settledAt ? formatDateTime(row.settledAt) : '—'
+            row.settledAt ? formatDateTime(row.settledAt) : '未结清'
           }}</template>
         </el-table-column>
-        <el-table-column prop="remark" label="备注" min-width="180" />
+        <el-table-column prop="remark" label="备注" min-width="180">
+          <template #default="{ row }">{{ row.remark || '暂无备注' }}</template>
+        </el-table-column>
       </CrudTable>
     </el-card>
 

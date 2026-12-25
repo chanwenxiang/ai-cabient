@@ -625,6 +625,10 @@ PUB_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$PUB/o/aHNmrbOh
 [ "$PUB_CODE" = "200" ] || { echo "❌ 公网 $PUB/o/aHNmrbOhxm.txt → $PUB_CODE（容器层已 200，宿主 nginx 层失败；核对 vhost）"; exit 1; }
 # HSTS 缺失 = 浏览器可能退回不可升级的明文会话；版本号泄露 = 给攻击者省一步指纹识别。
 echo "$PUB_HDR" | grep -qi '^strict-transport-security:' || { echo "❌ 公网缺 Strict-Transport-Security（vhost 未加载或安全头被删）"; exit 1; }
+# CSP 分阶段强制（2026-12-25）：/admin/ 必须带强制 Content-Security-Policy（非 Report-Only）
+# 且含 report-uri 落点；缺失 = 宿主 vhost 未更新到分阶段版本或 /admin/ location 被删。
+PUB_ADMIN_HDR=$(curl -sI --max-time 15 "$PUB/admin/" 2>/dev/null || true)
+echo "$PUB_ADMIN_HDR" | grep -qi '^content-security-policy:.*report-uri /api/csp-report' || { echo "❌ 公网 /admin/ 缺强制 Content-Security-Policy/report-uri（宿主 vhost 未同步分阶段 CSP）"; exit 1; }
 if echo "$PUB_HDR" | grep -qi '^server: nginx/[0-9]'; then
   echo "❌ 公网响应泄露 nginx 版本（server_tokens 未关）"; exit 1
 fi

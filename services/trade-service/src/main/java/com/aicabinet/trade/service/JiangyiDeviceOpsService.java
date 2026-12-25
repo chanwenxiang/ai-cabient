@@ -73,8 +73,12 @@ public class JiangyiDeviceOpsService {
             log.warn("jiangyi sound dispatch failed device={}: {}", deviceId, e.getMessage());
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "音量设置下发失败（网关不可达或设备离线）");
         }
+        // 静音时 gateway 按固件语义跳过音量帧（setStreamVolume 会解除静音），审计须写明，
+        // 否则事后查账会误以为 volume 也已下发。执行确认看 gateway 日志 sound ack（*Sure 回执）。
         auditService.appendLog(operatorId, "JIANGYI_SOUND", "DEVICE", deviceId,
-                "音量设置：switchOn=" + switchOn + "，volume=" + (volume == null ? "-" : volume));
+                "音量设置：switchOn=" + switchOn + "，volume=" + (volume == null ? "-" : volume)
+                        + (Boolean.FALSE.equals(switchOn) && volume != null
+                                ? "（静音，音量帧跳过未下发）" : ""));
     }
 
     /** 实时拉取设备信息（signalStrength），回执异步落库后由 signal 接口读出。 */

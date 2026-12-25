@@ -9,11 +9,17 @@ import { showError, showLongError } from '@/utils/notify';
 import { isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { formatDateTimeShort } from '@aicabinet/shared-uni/format';
+import { tallyTimeLabel } from '@/utils/list-meta-display';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import type {
   OpenApiPageResultDeviceOpsEventDto,
   OpenApiPageResultTallyRecordRowDto
 } from '@aicabinet/shared-types';
+
+function recordTime(kind: 'restock' | 'stocktake', iso?: string | null) {
+  return tallyTimeLabel(kind, iso, (t) => formatDateTimeShort(t, ''));
+}
 
 const deviceId = ref('');
 const deviceName = ref('');
@@ -271,6 +277,9 @@ function goBack() {
               {{ r.slotId ? `货道 ${r.slotId} · ` : '' }}{{ r.operatorName || '未知操作员' }} ·
               {{ taskStatusLabel(r.taskStatus) }}
             </text>
+            <text v-if="recordTime('restock', r.completedAt)" class="meta">
+              {{ recordTime('restock', r.completedAt) }}
+            </text>
           </view>
           <view v-if="restockLoaded && !restockRows.length" class="card">
             <empty-state compact title="近 30 天没有配货记录" />
@@ -289,7 +298,10 @@ function goBack() {
               <text class="record-tag st">盘点</text>
               <text class="record-title">{{ e.title }}</text>
             </view>
-            <text class="meta">{{ e.detail || '' }}</text>
+            <text v-if="e.detail" class="meta">{{ e.detail }}</text>
+            <text v-if="recordTime('stocktake', e.createdAt)" class="meta">
+              {{ recordTime('stocktake', e.createdAt) }}
+            </text>
           </view>
           <view v-if="stocktakeLoaded && !stocktakeRows.length" class="card">
             <empty-state compact title="暂无盘点记录——可在柜机详情点「柜机盘点」开始第一次实盘" />

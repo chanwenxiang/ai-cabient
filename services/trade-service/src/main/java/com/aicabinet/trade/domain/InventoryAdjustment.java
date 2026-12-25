@@ -10,9 +10,10 @@ import java.time.Instant;
 import java.time.LocalDate;
 
 /**
- * 库存调整单（V589 盘盈 / V600 盘亏分级审批）：盘盈先落单审批后入可售；
- * 盘亏超阈值（单笔成本 &gt;20000 分或同操作人单日累计 &gt;50000 分）先落单审批后才报损落账，
- * 阈值内即时落账并写 inventory_write_off。delta 正=盘盈、负=盘亏（恒非 0）。
+ * 库存调整单（V589 盘盈 / V600 盘亏分级审批 / V637 仓库报损同表）：盘盈先落单审批后入可售
+ * （小额免审例外见 InventoryAdjustmentService）；盘亏按原因分级阈值（放宽档 ¥500/¥2000、
+ * 严档 ¥200/¥500）超限先落单审批后才报损落账，阈值内即时落账并写 inventory_write_off。
+ * delta 正=盘盈、负=盘亏（恒非 0）；deviceId/warehouseId 恰好一边非空。
  */
 @TableName("inventory_adjustment")
 @Getter
@@ -26,6 +27,12 @@ public class InventoryAdjustment {
     private String docNo;
 
     private String deviceId;
+
+    /** V637 仓库侧报损待审批单的仓库 ID（与 deviceId 恰好一边非空）。 */
+    private String warehouseId;
+
+    /** V637 仓库侧报损货位 ID（可空）。 */
+    private Long binId;
 
     private String skuId;
 

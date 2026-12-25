@@ -46,6 +46,7 @@
               >
                 <el-option label="未结清" value="PENDING" />
                 <el-option label="已结清" value="SETTLED" />
+                <el-option label="已作废" value="VOID" />
               </el-select>
               <el-button type="primary" @click="applyFilters">查询</el-button>
               <el-button v-hasPermi="['ops:device:edit']" type="warning" @click="openGenerate"
@@ -88,8 +89,23 @@
             </el-table-column>
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
-                <el-tag :type="row.status === 'SETTLED' ? 'success' : 'warning'" size="small">
-                  {{ row.status === 'SETTLED' ? '已结清' : '未结清' }}
+                <el-tag
+                  :type="
+                    row.status === 'SETTLED'
+                      ? 'success'
+                      : row.status === 'VOID'
+                        ? 'info'
+                        : 'warning'
+                  "
+                  size="small"
+                >
+                  {{
+                    row.status === 'SETTLED'
+                      ? '已结清'
+                      : row.status === 'VOID'
+                        ? '已作废'
+                        : '未结清'
+                  }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -252,15 +268,16 @@ import {
   yuanToCents
 } from '@/utils/display';
 import { computed, ref } from 'vue';
-import { ElMessage } from 'element-plus';
-import { Check } from '@element-plus/icons-vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { Check, CircleClose } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
-import { errorMessage } from '@/utils/error-message';
+import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { sortByPrimaryKey } from '@/utils/sort-by-pk';
+import { canVoidMachinePayeeBill } from '@/utils/void-entries';
 import SettlementPayeePicker from '@/components/SettlementPayeePicker.vue';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 
@@ -358,17 +375,45 @@ const csvOptions: CrudCsvOptions = {
       r.payeePhone || '',
       r.voucherNo || '',
       r.paidAt ? formatDateTime(r.paidAt) : '',
-      r.status === 'SETTLED' ? '已结清' : '未结清',
+      r.status === 'SETTLED' ? '已结清' : r.status === 'VOID' ? '已作废' : '未结清',
       r.remark || ''
     ])
 };
 
 function rowActions(row: MachinePayeeBill): CrudRowAction[] {
-  if (row.status === 'SETTLED') return [];
-  return [{ key: 'settle', label: '标记结清', icon: Check, perm: 'ops:device:edit' }];
+  // 仅未结清可结清/作废；已结清（终态）与已作废不再展示动作（此前 VOID 误露「标记结清」）
+  if (!canVoidMachinePayeeBill(row.status)) return [];
+  return [
+    { key: 'settle', label: '标记结清', icon: Check, perm: 'ops:device:edit' },
+    { key: 'void', label: '作废', icon: CircleClose, type: 'danger', perm: 'ops:device:edit' }
+  ];
+}
+
+async function voidBill(row: MachinePayeeBill): Promise<void> {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `作废后该笔应付不再计入对账（重新出账会按当前配置重算并复活同一行）：柜机 ${row.deviceId}｜账期 ${row.billMonth}｜${feeTypeText(row.feeType)} ${yuan(row.amountCents)} 元｜收款人 ${row.payeeName || '—'}。请输入作废理由`,
+      '作废机器账单',
+      {
+        inputValidator: (v: string) => v.trim().length > 0 || '作废理由不能为空',
+        inputErrorMessage: '作废理由不能为空',
+        confirmButtonText: '确认作废',
+        cancelButtonText: '取消'
+      }
+    );
+    await api.request(AdminEndpoints.machinePayeeBillVoid(row.billId, value.trim()), 'POST');
+    ElMessage.success('已作废');
+    await crud.load();
+  } catch (e) {
+    if (!isUserDismiss(e)) ElMessage.error(errorMessage(e, '作废失败'));
+  }
 }
 
 async function onRowAction(payload: { key: string; row: MachinePayeeBill }): Promise<void> {
+  if (payload.key === 'void') {
+    await voidBill(payload.row);
+    return;
+  }
   if (payload.key !== 'settle') return;
   settleTarget.value = payload.row;
   settleSelection.value = { payeeId: null, payeeAccountId: null };

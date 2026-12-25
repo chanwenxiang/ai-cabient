@@ -13,6 +13,7 @@ import com.aicabinet.trade.service.InventoryAdjustmentService;
 import com.aicabinet.trade.service.NotificationService;
 import com.aicabinet.trade.service.OpsWarehouseAdminService;
 import com.aicabinet.trade.service.ProcurementService;
+import com.aicabinet.trade.service.WarehouseStocktakeService;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,17 +34,20 @@ public class ApprovalController {
     private final ProcurementService procurementService;
     private final InventoryAdjustmentService inventoryAdjustmentService;
     private final OpsWarehouseAdminService warehouseAdminService;
+    private final WarehouseStocktakeService warehouseStocktakeService;
 
     public ApprovalController(ApprovalWorkflowService approvalWorkflowService,
                                 NotificationService notificationService,
                                 ProcurementService procurementService,
                                 InventoryAdjustmentService inventoryAdjustmentService,
-                                OpsWarehouseAdminService warehouseAdminService) {
+                                OpsWarehouseAdminService warehouseAdminService,
+                                WarehouseStocktakeService warehouseStocktakeService) {
         this.approvalWorkflowService = approvalWorkflowService;
         this.notificationService = notificationService;
         this.procurementService = procurementService;
         this.inventoryAdjustmentService = inventoryAdjustmentService;
         this.warehouseAdminService = warehouseAdminService;
+        this.warehouseStocktakeService = warehouseStocktakeService;
     }
 
     @RequiresPermissions(value = {"ops:approval:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
@@ -66,6 +70,23 @@ public class ApprovalController {
             HttpServletRequest request,
             @RequestParam(defaultValue = "50") int limit) {
         return ApiResponse.ok(approvalWorkflowService.listPendingTasks(operatorId(request), limit));
+    }
+
+    /** 超管转派待办：body {toUserId, reason}，服务层再校验 ops:admin 与目标用户。 */
+    @RequiresPermissions("ops:admin")
+    @PostMapping("/tasks/{taskId}/reassign")
+    public ApiResponse<ApprovalTaskDto> reassignTask(
+            HttpServletRequest request,
+            @PathVariable Long taskId,
+            @RequestBody(required = false) ReassignTaskRequest body) {
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
+        return ApiResponse.ok(approvalWorkflowService.reassignTask(
+                operatorId(request), taskId, body.toUserId(), body.reason()));
+    }
+
+    public record ReassignTaskRequest(Long toUserId, String reason) {
     }
 
     @RequiresPermissions(value = {"ops:approval:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
@@ -106,7 +127,10 @@ public class ApprovalController {
      * 节点待办人校验在 ApprovalWorkflowService.complete* 内。
      * 幂等：已办结单据单条 review 会冲突报错，逐条回结果不重复落账；
      * 一条失败不回滚已成功条（与逐条点审批语义一致），结果逐条返回。
-     * body: {approve, remark, items:[{bizType, bizId}]}，上限 50 条，驳回 remark 必填。
+     * body: {approve, remark, selfReviewConfirmed?, selfReviewReason?, items:[{bizType, bizId}]}，
+     * 上限 50 条，驳回 remark 必填；selfReviewConfirmed 透传采购/盘盈/入库三类单人模式
+     * 自审通道（引擎复核：超管+提交人+无人可批+确认+理由，理由取 selfReviewReason
+     * 缺省回落 remark 并作为审批备注下传）。
      */
     @RequiresPermissions(value = {"ops:approval:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
     @PostMapping("/batch-review")
@@ -131,6 +155,23 @@ public class ApprovalController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单次批量审批上限 50 条");
         }
         Long operatorId = operatorId(request);
+        // 单人模式自审二次确认标记（采购/盘盈/入库三类 review 均透传，引擎复核单人模式）
+        boolean selfReviewConfirmed = Boolean.TRUE.equals(body.get("selfReviewConfirmed"));
+        String selfReviewReason = body.get("selfReviewReason") == null
+                ? null : String.valueOf(body.get("selfReviewReason")).trim();
+        if (selfReviewReason != null && selfReviewReason.length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "自审理由过长（上限 500 字）");
+        }
+        if (selfReviewConfirmed
+                && (selfReviewReason == null || selfReviewReason.isBlank())
+                && (remark == null || remark.isBlank())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "单人模式自审须填写理由（selfReviewReason 或 remark）");
+        }
+        // 业务 review 签名以 remark 兼作自审理由：独立理由优先作为备注下传并留痕。
+        String effectiveRemark = selfReviewConfirmed
+                && selfReviewReason != null && !selfReviewReason.isBlank()
+                ? selfReviewReason : remark;
         // 去重：同一单在一次请求里只审一次，防重复分发
         Map<String, Map<?, ?>> deduped = new LinkedHashMap<>();
         for (Object raw : items) {
@@ -151,11 +192,15 @@ public class ApprovalController {
             try {
                 switch (bizType) {
                     case "PURCHASE_ORDER" -> procurementService.reviewPurchaseOrder(
-                            operatorId, Long.parseLong(bizId), approve, remark);
-                    case "INVENTORY_ADJUSTMENT" -> inventoryAdjustmentService.review(
-                            operatorId, bizId, approve, remark);
+                            operatorId, Long.parseLong(bizId), approve, effectiveRemark, selfReviewConfirmed);
+                    case "INVENTORY_ADJUSTMENT", "INVENTORY_LOSS_ADJUSTMENT" ->
+                            inventoryAdjustmentService.review(
+                                    operatorId, bizId, approve, effectiveRemark, selfReviewConfirmed);
+                    case "WAREHOUSE_STOCKTAKE_DIFF" -> warehouseStocktakeService.reviewDiffApproval(
+                            operatorId, Long.parseLong(bizId), approve, effectiveRemark,
+                            selfReviewConfirmed);
                     case "WAREHOUSE_INBOUND" -> warehouseAdminService.reviewWarehouseInboundAdjustment(
-                            operatorId, bizId, approve, remark);
+                            operatorId, bizId, approve, effectiveRemark, selfReviewConfirmed);
                     default -> throw new ResponseStatusException(
                             HttpStatus.BAD_REQUEST, "该审批类型不支持批量审批，请到业务页处理");
                 }

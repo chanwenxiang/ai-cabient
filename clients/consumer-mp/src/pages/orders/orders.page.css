@@ -226,6 +226,20 @@
   text-align: center;
 }
 
+/* 左右留白放 wrapper，入口自身 width:100% 让触控热区横向可证（≥88rpx 短边） */
+.closed-disputes-wrap {
+  padding: 0 var(--page-gutter);
+}
+.closed-disputes-entry {
+  width: 100%;
+  margin: 0;
+  min-height: 88rpx;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .filter-block {
   width: 100%;
   max-width: 100%;

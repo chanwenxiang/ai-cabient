@@ -57,24 +57,31 @@
               <div class="item-title">{{ displayTaskTitle(task) }}</div>
               <div class="item-meta">
                 {{ task.nodeName }} · {{ formatDateTime(task.createdAt) }}
+                <template v-if="assigneeText(task)"> · {{ assigneeText(task) }}</template>
+                <template v-if="task.selfSubmitted"> · 本人提交</template>
               </div>
             </button>
             <!-- 无业务页权限时仍可在待办内办结（如财务批采购却进不了仓库页） -->
-            <div v-if="canInlineReview(task)" class="inbox-actions">
-              <el-button
-                size="small"
-                type="primary"
-                :loading="reviewingTaskId === task.taskId"
-                @click.stop="inlineReview(task, true)"
-                >通过</el-button
-              >
-              <el-button
-                size="small"
-                type="danger"
-                plain
-                :loading="reviewingTaskId === task.taskId"
-                @click.stop="inlineReview(task, false)"
-                >驳回</el-button
+            <div v-if="canInlineReview(task) || isSuperAdmin" class="inbox-actions">
+              <template v-if="canInlineReview(task)">
+                <el-button
+                  size="small"
+                  type="primary"
+                  :loading="reviewingTaskId === task.taskId"
+                  @click.stop="inlineReview(task, true)"
+                  >通过</el-button
+                >
+                <el-button
+                  size="small"
+                  type="danger"
+                  plain
+                  :loading="reviewingTaskId === task.taskId"
+                  @click.stop="inlineReview(task, false)"
+                  >驳回</el-button
+                >
+              </template>
+              <el-button v-if="isSuperAdmin" size="small" plain @click.stop="openReassign(task)"
+                >转派</el-button
               >
             </div>
           </li>
@@ -123,6 +130,12 @@
       />
     </div>
   </el-popover>
+  <ApprovalReassignDialog
+    v-model="reassignVisible"
+    :task-id="reassignTask?.taskId ?? null"
+    :task-title="reassignTask ? displayTaskTitle(reassignTask) : undefined"
+    @done="loadInbox"
+  />
 </template>
 
 <script setup lang="ts">
@@ -138,6 +151,13 @@ import { useAuthStore } from '@/stores/auth';
 import { errorMessage } from '@/utils/error-message';
 import { yuanText } from '@/utils/display';
 import { useNavAccess } from '@/composables/useNavAccess';
+import ApprovalReassignDialog from '@/components/ApprovalReassignDialog.vue';
+import {
+  approvalAssigneeText,
+  isSelfSubmitted,
+  isSuperAdminRoleNames,
+  selfReviewConfirmText
+} from '@/utils/approval-assignee';
 import {
   emitPurchaseOrderReviewed,
   onPurchaseOrderReviewed,
@@ -155,6 +175,12 @@ type ApprovalTask = {
   actionPath?: string;
   createdAt?: string;
   readAt?: string | null;
+  /** 当前节点处理人姓名（超管可见全部待办时据此区分归属） */
+  assigneeNames?: string[];
+  submitterId?: number | string;
+  assignedToMe?: boolean;
+  /** 本人提交、本人审批（自审须二次确认并留痕） */
+  selfSubmitted?: boolean;
 };
 
 type InboxMessage = {
@@ -184,6 +210,11 @@ type ApprovalHistoryItem = {
 };
 
 type InventoryAdjustmentRow = {
+  deviceId?: string | null;
+  warehouseId?: string | null;
+  binId?: number | null;
+  costCents?: number | null;
+  responsibleParty?: string | null;
   skuId: string;
   quantityBefore: number;
   countedQuantity: number;
@@ -263,6 +294,22 @@ let markReadInFlight = false;
 const visible = computed(
   () => auth.hasPerm('ops:approval:list') || auth.hasPerm('ops:replenishment:list')
 );
+
+const isSuperAdmin = computed(
+  () => auth.isSuperAdmin || isSuperAdminRoleNames(auth.profile?.roleNames)
+);
+const assigneeText = (task: ApprovalTask) =>
+  approvalAssigneeText(task.assigneeNames, task.assignedToMe);
+
+const reassignVisible = ref(false);
+const reassignTask = ref<ApprovalTask | null>(null);
+
+function openReassign(task: ApprovalTask) {
+  reassignTask.value = task;
+  // 先关 Popover 再开弹窗，避免弹窗被 Popover 焦点回收立刻关掉（同 inlineReview）
+  popoverVisible.value = false;
+  reassignVisible.value = true;
+}
 
 /**
  * 角标分开计（审查 §三.7）：红角标=未办结待审批（办结才降），灰蓝角标=未读消息（读完才降）。
@@ -365,7 +412,12 @@ function resolvePath(item: { actionPath?: string; bizType?: string; bizId?: stri
       ? `/merchant-onboarding?onboardingId=${encodeURIComponent(item.bizId)}`
       : '/merchant-onboarding';
   }
-  if (item.bizType === 'INVENTORY_ADJUSTMENT') return '/approvals';
+  if (
+    item.bizType === 'INVENTORY_ADJUSTMENT' ||
+    item.bizType === 'INVENTORY_LOSS_ADJUSTMENT' ||
+    item.bizType === 'WAREHOUSE_STOCKTAKE_DIFF'
+  )
+    return '/approvals';
   if (item.bizType === 'WAREHOUSE_INBOUND') return '/warehouse/stock';
   return '/replenishment?tab=requests';
 }
@@ -409,9 +461,13 @@ function historyChipClass(item: ApprovalHistoryItem): string {
  */
 function canInlineReview(task: ApprovalTask): boolean {
   if (!task.bizId) return false;
+  // 超管可见全部待办，但只能审批派给自己的；他人的走转派，不给注定 403 的按钮
+  if (task.assignedToMe === false) return false;
   if (
     task.bizType === 'PURCHASE_ORDER' ||
     task.bizType === 'INVENTORY_ADJUSTMENT' ||
+    task.bizType === 'INVENTORY_LOSS_ADJUSTMENT' ||
+    task.bizType === 'WAREHOUSE_STOCKTAKE_DIFF' ||
     task.bizType === 'WAREHOUSE_INBOUND'
   )
     return true;
@@ -447,10 +503,15 @@ function purchaseConfirmSubject(task: ApprovalTask): string {
 }
 
 async function inlineReview(task: ApprovalTask, approve: boolean) {
-  const isInventoryAdjustment = task.bizType === 'INVENTORY_ADJUSTMENT';
+  const isInventoryAdjustment =
+    task.bizType === 'INVENTORY_ADJUSTMENT' || task.bizType === 'INVENTORY_LOSS_ADJUSTMENT';
+  const isStocktakeDiff = task.bizType === 'WAREHOUSE_STOCKTAKE_DIFF';
   const isWarehouseInbound = task.bizType === 'WAREHOUSE_INBOUND';
   if (
-    (!isInventoryAdjustment && !isWarehouseInbound && task.bizType !== 'PURCHASE_ORDER') ||
+    (!isInventoryAdjustment &&
+      !isStocktakeDiff &&
+      !isWarehouseInbound &&
+      task.bizType !== 'PURCHASE_ORDER') ||
     !task.bizId
   )
     return;
@@ -473,9 +534,14 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
       );
       if (!rows?.length) throw new Error('明细为空');
       detailLines = rows.map((r) => {
+        const location = r.warehouseId
+          ? `仓库 ${r.warehouseId}${r.binId != null ? ` · 货位 ${r.binId}` : ''}`
+          : `设备 ${r.deviceId || '-'}`;
         const parts = [
-          `${r.skuId}：台账 ${r.quantityBefore} → 目标 ${r.countedQuantity}（+${r.delta}）`
+          `${location} · ${r.skuId}：台账 ${r.quantityBefore} → 目标 ${r.countedQuantity}（${r.delta > 0 ? '+' : ''}${r.delta}）`
         ];
+        if (r.costCents != null) parts.push(`单位成本 ${yuanText(r.costCents)}`);
+        if (r.responsibleParty) parts.push(`责任方：${r.responsibleParty}`);
         if (r.reason) parts.push(`原因：${r.reason}`);
         if (r.evidenceUrl) parts.push('凭证：有（见下方链接）');
         return parts.join('，');
@@ -483,6 +549,33 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
       evidenceUrls = rows
         .map((r) => r.evidenceUrl || '')
         .filter((u) => /^https?:\/\//.test(u) || u.startsWith('/'));
+    } else if (isStocktakeDiff) {
+      const detail = await api.request<{
+        stocktakeNo?: string;
+        warehouseId?: string;
+        warehouseName?: string;
+        status?: string;
+        lines?: {
+          skuId: string;
+          skuName?: string;
+          bookQty: number;
+          countedQty?: number | null;
+          diffQty: number;
+          diffReason?: string | null;
+        }[];
+      }>(AdminEndpoints.warehouseStocktake(task.bizId), 'GET');
+      if (!detail) throw new Error('明细为空');
+      detailLines.push(
+        `盘点单 ${detail.stocktakeNo || task.bizId} · 仓库 ${detail.warehouseName || detail.warehouseId || '-'} · 状态：${detail.status || '-'}`
+      );
+      const diffLines = (detail.lines || []).filter((l) => l.diffQty !== 0);
+      if (!diffLines.length) throw new Error('差异明细为空');
+      for (const l of diffLines) {
+        detailLines.push(
+          `${l.skuName || l.skuId}：账面 ${l.bookQty} → 实盘 ${l.countedQty ?? '-'}（${l.diffQty > 0 ? '+' : ''}${l.diffQty}）${l.diffReason ? `，原因：${l.diffReason}` : ''}`
+        );
+      }
+      detailLines.push('批准后由过账人再次执行「复盘调整」落库存，本次审批不直接改库存');
     } else if (isWarehouseInbound) {
       const detail = await api.request<WarehouseInboundDetail>(
         AdminEndpoints.warehouseInboundApprovalDetail(task.bizId),
@@ -539,11 +632,13 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
     ElMessage.error(errorMessage(e, '加载审批明细失败，已取消审批'));
     return;
   }
-  const subject = isInventoryAdjustment
-    ? `库存盘盈调整单 ${task.bizId}`
-    : isWarehouseInbound
-      ? sanitizeNotifyTitle(task.title || `仓库入库审批单 ${task.bizId}`)
-      : purchaseConfirmSubject(task);
+  const subject = isStocktakeDiff
+    ? `仓库盘点差异单 ${task.bizId}`
+    : isInventoryAdjustment
+      ? `${task.bizType === 'INVENTORY_LOSS_ADJUSTMENT' ? '库存盘亏报损单' : '库存盘盈调整单'} ${task.bizId}`
+      : isWarehouseInbound
+        ? sanitizeNotifyTitle(task.title || `仓库入库审批单 ${task.bizId}`)
+        : purchaseConfirmSubject(task);
   const confirmTitle = approve
     ? `确认通过 ${subject}（${task.nodeName || '当前节点'}）？`
     : `确认驳回 ${subject}？`;
@@ -574,6 +669,34 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
   } catch {
     return;
   }
+  // 自审二次确认：本人提交本人审批须明示留痕，确认后才带 selfReviewConfirmed=true
+  const selfReview = isSelfSubmitted(task, auth.userId);
+  let selfReviewReason = '';
+  if (selfReview) {
+    try {
+      const result = await ElMessageBox.prompt(
+        selfReviewConfirmText([subject], approve),
+        '自审确认',
+        {
+          type: 'warning',
+          appendTo: 'body',
+          confirmButtonText: '确认自审并继续',
+          cancelButtonText: '取消',
+          inputType: 'textarea',
+          inputValue: remark,
+          inputPlaceholder: '自审理由（必填，将记入审计）',
+          inputValidator: (value: string) =>
+            (value || '').trim() && (value || '').trim().length <= 500
+              ? true
+              : '自审理由必填且不超过 500 字'
+        }
+      );
+      selfReviewReason = (result.value || '').trim();
+    } catch {
+      return;
+    }
+  }
+  const selfReviewPayload = selfReview ? { selfReviewConfirmed: true, selfReviewReason } : {};
   reviewingTaskId.value = task.taskId;
   try {
     if (isInventoryAdjustment) {
@@ -582,7 +705,8 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
         'POST',
         {
           approve,
-          remark: remark || undefined
+          remark: remark || undefined,
+          ...selfReviewPayload
         }
       );
       const allApproved =
@@ -590,9 +714,21 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
       ElMessage.success(
         approve
           ? allApproved
-            ? '已通过，盘盈凭据已入可售库存'
+            ? task.bizType === 'INVENTORY_LOSS_ADJUSTMENT'
+              ? '已通过，报损已落账'
+              : '已通过，盘盈凭据已入可售库存'
             : '已通过当前节点，待后续审批'
           : '已驳回，库存未变化'
+      );
+    } else if (isStocktakeDiff) {
+      await api.request(AdminEndpoints.approvalsBatchReview, 'POST', {
+        approve,
+        remark: remark || undefined,
+        ...selfReviewPayload,
+        items: [{ bizType: task.bizType, bizId: task.bizId }]
+      });
+      ElMessage.success(
+        approve ? '已通过，请过账人再次执行「复盘调整」落库存' : '已驳回，库存未变化'
       );
     } else if (isWarehouseInbound) {
       const row = await api.request<{ status?: string }>(
@@ -600,7 +736,8 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
         'POST',
         {
           approve,
-          remark: remark || undefined
+          remark: remark || undefined,
+          ...selfReviewPayload
         }
       );
       ElMessage.success(
@@ -616,7 +753,8 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
         'POST',
         {
           approve,
-          remark: remark || undefined
+          remark: remark || undefined,
+          ...selfReviewPayload
         }
       );
       emitPurchaseOrderReviewed(updated || { purchaseOrderId: task.bizId });
@@ -624,7 +762,7 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
     }
     await loadInbox();
   } catch (e) {
-    if (isInventoryAdjustment || isWarehouseInbound) {
+    if (isInventoryAdjustment || isStocktakeDiff || isWarehouseInbound) {
       ElMessage.error(errorMessage(e, approve ? '审批失败' : '驳回失败'));
     } else {
       ElMessage.error(formatPurchaseReviewError(e));

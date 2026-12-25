@@ -10,7 +10,8 @@
     <el-menu-item
       v-else-if="node.path"
       :index="node.path"
-      :title="node.label"
+      :disabled="node.disabled"
+      :title="node.disabled ? `${node.label}：菜单已停用，请在菜单管理中恢复` : node.label"
       :aria-label="node.label"
     >
       <el-icon><component :is="node.icon" /></el-icon>

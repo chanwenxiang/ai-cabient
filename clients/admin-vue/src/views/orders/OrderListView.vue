@@ -155,6 +155,16 @@
                 :key="`${row.orderId}-${idx}`"
                 class="goods-cell"
               >
+                <!-- coverImageUrl 后端列表一直下发（第一条有图商品行），此前商品列只显文字 -->
+                <img
+                  v-if="row.coverImageUrl"
+                  :src="row.coverImageUrl"
+                  alt=""
+                  class="goods-thumb"
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                />
+                <div v-else class="goods-thumb goods-thumb--empty">无图</div>
                 <template v-if="disp.lines.length">
                   <div v-for="(g, i) in disp.lines" :key="`${row.orderId}-${i}`" class="goods-line">
                     <span class="goods-name">{{ g.title }}</span>
@@ -648,7 +658,11 @@
               label-class-name="col-money"
             >
               <template #default="{ row }"
-                >¥{{ money(row.unitPriceCents || 0) }}{{ row.unit ? `/${row.unit}` : '' }}
+                >{{
+                  row.unitPriceCents != null
+                    ? `¥${money(row.unitPriceCents)}${row.unit ? `/${row.unit}` : ''}`
+                    : '暂无'
+                }}
               </template>
             </el-table-column>
             <el-table-column
@@ -659,7 +673,11 @@
               label-class-name="col-money"
             >
               <template #default="{ row }">
-                ¥{{ money(row.lineAmountCents || row.amountCents || 0) }}
+                {{
+                  (row.lineAmountCents ?? row.amountCents) != null
+                    ? `¥${money(row.lineAmountCents ?? row.amountCents)}`
+                    : '暂无'
+                }}
               </template>
             </el-table-column>
           </el-table>
@@ -1881,6 +1899,20 @@ onActivated(() => {
 .goods-meta {
   font-size: var(--admin-font-size-sm);
   color: var(--el-text-color-secondary);
+}
+.goods-thumb {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--el-border-color-lighter);
+}
+.goods-thumb--empty {
+  display: grid;
+  place-items: center;
+  font-size: var(--admin-font-size-xs);
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-lighter);
 }
 .muted {
   color: var(--el-text-color-secondary);

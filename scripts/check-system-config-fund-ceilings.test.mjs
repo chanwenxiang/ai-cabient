@@ -69,7 +69,17 @@ const REAL_SRC = `
             java.util.Map.entry(COMPENSATION_DISPUTE_OVERDUE_COUPON_CENTS, 10_000_000L),
             java.util.Map.entry(COMPENSATION_APPROVAL_AUTO_MAX_CENTS, 10_000_000L),
             java.util.Map.entry(COMPENSATION_APPROVAL_SUPERVISOR_MAX_CENTS, 10_000_000L),
-            java.util.Map.entry(ACCOUNT_DELETE_NEWCOMER_COOLDOWN_DAYS, 3650L));
+            java.util.Map.entry(ACCOUNT_DELETE_NEWCOMER_COOLDOWN_DAYS, 3650L),
+            java.util.Map.entry(CS_MONEY_PLATFORM_EXEMPT_MAX_CENTS, 100_000L),
+            java.util.Map.entry(INVENTORY_LOSS_SINGLE_THRESHOLD_CENTS, 10_000_000L),
+            java.util.Map.entry(INVENTORY_LOSS_DAILY_THRESHOLD_CENTS, 10_000_000L),
+            java.util.Map.entry(INVENTORY_LOSS_STRICT_SINGLE_THRESHOLD_CENTS, 10_000_000L),
+            java.util.Map.entry(INVENTORY_LOSS_STRICT_DAILY_THRESHOLD_CENTS, 10_000_000L),
+            java.util.Map.entry(INVENTORY_GAIN_AUTO_APPROVE_MAX_CENTS, 1_000_000L),
+            java.util.Map.entry(INVENTORY_GAIN_AUTO_APPROVE_DAILY_MAX_CENTS, 10_000_000L),
+            java.util.Map.entry(WAREHOUSE_INBOUND_AUTO_APPROVE_MAX_CENTS, 1_000_000L),
+            java.util.Map.entry(WAREHOUSE_INBOUND_AUTO_APPROVE_DAILY_MAX_CENTS, 10_000_000L),
+            java.util.Map.entry(APPROVAL_SELF_APPROVE_MAX_CENTS, 10_000_000L));
 
     static final java.util.Map<String, Long> FUND_YUAN_KEYS = java.util.Map.of(
             PLATFORM_FUND_PLAN_BUFFER_YUAN, 10_000_000L,
@@ -186,12 +196,36 @@ check('删新增条目（客服单笔额度）⇒ 红', () => {
 
 check('塞判据外条目 ⇒ 红（未评审天花板不得入表）', () => {
   const bad = REAL_SRC.replace(
-    'java.util.Map.entry(ACCOUNT_DELETE_NEWCOMER_COOLDOWN_DAYS, 3650L));',
-    'java.util.Map.entry(ACCOUNT_DELETE_NEWCOMER_COOLDOWN_DAYS, 3650L),\n' +
+    'java.util.Map.entry(APPROVAL_SELF_APPROVE_MAX_CENTS, 10_000_000L));',
+    'java.util.Map.entry(APPROVAL_SELF_APPROVE_MAX_CENTS, 10_000_000L),\n' +
       '            java.util.Map.entry(UNREVIEWED_FUND_KEY, 999999999L));'
   );
   assert.ok(
     fundCeilingProblems(bad).some((p) => p.includes('判据外的键 UNREVIEWED_FUND_KEY')),
+    fundCeilingProblems(bad).join('|')
+  );
+});
+
+check('2026-12-25 新键：删平台担责免审上限条目 ⇒ 红', () => {
+  const bad = REAL_SRC.replace(
+    /^\s*java\.util\.Map\.entry\(CS_MONEY_PLATFORM_EXEMPT_MAX_CENTS.*\n/m,
+    ''
+  );
+  assert.ok(
+    fundCeilingProblems(bad).some((p) => p.includes('缺少键 CS_MONEY_PLATFORM_EXEMPT_MAX_CENTS')),
+    fundCeilingProblems(bad).join('|')
+  );
+});
+
+check('2026-12-25 新键：盘盈免审上限 1_000_000L 放大到 10_000_000L ⇒ 红', () => {
+  const bad = REAL_SRC.replace(
+    'java.util.Map.entry(INVENTORY_GAIN_AUTO_APPROVE_MAX_CENTS, 1_000_000L)',
+    'java.util.Map.entry(INVENTORY_GAIN_AUTO_APPROVE_MAX_CENTS, 10_000_000L)'
+  );
+  assert.ok(
+    fundCeilingProblems(bad).some((p) =>
+      p.includes('INVENTORY_GAIN_AUTO_APPROVE_MAX_CENTS 天花板不再是 1_000_000L')
+    ),
     fundCeilingProblems(bad).join('|')
   );
 });

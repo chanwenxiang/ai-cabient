@@ -363,7 +363,13 @@ public class OpsRbacService {
      * <p>🔴 删除与更新必须共用这一条判据——历史上只有删除挡了，编辑菜单里的状态单选能把它停用。
      */
     private static boolean isBuiltInPermission(String permCode) {
-        return "ops:admin".equals(permCode) || "ops".equals(permCode);
+        // 2026-12-25 太严放宽：RBAC/菜单管理入口恒可达——停用 ops:rbac:role/menu/assign
+        // 会让权限码从 findPermCodesByUserId 消失（status=ACTIVE 过滤），连恢复入口一起没了，
+        // 只能改库。故与 ops:admin 同级保护：不可停用、不可删除（存量已停用行由 V639 恢复）。
+        return "ops:admin".equals(permCode) || "ops".equals(permCode)
+                || "ops:rbac:role".equals(permCode)
+                || "ops:rbac:menu".equals(permCode)
+                || "ops:rbac:assign".equals(permCode);
     }
 
     private static String normalizeStatus(String status) {
@@ -662,6 +668,20 @@ public class OpsRbacService {
     }
 
     private void replaceUserRoles(Long actorUserId, Long userId, List<Long> roleIds) {
+        // 最后超管保护的并发面：两名超管同时互摘时各自的 operator 锁互不阻塞，
+        // 计数检查与摘除必须在同一把全局锁内串行，否则双双通过检查后 admin 持有者归零。
+        // 角色分配是低频操作，整段串行可接受；锁服务未注入（单测直调）时直跑。
+        if (distributedLockService == null) {
+            doReplaceUserRoles(actorUserId, userId, roleIds);
+            return;
+        }
+        runWithRoleKeyLock(ADMIN, () -> {
+            doReplaceUserRoles(actorUserId, userId, roleIds);
+            return null;
+        });
+    }
+
+    private void doReplaceUserRoles(Long actorUserId, Long userId, List<Long> roleIds) {
         // P1-36（2026-12-04）：目标保护——非超管不得变更超管的角色集合。
         // 此前只挡「授予 ADMIN」（下文的 assigningAdmin 判定），却没挡「摘掉目标超管」：
         // roleIds == null 的清空分支直接 deleteByIdUserId，任何有 ops:rbac:assign:role 的人
@@ -673,6 +693,7 @@ public class OpsRbacService {
                     "无权变更超级管理员的角色");
         }
         if (roleIds == null) {
+            requireNotLastAdminRemoval(userId, false);
             userRoleRepository.deleteByIdUserId(userId);
             auditService.appendLog(actorUserId, "OPS_USER_ROLE_ASSIGN", "USER", String.valueOf(userId),
                     "roles=(清空)");
@@ -692,6 +713,7 @@ public class OpsRbacService {
         if (assigningAdmin && !actorIsAdmin) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.CANNOT_ASSIGN_ADMIN_ROLE);
         }
+        requireNotLastAdminRemoval(userId, assigningAdmin);
         // CB-101：反方向同样要拦——已绑商户的账号不能直接授予超管，否则立刻变成
         // 「绑了但商户端进不去」的脏状态（读路径对 admin 一票否决），运营只能靠猜。
         if (assigningAdmin && !userMerchantRepository.findByIdUserId(userId).isEmpty()) {
@@ -726,6 +748,27 @@ public class OpsRbacService {
         }
         auditService.appendLog(actorUserId, "OPS_USER_ROLE_ASSIGN", "USER", String.valueOf(userId),
                 "roles=" + roleKeys);
+    }
+
+    /**
+     * 最后超管保护（2026-12-25 太严放宽配套）：摘除后 admin 持有者须 ≥1，否则 409。
+     * 此前超管可把自己/唯一另一超管摘掉，系统进入无人可管理权限状态只能改库。
+     * 持有者口径 = ACTIVE 账号 + ACTIVE admin 角色（findUserIdsByRoleKey），
+     * 已禁用账号不算可用超管。调用方须在 replaceUserRoles 的全局锁内（并发互摘串行）。
+     */
+    private void requireNotLastAdminRemoval(Long userId, boolean assigningAdmin) {
+        if (assigningAdmin || !userHasRoleKey(userId, ADMIN)) {
+            return;
+        }
+        List<Long> holders = permissionRepository == null
+                ? List.of()
+                : permissionRepository.findUserIdsByRoleKey(ADMIN);
+        long others = holders == null ? 0
+                : holders.stream().filter(id -> id != null && !id.equals(userId)).distinct().count();
+        if (others < 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "不能摘除最后一个超级管理员：摘除后将无人可管理权限，请先授予另一账号超级管理员角色");
+        }
     }
 
     private boolean userHasRoleKey(Long userId, String roleKey) {
@@ -917,7 +960,8 @@ public class OpsRbacService {
     @Transactional(readOnly = true)
     public Set<String> activeNavPermissions(Long operatorId) {
         permissionService.requireOperator(operatorId);
-        return permissionRepository.findByStatusOrderBySortOrderAsc(CabinetConstants.PROMOTION_STATUS_ACTIVE).stream()
+        java.util.LinkedHashSet<String> codes = permissionRepository
+                .findByStatusOrderBySortOrderAsc(CabinetConstants.PROMOTION_STATUS_ACTIVE).stream()
                 .filter(p -> {
                     String t = p.getPermType();
                     return "C".equals(t) || "M".equals(t);
@@ -925,6 +969,12 @@ public class OpsRbacService {
                 .map(OpsPermission::getPermCode)
                 .filter(code -> code != null && !code.isBlank())
                 .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+        // RBAC/菜单入口恒可达：即使存量行被停用（V639 恢复前/异常数据），导航也不藏恢复入口；
+        // 是否真能进入仍由前端 hasPerm + 后端接口权限码双重判定，这里只保证不被菜单停用误藏。
+        codes.add("ops:rbac:role");
+        codes.add("ops:rbac:menu");
+        codes.add("ops:rbac:assign");
+        return codes;
     }
 
     @Transactional(readOnly = true)

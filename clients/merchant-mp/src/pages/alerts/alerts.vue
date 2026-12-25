@@ -100,13 +100,18 @@
           @touchcancel="onTouchEnd(a)"
           @click="handleCardClick(a)"
         >
-          <text v-if="showTypeTag(a)" class="tag" :class="tagClass(a.type)">{{ a.typeLabel }}</text>
+          <view class="card-head">
+            <text v-if="showTypeTag(a)" class="tag" :class="tagClass(a.type)">{{
+              a.typeLabel
+            }}</text>
+            <text v-else class="card-head-spacer"></text>
+            <text v-if="a.updatedAt" class="card-time"
+              >更新 {{ formatDateTimeShort(a.updatedAt) }}</text
+            >
+          </view>
           <text class="title">{{ sanitizeNotifyTitle(a.title) }}</text>
           <text v-if="a.deviceId" class="meta">柜机 {{ deviceLabel(a.deviceId) }}</text>
           <text v-if="a.detail" class="meta">{{ sanitizeNotifyTitle(a.detail) }}</text>
-          <text v-if="a.updatedAt" class="meta time"
-            >更新 {{ formatDateTimeShort(a.updatedAt) }}</text
-          >
           <text v-if="a.dueAt" class="meta due" :class="{ overdue: isOverdue(a.dueAt) }">{{
             dueText(a.dueAt)
           }}</text>
@@ -389,7 +394,8 @@ function setAlertDeviceFilter(key: string) {
 
 function deviceLabel(deviceId?: string) {
   if (!deviceId) return '';
-  return deviceNames.value[deviceId] || deviceId;
+  // 映射不到柜名时明示为编号，不把编码冒充柜名（模板前缀为「柜机 」）
+  return deviceNames.value[deviceId] || `编号 ${deviceId}`;
 }
 
 function matchDeviceFilter(deviceId?: string) {
@@ -557,7 +563,7 @@ async function load() {
     ]);
     const nameMap: Record<string, string> = {};
     for (const d of deviceRows || []) {
-      if (d.deviceId) nameMap[d.deviceId] = d.deviceName || d.deviceId;
+      if (d.deviceId && d.deviceName) nameMap[d.deviceId] = d.deviceName;
     }
     // R11-M-N4：赋值必须在 seq 判定之后——旧响应晚到会把柜名映射回写旧值
     if (seq !== loadSeq) return;
@@ -942,8 +948,21 @@ useAutoRefresh({
 .meta.sev {
   color: var(--warning);
 }
-.meta.time {
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+.card-head-spacer {
+  flex: 1;
+}
+.card-time {
+  margin-left: auto;
   color: var(--text-subtle);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  pointer-events: none;
 }
 .action {
   color: var(--brand);

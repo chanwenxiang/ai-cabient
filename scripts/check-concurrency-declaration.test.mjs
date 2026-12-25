@@ -57,6 +57,20 @@ const WRITE_METHOD = `    public void updateStock(String deviceId) {
   check('显式锁=绿', r.problems.length === 0, r.problems.join('|'));
 }
 
+// 4b) 写方法用 with*Lock 同族包装（withDeviceLotLock 等）→ 绿（2026-12-25 补：原判据漏识）
+{
+  const content = `class X {\n    public void updateStock(String deviceId) {\n        inventoryLotService.withDeviceLotLock(deviceId, () -> {\n            inventoryMapper.save(lot);\n            return null;\n        });\n    }\n}`;
+  const r = judge([{ file: 'X.java', content, changedRanges: [{ start: 2, end: 7 }] }]);
+  check('withDeviceLotLock 显式锁=绿', r.problems.length === 0, r.problems.join('|'));
+}
+
+// 4c) 负向：withdrawLock( 这类小写续接不得被当锁证据（防正则放宽成误伤）
+{
+  const content = `class X {\n    public void updateStock(String deviceId) {\n        withdrawLock(1L);\n        inventoryMapper.save(lot);\n    }\n}`;
+  const r = judge([{ file: 'X.java', content, changedRanges: [{ start: 2, end: 5 }] }]);
+  check('withdrawLock 不算显式锁=红', r.problems.length === 1, r.problems.join('|'));
+}
+
 // 5) 写方法有乐观锁 version → 绿
 {
   const content = `class X {\n    public void updateStock(String deviceId) {\n        int version = entity.getVersion() + 1;\n        entity.setVersion(version);\n        int rows = inventoryMapper.updateById(entity);\n    }\n}`;

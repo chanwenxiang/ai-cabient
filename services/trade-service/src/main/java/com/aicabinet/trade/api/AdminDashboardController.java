@@ -8,6 +8,7 @@ import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.ApiRateLimitService;
 import com.aicabinet.trade.api.support.AdminDashboardControllerSupport;
 import com.aicabinet.trade.client.BarcodeLookupClient;
+import com.aicabinet.trade.api.dto.DisplayEnrichedDtos;
 import com.aicabinet.trade.dto.BarcodeLookupDto;
 import com.aicabinet.trade.service.AdminAuditService;
 import com.aicabinet.trade.service.AdminDashboardService;
@@ -40,6 +41,15 @@ public class AdminDashboardController {
     private final AdminDashboardControllerSupport support;
     private final BarcodeLookupClient barcodeLookupClient;
     private final AdminAuditService auditService;
+
+    /** 任务A统一展示回填（可选注入：不改构造器签名，手工构造的单测走占位名兜底）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.support.DisplayEnrichmentService displayEnrichmentService;
+
+    private com.aicabinet.trade.support.DisplayEnrichmentService display() {
+        return displayEnrichmentService != null ? displayEnrichmentService
+                : com.aicabinet.trade.support.DisplayEnrichmentService.fallback();
+    }
 
     public AdminDashboardController(AdminDashboardService adminService,
                                     AdminDashboardControllerSupport support,
@@ -298,7 +308,7 @@ public class AdminDashboardController {
     @RequiresPermissions("ops:session:list")
     @RateLimited(ApiRateLimitService.ACTION_SEARCH)
     @GetMapping("/sessions")
-    public ApiResponse<PageResult<AdminSessionDto>> sessions(
+    public ApiResponse<PageResult<DisplayEnrichedDtos.SessionEnriched>> sessions(
             HttpServletRequest request,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size,
@@ -317,10 +327,10 @@ public class AdminDashboardController {
         if (kind != null && !kind.isBlank() && normalizedKind == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未知会话类型：" + kind);
         }
-        return ApiResponse.ok(adminService.listSessions(
+        return ApiResponse.ok(display().enrichSessions(adminService.listSessions(
                 operatorId(request), new OpsSessionOrderQueryService.SessionListQuery(
                         page, size, deviceId, state, sessionId, userId, from, to, q,
-                        stuckOnly, stuckMinutes, normalizedKind)));
+                        stuckOnly, stuckMinutes, normalizedKind))));
     }
 
     @RequiresPermissions(value = {"ops:session:export", "ops:session:list"},
@@ -354,17 +364,17 @@ public class AdminDashboardController {
 
     @RequiresPermissions("ops:session:cancel")
     @PostMapping("/sessions/{sessionId}/cancel")
-    public ApiResponse<AdminSessionDto> cancelSession(
+    public ApiResponse<DisplayEnrichedDtos.SessionEnriched> cancelSession(
             HttpServletRequest request,
             @PathVariable("sessionId") String sessionId) {
-        return ApiResponse.ok(adminService.cancelSession(operatorId(request), sessionId));
+        return ApiResponse.ok(display().enrichSession(adminService.cancelSession(operatorId(request), sessionId)));
     }
 
     @RequiresPermissions("ops:order:list")
     @RateLimited(ApiRateLimitService.ACTION_SEARCH)
     @JsonView(OrderViews.Admin.class)
     @GetMapping("/orders")
-    public ApiResponse<PageResult<OrderReadModel>> orders(
+    public ApiResponse<PageResult<DisplayEnrichedDtos.OrderEnriched>> orders(
             HttpServletRequest request,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size,
@@ -380,11 +390,11 @@ public class AdminDashboardController {
             @RequestParam(name = "to", required = false) Instant to,
             @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "excludeZero", required = false) Boolean excludeZero) {
-        return ApiResponse.ok(adminService.listOrders(
+        return ApiResponse.ok(display().enrichOrders(adminService.listOrders(
                 operatorId(request), new OpsSessionOrderQueryService.OrderListQuery(
                         page, size, deviceId, status, Boolean.TRUE.equals(overdue),
                         orderId, userId, sessionId, payTradeNo, payChannel, from, to, q,
-                        Boolean.TRUE.equals(excludeZero))));
+                        Boolean.TRUE.equals(excludeZero)))));
     }
 
     @RequiresPermissions(value = {"ops:order:export", "ops:order:list"},
@@ -419,10 +429,10 @@ public class AdminDashboardController {
     @RequiresPermissions("ops:order:list")
     @JsonView(OrderViews.Admin.class)
     @GetMapping("/orders/{orderId}")
-    public ApiResponse<OrderReadModel> orderDetail(
+    public ApiResponse<DisplayEnrichedDtos.OrderEnriched> orderDetail(
             HttpServletRequest request,
             @PathVariable("orderId") String orderId) {
-        return ApiResponse.ok(adminService.getOrder(operatorId(request), orderId));
+        return ApiResponse.ok(display().enrichOrder(adminService.getOrder(operatorId(request), orderId)));
     }
 
     @RequiresPermissions("ops:user:list")
@@ -461,23 +471,23 @@ public class AdminDashboardController {
 
     @RequiresPermissions("ops:recharge:list")
     @GetMapping("/recharges")
-    public ApiResponse<PageResult<RechargeOrderDto>> recharges(
+    public ApiResponse<PageResult<DisplayEnrichedDtos.UserEnriched<RechargeOrderDto>>> recharges(
             HttpServletRequest request,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size,
             @RequestParam(name = "status", required = false) String status,
             @RequestParam(name = "userId", required = false) Long userId) {
-        return ApiResponse.ok(adminService.listRecharges(operatorId(request), page, size, status, userId));
+        return ApiResponse.ok(display().enrichRecharges(adminService.listRecharges(operatorId(request), page, size, status, userId)));
     }
 
     @RequiresPermissions("ops:recharge:edit")
     @PostMapping("/recharge/{orderId}/refund")
-    public ApiResponse<RechargeOrderDto> refundRecharge(
+    public ApiResponse<DisplayEnrichedDtos.UserEnriched<RechargeOrderDto>> refundRecharge(
             HttpServletRequest request,
             @PathVariable("orderId") String orderId,
             @RequestBody(required = false) RechargeRefundRequest body) {
         String reason = body != null ? body.reason() : null;
-        return ApiResponse.ok(adminService.refundRecharge(operatorId(request), orderId, reason));
+        return ApiResponse.ok(display().enrichRecharge(adminService.refundRecharge(operatorId(request), orderId, reason)));
     }
 
     @RequiresPermissions("ops:order:refund")
@@ -510,10 +520,10 @@ public class AdminDashboardController {
             logical = RequiresPermissions.Logical.OR)
     @JsonView(OrderViews.Admin.class)
     @PostMapping("/orders/{orderId}/collect")
-    public ApiResponse<OrderReadModel> collectUnpaidOrder(
+    public ApiResponse<DisplayEnrichedDtos.OrderEnriched> collectUnpaidOrder(
             HttpServletRequest request,
             @PathVariable("orderId") String orderId) {
-        return ApiResponse.ok(support.unpaidOrderService().collect(operatorId(request), orderId));
+        return ApiResponse.ok(display().enrichOrder(support.unpaidOrderService().collect(operatorId(request), orderId)));
     }
 
     @RequiresPermissions(value = {"ops:sku:list", "ops:replenishment:list", "ops:warehouse:list"}, logical = RequiresPermissions.Logical.OR)

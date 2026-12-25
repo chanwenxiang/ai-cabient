@@ -119,6 +119,17 @@
               <text class="card-status" :class="item.status">{{ statusText(item.status) }}</text>
             </view>
             <view class="card-main">
+              <!-- 列表封面图：后端 OrderReadModel.coverImageUrl 一直下发，此前列表未展示 -->
+              <image
+                v-if="coverImageUrl(item)"
+                class="card-cover"
+                :src="thumbUrl(coverImageUrl(item), 200)"
+                mode="aspectFill"
+                lazy-load
+              />
+              <view v-else class="card-cover card-cover--fallback" aria-hidden="true">
+                <text class="card-cover-text">{{ lineSummaryText(item).slice(0, 1) }}</text>
+              </view>
               <view class="card-copy">
                 <text class="card-goods">{{ lineSummaryText(item) }}</text>
                 <!-- 信息密度（MA-511 ③）：零散的状态行并成两条行内片段，信息一条不减，
@@ -186,7 +197,7 @@ import {
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import { isOrderTerminal, useAutoRefresh } from '@/composables/use-auto-refresh';
 import type { OpenApiOrderReadModelMerchant } from '@aicabinet/shared-types';
-import { cleanLineSummary } from '@aicabinet/shared-uni/product-image';
+import { cleanLineSummary, thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { clearFilterMemory, readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
 
@@ -384,6 +395,11 @@ function resetFilters() {
   showZeroOrders.value = false;
   clearFilterMemory(ORDERS_FILTER_KEY);
   load();
+}
+
+/** 封面图字段后端已下发；生成类型若滞后也不让 type-check 红，缺失走首字兜底。 */
+function coverImageUrl(item: OpenApiOrderReadModelMerchant): string {
+  return String((item as { coverImageUrl?: string | null }).coverImageUrl || '');
 }
 
 function lineSummaryText(item: OpenApiOrderReadModelMerchant) {
@@ -863,6 +879,23 @@ function onDetail(item: OpenApiOrderReadModelMerchant) {
   align-items: center;
   gap: 20rpx;
   margin-top: 12rpx;
+}
+.card-cover {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 12rpx;
+  flex-shrink: 0;
+  background: var(--brand-mist);
+}
+.card-cover--fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.card-cover-text {
+  font-size: 36rpx;
+  font-weight: 600;
+  color: var(--text-subtle);
 }
 .card-copy {
   flex: 1;

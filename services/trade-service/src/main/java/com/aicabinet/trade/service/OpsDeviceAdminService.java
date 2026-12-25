@@ -23,6 +23,7 @@ import com.aicabinet.trade.mapper.MerchantMapper;
 import com.aicabinet.trade.mapper.ReplenishmentTaskMapper;
 import com.aicabinet.trade.mapper.ShoppingSessionMapper;
 import com.aicabinet.trade.mapper.WarehouseMapper;
+import com.aicabinet.trade.support.AlertContactSupport;
 import com.aicabinet.trade.support.ApiMessages;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.springframework.data.domain.PageRequest;
@@ -512,6 +513,8 @@ public class OpsDeviceAdminService {
 
     @Transactional
     public AdminDeviceDto updateDevice(Long operatorId, String deviceId, UpdateDeviceRequest request) {
+        // CONCURRENCY: 设备主数据（低频运营单点写）整行 save 末写生效；资金相关的 refundPolicy/
+        // homeWarehouse/scene 清理走条件 lambdaUpdate(...eq(deviceId))；本批仅增告警联系人字段。
         permissionService.requirePermission(operatorId, "ops:device:edit");
         DeviceInfo device = deviceRepository.findById(deviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.DEVICE_NOT_FOUND));
@@ -555,6 +558,18 @@ public class OpsDeviceAdminService {
                     .set(DeviceInfo::getSceneType, null)
                     .set(DeviceInfo::getUpdatedAt, now));
             device.setSceneType(null);
+            device.setUpdatedAt(now);
+        }
+        // 告警联系人清除同理：save(updateById) 跳 null，空串清列必须 wrapper 显式写 null，
+        // 否则库里旧值还在、刷新即「复活」（商户 PATCH 同款缺陷）
+        boolean clearAlertName = request.alertContactName() != null && device.getAlertContactName() == null;
+        boolean clearAlertPhone = request.alertContactPhone() != null && device.getAlertContactPhone() == null;
+        if (clearAlertName || clearAlertPhone) {
+            deviceRepository.update(null, Wrappers.<DeviceInfo>lambdaUpdate()
+                    .eq(DeviceInfo::getDeviceId, deviceId)
+                    .set(clearAlertName, DeviceInfo::getAlertContactName, null)
+                    .set(clearAlertPhone, DeviceInfo::getAlertContactPhone, null)
+                    .set(DeviceInfo::getUpdatedAt, now));
             device.setUpdatedAt(now);
         }
         auditService.appendLog(operatorId, "DEVICE_UPDATE", "DEVICE", deviceId,
@@ -652,6 +667,14 @@ public class OpsDeviceAdminService {
         if (request.address() != null) {
             device.setAddress(trimToNull(request.address()));
         }
+        // 柜级告警联系人：null=不改；空串=清除（清除走 updateDevice 里 wrapper 写 null）；
+        // 非空电话须过格式校验（与商户 PATCH 同口径）
+        if (request.alertContactName() != null) {
+            device.setAlertContactName(AlertContactSupport.normalizeName(request.alertContactName()));
+        }
+        if (request.alertContactPhone() != null) {
+            device.setAlertContactPhone(AlertContactSupport.normalizePhone(request.alertContactPhone()));
+        }
     }
 
     @Transactional(readOnly = true)
@@ -704,10 +727,9 @@ public class OpsDeviceAdminService {
         if (active != null) {
             return active;
         }
-        return sessionRepository.findByDeviceIdOrderByCreatedAtDesc(deviceId, PageRequest.of(0, 1))
-                .stream()
-                .findFirst()
-                .orElse(null);
+        var latest = sessionRepository
+                .findByDeviceIdOrderByCreatedAtDesc(deviceId, PageRequest.of(0, 1));
+        return latest == null ? null : latest.stream().findFirst().orElse(null);
     }
 
     private AdminDeviceDto toDeviceDto(DeviceInfo d, ShoppingSession active, boolean replenishmentInProgress) {
@@ -765,7 +787,9 @@ public class OpsDeviceAdminService {
                 d.getSignalStrength(),
                 d.getHomeWarehouseId(),
                 jiangyiSn,
-                ConsumerPreauthService.normalizeTier(d.getPreauthTier())
+                ConsumerPreauthService.normalizeTier(d.getPreauthTier()),
+                d.getAlertContactName(),
+                d.getAlertContactPhone()
         );
     }
 

@@ -5,8 +5,15 @@ import {
   canSubmitSatellitePurchase,
   defaultSatelliteReceiveBatch,
   defaultSatelliteReceiveExpiry,
-  lastPurchaseUnitCostCents,
+  isSuspectSingleUnitPurchaseCost,
   parsePurchaseQtyInput,
+  purchaseCatalogPriceLabel,
+  purchaseLineAmountCents,
+  purchaseLineTotalUnits,
+  purchaseLineAmountText,
+  purchaseOrderTotalCents,
+  purchaseOrderTotalText,
+  purchaseSelectedTotalCents,
   satellitePurchaseStatusLabel,
   satellitePurchaseSubmitHint,
   satelliteReceiveHint
@@ -80,30 +87,79 @@ describe('purchase-display', () => {
     expect(parsePurchaseQtyInput('2', { min: 3, max: 10 })).toBe(3);
   });
 
-  it('B8 上次价同供应商优先、最新单为准、驳回单不算', () => {
-    const orders = [
-      {
-        purchaseOrderId: 9,
-        supplierId: 'SUP-2',
-        status: 'RECEIVED',
-        lines: [{ skuId: 'SKU-A', unitCostCents: 999 }]
-      },
-      {
-        purchaseOrderId: 8,
-        supplierId: 'SUP-1',
-        status: 'RECEIVED',
-        lines: [{ skuId: 'SKU-A', unitCostCents: 320 }]
-      },
-      {
-        purchaseOrderId: 10,
-        supplierId: 'SUP-1',
-        status: 'REJECTED',
-        lines: [{ skuId: 'SKU-A', unitCostCents: 111 }]
-      }
+  it('目录采购价标签：每件价（折合单罐价）· 售价，整数分转元', () => {
+    expect(
+      purchaseCatalogPriceLabel({
+        catalogUnitCostCents: 3600,
+        basePriceCents: 300,
+        unit: '罐',
+        packQty: 24
+      })
+    ).toBe('每件采购价¥36.00（折合¥1.50/罐） · 售价¥3.00/罐');
+    // 折合价四舍五入到分展示：1000/24=41.67 分 → ¥0.42
+    expect(
+      purchaseCatalogPriceLabel({ catalogUnitCostCents: 1000, basePriceCents: 300, packQty: 24 })
+    ).toBe('每件采购价¥10.00（折合¥0.42/罐） · 售价¥3.00/罐');
+    // 无件装省略折合段；无售价省略售价段；单位随目录 unit
+    expect(
+      purchaseCatalogPriceLabel({
+        catalogUnitCostCents: 250,
+        basePriceCents: 400,
+        unit: '瓶',
+        packQty: 1
+      })
+    ).toBe('每件采购价¥2.50 · 售价¥4.00/瓶');
+    expect(purchaseCatalogPriceLabel({ catalogUnitCostCents: 3600, packQty: 24 })).toBe(
+      '每件采购价¥36.00（折合¥1.50/罐）'
+    );
+  });
+
+  it('疑似按单罐录入：packQty>1 且每件采购价<=单罐售价（含等号）', () => {
+    const base = { basePriceCents: 300, unit: '罐', packQty: 24 };
+    expect(isSuspectSingleUnitPurchaseCost({ ...base, catalogUnitCostCents: 300 })).toBe(true);
+    expect(isSuspectSingleUnitPurchaseCost({ ...base, catalogUnitCostCents: 250 })).toBe(true);
+    expect(isSuspectSingleUnitPurchaseCost({ ...base, catalogUnitCostCents: 301 })).toBe(false);
+    expect(isSuspectSingleUnitPurchaseCost({ ...base, catalogUnitCostCents: 3600 })).toBe(false);
+    // 无件装不判定；无售价不误报
+    expect(
+      isSuspectSingleUnitPurchaseCost({
+        catalogUnitCostCents: 250,
+        basePriceCents: 300,
+        packQty: 1
+      })
+    ).toBe(false);
+    expect(isSuspectSingleUnitPurchaseCost({ catalogUnitCostCents: 250, packQty: 24 })).toBe(false);
+  });
+
+  it('申请合计只按目录采购价（整数分），不带入上次价', () => {
+    expect(
+      purchaseSelectedTotalCents([
+        { catalogUnitCostCents: 3600, packQty: 24, selected: true, qty: 2 },
+        { catalogUnitCostCents: 1200, packQty: 12, selected: true, qty: 3 },
+        { catalogUnitCostCents: 9999, packQty: 1, selected: false, qty: 5 },
+        { catalogUnitCostCents: 9999, packQty: 1, selected: true, qty: 0 }
+      ])
+    ).toBe(3600 * 2 + 1200 * 3);
+  });
+
+  it('单据行金额/总额/总瓶数：件数×每件单价、件数×件装数，退货不冲减总额', () => {
+    const lines = [
+      { orderedQty: 2, unitCostCents: 3600, packQty: 24, returnedQty: 1 },
+      { orderedQty: 3, unitCostCents: 1200, packQty: 12 },
+      { orderedQty: 1, packQty: 1 }
     ];
-    expect(lastPurchaseUnitCostCents(orders, 'SKU-A', 'SUP-1')).toBe(320);
-    expect(lastPurchaseUnitCostCents(orders, 'SKU-A', 'SUP-3')).toBe(999);
-    expect(lastPurchaseUnitCostCents(orders, 'SKU-B', 'SUP-1')).toBeNull();
+    expect(purchaseLineAmountCents(lines[0])).toBe(7200);
+    expect(purchaseLineTotalUnits(lines[0])).toBe(48);
+    expect(purchaseLineTotalUnits(lines[2])).toBe(1);
+    expect(purchaseOrderTotalCents(lines)).toBe(7200 + 3600);
+    expect(purchaseOrderTotalCents([])).toBe(0);
+    expect(purchaseOrderTotalCents(undefined)).toBe(0);
+    // 单价缺失不假 0：行金额/合计显「暂无/未填全」
+    expect(purchaseLineAmountText({ orderedQty: 2 })).toBe('暂无');
+    expect(purchaseOrderTotalText([])).toBe('暂无');
+    expect(
+      purchaseOrderTotalText([{ orderedQty: 2, unitCostCents: 3600 }, { orderedQty: 1 }])
+    ).toBe('¥72.00（单价未填全）');
   });
 
   it('defaults batch to yyyymmdd and expiry about 90 days out', () => {

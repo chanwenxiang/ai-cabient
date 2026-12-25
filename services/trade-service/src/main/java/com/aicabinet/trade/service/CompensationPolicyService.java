@@ -15,8 +15,9 @@ import org.springframework.stereotype.Service;
  *   <li>过期品：退一赔 N（expiredItemMultiplier，默认 3），赔付部分上限
  *       expiredItemCompensationCapCents；</li>
  *   <li>争议超 disputeOverdueHours（默认 72h）未结：补偿券 disputeOverdueCouponCents；</li>
- *   <li>审批分级：≤approvalAutoMaxCents 客服自批，≤approvalSupervisorMaxCents 主管批，
- *       超出经理/财务批。</li>
+ *   <li>审批分级（V637 三级压两级，与客服动钱单笔额度对齐）：
+ *       ≤approvalAutoMaxCents（默认 ¥100）客服自批，超出主管/经理批（SUPERVISOR）。
+ *       approvalSupervisorMaxCents 键保留作 DTO/存量配置兼容，不再切分第三级。</li>
  * </ul>
  * 配置值非法（≤0 的上限型键）回落默认值，fail-safe 不放大赔付。
  */
@@ -47,9 +48,12 @@ public class CompensationPolicyService {
     public static final int DEFAULT_EXPIRED_CAP_CENTS = 100_000;
     public static final int DEFAULT_DISPUTE_OVERDUE_HOURS = 72;
     public static final int DEFAULT_DISPUTE_OVERDUE_COUPON_CENTS = 500;
-    public static final int DEFAULT_APPROVAL_AUTO_MAX_CENTS = 2_000;
+    /** 客服自批上限默认 10000 分 = ¥100，与 cs.money 单笔免审批额度对齐（V637 由 ¥20 放宽）。 */
+    public static final int DEFAULT_APPROVAL_AUTO_MAX_CENTS = 10_000;
+    /** 存量兼容默认值；两级分级后不再据此切出 MANAGER 级。 */
     public static final int DEFAULT_APPROVAL_SUPERVISOR_MAX_CENTS = 20_000;
 
+    /** 两级：AUTO 客服自批 / SUPERVISOR 主管（经理/财务同级）。MANAGER 仅保留枚举兼容存量调用方，试算不再返回。 */
     public enum ApprovalTier { AUTO, SUPERVISOR, MANAGER }
 
     /** 试算结果：退款分 + 赔付/补偿券分 + 合计 + 审批分级（按合计判定）。 */
@@ -104,13 +108,9 @@ public class CompensationPolicyService {
     }
 
     private static ApprovalTier approvalTier(long totalCents, CompensationPolicyDto p) {
-        if (totalCents <= p.approvalAutoMaxCents()) {
-            return ApprovalTier.AUTO;
-        }
-        if (totalCents <= p.approvalSupervisorMaxCents()) {
-            return ApprovalTier.SUPERVISOR;
-        }
-        return ApprovalTier.MANAGER;
+        // 两级：自批上限内 AUTO，超出统一 SUPERVISOR（主管/经理/财务同级审批）
+        return totalCents <= p.approvalAutoMaxCents()
+                ? ApprovalTier.AUTO : ApprovalTier.SUPERVISOR;
     }
 
     private int positive(String key, int fallback) {

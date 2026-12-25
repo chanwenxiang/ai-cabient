@@ -42,6 +42,9 @@ public class WarehouseInboundAdjustment {
     /** 入库内容摘要。 */
     private String summary;
 
+    /** V637 入库总成本快照（分，Σ 单位成本×数量；成本未知为 null，不参与小额免审）。 */
+    private Long totalCostCents;
+
     /** PENDING / APPROVED / REJECTED */
     private String status;
 

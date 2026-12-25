@@ -9,6 +9,8 @@ import com.aicabinet.trade.config.WeChatMiniAppProperties;
 import com.aicabinet.trade.config.WeChatPayProperties;
 import com.aicabinet.trade.config.WeChatWebProperties;
 import com.aicabinet.trade.domain.SystemConfig;
+import com.aicabinet.trade.domain.SystemConfigChangeRequest;
+import com.aicabinet.trade.mapper.SystemConfigChangeRequestMapper;
 import com.aicabinet.trade.domain.SystemConfigHistory;
 import com.aicabinet.trade.mapper.SystemConfigHistoryMapper;
 import com.aicabinet.trade.mapper.SystemConfigMapper;
@@ -32,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -464,6 +467,96 @@ class SystemConfigFundKeyGuardTest {
         service.delete(SystemConfigService.RECHARGE_BONUS_PERCENT, 9L, true);
         verify(repository).deleteById(SystemConfigService.RECHARGE_BONUS_PERCENT);
         verify(historyRepository).save(any(SystemConfigHistory.class));
+    }
+
+    @Test
+    void upsert_v637ThresholdKeys_zeroAndAboveCeilingRejected() {
+        for (String key : java.util.List.of(
+                SystemConfigService.CS_MONEY_PLATFORM_EXEMPT_MAX_CENTS,
+                SystemConfigService.INVENTORY_LOSS_SINGLE_THRESHOLD_CENTS,
+                SystemConfigService.INVENTORY_LOSS_DAILY_THRESHOLD_CENTS,
+                SystemConfigService.INVENTORY_LOSS_STRICT_SINGLE_THRESHOLD_CENTS,
+                SystemConfigService.INVENTORY_LOSS_STRICT_DAILY_THRESHOLD_CENTS,
+                SystemConfigService.INVENTORY_GAIN_AUTO_APPROVE_MAX_CENTS,
+                SystemConfigService.INVENTORY_GAIN_AUTO_APPROVE_DAILY_MAX_CENTS,
+                SystemConfigService.WAREHOUSE_INBOUND_AUTO_APPROVE_MAX_CENTS,
+                SystemConfigService.WAREHOUSE_INBOUND_AUTO_APPROVE_DAILY_MAX_CENTS,
+                SystemConfigService.APPROVAL_SELF_APPROVE_MAX_CENTS)) {
+            assertThrows(ResponseStatusException.class,
+                    () -> service.upsert(key, "0", "d", 9L), key);
+        }
+        assertThrows(ResponseStatusException.class, () -> service.upsert(
+                SystemConfigService.CS_MONEY_PLATFORM_EXEMPT_MAX_CENTS, "100001", "d", 9L));
+        assertThrows(ResponseStatusException.class, () -> service.upsert(
+                SystemConfigService.INVENTORY_GAIN_AUTO_APPROVE_MAX_CENTS, "1000001", "d", 9L));
+        assertThrows(ResponseStatusException.class, () -> service.upsert(
+                SystemConfigService.APPROVAL_SELF_APPROVE_MAX_CENTS, "10000001", "d", 9L));
+        verify(repository, never()).save(any());
+        // 天花板内合法值可写（证明已注册且非一律拒绝）
+        service.upsert(SystemConfigService.INVENTORY_LOSS_SINGLE_THRESHOLD_CENTS, "50000", "d", 9L);
+        verify(repository).save(any(SystemConfig.class));
+    }
+
+    @Test
+    void upsert_superAdminPhoneKey_registered() {
+        service.upsert(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE, "13800000000", "d", 9L);
+        verify(repository).save(any(SystemConfig.class));
+    }
+
+    private SystemConfigChangeRequest breakGlassRequest(java.time.Instant createdAt) {
+        SystemConfigChangeRequest req = new SystemConfigChangeRequest();
+        req.setRequestId(5L);
+        req.setConfigKey(SystemConfigService.INVENTORY_LOSS_SINGLE_THRESHOLD_CENTS);
+        req.setAction("UPSERT");
+        req.setOldValue("50000");
+        req.setNewValue("60000");
+        req.setRequesterId(8L);
+        req.setStatus("BREAK_GLASS_PENDING");
+        req.setCreatedAt(createdAt);
+        req.setEffectiveAt(createdAt.plus(java.time.Duration.ofHours(1)));
+        return req;
+    }
+
+    @Test
+    void createChangeRequest_dedupHitBreakGlass_wordingNotDualReview() {
+        SystemConfigChangeRequestMapper changeRequests =
+                org.mockito.Mockito.mock(SystemConfigChangeRequestMapper.class);
+        service.setChangeRequestRepository(changeRequests);
+        when(changeRequests.findPendingByKeyAction(
+                SystemConfigService.INVENTORY_LOSS_SINGLE_THRESHOLD_CENTS, "UPSERT"))
+                .thenReturn(Optional.of(breakGlassRequest(java.time.Instant.now())));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.createChangeRequest(
+                        SystemConfigService.INVENTORY_LOSS_SINGLE_THRESHOLD_CENTS, "UPSERT",
+                        "50000", "70000", "d", "r", 9L));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(String.valueOf(ex.getReason()).contains("破窗待生效"), ex.getReason());
+        assertTrue(!String.valueOf(ex.getReason()).contains("另一管理员"), ex.getReason());
+    }
+
+    @Test
+    void createChangeRequest_expiredBreakGlass_expiresBreakGlassPending() {
+        SystemConfigChangeRequestMapper changeRequests =
+                org.mockito.Mockito.mock(SystemConfigChangeRequestMapper.class);
+        service.setChangeRequestRepository(changeRequests);
+        when(changeRequests.findPendingByKeyAction(
+                SystemConfigService.INVENTORY_LOSS_SINGLE_THRESHOLD_CENTS, "UPSERT"))
+                .thenReturn(Optional.of(breakGlassRequest(
+                        java.time.Instant.now().minus(java.time.Duration.ofHours(73)))));
+        when(changeRequests.insert(any(SystemConfigChangeRequest.class))).thenAnswer(inv -> {
+            inv.<SystemConfigChangeRequest>getArgument(0).setRequestId(99L);
+            return 1;
+        });
+
+        long id = service.createChangeRequest(
+                SystemConfigService.INVENTORY_LOSS_SINGLE_THRESHOLD_CENTS, "UPSERT",
+                "50000", "70000", "d", "r", 9L);
+
+        assertEquals(99L, id);
+        verify(changeRequests).expireBreakGlassPending(eq(5L), any(java.time.Instant.class));
+        verify(changeRequests, never()).expirePending(anyLong(), any(java.time.Instant.class));
     }
 
     @Test

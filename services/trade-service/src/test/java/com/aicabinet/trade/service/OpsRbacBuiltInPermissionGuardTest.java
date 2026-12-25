@@ -110,6 +110,17 @@ class OpsRbacBuiltInPermissionGuardTest {
         verify(permissionRepository).save(any());
     }
 
+    /** RBAC/菜单入口恒可达：ops:rbac:role/menu/assign 不可停用（停用连恢复入口一起没）。 */
+    @Test
+    void rbacEntryPermissions_cannotBeDisabledViaUpdate() {
+        for (String code : java.util.List.of("ops:rbac:role", "ops:rbac:menu", "ops:rbac:assign")) {
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                    () -> invoke(code, "INACTIVE"), code);
+            assertTrue(ex.getStatusCode().is4xxClientError(), code + " 必须是 4xx");
+        }
+        verify(permissionRepository, never()).save(any());
+    }
+
     /** 自检：普通权限照旧可停用（保护不能误伤日常运维）。 */
     @Test
     void normalPermission_canBeDisabled() {

@@ -35,6 +35,9 @@
           <text class="meta"
             >毛额 {{ money(s.grossCents) }} · 平台 {{ money(s.platformCents) }}</text
           >
+          <text v-if="splitSettleMeta(s, formatTime)" class="meta">
+            {{ splitSettleMeta(s, formatTime) }}
+          </text>
           <text v-if="s.wechatOutOrderNo" class="meta">外部单 {{ s.wechatOutOrderNo }}</text>
           <text v-if="s.failureReason" class="fail">失败原因：{{ s.failureReason }}</text>
         </view>
@@ -62,6 +65,7 @@ import {
 } from '@aicabinet/shared-uni/format';
 import type { RevenueSplit } from '@aicabinet/shared-types';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { splitSettleMeta } from '@/utils/list-meta-display';
 
 /** M-P2-6：分页尺寸；与订单列表同量级，禁止一次拉 100。 */
 const PAGE_SIZE = 20;
@@ -147,11 +151,12 @@ function retryLoad() {
   void load(true);
 }
 
-function money(cents = 0) {
+function money(cents?: number | null) {
   return fmtMoney(cents);
 }
 
-function formatTime(t?: string) {
+// 与 list-meta-display.TimeFormatter 同签名（iso?: string | null）：splitSettleMeta 会把可空时间透传进来
+function formatTime(t?: string | null) {
   return formatDateTimeMinute(t, '暂无');
 }
 

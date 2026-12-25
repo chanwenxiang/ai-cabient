@@ -47,15 +47,16 @@ public class SystemConfigService {
     public static final String MERCHANT_SERVICE_PHONE = "merchant.service_phone";
     public static final String OPS_SUPPORT_EMAIL = "ops.support_email";
     public static final String SETTLEMENT_MIN_CONFIDENCE = "settlement.min_confidence";
-    /** 识别异常熔断：单笔目录价合计上限（分），默认 10000=¥100，超限进争议先不扣（2026-12-24 拍板）。 */
+    /** 识别异常熔断：单笔目录价合计上限（分），默认 20000=¥200，超限进争议先不扣（2026-12-25 放宽，V638）。 */
     public static final String SETTLEMENT_ANOMALY_MAX_AMOUNT_CENTS = "settlement.anomaly.max_amount_cents";
-    /** 识别异常熔断：单次总件数上限，默认 10，超限进争议先不扣。 */
+    /** 识别异常熔断：单次总件数上限，默认 20，超限进争议先不扣（2026-12-25 放宽，V638）。 */
     public static final String SETTLEMENT_ANOMALY_MAX_ITEMS = "settlement.anomaly.max_items";
     public static final String DISPUTE_AUTO_OPEN = "dispute.auto_open";
     public static final String REFUND_DEFAULT_POLICY = "refund.default_policy";
     public static final String REFUND_SELF_MAX_HOURS = "refund.self.max_hours";
-    /** 单笔自助退款上限（分）；默认 ¥5000。DC-6：上限型键不允许 0=不限制（同 {@link #RECHARGE_MAX_CENTS}）。 */
+    /** 单笔自助退款上限（分）；默认 5000=¥50（2026-12-25 拍板维持，读取侧回落值与 V635 种子一致）。DC-6：上限型键不允许 0=不限制（同 {@link #RECHARGE_MAX_CENTS}）。 */
     public static final String REFUND_SELF_MAX_CENTS = "refund.self.max_cents";
+    /** 每日自助退款次数上限；默认 3 次（2026-12-25 拍板维持，读取侧回落值与 V635 种子一致），0/负数回落默认。 */
     public static final String REFUND_SELF_MAX_DAILY = "refund.self.max_daily";
     /** 自助退款风控窗口（天），默认 30。 */
     public static final String REFUND_SELF_RISK_WINDOW_DAYS = "refund.self.risk_window_days";
@@ -239,10 +240,13 @@ public class SystemConfigService {
             "merchant.slow_mover.cover_days_threshold";
     /** 旧统一 SLA 小时数：V625 起仅作未知优先级兜底，现行分档 P0 4h/P1 24h/P2 48h/P3 72h。 */
     public static final String DISPUTE_SLA_HOURS = "dispute.sla.hours";
-    /** V625 客服动钱单笔免审批额度（分，默认 5000=¥50）。 */
+    /** 客服动钱单笔免审批额度（分，默认 10000=¥100，V637 放宽）。 */
     public static final String CS_MONEY_SINGLE_LIMIT_CENTS = "cs.money.single_limit_cents";
-    /** V625 客服动钱单日累计免审批额度（分，默认 50000=¥500，Asia/Shanghai 自然日）。 */
+    /** 客服动钱单日累计免审批额度（分，默认 100000=¥1000，Asia/Shanghai 自然日，V637 放宽）。 */
     public static final String CS_MONEY_DAILY_LIMIT_CENTS = "cs.money.daily_limit_cents";
+    /** V637 客服动钱平台担责小额免审上限（分，默认 3000=¥30；免审记台账，单笔/日额度仍约束）。 */
+    public static final String CS_MONEY_PLATFORM_EXEMPT_MAX_CENTS =
+            "cs.money.platform_exempt_max_cents";
     /** V625 坏柜嫌疑阈值：同柜 7 天争议单数（默认 5）。 */
     public static final String CS_BAD_CABINET_DISPUTE_THRESHOLD_7D = "cs.bad_cabinet.dispute_threshold_7d";
     /** V625 争议 RESOLVED 超 N 天自动 CLOSED（默认 7，使录像可删）。 */
@@ -251,7 +255,7 @@ public class SystemConfigService {
     public static final String DISPUTE_APPEAL_WINDOW_DAYS = "dispute.appeal.window_days";
     /** 申诉结案后可重开一次的窗口（天），默认 7。 */
     public static final String DISPUTE_APPEAL_REOPEN_DAYS = "dispute.appeal.reopen_days";
-    /** 未结争议会话达到该笔数禁止开门，默认 2；0=关闭该闸。 */
+    /** 未结争议会话达到该笔数禁止开门，默认 3（2026-12-25 放宽，V638）；0=关闭该闸。 */
     public static final String DISPUTE_OPEN_BLOCK_THRESHOLD = "dispute.open_block_threshold";
     public static final String DISPUTE_AUTO_WAIVE_ENABLED = "dispute.auto_waive.enabled";
     public static final String DISPUTE_AUTO_WAIVE_HOURS = "dispute.auto_waive.hours";
@@ -275,6 +279,8 @@ public class SystemConfigService {
     public static final String OPS_ALERT_ESCALATION_TYPES = "ops.alert.escalation_types";
     /** 值班表 JSON（见 {@link OnCallRoster}）；留空 ⇒ 无值班人 ⇒ 不升级（fail-closed）。 */
     public static final String OPS_ALERT_ONCALL_ROSTER = "ops.alert.oncall_roster";
+    /** V637 P0 告警回落超管手机号：值班表为空/无人当班时打此号，留空不升级（列表脱敏）。 */
+    public static final String OPS_ALERT_SUPER_ADMIN_PHONE = "ops.alert.super_admin_phone";
     /** 升级链（CB-102 起只剩电话一级）：电话外呼网关 Webhook（留空则跳过升级）。 */
     public static final String OPS_ALERT_ESCALATION_PHONE_WEBHOOK = "ops.alert.escalation_phone_webhook";
     public static final String OPS_SCAN_DOOR_OPEN_MINUTES = "ops.scan.door_open_minutes";
@@ -313,6 +319,35 @@ public class SystemConfigService {
             "compensation.approval.auto_max_cents";
     public static final String COMPENSATION_APPROVAL_SUPERVISOR_MAX_CENTS =
             "compensation.approval.supervisor_max_cents";
+    // V637 库存/仓库阈值键：键常量单源在此注册（删行可重建、入危险族校验+复核+天花板），
+    // InventoryAdjustmentService.KEY_* / WarehouseInboundApprovalService.KEY_* 须与此同值。
+    /** 盘亏放宽档单笔审批阈值（分，默认 50000=¥500）。 */
+    public static final String INVENTORY_LOSS_SINGLE_THRESHOLD_CENTS =
+            "inventory.loss.single_threshold_cents";
+    /** 盘亏放宽档单日累计审批阈值（分，默认 200000=¥2000）。 */
+    public static final String INVENTORY_LOSS_DAILY_THRESHOLD_CENTS =
+            "inventory.loss.daily_threshold_cents";
+    /** 盘亏严档单笔审批阈值（分，默认 20000=¥200，THEFT/OTHER/无批次证据过期）。 */
+    public static final String INVENTORY_LOSS_STRICT_SINGLE_THRESHOLD_CENTS =
+            "inventory.loss.strict_single_threshold_cents";
+    /** 盘亏严档单日累计审批阈值（分，默认 50000=¥500）。 */
+    public static final String INVENTORY_LOSS_STRICT_DAILY_THRESHOLD_CENTS =
+            "inventory.loss.strict_daily_threshold_cents";
+    /** 盘盈小额免审单笔总成本上限（分，默认 20000=¥200）。 */
+    public static final String INVENTORY_GAIN_AUTO_APPROVE_MAX_CENTS =
+            "inventory.gain.auto_approve_max_cents";
+    /** 盘盈免审单日累计上限（分，默认 50000=¥500，防拆单）。 */
+    public static final String INVENTORY_GAIN_AUTO_APPROVE_DAILY_MAX_CENTS =
+            "inventory.gain.auto_approve_daily_max_cents";
+    /** 仓库入库小额免审单笔总成本上限（分，默认 20000=¥200）。 */
+    public static final String WAREHOUSE_INBOUND_AUTO_APPROVE_MAX_CENTS =
+            "warehouse.inbound.auto_approve_max_cents";
+    /** 仓库入库免审单日累计上限（分，默认 50000=¥500，防拆单）。 */
+    public static final String WAREHOUSE_INBOUND_AUTO_APPROVE_DAILY_MAX_CENTS =
+            "warehouse.inbound.auto_approve_daily_max_cents";
+    /** V636 单人模式自批上限（分，默认 500000=¥5000；提现/余额退款类适用）。 */
+    public static final String APPROVAL_SELF_APPROVE_MAX_CENTS =
+            "approval.self_approve.max_cents";
     /** 运营后台品牌标题（登录页主标题 / 浏览器标题前缀）。 */
     public static final String OPS_BRAND_TITLE = "ops.brand.title";
     /** 运营后台副标题（登录页副文案）。 */
@@ -668,6 +703,15 @@ public class SystemConfigService {
             MERCHANT_INCIDENT_SMS_MAX_PER_INCIDENT, MERCHANT_SLOW_MOVER_COVER_DAYS,
             // 落码自审 B3 补漏：客服动钱免审批额度——调大即单人可动大额，必须校验+双人复核。
             CS_MONEY_SINGLE_LIMIT_CENTS, CS_MONEY_DAILY_LIMIT_CENTS,
+            CS_MONEY_PLATFORM_EXEMPT_MAX_CENTS,
+            // V637/V636 阈值键：调大即免审/自批敞口放大，必须校验+双人复核+天花板。
+            INVENTORY_LOSS_SINGLE_THRESHOLD_CENTS, INVENTORY_LOSS_DAILY_THRESHOLD_CENTS,
+            INVENTORY_LOSS_STRICT_SINGLE_THRESHOLD_CENTS,
+            INVENTORY_LOSS_STRICT_DAILY_THRESHOLD_CENTS,
+            INVENTORY_GAIN_AUTO_APPROVE_MAX_CENTS, INVENTORY_GAIN_AUTO_APPROVE_DAILY_MAX_CENTS,
+            WAREHOUSE_INBOUND_AUTO_APPROVE_MAX_CENTS,
+            WAREHOUSE_INBOUND_AUTO_APPROVE_DAILY_MAX_CENTS,
+            APPROVAL_SELF_APPROVE_MAX_CENTS,
             // 自助退款多维闸（单笔上限/风险比例已在族内）：时限/日次数/风控窗口与次数同族。
             REFUND_SELF_MAX_HOURS, REFUND_SELF_MAX_DAILY,
             REFUND_SELF_RISK_WINDOW_DAYS, REFUND_SELF_RISK_MAX_COUNT,
@@ -699,7 +743,16 @@ public class SystemConfigService {
             COMPENSATION_MISCHARGE_COUPON_CENTS, COMPENSATION_EXPIRED_ITEM_MULTIPLIER,
             COMPENSATION_EXPIRED_ITEM_CAP_CENTS, COMPENSATION_DISPUTE_OVERDUE_HOURS,
             COMPENSATION_DISPUTE_OVERDUE_COUPON_CENTS, COMPENSATION_APPROVAL_AUTO_MAX_CENTS,
-            COMPENSATION_APPROVAL_SUPERVISOR_MAX_CENTS);
+            COMPENSATION_APPROVAL_SUPERVISOR_MAX_CENTS,
+            // V637/V636：读侧 ≤0 一律回落默认（写 0 以为关闭其实没关），写侧拒绝。
+            CS_MONEY_PLATFORM_EXEMPT_MAX_CENTS,
+            INVENTORY_LOSS_SINGLE_THRESHOLD_CENTS, INVENTORY_LOSS_DAILY_THRESHOLD_CENTS,
+            INVENTORY_LOSS_STRICT_SINGLE_THRESHOLD_CENTS,
+            INVENTORY_LOSS_STRICT_DAILY_THRESHOLD_CENTS,
+            INVENTORY_GAIN_AUTO_APPROVE_MAX_CENTS, INVENTORY_GAIN_AUTO_APPROVE_DAILY_MAX_CENTS,
+            WAREHOUSE_INBOUND_AUTO_APPROVE_MAX_CENTS,
+            WAREHOUSE_INBOUND_AUTO_APPROVE_DAILY_MAX_CENTS,
+            APPROVAL_SELF_APPROVE_MAX_CENTS);
 
     /**
      * S12 扩面（2026-11-14 拍板，docs/PENDING_DECISIONS_R23_2026-11-14.md ⑧）：资金键<b>天花板</b>——
@@ -764,7 +817,18 @@ public class SystemConfigService {
             java.util.Map.entry(COMPENSATION_DISPUTE_OVERDUE_COUPON_CENTS, 10_000_000L),
             java.util.Map.entry(COMPENSATION_APPROVAL_AUTO_MAX_CENTS, 10_000_000L),
             java.util.Map.entry(COMPENSATION_APPROVAL_SUPERVISOR_MAX_CENTS, 10_000_000L),
-            java.util.Map.entry(ACCOUNT_DELETE_NEWCOMER_COOLDOWN_DAYS, 3650L));
+            java.util.Map.entry(ACCOUNT_DELETE_NEWCOMER_COOLDOWN_DAYS, 3650L),
+            // V637/V636 天花板（防手填多一个 0 放大免审/自批敞口；宽松上限，超限改代码评审）：
+            java.util.Map.entry(CS_MONEY_PLATFORM_EXEMPT_MAX_CENTS, 100_000L),
+            java.util.Map.entry(INVENTORY_LOSS_SINGLE_THRESHOLD_CENTS, 10_000_000L),
+            java.util.Map.entry(INVENTORY_LOSS_DAILY_THRESHOLD_CENTS, 10_000_000L),
+            java.util.Map.entry(INVENTORY_LOSS_STRICT_SINGLE_THRESHOLD_CENTS, 10_000_000L),
+            java.util.Map.entry(INVENTORY_LOSS_STRICT_DAILY_THRESHOLD_CENTS, 10_000_000L),
+            java.util.Map.entry(INVENTORY_GAIN_AUTO_APPROVE_MAX_CENTS, 1_000_000L),
+            java.util.Map.entry(INVENTORY_GAIN_AUTO_APPROVE_DAILY_MAX_CENTS, 10_000_000L),
+            java.util.Map.entry(WAREHOUSE_INBOUND_AUTO_APPROVE_MAX_CENTS, 1_000_000L),
+            java.util.Map.entry(WAREHOUSE_INBOUND_AUTO_APPROVE_DAILY_MAX_CENTS, 10_000_000L),
+            java.util.Map.entry(APPROVAL_SELF_APPROVE_MAX_CENTS, 10_000_000L));
 
     /**
      * MA-179：元单位资金键（元字符串，可带 ≤2 位小数）——不能进 {@link #FUND_GUARDED_KEYS}
@@ -1478,20 +1542,33 @@ public class SystemConfigService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public long createChangeRequest(String key, String action, String oldValue, String newValue,
                                     String description, String reason, Long requesterId) {
-        // 去重（落码自审 B 路 P1）：同键同动作至多一张 PENDING 单（DB 部分唯一索引兜底）。
-        // 同申请人同旧/新值的重复提交幂等返回已有单号；意图不同则 409 指向已有单，
-        // 须先审结/驳回，禁止多张待审单互相覆盖生效顺序。超期单先置 EXPIRED 再建新单。
+        // 去重（落码自审 B 路 P1）：同键同动作至多一张未审结单（PENDING 或
+        // BREAK_GLASS_PENDING，DB 部分唯一索引兜底）。同申请人同旧/新值的重复提交
+        // 幂等返回已有单号；意图不同则 409 指向已有单（破窗单须等生效/撤回/过期，
+        // 普通单须先审结/驳回），禁止多张待审单互相覆盖生效顺序。超期单先置 EXPIRED。
         Instant now = Instant.now();
         java.util.Optional<SystemConfigChangeRequest> pending =
                 changeRequestRepository.findPendingByKeyAction(key, action);
         if (pending.isPresent()) {
             SystemConfigChangeRequest existingReq = pending.get();
+            boolean breakGlassPending = "BREAK_GLASS_PENDING".equals(existingReq.getStatus());
             if (isChangeRequestExpired(existingReq, now)) {
-                changeRequestRepository.expirePending(existingReq.getRequestId(), now);
+                if (breakGlassPending) {
+                    changeRequestRepository.expireBreakGlassPending(
+                            existingReq.getRequestId(), now);
+                } else {
+                    changeRequestRepository.expirePending(existingReq.getRequestId(), now);
+                }
             } else if (java.util.Objects.equals(existingReq.getRequesterId(), requesterId)
                     && java.util.Objects.equals(existingReq.getOldValue(), oldValue)
                     && java.util.Objects.equals(existingReq.getNewValue(), newValue)) {
                 return existingReq.getRequestId();
+            } else if (breakGlassPending) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "危险配置 " + key + " 已有破窗待生效单（requestId="
+                                + existingReq.getRequestId() + "，预计 "
+                                + existingReq.getEffectiveAt()
+                                + " 生效），须等其生效、由申请人撤回或过期后才能提交新的变更");
             } else {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "危险配置 " + key + " 已有待复核单（requestId=" + existingReq.getRequestId()
@@ -1514,9 +1591,9 @@ public class SystemConfigService {
         try {
             changeRequestRepository.insert(req);
         } catch (org.springframework.dao.DuplicateKeyException ex) {
-            // 并发提交撞部分唯一索引：已有 PENDING 单在先，本次拒绝（不覆盖其意图）。
+            // 并发提交撞部分唯一索引：已有未审结单（待复核或破窗待生效）在先，本次拒绝。
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "危险配置 " + key + " 已有待复核单，须先审结后才能提交新的变更");
+                    "危险配置 " + key + " 已有待复核或破窗待生效单，须先审结/生效/撤回后才能提交新的变更");
         }
         auditService.appendLog(requesterId, "CONFIG_CHANGE_REQUEST", CONFIG_AUDIT_TARGET_TYPE, key,
                 "危险配置变更待复核 requestId=" + req.getRequestId()

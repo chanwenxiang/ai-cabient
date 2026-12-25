@@ -72,8 +72,10 @@ public class DeviceCommandController {
                         "msgContent", String.valueOf(request.volume())))) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "音量大小指令下发失败");
         }
-        log.info("jiangyi sound dispatched deviceId={} identifier={} switchOn={} volume={}",
-                deviceId, identifier, request.switchOn(), request.volume());
+        // volumeFrame 显式标注：静音时音量帧按固件语义跳过，日志/审计不能让人误以为两帧都发了。
+        log.info("jiangyi sound dispatched deviceId={} identifier={} switchOn={} volume={} volumeFrame={}",
+                deviceId, identifier, request.switchOn(), request.volume(),
+                muted ? "skipped-muted" : (request.volume() != null ? "sent" : "none"));
     }
 
     /** 实时拉取设备信息（signalStrength），回执走 HTTP §4.2.15 getDeviceSimInfo。 */

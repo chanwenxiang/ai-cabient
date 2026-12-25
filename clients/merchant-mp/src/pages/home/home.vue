@@ -315,7 +315,9 @@
             >全部</view
           >
         </view>
-        <text v-if="preferredId" class="pref-tip">常驻柜 {{ preferredId }} 优先置顶</text>
+        <text v-if="preferredId" class="pref-tip"
+          >常驻柜 {{ deviceLabel(preferredId) }} 优先置顶</text
+        >
         <!-- 仅首次进入显示加载；之后切回工作台保留上次列表/空态，避免「任务加载中」闪一下 -->
         <view v-if="taskPreviewLoading && !taskPreviewBooted" class="empty-inline">{{
           loadingLabel('任务')
@@ -380,7 +382,9 @@
           <text class="todo-dot" />
           <view class="todo-copy">
             <text class="todo-title">{{ sanitizeNotifyTitle(item.title) }}</text>
-            <text v-if="item.deviceId" class="todo-detail">柜机 {{ item.deviceId }}</text>
+            <text v-if="item.deviceId" class="todo-detail"
+              >柜机 {{ deviceLabel(item.deviceId) }}</text
+            >
             <text v-if="item.detail" class="todo-detail">{{
               sanitizeNotifyTitle(item.detail)
             }}</text>

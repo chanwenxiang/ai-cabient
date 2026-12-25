@@ -106,7 +106,7 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
     void cacheHit_heartbeatDownlinkAndAckSkipTradeDeviceLookup() throws Exception {
         DeviceWebSocketHandler handler = handler(64, 5_000L);
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
         clearInvocations(tradeInternalClient);
 
         heartbeat(handler, session);
@@ -307,7 +307,7 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
     void pongDroppedWhenQueueFull_withoutClosingSession() throws Exception {
         DeviceWebSocketHandler handler = handler(1, 5_000L);
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         doAnswer(invocation -> {
@@ -342,7 +342,7 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
     void downlinkOrderIsFifoPerSession() throws Exception {
         DeviceWebSocketHandler handler = handler(64, 5_000L);
         WebSocketSession session = onlineSession();
-        handler.afterConnectionEstablished(session);
+        connectAndDrainDoorQuery(handler, session);
 
         assertTrue(handler.sendOpenDoor(IDENTIFIER, "SESS-1"));
         assertTrue(handler.sendOpenStockDoor(IDENTIFIER, "STK-1"));
@@ -362,4 +362,15 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
                 .toList();
         assertEquals(List.of("openDoor", "sendOpenStockDoor", "updateModel"), types);
     }
+
+    /**
+     * 2026-12-25：建连会自动下发一帧门磁查询（getDoorState，可丢弃下行）。
+     * 排空该帧并清调用记录，让业务用例的 sendMessage 计数/载荷断言仍只针对被测指令。
+     */
+    private void connectAndDrainDoorQuery(DeviceWebSocketHandler h, WebSocketSession s) throws Exception {
+        h.afterConnectionEstablished(s);
+        verify(s, timeout(1000)).sendMessage(any());
+        org.mockito.Mockito.clearInvocations(s);
+    }
+
 }

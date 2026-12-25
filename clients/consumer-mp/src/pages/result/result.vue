@@ -74,6 +74,13 @@
         <text class="section-title">商品明细</text>
         <view v-if="order.lines?.length">
           <view v-for="(line, i) in order.lines" :key="i" class="line">
+            <image
+              v-if="line.imageUrl"
+              class="line-thumb"
+              :src="absoluteImageUrl(line.imageUrl)"
+              mode="aspectFill"
+              aria-hidden="true"
+            />
             <view class="line-main">
               <text class="line-name"
                 >{{ line.skuName || '商品' }} × {{ line.quantity
@@ -124,6 +131,14 @@
         <view v-if="order.deviceId || order.deviceName" class="info-row">
           <text class="info-label">柜机</text>
           <text class="info-value">{{ order.deviceName || order.deviceId }}</text>
+        </view>
+        <view v-if="order.merchantName" class="info-row">
+          <text class="info-label">商户</text>
+          <text class="info-value">{{ order.merchantName }}</text>
+        </view>
+        <view v-if="order.createdAt" class="info-row">
+          <text class="info-label">下单时间</text>
+          <text class="info-value">{{ formatPayTime(order.createdAt) }}</text>
         </view>
         <!-- 后端 OrderReadModel 字段是 paidAt；payTime 为旧字段名兜底（与 order-detail 一致） -->
         <view v-if="order.paidAt || order.payTime" class="info-row">
@@ -1214,6 +1229,12 @@ function goHelp() {
   gap: var(--gap-sm);
   padding: 18rpx 0;
   border-bottom: 1px solid var(--color-border-subtle);
+}
+.line-thumb {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 12rpx;
+  flex-shrink: 0;
 }
 .line-main {
   flex: 1;

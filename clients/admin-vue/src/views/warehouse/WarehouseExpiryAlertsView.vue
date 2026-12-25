@@ -224,7 +224,9 @@ function onDaysChange() {
           <span>{{ row.skuId }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="batchNo" label="批次" min-width="140" />
+      <el-table-column prop="batchNo" label="批次" min-width="140">
+        <template #default="{ row }">{{ row.batchNo || '无批次号' }}</template>
+      </el-table-column>
       <!-- 🔴 中心对齐必须配 `class-name`（门禁 check:admin-table-align 的「裸 center」规则） -->
       <el-table-column
         prop="expiryDate"
@@ -233,7 +235,9 @@ function onDaysChange() {
         align="center"
         class-name="col-text"
         label-class-name="col-text"
-      />
+      >
+        <template #default="{ row }">{{ row.expiryDate || '未登记到期日' }}</template>
+      </el-table-column>
       <el-table-column
         prop="daysRemaining"
         label="剩余"

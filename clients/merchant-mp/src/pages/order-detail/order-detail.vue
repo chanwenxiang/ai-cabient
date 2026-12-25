@@ -106,6 +106,10 @@
             ><text class="lbl">创建时间</text
             ><text class="val">{{ formatTime(order.createdAt) }}</text></view
           >
+          <view v-if="order.paidAt" class="info-row"
+            ><text class="lbl">支付时间</text
+            ><text class="val">{{ formatTime(order.paidAt) }}</text></view
+          >
           <view
             v-if="
               order.refundedAt ||
@@ -195,6 +199,8 @@ type OrderDetail = {
   refundedCents?: number;
   lines?: OrderLine[];
   createdAt?: string;
+  /** 支付完成时间：OrderReadModel Merchant 视图一直下发，此前详情未展示 */
+  paidAt?: string;
   splitStatus?: string;
 };
 

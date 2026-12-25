@@ -46,7 +46,8 @@ class CompensationPolicyServiceTest {
 
         var capped = service.quoteExpiredItem(1_000_000);
         assertEquals(100_000, capped.compensationCents());
-        assertEquals(CompensationPolicyService.ApprovalTier.MANAGER, capped.approvalTier());
+        // 两级分级：超出自批上限统一 SUPERVISOR，不再有 MANAGER 级
+        assertEquals(CompensationPolicyService.ApprovalTier.SUPERVISOR, capped.approvalTier());
     }
 
     @Test
@@ -59,9 +60,10 @@ class CompensationPolicyServiceTest {
 
     @Test
     void approvalTier_boundaries() {
-        assertEquals(CompensationPolicyService.ApprovalTier.AUTO, service.approvalTier(2000));
-        assertEquals(CompensationPolicyService.ApprovalTier.SUPERVISOR, service.approvalTier(2001));
+        // 自批上限 ¥100 与客服动钱单笔额度对齐；超出统一主管/经理批（两级）
+        assertEquals(CompensationPolicyService.ApprovalTier.AUTO, service.approvalTier(10_000));
+        assertEquals(CompensationPolicyService.ApprovalTier.SUPERVISOR, service.approvalTier(10_001));
         assertEquals(CompensationPolicyService.ApprovalTier.SUPERVISOR, service.approvalTier(20_000));
-        assertEquals(CompensationPolicyService.ApprovalTier.MANAGER, service.approvalTier(20_001));
+        assertEquals(CompensationPolicyService.ApprovalTier.SUPERVISOR, service.approvalTier(1_000_000));
     }
 }

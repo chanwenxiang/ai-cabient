@@ -30,8 +30,26 @@ public record InventoryAdjustmentDto(
         /** V617 C9 盘盈实际到期日期；null=未录入，禁止伪造新鲜效期。 */
         LocalDate expiryDate,
         /** V617 C9 效期核实放行时刻。 */
-        Instant expiryVerifiedAt
+        Instant expiryVerifiedAt,
+        /** V637 仓库侧报损单的仓库ID（与 deviceId 恰好一边非空；设备侧为 null）。 */
+        String warehouseId,
+        /** V637 仓库侧报损单货位ID（可空）。 */
+        Long binId
 ) {
+    /** 兼容 V637 前构造（无 warehouseId/binId，设备侧单）。 */
+    public InventoryAdjustmentDto(Long adjustmentId, String docNo, String deviceId, String skuId,
+                                  int quantityBefore, int countedQuantity, int delta, String source,
+                                  String status, String reason, String evidenceUrl, Integer costCents,
+                                  String batchNo, Long submitterId, Long approverId,
+                                  String approvalRemark, Instant createdAt, Instant finishedAt,
+                                  String responsibleParty, LocalDate productionDate,
+                                  LocalDate expiryDate, Instant expiryVerifiedAt) {
+        this(adjustmentId, docNo, deviceId, skuId, quantityBefore, countedQuantity, delta, source,
+                status, reason, evidenceUrl, costCents, batchNo, submitterId, approverId,
+                approvalRemark, createdAt, finishedAt, responsibleParty, productionDate,
+                expiryDate, expiryVerifiedAt, null, null);
+    }
+
     /** 兼容旧构造（盘盈路径/存量调用方）。 */
     public InventoryAdjustmentDto(Long adjustmentId, String docNo, String deviceId, String skuId,
                                   int quantityBefore, int countedQuantity, int delta, String source,
@@ -40,7 +58,7 @@ public record InventoryAdjustmentDto(
                                   String approvalRemark, Instant createdAt, Instant finishedAt) {
         this(adjustmentId, docNo, deviceId, skuId, quantityBefore, countedQuantity, delta, source,
                 status, reason, evidenceUrl, costCents, batchNo, submitterId, approverId,
-                approvalRemark, createdAt, finishedAt, null, null, null, null);
+                approvalRemark, createdAt, finishedAt, null, null, null, null, null, null);
     }
 
     public InventoryAdjustmentDto(Long adjustmentId, String docNo, String deviceId, String skuId,
@@ -51,6 +69,7 @@ public record InventoryAdjustmentDto(
                                   String responsibleParty) {
         this(adjustmentId, docNo, deviceId, skuId, quantityBefore, countedQuantity, delta, source,
                 status, reason, evidenceUrl, costCents, batchNo, submitterId, approverId,
-                approvalRemark, createdAt, finishedAt, responsibleParty, null, null, null);
+                approvalRemark, createdAt, finishedAt, responsibleParty, null, null, null,
+                null, null);
     }
 }

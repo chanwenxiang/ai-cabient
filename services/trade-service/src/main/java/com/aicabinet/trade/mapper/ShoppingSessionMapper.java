@@ -28,6 +28,47 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
                 .set(ShoppingSession::getFailReason, null));
     }
 
+    /**
+     * 预授权终态吸收守卫（2026-12-25 实锤：真实消费 ¥1 后 ¥0.10 预授权长期 FROZEN）。
+     *
+     * <p>根因链：capture/release 在 {@code ConsumerPreauthService} 内 reload 出另一副本写
+     * CAPTURED/RELEASED 并 save，hold 表与账户冻结都已终结；但结算编排
+     * （SettlementOrderFinalizeService）手里仍是开门时的旧副本（FROZEN），其后
+     * {@code setOrderId + save(session)} 是整行 updateById，把终态盖回 FROZEN 且再无人翻转。
+     * 这是 AP-02（冻结被旧副本盖回 NONE）的镜像，单靠同步调用方实体救不了第三份副本。
+     *
+     * <p>守卫口径：库里已是终态（CAPTURED/RELEASED）而待写实体不是终态 ⇒ 保留库里终态
+     * （含金额）并同步回实体，其余字段照常整行更新。终态→终态、NONE→FROZEN（冻结）、
+     * FROZEN→终态（核销/释放）与 FROZEN→NONE（clearSessionPreauth）均不拦。
+     * 与 {@link BaseTradeMapper#save} 同为一次 selectById + 一次写，无新增查询。
+     */
+    @Override
+    default ShoppingSession save(ShoppingSession entity) {
+        if (entity == null || entity.getSessionId() == null) {
+            return BaseTradeMapper.super.save(entity);
+        }
+        ShoppingSession existing = selectById(entity.getSessionId());
+        if (existing == null) {
+            insert(entity);
+            return entity;
+        }
+        if (isPreauthTerminal(existing.getPreauthStatus())
+                && !isPreauthTerminal(entity.getPreauthStatus())) {
+            entity.setPreauthCents(existing.getPreauthCents());
+            entity.setPreauthStatus(existing.getPreauthStatus());
+        }
+        updateById(entity);
+        return entity;
+    }
+
+    private static boolean isPreauthTerminal(String status) {
+        if (status == null) {
+            return false;
+        }
+        String s = status.trim();
+        return "CAPTURED".equalsIgnoreCase(s) || "RELEASED".equalsIgnoreCase(s);
+    }
+
     default Optional<ShoppingSession> findByIdForUpdate(String sessionId) {
         return Optional.ofNullable(findByIdForUpdateRaw(sessionId));
     }

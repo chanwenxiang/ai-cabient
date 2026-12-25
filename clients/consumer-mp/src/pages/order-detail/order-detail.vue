@@ -88,7 +88,7 @@
           <text v-if="discountHintText" class="discount-hint">{{ discountHintText }}</text>
           <view class="total-row pay">
             <text class="total-label">实付</text>
-            <text class="total-amount">{{ fmtMoney(order?.totalAmountCents ?? 0) }}</text>
+            <text class="total-amount">{{ fmtMoney(order?.totalAmountCents) }}</text>
           </view>
         </view>
 
@@ -116,11 +116,24 @@
               displayBizNo(order?.payTradeNo || order?.paymentOperationId)
             }}</text></view
           >
+          <view v-if="order?.createdAt" class="info-row"
+            ><text class="info-label">下单时间</text
+            ><text class="info-value">{{ formatTime(order.createdAt) }}</text></view
+          >
           <view class="info-row"
             ><text class="info-label">扣款时间</text
             ><text class="info-value">{{
-              formatTime(order?.paidAt || order?.payTime || order?.createdAt)
+              order?.paidAt || order?.payTime ? formatTime(order.paidAt || order.payTime) : '未扣款'
             }}</text></view
+          >
+          <view
+            v-if="order?.balanceBeforeCents != null && order?.balanceAfterCents != null"
+            class="info-row"
+            ><text class="info-label">余额变动</text
+            ><text class="info-value"
+              >{{ fmtMoney(order.balanceBeforeCents) }} →
+              {{ fmtMoney(order.balanceAfterCents) }}</text
+            ></view
           >
           <view
             v-if="
@@ -169,6 +182,14 @@
             ><text class="info-value mono">{{
               emptyDisplay(order?.deviceName || order?.deviceId, 'device')
             }}</text></view
+          >
+          <view v-if="order?.merchantName" class="info-row"
+            ><text class="info-label">商户</text
+            ><text class="info-value">{{ order.merchantName }}</text></view
+          >
+          <view v-if="invoiceInfo" class="info-row"
+            ><text class="info-label">发票</text
+            ><text class="info-value">{{ invoiceInfoText }}</text></view
           >
         </view>
 
@@ -251,24 +272,8 @@
               />
             </view>
           </view>
+          <!-- 微信客服入口在「帮助与客服」页内，订单详情不再重复放在线客服按钮（2026-12-25 用户拍板）。 -->
           <app-button variant="text" label="帮助与客服" @click="goHelp" />
-          <!-- 微信原生客服（CB-039）：open-type=contact 唤起微信客服会话（用户已在微信后台开通客服）。
-               session-from 只带订单号（非敏感标识），不带手机号/金额/身份信息；
-               消息卡片回跳本单，客服点卡片直达该订单详情。支付宝/H5 无此能力，条件编译隐藏。 -->
-          <!-- #ifdef MP-WEIXIN -->
-          <button
-            v-if="isMpWeixin && order?.orderId"
-            class="kf-contact-btn"
-            hover-class="kf-contact-btn-hover"
-            open-type="contact"
-            :session-from="kfSessionFrom"
-            send-message-title="AI开门柜 · 订单咨询"
-            :send-message-path="kfCardPath"
-            show-message-card
-          >
-            在线客服（微信）
-          </button>
-          <!-- #endif -->
         </view>
 
         <!-- 2026-12-09 用户拍板：已有「帮助与客服」按钮直达客服页，底部这两行客服链接是冗余入口，删除。 -->
@@ -486,17 +491,8 @@ import {
   type LocalEvidence
 } from '@/utils/dispute-evidence';
 import OrderAppealSheet from '@/components/order-appeal-sheet.vue';
-import { wechatKfSessionFrom } from '@/utils/support-service';
 const orderId = ref('');
 const order = ref<OrderDetailDto | null>(null);
-/**
- * 在线客服（CB-039）session-from 与卡片路径：仅微信小程序展示（isMpWeixin 见下方编译期判定）；
- * session-from 只带订单号，消息卡片回跳本单，客服在会话里点卡片直达该订单详情。
- */
-const kfSessionFrom = computed(() => wechatKfSessionFrom('order', order.value?.orderId));
-const kfCardPath = computed(
-  () => `/pages/order-detail/order-detail?orderId=${encodeURIComponent(order.value?.orderId || '')}`
-);
 
 /**
  * MA-024：把「会员 / 活动 / 券」三档摊开，且保证「商品合计 − 各档 = 实付」用户能自己算平。
@@ -700,6 +696,32 @@ const invoiceTitle = ref('');
 const invoiceTitleType = ref<'PERSONAL' | 'ENTERPRISE'>('PERSONAL');
 const invoiceTaxNo = ref('');
 const invoiceEmail = ref('');
+/** 已申请发票（listMyInvoices 按 orderId 匹配）：申请后回本页仍能看抬头/金额/状态/交付时间 */
+type InvoiceInfo = Awaited<ReturnType<typeof consumerApi.listMyInvoices>>[number];
+const invoiceInfo = ref<InvoiceInfo | null>(null);
+const invoiceInfoText = computed(() => {
+  const inv = invoiceInfo.value;
+  if (!inv) return '';
+  const parts = [inv.statusLabel || '已申请'];
+  if (inv.title) parts.push(inv.title);
+  if (inv.amountCents != null) parts.push(fmtMoney(inv.amountCents));
+  if (inv.deliveredAt) parts.push(`交付于 ${formatTime(inv.deliveredAt)}`);
+  else if (inv.promisedDeliverAt) parts.push(`预计 ${formatTime(inv.promisedDeliverAt)} 前交付`);
+  return parts.join(' · ');
+});
+let invoiceLoadedFor = '';
+async function loadInvoiceInfo(oid: string) {
+  if (!oid || invoiceLoadedFor === oid) return;
+  invoiceLoadedFor = oid;
+  try {
+    const rows = await consumerApi.listMyInvoices();
+    if (orderId.value !== oid) return;
+    invoiceInfo.value = (rows || []).find((r) => r.orderId === oid) || null;
+    if (invoiceInfo.value) invoiceDone.value = true;
+  } catch {
+    invoiceLoadedFor = '';
+  }
+}
 const selectedCategory = ref('USER_APPEAL');
 const selectedChip = ref<DisputeReasonChip | null>(null);
 const evidence = ref<LocalEvidence[]>([]);
@@ -875,6 +897,7 @@ async function reload() {
     const next = await consumerApi.getOrder(orderId.value);
     if (seq !== reloadSeq) return;
     order.value = next;
+    void loadInvoiceInfo(orderId.value);
     if (order.value?.status === 'DISPUTED') disputeFiled.value = true;
     if (order.value?.status === 'REFUNDED') {
       refundDone.value = true;
@@ -996,6 +1019,8 @@ async function submitInvoice() {
       email: email || undefined
     });
     invoiceDone.value = true;
+    invoiceLoadedFor = '';
+    void loadInvoiceInfo(oid);
     showInvoice.value = false;
     showSuccess('开票申请已受理，承诺 5 个工作日内交付');
   } catch (e: unknown) {
@@ -1663,28 +1688,6 @@ function goHelp() {
   flex-grow: 0;
   margin-left: auto;
   margin-right: auto;
-}
-/* 微信原生客服 button（open-type=contact）：去默认边框，次要入口权重、热区 88rpx */
-.kf-contact-btn {
-  width: 100%;
-  min-height: 88rpx;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  background: var(--card-bg);
-  color: var(--text-muted);
-  border: 1rpx solid var(--color-border);
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-md);
-  line-height: 1.2;
-}
-.kf-contact-btn::after {
-  border: none;
-}
-.kf-contact-btn-hover {
-  opacity: 0.88;
 }
 .btn-outline {
   width: 100%;

@@ -18,4 +18,8 @@ public class ApprovalNode {
     private String assigneeType;
     private String assigneeValue;
     private String passRule = "ANY";
+    /** 金额条件（整数分）：分级判定金额低于此值时跳过本节点；null=不限。 */
+    private Long minAmountCents;
+    /** 金额条件（整数分）：分级判定金额高于此值时跳过本节点；null=不限。 */
+    private Long maxAmountCents;
 }

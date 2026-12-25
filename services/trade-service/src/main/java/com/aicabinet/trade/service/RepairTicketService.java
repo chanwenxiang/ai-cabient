@@ -58,6 +58,14 @@ public class RepairTicketService {
     private final RepairTicketService self;
     private final DisplaySnapshotHelper displaySnapshotHelper;
 
+    /** 取消工单审计；可选注入（测试直接 new 本类时为空，工单事件表仍留痕）。 */
+    private AdminAuditService auditService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditService(AdminAuditService auditService) {
+        this.auditService = auditService;
+    }
+
     public RepairTicketService(RepairTicketMapper ticketMapper,
                                RepairTicketEventMapper eventMapper,
                                DeviceInfoMapper deviceInfoMapper,
@@ -283,6 +291,15 @@ public class RepairTicketService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无效状态");
         }
         String from = ticket.getStatus();
+        // 取消=作废：理由必填（进工单事件 + admin 审计）；已取消重复取消幂等返回。
+        if (STATUS_CANCELLED.equals(target)) {
+            if (remark == null || remark.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "取消理由不能为空");
+            }
+            if (STATUS_CANCELLED.equals(from)) {
+                return toDto(ticket);
+            }
+        }
         Set<String> allowed = TRANSITIONS.getOrDefault(from, Set.of());
         if (!allowed.contains(target)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "不允许从 " + from + " 转到 " + target);
@@ -297,6 +314,11 @@ public class RepairTicketService {
         }
         ticketMapper.updateById(ticket);
         appendEvent(ticketId, from, target, "TRANSITION", operatorId, remark);
+        if (STATUS_CANCELLED.equals(target) && auditService != null) {
+            auditService.appendLog(operatorId, "REPAIR_TICKET_CANCEL", "REPAIR_TICKET",
+                    String.valueOf(ticketId),
+                    "deviceId=" + ticket.getDeviceId() + ",from=" + from + ",reason=" + remark.trim());
+        }
 
         if ("DONE".equals(target) && unlockDevice) {
             unlockAfterRepair(operatorId, ticket);

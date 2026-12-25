@@ -29,7 +29,7 @@
     <div class="jy-signal-row">
       <span>
         信号强度<HelpTip
-          content="信号强度是将邑的可选功能；当前固件不回报时数值为空属正常，待厂商固件支持后才会出现。"
+          content="信号强度是厂商可选接口（需固件支持，当前固件尚未开放）；2026-11-10 真机实测当前固件未实现该分支、不会回报，数值为空属正常，待厂商固件升级支持后「试拉取」才会出值。"
           aria-label="信号强度说明"
         />：
         <strong>{{
@@ -37,7 +37,7 @@
             ? '加载失败（点右侧刷新重试）'
             : signal?.signalStrength != null
               ? `${signal.signalStrength}/4`
-              : '未上报（设备未回报）'
+              : '未上报（当前固件不支持回报）'
         }}</strong>
         <span v-if="signal?.reportedAt" class="jy-signal-at">
           （{{ formatDateTime(signal.reportedAt) }}）
@@ -48,9 +48,14 @@
     </div>
 
     <div v-if="canEdit" class="jy-sound-row">
-      <span class="jy-sound-label">音量设置：</span>
+      <span class="jy-sound-label"
+        >音量下发<HelpTip
+          content="协议无当前音量回读，此处开/中为下发默认值、不是设备当前值。下发后设备回执行确认（网关日志 sound ack），听感以现场为准；关开关时音量档位不下发（固件音量帧会解除静音）。"
+          aria-label="音量下发说明"
+        />：</span
+      >
       <el-switch v-model="soundOn" active-text="开" inactive-text="关" />
-      <el-radio-group v-model="soundLevel" size="small">
+      <el-radio-group v-model="soundLevel" size="small" :disabled="!soundOn">
         <el-radio-button :value="0">大</el-radio-button>
         <el-radio-button :value="1">中</el-radio-button>
         <el-radio-button :value="2">小</el-radio-button>
@@ -70,7 +75,8 @@
         ·
         <strong>锁 {{ switchLabel(doorState?.lockState) }}</strong>
         <span v-if="doorState?.reportedAt" class="jy-signal-at">
-          （{{ formatDateTime(doorState.reportedAt) }}）
+          （{{ formatDateTime(doorState.reportedAt) }}
+          <template v-if="doorStale">，旧值未刷新</template>）
         </span>
       </span>
       <el-button size="small" :loading="doorStateLoading" @click="loadDoorState">刷新</el-button>
@@ -191,12 +197,17 @@ async function loadSignal() {
   }
 }
 
-/** 下发 getDeviceInfo：设备回执后信号强度异步落库。当前固件未实现该回执。 */
+/**
+ * 下发 getDeviceInfo：设备回执后信号强度异步落库，故延迟两次刷新（同门磁查询）。
+ * 当前固件未实现该回执（2026-11-10 真机实测），保留入口供厂商固件升级后复测。
+ */
 async function pullDeviceInfo() {
   pullLoading.value = true;
   try {
     await api.request(AdminEndpoints.deviceJiangyiDeviceInfo(props.deviceId), 'POST');
-    ElMessage.info('已下发实时拉取；该接口为厂商可选，固件未实现时不会回报信号');
+    ElMessage.info('已下发试拉取；当前固件未实现该可选接口，预计无回报（升级后自动刷新出值）');
+    window.setTimeout(() => void loadSignal(), 3000);
+    window.setTimeout(() => void loadSignal(), 10000);
   } catch (e) {
     ElMessage.error(errorMessage(e, '拉取失败（设备可能离线）'));
   } finally {
@@ -216,7 +227,7 @@ async function saveSound() {
       switchOn: soundOn.value,
       volume: soundLevel.value
     });
-    ElMessage.success('音量设置已下发');
+    ElMessage.success('音量指令已下发，请现场确认听感（无当前值回读）');
   } catch (e) {
     ElMessage.error(errorMessage(e, '音量下发失败'));
   } finally {
@@ -237,6 +248,12 @@ const closeDoorLoading = ref(false);
 const rebootLoading = ref(false);
 
 /** unknown = 设备回了但锁控 GPIO 读不出来（固件 uploadDoorState 初值），与「从未上报」区分。 */
+/** 快照超过 1 小时未更新标旧值：门磁靠设备回执刷新，旧时间戳不是当前状态。 */
+const doorStale = computed(() => {
+  const at = doorState.value?.reportedAt;
+  return !!at && Date.now() - new Date(at).getTime() > 60 * 60 * 1000;
+});
+
 const switchLabel = (v?: string | null) =>
   v === 'open' ? '开' : v === 'close' ? '关' : v === 'unknown' ? '未知' : '未上报';
 
@@ -257,10 +274,16 @@ async function loadDoorState() {
 async function queryDoorState() {
   doorQueryLoading.value = true;
   try {
+    const before = doorState.value?.reportedAt ?? null;
     await api.request(AdminEndpoints.deviceJiangyiDoorState(props.deviceId), 'POST');
-    ElMessage.info('已下发门磁查询；设备回报后自动刷新（可选接口，固件未实现则无回执）');
+    ElMessage.info('已下发门磁查询；设备回报后自动刷新');
     window.setTimeout(() => void loadDoorState(), 3000);
-    window.setTimeout(() => void loadDoorState(), 10000);
+    window.setTimeout(async () => {
+      await loadDoorState();
+      if ((doorState.value?.reportedAt ?? null) === before) {
+        ElMessage.warning('门磁查询无回执：显示的仍是旧值，请确认设备在线后重试');
+      }
+    }, 10000);
   } catch (e) {
     ElMessage.error(errorMessage(e, '门磁查询下发失败（设备可能离线）'));
   } finally {

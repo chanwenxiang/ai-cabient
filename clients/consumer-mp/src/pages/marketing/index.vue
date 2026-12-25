@@ -195,15 +195,17 @@ function onBannerTap(b: MarketingBannerDto) {
 }
 const campaigns = ref<MarketingCampaignDto[]>([]);
 const loadError = ref('');
-const couponCount = ref(0);
+const couponCount = ref<number | null>(null);
 const authed = ref(false);
 const loading = ref(false);
 const claimingId = ref<number | null>(null);
 
 const couponEntrySub = computed(() =>
-  authed.value
+  authed.value && couponCount.value != null
     ? `${couponCount.value} 张可用 · 结算时自动选用最优券抵扣`
-    : '登录后查看可用优惠券 · 结算时自动选用最优券'
+    : authed.value
+      ? '查看可用优惠券 · 结算时自动选用最优券抵扣'
+      : '登录后查看可用优惠券 · 结算时自动选用最优券'
 );
 
 /**
@@ -251,10 +253,10 @@ async function load() {
         couponCount.value = count;
       } catch {
         if (seq !== loadSeq) return;
-        couponCount.value = 0;
+        couponCount.value = null;
       }
     } else {
-      couponCount.value = 0;
+      couponCount.value = null;
     }
   } catch (e) {
     if (seq !== loadSeq) return;

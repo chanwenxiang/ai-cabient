@@ -1,6 +1,7 @@
 package com.aicabinet.trade.api;
 
 import com.aicabinet.common.dto.*;
+import com.aicabinet.trade.api.dto.DisplayEnrichedDtos;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.FileAttachmentService;
@@ -38,6 +39,15 @@ public class OpsReplenishmentController {
     private final WriteOffClaimLedgerService writeOffClaimLedgerService;
 
     private final AdminAuditService auditService;
+
+    /** 任务A统一展示回填（可选注入：不改构造器签名，手工构造的单测走占位名兜底）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.support.DisplayEnrichmentService displayEnrichmentService;
+
+    private com.aicabinet.trade.support.DisplayEnrichmentService display() {
+        return displayEnrichmentService != null ? displayEnrichmentService
+                : com.aicabinet.trade.support.DisplayEnrichmentService.fallback();
+    }
 
     public OpsReplenishmentController(OpsReplenishmentAdminService replenishmentAdminService,
                                       OpsCsvExportService csvExportService,
@@ -203,18 +213,18 @@ public class OpsReplenishmentController {
     /** 设备侧效期告警（PullOffTask 拉下架任务）；与分仓维度的 /warehouse/expiry-alerts 不是同一份数据。 */
     @RequiresPermissions("ops:replenishment:list")
     @GetMapping("/expiry/alerts")
-    public ApiResponse<PageResult<PullOffTaskDto>> expiryAlerts(
+    public ApiResponse<PageResult<DisplayEnrichedDtos.PullOffEnriched>> expiryAlerts(
             HttpServletRequest request,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size,
             @RequestParam(name = "deviceId", required = false) String deviceId) {
-        return ApiResponse.ok(replenishmentAdminService.listExpiryAlertsPage(
-                operatorId(request), deviceId, page, size));
+        return ApiResponse.ok(display().enrichPullOffs(replenishmentAdminService.listExpiryAlertsPage(
+                operatorId(request), deviceId, page, size)));
     }
 
     @RequiresPermissions("ops:replenishment:edit")
     @PostMapping("/expiry/alerts/ensure")
-    public ApiResponse<PullOffTaskDto> ensureExpiryAlert(
+    public ApiResponse<DisplayEnrichedDtos.PullOffEnriched> ensureExpiryAlert(
             HttpServletRequest request, @RequestBody Map<String, String> body) {
         String lotId = body == null ? null : body.get("lotId");
         Long operatorId = operatorId(request);
@@ -222,7 +232,7 @@ public class OpsReplenishmentController {
         auditService.appendLog(operatorId, "REPLENISH_EXPIRY_ALERT_ENSURE", "PULL_OFF_TASK",
                 task == null ? null : String.valueOf(task.taskId()),
                 "临期告警补建 批次=" + lotId);
-        return ApiResponse.ok(task);
+        return ApiResponse.ok(display().enrichPullOff(task));
     }
 
     @RequiresPermissions("ops:replenishment:edit")

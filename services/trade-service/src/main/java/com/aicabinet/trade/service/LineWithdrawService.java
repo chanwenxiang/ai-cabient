@@ -358,6 +358,9 @@ public class LineWithdrawService {
     @Transactional
     public PayoutGate persistWithdrawApplication(LineManager manager, long amountCents, String requestNo,
                                                  Long submitterUserId, Long payoutAccountId) {
+        // CONCURRENCY: requestNo 幂等回放 + 提现表 request_no 唯一索引兜底；余额冻结经
+        // lineWalletService.freezeForWithdraw → WalletEngine.runWithWalletLock 钱包锁 + 事务内
+        // 重读可用余额（不足原子回滚）；validateAmount 仅前置预检。
         // R2-B2（与商户链同构）：回放查询必须先于 validateAmount —— 超时重试时余额已被自己冻结，
         // 先校验金额只会把「其实已提现成功」报成「可用余额不足」。
         String no = normalizeRequestNo(requestNo);
@@ -409,12 +412,14 @@ public class LineWithdrawService {
             applyIdemKey(request);
             lineWalletService.freezeForWithdraw(manager.getManagerId(), amountCents,
                     WITHDRAW, String.valueOf(request.getRequestId()), "提现申请冻结");
+            // V636 金额分级：带本单金额（分）+申请人 userId 发起（口径同商户提现）。
             approvalWorkflowService.start(
                     BIZ_LINE_WITHDRAW,
                     String.valueOf(request.getRequestId()),
                     submitterUserId,
                     "线长提现 " + request.getRequestNo() + " ¥"
-                            + String.format(Locale.ROOT, "%.2f", amountCents / 100.0));
+                            + String.format(Locale.ROOT, "%.2f", amountCents / 100.0),
+                    amountCents);
             return PayoutGate.done(toDto(request));
         }
         request.setStatus(STATUS_APPROVED);

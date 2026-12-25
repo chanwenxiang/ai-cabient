@@ -48,6 +48,22 @@ public class DepartmentController {
         return ApiResponse.ok(departmentService.upsert(operatorId(request), deptId, body));
     }
 
+    /** 删除部门（软删；有成员/子部门 409）；body {reason} 必填，理由进审计。 */
+    @RequiresPermissions("ops:dept:edit")
+    @PostMapping("/{deptId}/delete")
+    public ApiResponse<OpsDepartmentDto> delete(
+            HttpServletRequest request,
+            @PathVariable Long deptId,
+            @RequestBody(required = false) java.util.Map<String, Object> body) {
+        String reason = body != null && body.get("reason") != null
+                ? String.valueOf(body.get("reason")).trim() : null;
+        if (reason == null || reason.isBlank()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "删除理由不能为空");
+        }
+        return ApiResponse.ok(departmentService.deleteDepartment(operatorId(request), deptId, reason));
+    }
+
     @RequiresPermissions(value = {"ops:dept:list", "ops:dept:edit"}, logical = RequiresPermissions.Logical.OR)
     @GetMapping("/{deptId}/members")
     public ApiResponse<OpsDepartmentMembersDto> members(

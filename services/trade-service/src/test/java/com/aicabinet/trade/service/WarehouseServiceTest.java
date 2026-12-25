@@ -780,7 +780,8 @@ class WarehouseServiceTest {
         manager.setUserId(7L);
         manager.setName("张三");
         manager.setPhoneNumber("13800001234");
-        when(userInfoRepository.selectById(7L)).thenReturn(manager);
+        when(userInfoRepository.findByUserIdIn(org.mockito.ArgumentMatchers.anyList()))
+                .thenReturn(List.of(manager));
         when(warehouseManagerRepository.listByWarehouseId("WH-001"))
                 .thenReturn(List.of(managerRow("WH-001", 7L)));
         // setUp 里为了业务用例默认 isManager=true；本用例测的是越权负向，必须显式覆盖回来

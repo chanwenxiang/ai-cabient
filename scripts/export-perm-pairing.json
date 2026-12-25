@@ -95,5 +95,17 @@
     ],
     "why": "安全路2：ops:warehouse:export + ops:warehouse:list 双码 AND（注解+service）；各tab行数封顶5000。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsReportExportController.java::exportReplenishmentRecords": {
+    "listCodes": [
+      "ops:replenishment:list"
+    ],
+    "why": "补货记录明细导出：ops:replenishment:export + ops:replenishment:list 双码 AND（注解+service）；设备范围下推。统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsReportExportController.java::exportSalesSummary": {
+    "listCodes": [
+      "ops:sales-report:list"
+    ],
+    "why": "销售汇总导出：ops:report:export + ops:sales-report:list 双码 AND（注解+service）；设备范围下推。统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
+  },
   "exemptions": {}
 }

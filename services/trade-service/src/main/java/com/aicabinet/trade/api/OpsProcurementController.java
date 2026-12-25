@@ -162,8 +162,33 @@ public class OpsProcurementController {
             @RequestBody java.util.Map<String, Object> body) {
         boolean approve = body != null && Boolean.TRUE.equals(body.get("approve"));
         String remark = body != null && body.get("remark") != null ? String.valueOf(body.get("remark")) : null;
+        // 超管提交人自审二次确认标记，缺省 false 保持禁自审
+        boolean selfReviewConfirmed = body != null && Boolean.TRUE.equals(body.get("selfReviewConfirmed"));
+        String selfReviewReason = body != null && body.get("selfReviewReason") != null
+                ? String.valueOf(body.get("selfReviewReason")).trim() : null;
+        // 自审独立理由优先作为审批备注下传（引擎以 remark 兼作自审理由留痕）
+        String effectiveRemark = selfReviewConfirmed
+                && selfReviewReason != null && !selfReviewReason.isBlank()
+                ? selfReviewReason : remark;
         return ApiResponse.ok(procurementService.reviewPurchaseOrder(
-                operatorId(request), purchaseOrderId, approve, remark));
+                operatorId(request), purchaseOrderId, approve, effectiveRemark, selfReviewConfirmed));
+    }
+
+    /** 作废采购单（待审批/已创建且未收货）；body {reason} 必填，理由进审计。 */
+    @RequiresPermissions("ops:procurement:edit")
+    @PostMapping("/purchase-orders/{purchaseOrderId}/cancel")
+    public ApiResponse<PurchaseOrderDto> cancelPurchaseOrder(
+            HttpServletRequest request,
+            @PathVariable Long purchaseOrderId,
+            @RequestBody(required = false) java.util.Map<String, Object> body) {
+        String reason = body != null && body.get("reason") != null
+                ? String.valueOf(body.get("reason")).trim() : null;
+        if (reason == null || reason.isBlank()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "作废理由不能为空");
+        }
+        return ApiResponse.ok(procurementService.cancelPurchaseOrder(
+                operatorId(request), purchaseOrderId, reason));
     }
 
     @RequiresPermissions("ops:procurement:edit")

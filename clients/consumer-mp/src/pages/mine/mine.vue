@@ -146,6 +146,14 @@
         </view>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
+      <view v-if="authed" role="button" class="menu-cell" @click="goInvoices">
+        <image class="menu-icon" :src="menuIcon('billing')" mode="aspectFit" />
+        <view class="menu-text">
+          <text class="menu-title">我的发票</text>
+          <text class="menu-desc">已申请发票与交付进度</text>
+        </view>
+        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
+      </view>
       <!-- 免密收款为微信免密收款授权，支付宝端无需/不支持，入口条件编译隔离 -->
       <!-- #ifdef MP-WEIXIN -->
       <view
@@ -879,6 +887,10 @@ function goPoints() {
 
 function goBalance() {
   uni.navigateTo({ url: '/pages/balance/balance' });
+}
+
+function goInvoices() {
+  uni.navigateTo({ url: '/pages/invoices/invoices' });
 }
 
 /** MA-407：开通微信免密收款授权（一次性，之后提现免逐笔确认）。 */

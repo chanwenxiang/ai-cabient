@@ -6,6 +6,7 @@ import com.aicabinet.trade.domain.OpsUserDeviceScope;
 import com.aicabinet.trade.domain.OpsUserDeviceScopePref;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.MerchantMapper;
+import com.aicabinet.trade.mapper.OpsPermissionMapper;
 import com.aicabinet.trade.mapper.OpsRoleMapper;
 import com.aicabinet.trade.mapper.OpsUserDeviceScopeMapper;
 import com.aicabinet.trade.mapper.OpsUserDeviceScopePrefMapper;
@@ -35,7 +36,9 @@ import java.util.stream.Collectors;
 /**
  * 运营账号商户数据范围（DC-14，2026-10-19 拍板：<b>deny-by-default</b>）——
  * 旧口径「未绑定商户 = 全局」是 AU-087/088/089 的横切根因，已废除：
- * 只有显式 admin 角色才是全局；未绑定的非 admin 账号 = <b>零范围</b>（任何商户数据不可见），
+ * 全局 = admin 角色 <b>或</b> ops:admin 权限码（与 PermissionService 超管判据统一，
+ * 2026-12-25 太严放宽：只认角色时持 ops:admin 的自定义角色界面报全局、数据却零范围）；
+ * 未绑定的非全局账号 = <b>零范围</b>（任何商户数据不可见），
  * 需要数据视角就必须绑定商户（或由管理员授角色）。演示账号由 V395 显式绑定演示商户。
  */
 @Service
@@ -74,11 +77,29 @@ public class MerchantScopeService {
         this.self = self;
     }
 
+    /** ops:admin 权限码查询（setter 注入，存量构造器不变；未注入时仅认 admin 角色）。 */
+    private OpsPermissionMapper permissionRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPermissionRepository(OpsPermissionMapper permissionRepository) {
+        this.permissionRepository = permissionRepository;
+    }
+
     @Transactional(readOnly = true)
     public boolean isGlobalScope(Long operatorId) {
-        // DC-14：全局 = 显式 admin 角色。「未绑定 = 全局」旧口径已废除（AU-089 根因）——
-        // 未绑定的非 admin 账号按 allowedMerchantIds 返回空集处理（零范围），不再隐式放行。
-        return hasAdminRole(operatorId);
+        // DC-14：全局须显式授予。「未绑定 = 全局」旧口径已废除（AU-089 根因）——
+        // 未绑定的非全局账号按 allowedMerchantIds 返回空集处理（零范围），不再隐式放行。
+        // 2026-12-25 scope 统一：admin 角色 OR ops:admin 码，与 PermissionService 的
+        // 超管通配判据同源；只认角色会让持 ops:admin 的账号界面显示全局、数据零范围。
+        return hasAdminRole(operatorId) || hasOpsAdminPermission(operatorId);
+    }
+
+    private boolean hasOpsAdminPermission(Long operatorId) {
+        if (operatorId == null || permissionRepository == null) {
+            return false;
+        }
+        java.util.Set<String> codes = permissionRepository.findPermCodesByUserId(operatorId);
+        return codes != null && codes.contains("ops:admin");
     }
 
     @Transactional(readOnly = true)
@@ -167,7 +188,8 @@ public class MerchantScopeService {
      */
     @Transactional(readOnly = true)
     public Set<String> intersectDeviceCabinetScope(Long operatorId, Set<String> merchantScopedDevices) {
-        if (hasAdminRole(operatorId)) {
+        // 与 isGlobalScope 同判据（admin 角色 OR ops:admin），全局账号不受货柜范围收窄
+        if (self.isGlobalScope(operatorId)) {
             return merchantScopedDevices;
         }
         String mode = deviceScopePrefMapper.findById(operatorId)
@@ -279,6 +301,27 @@ public class MerchantScopeService {
     public void requireDeviceAccess(Long operatorId, String deviceId) {
         // 拒绝计数在 canAccessDevice 内，勿在此重复记
         if (!self.canAccessDevice(operatorId, deviceId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.PERMISSION_DENIED);
+        }
+    }
+
+    /**
+     * 仓库范围闸（2026-12-25 审查补齐）：判据与 OpsWarehouseAdminService.
+     * pushdownWarehouseIds 同源——仓表无 merchant_id，经可见设备 home_warehouse_id
+     * 反推仓集合；全局账号不限，零范围/范围外/空仓号一律 403 fail-closed。
+     * 给仓库侧报损提交/审批/按单查看等此前只有权限闸、无数据范围的入口用。
+     */
+    @Transactional(readOnly = true)
+    public void requireWarehouseAccess(Long operatorId, String warehouseId) {
+        if (self.isGlobalScope(operatorId)) {
+            return;
+        }
+        String wh = warehouseId == null ? "" : warehouseId.trim();
+        boolean inScope = !wh.isEmpty() && self.allowedDevices(operatorId).stream()
+                .map(DeviceInfo::getHomeWarehouseId)
+                .anyMatch(w -> w != null && wh.equals(w.trim()));
+        if (!inScope) {
+            cabinetMetrics.recordMerchantScopeDenied("warehouse");
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.PERMISSION_DENIED);
         }
     }

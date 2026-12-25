@@ -317,3 +317,23 @@ textarea,
   font-weight: 700;
   color: var(--text-primary);
 }
+/* 疑似按单罐录入目录采购价：醒目红底提示，请后台核对 */
+.sku-warn {
+  display: block;
+  margin-top: var(--gap-xs);
+  padding: 10rpx 14rpx;
+  border-radius: var(--radius-tag);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  line-height: 1.5;
+}
+/* 单据卡片总额行（供应商/日期下方） */
+.total-row--order {
+  margin-top: 2rpx;
+  padding-top: 10rpx;
+}
+.total-row--order .total-amount {
+  font-size: var(--font-size-lg);
+}

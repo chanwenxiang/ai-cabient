@@ -396,6 +396,13 @@
       "count": 1,
       "cls": "DATE_ARITHMETIC",
       "why": "到期日缺失按昨日兜底（日期边界，非取数窗口）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsReportExportService.java",
+      "unit": "Days(29)",
+      "count": 1,
+      "cls": "PARAM_OVERRIDABLE",
+      "why": "补货记录/销售汇总导出默认近 30 天区间（含端点 29 天差）；fromDate/toDate 参数可覆盖，且 >366 天显式 400 报错（不静默截断）"
     }
   ]
 }

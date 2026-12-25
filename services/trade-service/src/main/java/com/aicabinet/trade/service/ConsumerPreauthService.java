@@ -270,35 +270,48 @@ public class ConsumerPreauthService {
             return;
         }
         if (session.getUserId() == null) {
+            boolean[] released = {false};
             reloadSession(session.getSessionId()).ifPresent(s -> {
                 if (STATUS_FROZEN.equalsIgnoreCase(blankToNone(s.getPreauthStatus()))) {
                     s.setPreauthStatus(STATUS_RELEASED);
                     sessionRepository.save(s);
+                    released[0] = true;
                 }
                 markHoldTerminal(s.getSessionId(), STATUS_RELEASED);
             });
+            if (released[0]) {
+                session.setPreauthStatus(STATUS_RELEASED);
+            }
             return;
         }
-        runWithPreauthLock(session.getUserId(), () -> doReleaseIfFrozen(session.getSessionId()));
+        boolean released = runWithPreauthLock(session.getUserId(),
+                () -> doReleaseIfFrozen(session.getSessionId()));
+        // 终态同步回调用方实体（同 freezeForOpen 的 AP-02 修法）：doRelease 在 reload 副本上
+        // 写 RELEASED，调用方旧副本若随后整行 save 会盖回 FROZEN；mapper 终态守卫是最后一道，
+        // 此处先把直接调用方手里的副本改对，内存读面也不自相矛盾。
+        if (released) {
+            session.setPreauthStatus(STATUS_RELEASED);
+        }
     }
 
-    private void doReleaseIfFrozen(String sessionId) {
+    /** @return 本次是否把预授权推进 RELEASED 终态（未冻结/会话不存在为 false）。 */
+    private boolean doReleaseIfFrozen(String sessionId) {
         ShoppingSession session = reloadSession(sessionId).orElse(null);
         if (session == null) {
-            return;
+            return false;
         }
         ConsumerPreauthHold hold = holdRepository.findByIdForUpdate(sessionId).orElse(null);
         int amount = resolveSessionHoldCents(session, hold);
         boolean sessionFrozen = STATUS_FROZEN.equalsIgnoreCase(blankToNone(session.getPreauthStatus()));
         boolean holdFrozen = hold != null && STATUS_FROZEN.equalsIgnoreCase(blankToNone(hold.getStatus()));
         if (!sessionFrozen && !holdFrozen) {
-            return;
+            return false;
         }
         if (amount <= 0 || session.getUserId() == null) {
             session.setPreauthStatus(STATUS_RELEASED);
             sessionRepository.save(session);
             markHoldTerminal(sessionId, STATUS_RELEASED);
-            return;
+            return true;
         }
         UserAccount account = accountRepository.findByIdForUpdate(session.getUserId()).orElse(null);
         int release = 0;
@@ -320,6 +333,7 @@ public class ConsumerPreauthService {
         sessionRepository.save(session);
         markHoldTerminal(sessionId, STATUS_RELEASED);
         log.info("preauth released session={} amount={} applied={}", session.getSessionId(), amount, release);
+        return true;
     }
 
     /**
@@ -341,27 +355,40 @@ public class ConsumerPreauthService {
         if (session.getUserId() == null) {
             return new CaptureChargeResult(0, Math.max(0, orderAmountCents), false);
         }
-        return runWithPreauthLock(session.getUserId(),
+        CaptureOutcome outcome = runWithPreauthLock(session.getUserId(),
                 () -> doCaptureForCharge(session.getSessionId(), orderAmountCents, orderId));
+        // 终态同步回调用方实体（2026-12-25 实锤的镜像 AP-02）：doCapture 在 reload 副本上写
+        // CAPTURED，调用方旧副本仍 FROZEN，随后整行 save 即盖回终态、长期假冻结。
+        // 结算编排手里的第三份副本靠 ShoppingSessionMapper.save 终态守卫兜底。
+        if (outcome.terminalized()) {
+            session.setPreauthStatus(STATUS_CAPTURED);
+        }
+        return outcome.result();
     }
 
-    private CaptureChargeResult doCaptureForCharge(String sessionId, int orderAmountCents, String orderId) {
+    /** terminalized=本次是否把预授权推进 CAPTURED（含差额不足转 PENDING 时冲抵已保留的情形）。 */
+    private record CaptureOutcome(CaptureChargeResult result, boolean terminalized) {}
+
+    private CaptureOutcome doCaptureForCharge(String sessionId, int orderAmountCents, String orderId) {
         ShoppingSession session = reloadSession(sessionId).orElse(null);
         if (session == null) {
-            return new CaptureChargeResult(0, Math.max(0, orderAmountCents), false);
+            return new CaptureOutcome(
+                    new CaptureChargeResult(0, Math.max(0, orderAmountCents), false), false);
         }
         ConsumerPreauthHold hold = holdRepository.findByIdForUpdate(sessionId).orElse(null);
         boolean sessionFrozen = STATUS_FROZEN.equalsIgnoreCase(blankToNone(session.getPreauthStatus()));
         boolean holdFrozen = hold != null && STATUS_FROZEN.equalsIgnoreCase(blankToNone(hold.getStatus()));
         if (!sessionFrozen && !holdFrozen) {
-            return new CaptureChargeResult(0, Math.max(0, orderAmountCents), false);
+            return new CaptureOutcome(
+                    new CaptureChargeResult(0, Math.max(0, orderAmountCents), false), false);
         }
         int held = resolveSessionHoldCents(session, hold);
         if (held <= 0 || session.getUserId() == null) {
             session.setPreauthStatus(STATUS_CAPTURED);
             sessionRepository.save(session);
             markHoldTerminal(sessionId, STATUS_CAPTURED);
-            return new CaptureChargeResult(0, Math.max(0, orderAmountCents), false);
+            return new CaptureOutcome(
+                    new CaptureChargeResult(0, Math.max(0, orderAmountCents), false), true);
         }
         UserAccount account = accountRepository.findByIdForUpdate(session.getUserId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ACCOUNT_NOT_FOUND));
@@ -403,7 +430,7 @@ public class ConsumerPreauthService {
         boolean remainderUnpaid = account.getBalanceCents() < remain;
         log.info("preauth captured session={} orderAmount={} capture={} remainDebit={} remainderUnpaid={}",
                 session.getSessionId(), orderAmountCents, capture, remain, remainderUnpaid);
-        return new CaptureChargeResult(capture, remain, remainderUnpaid);
+        return new CaptureOutcome(new CaptureChargeResult(capture, remain, remainderUnpaid), true);
     }
 
     /** 按会话号释放预授权（待支付关单等）。 */

@@ -12,6 +12,7 @@ import com.aicabinet.trade.domain.ApprovalDefinition;
 import com.aicabinet.trade.domain.ApprovalInstance;
 import com.aicabinet.trade.domain.ApprovalNode;
 import com.aicabinet.trade.domain.ApprovalTask;
+import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.ApprovalDefinitionMapper;
 import com.aicabinet.trade.mapper.ApprovalInstanceMapper;
 import com.aicabinet.trade.mapper.ApprovalNodeMapper;
@@ -23,14 +24,18 @@ import com.aicabinet.trade.support.DisplayIds;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -45,6 +50,8 @@ import java.util.stream.Collectors;
 @Service
 public class ApprovalWorkflowService {
     private static final String PERM_OPS_APPROVAL_CONFIG = "ops:approval:config";
+    /** 超级管理员权限码：可见全部待办、可转派、可经二次确认自审。 */
+    private static final String PERM_OPS_ADMIN = "ops:admin";
     private static final String APPROVAL_DEF = "APPROVAL_DEF";
     private static final String STATUS_APPROVED = "APPROVED";
     private static final String STATUS_PENDING = "PENDING";
@@ -69,13 +76,18 @@ public class ApprovalWorkflowService {
             "BALANCE_REFUND",
             "MERCHANT_WITHDRAW",
             "LINE_WITHDRAW",
-            "MERCHANT_WALLET_ADJUST",
+            // MERCHANT_WALLET_ADJUST 不在此列：调账已执行后的纯知会（V230 定义备注），
+            // 知会单不得阻断已落账调账，提交人可确认知会（见 createTasksForNode 知会兜底）。
             "SETTLEMENT_BILL_ADJUSTMENT",
+            // 太松收口：商户进件同属承诺类（进件生效即开商户/支付通道），禁自审+超管转派。
+            "MERCHANT_ONBOARD",
             "PURCHASE_ORDER",
             "INVENTORY_ADJUSTMENT",
             // V600：盘亏超阈值报损审批同属资产核销类 maker-checker，禁止自审
             "INVENTORY_LOSS_ADJUSTMENT",
             "WAREHOUSE_INBOUND",
+            // V636：仓库盘点差异大额经理审批同属资产核销类 maker-checker，禁止自审
+            "WAREHOUSE_STOCKTAKE_DIFF",
             // V625 第六轮：客服动钱（免单/退款/改单/发券）超额度审批，禁止自审
             "CS_MONEY_ACTION");
 
@@ -91,6 +103,37 @@ public class ApprovalWorkflowService {
     private final AdminAuditService auditService;
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final ApprovalWorkflowService self;
+
+    /** 单人模式自批上限配置键（分）；提现/余额退款类自批金额不得超过此值。 */
+    public static final String CONFIG_SELF_APPROVE_MAX_CENTS = "approval.self_approve.max_cents";
+    /** 提现类单人自批上限默认值：500_000 分 = ¥5000（配置键可调，上限型键 0/负数回落默认）。 */
+    static final int DEFAULT_SELF_APPROVE_MAX_CENTS = 500_000;
+    /** 金额分级小额阈值（分）：≤500_00=¥500 单节点（财务），大额双节点（节点 min_amount_cents=50001）。 */
+    static final long TIER_SMALL_MAX_CENTS = 50_000L;
+    /** 提现/余额退款：金额分级 + 日累计防拆单 + 单人自批上限适用类型。 */
+    private static final Set<String> TIERED_MONEY_BIZ_TYPES = Set.of(
+            "MERCHANT_WITHDRAW", "LINE_WITHDRAW", "BALANCE_REFUND");
+    /** 业务日时区（日累计防拆单按上海自然日，与项目业务日口径一致）。 */
+    private static final ZoneId BIZ_ZONE = ZoneId.of("Asia/Shanghai");
+
+    /**
+     * 系统配置（可选注入）：只读自批上限键。构造器不加参，避免打断既有手工构造点；
+     * 未注入（单测）时回落默认上限。SystemConfigService 不依赖本类，无循环依赖。
+     */
+    private SystemConfigService systemConfigService;
+
+    @Autowired(required = false)
+    public void setSystemConfigService(SystemConfigService systemConfigService) {
+        this.systemConfigService = systemConfigService;
+    }
+
+    long selfApproveMaxCents() {
+        if (systemConfigService == null) {
+            return DEFAULT_SELF_APPROVE_MAX_CENTS;
+        }
+        return systemConfigService.getPositiveLimit(
+                CONFIG_SELF_APPROVE_MAX_CENTS, DEFAULT_SELF_APPROVE_MAX_CENTS);
+    }
 
     public ApprovalWorkflowService(ApprovalDefinitionMapper definitionRepository,
                                      ApprovalNodeMapper nodeRepository,
@@ -118,8 +161,25 @@ public class ApprovalWorkflowService {
 
     @Transactional
     public void start(String bizType, String bizId, Long submitterId, String title) {
+        start(bizType, bizId, submitterId, title, null);
+    }
+
+    /**
+     * 带金额（整数分）发起：金额驱动节点分级（approval_node.min/max_amount_cents）、
+     * 提现/退款日累计防拆单与单人自批上限校验。amountCents 为 null 时全部节点适用
+     * （fail-safe 走最严双节点），存量调用方不传金额行为不变；新调用方（提现/退款/
+     * 盘点差异）应传真实金额分。
+     *
+     * <p>全部节点均因金额低于其 min 而不适用时（如仓库盘点差异 ≤¥500 只配大额节点），
+     * 实例直接 APPROVED 自过并记审计，不建待办——调用方以 isInstanceApproved 放行落账。</p>
+     */
+    @Transactional
+    public void start(String bizType, String bizId, Long submitterId, String title, Long amountCents) {
         if (bizType == null || bizType.isBlank() || bizId == null || bizId.isBlank()) {
             return;
+        }
+        if (amountCents != null && amountCents < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批金额（分）不得为负");
         }
         String type = bizType.trim();
         String id = bizId.trim();
@@ -133,7 +193,8 @@ public class ApprovalWorkflowService {
             log.warn("approval definition has no nodes bizType={}", bizType);
             return;
         }
-        ApprovalNode first = nodes.get(0);
+        Long effectiveAmountCents = effectiveAmountCents(type, id, submitterId, amountCents);
+        ApprovalNode first = firstApplicableNode(nodes, effectiveAmountCents);
         String resolvedTitle = title != null && !title.isBlank() ? title.trim() : type + " " + id;
 
         ApprovalInstance existing = instanceRepository.findByBizTypeAndBizId(type, id).orElse(null);
@@ -148,6 +209,18 @@ public class ApprovalWorkflowService {
             locked.setTitle(resolvedTitle);
             locked.setStatus(STATUS_PENDING);
             locked.setSubmitterId(submitterId);
+            locked.setAmountCents(amountCents);
+            locked.setEffectiveAmountCents(effectiveAmountCents);
+            locked.setSelfApprovedSingleMode(false);
+            if (first == null) {
+                // 金额低于全部节点门槛：小额自过（见 start 金额重载注释）
+                locked.setStatus(STATUS_APPROVED);
+                locked.setRemark("小额自过：金额低于审批节点门槛");
+                locked.setFinishedAt(Instant.now());
+                instanceRepository.save(locked);
+                auditAutoApprovedSmallAmount(locked);
+                return;
+            }
             locked.setCurrentNodeSeq(first.getSeq());
             locked.setRemark(null);
             locked.setFinishedAt(null);
@@ -157,7 +230,9 @@ public class ApprovalWorkflowService {
                     com.baomidou.mybatisplus.core.toolkit.Wrappers.<ApprovalInstance>lambdaUpdate()
                             .eq(ApprovalInstance::getInstanceId, locked.getInstanceId())
                             .set(ApprovalInstance::getRemark, null)
-                            .set(ApprovalInstance::getFinishedAt, null));
+                            .set(ApprovalInstance::getFinishedAt, null)
+                            .set(ApprovalInstance::getAmountCents, amountCents)
+                            .set(ApprovalInstance::getEffectiveAmountCents, effectiveAmountCents));
             createTasksForNode(locked, first);
             return;
         }
@@ -167,12 +242,69 @@ public class ApprovalWorkflowService {
         instance.setBizType(type);
         instance.setBizId(id);
         instance.setTitle(resolvedTitle);
-        instance.setStatus(STATUS_PENDING);
         instance.setSubmitterId(submitterId);
+        instance.setAmountCents(amountCents);
+        instance.setEffectiveAmountCents(effectiveAmountCents);
+        instance.setSelfApprovedSingleMode(false);
+        if (first == null) {
+            instance.setStatus(STATUS_APPROVED);
+            instance.setCurrentNodeSeq(nodes.get(0).getSeq());
+            instance.setRemark("小额自过：金额低于审批节点门槛");
+            instance.setFinishedAt(Instant.now());
+            instance = instanceRepository.save(instance);
+            auditAutoApprovedSmallAmount(instance);
+            return;
+        }
+        instance.setStatus(STATUS_PENDING);
         instance.setCurrentNodeSeq(first.getSeq());
         instance = instanceRepository.save(instance);
 
         createTasksForNode(instance, first);
+    }
+
+    /** 节点金额条件：金额未知（null）全部适用（最严）；min/max 为空表示该侧不限。 */
+    static boolean nodeAppliesToAmount(ApprovalNode node, Long effectiveAmountCents) {
+        if (effectiveAmountCents == null) {
+            return true;
+        }
+        if (node.getMinAmountCents() != null && effectiveAmountCents < node.getMinAmountCents()) {
+            return false;
+        }
+        return node.getMaxAmountCents() == null || effectiveAmountCents <= node.getMaxAmountCents();
+    }
+
+    private static ApprovalNode firstApplicableNode(List<ApprovalNode> nodes, Long effectiveAmountCents) {
+        return nodes.stream()
+                .filter(n -> nodeAppliesToAmount(n, effectiveAmountCents))
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
+     * 分级判定金额：提现/余额退款按「当日同提交人同类型累计 + 本单」计，防拆单
+     * 绕大额双节点（单笔 ≤¥500 但当日累计 >¥500 即按大额走双节点）。累计只算
+     * 未驳回/未取消且已登记金额的实例；提交人为空时无法归户，按本单金额计
+     * （调用方应传申请人 userId 才能防拆单）。其余类型按本单金额计。
+     */
+    private Long effectiveAmountCents(String bizType, String bizId, Long submitterId, Long amountCents) {
+        if (amountCents == null) {
+            return null;
+        }
+        if (!TIERED_MONEY_BIZ_TYPES.contains(bizType) || submitterId == null) {
+            return amountCents;
+        }
+        Instant dayStart = LocalDate.now(BIZ_ZONE).atStartOfDay(BIZ_ZONE).toInstant();
+        long todaySum = instanceRepository.sumAmountCentsBySubmitterSince(
+                bizType, submitterId, dayStart, bizId);
+        return todaySum + amountCents;
+    }
+
+    private void auditAutoApprovedSmallAmount(ApprovalInstance instance) {
+        auditService.appendLog(instance.getSubmitterId(), "APPROVAL_AUTO_APPROVED_SMALL_AMOUNT",
+                "APPROVAL_INSTANCE", String.valueOf(instance.getInstanceId()),
+                "bizType=" + instance.getBizType() + ",bizId=" + instance.getBizId()
+                        + ",amountCents=" + instance.getAmountCents()
+                        + ",effectiveAmountCents=" + instance.getEffectiveAmountCents());
     }
 
     /**
@@ -195,6 +327,42 @@ public class ApprovalWorkflowService {
                     "审批流未配置审批节点：" + type + "，请联系管理员配置后再提交");
         }
         start(type, bizId.trim(), submitterId, title);
+    }
+
+    /** 带金额的必须走审批入口，口径同 {@link #startRequired(String, String, Long, String)}。 */
+    @Transactional
+    public void startRequired(String bizType, String bizId, Long submitterId, String title,
+                              Long amountCents) {
+        if (bizType == null || bizType.isBlank() || bizId == null || bizId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "bizType 与 bizId 均必填");
+        }
+        String type = bizType.trim();
+        ApprovalDefinition def = definitionRepository.findByBizType(type).orElse(null);
+        if (def == null || Boolean.FALSE.equals(def.getEnabled())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批流未配置或已停用：" + type + "，请联系管理员配置后再提交");
+        }
+        if (nodeRepository.findByDefIdOrderBySeqAsc(def.getDefId()).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批流未配置审批节点：" + type + "，请联系管理员配置后再提交");
+        }
+        start(type, bizId.trim(), submitterId, title, amountCents);
+    }
+
+    /**
+     * 独立事务发起审批并返回是否已批准（2026-12-25 审查修复）：调用方在自身事务内
+     * 未获批准即抛错回滚时（如仓库盘点大额差异过账），同事务发起的审批实例/待办/
+     * 审计会被回滚一并抹掉——报「已发起审批」却无单可批、永远过不了账。REQUIRES_NEW
+     * 先独立提交审批实例，调用方回滚只回滚自身业务写。内层事务不得触碰调用方已
+     * FOR UPDATE 的业务行（本方法只写审批表），避免锁等待。
+     *
+     * @return true=实例已 APPROVED（含小额自过），调用方可继续落账；false=待审批
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean startRequiredNewTx(String bizType, String bizId, Long submitterId,
+                                      String title, Long amountCents) {
+        startRequired(bizType, bizId, submitterId, title, amountCents);
+        return isInstanceApproved(bizType, bizId);
     }
 
     /**
@@ -235,6 +403,26 @@ public class ApprovalWorkflowService {
 
     @Transactional
     public void completeApproved(Long actorUserId, String bizType, String bizId, String remark) {
+        completeApproved(actorUserId, bizType, bizId, remark, false);
+    }
+
+    /**
+     * 单人模式自审通道（太严放宽收口）：仅当当前节点可审批人数（排除申请人、且为
+     * 有效在职运营）=0、actor==提交人且为超管（ops:admin）、已二次确认并填写理由时，
+     * 才允许自批推进；有人可批时维持禁自审（403，不因二次确认放行）。提现/余额退款
+     * 自批金额受上限约束（配置 approval.self_approve.max_cents，默认 ¥5000）。
+     * 自批记 SELF_APPROVED_SINGLE_MODE 审计并置实例报表标记 self_approved_single_mode。
+     * remark 兼作自审理由（存量调用方口径）；新调用方可用六参重载传独立理由。
+     */
+    @Transactional
+    public void completeApproved(Long actorUserId, String bizType, String bizId, String remark,
+                                 boolean selfReviewConfirmed) {
+        completeApproved(actorUserId, bizType, bizId, remark, selfReviewConfirmed, remark);
+    }
+
+    @Transactional
+    public void completeApproved(Long actorUserId, String bizType, String bizId, String remark,
+                                 boolean selfReviewConfirmed, String selfReviewReason) {
         ApprovalInstance pending = instanceRepository.findPendingByBizTypeAndBizId(bizType, bizId)
                 .orElse(null);
         if (pending == null) {
@@ -257,11 +445,35 @@ public class ApprovalWorkflowService {
                 .anyMatch(t -> STATUS_PENDING.equals(t.getStatus())
                         && actorUserId != null
                         && actorUserId.equals(t.getAssigneeUserId()));
-        if (!actorHasPending) {
+        boolean selfReview = resolveSelfReview(actorUserId, instance, currentTasks,
+                actorHasPending, selfReviewConfirmed, selfReviewReason, true);
+        if (!actorHasPending && !selfReview) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "您不是当前审批节点的处理人");
         }
 
         Instant now = Instant.now();
+        if (selfReview) {
+            // 超管自审推进：本人待办（若有）落 APPROVED，他人待办 SKIPPED，不等 ALL 会签。
+            for (ApprovalTask task : currentTasks) {
+                if (STATUS_PENDING.equals(task.getStatus())) {
+                    if (actorUserId.equals(task.getAssigneeUserId())) {
+                        task.setStatus(STATUS_APPROVED);
+                        task.setRemark(trim(remark));
+                    } else {
+                        task.setStatus(STATUS_SKIPPED);
+                    }
+                    task.setActedAt(now);
+                    taskRepository.save(task);
+                }
+            }
+            instance.setSelfApprovedSingleMode(true);
+            auditSelfReview(actorUserId, instance, current.getSeq(), "APPROVE", selfReviewReason);
+            auditIfSameActorConsecutiveNodes(actorUserId, instance, current.getSeq());
+            advanceAfterApproval(instance, nodes, remark, now);
+            return;
+        }
+        auditIfSameActorConsecutiveNodes(actorUserId, instance, current.getSeq());
+
         String passRule = normalizePassRule(current.getPassRule());
         // 先落本人通过（H34：passRule=ALL 时同节点需全部通过才推进）
         for (ApprovalTask task : currentTasks) {
@@ -289,24 +501,164 @@ public class ApprovalWorkflowService {
                 taskRepository.save(task);
             }
         }
+        advanceAfterApproval(instance, nodes, remark, now);
+    }
 
-        int nextSeq = instance.getCurrentNodeSeq() + 1;
-        ApprovalNode next = nodes.stream().filter(n -> n.getSeq() == nextSeq).findFirst().orElse(null);
+    /** 当前节点通过后推进：跳过金额不适用节点找下一节点建任务，否则整单 APPROVED。 */
+    private void advanceAfterApproval(ApprovalInstance instance, List<ApprovalNode> nodes,
+                                      String remark, Instant now) {
+        ApprovalNode next = nodes.stream()
+                .filter(n -> n.getSeq() > instance.getCurrentNodeSeq())
+                .filter(n -> nodeAppliesToAmount(n, instance.getEffectiveAmountCents()))
+                .findFirst()
+                .orElse(null);
         if (next != null) {
-            instance.setCurrentNodeSeq(nextSeq);
+            instance.setCurrentNodeSeq(next.getSeq());
             instanceRepository.save(instance);
             createTasksForNode(instance, next);
             return;
         }
-
         instance.setStatus(STATUS_APPROVED);
         instance.setRemark(trim(remark));
         instance.setFinishedAt(now);
         instanceRepository.save(instance);
     }
 
+    boolean isSuperAdmin(Long userId) {
+        return userId != null && permissionService.hasPermission(userId, PERM_OPS_ADMIN);
+    }
+
+    /**
+     * 判定是否走单人模式自审通道。触发条件：actor==提交人，且（该类型禁自审
+     * 或 actor 本人无待办——无待办时本就不是处理人，自批必须走本通道）。
+     * 非禁自审且本人有待办（如纯知会/非资金回退）走正常审批，不触发。
+     *
+     * <p>触发后逐项收口：非超管 403；当前节点另有有效可审批人（排除申请人）403
+     * 维持禁自审；未二次确认或理由为空 409 提示补确认+理由；提现/退款类金额
+     * 未知或超自批上限 409（须补第二审批人或由调用方登记金额）。全部满足才放行。</p>
+     */
+    private boolean resolveSelfReview(Long actorUserId, ApprovalInstance instance,
+                                      List<ApprovalTask> currentTasks, boolean actorHasPending,
+                                      boolean selfReviewConfirmed, String selfReviewReason,
+                                      boolean approve) {
+        if (actorUserId == null || !actorUserId.equals(instance.getSubmitterId())) {
+            return false;
+        }
+        boolean noSelf = MONEY_BIZ_TYPES.contains(instance.getBizType())
+                || isNoSelfApprovalEnabled(instance);
+        if (!noSelf && actorHasPending) {
+            return false;
+        }
+        if (!isSuperAdmin(actorUserId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "您是该单提交人，禁止自审");
+        }
+        long otherApprovers = currentTasks.stream()
+                .filter(t -> STATUS_PENDING.equals(t.getStatus()))
+                .map(ApprovalTask::getAssigneeUserId)
+                .filter(id -> id != null && !id.equals(actorUserId))
+                .distinct()
+                .filter(this::isValidOperator)
+                .count();
+        if (otherApprovers > 0) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "您是该单提交人，禁止自审；当前节点另有 " + otherApprovers
+                            + " 名可审批人，请由其审批（单人模式自批仅限无人可批时）");
+        }
+        if (!selfReviewConfirmed || trim(selfReviewReason) == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "单人模式自审须二次确认并填写理由（selfReviewConfirmed=true 且理由必填），"
+                            + "自审将记 SELF_APPROVED_SINGLE_MODE 审计并在报表标记");
+        }
+        if (approve && TIERED_MONEY_BIZ_TYPES.contains(instance.getBizType())) {
+            Long amountCents = instance.getAmountCents();
+            if (amountCents == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "提现/退款单未登记金额（分），无法校验单人自批上限，禁止自批；"
+                                + "请补第二审批人，或由业务侧带金额发起审批后重试");
+            }
+            long capCents = selfApproveMaxCents();
+            // 上限按分级判定金额（当日累计）校验，防拆单多笔自批绕上限
+            long judgedCents = instance.getEffectiveAmountCents() == null
+                    ? amountCents : Math.max(amountCents, instance.getEffectiveAmountCents());
+            if (judgedCents > capCents) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "单人自批金额（当日累计判定）" + judgedCents + " 分超过上限 " + capCents
+                                + " 分（配置 " + CONFIG_SELF_APPROVE_MAX_CENTS
+                                + "），大额须补第二审批人后由其审批");
+            }
+        }
+        return true;
+    }
+
+    /** 有效运营审批人：在职（ACTIVE）且运营号段（消费者/商户账号不算可审批人）。 */
+    boolean isValidOperator(Long userId) {
+        if (userId == null
+                || userId < com.aicabinet.common.constants.CabinetConstants.OPERATOR_USER_ID_START) {
+            return false;
+        }
+        UserInfo user = userInfoRepository.selectById(userId);
+        return user != null && "ACTIVE".equals(user.getStatus());
+    }
+
+    private void auditSelfReview(Long actorUserId, ApprovalInstance instance, Integer nodeSeq,
+                                 String action, String reason) {
+        auditService.appendLog(actorUserId,
+                "APPROVE".equals(action) ? "SELF_APPROVED_SINGLE_MODE" : "SELF_REJECTED_SINGLE_MODE",
+                "APPROVAL_INSTANCE",
+                String.valueOf(instance.getInstanceId()),
+                "bizType=" + instance.getBizType() + ",bizId=" + instance.getBizId()
+                        + ",nodeSeq=" + nodeSeq + ",action=" + action
+                        + ",submitterId=" + instance.getSubmitterId()
+                        + ",amountCents=" + instance.getAmountCents()
+                        + ",reason=" + trim(reason));
+    }
+
+    /**
+     * 同一人连批双节点留痕标注：actor 已通过本实例任一在先节点、又批当前节点时，
+     * 记 APPROVAL_SAME_ACTOR_CONSECUTIVE_NODES 审计（不阻断——小团队双节点同人
+     * 是常态，但报表/抽查须能识别双签实际为一人）。
+     */
+    private void auditIfSameActorConsecutiveNodes(Long actorUserId, ApprovalInstance instance,
+                                                  Integer currentSeq) {
+        if (actorUserId == null || currentSeq == null || currentSeq <= 1) {
+            return;
+        }
+        for (int seq = currentSeq - 1; seq >= 1; seq--) {
+            List<ApprovalTask> prior = taskRepository.findByInstanceIdAndNodeSeq(
+                    instance.getInstanceId(), seq);
+            if (prior == null || prior.isEmpty()) {
+                continue;
+            }
+            boolean sameActorApprovedPrior = prior.stream()
+                    .anyMatch(t -> STATUS_APPROVED.equals(t.getStatus())
+                            && actorUserId.equals(t.getAssigneeUserId()));
+            if (sameActorApprovedPrior) {
+                auditService.appendLog(actorUserId, "APPROVAL_SAME_ACTOR_CONSECUTIVE_NODES",
+                        "APPROVAL_INSTANCE", String.valueOf(instance.getInstanceId()),
+                        "bizType=" + instance.getBizType() + ",bizId=" + instance.getBizId()
+                                + ",priorNodeSeq=" + seq + ",currentNodeSeq=" + currentSeq
+                                + ",marker=SAME_ACTOR_CONSECUTIVE_NODES");
+            }
+            return;
+        }
+    }
+
     @Transactional
     public void completeRejected(Long actorUserId, String bizType, String bizId, String remark) {
+        completeRejected(actorUserId, bizType, bizId, remark, false);
+    }
+
+    /** 自审驳回通道，口径同单人模式自批（有人可批维持禁自审）。 */
+    @Transactional
+    public void completeRejected(Long actorUserId, String bizType, String bizId, String remark,
+                                 boolean selfReviewConfirmed) {
+        completeRejected(actorUserId, bizType, bizId, remark, selfReviewConfirmed, remark);
+    }
+
+    @Transactional
+    public void completeRejected(Long actorUserId, String bizType, String bizId, String remark,
+                                 boolean selfReviewConfirmed, String selfReviewReason) {
         ApprovalInstance pending = instanceRepository.findPendingByBizTypeAndBizId(bizType, bizId)
                 .orElse(null);
         if (pending == null) {
@@ -322,9 +674,16 @@ public class ApprovalWorkflowService {
                 .anyMatch(t -> STATUS_PENDING.equals(t.getStatus())
                         && actorUserId != null
                         && actorUserId.equals(t.getAssigneeUserId()));
-        if (!actorHasPending) {
+        boolean selfReview = resolveSelfReview(actorUserId, instance, currentTasks,
+                actorHasPending, selfReviewConfirmed, selfReviewReason, false);
+        if (!actorHasPending && !selfReview) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "您不是当前审批节点的处理人");
         }
+        if (selfReview) {
+            auditSelfReview(actorUserId, instance, instance.getCurrentNodeSeq(), "REJECT",
+                    selfReviewReason);
+        }
+        // 本人待办（若有）落 REJECTED、他人 SKIPPED；自审无本人待办时全部 SKIPPED + 上方审计。
         Instant now = Instant.now();
         for (ApprovalTask task : currentTasks) {
             if (STATUS_PENDING.equals(task.getStatus())) {
@@ -346,14 +705,44 @@ public class ApprovalWorkflowService {
     }
 
     /**
-     * 顶栏收件箱：待审批为真实 PENDING 任务；站内消息剔除重复/过期提醒；历史含本人已办与流程进度。
+     * 业务单作废时取消其待审批实例（与调用方同事务）：无 PENDING 实例为 no-op
+     * （无审批流配置、或实例已 APPROVED/REJECTED/CANCELLED 均不触碰）；有则锁行复核
+     * 仍为 PENDING 后跳过全部未办任务，实例落 CANCELLED + finishedAt + 作废理由。
+     * 不做处理人校验：作废权限由业务入口（如采购单 ops:procurement:edit）把关，
+     * 本方法只收口审批待办，避免作废单在收件箱留僵尸任务。
+     */
+    @Transactional
+    public void cancelPending(Long operatorId, String bizType, String bizId, String reason) {
+        ApprovalInstance pending = instanceRepository.findPendingByBizTypeAndBizId(bizType, bizId)
+                .orElse(null);
+        if (pending == null) {
+            return;
+        }
+        ApprovalInstance instance = instanceRepository.findByIdForUpdate(pending.getInstanceId())
+                .orElse(null);
+        if (instance == null || !STATUS_PENDING.equals(instance.getStatus())) {
+            return;
+        }
+        skipOpenTasks(instance.getInstanceId());
+        instance.setStatus("CANCELLED");
+        instance.setRemark(trim(reason));
+        instance.setFinishedAt(Instant.now());
+        instanceRepository.save(instance);
+    }
+
+    /**
+     * 顶栏收件箱：待审批为真实 PENDING 任务（超管可见全部待办，普通人仅本人）；
+     * 站内消息剔除重复/过期提醒；历史含本人已办与流程进度。
      */
     @Transactional(readOnly = true)
     public ApprovalInboxDto inbox(Long userId, int limit) {
         int safeLimit = Math.max(1, Math.min(limit, 100));
         List<ApprovalTaskDto> tasks = self.listPendingTasks(userId, safeLimit);
-        long pendingCount = taskRepository.countPendingByAssigneeUserId(userId);
-        Set<String> pendingBizKeys = pendingBizKeys(userId);
+        boolean superAdmin = isSuperAdmin(userId);
+        long pendingCount = superAdmin
+                ? taskRepository.countAllPending()
+                : taskRepository.countPendingByAssigneeUserId(userId);
+        Set<String> pendingBizKeys = pendingBizKeys(userId, superAdmin);
         int fetchCap = Math.min(100, Math.max(safeLimit * 3, safeLimit));
         List<NotificationDto> messages = notificationService.opsNotifications(userId, fetchCap).stream()
                 .filter(m -> shouldShowOpsMessage(m, pendingBizKeys))
@@ -401,16 +790,98 @@ public class ApprovalWorkflowService {
         return title.startsWith("审批提醒：") || title.startsWith("待审批：");
     }
 
+    /** 待办列表：超管（ops:admin）可见全部 PENDING 待办，普通人仅本人待办。 */
     @Transactional(readOnly = true)
     public List<ApprovalTaskDto> listPendingTasks(Long userId, int limit) {
-        return taskRepository.findPendingByAssigneeUserId(userId, limit).stream()
-                .map(this::toTaskDto)
-                .toList();
+        List<ApprovalTask> tasks = isSuperAdmin(userId)
+                ? taskRepository.findAllPending(limit)
+                : taskRepository.findPendingByAssigneeUserId(userId, limit);
+        return toTaskDtos(tasks == null ? List.of() : tasks, userId);
     }
 
     @Transactional(readOnly = true)
     public long countPendingTasks(Long userId) {
-        return taskRepository.countPendingByAssigneeUserId(userId);
+        return isSuperAdmin(userId)
+                ? taskRepository.countAllPending()
+                : taskRepository.countPendingByAssigneeUserId(userId);
+    }
+
+    /**
+     * 超管转派待办：仅 ops:admin；目标须为 ACTIVE 运营用户且非提交人（转派给提交人
+     * 等于绕过禁自审，超管自审走二次确认通道）；已办结/非当前节点待办拒绝。
+     * 改 assignee 后清 readAt 并通知新处理人，审计 APPROVAL_TASK_REASSIGN 留痕
+     * （原/新处理人与原因）。锁序与 complete* 一致：先实例 FOR UPDATE 再任务。
+     */
+    @Transactional
+    public ApprovalTaskDto reassignTask(Long operatorId, Long taskId, Long toUserId, String reason) {
+        if (!isSuperAdmin(operatorId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅超级管理员可转派审批待办");
+        }
+        if (taskId == null || toUserId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "taskId 与 toUserId 均必填");
+        }
+        String trimmedReason = trim(reason);
+        if (trimmedReason == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "转派原因必填");
+        }
+        if (trimmedReason.length() > 200) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "转派原因过长（上限 200 字）");
+        }
+        ApprovalTask probe = taskRepository.selectById(taskId);
+        if (probe == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "待办不存在");
+        }
+        ApprovalInstance instance = instanceRepository.findByIdForUpdate(probe.getInstanceId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "审批实例不存在"));
+        ApprovalTask task = taskRepository.findByIdForUpdate(taskId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "待办不存在"));
+        if (!STATUS_PENDING.equals(task.getStatus()) || !STATUS_PENDING.equals(instance.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已办结待办不可转派");
+        }
+        if (task.getNodeSeq() == null || !task.getNodeSeq().equals(instance.getCurrentNodeSeq())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "非当前节点待办不可转派");
+        }
+        UserInfo target = userInfoRepository.selectById(toUserId);
+        if (target == null || !"ACTIVE".equals(target.getStatus())
+                || toUserId < com.aicabinet.common.constants.CabinetConstants.OPERATOR_USER_ID_START) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "转派目标须为在职（ACTIVE）运营用户");
+        }
+        if (toUserId.equals(instance.getSubmitterId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "不可转派给提交人（禁自审）；超级管理员自审请走二次确认通道");
+        }
+        Long fromUserId = task.getAssigneeUserId();
+        if (toUserId.equals(fromUserId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "目标用户已是该待办处理人");
+        }
+        boolean alreadyAssignee = taskRepository.findByInstanceIdAndNodeSeq(
+                        instance.getInstanceId(), instance.getCurrentNodeSeq()).stream()
+                .anyMatch(t -> STATUS_PENDING.equals(t.getStatus())
+                        && toUserId.equals(t.getAssigneeUserId()));
+        if (alreadyAssignee) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "目标用户已是当前节点处理人");
+        }
+        task.setAssigneeUserId(toUserId);
+        task.setReadAt(null);
+        taskRepository.save(task);
+        // updateById 忽略 null 字段，readAt 清不掉：显式 set null（新处理人应为未读）
+        taskRepository.update(null, Wrappers.<ApprovalTask>lambdaUpdate()
+                .eq(ApprovalTask::getTaskId, taskId)
+                .set(ApprovalTask::getReadAt, null));
+        auditService.appendLog(operatorId, "APPROVAL_TASK_REASSIGN", "APPROVAL_TASK",
+                String.valueOf(taskId),
+                "bizType=" + instance.getBizType() + ",bizId=" + instance.getBizId()
+                        + ",instanceId=" + instance.getInstanceId()
+                        + ",nodeSeq=" + task.getNodeSeq()
+                        + ",fromUserId=" + fromUserId + ",toUserId=" + toUserId
+                        + ",reason=" + trimmedReason);
+        notificationService.notifyOpsInApp(
+                toUserId,
+                "审批提醒：" + instance.getTitle(),
+                "节点「" + task.getNodeName() + "」待您处理（已转派）",
+                instance.getBizType(),
+                instance.getBizId());
+        return toTaskDtos(List.of(task), operatorId).get(0);
     }
 
     @Transactional(readOnly = true)
@@ -428,8 +899,23 @@ public class ApprovalWorkflowService {
                 .orElse(null);
     }
 
-    /** 批量查询待审批实例的当前节点与是否待指定用户处理（列表页用）。 */
-    public record ApprovalPendingView(String currentNodeName, boolean pendingForUser) {}
+    /**
+     * 批量查询待审批实例的当前节点、是否待指定用户处理与指派人姓名（列表页用）。
+     * 姓名仅供可见归属（超管/提交人知道待谁处理），不改变禁自审：pendingForUser
+     * 仍只认指派给查看者本人的待办，提交人不会因看到姓名获得审批资格。
+     */
+    public record ApprovalPendingView(String currentNodeName, boolean pendingForUser,
+                                      List<String> pendingAssigneeNames,
+                                      Long submitterId, boolean selfSubmitted) {
+        public ApprovalPendingView(String currentNodeName, boolean pendingForUser,
+                                   List<String> pendingAssigneeNames) {
+            this(currentNodeName, pendingForUser, pendingAssigneeNames, null, false);
+        }
+
+        public ApprovalPendingView(String currentNodeName, boolean pendingForUser) {
+            this(currentNodeName, pendingForUser, List.of(), null, false);
+        }
+    }
 
     @Transactional(readOnly = true)
     public java.util.Map<String, ApprovalPendingView> pendingViewsForBiz(
@@ -437,20 +923,55 @@ public class ApprovalWorkflowService {
         if (bizType == null || bizType.isBlank() || bizIds == null || bizIds.isEmpty()) {
             return java.util.Map.of();
         }
-        java.util.Map<String, ApprovalPendingView> out = new java.util.HashMap<>();
-        for (ApprovalInstance instance : instanceRepository.findPendingByBizTypeAndBizIds(bizType, bizIds)) {
-            String nodeName = resolveNodeName(instance.getDefId(), instance.getCurrentNodeSeq());
-            boolean forMe = false;
-            if (viewerUserId != null) {
-                forMe = taskRepository.findByInstanceIdAndNodeSeq(
-                                instance.getInstanceId(), instance.getCurrentNodeSeq())
-                        .stream()
-                        .anyMatch(t -> STATUS_PENDING.equals(t.getStatus())
-                                && viewerUserId.equals(t.getAssigneeUserId()));
+        List<ApprovalInstance> instances =
+                instanceRepository.findPendingByBizTypeAndBizIds(bizType, bizIds);
+        // 先收集各实例当前节点待办指派人，再批量查姓名，避免逐单 N+1 查 user_info。
+        Map<String, List<Long>> assigneesByBiz = new java.util.HashMap<>();
+        Set<Long> allAssigneeIds = new LinkedHashSet<>();
+        for (ApprovalInstance instance : instances) {
+            List<Long> assigneeIds = taskRepository.findByInstanceIdAndNodeSeq(
+                            instance.getInstanceId(), instance.getCurrentNodeSeq())
+                    .stream()
+                    .filter(t -> STATUS_PENDING.equals(t.getStatus()))
+                    .map(ApprovalTask::getAssigneeUserId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+            assigneesByBiz.put(instance.getBizId(), assigneeIds);
+            allAssigneeIds.addAll(assigneeIds);
+        }
+        Map<Long, String> nameById = new java.util.HashMap<>();
+        if (!allAssigneeIds.isEmpty()) {
+            for (UserInfo user : userInfoRepository.findByUserIdIn(List.copyOf(allAssigneeIds))) {
+                nameById.put(user.getUserId(), displayName(user));
             }
-            out.put(instance.getBizId(), new ApprovalPendingView(nodeName, forMe));
+        }
+        java.util.Map<String, ApprovalPendingView> out = new java.util.HashMap<>();
+        for (ApprovalInstance instance : instances) {
+            String nodeName = resolveNodeName(instance.getDefId(), instance.getCurrentNodeSeq());
+            List<Long> assigneeIds = assigneesByBiz.getOrDefault(instance.getBizId(), List.of());
+            boolean forMe = viewerUserId != null && assigneeIds.contains(viewerUserId);
+            List<String> names = assigneeIds.stream()
+                    .map(id -> nameById.getOrDefault(id, "用户" + id))
+                    .toList();
+            // 自审判定源头是审批实例 submitter（非单据 operator）：查看者==提交人时前端须二次确认，
+            // 服务端仍在 complete* 内复核超管+已确认，这里只透出事实不放行。
+            boolean selfSubmitted = viewerUserId != null
+                    && viewerUserId.equals(instance.getSubmitterId());
+            out.put(instance.getBizId(), new ApprovalPendingView(
+                    nodeName, forMe, names, instance.getSubmitterId(), selfSubmitted));
         }
         return out;
+    }
+
+    private static String displayName(UserInfo user) {
+        if (user.getName() != null && !user.getName().isBlank()) {
+            return user.getName().trim();
+        }
+        if (user.getNickname() != null && !user.getNickname().isBlank()) {
+            return user.getNickname().trim();
+        }
+        return "用户" + user.getUserId();
     }
 
     @Transactional(readOnly = true)
@@ -596,8 +1117,19 @@ public class ApprovalWorkflowService {
         if (req.nodes() != null) {
             replaceNodes(defId, req.nodes());
         }
+        // 太松收口（最小版）：改定义时若有在途单，警告留痕——在途实例按新节点继续
+        // 推进（尚无版本冻结），运营须知晓影响面；冻结版本列为后续项。
+        long inFlight = instanceRepository.countPendingByDefId(defId);
+        if (inFlight > 0) {
+            log.warn("approval definition updated with in-flight instances defId={} bizType={} pending={}",
+                    defId, def.getBizType(), inFlight);
+            auditService.appendLog(operatorId, "APPROVAL_DEF_UPDATE_IN_FLIGHT_WARNING", APPROVAL_DEF,
+                    String.valueOf(defId),
+                    "bizType=" + def.getBizType() + ",pendingInstances=" + inFlight
+                            + ",warning=in-flight instances follow new definition (no version freeze)");
+        }
         auditService.appendLog(operatorId, "APPROVAL_DEF_UPDATE", APPROVAL_DEF,
-                String.valueOf(defId), def.getBizType());
+                String.valueOf(defId), def.getBizType() + ",pendingInstances=" + inFlight);
         return toDefinitionDto(definitionRepository.selectById(defId));
     }
 
@@ -772,9 +1304,35 @@ public class ApprovalWorkflowService {
         if (money && instance.getSubmitterId() != null) {
             assignees.remove(instance.getSubmitterId());
         }
+        if (assignees.isEmpty() && money) {
+            // 太严放宽：节点审批人为空/只剩提交人时不再直接卡死提交——先补发给超管
+            // （排除提交人，超管可见全部待办且可转派）；无其他超管且提交人本人是超管时
+            // 即单人模式，任务派给提交人本人，审批时强制二次确认+理由+上限+审计标记
+            // （resolveSelfReview 收口，不是无条件自审）。两者皆无才 fail-closed。
+            Set<Long> superAdmins = superAdminIds();
+            superAdmins.remove(instance.getSubmitterId());
+            if (!superAdmins.isEmpty()) {
+                log.warn("approval node assignees empty, reissue to super admins bizType={} bizId={} node={} supers={}",
+                        bizType, instance.getBizId(), node.getNodeName(), superAdmins);
+                assignees.addAll(superAdmins);
+                auditService.appendLog(instance.getSubmitterId(), "APPROVAL_TASK_REISSUE_SUPER_ADMIN",
+                        "APPROVAL_INSTANCE", String.valueOf(instance.getInstanceId()),
+                        "bizType=" + bizType + ",bizId=" + instance.getBizId()
+                                + ",nodeSeq=" + node.getSeq() + ",toUserIds=" + superAdmins
+                                + ",reason=node assignees empty or submitter only");
+            } else if (instance.getSubmitterId() != null && isSuperAdmin(instance.getSubmitterId())) {
+                log.warn("single-mode approval: sole approver is super-admin submitter bizType={} bizId={} node={}",
+                        bizType, instance.getBizId(), node.getNodeName());
+                assignees.add(instance.getSubmitterId());
+                auditService.appendLog(instance.getSubmitterId(), "APPROVAL_SINGLE_MODE_TASK",
+                        "APPROVAL_INSTANCE", String.valueOf(instance.getInstanceId()),
+                        "bizType=" + bizType + ",bizId=" + instance.getBizId()
+                                + ",nodeSeq=" + node.getSeq()
+                                + ",reason=no other approver, self-approve requires confirmation");
+            }
+        }
         if (assignees.isEmpty() && instance.getSubmitterId() != null && !money) {
-            // N2：仅非资金存量流程才允许回退给提交人。资金/承诺类（提现/月结调整/钱包核销/采购承诺等）
-            // 绝不回退——否则空审批人节点会变成「申请人自己批自己」，绕过 maker-checker。
+            // 非资金/纯知会（如商户调账已执行知会）回退提交人确认，绝不阻断已落账业务。
             log.warn("approval node has no assignees, fallback to submitter bizType={} node={} submitter={}",
                     bizType, node.getNodeName(), instance.getSubmitterId());
             assignees.add(instance.getSubmitterId());
@@ -809,13 +1367,246 @@ public class ApprovalWorkflowService {
         }
     }
 
-    /** 当前用户全部待办的 bizType|bizId，用于站内信去重。 */
-    private Set<String> pendingBizKeys(Long userId) {
-        return taskRepository.findPendingByAssigneeUserId(userId, 100).stream()
-                .map(this::toTaskDto)
-                .map(t -> bizKey(t.bizType(), t.bizId()))
-                .filter(Objects::nonNull)
-                .collect(Collectors.toCollection(HashSet::new));
+    /** 全部超管（ops:admin）有效运营账号 id。 */
+    Set<Long> superAdminIds() {
+        List<Long> ids = permissionRepository.findUserIdsByPermCode(PERM_OPS_ADMIN);
+        Set<Long> out = new LinkedHashSet<>();
+        if (ids != null) {
+            for (Long id : ids) {
+                if (id != null
+                        && id >= com.aicabinet.common.constants.CabinetConstants.OPERATOR_USER_ID_START) {
+                    out.add(id);
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 指派人失效定时扫描补发（ApprovalTimeoutScheduler 周期调用，覆盖全部 bizType）：
+     * PENDING 待办处理人已离职/禁用/删除/消费者号段，或禁自审单误派给提交人且另有
+     * 可审批人时，按节点当前配置重解析审批人补发；无配置审批人则补发超管（排除提交人）；
+     * 仍无人且提交人是超管则转单人模式派给提交人；目标已在同节点待办中则失效任务
+     * 置 SKIPPED 去重。每次补发记 APPROVAL_TASK_REISSUE_INVALID_ASSIGNEE 审计并通知
+     * 新处理人。无任何可补发对象时保留原待办（超管收件箱可见、可手动转派，超时卡兜底）。
+     *
+     * @return 本轮实际补发/去重条数
+     */
+    @Transactional
+    public int repairInvalidPendingAssignees() {
+        List<ApprovalTask> pending = taskRepository.findPendingBatch(500);
+        if (pending == null || pending.isEmpty()) {
+            return 0;
+        }
+        int repaired = 0;
+        Map<Long, ApprovalInstance> lockedInstances = new java.util.HashMap<>();
+        for (ApprovalTask probe : pending) {
+            ApprovalInstance instance = lockedInstances.computeIfAbsent(probe.getInstanceId(),
+                    id -> instanceRepository.findByIdForUpdate(id).orElse(null));
+            if (instance == null || !STATUS_PENDING.equals(instance.getStatus())
+                    || probe.getNodeSeq() == null
+                    || !probe.getNodeSeq().equals(instance.getCurrentNodeSeq())) {
+                continue;
+            }
+            ApprovalTask task = taskRepository.findByIdForUpdate(probe.getTaskId()).orElse(null);
+            if (task == null || !STATUS_PENDING.equals(task.getStatus())) {
+                continue;
+            }
+            boolean noSelf = MONEY_BIZ_TYPES.contains(instance.getBizType())
+                    || isNoSelfApprovalEnabled(instance);
+            List<ApprovalTask> nodeTasks = taskRepository.findByInstanceIdAndNodeSeq(
+                    instance.getInstanceId(), instance.getCurrentNodeSeq());
+            Set<Long> otherValidAssignees = new LinkedHashSet<>();
+            for (ApprovalTask t : nodeTasks) {
+                if (STATUS_PENDING.equals(t.getStatus())
+                        && !t.getTaskId().equals(task.getTaskId())
+                        && isValidOperator(t.getAssigneeUserId())
+                        && !t.getAssigneeUserId().equals(instance.getSubmitterId())) {
+                    otherValidAssignees.add(t.getAssigneeUserId());
+                }
+            }
+            boolean assigneeInvalid = !isValidOperator(task.getAssigneeUserId());
+            boolean assigneeIsSubmitter = noSelf
+                    && task.getAssigneeUserId() != null
+                    && task.getAssigneeUserId().equals(instance.getSubmitterId())
+                    && !otherValidAssignees.isEmpty();
+            if (!assigneeInvalid && !assigneeIsSubmitter) {
+                continue;
+            }
+            // 补发目标：节点配置重解析 → 超管 → 单人模式提交人（超管）；均排除提交人
+            // （单人模式除外）与已在同节点待办中的人。
+            Set<Long> alreadyAssignee = new LinkedHashSet<>(otherValidAssignees);
+            Long target = null;
+            ApprovalNode node = nodeRepository.findByDefIdAndSeq(
+                            instance.getDefId(), instance.getCurrentNodeSeq()).stream()
+                    .findFirst().orElse(null);
+            if (node != null) {
+                for (Long candidate : resolveAssignees(node)) {
+                    if (isValidOperator(candidate)
+                            && !candidate.equals(instance.getSubmitterId())
+                            && !alreadyAssignee.contains(candidate)) {
+                        target = candidate;
+                        break;
+                    }
+                }
+            }
+            if (target == null) {
+                for (Long candidate : superAdminIds()) {
+                    if (!candidate.equals(instance.getSubmitterId())
+                            && !alreadyAssignee.contains(candidate)) {
+                        target = candidate;
+                        break;
+                    }
+                }
+            }
+            Long fromUserId = task.getAssigneeUserId();
+            if (target == null && !otherValidAssignees.isEmpty()) {
+                // 同节点已有有效处理人：失效任务直接去重跳过，不重复派单。
+                task.setStatus(STATUS_SKIPPED);
+                task.setActedAt(Instant.now());
+                taskRepository.save(task);
+                auditReissue(instance, task, fromUserId, null, "dedupe: other approver pending");
+                repaired++;
+                continue;
+            }
+            if (target == null && instance.getSubmitterId() != null
+                    && isSuperAdmin(instance.getSubmitterId())
+                    && !instance.getSubmitterId().equals(fromUserId)) {
+                target = instance.getSubmitterId();
+            }
+            if (target == null || target.equals(fromUserId)) {
+                continue;
+            }
+            task.setAssigneeUserId(target);
+            task.setReadAt(null);
+            taskRepository.save(task);
+            taskRepository.update(null, Wrappers.<ApprovalTask>lambdaUpdate()
+                    .eq(ApprovalTask::getTaskId, task.getTaskId())
+                    .set(ApprovalTask::getReadAt, null));
+            auditReissue(instance, task, fromUserId, target,
+                    assigneeIsSubmitter ? "assignee is submitter" : "assignee invalid");
+            notificationService.notifyOpsInApp(target,
+                    "审批提醒：" + instance.getTitle(),
+                    "节点「" + task.getNodeName() + "」待您处理（原处理人失效已补发）",
+                    instance.getBizType(), instance.getBizId());
+            repaired++;
+        }
+        return repaired;
+    }
+
+    private void auditReissue(ApprovalInstance instance, ApprovalTask task, Long fromUserId,
+                              Long toUserId, String reason) {
+        auditService.appendLog(toUserId, "APPROVAL_TASK_REISSUE_INVALID_ASSIGNEE",
+                "APPROVAL_TASK", String.valueOf(task.getTaskId()),
+                "bizType=" + instance.getBizType() + ",bizId=" + instance.getBizId()
+                        + ",instanceId=" + instance.getInstanceId()
+                        + ",nodeSeq=" + task.getNodeSeq()
+                        + ",fromUserId=" + fromUserId + ",toUserId=" + toUserId
+                        + ",reason=" + reason);
+    }
+
+    /**
+     * 48h 超时升级通知超管（ApprovalTimeoutScheduler 周期调用）：节点等待 ≥48h 的
+     * PENDING 待办逐条通知全部超管（可转派/督办），task.escalated_at 落标防周期
+     * 扫描重复刷屏；转派不清除标记（超管已介入）。返回本轮新升级待办条数。
+     */
+    @Transactional
+    public int escalateOverdueToSuperAdmins(Instant now) {
+        Instant cutoff = now.minus(java.time.Duration.ofHours(48));
+        List<ApprovalTask> overdue = taskRepository.findPendingCreatedBefore(cutoff, 500);
+        if (overdue == null || overdue.isEmpty()) {
+            return 0;
+        }
+        Set<Long> superAdmins = superAdminIds();
+        if (superAdmins.isEmpty()) {
+            return 0;
+        }
+        // 批量预取在途实例（原循环内 instanceRepository.findById 逐条查 = N+1；铁律 88②）
+        java.util.Set<Long> instanceIds = new java.util.HashSet<>();
+        for (ApprovalTask probe : overdue) {
+            if (probe.getInstanceId() != null) {
+                instanceIds.add(probe.getInstanceId());
+            }
+        }
+        Map<Long, ApprovalInstance> instanceById = new java.util.HashMap<>();
+        if (!instanceIds.isEmpty()) {
+            for (ApprovalInstance inst : instanceRepository.selectBatchIds(instanceIds)) {
+                instanceById.put(inst.getInstanceId(), inst);
+            }
+        }
+        int escalated = 0;
+        for (ApprovalTask probe : overdue) {
+            if (probe.getEscalatedAt() != null) {
+                continue;
+            }
+            ApprovalTask task = taskRepository.findByIdForUpdate(probe.getTaskId()).orElse(null);
+            if (task == null || !STATUS_PENDING.equals(task.getStatus())
+                    || task.getEscalatedAt() != null) {
+                continue;
+            }
+            ApprovalInstance instance = instanceById.get(task.getInstanceId());
+            if (instance == null || !STATUS_PENDING.equals(instance.getStatus())) {
+                continue;
+            }
+            task.setEscalatedAt(now);
+            taskRepository.save(task);
+            for (Long superAdminId : superAdmins) {
+                if (superAdminId.equals(task.getAssigneeUserId())) {
+                    continue;
+                }
+                notificationService.notifyOpsInApp(superAdminId,
+                        "审批超时升级：" + instance.getTitle(),
+                        "节点「" + task.getNodeName() + "」已等待超过 48 小时，处理人="
+                                + task.getAssigneeUserId() + "，请督办或转派",
+                        instance.getBizType(), instance.getBizId());
+            }
+            auditService.appendLog(null, "APPROVAL_TIMEOUT_ESCALATED_SUPER_ADMIN",
+                    "APPROVAL_TASK", String.valueOf(task.getTaskId()),
+                    "bizType=" + instance.getBizType() + ",bizId=" + instance.getBizId()
+                            + ",instanceId=" + instance.getInstanceId()
+                            + ",nodeSeq=" + task.getNodeSeq()
+                            + ",assigneeUserId=" + task.getAssigneeUserId()
+                            + ",superAdminIds=" + superAdmins);
+            escalated++;
+        }
+        return escalated;
+    }
+
+    /** 可见待办（超管全部/普通人本人）的 bizType|bizId，用于站内信去重。 */
+    private Set<String> pendingBizKeys(Long userId, boolean superAdmin) {
+        List<ApprovalTask> tasks = superAdmin
+                ? taskRepository.findAllPending(100)
+                : taskRepository.findPendingByAssigneeUserId(userId, 100);
+        if (tasks == null || tasks.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> keys = new HashSet<>();
+        // 批量预取实例（原 computeIfAbsent 内逐条 findById = N+1；铁律 88②）
+        java.util.Set<Long> instanceIds = new java.util.HashSet<>();
+        for (ApprovalTask task : tasks) {
+            if (task.getInstanceId() != null) {
+                instanceIds.add(task.getInstanceId());
+            }
+        }
+        Map<Long, ApprovalInstance> instanceById = new java.util.HashMap<>();
+        if (!instanceIds.isEmpty()) {
+            for (ApprovalInstance inst : instanceRepository.selectBatchIds(instanceIds)) {
+                instanceById.put(inst.getInstanceId(), inst);
+            }
+        }
+        for (ApprovalTask task : tasks) {
+            if (task.getInstanceId() == null) {
+                continue;
+            }
+            ApprovalInstance instance = instanceById.get(task.getInstanceId());
+            if (instance != null) {
+                String key = bizKey(instance.getBizType(), instance.getBizId());
+                if (key != null) {
+                    keys.add(key);
+                }
+            }
+        }
+        return keys;
     }
 
     /** @return {@code bizType|bizId}；缺字段时返回 null（不去重） */
@@ -874,26 +1665,97 @@ public class ApprovalWorkflowService {
         }
     }
 
-    private ApprovalTaskDto toTaskDto(ApprovalTask task) {
-        ApprovalInstance instance = instanceRepository.findById(task.getInstanceId()).orElse(null);
-        String bizType = instance != null ? instance.getBizType() : "";
-        String bizId = instance != null ? instance.getBizId() : "";
-        String title = displayApprovalTitle(
-                instance != null ? instance.getBizType() : "",
-                instance != null ? instance.getBizId() : "",
-                instance != null ? instance.getTitle() : "");
-        return new ApprovalTaskDto(
-                task.getTaskId(),
-                task.getInstanceId(),
-                bizType,
-                bizId,
-                title,
-                task.getNodeName(),
-                task.getNodeSeq(),
-                task.getStatus(),
-                actionPath(bizType, bizId),
-                task.getCreatedAt(),
-                task.getReadAt());
+    /**
+     * 批量组装待办 DTO：assigneeNames 为该任务所在节点全部 PENDING 处理人姓名
+     * （姓名批量查 user_info，避免逐条 N+1）；assignedToMe/selfSubmitted 相对 viewer。
+     */
+    private List<ApprovalTaskDto> toTaskDtos(List<ApprovalTask> tasks, Long viewerUserId) {
+        if (tasks == null || tasks.isEmpty()) {
+            return List.of();
+        }
+        // 批量预取实例（原循环内 findById = N+1，待办列表 100 条即 100 次查库；铁律 88②）
+        java.util.Set<Long> instanceIds = new java.util.HashSet<>();
+        for (ApprovalTask task : tasks) {
+            if (task.getInstanceId() != null) {
+                instanceIds.add(task.getInstanceId());
+            }
+        }
+        Map<Long, ApprovalInstance> instanceById = new java.util.HashMap<>();
+        if (!instanceIds.isEmpty()) {
+            for (ApprovalInstance inst : instanceRepository.selectBatchIds(instanceIds)) {
+                instanceById.put(inst.getInstanceId(), inst);
+            }
+        }
+        // 当前节点全部处理人：按 (instanceId,nodeSeq) 去重查询同节点待办
+        Map<String, List<Long>> assigneeIdsByNode = new java.util.HashMap<>();
+        Set<Long> allAssigneeIds = new LinkedHashSet<>();
+        for (ApprovalTask task : tasks) {
+            String nodeKey = task.getInstanceId() + "|" + task.getNodeSeq();
+            if (assigneeIdsByNode.containsKey(nodeKey)) {
+                continue;
+            }
+            List<Long> ids = List.of();
+            if (task.getInstanceId() != null && task.getNodeSeq() != null) {
+                List<ApprovalTask> nodeTasks = taskRepository.findByInstanceIdAndNodeSeq(
+                        task.getInstanceId(), task.getNodeSeq());
+                if (nodeTasks != null) {
+                    ids = nodeTasks.stream()
+                            .filter(t -> STATUS_PENDING.equals(t.getStatus()))
+                            .map(ApprovalTask::getAssigneeUserId)
+                            .filter(Objects::nonNull)
+                            .distinct()
+                            .toList();
+                }
+            }
+            if (ids.isEmpty() && task.getAssigneeUserId() != null) {
+                ids = List.of(task.getAssigneeUserId());
+            }
+            assigneeIdsByNode.put(nodeKey, ids);
+            allAssigneeIds.addAll(ids);
+        }
+        Map<Long, String> nameById = new java.util.HashMap<>();
+        if (!allAssigneeIds.isEmpty()) {
+            List<UserInfo> users = userInfoRepository.findByUserIdIn(List.copyOf(allAssigneeIds));
+            if (users != null) {
+                for (UserInfo user : users) {
+                    nameById.put(user.getUserId(), displayName(user));
+                }
+            }
+        }
+        List<ApprovalTaskDto> out = new ArrayList<>();
+        for (ApprovalTask task : tasks) {
+            ApprovalInstance instance = instanceById.get(task.getInstanceId());
+            String bizType = instance != null ? instance.getBizType() : "";
+            String bizId = instance != null ? instance.getBizId() : "";
+            String title = displayApprovalTitle(
+                    instance != null ? instance.getBizType() : "",
+                    instance != null ? instance.getBizId() : "",
+                    instance != null ? instance.getTitle() : "");
+            Long submitterId = instance != null ? instance.getSubmitterId() : null;
+            List<String> assigneeNames = assigneeIdsByNode
+                    .getOrDefault(task.getInstanceId() + "|" + task.getNodeSeq(), List.of()).stream()
+                    .map(id -> nameById.getOrDefault(id, "用户" + id))
+                    .toList();
+            out.add(new ApprovalTaskDto(
+                    task.getTaskId(),
+                    task.getInstanceId(),
+                    bizType,
+                    bizId,
+                    title,
+                    task.getNodeName(),
+                    task.getNodeSeq(),
+                    task.getStatus(),
+                    actionPath(bizType, bizId),
+                    task.getCreatedAt(),
+                    task.getReadAt(),
+                    assigneeNames,
+                    submitterId,
+                    viewerUserId != null && viewerUserId.equals(task.getAssigneeUserId()),
+                    viewerUserId != null && viewerUserId.equals(submitterId),
+                    instance != null ? instance.getAmountCents() : null,
+                    instance != null && Boolean.TRUE.equals(instance.getSelfApprovedSingleMode())));
+        }
+        return out;
     }
 
     private ApprovalHistoryItemDto toHistoryItemDto(ApprovalTask task) {
@@ -922,9 +1784,13 @@ public class ApprovalWorkflowService {
                 myStatus,
                 instanceStatus,
                 currentNodeName,
-                buildProgressText(myStatus, myNode, instanceStatus, currentNodeName),
+                buildProgressText(myStatus, myNode, instanceStatus, currentNodeName)
+                        + (instance != null && Boolean.TRUE.equals(instance.getSelfApprovedSingleMode())
+                                ? "· 单人自批" : ""),
                 actionPath(bizType, bizId),
-                actedAt);
+                actedAt,
+                instance != null ? instance.getAmountCents() : null,
+                instance != null && Boolean.TRUE.equals(instance.getSelfApprovedSingleMode()));
     }
 
     private String resolveNodeName(Long defId, Integer nodeSeq) {
@@ -988,7 +1854,8 @@ public class ApprovalWorkflowService {
             // 2026-12-23：仓库手工入库审批（其他入库/入库到货位）待办跳「库存与盘点」子页
             case "WAREHOUSE_INBOUND" -> "/warehouse/stock";
             // 盘盈调整单暂无独立前端页，跳审批中心；明细在待办内联确认中展示
-            case "INVENTORY_ADJUSTMENT", "INVENTORY_LOSS_ADJUSTMENT" -> "/approvals";
+            case "INVENTORY_ADJUSTMENT", "INVENTORY_LOSS_ADJUSTMENT",
+                    "WAREHOUSE_STOCKTAKE_DIFF" -> "/approvals";
             default -> "/approvals";
         };
     }

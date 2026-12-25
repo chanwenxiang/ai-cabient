@@ -317,7 +317,8 @@
       ],
       "files": [
         "docker-compose.apps.yml",
-        "docker-compose.full.yml"
+        "docker-compose.full.yml",
+        "docker-compose.production.yml"
       ]
     },
     "AUTH_COOKIE_ENABLED": {

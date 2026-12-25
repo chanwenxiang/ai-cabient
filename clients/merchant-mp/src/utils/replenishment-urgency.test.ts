@@ -3,6 +3,7 @@ import {
   allocationShortfallText,
   coverageText,
   groupTasksByRoute,
+  maskLongDeviceCodeInLabel,
   sortPrepItems,
   sortTasksByUrgency,
   taskUrgencyLabel
@@ -56,6 +57,41 @@ describe('replenishment-urgency · 第六轮路C', () => {
     const sections = groupTasksByRoute(rows, NOW);
     expect(sections.map((s) => s.routeLabel)).toEqual(['线路 A线', '线路 B线', '未归线']);
     expect(sections[0].tasks.map((t) => t.taskId)).toEqual([2, 3]);
+  });
+
+  it('分组标题长柜机号截断脱敏：只改展示，分组键保留原文', () => {
+    const rows = [
+      {
+        taskId: 1,
+        status: 'PENDING',
+        priority: 'NORMAL',
+        routeName: '建议-EG858564255060-2026-11-24'
+      },
+      {
+        taskId: 2,
+        status: 'PENDING',
+        priority: 'NORMAL',
+        routeCode: '建议-EG123456789012-2026-11-25'
+      }
+    ];
+    const sections = groupTasksByRoute(rows, NOW);
+    // 同档按 routeKey 排序：EG12… 组在 EG85… 组之前
+    expect(sections.map((s) => s.routeLabel)).toEqual([
+      '线路 建议-EG12…9012-2026-11-25',
+      '建议-EG85…5060-2026-11-24'
+    ]);
+    expect(sections.map((s) => s.routeKey)).toEqual([
+      '建议-EG123456789012-2026-11-25',
+      '建议-EG858564255060-2026-11-24'
+    ]);
+    expect(sections[1].routeLabel).not.toContain('EG858564255060');
+  });
+
+  it('脱敏不误伤短线路码与日期', () => {
+    expect(maskLongDeviceCodeInLabel('A线')).toBe('A线');
+    expect(maskLongDeviceCodeInLabel('R20261224')).toBe('R20261224');
+    expect(maskLongDeviceCodeInLabel('2026-11-24 线路')).toBe('2026-11-24 线路');
+    expect(maskLongDeviceCodeInLabel('柜 858564255060')).toBe('柜 8585…5060');
   });
 
   it('拣货行排序与覆盖/短缺文案', () => {

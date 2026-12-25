@@ -176,26 +176,45 @@ public final class CustomerServicePolicy {
 
     // ── 客服动钱额度 ─────────────────────────────────────────────────
 
-    public static final int DEFAULT_SINGLE_LIMIT_CENTS = 5_000;
-    public static final int DEFAULT_DAILY_LIMIT_CENTS = 50_000;
+    /** 单笔免审批额度默认 10000 分 = ¥100（V637 由 ¥50 放宽，配置 cs.money.single_limit_cents）。 */
+    public static final int DEFAULT_SINGLE_LIMIT_CENTS = 10_000;
+    /** 单日累计免审批额度默认 100000 分 = ¥1000（V637 由 ¥500 放宽，配置 cs.money.daily_limit_cents）。 */
+    public static final int DEFAULT_DAILY_LIMIT_CENTS = 100_000;
+    /**
+     * 平台担责小额免审上限默认 3000 分 = ¥30（配置 cs.money.platform_exempt_max_cents，V637 种子）。
+     * ≤ 此额的 PLATFORM 动钱免审批但仍记台账（CsMoneyGuardService RESERVED→EXECUTED）；
+     * 单笔/日累计额度仍照常约束，防拆单绕日限。
+     */
+    public static final int DEFAULT_PLATFORM_EXEMPT_MAX_CENTS = 3_000;
+    public static final String KEY_PLATFORM_EXEMPT_MAX_CENTS = "cs.money.platform_exempt_max_cents";
 
     /**
      * 是否需要审批：单笔 &gt; 单笔额度，或当日累计（含本笔）&gt; 日额度，
-     * 或责任方 = PLATFORM（平台担责一律复核，不看金额）。
+     * 或责任方 = PLATFORM 且金额 &gt; 平台小额免审上限（≤¥30 免审记台账）。
      * 运营管理员（ops:admin）不受额度限，调用方先行豁免，不进本判定。
      */
     public static boolean requiresApproval(long amountCents, long dailyUsedCents,
                                            String responsibilityParty,
-                                           int singleLimitCents, int dailyLimitCents) {
+                                           int singleLimitCents, int dailyLimitCents,
+                                           int platformExemptMaxCents) {
         long amount = Math.max(0L, amountCents);
         if (responsibilityParty != null
-                && "PLATFORM".equalsIgnoreCase(responsibilityParty.trim())) {
+                && "PLATFORM".equalsIgnoreCase(responsibilityParty.trim())
+                && amount > Math.max(0, platformExemptMaxCents)) {
             return true;
         }
         if (amount > Math.max(0, singleLimitCents)) {
             return true;
         }
         return dailyUsedCents + amount > Math.max(0, dailyLimitCents);
+    }
+
+    /** 兼容旧签名：平台免审上限取默认 ¥30。 */
+    public static boolean requiresApproval(long amountCents, long dailyUsedCents,
+                                           String responsibilityParty,
+                                           int singleLimitCents, int dailyLimitCents) {
+        return requiresApproval(amountCents, dailyUsedCents, responsibilityParty,
+                singleLimitCents, dailyLimitCents, DEFAULT_PLATFORM_EXEMPT_MAX_CENTS);
     }
 
     /** 驳回/拒绝类裁决理由校验：必填且至少 4 字（具体理由，不能只写「驳回」）。 */

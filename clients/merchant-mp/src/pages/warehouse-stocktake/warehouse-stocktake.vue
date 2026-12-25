@@ -244,6 +244,15 @@
                 {{ row.skuId }} · 批次 {{ row.batchNo || '—' }} · 账面
                 {{ detail.mode === 'BLIND' && !isDone ? '隐' : row.bookQty }}
               </text>
+              <text v-if="row.binCode || row.expiryDate || row.productionDate" class="line-meta">
+                <text v-if="row.binCode">库位 {{ row.binCode }}</text>
+                <text v-if="row.productionDate">
+                  {{ row.binCode ? ' · ' : '' }}生产 {{ row.productionDate }}
+                </text>
+                <text v-if="row.expiryDate">
+                  {{ row.binCode || row.productionDate ? ' · ' : '' }}到期 {{ row.expiryDate }}
+                </text>
+              </text>
               <view class="line-entry">
                 <input
                   v-model="row.countedInput"
@@ -404,6 +413,10 @@ interface EditRow {
   skuId: string;
   skuName: string;
   batchNo: string;
+  /** 库位/效期：StocktakeLineDto 一直返回，此前映射时丢弃、盘点行看不到 */
+  binCode: string;
+  expiryDate: string;
+  productionDate: string;
   bookQty: number;
   status: string;
   countedInput: string;
@@ -716,6 +729,9 @@ async function loadDetail() {
       skuId: l.skuId || '',
       skuName: l.skuName || l.skuId || '',
       batchNo: l.batchNo || '',
+      binCode: l.binCode || '',
+      expiryDate: l.expiryDate || '',
+      productionDate: l.productionDate || '',
       bookQty: Number(l.bookQty ?? 0),
       status: l.status || 'PENDING',
       countedInput: l.countedQty == null ? '' : String(l.countedQty),

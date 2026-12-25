@@ -125,6 +125,31 @@ public class OpsTwoFactorService {
     }
 
     @Transactional(readOnly = true)
+    /**
+     * 高危动作 TOTP 二次确认（V639 危险配置破窗）：须已绑定并启用 2FA，动态码一次性消费。
+     * 未绑定直接拒绝——破窗不能退化为「没绑 2FA 的超管单人直改」，须先在个人中心绑定。
+     */
+    public void verifyStepUpTotp(Long operatorId, String code) {
+        UserInfo user = requireOperatorUser(operatorId);
+        if (!user.isTotpEnabled() || user.getTotpSecret() == null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "破窗须先绑定并启用双因子认证（TOTP），请在个人中心完成绑定后再试");
+        }
+        // 与登录 TOTP 同一失败预算（MA-320 口径，2026-12-25 审查补齐）：破窗是
+        // 超管单人改危险配置的最后一道门，6 位码无失败计数可被会话劫持者穷举。
+        String phone = user.getPhoneNumber();
+        if (loginThrottleService.isLocked(phone)) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                    "动态码失败次数过多，请稍后再试");
+        }
+        if (!totpService.verifyAndConsume(plainTotpSecret(user), code, String.valueOf(operatorId))) {
+            loginThrottleService.recordFailure(phone);
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "动态码不正确或已使用");
+        }
+        loginThrottleService.clearFailures(phone);
+    }
+
+    @Transactional(readOnly = true)
     public TwoFactorStatusDto status(Long operatorId) {
         UserInfo user = requireOperatorUser(operatorId);
         return new TwoFactorStatusDto(user.isTotpEnabled());

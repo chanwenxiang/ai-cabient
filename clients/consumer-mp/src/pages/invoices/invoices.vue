@@ -1,0 +1,206 @@
+<template>
+  <view class="page">
+    <app-nav-bar title="我的发票" />
+    <view class="page-body">
+      <list-skeleton v-if="loading && !invoices.length" :rows="3" label="发票" />
+      <error-state v-else-if="error && !invoices.length" :title="error" @retry="load" />
+      <empty-state
+        v-else-if="!authed"
+        title="登录后查看发票"
+        hint="登录后可查看已申请发票的处理进度"
+      >
+        <app-button label="去登录" @click="goLogin" />
+      </empty-state>
+      <empty-state
+        v-else-if="!invoices.length"
+        title="暂无发票申请"
+        hint="在已支付订单的详情页可申请开票，申请后进度会显示在这里"
+      >
+        <app-button label="查看我的订单" @click="goOrders" />
+      </empty-state>
+      <view v-else>
+        <view
+          v-for="inv in invoices"
+          :key="inv.invoiceId"
+          role="button"
+          class="card invoice-card"
+          @click="goOrder(inv.orderId)"
+        >
+          <view class="invoice-head">
+            <text class="invoice-title">{{ inv.title || '发票抬头未填写' }}</text>
+            <text class="invoice-status">{{ inv.statusLabel || '状态待确认' }}</text>
+          </view>
+          <view class="invoice-row">
+            <text class="invoice-label">开票金额</text>
+            <text class="invoice-amount">{{
+              inv.amountCents != null ? fmtMoney(inv.amountCents) : '—'
+            }}</text>
+          </view>
+          <view v-if="titleTypeLabel(inv.titleType)" class="invoice-row">
+            <text class="invoice-label">抬头类型</text>
+            <text class="invoice-value">{{ titleTypeLabel(inv.titleType) }}</text>
+          </view>
+          <view class="invoice-row">
+            <text class="invoice-label">关联订单</text>
+            <text class="invoice-value">{{ displayBizNo(inv.orderId, '暂无单号') }}</text>
+          </view>
+          <view v-if="inv.deliveredAt" class="invoice-row">
+            <text class="invoice-label">交付时间</text>
+            <text class="invoice-value">{{ formatTime(inv.deliveredAt) }}</text>
+          </view>
+          <view v-else-if="inv.promisedDeliverAt" class="invoice-row">
+            <text class="invoice-label">预计交付</text>
+            <text class="invoice-value">{{ formatTime(inv.promisedDeliverAt) }} 前</text>
+          </view>
+          <text class="invoice-link app-link-chevron">查看关联订单</text>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue';
+import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
+import { consumerApi, ensureConsumerAuth, isConsumerLoggedIn } from '@/utils/consumer-api';
+import { displayBizNo, formatDateTimeMinute, fmtMoney } from '@aicabinet/shared-uni/format';
+
+/**
+ * 发票列表（2026-12-25 任务C）：此前 listMyInvoices 只在订单详情按单匹配，
+ * 已申请发票没有集中入口。字段以 consumerApi.listMyInvoices 返回为准，
+ * 无申请时间字段故不展示；金额缺失显示 —，不按 0 冒充。
+ */
+type InvoiceRow = Awaited<ReturnType<typeof consumerApi.listMyInvoices>>[number];
+
+const loading = ref(true);
+const error = ref('');
+const authed = ref(false);
+const invoices = ref<InvoiceRow[]>([]);
+let loadSeq = 0;
+
+function titleTypeLabel(titleType?: string) {
+  if (titleType === 'PERSONAL') return '个人';
+  if (titleType === 'ENTERPRISE') return '企业';
+  return '';
+}
+function formatTime(value?: string) {
+  return formatDateTimeMinute(value, '暂无');
+}
+
+async function load() {
+  const seq = ++loadSeq;
+  loading.value = true;
+  error.value = '';
+  try {
+    await ensureConsumerAuth();
+    if (seq !== loadSeq) return;
+    authed.value = isConsumerLoggedIn();
+    if (!authed.value) {
+      invoices.value = [];
+      return;
+    }
+    const rows = await consumerApi.listMyInvoices();
+    if (seq !== loadSeq) return;
+    invoices.value = rows || [];
+  } catch (e) {
+    if (seq !== loadSeq) return;
+    error.value = e instanceof Error ? e.message : '发票列表加载失败，请重试';
+  } finally {
+    if (seq === loadSeq) loading.value = false;
+  }
+}
+
+function goOrder(orderId?: string) {
+  if (!orderId) return;
+  uni.navigateTo({
+    url: `/pages/order-detail/order-detail?orderId=${encodeURIComponent(orderId)}`
+  });
+}
+function goOrders() {
+  uni.switchTab({ url: '/pages/orders/orders' });
+}
+function goLogin() {
+  uni.navigateTo({
+    url: '/pages/login/login?redirect=' + encodeURIComponent('/pages/invoices/invoices')
+  });
+}
+
+onShow(() => void load());
+onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
+</script>
+
+<style scoped>
+.page {
+  min-height: 100%;
+  background: var(--page-bg);
+  box-sizing: border-box;
+}
+.page-body {
+  padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+.card {
+  background: var(--card-bg);
+  border-radius: var(--radius-card);
+  padding: var(--gap-lg);
+  margin: 0 0 var(--gap-sm);
+  width: 100%;
+  box-sizing: border-box;
+}
+/* 可点发票卡显式 min-height：触控热区短边 ≥88rpx 可证（touch-target 门禁） */
+.invoice-card {
+  min-height: 88rpx;
+}
+.invoice-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  margin-bottom: var(--gap-sm);
+}
+.invoice-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-md);
+  font-weight: 700;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+.invoice-status {
+  flex-shrink: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--brand);
+  background: var(--brand-soft);
+  border-radius: var(--radius-pill);
+  padding: 6rpx 14rpx;
+}
+.invoice-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: var(--gap-xs) 0;
+}
+.invoice-label {
+  font-size: var(--font-size-body);
+  color: var(--text-muted);
+}
+.invoice-value {
+  font-size: var(--font-size-body);
+  color: var(--text-primary);
+  text-align: right;
+  word-break: break-all;
+}
+.invoice-amount {
+  font-size: var(--font-size-md);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.invoice-link {
+  display: block;
+  margin-top: var(--gap-sm);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--color-link-secondary);
+}
+</style>

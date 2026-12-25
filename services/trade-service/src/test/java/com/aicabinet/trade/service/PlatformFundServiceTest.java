@@ -37,6 +37,12 @@ import static org.mockito.Mockito.when;
  * CB-033 平台资金池台账单测（含铁律负向：备付不足必须给出拦截原因 + 告警）。
  */
 class PlatformFundServiceTest {
+    static {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                PlatformFundAccount.class);
+    }
 
     private PlatformFundAccountMapper accountMapper;
     private PlatformFundFlowMapper flowMapper;
@@ -604,5 +610,67 @@ class PlatformFundServiceTest {
 
         verify(opsExceptionService, never()).report(anyString(), anyString(),
                 any(OpsExceptionService.ExceptionReport.ExceptionRefs.class), anyString(), anyString(), anyString());
+    }
+
+    // ── 停用/启用 ─────────────────────────────────────────────────────────
+
+    @Test
+    void disable_zeroBalance_disablesAndAudits() {
+        AdminAuditService auditService = mock(AdminAuditService.class);
+        service.setAuditService(auditService);
+        when(accountMapper.findById(1L)).thenReturn(Optional.of(wechatAccount(0L)));
+        when(accountMapper.update(any(), any())).thenReturn(1);
+
+        PlatformFundAccount after = service.disableAccount(1L, 10L, "渠道账户注销");
+
+        assertThat(after.getStatus()).isEqualTo("INACTIVE");
+        verify(auditService).appendLog(eq(10L), eq("PLATFORM_FUND_DISABLE"),
+                eq("PLATFORM_FUND_ACCOUNT"), eq("1"), contains("渠道账户注销"));
+    }
+
+    @Test
+    void disable_nonZeroBalance_isConflict() {
+        when(accountMapper.findById(1L)).thenReturn(Optional.of(wechatAccount(500L)));
+        assertThatThrownBy(() -> service.disableAccount(1L, 10L, "停用"))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("非零不能停用");
+        verify(accountMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void disable_blankReason_isBadRequest() {
+        assertThatThrownBy(() -> service.disableAccount(1L, 10L, " "))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("停用理由不能为空");
+    }
+
+    @Test
+    void disable_alreadyInactive_isIdempotent() {
+        PlatformFundAccount account = wechatAccount(0L);
+        account.setStatus("INACTIVE");
+        when(accountMapper.findById(1L)).thenReturn(Optional.of(account));
+        assertThat(service.disableAccount(1L, 10L, "重复停用").getStatus()).isEqualTo("INACTIVE");
+        verify(accountMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void enable_inactive_reactivates() {
+        PlatformFundAccount account = wechatAccount(0L);
+        account.setStatus("INACTIVE");
+        when(accountMapper.findById(1L)).thenReturn(Optional.of(account));
+        when(accountMapper.update(any(), any())).thenReturn(1);
+        assertThat(service.enableAccount(1L, 10L).getStatus()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void recharge_inactiveAccount_isConflict() {
+        PlatformFundAccount account = wechatAccount(0L);
+        account.setStatus("INACTIVE");
+        when(accountMapper.findById(1L)).thenReturn(Optional.of(account));
+        when(flowMapper.findByRefTypeAndRefId(eq(PlatformFundService.FLOW_REF_OPS_MANUAL), anyString()))
+                .thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.recharge(1L, 100L, 10L, "充值", "req-disable-1"))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("账户已停用");
     }
 }

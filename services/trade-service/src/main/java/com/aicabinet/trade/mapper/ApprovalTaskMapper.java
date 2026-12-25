@@ -24,6 +24,20 @@ public interface ApprovalTaskMapper extends BaseTradeMapper<ApprovalTask> {
                 .last("LIMIT " + Math.max(1, Math.min(limit, 100))));
     }
 
+    /** 超管待办视图：全部 PENDING 待办（不限处理人），按创建时间升序。 */
+    default List<ApprovalTask> findAllPending(int limit) {
+        return selectList(Wrappers.<ApprovalTask>lambdaQuery()
+                .eq(ApprovalTask::getStatus, "PENDING")
+                .orderByAsc(ApprovalTask::getCreatedAt)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 100))));
+    }
+
+    default long countAllPending() {
+        Long c = selectCount(Wrappers.<ApprovalTask>lambdaQuery()
+                .eq(ApprovalTask::getStatus, "PENDING"));
+        return c == null ? 0L : c;
+    }
+
     /**
      * 本人已通过/驳回的最近任务（不含 SKIPPED），按处理时间倒序。
      */
@@ -48,6 +62,14 @@ public interface ApprovalTaskMapper extends BaseTradeMapper<ApprovalTask> {
         return selectList(Wrappers.<ApprovalTask>lambdaQuery()
                 .eq(ApprovalTask::getStatus, "PENDING")
                 .lt(ApprovalTask::getCreatedAt, cutoff)
+                .orderByAsc(ApprovalTask::getCreatedAt)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 1000))));
+    }
+
+    /** 指派人失效扫描：全部 PENDING 待办批量（按创建时间升序，限量）。 */
+    default List<ApprovalTask> findPendingBatch(int limit) {
+        return selectList(Wrappers.<ApprovalTask>lambdaQuery()
+                .eq(ApprovalTask::getStatus, "PENDING")
                 .orderByAsc(ApprovalTask::getCreatedAt)
                 .last("LIMIT " + Math.max(1, Math.min(limit, 1000))));
     }

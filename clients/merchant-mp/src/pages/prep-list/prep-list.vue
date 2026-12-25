@@ -414,6 +414,7 @@
                   >{{ taskStatusLabel(t.status) }} ·
                   {{ formatDateTimeShort(t.createdAt || t.completedAt, '') }}</text
                 >
+                <text v-if="t.lineSummary" class="recent-meta">{{ t.lineSummary }}</text>
               </view>
               <text class="group-go app-link-chevron">查看</text>
             </view>

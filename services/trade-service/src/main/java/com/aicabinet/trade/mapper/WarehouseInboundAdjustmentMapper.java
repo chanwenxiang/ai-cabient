@@ -22,11 +22,11 @@ public interface WarehouseInboundAdjustmentMapper extends BaseTradeMapper<Wareho
     @Insert("""
             INSERT INTO warehouse_inbound_adjustment
               (doc_no, kind, warehouse_id, bin_code, request_id, payload, payload_hash, summary, status,
-               submitter_id, created_at)
+               submitter_id, created_at, total_cost_cents)
             VALUES
               (#{row.docNo}, #{row.kind}, #{row.warehouseId}, #{row.binCode}, #{row.requestId},
                #{row.payload}, #{row.payloadHash}, #{row.summary}, #{row.status},
-               #{row.submitterId}, #{row.createdAt})
+               #{row.submitterId}, #{row.createdAt}, #{row.totalCostCents})
             ON CONFLICT DO NOTHING
             """)
     int insertBinPendingIgnoreConflict(@Param("row") WarehouseInboundAdjustment row);
@@ -58,6 +58,25 @@ public interface WarehouseInboundAdjustmentMapper extends BaseTradeMapper<Wareho
                 .last("LIMIT 1"))
                 .stream()
                 .findFirst();
+    }
+
+    /** V637 入库免审防拆单：某提交人当日已批准入库总成本累计（分）。 */
+    default long sumApprovedInboundCostCents(Long submitterId, Instant start, Instant end) {
+        if (submitterId == null) {
+            return 0L;
+        }
+        var rows = selectMaps(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                .<WarehouseInboundAdjustment>query()
+                .select("COALESCE(SUM(COALESCE(total_cost_cents, 0)), 0) AS total_cents")
+                .eq("submitter_id", submitterId)
+                .eq("status", "APPROVED")
+                .ge("created_at", start)
+                .lt("created_at", end));
+        if (rows == null || rows.isEmpty()) {
+            return 0L;
+        }
+        Object v = rows.get(0).get("total_cents");
+        return v instanceof Number n ? n.longValue() : 0L;
     }
 
     /**

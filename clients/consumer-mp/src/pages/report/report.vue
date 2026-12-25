@@ -61,7 +61,9 @@
           >
         </view>
         <text v-if="deviceId && deviceId === recentDeviceId" class="device-note"
-          >已自动带入最近使用的柜机，扫柜门上的码可更换</text
+          >已自动带入最近使用的柜机{{
+            recentDeviceName ? `「${recentDeviceName}」` : ''
+          }}，扫柜门上的码可更换</text
         >
 
         <app-button
@@ -98,6 +100,8 @@ import { parseCabinetScan } from '@aicabinet/shared-uni/qrcode';
 const deviceId = ref('');
 /** 最近使用的柜机（扫码/开门流程写入），用于自动带入与提示 */
 const recentDeviceId = ref('');
+const recentDeviceName = ref('');
+
 const deviceHint = computed(() =>
   deviceId.value ? '可修改，或点「扫码」重扫' : '扫码识别，或手动输入'
 );
@@ -114,6 +118,8 @@ onLoad((opts) => {
   const fromQuery = (opts?.deviceId as string) || '';
   const fromStorage = String(uni.getStorageSync('last_device_id') || '');
   recentDeviceId.value = fromStorage;
+  recentDeviceName.value = String(uni.getStorageSync('last_device_name') || '');
+
   deviceId.value = fromQuery || fromStorage || '';
 });
 

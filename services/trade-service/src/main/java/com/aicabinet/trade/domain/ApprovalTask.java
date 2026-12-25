@@ -21,5 +21,7 @@ public class ApprovalTask {
     private String remark;
     private Instant actedAt;
     private Instant readAt;
+    /** 48h 超时已升级通知超管的时间；非空防周期扫描重复通知。 */
+    private Instant escalatedAt;
     private Instant createdAt = Instant.now();
 }

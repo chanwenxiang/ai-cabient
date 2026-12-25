@@ -6,6 +6,7 @@ import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.JiangyiDeviceDirectory;
 import com.aicabinet.trade.service.AdminAuditService;
 import com.aicabinet.trade.service.OpsExceptionAssigneeService;
+import com.aicabinet.trade.api.dto.DisplayEnrichedDtos;
 import com.aicabinet.trade.service.OpsExceptionService;
 import com.aicabinet.trade.service.SessionService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -23,6 +24,15 @@ public class OpsExceptionController {
     private final AdminAuditService auditService;
     private final OpsExceptionAssigneeService assigneeService;
 
+    /** 任务A统一展示回填（可选注入：不改构造器签名，手工构造的单测走占位名兜底）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.support.DisplayEnrichmentService displayEnrichmentService;
+
+    private com.aicabinet.trade.support.DisplayEnrichmentService display() {
+        return displayEnrichmentService != null ? displayEnrichmentService
+                : com.aicabinet.trade.support.DisplayEnrichmentService.fallback();
+    }
+
     public OpsExceptionController(OpsExceptionService service, SessionService sessionService,
             JiangyiDeviceDirectory jiangyiDeviceDirectory, AdminAuditService auditService,
             OpsExceptionAssigneeService assigneeService) {
@@ -32,15 +42,15 @@ public class OpsExceptionController {
         this.assigneeService = assigneeService;
     }
     @RequiresPermissions("ops:exception:list")
-    @GetMapping public ApiResponse<PageResult<OpsExceptionDto>> list(HttpServletRequest request,
+    @GetMapping public ApiResponse<PageResult<DisplayEnrichedDtos.ExceptionEnriched>> list(HttpServletRequest request,
             @RequestParam(required=false) String status,
             @RequestParam(required=false) String severity,
             @RequestParam(required=false) String overdue,
             @RequestParam(required=false) Boolean archived,
             @RequestParam(defaultValue="0") int page,
             @RequestParam(defaultValue="20") int size) {
-        return ApiResponse.ok(service.list(operator(request), status, severity,
-                parseFlag(overdue), archived, page, size));
+        return ApiResponse.ok(display().enrichExceptions(service.list(operator(request), status, severity,
+                parseFlag(overdue), archived, page, size)));
     }
     /** 转派接收人候选：与转派动作同权限（ops:exception:handle），避免运营角色被 /rbac/operators 403 拦死。 */
     @RequiresPermissions("ops:exception:handle")
@@ -54,8 +64,8 @@ public class OpsExceptionController {
         return ApiResponse.ok(service.detail(operator(request), id));
     }
     @RequiresPermissions("ops:exception:handle")
-    @PostMapping("/{id}/claim") public ApiResponse<OpsExceptionDto> claim(HttpServletRequest request, @PathVariable String id) {
-        return ApiResponse.ok(service.claim(operator(request), id));
+    @PostMapping("/{id}/claim") public ApiResponse<DisplayEnrichedDtos.ExceptionEnriched> claim(HttpServletRequest request, @PathVariable String id) {
+        return ApiResponse.ok(display().enrichException(service.claim(operator(request), id)));
     }
     public record BatchExceptionRequest(List<String> exceptionIds) {}
 
@@ -78,22 +88,22 @@ public class OpsExceptionController {
     }
 
     @RequiresPermissions("ops:exception:handle")
-    @PostMapping("/{id}/transfer") public ApiResponse<OpsExceptionDto> transfer(HttpServletRequest request,
+    @PostMapping("/{id}/transfer") public ApiResponse<DisplayEnrichedDtos.ExceptionEnriched> transfer(HttpServletRequest request,
             @PathVariable String id, @Valid @RequestBody TransferOpsExceptionRequest body) {
         if (!assigneeService.isEligible(body.assigneeUserId())) {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.CONFLICT,
                     "接收人不是可处理异常的有效运营账号");
         }
-        return ApiResponse.ok(service.transfer(operator(request), id, body.assigneeUserId(), body.reason()));
+        return ApiResponse.ok(display().enrichException(service.transfer(operator(request), id, body.assigneeUserId(), body.reason())));
     }
     @RequiresPermissions("ops:exception:handle")
-    @PostMapping("/{id}/notes") public ApiResponse<OpsExceptionDto> note(HttpServletRequest request,
+    @PostMapping("/{id}/notes") public ApiResponse<DisplayEnrichedDtos.ExceptionEnriched> note(HttpServletRequest request,
             @PathVariable String id, @Valid @RequestBody OpsExceptionNoteRequest body) {
-        return ApiResponse.ok(service.addNote(operator(request), id, body.note()));
+        return ApiResponse.ok(display().enrichException(service.addNote(operator(request), id, body.note())));
     }
     @RequiresPermissions("ops:exception:handle")
-    @PostMapping("/{id}/cancel-session") public ApiResponse<OpsExceptionDto> cancelSession(HttpServletRequest request,
+    @PostMapping("/{id}/cancel-session") public ApiResponse<DisplayEnrichedDtos.ExceptionEnriched> cancelSession(HttpServletRequest request,
             @PathVariable String id, @Valid @RequestBody OpsExceptionDangerActionRequest body) {
         Long operatorId = operator(request);
         OpsExceptionDetailDto detail = service.detail(operatorId, id);
@@ -105,16 +115,16 @@ public class OpsExceptionController {
         sessionService.forceCancelForOperations(sessionId, body.reason());
         auditService.appendLog(operatorId, "OPS_EXCEPTION_CANCEL_SESSION", "OPS_EXCEPTION", id,
                 "强制取消会话 " + sessionId + "：" + body.reason());
-        return ApiResponse.ok(service.resolveByAction(operatorId, id, "OPS_EXCEPTION_CANCEL_SESSION",
-                body.idempotencyKey(), "已取消会话并释放设备：" + body.reason()));
+        return ApiResponse.ok(display().enrichException(service.resolveByAction(operatorId, id, "OPS_EXCEPTION_CANCEL_SESSION",
+                body.idempotencyKey(), "已取消会话并释放设备：" + body.reason())));
     }
     @RequiresPermissions("ops:exception:handle")
-    @PostMapping("/{id}/retry") public ApiResponse<OpsExceptionDto> retry(HttpServletRequest request,
+    @PostMapping("/{id}/retry") public ApiResponse<DisplayEnrichedDtos.ExceptionEnriched> retry(HttpServletRequest request,
             @PathVariable String id, @Valid @RequestBody OpsExceptionDangerActionRequest body) {
         Long operatorId = operator(request);
         OpsExceptionDetailDto detail = service.detail(operatorId, id);
         if (alreadyProcessed(detail, body.idempotencyKey())) {
-            return ApiResponse.ok(detail.exception());
+            return ApiResponse.ok(display().enrichException(detail.exception()));
         }
         String type = detail.exception().exceptionType();
         if (!java.util.Set.of("RECOGNITION_UNAVAILABLE", "RECOGNITION_FAILED", "SETTLEMENT_FAILED")
@@ -141,21 +151,21 @@ public class OpsExceptionController {
                 "重试会话 " + sessionId + "：" + body.reason());
         var session = sessionService.retryForOperations(sessionId);
         if (session.state() == com.aicabinet.common.enums.SessionState.COMPLETED) {
-            return ApiResponse.ok(service.resolveByAction(operatorId, id, "OPS_EXCEPTION_RETRY_SUCCESS",
-                    body.idempotencyKey(), "重试成功，会话已完成"));
+            return ApiResponse.ok(display().enrichException(service.resolveByAction(operatorId, id, "OPS_EXCEPTION_RETRY_SUCCESS",
+                    body.idempotencyKey(), "重试成功，会话已完成")));
         }
-        return ApiResponse.ok(service.detail(operatorId, id).exception());
+        return ApiResponse.ok(display().enrichException(service.detail(operatorId, id).exception()));
     }
     @RequiresPermissions(value = {"ops:exception:handle", "ops:dispute:resolve"}, logical = RequiresPermissions.Logical.AND)
-    @PostMapping("/{id}/manual-resolve") public ApiResponse<OpsExceptionDto> manualResolve(
+    @PostMapping("/{id}/manual-resolve") public ApiResponse<DisplayEnrichedDtos.ExceptionEnriched> manualResolve(
             HttpServletRequest request, @PathVariable String id,
             @Valid @RequestBody OpsManualResolveRequest body) {
         Long operatorId = operator(request);
         // 审计由 OpsExceptionService.finalizeManualResolve 在成功落账后统一写入；
         // 此处若前置 appendLog，会在录像核验/权限/幂等拒绝时留下“已处置”假审计，且成功时重复两条。
-        return ApiResponse.ok(service.manualResolve(operatorId, id, body.resolutionType(),
+        return ApiResponse.ok(display().enrichException(service.manualResolve(operatorId, id, body.resolutionType(),
                 body.items(), body.idempotencyKey(), body.reason(),
-                body.videoReviewed(), body.noVideoAck()));
+                body.videoReviewed(), body.noVideoAck())));
     }
     private boolean alreadyProcessed(OpsExceptionDetailDto detail, String idempotencyKey) {
         String marker = com.aicabinet.trade.service.OpsExceptionService.IDEMPOTENCY_MARKER + idempotencyKey;
@@ -163,28 +173,28 @@ public class OpsExceptionController {
                 && action.detail().contains(marker));
     }
     @RequiresPermissions("ops:exception:handle")
-    @PostMapping("/{id}/resolve") public ApiResponse<OpsExceptionDto> resolve(HttpServletRequest request,
+    @PostMapping("/{id}/resolve") public ApiResponse<DisplayEnrichedDtos.ExceptionEnriched> resolve(HttpServletRequest request,
             @PathVariable String id, @Valid @RequestBody ResolveOpsExceptionRequest body) {
-        return ApiResponse.ok(service.resolve(operator(request), id, body.resolution()));
+        return ApiResponse.ok(display().enrichException(service.resolve(operator(request), id, body.resolution())));
     }
 
     @RequiresPermissions("ops:exception:handle")
-    @PostMapping("/{id}/archive") public ApiResponse<OpsExceptionDto> archive(HttpServletRequest request,
+    @PostMapping("/{id}/archive") public ApiResponse<DisplayEnrichedDtos.ExceptionEnriched> archive(HttpServletRequest request,
             @PathVariable String id) {
-        return ApiResponse.ok(service.archive(operator(request), id));
+        return ApiResponse.ok(display().enrichException(service.archive(operator(request), id)));
     }
 
     @RequiresPermissions("ops:exception:handle")
-    @PostMapping("/{id}/unarchive") public ApiResponse<OpsExceptionDto> unarchive(HttpServletRequest request,
+    @PostMapping("/{id}/unarchive") public ApiResponse<DisplayEnrichedDtos.ExceptionEnriched> unarchive(HttpServletRequest request,
             @PathVariable String id) {
-        return ApiResponse.ok(service.unarchive(operator(request), id));
+        return ApiResponse.ok(display().enrichException(service.unarchive(operator(request), id)));
     }
 
     @RequiresPermissions(value = {"ops:exception:handle", "ops:repair:edit"}, logical = RequiresPermissions.Logical.AND)
     @PostMapping("/{id}/resolve-with-repair")
-    public ApiResponse<OpsExceptionDto> resolveWithRepair(HttpServletRequest request,
+    public ApiResponse<DisplayEnrichedDtos.ExceptionEnriched> resolveWithRepair(HttpServletRequest request,
             @PathVariable String id, @Valid @RequestBody ResolveOpsExceptionRequest body) {
-        return ApiResponse.ok(service.resolveWithRepair(operator(request), id, body.resolution()));
+        return ApiResponse.ok(display().enrichException(service.resolveWithRepair(operator(request), id, body.resolution())));
     }
 
     private Long operator(HttpServletRequest request) { return (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID); }

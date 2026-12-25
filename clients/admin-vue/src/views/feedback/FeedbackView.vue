@@ -68,6 +68,28 @@
               }}</span>
             </template>
           </el-table-column>
+          <!-- contactInfo/reply/handlerId/handledAt 后端 UserFeedbackDto 一直下发，此前整列未展示：
+               运营看不到用户留的联系方式，也看不到已回复内容与处理人 -->
+          <el-table-column label="联系方式" min-width="120" class-name="col-text">
+            <template #default="{ row }">
+              <span v-if="row.contactInfo" class="cell-ellipsis" :title="row.contactInfo">{{
+                row.contactInfo
+              }}</span>
+              <span v-else class="muted">未留</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="回复 / 处理" min-width="160" class-name="col-text">
+            <template #default="{ row }">
+              <template v-if="row.reply">
+                <span class="cell-ellipsis" :title="row.reply">{{ row.reply }}</span>
+                <div v-if="row.handledAt || row.handlerId" class="muted">
+                  {{ row.handlerId ? `处理人 ${row.handlerId}` : '' }}
+                  {{ row.handledAt ? formatDateTime(row.handledAt) : '' }}
+                </div>
+              </template>
+              <span v-else class="muted">未回复</span>
+            </template>
+          </el-table-column>
           <el-table-column label="用户" width="100" class-name="col-text">
             <template #default="{ row }">
               <button
@@ -166,6 +188,8 @@
 
   <el-dialog v-model="replyDialog" title="回复反馈" destroy-on-close>
     <p class="reply-content">{{ current?.content }}</p>
+    <p v-if="current?.contactInfo" class="muted">联系方式：{{ current.contactInfo }}</p>
+    <p v-if="current?.sessionId" class="muted">关联会话：{{ current.sessionId }}</p>
     <el-input
       v-model="replyText"
       type="textarea"
@@ -247,7 +271,22 @@ const crud = useCrudTable<Row>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '用户反馈',
   exportPerm: 'ops:feedback:export',
-  headers: ['ID', '类型', '分类', 'SLA', '内容', '用户', '设备', '评分', '状态', '时间'],
+  headers: [
+    'ID',
+    '类型',
+    '分类',
+    'SLA',
+    '内容',
+    '联系方式',
+    '回复',
+    '处理人',
+    '处理时间',
+    '用户',
+    '设备',
+    '评分',
+    '状态',
+    '时间'
+  ],
   toRows: (rows) =>
     rows.map((row) => [
       row.feedbackId,
@@ -255,6 +294,10 @@ const csvOptions: CrudCsvOptions = {
       feedbackCategoryLabel(row),
       slaState(row).label,
       row.content,
+      row.contactInfo || '',
+      row.reply || '',
+      row.handlerId ?? '',
+      row.handledAt ? formatDateTime(row.handledAt) : '',
       row.userId,
       row.deviceId,
       row.rating,
@@ -291,7 +334,8 @@ function reset() {
 
 function openReply(row: Row) {
   current.value = row;
-  replyText.value = '';
+  // 已有回复回填，避免运营看不到原文就覆盖重写
+  replyText.value = row.reply || '';
   replyDialog.value = true;
 }
 

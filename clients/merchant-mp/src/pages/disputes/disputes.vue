@@ -48,6 +48,9 @@
           <view class="card-meta">
             <text class="card-device">{{ item.deviceName || item.deviceId || '无柜机' }}</text>
             <text class="card-time">{{ formatTime(item.createdAt) }}</text>
+            <text v-if="item.resolvedAt" class="card-time">
+              结案 {{ formatTime(item.resolvedAt) }}
+            </text>
             <text v-if="item.hasVideo" class="video-pill">有录像</text>
           </view>
           <view
@@ -157,6 +160,14 @@
             <view v-if="detail?.assignee" class="detail-row"
               ><text class="detail-lbl">处理人</text
               ><text class="detail-val">{{ detail.assignee }}</text></view
+            >
+            <view v-if="detail?.createdAt" class="detail-row"
+              ><text class="detail-lbl">创建时间</text
+              ><text class="detail-val">{{ formatTime(detail.createdAt) }}</text></view
+            >
+            <view v-if="detail?.resolvedAt" class="detail-row"
+              ><text class="detail-lbl">结案时间</text
+              ><text class="detail-val">{{ formatTime(detail.resolvedAt) }}</text></view
             >
             <view v-if="detail?.operatorNote" class="detail-row"
               ><text class="detail-lbl">运营备注</text

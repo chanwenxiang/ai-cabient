@@ -145,7 +145,8 @@ class BalanceRefundAutoApproveTest {
 
         assertEquals("PENDING_REVIEW", dto.status());
         assertNull(dto.reviewerId());
-        verify(approvalWorkflowService).start(eq("BALANCE_REFUND"), anyString(), eq(USER_ID), anyString());
+        verify(approvalWorkflowService).start(eq("BALANCE_REFUND"), anyString(), eq(USER_ID), anyString(),
+                eq(600L));
         verify(paymentService, never())
                 .refundRechargeChannelPartial(anyString(), anyInt(), anyString(), anyString());
     }
@@ -164,7 +165,7 @@ class BalanceRefundAutoApproveTest {
         assertEquals("REFUNDED", dto.status());
         assertEquals(Long.valueOf(BalanceRefundService.AUTO_REVIEWER_ID), dto.reviewerId());
         assertNotNull(dto.reviewedAt());
-        verify(approvalWorkflowService, never()).start(anyString(), anyString(), any(), anyString());
+        verify(approvalWorkflowService, never()).start(anyString(), anyString(), any(), anyString(), any());
         verify(auditService).appendLog(eq(BalanceRefundService.AUTO_REVIEWER_ID),
                 eq("BALANCE_REFUND_AUTO_APPROVE"), eq("BALANCE_REFUND"), eq(String.valueOf(REQ_ID)),
                 contains("系统自动审批"));
@@ -194,7 +195,7 @@ class BalanceRefundAutoApproveTest {
         BalanceRefundRequestDto dto = service.apply(USER_ID, 600, "超额");
 
         assertEquals("PENDING_REVIEW", dto.status());
-        verify(approvalWorkflowService).start(anyString(), anyString(), eq(USER_ID), anyString());
+        verify(approvalWorkflowService).start(anyString(), anyString(), eq(USER_ID), anyString(), eq(600L));
         verify(paymentService, never())
                 .refundRechargeChannelPartial(anyString(), anyInt(), anyString(), anyString());
     }
@@ -234,7 +235,7 @@ class BalanceRefundAutoApproveTest {
         verify(requestMapper, never()).insert(any(BalanceRefundRequest.class));
         verify(accountMapper, never()).save(any());
         verify(balanceLedgerService, never()).recordFreezeOnly(anyLong(), any());
-        verify(approvalWorkflowService, never()).start(anyString(), anyString(), any(), anyString());
+        verify(approvalWorkflowService, never()).start(anyString(), anyString(), any(), anyString(), any());
     }
 
     @Test

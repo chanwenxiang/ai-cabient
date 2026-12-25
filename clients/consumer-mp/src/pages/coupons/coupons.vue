@@ -44,17 +44,29 @@
             <text class="coupon-type">{{ typeText(c.couponType) }}</text>
           </view>
           <view class="coupon-right">
-            <view v-if="c.status === 'USED' || c.status === 'EXPIRED'" class="coupon-status-row">
+            <view v-if="c.status" class="coupon-status-row">
               <text v-if="c.status === 'USED'" class="coupon-status-badge used">已使用</text>
-              <text v-else class="coupon-status-badge expired">已过期</text>
+              <text v-else-if="c.status === 'EXPIRED'" class="coupon-status-badge expired"
+                >已过期</text
+              >
+              <text v-else-if="c.status === 'UNUSED'" class="coupon-status-badge">可使用</text>
+              <text v-else class="coupon-status-badge">{{
+                c.status === 'VOID' || c.status === 'CANCELLED' ? '已作废' : '状态待确认'
+              }}</text>
             </view>
             <text class="coupon-name">{{ c.couponName }}</text>
             <text v-if="(c.minSpendCents ?? 0) > 0" class="coupon-limit"
               >满{{ fmtMoney(c.minSpendCents) }}可用</text
             >
             <text v-else class="coupon-limit">无门槛</text>
-            <text class="coupon-expire"
+            <text v-if="c.status === 'USED' && c.usedAt" class="coupon-expire"
+              >使用于 {{ formatTime(c.usedAt) }}</text
+            >
+            <text v-else class="coupon-expire"
               >有效期至 {{ formatTime(c.expireAt) }}{{ expireSoon(c) ? ' · 即将过期' : '' }}</text
+            >
+            <text v-if="c.receivedAt" class="coupon-expire"
+              >领取于 {{ formatTime(c.receivedAt) }}</text
             >
             <text class="coupon-scope">{{ deviceScopeText(c.deviceScope) }}</text>
             <text v-if="c.description" class="coupon-desc">{{ c.description }}</text>

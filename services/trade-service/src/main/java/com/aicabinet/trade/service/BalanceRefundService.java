@@ -240,12 +240,14 @@ public class BalanceRefundService {
             log.info("balance refund applied (auto-approve eligible) user={} amount={} request={}",
                     userId, amountCents, req.getRequestNo());
         } else {
+            // V636 金额分级：带本单金额（分）+申请人 userId 发起（口径同商户提现）。
             approvalWorkflowService.start(
                     BIZ_BALANCE_REFUND,
                     String.valueOf(req.getRequestId()),
                     userId,
                     "余额退款 " + req.getRequestNo() + " ¥"
-                            + String.format(Locale.ROOT, "%.2f", amountCents / 100.0));
+                            + String.format(Locale.ROOT, "%.2f", amountCents / 100.0),
+                    (long) amountCents);
             log.info("balance refund applied user={} amount={} request={}", userId, amountCents, req.getRequestNo());
         }
         return new ApplyOutcome(toDto(req), false);

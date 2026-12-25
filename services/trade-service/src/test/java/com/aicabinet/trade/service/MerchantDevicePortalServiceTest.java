@@ -205,6 +205,67 @@ class MerchantDevicePortalServiceTest {
         assertEquals("设置已保存，柜机指令下发失败（请确认 device-service 在线）", dto.tempCommandMessage());
     }
 
+    // ── 柜级告警联系人：清空须真落库（updateById 跳 null）+ 电话格式校验 ──
+
+    private DeviceInfo stubSettingsDevice() {
+        when(distributedLockService.tryLock(
+                DeviceAssetService.deviceAssetLockKey("CAB-MP"), 60L, 5L))
+                .thenReturn(true);
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("CAB-MP");
+        device.setDeviceName("柜机");
+        when(deviceRepository.findByIdForUpdate("CAB-MP")).thenReturn(java.util.Optional.of(device));
+        return device;
+    }
+
+    @Test
+    void updateDeviceSettings_blankAlertContact_clearsViaWrapper() {
+        DeviceInfo device = stubSettingsDevice();
+        device.setAlertContactName("张三");
+        device.setAlertContactPhone("13800138000");
+
+        var dto = service.updateDeviceSettings(1L, "CAB-MP",
+                new UpdateMerchantDeviceSettingsRequest(null, "", "  ", null, null));
+
+        org.junit.jupiter.api.Assertions.assertNull(device.getAlertContactName());
+        org.junit.jupiter.api.Assertions.assertNull(device.getAlertContactPhone());
+        org.junit.jupiter.api.Assertions.assertNull(dto.alertContactName());
+        org.junit.jupiter.api.Assertions.assertNull(dto.alertContactPhone());
+        // 缺陷回归：此前只 set null 到内存、save 跳 null ⇒ 库里旧值复活；
+        // 必须有一次 lambdaUpdate 显式 set null
+        org.mockito.Mockito.verify(deviceRepository)
+                .update(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void updateDeviceSettings_setsAlertContactTrimmed() {
+        DeviceInfo device = stubSettingsDevice();
+
+        var dto = service.updateDeviceSettings(1L, "CAB-MP",
+                new UpdateMerchantDeviceSettingsRequest(null, " 王五 ", " 13900139000 ", null, null));
+
+        assertEquals("王五", device.getAlertContactName());
+        assertEquals("13900139000", device.getAlertContactPhone());
+        assertEquals("王五", dto.alertContactName());
+        assertEquals("13900139000", dto.alertContactPhone());
+        org.mockito.Mockito.verify(deviceRepository, org.mockito.Mockito.never())
+                .update(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void updateDeviceSettings_invalidAlertPhone_rejectedBeforeSave() {
+        stubSettingsDevice();
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.updateDeviceSettings(1L, "CAB-MP",
+                        new UpdateMerchantDeviceSettingsRequest(null, "王五", "abc", null, null)));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("告警联系电话"));
+        org.mockito.Mockito.verify(deviceRepository, org.mockito.Mockito.never())
+                .save(org.mockito.ArgumentMatchers.any());
+    }
+
     // ---------- 盘点开门 / 开门柜盘点（2026-10-28） ----------
 
     @Test

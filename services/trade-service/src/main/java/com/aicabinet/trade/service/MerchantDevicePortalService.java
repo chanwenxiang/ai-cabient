@@ -15,6 +15,7 @@ import com.aicabinet.trade.mapper.DeviceTemperatureReadingMapper;
 import com.aicabinet.trade.mapper.MerchantMapper;
 import com.aicabinet.trade.mapper.ReplenishmentTaskMapper;
 import com.aicabinet.trade.mapper.ShoppingSessionMapper;
+import com.aicabinet.trade.support.AlertContactSupport;
 import com.aicabinet.trade.support.ApiMessages;
 import com.aicabinet.trade.support.DeviceNameSupport;
 import com.aicabinet.trade.support.MerchantPortalGuard;
@@ -365,13 +366,20 @@ public class MerchantDevicePortalService {
 
         applyDeviceSettingFields(device, request);
         deviceRepository.save(device);
-        // R12-MA-169：显式清列——updateById 跳 null，opsRemark 清空后无法落库（M01 家族）。
-        // 前端已改 `?? undefined` 确保键恒发（空串→`''`），后端 blankToNull(`''`)=null，
+        // R12-MA-169：显式清列——updateById 跳 null，清空后无法落库（M01 家族）。
+        // 前端已改 `?? undefined` 确保键恒发（空串→`''`），后端归一(`''`)=null，
         // 但 updateById NOT_NULL 策略跳 null ⇒ 必须 lambdaUpdate().set(null) 真清列。
-        if (request.opsRemark() != null && device.getOpsRemark() == null) {
+        // opsRemark 先行修复；告警联系人姓名/电话同款缺陷一并补齐（此前只 set null 到内存，
+        // 响应看着已清、刷新即复活）。
+        boolean clearOpsRemark = request.opsRemark() != null && device.getOpsRemark() == null;
+        boolean clearAlertName = request.alertContactName() != null && device.getAlertContactName() == null;
+        boolean clearAlertPhone = request.alertContactPhone() != null && device.getAlertContactPhone() == null;
+        if (clearOpsRemark || clearAlertName || clearAlertPhone) {
             deviceRepository.update(null, Wrappers.<DeviceInfo>lambdaUpdate()
                     .eq(DeviceInfo::getDeviceId, deviceId)
-                    .set(DeviceInfo::getOpsRemark, null));
+                    .set(clearOpsRemark, DeviceInfo::getOpsRemark, null)
+                    .set(clearAlertName, DeviceInfo::getAlertContactName, null)
+                    .set(clearAlertPhone, DeviceInfo::getAlertContactPhone, null));
         }
         TempCommandResult tempResult = dispatchTargetTempIfRequested(device, request.targetTempC());
         auditService.appendLog(userId, "MERCHANT_DEVICE_SETTINGS", "DEVICE", deviceId,
@@ -384,10 +392,11 @@ public class MerchantDevicePortalService {
             device.setDeviceName(request.deviceName().trim());
         }
         if (request.alertContactName() != null) {
-            device.setAlertContactName(blankToNull(request.alertContactName()));
+            device.setAlertContactName(AlertContactSupport.normalizeName(request.alertContactName()));
         }
         if (request.alertContactPhone() != null) {
-            device.setAlertContactPhone(blankToNull(request.alertContactPhone()));
+            // 非空电话须过格式校验（与运营 PATCH 同口径）；空串归一 null 表示清除
+            device.setAlertContactPhone(AlertContactSupport.normalizePhone(request.alertContactPhone()));
         }
         if (request.targetTempC() != null) {
             int temp = request.targetTempC();

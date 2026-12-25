@@ -2,6 +2,7 @@ package com.aicabinet.trade.api;
 
 import com.aicabinet.common.dto.ApiResponse;
 import com.aicabinet.common.dto.PageResult;
+import com.aicabinet.common.dto.PurchaseCompareRowDto;
 import com.aicabinet.common.dto.ReplenishmentStaffRowDto;
 import com.aicabinet.common.dto.TallyRecordRowDto;
 import com.aicabinet.trade.auth.AuthInterceptor;
@@ -61,5 +62,22 @@ public class ReplenishmentReportController {
         return ApiResponse.ok(tallyLedgerService.ledger(
                 page, size, merchantScopeService.pushdownDeviceIds(operatorId, deviceId),
                 operatorUserId, days, lineType));
+    }
+
+    /**
+     * 采购对比：窗口内采购收货 vs 补货上架/下架，按补货员 × SKU 只读聚合。
+     *
+     * <p>范围下推与理货台账同一契约（{@code pushdownDeviceIds}）：补货侧按可见柜机过滤，
+     * 采购侧经柜机的 {@code home_warehouse_id} 反推可见仓过滤，域受限账号读不到全平台采购量。
+     * 口径与边界见 {@code TallyLedgerService#purchaseCompare}。
+     */
+    @RequiresPermissions("ops:replenishment:list")
+    @GetMapping("/purchase-compare")
+    public ApiResponse<List<PurchaseCompareRowDto>> purchaseCompare(
+            HttpServletRequest request,
+            @RequestParam(defaultValue = "30") int days) {
+        Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(tallyLedgerService.purchaseCompare(
+                days, merchantScopeService.pushdownDeviceIds(operatorId, null)));
     }
 }

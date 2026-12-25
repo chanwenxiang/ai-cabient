@@ -15,7 +15,7 @@
       <view class="incident-main">
         <text class="incident-name">{{ a.title || incidentAlertTypeLabel(a.alertType) }}</text>
         <text class="incident-meta">
-          {{ incidentAlertTypeLabel(a.alertType) }} · 柜机 {{ a.deviceId }} ·
+          {{ incidentAlertTypeLabel(a.alertType) }} · {{ deviceLabel(a.deviceId) }} ·
           {{ incidentStatusLabel(a.status) }}
         </text>
         <text v-if="a.detail" class="incident-meta">{{ a.detail }}</text>
@@ -55,6 +55,13 @@ import { showError, showLongError, showSuccess } from '@/utils/notify';
 
 const { me, meFromServer } = useMerchantMe();
 const rows = ref<MerchantIncidentAlert[]>([]);
+/** 柜名映射：告警行只有 deviceId，柜名经设备列表配对（与待办页同口径）；映射不到明示编号 */
+const deviceNames = ref<Record<string, string>>({});
+function deviceLabel(deviceId?: string) {
+  if (!deviceId) return '柜机未知';
+  const name = deviceNames.value[deviceId];
+  return name ? `柜机 ${name}` : `柜机编号 ${deviceId}`;
+}
 const error = ref('');
 const ackingKey = ref('');
 let loadSeq = 0;
@@ -70,8 +77,17 @@ async function refresh() {
     return;
   }
   try {
-    const list = await merchantApi.incidentAlerts();
+    const [list, deviceRows] = await Promise.all([
+      merchantApi.incidentAlerts(),
+      // 柜名映射失败不拖垮告警列表：回退为「柜机编号」展示
+      merchantApi.devices().catch(() => [])
+    ]);
     if (seq !== loadSeq) return;
+    const nameMap: Record<string, string> = {};
+    for (const d of deviceRows || []) {
+      if (d.deviceId && d.deviceName) nameMap[d.deviceId] = d.deviceName;
+    }
+    deviceNames.value = nameMap;
     rows.value = list || [];
     error.value = '';
   } catch (e) {

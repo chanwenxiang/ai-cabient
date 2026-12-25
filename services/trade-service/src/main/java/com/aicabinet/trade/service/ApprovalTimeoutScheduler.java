@@ -8,6 +8,7 @@ import com.aicabinet.trade.mapper.ApprovalTaskMapper;
 import com.aicabinet.trade.mapper.OpsExceptionMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -26,6 +27,11 @@ import java.util.Map;
  * 严重度随等待时长升级：24–48h MEDIUM、48–72h HIGH、≥72h CRITICAL，
  * 由 {@link OpsExceptionService#report} 的同卡升级机制就地升 severity/标题/详情。
  * 节点处理完（无 PENDING 任务）后扫描自动关闭对应卡。</p>
+ *
+ * <p>同轮扫描另做两件事（覆盖全部 bizType）：指派人失效待办补发
+ * （{@link ApprovalWorkflowService#repairInvalidPendingAssignees}，审计留痕+通知新处理人）；
+ * 等待 ≥48h 待办升级通知全部超管督办/转派
+ * （{@link ApprovalWorkflowService#escalateOverdueToSuperAdmins}，escalated_at 防重复刷屏）。</p>
  *
  * <p>ScheduledTaskService tryBegin/finish（启停开关 + 分布式锁 + 看护记录），
  * XXL 托管（2026-12-24 落码自审 A3 七处接线），种子行见 V600（默认启用，
@@ -46,6 +52,16 @@ public class ApprovalTimeoutScheduler {
     private final OpsExceptionMapper exceptionRepository;
     private final OpsExceptionService exceptionService;
     private final ScheduledTaskService taskService;
+
+    /** 审批引擎（可选注入，避免构造器变更打断手工构造点；未注入时只做超时卡）。 */
+    private ApprovalWorkflowService approvalWorkflowService;
+    private int lastRepairedCount;
+    private int lastEscalatedCount;
+
+    @Autowired(required = false)
+    public void setApprovalWorkflowService(ApprovalWorkflowService approvalWorkflowService) {
+        this.approvalWorkflowService = approvalWorkflowService;
+    }
 
     public ApprovalTimeoutScheduler(ApprovalTaskMapper taskRepository,
                                     ApprovalInstanceMapper instanceRepository,
@@ -70,7 +86,9 @@ public class ApprovalTimeoutScheduler {
         String summary = "本次无审批超时";
         try {
             int[] result = scanOnce(Instant.now());
-            summary = "审批超时提醒 " + result[0] + " 个节点，自动关闭已处理卡 " + result[1] + " 张";
+            summary = "审批超时提醒 " + result[0] + " 个节点，自动关闭已处理卡 " + result[1]
+                    + " 张，失效指派补发 " + lastRepairedCount + " 条，48h升级通知超管 "
+                    + lastEscalatedCount + " 条";
             if (result[0] > 0) {
                 log.warn("approval timeout scan: {}", summary);
             }
@@ -90,6 +108,12 @@ public class ApprovalTimeoutScheduler {
      * 幂等：同一节点重复扫描只命中同一张卡（同级不刷屏、升级就地更新）。
      */
     int[] scanOnce(Instant now) {
+        lastRepairedCount = 0;
+        lastEscalatedCount = 0;
+        if (approvalWorkflowService != null) {
+            // 先补发失效指派：新处理人拿到待办后，超时卡处理人名单才准确。
+            lastRepairedCount = approvalWorkflowService.repairInvalidPendingAssignees();
+        }
         Instant cutoff = now.minus(Duration.ofHours(SLA_HOURS));
         List<ApprovalTask> overdue = taskRepository.findPendingCreatedBefore(cutoff, SCAN_BATCH);
         // 按实例+节点聚合（会签节点多人待办只一张卡），以最早任务创建时间计等待时长
@@ -128,6 +152,9 @@ public class ApprovalTimeoutScheduler {
             reported++;
         }
         int resolved = resolveHandledCards();
+        if (approvalWorkflowService != null) {
+            lastEscalatedCount = approvalWorkflowService.escalateOverdueToSuperAdmins(now);
+        }
         return new int[]{reported, resolved};
     }
 

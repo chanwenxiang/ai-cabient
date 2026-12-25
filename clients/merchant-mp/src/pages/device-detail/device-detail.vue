@@ -226,6 +226,23 @@
               <input v-model="formRemark" class="input" placeholder="选填运维备注" />
             </view>
           </view>
+          <!-- 告警联系人/联系电话同拼排两列；清空保存即清掉（空串恒发，见 buildDeviceSettingsUpdate） -->
+          <view class="settings-grid">
+            <view class="field">
+              <text class="field-label">告警联系人</text>
+              <input v-model="formAlertContactName" class="input" placeholder="选填" />
+            </view>
+            <view class="field">
+              <text class="field-label">联系电话</text>
+              <input
+                v-model="formAlertContactPhone"
+                class="input"
+                type="number"
+                maxlength="11"
+                placeholder="选填，告警通知电话"
+              />
+            </view>
+          </view>
           <app-button
             :loading="saving"
             :label="saving ? '保存中…' : '保存设置'"
@@ -379,7 +396,7 @@ import {
   setPreferredDeviceId
 } from '@/utils/preferred-device';
 import { confirmOpenDeviceNavigation } from '@/utils/open-device-navigation';
-import { resolveMerchantIdForDevice } from '@/utils/device-settings';
+import { buildDeviceSettingsUpdate, resolveMerchantIdForDevice } from '@/utils/device-settings';
 import { UI_COPY, onlineLabel } from '@aicabinet/shared-uni/ui-copy';
 import { centsToYuanDigits, formatDateTime } from '@aicabinet/shared-uni/format';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
@@ -390,8 +407,7 @@ import { useAppConfirmDialog } from '@/composables/useAppConfirmDialog';
 import type {
   MerchantDeviceInfo,
   MerchantSkuVelocity,
-  OpenApiMerchantDeviceSettingsDto,
-  OpenApiUpdateMerchantDeviceSettingsRequest
+  OpenApiMerchantDeviceSettingsDto
 } from '@aicabinet/shared-types';
 
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
@@ -424,6 +440,8 @@ const latitude = ref<number | null>(null);
 const longitude = ref<number | null>(null);
 const formName = ref('');
 const formRemark = ref('');
+const formAlertContactName = ref('');
+const formAlertContactPhone = ref('');
 const saving = ref(false);
 const velocity = ref<MerchantSkuVelocity[]>([]);
 /** velocity 是否成功取到（区分「真零销量空表」与「接口失败空表」，防误判滞销） */
@@ -677,6 +695,8 @@ function applyDeviceSettings(settings: OpenApiMerchantDeviceSettingsDto) {
   longitude.value = ext.longitude;
   formName.value = settings.deviceName || '';
   formRemark.value = settings.opsRemark || '';
+  formAlertContactName.value = settings.alertContactName || '';
+  formAlertContactPhone.value = settings.alertContactPhone || '';
 }
 
 function syncPreferredFlag() {
@@ -898,10 +918,12 @@ function goRequest() {
 async function saveSettings() {
   if (saving.value) return;
   // 目标温度已下线（控制不了温度，2026-10-28 用户拍板）——不再提交 targetTempC。
-  const body: OpenApiUpdateMerchantDeviceSettingsRequest = {
-    deviceName: formName.value.trim() || undefined,
-    opsRemark: formRemark.value.trim() ?? undefined
-  };
+  const body = buildDeviceSettingsUpdate({
+    deviceName: formName.value,
+    opsRemark: formRemark.value,
+    alertContactName: formAlertContactName.value,
+    alertContactPhone: formAlertContactPhone.value
+  });
   saving.value = true;
   try {
     await merchantApi.updateDeviceSettings(deviceId.value, body);

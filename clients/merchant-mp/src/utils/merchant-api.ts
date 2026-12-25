@@ -1436,11 +1436,21 @@ export const merchantApi = {
         status: string;
         refNo?: string;
         notes?: string;
+        /** 单据日期（创建时间，ISO 字符串） */
+        createdAt?: string;
+        receivedAt?: string;
         lines?: {
           lineId?: number;
           skuId: string;
+          skuName?: string;
+          imageUrl?: string;
+          /** 计量单位（罐/瓶…） */
+          unit?: string;
           orderedQty: number;
           receivedQty?: number;
+          /** 每件采购单价（整数分） */
+          unitCostCents?: number;
+          returnedQty?: number;
           packQty?: number;
           batchNo?: string;
           expiryDate?: string;

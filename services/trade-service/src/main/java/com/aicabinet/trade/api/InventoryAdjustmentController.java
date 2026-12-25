@@ -58,7 +58,8 @@ public class InventoryAdjustmentController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "approve 必填");
         }
         return ApiResponse.ok(inventoryAdjustmentService.review(
-                operatorId(request), docNo, body.approve(), body.remark()));
+                operatorId(request), docNo, body.approve(), body.effectiveRemark(),
+                Boolean.TRUE.equals(body.selfReviewConfirmed())));
     }
 
     /** C9：BLOCKED 待核盘盈批次录入实际效期后放行（前端待接：审批列表对 expiryVerifiedAt=null 的已批盘盈单展示核实入口）。 */

@@ -21,6 +21,18 @@
         <span v-if="!sidebarCollapsed" class="brand-text">{{ brand.sidebarTitle }}</span>
         <span v-else-if="!brand.logoUrl" class="brand-mini">{{ markChar }}</span>
       </button>
+      <el-alert
+        v-if="auth.navLoadFailed || auth.rbacLoadFailed"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="导航加载失败"
+        description="菜单/权限数据未能加载，这不是权限不足。"
+      >
+        <el-button size="small" type="primary" :loading="navRetrying" @click="retryNav">
+          重新加载导航
+        </el-button>
+      </el-alert>
       <el-scrollbar class="sidebar-scroll">
         <el-menu
           ref="menuRef"
@@ -59,6 +71,22 @@
         </div>
         <div class="topbar-right">
           <GlobalSearch />
+          <!-- 固定快捷入口：工作台/异常中心与审批铃铛并排；显隐按 canAccessNav
+               （可真正进入才显示，菜单停用的超管置灰态不进顶栏，避免点了被守卫拦） -->
+          <el-button
+            v-for="link in topbarQuickLinks"
+            :key="link.path"
+            text
+            class="topbar-quick"
+            :class="{ 'is-active': route.path === link.path }"
+            :title="link.title"
+            :aria-label="link.title"
+            :aria-current="route.path === link.path ? 'page' : undefined"
+            @click="goPath(link.path)"
+          >
+            <el-icon><component :is="link.icon" /></el-icon>
+            <span class="topbar-quick-label">{{ link.label }}</span>
+          </el-button>
           <OpsApprovalInbox />
           <el-button
             text
@@ -259,7 +287,8 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox, type MenuInstance } from 'element-plus';
-import { Fold, Expand, Brush, FullScreen } from '@element-plus/icons-vue';
+import { Fold, Expand, Brush, FullScreen, Odometer, Warning } from '@element-plus/icons-vue';
+import { findNavByPath } from '@/config/menu';
 import { buildSidebarTree, sidebarOpenKeysForPath } from '@/config/sidebar';
 import { useNavAccess } from '@/composables/useNavAccess';
 import { useAuthStore } from '@/stores/auth';
@@ -392,7 +421,34 @@ function toggleSidebar() {
   settings.toggleSidebarCollapsed();
 }
 
-const sidebarTree = computed(() => buildSidebarTree((item) => auth.canAccessNav(item)));
+const sidebarTree = computed(() =>
+  buildSidebarTree(
+    (item) => auth.canSeeNav(item),
+    (item) => auth.isNavDisabledVisible(item)
+  )
+);
+/**
+ * 顶栏固定快捷入口（审批已有 OpsApprovalInbox 铃铛，不重复加）。
+ * 显隐按 canAccessNav 而非 canSeeNav：菜单被停用时超管在侧栏是置灰可见，
+ * 但顶栏入口点了会被路由守卫拦下，故只在可真正进入时显示；
+ * 权限/菜单 ACTIVE 状态变化后 computed 随 auth store 自动重算。
+ */
+const TOPBAR_QUICK_LINKS = [
+  { path: '/dashboard', label: '工作台', title: '运营工作台', icon: Odometer },
+  { path: '/exceptions', label: '异常中心', title: '异常中心', icon: Warning }
+];
+const topbarQuickLinks = computed(() =>
+  TOPBAR_QUICK_LINKS.filter((link) => auth.canAccessNav(findNavByPath(link.path)))
+);
+const navRetrying = ref(false);
+async function retryNav() {
+  navRetrying.value = true;
+  try {
+    await auth.retryNavLoad();
+  } finally {
+    navRetrying.value = false;
+  }
+}
 const active = computed(() => (route.path.startsWith('/devices') ? '/devices' : route.path));
 const userInitial = computed(() => (auth.displayName || '运').slice(0, 1));
 const sidebarBg = computed(() => (settings.theme === 'dark' ? '#111827' : '#1e293b'));
@@ -1039,6 +1095,16 @@ onUnmounted(() => {
   /* 勿 overflow:hidden：会裁切右侧全局搜索点击区，表现为点了无反应 */
   overflow: visible;
 }
+.topbar-quick {
+  flex-shrink: 0;
+}
+.topbar-quick .el-icon {
+  margin-right: var(--space-1);
+}
+.topbar-quick.is-active {
+  color: var(--el-color-primary);
+  font-weight: 600;
+}
 .user-trigger {
   display: flex;
   align-items: center;
@@ -1111,6 +1177,13 @@ onUnmounted(() => {
   .topbar-right {
     flex: 0 0 auto;
     overflow: visible;
+  }
+  /* 窄屏顶栏放不下文字入口：只留图标，title/aria-label 仍标明去向 */
+  .topbar-quick-label {
+    display: none;
+  }
+  .topbar-quick .el-icon {
+    margin-right: 0;
   }
   .user-text {
     display: none;

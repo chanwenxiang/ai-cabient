@@ -67,15 +67,21 @@ class CustomerServicePolicyTest {
 
     @Test
     void moneyApprovalThresholds() {
-        // 单笔 >¥50
-        assertTrue(CustomerServicePolicy.requiresApproval(5_001, 0, "MERCHANT", 5_000, 50_000));
-        assertFalse(CustomerServicePolicy.requiresApproval(5_000, 0, "MERCHANT", 5_000, 50_000));
-        // 单日累计 >¥500（含本笔）
-        assertTrue(CustomerServicePolicy.requiresApproval(1_000, 49_001, "MERCHANT", 5_000, 50_000));
-        assertFalse(CustomerServicePolicy.requiresApproval(1_000, 49_000, "MERCHANT", 5_000, 50_000));
-        // 责任方 PLATFORM 不看金额
-        assertTrue(CustomerServicePolicy.requiresApproval(100, 0, "PLATFORM", 5_000, 50_000));
-        assertFalse(CustomerServicePolicy.requiresApproval(100, 0, "VENDOR", 5_000, 50_000));
+        // 单笔 >¥100
+        assertTrue(CustomerServicePolicy.requiresApproval(10_001, 0, "MERCHANT", 10_000, 100_000));
+        assertFalse(CustomerServicePolicy.requiresApproval(10_000, 0, "MERCHANT", 10_000, 100_000));
+        // 单日累计 >¥1000（含本笔）
+        assertTrue(CustomerServicePolicy.requiresApproval(1_000, 99_001, "MERCHANT", 10_000, 100_000));
+        assertFalse(CustomerServicePolicy.requiresApproval(1_000, 99_000, "MERCHANT", 10_000, 100_000));
+        // 责任方 PLATFORM ≤¥30 免审，>¥30 须审批；日累计仍约束小额平台单防拆
+        assertFalse(CustomerServicePolicy.requiresApproval(3_000, 0, "PLATFORM", 10_000, 100_000));
+        assertTrue(CustomerServicePolicy.requiresApproval(3_001, 0, "PLATFORM", 10_000, 100_000));
+        assertTrue(CustomerServicePolicy.requiresApproval(3_000, 98_000, "PLATFORM", 10_000, 100_000));
+        assertFalse(CustomerServicePolicy.requiresApproval(100, 0, "VENDOR", 10_000, 100_000));
+        // 默认值与 V637 种子对齐
+        assertEquals(10_000, CustomerServicePolicy.DEFAULT_SINGLE_LIMIT_CENTS);
+        assertEquals(100_000, CustomerServicePolicy.DEFAULT_DAILY_LIMIT_CENTS);
+        assertEquals(3_000, CustomerServicePolicy.DEFAULT_PLATFORM_EXEMPT_MAX_CENTS);
     }
 
     @Test

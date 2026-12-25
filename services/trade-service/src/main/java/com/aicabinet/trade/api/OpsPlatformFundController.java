@@ -117,6 +117,28 @@ public class OpsPlatformFundController {
         return ApiResponse.ok(after);
     }
 
+    /** 停用账户（余额须为 0）；body {reason} 必填，审计在服务层按真实状态迁移写。 */
+    @RequiresPermissions("ops:fund:manage")
+    @PostMapping("/platform-fund/accounts/{accountId}/disable")
+    public ApiResponse<PlatformFundAccount> disable(@PathVariable long accountId,
+                                                     @RequestBody(required = false) Map<String, Object> body,
+                                                     HttpServletRequest request) {
+        String reason = body == null ? null : str(body.get("reason"));
+        if (reason == null || reason.isBlank()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "停用理由不能为空");
+        }
+        return ApiResponse.ok(platformFundService.disableAccount(accountId, operatorId(request), reason));
+    }
+
+    /** 启用已停用账户；审计在服务层按真实状态迁移写。 */
+    @RequiresPermissions("ops:fund:manage")
+    @PostMapping("/platform-fund/accounts/{accountId}/enable")
+    public ApiResponse<PlatformFundAccount> enable(@PathVariable long accountId,
+                                                    HttpServletRequest request) {
+        return ApiResponse.ok(platformFundService.enableAccount(accountId, operatorId(request)));
+    }
+
     private static long amount(Map<String, Object> body) {
         Number n = (Number) body.get("amountCents");
         return n == null ? 0L : n.longValue();

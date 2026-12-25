@@ -402,4 +402,60 @@ assert(
   }
 }
 
+// ── D. 基线算术闭环与 2026-12-25 增量登记（同批夹具：改判据/基线必须同步本文件）──
+{
+  const baseline = JSON.parse(
+    readFileSync(resolve(ROOT, 'scripts/write-endpoint-attribution-baseline.json'), 'utf8')
+  );
+  const rat = baseline.unattributedRationale || {};
+  const groups = rat.groups || {};
+  // D1) 三处口径必须闭环：总量算术 = 天花板 = 分组清单条数合计
+  const groupSum = Object.values(groups).reduce((n, g) => n + ((g && g.endpoints) || []).length, 0);
+  assert(
+    baseline.maxUnattributed === baseline.totalEndpoints - baseline.totalAttributed,
+    `基线算术不闭环：${baseline.totalEndpoints}-${baseline.totalAttributed}≠${baseline.maxUnattributed}`
+  );
+  assert(
+    rat.ceiling === baseline.maxUnattributed,
+    `ceiling(${rat.ceiling}) 必须等于 maxUnattributed(${baseline.maxUnattributed})`
+  );
+  assert(
+    groupSum === rat.ceiling,
+    `分组清单条数合计(${groupSum}) 必须等于 ceiling(${rat.ceiling})——增删豁免必须同步清单`
+  );
+  // D2) 2026-12-25 新增的 CSP 上报豁免端点必须落在 CHANNEL_CALLBACK（只记脱敏日志不落库，
+  //     与 ClientErrorReportController.report 同语义），且不得混入其他组
+  const channel = (groups.CHANNEL_CALLBACK && groups.CHANNEL_CALLBACK.endpoints) || [];
+  assert(
+    channel.some((g) => g.endsWith('CspReportController.java:report')),
+    'CSP 上报端点 CspReportController.java:report 必须显式登记在 CHANNEL_CALLBACK'
+  );
+  for (const [name, group] of Object.entries(groups)) {
+    if (name === 'CHANNEL_CALLBACK') continue;
+    assert(
+      !((group && group.endpoints) || []).some((g) =>
+        g.endsWith('CspReportController.java:report')
+      ),
+      `CSP 上报端点不得重复登记在 ${name}`
+    );
+  }
+  // D3) 今日已补审计的 5 个端点必须仍保留在 audited20261225（防重种时误丢销账记录）
+  assert(
+    (rat.audited20261225 || []).length === 5,
+    `audited20261225 应保留 5 条销账记录，实际 ${(rat.audited20261225 || []).length}`
+  );
+  // D4) evaluate 负向夹具：同类控制器「新增端点但未增归因」必须判红（不能只靠总量）
+  const base = { 'x/A.java': { endpoints: 1, attributed: 1 } };
+  const addedNoAudit = evaluate([{ file: 'x/A.java', endpoints: 2, attributed: 1 }], base);
+  assert(
+    addedNoAudit.some((p) => p.includes('新增 1 个写端点但归因只增 0')),
+    `新增写端点未归因必须判红：${addedNoAudit.join(' | ')}`
+  );
+  const degraded = evaluate([{ file: 'x/A.java', endpoints: 1, attributed: 0 }], base);
+  assert(
+    degraded.some((p) => p.includes('归因退化')),
+    `归因退化必须判红：${degraded.join(' | ')}`
+  );
+}
+
 console.log(`${TAG} OK：${checks} 项断言全过`);

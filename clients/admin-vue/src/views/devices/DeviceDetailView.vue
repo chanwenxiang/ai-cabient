@@ -61,12 +61,14 @@
             class="stat-tile"
             role="group"
             :aria-label="
-              metricsHydrated ? `填充率 ${metrics?.fillRatePct ?? 0}%` : `填充率 ${UI_COPY.loading}`
+              metrics?.fillRatePct != null
+                ? `填充率 ${metrics.fillRatePct}%`
+                : `填充率 ${metricsHydrated ? '暂无' : UI_COPY.loading}`
             "
           >
             <div class="stat-label">填充率</div>
             <div class="stat-value">
-              {{ metricsHydrated ? `${metrics?.fillRatePct ?? 0}%` : '暂无' }}
+              {{ metrics?.fillRatePct != null ? `${metrics.fillRatePct}%` : '暂无' }}
             </div>
             <div v-if="!metricsHydrated" class="stat-hint">{{ UI_COPY.loading }}</div>
           </div>
@@ -82,7 +84,7 @@
           >
             <div class="stat-label">缺货{{ stockUnitLabel }}</div>
             <div class="stat-value">
-              {{ metricsHydrated ? (metrics?.oosSkuCount ?? 0) : '暂无' }}
+              {{ metrics?.oosSkuCount ?? '暂无' }}
             </div>
             <div v-if="!metricsHydrated" class="stat-hint">{{ UI_COPY.loading }}</div>
           </div>
@@ -98,7 +100,7 @@
           >
             <div class="stat-label">低库存{{ stockUnitLabel }}</div>
             <div class="stat-value">
-              {{ metricsHydrated ? (metrics?.lowStockSkuCount ?? 0) : '暂无' }}
+              {{ metrics?.lowStockSkuCount ?? '暂无' }}
             </div>
             <div v-if="!metricsHydrated" class="stat-hint">{{ UI_COPY.loading }}</div>
           </div>
@@ -114,7 +116,7 @@
           >
             <div class="stat-label">临期批次</div>
             <div class="stat-value">
-              {{ metricsHydrated ? (metrics?.nearExpiryLotCount ?? 0) : '暂无' }}
+              {{ metrics?.nearExpiryLotCount ?? '暂无' }}
             </div>
             <div v-if="!metricsHydrated" class="stat-hint">{{ UI_COPY.loading }}</div>
           </div>
@@ -364,25 +366,6 @@
                 <span class="title">柜门贴码</span>
               </div>
             </div>
-            <div class="qr-actions">
-              <el-button size="small" :loading="qrLoading" @click="loadQr">刷新</el-button>
-              <el-button size="small" :disabled="!qrUrl" @click="copyQrLink">复制链接</el-button>
-              <el-button
-                type="primary"
-                size="small"
-                :disabled="!qrPreviewUrl"
-                :loading="qrPosterDownloading"
-                @click="downloadStyledQr"
-                >下载带样式贴码</el-button
-              >
-              <el-button
-                size="small"
-                :disabled="!qrPreviewUrl"
-                :loading="qrDownloading"
-                @click="downloadQr"
-                >下载纯二维码</el-button
-              >
-            </div>
           </div>
         </template>
         <div class="qr-body">
@@ -400,19 +383,36 @@
               <span class="qr-empty-hint">生成或刷新后可在此预览并下载</span>
             </template>
           </div>
+          <div class="qr-actions">
+            <el-button
+              type="primary"
+              class="qr-actions__primary"
+              :disabled="!qrPreviewUrl"
+              :loading="qrPosterDownloading"
+              @click="downloadStyledQr"
+              >下载带样式贴码</el-button
+            >
+            <div class="qr-actions__row">
+              <el-button size="small" :loading="qrLoading" @click="loadQr">刷新</el-button>
+              <el-button size="small" :disabled="!qrUrl" @click="copyQrLink">复制链接</el-button>
+              <el-button
+                size="small"
+                :disabled="!qrPreviewUrl"
+                :loading="qrDownloading"
+                @click="downloadQr"
+                >下载纯二维码</el-button
+              >
+            </div>
+          </div>
           <div class="qr-side">
             <div class="qr-link-row">
               <span class="qr-link-label">落地页</span>
               <code class="qr-link" :title="qrUrl">{{ qrUrl || '—' }}</code>
             </div>
             <ul class="qr-tips">
-              <li>微信扫码直达小程序；未登记「扫普通链接二维码打开小程序」时会多一步确认。</li>
-              <li>支付宝扫码进入引导页——消费者 H5 尚未部署，当前提示改用微信扫码。</li>
-              <li>打印后贴于柜门显眼位置；一码两用，不要另贴微信小程序码（支付宝扫不出来）。</li>
-              <li>
-                「下载带样式贴码」＝同一张码加流程说明与官方支付标识；客服电话取参数配置
-                consumer.service_phone，未配置则不印。
-              </li>
+              <li><strong>扫码</strong>微信直达小程序；支付宝进引导页，提示改用微信。</li>
+              <li><strong>张贴</strong>打印贴于柜门显眼处，一码两用，勿另贴小程序码。</li>
+              <li><strong>贴码</strong>带样式版含流程说明与支付标识，客服电话取配置，未配不印。</li>
             </ul>
           </div>
         </div>
@@ -512,7 +512,7 @@
                         />
                         <span class="sku-price-unit">元</span>
                         <span class="sku-price-base">
-                          基准 {{ yuan(pricingRowFor(card.skuId)?.basePriceCents ?? 0) }}
+                          基准 {{ yuan(pricingRowFor(card.skuId)?.basePriceCents) }}
                         </span>
                         <el-button
                           v-if="pricingRowFor(card.skuId)?.overridePriceCents != null"
@@ -524,7 +524,7 @@
                         >
                       </template>
                       <span v-else class="sku-card-price">
-                        {{ yuan(pricingRowFor(card.skuId)?.effectivePriceCents ?? 0) }}
+                        {{ yuan(pricingRowFor(card.skuId)?.effectivePriceCents) }}
                       </span>
                     </template>
                     <span v-else class="muted">价格加载中</span>
@@ -831,7 +831,7 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero as yuan, yuanToCents, centsToYuanNumber } from '@/utils/display';
+import { yuanText as yuan, yuanToCents, centsToYuanNumber } from '@/utils/display';
 import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue';
 import { createLoadSeq } from '@/composables/createLoadSeq';
 import { useRoute } from 'vue-router';
@@ -1891,10 +1891,28 @@ onActivated(() => {
 .temp-action-bar :deep(.el-input-number) {
   width: 120px;
 }
+/* 2026-12-25 重排：按钮从卡头挪到二维码下方——窄列卡头里 4 钮必然 3+1 折行。
+   主操作整行，次操作三等分一行，全部等高对齐。 */
 .qr-card .qr-actions {
+  width: 100%;
   display: flex;
+  flex-direction: column;
   gap: var(--space-2);
-  flex-wrap: wrap;
+}
+.qr-actions__primary {
+  width: 100%;
+  margin: 0;
+}
+.qr-actions__row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-2);
+}
+.qr-actions__row .el-button {
+  width: 100%;
+  margin: 0;
+  padding-left: var(--space-1);
+  padding-right: var(--space-1);
 }
 /* 2026-11-20 用户定夺：本卡在 >1280 时固定落在 340px 右列，横向「左码右信息」永远放不下
    （168 码 + 24 间距 + 260 信息 > 内容宽），排版会退化成「码贴左上、文字另起一行」，
@@ -1924,11 +1942,15 @@ onActivated(() => {
     width: auto;
     flex: 1 1 260px;
   }
+  .qr-card .qr-actions {
+    width: 220px;
+    flex: none;
+  }
 }
 .qr-link-row {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
+  flex-direction: column;
+  gap: var(--space-1);
   min-width: 0;
 }
 .qr-link-label {
@@ -1946,7 +1968,10 @@ onActivated(() => {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: var(--admin-font-size-sm);
   line-height: 1.5;
-  word-break: break-all;
+  /* 单行省略防断行：完整链接靠 title 悬停 + 复制链接按钮，不从柜号中间折断 */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .qr-preview {
   flex: none;
@@ -2021,13 +2046,19 @@ onActivated(() => {
 }
 .qr-tips {
   margin: 0;
-  padding-left: 18px;
+  padding: 0;
+  list-style: none;
   color: var(--el-text-color-secondary);
-  font-size: var(--admin-font-size-table);
-  line-height: 1.6;
+  font-size: var(--admin-font-size-sm);
+  line-height: 1.55;
 }
 .qr-tips li {
   margin-bottom: var(--space-1);
+}
+.qr-tips strong {
+  color: var(--el-text-color-regular);
+  font-weight: 600;
+  margin-right: 6px;
 }
 .qr-tips li:last-child {
   margin-bottom: 0;

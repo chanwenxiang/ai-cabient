@@ -8,6 +8,7 @@ import { centsToYuanDigits, yuanToCents } from '@/utils/display';
 import HelpTip from '@/components/HelpTip.vue';
 import CrudTable, { type CrudCsvOptions } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
+import { canCancelSettlementAdjustment } from '@/utils/void-entries';
 
 type Adjustment = {
   adjustmentId: number;
@@ -100,7 +101,8 @@ let requestKey = '';
 const statusText: Record<string, string> = {
   PENDING: '待审批',
   APPROVED: '已通过',
-  REJECTED: '已驳回'
+  REJECTED: '已驳回',
+  CANCELLED: '已取消'
 };
 
 const crud = useCrudTable<Adjustment>({
@@ -281,6 +283,32 @@ async function review(row: Adjustment, approve: boolean) {
   }
 }
 
+async function cancelAdjustment(row: Adjustment) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `取消待审批调整单 ${row.adjustmentNo}｜商户调整 ${centsToYuanDigits(row.merchantDeltaCents)} 元。取消后审批待办同步撤回，净额不受影响。请输入取消理由`,
+      '取消调整单',
+      {
+        inputValidator: (v: string) => v.trim().length > 0 || '取消理由不能为空',
+        inputErrorMessage: '取消理由不能为空',
+        confirmButtonText: '确认取消',
+        cancelButtonText: '返回'
+      }
+    );
+    await api.request(
+      AdminEndpoints.settlementBillAdjustmentCancel((billNo.value ?? '').trim(), row.adjustmentId),
+      'POST',
+      { reason: value.trim() }
+    );
+    ElMessage.success('已取消');
+    await load();
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(errorMessage(error, '取消失败'));
+    }
+  }
+}
+
 onMounted(() => {
   // 只预拉候选；billNo 未选时不自动 load（避免打开页面即弹「请选择月结单号」警告）
   void searchCandidates();
@@ -420,7 +448,7 @@ onMounted(() => {
             statusText[row.status] || row.status
           }}</template></el-table-column
         >
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="210" fixed="right">
           <template #default="{ row }">
             <template v-if="row.status === 'PENDING'">
               <!-- P1-35：审批动作后端要 ops:merchant-withdraw:review，而路由只挂了 :list。
@@ -438,6 +466,15 @@ onMounted(() => {
                 type="danger"
                 @click="review(row, false)"
                 >驳回</el-button
+              >
+              <!-- 仅人工单可取消；退款/补差自动单是资金冲正，后端 409，前端不展示入口 -->
+              <el-button
+                v-if="canCancelSettlementAdjustment(row.status, row.sourceType)"
+                v-hasPermi="['ops:merchant-withdraw:review']"
+                link
+                type="warning"
+                @click="cancelAdjustment(row)"
+                >取消</el-button
               >
             </template>
             <span v-else>{{ row.reviewRemark || '—' }}</span>

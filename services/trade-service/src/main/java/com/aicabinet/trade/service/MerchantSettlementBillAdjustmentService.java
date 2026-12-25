@@ -236,6 +236,55 @@ public class MerchantSettlementBillAdjustmentService {
         return toItem(adjustmentRepository.selectById(adjustmentId));
     }
 
+    /**
+     * 取消待审批调整单（作废）：仅 MANUAL 来源可取消——REFUND/SUPPLEMENT 是
+     * 退款/补差的真实资金冲正，取消会让已确认月结与订单净额永久对不上，409。
+     * 已通过/已驳回为终态 409；已取消重复调用幂等返回、不重复审计。
+     * 同步撤回待审批实例，理由必填进双审计（调整单审计 + admin 审计）。
+     */
+    @Transactional
+    public SettlementBillAdjustmentDtos.Item cancel(Long operatorId, Long adjustmentId, String billNo,
+                                                     String reason) {
+        permissionService.requirePermission(operatorId, "ops:merchant-withdraw:review");
+        if (reason != null && reason.trim().length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "取消理由不能超过 500 字");
+        }
+        String cancelReason = trim(reason);
+        if (cancelReason == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "取消理由不能为空");
+        }
+        MerchantSettlementBillAdjustment row = adjustmentRepository.findByIdForUpdate(adjustmentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "调整单不存在"));
+        if (!Objects.equals(row.getBillNo(), billNo)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "调整单不属于该月结单");
+        }
+        merchantScopeService.requireMerchantAccess(operatorId, row.getMerchantId());
+        if ("CANCELLED".equals(row.getStatus())) {
+            return toItem(row);
+        }
+        if (!"PENDING".equals(row.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "调整单已" + ("APPROVED".equals(row.getStatus()) ? "通过" : "驳回") + "（终态），不能取消");
+        }
+        if (!"MANUAL".equals(row.getSourceType())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "退款/补差自动生成的调整单不能取消（资金冲正须保留）；如金额有误请另建人工调整单");
+        }
+        approvalWorkflowService.cancelPending(operatorId, APPROVAL_BIZ_TYPE,
+                String.valueOf(row.getAdjustmentId()), cancelReason);
+        row.setStatus("CANCELLED");
+        row.setReviewedBy(operatorId);
+        row.setReviewRemark(cancelReason);
+        row.setReviewedAt(Instant.now());
+        adjustmentRepository.updateById(row);
+        appendAudit(row, "CANCEL", operatorId, "取消待审批调整单；理由=" + cancelReason);
+        adminAuditService.appendLog(operatorId, "SETTLEMENT_BILL_ADJUSTMENT_CANCEL",
+                "MERCHANT_SETTLEMENT_BILL", row.getBillNo(), "adjustmentId=" + row.getAdjustmentId()
+                        + ";merchantDeltaCents=" + row.getMerchantDeltaCents()
+                        + ";reason=" + cancelReason);
+        return toItem(adjustmentRepository.selectById(adjustmentId));
+    }
+
     @Transactional(readOnly = true)
     public SettlementBillAdjustmentDtos.Summary summary(Long operatorId, String billNo) {
         permissionService.requirePermission(operatorId, "ops:merchant-withdraw:list");

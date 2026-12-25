@@ -88,13 +88,14 @@ public class RefundPolicyService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "已超过自助退款时限（" + maxHours + " 小时），请提交申诉");
         }
-        // DC-6：上限型键 fail-safe——0/负数回落默认（不再有「不限制」形态）
-        int maxCents = systemConfigService.getPositiveLimit(SystemConfigService.REFUND_SELF_MAX_CENTS, 3000);
+        // DC-6：上限型键 fail-safe——0/负数回落默认（不再有「不限制」形态）；
+        // 默认 ¥50/每日 3 次（2026-12-25 用户拍板维持，不收紧至 ¥30/2 次，与 V635 种子一致）
+        int maxCents = systemConfigService.getPositiveLimit(SystemConfigService.REFUND_SELF_MAX_CENTS, 5000);
         if (refundCents > maxCents) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "单笔自助退款上限为 ¥" + String.format("%.2f", maxCents / 100.0) + "，请减少退款金额或联系客服");
         }
-        int maxDaily = systemConfigService.getPositiveLimit(SystemConfigService.REFUND_SELF_MAX_DAILY, 2);
+        int maxDaily = systemConfigService.getPositiveLimit(SystemConfigService.REFUND_SELF_MAX_DAILY, 3);
         if (maxDaily > 0 && order.getUserId() != null) {
             Instant dayStart = Instant.now().atZone(ZONE).toLocalDate().atStartOfDay(ZONE).toInstant();
             long used = paymentOperationMapper.countRefundsSince(order.getUserId(), dayStart);

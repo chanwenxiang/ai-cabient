@@ -347,4 +347,73 @@ class MerchantSettlementBillAdjustmentServiceTest {
 
         verifyNoInteractions(approvalWorkflowService);
     }
+
+    private MerchantSettlementBillAdjustment pendingAdjustment(String sourceType, String status) {
+        MerchantSettlementBillAdjustment row = new MerchantSettlementBillAdjustment();
+        row.setAdjustmentId(1L);
+        row.setAdjustmentNo("SBA-1");
+        row.setMerchantId("M1");
+        row.setBillNo("SB202609-M1");
+        row.setSourceType(sourceType);
+        row.setSourceId("ticket-1");
+        row.setGrossDeltaCents(-1000L);
+        row.setPlatformDeltaCents(-100L);
+        row.setMerchantDeltaCents(-900L);
+        row.setStatus(status);
+        row.setRequestedBy(11L);
+        when(adjustmentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(row));
+        lenient().when(auditRepository.listByAdjustment(anyLong())).thenReturn(List.of());
+        return row;
+    }
+
+    @Test
+    void cancel_pendingManual_cancelsApprovalAndAudits() {
+        MerchantSettlementBillAdjustment row = pendingAdjustment("MANUAL", "PENDING");
+        when(adjustmentRepository.selectById(1L)).thenReturn(row);
+
+        var item = service.cancel(12L, 1L, "SB202609-M1", "金额录错，作废重建");
+
+        assertEquals("CANCELLED", item.status());
+        assertEquals(12L, row.getReviewedBy());
+        verify(approvalWorkflowService).cancelPending(12L, "SETTLEMENT_BILL_ADJUSTMENT", "1",
+                "金额录错，作废重建");
+        verify(adjustmentRepository).updateById(row);
+        verify(auditRepository).insert(any());
+        verify(adminAuditService).appendLog(eq(12L), eq("SETTLEMENT_BILL_ADJUSTMENT_CANCEL"),
+                eq("MERCHANT_SETTLEMENT_BILL"), eq("SB202609-M1"), contains("金额录错"));
+    }
+
+    @Test
+    void cancel_blankReason_isBadRequest() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.cancel(12L, 1L, "SB202609-M1", "  "));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verifyNoInteractions(approvalWorkflowService);
+    }
+
+    @Test
+    void cancel_pendingRefundAdjustment_isConflict() {
+        pendingAdjustment("REFUND", "PENDING");
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.cancel(12L, 1L, "SB202609-M1", "想取消冲正"));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verifyNoInteractions(approvalWorkflowService);
+    }
+
+    @Test
+    void cancel_approved_isConflict() {
+        pendingAdjustment("MANUAL", "APPROVED");
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.cancel(12L, 1L, "SB202609-M1", "已通过还想取消"));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    }
+
+    @Test
+    void cancel_alreadyCancelled_isIdempotentWithoutSecondAudit() {
+        pendingAdjustment("MANUAL", "CANCELLED");
+        var item = service.cancel(12L, 1L, "SB202609-M1", "重复取消");
+        assertEquals("CANCELLED", item.status());
+        verifyNoInteractions(approvalWorkflowService, adminAuditService);
+        verify(adjustmentRepository, never()).updateById(any());
+    }
 }

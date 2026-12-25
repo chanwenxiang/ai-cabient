@@ -126,7 +126,7 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ row.availablePoints ?? 0 }}</template>
+            <template #default="{ row }">{{ row.availablePoints ?? '未统计' }}</template>
           </el-table-column>
           <el-table-column
             label="黑名单"

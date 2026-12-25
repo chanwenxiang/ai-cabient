@@ -40,10 +40,12 @@ class CsMoneyGuardServiceTest {
         DistributedLockService lock = mock(DistributedLockService.class);
         audit = mock(AdminAuditService.class);
         when(lock.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
-        when(config.getInt(eq(SystemConfigService.CS_MONEY_SINGLE_LIMIT_CENTS), eq(5_000)))
-                .thenReturn(5_000);
-        when(config.getInt(eq(SystemConfigService.CS_MONEY_DAILY_LIMIT_CENTS), eq(50_000)))
-                .thenReturn(50_000);
+        when(config.getInt(eq(SystemConfigService.CS_MONEY_SINGLE_LIMIT_CENTS), eq(10_000)))
+                .thenReturn(10_000);
+        when(config.getInt(eq(SystemConfigService.CS_MONEY_DAILY_LIMIT_CENTS), eq(100_000)))
+                .thenReturn(100_000);
+        when(config.getInt(eq("cs.money.platform_exempt_max_cents"), eq(3_000)))
+                .thenReturn(3_000);
         when(permissionService.listPermCodes(anyLong())).thenReturn(Set.of("ops:dispute:resolve"));
         when(mapper.findOpenByIntent(anyLong(), anyString(), anyString(), anyLong()))
                 .thenReturn(Optional.empty());
@@ -66,7 +68,7 @@ class CsMoneyGuardServiceTest {
 
     @Test
     void withinLimitReservesLedger() {
-        CsMoneyGuardService.Permit permit = guard.reserve(intent(5_000, "MERCHANT"));
+        CsMoneyGuardService.Permit permit = guard.reserve(intent(10_000, "MERCHANT"));
         assertNotNull(permit.actionId());
         verify(approvalWorkflowService, never()).startRequired(anyString(), anyString(), anyLong(), anyString());
     }
@@ -74,21 +76,29 @@ class CsMoneyGuardServiceTest {
     @Test
     void singleOverLimitCreatesPendingApprovalAndThrows409() {
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
-                () -> guard.reserve(intent(5_001, "MERCHANT")));
+                () -> guard.reserve(intent(10_001, "MERCHANT")));
         assertEquals(409, e.getStatusCode().value());
         verify(approvalWorkflowService).startRequired(
                 eq(CsMoneyGuardService.BIZ_TYPE), eq("42"), eq(100000010L), anyString());
     }
 
     @Test
-    void platformResponsibilityAlwaysNeedsApproval() {
-        assertThrows(ResponseStatusException.class, () -> guard.reserve(intent(100, "PLATFORM")));
+    void platformSmallAmountExemptButLedgered() {
+        // PLATFORM ≤¥30 免审但仍记台账（Permit 带 actionId）
+        CsMoneyGuardService.Permit permit = guard.reserve(intent(3_000, "PLATFORM"));
+        assertNotNull(permit.actionId());
+        verify(approvalWorkflowService, never()).startRequired(anyString(), anyString(), anyLong(), anyString());
+    }
+
+    @Test
+    void platformOverExemptMaxNeedsApproval() {
+        assertThrows(ResponseStatusException.class, () -> guard.reserve(intent(3_001, "PLATFORM")));
         verify(approvalWorkflowService).startRequired(anyString(), anyString(), anyLong(), anyString());
     }
 
     @Test
     void dailyCumulativeOverLimitNeedsApproval() {
-        when(mapper.sumDailyCents(anyLong(), any(), any())).thenReturn(49_500L);
+        when(mapper.sumDailyCents(anyLong(), any(), any())).thenReturn(99_500L);
         assertThrows(ResponseStatusException.class, () -> guard.reserve(intent(1_000, "MERCHANT")));
     }
 
@@ -173,7 +183,7 @@ class CsMoneyGuardServiceTest {
         CsMoneyAction row = ledgerRow(11L, "RESERVED", 100, "MERCHANT", null);
         when(mapper.sumDailyCents(anyLong(), any(), any())).thenReturn(100L);
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
-                () -> guard.markExecuted(new CsMoneyGuardService.Permit(11L), 9_999));
+                () -> guard.markExecuted(new CsMoneyGuardService.Permit(11L), 10_001));
         assertEquals(409, e.getStatusCode().value());
         assertEquals("RESERVED", row.getStatus());
         assertEquals(100, row.getAmountCents());
@@ -184,9 +194,9 @@ class CsMoneyGuardServiceTest {
 
     @Test
     void markExecutedActualOverDailyLimitByIncrementRejected() {
-        // 日累计 49500 已含本行预留 1000；实际 2000（单笔内）增量后 50500 > 50000。
+        // 日累计 99500 已含本行预留 1000；实际 2000（单笔内）增量后 100500 > 100000。
         CsMoneyAction row = ledgerRow(12L, "RESERVED", 1_000, "MERCHANT", null);
-        when(mapper.sumDailyCents(anyLong(), any(), any())).thenReturn(49_500L);
+        when(mapper.sumDailyCents(anyLong(), any(), any())).thenReturn(99_500L);
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> guard.markExecuted(new CsMoneyGuardService.Permit(12L), 2_000));
         assertEquals(409, e.getStatusCode().value());
@@ -219,7 +229,7 @@ class CsMoneyGuardServiceTest {
         CsMoneyAction row = ledgerRow(15L, "RESERVED", 6_000, "MERCHANT", 100000099L);
         when(mapper.sumDailyCents(anyLong(), any(), any())).thenReturn(6_000L);
         assertThrows(ResponseStatusException.class,
-                () -> guard.markExecuted(new CsMoneyGuardService.Permit(15L), 9_999));
+                () -> guard.markExecuted(new CsMoneyGuardService.Permit(15L), 10_001));
         assertEquals("RESERVED", row.getStatus());
         assertEquals(6_000, row.getAmountCents());
     }

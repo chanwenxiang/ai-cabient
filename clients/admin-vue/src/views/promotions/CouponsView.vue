@@ -107,10 +107,19 @@
           >
             <template #default="{ row }">{{ row.validityDays }}天</template>
           </el-table-column>
-          <el-table-column label="绑定活动" width="100" class-name="col-text">
+          <el-table-column label="绑定活动" min-width="130" class-name="col-text">
             <template #default="{ row }">
-              <span v-if="row.activityId" class="cell-id">{{ row.activityId }}</span>
+              <span v-if="row.activityId" :title="`活动编号 ${row.activityId}`">{{
+                activityNameOf(row.activityId)
+              }}</span>
               <span v-else>未绑定</span>
+            </template>
+          </el-table-column>
+          <!-- 使用范围/成本承担方行数据一直有（CSV 也导出），此前列表看不到，运营须点编辑才知 -->
+          <el-table-column label="使用范围 / 承担方" min-width="140" class-name="col-text">
+            <template #default="{ row }">
+              <div>{{ scopeLabelOf(row.scopeType) }}</div>
+              <div class="muted">{{ costBearerLabel(row) }}</div>
             </template>
           </el-table-column>
           <el-table-column
@@ -518,6 +527,18 @@ async function loadActivityOptions() {
   } catch {
     activityOptions.value = [];
   }
+}
+
+/** 列表绑定活动此前只显 activityId；活动名由既有 promotionsOptions 映射（首查时一并拉） */
+function activityNameOf(activityId?: number | null) {
+  if (!activityId) return '未绑定';
+  const hit = activityOptions.value.find((a) => a.activityId === activityId);
+  return hit?.activityName || `活动 ${activityId}`;
+}
+
+function costBearerLabel(row: OpenApiCouponDefinitionDto) {
+  const v = (row as { costBearer?: string }).costBearer;
+  return v === 'PLATFORM' ? '平台承担' : v === 'MERCHANT' ? '商户承担' : '承担方未知';
 }
 
 const showIssue = ref(false);
@@ -1117,6 +1138,8 @@ watch(
 onMounted(() => {
   applyRouteQuery();
   void loadActiveCoupons();
+  // 列表绑定活动列要显活动名，首查即拉活动选项映射（此前只在打开建券弹窗时拉）
+  void loadActivityOptions();
   void crud.load();
 });
 // 首次 activated 紧随 onMounted（在售券已拉过），跳过防双请求
@@ -1178,5 +1201,9 @@ onActivated(() => {
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);
   line-height: 1.4;
+}
+.muted {
+  color: var(--el-text-color-secondary);
+  font-size: var(--admin-font-size-sm);
 }
 </style>

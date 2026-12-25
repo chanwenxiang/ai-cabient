@@ -125,6 +125,14 @@ public class PlatformFundService {
         this.opsExceptionService = opsExceptionService;
     }
 
+    /** 停用/启用审计；可选注入同上（测试直接 new 本类时为空，审计跳过不影响状态机）。 */
+    private AdminAuditService auditService;
+
+    @Autowired(required = false)
+    public void setAuditService(AdminAuditService auditService) {
+        this.auditService = auditService;
+    }
+
     @Autowired
     public PlatformFundService(PlatformFundAccountMapper accountMapper,
                                PlatformFundFlowMapper flowMapper,
@@ -237,6 +245,79 @@ public class PlatformFundService {
     }
 
     /**
+     * 停用渠道资金账户：停用后该渠道提现备付门禁 fail-closed（gatePayout 拦打款），
+     * 手动充值/归集/调账亦拦（先启用再登记）。余额非零 409——先归集/调平到 0
+     * 再停用，防备付余额被停用藏起来。理由必填进审计；已停用幂等返回。
+     * 一渠道一行且不可重建，故停用必须与 {@link #enableAccount} 成对。
+     */
+    @Transactional
+    public PlatformFundAccount disableAccount(long accountId, Long operatorId, String reason) {
+        String disableReason = reason == null ? "" : reason.trim();
+        if (disableReason.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "停用理由不能为空");
+        }
+        PlatformFundAccount account = accountMapper.findByIdForUpdate(accountId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "平台资金账户不存在"));
+        if ("INACTIVE".equals(account.getStatus())) {
+            return account;
+        }
+        if (!"ACTIVE".equals(account.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "当前状态（" + account.getStatus() + "）的账户不能停用");
+        }
+        if (account.getBalanceCents() != 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "账户备付余额为 " + account.getBalanceCents() + " 分，非零不能停用；请先归集/调平到 0");
+        }
+        int updated = accountMapper.update(null,
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<PlatformFundAccount>lambdaUpdate()
+                        .set(PlatformFundAccount::getStatus, "INACTIVE")
+                        .set(PlatformFundAccount::getUpdatedAt, Instant.now())
+                        .eq(PlatformFundAccount::getAccountId, accountId)
+                        .eq(PlatformFundAccount::getStatus, "ACTIVE")
+                        .eq(PlatformFundAccount::getBalanceCents, 0L));
+        if (updated != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "账户状态/余额已变化，请刷新后重试");
+        }
+        account.setStatus("INACTIVE");
+        if (auditService != null) {
+            auditService.appendLog(operatorId, "PLATFORM_FUND_DISABLE", "PLATFORM_FUND_ACCOUNT",
+                    String.valueOf(accountId),
+                    "渠道=" + account.getChannel() + " reason=" + disableReason);
+        }
+        return account;
+    }
+
+    /** 启用已停用账户（恢复备付门禁与手动登记）；已启用幂等返回、不重复审计。 */
+    @Transactional
+    public PlatformFundAccount enableAccount(long accountId, Long operatorId) {
+        PlatformFundAccount account = accountMapper.findByIdForUpdate(accountId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "平台资金账户不存在"));
+        if ("ACTIVE".equals(account.getStatus())) {
+            return account;
+        }
+        if (!"INACTIVE".equals(account.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "当前状态（" + account.getStatus() + "）的账户不能启用");
+        }
+        int updated = accountMapper.update(null,
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<PlatformFundAccount>lambdaUpdate()
+                        .set(PlatformFundAccount::getStatus, "ACTIVE")
+                        .set(PlatformFundAccount::getUpdatedAt, Instant.now())
+                        .eq(PlatformFundAccount::getAccountId, accountId)
+                        .eq(PlatformFundAccount::getStatus, "INACTIVE"));
+        if (updated != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "账户状态已变化，请刷新后重试");
+        }
+        account.setStatus("ACTIVE");
+        if (auditService != null) {
+            auditService.appendLog(operatorId, "PLATFORM_FUND_ENABLE", "PLATFORM_FUND_ACCOUNT",
+                    String.valueOf(accountId), "渠道=" + account.getChannel());
+        }
+        return account;
+    }
+
+    /**
      * 运营台手动资金动作（充值 / 归集 / 调账）统一入口。
      *
      * <p>2026-12-15 审查 P1-1：原先 refType/refId 恒传 null，{@code recordOnce} 的查重分支被整段
@@ -255,6 +336,10 @@ public class PlatformFundService {
         var replay = flowMapper.findByRefTypeAndRefId(FLOW_REF_OPS_MANUAL, no);
         if (replay.isPresent()) {
             return replayManual(accountId, flowType, amountCents, replay.get(), account);
+        }
+        if (!"ACTIVE".equals(account.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "账户已停用，不能登记充值/归集/调账；请先启用账户");
         }
         boolean recorded;
         try {
@@ -312,7 +397,8 @@ public class PlatformFundService {
     }
 
     private PlatformFundAccount requireAccount(long accountId) {
-        return accountMapper.findById(accountId)
+        // 行锁读：与停用/启用同锁序，防「读到 ACTIVE → 并发停用提交 → 流水落到停用账户」。
+        return accountMapper.findByIdForUpdate(accountId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "平台资金账户不存在"));
     }
 

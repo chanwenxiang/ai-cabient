@@ -99,9 +99,24 @@
               @click="toggleSelect(p)"
               >{{ isSelected(p) ? '✓' : '' }}</view
             >
+            <!-- 商品图/条码/库存：定价接口 MerchantSkuPricing 一直返回，此前行内未展示 -->
+            <image
+              v-if="p.imageUrl"
+              class="sku-thumb"
+              :src="thumbUrl(p.imageUrl, 200)"
+              mode="aspectFill"
+              lazy-load
+            />
+            <view v-else class="sku-thumb sku-thumb--fallback" aria-hidden="true">
+              <text class="sku-thumb-text">{{ (p.skuName || '?').slice(0, 1) }}</text>
+            </view>
             <view class="row-main">
               <text class="name">{{ p.skuName }}</text>
-              <text class="meta">{{ p.deviceName || p.deviceId }}</text>
+              <text class="meta"
+                >{{ p.deviceName || p.deviceId
+                }}<text v-if="p.inventoryQty != null"> · 库存 {{ p.inventoryQty }}</text
+                ><text v-if="p.barcode"> · 条码 {{ p.barcode }}</text></text
+              >
               <text class="meta range"
                 >基准 {{ money(p.basePriceCents) }}
                 <text v-if="p.minPriceCents != null || p.maxPriceCents != null">
@@ -218,6 +233,7 @@ import {
   seedMerchantMeDisplayCache
 } from '@/composables/useMerchantMe';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
 import type { MerchantSkuPriceChange, MerchantSkuPricing } from '@aicabinet/shared-types';
 
@@ -874,6 +890,23 @@ async function saveBatch() {
   justify-content: space-between;
   align-items: center;
   gap: var(--gap-md);
+}
+.sku-thumb {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 12rpx;
+  flex-shrink: 0;
+  background: var(--page-bg);
+}
+.sku-thumb--fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sku-thumb-text {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: var(--text-muted);
 }
 .row-main {
   flex: 1;

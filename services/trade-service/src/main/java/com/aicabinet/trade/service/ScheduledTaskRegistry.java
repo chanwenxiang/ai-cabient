@@ -105,7 +105,8 @@ public class ScheduledTaskRegistry {
                                  ApprovalTimeoutScheduler approvalTimeoutScheduler,
                                  EmptyOrderRateMonitorScheduler emptyOrderRateMonitorScheduler,
                                  ClientErrorReportCleanupScheduler clientErrorReportCleanupScheduler,
-                                 DeviceEventOutboxScheduler deviceEventOutboxScheduler) {
+                                 DeviceEventOutboxScheduler deviceEventOutboxScheduler,
+                                 ConfigBreakGlassScheduler configBreakGlassScheduler) {
         register("device-presence", "设备离线巡检", "DEVICE", V_60, 600,
                 devicePresenceService::markStaleDevicesOffline);
         register("session-opening-expire", "开门超时会话清理", TRADE, V_30, 600,
@@ -303,6 +304,9 @@ public class ScheduledTaskRegistry {
                 ScheduleZones.desc("每日 04:30"), 300, clientErrorReportCleanupScheduler::cleanup);
         register("device-event-outbox-retry", "设备事件outbox投递", SYSTEM, "每 15 秒", 300,
                 deviceEventOutboxScheduler::retry);
+        // V639：破窗延迟生效扫描，Spring 常驻（同 device-event-outbox-retry 先例，不进 XXL KEYS）
+        register("config-break-glass-apply", "危险配置破窗延迟生效", "OPS", V_60, 300,
+                configBreakGlassScheduler::applyDue);
     }
 
     public Optional<TaskDescriptor> get(String key) {

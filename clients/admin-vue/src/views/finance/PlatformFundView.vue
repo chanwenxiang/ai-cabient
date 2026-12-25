@@ -227,7 +227,16 @@ import {
 } from '@/utils/display';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { computed, onMounted, reactive, ref } from 'vue';
-import { Download, EditPen, Plus, Tickets } from '@element-plus/icons-vue';
+import {
+  CircleCheck,
+  CircleClose,
+  Download,
+  EditPen,
+  Plus,
+  Tickets
+} from '@element-plus/icons-vue';
+import { errorMessage, isUserDismiss } from '@/utils/error-message';
+import { fundAccountToggleAction } from '@/utils/void-entries';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -331,18 +340,97 @@ const accountCsvOptions: CrudCsvOptions = {
     ])
 };
 
-function accountActions(_row: FundAccount): CrudRowAction[] {
+function accountActions(row: FundAccount): CrudRowAction[] {
+  const active = fundAccountToggleAction(row.status) === 'disable';
+  const inactive = fundAccountToggleAction(row.status) === 'enable';
+  if (!active && !inactive) return [{ key: 'flows', label: '流水', icon: Tickets, type: 'info' }];
   return [
-    { key: 'recharge', label: '充值', icon: Plus, type: 'primary', perm: 'ops:fund:manage' },
-    { key: 'sweep', label: '归集', icon: Download, type: 'primary', perm: 'ops:fund:manage' },
-    { key: 'adjust', label: '调整', icon: EditPen, type: 'warning', perm: 'ops:fund:manage' },
+    ...(active
+      ? [
+          {
+            key: 'recharge',
+            label: '充值',
+            icon: Plus,
+            type: 'primary' as const,
+            perm: 'ops:fund:manage'
+          },
+          {
+            key: 'sweep',
+            label: '归集',
+            icon: Download,
+            type: 'primary' as const,
+            perm: 'ops:fund:manage'
+          },
+          {
+            key: 'adjust',
+            label: '调整',
+            icon: EditPen,
+            type: 'warning' as const,
+            perm: 'ops:fund:manage'
+          },
+          {
+            key: 'disable',
+            label: '停用',
+            icon: CircleClose,
+            type: 'danger' as const,
+            perm: 'ops:fund:manage'
+          }
+        ]
+      : [
+          {
+            key: 'enable',
+            label: '启用',
+            icon: CircleCheck,
+            type: 'success' as const,
+            perm: 'ops:fund:manage'
+          }
+        ]),
     { key: 'flows', label: '流水', icon: Tickets, type: 'info' }
   ];
 }
 
 function onAccountAction({ key, row }: { key: string; row: FundAccount }) {
   if (key === 'flows') void openFlows(row);
+  else if (key === 'disable') void disableAccount(row);
+  else if (key === 'enable') void enableAccount(row);
   else openAmount(row, key as AmountKind);
+}
+
+async function disableAccount(row: FundAccount) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `停用「${row.channel} 账户（${row.accountName || row.accountId}）」后，该渠道提现将被备付门禁拦截，充值/归集/调账也须先启用。当前备付余额 ${yuan(row.balanceCents)} 元（非零后端会拒绝）。请输入停用理由`,
+      '停用平台资金账户',
+      {
+        inputValidator: (v: string) => v.trim().length > 0 || '停用理由不能为空',
+        inputErrorMessage: '停用理由不能为空',
+        confirmButtonText: '确认停用',
+        cancelButtonText: '取消'
+      }
+    );
+    await api.request(AdminEndpoints.platformFundDisable(row.accountId), 'POST', {
+      reason: value.trim()
+    });
+    ElMessage.success('账户已停用');
+    await accountCrud.load();
+  } catch (e) {
+    if (!isUserDismiss(e)) ElMessage.error(errorMessage(e, '停用失败'));
+  }
+}
+
+async function enableAccount(row: FundAccount) {
+  try {
+    await ElMessageBox.confirm(
+      `启用「${row.channel} 账户（${row.accountName || row.accountId}）」后，该渠道提现备付门禁与充值/归集/调账恢复。`,
+      '启用平台资金账户',
+      { confirmButtonText: '确认启用', cancelButtonText: '取消' }
+    );
+    await api.request(AdminEndpoints.platformFundEnable(row.accountId), 'POST');
+    ElMessage.success('账户已启用');
+    await accountCrud.load();
+  } catch (e) {
+    if (!isUserDismiss(e)) ElMessage.error(errorMessage(e, '启用失败'));
+  }
 }
 
 // ── 新建账户 ──────────────────────────────────────────────────────────

@@ -20,9 +20,10 @@ describe('member/index.vue · 券列表不再全量拉（§7 P3）', () => {
   });
 
   it('券列表请求被可用券数门控（0 张可用 ⇒ 不发请求）', () => {
-    expect(script).toContain('if (couponCount.value > 0)');
+    // 2026-12-25：couponCount 改 number | null（未知不假 0）后门控等价写为 ?? 0
+    expect(script).toContain('if ((couponCount.value ?? 0) > 0)');
     // 门控之前必须先把到期数归零，避免上一轮的旧值残留
-    const guardAt = script.indexOf('if (couponCount.value > 0)');
+    const guardAt = script.indexOf('if ((couponCount.value ?? 0) > 0)');
     const resetAt = script.indexOf('expireSoonCoupons.value = 0;');
     expect(resetAt).toBeGreaterThan(-1);
     expect(resetAt).toBeLessThan(guardAt);

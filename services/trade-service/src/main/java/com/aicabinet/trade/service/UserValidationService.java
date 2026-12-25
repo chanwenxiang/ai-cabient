@@ -127,11 +127,12 @@ public class UserValidationService {
     }
 
     /**
-     * 争议中开门上限（2026-12-24 拍板）：未结争议会话达到阈值（默认 2）禁止开门，
-     * 防批量制造争议单囤货；1 笔未结可继续购物。dispute.open_block_threshold=0 关闭。
+     * 争议中开门上限（2026-12-24 拍板，2026-12-25 放宽）：未结争议会话达到阈值
+     * （默认 3）禁止开门，防批量制造争议单囤货；≤2 笔未结可继续购物。
+     * dispute.open_block_threshold=0 关闭。
      */
     private void enforceOpenDisputeBlock(Long userId) {
-        int threshold = systemConfigService.getInt(SystemConfigService.DISPUTE_OPEN_BLOCK_THRESHOLD, 2);
+        int threshold = systemConfigService.getInt(SystemConfigService.DISPUTE_OPEN_BLOCK_THRESHOLD, 3);
         if (threshold <= 0) {
             return;
         }

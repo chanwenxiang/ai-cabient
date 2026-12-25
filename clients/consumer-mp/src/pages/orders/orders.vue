@@ -85,6 +85,7 @@
                 <text class="chip pending">{{ displayLabel('dispute_status', d.status) }}</text>
               </view>
               <text class="review-detail">{{ reviewCopy(d).detail }}</text>
+              <text v-if="disputeMetaText(d)" class="review-detail">{{ disputeMetaText(d) }}</text>
               <view class="review-foot">
                 <text class="review-time">{{ formatTime(d.createdAt) }}</text>
                 <text class="review-link app-link-chevron">查看详情</text>
@@ -98,6 +99,25 @@
           </view>
         </view>
 
+        <!-- 已结案争议入口：此前 RESOLVED/CLOSED 工单在列表无任何入口，只能靠消息/深链进详情。
+             入口行常驻（有已结案才出），点开切到「有疑问」档并展开已结案卡；手动切档时收起，
+             避免已结案条数污染「有疑问」待处理计数。 -->
+        <view
+          v-if="closedDisputes.length && !(filter === 'issue' && showClosedDisputes)"
+          class="closed-disputes-wrap"
+        >
+          <view
+            role="button"
+            aria-label="查看已结案争议"
+            class="review-more closed-disputes-entry"
+            @click="openClosedDisputes"
+          >
+            <text class="app-link-chevron"
+              >已结案争议（{{ closedDisputes.length }}）· 查看处理结果</text
+            >
+          </view>
+        </view>
+
         <view class="filter-block">
           <!-- 扩展功能：订单关键字搜索（consumer.order_search.enabled，关时不渲染） -->
           <view v-if="searchEnabled" class="search-row">
@@ -105,7 +125,7 @@
               v-model="searchKeyword"
               class="search-input"
               type="text"
-              placeholder="搜索订单号 / 柜机 / 商品"
+              placeholder="搜索订单号 / 柜机 / 商户 / 商品"
               placeholder-class="search-placeholder"
               confirm-type="search"
             />
@@ -143,7 +163,7 @@
           label="订单"
         />
         <empty-state
-          v-else-if="!orders.length && !reviewingDisputes.length"
+          v-else-if="!orders.length && !reviewingDisputes.length && !issueDisputeEntries.length"
           class="state-wrap"
           title="暂无订单"
           hint="扫码开门购物后，账单会显示在这里"
@@ -151,7 +171,8 @@
           <app-button label="扫码购物" @click="goShop" />
         </empty-state>
         <view v-else class="list-inner">
-          <!-- F1-UX：有疑问视图下的无订单争议卡（与关注区同款，点击进争议详情） -->
+          <!-- F1-UX：有疑问视图下的无订单争议卡（与关注区同款，点击进争议详情）；
+               已结案卡经入口行展开后同列此处，徽标/时间按结案口径，不再冒充待处理 -->
           <view
             v-for="d in issueDisputeEntries"
             :key="d.ticketId"
@@ -164,11 +185,20 @@
             <view class="review-body">
               <view class="review-top">
                 <text class="review-title">{{ reviewCopy(d).title }}</text>
-                <text class="chip pending">{{ displayLabel('dispute_status', d.status) }}</text>
+                <text
+                  class="chip"
+                  :class="d.status === 'RESOLVED' || d.status === 'CLOSED' ? 'paid' : 'pending'"
+                  >{{ displayLabel('dispute_status', d.status) }}</text
+                >
               </view>
               <text class="review-detail">{{ reviewCopy(d).detail }}</text>
+              <text v-if="disputeMetaText(d)" class="review-detail">{{ disputeMetaText(d) }}</text>
               <view class="review-foot">
-                <text class="review-time">{{ formatTime(d.createdAt) }}</text>
+                <text class="review-time">{{
+                  d.resolvedAt || d.closedAt
+                    ? `结案于 ${formatTime(d.resolvedAt || d.closedAt)}`
+                    : formatTime(d.createdAt)
+                }}</text>
                 <text class="review-link app-link-chevron">查看详情</text>
               </view>
             </view>
@@ -207,12 +237,17 @@
                       >{{ o.lineCount }} 件商品</text
                     >
                     <text class="order-tag">{{ payChannelText(o.payChannel) }}</text>
+                    <!-- OrderSummary.merchantName 已下发；无名时不占位、不露 merchantId -->
+                    <text v-if="o.merchantName" class="order-tag">商户 {{ o.merchantName }}</text>
                     <!-- 后端 couponDiscountCents 为 primitive int（无券恒 0），必须 > 0 才算有券 -->
                     <text v-if="Number(o.couponDiscountCents ?? 0) > 0" class="order-tag soft"
                       >券减{{ fmtMoney(o.couponDiscountCents) }}</text
                     >
                     <text v-if="Number(o.memberDiscountCents ?? 0) > 0" class="order-tag soft"
                       >会员减{{ fmtMoney(o.memberDiscountCents) }}</text
+                    >
+                    <text v-if="Number(o.activityDiscountCents ?? 0) > 0" class="order-tag soft"
+                      >活动减{{ fmtMoney(o.activityDiscountCents) }}</text
                     >
                     <text v-if="payTradeDisplay(o)" class="order-tag mono">{{
                       payTradeDisplay(o)
@@ -224,7 +259,7 @@
                   <text v-if="showOriginal(o)" class="amt-origin">{{
                     fmtMoney(Number(o.originalAmountCents))
                   }}</text>
-                  <text class="amt">{{ fmtMoney(o.totalAmountCents ?? 0) }}</text>
+                  <text class="amt">{{ fmtMoney(o.totalAmountCents) }}</text>
                   <text v-if="discountCents(o) > 0" class="discount"
                     >优惠减{{ fmtMoney(discountCents(o)) }}</text
                   >
@@ -423,9 +458,23 @@ const reviewingDisputesMore = computed(() =>
  * F1-UX 修复：无订单争议（开门超时/识别转人工，结算未生成订单）在「有疑问」tab 下
  * 以会话级卡片全量呈现——此前只引导「可在有疑问筛选查看」，但订单列表里永远为空。
  */
-const issueDisputeEntries = computed(() =>
-  filter.value === 'issue' ? reviewingDisputes.value : []
+/** 已结案争议（RESOLVED/CLOSED）：入口行展开后在「有疑问」档呈现，点卡进详情看结果/评价 */
+const closedDisputes = computed(() =>
+  disputes.value.filter((d) => {
+    const s = String(d.status || '').toUpperCase();
+    return s === 'RESOLVED' || s === 'CLOSED';
+  })
 );
+const showClosedDisputes = ref(false);
+const issueDisputeEntries = computed(() =>
+  filter.value === 'issue'
+    ? [...reviewingDisputes.value, ...(showClosedDisputes.value ? closedDisputes.value : [])]
+    : []
+);
+function openClosedDisputes() {
+  showClosedDisputes.value = true;
+  filter.value = 'issue';
+}
 const filters = [
   { label: '全部', value: 'all' as const },
   { label: displayLabel('order_status', 'COMPLETED'), value: 'paid' as const },
@@ -448,6 +497,8 @@ const statusTabItems = computed(() =>
   }))
 );
 function onStatusTab(key: string) {
+  // 手动切档收起已结案展开（入口行重新出现）；「有疑问」计数只算待处理，不含已结案
+  showClosedDisputes.value = false;
   filter.value = key as OrderStatusFilter;
 }
 const visibleOrders = computed(() =>
@@ -572,7 +623,7 @@ function matchesKeyword(order: OrderSummary) {
   if (!searchEnabled.value) return true;
   const kw = searchKeyword.value.trim().toLowerCase();
   if (!kw) return true;
-  return [order.orderId, order.deviceName, order.lineSummary].some((v) =>
+  return [order.orderId, order.deviceName, order.merchantName, order.lineSummary].some((v) =>
     String(v ?? '')
       .toLowerCase()
       .includes(kw)
@@ -718,6 +769,16 @@ function payTradeDisplay(o: OrderSummary) {
 }
 function formatTime(value?: string) {
   return formatDateTimeShort(value);
+}
+/** 争议卡副行：柜机名（无名才回退编号）+ 金额 + SLA，字段均已由 DisputeTicketDto 下发 */
+function disputeMetaText(d: DisputeTicketDto) {
+  const parts: string[] = [];
+  if (d.deviceName || d.deviceId) parts.push(d.deviceName || String(d.deviceId));
+  if (d.billedAmountCents != null) parts.push(`账单 ${fmtMoney(d.billedAmountCents)}`);
+  else if (d.claimedAmountCents != null) parts.push(`识别参考 ${fmtMoney(d.claimedAmountCents)}`);
+  if (Number(d.refundedAmountCents ?? 0) > 0) parts.push(`已退 ${fmtMoney(d.refundedAmountCents)}`);
+  if (d.slaDueAt && d.status === 'OPEN') parts.push(`预计 ${formatTime(d.slaDueAt)} 前处理`);
+  return parts.join(' · ');
 }
 function reviewCopy(d: DisputeTicketDto) {
   return consumerDisputeReviewCopy(d);

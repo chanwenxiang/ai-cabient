@@ -67,6 +67,8 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
      *  设备→云=「上传失败求重发」或「本地无此单视频」上报（固件 UploadIdentifyResult.uploadFailNew /
      *  DealSocketMsg .line 186-200 两种成因同帧，不可盲目自动重发——无文件单会成回环）。 */
     public static final String MSG_TYPE_UPLOAD_ERROR_ORDER_VIDEOS = "sendUploadErrorOrderVideos";
+    /** 门磁查询（V16 §4.3.2.12 可选）：回执走 HTTP §4.2.16 deviceInfo/getDoorInfo。 */
+    public static final String MSG_TYPE_GET_DOOR_STATE = "getDoorState";
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -81,6 +83,11 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
 
     /** identifier → 上次 wsOnline 上报时刻（ms）。心跳桥接节流：60s 内不重复打 trade。 */
     private final Map<String, Long> lastOnlineReportAt = new ConcurrentHashMap<>();
+
+    /** identifier → 上次自动门磁查询下发时刻（ms）。同一开门常连报 uploadDoorState +
+     *  uploadDeviceOpenStatus 两条，3s 节流只发一帧；手动「查询门磁」走关键下行不经此节流。 */
+    private final Map<String, Long> lastDoorQueryAt = new ConcurrentHashMap<>();
+    private static final long DOOR_QUERY_THROTTLE_MS = 3_000L;
 
     /** 心跳上报节流窗口：trade 巡检 2 分钟无 updated_at 刷新即判离线（DevicePresenceService），
      *  60s 上报一次留足冗余；将邑真机心跳周期见 V16 §4.3.1。 */
@@ -188,6 +195,9 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
         // 2026-10-09 联调缺陷⑥：建连即上报 trade（此前 wsOnline 是死代码，trade 侧
         // device_info.online_status 恒 OFFLINE → 开门 409「设备离线」）。失败不断连。
         reportOnline(identifier, attrDeviceId(session));
+        // 上线即刷门磁快照：快照只由 §4.2.16 回执更新，无此触发时后台会长期停在
+        // 上次手动查询的旧值（2026-12-25 实证：真机在线+消费成功，快照仍停 12-18）。
+        sendDoorStateQuery(identifier);
     }
 
     @Override
@@ -203,6 +213,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
         closeSender(session);
         if (wasCurrent) {
             lastOnlineReportAt.remove(identifier);
+            lastDoorQueryAt.remove(identifier);
             lastSeenAt.remove(identifier);
             lastRevalidateAt.remove(identifier);
         }
@@ -353,6 +364,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
         log.info("jiangyi ws late registered identifier={} session={} onlineDevices={}",
                 identifier, session.getId(), sessions.size());
         reportOnline(identifier, attrDeviceId(session));
+        sendDoorStateQuery(identifier); // 补登记同建连：刷门磁快照（见 afterConnectionEstablished）
     }
 
     /** 登记为当前会话并顶替旧连接（旧连接的发送队列先关，待发关键指令以 false 完成）。 */
@@ -419,6 +431,27 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
                 }
                 return;
             }
+            // 音量执行回执（2026-11-10 真机实证，V16 文档未定义）：下发 sendDeviceSoundSwitch/
+            // Volume 后固件回同名 *Sure。显式 INFO 留痕（此前落 WARN 未处理台账，与真未知帧混杂），
+            // 使「现场听感无效」可判读：有 dispatched 无 sound ack=帧未被固件执行；
+            // 有 ack 仍无效=固件已执行，问题在扬声器/档位听感侧。msgContent 原样记录不作事务数据。
+            if ("sendDeviceSoundSwitchSure".equalsIgnoreCase(node.path("msgType").asText())
+                    || "sendDeviceSoundVolumeSure".equalsIgnoreCase(node.path("msgType").asText())) {
+                log.info("jiangyi ws sound ack identifier={} deviceId={} msgType={} msgContent={}",
+                        identifier, attrDeviceId(session),
+                        node.path("msgType").asText(""), node.path("msgContent").asText(""));
+                return;
+            }
+            // 门磁/关门执行回执（V16 未定义，接口清单实证固件会回 getDoorStateSure/
+            // closeDoorSure）：只留痕不推进状态。判读：有 dispatched 无 Sure=帧未被固件
+            // 执行；有 Sure 无 §4.2.16 getDoorInfo=HTTP 回执腿出问题。
+            if ("getDoorStateSure".equalsIgnoreCase(node.path("msgType").asText())
+                    || "closeDoorSure".equalsIgnoreCase(node.path("msgType").asText())) {
+                log.info("jiangyi ws door ack identifier={} deviceId={} msgType={} msgContent={}",
+                        identifier, attrDeviceId(session),
+                        node.path("msgType").asText(""), node.path("msgContent").asText(""));
+                return;
+            }
             // 视频拉取上报帧（设备→云）：单号原样回。两种成因同帧（上传失败求重发 / 本地无文件），
             // 不自动回拉避免无文件单回环；info 留痕供运营对照「拉取后仍无视频」。
             if (MSG_TYPE_UPLOAD_ERROR_ORDER_VIDEOS.equalsIgnoreCase(node.path("msgType").asText())) {
@@ -465,6 +498,43 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
 
     public int onlineCount() {
         return (int) sessions.values().stream().filter(WebSocketSession::isOpen).count();
+    }
+
+    /**
+     * 自动门磁查询（§4.3.2.12 getDoorState）：上线/物理开门/关门识别后触发，
+     * 设备经 HTTP §4.2.16 getDoorInfo 回真实 doorState/lockState 落快照——
+     * <b>不拿开门事件推断值冒充门磁自报</b>。
+     * <p>可丢弃下行（同 PONG）：队列满/过期只丢本次查询，绝不断开会话、不阻塞
+     * 调用方（识别结算 HTTP 线程也在调用方之列）；3s 节流防同一开门连报刷帧。
+     * 手动「查询门磁」不走这里（DeviceCommandController 关键下行，运营要下发确认）。</p>
+     *
+     * @return true 已入队（发出≠设备已回执，回执看 getDoorInfo 日志）
+     */
+    public boolean sendDoorStateQuery(String identifier) {
+        if (identifier == null || identifier.isBlank()) {
+            return false;
+        }
+        WebSocketSession session = sessions.get(identifier);
+        if (session == null || !session.isOpen()) {
+            return false;
+        }
+        long now = clock.getAsLong();
+        Long last = lastDoorQueryAt.get(identifier);
+        if (last != null && now - last < DOOR_QUERY_THROTTLE_MS) {
+            return false;
+        }
+        if (!authorize(session, identifier, false, false)) {
+            return false;
+        }
+        boolean queued = enqueueDroppable(session, identifier, Map.of(
+                "status", 200,
+                "msgType", MSG_TYPE_GET_DOOR_STATE,
+                "msgContent", ""));
+        if (queued) {
+            lastDoorQueryAt.put(identifier, now);
+            log.info("jiangyi getDoorState auto-dispatched identifier={}", identifier);
+        }
+        return queued;
     }
 
     /**
@@ -734,6 +804,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
         closeSender(session);
         if (wasCurrent) {
             lastOnlineReportAt.remove(identifier);
+            lastDoorQueryAt.remove(identifier);
             lastSeenAt.remove(identifier);
             lastRevalidateAt.remove(identifier);
             reportOffline(identifier, attrDeviceId(session));

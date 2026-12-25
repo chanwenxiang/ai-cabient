@@ -6,6 +6,7 @@ import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.common.dto.WarehouseTransferDto;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
+import com.aicabinet.trade.api.dto.DisplayEnrichedDtos;
 import com.aicabinet.trade.service.WarehouseTransferService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -18,38 +19,47 @@ public class WarehouseTransferController {
 
     private final WarehouseTransferService transferService;
 
+    /** 任务A统一展示回填（可选注入：不改构造器签名，手工构造的单测走占位名兜底）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.support.DisplayEnrichmentService displayEnrichmentService;
+
+    private com.aicabinet.trade.support.DisplayEnrichmentService display() {
+        return displayEnrichmentService != null ? displayEnrichmentService
+                : com.aicabinet.trade.support.DisplayEnrichmentService.fallback();
+    }
+
     public WarehouseTransferController(WarehouseTransferService transferService) {
         this.transferService = transferService;
     }
 
     @RequiresPermissions(value = {"ops:warehouse:list", "ops:warehouse:edit"}, logical = RequiresPermissions.Logical.OR)
     @GetMapping
-    public ApiResponse<PageResult<WarehouseTransferDto>> list(
+    public ApiResponse<PageResult<DisplayEnrichedDtos.WarehouseTransferEnriched>> list(
             HttpServletRequest request,
             @RequestParam(required = false) String status,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
-        return ApiResponse.ok(transferService.listPage(operatorId(request), status, page, size));
+        return ApiResponse.ok(display().enrichTransfers(transferService.listPage(operatorId(request), status, page, size)));
     }
 
     @RequiresPermissions(value = {"ops:warehouse:list", "ops:warehouse:edit"}, logical = RequiresPermissions.Logical.OR)
     @GetMapping("/{transferId}")
-    public ApiResponse<WarehouseTransferDto> detail(HttpServletRequest request, @PathVariable Long transferId) {
-        return ApiResponse.ok(transferService.get(operatorId(request), transferId));
+    public ApiResponse<DisplayEnrichedDtos.WarehouseTransferEnriched> detail(HttpServletRequest request, @PathVariable Long transferId) {
+        return ApiResponse.ok(display().enrichTransfer(transferService.get(operatorId(request), transferId)));
     }
 
     @RequiresPermissions("ops:warehouse:edit")
     @PostMapping
-    public ApiResponse<WarehouseTransferDto> create(
+    public ApiResponse<DisplayEnrichedDtos.WarehouseTransferEnriched> create(
             HttpServletRequest request,
             @Valid @RequestBody CreateWarehouseTransferRequest body) {
-        return ApiResponse.ok(transferService.create(operatorId(request), body));
+        return ApiResponse.ok(display().enrichTransfer(transferService.create(operatorId(request), body)));
     }
 
     @RequiresPermissions("ops:warehouse:edit")
     @PostMapping("/{transferId}/ship")
-    public ApiResponse<WarehouseTransferDto> ship(HttpServletRequest request, @PathVariable Long transferId) {
-        return ApiResponse.ok(transferService.ship(operatorId(request), transferId));
+    public ApiResponse<DisplayEnrichedDtos.WarehouseTransferEnriched> ship(HttpServletRequest request, @PathVariable Long transferId) {
+        return ApiResponse.ok(display().enrichTransfer(transferService.ship(operatorId(request), transferId)));
     }
 
     /**
@@ -59,15 +69,15 @@ public class WarehouseTransferController {
      */
     @RequiresPermissions("ops:warehouse:edit")
     @PostMapping("/{transferId}/receive")
-    public ApiResponse<WarehouseTransferDto> receive(HttpServletRequest request, @PathVariable Long transferId,
+    public ApiResponse<DisplayEnrichedDtos.WarehouseTransferEnriched> receive(HttpServletRequest request, @PathVariable Long transferId,
                                                      @RequestBody(required = false) WarehouseTransferService.ReceiveCommand command) {
-        return ApiResponse.ok(transferService.receive(operatorId(request), transferId, command));
+        return ApiResponse.ok(display().enrichTransfer(transferService.receive(operatorId(request), transferId, command)));
     }
 
     @RequiresPermissions("ops:warehouse:edit")
     @PostMapping("/{transferId}/cancel")
-    public ApiResponse<WarehouseTransferDto> cancel(HttpServletRequest request, @PathVariable Long transferId) {
-        return ApiResponse.ok(transferService.cancel(operatorId(request), transferId));
+    public ApiResponse<DisplayEnrichedDtos.WarehouseTransferEnriched> cancel(HttpServletRequest request, @PathVariable Long transferId) {
+        return ApiResponse.ok(display().enrichTransfer(transferService.cancel(operatorId(request), transferId)));
     }
 
     private static Long operatorId(HttpServletRequest request) {

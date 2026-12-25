@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.common.dto.UpdateDeviceRequest;
 import com.aicabinet.common.dto.UpsertDeviceRequest;
 import com.aicabinet.common.enums.RefundPolicy;
 import com.aicabinet.trade.domain.DeviceInfo;
@@ -36,6 +37,15 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class OpsDeviceAdminServiceTest {
+
+    static {
+        // 2026-12-25：updateDevice 清空告警联系人走 LambdaUpdateWrapper 条件更新（eq deviceId/set null），
+        // 纯 Mockito 不启动 MyBatis，需手动初始化 DeviceInfo 的 TableInfo 缓存（同 DisputeOrderRefundTest 惯例）。
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                DeviceInfo.class);
+    }
 
     @Mock PermissionService permissionService;
     @Mock MerchantScopeService merchantScopeService;
@@ -270,5 +280,83 @@ class OpsDeviceAdminServiceTest {
                 (org.mockito.ArgumentCaptor<?>) org.mockito.ArgumentCaptor.forClass(java.util.Collection.class);
         verify(orderRepository).selectRevenueDailyByDeviceSince(idsCaptor.capture(), any());
         assertEquals(List.of("D-1"), idsCaptor.getValue());
+    }
+
+    // ===== 柜级告警联系人（运营 PATCH） =====
+
+    /** 只带告警联系人两字段的 PATCH 请求，其余字段 null=不改。 */
+    private static UpdateDeviceRequest alertContactPatch(String name, String phone) {
+        return new UpdateDeviceRequest(null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null,
+                name, phone);
+    }
+
+    private DeviceInfo stubUpdateDevice() {
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("CAB-001");
+        device.setDeviceName("柜A");
+        when(deviceRepository.findById("CAB-001")).thenReturn(Optional.of(device));
+        // lenient：非法电话用例在组 DTO 前就抛错，不会走到 resolve
+        org.mockito.Mockito.lenient().when(refundPolicyService.resolveForDevice("CAB-001"))
+                .thenReturn(RefundPolicy.AUTO_REFUND);
+        return device;
+    }
+
+    @Test
+    void updateDevice_setsAlertContactAndEchoesInDto() {
+        DeviceInfo device = stubUpdateDevice();
+
+        var dto = service.updateDevice(10001L, "CAB-001",
+                alertContactPatch(" 张三 ", " 13800138000 "));
+
+        assertEquals("张三", device.getAlertContactName());
+        assertEquals("13800138000", device.getAlertContactPhone());
+        assertEquals("张三", dto.alertContactName());
+        assertEquals("13800138000", dto.alertContactPhone());
+        verify(deviceRepository).save(device);
+        // 非清除路径不走 wrapper 清列
+        verify(deviceRepository, never()).update(any(), any());
+    }
+
+    @Test
+    void updateDevice_blankAlertContact_clearsViaWrapper() {
+        DeviceInfo device = stubUpdateDevice();
+        device.setAlertContactName("张三");
+        device.setAlertContactPhone("13800138000");
+
+        var dto = service.updateDevice(10001L, "CAB-001", alertContactPatch("", "  "));
+
+        assertNull(device.getAlertContactName());
+        assertNull(device.getAlertContactPhone());
+        assertNull(dto.alertContactName());
+        assertNull(dto.alertContactPhone());
+        // updateById 跳 null：必须有一次 lambdaUpdate 显式 set null 才真落库
+        verify(deviceRepository).update(any(), any());
+    }
+
+    @Test
+    void updateDevice_invalidAlertPhone_rejectedBeforeSave() {
+        stubUpdateDevice();
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.updateDevice(10001L, "CAB-001",
+                        alertContactPatch("张三", "12345")));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("告警联系电话"));
+        verify(deviceRepository, never()).save(any(DeviceInfo.class));
+    }
+
+    @Test
+    void updateDevice_nullAlertContact_keepsExisting() {
+        DeviceInfo device = stubUpdateDevice();
+        device.setAlertContactName("李四");
+        device.setAlertContactPhone("13900139000");
+
+        var dto = service.updateDevice(10001L, "CAB-001", alertContactPatch(null, null));
+
+        assertEquals("李四", dto.alertContactName());
+        assertEquals("13900139000", dto.alertContactPhone());
+        verify(deviceRepository, never()).update(any(), any());
     }
 }

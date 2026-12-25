@@ -317,6 +317,38 @@ const dataFeeYuan = computed({
         </el-col>
       </el-row>
 
+      <div class="asset-group-title">告警通知</div>
+      <el-row :gutter="12">
+        <el-col :xs="24" :sm="12" :md="8">
+          <el-form-item>
+            <template #label
+              >告警联系人<HelpTip
+                content="本柜告警（如离线、故障）的联系人；留空则使用商户级告警联系人，清空保存即恢复商户级。"
+                aria-label="告警联系人说明"
+            /></template>
+            <el-input
+              v-model="asset.alertContactName"
+              :disabled="!canEditDevice"
+              clearable
+              maxlength="32"
+              placeholder="未设置（使用商户告警联系人）"
+            />
+          </el-form-item>
+        </el-col>
+        <el-col :xs="24" :sm="12" :md="8">
+          <el-form-item label="联系电话">
+            <el-input
+              v-model="asset.alertContactPhone"
+              :disabled="!canEditDevice"
+              clearable
+              type="tel"
+              maxlength="20"
+              placeholder="未设置（使用商户告警电话）"
+            />
+          </el-form-item>
+        </el-col>
+      </el-row>
+
       <div class="asset-group-title">费用与状态</div>
       <el-row :gutter="12">
         <el-col :xs="24" :sm="12" :md="8">
