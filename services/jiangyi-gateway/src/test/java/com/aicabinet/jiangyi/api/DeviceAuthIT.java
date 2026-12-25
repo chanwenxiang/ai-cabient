@@ -100,10 +100,28 @@ class DeviceAuthIT {
     @MockBean
     private StringRedisTemplate redis;
 
+    // 批次B新增 DeviceEventOutboxClient.flushStaging()（@Scheduled 每 30s）在调度线程调
+    // redis.opsForZSet()：若不在本类 mock 掉，它与 resetMocks() 的 when(redis.execute(...)) 并发
+    // 会把 stubbing 绑到 opsForZSet() 上，报 WrongTypeOfReturnValue「Long cannot be returned by opsForZSet()」
+    // （2026-12-25 CI run 51696882744 实锤）。与 SessionWatchdog 同理短路成 no-op。
+    @MockBean
+    private com.aicabinet.jiangyi.outbox.DeviceEventOutboxClient deviceEventOutboxClient;
+
     @BeforeEach
     void resetMocks() {
         Mockito.reset(tradeInternalClient, redis, commandTracker);
-        when(redis.execute(any(RedisScript.class), any(), any())).thenReturn(1L);
+        // DeviceTokenIssueGuard.ACQUIRE 用 4 个 vararg 参数、返回 5 元 List；
+        // AliyunOssController.ISSUE_WINDOW 用 1 个 vararg 参数、返回 Long。
+        // 按 varargs 实参长度分流桩返回值，避免用 1 参桩误盖 4 参调用导致签发 503。
+        when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class))).thenAnswer(inv -> {
+            Object[] all = inv.getArguments();
+            // Mockito 会把 varargs 摊平进 getArguments()（也可能保留为 Object[] 末参），两种形态都兼容
+            int varCount = all.length == 3 && all[2] instanceof Object[] oa ? oa.length : all.length - 2;
+            if (varCount == 4) {
+                return List.of(1L, 1L, 0L, 1L, -1L);
+            }
+            return 1L;
+        });
     }
 
     private static JiangyiDeviceView boundDevice() {
@@ -173,7 +191,7 @@ class DeviceAuthIT {
         when(tradeInternalClient.deviceBySn("sn-burst")).thenReturn(Optional.of(
                 new JiangyiDeviceView("D1", "sn-burst", "identifier-burst", "model76", null,
                         "BOUND", 1L, Instant.now(), null, true)));
-        when(redis.execute(any(RedisScript.class), anyList(), any(), any(), any()))
+        when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
                 .thenReturn(List.of(1L, 1L, 0L, 1L, -1L),
                         List.of(1L, 1L, 0L, 2L, -1L),
                         List.of(0L, 1L, 0L, 3L, -1L));

@@ -42,7 +42,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "aicabinet.jiangyi.token-ttl-seconds=3600",
         "aicabinet.jiangyi.public-base-url=https://it-gw.example.com",
         "aicabinet.trade-service.url=http://localhost:59999",
-        "aicabinet.jiangyi.ws-container.enabled=false"
+        "aicabinet.jiangyi.ws-container.enabled=false",
+        // 批次B起 ProductionStartupValidator 在所有 profile 于 ApplicationReadyEvent 抢单实例锁
+        // （SingleInstanceGuard.acquire → redis.setIfAbsent）；本类不连真 Redis（CI integration job 无 Redis），
+        // 显式关锁并 mock Redis/调度源，防上下文启动期连 localhost:6379 失败。
+        "aicabinet.jiangyi.single-instance-lock-enabled=false"
 })
 class DeviceCompatRoutingIT {
 
@@ -57,6 +61,15 @@ class DeviceCompatRoutingIT {
 
     @MockBean
     private com.aicabinet.jiangyi.tracker.CommandTracker commandTracker;
+
+    @MockBean
+    private org.springframework.data.redis.core.StringRedisTemplate redis;
+
+    @MockBean
+    private com.aicabinet.jiangyi.tracker.SessionWatchdog sessionWatchdog;
+
+    @MockBean
+    private com.aicabinet.jiangyi.outbox.DeviceEventOutboxClient deviceEventOutboxClient;
 
     private static JiangyiDeviceView boundDevice() {
         return new JiangyiDeviceView("D1", "sn-abc", "CQYB10720", "model76", null,
