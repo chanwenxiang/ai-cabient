@@ -1,5 +1,6 @@
 package com.aicabinet.common.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /**
@@ -14,6 +15,13 @@ import java.util.List;
 public record BatchUpdateMerchantSkuPriceRequest(
         List<Item> items
 ) {
+    /**
+     * 🔴 必须显式命名：嵌套 record 简单名 Item 与 VisionRecognitionResultDto.Item、
+     * BatchRefundResultDto.Item 碰撞，springdoc 只保留一个 Item schema ⇒ 8ef18508
+     * 重生成的 openapi.ts 里本请求 items 被误绑视觉识别 Item（skuId/quantity/confidence），
+     * deviceId/priceCents/expectedVersion 全丢。改名后须重跑 gen:api-types。
+     */
+    @Schema(name = "BatchMerchantSkuPriceItem")
     public record Item(
             String deviceId,
             String skuId,

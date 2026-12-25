@@ -1,5 +1,6 @@
 package com.aicabinet.common.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.List;
 
@@ -27,6 +28,8 @@ public record BatchRefundResultDto(
         int maxOrders,
         List<Item> items) {
 
+    /** 🔴 显式命名防与 VisionRecognitionResultDto.Item 等同名嵌套 record 碰撞（见 BatchUpdateMerchantSkuPriceRequest.Item 注记）；改名后须重跑 gen:api-types。 */
+    @Schema(name = "BatchRefundItem")
     public record Item(
             String orderId,
             long amountCents,

@@ -113,7 +113,24 @@ if (!process.argv.includes('--write')) {
   process.exit(0);
 }
 
+// 保留旧基线的附加字段（unattributedRationale/arithmetic/ceiling 等人工对账记录），
+// 只覆盖机器字段；附加字段的数值须人工同步，勿让重种把分类备注整段抹掉。
+const extraKeys = Object.keys(old).filter(
+  (k) =>
+    ![
+      'note',
+      'seedDate',
+      'totalEndpoints',
+      'totalAttributed',
+      'maxUnattributed',
+      'controllers'
+    ].includes(k)
+);
+if (extraKeys.length) {
+  console.log(`  ⚠ 保留附加字段 ${extraKeys.join(', ')}，其数值/分类须人工复核同步`);
+}
 const next = {
+  ...old,
   note: old.note,
   seedDate: new Date().toISOString().slice(0, 10),
   totalEndpoints,

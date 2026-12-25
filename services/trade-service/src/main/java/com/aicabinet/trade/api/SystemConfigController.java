@@ -88,7 +88,12 @@ public class SystemConfigController {
             HttpServletRequest request,
             @RequestPart("file") MultipartFile file) {
         Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
-        return ApiResponse.ok(fileAttachmentService.uploadOpsBrandLogo(operatorId, file));
+        FileAttachmentDto uploaded = fileAttachmentService.uploadOpsBrandLogo(operatorId, file);
+        // ADMIN_DEBT 销账：品牌 Logo 上传此前零留痕（写入配置的 upsert 有审计，上传本身没有）
+        auditService.appendLog(operatorId, "BRAND_LOGO_UPLOAD", "SYSTEM_CONFIG",
+                String.valueOf(uploaded.fileId()),
+                "fileName=" + uploaded.fileName() + ",fileSize=" + uploaded.fileSize());
+        return ApiResponse.ok(uploaded);
     }
 
     /**

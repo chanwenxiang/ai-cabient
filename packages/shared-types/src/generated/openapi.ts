@@ -18453,6 +18453,15 @@ export interface components {
             message?: string;
             data?: components["schemas"]["BatchRefundResultDto"];
         };
+        BatchRefundItem: {
+            orderId?: string;
+            /** Format: int64 */
+            amountCents?: number;
+            /** Format: int64 */
+            refundedCents?: number;
+            status?: string;
+            errorMessage?: string;
+        };
         BatchRefundResultDto: {
             batchId?: string;
             status?: string;
@@ -18479,7 +18488,7 @@ export interface components {
             maxTotalCents?: number;
             /** Format: int32 */
             maxOrders?: number;
-            items?: components["schemas"]["Item"][];
+            items?: components["schemas"]["BatchRefundItem"][];
         };
         ReviewBalanceRefundRequest: {
             approve: boolean;
@@ -18608,8 +18617,16 @@ export interface components {
             lines?: components["schemas"]["MerchantSelfReplenishLine"][];
             clientRequestNo?: string;
         };
+        BatchMerchantSkuPriceItem: {
+            deviceId?: string;
+            skuId?: string;
+            /** Format: int32 */
+            priceCents?: number;
+            /** Format: int64 */
+            expectedVersion?: number;
+        };
         BatchUpdateMerchantSkuPriceRequest: {
-            items?: components["schemas"]["Item"][];
+            items?: components["schemas"]["BatchMerchantSkuPriceItem"][];
         };
         ApiResponseBatchMerchantSkuPriceResultDto: {
             /** Format: int32 */
@@ -18617,14 +18634,7 @@ export interface components {
             message?: string;
             data?: components["schemas"]["BatchMerchantSkuPriceResultDto"];
         };
-        BatchMerchantSkuPriceResultDto: {
-            results?: components["schemas"]["ItemResult"][];
-            /** Format: int32 */
-            successCount?: number;
-            /** Format: int32 */
-            failureCount?: number;
-        };
-        ItemResult: {
+        BatchMerchantSkuPriceItemResult: {
             deviceId?: string;
             skuId?: string;
             success?: boolean;
@@ -18632,6 +18642,13 @@ export interface components {
             statusCode?: number;
             message?: string;
             pricing?: components["schemas"]["MerchantSkuPricingDto"];
+        };
+        BatchMerchantSkuPriceResultDto: {
+            results?: components["schemas"]["BatchMerchantSkuPriceItemResult"][];
+            /** Format: int32 */
+            successCount?: number;
+            /** Format: int32 */
+            failureCount?: number;
         };
         MerchantSkuPricingDto: {
             deviceId?: string;

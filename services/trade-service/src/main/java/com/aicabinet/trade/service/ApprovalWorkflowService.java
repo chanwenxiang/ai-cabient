@@ -224,7 +224,13 @@ public class ApprovalWorkflowService {
                     "该业务单已有审批实例（" + existing.get().getStatus() + "），不可重复发起");
         }
         start(type, id, operatorId, title);
-        return instanceRepository.findByBizTypeAndBizId(type, id).orElseThrow();
+        ApprovalInstance instance = instanceRepository.findByBizTypeAndBizId(type, id).orElseThrow();
+        // ADMIN_DEBT 销账：后台手动发起此前零留痕（业务自动 start 的归因在各业务单据侧，
+        // 手动发起没有上游单据动作可依，必须在此记发起人）
+        auditService.appendLog(operatorId, "APPROVAL_INSTANCE_START_MANUAL", "APPROVAL_INSTANCE",
+                String.valueOf(instance.getInstanceId()),
+                "bizType=" + type + ",bizId=" + id + ",status=" + instance.getStatus());
+        return instance;
     }
 
     @Transactional

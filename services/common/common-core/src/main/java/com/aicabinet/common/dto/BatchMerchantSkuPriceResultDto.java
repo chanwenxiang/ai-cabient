@@ -1,5 +1,6 @@
 package com.aicabinet.common.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /** 商户批量调价逐条结果（第四轮 B2）。顺序与请求 items 一致。 */
@@ -8,6 +9,8 @@ public record BatchMerchantSkuPriceResultDto(
         int successCount,
         int failureCount
 ) {
+    /** 🔴 显式命名防通用名 ItemResult 后续碰撞（同 BatchUpdateMerchantSkuPriceRequest.Item 注记）；改名后须重跑 gen:api-types。 */
+    @Schema(name = "BatchMerchantSkuPriceItemResult")
     public record ItemResult(
             String deviceId,
             String skuId,

@@ -211,7 +211,12 @@ public class AdminJiangyiCatalogController {
     @RequiresPermissions("ops:sku:edit")
     @PostMapping("/jiangyi/products/state/refresh")
     public ApiResponse<Integer> refreshProductStates(@Valid @RequestBody StateRefreshRequest body) {
-        return ApiResponse.ok(productStateService.refresh(body.barCodes()));
+        int saved = productStateService.refresh(body.barCodes());
+        // ADMIN_DEBT 销账：批量刷新会落库商品状态，运营触发须留痕（此前零归因）
+        auditService.appendLog(currentOperatorId(), "JIANGYI_PRODUCT_STATE_REFRESH", "JIANGYI_PRODUCT",
+                "batch", "barCodes=" + (body.barCodes() == null ? 0 : body.barCodes().size())
+                        + ",saved=" + saved);
+        return ApiResponse.ok(saved);
     }
 
     /** §7.6 按条码新建将邑商品（同条码重复调用幂等）。 */

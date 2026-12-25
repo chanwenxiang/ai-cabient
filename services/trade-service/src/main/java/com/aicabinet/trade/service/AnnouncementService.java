@@ -142,6 +142,11 @@ public class AnnouncementService {
         a.setStatus("DRAFT");
         a.setOperatorId(operatorId);
         repository.save(a);
+        // ADMIN_DEBT 销账：create 此前是公告写面唯一零留痕（update/publish/archive 均有）
+        auditService.appendLog(operatorId, "ANNOUNCEMENT_CREATE", "ANNOUNCEMENT",
+                String.valueOf(a.getAnnounceId()),
+                "title=" + a.getTitle() + ",targetScope=" + a.getTargetScope()
+                        + ",priority=" + a.getPriority() + ",status=" + a.getStatus());
         log.info("announcement created id={} title={}", a.getAnnounceId(), title);
         return a;
     }
