@@ -3,6 +3,7 @@
 -- MIGRATION_REVIEWED: yes（2026-12-24 第五轮路C拍板：积分封堵负债+增长台账+漏斗召回骨架）
 -- LOCK_RISK: low（既有表加可空/常量默认值列；新表新建；user_coupon status CHECK 若存在则重建含 FROZEN，
 --             需短暂 ACCESS EXCLUSIVE 于 user_coupon 业务小表）
+-- ROLLING_COMPAT: breaking（动态DROP CONSTRAINT用户券CHECK；尚无生产数据，测试服可停机窗口执行，迁移前停旧副本/停写）
 -- ROLLBACK: 可逆——DROP 本次新表、删 member.pending_clawback_points 与 user_coupon 冻结列；
 --           已冻结券须先人工处置（status=FROZEN 行回 UNUSED 或 EXPIRED）再回滚状态口径。
 --           待扣积分回滚即放弃追回（负债消失），须运营确认。

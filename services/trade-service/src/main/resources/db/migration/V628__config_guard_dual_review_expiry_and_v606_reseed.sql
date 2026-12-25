@@ -1,6 +1,7 @@
 -- MIGRATION_KIND: backfill
 -- MIGRATION_REVIEWED: yes（2026-12-24 落码自审 B 路 P0/P1 修复：配置守卫补漏 + 双人复核时效/去重/验旧值）
 -- LOCK_RISK: low（system_config_change_request 小表改 CHECK/建部分唯一索引；system_config 单行级种子与锚定修复）
+-- ROLLING_COMPAT: breaking（DROP CONSTRAINT配置变更状态CHECK扩EXPIRED；尚无生产数据，测试服可停机窗口执行，迁移前停旧副本/停写）
 -- ROLLBACK: 可逆——DROP 部分唯一索引、CHECK 恢复三态（须先处理 EXPIRED 行）；V606 补种行删除后回落代码默认值
 -- TABLES: system_config_change_request（状态域 +EXPIRED、PENDING 去重唯一索引、存量超期/重复单置 EXPIRED）,
 --         system_config（V606 九键补种、双人复核开关脏值锚定修复/缺行补种）

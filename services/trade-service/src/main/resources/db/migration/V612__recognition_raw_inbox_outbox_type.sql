@@ -1,6 +1,7 @@
 -- MIGRATION_KIND: schema
 -- MIGRATION_REVIEWED: yes（2026-12-24 识别报文可靠性：复用 V596 device_event_outbox 承接归一化前原始报文 inbox）
 -- LOCK_RISK: low（仅放宽 device_event_outbox 一条 CHECK 约束并更新注释；约束校验扫描该表，表为转发失败事件量级）
+-- ROLLING_COMPAT: breaking（DROP CONSTRAINT事件类型CHECK；尚无生产数据，测试服可停机窗口执行，迁移前停旧副本/停写）
 -- ROLLBACK: 可逆——先确认无 event_type='RECOGNITION_RAW' 未处置行，再把 CHECK 收回 ('RECOGNITION','OPEN_FAILED')
 -- TABLES: device_event_outbox（改 CHECK 约束，无新表/新列）
 -- COMPETITOR_REF: N/A——设备上报转发可靠性基础设施（durable inbox/outbox），非竞品功能对标项

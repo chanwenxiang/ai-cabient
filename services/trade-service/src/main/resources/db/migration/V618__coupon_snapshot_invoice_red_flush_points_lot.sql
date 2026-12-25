@@ -3,6 +3,7 @@
 -- LOCK_RISK: low（user_coupon/invoice_request 加可空列；member_points_lot 新表；
 --             回填为单次 UPDATE/INSERT，user_coupon 与 member_points_log 均为业务小表；
 --             重建 invoice status CHECK 需短暂 ACCESS EXCLUSIVE 于 invoice_request 小表）
+-- ROLLING_COMPAT: breaking（DROP CONSTRAINT发票状态CHECK；尚无生产数据，测试服可停机窗口执行，迁移前停旧副本/停写）
 -- ROLLBACK: 可逆——删 user_coupon 快照列、invoice_request.red_flushed_at 并恢复旧 status CHECK
 --           （须先处理 RED_FLUSHED 存量行）、DROP member_points_lot（批次账回落旧 EARN 面额口径，
 --           不影响 member 余额真值）

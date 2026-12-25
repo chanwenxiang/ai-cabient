@@ -1,6 +1,7 @@
 -- MIGRATION_KIND: backfill（盘亏分级审批：inventory_adjustment 扩列/放宽 delta 约束 + INVENTORY_LOSS_ADJUSTMENT 审批定义/字典配置回填 + approval-timeout-scan 定时任务种子）
 -- MIGRATION_REVIEWED: yes（2026-12-24 用户拍板：盘亏单笔成本>20000分或同操作人单日累计>50000分走审批、责任方必填、审批节点 SLA 24h 超时提醒升级；对照 CB-017/CB-091/CB-090）
 -- LOCK_RISK: low（加可空列/索引与插入配置行；放宽 CHECK 约束需短暂 ACCESS EXCLUSIVE，表为调整单小表）
+-- ROLLING_COMPAT: breaking（动态DROP CONSTRAINT删delta>0 CHECK；尚无生产数据，测试服可停机窗口执行，迁移前停旧副本/停写）
 -- ROLLBACK: 可逆——删除本次新增列/索引/约束恢复 delta>0（须先处理存量盘亏行），并移除本次新增审批定义/节点/字典/定时任务配置行
 -- TABLES: inventory_adjustment（扩列）, approval_definition/approval_node/sys_dict_data/scheduled_task（各新增配置行）
 -- COMPETITOR_REF: CB-017, CB-091, CB-090

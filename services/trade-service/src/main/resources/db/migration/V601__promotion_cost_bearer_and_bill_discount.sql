@@ -1,6 +1,7 @@
 -- MIGRATION_KIND: schema
 -- MIGRATION_REVIEWED: yes（2026-12-24 业务审查拍板：促销成本承担方字段 + 月结让利展示行；仅新增列，存量行为零变化）
 -- LOCK_RISK: low（ADD COLUMN 带常量默认值，PG 11+ 只改元数据不重写表；CHECK 为新增约束需校验存量行，默认值 MERCHANT/0 恒满足）
+-- ROLLING_COMPAT: breaking（DROP CONSTRAINT成本承担CHECK后重建；尚无生产数据，测试服可停机窗口执行，迁移前停旧副本/停写）
 -- ROLLBACK: 可逆——删除本次新增 5 列（承担方回落运营约定、月结让利行消失，不影响分账/实付金额列）
 -- TABLES: promotion_activity（+1 列）, coupon_definition（+1 列）, merchant_settlement_bill（+3 列）
 -- COMPETITOR_REF: CB-082（活动投放范围）/ CB-020（月结对账单）

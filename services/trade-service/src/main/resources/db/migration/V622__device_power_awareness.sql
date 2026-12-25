@@ -2,6 +2,7 @@
 -- MIGRATION_REVIEWED: yes（2026-12-24 将邑审查 P1-2 电源感知：新增供电状态列 + 锁因枚举扩 POWER；
 --        将邑心跳/状态上报无电源字段，存量行恒 NULL，行为零变化——无信号绝不触发停售/拦截）
 -- LOCK_RISK: low（ADD COLUMN 可空无默认值不重写表；CHECK 约束替换为短暂 ACCESS EXCLUSIVE，表量小）
+-- ROLLING_COMPAT: breaking（DROP CONSTRAINT停售原因码CHECK；尚无生产数据，测试服可停机窗口执行，迁移前停旧副本/停写）
 -- ROLLBACK: 可逆——删除本次新增列并把 sales_lock_reason_code 约束收回 V604 四值
 --        （回滚前须先把 POWER 锁行改判或解锁，否则约束重建失败）
 -- TABLES: device_info（+4 列，扩 1 CHECK）
