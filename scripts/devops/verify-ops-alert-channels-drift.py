@@ -112,6 +112,19 @@ SEEDS_SQL = (
     / "migration"
     / "V562__system_config_defaults_backfill.sql"
 )
+# 2026-12-25：V562 不再回改；新批 ops.alert.* 键（V637 ops.alert.super_admin_phone）在后续
+# 迁移 seed，门禁真值源已扩为 V562 ∪ 后续 V*.sql；夹具同步纳入 V637 做 A/B。
+SEEDS_V637 = (
+    ROOT
+    / "services"
+    / "trade-service"
+    / "src"
+    / "main"
+    / "resources"
+    / "db"
+    / "migration"
+    / "V637__money_threshold_relaxation.sql"
+)
 ALERT_VIEW = ROOT / "clients" / "admin-vue" / "src" / "views" / "system" / "AlertRuleView.vue"
 CONTROLLER = (
     ROOT
@@ -307,6 +320,12 @@ CASES = [
         True,
         "未在 V562 系统配置默认值迁移里 seed",
         replace_tokens(SEEDS_SQL, [(FEISHU_SEED_KEY, FEISHU_SEED_KEY_RETIRED)]),
+    ),
+    Case(
+        "删掉 V637 新增的 ops.alert.super_admin_phone seed",
+        True,
+        "ops.alert.super_admin_phone",
+        replace_tokens(SEEDS_V637, [(b"('ops.alert.super_admin_phone',", b"('ops.alert.super_admin_phone_retired',")]),
     ),
     # ---------- R6 运营台可见 ----------
     Case(
@@ -639,6 +658,7 @@ TARGETS = [
     GATE,
     DISPATCHER,
     SEEDS_SQL,
+    SEEDS_V637,
     ALERT_VIEW,
     CONTROLLER,
     ENDPOINTS,
