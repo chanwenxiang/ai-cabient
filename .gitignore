@@ -147,6 +147,9 @@ edge/device-simulator/sim-*/
 
 # Local scratch / leaked tokens / unpack leftovers
 .tmp/
+# 编辑器原子保存残留（~X.java.<hex>.tmp / X.java~RF<hex>.TMP，2026-12-25 源码树实测 5 个未被忽略）
+*.tmp
+*.TMP
 .tmp-*
 ..tmp-*
 **/.tmp-*
