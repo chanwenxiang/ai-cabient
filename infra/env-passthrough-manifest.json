@@ -1373,6 +1373,22 @@
         "docker-compose.full.yml"
       ]
     },
+    "PROVIDER_MODE_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.production.yml"
+      ]
+    },
+    "PROVIDER_MODE_PLATFORM_FEE_BPS": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.production.yml"
+      ]
+    },
     "PUBLIC_BASE_URL": {
       "kinds": [
         "required"
@@ -1748,6 +1764,30 @@
       "files": [
         "docker-compose.apps.yml",
         "docker-compose.full.yml"
+      ]
+    },
+    "WECHAT_KF_CALLBACK_TOKEN": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.production.yml"
+      ]
+    },
+    "WECHAT_KF_ENABLED": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.production.yml"
+      ]
+    },
+    "WECHAT_KF_ENCODING_AES_KEY": {
+      "kinds": [
+        "default"
+      ],
+      "files": [
+        "docker-compose.production.yml"
       ]
     },
     "WECHAT_MCH_ID": {

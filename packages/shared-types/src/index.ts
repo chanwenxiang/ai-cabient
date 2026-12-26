@@ -914,6 +914,10 @@ export interface MerchantSettlementBillDto {
   failedCount: number;
   computedAt?: string;
   confirmedAt?: string;
+  /** 批次3 口径标注：恒为 REVENUE_SPLIT_SETTLEMENT（分账发生额口径） */
+  basis?: string;
+  /** 数据时点 = 账单快照计算时刻（computedAt），非读取时刻 */
+  asOf?: string;
 }
 
 export interface AccountDto {

@@ -72,7 +72,7 @@ export function showLongError(errOrMsg: unknown, fallback: string, duration?: nu
     title: '操作未完成',
     content: text,
     showCancel: false,
-    confirmText: '我知道了'
+    confirmText: '知道了'
   });
 }
 

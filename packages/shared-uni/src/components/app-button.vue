@@ -10,6 +10,7 @@
     :disabled="disabled || loading"
     :loading="loading"
     :hover-class="disabled || loading ? '' : 'app-btn-hover'"
+    :aria-busy="loading || undefined"
     :aria-label="ariaLabel || undefined"
     @click="onClick"
   >

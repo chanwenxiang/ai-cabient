@@ -15,7 +15,7 @@
         class="wx-tab"
         :class="{ active: isActive(item.key) }"
         role="button"
-        :aria-label="item.ariaLabel || item.label"
+        :aria-label="tabAriaLabel(item)"
         @click="onPick(item.key)"
       >
         <text class="wx-tab-label">{{ item.label }}</text>
@@ -39,7 +39,7 @@
       class="wx-tab"
       :class="{ active: isActive(item.key) }"
       role="button"
-      :aria-label="item.ariaLabel || item.label"
+      :aria-label="tabAriaLabel(item)"
       @click="onPick(item.key)"
     >
       <text class="wx-tab-label">{{ item.label }}</text>
@@ -104,6 +104,14 @@ function tabDomId(key: string) {
 
 function isActive(key: string) {
   return String(key) === String(props.value ?? '');
+}
+
+/** 读屏名带上徽标数与选中态：此前只报 label，「待处理 3」与当前页签都听不出来。 */
+function tabAriaLabel(item: UnderlineTabItem) {
+  const base = item.ariaLabel || item.label;
+  const badge = item.badge ? `，${item.badge} 条` : '';
+  const active = isActive(item.key) ? '，已选中' : '';
+  return `${base}${badge}${active}`;
 }
 
 function onPick(key: string) {

@@ -183,6 +183,7 @@ export declare const DICT: {
         readonly PENDING: "待处理";
         readonly HANDLED: "已回复";
         readonly CLOSED: "已关闭";
+        readonly WITHDRAWN: "已撤回";
     };
     readonly split_status: {
         readonly PENDING: "待处理";
@@ -241,6 +242,7 @@ export declare const DICT: {
         readonly DRAFT: "草稿";
         readonly PUBLISHED: "已发布";
         readonly ARCHIVED: "已归档";
+        readonly DELETED: "已删除";
     };
     readonly balance_refund_status: {
         readonly PENDING_REVIEW: "待审核";
@@ -249,6 +251,7 @@ export declare const DICT: {
         readonly FAILED: "失败";
         readonly PROCESSING: "处理中";
         readonly PARTIAL: "部分退款";
+        readonly WITHDRAWN: "已撤回";
     };
     readonly announcement_audience: {
         readonly ALL: "全部用户";
@@ -329,6 +332,7 @@ export declare const DICT: {
         readonly USED: "已使用";
         readonly EXPIRED: "已过期";
         readonly FROZEN: "已冻结";
+        readonly REVOKED: "已撤销";
     };
     /** R20 P3-1 第 14 批：OTA 发布/设备升级进度（升级域=OtaService ALLOWED_PROGRESS_STATUS 白名单，
      *  normalizeProgressStatus 对白名单外 fail-closed）；通知发送域单值 SENT（全仓写点恒 SENT，零 FAILED）。 */
@@ -366,6 +370,10 @@ export declare const DICT: {
         readonly PENDING: "待开票";
         readonly ISSUED: "已开票";
         readonly REJECTED: "已驳回";
+        readonly DELIVERED: "已交付";
+        readonly RED_FLUSH_PENDING: "待红冲";
+        readonly RED_FLUSHED: "已红冲";
+        readonly WITHDRAWN: "已撤回";
     };
     readonly external_import_status: {
         readonly PARSED: "已解析";
@@ -374,6 +382,7 @@ export declare const DICT: {
     readonly device_rental_deposit_status: {
         readonly HELD: "已收取";
         readonly SETTLED: "已结算";
+        readonly VOIDED: "已作废";
     };
     readonly device_mqtt_credential_status: {
         readonly ACTIVE: "生效中";
@@ -550,6 +559,8 @@ export declare const DICT: {
         readonly BIN_MOVE_IN: "货位移入";
         readonly TRANSFER_LOSS: "调拨损耗核销";
         readonly TRANSFER_LOSS_ARRIVAL: "调拨损耗到账对冲";
+        readonly PURCHASE_RETURN_VOID: "采购退货作废";
+        readonly PULL_OFF_RETURN: "下架退回";
     };
     readonly business_reference_type: {
         readonly PURCHASE_ORDER: "采购单";
@@ -571,6 +582,7 @@ export declare const DICT: {
         readonly BIN_MOVE: "货位间移库";
         readonly TRANSFER: "调拨单";
         readonly TRANSFER_RETURN_IN: "调拨退回入库";
+        readonly REPLENISH: "补货";
     };
     /** 审批待办 / approval_instance.biz_type（与 sys_dict approval_biz_type 对齐） */
     readonly approval_biz_type: {
@@ -720,6 +732,7 @@ export declare const DICT: {
     readonly merchant_settlement_bill_status: {
         readonly PENDING: "待确认";
         readonly CONFIRMED: "已确认";
+        readonly VOIDED: "已作废";
     };
     readonly sku_status: {
         readonly ACTIVE: "在售";
@@ -939,6 +952,7 @@ export declare const DICT: {
     readonly close_sheet_status: {
         readonly DRAFT: "未审批";
         readonly APPROVED: "已审批";
+        readonly VOIDED: "已作废";
     };
     readonly close_sheet_opening_source: {
         readonly PERIOD_CLOSE: "上期实盘结转";

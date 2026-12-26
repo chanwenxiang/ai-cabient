@@ -8,7 +8,7 @@
     data-testid="privacy-consent-dialog"
     @touchmove.stop.prevent
   >
-    <view class="privacy-card" @click.stop>
+    <view class="privacy-card" role="presentation" @click.stop>
       <text class="privacy-title">隐私政策提示</text>
       <text class="privacy-body">
         为向您提供扫码购物、订单与账户服务，我们需要按《隐私政策》处理必要信息。请阅读后继续使用。

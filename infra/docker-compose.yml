@@ -253,6 +253,8 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      # 2026-12-26 显式关闭匿名 Viewer（此前靠 Grafana 默认 false；与 full/production 同口径写死，防默认值漂移）
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
       # datasource provisioning 模板变量（prometheus.yml 的 url: $GRAFANA_PROMETHEUS_URL）
       GRAFANA_PROMETHEUS_URL: http://prometheus:9090
     volumes:

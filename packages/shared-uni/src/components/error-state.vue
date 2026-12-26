@@ -8,7 +8,7 @@
       class="error-retry"
       :label="retryText"
       :loading="retrying"
-      aria-label="重试"
+      :aria-label="retryText"
       @click="$emit('retry')"
     />
     <view v-if="$slots.default" class="error-actions">

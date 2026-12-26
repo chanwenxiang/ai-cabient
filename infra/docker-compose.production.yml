@@ -90,6 +90,19 @@ services:
       # （仅 apps/full 有）⇒ 后台「地图解析未启用」只能手填坐标。空=未启用，降级手填；
       # 在 .env.production 填真 Key 后重建 trade-service 即启用。
       AMAP_WEB_KEY: ${AMAP_WEB_KEY:-}
+      # 服务商模式（第三轮 P0 二清整改骨架，ProviderModeProperties / application.yml
+      # aicabinet.provider-mode）：此前生产链未透传 ⇒ .env.production 填了也进不了容器、
+      # 恒为关。空/未填降级为关+0bps（现行账本模式不变），不阻断部署；真实渠道联调
+      # 就绪后再在 .env.production 显式开启并填平台柜费 bps（微信分账上限 3000）。
+      PROVIDER_MODE_ENABLED: ${PROVIDER_MODE_ENABLED:-false}
+      PROVIDER_MODE_PLATFORM_FEE_BPS: ${PROVIDER_MODE_PLATFORM_FEE_BPS:-0}
+      # 微信小程序客服消息回调（WeChatKfProperties，CB-039）：此前生产链未透传 ⇒
+      # 回调恒 503 不启用。空/未填降级为不启用（fail-closed，端点 503），不阻断部署；
+      # 启用时三键须与小程序后台「消息推送」配置一致（token 必填，安全模式另需
+      # EncodingAESKey 且须先补解密，见 WeChatKfProperties 类注释）。
+      WECHAT_KF_ENABLED: ${WECHAT_KF_ENABLED:-false}
+      WECHAT_KF_CALLBACK_TOKEN: ${WECHAT_KF_CALLBACK_TOKEN:-}
+      WECHAT_KF_ENCODING_AES_KEY: ${WECHAT_KF_ENCODING_AES_KEY:-}
     logging:
       driver: json-file
       options:
@@ -257,10 +270,10 @@ services:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?set GRAFANA_ADMIN_USER}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}
       GF_USERS_ALLOW_SIGN_UP: "false"
-      # 唯一管理员（用户实证 2026-10-13）：iframe 每隔几天要重登 Grafana 太烦 ⇒
-      # 匿名放行为 Viewer，过网关 Basic 即可直接看板；管理操作仍显式登 admin
-      GF_AUTH_ANONYMOUS_ENABLED: "true"
-      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      # 2026-12-26 关闭匿名 Viewer（原 2026-10-13 为省 iframe 重登而匿名放行 Viewer、
+      # 过网关 Basic 即可看板）：现过网关 Basic 后仍须登录 Grafana（admin）才能看板，
+      # 与 full 栈 GF_AUTH_ANONYMOUS_ENABLED=false 同口径，勿再改回 true。
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
       # M12 监控接线（2026-10-13 生产实证：缺这三项 ⇒ 网关子路径 404/iframe 拒嵌）：
       # 同源子路径 /devops/grafana/（nginx.compose.conf 反代 + Basic，AU-187），允许后台 iframe 嵌入
       GF_SERVER_ROOT_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL in .env.production}/devops/grafana/

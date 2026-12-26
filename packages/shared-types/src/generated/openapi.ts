@@ -2063,6 +2063,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/announcements/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/announcements/{id}/publish": {
         parameters: {
             query?: never;
@@ -2073,6 +2089,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["publish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/announcements/{id}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["delete_1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2329,6 +2361,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["reviewWarehouseInboundAdjustment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/warehouse/close-sheets/{closeId}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["voidCloseSheet"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2981,6 +3029,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/replenishment/tasks/{taskId}/reassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reassignTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/replenishment/tasks/{taskId}/cancel-empty": {
         parameters: {
             query?: never;
@@ -3311,6 +3375,22 @@ export interface paths {
         get: operations["purchaseReturns"];
         put?: never;
         post: operations["createPurchaseReturn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/purchase-returns/{returnId}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["voidPurchaseReturn"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3845,6 +3925,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/merchant-settlement-bills/{billNo}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 作废月结单（仅待确认，理由必填） */
+        post: operations["voidBill_1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/merchant-settlement-bills/{billNo}/confirm": {
         parameters: {
             query?: never;
@@ -3990,6 +4087,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/merchant-fee-ledgers/{ledgerId}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤销费用台账（仅待结清，理由必填） */
+        post: operations["voidLedger"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/merchant-fee-ledgers/{ledgerId}/settle": {
         parameters: {
             query?: never;
@@ -4034,7 +4148,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** 作废账单（PENDING→VOID；作废后重新出账会按当前配置重算并复活同一行） */
-        post: operations["voidBill_1"];
+        post: operations["voidBill_2"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4424,6 +4538,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["stocktakeAdjust"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/inventory-adjustments/{docNo}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["withdrawInventoryAdjustment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5534,6 +5664,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/device-rental/deposits/{depositId}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["voidDeposit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/device-rental/deposits/{depositId}/settle": {
         parameters: {
             query?: never;
@@ -5575,7 +5721,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["voidBill_2"];
+        post: operations["voidBill_3"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5623,7 +5769,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["voidBill_3"];
+        post: operations["voidBill_4"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5687,7 +5833,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["delete_1"];
+        post: operations["delete_2"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5831,7 +5977,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["reassignTask"];
+        post: operations["reassignTask_1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6078,6 +6224,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/merchant/wallet/withdraws/{requestId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["walletWithdrawWithdraw"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/merchant/wallet/withdraw": {
         parameters: {
             query?: never;
@@ -6216,6 +6378,22 @@ export interface paths {
         get: operations["satellitePurchaseOrders"];
         put?: never;
         post: operations["createSatellitePurchaseOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/satellite-purchase/orders/{purchaseOrderId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["withdrawSatellitePurchaseOrder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6862,6 +7040,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/feedback/{feedbackId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["withdraw_2"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/disputes": {
         parameters: {
             query?: never;
@@ -6968,6 +7162,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["mockNotify_1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/coupons/user-coupons/{couponId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["revokeIssuedCoupon"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7422,6 +7632,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/account/invoices/{invoiceId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["withdrawInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/account/delete-account": {
         parameters: {
             query?: never;
@@ -7464,6 +7690,22 @@ export interface paths {
         get: operations["listMine"];
         put?: never;
         post: operations["apply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/account/balance-refunds/{requestId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["withdraw_3"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13392,7 +13634,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete: operations["delete_2"];
+        delete: operations["delete_3"];
         options?: never;
         head?: never;
         patch?: never;
@@ -13408,7 +13650,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete: operations["delete_3"];
+        delete: operations["delete_4"];
         options?: never;
         head?: never;
         patch?: never;
@@ -13849,6 +14091,7 @@ export interface components {
             description?: string;
             /** Format: date-time */
             updatedAt?: string;
+            valueSet?: boolean;
         };
         SupplierDto: {
             supplierId?: string;
@@ -14742,6 +14985,10 @@ export interface components {
             readAt?: string;
             /** Format: date-time */
             createdAt?: string;
+            /** Format: int64 */
+            recipientUserId?: number;
+            recipientMerchantId?: string;
+            recipientName?: string;
         };
         MemberLevelRuleDto: {
             /** Format: int64 */
@@ -16471,11 +16718,6 @@ export interface components {
             /** @description 单人模式自审理由（selfReviewConfirmed=true 时必填，记审计） */
             selfReviewReason?: string;
         };
-        DisposeLineRequest: {
-            disposition?: string;
-            responsibleParty?: string;
-            claimNo?: string;
-        };
         ApiResponseWarehouseCloseSheetDto: {
             /** Format: int32 */
             code?: number;
@@ -16550,6 +16792,11 @@ export interface components {
             unitPriceCents?: number;
             editedFlag?: boolean;
             lineRemark?: string;
+        };
+        DisposeLineRequest: {
+            disposition?: string;
+            responsibleParty?: string;
+            claimNo?: string;
         };
         GenerateCloseSheetRequest: {
             warehouseId?: string;
@@ -17045,6 +17292,11 @@ export interface components {
             /** Format: date-time */
             expiresAt?: string;
         };
+        ReassignReplenishmentTaskRequest: {
+            /** Format: int64 */
+            assigneeUserId?: number;
+            reason?: string;
+        };
         ApiResponseReplenishmentTaskDto: {
             /** Format: int32 */
             code?: number;
@@ -17425,6 +17677,7 @@ export interface components {
             approvalSelfSubmitted?: boolean;
             /** Format: int64 */
             approvalSubmitterId?: number;
+            approvalRejectReason?: string;
         };
         ReceivePurchaseOrderRequest: {
             lines: components["schemas"]["PurchaseOrderLineDto"][];
@@ -17867,6 +18120,8 @@ export interface components {
             /** Format: date-time */
             settledAt?: string;
             remark?: string;
+            deviceName?: string;
+            merchantName?: string;
         };
         OfflineSettlementRequest: {
             /** Format: int64 */
@@ -18111,12 +18366,6 @@ export interface components {
              */
             expiryDate?: string;
         };
-        VerifyGainExpiryRequest: {
-            /** Format: date */
-            productionDate?: string;
-            /** Format: date */
-            expiryDate?: string;
-        };
         ApiResponseListInventoryAdjustmentDto: {
             /** Format: int32 */
             code?: number;
@@ -18161,6 +18410,12 @@ export interface components {
             warehouseId?: string;
             /** Format: int64 */
             binId?: number;
+        };
+        VerifyGainExpiryRequest: {
+            /** Format: date */
+            productionDate?: string;
+            /** Format: date */
+            expiryDate?: string;
         };
         ApiResponseUserRecallResult: {
             /** Format: int32 */
@@ -18638,6 +18893,9 @@ export interface components {
             preauthTier?: string;
             alertContactName?: string;
             alertContactPhone?: string;
+            homeWarehouseName?: string;
+            /** Format: date-time */
+            tempReportedAt?: string;
         };
         ApiResponseAdminDeviceDto: {
             /** Format: int32 */
@@ -19072,6 +19330,7 @@ export interface components {
             assigneeNames?: string[];
             /** Format: int64 */
             submitterId?: number;
+            submitterName?: string;
             assignedToMe?: boolean;
             selfSubmitted?: boolean;
             /** Format: int64 */
@@ -19135,6 +19394,9 @@ export interface components {
             quantity?: number;
             slotId?: string;
             applied?: boolean;
+            responsibleParty?: string;
+            disposition?: string;
+            returnWarehouseId?: string;
         };
         SubmitReplenishmentLinesRequest: {
             lines: components["schemas"]["ReplenishmentTaskLineDto"][];
@@ -20559,6 +20821,7 @@ export interface components {
         };
         AdminOpsTrendDto: {
             last7Days?: components["schemas"]["AdminOpsDailyDto"][];
+            truncated?: boolean;
         };
         ApiResponseAdminOpsTrendDto: {
             /** Format: int32 */
@@ -20777,6 +21040,9 @@ export interface components {
             /** Format: double */
             deviceOnlineRate?: number;
             realtime?: components["schemas"]["SlaRealtimeDto"];
+            basis?: string;
+            /** Format: date-time */
+            asOf?: string;
         };
         SlaRealtimeDto: {
             /** Format: double */
@@ -20966,6 +21232,9 @@ export interface components {
             /** Format: int64 */
             total?: number;
             summary?: components["schemas"]["SalesReportSummaryDto"];
+            basis?: string;
+            /** Format: date-time */
+            asOf?: string;
         };
         SalesReportRowDto: {
             dimKey?: string;
@@ -22565,6 +22834,9 @@ export interface components {
             cogsTotalCents?: number;
             /** Format: int64 */
             grossMarginTotalCents?: number;
+            basis?: string;
+            /** Format: date-time */
+            asOf?: string;
         };
         ApiResponseFinanceReportDto: {
             /** Format: int32 */
@@ -22587,6 +22859,9 @@ export interface components {
             summary?: components["schemas"]["FinanceStatsDto"];
             daily?: components["schemas"]["FinanceDailyDto"][];
             topSkus?: components["schemas"]["FinanceSkuDto"][];
+            basis?: string;
+            /** Format: date-time */
+            asOf?: string;
         };
         FinanceSkuDto: {
             skuId?: string;
@@ -23013,6 +23288,8 @@ export interface components {
             /** Format: int32 */
             compensationCouponCents?: number;
             overdueOpen?: components["schemas"]["OverdueTicket"][];
+            truncated?: boolean;
+            overdueTruncated?: boolean;
         };
         OverdueTicket: {
             ticketId?: string;
@@ -23992,6 +24269,9 @@ export interface components {
             netPlatformCents?: number;
             /** Format: int64 */
             netMerchantCents?: number;
+            basis?: string;
+            /** Format: date-time */
+            asOf?: string;
         };
         ApiResponseMerchantMonthlyBillDto: {
             /** Format: int32 */
@@ -24040,6 +24320,9 @@ export interface components {
             /** Format: int64 */
             profitCents?: number;
             days?: components["schemas"]["MerchantBillDayDto"][];
+            basis?: string;
+            /** Format: date-time */
+            asOf?: string;
         };
         ApiResponsePageResultMerchantFeeLedgerItemDto: {
             /** Format: int32 */
@@ -24059,6 +24342,8 @@ export interface components {
             /** Format: date-time */
             settledAt?: string;
             remark?: string;
+            deviceId?: string;
+            deviceName?: string;
         };
         PageResultMerchantFeeLedgerItemDto: {
             items?: components["schemas"]["MerchantFeeLedgerItemDto"][];
@@ -29514,7 +29799,51 @@ export interface operations {
             };
         };
     };
+    restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseAnnouncement"];
+                };
+            };
+        };
+    };
     publish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseAnnouncement"];
+                };
+            };
+        };
+    };
+    delete_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -29949,6 +30278,34 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseWarehouseInboundApprovalDto"];
+                };
+            };
+        };
+    };
+    voidCloseSheet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                closeId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseWarehouseCloseSheetDto"];
                 };
             };
         };
@@ -31065,6 +31422,32 @@ export interface operations {
             };
         };
     };
+    reassignTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReassignReplenishmentTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseReplenishmentTaskDto"];
+                };
+            };
+        };
+    };
     cancelEmptyTask: {
         parameters: {
             query?: never;
@@ -31673,6 +32056,34 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CreatePurchaseReturnRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePurchaseReturnDto"];
+                };
+            };
+        };
+    };
+    voidPurchaseReturn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                returnId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: string;
+                };
             };
         };
         responses: {
@@ -32661,6 +33072,34 @@ export interface operations {
             };
         };
     };
+    voidBill_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                billNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantSettlementBill"];
+                };
+            };
+        };
+    };
     confirm: {
         parameters: {
             query: {
@@ -32921,6 +33360,34 @@ export interface operations {
             };
         };
     };
+    voidLedger: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ledgerId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantFeeLedger"];
+                };
+            };
+        };
+    };
     settle_1: {
         parameters: {
             query?: {
@@ -32968,7 +33435,7 @@ export interface operations {
             };
         };
     };
-    voidBill_1: {
+    voidBill_2: {
         parameters: {
             query?: {
                 reason?: string;
@@ -33654,6 +34121,28 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseDeviceInventoryDto"];
+                };
+            };
+        };
+    };
+    withdrawInventoryAdjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                docNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListInventoryAdjustmentDto"];
                 };
             };
         };
@@ -35662,6 +36151,34 @@ export interface operations {
             };
         };
     };
+    voidDeposit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                depositId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDeviceRentalDeposit"];
+                };
+            };
+        };
+    };
     settle_3: {
         parameters: {
             query?: never;
@@ -35718,7 +36235,7 @@ export interface operations {
             };
         };
     };
-    voidBill_2: {
+    voidBill_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -35788,7 +36305,7 @@ export interface operations {
             };
         };
     };
-    voidBill_3: {
+    voidBill_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -35900,7 +36417,7 @@ export interface operations {
             };
         };
     };
-    delete_1: {
+    delete_2: {
         parameters: {
             query?: never;
             header?: never;
@@ -36118,7 +36635,7 @@ export interface operations {
             };
         };
     };
-    reassignTask: {
+    reassignTask_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -36622,6 +37139,28 @@ export interface operations {
             };
         };
     };
+    walletWithdrawWithdraw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantWithdrawRequestDto"];
+                };
+            };
+        };
+    };
     walletWithdraw: {
         parameters: {
             query?: never;
@@ -36869,6 +37408,28 @@ export interface operations {
                 "application/json": components["schemas"]["CreatePurchaseOrderRequest"];
             };
         };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePurchaseOrderDto"];
+                };
+            };
+        };
+    };
+    withdrawSatellitePurchaseOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                purchaseOrderId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {
@@ -37870,6 +38431,28 @@ export interface operations {
             };
         };
     };
+    withdraw_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedbackId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseUserFeedbackDto"];
+                };
+            };
+        };
+    };
     file: {
         parameters: {
             query?: never;
@@ -38035,6 +38618,34 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+        };
+    };
+    revokeIssuedCoupon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                couponId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseCouponDto"];
                 };
             };
         };
@@ -38749,6 +39360,28 @@ export interface operations {
             };
         };
     };
+    withdrawInvoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoiceId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseInvoiceRequestDto"];
+                };
+            };
+        };
+    };
     deleteOwnAccount: {
         parameters: {
             query?: never;
@@ -38823,6 +39456,28 @@ export interface operations {
                 "application/json": components["schemas"]["ApplyBalanceRefundRequest"];
             };
         };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseBalanceRefundRequestDto"];
+                };
+            };
+        };
+    };
+    withdraw_3: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {
@@ -47234,7 +47889,7 @@ export interface operations {
             };
         };
     };
-    delete_2: {
+    delete_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -47256,7 +47911,7 @@ export interface operations {
             };
         };
     };
-    delete_3: {
+    delete_4: {
         parameters: {
             query?: {
                 confirm?: boolean;

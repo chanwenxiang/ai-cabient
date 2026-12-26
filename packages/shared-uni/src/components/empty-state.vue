@@ -59,7 +59,8 @@ const props = withDefaults(
   }>(),
   {
     title: '',
-    hint: '',
+    // hint 缺省 undefined = 用 kind 预设；显式传空串 = 不要提示行（此前与缺省无法区分）
+    hint: undefined,
     icon: '',
     compact: false,
     kind: 'default'
@@ -68,9 +69,7 @@ const props = withDefaults(
 
 const preset = computed(() => KIND_PRESETS[props.kind] || KIND_PRESETS.default);
 const resolvedTitle = computed(() => props.title || preset.value.title);
-const resolvedHint = computed(() =>
-  props.hint !== undefined && props.hint !== '' ? props.hint : preset.value.hint
-);
+const resolvedHint = computed(() => (props.hint !== undefined ? props.hint : preset.value.hint));
 const resolvedIcon = computed(() =>
   props.icon !== undefined && props.icon !== '' ? props.icon : preset.value.icon
 );
