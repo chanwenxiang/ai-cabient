@@ -1,0 +1,127 @@
+#!/usr/bin/env node
+/**
+ * `check-unsafe-html-sql-injection.mjs` 的负向夹具（第13轮）。
+ * 沙箱内造最小扫描面（GATE_ROOT + GATE_ANCHORS=off，锚点另行对真实文件断言）：
+ *  A 干净前端/后端 → 绿（且扫描计数非零，防空扫假绿的下限逻辑另由 C 覆盖）
+ *  B v-html / innerHTML 赋值 / mapper XML ${} / Java SQL 行 ${} → 逐个红
+ *  C 扫描面塌陷（文件数低于下限）→ 红
+ *  D @Value("${...}") 合法占位符 → 不误报
+ *
+ *   node scripts/check-unsafe-html-sql-injection.test.mjs
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { runAsync } from './lib/async-spawn.mjs';
+
+const ROOT = process.cwd();
+const script = path.join(ROOT, 'scripts/check-unsafe-html-sql-injection.mjs');
+const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'aicabinet-injection-gate-'));
+
+function write(rel, content) {
+  const abs = path.join(sandbox, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content, 'utf8');
+  return abs;
+}
+
+// 最小扫描面：前端/后端各凑满下限 100 个干净文件
+for (let i = 0; i < 100; i++) {
+  write(`clients/admin-vue/src/views/Probe${i}.vue`, '<template><div>{{ title }}</div></template>');
+  write(
+    `services/trade-service/src/main/java/com/x/Probe${i}.java`,
+    'class Probe { @Value("${app.name}") String name; }'
+  );
+}
+write(
+  'services/trade-service/src/main/resources/mapper/ProbeMapper.xml',
+  '<mapper><select id="q">SELECT * FROM t WHERE id = #{id}</select></mapper>'
+);
+
+let checks = 0;
+async function runGate() {
+  const r = await runAsync(process.execPath, [script], {
+    cwd: ROOT,
+    env: { GATE_ROOT: sandbox, GATE_ANCHORS: 'off' }
+  });
+  checks++;
+  return { exit: r.status ?? 1, out: (r.stdout || '') + (r.stderr || '') };
+}
+
+try {
+  // A：干净面（含 @Value 占位符 D）→ 绿
+  let r = await runGate();
+  if (r.exit !== 0) throw new Error(`干净扫描面应绿，exit=${r.exit}\n${r.out}`);
+  if (!/前端 100 文件/.test(r.out)) throw new Error(`应真扫到 100 个前端文件：${r.out}`);
+  checks++;
+
+  // B1：v-html → 红
+  const probeVue = write(
+    'clients/admin-vue/src/views/Probe0.vue',
+    '<template><div v-html="content" /></template>'
+  );
+  r = await runGate();
+  if (r.exit !== 1 || !/v-html/.test(r.out)) throw new Error(`v-html 应红：${r.out}`);
+  fs.writeFileSync(probeVue, '<template><div>{{ content }}</div></template>', 'utf8');
+
+  // B2：innerHTML 赋值 → 红
+  const probeTs = write('clients/admin-vue/src/utils/probe.ts', 'el.innerHTML = userText;');
+  r = await runGate();
+  if (r.exit !== 1 || !/innerHTML-assign/.test(r.out)) {
+    throw new Error(`innerHTML 赋值应红：${r.out}`);
+  }
+  fs.rmSync(probeTs, { force: true });
+
+  // B3：mapper XML ${} → 红
+  const probeXml = write(
+    'services/trade-service/src/main/resources/mapper/ProbeMapper.xml',
+    '<mapper><select id="q">SELECT * FROM t ORDER BY ${sort}</select></mapper>'
+  );
+  r = await runGate();
+  if (r.exit !== 1 || !/mybatis-dollar-brace/.test(r.out)) {
+    throw new Error(`mapper XML \${} 应红：${r.out}`);
+  }
+  fs.writeFileSync(
+    probeXml,
+    '<mapper><select id="q">SELECT * FROM t WHERE id = #{id}</select></mapper>',
+    'utf8'
+  );
+
+  // B4：Java SQL 行 ${} → 红
+  const probeJava = write(
+    'services/trade-service/src/main/java/com/x/Probe0.java',
+    'class Probe { @Select("SELECT * FROM t WHERE name = \'${name}\'") void q(); }'
+  );
+  r = await runGate();
+  if (r.exit !== 1 || !/mybatis-dollar-brace/.test(r.out)) {
+    throw new Error(`Java SQL \${} 应红：${r.out}`);
+  }
+  fs.rmSync(probeJava, { force: true });
+
+  // C：扫描面塌陷 → 红（删掉大半前端文件后下限守卫触发）
+  for (let i = 1; i < 60; i++) {
+    fs.rmSync(path.join(sandbox, `clients/admin-vue/src/views/Probe${i}.vue`), {
+      force: true
+    });
+  }
+  r = await runGate();
+  if (r.exit !== 1 || !/扫描面塌陷/.test(r.out)) {
+    throw new Error(`扫描面塌陷应红：${r.out}`);
+  }
+
+  // 锚点：真实文件转义约定在位（与门禁正文同口径，此处静态钉住防夹具绕过）
+  const echarts = fs.readFileSync(
+    path.join(ROOT, 'clients/admin-vue/src/utils/echarts.ts'),
+    'utf8'
+  );
+  if (!/escapeChartHtml\(q\.name/.test(echarts)) {
+    throw new Error('echarts donut tooltip 必须经 escapeChartHtml 转义标签');
+  }
+  checks++;
+} finally {
+  fs.rmSync(sandbox, { recursive: true, force: true });
+}
+
+console.log(
+  `[check-unsafe-html-sql-injection.test] OK：${checks} 例（干净绿/v-html 红/innerHTML 红/XML \${} 红/Java \${} 红/塌陷红/锚点）`
+);

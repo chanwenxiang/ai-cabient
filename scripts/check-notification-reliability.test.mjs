@@ -66,6 +66,16 @@ inject(
 );
 inject(
   {
+    outbox: real.outbox.replace(
+      '!isDispatchable(current.getStatus())',
+      'current.getStatus() == null'
+    )
+  },
+  'outbox 锁内不判终态（DEAD 可被重放）',
+  '拿锁后未重读状态'
+);
+inject(
+  {
     migration: real.migration.replace(
       'uk_notification_log_inapp_semantic',
       'idx_notification_log_inapp_semantic'

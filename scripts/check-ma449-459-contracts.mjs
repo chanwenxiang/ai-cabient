@@ -186,7 +186,7 @@ export function findMa449459Violations(input) {
     problems,
     'MA-458/先登记',
     sources.modelPush || '',
-    'commandTracker.register(',
+    'commandTracker.registerClaim(',
     'deviceWebSocketHandler.sendModelUpdate('
   );
   requireAll(problems, 'MA-458/发送失败清理', sources.modelPush || '', [

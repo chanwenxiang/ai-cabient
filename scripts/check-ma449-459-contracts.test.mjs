@@ -27,7 +27,7 @@ const negativeCases = [
   [
     'MA-451',
     'procurement',
-    (s) => s.replace('allocation.getWarehouseId()', 'order.getWarehouseId()')
+    (s) => s.replaceAll('allocation.getWarehouseId()', 'order.getWarehouseId()')
   ],
   [
     'MA-452',
@@ -78,7 +78,11 @@ const negativeCases = [
         ''
       )
   ],
-  ['MA-458', 'modelPush', (s) => s.replace('commandTracker.register(', 'commandTracker.noop(')],
+  [
+    'MA-458',
+    'modelPush',
+    (s) => s.replace('commandTracker.registerClaim(', 'commandTracker.noopClaim(')
+  ],
   [
     'MA-459',
     'closeDetail',
@@ -147,7 +151,10 @@ for (const [id, key, mutate] of negativeCases) {
 
 const commentDecoy = {
   ...sources,
-  modelPush: sources.modelPush.replace('commandTracker.register(', '// commandTracker.register(')
+  modelPush: sources.modelPush.replace(
+    'commandTracker.registerClaim(',
+    '// commandTracker.registerClaim('
+  )
 };
 assert.ok(findMa449459Violations(commentDecoy).length > 0, '注释不能冒充真实登记');
 console.log(

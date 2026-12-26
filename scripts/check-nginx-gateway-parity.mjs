@@ -33,6 +33,10 @@
  *      （report-uri 落点，缺了上报落根路径 302 全丢）；宿主 conf server 级
  *      Report-Only 与 /admin/ 强制的策略串逐字同源、都带 report-uri，且含
  *      高德 script 放行与 media-src（原策略 enforce 会打坏大屏地图与外部录像）
+ *   ⑫ 前端异常上报（V597）：三份网关都有 `= /api/client-errors` proxy +
+ *      auth_ratelimit + `client_max_body_size 64k`（同 csp-report 不在 /api/v2/
+ *      前缀下、网关无通用 /api/，缺 location 上报落根路径 302 全丢；64k 与
+ *      ClientErrorReportController 的 body 硬上限同口径）
  *
  * 用法：
  *   node scripts/check-nginx-gateway-parity.mjs             # 检查真实文件
@@ -160,6 +164,30 @@ export function validate(sources, extras = {}) {
       problems.push(
         `${name}: \`location = /api/csp-report\` 缺失或未 proxy_pass —— CSP 违规上报全丢，观察期变盲`
       );
+    }
+    // ⑫ 前端异常上报落点：同 csp-report 不在 /api/v2/ 前缀下，缺 location 上报落根路径 302 全丢；
+    // 免登录端点须带网关限流 + 64k body 上限（与后端硬上限同口径），且不得加 auth_basic 拦上报
+    const clientErrBody = locationBlock(lines, '= /api/client-errors');
+    if (clientErrBody === null || !/proxy_pass\s/.test(clientErrBody)) {
+      problems.push(
+        `${name}: \`location = /api/client-errors\` 缺失或未 proxy_pass —— 前端异常上报全丢`
+      );
+    } else {
+      if (!/limit_req\s+zone=auth_ratelimit\s/.test(clientErrBody)) {
+        problems.push(
+          `${name}: \`location = /api/client-errors\` 缺 limit_req auth_ratelimit —— 免登录上报无网关限流`
+        );
+      }
+      if (!/client_max_body_size\s+64k\s*;/.test(clientErrBody)) {
+        problems.push(
+          `${name}: \`location = /api/client-errors\` 缺 client_max_body_size 64k —— 与后端 64KB 硬上限脱节`
+        );
+      }
+      if (/auth_basic\s/.test(clientErrBody)) {
+        problems.push(
+          `${name}: \`location = /api/client-errors\` 带 auth_basic —— 免登录上报（禁止带 token）会被网关拦死`
+        );
+      }
     }
     for (const h of SECURITY_HEADERS) {
       // 只认 server 级：location 内出现不算（location 的 add_header 会整组覆盖继承）
@@ -314,6 +342,11 @@ server {
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
     location = /api/csp-report {
+        proxy_pass http://x;
+    }
+    location = /api/client-errors {
+        limit_req zone=auth_ratelimit burst=20 nodelay;
+        client_max_body_size 64k;
         proxy_pass http://x;
     }
     location = /actuator/health {
@@ -481,6 +514,23 @@ function selfTest() {
       expect: false
     },
     {
+      desc: '某份网关缺 /api/client-errors location → 红（前端异常上报全丢）',
+      srcs: [
+        BASE.replace(
+          '    location = /api/client-errors {\n        limit_req zone=auth_ratelimit burst=20 nodelay;\n        client_max_body_size 64k;\n        proxy_pass http://x;\n    }\n',
+          ''
+        ),
+        BASE,
+        BASE
+      ],
+      expect: false
+    },
+    {
+      desc: '某份 /api/client-errors 缺 64k body 上限 → 红（与后端硬上限脱节）',
+      srcs: [BASE.replace('        client_max_body_size 64k;\n', ''), BASE, BASE],
+      expect: false
+    },
+    {
       desc: '宿主 /admin/ 强制策略与 Report-Only 漂移 → 红',
       srcs: [BASE, BASE, BASE],
       extras: {
@@ -551,7 +601,7 @@ if (invokedDirectly) {
     console.log(`检查 infra/gateway/{${FILES.join(',')}}（zone 数 ${zones}）`);
     if (ok) {
       console.log(
-        '网关配置同源检查通过：server_tokens / gzip / 安全头 / body_size / ws_noargs / zone / absolute_redirect / actuator 封堵全部一致'
+        '网关配置同源检查通过：server_tokens / gzip / 安全头 / body_size / ws_noargs / zone / absolute_redirect / actuator 封堵 / csp-report / client-errors 上报落点全部一致'
       );
     } else {
       console.error(`\n发现 ${problems.length} 处不一致：`);
