@@ -6,8 +6,7 @@
 --           否则旧 CHECK 无法恢复；押金部分索引可换回全表唯一（须先删 VOIDED 历史行）
 -- TABLES: announcement / user_feedback / invoice_request / balance_refund_request /
 --         user_coupon / device_rental_deposit / merchant_settlement_bill
--- COMPETITOR_REF: N/A（撤回/作废状态机为本系统封闭状态域扩展，无新业务表；
---                 同行公开资料未披露 DB 约束形态，属自己的设计判断）
+-- COMPETITOR_REF: CB-034（设备租赁押金闭环状态域）, CB-053（退款失败/状态闭环）, CB-045（券订单退款与券状态口径）, CB-020（对账结算账单状态）
 -- NOTES: 批次2「信息/撤回」新状态扩域，与 SysDictBootstrap 字典族 + shared-dict 同步：
 --        announcement +DELETED（软删可恢复）；user_feedback +WITHDRAWN（消费者撤回）；
 --        invoice_request +WITHDRAWN 并补齐 V618 已上线但 CHECK 未跟上的
