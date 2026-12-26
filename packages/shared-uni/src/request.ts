@@ -478,7 +478,7 @@ function mpRequestOnce<T>(
         ? 'application/x-www-form-urlencoded;charset=UTF-8'
         : 'application/json',
       'X-Requested-With': 'XMLHttpRequest',
-      // mp 兼容错误模式：业务驳回（412/409/429/422/400）服务端包装为 200+code=原状态码
+      // mp 兼容错误模式：业务驳回（412/409/429/422/400/413）服务端包装为 200+code=原状态码
       // —— 支付宝 IDE 模拟器对非 2xx 走 fail 回调丢 body（2026-12-08 真测定性），
       // 带此头才能在 success 分支还原服务端真实文案。401/403/404/5xx 不包装。
       'X-Error-Mode': '200-json'
@@ -564,7 +564,7 @@ function mpRequestOnce<T>(
           resolve(body.data as T);
           return;
         }
-        // X-Error-Mode 包装还原：服务端把业务驳回（412/409/429/422/400）包装成
+        // X-Error-Mode 包装还原：服务端把业务驳回（412/409/429/422/400/413）包装成
         // HTTP 200 + code=原状态码 + message——此处按 code!=0 还原为带原状态码的
         // 错误对象，下游 classifyOpenError/formatError 语义不变（真实文案直出）。
         if (

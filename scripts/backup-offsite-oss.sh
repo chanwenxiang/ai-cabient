@@ -49,8 +49,12 @@ remote_key() {
   fi
   if [ -n "$dir" ]; then
     echo "${OSS_BACKUP_PREFIX%/}/$dir/$name"
-  else
+  elif printf '%s' "$name" | grep -qE '[0-9]{8}-[0-9]{6}'; then
+    # 平铺但文件名自带时间戳（如 aicabinet-20261226-023000.dump）不会互相覆盖
     echo "${OSS_BACKUP_PREFIX%/}/$name"
+  else
+    # 平铺且无时间戳（如 aicabinet.dump）每天覆盖同一个 key，历史异地副本只剩一份
+    die "拒绝平铺无时间戳的备份文件名（会覆盖远端历史副本）: $name"
   fi
 }
 
@@ -120,7 +124,8 @@ self_test() {
   # 自测临时目录不删除（safe-delete 会拦 rm -rf），挪到 .tmp/ 下留痕即可
   trap 'mv "${tmp:-}" ".tmp/trash-oss-selftest.$$" 2>/dev/null || true' EXIT
   mkdir -p "$tmp/bin"
-  printf 'dumpdata' > "$tmp/aicabinet.dump"
+  mkdir -p "$tmp/20260101-000000"
+  printf 'dumpdata' > "$tmp/20260101-000000/aicabinet.dump"
 
   # 假 ossutil：cp 成功；stat 回显 Content-Length=8
   cat > "$tmp/bin/ossutil" <<'FAKE'
@@ -135,7 +140,7 @@ FAKE
 
   if ( PATH="$tmp/bin:$PATH" OSS_BACKUP_PREFIX=backups/_selftest \
       OSS_BACKUP_ACCESS_KEY_ID=x OSS_BACKUP_ACCESS_KEY_SECRET=y \
-      upload_and_verify "$tmp/aicabinet.dump" ); then
+      upload_and_verify "$tmp/20260101-000000/aicabinet.dump" ); then
     ok=$((ok + 1))
   else
     echo "$TAG self-test: 正常上传+字节一致被误判失败"
@@ -155,7 +160,7 @@ FAKE
   chmod +x "$tmp/bin/ossutil"
   if ( PATH="$tmp/bin:$PATH" OSS_BACKUP_PREFIX=backups/_selftest \
       OSS_BACKUP_ACCESS_KEY_ID=x OSS_BACKUP_ACCESS_KEY_SECRET=y \
-      upload_and_verify "$tmp/aicabinet.dump" ); then
+      upload_and_verify "$tmp/20260101-000000/aicabinet.dump" ); then
     echo "$TAG self-test: 远端字节数不一致未判红"
   else
     bad=$((bad + 1))
@@ -173,7 +178,7 @@ FAKE
   chmod +x "$tmp/bin/ossutil"
   if ( PATH="$tmp/bin:$PATH" OSS_BACKUP_PREFIX=backups/_selftest \
       OSS_BACKUP_ACCESS_KEY_ID=x OSS_BACKUP_ACCESS_KEY_SECRET=y \
-      upload_and_verify "$tmp/aicabinet.dump" ); then
+      upload_and_verify "$tmp/20260101-000000/aicabinet.dump" ); then
     echo "$TAG self-test: 上传失败未判红"
   else
     bad=$((bad + 1))
@@ -183,7 +188,7 @@ FAKE
   if ( PATH="$tmp/bin:$PATH" OSS_BACKUP_PREFIX=backups/_selftest \
       OSS_BACKUP_ACCESS_KEY_ID= OSS_BACKUP_ACCESS_KEY_SECRET= \
       JIANGYI_OSS_ACCESS_KEY_ID= JIANGYI_OSS_ACCESS_KEY_SECRET= \
-      upload_and_verify "$tmp/aicabinet.dump" ); then
+      upload_and_verify "$tmp/20260101-000000/aicabinet.dump" ); then
     echo "$TAG self-test: 缺凭据未判红"
   else
     bad=$((bad + 1))
@@ -219,7 +224,7 @@ FAKE
   chmod +x "$tmp/bin/ossutil"
   if ( PATH="$tmp/bin:$PATH" OSS_BACKUP_PREFIX=backups/_selftest \
       OSS_BACKUP_ACCESS_KEY_ID=x OSS_BACKUP_ACCESS_KEY_SECRET=y \
-      OSS_BACKUP_ROLE_ARN=acs:ram::1:role/test upload_and_verify "$tmp/aicabinet.dump" ); then
+      OSS_BACKUP_ROLE_ARN=acs:ram::1:role/test upload_and_verify "$tmp/20260101-000000/aicabinet.dump" ); then
     ok=$((ok + 1))
   else
     echo "$TAG self-test: AssumeRole 绿路径被误判失败"

@@ -23,6 +23,9 @@
 #     · 每次成功写 .last-success-epoch；开场若距上次成功超过 STALE_HOURS（默认 30h，
 #       容忍「晚点跑」不误报），先发 WARN —— 让「昨天就没成功」在今晚失败前就被看见
 set -euo pipefail
+# dump 含手机号/订单等全量业务数据：产物默认 600、目录新建 700（此前靠宿主 umask，
+# 常见 022 ⇒ 备份文件全机可读）。2026-12-26 第18轮审查。
+umask 077
 
 PG_CONTAINER="${PG_CONTAINER:-ai-cabinet-postgres-1}"
 PG_USER="${PG_USER:-aicabinet}"
@@ -44,6 +47,13 @@ if [ -z "${BACKUP_ALERT_CMD:-}" ] && [ -r /etc/aicabinet-backup.env ]; then
   BACKUP_ALERT_CMD="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\+\)\?BACKUP_ALERT_CMD=//p' /etc/aicabinet-backup.env \
     | tail -n1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/")"
   export BACKUP_ALERT_CMD
+fi
+# 异地钩子同理：此前本脚本根本不读 BACKUP_REMOTE_CMD，env 里配了异地也静默不传
+# （只有 backup-database.sh 那条 cron 在传），运维以为双份落地实则单份。
+if [ -z "${BACKUP_REMOTE_CMD:-}" ] && [ -r /etc/aicabinet-backup.env ]; then
+  BACKUP_REMOTE_CMD="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\+\)\?BACKUP_REMOTE_CMD=//p' /etc/aicabinet-backup.env \
+    | tail -n1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/")"
+  export BACKUP_REMOTE_CMD
 fi
 
 # 告警出口：默认只写 stderr（cron 有 MAILTO 时会邮件）；配了钩子就交给平台。
@@ -108,6 +118,19 @@ if [ "$SIZE" -lt "$MIN_BYTES" ]; then
   exit 1
 fi
 
+# 完整性校验：大小够不等于能恢复（截断/损坏的 -Fc 产物大小也可能过线）。
+# pg_restore --list 能解析归档目录才算可用备份；校验不过保留 .tmp 并失败。
+if [ -n "${DB_URL:-}" ]; then
+  if command -v pg_restore >/dev/null 2>&1; then
+    pg_restore --list "$TMP" >/dev/null || { ALERTED=1; alert CRITICAL "pg_restore --list 校验失败，dump 不可恢复，保留 $TMP 待查"; exit 1; }
+  else
+    echo "[backup] WARN: 宿主无 pg_restore，跳过 dump 完整性校验" >&2
+  fi
+else
+  docker exec -i "$PG_CONTAINER" pg_restore --list < "$TMP" >/dev/null \
+    || { ALERTED=1; alert CRITICAL "pg_restore --list 校验失败，dump 不可恢复，保留 $TMP 待查"; exit 1; }
+fi
+
 mv "$TMP" "$OUT"
 echo "[backup] ok $OUT ($((SIZE / 1024)) KB)"
 
@@ -131,7 +154,25 @@ if docker inspect "$MINIO_CONTAINER" >/dev/null 2>&1; then
   fi
   docker exec "$MINIO_CONTAINER" mc rm --recursive --force --older-than "${OFFSITE_KEEP_DAYS}d"     "backup-local/$MINIO_BUCKET/" >/dev/null 2>&1 || true
 else
-  echo "[backup] WARN: 未发现 $MINIO_CONTAINER，跳过同机 MinIO 副本（无异地副本，单机故障即备份全失）" >&2
+  echo "[backup] WARN: 未发现 $MINIO_CONTAINER，跳过同机 MinIO 副本" >&2
+  if [ -z "${BACKUP_REMOTE_CMD:-}" ]; then
+    ALERTED=1
+    alert CRITICAL "无同机 MinIO 副本且未配 BACKUP_REMOTE_CMD —— 本次只有本机一份备份，单机故障即全失"
+    exit 1
+  fi
+fi
+
+# 真异地归档（可选钩子，签名与 backup-database.sh 一致：<cmd> <本地备份文件>）。
+# 配了就必须成功；没配只 WARN（异地可能由另一条 cron 承担），不假装已异地。
+if [ -n "${BACKUP_REMOTE_CMD:-}" ]; then
+  if [ -x "$BACKUP_REMOTE_CMD" ]; then
+    "$BACKUP_REMOTE_CMD" "$OUT" || { ALERTED=1; alert CRITICAL "异地归档失败（本机备份已生成 $OUT）"; exit 1; }
+  else
+    /bin/bash "$BACKUP_REMOTE_CMD" "$OUT" || { ALERTED=1; alert CRITICAL "异地归档失败（本机备份已生成 $OUT）"; exit 1; }
+  fi
+  echo "[backup] remote archive ok: $BACKUP_REMOTE_CMD $OUT"
+else
+  echo "[backup] WARN: 未配 BACKUP_REMOTE_CMD，本脚本不做真异地归档（同机 MinIO 非异地）" >&2
 fi
 
 # 只有真正走完全部步骤才更新时间戳：新鲜度检查据此判断「昨天到底成没成」。

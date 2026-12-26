@@ -18,6 +18,7 @@ import com.aicabinet.trade.mapper.ReplenishmentTaskMapper;
 import com.aicabinet.trade.mapper.ShoppingSessionMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.support.ApiMessages;
+import com.aicabinet.trade.support.PagingSupport;
 import com.aicabinet.trade.support.SkuOnShelf;
 import com.aicabinet.trade.support.SkuStockLevel;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -551,7 +552,7 @@ public class DeviceAssetService {
                 .map(StockHealthRowDto::deviceId)
                 .filter(id -> id != null && !id.isBlank())
                 .collect(Collectors.collectingAndThen(Collectors.toCollection(LinkedHashSet::new), ArrayList::new));
-        int from = Math.min(p * s, all.size());
+        int from = PagingSupport.offset(p, s, all.size());
         int to = Math.min(from + s, all.size());
         return new StockHealthPageDto(all.subList(from, to), p, s, all.size(),
                 stockoutCount, lowCount, nearExpiryCount, deviceCount, planDeviceIds);

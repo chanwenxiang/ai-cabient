@@ -347,6 +347,28 @@ public final class ApiMessages {
         };
     }
 
+    /** 内部诊断报文特征（小写比对）：MyBatis/SQL/堆栈类文本不得回落客户端。 */
+    private static final java.util.List<String> INTERNAL_DETAIL_MARKERS = java.util.List.of(
+            "### the error may", "### sql:", "### cause:", "sql state [", "nested exception",
+            "org.springframework", "java.sql", "mapper.java", "cause: ", "stacktrace",
+            "duplicate key", "violates unique constraint", "violates check constraint");
+
+    /**
+     * 把任意异常报文收敛成可回给客户端的文案（第18轮）：内部诊断（SQL/约束名/堆栈特征）
+     * 一律换成 fallback，业务话术经 {@link #translate(String)} 后原样保留。
+     * 批量接口逐项失败、4xx 包装等绕过 GlobalExceptionHandler 净化的出口统一走这里。
+     */
+    public static String sanitizeForClient(String raw, String fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        String lower = raw.toLowerCase(Locale.ROOT);
+        if (INTERNAL_DETAIL_MARKERS.stream().anyMatch(lower::contains)) {
+            return fallback;
+        }
+        return translate(raw);
+    }
+
     /** 将英文或混合消息转为用户可读中文；已是中文则原样返回。 */
     public static String translate(String raw) {
         if (raw == null || raw.isBlank()) {

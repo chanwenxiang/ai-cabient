@@ -20,6 +20,13 @@ scrape_configs:
     metrics_path: /actuator/prometheus
     static_configs: [{ targets: ["device-service:8081"] }]
 
+  # 柜机 WS 唯一入口（单实例）：挂掉 = 全量柜机失联。prometheus.compose.yml 已于
+  # 2026-12-12 补此 job，full 栈此前漏抓 ⇒ full 形态下 jiangyi-gateway 宕机时
+  # ServiceDown（up == 0）永不出现（2026-12-26 第18轮审查补齐，两份配置同口径）。
+  - job_name: jiangyi-gateway
+    metrics_path: /actuator/prometheus
+    static_configs: [{ targets: ["jiangyi-gateway:8083"] }]
+
   # MinIO 对象存储指标（含各桶容量与对象数）
   - job_name: minio
     metrics_path: /minio/v2/metrics/cluster

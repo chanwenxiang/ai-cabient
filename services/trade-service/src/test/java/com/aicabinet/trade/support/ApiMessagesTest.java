@@ -28,4 +28,16 @@ class ApiMessagesTest {
                 "amountCents不能高于500000",
                 ApiMessages.formatValidationFieldError("amountCents", "must be less than or equal to 500000"));
     }
+
+    /** 第18轮：批量逐项失败等绕过全局处理器的出口，内部诊断必须换成兜底话术。 */
+    @Test
+    void sanitizeForClient_hidesInternalDetailKeepsBusinessCopy() {
+        assertEquals("审批失败", ApiMessages.sanitizeForClient(
+                "### SQL: UPDATE t SET x=? duplicate key violates unique constraint uk_1", "审批失败"));
+        assertEquals("审批失败", ApiMessages.sanitizeForClient(null, "审批失败"));
+        assertEquals("审批失败", ApiMessages.sanitizeForClient("  ", "审批失败"));
+        assertEquals("该审批单已处理", ApiMessages.sanitizeForClient("该审批单已处理", "审批失败"));
+        assertEquals(ApiMessages.ORDER_NOT_FOUND,
+                ApiMessages.sanitizeForClient("order not found", "审批失败"));
+    }
 }

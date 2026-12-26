@@ -492,7 +492,10 @@ function uploadMerchantAuthedFileOnce(
       return;
     }
     const header: Record<string, string> = {
-      'X-Requested-With': 'XMLHttpRequest'
+      'X-Requested-With': 'XMLHttpRequest',
+      // R18 接缝：上传不走 mpRequest，不带此头则后端 413/400 不包装为 200+code，
+      // 非 2xx 在部分 mp 运行时走 fail 丢 body，超限话术变「网络错误」。
+      'X-Error-Mode': '200-json'
     };
     const token = getToken();
     if (token) header.Authorization = 'Bearer ' + token;
@@ -1619,7 +1622,11 @@ function uploadJiangyiCapturePhotoOnce(barCode: string, filePath: string): Promi
       reject(new Error('请先登录'));
       return;
     }
-    const header: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' };
+    // R18 接缝：同 uploadMerchantAuthedFileOnce，带 X-Error-Mode 让 413/400 包装回 body。
+    const header: Record<string, string> = {
+      'X-Requested-With': 'XMLHttpRequest',
+      'X-Error-Mode': '200-json'
+    };
     const token = getToken();
     if (token) header.Authorization = 'Bearer ' + token;
     uni.uploadFile({

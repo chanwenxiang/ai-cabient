@@ -212,4 +212,85 @@ class GlobalExceptionHandlerTest {
             org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
         }
     }
+
+    /** 第18轮：上传缺文件/超限/Content-Type 不对是调用方问题，不得冒 500。 */
+    @Test
+    void handleMultipartFamily_mapsToClientErrors() {
+        var missingPart = handler.handleMissingPart(
+                new org.springframework.web.multipart.support.MissingServletRequestPartException("file"));
+        assertEquals(400, missingPart.getStatusCode().value());
+        assertTrue(missingPart.getBody().message().contains("file"));
+
+        var tooLarge = handler.handleMaxUploadSize(
+                new org.springframework.web.multipart.MaxUploadSizeExceededException(1024L));
+        assertEquals(413, tooLarge.getStatusCode().value());
+        assertEquals(413, tooLarge.getBody().code());
+
+        var badMultipart = handler.handleMultipart(
+                new org.springframework.web.multipart.MultipartException("bad boundary"));
+        assertEquals(400, badMultipart.getStatusCode().value());
+        assertTrue(!badMultipart.getBody().message().contains("bad boundary"));
+
+        var mediaType = handler.handleMediaTypeNotSupported(
+                new org.springframework.web.HttpMediaTypeNotSupportedException("text/plain"));
+        assertEquals(415, mediaType.getStatusCode().value());
+    }
+
+    @Test
+    void handleOptimisticLocking_mapsTo409() {
+        var res = handler.handleOptimisticLocking(
+                new org.springframework.dao.OptimisticLockingFailureException("row was updated"));
+        assertEquals(409, res.getStatusCode().value());
+        assertEquals(ApiMessages.OPTIMISTIC_LOCK_CONFLICT, res.getBody().message());
+    }
+
+    @Test
+    void handleMethodNotSupported_includesAllowHeader() {
+        var ex = new org.springframework.web.HttpRequestMethodNotSupportedException(
+                "DELETE", java.util.List.of("GET", "POST"));
+        var res = handler.handleMethodNotSupported(ex);
+        assertEquals(405, res.getStatusCode().value());
+        assertEquals("GET, POST", res.getHeaders().getFirst(org.springframework.http.HttpHeaders.ALLOW));
+    }
+
+    /** 4xx reason 里塞 SQL 诊断时同样净化（此前只有 5xx 净化）。 */
+    @Test
+    void handleResponseStatus_clientErrorWithSqlDetail_isSanitized() {
+        var res = handler.handleResponseStatus(new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "### SQL: INSERT INTO t VALUES (?) duplicate key violates unique constraint uk_x"));
+        assertEquals(400, res.getStatusCode().value());
+        assertEquals(ApiMessages.INVALID_REQUEST, res.getBody().message());
+    }
+
+    @Test
+    void handleGeneric_wrappingIntegrityViolation_mapsTo409() {
+        var integrity = new org.springframework.dao.DataIntegrityViolationException("duplicate key");
+        var res = handler.handleGeneric(new RuntimeException("wrap", integrity));
+        assertEquals(409, res.getStatusCode().value());
+    }
+
+    @Test
+    void handleBind_globalErrorMessageIsPreserved() {
+        var bind = new org.springframework.validation.BindException(new Object(), "form");
+        bind.reject("range", "结束日期不能早于开始日期");
+        var res = handler.handleBind(bind);
+        assertEquals(400, res.getStatusCode().value());
+        assertEquals("结束日期不能早于开始日期", res.getBody().message());
+    }
+
+    @Test
+    void handleConstraintViolation_mapsTo400WithFieldMessage() {
+        jakarta.validation.ConstraintViolation<?> violation =
+                org.mockito.Mockito.mock(jakarta.validation.ConstraintViolation.class);
+        jakarta.validation.Path path = org.mockito.Mockito.mock(jakarta.validation.Path.class);
+        org.mockito.Mockito.when(path.toString()).thenReturn("list.page");
+        org.mockito.Mockito.when(violation.getPropertyPath()).thenReturn(path);
+        org.mockito.Mockito.when(violation.getMessage())
+                .thenReturn("must be greater than or equal to 0");
+        var ex = new jakarta.validation.ConstraintViolationException(java.util.Set.of(violation));
+        var res = handler.handleConstraintViolation(ex);
+        assertEquals(400, res.getStatusCode().value());
+        assertEquals("page不能低于0", res.getBody().message());
+    }
 }

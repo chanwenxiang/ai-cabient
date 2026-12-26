@@ -15,6 +15,7 @@
 #   · 异地归档走 BACKUP_REMOTE_CMD 钩子（签名：<cmd> <本地文件路径>）；未配置时 WARN 但保留本地
 #   · cron 建议（错开 PG 的 02:10/02:30）：20 3 * * * cd /data/apps/ai-cabinet && bash scripts/backup-auxiliary.sh >> /var/log/aicabinet-backup.log 2>&1
 set -euo pipefail
+umask 077
 
 # cron 未必 source 备份 env（/etc/cron.d 那条 PG 备份就是因此静默）⇒ 这里兜底整体 source：
 # 异地归档钩子（BACKUP_REMOTE_CMD）依赖其中的 OSS 凭据，只抽两个变量会「找不到凭据」而失败。
@@ -74,6 +75,7 @@ if docker inspect "$XXL_CONTAINER" >/dev/null 2>&1; then
     "mysqldump -uroot -p\"\$MYSQL_ROOT_PASSWORD\" --single-transaction --routines --events $XXL_DB" \
     | gzip -c > "$TMP"
   [ "$(wc -c < "$TMP")" -ge 1024 ] || { ALERTED=1; alert CRITICAL "xxl-job dump 产物过小，疑似失败"; exit 1; }
+  gzip -t "$TMP" || { ALERTED=1; alert CRITICAL "xxl-job dump gzip 完整性校验失败"; exit 1; }
   mv "$TMP" "$TARGET_DIR/xxl-job.sql.gz"
   log "xxl-job dump ok ($(( $(wc -c < "$TARGET_DIR/xxl-job.sql.gz") / 1024 )) KB)"
 else
@@ -104,13 +106,24 @@ fi
 
 # ── ③ Redis RDB（分布式锁 / 会话 / 幂等键）────────────────────────────────
 if docker inspect "$REDIS_CONTAINER" >/dev/null 2>&1; then
-  BEFORE="$(docker exec "$REDIS_CONTAINER" sh -c 'redis-cli ${REDIS_PASSWORD:+-a "$REDIS_PASSWORD"} LASTSAVE' | tr -d '\r')"
+  # 等 BGSAVE 真完成：旧写法只比 LASTSAVE 且超时不判失败，BGSAVE 卡住/失败时
+  # 拷走的是旧 RDB 却报 ok。改看 INFO persistence（in_progress/status/last_save_time）。
+  BGSAVE_START="$(date +%s)"
   docker exec "$REDIS_CONTAINER" sh -c 'redis-cli ${REDIS_PASSWORD:+-a "$REDIS_PASSWORD"} BGSAVE' >/dev/null
-  for _ in $(seq 1 30); do
-    AFTER="$(docker exec "$REDIS_CONTAINER" sh -c 'redis-cli ${REDIS_PASSWORD:+-a "$REDIS_PASSWORD"} LASTSAVE' | tr -d '\r')"
-    [ "$AFTER" != "$BEFORE" ] && break
+  BGSAVE_OK=0
+  STATUS=""
+  for _ in $(seq 1 60); do
+    INFO="$(docker exec "$REDIS_CONTAINER" sh -c 'redis-cli ${REDIS_PASSWORD:+-a "$REDIS_PASSWORD"} INFO persistence' | tr -d '\r')"
+    INPROG="$(printf '%s\n' "$INFO" | sed -n 's/^rdb_bgsave_in_progress://p')"
+    STATUS="$(printf '%s\n' "$INFO" | sed -n 's/^rdb_last_bgsave_status://p')"
+    LASTSAVE_T="$(printf '%s\n' "$INFO" | sed -n 's/^rdb_last_save_time://p')"
+    if [ "$INPROG" = "0" ] && [ -n "$LASTSAVE_T" ] && [ "$LASTSAVE_T" -ge "$BGSAVE_START" ]; then
+      [ "$STATUS" = "ok" ] && BGSAVE_OK=1
+      break
+    fi
     sleep 1
   done
+  [ "$BGSAVE_OK" = "1" ] || { ALERTED=1; alert CRITICAL "Redis BGSAVE 未在 60s 内成功完成（status=${STATUS:-?}），拒绝把旧 RDB 当本次备份"; exit 1; }
   REDIS_DIR="$(docker exec "$REDIS_CONTAINER" sh -c 'redis-cli ${REDIS_PASSWORD:+-a "$REDIS_PASSWORD"} CONFIG GET dir' | tr -d '\r' | tail -1)"
   REDIS_FILE="$(docker exec "$REDIS_CONTAINER" sh -c 'redis-cli ${REDIS_PASSWORD:+-a "$REDIS_PASSWORD"} CONFIG GET dbfilename' | tr -d '\r' | tail -1)"
   docker cp "$REDIS_CONTAINER":"${REDIS_DIR%/}/$REDIS_FILE" "$TARGET_DIR/redis-dump.rdb" >/dev/null
@@ -133,9 +146,15 @@ SECRETS_UPLOAD_MODE="${SECRETS_UPLOAD_MODE:-local}"
 SECRETS_GPG_PUBKEY="${SECRETS_GPG_PUBKEY:-/etc/aicabinet-backup-gpg.pub}"
 SECRETS_CIPHER=""
 EXISTING=""
+MISSING=""
 for p in $CONFIG_PATHS; do
-  [ -f "$p" ] && EXISTING="$EXISTING $p"
+  if [ -f "$p" ]; then EXISTING="$EXISTING $p"; else MISSING="$MISSING $p"; fi
 done
+# 此前只有「全部不存在」才失败：关键配置改名/移走时其余文件照常打包报绿，
+# 密钥备份悄悄缺最关键一份。逐个点名告警（不直接失败：个别路径可合法缺席）。
+if [ -n "$MISSING" ]; then
+  alert WARN "配置/密钥路径缺失，未纳入备份:$MISSING"
+fi
 if [ -n "$EXISTING" ]; then
   tar -czf "$TARGET_DIR/config-secrets.tar.gz" $EXISTING
   chmod 600 "$TARGET_DIR/config-secrets.tar.gz"
@@ -172,6 +191,7 @@ fi
 # 只有加密后的 config-secrets.tar.gz.gpg 才随包上传（没有密文时，异地就不含密钥）。
 ARCHIVE="$BACKUP_DIR/aux-$STAMP.tar.gz"
 tar -czf "$ARCHIVE" -C "$BACKUP_DIR" --exclude="$STAMP/config-secrets.tar.gz" "$STAMP"
+tar -tzf "$ARCHIVE" >/dev/null || { ALERTED=1; alert CRITICAL "辅助备份归档 tar 完整性校验失败"; exit 1; }
 chmod 600 "$ARCHIVE"
 if [ -n "$SECRETS_CIPHER" ]; then
   log "secrets: 明文仅留本机 $TARGET_DIR/config-secrets.tar.gz；密文 $SECRETS_CIPHER 随包上传"

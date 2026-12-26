@@ -41,14 +41,46 @@ function forgetPendingRecharge(orderId: string): void {
 
 export async function pollRechargePaid(orderId: string, attempts = 30, intervalMs = 2000) {
   for (let i = 0; i < attempts; i++) {
-    const order = await consumerApi.getRechargeOrder(orderId);
-    if (order.status === 'PAID') return order;
-    if (order.status === 'CANCELLED' || order.status === 'REFUNDED') {
-      throw new Error('充值订单已取消或关闭');
+    try {
+      const order = await consumerApi.getRechargeOrder(orderId);
+      if (order.status === 'PAID') return order;
+      if (order.status === 'CANCELLED' || order.status === 'REFUNDED') {
+        throw new Error('充值订单已取消或关闭');
+      }
+    } catch (e) {
+      // R18-B：弱网下单次查单失败（超时/断网）不得打死整个到账轮询——
+      // 旧写法第一次网络抖动即 abort，用户被告知失败而钱可能已到账，
+      // 易诱发重复充值。终态（取消/关闭）立即抛，其余瞬态继续下一拍；
+      // 次数耗尽仍抛确认超时，pending 保留由进页恢复兜底。
+      if (e instanceof Error && /取消|关闭/.test(e.message)) throw e;
     }
-    await delay(intervalMs);
+    if (i < attempts - 1) await delay(intervalMs);
   }
   throw new Error('充值结果确认超时，请稍后在「我的」页刷新余额');
+}
+
+/**
+ * 收银台结果未知（非用户取消的 fail）时的收口，与支付宝 F-08 同口径：
+ * 先查单——已 PAID 按到账返回并清 pending；已取消/关闭清 pending 抛错；
+ * 仍待支付或查单本身失败 ⇒ 保留 pending 抛「确认中」，交给进页恢复，
+ * 绝不直接判未支付诱导重复付款。
+ */
+export async function settleUnknownRechargeOutcome(orderId: string): Promise<'paid'> {
+  try {
+    const latest = await consumerApi.getRechargeOrder(orderId);
+    if (latest?.status === 'PAID') {
+      forgetPendingRecharge(orderId);
+      return 'paid';
+    }
+    if (latest?.status === 'CANCELLED' || latest?.status === 'REFUNDED') {
+      forgetPendingRecharge(orderId);
+      throw new Error('充值订单已取消或关闭');
+    }
+  } catch (e) {
+    if (e instanceof Error && /取消|关闭/.test(e.message)) throw e;
+    // 查单失败 = 结果仍未知：保留 pending
+  }
+  throw new Error('支付结果确认中，请稍后在「我的」页刷新余额');
 }
 
 function delay(ms: number) {
@@ -179,11 +211,16 @@ export async function runWeChatRecharge(
   try {
     await invokeWxRequestPayment(prepay.wxPay as WxPayLike);
   } catch (e) {
-    // 🔴 2026-11-10 审计 P1-7：用户取消收银台 / 支付失败时这笔不会到账，
-    // 原实现把 pending 留到「走完轮询后才清」⇒ 取消后 pending 永久残留，
-    // 之后每次进首页/我的都要白等一轮 8×1.5s。这里立即清掉，只让「支付成功但到账慢」保留 pending。
-    forgetPendingRecharge(prepay.orderId);
-    throw e;
+    // 用户取消收银台：这笔不会到账，立即清 pending（2026-11-10 审计 P1-7：
+    // 不清则之后每次进首页/我的都要白等一轮 8×1.5s 恢复轮询）。
+    if (e instanceof Error && /已取消支付/.test(e.message)) {
+      forgetPendingRecharge(prepay.orderId);
+      throw e;
+    }
+    // R18-B：非取消的 fail（弱网/客户端异常）结果未知——对齐支付宝 F-08
+    // 先查单再决定，旧写法一律清 pending 判失败，可能已扣款却诱导重复充值。
+    await settleUnknownRechargeOutcome(prepay.orderId);
+    return { orderId: prepay.orderId, mode: 'live' };
   }
   await pollRechargePaid(prepay.orderId, 20, 1500);
   forgetPendingRecharge(prepay.orderId);

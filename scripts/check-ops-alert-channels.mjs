@@ -95,12 +95,19 @@ const EMAIL_AM_CONFIG = join(root, 'infra/monitoring/alertmanager.email.yml');
 const EMAIL_TMPL = join(root, 'infra/monitoring/email.tmpl');
 const FULL_COMPOSE = join(root, 'infra/docker-compose.full.yml');
 const APPS_COMPOSE = join(root, 'infra/docker-compose.apps.yml');
-/** 会评估告警规则的 prometheus 配置（`prometheus.yml` 是 dev 栈的极简版，不加载规则）。 */
-const PROM_CONFIGS = [
-  'infra/monitoring/prometheus.yml',
-  'infra/monitoring/prometheus.compose.yml',
-  'infra/monitoring/prometheus-full.yml'
-].map((p) => join(root, p));
+/**
+ * prometheus 配置自动发现（`prometheus.yml` 是 dev 栈的极简版，不加载规则）。
+ * 清单写死三份时新加的 prometheus-xxx.yml 不进 R12 校验 = 规则评估了也无人通知
+ * （清单漏新文件同类，2026-12-26 第18轮审查）。
+ */
+const PROM_CONFIG_DIR = join(root, 'infra/monitoring');
+const PROM_CONFIGS = readdirSync(PROM_CONFIG_DIR)
+  .filter((n) => /^prometheus.*\.ya?ml$/.test(n))
+  .sort()
+  .map((n) => join(PROM_CONFIG_DIR, n));
+if (PROM_CONFIGS.length < 3) {
+  throw new Error(`只发现 ${PROM_CONFIGS.length} 份 prometheus 配置（期望 ≥3）：结构可能已变`);
+}
 
 /** Grafana 侧 provisioning（R14）：contact point / policy / 将来的 alert rule。 */
 const GF_ALERTING_DIR = join(root, 'infra/monitoring/grafana/provisioning/alerting');
@@ -468,6 +475,19 @@ for (const promPath of PROM_CONFIGS) {
       `${rel(promPath)} 加载了 rule_files 却没有 alerting 段 ⇒ 规则会评估、无人被通知（这是本仓反复出现的失效形态）`
     );
     continue;
+  }
+  // R12b：评估规则的配置必须抓柜机 WS 入口 jiangyi-gateway——full 栈此前漏抓，
+  // 网关宕机时 ServiceDown（up == 0）永不出现（compose 版 2026-12-12 已补、full 漏）。
+  if (hasRules && !/job_name:\s*jiangyi-gateway\b/.test(prom)) {
+    problems.push(
+      `${rel(promPath)} 加载了 rule_files 却没有 job_name: jiangyi-gateway 抓取 ⇒ 柜机入口宕机无 ServiceDown 告警`
+    );
+  }
+  // R12c：alert_rules 有 MinioDown（up{job="minio"}），配置不抓 minio 时该规则永不触发。
+  if (hasRules && !/job_name:\s*minio\b/.test(prom)) {
+    problems.push(
+      `${rel(promPath)} 加载了 rule_files 却没有 job_name: minio 抓取 ⇒ MinioDown 永不触发`
+    );
   }
   if (!alerting) continue;
   const targets = [...alerting.matchAll(/["']([A-Za-z0-9_.-]+):(\d+)["']/g)].map((m) => ({

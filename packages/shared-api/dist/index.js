@@ -97,6 +97,7 @@ export class ApiClient {
         else if (body != null) {
             encodedBody = JSON.stringify(body);
         }
+        let json;
         try {
             res = await this.fetchImpl(`${this.baseUrl}${path}`, {
                 method,
@@ -105,8 +106,17 @@ export class ApiClient {
                 credentials: 'same-origin',
                 signal: controller.signal
             });
+            // R18-B：超时必须覆盖读体。旧写法 fetch 拿到响应头即 clearTimeout，
+            // 服务端发头后慢滴/挂起 body 时 res.json() 永不 settle ⇒ 调用方 loading
+            // 卡死且 GET 重试也永不触发（与 downloadAuthFile 已修的同类问题）。
+            json = (await res.json().catch(() => ({})));
+            if (controller.signal.aborted) {
+                throw new Error('请求超时，请稍后重试');
+            }
         }
-        catch {
+        catch (err) {
+            if (err instanceof Error && err.message === '请求超时，请稍后重试')
+                throw err;
             if (controller.signal.aborted) {
                 throw new Error('请求超时，请稍后重试');
             }
@@ -115,7 +125,6 @@ export class ApiClient {
         finally {
             clearTimeout(timer);
         }
-        const json = (await res.json().catch(() => ({})));
         if (res.status === 401 && auth && !retried) {
             const outcome = await this.refreshWithOutcome();
             if (outcome.kind === 'ok')

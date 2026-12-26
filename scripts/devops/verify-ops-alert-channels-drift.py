@@ -149,10 +149,11 @@ GF_CONTACT_POINTS = GF_ALERTING_DIR / "contact-points.yml"
 GF_POLICIES = GF_ALERTING_DIR / "policies.yml"
 INJECTED_GF_RULES = GF_ALERTING_DIR / "alert-rules.yml"
 PROM_ALERT_RULES = ROOT / "infra" / "prometheus" / "alert_rules.yml"
+PROM_NEW_EXTRA = ROOT / "infra" / "monitoring" / "prometheus-round18-probe.yml"
 
-# 有些用例会**新建**文件（注入一份 Grafana 规则），`originals` 的还原覆盖不到它 ⇒
-# 必须单独删掉，否则会污染后续用例（例如让「不重名」那条反向用例撞上上一例残留）。
-EXTRA_CLEANUP = [INJECTED_GF_RULES]
+# 有些用例会**新建**文件（注入一份 Grafana 规则 / 新 prometheus 配置），
+# `originals` 的还原覆盖不到它 ⇒ 必须单独删掉，否则会污染后续用例。
+EXTRA_CLEANUP = [INJECTED_GF_RULES, PROM_NEW_EXTRA]
 
 
 def cleanup_extra() -> None:
@@ -649,6 +650,51 @@ CASES = [
                 "          # 历史错文案：在线 {{ $value | humanizePercentage }} 离线\n"
                 "          # $value 是 (总数-在线数)/总数",
             )],
+        ),
+    ),
+    # ---------- 第18轮 R12b/R12c 与 prometheus 配置自动发现 ----------
+    Case(
+        "prometheus-full 漏抓 jiangyi-gateway（规则仍加载）",
+        True,
+        "job_name: jiangyi-gateway",
+        replace_tokens(
+            PROM_FULL,
+            [(
+                b'  - job_name: jiangyi-gateway\n'
+                b'    metrics_path: /actuator/prometheus\n'
+                b'    static_configs: [{ targets: ["jiangyi-gateway:8083"] }]\n',
+                b"",
+            )],
+        ),
+    ),
+    Case(
+        "prometheus-full 漏抓 minio（MinioDown 规则仍加载）",
+        True,
+        "job_name: minio",
+        replace_tokens(
+            PROM_FULL,
+            [(
+                b'  - job_name: minio\n'
+                b'    metrics_path: /minio/v2/metrics/cluster\n'
+                b'    static_configs: [{ targets: ["minio-proxy:9000"] }]\n',
+                b"",
+            )],
+        ),
+    ),
+    Case(
+        "新增未列入旧硬编码清单的 prometheus-xxx.yml 且漏抓 jiangyi-gateway",
+        True,
+        "prometheus-round18-probe.yml",
+        lambda: write(
+            PROM_NEW_EXTRA,
+            (
+                b"rule_files:\n  - /etc/prometheus/alert_rules.yml\n"
+                b"alerting:\n  alertmanagers:\n    - static_configs:\n"
+                b'        - targets: ["alertmanager:9093"]\n'
+                b"scrape_configs:\n"
+                b'  - job_name: trade-service\n'
+                b'    static_configs: [{ targets: ["trade-service:8080"] }]\n'
+            ),
         ),
     ),
     Case("全部还原后回绿", False, "", lambda: None),

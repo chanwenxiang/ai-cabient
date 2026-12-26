@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.*;
 import com.aicabinet.trade.config.SecurityProperties;
 import com.aicabinet.trade.domain.*;
+import com.aicabinet.trade.support.PagingSupport;
 import com.aicabinet.trade.mapper.*;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.springframework.http.HttpStatus;
@@ -639,7 +640,7 @@ public class CompetitiveGapService {
         SalesReportSummaryDto summary = SalesReportSummaryDto.from(all);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        int from = p * s;
+        int from = PagingSupport.offset(p, s, all.size());
         // 批次3：口径标识+数据时点随包下发（净额对账，与实付口径导出区分）
         Instant asOf = Instant.now();
         String basis = com.aicabinet.common.dto.ReportBasis.NET_PAID_FALLBACK_TOTAL_MINUS_REFUND;
