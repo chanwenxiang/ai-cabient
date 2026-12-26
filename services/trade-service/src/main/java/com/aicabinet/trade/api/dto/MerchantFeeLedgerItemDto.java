@@ -20,4 +20,15 @@ public record MerchantFeeLedgerItemDto(
         /** PENDING=待结清 / SETTLED=已结清 */
         String status,
         Instant settledAt,
-        String remark) {}
+        String remark,
+        /** 费用归属柜机（逐台行才有；商户级聚合行为 null） */
+        String deviceId,
+        /** 柜机名称（纯 ID 回填；查不到回落 deviceId） */
+        String deviceName) {
+    /** 兼容旧构造点：无柜机维度。 */
+    public MerchantFeeLedgerItemDto(Long ledgerId, LocalDate feeDate, String feeType,
+                                    long amountCents, String status, Instant settledAt,
+                                    String remark) {
+        this(ledgerId, feeDate, feeType, amountCents, status, settledAt, remark, null, null);
+    }
+}

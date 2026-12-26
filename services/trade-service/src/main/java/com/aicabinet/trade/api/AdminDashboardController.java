@@ -16,7 +16,6 @@ import com.aicabinet.trade.service.OpsDeviceAdminService;
 import com.aicabinet.trade.service.OpsSessionOrderQueryService;
 import com.aicabinet.trade.support.CacheNames;
 import com.aicabinet.trade.support.SessionKind;
-import com.aicabinet.trade.service.SystemConfigService;
 import com.fasterxml.jackson.annotation.JsonView;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -71,23 +70,26 @@ public class AdminDashboardController {
     }
 
     /**
-     * 大屏/分析：数据口径提示（mock 且配置开启时）。
+     * 大屏/分析：数据口径提示（以 mock/演示数据是否存在为准）。
      *
-     * 🔴 这段文案是**运行期真值标签**，不是测试文案：它标出「屏幕上的数字不是生产口径」，
-     *    由 `ops.demo_data_banner` 开关控制（默认开，mock 关闭时自动为「生产口径」）。
-     *    措辞用运营语言（「演示数据」）而非开发术语（原为「演示/Mock 数据 · 请勿作为生产口径」）；
-     *    **语义不许弱化** —— 删掉它等于让演示数字冒充生产口径。
+     * 🔴 这段文案是**运行期真值标签**，不是测试文案：它标出「屏幕上的数字不是生产口径」。
+     *    第9轮残留修复：口径恒以 mock/演示数据是否存在为准，`ops.demo_data_banner`
+     *    开关**不可关、关了也不生效**（写侧 SystemConfigService.doUpsert 亦拒绝 mock 时关），
+     *    存量已关值/直改 DB 都不得把演示数字标成「生产口径」。仅 mock 关闭时才是生产口径。
+     *    措辞用运营语言（「演示数据」）而非开发术语；**语义不许弱化**。
      */
     @RequiresPermissions(value = {"ops:dashboard:view", "ops:analytics:view"}, logical = RequiresPermissions.Logical.OR)
     @GetMapping("/data-scope")
     public ApiResponse<DataScopeDto> dataScope(HttpServletRequest request) {
-        boolean mock = support.securityProperties().mockEnabled();
-        boolean banner = support.systemConfigService().getBoolean(SystemConfigService.OPS_DEMO_DATA_BANNER, true);
-        boolean demo = mock && banner;
-        return ApiResponse.ok(new DataScopeDto(
-                demo,
-                mock,
-                demo ? "演示数据 · 非生产口径" : "生产口径"));
+        return ApiResponse.ok(dataScopeOf(support.securityProperties().mockEnabled()));
+    }
+
+    /** 口径判定单源（可测）：演示数据存在 ⇒ 恒演示标签，与横幅开关取值无关。 */
+    static DataScopeDto dataScopeOf(boolean mockEnabled) {
+        return new DataScopeDto(
+                mockEnabled,
+                mockEnabled,
+                mockEnabled ? "演示数据 · 非生产口径" : "生产口径");
     }
 
     @RequiresPermissions("ops:dashboard:view")

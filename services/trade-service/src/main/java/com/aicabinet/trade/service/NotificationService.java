@@ -81,6 +81,10 @@ public class NotificationService {
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final NotificationService self;
 
+    /** 批次2 收件人姓名回填（可选注入，不改构造器签名打挂测试桩）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.support.DisplayEnrichmentService displayEnrichmentService;
+
     public NotificationService(NotificationTemplateMapper templateRepository,
                                NotificationLogMapper logRepository,
                                ConsumerNotifyPrefService notifyPrefService,
@@ -583,7 +587,7 @@ public class NotificationService {
 
     @Transactional(readOnly = true)
     public List<NotificationDto> adminRecent(int limit) {
-        return logRepository.findRecent(limit).stream().map(this::toDto).toList();
+        return enrichRecipients(logRepository.findRecent(limit));
     }
 
     @Transactional(readOnly = true)
@@ -591,7 +595,7 @@ public class NotificationService {
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
         Page<NotificationLog> result = logRepository.searchRecent(p, s);
-        return new PageResult<>(result.getRecords().stream().map(this::toDto).toList(), p, s, result.getTotal());
+        return new PageResult<>(enrichRecipients(result.getRecords()), p, s, result.getTotal());
     }
 
     /** 运营手动发站内信（不依赖模板）。 */
@@ -777,8 +781,36 @@ public class NotificationService {
                 n.getBizId(),
                 n.getReadAt() != null,
                 n.getReadAt(),
-                n.getCreatedAt()
+                n.getCreatedAt(),
+                n.getUserId(),
+                n.getMerchantId(),
+                null
         );
+    }
+
+    /** 批次2 消息收件人已读：运营列表批量回填收件人姓名（消费者姓名/商户名），
+     *  read/readAt 已在 DTO 内，运营可直接看谁已读谁未读。 */
+    private List<NotificationDto> enrichRecipients(List<NotificationLog> rows) {
+        if (rows == null || rows.isEmpty() || displayEnrichmentService == null) {
+            return rows == null ? List.of() : rows.stream().map(this::toDto).toList();
+        }
+        var users = displayEnrichmentService.users(
+                rows.stream().map(NotificationLog::getUserId).toList());
+        var merchants = displayEnrichmentService.merchantNames(
+                rows.stream().map(NotificationLog::getMerchantId).toList());
+        return rows.stream().map(n -> {
+            String name = null;
+            if (n.getUserId() != null && users.get(n.getUserId()) != null) {
+                name = users.get(n.getUserId()).userName();
+            } else if (n.getMerchantId() != null) {
+                name = merchants.get(n.getMerchantId());
+            }
+            NotificationDto base = toDto(n);
+            return new NotificationDto(base.id(), base.title(), base.body(),
+                    base.templateCode(), base.channel(), base.audience(), base.bizType(),
+                    base.bizId(), base.read(), base.readAt(), base.createdAt(),
+                    base.recipientUserId(), base.recipientMerchantId(), name);
+        }).toList();
     }
 
     private static String render(String template, Map<String, String> params) {

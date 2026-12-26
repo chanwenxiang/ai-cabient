@@ -76,6 +76,21 @@ class WarehouseStocktakeServiceTest {
         lenient().when(approvalWorkflowService.startRequiredNewTx(
                 eq(WarehouseStocktakeService.BIZ_STOCKTAKE_DIFF), eq("1"), any(), any(), any()))
                 .thenReturn(true);
+        // 第10轮批次3：差异审批金额走批次实际成本解析（warehouseService 被 mock），
+        // 这里按 SKU 采购价×数量对齐默认成本口径，大额用例覆盖 selectBatchIds 后自动联动。
+        lenient().when(warehouseService.resolveBatchCostCents(
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyInt()))
+                .thenAnswer(a -> {
+                    String skuId = a.getArgument(1);
+                    int qty = a.getArgument(3);
+                    List<SkuCatalog> skus = skuCatalogRepository.selectBatchIds(List.of(skuId));
+                    SkuCatalog s = skus == null || skus.isEmpty() ? null : skus.get(0);
+                    Integer unit = s == null ? null : s.unitCostPerPieceCents();
+                    return unit == null ? null : (long) unit * qty;
+                });
     }
 
     @Test
@@ -222,7 +237,7 @@ class WarehouseStocktakeServiceTest {
 
         verify(warehouseService).adjustStocktake(new WarehouseService.StocktakeAdjustCommand(
                 "WH-001", new WarehouseService.LotSpec("SKU-A", "B1", null, null),
-                7, 5L, 1L, 1L, line.getDiffReason()));
+                7, 5L, 1L, 1L, line.getDiffReason(), line.getBookQty()));
         assertEquals("ADJUSTED", line.getStatus());
         assertEquals("ADJUSTED", st.getStatus());
         assertEquals(0, dto.diffLineCount());

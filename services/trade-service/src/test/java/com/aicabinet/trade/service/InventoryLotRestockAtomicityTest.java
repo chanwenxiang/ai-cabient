@@ -90,7 +90,7 @@ class InventoryLotRestockAtomicityTest {
 
         service.addRestock(DEV, SKU, command(5));
 
-        verify(lotRepository).increaseQuantityAtomic(LOT_ID, 5);
+        verify(lotRepository).increaseQuantityAndCostAtomic(LOT_ID, 5, null);
         verify(lotRepository).updateStatusAndSlotById(LOT_ID, "ON_SALE", null);
         verify(lotRepository, never()).save(any());
     }
@@ -106,7 +106,9 @@ class InventoryLotRestockAtomicityTest {
         ArgumentCaptor<DeviceSkuLot> captor = ArgumentCaptor.forClass(DeviceSkuLot.class);
         verify(lotRepository).save(captor.capture());
         assertEquals(5, captor.getValue().getQuantity(), "新建批次 quantity 必须随 INSERT 一次写入");
-        verify(lotRepository, never()).increaseQuantityAtomic(anyString(), org.mockito.ArgumentMatchers.anyInt());
+        verify(lotRepository, never()).increaseQuantityAndCostAtomic(
+                anyString(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.nullable(Long.class));
     }
 
     /** 原子累加的入参必须是本次补货量，不是内存里的旧值 + 增量（那正是绝对覆盖的形态）。 */
@@ -117,8 +119,8 @@ class InventoryLotRestockAtomicityTest {
 
         service.addRestock(DEV, SKU, command(7));
 
-        verify(lotRepository).increaseQuantityAtomic(LOT_ID, 7);
-        verify(lotRepository, never()).increaseQuantityAtomic(LOT_ID, 17);
+        verify(lotRepository).increaseQuantityAndCostAtomic(LOT_ID, 7, null);
+        verify(lotRepository, never()).increaseQuantityAndCostAtomic(LOT_ID, 17, null);
     }
 
     /** S-07：盘盈按快照价入库时，RESTOCK 流水必须携带 cost_cents；普通补货保持 NULL。 */

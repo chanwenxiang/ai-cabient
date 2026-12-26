@@ -24,6 +24,10 @@ public class MerchantFeeLedgerService {
     private final AdminAuditService auditService;
     private final MerchantScopeService merchantScopeService;
 
+    /** 批次2 费用柜名/商户名回填（可选注入，不改构造器签名）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.support.DisplayEnrichmentService displayEnrichmentService;
+
     public MerchantFeeLedgerService(MerchantFeeLedgerMapper feeLedgerMapper,
                                    MerchantDailyIncomeNotifyScheduler dailyIncomeScheduler,
                                    AdminAuditService auditService,
@@ -59,7 +63,26 @@ public class MerchantFeeLedgerService {
             }
             wrapper.in(MerchantFeeLedger::getMerchantId, allowed);
         }
-        return feeLedgerMapper.selectList(wrapper);
+        List<MerchantFeeLedger> rows = feeLedgerMapper.selectList(wrapper);
+        enrichNames(rows);
+        return rows;
+    }
+
+    /** 批次2 纯 ID 回填：费用台账补柜名/商户名，运营列表不再只见编号。 */
+    private void enrichNames(List<MerchantFeeLedger> rows) {
+        if (rows == null || rows.isEmpty() || displayEnrichmentService == null) {
+            return;
+        }
+        var devices = displayEnrichmentService.devices(
+                rows.stream().map(MerchantFeeLedger::getDeviceId).toList());
+        var merchants = displayEnrichmentService.merchantNames(
+                rows.stream().map(MerchantFeeLedger::getMerchantId).toList());
+        for (MerchantFeeLedger row : rows) {
+            if (row.getDeviceId() != null && devices.get(row.getDeviceId()) != null) {
+                row.setDeviceName(devices.get(row.getDeviceId()).deviceName());
+            }
+            row.setMerchantName(merchants.get(row.getMerchantId()));
+        }
     }
 
     /**
@@ -75,6 +98,7 @@ public class MerchantFeeLedgerService {
      */
     @Transactional
     public MerchantFeeLedger settle(Long operatorId, Long ledgerId, String remark) {
+        // CONCURRENCY: 条件 UPDATE WHERE ledger_id=? AND status=PENDING 占位（updated<=0 幂等重读/409）；仅真正翻转行落审计与解锁联动
         MerchantFeeLedger row = feeLedgerMapper.selectById(ledgerId);
         if (row == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "台账记录不存在");
@@ -114,5 +138,54 @@ public class MerchantFeeLedgerService {
                 "merchant=" + settled.getMerchantId() + ",feeType=" + settled.getFeeType()
                         + ",amountCents=" + settled.getAmountCents() + ",remark=" + (remark == null ? "" : remark));
         return settled;
+    }
+
+    /**
+     * 批次2 费用撤销（作废）：仅 PENDING 可撤销，理由必填。
+     * SETTLED 是已收款凭证不可撤销（误收走调账）；撤销后未结清累计可能归零，
+     * 触发与结清相同的欠费解锁联动。CAS 占位防与 settle 并发双写。
+     */
+    @Transactional
+    public MerchantFeeLedger voidLedger(Long operatorId, Long ledgerId, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "撤销理由不能为空");
+        }
+        MerchantFeeLedger row = feeLedgerMapper.selectById(ledgerId);
+        if (row == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "台账记录不存在");
+        }
+        merchantScopeService.requireMerchantAccess(operatorId, row.getMerchantId());
+        if ("VOIDED".equals(row.getStatus())) {
+            return row;
+        }
+        if ("SETTLED".equals(row.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "已结清费用不可撤销（已收款凭证），如需更正请走商户调账");
+        }
+        MerchantFeeLedger patch = new MerchantFeeLedger();
+        patch.setStatus("VOIDED");
+        patch.setRemark(reason.trim());
+        int updated = feeLedgerMapper.update(patch, Wrappers.<MerchantFeeLedger>lambdaQuery()
+                .eq(MerchantFeeLedger::getLedgerId, ledgerId)
+                .eq(MerchantFeeLedger::getStatus, "PENDING"));
+        if (updated <= 0) {
+            MerchantFeeLedger latest = feeLedgerMapper.selectById(ledgerId);
+            if (latest != null && "VOIDED".equals(latest.getStatus())) {
+                return latest;
+            }
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "台账状态已变更，请刷新后重试");
+        }
+        MerchantFeeLedger voided = feeLedgerMapper.selectById(ledgerId);
+        if (voided == null) {
+            voided = row;
+            voided.setStatus("VOIDED");
+        }
+        dailyIncomeScheduler.unlockFeeOverdueIfCleared(voided.getMerchantId());
+        auditService.appendLog(operatorId, "MERCHANT_FEE_LEDGER_VOID", "MERCHANT_FEE_LEDGER",
+                String.valueOf(ledgerId),
+                "merchant=" + voided.getMerchantId() + ",feeType=" + voided.getFeeType()
+                        + ",amountCents=" + voided.getAmountCents() + ",reason=" + reason.trim());
+        enrichNames(List.of(voided));
+        return voided;
     }
 }

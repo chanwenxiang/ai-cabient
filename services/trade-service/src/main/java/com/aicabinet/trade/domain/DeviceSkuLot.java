@@ -28,6 +28,9 @@ public class DeviceSkuLot {
 
     private int quantity;
 
+    /** V644：该批次剩余库存成本（整数分）；null=未知，禁止按 0 估值。 */
+    private Long costRemainingCents;
+
     private String slotId;
 
     private String status = "ON_SALE";

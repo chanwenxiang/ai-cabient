@@ -38,23 +38,55 @@ public class FootfallAnalyticsService {
     private final CabinetOrderMapper orderRepository;
     private final CabinetOrderLineMapper orderLineRepository;
     private final DeviceInfoMapper deviceRepository;
+    private final MerchantScopeService merchantScopeService;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public FootfallAnalyticsService(ShoppingSessionMapper sessionRepository,
                                     CabinetOrderMapper orderRepository,
                                     CabinetOrderLineMapper orderLineRepository,
-                                    DeviceInfoMapper deviceRepository) {
+                                    DeviceInfoMapper deviceRepository,
+                                    MerchantScopeService merchantScopeService) {
         this.sessionRepository = sessionRepository;
         this.orderRepository = orderRepository;
         this.orderLineRepository = orderLineRepository;
         this.deviceRepository = deviceRepository;
+        this.merchantScopeService = merchantScopeService;
+    }
+
+    /** 测试构造：无范围服务时按全平台（生产走五参构造）。 */
+    FootfallAnalyticsService(ShoppingSessionMapper sessionRepository,
+                             CabinetOrderMapper orderRepository,
+                             CabinetOrderLineMapper orderLineRepository,
+                             DeviceInfoMapper deviceRepository) {
+        this(sessionRepository, orderRepository, orderLineRepository, deviceRepository, null);
     }
 
     @Transactional(readOnly = true)
     public FootfallAnalyticsDto analytics(int days, int deviceLimit, int skuLimit) {
+        return analytics(null, days, deviceLimit, skuLimit);
+    }
+
+    /**
+     * 第15轮：带操作人范围——此前客流分析恒全平台，域受限账号能看到别家柜机
+     * 排行/营收/商品热区。订单与柜机清单按范围过滤，开门数按范围柜机求和，
+     * SKU 热区走已有的按设备范围查询。
+     */
+    @Transactional(readOnly = true)
+    public FootfallAnalyticsDto analytics(Long operatorId, int days, int deviceLimit, int skuLimit) {
         int d = Math.max(1, Math.min(days, 90));
         Instant since = Instant.now().minusSeconds(d * 86400L);
+        java.util.Set<String> scopedDevices = operatorId == null || merchantScopeService == null
+                ? null : merchantScopeService.allowedDeviceIds(operatorId);
         List<CabinetOrder> paidOrders = orderRepository.findByStatusAndCreatedAtAfter("PAID", since);
-        long opens = sessionRepository.countByCreatedAtAfter(since);
+        if (scopedDevices != null) {
+            paidOrders = paidOrders.stream()
+                    .filter(o -> scopedDevices.contains(o.getDeviceId()))
+                    .toList();
+        }
+        long opens = scopedDevices == null
+                ? sessionRepository.countByCreatedAtAfter(since)
+                : scopedDevices.isEmpty() ? 0
+                : sessionRepository.countByDeviceIdInAndCreatedAtAfter(scopedDevices, since);
         long orders = paidOrders.size();
         long revenue = paidOrders.stream().mapToLong(CabinetOrder::getTotalAmountCents).sum();
         long repeatBuyers = countRepeatBuyers(paidOrders);
@@ -62,6 +94,11 @@ public class FootfallAnalyticsService {
         // R20 P2-17：柜机清单只取一次（原来 overview 取一次、下面循环又取一次），
         // 每台柜机的开门数改成一条 group-by 取回——原实现是「柜机数」次 count 查询。
         List<DeviceInfo> allDevices = deviceRepository.findAllOrderByDeviceIdAsc();
+        if (scopedDevices != null) {
+            allDevices = allDevices.stream()
+                    .filter(dev -> scopedDevices.contains(dev.getDeviceId()))
+                    .toList();
+        }
 
         FootfallOverviewDto overview = new FootfallOverviewDto(
                 opens, orders, revenue,
@@ -99,7 +136,7 @@ public class FootfallAnalyticsService {
         }
 
         List<HourlyHeatDto> hourly = bucketByHour(paidOrders);
-        List<SkuHeatDto> skus = skuHeat(since, skuLimit);
+        List<SkuHeatDto> skus = skuHeat(since, skuLimit, scopedDevices);
         return new FootfallAnalyticsDto(overview, devices, hourly, skus);
     }
 
@@ -148,10 +185,15 @@ public class FootfallAnalyticsService {
         return out;
     }
 
-    private List<SkuHeatDto> skuHeat(Instant since, int limit) {
+    private List<SkuHeatDto> skuHeat(Instant since, int limit,
+                                     java.util.Set<String> scopedDevices) {
         int lim = Math.max(1, Math.min(limit, 100));
         List<SkuHeatDto> out = new ArrayList<>();
-        for (Object[] row : orderLineRepository.skuBreakdownSince(since)) {
+        List<Object[]> rows = scopedDevices == null
+                ? orderLineRepository.skuBreakdownSince(since)
+                : scopedDevices.isEmpty() ? List.of()
+                : orderLineRepository.skuBreakdownByDevicesSince(scopedDevices, since);
+        for (Object[] row : rows) {
             out.add(new SkuHeatDto(
                     (String) row[0],
                     (String) row[1],

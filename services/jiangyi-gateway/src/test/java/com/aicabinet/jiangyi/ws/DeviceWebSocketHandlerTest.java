@@ -466,7 +466,8 @@ class DeviceWebSocketHandlerTest {
                 "{\"msgType\":\"heartBeat\",\"msgContent\":\"PING\"}"));
 
         verify(session).close(org.springframework.web.socket.CloseStatus.POLICY_VIOLATION);
-        verify(tradeInternalClient).wsOffline(DEVICE_ID);
+        // 第16轮 presence 异步串行上报：等待其落地再断言次数
+        verify(tradeInternalClient, timeout(1000)).wsOffline(DEVICE_ID);
         verify(tradeInternalClient, org.mockito.Mockito.times(1)).wsOnline(DEVICE_ID);
         verify(session, never()).sendMessage(any());
         assertFalse(handler.isOnline(IDENTIFIER));
@@ -483,7 +484,7 @@ class DeviceWebSocketHandlerTest {
         assertFalse(handler.sendOpenDoor(IDENTIFIER, "SESS-REVOKED"));
 
         verify(session).close(org.springframework.web.socket.CloseStatus.POLICY_VIOLATION);
-        verify(tradeInternalClient).wsOffline(DEVICE_ID);
+        verify(tradeInternalClient, timeout(1000)).wsOffline(DEVICE_ID);
         verify(session, never()).sendMessage(any());
         assertFalse(handler.isOnline(IDENTIFIER));
     }
@@ -500,7 +501,7 @@ class DeviceWebSocketHandlerTest {
         assertFalse(handler.sendOpenDoor(IDENTIFIER, "SESS-UNBOUND"));
 
         verify(session).close(org.springframework.web.socket.CloseStatus.POLICY_VIOLATION);
-        verify(tradeInternalClient).wsOffline(DEVICE_ID);
+        verify(tradeInternalClient, timeout(1000)).wsOffline(DEVICE_ID);
         verify(session, never()).sendMessage(any());
     }
 
@@ -516,7 +517,7 @@ class DeviceWebSocketHandlerTest {
         assertFalse(handler.sendOpenDoor(IDENTIFIER, "SESS-DOWN"));
 
         verify(session).close(org.springframework.web.socket.CloseStatus.POLICY_VIOLATION);
-        verify(tradeInternalClient).wsOffline(DEVICE_ID);
+        verify(tradeInternalClient, timeout(1000)).wsOffline(DEVICE_ID);
         verify(session, never()).sendMessage(any());
         assertFalse(handler.isOnline(IDENTIFIER));
     }
@@ -597,7 +598,7 @@ class DeviceWebSocketHandlerTest {
                     "{\"msgType\":\"heartBeat\",\"msgContent\":\"PING\"}"));
             handler.afterConnectionClosed(session, org.springframework.web.socket.CloseStatus.NORMAL);
 
-            verify(tradeInternalClient).wsOffline(DEVICE_ID);
+            verify(tradeInternalClient, timeout(1000)).wsOffline(DEVICE_ID);
             verify(tradeInternalClient, never()).wsOffline(validToken);
             assertTrue(appender.list.stream().noneMatch(e -> e.getFormattedMessage().contains(validToken)));
         } finally {

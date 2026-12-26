@@ -99,7 +99,7 @@ class OpsCsvExportServiceTest {
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.aicabinet.trade.domain.UserBlacklist> page =
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, OpsCsvExportService.EXPORT_MAX_ROWS);
         page.setRecords(List.of());
-        when(blacklistRepository.searchPage(0, OpsCsvExportService.EXPORT_MAX_ROWS)).thenReturn(page);    
+        when(blacklistRepository.searchPage(0, OpsCsvExportService.EXPORT_QUERY_LIMIT)).thenReturn(page);
 
         assertTrue(service.exportBlacklistCsv(OPERATOR).length > 0);
         verify(permissionService).requirePermission(OPERATOR, "ops:risk:export");

@@ -37,7 +37,7 @@
       "constraint": "chk_balance_refund_request_status",
       "chain": "fund",
       "batch": 2,
-      "migration": "V465__status_check_batch2_fund.sql"
+      "migration": "V643__batch2_withdraw_void_statuses.sql"
     },
     {
       "table": "merchant_withdraw_request",
@@ -64,7 +64,7 @@
       "constraint": "chk_merchant_settlement_bill_status",
       "chain": "fund",
       "batch": 2,
-      "migration": "V465__status_check_batch2_fund.sql"
+      "migration": "V643__batch2_withdraw_void_statuses.sql"
     },
     {
       "table": "supplier_payable",
@@ -190,7 +190,7 @@
       "constraint": "chk_user_feedback_status",
       "chain": "dispute",
       "batch": 4,
-      "migration": "V467__status_check_batch4_dispute.sql"
+      "migration": "V643__batch2_withdraw_void_statuses.sql"
     },
     {
       "table": "payment_reconciliation",
@@ -262,7 +262,7 @@
       "constraint": "chk_announcement_status",
       "chain": "content",
       "batch": 8,
-      "migration": "V471__status_check_batch8_content.sql"
+      "migration": "V643__batch2_withdraw_void_statuses.sql"
     },
     {
       "table": "sys_dict_data",
@@ -451,7 +451,7 @@
       "constraint": "chk_user_coupon_status",
       "chain": "order",
       "batch": 13,
-      "migration": "V634__user_coupon_status_frozen_parity.sql"
+      "migration": "V643__batch2_withdraw_void_statuses.sql"
     },
     {
       "table": "ota_release",
@@ -523,7 +523,7 @@
       "constraint": "chk_invoice_request_status",
       "chain": "ops",
       "batch": 16,
-      "migration": "V479__status_check_batch16_misc_final.sql"
+      "migration": "V643__batch2_withdraw_void_statuses.sql"
     },
     {
       "table": "external_import_batch",
@@ -541,7 +541,7 @@
       "constraint": "chk_device_rental_deposit_status",
       "chain": "device",
       "batch": 16,
-      "migration": "V479__status_check_batch16_misc_final.sql"
+      "migration": "V643__batch2_withdraw_void_statuses.sql"
     },
     {
       "table": "device_mqtt_credential",

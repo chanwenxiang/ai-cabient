@@ -95,6 +95,14 @@
           <span class="result-title">{{ hit.title }}</span>
           <span class="result-meta">{{ hit.meta }}</span>
         </button>
+        <!-- 记录搜索在途且暂无任何结果时不能留白：运营分不清「还在搜」与「没结果」 -->
+        <div
+          v-if="keyword && recordSearching && !results.length && !recordResults.length"
+          class="hint"
+          role="status"
+        >
+          正在搜索记录…
+        </div>
         <div v-if="keyword && recordSearchFailed" class="hint" role="status">
           部分记录搜索失败，结果可能不全，请稍后重试或到对应页面查询。
         </div>

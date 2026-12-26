@@ -3,7 +3,6 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.InventoryAdjustmentDto;
 import com.aicabinet.trade.domain.DeviceSkuInventory;
 import com.aicabinet.trade.domain.DeviceSkuInventoryId;
-import com.aicabinet.common.constants.WriteOffReasonCategory;
 import com.aicabinet.trade.domain.InventoryAdjustment;
 import com.aicabinet.trade.domain.InventoryWriteOff;
 import com.aicabinet.trade.domain.SkuCatalog;
@@ -15,6 +14,7 @@ import com.aicabinet.trade.support.ScheduleZones;
 import com.aicabinet.trade.util.BizIds;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,70 +29,60 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 库存调整单（2026-12-23 盘盈混合模式 + V600 盘亏分级审批）。
+ * 库存调整单（盘盈 V589 / 盘亏分级审批 V600 / 阈值放宽与仓库报损同表 V637；
+ * 第10轮批次1补齐此前只有调用方/领域/测试、服务层缺失的签名与实现）。
  *
- * <p>盘盈：先落 {@link InventoryAdjustment} 调整单并发起审批（bizType=INVENTORY_ADJUSTMENT，
- * maker-checker，禁止提交人自审）；审批通过后才生成盘盈凭据批次并入可售库存。
- * 例外（V637 小额免审）：总成本 ≤¥200 且同提交人当日已批盘盈累计加本次 ≤¥500、
- * 且每行单位成本已知时，免审自审留痕（approver=submitter + 审计）即时入账；
- * 成本未知/超限仍走审批，防零成本与拆单绕过。</p>
+ * <p>盘盈：小额（总成本≤¥200 且同提交人当日累计≤¥500、成本已知）免审自审留痕即时入账，
+ * 其余落调整单审批；入账效期只用实物实际生产/到期日期，未知/已过期/临近禁售线入
+ * BLOCKED 待核，禁止审批日+保质期伪造新鲜效期。</p>
  *
- * <p>盘亏/负向调整（V600 用户拍板）：责任方必填（可填 UNDETERMINED 待认定，落账后进待认定
- * 异常卡计时）；单笔报损成本 &gt; {@link #LOSS_SINGLE_APPROVAL_THRESHOLD_CENTS} 分，或同操作人
- * 单日累计（已落账 inventory_write_off + 待审批盘亏单）加本次 &gt;
- * {@link #LOSS_DAILY_APPROVAL_THRESHOLD_CENTS} 分时，先落盘亏调整单走审批
- * （bizType=INVENTORY_LOSS_ADJUSTMENT，maker-checker），审批通过才扣库存并写报损台账；
- * 阈值内即时落账。成本口径：SKU 单位成本 {@code unitCostPerPieceCents()} × 盘亏数量
- * （批次无成本字段）；无采购成本时以售价 priceCents 估算兜底，防零成本绕过阈值，
- * 快照写入调整单 cost_cents 并在审计中注明。</p>
+ * <p>盘亏/报损：责任方必填（可 UNDETERMINED 待认定并落异常卡）；按原因分级阈值
+ * （放宽档单笔¥500/单日¥2000：盘亏/破损/带批次证据过期；严档¥200/¥500：
+ * THEFT/OTHER/无批次证据过期）超限先落单审批、批准后才扣库存并写报损台账，
+ * 阈值内即时落账。金额一律整数分。</p>
  */
 @Service
 public class InventoryAdjustmentService {
 
     public static final String BIZ_TYPE = "INVENTORY_ADJUSTMENT";
-    /** V600 盘亏审批类型（定义/节点由迁移种子，maker-checker 禁自审）。 */
     public static final String LOSS_BIZ_TYPE = "INVENTORY_LOSS_ADJUSTMENT";
-    /**
-     * 放宽档单笔报损成本阈值（分）：50000 分 = ¥500，超过必须审批，等于不触发。
-     * 适用：盘亏 SHRINKAGE、破损 DAMAGED、过期 EXPIRED 且带批次证据（batchNo）。
-     * 配置 inventory.loss.single_threshold_cents 可调（V637 种子）。
-     */
-    public static final long LOSS_SINGLE_APPROVAL_THRESHOLD_CENTS = 50_000L;
-    /** 放宽档同操作人单日累计阈值（分）：200000 分 = ¥2000。配置 inventory.loss.daily_threshold_cents。 */
-    public static final long LOSS_DAILY_APPROVAL_THRESHOLD_CENTS = 200_000L;
-    /**
-     * 严档单笔阈值（分）：20000 分 = ¥200。适用：THEFT/LOST/OTHER/未知原因、
-     * 以及无批次证据的 EXPIRED（无证据不放宽）。配置 inventory.loss.strict_single_threshold_cents。
-     */
-    public static final long LOSS_STRICT_SINGLE_APPROVAL_THRESHOLD_CENTS = 20_000L;
-    /** 严档单日累计阈值（分）：50000 分 = ¥500。配置 inventory.loss.strict_daily_threshold_cents。 */
-    public static final long LOSS_STRICT_DAILY_APPROVAL_THRESHOLD_CENTS = 50_000L;
-    /** 盘盈小额免审单笔成本上限（分）：20000 分 = ¥200。配置 inventory.gain.auto_approve_max_cents。 */
-    public static final long GAIN_AUTO_APPROVE_MAX_CENTS = 20_000L;
-    /** 盘盈免审单日累计上限（分，防拆单）：50000 分 = ¥500。配置 inventory.gain.auto_approve_daily_max_cents。 */
-    public static final long GAIN_AUTO_APPROVE_DAILY_MAX_CENTS = 50_000L;
-    public static final String KEY_LOSS_SINGLE_THRESHOLD_CENTS = "inventory.loss.single_threshold_cents";
-    public static final String KEY_LOSS_DAILY_THRESHOLD_CENTS = "inventory.loss.daily_threshold_cents";
+    public static final String STATUS_PENDING = "PENDING";
+    public static final String STATUS_APPROVED = "APPROVED";
+    public static final String STATUS_REJECTED = "REJECTED";
+    public static final String STATUS_CANCELLED = "CANCELLED";
+    public static final String SOURCE_MERCHANT_STOCKTAKE = "MERCHANT_STOCKTAKE";
+    public static final String SOURCE_OPS_STOCKTAKE = "OPS_STOCKTAKE";
+    public static final String SOURCE_ADMIN_INVENTORY = "ADMIN_INVENTORY";
+    public static final String SOURCE_DEVICE_WRITE_OFF = "DEVICE_WRITE_OFF";
+    public static final String SOURCE_WAREHOUSE_WRITE_OFF = "WAREHOUSE_WRITE_OFF";
+
+    public static final String PARTY_MERCHANT = "MERCHANT";
+    public static final String PARTY_SUPPLIER = "SUPPLIER";
+    public static final String PARTY_LOGISTICS = "LOGISTICS";
+    public static final String PARTY_NONE = "NONE";
+    public static final String PARTY_UNDETERMINED = "UNDETERMINED";
+    private static final Set<String> RESPONSIBLE_PARTIES = Set.of(
+            PARTY_MERCHANT, PARTY_SUPPLIER, PARTY_LOGISTICS, PARTY_NONE, PARTY_UNDETERMINED);
+
+    // V637 阈值配置键（与 SystemConfigService.INVENTORY_* 同值单源）与默认值（分）。
+    public static final String KEY_LOSS_SINGLE_THRESHOLD_CENTS =
+            "inventory.loss.single_threshold_cents";
+    public static final String KEY_LOSS_DAILY_THRESHOLD_CENTS =
+            "inventory.loss.daily_threshold_cents";
     public static final String KEY_LOSS_STRICT_SINGLE_THRESHOLD_CENTS =
             "inventory.loss.strict_single_threshold_cents";
     public static final String KEY_LOSS_STRICT_DAILY_THRESHOLD_CENTS =
             "inventory.loss.strict_daily_threshold_cents";
-    public static final String KEY_GAIN_AUTO_APPROVE_MAX_CENTS = "inventory.gain.auto_approve_max_cents";
+    public static final String KEY_GAIN_AUTO_APPROVE_MAX_CENTS =
+            "inventory.gain.auto_approve_max_cents";
     public static final String KEY_GAIN_AUTO_APPROVE_DAILY_MAX_CENTS =
             "inventory.gain.auto_approve_daily_max_cents";
-    /** 仓库侧报损待审批单来源（与设备侧同表同审批类型 INVENTORY_LOSS_ADJUSTMENT）。 */
-    public static final String SOURCE_WAREHOUSE_WRITE_OFF = "WAREHOUSE_WRITE_OFF";
-    public static final String SOURCE_DEVICE_WRITE_OFF = "DEVICE_WRITE_OFF";
-    /** 责任方待认定（现有 V311 口径）：落账后进待认定异常卡，认定后走索赔台账。 */
-    public static final String PARTY_UNDETERMINED = "UNDETERMINED";
-    private static final Set<String> RESPONSIBLE_PARTIES = Set.of(
-            "MERCHANT", "SUPPLIER", "LOGISTICS", "NONE", PARTY_UNDETERMINED);
-    public static final String STATUS_PENDING = "PENDING";
-    public static final String STATUS_APPROVED = "APPROVED";
-    public static final String STATUS_REJECTED = "REJECTED";
-    public static final String SOURCE_MERCHANT_STOCKTAKE = "MERCHANT_STOCKTAKE";
-    public static final String SOURCE_OPS_STOCKTAKE = "OPS_STOCKTAKE";
-    public static final String SOURCE_ADMIN_INVENTORY = "ADMIN_INVENTORY";
+    static final long LOSS_SINGLE_THRESHOLD_CENTS = 50_000L;
+    static final long LOSS_DAILY_THRESHOLD_CENTS = 200_000L;
+    static final long LOSS_STRICT_SINGLE_THRESHOLD_CENTS = 20_000L;
+    static final long LOSS_STRICT_DAILY_THRESHOLD_CENTS = 50_000L;
+    static final long GAIN_AUTO_APPROVE_MAX_CENTS = 20_000L;
+    static final long GAIN_AUTO_APPROVE_DAILY_MAX_CENTS = 50_000L;
 
     private static final Logger log = LoggerFactory.getLogger(InventoryAdjustmentService.class);
 
@@ -107,6 +97,21 @@ public class InventoryAdjustmentService {
     private final OpsExceptionService opsExceptionService;
     private final DistributedLockService distributedLockService;
 
+    /** 仓库报损审批通过后扣仓存；setter 注入避免与 WarehouseService 构造循环。 */
+    private volatile WarehouseService warehouseService;
+    private volatile SystemConfigService systemConfigService;
+
+    @Autowired(required = false)
+    public void setWarehouseService(WarehouseService warehouseService) {
+        this.warehouseService = warehouseService;
+    }
+
+    @Autowired(required = false)
+    public void setSystemConfigService(SystemConfigService systemConfigService) {
+        this.systemConfigService = systemConfigService;
+    }
+
+    @Autowired
     public InventoryAdjustmentService(InventoryAdjustmentMapper adjustmentRepository,
                                       InventoryLotService inventoryLotService,
                                       ApprovalWorkflowService approvalWorkflowService,
@@ -129,37 +134,31 @@ public class InventoryAdjustmentService {
         this.distributedLockService = distributedLockService;
     }
 
-    /** 阈值配置（可选注入：未接线时回落代码默认阈值，不放大免审面）。 */
-    private volatile SystemConfigService systemConfigService;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setSystemConfigService(SystemConfigService systemConfigService) {
-        this.systemConfigService = systemConfigService;
+    /** 兼容旧构造（存量单测/调用方）；盘亏落账台账与日累计锁在该形态下不可用。 */
+    public InventoryAdjustmentService(InventoryAdjustmentMapper adjustmentRepository,
+                                      InventoryLotService inventoryLotService,
+                                      ApprovalWorkflowService approvalWorkflowService,
+                                      AdminAuditService auditService,
+                                      SkuCatalogMapper skuCatalogRepository,
+                                      MerchantScopeService merchantScopeService,
+                                      DeviceSkuInventoryMapper inventoryRepository) {
+        this(adjustmentRepository, inventoryLotService, approvalWorkflowService, auditService,
+                skuCatalogRepository, merchantScopeService, inventoryRepository, null, null, null);
     }
 
-    /** 仓库侧报损审批落账用（可选+懒注入防循环依赖；未接线时仓库单批准 fail-closed）。 */
-    private volatile WarehouseService warehouseService;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setWarehouseService(
-            @org.springframework.context.annotation.Lazy WarehouseService warehouseService) {
-        this.warehouseService = warehouseService;
-    }
-
-    /** 配置阈值（分）：缺失/非正回落默认值。 */
-    long configThresholdCents(String key, long fallbackCents) {
-        SystemConfigService config = systemConfigService;
-        if (config == null) {
-            return fallbackCents;
+    /** 责任方校验并归一（大写）：盘亏/报损必填，可填 UNDETERMINED 待认定，缺失/非法 400。 */
+    public static String requireResponsibleParty(String responsibleParty) {
+        String party = responsibleParty == null ? "" : responsibleParty.trim().toUpperCase();
+        if (!RESPONSIBLE_PARTIES.contains(party)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "责任方必填且须为 MERCHANT/SUPPLIER/LOGISTICS/NONE/UNDETERMINED（待认定）");
         }
-        int value = config.getInt(key, (int) Math.min(fallbackCents, Integer.MAX_VALUE));
-        return value > 0 ? value : fallbackCents;
+        return party;
     }
 
     /**
-     * 单行盘盈申请：countedQuantity=实盘/目标数，expectedQuantity 可空（非空时锁内必须与当前可售一致）。
-     * productionDate/expiryDate=C9 盘盈实物实际生产/到期日（盘点现场录入）；
-     * 未录入到期日时审批通过只入 BLOCKED 待核批次，核实后放行，禁止伪造新鲜效期。
+     * 单行盘盈申请：countedQuantity=实盘/目标数，expectedQuantity 可空（非空时锁内必须与当前可售一致）；
+     * productionDate/expiryDate=实物实际日期（可空=未录入，入账入 BLOCKED 待核）。
      */
     public record GainLine(String skuId, int countedQuantity, Integer expectedQuantity,
                            LocalDate productionDate, LocalDate expiryDate) {
@@ -168,7 +167,10 @@ public class InventoryAdjustmentService {
         }
     }
 
-    /** 后台手工调库目标数量处理结果（2026-12-23 审查 m-1 统一入口）。 */
+    /** 单行盘亏申请：countedQuantity=实盘数，expectedQuantity=账面快照（锁内复核），batchNo=指定批次（可空=FEFO）。 */
+    public record LossLine(String skuId, int countedQuantity, Integer expectedQuantity, String batchNo) {}
+
+    /** 后台手工调库目标数量处理结果。 */
     public record ManualTargetResult(int quantityBefore, int quantityAfter,
                                      DeviceSkuInventory inventory, String pendingApprovalDocNo) {
         public boolean pendingApproval() {
@@ -176,11 +178,6 @@ public class InventoryAdjustmentService {
         }
     }
 
-    /**
-     * 后台手工调库「目标数量」统一收口（m-1）：正向差额落盘盈调整单待审批（库存暂不变），
-     * 负向差额即时 FEFO 报损，持平/未传数量只读现状；调用方仅负责权限校验、容量/阈值元数据持久化与审计。
-     * 静态入口便于 AdminDashboard/OpsReplenishment 两处调用共享同一口径。
-     */
     public static ManualTargetResult applyManualTargetQuantity(
             String deviceId, String skuId, Integer targetQuantity, String source, Long operatorId,
             String refPrefix, InventoryAdjustmentService adjustmentService,
@@ -190,9 +187,9 @@ public class InventoryAdjustmentService {
     }
 
     /**
-     * V600：负向手工调库必须带责任方并过盘亏分级审批（超阈值待审批，库存暂不变，
-     * pendingApprovalDocNo 非空）；正向仍走盘盈审批。旧签名负向因缺责任方直接 400，
-     * 调用方须改传 responsibleParty（可填 UNDETERMINED 待认定）。
+     * 后台手工调库「目标数量」统一收口：正向差额落盘盈单（小额免审即时入账）；
+     * 负向差额带责任方时走盘亏分级审批/即时落账并写报损台账，未带责任方保持旧
+     * pullOff 即时下架口径（存量调用方）；持平/未传数量只读现状。
      */
     public static ManualTargetResult applyManualTargetQuantity(
             String deviceId, String skuId, Integer targetQuantity, String source, Long operatorId,
@@ -204,11 +201,8 @@ public class InventoryAdjustmentService {
         if (dev.isEmpty() || sku.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "deviceId/skuId 必填");
         }
-        // 批次A快赢：负数目标此前无校验，会走负向分支按 current-(-n) 超量 pullOff 报损；
-        // 与 requestGains 的 countedQuantity<0 拒绝口径对齐，在读库存/动账前直接 400。
         if (targetQuantity != null && targetQuantity < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "目标数量不能为负：" + sku);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "目标数量不能为负：" + sku);
         }
         DeviceSkuInventoryId id = new DeviceSkuInventoryId(dev, sku);
         DeviceSkuInventory inv = inventoryRepository.findById(id).orElse(null);
@@ -218,9 +212,6 @@ public class InventoryAdjustmentService {
         if (targetQuantity == null || targetQuantity == current) {
             return new ManualTargetResult(current, current, inv, null);
         }
-        // 批次A快赢：旧 refId 只有 refPrefix+dev+毫秒——同设备同毫秒调不同 SKU（或并发重试）
-        // 会撞同一关联号，盘盈审计/pullOff 流水无法区分。带上 sku 并用 BizIds 的
-        // 毫秒+9 位随机（与盘盈 docNo 同源）防碰撞；每次调用仍是独立调库动作，不做重试幂等承诺。
         String refId = refPrefix + dev + "-" + sku + "-" + BizIds.nextNumeric();
         if (targetQuantity > current) {
             int delta = targetQuantity - current;
@@ -229,45 +220,48 @@ public class InventoryAdjustmentService {
             GainRequestResult gain = adjustmentService.requestGains(dev, source, operatorId,
                     reason, null, refId,
                     List.of(new GainLine(sku, targetQuantity, current)));
-            // M-9：requestGains 内可能补建批次/同步汇总推进 version，返回最新行供调用方保存元数据
             DeviceSkuInventory latest = inventoryRepository.findById(id).orElse(inv);
-            if (gain != null && gain.autoApproved()) {
-                DeviceSkuInventory afterGain = inventoryRepository.findById(id).orElse(latest);
-                int afterQty = afterGain == null ? targetQuantity : afterGain.getQuantity();
-                return new ManualTargetResult(current, afterQty, afterGain, null);
-            }
-            return new ManualTargetResult(current, current, latest,
-                    gain == null ? null : gain.docNo());
+            int afterQty = gain != null && gain.autoApproved()
+                    ? lotService.sellableQuantity(dev, sku) : current;
+            return new ManualTargetResult(current, afterQty, latest,
+                    gain == null || gain.autoApproved() ? null : gain.docNo());
         }
         int delta = current - targetQuantity;
-        // V600：负向调库不再即时 pullOff 裸扣——责任方必填 + 分级审批，落账时才 pullOff 并写报损台账
-        String reason = "后台手工调库：台账 " + current + " → 目标 " + targetQuantity
-                + "（盘亏 -" + delta + "）";
-        LossRequestResult loss = adjustmentService.requestLoss(dev, SOURCE_ADMIN_INVENTORY,
-                operatorId, reason, null, refId, responsibleParty,
-                WriteOffReasonCategory.OTHER, null, null, "OTHER",
-                List.of(new LossLine(sku, targetQuantity, current, null)));
-        DeviceSkuInventory after = inventoryRepository.findById(id).orElse(inv);
-        if (loss != null && loss.pendingApproval()) {
-            return new ManualTargetResult(current, current, after, loss.docNo());
+        // 第10轮批次3 下架治理旁路收口：未带责任方不再即时 pullOff 无声消失，
+        // 默认 UNDETERMINED 走盘亏分级审批/报损台账（成本未知严档）。
+        if (adjustmentService == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "手工调库负向差额须走盘亏治理（审批/台账通道未接线）：" + sku);
         }
-        int afterQty = after == null ? targetQuantity : after.getQuantity();
-        return new ManualTargetResult(current, afterQty, after, null);
+        {
+            String party = responsibleParty == null ? PARTY_UNDETERMINED : responsibleParty;
+            LossRequestResult loss = adjustmentService.requestLoss(dev, source, operatorId,
+                    "后台手工调库盘亏：台账 " + current + " → 目标 " + targetQuantity,
+                    null, refId, party,
+                    com.aicabinet.common.constants.WriteOffReasonCategory.SHRINKAGE,
+                    null, null, "OTHER",
+                    List.of(new LossLine(sku, targetQuantity, current, null)));
+            DeviceSkuInventory after = inventoryRepository.findById(id).orElse(inv);
+            int afterQty = loss.pendingApproval() ? current
+                    : (after == null ? targetQuantity : after.getQuantity());
+            return new ManualTargetResult(current, afterQty, after,
+                    loss.pendingApproval() ? loss.docNo() : null);
+        }
+    } 
+
+    /** 盘盈提交结果：autoApproved=true 表示小额免审已即时入账。 */
+    public record GainRequestResult(String docNo, List<InventoryAdjustmentDto> lines,
+                                    boolean autoApproved) {
+        public GainRequestResult(String docNo, List<InventoryAdjustmentDto> lines) {
+            this(docNo, lines, false);
+        }
     }
 
-    /** 提交结果：docNo 即调整单号；小额免审时 lines 已 APPROVED 且库存已入账。 */
-    public record GainRequestResult(String docNo, List<InventoryAdjustmentDto> lines) {
-        /** 小额免审自审已落账（调用方不得再把 docNo 当待审批单号回传）。 */
-        public boolean autoApproved() {
-            return lines != null && !lines.isEmpty()
-                    && lines.stream().allMatch(l -> STATUS_APPROVED.equals(l.status()));
-        }
-    }
+    /** 盘亏提交结果：pendingApproval=true 时库存未动；即时落账时 appliedWriteOffs 为报损台账行。 */
+    public record LossRequestResult(String docNo, List<InventoryAdjustmentDto> lines,
+                                    boolean pendingApproval, long totalCostCents,
+                                    List<InventoryWriteOff> appliedWriteOffs) {}
 
-    /**
-     * 提交盘盈调整单（同一次盘点/同一次后台调库作为一个单据，一次审批）。
-     * <p>整体在一个事务内：任一行校验失败或审批流不可用均整单回滚，不会出现「一半已调、一半没单」。</p>
-     */
     @Transactional
     public GainRequestResult requestGains(String deviceId, String source, Long submitterId,
                                           String reason, String evidenceUrl, String refDocNo,
@@ -279,6 +273,7 @@ public class InventoryAdjustmentService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "盘盈调整明细不能为空");
         }
         Set<String> seen = new HashSet<>();
+        LocalDate today = LocalDate.now(ScheduleZones.ZONE);
         for (GainLine line : lines) {
             if (line == null || line.skuId() == null || line.skuId().isBlank()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "盘盈调整行缺少 skuId");
@@ -290,10 +285,12 @@ public class InventoryAdjustmentService {
             if (line.countedQuantity() < 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "实盘/目标数量不能为负：" + sku);
             }
+            if (line.productionDate() != null && line.productionDate().isAfter(today)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "实际生产日期不能在未来：" + sku);
+            }
             if (line.productionDate() != null && line.expiryDate() != null
                     && !line.expiryDate().isAfter(line.productionDate())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "盘盈实际到期日期必须晚于生产日期：" + sku);
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "实际到期日期须晚于生产日期：" + sku);
             }
         }
         String dev = deviceId.trim();
@@ -302,347 +299,148 @@ public class InventoryAdjustmentService {
         String trimmedEvidence = trimToNull(evidenceUrl);
         List<String> skuIdsToLoad = lines.stream().map(l -> l.skuId().trim()).distinct().toList();
         List<SkuCatalog> loadedSkus = skuCatalogRepository.selectBatchIds(skuIdsToLoad);
-        List<InventoryAdjustment> saved = inventoryLotService.withDeviceLotLock(dev, () -> {
-            java.util.Map<String, SkuCatalog> skuById = loadedSkus == null ? java.util.Map.of()
-                    : loadedSkus.stream().collect(Collectors.toMap(
-                            SkuCatalog::getSkuId, s -> s, (a, b) -> a));
-            List<InventoryAdjustment> rows = new ArrayList<>();
-            for (GainLine line : lines) {
-                String skuId = line.skuId().trim();
-                adjustmentRepository.findPendingByDeviceIdAndSkuId(dev, skuId).ifPresent(existing -> {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT,
-                            "商品 " + skuId + " 已有待审批的盘盈调整单（单号 " + existing.getDocNo()
-                                    + "），请先完成审批");
-                });
-                InventoryLotService.StocktakeDelta delta = inventoryLotService.inspectStocktake(
-                        dev, skuId, line.countedQuantity(), line.expectedQuantity());
-                if (delta.delta() <= 0) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT,
-                            "台账已变化：商品 " + skuId + " 当前可售 " + delta.current()
-                                    + "，盘点数 " + line.countedQuantity()
-                                    + " 不足以形成盘盈，请刷新后重新提交");
+        // 日累计防拆锁先于设备锁（与盘亏同序，避免锁序反转）；拿不到锁只放弃免审、走审批。
+        String dailyLockKey = dailyLockKey("gain", submitterId);
+        boolean dailyLocked = tryDailyLock(dailyLockKey);
+        try {
+            GainRequestResult result = inventoryLotService.withDeviceLotLock(dev, () -> {
+                java.util.Map<String, SkuCatalog> skuById = loadedSkus == null ? java.util.Map.of()
+                        : loadedSkus.stream().collect(Collectors.toMap(
+                                SkuCatalog::getSkuId, s -> s, (a, b) -> a));
+                List<InventoryAdjustment> rows = new ArrayList<>();
+                long totalCostCents = 0L;
+                boolean costKnown = true;
+                for (GainLine line : lines) {
+                    String skuId = line.skuId().trim();
+                    adjustmentRepository.findPendingByDeviceIdAndSkuId(dev, skuId).ifPresent(existing -> {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                "商品 " + skuId + " 已有待审批的盘盈调整单（单号 " + existing.getDocNo()
+                                        + "），请先完成审批");
+                    });
+                    InventoryLotService.StocktakeDelta delta = inventoryLotService.inspectStocktake(
+                            dev, skuId, line.countedQuantity(), line.expectedQuantity());
+                    if (delta.delta() <= 0) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                "台账已变化：商品 " + skuId + " 当前可售 " + delta.current()
+                                        + "，盘点数 " + line.countedQuantity()
+                                        + " 不足以形成盘盈，请刷新后重新提交");
+                    }
+                    SkuCatalog sku = skuById.get(skuId);
+                    Integer unitCost = sku == null ? null : sku.unitCostPerPieceCents();
+                    // V644：总成本按每件采购价精确分摊（余数不丢），无采购价=未知不回退售价。
+                    Long lineTotalCost = sku == null || sku.getPurchaseCostCents() == null
+                            || sku.getPurchaseCostCents() <= 0 ? null
+                            : com.aicabinet.trade.support.BatchCostAllocator.caseCostForPieces(
+                                    sku.getPurchaseCostCents(), sku.getPackQty(), delta.delta());
+                    if (lineTotalCost == null) {
+                        costKnown = false;
+                    } else {
+                        totalCostCents += lineTotalCost;
+                    }
+                    InventoryAdjustment row = new InventoryAdjustment();
+                    row.setDocNo(docNo);
+                    row.setDeviceId(dev);
+                    row.setSkuId(skuId);
+                    row.setQuantityBefore(delta.current());
+                    row.setCountedQuantity(line.countedQuantity());
+                    row.setDelta(delta.delta());
+                    row.setSource(source);
+                    row.setStatus(STATUS_PENDING);
+                    row.setReason(trimmedReason);
+                    row.setEvidenceUrl(trimmedEvidence);
+                    row.setCostCents(unitCost);
+                    row.setTotalCostCents(lineTotalCost);
+                    row.setProductionDate(line.productionDate());
+                    row.setExpiryDate(line.expiryDate());
+                    row.setSubmitterId(submitterId);
+                    row.setCreatedAt(Instant.now());
+                    adjustmentRepository.insert(row);
+                    rows.add(row);
                 }
-                SkuCatalog sku = skuById.get(skuId);
-                InventoryAdjustment row = new InventoryAdjustment();
-                row.setDocNo(docNo);
-                row.setDeviceId(dev);
-                row.setSkuId(skuId);
-                row.setQuantityBefore(delta.current());
-                row.setCountedQuantity(line.countedQuantity());
-                row.setDelta(delta.delta());
-                row.setSource(source);
-                row.setStatus(STATUS_PENDING);
-                row.setReason(trimmedReason);
-                row.setEvidenceUrl(trimmedEvidence);
-                row.setCostCents(sku == null ? null : sku.unitCostPerPieceCents());
-                row.setProductionDate(line.productionDate());
-                row.setExpiryDate(line.expiryDate());
-                row.setSubmitterId(submitterId);
-                row.setCreatedAt(Instant.now());
-                adjustmentRepository.insert(row);
-                rows.add(row);
-            }
-            String detail = "device=" + dev + "；明细=" + rows.stream()
-                    .map(r -> r.getSkuId() + " " + r.getQuantityBefore() + "→" + r.getCountedQuantity()
-                            + "（+" + r.getDelta() + "）")
-                    .collect(Collectors.joining("；"))
-                    + (trimmedReason != null ? "；原因=" + trimmedReason : "")
-                    + (trimmedEvidence != null ? "；凭证=有" : "；凭证=无")
-                    + (refDocNo != null && !refDocNo.isBlank() ? "；关联单=" + refDocNo.trim() : "");
-            // V637 小额盘盈免审：总成本≤¥200 且当日已批盘盈累计+本次≤¥500（防拆单），
-            // 每行单位成本必须已知且>0（成本未知不免审，防零成本虚增库存）。
-            long gainCostCents = gainTotalCostCents(rows);
-            if (gainCostCents >= 0 && submitterId != null
-                    && gainCostCents <= configThresholdCents(
-                            KEY_GAIN_AUTO_APPROVE_MAX_CENTS, GAIN_AUTO_APPROVE_MAX_CENTS)
-                    && dailyApprovedGainCostCents(submitterId, Instant.now()) + gainCostCents
-                            <= configThresholdCents(KEY_GAIN_AUTO_APPROVE_DAILY_MAX_CENTS,
-                                    GAIN_AUTO_APPROVE_DAILY_MAX_CENTS)) {
-                String autoRemark = "小额盘盈免审自审留痕（成本" + gainCostCents + "分）";
-                applyGainRowsLocked(rows, submitterId, autoRemark, Instant.now());
+                boolean autoApproved = dailyLocked && costKnown
+                        && totalCostCents <= configCents(KEY_GAIN_AUTO_APPROVE_MAX_CENTS,
+                                GAIN_AUTO_APPROVE_MAX_CENTS)
+                        && approvedGainDailyCents(submitterId) + totalCostCents
+                                <= configCents(KEY_GAIN_AUTO_APPROVE_DAILY_MAX_CENTS,
+                                        GAIN_AUTO_APPROVE_DAILY_MAX_CENTS);
+                Instant now = Instant.now();
+                if (autoApproved) {
+                    for (InventoryAdjustment row : rows) {
+                        String batchNo = gainBatchNo(docNo, row.getAdjustmentId());
+                        int updated = adjustmentRepository.markReviewed(row.getAdjustmentId(),
+                                STATUS_APPROVED, submitterId, "小额盘盈免审自审留痕", batchNo, now);
+                        if (updated == 0) {
+                            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                    "库存调整单状态已变化，请刷新后重试：" + docNo);
+                        }
+                        row.setBatchNo(batchNo);
+                        row.setStatus(STATUS_APPROVED);
+                        row.setApproverId(submitterId);
+                        row.setApprovalRemark("小额盘盈免审自审留痕");
+                        row.setFinishedAt(now);
+                        applyGainLot(row, skuById.get(row.getSkuId()), submitterId);
+                    }
+                    if (auditService != null) {
+                        auditService.appendLog(submitterId, "INVENTORY_ADJUST_AUTO_APPROVED",
+                                BIZ_TYPE, docNo,
+                                "小额盘盈免审自审留痕；总成本分=" + totalCostCents + "；明细="
+                                        + rows.stream().map(r -> r.getSkuId() + " +" + r.getDelta())
+                                                .collect(Collectors.joining("；")));
+                    }
+                    return new GainRequestResult(docNo,
+                            rows.stream().map(this::toDto).toList(), true);
+                }
+                String title = "库存盘盈调整单 " + docNo + "（设备 " + dev + "，共 " + rows.size()
+                        + " 项，盘盈 +" + rows.stream().mapToInt(InventoryAdjustment::getDelta).sum() + "）";
+                approvalWorkflowService.startRequired(BIZ_TYPE, docNo, submitterId, title,
+                        costKnown ? totalCostCents : null);
                 if (auditService != null) {
-                    auditService.appendLog(submitterId, "INVENTORY_ADJUST_AUTO_APPROVED",
-                            BIZ_TYPE, docNo, detail + "；" + autoRemark);
+                    String detail = "device=" + dev + "；明细=" + rows.stream()
+                            .map(r -> r.getSkuId() + " " + r.getQuantityBefore() + "→"
+                                    + r.getCountedQuantity() + "（+" + r.getDelta() + "）")
+                            .collect(Collectors.joining("；"))
+                            + (trimmedReason != null ? "；原因=" + trimmedReason : "")
+                            + (trimmedEvidence != null ? "；凭证=有" : "；凭证=无")
+                            + (refDocNo != null && !refDocNo.isBlank()
+                                    ? "；关联单=" + refDocNo.trim() : "");
+                    auditService.appendLog(submitterId, "INVENTORY_ADJUST_REQUEST",
+                            BIZ_TYPE, docNo, detail);
                 }
-                return rows;
-            }
-            String title = "库存盘盈调整单 " + docNo + "（设备 " + dev + "，共 " + rows.size() + " 项，盘盈 +"
-                    + rows.stream().mapToInt(InventoryAdjustment::getDelta).sum() + "）";
-            // fail-closed：审批流未配置/停用/无节点必须整单拒绝，不能静默生成无人可批的孤儿单
-            // 带盘盈总成本（分）登记审批金额（成本未知为 null，收件箱不展示伪金额）
-            approvalWorkflowService.startRequired(BIZ_TYPE, docNo, submitterId, title,
-                    gainCostCents >= 0 ? gainCostCents : null);
-            if (auditService != null) {
-                auditService.appendLog(submitterId, "INVENTORY_ADJUST_REQUEST", BIZ_TYPE, docNo, detail);
-            }
-            return rows;
-        });
-        log.info("inventory adjustment requested docNo={} device={} source={} lines={}",
-                docNo, dev, source, saved.size());
-        return new GainRequestResult(docNo, saved.stream().map(this::toDto).toList());
-    }
-
-    /**
-     * 审批盘盈调整单：通过后生成盘盈凭据批次并入可售库存；驳回则不改库存。
-     * <p>多节点流程未走完时保持 PENDING 并原样返回，等全部节点通过后才落库存。</p>
-     */
-    @Transactional
-    public List<InventoryAdjustmentDto> review(Long operatorId, String docNo, boolean approve, String remark) {
-        return review(operatorId, docNo, approve, remark, false);
-    }
-
-    /** selfReviewConfirmed 透传审批流自审确认通道（超管提交人二次确认后自审，记审计；盘盈/盘亏同口径）。 */
-    @Transactional
-    public List<InventoryAdjustmentDto> review(Long operatorId, String docNo, boolean approve, String remark,
-                                               boolean selfReviewConfirmed) {
-        if (docNo == null || docNo.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调整单号必填");
-        }
-        String id = docNo.trim();
-        List<InventoryAdjustment> rows = adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(id);
-        if (rows.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "库存调整单不存在：" + id);
-        }
-        if (rows.stream().anyMatch(r -> !STATUS_PENDING.equals(r.getStatus()))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "库存调整单已处理：" + id);
-        }
-        if (rows.stream().anyMatch(r -> r.getWarehouseId() != null && !r.getWarehouseId().isBlank())) {
-            return reviewWarehouseLoss(operatorId, id, rows, approve, remark, selfReviewConfirmed);
-        }
-        String dev = rows.get(0).getDeviceId();
-        merchantScopeService.requireDeviceAccess(operatorId, dev);
-        if (rows.stream().anyMatch(r -> r.getDelta() < 0)) {
-            return reviewLoss(operatorId, id, rows, approve, remark, selfReviewConfirmed);
-        }
-        String trimmedRemark = trimToNull(remark);
-        Instant now = Instant.now();
-        if (approve) {
-            approvalWorkflowService.completeApproved(operatorId, BIZ_TYPE, id, trimmedRemark,
-                    selfReviewConfirmed);
-            if (!approvalWorkflowService.isInstanceApproved(BIZ_TYPE, id)) {
-                log.info("inventory adjustment still pending multi-node approval docNo={}", id);
-                return rows.stream().map(this::toDto).toList();
-            }
-            // 与 requestGains/盘点/下架共用同一把设备批次锁：在售复核 + 条件占位 + 落批次在同一临界区
-            inventoryLotService.withDeviceLotLock(dev, () -> {
-                applyGainRowsLocked(rows, operatorId, trimmedRemark, now);
-                return null;
+                return new GainRequestResult(docNo,
+                        rows.stream().map(this::toDto).toList(), false);
             });
-            if (auditService != null) {
-                auditService.appendLog(operatorId, "INVENTORY_ADJUST_APPROVE", BIZ_TYPE, id,
-                        "通过；" + rows.stream()
-                                .map(r -> r.getDeviceId() + "/" + r.getSkuId() + " +" + r.getDelta()
-                                        + " batch=" + r.getBatchNo())
-                                .collect(Collectors.joining("；"))
-                                + (trimmedRemark != null ? "；备注=" + trimmedRemark : ""));
-            }
-            log.info("inventory adjustment approved docNo={} operator={} lines={}", id, operatorId, rows.size());
-        } else {
-            approvalWorkflowService.completeRejected(operatorId, BIZ_TYPE, id, trimmedRemark,
-                    selfReviewConfirmed);
-            requireInstanceRejected(BIZ_TYPE, id);
-            for (InventoryAdjustment row : rows) {
-                int updated = adjustmentRepository.markReviewed(row.getAdjustmentId(), STATUS_REJECTED,
-                        operatorId, trimmedRemark, null, now);
-                if (updated == 0) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT,
-                            "库存调整单状态已变化，请刷新后重试：" + id);
-                }
-                row.setStatus(STATUS_REJECTED);
-                row.setApproverId(operatorId);
-                row.setApprovalRemark(trimmedRemark);
-                row.setFinishedAt(now);
-            }
-            if (auditService != null) {
-                auditService.appendLog(operatorId, "INVENTORY_ADJUST_REJECT", BIZ_TYPE, id,
-                        "驳回；行数=" + rows.size()
-                                + (trimmedRemark != null ? "；备注=" + trimmedRemark : ""));
-            }
-            log.info("inventory adjustment rejected docNo={} operator={}", id, operatorId);
-        }
-        return rows.stream().map(this::toDto).toList();
-    }
-
-
-    /** 盘盈总成本（分）：任一行单位成本未知/非正返回 -1（不免审，防零成本虚增）。 */
-    static long gainTotalCostCents(List<InventoryAdjustment> rows) {
-        long total = 0L;
-        for (InventoryAdjustment row : rows) {
-            if (row.getCostCents() == null || row.getCostCents() <= 0) {
-                return -1L;
-            }
-            total += (long) row.getCostCents() * row.getDelta();
-        }
-        return total;
-    }
-
-    /** 同提交人当日已批准盘盈成本累计（分，含免审与审批通过），盘盈免审防拆单口径。 */
-    long dailyApprovedGainCostCents(Long submitterId, Instant now) {
-        LocalDate today = LocalDate.ofInstant(now, ScheduleZones.ZONE);
-        return adjustmentRepository.sumApprovedGainCostCents(submitterId,
-                today.atStartOfDay(ScheduleZones.ZONE).toInstant(),
-                today.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant());
-    }
-
-    /**
-     * 盘盈落账（调用方须持设备批次锁）：审批通过与小额免审共用同一原语——
-     * 条件终态占位（PENDING→APPROVED）+ 效期闸（未录入/临界入 BLOCKED 待核）+ 凭据批次入账。
-     */
-    private void applyGainRowsLocked(List<InventoryAdjustment> rows, Long operatorId,
-                                     String remark, Instant now) {
-        String dev = rows.get(0).getDeviceId();
-        String docNo = rows.get(0).getDocNo();
-        LocalDate today = LocalDate.now(ScheduleZones.ZONE);
-        List<String> rowSkuIds = rows.stream().map(InventoryAdjustment::getSkuId).distinct().toList();
-        List<SkuCatalog> reviewSkus = skuCatalogRepository.selectBatchIds(rowSkuIds);
-        java.util.Map<String, SkuCatalog> skuById = reviewSkus == null ? java.util.Map.of()
-                : reviewSkus.stream().collect(Collectors.toMap(
-                        SkuCatalog::getSkuId, s -> s, (a, b) -> a));
-        Set<String> inventorySkuIds = inventoryRepository.findByIdDeviceId(dev).stream()
-                .map(i -> i.getSkuId())
-                .collect(Collectors.toSet());
-        for (InventoryAdjustment row : rows) {
-            if (!STATUS_PENDING.equals(row.getStatus())) {
-                continue;
-            }
-            // 待审批期间被下架（删除柜×商品库存行）则不得把商品复活；
-            // 运营盘点对无历史台账行的新 SKU 允许建单，故该类 quantityBefore=0 不要求已有行。
-            if (requiresExistingInventoryRow(row) && !inventorySkuIds.contains(row.getSkuId())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "商品 " + row.getSkuId() + " 已从柜机下架，盘盈单 " + docNo
-                                + " 不可通过，请驳回后重新盘点");
-            }
-            SkuCatalog sku = skuById.get(row.getSkuId());
-            // C9 食品安全：盘盈效期只能用盘点录入的实际到期日。未录入/已过期/临界
-            // （<= today+block_sale_days，与 FEFO 同闸）一律入 BLOCKED 待核，不可售。
-            int blockDays = sku != null ? sku.getBlockSaleDaysBeforeExpiry() : 0;
-            boolean expirySellable = row.getExpiryDate() != null
-                    && row.getExpiryDate().isAfter(today.plusDays(blockDays));
-            String batchNo = "GAIN-" + docNo + "-" + row.getAdjustmentId();
-            if (batchNo.length() > 64) {
-                batchNo = batchNo.substring(0, 64);
-            }
-            int updated = adjustmentRepository.markReviewed(row.getAdjustmentId(), STATUS_APPROVED,
-                    operatorId, remark, batchNo, now);
-            if (updated == 0) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "库存调整单状态已变化，请刷新后重试：" + docNo);
-            }
-            row.setBatchNo(batchNo);
-            row.setStatus(STATUS_APPROVED);
-            row.setApproverId(operatorId);
-            row.setApprovalRemark(remark);
-            row.setFinishedAt(now);
-            Integer gainCostCents = row.getCostCents() == null
-                    ? null
-                    : row.getCostCents() * row.getDelta();
-            if (expirySellable) {
-                inventoryLotService.addRestock(row.getDeviceId(), row.getSkuId(),
-                        new InventoryLotService.RestockCommand(batchNo,
-                                row.getProductionDate(), row.getExpiryDate(), row.getDelta(),
-                                new InventoryLotService.LotMovementRef(BIZ_TYPE, docNo, operatorId),
-                                gainCostCents));
-                row.setExpiryVerifiedAt(now);
-                adjustmentRepository.updateById(row);
-            } else {
-                inventoryLotService.addBlockedGainLot(row.getDeviceId(), row.getSkuId(), batchNo,
-                        row.getProductionDate(), row.getExpiryDate(), row.getDelta(),
-                        new InventoryLotService.LotMovementRef(BIZ_TYPE, docNo, operatorId),
-                        gainCostCents);
-                log.warn("gain approved but BLOCKED pending expiry verify docNo={} sku={} expiry={}",
-                        docNo, row.getSkuId(), row.getExpiryDate());
-            }
+            log.info("inventory adjustment requested docNo={} device={} source={} autoApproved={}",
+                    docNo, dev, source, result.autoApproved());
+            return result;
+        } finally {
+            unlockDaily(dailyLockKey, dailyLocked);
         }
     }
 
-    /** 单行盘亏申请：countedQuantity=实盘/目标数，expectedQuantity 可空（非空时锁内必须与当前可售一致）。 */
-    public record LossLine(String skuId, int countedQuantity, Integer expectedQuantity, String batchNo) {}
-
-    /**
-     * 盘亏提交结果：pendingApproval=true 时库存未动、docNo 为待审批单号；
-     * false 时已即时落账，appliedWriteOffs 为本次写入的报损台账行。
-     */
-    public record LossRequestResult(String docNo, boolean pendingApproval, long totalCostCents,
-                                    List<InventoryAdjustmentDto> lines,
-                                    List<InventoryWriteOff> appliedWriteOffs) {}
-
-    /** 责任方必填校验（V600）：缺失/非法直接 400；UNDETERMINED=待认定为合法值。 */
-    public static String requireResponsibleParty(String responsibleParty) {
-        String party = trimToNull(responsibleParty);
-        if (party == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "负向调整必须填写责任方 responsibleParty（MERCHANT/SUPPLIER/LOGISTICS/NONE/UNDETERMINED 待认定）");
+    /** 设备报损按数量入口：换算实盘数后走盘亏分级审批统一口径。 */
+    @Transactional
+    public LossRequestResult requestLossQuantity(String deviceId, String skuId, int quantity,
+                                                 String batchNo, Long operatorId, String reason,
+                                                 String responsibleParty, String reasonCategory,
+                                                 String claimNo, Long claimAmountCents, String refId) {
+        String party = requireResponsibleParty(responsibleParty);
+        if (quantity <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "报损数量必须大于 0");
         }
-        String normalized = party.toUpperCase(java.util.Locale.ROOT);
-        if (!RESPONSIBLE_PARTIES.contains(normalized)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "责任方不合法：" + responsibleParty
-                            + "（可选 MERCHANT/SUPPLIER/LOGISTICS/NONE/UNDETERMINED）");
+        int current = inventoryLotService.hasLotForSku(deviceId, skuId)
+                ? inventoryLotService.sellableQuantity(deviceId, skuId)
+                : inventoryRepository.findById(new DeviceSkuInventoryId(deviceId, skuId))
+                        .map(DeviceSkuInventory::getQuantity).orElse(0);
+        if (quantity > current) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "报损数量超过当前可售库存：sku=" + skuId + " 当前=" + current + " 报损=" + quantity);
         }
-        return normalized;
+        return requestLoss(deviceId, SOURCE_DEVICE_WRITE_OFF, operatorId,
+                "设备报损 " + reason + " ×" + quantity, null, refId, party, reasonCategory,
+                claimNo, claimAmountCents, reason,
+                List.of(new LossLine(skuId, current - quantity, current, blankToNull(batchNo))));
     }
 
-    /** 盘亏分级阈值档（分）：relaxed=true 为放宽档 ¥500/¥2000，false 为严档 ¥200/¥500。 */
-    record LossThresholds(long singleCents, long dailyCents, boolean relaxed) {}
-
-    /**
-     * 原因分级：盘亏 SHRINKAGE / 破损 DAMAGED / 过期 EXPIRED 且带批次证据走放宽档；
-     * THEFT/LOST/OTHER/未知原因、以及无批次证据的 EXPIRED 维持严档。
-     */
-    LossThresholds lossThresholds(String writeOffReason, String reasonCategory,
-                                  boolean hasBatchEvidence) {
-        String reason = writeOffReason == null ? "" : writeOffReason.trim().toUpperCase(java.util.Locale.ROOT);
-        String category = reasonCategory == null ? ""
-                : reasonCategory.trim().toUpperCase(java.util.Locale.ROOT);
-        boolean relaxed = "SHRINKAGE".equals(category)
-                || "DAMAGED".equals(reason) || "DAMAGED".equals(category)
-                || (("EXPIRED".equals(reason) || "EXPIRED".equals(category)) && hasBatchEvidence);
-        if (relaxed) {
-            return new LossThresholds(
-                    configThresholdCents(KEY_LOSS_SINGLE_THRESHOLD_CENTS,
-                            LOSS_SINGLE_APPROVAL_THRESHOLD_CENTS),
-                    configThresholdCents(KEY_LOSS_DAILY_THRESHOLD_CENTS,
-                            LOSS_DAILY_APPROVAL_THRESHOLD_CENTS),
-                    true);
-        }
-        return new LossThresholds(
-                configThresholdCents(KEY_LOSS_STRICT_SINGLE_THRESHOLD_CENTS,
-                        LOSS_STRICT_SINGLE_APPROVAL_THRESHOLD_CENTS),
-                configThresholdCents(KEY_LOSS_STRICT_DAILY_THRESHOLD_CENTS,
-                        LOSS_STRICT_DAILY_APPROVAL_THRESHOLD_CENTS),
-                false);
-    }
-
-    /** 分级判定：单笔超阈值，或单日累计（已落账+待审批）加本次超阈值。等于阈值不触发。 */
-    static boolean lossNeedsApproval(long totalCostCents, long dailyBeforeCents,
-                                     LossThresholds thresholds) {
-        return totalCostCents > thresholds.singleCents()
-                || dailyBeforeCents + totalCostCents > thresholds.dailyCents();
-    }
-
-    /** 仓库侧报损与设备侧同口径判定（InventoryOpsService 调用）。 */
-    boolean warehouseLossNeedsApproval(long totalCostCents, long dailyBeforeCents,
-                                       String writeOffReason, String reasonCategory,
-                                       String batchNo) {
-        return lossNeedsApproval(totalCostCents, dailyBeforeCents,
-                lossThresholds(writeOffReason, reasonCategory,
-                        batchNo != null && !batchNo.isBlank()));
-    }
-
-    /** 同操作人当日累计报损成本（分）：已落账 inventory_write_off + 待审批盘亏单，按项目时区自然日。 */
-    long dailyLossCostCents(Long operatorId, Instant now) {
-        LocalDate today = LocalDate.ofInstant(now, ScheduleZones.ZONE);
-        Instant start = today.atStartOfDay(ScheduleZones.ZONE).toInstant();
-        Instant end = today.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
-        return writeOffRepository.sumCostCentsByOperatorBetween(operatorId, start, end)
-                + adjustmentRepository.sumPendingLossCostCents(operatorId, start, end);
-    }
-
-    /**
-     * 提交盘亏/负向调整（V600）：责任方必填；超阈值落待审批单（库存不动），阈值内即时扣库存
-     * 并写 inventory_write_off 报损台账（含责任方/索赔字段，索赔台账据此追偿）。
-     * 整体一个事务 + 操作人日累计锁，防并发拆单绕过单日阈值。
-     */
     @Transactional
     public LossRequestResult requestLoss(String deviceId, String source, Long submitterId,
                                          String reason, String evidenceUrl, String refDocNo,
@@ -652,9 +450,6 @@ public class InventoryAdjustmentService {
         String party = requireResponsibleParty(responsibleParty);
         if (deviceId == null || deviceId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "deviceId 必填");
-        }
-        if (submitterId == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "负向调整必须有操作人（单日累计口径）");
         }
         if (lines == null || lines.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "盘亏调整明细不能为空");
@@ -673,68 +468,55 @@ public class InventoryAdjustmentService {
             }
             if (line.countedQuantity() < 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "实盘/目标数量不能为负：" + line.skuId().trim());
+                        "实盘数量不能为负：" + line.skuId().trim());
             }
         }
         String dev = deviceId.trim();
         String docNo = "IL" + BizIds.nextNumeric();
         String trimmedReason = trimToNull(reason);
-        String trimmedEvidence = trimToNull(evidenceUrl);
         String category = trimToNull(reasonCategory);
         String reasonCode = trimToNull(writeOffReason) == null
-                ? "OTHER" : trimToNull(writeOffReason).toUpperCase(java.util.Locale.ROOT);
-        if (category == null) {
-            category = WriteOffReasonCategory.infer(reasonCode);
+                ? "OTHER" : writeOffReason.trim().toUpperCase();
+        List<String> skuIds = lines.stream().map(l -> l.skuId().trim()).distinct().toList();
+        List<SkuCatalog> loadedSkus = skuCatalogRepository.selectBatchIds(skuIds);
+        String dailyLockKey = dailyLockKey("loss", submitterId);
+        boolean dailyLocked = tryDailyLock(dailyLockKey);
+        if (distributedLockService != null && !dailyLocked) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "盘亏处理中，请稍后重试");
         }
-        final String resolvedCategory = category;
-        List<String> skuIdsToLoad = lines.stream().map(l -> l.skuId().trim()).distinct().toList();
-        List<SkuCatalog> loadedSkus = skuCatalogRepository.selectBatchIds(skuIdsToLoad);
-        // 操作人日累计锁：同一操作人并发提交串行化，累计口径读+写不被拆单竞态绕过
-        String dayLockKey = "inventory-loss-daily:" + submitterId + ":"
-                + LocalDate.now(ScheduleZones.ZONE);
-        if (!distributedLockService.tryLock(dayLockKey, 60, 5)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "报损处理中，请稍后重试");
-        }
-        // 盘亏审批临界区（日累计锁内再抢设备批次锁）可能超 60s 租约：心跳续租防过期拆单竞态
-        java.util.concurrent.ScheduledFuture<?> dayLockHeartbeat =
-                distributedLockService.startHeartbeat(dayLockKey, 60);
         try {
             return inventoryLotService.withDeviceLotLock(dev, () -> {
                 java.util.Map<String, SkuCatalog> skuById = loadedSkus == null ? java.util.Map.of()
                         : loadedSkus.stream().collect(Collectors.toMap(
-                                SkuCatalog::getSkuId, sku -> sku, (a, b) -> a));
+                                SkuCatalog::getSkuId, s -> s, (a, b) -> a));
                 List<InventoryAdjustment> rows = new ArrayList<>();
                 long totalCostCents = 0L;
-                boolean costEstimatedByPrice = false;
+                boolean costKnown = true;
                 for (LossLine line : lines) {
                     String skuId = line.skuId().trim();
                     adjustmentRepository.findPendingByDeviceIdAndSkuId(dev, skuId).ifPresent(existing -> {
                         throw new ResponseStatusException(HttpStatus.CONFLICT,
-                                "商品 " + skuId + " 已有待审批的库存调整单（单号 " + existing.getDocNo()
-                                        + "），请先完成审批");
+                                "商品 " + skuId + " 已有待审批的库存调整单（单号 "
+                                        + existing.getDocNo() + "），请先完成审批");
                     });
                     InventoryLotService.StocktakeDelta delta = inventoryLotService.inspectStocktake(
                             dev, skuId, line.countedQuantity(), line.expectedQuantity());
                     if (delta.delta() >= 0) {
                         throw new ResponseStatusException(HttpStatus.CONFLICT,
                                 "台账已变化：商品 " + skuId + " 当前可售 " + delta.current()
-                                        + "，盘点数 " + line.countedQuantity()
-                                        + " 不形成盘亏，请刷新后重新提交");
+                                        + "，实盘 " + line.countedQuantity() + " 不构成盘亏，请刷新后重新提交");
                     }
                     SkuCatalog sku = skuById.get(skuId);
-                    if (sku == null) {
-                        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "sku not found: " + skuId);
-                    }
-                    Integer unitCost = sku.unitCostPerPieceCents();
-                    int effectiveUnitCostCents;
-                    if (unitCost != null) {
-                        effectiveUnitCostCents = unitCost;
+                    // 第10轮批次3：批次实际成本优先（柜机批次剩余成本精确分摊），
+                    // 缺席回落目录采购价精确分摊；皆无=未知（null），禁止回退售价/记 0。
+                    Long lineTotalCost = inventoryLotService.resolveDeviceBatchCostCents(
+                            dev, skuId, blankToNull(line.batchNo()), -delta.delta());
+                    Integer unitCost = sku == null ? null : sku.unitCostPerPieceCents();
+                    if (lineTotalCost == null) {
+                        costKnown = false;
                     } else {
-                        // 无采购成本兜底：按售价估算（防零成本绕过审批阈值），审计注明
-                        effectiveUnitCostCents = Math.max(0, sku.getPriceCents());
-                        costEstimatedByPrice = true;
+                        totalCostCents += lineTotalCost;
                     }
-                    totalCostCents += (long) effectiveUnitCostCents * (-delta.delta());
                     InventoryAdjustment row = new InventoryAdjustment();
                     row.setDocNo(docNo);
                     row.setDeviceId(dev);
@@ -743,180 +525,162 @@ public class InventoryAdjustmentService {
                     row.setCountedQuantity(line.countedQuantity());
                     row.setDelta(delta.delta());
                     row.setSource(source);
+                    row.setStatus(STATUS_PENDING);
                     row.setReason(trimmedReason);
-                    row.setEvidenceUrl(trimmedEvidence);
-                    row.setCostCents(effectiveUnitCostCents);
-                    row.setBatchNo(trimToNull(line.batchNo()));
+                    row.setEvidenceUrl(trimToNull(evidenceUrl));
+                    row.setCostCents(unitCost);
+                    row.setTotalCostCents(lineTotalCost);
+                    row.setBatchNo(blankToNull(line.batchNo()));
                     row.setResponsibleParty(party);
-                    row.setReasonCategory(resolvedCategory);
+                    row.setReasonCategory(category);
                     row.setWriteOffReason(reasonCode);
-                    row.setClaimNo(trimToNull(claimNo));
+                    row.setClaimNo(blankToNull(claimNo));
                     row.setClaimAmountCents(claimAmountCents);
                     row.setSubmitterId(submitterId);
                     row.setCreatedAt(Instant.now());
                     rows.add(row);
                 }
-                long dailyBeforeCents = dailyLossCostCents(submitterId, Instant.now());
+                long dailyBefore = dailyLossCostCents(submitterId, Instant.now());
                 boolean hasBatchEvidence = lines.stream()
                         .allMatch(l -> l.batchNo() != null && !l.batchNo().isBlank());
-                LossThresholds thresholds = lossThresholds(reasonCode, resolvedCategory,
-                        hasBatchEvidence);
-                boolean pending = lossNeedsApproval(totalCostCents, dailyBeforeCents, thresholds);
-                Instant now = Instant.now();
-                for (InventoryAdjustment row : rows) {
-                    row.setStatus(pending ? STATUS_PENDING : STATUS_APPROVED);
-                    if (!pending) {
-                        row.setFinishedAt(now);
+                // 成本未知走严档且必审批：已知部分按严档阈值判，未知部分价值不可估，
+                // 不得以已知小额免审放行整单。审批金额未知传 null，引擎按最严走。
+                if (!costKnown || lossNeedsApproval(totalCostCents, dailyBefore, reasonCode, category,
+                        hasBatchEvidence && costKnown)) {
+                    rows.forEach(adjustmentRepository::insert);
+                    String title = "库存盘亏调整单 " + docNo + "（设备 " + dev + "，共 " + rows.size()
+                            + " 项，成本 " + (costKnown ? totalCostCents + " 分" : "未知（严档审批）")
+                            + "，责任方 " + party + "）";
+                    approvalWorkflowService.startRequired(LOSS_BIZ_TYPE, docNo, submitterId,
+                            title, costKnown ? totalCostCents : null);
+                    if (auditService != null) {
+                        auditService.appendLog(submitterId, "INVENTORY_LOSS_REQUEST",
+                                LOSS_BIZ_TYPE, docNo,
+                                "device=" + dev + "；成本分=" + totalCostCents
+                                        + "；单日累计前分=" + dailyBefore + "；责任方=" + party
+                                        + "；超阈值待审批");
                     }
-                    adjustmentRepository.insert(row);
+                    return new LossRequestResult(docNo,
+                            rows.stream().map(this::toDto).toList(), true, totalCostCents, List.of());
                 }
                 List<InventoryWriteOff> applied = new ArrayList<>();
-                if (pending) {
-                    String title = "库存盘亏报损审批 " + docNo + "（设备 " + dev + "，共 " + rows.size()
-                            + " 项，盘亏 " + rows.stream().mapToInt(r -> -r.getDelta()).sum()
-                            + " 件，成本 " + totalCostCents + " 分，责任方 " + party + "）";
-                    // fail-closed：审批流未配置/停用/无节点整单拒绝，不留无人可批的孤儿单
-                    approvalWorkflowService.startRequired(LOSS_BIZ_TYPE, docNo, submitterId, title,
-                            totalCostCents);
-                } else {
-                    for (InventoryAdjustment row : rows) {
-                        applied.add(applyLossRow(row));
-                    }
+                for (InventoryAdjustment row : rows) {
+                    applied.add(applyLossRow(row, docNo));
+                    row.setStatus(STATUS_APPROVED);
+                    row.setApproverId(submitterId);
+                    row.setFinishedAt(Instant.now());
                 }
                 if (auditService != null) {
-                    String detail = "device=" + dev + "；明细=" + rows.stream()
-                            .map(r -> r.getSkuId() + " " + r.getQuantityBefore() + "→"
-                                    + r.getCountedQuantity() + "（" + r.getDelta() + "）")
-                            .collect(Collectors.joining("；"))
-                            + "；成本分=" + totalCostCents
-                            + (costEstimatedByPrice ? "（无采购成本，按售价估算）" : "")
-                            + "；单日累计前分=" + dailyBeforeCents
-                            + "；阈值档=" + (thresholds.relaxed() ? "放宽" : "严")
-                            + "(" + thresholds.singleCents() + "/" + thresholds.dailyCents() + ")"
-                            + "；责任方=" + party
-                            + (pending ? "；超阈值待审批" : "；阈值内即时落账")
-                            + (trimmedReason != null ? "；原因=" + trimmedReason : "")
-                            + (refDocNo != null && !refDocNo.isBlank()
-                                    ? "；关联单=" + refDocNo.trim() : "");
-                    auditService.appendLog(submitterId,
-                            pending ? "INVENTORY_LOSS_REQUEST" : "INVENTORY_LOSS_APPLIED",
-                            LOSS_BIZ_TYPE, docNo, detail);
+                    auditService.appendLog(submitterId, "INVENTORY_LOSS_APPLIED",
+                            LOSS_BIZ_TYPE, docNo,
+                            "device=" + dev + "；成本分=" + totalCostCents + "；责任方=" + party
+                                    + "；阈值内即时落账");
                 }
-                log.info("inventory loss {} docNo={} device={} source={} costCents={} dailyBeforeCents={} party={}",
-                        pending ? "pending approval" : "applied", docNo, dev, source,
-                        totalCostCents, dailyBeforeCents, party);
-                return new LossRequestResult(docNo, pending, totalCostCents,
-                        rows.stream().map(this::toDto).toList(), applied);
+                return new LossRequestResult(docNo,
+                        rows.stream().map(this::toDto).toList(), false, totalCostCents, applied);
             });
         } finally {
-            distributedLockService.stopHeartbeat(dayLockHeartbeat);
-            distributedLockService.unlock(dayLockKey);
+            unlockDaily(dailyLockKey, dailyLocked);
         }
     }
 
-    /**
-     * 按数量报损（设备侧 writeOff 入口）：换算为实盘目标数后走 {@link #requestLoss} 同一分级口径，
-     * 批次号保留，落账时按批次核销（无批次 FEFO）。
-     */
+    /** 某操作人当日盘亏/报损累计成本（分）= 已落账报损台账 + 待审批盘亏单。 */
+    public long dailyLossCostCents(Long operatorId, Instant now) {
+        if (operatorId == null) {
+            return 0L;
+        }
+        Instant[] window = dayWindow(now == null ? Instant.now() : now);
+        long applied = writeOffRepository == null ? 0L
+                : writeOffRepository.sumCostCentsByOperatorBetween(operatorId, window[0], window[1]);
+        long pending = adjustmentRepository.sumPendingLossCostCents(operatorId, window[0], window[1]);
+        return applied + pending;
+    }
+
+    /** 仓库报损是否超分级阈值须审批（与设备侧同口径）。 */
+    public boolean warehouseLossNeedsApproval(long totalCostCents, long dailyBeforeCents,
+                                              String reason, String category, String batchNo) {
+        return warehouseLossNeedsApproval(totalCostCents, dailyBeforeCents, reason, category,
+                batchNo, true);
+    }
+
+    /** 成本未知（costKnown=false）走严档且必审批，与设备侧同口径。 */
+    public boolean warehouseLossNeedsApproval(long totalCostCents, long dailyBeforeCents,
+                                              String reason, String category, String batchNo,
+                                              boolean costKnown) {
+        return !costKnown || lossNeedsApproval(totalCostCents, dailyBeforeCents, reason, category,
+                costKnown && batchNo != null && !batchNo.isBlank());
+    }
+
+    private boolean lossNeedsApproval(long totalCostCents, long dailyBeforeCents, String reason,
+                                      String category, boolean hasBatchEvidence) {
+        boolean strict = isStrictLossTier(reason, category, hasBatchEvidence);
+        long single = strict
+                ? configCents(KEY_LOSS_STRICT_SINGLE_THRESHOLD_CENTS,
+                        LOSS_STRICT_SINGLE_THRESHOLD_CENTS)
+                : configCents(KEY_LOSS_SINGLE_THRESHOLD_CENTS, LOSS_SINGLE_THRESHOLD_CENTS);
+        long daily = strict
+                ? configCents(KEY_LOSS_STRICT_DAILY_THRESHOLD_CENTS,
+                        LOSS_STRICT_DAILY_THRESHOLD_CENTS)
+                : configCents(KEY_LOSS_DAILY_THRESHOLD_CENTS, LOSS_DAILY_THRESHOLD_CENTS);
+        return totalCostCents > single || dailyBeforeCents + totalCostCents > daily;
+    }
+
+    private static boolean isStrictLossTier(String reason, String category, boolean hasBatchEvidence) {
+        String code = reason == null ? "" : reason.trim().toUpperCase();
+        String cat = category == null ? "" : category.trim().toUpperCase();
+        if ("THEFT".equals(code)) {
+            return true;
+        }
+        if ("EXPIRED".equals(code)) {
+            return !hasBatchEvidence;
+        }
+        if ("OTHER".equals(code)) {
+            // 盘点盘亏（SHRINKAGE）属放宽档；无分类的 OTHER 报损维持严档
+            return !"SHRINKAGE".equals(cat);
+        }
+        return false;
+    }
+
     @Transactional
-    public LossRequestResult requestLossQuantity(String deviceId, String skuId, int quantity,
-                                                 String batchNo, Long submitterId, String writeOffReason,
-                                                 String responsibleParty, String reasonCategory,
-                                                 String claimNo, Long claimAmountCents, String refDocNo) {
-        requireResponsibleParty(responsibleParty);
-        if (quantity <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "报损数量必须大于 0");
-        }
-        String dev = deviceId == null ? "" : deviceId.trim();
-        String sku = skuId == null ? "" : skuId.trim();
-        int current = inventoryLotService.availableSellableQuantity(dev, sku);
-        int counted = current - quantity;
-        if (counted < 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "报损数量超过当前可售：sku=" + sku + " current=" + current + " quantity=" + quantity);
-        }
-        return requestLoss(dev, SOURCE_DEVICE_WRITE_OFF, submitterId,
-                "设备报损 " + writeOffReason + " ×" + quantity, null, refDocNo,
-                responsibleParty, reasonCategory, claimNo, claimAmountCents, writeOffReason,
-                List.of(new LossLine(sku, counted, current, batchNo)));
+    public List<InventoryAdjustmentDto> review(Long operatorId, String docNo, boolean approve,
+                                               String remark) {
+        return review(operatorId, docNo, approve, remark, false);
     }
 
-    /** 盘亏落账：扣库存（按来源原语）+ 写报损台账；待认定责任方另落异常卡计时。调用方须持设备锁/事务。 */
-    private InventoryWriteOff applyLossRow(InventoryAdjustment row) {
-        // CONCURRENCY: 调用方（盘亏/审批落账链路）均在 inventoryLotService.withDeviceLotLock(dev)
-        // 设备锁与事务内调用；库存扣减走 stocktakeAdjust 以 expected 账面复核（台账变化即整单回滚）。
-        int quantity = -row.getDelta();
-        if (SOURCE_DEVICE_WRITE_OFF.equals(row.getSource())) {
-            inventoryLotService.writeOffLots(row.getDeviceId(), row.getSkuId(), row.getBatchNo(),
-                    quantity, row.getSubmitterId(), row.getDocNo());
-        } else if (SOURCE_ADMIN_INVENTORY.equals(row.getSource())) {
-            inventoryLotService.pullOff(row.getDeviceId(), row.getSkuId(), row.getBatchNo(),
-                    quantity, row.getSubmitterId(), row.getDocNo());
-        } else {
-            // 盘点盘亏：以提交时账面为 expected 复核，台账变化则整单回滚待驳回重盘
-            inventoryLotService.stocktakeAdjust(row.getDeviceId(), row.getSkuId(),
-                    row.getCountedQuantity(), row.getSubmitterId(), row.getDocNo(),
-                    row.getQuantityBefore());
+    @Transactional
+    public List<InventoryAdjustmentDto> review(Long operatorId, String docNo, boolean approve,
+                                               String remark, boolean selfReviewConfirmed) {
+        if (docNo == null || docNo.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调整单号必填");
         }
-        long costCents = (long) (row.getCostCents() == null ? 0 : row.getCostCents()) * quantity;
-        InventoryWriteOff entry = new InventoryWriteOff();
-        entry.setDeviceId(row.getDeviceId());
-        entry.setSkuId(row.getSkuId());
-        entry.setBatchNo(row.getBatchNo());
-        entry.setQuantity(quantity);
-        entry.setReason(row.getWriteOffReason() == null ? "OTHER" : row.getWriteOffReason());
-        entry.setReasonCategory(row.getReasonCategory());
-        entry.setResponsibleParty(row.getResponsibleParty());
-        entry.setClaimNo(row.getClaimNo());
-        Long claim = row.getClaimAmountCents();
-        if (claim == null && row.getResponsibleParty() != null
-                && !PARTY_UNDETERMINED.equals(row.getResponsibleParty())
-                && !"NONE".equals(row.getResponsibleParty())) {
-            // 已认定可追偿责任方且未填索赔额：默认按成本主张，进待索赔台账（WriteOffClaimLedgerService）
-            claim = costCents;
+        String id = docNo.trim();
+        List<InventoryAdjustment> rows = adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(id);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "库存调整单不存在：" + id);
         }
-        entry.setClaimAmountCents(claim);
-        entry.setCostCents((int) Math.min(costCents, Integer.MAX_VALUE));
-        entry.setOperatorId(row.getSubmitterId());
-        entry.setCreatedAt(Instant.now());
-        entry = writeOffRepository.save(entry);
-        if (PARTY_UNDETERMINED.equals(row.getResponsibleParty()) && opsExceptionService != null) {
-            // 待认定队列：异常卡 SLA 计时，认定责任方后由运营关闭并走索赔台账
-            opsExceptionService.report("WRITE_OFF_UNDETERMINED", "MEDIUM",
-                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
-                            row.getDeviceId(), null, null, row.getSubmitterId()),
-                    row.getDocNo() + ":" + row.getSkuId(),
-                    "报损责任方待认定",
-                    "docNo=" + row.getDocNo() + " device=" + row.getDeviceId()
-                            + " sku=" + row.getSkuId() + " quantity=" + quantity
-                            + " costCents=" + costCents + "，请认定责任方后追偿或确认无责任方");
+        if (rows.stream().anyMatch(r -> !STATUS_PENDING.equals(r.getStatus()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "库存调整单已处理：" + id);
         }
-        return entry;
-    }
-
-    /**
-     * 审批仓库侧报损单（与设备侧同 bizType/同表）：全部节点通过后才扣仓库库存并写报损台账；
-     * 驳回不动库存。多节点未走完保持 PENDING。
-     */
-    private List<InventoryAdjustmentDto> reviewWarehouseLoss(Long operatorId, String docNo,
-                                                             List<InventoryAdjustment> rows,
-                                                             boolean approve, String remark,
-                                                             boolean selfReviewConfirmed) {
-        // 仓库数据范围闸（与入库审批 requireWarehouseInScope 同口径，2026-12-25 补齐）：
-        // 审批待办人校验之外再钉归属仓，范围外账号不得批/驳他仓报损单。
-        merchantScopeService.requireWarehouseAccess(operatorId, rows.get(0).getWarehouseId());
+        boolean loss = rows.stream().anyMatch(r -> r.getDelta() < 0 || r.getWarehouseId() != null);
+        String bizType = loss ? LOSS_BIZ_TYPE : BIZ_TYPE;
+        String dev = rows.get(0).getDeviceId();
+        if (dev != null && !dev.isBlank()) {
+            merchantScopeService.requireDeviceAccess(operatorId, dev);
+        }
         String trimmedRemark = trimToNull(remark);
         Instant now = Instant.now();
         if (!approve) {
-            approvalWorkflowService.completeRejected(operatorId, LOSS_BIZ_TYPE, docNo, trimmedRemark,
+            if (trimmedRemark == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "驳回原因不能为空");
+            }
+            approvalWorkflowService.completeRejected(operatorId, bizType, id, trimmedRemark,
                     selfReviewConfirmed);
-            requireInstanceRejected(LOSS_BIZ_TYPE, docNo);
             for (InventoryAdjustment row : rows) {
-                int updated = adjustmentRepository.markReviewed(row.getAdjustmentId(), STATUS_REJECTED,
-                        operatorId, trimmedRemark, row.getBatchNo(), now);
+                int updated = adjustmentRepository.markReviewed(row.getAdjustmentId(),
+                        STATUS_REJECTED, operatorId, trimmedRemark, null, now);
                 if (updated == 0) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
-                            "仓库报损调整单状态已变化，请刷新后重试：" + docNo);
+                            "库存调整单状态已变化，请刷新后重试：" + id);
                 }
                 row.setStatus(STATUS_REJECTED);
                 row.setApproverId(operatorId);
@@ -924,61 +688,154 @@ public class InventoryAdjustmentService {
                 row.setFinishedAt(now);
             }
             if (auditService != null) {
-                auditService.appendLog(operatorId, "INVENTORY_LOSS_REJECT", LOSS_BIZ_TYPE, docNo,
-                        "仓库报损驳回；行数=" + rows.size()
-                                + (trimmedRemark != null ? "；备注=" + trimmedRemark : ""));
+                auditService.appendLog(operatorId, "INVENTORY_ADJUST_REJECT", bizType, id,
+                        "驳回；行数=" + rows.size() + "；备注=" + trimmedRemark);
             }
             return rows.stream().map(this::toDto).toList();
         }
-        if (warehouseService == null) {
+        if (loss && rows.stream().anyMatch(r -> r.getWarehouseId() != null)
+                && warehouseService == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "仓库库存服务未接线，仓库报损单不可批准落账：" + docNo);
+                    "仓库报损审批通道未接线，无法过账：" + id);
         }
-        approvalWorkflowService.completeApproved(operatorId, LOSS_BIZ_TYPE, docNo, trimmedRemark,
-                selfReviewConfirmed);
-        if (!approvalWorkflowService.isInstanceApproved(LOSS_BIZ_TYPE, docNo)) {
-            log.info("warehouse loss still pending multi-node approval docNo={}", docNo);
+        approvalWorkflowService.completeApproved(operatorId, bizType, id,
+                trimmedRemark == null ? "同意" : trimmedRemark, selfReviewConfirmed);
+        if (!approvalWorkflowService.isInstanceApproved(bizType, id)) {
+            log.info("inventory adjustment still pending multi-node approval docNo={}", id);
             return rows.stream().map(this::toDto).toList();
         }
-        for (InventoryAdjustment row : rows) {
-            if (!STATUS_PENDING.equals(row.getStatus())) {
-                continue;
-            }
-            int updated = adjustmentRepository.markReviewed(row.getAdjustmentId(), STATUS_APPROVED,
-                    operatorId, trimmedRemark, row.getBatchNo(), now);
-            if (updated == 0) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "仓库报损调整单状态已变化，请刷新后重试：" + docNo);
-            }
-            row.setStatus(STATUS_APPROVED);
-            row.setApproverId(operatorId);
-            row.setApprovalRemark(trimmedRemark);
-            row.setFinishedAt(now);
-            applyWarehouseLossRow(row);
+        if (loss) {
+            applyApprovedLoss(rows, id, operatorId, trimmedRemark, now);
+        } else {
+            applyApprovedGain(rows, id, dev, operatorId, trimmedRemark, now);
         }
         if (auditService != null) {
-            auditService.appendLog(operatorId, "INVENTORY_LOSS_APPROVE", LOSS_BIZ_TYPE, docNo,
-                    "仓库报损通过并落账；" + rows.stream()
-                            .map(r -> r.getWarehouseId() + "/" + r.getSkuId() + " " + r.getDelta()
-                                    + " 责任方=" + r.getResponsibleParty())
+            auditService.appendLog(operatorId, "INVENTORY_ADJUST_APPROVE", bizType, id,
+                    "通过；" + rows.stream()
+                            .map(r -> (r.getDeviceId() != null ? r.getDeviceId() : r.getWarehouseId())
+                                    + "/" + r.getSkuId() + " "
+                                    + (r.getDelta() > 0 ? "+" : "") + r.getDelta())
                             .collect(Collectors.joining("；"))
                             + (trimmedRemark != null ? "；备注=" + trimmedRemark : ""));
         }
-        log.info("warehouse loss approved docNo={} operator={} lines={}", docNo, operatorId, rows.size());
+        log.info("inventory adjustment approved docNo={} operator={} lines={}",
+                id, operatorId, rows.size());
         return rows.stream().map(this::toDto).toList();
     }
 
-    /** 仓库报损落账：扣仓库库存（防负库存）+ 写报损台账；待认定责任方落异常卡。 */
-    private InventoryWriteOff applyWarehouseLossRow(InventoryAdjustment row) {
-        int quantity = -row.getDelta();
-        warehouseService.binStockChange(new WarehouseService.BinStockChangeCommand(
-                row.getWarehouseId(),
-                new WarehouseService.LotSpec(row.getSkuId(), row.getBatchNo(), null, null),
-                -quantity, row.getBinId(), row.getSubmitterId(), "WRITE_OFF", row.getDocNo()));
-        long costCents = (long) (row.getCostCents() == null ? 0 : row.getCostCents()) * quantity;
+    private void applyApprovedGain(List<InventoryAdjustment> rows, String docNo, String dev,
+                                   Long operatorId, String remark, Instant now) {
+        List<String> skuIds = rows.stream().map(InventoryAdjustment::getSkuId).distinct().toList();
+        List<SkuCatalog> reviewSkus = skuCatalogRepository.selectBatchIds(skuIds);
+        java.util.Map<String, SkuCatalog> skuById = reviewSkus == null ? java.util.Map.of()
+                : reviewSkus.stream().collect(Collectors.toMap(
+                        SkuCatalog::getSkuId, s -> s, (a, b) -> a));
+        inventoryLotService.withDeviceLotLock(dev, () -> {
+            Set<String> inventorySkuIds = inventoryRepository.findByIdDeviceId(dev).stream()
+                    .map(DeviceSkuInventory::getSkuId)
+                    .collect(Collectors.toSet());
+            for (InventoryAdjustment row : rows) {
+                if (requiresExistingInventoryRow(row) && !inventorySkuIds.contains(row.getSkuId())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "商品 " + row.getSkuId() + " 已从柜机下架，盘盈单 " + docNo
+                                    + " 不可通过，请驳回后重新盘点");
+                }
+                String batchNo = gainBatchNo(docNo, row.getAdjustmentId());
+                int updated = adjustmentRepository.markReviewed(row.getAdjustmentId(),
+                        STATUS_APPROVED, operatorId, remark, batchNo, now);
+                if (updated == 0) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "库存调整单状态已变化，请刷新后重试：" + docNo);
+                }
+                row.setBatchNo(batchNo);
+                row.setStatus(STATUS_APPROVED);
+                row.setApproverId(operatorId);
+                row.setApprovalRemark(remark);
+                row.setFinishedAt(now);
+                applyGainLot(row, skuById.get(row.getSkuId()), operatorId);
+            }
+            return null;
+        });
+    }
+
+    /** 盘盈入账：实际效期可售才入可售批次，否则 BLOCKED 待核（不伪造效期）。 */
+    private void applyGainLot(InventoryAdjustment row, SkuCatalog sku, Long operatorId) {
+        // 三元混 null/int 会按数值提升拆箱 Integer ⇒ costCents 为 null 时 NPE；显式分支保持 null=未知语义
+        Integer gainCostCents = null;
+        if (row.getTotalCostCents() != null) {
+            gainCostCents = (int) Math.min(row.getTotalCostCents(), Integer.MAX_VALUE);
+        } else if (row.getCostCents() != null) {
+            gainCostCents = row.getCostCents() * row.getDelta();
+        }
+        InventoryLotService.LotMovementRef ref = new InventoryLotService.LotMovementRef(
+                BIZ_TYPE, row.getDocNo(), operatorId);
+        if (isGainExpirySellable(row, sku)) {
+            inventoryLotService.addRestock(row.getDeviceId(), row.getSkuId(),
+                    new InventoryLotService.RestockCommand(row.getBatchNo(), row.getProductionDate(),
+                            row.getExpiryDate(), row.getDelta(), ref, gainCostCents));
+        } else {
+            inventoryLotService.addBlockedGainLot(row.getDeviceId(), row.getSkuId(), row.getBatchNo(),
+                    row.getProductionDate(), row.getExpiryDate(), row.getDelta(), ref, gainCostCents);
+        }
+    }
+
+    private static boolean isGainExpirySellable(InventoryAdjustment row, SkuCatalog sku) {
+        if (row.getExpiryDate() == null) {
+            return false;
+        }
+        int blockDays = sku == null ? 0 : sku.getBlockSaleDaysBeforeExpiry();
+        LocalDate minExpiry = LocalDate.now(ScheduleZones.ZONE).plusDays(blockDays);
+        return row.getExpiryDate().isAfter(minExpiry);
+    }
+
+    private void applyApprovedLoss(List<InventoryAdjustment> rows, String docNo, Long operatorId,
+                                   String remark, Instant now) {
+        for (InventoryAdjustment row : rows) {
+            int updated = adjustmentRepository.markReviewed(row.getAdjustmentId(), STATUS_APPROVED,
+                    operatorId, remark, row.getBatchNo(), now);
+            if (updated == 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "库存调整单状态已变化，请刷新后重试：" + docNo);
+            }
+            row.setStatus(STATUS_APPROVED);
+            row.setApproverId(operatorId);
+            row.setApprovalRemark(remark);
+            row.setFinishedAt(now);
+            if (row.getWarehouseId() != null) {
+                warehouseService.binStockChange(new WarehouseService.BinStockChangeCommand(
+                        row.getWarehouseId(),
+                        new WarehouseService.LotSpec(row.getSkuId(), row.getBatchNo(), null, null),
+                        row.getDelta(), row.getBinId(), row.getSubmitterId(),
+                        "WRITE_OFF", docNo));
+                saveWriteOffLedger(row, docNo);
+            } else {
+                applyLossRow(row, docNo);
+            }
+        }
+    }
+
+    /** 盘亏落账：FEFO 扣减到实盘数 + 报损台账 + 待认定异常卡。 */
+    private InventoryWriteOff applyLossRow(InventoryAdjustment row, String docNo) {
+        inventoryLotService.stocktakeAdjust(row.getDeviceId(), row.getSkuId(),
+                row.getCountedQuantity(), row.getSubmitterId(), docNo, row.getQuantityBefore());
+        return saveWriteOffLedger(row, docNo);
+    }
+
+    private InventoryWriteOff saveWriteOffLedger(InventoryAdjustment row, String docNo) {
+        // CONCURRENCY: 调用方持设备批次锁 withDeviceLotLock 或审批单 markReviewed 条件占位成功后调用；仅 INSERT 报损台账/异常卡，不推进库存状态
+        int quantity = Math.abs(row.getDelta());
+        // 总成本优先（精确分摊）；存量行回落单位快照×数量；皆无=null 未知不假 0。
+        Integer costCents = row.getTotalCostCents() != null
+                ? (int) Math.min(row.getTotalCostCents(), Integer.MAX_VALUE)
+                : row.getCostCents() == null ? null
+                : (int) Math.min((long) row.getCostCents() * quantity, Integer.MAX_VALUE);
         InventoryWriteOff entry = new InventoryWriteOff();
-        entry.setWarehouseId(row.getWarehouseId());
-        entry.setBinId(row.getBinId());
+        if (row.getWarehouseId() != null) {
+            entry.setWarehouseId(row.getWarehouseId());
+            entry.setBinId(row.getBinId());
+        } else {
+            entry.setDeviceId(row.getDeviceId());
+        }
         entry.setSkuId(row.getSkuId());
         entry.setBatchNo(row.getBatchNo());
         entry.setQuantity(quantity);
@@ -986,96 +843,114 @@ public class InventoryAdjustmentService {
         entry.setReasonCategory(row.getReasonCategory());
         entry.setResponsibleParty(row.getResponsibleParty());
         entry.setClaimNo(row.getClaimNo());
-        Long claim = row.getClaimAmountCents();
-        if (claim == null && row.getResponsibleParty() != null
-                && !PARTY_UNDETERMINED.equals(row.getResponsibleParty())
-                && !"NONE".equals(row.getResponsibleParty())) {
-            claim = costCents;
+        Long claimAmount = row.getClaimAmountCents();
+        if (claimAmount == null && costCents != null && row.getResponsibleParty() != null
+                && !PARTY_NONE.equals(row.getResponsibleParty())
+                && !PARTY_UNDETERMINED.equals(row.getResponsibleParty())) {
+            claimAmount = costCents.longValue();
         }
-        entry.setClaimAmountCents(claim);
-        entry.setCostCents((int) Math.min(costCents, Integer.MAX_VALUE));
+        entry.setClaimAmountCents(claimAmount);
+        entry.setCostCents(costCents);
         entry.setOperatorId(row.getSubmitterId());
         entry.setCreatedAt(Instant.now());
-        entry = writeOffRepository.save(entry);
+        InventoryWriteOff saved = writeOffRepository == null ? entry : writeOffRepository.save(entry);
         if (PARTY_UNDETERMINED.equals(row.getResponsibleParty()) && opsExceptionService != null) {
             opsExceptionService.report("WRITE_OFF_UNDETERMINED", "MEDIUM",
                     new OpsExceptionService.ExceptionReport.ExceptionRefs(
-                            null, null, null, row.getSubmitterId()),
-                    row.getDocNo() + ":" + row.getSkuId(),
-                    "仓库报损责任方待认定",
-                    "docNo=" + row.getDocNo() + " warehouse=" + row.getWarehouseId()
-                            + " sku=" + row.getSkuId() + " quantity=" + quantity
-                            + " costCents=" + costCents + "，请认定责任方后追偿或确认无责任方");
+                            row.getDeviceId(), null, null, row.getSubmitterId()),
+                    docNo + ":" + row.getSkuId(),
+                    "报损责任方待认定",
+                    "docNo=" + docNo + " sku=" + row.getSkuId() + " quantity=" + quantity
+                            + " costCents=" + costCents + "，责任方待认定，请核实后补登索赔");
         }
-        return entry;
+        return saved;
     }
 
-    /** 审批盘亏调整单：全部节点通过后才扣库存并写报损台账；驳回不动库存。多节点未走完保持 PENDING。 */
-    private List<InventoryAdjustmentDto> reviewLoss(Long operatorId, String docNo,
-                                                    List<InventoryAdjustment> rows,
-                                                    boolean approve, String remark,
-                                                    boolean selfReviewConfirmed) {
-        String trimmedRemark = trimToNull(remark);
-        Instant now = Instant.now();
-        if (!approve) {
-            approvalWorkflowService.completeRejected(operatorId, LOSS_BIZ_TYPE, docNo, trimmedRemark,
-                    selfReviewConfirmed);
-            requireInstanceRejected(LOSS_BIZ_TYPE, docNo);
-            for (InventoryAdjustment row : rows) {
-                int updated = adjustmentRepository.markReviewed(row.getAdjustmentId(), STATUS_REJECTED,
-                        operatorId, trimmedRemark, row.getBatchNo(), now);
-                if (updated == 0) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT,
-                            "库存盘亏调整单状态已变化，请刷新后重试：" + docNo);
-                }
-                row.setStatus(STATUS_REJECTED);
-                row.setApproverId(operatorId);
-                row.setApprovalRemark(trimmedRemark);
-                row.setFinishedAt(now);
-            }
-            if (auditService != null) {
-                auditService.appendLog(operatorId, "INVENTORY_LOSS_REJECT", LOSS_BIZ_TYPE, docNo,
-                        "驳回；行数=" + rows.size()
-                                + (trimmedRemark != null ? "；备注=" + trimmedRemark : ""));
-            }
-            log.info("inventory loss rejected docNo={} operator={}", docNo, operatorId);
-            return rows.stream().map(this::toDto).toList();
+    /** BLOCKED 盘盈批次录入实际效期后放行。 */
+    @Transactional
+    public List<InventoryAdjustmentDto> verifyGainExpiry(Long operatorId, String docNo,
+                                                         LocalDate productionDate,
+                                                         LocalDate expiryDate) {
+        if (docNo == null || docNo.isBlank() || expiryDate == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调整单号与实际到期日期必填");
         }
-        approvalWorkflowService.completeApproved(operatorId, LOSS_BIZ_TYPE, docNo, trimmedRemark,
-                selfReviewConfirmed);
-        if (!approvalWorkflowService.isInstanceApproved(LOSS_BIZ_TYPE, docNo)) {
-            log.info("inventory loss still pending multi-node approval docNo={}", docNo);
-            return rows.stream().map(this::toDto).toList();
+        String id = docNo.trim();
+        List<InventoryAdjustment> rows = adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(id);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "库存调整单不存在：" + id);
         }
         String dev = rows.get(0).getDeviceId();
-        inventoryLotService.withDeviceLotLock(dev, () -> {
-            for (InventoryAdjustment row : rows) {
-                if (!STATUS_PENDING.equals(row.getStatus())) {
-                    continue;
-                }
-                int updated = adjustmentRepository.markReviewed(row.getAdjustmentId(), STATUS_APPROVED,
-                        operatorId, trimmedRemark, row.getBatchNo(), now);
-                if (updated == 0) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT,
-                            "库存盘亏调整单状态已变化，请刷新后重试：" + docNo);
-                }
-                row.setStatus(STATUS_APPROVED);
-                row.setApproverId(operatorId);
-                row.setApprovalRemark(trimmedRemark);
-                row.setFinishedAt(now);
-                applyLossRow(row);
-            }
-            return null;
-        });
-        if (auditService != null) {
-            auditService.appendLog(operatorId, "INVENTORY_LOSS_APPROVE", LOSS_BIZ_TYPE, docNo,
-                    "通过并落账；" + rows.stream()
-                            .map(r -> r.getDeviceId() + "/" + r.getSkuId() + " " + r.getDelta()
-                                    + " 责任方=" + r.getResponsibleParty())
-                            .collect(Collectors.joining("；"))
-                            + (trimmedRemark != null ? "；备注=" + trimmedRemark : ""));
+        if (dev != null && !dev.isBlank()) {
+            merchantScopeService.requireDeviceAccess(operatorId, dev);
         }
-        log.info("inventory loss approved docNo={} operator={} lines={}", docNo, operatorId, rows.size());
+        Instant now = Instant.now();
+        for (InventoryAdjustment row : rows) {
+            if (!STATUS_APPROVED.equals(row.getStatus()) || row.getDelta() <= 0
+                    || row.getBatchNo() == null || row.getExpiryVerifiedAt() != null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该盘盈单不在待核效期状态：" + id);
+            }
+            inventoryLotService.verifyBlockedLotExpiry(row.getDeviceId(), row.getSkuId(),
+                    row.getBatchNo(), productionDate, expiryDate, operatorId, id);
+            row.setProductionDate(productionDate);
+            row.setExpiryDate(expiryDate);
+            row.setExpiryVerifiedAt(now);
+            adjustmentRepository.updateById(row);
+        }
+        if (auditService != null) {
+            auditService.appendLog(operatorId, "INVENTORY_ADJUST_VERIFY_EXPIRY", BIZ_TYPE, id,
+                    "实际效期核实放行 expiry=" + expiryDate);
+        }
+        return rows.stream().map(this::toDto).toList();
+    }
+
+    @Transactional
+    public List<InventoryAdjustmentDto> withdraw(Long operatorId, String docNo) {
+        if (docNo == null || docNo.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调整单号必填");
+        }
+        String id = docNo.trim();
+        List<InventoryAdjustment> rows = adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(id);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "库存调整单不存在：" + id);
+        }
+        if (!operatorId.equals(rows.get(0).getSubmitterId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只能撤回自己提交的库存调整单");
+        }
+        if (rows.stream().allMatch(r -> STATUS_CANCELLED.equals(r.getStatus()))) {
+            return rows.stream().map(this::toDto).toList();
+        }
+        if (rows.stream().anyMatch(r -> !STATUS_PENDING.equals(r.getStatus()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "库存调整单已处理，不可撤回：" + id);
+        }
+        String dev = rows.get(0).getDeviceId();
+        if (dev != null && !dev.isBlank()) {
+            merchantScopeService.requireDeviceAccess(operatorId, dev);
+        }
+        boolean loss = rows.stream().anyMatch(r -> r.getDelta() < 0 || r.getWarehouseId() != null);
+        String bizType = loss ? LOSS_BIZ_TYPE : BIZ_TYPE;
+        Instant now = Instant.now();
+        // 接缝审查（第10轮）：false=审批已 APPROVED，撤回必须拒绝，防与批准落账分叉。
+        if (!approvalWorkflowService.cancelPending(operatorId, bizType, id, "提交人撤回库存调整单")) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "库存调整单已审批通过，不可撤回：" + id);
+        }
+        for (InventoryAdjustment row : rows) {
+            int updated = adjustmentRepository.markReviewed(row.getAdjustmentId(), STATUS_CANCELLED,
+                    operatorId, "提交人撤回", null, now);
+            if (updated == 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "库存调整单状态已变化，请刷新后重试：" + id);
+            }
+            row.setStatus(STATUS_CANCELLED);
+            row.setApproverId(operatorId);
+            row.setApprovalRemark("提交人撤回");
+            row.setFinishedAt(now);
+        }
+        if (auditService != null) {
+            auditService.appendLog(operatorId, "INVENTORY_ADJUST_WITHDRAW", bizType, id,
+                    "撤回；行数=" + rows.size());
+        }
         return rows.stream().map(this::toDto).toList();
     }
 
@@ -1085,7 +960,6 @@ public class InventoryAdjustmentService {
         return adjustmentRepository.search(allowed, status, limit).stream().map(this::toDto).toList();
     }
 
-    /** 审批前按单号查看盘盈调整单明细（审批待办内联确认展示前后值/原因/凭证）。 */
     @Transactional(readOnly = true)
     public List<InventoryAdjustmentDto> getByDocNo(Long operatorId, String docNo) {
         if (docNo == null || docNo.isBlank()) {
@@ -1094,24 +968,20 @@ public class InventoryAdjustmentService {
         List<InventoryAdjustment> rows =
                 adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(docNo.trim());
         if (rows.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "库存调整单不存在：" + docNo.trim());
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    "库存调整单不存在：" + docNo.trim());
         }
-        // 仓库侧报损单无 deviceId：过仓库数据范围闸（2026-12-25 审查补齐，此前仅靠
-        // 控制器权限码，有补货列表权限的范围账号可按单号横向查看任意仓报损单）。
-        if (rows.get(0).getWarehouseId() == null || rows.get(0).getWarehouseId().isBlank()) {
-            merchantScopeService.requireDeviceAccess(operatorId, rows.get(0).getDeviceId());
-        } else {
-            merchantScopeService.requireWarehouseAccess(operatorId, rows.get(0).getWarehouseId());
+        String dev = rows.get(0).getDeviceId();
+        if (dev != null && !dev.isBlank()) {
+            merchantScopeService.requireDeviceAccess(operatorId, dev);
         }
         return rows.stream().map(this::toDto).toList();
     }
 
-    /** 审批通过前是否必须有既有库存行：运营盘点可为全新 SKU（原数量 0）建盘盈单，其余入口都以既有行为准。 */
     private static boolean requiresExistingInventoryRow(InventoryAdjustment row) {
         return !SOURCE_OPS_STOCKTAKE.equals(row.getSource()) || row.getQuantityBefore() > 0;
     }
 
-    /** 下架/删除库存行前校验：有在途盘盈调整单时先阻断，避免审批通过后又把该 SKU 写回可售。 */
     @Transactional(readOnly = true)
     public void requireNoPendingGain(String deviceId, String skuId) {
         adjustmentRepository.findPendingByDeviceIdAndSkuId(deviceId, skuId).ifPresent(existing -> {
@@ -1121,87 +991,59 @@ public class InventoryAdjustmentService {
         });
     }
 
-    /**
-     * C9 效期核实放行：已审批盘盈单的 BLOCKED 待核批次，录入实际生产/到期日后放行可售。
-     * 已过期/临界效期拒绝放行（走报损）；重复放行 409。
-     */
-    @Transactional
-    public List<InventoryAdjustmentDto> verifyGainExpiry(Long operatorId, String docNo,
-                                                         LocalDate productionDate, LocalDate expiryDate) {
-        if (docNo == null || docNo.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调整单号必填");
-        }
-        String id = docNo.trim();
-        List<InventoryAdjustment> rows = adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(id);
-        if (rows.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "库存调整单不存在：" + id);
-        }
-        merchantScopeService.requireDeviceAccess(operatorId, rows.get(0).getDeviceId());
-        boolean anyVerified = false;
-        for (InventoryAdjustment row : rows) {
-            if (row.getDelta() <= 0 || !STATUS_APPROVED.equals(row.getStatus())
-                    || row.getBatchNo() == null || row.getExpiryVerifiedAt() != null) {
-                continue;
-            }
-            inventoryLotService.verifyBlockedLotExpiry(row.getDeviceId(), row.getSkuId(),
-                    row.getBatchNo(), productionDate, expiryDate, operatorId, id);
-            row.setProductionDate(productionDate);
-            row.setExpiryDate(expiryDate);
-            row.setExpiryVerifiedAt(Instant.now());
-            anyVerified = true;
-            adjustmentRepository.updateById(row); 
-            if (auditService != null) {
-                auditService.appendLog(operatorId, "INVENTORY_GAIN_EXPIRY_VERIFIED", BIZ_TYPE, id,
-                        row.getDeviceId() + "/" + row.getSkuId() + " batch=" + row.getBatchNo()
-                                + " production=" + productionDate + " expiry=" + expiryDate);
-            }
-        }
-        if (!anyVerified) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "该调整单无待核盘盈批次（未审批/已放行/非盘盈）：" + id);
-        }
-        return rows.stream().map(this::toDto).toList(); 
-    }
-
     public InventoryAdjustmentDto toDto(InventoryAdjustment row) {
         return new InventoryAdjustmentDto(
-                row.getAdjustmentId(),
-                row.getDocNo(),
-                row.getDeviceId(),
-                row.getSkuId(),
-                row.getQuantityBefore(),
-                row.getCountedQuantity(),
-                row.getDelta(),
-                row.getSource(),
-                row.getStatus(),
-                row.getReason(),
-                row.getEvidenceUrl(),
-                row.getCostCents(),
-                row.getBatchNo(),
-                row.getSubmitterId(),
-                row.getApproverId(),
-                row.getApprovalRemark(),
-                row.getCreatedAt(),
-                row.getFinishedAt(),
-                row.getResponsibleParty(),
-                row.getProductionDate(),
-                row.getExpiryDate(),
-                row.getExpiryVerifiedAt(),
-                row.getWarehouseId(),
-                row.getBinId());
+                row.getAdjustmentId(), row.getDocNo(), row.getDeviceId(), row.getSkuId(),
+                row.getQuantityBefore(), row.getCountedQuantity(), row.getDelta(),
+                row.getSource(), row.getStatus(), row.getReason(), row.getEvidenceUrl(),
+                row.getCostCents(), row.getBatchNo(), row.getSubmitterId(), row.getApproverId(),
+                row.getApprovalRemark(), row.getCreatedAt(), row.getFinishedAt(),
+                row.getResponsibleParty(), row.getProductionDate(), row.getExpiryDate(),
+                row.getExpiryVerifiedAt(), row.getWarehouseId(), row.getBinId());
     }
 
-    /**
-     * 驳回后复核审批实例真已 REJECTED（2026-12-25 审查）：completeRejected 对无
-     * PENDING 实例静默返回，若不复核就把调整单置 REJECTED，台账与审批实例分叉
-     * （实例仍 PENDING/APPROVED 时单据已终态）。不符抛 409 整事务回滚。
-     */
-    private void requireInstanceRejected(String bizType, String docNo) {
-        String status = approvalWorkflowService.instanceStatus(bizType, docNo).orElse(null);
-        if (!"REJECTED".equals(status)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "审批实例状态为 " + status + "，与驳回动作不一致，调整单未终态：" + docNo);
+    private long approvedGainDailyCents(Long submitterId) {
+        if (submitterId == null) {
+            return 0L;
         }
+        Instant[] window = dayWindow(Instant.now());
+        return adjustmentRepository.sumApprovedGainCostCents(submitterId, window[0], window[1]);
+    }
+
+    private static Instant[] dayWindow(Instant now) {
+        LocalDate day = LocalDate.ofInstant(now, ScheduleZones.ZONE);
+        return new Instant[]{day.atStartOfDay(ScheduleZones.ZONE).toInstant(),
+                day.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant()};
+    }
+
+    private String dailyLockKey(String kind, Long submitterId) {
+        return "inventory:" + kind + ":daily:" + submitterId + ":"
+                + LocalDate.now(ScheduleZones.ZONE);
+    }
+
+    private boolean tryDailyLock(String lockKey) {
+        return distributedLockService != null
+                && distributedLockService.tryLock(lockKey, 60, 5);
+    }
+
+    private void unlockDaily(String lockKey, boolean locked) {
+        if (locked && distributedLockService != null) {
+            // 普通 unlock：事务活跃时自动延后到 afterCompletion，防拆累计读到已提交真值
+            distributedLockService.unlock(lockKey);
+        }
+    }
+
+    private long configCents(String key, long defaultCents) {
+        if (systemConfigService == null) {
+            return defaultCents;
+        }
+        int value = systemConfigService.getInt(key, (int) Math.min(defaultCents, Integer.MAX_VALUE));
+        return value > 0 ? value : defaultCents;
+    }
+
+    private static String gainBatchNo(String docNo, Long adjustmentId) {
+        String batchNo = "GAIN-" + docNo + "-" + adjustmentId;
+        return batchNo.length() > 64 ? batchNo.substring(0, 64) : batchNo;
     }
 
     private static String trimToNull(String value) {
@@ -1210,5 +1052,9 @@ public class InventoryAdjustmentService {
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String blankToNull(String value) {
+        return trimToNull(value);
     }
 }

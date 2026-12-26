@@ -99,6 +99,12 @@ class FinanceReportServiceTest {
 
         assertEquals(0L, result.revenueTodayCents());
         assertEquals(0L, result.orderToday());
+        // 批次3 去假值：无样本客单价/毛利率未知（null），口径与时点随包下发
+        org.junit.jupiter.api.Assertions.assertNull(result.averageOrderValueTodayCents());
+        org.junit.jupiter.api.Assertions.assertNull(result.grossMarginRateToday());
+        assertEquals(com.aicabinet.common.dto.ReportBasis.NET_PAID_FALLBACK_TOTAL_MINUS_REFUND,
+                result.basis());
+        org.junit.jupiter.api.Assertions.assertNotNull(result.asOf());
         verify(orders, never()).sumTotalAmount();
         verify(orders, never()).sumNetRevenue(any(), any(), any(), any(Collection.class));
     }

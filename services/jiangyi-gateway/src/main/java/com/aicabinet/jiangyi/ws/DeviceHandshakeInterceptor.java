@@ -82,7 +82,20 @@ public class DeviceHandshakeInterceptor implements HandshakeInterceptor {
             reject(response, "identifier mismatch");
             return false;
         }
-        TradeInternalClient.JiangyiDeviceView device = tradeInternalClient.device(deviceId).orElse(null);
+        TradeInternalClient.JiangyiDeviceView device;
+        try {
+            device = tradeInternalClient.device(deviceId).orElse(null);
+        } catch (RuntimeException e) {
+            // 依赖不可用 ≠ 认证失败（P1-13 同口径）：此前未捕获异常变 500，
+            // 设备无退避重连风暴且日志看不出是 trade 抖动。5xx/网络回 503
+            // 让设备稍后重试；4xx（key 错/设备不存在）仍 401 fail-closed。
+            boolean dependency = DeviceWebSocketHandler.isDependencyUnavailable(e);
+            log.warn("jiangyi ws handshake trade lookup failed identifier={} dependency={} reason={}",
+                    identifier, dependency, e.getClass().getSimpleName());
+            response.setStatusCode(dependency
+                    ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.UNAUTHORIZED);
+            return false;
+        }
         // 批次B：与 HTTP 面共用同一校验链（claim↔DB / authEnabled / 版本严格相等）
         var rejectOutcome = deviceTokenService.validateAgainstDevice(claims, device);
         if (rejectOutcome.isPresent()) {

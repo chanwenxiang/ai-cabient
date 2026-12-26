@@ -9,7 +9,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const ROOTS = ['clients/consumer-mp/src', 'clients/merchant-mp/src'];
+// shared-uni 是两端共用组件的单一事实源，此前不在扫描根内 ⇒ 共享组件的 a11y 回归门禁看不见
+const ROOTS = ['clients/consumer-mp/src', 'clients/merchant-mp/src', 'packages/shared-uni/src'];
 const MIN_ROLE_PCT = Number(process.env.MIN_ROLE_PCT || 95);
 
 function walk(dir, files = []) {
@@ -28,6 +29,7 @@ let withRole = 0;
 let iconNodes = 0;
 let iconOk = 0;
 const samples = [];
+const iconSamples = [];
 
 for (const root of ROOTS) {
   for (const file of walk(path.resolve(root))) {
@@ -55,13 +57,17 @@ for (const root of ROOTS) {
         );
       }
     }
-    // icons
+    // icons（覆盖率只报告不设阈值：存量基线未摸清前收紧会整门禁误红；先给样本供逐批清）
     const iconRe = /<(view|text|image)([^>]*app-icon[^>]*)>/gi;
     while ((m = iconRe.exec(tpl))) {
       iconNodes += 1;
       const attrs = m[2];
       if (/aria-hidden\s*=\s*["']true["']/.test(attrs) || /\baria-label\s*=/.test(attrs)) {
         iconOk += 1;
+      } else if (iconSamples.length < 12) {
+        iconSamples.push(
+          `${path.relative(process.cwd(), file)}: <${m[1]} app-icon> missing aria-hidden/aria-label`
+        );
       }
     }
   }
@@ -74,6 +80,7 @@ console.log(`[mp-a11y] clickables with role/aria: ${withRole}/${clickables} (${r
 console.log(`[mp-a11y] icons with aria-hidden/label: ${iconOk}/${iconNodes} (${iconPct}%)`);
 console.log(`[mp-a11y] threshold MIN_ROLE_PCT=${MIN_ROLE_PCT}`);
 for (const s of samples) console.log('  sample', s);
+for (const s of iconSamples) console.log('  icon-sample', s);
 
 if (rolePct < MIN_ROLE_PCT) {
   console.error(`[mp-a11y] FAIL role coverage ${rolePct}% < ${MIN_ROLE_PCT}%`);

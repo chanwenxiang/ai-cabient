@@ -98,8 +98,14 @@ public interface UserCouponMapper extends BaseTradeMapper<UserCoupon> {
                 .lt(UserCoupon::getExpireAt, to));
     }
 
+    /**
+     * 配额计数（maxIssueCount 判据 + issuedCount 回填）：已撤销（REVOKED）券不占配额，
+     * 撤销即回收（第10轮批次3拍板）；过期/已用仍占配额不回收。
+     */
     default long countByCouponDefId(Long couponDefId) {
-    Long c = selectCount(Wrappers.<UserCoupon>lambdaQuery().eq(UserCoupon::getCouponDefId, couponDefId));
+    Long c = selectCount(Wrappers.<UserCoupon>lambdaQuery()
+            .eq(UserCoupon::getCouponDefId, couponDefId)
+            .ne(UserCoupon::getStatus, "REVOKED"));
     return c == null ? 0 : c;
     }
 

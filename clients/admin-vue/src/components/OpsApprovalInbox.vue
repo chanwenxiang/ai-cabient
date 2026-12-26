@@ -62,7 +62,14 @@
               </div>
             </button>
             <!-- 无业务页权限时仍可在待办内办结（如财务批采购却进不了仓库页） -->
-            <div v-if="canInlineReview(task) || isSuperAdmin" class="inbox-actions">
+            <div
+              v-if="
+                canInlineReview(task) ||
+                isSuperAdmin ||
+                canWithdrawInventoryAdjustment(task.bizType, task.selfSubmitted)
+              "
+              class="inbox-actions"
+            >
               <template v-if="canInlineReview(task)">
                 <el-button
                   size="small"
@@ -80,6 +87,16 @@
                   >驳回</el-button
                 >
               </template>
+              <!-- 批次2 库存调整撤回：仅提交人本人 -->
+              <el-button
+                v-if="canWithdrawInventoryAdjustment(task.bizType, task.selfSubmitted)"
+                size="small"
+                type="warning"
+                plain
+                :loading="withdrawingTaskId === task.taskId"
+                @click.stop="withdrawInventoryAdjustment(task)"
+                >撤回调整单</el-button
+              >
               <el-button v-if="isSuperAdmin" size="small" plain @click.stop="openReassign(task)"
                 >转派</el-button
               >
@@ -165,6 +182,7 @@ import {
   formatPurchaseReviewError,
   type PurchaseOrderPatch
 } from '@/utils/purchase-order-sync';
+import { canWithdrawInventoryAdjustment } from '@/utils/void-entries';
 
 type ApprovalTask = {
   taskId: number;
@@ -769,6 +787,32 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
     }
   } finally {
     reviewingTaskId.value = null;
+  }
+}
+
+const withdrawingTaskId = ref<number | null>(null);
+
+async function withdrawInventoryAdjustment(task: ApprovalTask) {
+  if (withdrawingTaskId.value != null || !task.bizId) return;
+  popoverVisible.value = false;
+  try {
+    await ElMessageBox.confirm(
+      `确认撤回库存调整单 ${task.bizId}？仅待审批（全行 PENDING）可撤回，撤回后审批待办同步取消，库存不变。`,
+      '撤回库存调整单',
+      { type: 'warning', confirmButtonText: '确认撤回', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  withdrawingTaskId.value = task.taskId;
+  try {
+    await api.request(AdminEndpoints.inventoryAdjustmentWithdraw(task.bizId), 'POST');
+    ElMessage.success('库存调整单已撤回');
+    await loadInbox();
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '撤回失败'));
+  } finally {
+    withdrawingTaskId.value = null;
   }
 }
 

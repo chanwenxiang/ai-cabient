@@ -30,4 +30,21 @@ public interface WarehouseInboundLineMapper extends BaseTradeMapper<WarehouseInb
     Integer latestUnitCostCents(@Param("warehouseId") String warehouseId,
                                 @Param("skuId") String skuId,
                                 @Param("batchNo") String batchNo);
+
+    /** V644：同仓+SKU+批次最近一次入库总成本行（total_cost_cents/quantity），供精确分摊。 */
+    @Select("""
+            SELECT l.line_id, l.sku_id, l.batch_no, l.quantity, l.unit_cost_cents, l.total_cost_cents
+            FROM warehouse_inbound_line l
+            JOIN warehouse_inbound i ON i.inbound_id = l.inbound_id
+            WHERE i.warehouse_id = #{warehouseId}
+              AND l.sku_id = #{skuId}
+              AND l.batch_no = #{batchNo}
+              AND l.total_cost_cents IS NOT NULL
+              AND l.quantity > 0
+            ORDER BY i.created_at DESC, l.line_id DESC
+            LIMIT 1
+            """)
+    WarehouseInboundLine latestTotalCostLine(@Param("warehouseId") String warehouseId,
+                                             @Param("skuId") String skuId,
+                                             @Param("batchNo") String batchNo);
 }

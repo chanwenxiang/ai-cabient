@@ -122,8 +122,10 @@ public class MerchantWorkbenchQueryService {
                     devices.size(), online, offline, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
-        Instant startOfDay = LocalDate.now(ZoneId.systemDefault())
-                .atStartOfDay(ZoneId.systemDefault()).toInstant();
+        // 第14轮：自然日/月窗口统一 MetricsDictionary.ZONE，禁 systemDefault
+        // （服务器 TZ 非 Asia/Shanghai 时「今日/本月」与趋势、月账单错位）。
+        ZoneId zone = com.aicabinet.trade.service.support.MetricsDictionary.ZONE;
+        Instant startOfDay = LocalDate.now(zone).atStartOfDay(zone).toInstant();
 
         Set<String> bizDeviceIds = merchantFeaturePackService.allowedDeviceIdsForPack(
                 userId, MerchantFeaturePacks.BIZ);
@@ -153,8 +155,8 @@ public class MerchantWorkbenchQueryService {
                 : splitRepository.countByMerchantIdInAndStatusIn(merchantIds, PENDING_SPLIT_STATUSES);
         long pendingAmount = merchantIds.isEmpty() ? 0
                 : splitRepository.sumMerchantCentsByMerchantIdInAndStatusIn(merchantIds, PENDING_SPLIT_STATUSES);
-        Instant startOfMonth = LocalDate.now(ZoneId.systemDefault()).withDayOfMonth(1)
-                .atStartOfDay(ZoneId.systemDefault()).toInstant();
+        Instant startOfMonth = LocalDate.now(zone).withDayOfMonth(1)
+                .atStartOfDay(zone).toInstant();
         long settledMonth = merchantIds.isEmpty() ? 0
                 : splitRepository.sumSuccessMerchantCentsByMerchantIdInSince(merchantIds, startOfMonth);
         long failedSplits = merchantIds.isEmpty() ? 0
@@ -171,7 +173,7 @@ public class MerchantWorkbenchQueryService {
         permissionService.requirePermission(userId, "merchant:trend:view");
         merchantPortalGuard.requireAccess(userId);
         int window = Math.min(Math.max(days, 1), 90);
-        ZoneId zone = ZoneId.systemDefault();
+        ZoneId zone = com.aicabinet.trade.service.support.MetricsDictionary.ZONE;
         LocalDate today = LocalDate.now(zone);
         LocalDate start = today.minusDays(window - 1L);
         Instant since = start.atStartOfDay(zone).toInstant();
@@ -185,14 +187,23 @@ public class MerchantWorkbenchQueryService {
         for (int i = 0; i < window; i++) {
             orderBuckets.put(start.plusDays(i), new long[]{0, 0});
         }
-        if (deviceIds != null && !deviceIds.isEmpty()) {
-            for (CabinetOrder order : orderRepository.findByDeviceIdInAndCreatedAtAfter(deviceIds, since)) {
-                LocalDate day = order.getCreatedAt().atZone(zone).toLocalDate();
-                long[] bucket = orderBuckets.get(day);
-                if (bucket != null) {
-                    bucket[0]++;
-                    bucket[1] += order.getTotalAmountCents();
-                }
+        // 第14轮口径对齐：趋势此前 Σtotal_amount 毛额且不过滤状态（未支付/取消/全额退款
+        // 都算「营收」），与同页 getStats、运营趋势的净额口径对不上；改可计状态净额
+        // （CommissionBaseCalc 同源）。deviceIds=null 为不限范围（与 getStats/workbench
+        // 同义），此前趋势把 null 当空集整窗归零。
+        List<CabinetOrder> trendOrders = deviceIds == null
+                ? orderRepository.findByCreatedAtAfter(since)
+                : deviceIds.isEmpty() ? List.of()
+                : orderRepository.findByDeviceIdInAndCreatedAtAfter(deviceIds, since);
+        for (CabinetOrder order : trendOrders) {
+            if (!CommissionBaseCalc.countable(order)) {
+                continue;
+            }
+            LocalDate day = order.getCreatedAt().atZone(zone).toLocalDate();
+            long[] bucket = orderBuckets.get(day);
+            if (bucket != null) {
+                bucket[0]++;
+                bucket[1] += CommissionBaseCalc.netCents(order);
             }
         }
 
@@ -200,9 +211,17 @@ public class MerchantWorkbenchQueryService {
         for (int i = 0; i < window; i++) {
             incomeByDay.put(start.plusDays(i), 0L);
         }
-        if (merchantIds != null && !merchantIds.isEmpty()) {
-            for (OrderRevenueSplit split : splitRepository.findByMerchantIdInAndCreatedAtAfter(merchantIds, since)) {
-                LocalDate day = split.getCreatedAt().atZone(zone).toLocalDate();
+        // 收益同理：此前不带状态集，冲正/失败行金额原值计入（P1-38 同型虚高）；
+        // 改 EARNED 状态集，与 getStats.incomeToday 同源。merchantIds=null 不限范围。
+        List<OrderRevenueSplit> trendSplits = merchantIds == null
+                ? splitRepository.findByStatusInAndCreatedAtAfter(
+                        RevenueSplitStatuses.EARNED, since)
+                : merchantIds.isEmpty() ? List.of()
+                : splitRepository.findByMerchantIdInAndStatusInAndCreatedAtAfter(
+                        merchantIds, RevenueSplitStatuses.EARNED, since);
+        for (OrderRevenueSplit split : trendSplits) {
+            LocalDate day = split.getCreatedAt().atZone(zone).toLocalDate();
+            if (incomeByDay.containsKey(day)) {
                 incomeByDay.merge(day, split.getMerchantCents(), Long::sum);
             }
         }
@@ -241,7 +260,11 @@ public class MerchantWorkbenchQueryService {
         appendReplenishmentItems(items, deviceIds);
         appendSlowMoverItems(items, deviceIds);
 
-        long pendingSplits = merchantIds == null ? 0
+        // 第15轮：merchantIds=null 为不限范围（与趋势/refundOrders 同义），此前 pendingSplits
+        // 把 null 当空集恒 0——不限范围账号同卡退款数是全平台、待分账却假 0。
+        long pendingSplits = merchantIds == null
+                ? splitRepository.countByStatusIn(PENDING_SPLIT_STATUSES)
+                : merchantIds.isEmpty() ? 0
                 : splitRepository.countByMerchantIdInAndStatusIn(merchantIds, PENDING_SPLIT_STATUSES);
 
         items.sort(Comparator

@@ -664,6 +664,11 @@ public class ApprovalWorkflowService {
         if (pending == null) {
             return;
         }
+        // 批次2：审批人驳回必须填原因——提交人要能看到为什么被驳回并改单重提；
+        // 空原因驳回此前落库 remark=null，单据只剩 REJECTED 状态无从追溯。
+        if (trim(remark) == null && trim(selfReviewReason) == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "驳回原因不能为空");
+        }
         ApprovalInstance instance = instanceRepository.findByIdForUpdate(pending.getInstanceId()).orElseThrow();
         if (!STATUS_PENDING.equals(instance.getStatus())) {
             return;
@@ -711,23 +716,33 @@ public class ApprovalWorkflowService {
      * 不做处理人校验：作废权限由业务入口（如采购单 ops:procurement:edit）把关，
      * 本方法只收口审批待办，避免作废单在收件箱留僵尸任务。
      */
+    /**
+     * @return true=已取消待审批或本无待审批实例；false=实例已 APPROVED（撤回不得
+     *         误报成功，调用方须拒绝撤回，防解冻与打款分叉）。旧调用方忽略返回值兼容。
+     */
     @Transactional
-    public void cancelPending(Long operatorId, String bizType, String bizId, String reason) {
+    public boolean cancelPending(Long operatorId, String bizType, String bizId, String reason) {
         ApprovalInstance pending = instanceRepository.findPendingByBizTypeAndBizId(bizType, bizId)
                 .orElse(null);
         if (pending == null) {
-            return;
+            return instanceRepository.findByBizTypeAndBizId(bizType, bizId)
+                    .map(i -> !"APPROVED".equalsIgnoreCase(i.getStatus()))
+                    .orElse(true);
         }
         ApprovalInstance instance = instanceRepository.findByIdForUpdate(pending.getInstanceId())
                 .orElse(null);
-        if (instance == null || !STATUS_PENDING.equals(instance.getStatus())) {
-            return;
+        if (instance == null) {
+            return true;
+        }
+        if (!STATUS_PENDING.equals(instance.getStatus())) {
+            return !"APPROVED".equalsIgnoreCase(instance.getStatus());
         }
         skipOpenTasks(instance.getInstanceId());
         instance.setStatus("CANCELLED");
         instance.setRemark(trim(reason));
         instance.setFinishedAt(Instant.now());
         instanceRepository.save(instance);
+        return true;
     }
 
     /**
@@ -978,6 +993,15 @@ public class ApprovalWorkflowService {
     public java.util.Optional<String> instanceStatus(String bizType, String bizId) {
         return instanceRepository.findByBizTypeAndBizId(bizType, bizId)
                 .map(ApprovalInstance::getStatus);
+    }
+
+    /** 批次2：审批驳回原因回填（实例 REJECTED 时的 remark；其余状态为空）。 */
+    @Transactional(readOnly = true)
+    public java.util.Optional<String> approvalRejectReason(String bizType, String bizId) {
+        return instanceRepository.findByBizTypeAndBizId(bizType, bizId)
+                .filter(i -> STATUS_REJECTED.equals(i.getStatus()))
+                .map(ApprovalInstance::getRemark)
+                .filter(r -> r != null && !r.isBlank());
     }
 
     @Transactional(readOnly = true)
@@ -1371,12 +1395,27 @@ public class ApprovalWorkflowService {
     Set<Long> superAdminIds() {
         List<Long> ids = permissionRepository.findUserIdsByPermCode(PERM_OPS_ADMIN);
         Set<Long> out = new LinkedHashSet<>();
-        if (ids != null) {
-            for (Long id : ids) {
-                if (id != null
-                        && id >= com.aicabinet.common.constants.CabinetConstants.OPERATOR_USER_ID_START) {
-                    out.add(id);
-                }
+        if (ids == null || ids.isEmpty()) {
+            return out;
+        }
+        // 批次1：停用超管不进补发/升级名单，否则单子派给登不进系统的人卡死。
+        // 一次 findByUserIdIn 批量取状态，避免逐 id selectById 的 N+1。
+        List<Long> candidates = ids.stream()
+                .filter(id -> id != null
+                        && id >= com.aicabinet.common.constants.CabinetConstants.OPERATOR_USER_ID_START)
+                .distinct()
+                .toList();
+        if (candidates.isEmpty()) {
+            return out;
+        }
+        List<UserInfo> users = userInfoRepository.findByUserIdIn(candidates);
+        if (users == null) {
+            return out;
+        }
+        for (UserInfo u : users) {
+            if (u != null && u.getUserId() != null && "ACTIVE".equals(u.getStatus())
+                    && candidates.contains(u.getUserId())) {
+                out.add(u.getUserId());
             }
         }
         return out;
@@ -1713,6 +1752,12 @@ public class ApprovalWorkflowService {
             assigneeIdsByNode.put(nodeKey, ids);
             allAssigneeIds.addAll(ids);
         }
+        // 批次2 纯 ID 回填：提交人姓名与处理人姓名同批 IN 查询，不逐单 N+1。
+        for (ApprovalInstance inst : instanceById.values()) {
+            if (inst.getSubmitterId() != null) {
+                allAssigneeIds.add(inst.getSubmitterId());
+            }
+        }
         Map<Long, String> nameById = new java.util.HashMap<>();
         if (!allAssigneeIds.isEmpty()) {
             List<UserInfo> users = userInfoRepository.findByUserIdIn(List.copyOf(allAssigneeIds));
@@ -1750,6 +1795,8 @@ public class ApprovalWorkflowService {
                     task.getReadAt(),
                     assigneeNames,
                     submitterId,
+                    submitterId == null ? null
+                            : nameById.getOrDefault(submitterId, "用户" + submitterId),
                     viewerUserId != null && viewerUserId.equals(task.getAssigneeUserId()),
                     viewerUserId != null && viewerUserId.equals(submitterId),
                     instance != null ? instance.getAmountCents() : null,
@@ -1885,7 +1932,10 @@ public class ApprovalWorkflowService {
                 message.bizId(),
                 message.read(),
                 message.readAt(),
-                message.createdAt());
+                message.createdAt(),
+                message.recipientUserId(),
+                message.recipientMerchantId(),
+                message.recipientName());
     }
 
     private String displayApprovalTitle(String bizType, String bizId, String rawTitle) {

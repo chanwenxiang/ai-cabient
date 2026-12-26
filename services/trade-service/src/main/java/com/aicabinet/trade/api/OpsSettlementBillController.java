@@ -59,6 +59,18 @@ public class OpsSettlementBillController {
                 operatorId(request), billNo, expectedMerchantCents));
     }
 
+    @Operation(summary = "作废月结单（仅待确认，理由必填）")
+    @PostMapping("/{billNo}/void")
+    @RequiresPermissions("ops:merchant-withdraw:review")
+    public ApiResponse<com.aicabinet.trade.domain.MerchantSettlementBill> voidBill(
+            HttpServletRequest request,
+            @PathVariable String billNo,
+            @org.springframework.web.bind.annotation.RequestBody(required = false)
+            java.util.Map<String, String> body) {
+        String reason = body == null ? null : body.get("reason");
+        return ApiResponse.ok(settlementBillService.voidBill(operatorId(request), billNo, reason));
+    }
+
     private Long operatorId(HttpServletRequest request) {
         return (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
     }

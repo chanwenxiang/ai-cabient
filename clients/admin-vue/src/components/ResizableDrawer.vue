@@ -14,10 +14,17 @@
     <div class="resizable-drawer-shell">
       <hr
         class="resizable-drawer-resize"
+        role="separator"
+        tabindex="0"
         aria-orientation="vertical"
-        aria-label="拖动调整抽屉宽度"
-        title="拖动调整宽度"
+        aria-label="调整抽屉宽度（方向键）"
+        :aria-valuemin="minWidth"
+        :aria-valuemax="maxWidth"
+        :aria-valuenow="width"
+        :aria-valuetext="`${width} 像素`"
+        title="拖动或用方向键调整宽度"
         @pointerdown="onResizeStart"
+        @keydown="onResizeKeydown"
       />
       <div class="resizable-drawer-body">
         <slot />
@@ -71,12 +78,23 @@ const drawerAttrs = computed(() => {
   return rest;
 });
 
-const { width, onResizeStart } = useResizableDrawer({
+const { width, onResizeStart, setWidth } = useResizableDrawer({
   storageKey: props.storageKey,
   defaultWidth: props.defaultWidth,
   minWidth: props.minWidth,
   maxWidth: props.maxWidth
 });
+
+/** 抽屉在右侧：← 加宽、→ 收窄（与拖左缘方向一致）；Shift 大步，Home/End 到两端。 */
+function onResizeKeydown(e: KeyboardEvent) {
+  const step = e.shiftKey ? 64 : 16;
+  if (e.key === 'ArrowLeft') setWidth(width.value + step);
+  else if (e.key === 'ArrowRight') setWidth(width.value - step);
+  else if (e.key === 'Home') setWidth(props.minWidth);
+  else if (e.key === 'End') setWidth(props.maxWidth);
+  else return;
+  e.preventDefault();
+}
 </script>
 
 <style scoped>
@@ -111,6 +129,10 @@ const { width, onResizeStart } = useResizableDrawer({
   border-radius: 1px;
   background: var(--el-border-color);
   opacity: 0.7;
+}
+.resizable-drawer-resize:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--el-color-primary) 22%, transparent);
 }
 .resizable-drawer-resize:hover,
 .resizable-drawer-resize:active {

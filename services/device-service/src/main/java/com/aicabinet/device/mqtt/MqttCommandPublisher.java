@@ -42,6 +42,12 @@ public class MqttCommandPublisher {
 
     private MqttClient client;
 
+    /** 上次重连失败时刻（第16轮节流）：broker 故障时每条命令都同步 connect
+     * （5s 等待）且 ensureConnected 串行化 ⇒ 命令线程在 monitor 上排队堆积、
+     * broker 被重连风暴打。失败后 5s 内快速失败，命令已先落账、ACK 兜底不变。 */
+    private volatile long lastReconnectFailedAtMs;
+    static final long RECONNECT_THROTTLE_MS = 5_000L;
+
     public MqttCommandPublisher(
             ObjectMapper objectMapper,
             MqttProperties mqttProperties,
@@ -160,8 +166,18 @@ public class MqttCommandPublisher {
         }
         if (!client.isConnected()) {
             connectionRegistry.setPublisherConnected(false);
-            // §04#19：重连同样走发布端 options（cleanSession=true），否则重连后又变回持久会话
-            client.connect(connectOptionsFactory.createPublisher());
+            long now = System.currentTimeMillis();
+            if (now - lastReconnectFailedAtMs < RECONNECT_THROTTLE_MS) {
+                throw new MqttException(MqttException.REASON_CODE_CLIENT_NOT_CONNECTED);
+            }
+            try {
+                // §04#19：重连同样走发布端 options（cleanSession=true），否则重连后又变回持久会话
+                client.connect(connectOptionsFactory.createPublisher());
+            } catch (MqttException e) {
+                lastReconnectFailedAtMs = System.currentTimeMillis();
+                throw e;
+            }
+            lastReconnectFailedAtMs = 0L;
             connectionRegistry.setPublisherConnected(true);
         }
     }

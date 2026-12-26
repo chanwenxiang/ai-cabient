@@ -107,6 +107,17 @@ public class CouponController {
             @Valid @RequestBody BatchIssueCouponRequest body) {
         return ApiResponse.ok(couponService.batchIssue(operatorId(request), body.couponDefId(), body.userIds()));
     }
+    @RequiresPermissions(value = {"ops:coupon:create", "ops:coupon:issue"}, logical = RequiresPermissions.Logical.OR)
+    @PostMapping("/user-coupons/{couponId}/revoke")
+    public ApiResponse<CouponDto> revokeIssuedCoupon(
+            HttpServletRequest request,
+            @PathVariable Long couponId,
+            @org.springframework.web.bind.annotation.RequestBody(required = false)
+            java.util.Map<String, String> body) {
+        String reason = body == null ? null : body.get("reason");
+        return ApiResponse.ok(couponService.revokeIssuedCoupon(operatorId(request), couponId, reason));
+    }
+
     private static Long operatorId(HttpServletRequest request) {
         return (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
     }

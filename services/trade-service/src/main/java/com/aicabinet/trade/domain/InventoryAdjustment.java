@@ -52,8 +52,11 @@ public class InventoryAdjustment {
 
     private String evidenceUrl;
 
-    /** 提交时快照的商品单位成本（分）。 */
+    /** 提交时快照的商品单位成本（分）；null=未知。 */
     private Integer costCents;
+
+    /** V644 本行总成本（整数分，批次实际成本精确分摊）；null=未知。审批/台账以此为准。 */
+    private Long totalCostCents;
 
     /** 盘盈审批通过后生成的凭据批次号；盘亏为指定报损批次号（可空=FEFO）。 */
     private String batchNo;

@@ -3,7 +3,9 @@ package com.aicabinet.trade.api;
 import com.aicabinet.common.dto.ApiResponse;
 import com.aicabinet.common.dto.CompensationPolicyDto;
 import com.aicabinet.common.dto.DisputeSlaReportDto;
+import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
+import jakarta.servlet.http.HttpServletRequest;
 import com.aicabinet.trade.service.CompensationPolicyService;
 import com.aicabinet.trade.service.DisputeSlaReportService;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,8 +33,10 @@ public class AdminDisputeSlaReportController {
     @RequiresPermissions("ops:dispute")
     @GetMapping("/dispute-sla-report")
     public ApiResponse<DisputeSlaReportDto> disputeSlaReport(
+            HttpServletRequest request,
             @RequestParam(defaultValue = "30") int days) {
-        return ApiResponse.ok(disputeSlaReportService.report(days));
+        Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(disputeSlaReportService.report(operatorId, days));
     }
 
     @RequiresPermissions(value = {"ops:dispute", "ops:finance:view"},

@@ -187,8 +187,8 @@ public class AnnouncementService {
                                   String targetScope, String priority) {
         Announcement a = repository.findByIdForUpdate(announceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
-        if ("ARCHIVED".equals(a.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已归档公告不可编辑");
+        if ("ARCHIVED".equals(a.getStatus()) || "DELETED".equals(a.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已归档/已删除公告不可编辑，请先恢复为草稿");
         }
         // MA-122：update 与 create 同一套字段校验
         requireAnnouncementFields(title, content, targetScope, priority);
@@ -222,6 +222,12 @@ public class AnnouncementService {
             if (STATUS_PUBLISHED.equals(a.getStatus())) {
                 return a;
             }
+            // 批次2 状态守卫：只有草稿可发布；已归档/已删除须先恢复为草稿再发布，
+            // 避免归档公告被一键直发绕过复核。
+            if (!"DRAFT".equals(a.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "仅草稿公告可发布（当前 " + a.getStatus() + "），请先恢复为草稿");
+            }
             a.setStatus(STATUS_PUBLISHED);
             a.setPublishAt(Instant.now());
             a.setUpdatedAt(Instant.now());
@@ -238,11 +244,69 @@ public class AnnouncementService {
         return runWithAnnouncementLock(announceId, () -> {
             Announcement a = repository.findByIdForUpdate(announceId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
+            if ("ARCHIVED".equals(a.getStatus())) {
+                return a;
+            }
+            if ("DELETED".equals(a.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "已删除公告不可归档，请先恢复");
+            }
             a.setStatus("ARCHIVED");
             a.setUpdatedAt(Instant.now());
             repository.save(a);
             auditService.appendLog(operatorId, "ANNOUNCEMENT_ARCHIVE", "ANNOUNCEMENT",
                     String.valueOf(announceId), "title=" + a.getTitle());
+            return a;
+        });
+    }
+
+    /**
+     * 批次2 公告删除（软删）：草稿/已归档可删，已发布须先归档（防线上公告被直接删掉
+     * 无从追溯）；已删除重复调用幂等。删除只改状态不物理删行，可恢复。
+     */
+    @Transactional
+    public Announcement delete(Long operatorId, Long announceId) {
+        return runWithAnnouncementLock(announceId, () -> {
+            Announcement a = repository.findByIdForUpdate(announceId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
+            if ("DELETED".equals(a.getStatus())) {
+                return a;
+            }
+            if (STATUS_PUBLISHED.equals(a.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "已发布公告不可直接删除，请先归档");
+            }
+            String from = a.getStatus();
+            a.setStatus("DELETED");
+            a.setUpdatedAt(Instant.now());
+            repository.save(a);
+            auditService.appendLog(operatorId, "ANNOUNCEMENT_DELETE", "ANNOUNCEMENT",
+                    String.valueOf(announceId), "title=" + a.getTitle() + ",from=" + from);
+            log.info("announcement deleted id={} from={}", announceId, from);
+            return a;
+        });
+    }
+
+    /** 批次2 公告恢复：已归档/已删除恢复为草稿（不直接恢复发布，须重新发布复核）。 */
+    @Transactional
+    public Announcement restore(Long operatorId, Long announceId) {
+        return runWithAnnouncementLock(announceId, () -> {
+            Announcement a = repository.findByIdForUpdate(announceId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
+            if ("DRAFT".equals(a.getStatus())) {
+                return a;
+            }
+            if (!"ARCHIVED".equals(a.getStatus()) && !"DELETED".equals(a.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "仅已归档/已删除公告可恢复为草稿（当前 " + a.getStatus() + "）");
+            }
+            String from = a.getStatus();
+            a.setStatus("DRAFT");
+            a.setPublishAt(null);
+            a.setUpdatedAt(Instant.now());
+            // updateById 忽略 null 列：恢复草稿必须显式清 publish_at（否则旧发布时间残留）
+            clearPublishAtOnRestore(announceId, a.getUpdatedAt());
+            auditService.appendLog(operatorId, "ANNOUNCEMENT_RESTORE", "ANNOUNCEMENT",
+                    String.valueOf(announceId), "title=" + a.getTitle() + ",from=" + from);
+            log.info("announcement restored id={} from={}", announceId, from);
             return a;
         });
     }
@@ -260,5 +324,15 @@ public class AnnouncementService {
         } finally {
             distributedLockService.unlock(announcementLockKey(announceId));
         }
+    }
+
+    /** updateById 忽略 null 列：公告恢复草稿显式清 publish_at。 */
+    private void clearPublishAtOnRestore(Long announceId, Instant updatedAt) {
+        repository.update(null,
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<Announcement>lambdaUpdate()
+                        .eq(Announcement::getAnnounceId, announceId)
+                        .set(Announcement::getStatus, "DRAFT")
+                        .set(Announcement::getPublishAt, null)
+                        .set(Announcement::getUpdatedAt, updatedAt));
     }
 }

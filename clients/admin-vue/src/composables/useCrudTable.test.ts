@@ -210,17 +210,25 @@ describe('useCrudTable', () => {
     expect(crud.items).toHaveLength(1);
   });
 
-  it('静默刷新失败：不置 loadFailed（屏幕上的数据确实还是上一次成功的那页）', async () => {
+  it('静默刷新失败：不置 loadFailed，但置 staleData（旧数据必须有可见过期标记）', async () => {
     const fetchPage = vi
       .fn()
       .mockResolvedValueOnce({ items: makeRows([1]), total: 1 })
-      .mockRejectedValueOnce(new Error('后台超时'));
+      .mockRejectedValueOnce(new Error('后台超时'))
+      .mockResolvedValueOnce({ items: makeRows([1, 2]), total: 2 });
     const crud = useCrudTable<Row>({ rowKey: (r) => r.id, fetchPage, autoLoad: false });
 
     await crud.load();
+    expect(crud.staleData).toBe(false);
     await crud.silentRefresh();
 
     expect(crud.loadFailed).toBe(false);
+    expect(crud.staleData).toBe(true);
+    expect(crud.items).toHaveLength(1); // 仍是上次成功的那页
+
+    await crud.silentRefresh();
+    expect(crud.staleData).toBe(false); // 恢复成功即清标记
+    expect(crud.items).toHaveLength(2);
   });
 
   it('onSizeChange：钳制 size 并重置页码', async () => {

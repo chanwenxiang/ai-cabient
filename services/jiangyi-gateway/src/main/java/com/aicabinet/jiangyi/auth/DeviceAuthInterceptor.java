@@ -70,10 +70,10 @@ public class DeviceAuthInterceptor implements HandlerInterceptor {
             try {
                 claims = deviceTokenService.verify(token);
             } catch (JwtException e) {
-                // 2026-10-19 真机排障：advertising 端点报 bad_token 而 getDetail 同 token 通过，
-                // 打 token 头部片段（前 24 字符，非完整凭据）定位设备实际传参格式
-                log.info("jiangyi bad_token head={} path={}",
-                        token.length() <= 24 ? token : token.substring(0, 24) + "...", path);
+                // 第11轮：不再记录 token 任何片段（短 token 会整串落日志）；
+                // 只留长度/形态供排障，凭据内容不进日志系统。
+                log.info("jiangyi bad_token tokenLen={} bearer={} path={}",
+                        token.length(), auth.startsWith("Bearer "), path);
                 throw unauthorized("bad_token", "token 无效或已过期");
             }
             String deviceId = claims.getSubject();

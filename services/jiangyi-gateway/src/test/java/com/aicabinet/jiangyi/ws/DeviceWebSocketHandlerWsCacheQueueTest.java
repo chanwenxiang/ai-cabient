@@ -147,7 +147,7 @@ class DeviceWebSocketHandlerWsCacheQueueTest {
         clock.addAndGet(TTL_MS + 1);
         assertFalse(handler.sendOpenDoor(IDENTIFIER, "SESS-AFTER-TTL"));
         verify(session).close(CloseStatus.POLICY_VIOLATION);
-        verify(tradeInternalClient).wsOffline(DEVICE_ID);
+        verify(tradeInternalClient, timeout(1000)).wsOffline(DEVICE_ID);
         assertFalse(handler.isOnline(IDENTIFIER));
     }
 

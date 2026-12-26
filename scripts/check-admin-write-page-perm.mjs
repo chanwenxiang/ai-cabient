@@ -155,7 +155,9 @@ function selfTest() {
     'warehouse/WarehouseMonthlyCloseSheetsView.vue',
     okPage
       .replace(/\s*v-hasPermi="\[?'?ops:warehouse:edit'?\]?"/g, '')
-      .replace(/,\s*\n?\s*perm:\s*'ops:warehouse:edit'/, ''),
+      .replace(/,\s*\n?\s*perm:\s*'ops:warehouse:edit'/g, '')
+      .replace(/ops:warehouse:edit/g, '')
+      .replace(/canVoidWarehouseCloseSheet/g, 'allowVoid'),
     1
   ]);
   cases.push([

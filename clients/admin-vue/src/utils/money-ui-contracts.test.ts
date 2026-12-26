@@ -241,10 +241,19 @@ describe('money-ui-contracts · 资金审核批量执行必须串行（2026-10-2
       [{ id: 'R-001' }],
       (row) => row.id,
       async () => {
-        throw 'boom';
+        throw '审核服务繁忙';
       }
     );
     expect(res.ok).toBe(0);
-    expect(res.failures).toEqual(['R-001：boom']);
+    expect(res.failures).toEqual(['R-001：审核服务繁忙']);
+    // 非中文技术抛错净化为兜底文案，但仍带行标识记名
+    const enRes = await runFundReviewBatch(
+      [{ id: 'R-002' }],
+      (row) => row.id,
+      async () => {
+        throw 'boom';
+      }
+    );
+    expect(enRes.failures).toEqual(['R-002：审核请求失败']);
   });
 });

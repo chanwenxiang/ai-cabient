@@ -210,7 +210,14 @@
 <script setup lang="ts">
 import { onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { EditPen, FolderOpened, Promotion, View } from '@element-plus/icons-vue';
+import {
+  Delete,
+  EditPen,
+  FolderOpened,
+  Promotion,
+  RefreshLeft,
+  View
+} from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
 import type { OpenApiAnnouncement, OpenApiPageResultAnnouncement } from '@aicabinet/shared-types';
@@ -221,6 +228,12 @@ import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components
 import { useCrudTable } from '@/composables/useCrudTable';
 import { errorMessage } from '@/utils/error-message';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
+import {
+  canDeleteAnnouncement,
+  canEditAnnouncement,
+  canPublishAnnouncement,
+  canRestoreAnnouncement
+} from '@/utils/void-entries';
 
 type AnnouncementForm = {
   title: string;
@@ -402,7 +415,12 @@ function priorityType(p: string) {
 }
 
 function statusType(s: string) {
-  const m: Record<string, string> = { DRAFT: 'info', PUBLISHED: 'success', ARCHIVED: 'warning' };
+  const m: Record<string, string> = {
+    DRAFT: 'info',
+    PUBLISHED: 'success',
+    ARCHIVED: 'warning',
+    DELETED: 'danger'
+  };
   return m[s] || 'info';
 }
 
@@ -413,7 +431,7 @@ function formatTime(t: string) {
 
 function rowActions(row: OpenApiAnnouncement): CrudRowAction[] {
   const actions: CrudRowAction[] = [{ key: 'preview', label: '查看', icon: View, type: 'primary' }];
-  if (row.status !== 'ARCHIVED') {
+  if (canEditAnnouncement(row.status)) {
     actions.push({
       key: 'edit',
       label: '编辑',
@@ -422,7 +440,7 @@ function rowActions(row: OpenApiAnnouncement): CrudRowAction[] {
       perm: 'ops:announcement:edit'
     });
   }
-  if (row.status === 'DRAFT') {
+  if (canPublishAnnouncement(row.status)) {
     actions.push({
       key: 'publish',
       label: '发布',
@@ -440,6 +458,25 @@ function rowActions(row: OpenApiAnnouncement): CrudRowAction[] {
       perm: 'ops:announcement:edit'
     });
   }
+  // 批次2：草稿/已归档可软删（已发布须先归档），已归档/已删除可恢复为草稿
+  if (canDeleteAnnouncement(row.status)) {
+    actions.push({
+      key: 'delete',
+      label: '删除',
+      icon: Delete,
+      type: 'danger',
+      perm: 'ops:announcement:edit'
+    });
+  }
+  if (canRestoreAnnouncement(row.status)) {
+    actions.push({
+      key: 'restore',
+      label: '恢复为草稿',
+      icon: RefreshLeft,
+      type: 'primary',
+      perm: 'ops:announcement:edit'
+    });
+  }
   return actions;
 }
 
@@ -448,6 +485,8 @@ function onRowAction({ key, row }: { key: string; row: OpenApiAnnouncement }) {
   else if (key === 'edit') openEdit(row);
   else if (key === 'publish') onPublish(row);
   else if (key === 'archive') onArchive(row);
+  else if (key === 'delete') void onDelete(row);
+  else if (key === 'restore') void onRestore(row);
 }
 
 function openCreate() {
@@ -546,6 +585,37 @@ async function onPublish(row: OpenApiAnnouncement) {
     void crud.load();
   } catch (e: unknown) {
     ElMessage.error(errorMessage(e, '发布失败'));
+  }
+}
+
+async function onDelete(row: OpenApiAnnouncement) {
+  try {
+    await ElMessageBox.confirm(
+      `确认删除公告「${row.title}」？删除为软删（状态置已删除），之后可恢复为草稿。`,
+      '删除公告',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+    );
+    await post(AdminEndpoints.announcementDelete(row.announceId ?? 0));
+    ElMessage.success('已删除，可在已删除状态下恢复');
+    await crud.load();
+  } catch (e: unknown) {
+    if (e === 'cancel' || e === 'close') return;
+    ElMessage.error(errorMessage(e, '删除失败'));
+  }
+}
+
+async function onRestore(row: OpenApiAnnouncement) {
+  try {
+    await ElMessageBox.confirm(
+      `确认将公告「${row.title}」恢复为草稿？恢复后可编辑，再手动发布。`,
+      '恢复公告'
+    );
+    await post(AdminEndpoints.announcementRestore(row.announceId ?? 0));
+    ElMessage.success('已恢复为草稿');
+    await crud.load();
+  } catch (e: unknown) {
+    if (e === 'cancel' || e === 'close') return;
+    ElMessage.error(errorMessage(e, '恢复失败'));
   }
 }
 

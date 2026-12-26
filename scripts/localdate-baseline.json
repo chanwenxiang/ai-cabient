@@ -16,15 +16,11 @@
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java",
-      "count": 12
+      "count": 9
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/LineManagerKpiService.java",
       "count": 1
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantFinanceService.java",
-      "count": 4
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSkuPricingService.java",
@@ -43,10 +39,6 @@
       "count": 1
     },
     {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/SlaMetricsService.java",
-      "count": 1
-    },
-    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseService.java",
       "count": 2
     }
@@ -57,16 +49,8 @@
       "count": 2
     },
     {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWorkbenchQueryService.java",
-      "count": 5
-    },
-    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsDeviceAdminService.java",
       "count": 4
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsWorkbenchQueryService.java",
-      "count": 3
     }
   ]
 }

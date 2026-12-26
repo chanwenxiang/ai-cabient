@@ -84,6 +84,7 @@ class WarehouseTransferLossLedgerTest {
         SkuCatalog sku = new SkuCatalog();
         sku.setPurchaseCostCents(300);
         when(skuCatalogMapper.findById("SKU-A")).thenReturn(Optional.of(sku));
+        when(warehouseService.resolveBatchCostCents("WH-FROM", "SKU-A", "B1", 10)).thenReturn(3000L);
 
         service.receive(OPERATOR, TRANSFER_ID, new WarehouseTransferService.ReceiveCommand(
                 List.of(new WarehouseTransferService.ReceiveLine(1L, 90, 10, "DAMAGED", "运输破损", null))));

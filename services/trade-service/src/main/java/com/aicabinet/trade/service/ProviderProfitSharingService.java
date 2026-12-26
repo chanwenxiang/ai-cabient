@@ -33,6 +33,10 @@ import java.util.Optional;
  * 状态停 FAILED（提交）/RETURN_PENDING（回退）可由重复调用重试，绝不假装成功，
  * 也绝不把调用方事务标 rollback-only。feeBps 夹取 [0,10000] 并告警。
  * 金额一律整数分。</p>
+ *
+ * <p>⚠️ 上线前未定口径（第10轮批次3 残留，开关开启前必须拍板，勿默认）：
+ * ① 分账回退取整尘埃归谁（平台/商户）；② 分账指令未提交（PENDING）时先退款
+ * 的顺序与状态收口。开关默认关期间不改现行口径。</p>
  */
 @Service
 public class ProviderProfitSharingService {

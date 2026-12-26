@@ -125,12 +125,16 @@ public class MerchantSettlementBillService {
         // 审计 §10#62：租约到期前持续续租（否则长任务被第二实例接管 → 双跑重复出账）。
         java.util.concurrent.ScheduledFuture<?> heartbeat =
                 rebuildLockHeartbeat.start(lockKey, Thread.currentThread().getId());
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+        // 接缝审查（第10轮）：仅 synchronization 活跃而无实际事务时 afterCompletion
+        // 永不触发，心跳会无限续租把账期锁永久占死；与 DistributedLockService 同判据。
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCompletion(int status) {
                     rebuildLockHeartbeat.stop(heartbeat);
-                    distributedLockService.unlock(lockKey);
+                    // 回调内立即解锁，禁止再调会二次延后的 unlock()
+                    distributedLockService.unlockImmediately(lockKey);
                 }
             });
             return doRebuildMonth(month);
@@ -154,8 +158,24 @@ public class MerchantSettlementBillService {
         // 促销让利展示行（按承担方拆分）：只落快照字段，不参与分账/实付计算
         applyPromotionDiscounts(rows, billRepository.sumPromotionDiscountByMerchant(from, to));
 
+        // 第10轮批次3拍板：作废为永久墓碑。迟到 split 命中 VOIDED 行时不重建
+        // PENDING、不覆盖墓碑，落异常卡待人工处置（调整单/线下结算），防作废后
+        // 自动复活出账与作废理由脱钩。
+        List<MerchantSettlementBill> voidedRows = billRepository.selectList(
+                Wrappers.<MerchantSettlementBill>lambdaQuery()
+                        .eq(MerchantSettlementBill::getPeriodMonth, month.atDay(1))
+                        .eq(MerchantSettlementBill::getStatus, "VOIDED"));
+        java.util.Set<String> voidedMerchants = voidedRows == null ? java.util.Set.of()
+                : voidedRows.stream().map(MerchantSettlementBill::getMerchantId)
+                        .collect(Collectors.toSet());
         int written = 0;
         for (MerchantSettlementBill row : rows) {
+            if (voidedMerchants.contains(row.getMerchantId())) {
+                log.warn("settlement bill VOIDED tombstone, late split not rebuilt merchant={} period={} merchantCents={}",
+                        row.getMerchantId(), row.getPeriodMonth(), row.getMerchantCents());
+                reportVoidedLateSplit(row);
+                continue;
+            }
             // 审计 §10#62：写入收口成一条原子 upsert（ON CONFLICT … WHERE status <> 'CONFIRMED'）：
             // ① 并发实例已插入同键行时不再抛 DuplicateKeyException——在 PostgreSQL 里那会把整个月
             //    事务打成 aborted，整月回滚、运营台只看到「本月没有账单」（静默不出账）；
@@ -180,15 +200,21 @@ public class MerchantSettlementBillService {
                 .collect(Collectors.toSet());
         List<MerchantSettlementBill> persisted = billRepository.selectList(Wrappers.<MerchantSettlementBill>lambdaQuery()
                 .eq(MerchantSettlementBill::getPeriodMonth, month.atDay(1)));
+        if (persisted == null) {
+            return;
+        }
         for (MerchantSettlementBill old : persisted) {
-            if ("CONFIRMED".equalsIgnoreCase(old.getStatus())) {
-                // F5：已确认的单不因「本月无 split」被删——那会把已对账事实整行抹掉。
+            if ("CONFIRMED".equalsIgnoreCase(old.getStatus())
+                    || "VOIDED".equalsIgnoreCase(old.getStatus())) {
+                // F5 已确认单不删；第10轮批次3：VOIDED 是永久墓碑，本月暂无 split
+                // 也绝不删除——删掉后迟到 split 会重建 PENDING 使作废复活。
                 continue;
             }
             if (old.getMerchantId() != null && !currentMerchantIds.contains(old.getMerchantId())) {
                 billRepository.delete(Wrappers.<MerchantSettlementBill>lambdaQuery()
                         .eq(MerchantSettlementBill::getMerchantId, old.getMerchantId())
-                        .eq(MerchantSettlementBill::getPeriodMonth, month.atDay(1)));
+                        .eq(MerchantSettlementBill::getPeriodMonth, month.atDay(1))
+                        .eq(MerchantSettlementBill::getStatus, "PENDING"));
                 log.info("settlement bill stale row removed month={} merchant={}", month, old.getMerchantId());
             }
         }
@@ -224,6 +250,10 @@ public class MerchantSettlementBillService {
         merchantScopeService.requireMerchantAccess(operatorId, bill.getMerchantId());
         if ("CONFIRMED".equalsIgnoreCase(bill.getStatus())) {
             return bill; // 幂等：已确认直接返回（不重复写 confirmedAt/审计）
+        }
+        if ("VOIDED".equalsIgnoreCase(bill.getStatus())) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "月结单已作废，不可确认");
         }
         YearMonth period = YearMonth.from(bill.getPeriodMonth());
         return withLock(settlementBillLockKey(period), () -> doConfirm(operatorId, billNo.trim(),
@@ -265,17 +295,76 @@ public class MerchantSettlementBillService {
                 .stream().findFirst().orElse(bill);
     }
 
+    /**
+     * 批次2 结算单作废（void）：仅 PENDING 可作废，理由必填。
+     * CONFIRMED 已签字冻结不可作废（差异走调整单）；作废后重建 upsert 不再覆盖
+     * （mapper WHERE 排除 VOIDED），该商户该账期不再自动出账。
+     * 与确认/重建共用账期锁 + 状态 CAS。
+     */
+    @Transactional
+    public MerchantSettlementBill voidBill(Long operatorId, String billNo, String reason) {
+        permissionService.requirePermission(operatorId, "ops:merchant-withdraw:review");
+        if (billNo == null || billNo.isBlank()) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "月结单号不能为空");
+        }
+        if (reason == null || reason.isBlank()) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "作废理由不能为空");
+        }
+        MerchantSettlementBill bill = billRepository.selectList(Wrappers.<MerchantSettlementBill>lambdaQuery()
+                .eq(MerchantSettlementBill::getBillNo, billNo.trim()))
+                .stream().findFirst().orElseThrow(() -> new ResponseStatusException(
+                        org.springframework.http.HttpStatus.NOT_FOUND, "月结单不存在"));
+        merchantScopeService.requireMerchantAccess(operatorId, bill.getMerchantId());
+        if ("VOIDED".equalsIgnoreCase(bill.getStatus())) {
+            return bill;
+        }
+        if ("CONFIRMED".equalsIgnoreCase(bill.getStatus())) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "已确认月结单不可作废，差异请走月结调整单");
+        }
+        YearMonth period = YearMonth.from(bill.getPeriodMonth());
+        return withLock(settlementBillLockKey(period), () -> {
+            MerchantSettlementBill current = billRepository.selectList(
+                    Wrappers.<MerchantSettlementBill>lambdaQuery()
+                            .eq(MerchantSettlementBill::getBillNo, billNo.trim()))
+                    .stream().findFirst().orElseThrow(() -> new ResponseStatusException(
+                            org.springframework.http.HttpStatus.NOT_FOUND, "月结单不存在"));
+            if ("VOIDED".equalsIgnoreCase(current.getStatus())) {
+                return current;
+            }
+            MerchantSettlementBill patch = new MerchantSettlementBill();
+            patch.setStatus("VOIDED");
+            int updated = billRepository.update(patch, Wrappers.<MerchantSettlementBill>lambdaQuery()
+                    .eq(MerchantSettlementBill::getMerchantId, current.getMerchantId())
+                    .eq(MerchantSettlementBill::getPeriodMonth, current.getPeriodMonth())
+                    .eq(MerchantSettlementBill::getStatus, "PENDING"));
+            if (updated <= 0) {
+                throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                        "月结单状态已变更（可能已确认），请刷新后重试");
+            }
+            auditService.appendLog(operatorId, "MERCHANT_SETTLEMENT_BILL_VOID",
+                    "MERCHANT_SETTLEMENT_BILL", billNo.trim(),
+                    "period=" + period + ";merchant=" + current.getMerchantId()
+                            + ";merchantCents=" + current.getMerchantCents()
+                            + ";reason=" + reason.trim());
+            return billRepository.selectList(Wrappers.<MerchantSettlementBill>lambdaQuery()
+                    .eq(MerchantSettlementBill::getBillNo, billNo.trim()))
+                    .stream().findFirst().orElse(current);
+        });
+    }
+
     /** 与重建/调整单共用同一把账期锁；事务提交后才释放（避免「提交前解锁」读到未提交状态）。 */
     private <T> T withLock(String lockKey, java.util.function.Supplier<T> action) {
         if (!distributedLockService.tryLock(lockKey, LOCK_LEASE_SECONDS, 5)) {
             throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
                     "该账期正在重建/确认，请稍后重试");
         }
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCompletion(int status) {
-                    distributedLockService.unlock(lockKey);
+                    distributedLockService.unlockImmediately(lockKey);
                 }
             });
             return action.get();
@@ -390,6 +479,29 @@ public class MerchantSettlementBillService {
         return bill.getOrderCount() != recomputed.getOrderCount()
                 || bill.getGrossCents() != recomputed.getGrossCents()
                 || bill.getMerchantCents() != recomputed.getMerchantCents();
+    }
+
+    /** 作废墓碑命中迟到分账：不重建 PENDING，落异常卡待人工（复用 SETTLEMENT_LATE_SPLIT 类型字典）。 */
+    private void reportVoidedLateSplit(MerchantSettlementBill recomputed) {
+        if (opsExceptionService == null) {
+            return;
+        }
+        String scope = "settle-voided:" + recomputed.getMerchantId() + ":" + recomputed.getPeriodMonth();
+        String detail = "merchant=" + recomputed.getMerchantId()
+                + " period=" + recomputed.getPeriodMonth()
+                + " 月结单已作废（永久墓碑），迟到分账重算[笔数=" + recomputed.getOrderCount()
+                + " 毛额=" + recomputed.getGrossCents()
+                + " 商户=" + recomputed.getMerchantCents()
+                + " 已结算=" + recomputed.getSettledCents()
+                + "]未重建 PENDING；请人工核对作废理由后走月结调整单/线下结算，勿改原行";
+        try {
+            opsExceptionService.report("SETTLEMENT_LATE_SPLIT", "HIGH",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
+                    scope, "已作废月结单命中迟到分账（墓碑不重建，待人工）", detail);
+        } catch (Exception e) {
+            log.warn("ops exception report failed for voided settlement merchant={} period={}",
+                    recomputed.getMerchantId(), recomputed.getPeriodMonth(), e);
+        }
     }
 
     private void reportDrift(MerchantSettlementBill bill, MerchantSettlementBill recomputed, boolean settledOnly) {

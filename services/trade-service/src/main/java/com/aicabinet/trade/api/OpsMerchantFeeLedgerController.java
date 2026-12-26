@@ -70,6 +70,16 @@ public class OpsMerchantFeeLedgerController {
         return ApiResponse.ok(feeLedgerService.settle(operatorId(request), ledgerId, remark));
     }
 
+    @Operation(summary = "撤销费用台账（仅待结清，理由必填）")
+    @PostMapping("/{ledgerId}/void")
+    @RequiresPermissions("ops:merchant-withdraw:adjust")
+    public ApiResponse<MerchantFeeLedger> voidLedger(HttpServletRequest request,
+                                                     @PathVariable Long ledgerId,
+                                                     @RequestBody(required = false) Map<String, String> body) {
+        String reason = body == null ? null : body.get("reason");
+        return ApiResponse.ok(feeLedgerService.voidLedger(operatorId(request), ledgerId, reason));
+    }
+
     @Operation(summary = "按日期重跑周期费用日扣（F-4 拍板：漏扣不自动补，人工带日期补跑）")
     @PostMapping("/rerun-daily-fees")
     @RequiresPermissions("ops:merchant-withdraw:adjust")

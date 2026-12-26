@@ -60,6 +60,11 @@ public class DeviceCommandTracker {
     /** 待 ACK 命令索引：score = publishedAtMs，超时用 ZRANGEBYSCORE（B-20，避免全量 SCAN） */
     private static final String PENDING_ZSET = KEY_PREFIX + "pending-z";
     private static final long KEY_TTL_SECONDS = 3600L;
+    /** 开门 session 幂等 claim 租约：覆盖 HTTP 响应丢失重试窗 + ACK 判死窗。 */
+    static final long OPEN_DOOR_CLAIM_TTL_SECONDS = 180L;
+    private static final String OPEN_DOOR_CLAIM_PREFIX = KEY_PREFIX + "open-door-session:";
+    /** 本地回退模式的 session claim（value=commandId|deviceId|state|expireAtMs）。 */
+    private final Map<String, String> localOpenDoorClaims = new ConcurrentHashMap<>();
 
     private static final RedisScript<String> ACK_STATE_SCRIPT = new DefaultRedisScript<>("""
             local status = redis.call('HGET', KEYS[1], 'status')
@@ -212,6 +217,160 @@ public class DeviceCommandTracker {
             }
         }
         return false;
+    }
+
+    /** 开门 session claim 结果：claimed=true 本次抢到可下发；false 且 commandId 非空
+     *  = 同 session 已下发/下发中，返回既有 commandId 不再双发；commandId 空 = 同
+     *  session 已绑其它设备，冲突。 */
+    public record OpenDoorClaim(boolean claimed, String commandId) {}
+
+    private static final RedisScript<String> CLAIM_OPEN_DOOR_SCRIPT = new DefaultRedisScript<>("""
+            local existing = redis.call('GET', KEYS[1])
+            if existing then
+              return 'EXISTING|' .. existing
+            end
+            redis.call('SET', KEYS[1], ARGV[1] .. '|' .. ARGV[2] .. '|CLAIMED', 'PX', ARGV[3])
+            return 'CLAIMED|' .. ARGV[1]
+            """, String.class);
+
+    private static final RedisScript<Long> OPEN_DOOR_CLAIM_TRANSITION_SCRIPT =
+            new DefaultRedisScript<>("""
+                    local existing = redis.call('GET', KEYS[1])
+                    if not existing then return 0 end
+                    local prefix = ARGV[1] .. '|'
+                    if string.sub(existing, 1, #prefix) ~= prefix then return 0 end
+                    if ARGV[2] == 'RELEASE' then
+                      if string.sub(existing, -7) ~= 'CLAIMED' then return 0 end
+                      return redis.call('DEL', KEYS[1])
+                    end
+                    local ttl = redis.call('PTTL', KEYS[1])
+                    local deviceId = string.match(existing, '^[^|]*|([^|]*)|')
+                    local value = ARGV[1] .. '|' .. (deviceId or '') .. '|PUBLISHED'
+                    if ttl and ttl > 0 then
+                      redis.call('SET', KEYS[1], value, 'PX', ttl)
+                    else
+                      redis.call('SET', KEYS[1], value, 'PX', ARGV[3])
+                    end
+                    return 1
+                    """, Long.class);
+
+    private static String openDoorClaimKey(String sessionId) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(sessionId.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return OPEN_DOOR_CLAIM_PREFIX + java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    /**
+     * 以 sessionId 为幂等键抢占开门下发权（第10轮批次2）：trade HTTP 响应丢失
+     * 重试时同 session 只下发一条 OPEN_DOOR，重复请求返回首次 commandId。
+     * 严格模式 Redis 不可用即抛错拒绝下发（无 claim 不开门，同 recordPublished 口径）。
+     */
+    public OpenDoorClaim claimOpenDoor(String sessionId, String deviceId, String commandId) {
+        String key = openDoorClaimKey(sessionId);
+        if (redis == null && !localFallbackAllowed) {
+            throw new IllegalStateException("redis command store not configured");
+        }
+        if (redis != null) {
+            try {
+                String result = redis.execute(CLAIM_OPEN_DOOR_SCRIPT, List.of(key),
+                        commandId, nz(deviceId),
+                        String.valueOf(OPEN_DOOR_CLAIM_TTL_SECONDS * 1000L));
+                return parseOpenDoorClaim(result, deviceId, commandId);
+            } catch (Exception e) {
+                if (!localFallbackAllowed) {
+                    throw new IllegalStateException("redis open-door claim unavailable", e);
+                }
+                log.warn("redis open-door claim failed, fallback local: {}", e.toString());
+            }
+        }
+        long now = System.currentTimeMillis();
+        String value = commandId + "|" + nz(deviceId) + "|CLAIMED|"
+                + (now + OPEN_DOOR_CLAIM_TTL_SECONDS * 1000L);
+        while (true) {
+            String existing = localOpenDoorClaims.putIfAbsent(key, value);
+            if (existing == null) {
+                return new OpenDoorClaim(true, commandId);
+            }
+            String[] parts = existing.split("\\|", -1);
+            long expireAt = parts.length > 3 ? parseLongOrZero(parts[3]) : 0L;
+            if (expireAt <= now && localOpenDoorClaims.replace(key, existing, value)) {
+                return new OpenDoorClaim(true, commandId);
+            }
+            if (expireAt > now) {
+                return parseOpenDoorClaim("EXISTING|" + existing, deviceId, commandId);
+            }
+        }
+    }
+
+    private OpenDoorClaim parseOpenDoorClaim(String result, String deviceId, String commandId) {
+        if (result == null || result.isBlank()) {
+            throw new IllegalStateException("redis open-door claim returned empty");
+        }
+        if (result.startsWith("CLAIMED|")) {
+            return new OpenDoorClaim(true, commandId);
+        }
+        // EXISTING|commandId|deviceId|state[|expireAtMs]
+        String[] parts = result.split("\\|", -1);
+        if (parts.length >= 3 && nz(deviceId).equals(parts[2])) {
+            log.info("open-door duplicate suppressed session claim existing commandId={}", parts[1]);
+            return new OpenDoorClaim(false, parts[1]);
+        }
+        log.warn("open-door session claim conflict existingDevice={} callerDevice={}",
+                parts.length >= 3 ? parts[2] : null, deviceId);
+        return new OpenDoorClaim(false, null);
+    }
+
+    private static long parseLongOrZero(String value) {
+        try {
+            return Long.parseLong(value);
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    /** 发布已尝试（成功或抛错均调用）：claim 转 PUBLISHED，后续重试只回既有 commandId。 */
+    public void markOpenDoorPublished(String sessionId, String commandId) {
+        transitionOpenDoorClaim(sessionId, commandId, "PUBLISHED");
+    }
+
+    /** 发布前失败（登记失败）释放 claim，允许 trade 重试真正下发。仅 CLAIMED 可释放。 */
+    public void releaseOpenDoorClaim(String sessionId, String commandId) {
+        transitionOpenDoorClaim(sessionId, commandId, "RELEASE");
+    }
+
+    private void transitionOpenDoorClaim(String sessionId, String commandId, String action) {
+        if (sessionId == null || sessionId.isBlank() || commandId == null) {
+            return;
+        }
+        String key = openDoorClaimKey(sessionId);
+        if (redis != null) {
+            try {
+                redis.execute(OPEN_DOOR_CLAIM_TRANSITION_SCRIPT, List.of(key), commandId, action,
+                        String.valueOf(OPEN_DOOR_CLAIM_TTL_SECONDS * 1000L));
+                return;
+            } catch (Exception e) {
+                if (!localFallbackAllowed) {
+                    // claim 仍在 Redis 且 TTL 有界：转态失败至多让重试回既有 commandId
+                    // 或等 TTL，不双发；只告警不掩盖发布结果。
+                    log.warn("open-door claim transition failed action={}: {}", action, e.toString());
+                    return;
+                }
+                log.warn("redis open-door claim transition failed, fallback local: {}", e.toString());
+            }
+        }
+        localOpenDoorClaims.computeIfPresent(key, (k, existing) -> {
+            if (!existing.startsWith(commandId + "|")) {
+                return existing;
+            }
+            if ("RELEASE".equals(action)) {
+                return existing.contains("|CLAIMED|") ? null : existing;
+            }
+            return existing.replace("|CLAIMED|", "|PUBLISHED|");
+        });
     }
 
     public void recordPublished(String commandId, String deviceId, String sessionId) {

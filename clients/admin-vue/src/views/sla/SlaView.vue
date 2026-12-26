@@ -5,7 +5,9 @@
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
             <span class="title">服务时限监控</span>
-            <span class="hint">开门成功率、开门时长与设备在线率</span>
+            <span class="hint"
+              >开门成功率、开门时长与投放柜时点在线率（非时长加权可用率）；无样本显未统计</span
+            >
           </div>
         </div>
         <div class="page-card-head__actions">
@@ -72,26 +74,28 @@ import { AdminEndpoints } from '@/api/endpoints';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
 interface SlaRealtime {
-  doorSuccessRate24h?: number;
-  avgRecognizeMs24h?: number;
-  deviceOnlineRateNow?: number;
+  doorSuccessRate24h?: number | null;
+  avgRecognizeMs24h?: number | null;
+  deviceOnlineRateNow?: number | null;
   disputeOpen?: number;
   disputeOverdue?: number;
   disputeResolved24h?: number;
-  disputeSlaCompliance24h?: number;
+  disputeSlaCompliance24h?: number | null;
 }
 
 interface SlaMetrics {
-  snapshotDate?: string;
+  snapshotDate?: string | null;
   doorOpenAttempts?: number;
   doorOpenSuccess?: number;
-  doorSuccessRate?: number;
-  avgRecognizeMs?: number;
-  p95RecognizeMs?: number;
+  doorSuccessRate?: number | null;
+  avgRecognizeMs?: number | null;
+  p95RecognizeMs?: number | null;
   deviceTotal?: number;
   deviceOnlinePeak?: number;
-  deviceOnlineRate?: number;
+  deviceOnlineRate?: number | null;
   realtime?: SlaRealtime;
+  basis?: string;
+  asOf?: string;
 }
 
 const loading = ref(false);
@@ -100,14 +104,15 @@ const data = ref<SlaMetrics | null>(null);
 let loadSeq = 0;
 
 function pct(v?: number | null) {
-  if (v == null || Number.isNaN(v)) return '无';
+  if (v == null || Number.isNaN(v)) return '未统计';
   return `${(v * 100).toFixed(1)}%`;
 }
 
 /** 开门时长常含超时关门样本，禁止只丢裸毫秒让运营误读成「识别慢」。 */
 function formatDoorDurationMs(ms?: number | null) {
-  const n = Number(ms ?? 0);
-  if (!Number.isFinite(n) || n <= 0) return '0 ms';
+  if (ms == null) return '未统计';
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '未统计';
   if (n < 1000) return `${Math.round(n)} ms`;
   const sec = Math.round(n / 1000);
   if (sec < 60) return `${sec} 秒`;
@@ -119,10 +124,10 @@ function formatDoorDurationMs(ms?: number | null) {
 const statTiles = computed(() => {
   const d = data.value;
   return [
-    { label: '快照日期', value: d?.snapshotDate || '无' },
+    { label: '快照日期', value: d?.snapshotDate || '未统计' },
     {
       label: '开门成功率',
-      value: (d?.doorOpenAttempts ?? 0) === 0 ? '暂无' : pct(d?.doorSuccessRate)
+      value: pct(d?.doorSuccessRate)
     },
     {
       label: '开门成功/尝试',
@@ -130,8 +135,8 @@ const statTiles = computed(() => {
     },
     {
       // 与同排「快照日期」区分：这三个是**当前**口径（服务端 #194/#198 刻意对齐工作台）
-      label: '设备在线率（当前）',
-      value: (d?.deviceTotal ?? 0) === 0 ? '暂无' : pct(d?.deviceOnlineRate)
+      label: '设备在线率（当前时点）',
+      value: pct(d?.deviceOnlineRate)
     },
     { label: '开门均时长', value: formatDoorDurationMs(d?.avgRecognizeMs) },
     { label: '开门时长 P95', value: formatDoorDurationMs(d?.p95RecognizeMs) },

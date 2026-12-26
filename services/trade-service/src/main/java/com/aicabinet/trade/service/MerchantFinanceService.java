@@ -66,6 +66,10 @@ public class MerchantFinanceService {
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final MerchantFinanceService self;
 
+    /** 批次2 柜名回填（可选注入，不改构造器签名）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.support.DisplayEnrichmentService displayEnrichmentService;
+
     public MerchantFinanceService(PermissionService permissionService,
                                   MerchantFeaturePackService merchantFeaturePackService,
                                   MerchantPortalGuard merchantPortalGuard,
@@ -291,7 +295,8 @@ public class MerchantFinanceService {
                 .map(l -> new com.aicabinet.trade.api.dto.MerchantFeeLedgerItemDto(
                         l.getLedgerId(), l.getFeeDate(), l.getFeeType(),
                         l.getAmountCents() == null ? 0L : l.getAmountCents(),
-                        l.getStatus(), l.getSettledAt(), l.getRemark()))
+                        l.getStatus(), l.getSettledAt(), l.getRemark(),
+                        l.getDeviceId(), deviceNameOf(l.getDeviceId())))
                 .toList();
         return new com.aicabinet.common.dto.PageResult<>(items, 1, 200, total);
     }
@@ -371,8 +376,8 @@ public class MerchantFinanceService {
         if (merchantIds == null || merchantIds.isEmpty()) {
             return List.of();
         }
-        Instant from = parseDateStart(fromDate != null ? fromDate : LocalDate.now().minusDays(30).toString());
-        Instant to = parseDateEnd(toDate != null ? toDate : LocalDate.now().toString());
+        Instant from = parseDateStart(fromDate != null ? fromDate : LocalDate.now(ScheduleZones.ZONE).minusDays(30).toString());
+        Instant to = parseDateEnd(toDate != null ? toDate : LocalDate.now(ScheduleZones.ZONE).toString());
         return splitRepository.aggregateDailyByMerchants(merchantIds, from, to).stream()
                 .map(this::toDailySettlement)
                 .toList();
@@ -515,16 +520,25 @@ public class MerchantFinanceService {
             d = d.plusDays(1);
         }
 
-        // deviceName 不在此解析：设备清单由前端从 /merchant/devices 带名称下拉，避免跨域查设备表
+        // 批次2 纯 ID 回填：月账单直接带柜名，前端不再靠下拉映射猜名称
+        String monthlyDeviceName = deviceNameOf(normalizedDeviceId);
         long refundedTotal = instantRefundCents + balanceRefundCents;
         // C3：利润只减一次退款——剩余行销售额已净掉退款，故公式不再减 refundedTotal
         // （该字段仅展示当期退款发生额）；商户承担券成本计入，平台承担不扣商户。
         long profitCents = monthlyBillProfitCents(salesCents, cogsCents, dataFeeCents,
                 merchantCouponCostCents);
-        return new MerchantMonthlyBillDto(ym.toString(), normalizedDeviceId, null,
+        return new MerchantMonthlyBillDto(ym.toString(), normalizedDeviceId, monthlyDeviceName,
                 orderCount, salesCents, salesQty, instantRefundCents, balanceRefundCents,
                 refundedTotal, cogsCents, dataFeeCents, dataFeeBasis,
                 merchantCouponCostCents, profitCents, days);
+    }
+
+    private String deviceNameOf(String deviceId) {
+        if (deviceId == null || deviceId.isBlank() || displayEnrichmentService == null) {
+            return null;
+        }
+        var display = displayEnrichmentService.devices(List.of(deviceId)).get(deviceId);
+        return display == null ? deviceId : display.deviceName();
     }
 
     /** C3 月账单利润纯函数：剩余行销售额 − 成本 − 流量费 − 商户承担券成本（退款不重复减）。 */
@@ -579,8 +593,8 @@ public class MerchantFinanceService {
         if (merchantIds == null || merchantIds.isEmpty()) {
             return List.of();
         }
-        Instant from = parseDateStart(fromDate != null ? fromDate : LocalDate.now().minusDays(90).toString());
-        Instant to = parseDateEnd(toDate != null ? toDate : LocalDate.now().toString());
+        Instant from = parseDateStart(fromDate != null ? fromDate : LocalDate.now(ScheduleZones.ZONE).minusDays(90).toString());
+        Instant to = parseDateEnd(toDate != null ? toDate : LocalDate.now(ScheduleZones.ZONE).toString());
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
                 .filter(m -> merchantIds.contains(m.getMerchantId()))
                 .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));

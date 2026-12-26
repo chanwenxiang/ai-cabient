@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.http.OutboundHttp;
+import com.aicabinet.trade.util.OutboundUrlGuard;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -229,6 +230,13 @@ public class OpsAlertDispatcher {
                 .map(String::trim).filter(s -> !s.isEmpty()).toList();
         if (host.isBlank() || user.isBlank() || pass.isBlank() || to.isEmpty()) {
             log.warn("ops alert email skipped: incomplete config (host/username/password/to)");
+            return false;
+        }
+        try {
+            // 第11轮 SSRF：SMTP host 同为系统参数可写，内网/环回字面目标拒绝连接。
+            OutboundUrlGuard.requirePublicHostSyntax(host);
+        } catch (IllegalArgumentException e) {
+            log.warn("ops alert email skipped: smtp host rejected: {}", e.getMessage());
             return false;
         }
         // 2026-11-19：标题去掉机器告警码（SCHEDULED_TASK_STALE 之类），正文附加数据用中文逐行
@@ -689,6 +697,9 @@ public class OpsAlertDispatcher {
 
     /** 独立方法便于测试替换；返回响应体原文（业务码判定需要），日志记录时对 URL 做脱敏。 */
     protected String postJson(String url, Object body) {
+        // 第11轮 SSRF：webhook 地址来自系统参数（运营台可写），发送时全量校验
+        // （含存量已落库值与 extraUrls），内网/环回/云元数据目标一律拒绝。
+        OutboundUrlGuard.requirePublicHttpUrl(url);
         ResponseEntity<String> response = restClient.post()
                 .uri(url)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -699,9 +710,20 @@ public class OpsAlertDispatcher {
     }
 
     private static String mask(String url) {
-        if (url == null) {
+        // 第11轮：webhook URL 本身含机器人凭据，日志只留 scheme+host 供排障，
+        // 路径/query 一律不落日志（旧实现短 URL 会整串入日志）。
+        if (url == null || url.isBlank()) {
             return "";
         }
-        return url.length() <= 24 ? url : url.substring(0, 12) + "..." + url.substring(url.length() - 8);
+        try {
+            java.net.URI uri = java.net.URI.create(url.trim());
+            String host = uri.getHost();
+            if (host != null) {
+                return (uri.getScheme() == null ? "" : uri.getScheme() + "://") + host + "/***";
+            }
+        } catch (IllegalArgumentException ignored) {
+            // 落到全掩码
+        }
+        return "***";
     }
 }

@@ -48,35 +48,53 @@ public class ModelPushController {
     @PostMapping("/devices/{deviceId}/model-push")
     public void modelPush(@PathVariable("deviceId") String deviceId,
                           @RequestBody ModelPushRequest request) {
-        if (request.modelName() == null || request.modelName().isBlank()) {
+        if (request == null || request.modelName() == null || request.modelName().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "modelName required");
         }
         if (request.deploymentId() == null || request.deploymentId() <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "deploymentId required");
+        }
+        if (request.quantity() != null && request.quantity() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "quantity 非法");
         }
         TradeInternalClient.JiangyiDeviceView device = tradeInternalClient.device(deviceId).orElse(null);
         if (device == null || !"BOUND".equals(device.status())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "将邑设备未绑定：" + deviceId);
         }
         String identifier = device.identifier();
-        if (!deviceWebSocketHandler.isOnline(identifier)) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "设备不在线");
-        }
         // tracker key = deploymentId（同一模型可多次下发，sessionId 语义在此即 deploymentId）
-        if (!commandTracker.register(CommandTracker.Kind.MODEL, String.valueOf(request.deploymentId()),
-                deviceId, identifier)) {
+        // 命令幂等（第16轮）：同 deployment 重复请求（响应丢失重试）此前 register
+        // 幂等返回 true 后照常重发 updateModel ⇒ 设备重复下载/重启；且重发失败时
+        // evict 会删掉首次成功下发的追踪。现 EXISTING 幂等成功不重发，
+        // 回滚只删自己刚登记的（owner 守卫）。claim 在在线检查之前同开门口径。
+        CommandTracker.RegisterOutcome claim = commandTracker.registerClaim(
+                CommandTracker.Kind.MODEL, String.valueOf(request.deploymentId()),
+                deviceId, identifier);
+        if (claim == CommandTracker.RegisterOutcome.EXISTING) {
+            log.info("jiangyi model-push duplicate suppressed deviceId={} deploymentId={}",
+                    deviceId, request.deploymentId());
+            return;
+        }
+        if (claim == CommandTracker.RegisterOutcome.REJECTED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该设备已有模型部署等待回执，请勿重复下发");
+        }
+        if (!deviceWebSocketHandler.isOnline(identifier)) {
+            commandTracker.evict(CommandTracker.Kind.MODEL,
+                    String.valueOf(request.deploymentId()), deviceId);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "设备不在线");
         }
         boolean sent;
         try {
             sent = deviceWebSocketHandler.sendModelUpdate(identifier, request.modelName(),
                     request.modelUrl(), request.textUrl(), request.quantity() == null ? 0 : request.quantity());
         } catch (RuntimeException e) {
-            commandTracker.evict(CommandTracker.Kind.MODEL, String.valueOf(request.deploymentId()));
+            commandTracker.evict(CommandTracker.Kind.MODEL,
+                    String.valueOf(request.deploymentId()), deviceId);
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "模型下发失败", e);
         }
         if (!sent) {
-            commandTracker.evict(CommandTracker.Kind.MODEL, String.valueOf(request.deploymentId()));
+            commandTracker.evict(CommandTracker.Kind.MODEL,
+                    String.valueOf(request.deploymentId()), deviceId);
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "模型下发失败");
         }
         log.info("jiangyi model-push dispatched deviceId={} identifier={} modelName={} deploymentId={}",

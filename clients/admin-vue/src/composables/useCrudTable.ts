@@ -70,6 +70,12 @@ export interface CrudTableController<T> {
   hydrated: boolean;
   /** 最近一次**非静默**加载是否失败：组件层据此区分「真没数据」与「拉取失败」，不再拿空态骗运营 */
   loadFailed: boolean;
+  /**
+   * 静默刷新失败、屏幕上仍是上次成功数据（可选：手写 controller 的页面可不提供）。
+   * 与 loadFailed 分开：静默失败不弹提示、不改空态语义，但必须有可见的过期标记，
+   * 否则待办型列表自动刷新连着失败时，运营会把旧数据当最新（同商户柜机页 MA-575 口径）。
+   */
+  staleData?: boolean;
   selectedKeys: Array<string | number>;
   /** 跨页已选行快照（reserveSelection 时含别页行；单页模式为当前勾选行） */
   selectedRows: T[];
@@ -117,6 +123,7 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
   const loading = ref(false);
   const hydrated = ref(false);
   const loadFailed = ref(false);
+  const staleData = ref(false);
   const page = ref(1);
   const size = ref(clampAdminPageSize(options.pageSize ?? 20));
   const items: Ref<T[]> = ref([]);
@@ -199,10 +206,14 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
       total.value = norm.total;
       shownPage = page.value;
       loadFailed.value = false;
+      staleData.value = false;
     } catch (e) {
       if (!loadSeq.isCurrent(seq)) return;
-      // 静默刷新失败不弹提示：运营没主动点，弹窗只会打断
-      if (!silent) {
+      // 静默刷新失败不弹提示：运营没主动点，弹窗只会打断；
+      // 但要置 staleData 让组件层挂「显示的是上次数据」标记，不能无声过期。
+      if (silent) {
+        staleData.value = true;
+      } else {
         loadFailed.value = true;
         // 数据还是上一次成功的那页 ⇒ 页码必须跟着回去，否则分页器在撒谎
         page.value = shownPage;
@@ -312,6 +323,7 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
     loading,
     hydrated,
     loadFailed,
+    staleData,
     selectedKeys,
     selectedRows,
     reserveSelection,

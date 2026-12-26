@@ -164,23 +164,26 @@ public class InventoryOpsService {
         if (request.claimAmountCents() != null && request.claimAmountCents() < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "claimAmountCents must be >= 0");
         }
-        // M-1：目录采购成本为每件价，报损数量按支 ⇒ 必须先折成每支成本再乘数量。
-        // 无采购成本时按售价估算兜底（与设备侧同口径，防零成本绕过分级阈值）。
+        // 第10轮批次3：批次实际成本优先（仓库批次剩余/入库总成本精确分摊，目录
+        // 采购价估算兜底）；皆无=null 未知走严档必审批，禁止回退售价/记 0。
         SkuCatalog sku = skuCatalogRepository.findById(skuId).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "sku not found"));
         Integer unitCost = sku.unitCostPerPieceCents();
-        int effectiveUnitCostCents = unitCost != null ? unitCost : Math.max(0, sku.getPriceCents());
-        long totalCostCents = (long) effectiveUnitCostCents * request.quantity();
-        int costCents = (int) Math.min(totalCostCents, Integer.MAX_VALUE);
+        Long resolvedTotalCost = warehouseService.resolveBatchCostCents(
+                warehouseId, skuId, blankToNull(request.batchNo()), request.quantity());
+        boolean costKnown = resolvedTotalCost != null;
+        long totalCostCents = costKnown ? resolvedTotalCost : 0L;
+        Integer costCents = costKnown
+                ? (int) Math.min(totalCostCents, Integer.MAX_VALUE) : null;
         String category = isNotBlank(request.reasonCategory())
                 ? request.reasonCategory() : WriteOffReasonCategory.infer(reason);
         // V637 对齐设备侧分级审批：超单笔/单日阈值先落待审批单（库存不动），批准后才扣减。
         long dailyBeforeCents = inventoryAdjustmentService.dailyLossCostCents(
                 operatorId, java.time.Instant.now());
         if (inventoryAdjustmentService.warehouseLossNeedsApproval(
-                totalCostCents, dailyBeforeCents, reason, category, request.batchNo())) {
+                totalCostCents, dailyBeforeCents, reason, category, request.batchNo(), costKnown)) {
             return submitWarehouseWriteOffApproval(operatorId, request, warehouseId, skuId,
-                    reason, category, effectiveUnitCostCents, totalCostCents, dailyBeforeCents);
+                    reason, category, unitCost, costKnown ? totalCostCents : null, dailyBeforeCents);
         }
 
         String refId = BizIds.nextNumeric();
@@ -215,11 +218,13 @@ public class InventoryOpsService {
     private WriteOffDto submitWarehouseWriteOffApproval(Long operatorId, WriteOffRequest request,
                                                         String warehouseId, String skuId,
                                                         String reason, String category,
-                                                        int effectiveUnitCostCents,
-                                                        long totalCostCents, long dailyBeforeCents) {
+                                                        Integer unitCostCents,
+                                                        Long totalCostCents, long dailyBeforeCents) {
+        // CONCURRENCY: 仅 INSERT 待审批调整单 + 发起审批流（库存不动）；审批通过后由 InventoryAdjustmentService.review 条件占位+行锁扣减落账
         if (adjustmentRepository == null || approvalWorkflowService == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "仓库报损成本 " + totalCostCents + " 分超分级阈值，须审批后落账（审批通道未接线）");
+                    "仓库报损成本 " + (totalCostCents == null ? "未知" : totalCostCents + " 分")
+                            + "超分级阈值，须审批后落账（审批通道未接线）");
         }
         String docNo = "IL" + BizIds.nextNumeric();
         com.aicabinet.trade.domain.InventoryAdjustment row =
@@ -235,7 +240,8 @@ public class InventoryOpsService {
         row.setStatus(InventoryAdjustmentService.STATUS_PENDING);
         row.setReason("仓库报损 " + reason + " ×" + request.quantity()
                 + "（仓库 " + warehouseId + "）");
-        row.setCostCents(effectiveUnitCostCents);
+        row.setCostCents(unitCostCents);
+        row.setTotalCostCents(totalCostCents);
         row.setBatchNo(blankToNull(request.batchNo()));
         row.setResponsibleParty(InventoryAdjustmentService.requireResponsibleParty(
                 request.responsibleParty()));
@@ -247,7 +253,8 @@ public class InventoryOpsService {
         row.setCreatedAt(java.time.Instant.now());
         adjustmentRepository.insert(row);
         String title = "仓库报损审批 " + docNo + "（仓库 " + warehouseId + "，SKU " + skuId
-                + " ×" + request.quantity() + "，成本 " + totalCostCents + " 分，责任方 "
+                + " ×" + request.quantity() + "，成本 "
+                + (totalCostCents == null ? "未知（严档审批）" : totalCostCents + " 分") + "，责任方 "
                 + row.getResponsibleParty() + "）";
         approvalWorkflowService.startRequired(
                 InventoryAdjustmentService.LOSS_BIZ_TYPE, docNo, operatorId, title,
@@ -263,7 +270,8 @@ public class InventoryOpsService {
                 request.batchNo(), request.quantity(), reason, category,
                 row.getResponsibleParty(), blankToNull(request.claimNo()),
                 request.claimAmountCents(),
-                (int) Math.min(totalCostCents, Integer.MAX_VALUE), operatorId,
+                totalCostCents == null ? null
+                        : (int) Math.min(totalCostCents, Integer.MAX_VALUE), operatorId,
                 java.time.Instant.now(), docNo);
     }
 
@@ -341,12 +349,13 @@ public class InventoryOpsService {
                 return false;
             }
             int quantity = lot.getQuantity();
+            // 扣减前解析批次实际成本（扣减后成本余额归零）；未知=null 不假 0。
+            Long resolvedCost = lotService.resolveDeviceBatchCostCents(
+                    lot.getDeviceId(), lot.getSkuId(), lot.getBatchNo(), quantity);
+            Integer costCents = resolvedCost == null ? null
+                    : (int) Math.min(resolvedCost, Integer.MAX_VALUE);
             lotService.writeOffLots(lot.getDeviceId(), lot.getSkuId(), lot.getBatchNo(),
                     quantity, null, idempotencyKey);
-
-            SkuCatalog sku = skuCatalogRepository.findById(lot.getSkuId()).orElse(null);
-            Integer unitCost = sku != null ? sku.unitCostPerPieceCents() : null;
-            int costCents = unitCost != null ? unitCost * quantity : 0;
 
             InventoryWriteOff entry = new InventoryWriteOff();
             entry.setDeviceId(lot.getDeviceId());
@@ -396,7 +405,9 @@ public class InventoryOpsService {
                 ? request.reasonCategory()
                 : WriteOffReasonCategory.infer(reason);
         entry.setReasonCategory(category);
-        entry.setResponsibleParty(blankToNull(request.responsibleParty()));
+        entry.setResponsibleParty(blankToNull(request.responsibleParty()) == null
+                ? null
+                : InventoryAdjustmentService.requireResponsibleParty(request.responsibleParty()));
         entry.setClaimNo(blankToNull(request.claimNo()));
         // 🔴 索赔额**不得为负**：负数索赔会让供应商对账凭空减少应付。
         if (request.claimAmountCents() != null && request.claimAmountCents() < 0) {

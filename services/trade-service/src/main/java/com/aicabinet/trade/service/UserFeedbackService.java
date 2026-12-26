@@ -134,6 +134,10 @@ public class UserFeedbackService {
         }
         UserFeedback item = repository.findByIdForUpdate(feedbackId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "反馈不存在"));
+        // 批次2：已撤回反馈不可再回复（此前 reply 无状态守卫，撤回后仍会被处理）
+        if ("WITHDRAWN".equals(item.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该反馈已由用户撤回，不可回复");
+        }
         // V625 追加式消息：每条回复落一行不覆盖历史；reply 列保留最新一条兼容既有展示。
         Long messageId = null;
         if (feedbackMessageRepository != null) {
@@ -189,6 +193,39 @@ public class UserFeedbackService {
                             + ",contentLength="
                             + (feedback.getContent() == null ? 0 : feedback.getContent().length()));
             return null;
+        });
+    }
+
+    /**
+     * 批次2 消费者撤回反馈：仅本人、仅 PENDING（未被处理）可撤回；
+     * 已回复（HANDLED）不可撤回。撤回落 WITHDRAWN 终态 + 审计，不物理删原文。
+     */
+    @Transactional
+    public UserFeedbackDto withdrawMine(Long userId, Long feedbackId) {
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
+        }
+        if (feedbackId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "feedbackId required");
+        }
+        return runWithFeedbackLock(feedbackId, () -> {
+            UserFeedback item = repository.findByIdForUpdate(feedbackId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "反馈不存在"));
+            if (!userId.equals(item.getUserId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权撤回他人的反馈");
+            }
+            if ("WITHDRAWN".equals(item.getStatus())) {
+                return toDto(item, true);
+            }
+            if (!"PENDING".equals(item.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "反馈已被处理，不可撤回（当前 " + item.getStatus() + "）");
+            }
+            item.setStatus("WITHDRAWN");
+            UserFeedback saved = repository.save(item);
+            auditService.appendLog(userId, "USER_FEEDBACK_WITHDRAW", "USER_FEEDBACK",
+                    String.valueOf(feedbackId), "type=" + item.getFeedbackType());
+            return toDto(saved, true);
         });
     }
 

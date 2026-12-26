@@ -84,7 +84,10 @@ export function notificationReliabilityProblems(src) {
     problems.push('outbox dispatchRow 方法缺失，锁内重读判据无法验证');
   } else if (
     !dispatchBody.includes('outboxRepository.findById(id)') ||
-    !dispatchBody.includes('"SENT".equals(current.getStatus())')
+    !(
+      dispatchBody.includes('isDispatchable(current.getStatus())') ||
+      dispatchBody.includes('"SENT".equals(current.getStatus())')
+    )
   ) {
     problems.push('outbox 拿锁后未重读状态：并发回调可能双发');
   }

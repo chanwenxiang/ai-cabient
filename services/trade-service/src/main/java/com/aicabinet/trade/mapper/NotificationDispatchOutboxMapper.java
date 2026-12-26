@@ -29,6 +29,27 @@ public interface NotificationDispatchOutboxMapper {
             """)
     List<NotificationDispatchOutbox> findDue(@Param("limit") int limit);
 
+    /**
+     * 逐行 claim（第10轮批次2，同 DeviceEventOutboxMapper.claimDue 口径）：
+     * {@code FOR UPDATE SKIP LOCKED} + next_retry_at 租约推后，多实例同轮只一方
+     * 投递；崩溃后租约到期自动重试。DEAD/SENT 不在 claim 范围，死信不自动重放。
+     */
+    @Select("""
+            UPDATE notification_dispatch_outbox
+            SET next_retry_at = NOW() + make_interval(secs => #{leaseSeconds}),
+                updated_at = NOW()
+            WHERE id IN (
+                SELECT id FROM notification_dispatch_outbox
+                WHERE status IN ('PENDING', 'FAILED') AND next_retry_at <= NOW()
+                ORDER BY next_retry_at, id
+                LIMIT #{limit}
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING *
+            """)
+    List<NotificationDispatchOutbox> claimDue(@Param("limit") int limit,
+                                              @Param("leaseSeconds") long leaseSeconds);
+
     @Select("SELECT * FROM notification_dispatch_outbox WHERE id = #{id}")
     NotificationDispatchOutbox findById(@Param("id") Long id);
 
@@ -108,11 +129,40 @@ public interface NotificationDispatchOutboxMapper {
     int markDeadIfRetryExhausted(@Param("id") Long id, @Param("error") String error,
                                  @Param("maxRetry") int maxRetry);
 
+    /**
+     * 转 DEAD（第10轮批次2 补守卫）：此前无状态条件，晚到失败可把已 SENT 行
+     * 打回 DEAD、或重复覆盖 DEAD 的 last_error；现仅 PENDING/FAILED 可转。
+     */
     @Update("""
             UPDATE notification_dispatch_outbox
             SET status = 'DEAD', sent_at = NULL,
                 last_error = #{error}, updated_at = NOW()
-            WHERE id = #{id}
+            WHERE id = #{id} AND status IN ('PENDING', 'FAILED')
             """)
     int markDead(@Param("id") Long id, @Param("error") String error);
+
+    // ---- 快照 CAS 版（第10轮批次2）：以 claim/重读时的 status+retry_count 推进，
+    // 租约过期被接管后晚到写 0 行。旧版保留存量调用，守卫同上。
+
+    @Update("""
+            UPDATE notification_dispatch_outbox
+            SET status = 'FAILED', retry_count = retry_count + 1,
+                next_retry_at = #{nextRetryAt}, last_error = #{error}, updated_at = NOW()
+            WHERE id = #{id} AND status = #{expectedStatus}
+              AND retry_count = #{expectedRetryCount}
+            """)
+    int markFailedCas(@Param("id") Long id, @Param("expectedStatus") String expectedStatus,
+                      @Param("expectedRetryCount") int expectedRetryCount,
+                      @Param("nextRetryAt") Instant nextRetryAt, @Param("error") String error);
+
+    @Update("""
+            UPDATE notification_dispatch_outbox
+            SET status = 'DEAD', sent_at = NULL,
+                last_error = #{error}, updated_at = NOW()
+            WHERE id = #{id} AND status = #{expectedStatus}
+              AND retry_count = #{expectedRetryCount}
+            """)
+    int markDeadCas(@Param("id") Long id, @Param("expectedStatus") String expectedStatus,
+                    @Param("expectedRetryCount") int expectedRetryCount,
+                    @Param("error") String error);
 }

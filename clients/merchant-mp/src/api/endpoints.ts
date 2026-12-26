@@ -76,6 +76,9 @@ export const MerchantEndpoints = {
    */
   walletWithdrawConfirmTicket: (requestId: number | string) =>
     `${API_PREFIX}/merchant/wallet/withdraws/${encodeURIComponent(String(requestId))}/confirm-ticket`,
+  /** 批次2 提现撤回：仅 PENDING_REVIEW，释放冻结（merchant:wallet:apply） */
+  walletWithdrawWithdraw: (requestId: number | string) =>
+    `${API_PREFIX}/merchant/wallet/withdraws/${encodeURIComponent(String(requestId))}/withdraw`,
   /** 结算概览 / 日结 / 批次（导出另见 settlementsExport） */
   settlementsOverview: `${API_PREFIX}/merchant/settlements/overview`,
   settlementsDaily: (from: string, to: string) =>
@@ -304,7 +307,10 @@ export const MerchantEndpoints = {
   satellitePurchaseSkus: `${API_PREFIX}/merchant/satellite-purchase/skus`,
   satellitePurchaseOrders: `${API_PREFIX}/merchant/satellite-purchase/orders`,
   satellitePurchaseReceive: (purchaseOrderId: number | string) =>
-    `${API_PREFIX}/merchant/satellite-purchase/orders/${encodeURIComponent(String(purchaseOrderId))}/receive`
+    `${API_PREFIX}/merchant/satellite-purchase/orders/${encodeURIComponent(String(purchaseOrderId))}/receive`,
+  /** 批次2 采购撤回：仅本人提交且 PENDING_APPROVAL/CREATED 未收货（merchant:replenishment:view） */
+  satellitePurchaseWithdraw: (purchaseOrderId: number | string) =>
+    `${API_PREFIX}/merchant/satellite-purchase/orders/${encodeURIComponent(String(purchaseOrderId))}/withdraw`
 } as const;
 
 /**

@@ -27,7 +27,9 @@ public record PurchaseOrderDto(
         /** 当前登录用户是否为该单审批提交人（超管自审二次确认判定；无待审批实例时为 null） */
         Boolean approvalSelfSubmitted,
         /** 审批实例提交人 id（无待审批实例时为 null） */
-        Long approvalSubmitterId
+        Long approvalSubmitterId,
+        /** 审批驳回原因（实例 REJECTED 时回填，提交人可见；其余状态为 null） */
+        String approvalRejectReason
 ) {
     /** 兼容旧构造点：无自审视图时自审字段为空。 */
     public PurchaseOrderDto(Long purchaseOrderId, String supplierId, String supplierName,
@@ -38,7 +40,7 @@ public record PurchaseOrderDto(
                             List<String> approvalPendingAssigneeNames) {
         this(purchaseOrderId, supplierId, supplierName, warehouseId, warehouseName, status, refNo,
                 operatorId, notes, createdAt, receivedAt, lines, approvalCurrentNodeName,
-                approvalPendingForMe, approvalPendingAssigneeNames, null, null);
+                approvalPendingForMe, approvalPendingAssigneeNames, null, null, null);
     }
 
     /** 兼容旧构造点：无审批视图时指派人为空。 */
@@ -49,6 +51,6 @@ public record PurchaseOrderDto(
                             Boolean approvalPendingForMe) {
         this(purchaseOrderId, supplierId, supplierName, warehouseId, warehouseName, status, refNo,
                 operatorId, notes, createdAt, receivedAt, lines, approvalCurrentNodeName,
-                approvalPendingForMe, List.of(), null, null);
+                approvalPendingForMe, List.of(), null, null, null);
     }
 }

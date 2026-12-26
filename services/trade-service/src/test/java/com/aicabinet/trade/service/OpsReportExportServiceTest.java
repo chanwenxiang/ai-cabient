@@ -165,6 +165,10 @@ class OpsReportExportServiceTest {
         verify(permissionService).requirePermission(OPERATOR, "ops:report:export");
         verify(permissionService).requirePermission(OPERATOR, "ops:sales-report:list");
         String sql = capturedSql.get();
+        // 批次3 实付口径：paid=0 不回落 total 成交额，尾列带口径标识+数据时点
+        assertTrue(sql.contains("GREATEST(COALESCE(o.paid_amount_cents, 0), 0) AS order_gross"));
+        assertTrue(!sql.contains("total_amount_cents"), "导出不得回落成交额虚增已收");
+        assertTrue(csv.contains("PAID_ONLY_MINUS_REFUND"));
         assertTrue(sql.contains("GROUP BY device_id, sku_id"), "按货柜×商品聚合");
         assertTrue(sql.contains("ops_device_org"), "所属组织取柜机组织归属");
         assertTrue(sql.contains("o.device_id IN (?,?)"), "设备范围必须下推进 SQL");
@@ -199,6 +203,23 @@ class OpsReportExportServiceTest {
 
         assertEquals(OpsReportExportService.REPLENISHMENT_HEADER, replenishment);
         assertEquals(OpsReportExportService.SALES_SUMMARY_HEADER, sales);
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    @DisplayName("日期带时间部分（ISO/空格分隔）⇒ 按业务日解析不报校验失败")
+    void export_dateTimeParams_parseAsBusinessDay() {
+        when(merchantScopeService.pushdownDeviceIds(OPERATOR, null)).thenReturn(List.of());
+
+        String csv = new String(service.exportReplenishmentRecordsCsv(
+                OPERATOR, "2026-12-01T00:00:00", "2026-12-25 23:59:59", null, null),
+                StandardCharsets.UTF_8);
+        String withZone = new String(service.exportReplenishmentRecordsCsv(
+                OPERATOR, "2026-12-01T00:00:00.000Z", "2026-12-25T23:59:59+08:00", null, null),
+                StandardCharsets.UTF_8);
+
+        assertEquals(OpsReportExportService.REPLENISHMENT_HEADER, csv);
+        assertEquals(OpsReportExportService.REPLENISHMENT_HEADER, withZone);
         verifyNoInteractions(jdbc);
     }
 

@@ -12,7 +12,20 @@
     WHERE s.state IN
     <foreach collection="states" item="__item" open="(" separator="," close=")">#{__item}</foreach>
     AND s.updated_at &gt;= #{since}
-    ORDER BY s.updated_at ASC
+    ORDER BY s.updated_at ASC, s.session_id ASC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 第15轮范围版：与 findByStateInAndUpdatedAtAfter 同判据，多 device_id 范围；
+       补 session_id 次序，同刻行截断边界稳定 -->
+  <select id="findByStateInAndUpdatedAtAfterForDevices" resultType="com.aicabinet.trade.domain.ShoppingSession">
+    SELECT s.* FROM shopping_session s
+    WHERE s.state IN
+    <foreach collection="states" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    AND s.updated_at &gt;= #{since}
+    AND s.device_id IN
+    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    ORDER BY s.updated_at ASC, s.session_id ASC
     LIMIT #{limit}
   </select>
 

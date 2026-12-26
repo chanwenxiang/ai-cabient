@@ -172,6 +172,24 @@ class PointsRedeemServiceTest {
         assertEquals(8, rows.get(0).availableStock());
     }
 
+    /** 批次1假状态：券模板停用后用户端不再展示可兑；未知状态词不静默下线报成功。 */
+    @Test
+    void redeemItems_hidesItemWhoseCouponDefInactive_andAdminSetStatusRejectsUnknown() {
+        PointsRedeemItem item = item(10, 0, 100);
+        CouponDefinition def = new CouponDefinition();
+        def.setCouponDefId(2L);
+        def.setStatus("INACTIVE");
+        when(redeemItemRepository.findActiveOrdered()).thenReturn(List.of(item));
+        when(couponDefinitionRepository.selectBatchIds(
+                org.mockito.ArgumentMatchers.anyCollection())).thenReturn(List.of(def));
+
+        assertEquals(0, service.redeemItems().size());
+        assertThrows(ResponseStatusException.class,
+                () -> service.adminSetStatus(42L, 1L, "ENABLED"));
+        assertThrows(ResponseStatusException.class,
+                () -> service.adminSetStatus(42L, 1L, null));
+    }
+
     @Test
     void adminUpsert_and_status_shouldAuditOperator() {
         CouponDefinition def = new CouponDefinition();

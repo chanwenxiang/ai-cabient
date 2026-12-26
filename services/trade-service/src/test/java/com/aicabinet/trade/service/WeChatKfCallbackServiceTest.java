@@ -24,6 +24,19 @@ class WeChatKfCallbackServiceTest {
     }
 
     @Test
+    void freshTimestampWindowRejectsReplayAndGarbage() {
+        long now = 1_700_000_000L;
+        assertTrue(WeChatKfCallbackService.isFreshTimestamp("1700000000", now));
+        assertTrue(WeChatKfCallbackService.isFreshTimestamp("1699999400", now));
+        // 超 10 分钟窗：截获的合法签名三元组不得无限重放（明文签名不覆盖 body）
+        assertFalse(WeChatKfCallbackService.isFreshTimestamp("1699999399", now));
+        assertFalse(WeChatKfCallbackService.isFreshTimestamp("1700000601", now));
+        assertFalse(WeChatKfCallbackService.isFreshTimestamp("not-a-number", now));
+        assertFalse(WeChatKfCallbackService.isFreshTimestamp(null, now));
+        assertFalse(WeChatKfCallbackService.isFreshTimestamp("", now));
+    }
+
+    @Test
     void encryptedPayloadDetected() {
         assertTrue(WeChatKfCallbackService.isEncryptedPayload(
                 "<xml><Encrypt><![CDATA[abc]]></Encrypt></xml>"));

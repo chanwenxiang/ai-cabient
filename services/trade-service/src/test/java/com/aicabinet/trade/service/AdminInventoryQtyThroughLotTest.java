@@ -88,7 +88,7 @@ class AdminInventoryQtyThroughLotTest {
                         inventoryLotService.pullOff((String) x.getArgument(0), line.skuId(),
                                 null, delta, (Long) x.getArgument(2), "V600-LOSS");
                     }
-                    return new InventoryAdjustmentService.LossRequestResult(null, false, 0L, List.of(), List.of());
+                    return new InventoryAdjustmentService.LossRequestResult(null, List.of(), false, 0L, List.of());
                 });
     }
 

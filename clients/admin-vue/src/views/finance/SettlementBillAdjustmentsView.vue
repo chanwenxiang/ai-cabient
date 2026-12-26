@@ -8,7 +8,7 @@ import { centsToYuanDigits, yuanToCents } from '@/utils/display';
 import HelpTip from '@/components/HelpTip.vue';
 import CrudTable, { type CrudCsvOptions } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
-import { canCancelSettlementAdjustment } from '@/utils/void-entries';
+import { canCancelSettlementAdjustment, canVoidMerchantSettlementBill } from '@/utils/void-entries';
 
 type Adjustment = {
   adjustmentId: number;
@@ -66,7 +66,8 @@ function billStatusLabel(status?: string | null): string {
     PENDING: '待确认',
     CONFIRMED: '已确认',
     REJECTED: '已驳回',
-    CANCELLED: '已取消'
+    CANCELLED: '已取消',
+    VOIDED: '已作废'
   };
   return labels[key] || '未知状态';
 }
@@ -309,6 +310,44 @@ async function cancelAdjustment(row: Adjustment) {
   }
 }
 
+const voidDialog = ref(false);
+const voidSaving = ref(false);
+const voidForm = reactive({ billNo: '', reason: '' });
+
+function openVoidBill(prefillBillNo?: string) {
+  voidForm.billNo = (prefillBillNo || '').trim();
+  voidForm.reason = '';
+  voidDialog.value = true;
+}
+
+async function submitVoidBill() {
+  const targetBillNo = voidForm.billNo.trim();
+  const reason = voidForm.reason.trim();
+  if (!targetBillNo) {
+    ElMessage.warning('请填写月结单号');
+    return;
+  }
+  if (!reason) {
+    ElMessage.warning('作废理由必填');
+    return;
+  }
+  voidSaving.value = true;
+  try {
+    await api.request(AdminEndpoints.merchantSettlementBillVoid(targetBillNo), 'POST', { reason });
+    ElMessage.success('月结单已作废');
+    voidDialog.value = false;
+    if (summary.value?.billNo === targetBillNo) {
+      summary.value = null;
+      billNo.value = '';
+    }
+    await searchCandidates();
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '作废失败'));
+  } finally {
+    voidSaving.value = false;
+  }
+}
+
 onMounted(() => {
   // 只预拉候选；billNo 未选时不自动 load（避免打开页面即弹「请选择月结单号」警告）
   void searchCandidates();
@@ -329,6 +368,11 @@ onMounted(() => {
           </div>
         </div>
         <div class="page-card-head__actions">
+          <!-- 批次2 结算单作废：候选下拉只有 CONFIRMED，待确认单无列表面，
+               故按单号作废（仅 PENDING，理由必填）；权限与后端一致 -->
+          <el-button v-hasPermi="['ops:merchant-withdraw:review']" @click="openVoidBill()">
+            作废待确认月结单
+          </el-button>
           <el-button :disabled="!summary" @click="openCreate">申请调整</el-button>
         </div>
       </div>
@@ -384,6 +428,14 @@ onMounted(() => {
       <p class="meta">
         商户 {{ summary.merchantName || summary.merchantId }} · 账单状态
         {{ billStatusLabel(summary.billStatus) }} · 待审批 {{ summary.pendingCount }} 笔
+        <el-button
+          v-if="canVoidMerchantSettlementBill(summary.billStatus)"
+          v-hasPermi="['ops:merchant-withdraw:review']"
+          link
+          type="danger"
+          @click="openVoidBill(summary.billNo)"
+          >作废此月结单</el-button
+        >
       </p>
       <p v-if="selectedCandidate" class="meta">
         促销让利：总 {{ centsToYuanDigits(selectedCandidate.promotionDiscountCents ?? 0) }} 元 ·
@@ -548,6 +600,29 @@ onMounted(() => {
         ><el-button type="primary" :loading="saving" @click="save">提交审批</el-button></template
       >
     </el-dialog>
+
+    <el-dialog v-model="voidDialog" title="作废待确认月结单" width="520px">
+      <div class="void-hint">
+        仅待确认（PENDING）月结单可作废；已确认单差异走调整单。作废后该商户该账期不再自动出账，理由必填并留审计。
+      </div>
+      <el-form label-width="110px" style="margin-top: 16px">
+        <el-form-item label="月结单号" required>
+          <el-input v-model="voidForm.billNo" placeholder="待确认月结单号" maxlength="64" />
+        </el-form-item>
+        <el-form-item label="作废理由" required>
+          <el-input
+            v-model="voidForm.reason"
+            type="textarea"
+            maxlength="500"
+            placeholder="作废理由（必填，如账期/商户选错）"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="voidDialog = false">取消</el-button>
+        <el-button type="danger" :loading="voidSaving" @click="submitVoidBill">确认作废</el-button>
+      </template>
+    </el-dialog>
   </el-card>
 </template>
 
@@ -584,5 +659,16 @@ onMounted(() => {
   padding: 10px var(--space-3);
   border-bottom: 1px solid var(--el-border-color-lighter);
   text-align: left;
+}
+/* 作废弹窗提示（替代常驻 el-alert；2026-12-26 横幅棘轮只降不升） */
+.void-hint {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
+  line-height: 1.6;
 }
 </style>

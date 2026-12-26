@@ -78,25 +78,34 @@ public class SlaMetricsService {
                     int snapPeak = s.getDeviceOnlinePeak();
                     // OBS-011：峰值至少不低于当前在线，避免快照 0 与在线率矛盾
                     int peak = Math.max(snapPeak, currentOnline);
-                    // 在线率/设备总数一律用当前投放口径（快照里可能仍含历史入库柜）
-                    float onlineRate = deviceTotal == 0 ? 0f : (float) currentOnline / deviceTotal;
+                    // 在线率/设备总数一律用当前投放口径（快照里可能仍含历史入库柜）；
+                    // 批次3 去假值：无投放柜/无尝试/无时长样本一律 null（未统计），禁止假 0。
+                    // 历史快照行可能已落假 0：尝试=0 时成功率按未知处理，不回放假值。
+                    Double onlineRate = deviceTotal == 0 ? null
+                            : (double) currentOnline / deviceTotal;
+                    Double doorRate = s.getDoorOpenAttempts() > 0 && s.getDoorSuccessRate() != null
+                            ? s.getDoorSuccessRate().doubleValue() : null;
                     return new SlaMetricsDto(
                             s.getSnapshotDate(),
                             s.getDoorOpenAttempts(),
                             s.getDoorOpenSuccess(),
-                            s.getDoorSuccessRate() != null ? s.getDoorSuccessRate() : 0,
-                            s.getAvgRecognizeMs() != null ? s.getAvgRecognizeMs() : 0,
-                            s.getP95RecognizeMs() != null ? s.getP95RecognizeMs() : 0,
+                            doorRate,
+                            s.getDoorOpenAttempts() > 0 ? s.getAvgRecognizeMs() : null,
+                            s.getDoorOpenAttempts() > 0 ? s.getP95RecognizeMs() : null,
                             deviceTotal,
                             peak,
                             onlineRate,
-                            realtime
+                            realtime,
+                            com.aicabinet.common.dto.ReportBasis.DEPLOYED_POINT_IN_TIME_ONLINE,
+                            Instant.now()
                     );
                 })
                 .orElseGet(() -> new SlaMetricsDto(
-                        // 无快照时 KPI 卡用 0/0 + 成功率 0，峰值用当前在线
-                        LocalDate.now(), 0, 0, 0f, 0, 0,
-                        deviceTotal, currentOnline, realtime.deviceOnlineRateNow(), realtime
+                        // 无快照：日期/率/时长未知（null），只报当前投放与在线峰值实测
+                        null, 0, 0, null, null, null,
+                        deviceTotal, currentOnline, realtime.deviceOnlineRateNow(), realtime,
+                        com.aicabinet.common.dto.ReportBasis.DEPLOYED_POINT_IN_TIME_ONLINE,
+                        Instant.now()
                 ));
     }
 
@@ -134,20 +143,23 @@ public class SlaMetricsService {
 
         int attempts = (int) sessionRepository.countCreatedBetween(start, end);
         int success = (int) sessionRepository.countCreatedBetweenAndStateIn(start, end, DOOR_SUCCESS_STATES);
-        long avgMs = nz(sessionRepository.avgDoorOpenMsBetween(start, end));
-        long p95 = nz(sessionRepository.p95DoorOpenMsBetween(start, end));
+        // 批次3 去假值：无样本的率/均值落 null（未知），禁止落假 0 供日后回放
+        Long avgMs = attempts > 0 ? sessionRepository.avgDoorOpenMsBetween(start, end) : null;
+        Long p95 = attempts > 0 ? sessionRepository.p95DoorOpenMsBetween(start, end) : null;
 
         DeviceCounts deployed = countDeployedOnline();
         SlaDailySnapshot snap = new SlaDailySnapshot();
         snap.setSnapshotDate(date);
         snap.setDoorOpenAttempts(attempts);
         snap.setDoorOpenSuccess(success);
-        snap.setDoorSuccessRate(attempts > 0 ? (float) success / attempts : 0f);
+        snap.setDoorSuccessRate(attempts > 0 ? (float) success / attempts : null);
         snap.setAvgRecognizeMs(avgMs);
         snap.setP95RecognizeMs(p95);
         snap.setDeviceTotal(deployed.total());
         snap.setDeviceOnlinePeak(deployed.online());
-        snap.setDeviceOnlineRate(deployed.total() == 0 ? 0f : (float) deployed.online() / deployed.total());
+        // 时点在线率（快照时刻），非时长加权可用率；无投放柜为 null
+        snap.setDeviceOnlineRate(deployed.total() == 0 ? null
+                : (float) deployed.online() / deployed.total());
         return snap;
     }
 
@@ -194,9 +206,9 @@ public class SlaMetricsService {
     public SlaRealtimeDto realtimeMetrics(Long operatorId) {
         Set<String> scopedDevices = merchantScopeService.allowedDeviceIds(operatorId);
         if (scopedDevices != null && scopedDevices.isEmpty()) {
-            // 设备范围为空 → 24h 无任何开门尝试，doorSuccessRate 返回 null 而非硬编码 0.0；
-            // 前端以 null 渲染为占位符「—」，避免零数据日被误读为 0% 成功率。
-            return new SlaRealtimeDto(null, 0, 0.0, 0, 0, 0, 0.0);
+            // 设备范围为空 → 无可统计样本：率与均值一律 null（未统计），禁止假 0；
+            // 前端以 null 渲染为「未统计/—」，避免零数据被误读为 0% 成功率。
+            return new SlaRealtimeDto(null, null, null, 0, 0, 0, null);
         }
         List<DeviceInfo> devices = scopedDevices == null
                 ? null
@@ -209,16 +221,19 @@ public class SlaMetricsService {
 
         long attempts;
         long success;
-        long avg;
+        Long avg;
         if (scopedDevices == null) {
             attempts = sessionRepository.countByCreatedAtAfter(since24h);
             success = sessionRepository.countCreatedAfterAndStateIn(since24h, DOOR_SUCCESS_STATES);
-            avg = nz(sessionRepository.avgDoorOpenMsCreatedAfter(since24h));
+            avg = sessionRepository.avgDoorOpenMsCreatedAfter(since24h);
         } else {
             attempts = sessionRepository.countByDeviceIdInAndCreatedAtAfter(scopedDevices, since24h);
             success = sessionRepository.countCreatedAfterAndStateInForDevices(
                     since24h, DOOR_SUCCESS_STATES, scopedDevices);
-            avg = nz(sessionRepository.avgDoorOpenMsCreatedAfterForDevices(since24h, scopedDevices));
+            avg = sessionRepository.avgDoorOpenMsCreatedAfterForDevices(since24h, scopedDevices);
+        }
+        if (attempts == 0) {
+            avg = null; // 无样本均值未知，禁止假 0ms
         }
 
         // OBS-011：无开门尝试时返回 null，避免 0/0 被展示成 100% 或硬凑 0%
@@ -239,12 +254,13 @@ public class SlaMetricsService {
             totalDevices = deployed.total();
             online = deployed.online();
         }
-        double onlineRate = totalDevices == 0 ? 0 : (double) online / totalDevices;
+        // 投放柜时点在线率；无投放柜为 null（未统计），非 0% 可用
+        Double onlineRate = totalDevices == 0 ? null : (double) online / totalDevices;
 
         long disputeOpen = disputeRepository.countByStatus("OPEN");
         long disputeOverdue = disputeSlaService.countOverdue();
         long disputeResolved24h = disputeRepository.countResolvedSince(since24h);
-        double disputeSlaCompliance = disputeSlaService.slaComplianceRate24h();
+        Double disputeSlaCompliance = disputeSlaService.slaComplianceRate24h();
 
         return new SlaRealtimeDto(doorRate, avg, onlineRate, disputeOpen, disputeOverdue,
                 disputeResolved24h, disputeSlaCompliance);
@@ -267,7 +283,4 @@ public class SlaMetricsService {
         return OpsWorkbenchQueryService.isDeployedDevice(device);
     }
 
-    private static long nz(Long v) {
-        return v == null ? 0L : v;
-    }
 }

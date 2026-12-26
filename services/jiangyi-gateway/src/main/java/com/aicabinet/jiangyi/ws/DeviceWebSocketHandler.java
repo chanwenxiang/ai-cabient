@@ -121,6 +121,13 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
     /** 发送超时 watchdog：到截止时刻仍阻塞在 sendMessage 即断开慢客户端。 */
     private final ScheduledExecutorService sendWatchdog =
             Executors.newScheduledThreadPool(1, daemonThreads("jiangyi-ws-watchdog-"));
+    /** 在线/离线回执单线程串行队列（第16轮）：此前 reportOnline/Offline 在 WS/
+     * watchdog 线程同步调 trade（10s/30s 超时）——心跳 PONG 被拖、发送超时
+     * watchdog 被占，且迟到的 offline 可覆盖重连后的 online（trade 无代次校验，
+     * 设备明明在线却被标离线至下个心跳节流窗口）。串行+执行时会话新旧校验
+     * 双保险：过期回执直接跳过。 */
+    private final ExecutorService presenceExecutor =
+            Executors.newSingleThreadExecutor(daemonThreads("jiangyi-ws-presence-"));
 
     private final AtomicLong pongDroppedCount = new AtomicLong();
     private final AtomicLong queueFullCount = new AtomicLong();
@@ -167,6 +174,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
     public void destroy() {
         sendWatchdog.shutdownNow();
         sendExecutor.shutdownNow();
+        presenceExecutor.shutdownNow();
     }
 
     private static ThreadFactory daemonThreads(String prefix) {
@@ -194,7 +202,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
                 identifier, session.getId(), sessions.size());
         // 2026-10-09 联调缺陷⑥：建连即上报 trade（此前 wsOnline 是死代码，trade 侧
         // device_info.online_status 恒 OFFLINE → 开门 409「设备离线」）。失败不断连。
-        reportOnline(identifier, attrDeviceId(session));
+        reportOnline(session, identifier, attrDeviceId(session));
         // 上线即刷门磁快照：快照只由 §4.2.16 回执更新，无此触发时后台会长期停在
         // 上次手动查询的旧值（2026-12-25 实证：真机在线+消费成功，快照仍停 12-18）。
         sendDoorStateQuery(identifier);
@@ -220,7 +228,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
         log.info("jiangyi ws disconnected identifier={} session={} status={} wasCurrent={} onlineDevices={}",
                 identifier, session.getId(), status, wasCurrent, sessions.size());
         if (wasCurrent) {
-            reportOffline(identifier, attrDeviceId(session));
+            reportOffline(session, identifier, attrDeviceId(session));
         } else {
             log.info("jiangyi ws stale close ignored (replaced by newer session) identifier={}", identifier);
         }
@@ -277,11 +285,17 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
             return;
         }
         lastSeenAt.put(identifier, clock.getAsLong());
+        // 先回 PONG 再上报/复核（第16轮）：此前 reportOnline 同步调 trade（30s 读超时）
+        // 排在 PONG 之前，trade 慢时心跳应答被拖过设备判死阈值 ⇒ 无谓断连重连。
+        enqueueDroppable(session, identifier, Map.of(
+                "status", 200,
+                "msgType", "heartBeat",
+                "msgContent", "PONG"));
         String token = attrToken(session);
         if (authCache.isValid(token, attrDeviceId(session), identifier)) {
             // 心跳桥接：V16「心跳保持则机器在线」→ trade 巡检按 device_info.updated_at
             // 判活（2 分钟），节流转发心跳维持在线态（缺陷⑥ 的持续侧；断开侧见 closed）。
-            reportOnlineThrottled(identifier, attrDeviceId(session));
+            reportOnlineThrottled(session, identifier, attrDeviceId(session));
         } else {
             // 缓存过期：不向 trade 刷新在线态（避免已吊销设备被心跳续命），异步复核收口。
             scheduleRevalidate(session, identifier);
@@ -292,13 +306,9 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
         // 现场断电靠运营手动停售（docs/ops/power-outage-runbook.md）。
         // 将邑若补电源字段，在此解析并转发 trade 心跳 mainsPower/batteryLevelPercent。
         // 心跳契约（2026-10-19 log3 修订）：真机发 {msgType:"heartBeat",msgContent:"PING"}，
-        // 将邑云固定回 {status:200,msgType:"heartBeat",msgContent:"PONG"}——固件日志对
-        // heartBeat 帧统一记「收到心跳消息」，msgContent 值比对行为未定义；按真云行为
-        // 固定回 PONG（不回显 PING），status 恒带（真云全带）。
-        enqueueDroppable(session, identifier, Map.of(
-                "status", 200,
-                "msgType", "heartBeat",
-                "msgContent", "PONG"));
+        // 将邑云固定回 {status:200,msgType:"heartBeat",msgContent:"PONG"}（见上方先行入队）——
+        // 固件日志对 heartBeat 帧统一记「收到心跳消息」，msgContent 值比对行为未定义；
+        // 按真云行为固定回 PONG（不回显 PING），status 恒带（真云全带）。
     }
 
     /** 心跳本地验签：签名/exp/身份声明失配即 failClosed；不查 trade。 */
@@ -338,7 +348,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
                     // 仅当仍是当前登记会话才复核/补报，避免顶替后误伤新连接。
                     if (session.equals(sessions.get(identifier))
                             && authorize(session, identifier, false, true)) {
-                        reportOnlineThrottled(identifier, attrDeviceId(session));
+                        reportOnlineThrottled(session, identifier, attrDeviceId(session));
                     }
                 } finally {
                     revalidating.remove(identifier);
@@ -363,7 +373,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
         register(session, identifier);
         log.info("jiangyi ws late registered identifier={} session={} onlineDevices={}",
                 identifier, session.getId(), sessions.size());
-        reportOnline(identifier, attrDeviceId(session));
+        reportOnline(session, identifier, attrDeviceId(session));
         sendDoorStateQuery(identifier); // 补登记同建连：刷门磁快照（见 afterConnectionEstablished）
     }
 
@@ -427,7 +437,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
                     }
                 } else {
                     log.debug("jiangyi ws downloadModelNotify without modelName identifier={} payload={}",
-                            identifier, message.getPayload());
+                            identifier, truncateForLog(message.getPayload()));
                 }
                 return;
             }
@@ -464,8 +474,10 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
             // JIANGYI_PATH_UNIMPLEMENTED 对称：debug 级在生产的 INFO 阈值下等于静默丢帧，
             // 而固件下行回执族（*Sure / download*ModelNotify 变体）恰恰只在这条通道出现，
             // 需要可 grep 的清单才能决定补哪一条，而不是靠事后翻 logcat。
+            // payload 截断（第16轮）：设备自报帧长不可信，全量 WARN 可被单机刷爆日志盘。
             log.warn("JIANGYI_WS_MSG_UNHANDLED identifier={} msgType={} payload={}",
-                    identifier, node.path("msgType").asText(""), message.getPayload());
+                    identifier, truncateForLog(node.path("msgType").asText("")),
+                    truncateForLog(message.getPayload()));
         } catch (Exception e) {
             log.debug("jiangyi ws upstream dispatch failed identifier={} len={}",
                     identifier, message.getPayload().length());
@@ -490,8 +502,12 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
         }
     }
 
-    /** 设备是否在线（开门路由前的健康判断）。 */
+    /** 设备是否在线（开门路由前的健康判断）。identifier 空=离线（BOUND 设备
+     * identifier 未回填时此前 sessions.get(null) 直接 NPE 500，第16轮）。 */
     public boolean isOnline(String identifier) {
+        if (identifier == null || identifier.isBlank()) {
+            return false;
+        }
         WebSocketSession session = sessions.get(identifier);
         return session != null && session.isOpen();
     }
@@ -547,6 +563,13 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
      * （uploadLockState/uploadDoorState，orderNo=补货单号）。
      */
     public boolean sendOpenStockDoor(String identifier, String stockNo) {
+        // 空 msgContent=强制开门，handler 层结构性拒绝（不只靠调用方守卫）；
+        // null 还会让 Map.of 直接 NPE。
+        if (identifier == null || identifier.isBlank()
+                || stockNo == null || stockNo.isBlank()) {
+            log.warn("jiangyi ws stock-door rejected: blank identifier/stockNo");
+            return false;
+        }
         WebSocketSession session = sessions.get(identifier);
         if (session == null || !session.isOpen()) {
             log.warn("jiangyi ws stock-door skipped: device offline identifier={} stockNo={}",
@@ -560,6 +583,12 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
     }
 
     public boolean sendOpenDoor(String identifier, String sessionId) {
+        // 空 msgContent=强制开门，handler 层结构性拒绝（同 sendOpenStockDoor）。
+        if (identifier == null || identifier.isBlank()
+                || sessionId == null || sessionId.isBlank()) {
+            log.warn("jiangyi ws open-door rejected: blank identifier/sessionId");
+            return false;
+        }
         WebSocketSession session = sessions.get(identifier);
         if (session == null || !session.isOpen()) {
             log.warn("jiangyi ws open-door skipped: device offline identifier={} sessionId={}",
@@ -580,6 +609,11 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
      */
     public boolean sendModelUpdate(String identifier, String modelName, String modelUrl,
                                    String textUrl, int quantity) {
+        if (identifier == null || identifier.isBlank()
+                || modelName == null || modelName.isBlank()) {
+            log.warn("jiangyi ws model-push rejected: blank identifier/modelName");
+            return false;
+        }
         WebSocketSession session = sessions.get(identifier);
         if (session == null || !session.isOpen()) {
             log.warn("jiangyi ws model-push skipped: device offline identifier={} modelName={}",
@@ -598,6 +632,9 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
 
     /** 通用下发；强制开门（空 msgContent）在调用方已拒，此处不再开洞。 */
     public boolean send(String identifier, Map<String, Object> payload) {
+        if (identifier == null || identifier.isBlank() || payload == null) {
+            return false;
+        }
         WebSocketSession session = sessions.get(identifier);
         if (session == null || !session.isOpen()) {
             return false;
@@ -807,7 +844,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
             lastDoorQueryAt.remove(identifier);
             lastSeenAt.remove(identifier);
             lastRevalidateAt.remove(identifier);
-            reportOffline(identifier, attrDeviceId(session));
+            reportOffline(session, identifier, attrDeviceId(session));
         }
         log.warn("jiangyi ws authorization/send rejected identifier={} session={} reason={} wasCurrent={}",
                 identifier, session.getId(), reason, wasCurrent);
@@ -816,6 +853,15 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
         } catch (IOException e) {
             log.debug("jiangyi ws fail-closed close failed identifier={}", identifier, e);
         }
+    }
+
+    /** 设备自报内容进日志前截断+去换行（防日志注入/刷屏）。 */
+    private static String truncateForLog(String value) {
+        if (value == null) {
+            return "";
+        }
+        String flat = value.replace('\n', ' ').replace('\r', ' ');
+        return flat.length() <= 200 ? flat : flat.substring(0, 200) + "...";
     }
 
     private static String attrIdentifier(WebSocketSession session) {
@@ -861,23 +907,40 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
         return lastSeenAt.get(identifier);
     }
 
-    /** 建连/心跳 → trade ws-online；失败仅告警（WS 已建立，上报失败不应断开设备）。 */
-    private void reportOnline(String identifier, String deviceId) {
+    /**
+     * 建连/心跳 → trade ws-online（异步串行，见 presenceExecutor 注）；失败仅告警。
+     * 执行时本会话已不是当前登记（已断开/被顶替）则跳过，防迟到 online 覆盖 offline。
+     * 节流时间戳在入队时更新：上报失败时下一心跳窗口（60s）再报，trade 巡检 2 分钟兜底。
+     */
+    private void reportOnline(WebSocketSession session, String identifier, String deviceId) {
         if (deviceId == null) {
             return;
         }
+        lastOnlineReportAt.put(identifier, clock.getAsLong());
         try {
-            tradeInternalClient.wsOnline(deviceId);
-            lastOnlineReportAt.put(identifier, clock.getAsLong());
-            log.info("jiangyi ws online reported deviceId={} identifier={}", deviceId, identifier);
-        } catch (Exception e) {
-            log.warn("jiangyi ws online report failed deviceId={} identifier={}: {}",
-                    deviceId, identifier, e.getMessage());
+            presenceExecutor.execute(() -> {
+                if (!session.equals(sessions.get(identifier))) {
+                    log.debug("jiangyi ws online report skipped (stale session) identifier={}",
+                            identifier);
+                    return;
+                }
+                try {
+                    tradeInternalClient.wsOnline(deviceId);
+                    log.info("jiangyi ws online reported deviceId={} identifier={}",
+                            deviceId, identifier);
+                } catch (Exception e) {
+                    log.warn("jiangyi ws online report failed deviceId={} identifier={}: {}",
+                            deviceId, identifier, e.getMessage());
+                }
+            });
+        } catch (RuntimeException e) {
+            log.debug("jiangyi ws online report rejected identifier={}", identifier);
         }
     }
 
     /** 心跳触发的节流版上报：窗口内不重复打 trade（心跳高频，内部接口要省）。 */
-    private void reportOnlineThrottled(String identifier, String deviceId) {
+    private void reportOnlineThrottled(WebSocketSession session, String identifier,
+                                       String deviceId) {
         if (deviceId == null) {
             return;
         }
@@ -886,20 +949,36 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
         if (last != null && now - last < ONLINE_REPORT_INTERVAL_MS) {
             return;
         }
-        reportOnline(identifier, deviceId);
+        reportOnline(session, identifier, deviceId);
     }
 
-    /** 断开 → trade ws-offline；失败仅告警（trade 巡检 2 分钟兜底置离线）。 */
-    private void reportOffline(String identifier, String deviceId) {
+    /**
+     * 断开 → trade ws-offline（异步串行）；失败仅告警（trade 巡检 2 分钟兜底置离线）。
+     * 执行时已有新会话登记则跳过，防迟到 offline 把重连成功的设备标离线。
+     */
+    private void reportOffline(WebSocketSession session, String identifier, String deviceId) {
         if (deviceId == null) {
             return;
         }
         try {
-            tradeInternalClient.wsOffline(deviceId);
-            log.info("jiangyi ws offline reported deviceId={} identifier={}", deviceId, identifier);
-        } catch (Exception e) {
-            log.warn("jiangyi ws offline report failed deviceId={} identifier={}: {}",
-                    deviceId, identifier, e.getMessage());
+            presenceExecutor.execute(() -> {
+                WebSocketSession current = sessions.get(identifier);
+                if (current != null && !session.equals(current)) {
+                    log.info("jiangyi ws offline report skipped (replaced) identifier={}",
+                            identifier);
+                    return;
+                }
+                try {
+                    tradeInternalClient.wsOffline(deviceId);
+                    log.info("jiangyi ws offline reported deviceId={} identifier={}",
+                            deviceId, identifier);
+                } catch (Exception e) {
+                    log.warn("jiangyi ws offline report failed deviceId={} identifier={}: {}",
+                            deviceId, identifier, e.getMessage());
+                }
+            });
+        } catch (RuntimeException e) {
+            log.debug("jiangyi ws offline report rejected identifier={}", identifier);
         }
     }
 }

@@ -179,7 +179,11 @@
                 v-model="form.configValue"
                 type="textarea"
                 :rows="3"
-                placeholder="请输入"
+                :placeholder="
+                  isSecretKey(form.configKey)
+                    ? '已配置时显示掩码 ******，保持不变即不修改；输入新值覆盖'
+                    : '请输入'
+                "
               />
             </el-form-item>
           </el-col>
@@ -209,10 +213,13 @@ import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components
 import { useCrudTable, type CrudPageParams } from '@/composables/useCrudTable';
 import { useAuthStore } from '@/stores/auth';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
+import { ALERT_GROUP_META_KEY, isAlertOwnedConfigKey } from '@/utils/alert-config-keys';
 
 interface SystemConfigRow {
   configKey: string;
+  /** 敏感键后端只下发掩码占位 ******，绝不下发原值；valueSet 标识是否已设置。 */
   configValue: string;
+  valueSet?: boolean;
   description?: string;
   updatedAt?: string;
 }
@@ -267,7 +274,7 @@ const BUILTIN_GROUPS: Record<string, string[]> = {
 };
 
 const CUSTOM_GROUP_PREFIX = '自定义';
-const GROUP_META_KEY = 'ops.alert.rule_groups_json';
+const GROUP_META_KEY = ALERT_GROUP_META_KEY;
 
 /** 配置键 → 业务中文名（弹窗下拉展示用）。键名仍是唯一标识，故两者一并保留。 */
 const ALERT_KEY_LABELS: Record<string, string> = {
@@ -428,22 +435,25 @@ function resolveGroup(key: string): string {
 
 function isAlertRelated(key: string): boolean {
   if (key === GROUP_META_KEY) return false;
-  if (builtinGroupOf(key)) return true;
   if (customGroupMap.value[key]) return true;
-  return (
-    key.startsWith('ops.alert.') ||
-    key.startsWith('ops.scan.') ||
-    key.startsWith('device.offline.') ||
-    key.startsWith('device.temp.') ||
-    key.startsWith('dispute.sla.') ||
-    key.startsWith('order.unpaid.') ||
-    key.startsWith('recharge.pending.')
-  );
+  // 批次3 双写合并：归属判据单源 alert-config-keys，与参数页排除判据严格互补
+  return isAlertOwnedConfigKey(key);
+}
+
+/** 密钥类键：签名密钥 / 密码 / Webhook（URL 内含 token）/ 手机号。 */
+function isSecretKey(key: string) {
+  return /secret|password|token|webhook|_phone$/.test(key);
 }
 
 function displayValue(row: RuleRow) {
   const v = String(row.configValue ?? '').trim();
-  return v || '暂无';
+  // 列表与 CSV 导出共用本函数：密钥只报已配置不导出原值（后端亦只下发掩码）。
+  // 是否已设置以服务端 valueSet 为准，兼容旧响应时回落掩码非空判定。
+  if (isSecretKey(row.configKey)) {
+    return (row.valueSet ?? Boolean(v)) ? '已配置（掩码）' : '暂无';
+  }
+  if (!v) return '暂无';
+  return v;
 }
 
 function ruleUnitHint(key: string) {
@@ -561,7 +571,11 @@ function openEdit(row: RuleRow) {
   creating.value = false;
   form.group = row.group || resolveGroup(row.configKey);
   form.configKey = row.configKey;
-  form.configValue = row.configValue ?? '';
+  // 密钥编辑只回填掩码占位（原样保存=不修改，输入新值=覆盖），弹窗不展示原值。
+  form.configValue =
+    isSecretKey(row.configKey) && (row.valueSet ?? Boolean(String(row.configValue ?? '').trim()))
+      ? '******'
+      : (row.configValue ?? '');
   form.description = row.description || '';
   dialogVisible.value = true;
 }

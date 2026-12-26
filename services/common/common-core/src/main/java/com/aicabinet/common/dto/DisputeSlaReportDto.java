@@ -23,7 +23,12 @@ public record DisputeSlaReportDto(
         Double resolvedWithinOverdueThresholdRate,
         int overdueThresholdHours,
         int compensationCouponCents,
-        List<OverdueTicket> overdueOpen) {
+        List<OverdueTicket> overdueOpen,
+        /** 第14轮：窗口样本被 MAX_ROWS 截断时为 true——此前截断只写在 javadoc，
+         *  接口读数与全量无从区分，运营会把截断样本当全量 SLA。 */
+        boolean truncated,
+        /** 超时未结清单被上限截断时为 true（清单外还有更晚创建的超时单）。 */
+        boolean overdueTruncated) {
 
     public record OverdueTicket(
             String ticketId,

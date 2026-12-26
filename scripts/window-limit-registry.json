@@ -393,9 +393,9 @@
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java",
       "unit": "Days(1)",
-      "count": 1,
+      "count": 2,
       "cls": "DATE_ARITHMETIC",
-      "why": "到期日缺失按昨日兜底（日期边界，非取数窗口）"
+      "why": "到期日缺失按昨日兜底 2 处（入库批次与调拨到账，日期边界，非取数窗口）"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsReportExportService.java",

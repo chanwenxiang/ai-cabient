@@ -275,6 +275,13 @@
               <text v-if="r.refundedAt" class="refund-time done"
                 >到账 {{ formatRefundTime(r.refundedAt) }}</text
               >
+              <!-- 批次2 退余额撤回：仅待审核，撤回释放冻结 -->
+              <app-button
+                v-if="canWithdrawBalanceRefund(r.status)"
+                :loading="withdrawingRefundId === r.requestId"
+                label="撤回申请"
+                @click="onWithdrawRefund(r)"
+              />
             </view>
           </view>
         </view>
@@ -327,6 +334,7 @@ import {
 import type { RechargeOrderDto, BalanceRefundRequestDto } from '@aicabinet/shared-types';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { buildBalanceRefundBody } from '@/utils/money-ui-contracts';
+import { canWithdrawBalanceRefund } from '@/utils/withdraw-entries';
 import { availableCents, parsePreauthCents } from '@/utils/account';
 import {
   resolveMockEnabled,
@@ -521,6 +529,29 @@ async function loadRefundRequests(seq = pageSeq) {
   } catch {
     if (seq !== pageSeq) return;
     refundRequests.value = [];
+  }
+}
+
+const withdrawingRefundId = ref<number | string | null>(null);
+
+async function onWithdrawRefund(r: BalanceRefundRequestDto) {
+  if (withdrawingRefundId.value != null || !canWithdrawBalanceRefund(r.status)) return;
+  const confirmed = await showConfirm({
+    title: '撤回退余额申请',
+    content: `确认撤回 ${fmtMoney(r.amountCents)} 的退余额申请？冻结金额将释放回可用余额。`,
+    confirmText: '确认撤回'
+  });
+  if (!confirmed) return;
+  withdrawingRefundId.value = r.requestId;
+  try {
+    await consumerApi.withdrawBalanceRefund(r.requestId);
+    showSuccess('已撤回，冻结已释放');
+    await Promise.all([loadBalance(), loadRefundRequests()]);
+  } catch (e) {
+    showLongError(e, '撤回失败');
+    await loadRefundRequests();
+  } finally {
+    withdrawingRefundId.value = null;
   }
 }
 

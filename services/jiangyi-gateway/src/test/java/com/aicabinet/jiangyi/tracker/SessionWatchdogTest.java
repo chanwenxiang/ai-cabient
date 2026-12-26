@@ -30,11 +30,11 @@ class SessionWatchdogTest {
 
     private static CommandTracker mockTrackerReturning(List<CommandTracker.Pending> pendings) {
         CommandTracker tracker = mock(CommandTracker.class);
-        when(tracker.due(eq(CommandTracker.Kind.OPEN), anyLong(), eq(0L), eq((long) CommandTracker.DUE_PAGE_SIZE))).thenReturn(pendings);
+        when(tracker.due(eq(CommandTracker.Kind.OPEN), anyLong(), eq(0L), eq((long) SessionWatchdog.SWEEP_BATCH_SIZE))).thenReturn(pendings);
         when(tracker.evictOpenIfPullFailedUnchanged(anyString(), anyBoolean())).thenReturn(true);
-        when(tracker.due(eq(CommandTracker.Kind.CLOSE), anyLong(), eq(0L), eq((long) CommandTracker.DUE_PAGE_SIZE))).thenReturn(List.of());
-        when(tracker.due(eq(CommandTracker.Kind.DOING), anyLong(), eq(0L), eq((long) CommandTracker.DUE_PAGE_SIZE))).thenReturn(List.of());
-        when(tracker.due(eq(CommandTracker.Kind.MODEL), anyLong(), eq(0L), eq((long) CommandTracker.DUE_PAGE_SIZE))).thenReturn(List.of());
+        when(tracker.due(eq(CommandTracker.Kind.CLOSE), anyLong(), eq(0L), eq((long) SessionWatchdog.SWEEP_BATCH_SIZE))).thenReturn(List.of());
+        when(tracker.due(eq(CommandTracker.Kind.DOING), anyLong(), eq(0L), eq((long) SessionWatchdog.SWEEP_BATCH_SIZE))).thenReturn(List.of());
+        when(tracker.due(eq(CommandTracker.Kind.MODEL), anyLong(), eq(0L), eq((long) SessionWatchdog.SWEEP_BATCH_SIZE))).thenReturn(List.of());
         return tracker;
     }
 
@@ -58,7 +58,7 @@ class SessionWatchdogTest {
 
         long before = System.currentTimeMillis();
         ArgumentCaptor<Long> cutoff = ArgumentCaptor.forClass(Long.class);
-        verify(tracker).due(eq(CommandTracker.Kind.OPEN), cutoff.capture(), eq(0L), eq((long) CommandTracker.DUE_PAGE_SIZE));
+        verify(tracker).due(eq(CommandTracker.Kind.OPEN), cutoff.capture(), eq(0L), eq((long) SessionWatchdog.SWEEP_BATCH_SIZE));
         // due 的 cutoff = now - 70000 ⇒ 15~70s 内登记的 pending 不会被本类误杀
         long impliedNow = cutoff.getValue() + 70_000L;
         assertThat(before - impliedNow).isLessThan(5_000L);
@@ -100,7 +100,7 @@ class SessionWatchdogTest {
         watchdog.sweep();
 
         ArgumentCaptor<Long> cutoff = ArgumentCaptor.forClass(Long.class);
-        verify(tracker).due(eq(CommandTracker.Kind.OPEN), cutoff.capture(), eq(0L), eq((long) CommandTracker.DUE_PAGE_SIZE));
+        verify(tracker).due(eq(CommandTracker.Kind.OPEN), cutoff.capture(), eq(0L), eq((long) SessionWatchdog.SWEEP_BATCH_SIZE));
         long impliedNow = cutoff.getValue() + 90_000L;
         assertThat(System.currentTimeMillis() - impliedNow).isLessThan(5_000L);
     }
@@ -110,7 +110,7 @@ class SessionWatchdogTest {
         CommandTracker.Pending pending = new CommandTracker.Pending(
                 "9", "dev-model", "id-model", System.currentTimeMillis() - 700_000L, false);
         CommandTracker tracker = mockTrackerReturning(List.of());
-        when(tracker.due(eq(CommandTracker.Kind.MODEL), anyLong(), eq(0L), eq((long) CommandTracker.DUE_PAGE_SIZE))).thenReturn(List.of(pending));
+        when(tracker.due(eq(CommandTracker.Kind.MODEL), anyLong(), eq(0L), eq((long) SessionWatchdog.SWEEP_BATCH_SIZE))).thenReturn(List.of(pending));
         TradeInternalClient client = mock(TradeInternalClient.class);
         SessionWatchdog watchdog = newWatchdog(tracker, client, 70_000L);
 
@@ -142,7 +142,7 @@ class SessionWatchdogTest {
         CommandTracker.Pending updated = new CommandTracker.Pending(
                 "s-race", "dev-race", "id-race", System.currentTimeMillis() - 80_000L, true);
         CommandTracker tracker = mockTrackerReturning(List.of(stale));
-        when(tracker.due(eq(CommandTracker.Kind.OPEN), anyLong(), eq(0L), eq((long) CommandTracker.DUE_PAGE_SIZE)))
+        when(tracker.due(eq(CommandTracker.Kind.OPEN), anyLong(), eq(0L), eq((long) SessionWatchdog.SWEEP_BATCH_SIZE)))
                 .thenReturn(List.of(stale), List.of(updated));
         when(tracker.evictOpenIfPullFailedUnchanged("s-race", false)).thenReturn(false);
         when(tracker.evictOpenIfPullFailedUnchanged("s-race", true)).thenReturn(true);
@@ -175,6 +175,55 @@ class SessionWatchdogTest {
         verify(tracker, org.mockito.Mockito.never()).evict(any(), anyString());
     }
 
+    /** 第16轮队头毒丸：trade 永久 4xx 拒绝须死信出队，否则最旧 50 条永久堵死整组。 */
+    @Test
+    void permanentRejection_deadLettersInsteadOfBlockingHead() {
+        CommandTracker.Pending pending = new CommandTracker.Pending(
+                "s-bad", "dev-bad", "id-bad", System.currentTimeMillis() - 80_000L, false);
+        CommandTracker tracker = mockTrackerReturning(List.of(pending));
+        TradeInternalClient client = mock(TradeInternalClient.class);
+        org.mockito.Mockito.doThrow(new org.springframework.web.client.HttpClientErrorException(
+                        org.springframework.http.HttpStatus.BAD_REQUEST))
+                .when(client).postOpenFailed(anyString(), anyString(), anyString(), anyBoolean());
+        SessionWatchdog watchdog = newWatchdog(tracker, client, 70_000L);
+
+        watchdog.sweep();
+
+        verify(tracker).evict(CommandTracker.Kind.OPEN, "s-bad");
+    }
+
+    /** 第16轮：MODEL sessionId 非数字（脏数据）须死信出队，不许每轮 NumberFormat 堵队。 */
+    @Test
+    void modelPoisonDeploymentId_deadLetters() {
+        CommandTracker.Pending pending = new CommandTracker.Pending(
+                "not-a-number", "dev-model", "id-model",
+                System.currentTimeMillis() - 700_000L, false);
+        CommandTracker tracker = mockTrackerReturning(List.of());
+        when(tracker.due(eq(CommandTracker.Kind.MODEL), anyLong(), eq(0L),
+                eq((long) SessionWatchdog.SWEEP_BATCH_SIZE))).thenReturn(List.of(pending));
+        SessionWatchdog watchdog = newWatchdog(tracker, mock(TradeInternalClient.class), 70_000L);
+
+        watchdog.sweep();
+
+        verify(tracker).evict(CommandTracker.Kind.MODEL, "not-a-number");
+    }
+
+    @Test
+    void dueOrphan_isEvictedWithoutNotify() {
+        // 第10轮批次2：hash 已失的 due 孤儿只出队不通知，不堵队头、不误报 open-failed
+        CommandTracker.Pending orphan = new CommandTracker.Pending(
+                "s-orphan", null, null, System.currentTimeMillis() - 80_000L, false, null);
+        CommandTracker tracker = mockTrackerReturning(List.of(orphan));
+        TradeInternalClient client = mock(TradeInternalClient.class);
+        SessionWatchdog watchdog = newWatchdog(tracker, client, 70_000L);
+
+        watchdog.sweep();
+
+        verify(tracker).evict(CommandTracker.Kind.OPEN, "s-orphan");
+        verify(client, org.mockito.Mockito.never())
+                .postOpenFailed(anyString(), anyString(), any(), anyBoolean());
+    }
+
     /** P3 看门狗扫描无界：每组每轮必须带分页上限，不许回退全量 due。 */
     @Test
     void sweepScansAreBoundedPerKind() {
@@ -185,7 +234,7 @@ class SessionWatchdogTest {
 
         for (CommandTracker.Kind kind : CommandTracker.Kind.values()) {
             verify(tracker).due(eq(kind), anyLong(), eq(0L),
-                    eq((long) CommandTracker.DUE_PAGE_SIZE));
+                    eq((long) SessionWatchdog.SWEEP_BATCH_SIZE));
         }
     }
 }

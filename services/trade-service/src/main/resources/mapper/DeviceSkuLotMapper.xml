@@ -106,6 +106,24 @@
     ]]>
   </select>
 
+  <!-- 第15轮范围版：与 countNearExpiry/countExpiredWithStock 同判据，多 device_id 范围 -->
+  <select id="countNearExpiryByDeviceIds" resultType="long">
+    SELECT COUNT(*) FROM device_sku_lot l
+    WHERE UPPER(l.status) IN ('ON_SALE', 'NEAR_EXPIRY')
+      AND l.quantity &gt; 0
+      AND l.expiry_date &lt;= #{nearDate}
+      AND l.expiry_date &gt; #{today}
+      AND l.device_id IN <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+  </select>
+
+  <select id="countExpiredWithStockByDeviceIds" resultType="long">
+    SELECT COUNT(*) FROM device_sku_lot l
+    WHERE UPPER(l.status) IN ('ON_SALE', 'NEAR_EXPIRY', 'BLOCKED')
+      AND l.quantity &gt; 0
+      AND l.expiry_date &lt; #{today}
+      AND l.device_id IN <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+  </select>
+
   <!-- 货道账面占用（容量校验/实物分摊用）：不按 status 过滤，
        BLOCKED（过期下架待处理）等批次仍物理占用货道，否则容量虚低导致超补（H35）。 -->
   <select id="selectSumBookQtyBySlot" resultType="java.util.LinkedHashMap">

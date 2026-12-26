@@ -56,11 +56,12 @@ async function onAuthorize() {
       package: res.packageInfo,
       success: (r) => {
         busy.value = false;
-        // err_msg:ok 仅代表授权页展示成功，不等于用户已同意；授权结果以微信回调为准
-        success.value = true;
+        // 批次1假状态修复：err_msg:ok 仅代表授权页展示成功，不等于用户已同意，
+        // 不置成功态（绿色），只报待确认；授权结果以微信回调/后端状态为准。
+        success.value = false;
         message.value = r.errMsg?.includes(':ok')
-          ? '已拉起微信授权页，请在微信中完成确认'
-          : '已发起授权，请在微信中完成确认';
+          ? '已拉起微信授权页，请在微信中完成确认；确认前不算开通成功'
+          : '已发起授权，请在微信中完成确认；确认前不算开通成功';
       },
       fail: (r) => {
         busy.value = false;

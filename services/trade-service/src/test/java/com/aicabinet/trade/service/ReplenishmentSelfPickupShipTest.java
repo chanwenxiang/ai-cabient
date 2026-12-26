@@ -179,6 +179,8 @@ class ReplenishmentSelfPickupShipTest {
     private static WarehouseOutboundLine outboundLine(String sku, int qty) {
         WarehouseOutboundLine line = new WarehouseOutboundLine();
         line.setSkuId(sku);
+        line.setBatchNo("B-01");
+        line.setExpiryDate(java.time.LocalDate.of(2027, 4, 1));
         line.setQuantity(qty);
         return line;
     }

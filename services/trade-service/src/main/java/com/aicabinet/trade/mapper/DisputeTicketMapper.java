@@ -238,7 +238,16 @@ public interface DisputeTicketMapper extends BaseTradeMapper<DisputeTicket> {
 
         long countOverdue(@Param("now") Instant now);
 
+        /** 第15轮：范围版（判据与 countOverdue 逐字一致，仅多 JOIN 会话设备范围）。 */
+        long countOverdueByDeviceIds(@Param("now") Instant now,
+                                     @Param("deviceIds") Collection<String> deviceIds);
+
         long countNearSla(@Param("now") Instant now, @Param("threshold") Instant threshold);
+
+        /** 第15轮：范围版（判据与 countNearSla 逐字一致，仅多 JOIN 会话设备范围）。 */
+        long countNearSlaByDeviceIds(@Param("now") Instant now,
+                                     @Param("threshold") Instant threshold,
+                                     @Param("deviceIds") Collection<String> deviceIds);
 
         long countResolvedSince(@Param("since") Instant since);
 

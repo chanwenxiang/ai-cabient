@@ -388,6 +388,9 @@ public class SessionExpireService {
             log.debug("expire recognizing skipped busy session={}", session.getSessionId());
             return false;
         }
+        // 第10轮批次2：30s 租约加心跳续租，处置（争议单/异常卡）超租约不被迟到识别接管双跑
+        java.util.concurrent.ScheduledFuture<?> heartbeat = distributedLockService
+                .startHeartbeat(SessionService.sessionLifeLockKey(session.getSessionId()), 30);
         try {
             ShoppingSession locked = repository.findByIdForUpdate(session.getSessionId()).orElse(null);
             if (locked == null) {
@@ -404,7 +407,8 @@ public class SessionExpireService {
             upgradeConsumerRecognizingTimeout(locked);
             return true;
         } finally {
-            distributedLockService.unlock(SessionService.sessionLifeLockKey(session.getSessionId()));
+            distributedLockService.unlockAfterTransaction(
+                    SessionService.sessionLifeLockKey(session.getSessionId()), heartbeat);
         }
     }
 
@@ -492,6 +496,8 @@ public class SessionExpireService {
             log.debug("expire opening skipped busy session={}", sessionId);
             return false;
         }
+        java.util.concurrent.ScheduledFuture<?> heartbeat = distributedLockService
+                .startHeartbeat(SessionService.sessionLifeLockKey(sessionId), 30);
         try {
             ShoppingSession locked = repository.findByIdForUpdate(sessionId).orElse(null);
             if (locked == null) {
@@ -520,7 +526,8 @@ public class SessionExpireService {
             log.warn("opening session expired {}", SessionLogContext.of(locked));
             return true;
         } finally {
-            distributedLockService.unlock(SessionService.sessionLifeLockKey(sessionId));
+            distributedLockService.unlockAfterTransaction(
+                    SessionService.sessionLifeLockKey(sessionId), heartbeat);
         }
     }
 
@@ -531,6 +538,8 @@ public class SessionExpireService {
             log.debug("expire restock skipped busy session={}", sessionId);
             return false;
         }
+        java.util.concurrent.ScheduledFuture<?> heartbeat = distributedLockService
+                .startHeartbeat(SessionService.sessionLifeLockKey(sessionId), 30);
         try {
             ShoppingSession locked = repository.findByIdForUpdate(sessionId).orElse(null);
             if (locked == null) {
@@ -560,7 +569,8 @@ public class SessionExpireService {
             log.warn("restock shopping session expired {}", SessionLogContext.of(locked));
             return true;
         } finally {
-            distributedLockService.unlock(SessionService.sessionLifeLockKey(sessionId));
+            distributedLockService.unlockAfterTransaction(
+                    SessionService.sessionLifeLockKey(sessionId), heartbeat);
         }
     }
 
@@ -577,6 +587,8 @@ public class SessionExpireService {
             log.debug("expire consumer shopping skipped busy session={}", sessionId);
             return false;
         }
+        java.util.concurrent.ScheduledFuture<?> heartbeat = distributedLockService
+                .startHeartbeat(SessionService.sessionLifeLockKey(sessionId), 30);
         try {
             ShoppingSession locked = repository.findByIdForUpdate(sessionId).orElse(null);
             if (locked == null) {
@@ -632,7 +644,8 @@ public class SessionExpireService {
             log.warn("consumer shopping session expired {}", SessionLogContext.of(locked));
             return true;
         } finally {
-            distributedLockService.unlock(SessionService.sessionLifeLockKey(sessionId));
+            distributedLockService.unlockAfterTransaction(
+                    SessionService.sessionLifeLockKey(sessionId), heartbeat);
         }
     }
 }

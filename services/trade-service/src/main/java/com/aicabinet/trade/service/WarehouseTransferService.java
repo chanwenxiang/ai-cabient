@@ -135,6 +135,39 @@ public class WarehouseTransferService {
         }
         warehouseMapper.findById(from).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "调出仓不存在"));
         warehouseMapper.findById(to).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "调入仓不存在"));
+        if (req.lines() == null || req.lines().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调拨单无明细");
+        }
+        // 第10轮批次1：数量与效期在建单前校验——负数量发货会给源仓造库存；
+        // 效期以源批次真值为准，客户端传值不一致即拒绝（禁止效期洗白）。
+        for (CreateWarehouseTransferRequest.Line line : req.lines()) {
+            if (line.skuId() == null || line.skuId().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调拨行必须填写 skuId");
+            }
+            if (line.quantity() <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "调拨数量必须大于 0：sku=" + line.skuId().trim() + " quantity=" + line.quantity());
+            }
+            if (line.batchNo() == null || line.batchNo().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "调拨行必须填写批次号（发货按 SKU+批次扣减库存）：sku=" + line.skuId());
+            }
+            if (line.expiryDate() == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "调拨行必须填写有效期（收货入库要求 expiry_date 非空）：sku=" + line.skuId()
+                                + " 批次=" + line.batchNo().trim());
+            }
+            WarehouseService.LotSpec source = warehouseService.requireWarehouseLotDates(
+                    from, line.skuId().trim(), line.batchNo().trim());
+            if (!source.expiryDate().equals(line.expiryDate())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "调拨效期与源批次不一致：sku=" + line.skuId().trim()
+                                + " batch=" + line.batchNo().trim()
+                                + " 源批次到期=" + source.expiryDate()
+                                + " 录入=" + line.expiryDate());
+            }
+            warehouseService.requireBin(from, line.fromBinId());
+        }
 
         WarehouseTransferOrder order = new WarehouseTransferOrder();
         order.setTransferNo(BizIds.nextNumeric());
@@ -147,21 +180,6 @@ public class WarehouseTransferService {
         order.setUpdatedAt(Instant.now());
         orderMapper.insert(order);
 
-        // MA-038：创建期就把「收货入库必需的数据」校验住，别让它在 receive 阶段变成 500。
-        // warehouse_inventory.expiry_date 是 NOT NULL，且发货/收货都按 (sku, batch_no) 找库存，
-        // 两者缺一都会在后续环节撞库约束；这里直接 400 并指明是哪一行。
-        for (CreateWarehouseTransferRequest.Line line : req.lines()) {
-            if (line.batchNo() == null || line.batchNo().isBlank()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "调拨行必须填写批次号（发货按 SKU+批次扣减库存）：sku=" + line.skuId());
-            }
-            if (line.expiryDate() == null) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "调拨行必须填写有效期（收货入库要求 expiry_date 非空）：sku=" + line.skuId()
-                                + " 批次=" + line.batchNo().trim());
-            }
-            warehouseService.requireBin(from, line.fromBinId());
-        }
         for (CreateWarehouseTransferRequest.Line line : req.lines()) {
             WarehouseTransferLine row = new WarehouseTransferLine();
             row.setTransferId(order.getTransferId());
@@ -190,6 +208,21 @@ public class WarehouseTransferService {
         List<WarehouseTransferLine> lines = lineMapper.findByTransferId(transferId);
         if (lines.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调拨单无明细");
+        }
+        // 发货前整单复核（存量草稿/直写脏行兜底）：任一行数量非正或效期与源批次
+        // 不一致，整单拒绝且一行不扣。
+        for (WarehouseTransferLine line : lines) {
+            if (line.getQuantity() <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "调拨数量必须大于 0：sku=" + line.getSkuId() + " quantity=" + line.getQuantity());
+            }
+            WarehouseService.LotSpec source = warehouseService.requireWarehouseLotDates(
+                    order.getFromWarehouseId(), line.getSkuId(), line.getBatchNo());
+            if (line.getExpiryDate() == null || !source.expiryDate().equals(line.getExpiryDate())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "调拨效期与源批次不一致：sku=" + line.getSkuId() + " batch=" + line.getBatchNo()
+                                + " 源批次到期=" + source.expiryDate() + " 单据=" + line.getExpiryDate());
+            }
         }
         for (WarehouseTransferLine line : lines) {
             warehouseService.binStockChange(new WarehouseService.BinStockChangeCommand(
@@ -367,10 +400,10 @@ public class WarehouseTransferService {
         saveLossMovement(wh, line, res.loss(), "TRANSFER_LOSS_ARRIVAL", refId, operatorId);
 
         int loss = res.loss();
-        // M-1：调拨损耗量按支计，目录采购成本为每件价 ⇒ 折每支后再乘
-        Integer unitCost = skuCatalogMapper.findById(line.getSkuId())
-                .map(SkuCatalog::unitCostPerPieceCents)
-                .orElse(null);
+        // 第10轮批次3：批次实际成本优先（调出仓批次剩余/入库总成本精确分摊，
+        // 目录采购价估算兜底）；皆无=null 未知，禁止记 0。
+        Long lossCostCents = warehouseService.resolveBatchCostCents(
+                order.getFromWarehouseId(), line.getSkuId(), line.getBatchNo(), loss); 
         String reason = writeOffReasonFor(res.lossReason());
         InventoryWriteOff entry = new InventoryWriteOff();
         // 在途损耗不属于任何设备/货位：device_id 与 bin_id 均为 null，
@@ -382,7 +415,8 @@ public class WarehouseTransferService {
         entry.setReason(reason);
         entry.setReasonCategory(com.aicabinet.common.constants.WriteOffReasonCategory.infer(reason));
         // responsibleParty / claimNo / claimAmountCents 保持 null = 尚未认定，人工追责时补登。
-        entry.setCostCents(unitCost != null ? unitCost * loss : 0);
+        entry.setCostCents(lossCostCents == null ? null
+                : (int) Math.min(lossCostCents, Integer.MAX_VALUE));
         entry.setOperatorId(operatorId);
         writeOffMapper.insert(entry);
     }

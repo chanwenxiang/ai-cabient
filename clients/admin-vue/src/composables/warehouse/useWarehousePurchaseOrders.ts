@@ -648,6 +648,47 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     }
   }
 
+  /**
+   * 批次2 采购退货作废：仅已完成退货，理由必填；后端逆转已退量与供应商应付。
+   * 已作废单不再展示入口（tab 按 COMPLETED 显隐），这里再守一道防直调。
+   */
+  async function voidPurchaseReturn(row: WarehousePurchaseRow) {
+    if (row.status !== 'COMPLETED') {
+      ElMessage.warning('仅已完成采购退货可作废');
+      return;
+    }
+    let reason = '';
+    try {
+      const result = await ElMessageBox.prompt(
+        `确认作废采购退货单 ${row.returnId}？作废将回退已退数量并加回供应商应付，单据保留可审计。`,
+        '作废采购退货',
+        {
+          type: 'warning',
+          appendTo: document.body,
+          inputType: 'textarea',
+          inputPlaceholder: '作废理由（必填）',
+          inputValidator: (value: string) => ((value || '').trim() ? true : '作废理由必填'),
+          confirmButtonText: '确认作废',
+          cancelButtonText: '暂不作废'
+        }
+      );
+      reason = (result.value || '').trim();
+    } catch {
+      return;
+    }
+    if (!reason) return;
+    try {
+      await api.request(AdminEndpoints.purchaseReturnVoid(row.returnId), 'POST', { reason });
+      ElMessage.success('采购退货已作废，应付已逆转');
+      deps.loadedTabs.value.delete('returns');
+      deps.loadedTabs.value.delete('purchase');
+      deps.loadedTabs.value.delete('payables');
+      await deps.loadTab('returns', true);
+    } catch (e) {
+      ElMessage.error(errorMessage(e, '作废失败'));
+    }
+  }
+
   // 兼容原 WarehouseView 方法名
   const saveReceive = receivePurchase;
   const saveReturn = returnPurchase;
@@ -679,6 +720,7 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     openReturn,
     onReturnPoChange,
     returnPurchase,
-    saveReturn
+    saveReturn,
+    voidPurchaseReturn
   };
 }

@@ -17,6 +17,10 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # 第12轮：Lettuce 默认命令超时 60s——token 签发守卫/单实例锁读 Redis 假死时
+      # 开门链路线程被钉满；3s 快速失败（与 trade Redisson timeout 对齐）
+      timeout: 3s
+      connect-timeout: 3s
       password: ${REDIS_PASSWORD:}
 
 aicabinet:

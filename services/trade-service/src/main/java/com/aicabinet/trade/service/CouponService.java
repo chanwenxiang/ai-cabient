@@ -486,6 +486,55 @@ public class CouponService {
         return userCouponRepository.countUnusedNotExpired(userId, Instant.now());
     }
 
+    /**
+     * 批次2 已发券撤销（revoke）：仅 UNUSED 可撤销，理由必填。
+     * USED 已享受优惠、FROZEN 在途订单、EXPIRED 已终态均不可撤销；
+     * 积分兑换券（pointsCost>0）拒绝撤销——撤销须同步退积分，退积分只走过期退分
+     * 通道（PointsCouponRefundService），此处硬撤会吞用户积分。
+     * 与核销共用券锁 + 行锁，防 revoke/use 并发双赢。
+     */
+    public CouponDto revokeIssuedCoupon(Long operatorId, Long couponId, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "撤销理由不能为空");
+        }
+        return runWithCouponUseLock(couponId, () -> self.doRevokeIssuedCouponTx(operatorId, couponId, reason.trim()));
+    }
+
+    @Transactional
+    public CouponDto doRevokeIssuedCouponTx(Long operatorId, Long couponId, String reason) {
+        UserCoupon uc = userCouponRepository.findByIdForUpdate(couponId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "优惠券不存在"));
+        CouponDefinition def = definitionRepository.findById(uc.getCouponDefId()).orElse(null);
+        if ("REVOKED".equals(uc.getStatus())) {
+            return toDto(uc, def);
+        }
+        if (!CabinetConstants.COUPON_STATUS_UNUSED.equals(uc.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "仅未使用券可撤销（当前 " + uc.getStatus() + "）");
+        }
+        if (uc.getPointsCost() != null && uc.getPointsCost() > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "积分兑换券不可直接撤销（须同步退积分），请走过期退积分通道或联系客服处理");
+        }
+        uc.setStatus("REVOKED");
+        userCouponRepository.save(uc);
+        // 第10轮批次3拍板：撤销同过期口径释放活动预算（发券时按面额预留，撤销后
+        // 券永不核销，预算不释放会永久占用活动额度）；maxIssueCount 配额同步回收
+        // （countByCouponDefId 排除 REVOKED），issuedCount 回填与配额口径一致。
+        // 重复撤销在上方 REVOKED 分支幂等返回，不重复释放。
+        if (def != null) {
+            // V618（C7）：发券预留按发券快照复算，与过期/返还释放同口径，定义编辑后不多退不少退
+            releasePromotionBudgetIfAny(uc, def, snapshotBudgetReserveCents(uc, def));
+            def.setIssuedCount((int) userCouponRepository.countByCouponDefId(def.getCouponDefId()));
+            definitionRepository.save(def);
+        }
+        auditService.appendLog(operatorId, "COUPON_REVOKE", "USER_COUPON",
+                String.valueOf(couponId),
+                "userId=" + uc.getUserId() + ",defId=" + uc.getCouponDefId() + ",reason=" + reason);
+        log.info("coupon revoked couponId={} userId={} operator={}", couponId, uc.getUserId(), operatorId);
+        return toDto(uc, def);
+    }
+
     // ── 核销 ────────────────────────────────────────────
 
     /**

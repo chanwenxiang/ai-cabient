@@ -226,6 +226,20 @@ export interface DonutPart {
   color: string;
 }
 
+/**
+ * 第13轮 XSS 纵深：ECharts tooltip 默认 renderMode=html，自定义 formatter 返回串
+ * 会经 innerHTML 渲染。类目标签来自后端维度名（品类/线路等可编辑文本），拼串前必须
+ * 转义——与 BigScreenView.popupHtml 的 escapeHtml 同口径，不再裸拼。
+ */
+export function escapeChartHtml(v: string): string {
+  return String(v ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 /** 大屏环形图默认色板（HTML 图例与图表共用，保证两侧颜色一致）。 */
 // 权威源已迁移至 main.css --chart-1..6（UI 样式统一计划 Phase 1）——值逐字一致，改色只改那边。
 // 单源化（运行时读 CSS 变量）留待 Phase 2 图表页迁移时一并处理。
@@ -276,7 +290,7 @@ export function donutOption(opts: {
           value?: unknown;
           percent?: number;
         };
-        return `${q.name ?? ''}<br/>${valueLabel}：<b>${formatValue(Number(q.value ?? 0))}</b>（${q.percent ?? 0}%）`;
+        return `${escapeChartHtml(q.name ?? '')}<br/>${escapeChartHtml(valueLabel)}：<b>${escapeChartHtml(formatValue(Number(q.value ?? 0)))}</b>（${q.percent ?? 0}%）`;
       }
     },
     title: {

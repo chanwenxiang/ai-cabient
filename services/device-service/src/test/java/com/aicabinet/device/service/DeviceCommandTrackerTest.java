@@ -42,6 +42,37 @@ class DeviceCommandTrackerTest {
     }
 
     @Test
+    void claimOpenDoor_sameSessionSecondClaim_returnsExisting() {
+        DeviceCommandTracker tracker = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()));
+
+        DeviceCommandTracker.OpenDoorClaim first =
+                tracker.claimOpenDoor("sess-claim", "CAB-001", "cmd-a");
+        tracker.markOpenDoorPublished("sess-claim", "cmd-a");
+        DeviceCommandTracker.OpenDoorClaim retry =
+                tracker.claimOpenDoor("sess-claim", "CAB-001", "cmd-b");
+        DeviceCommandTracker.OpenDoorClaim otherDevice =
+                tracker.claimOpenDoor("sess-claim", "CAB-999", "cmd-c");
+
+        assertTrue(first.claimed());
+        assertFalse(retry.claimed());
+        assertEquals("cmd-a", retry.commandId());
+        assertFalse(otherDevice.claimed());
+        assertEquals(null, otherDevice.commandId());
+
+        // 发布前失败释放后可重新 claim（真重试下发）
+        tracker.claimOpenDoor("sess-release", "CAB-001", "cmd-d");
+        tracker.releaseOpenDoorClaim("sess-release", "cmd-d");
+        assertTrue(tracker.claimOpenDoor("sess-release", "CAB-001", "cmd-e").claimed());
+        // 已 PUBLISHED 的 claim 不可释放（防响应丢失重试双发）
+        tracker.markOpenDoorPublished("sess-release", "cmd-e");
+        tracker.releaseOpenDoorClaim("sess-release", "cmd-e");
+        assertFalse(tracker.claimOpenDoor("sess-release", "CAB-001", "cmd-f").claimed());
+
+        tracker.stop();
+    }
+
+    @Test
     void forceExpire_marksTimeout() {
         DeviceCommandTracker tracker = new DeviceCommandTracker(
                 new DeviceMqttMetrics(new SimpleMeterRegistry()));

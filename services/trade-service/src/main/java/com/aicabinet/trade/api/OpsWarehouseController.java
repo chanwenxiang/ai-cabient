@@ -515,6 +515,21 @@ public class OpsWarehouseController {
         return ApiResponse.ok(sheet);
     }
 
+    @RequiresPermissions("ops:warehouse:edit")
+    @PostMapping("/warehouse/close-sheets/{closeId}/void")
+    public ApiResponse<com.aicabinet.common.dto.WarehouseCloseSheetDto> voidCloseSheet(
+            HttpServletRequest request,
+            @PathVariable Long closeId,
+            @RequestBody(required = false) java.util.Map<String, String> body) {
+        Long operatorId = operatorId(request);
+        requireCloseSheetInScope(operatorId, closeId);
+        String reason = body == null ? null : body.get("reason");
+        var sheet = monthlyCloseSheetService.voidSheet(operatorId, closeId, reason);
+        auditService.appendLog(operatorId, "CLOSE_SHEET_VOID", BIZ_WAREHOUSE_CLOSE_SHEET,
+                String.valueOf(closeId), "作废月结单 理由=" + reason);
+        return ApiResponse.ok(sheet);
+    }
+
     /** 差异处置（CB-017 两步法第二步）：CLAIM 进索赔台账 / NORMAL_LOSS 正常损耗 / SURPLUS 盘盈待查。 */
     @RequiresPermissions("ops:warehouse:edit")
     @PostMapping("/warehouse/close-sheets/{closeId}/lines/{lineId}/disposition")

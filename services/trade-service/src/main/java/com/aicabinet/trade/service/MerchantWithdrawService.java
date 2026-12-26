@@ -670,6 +670,49 @@ public class MerchantWithdrawService {
                 () -> self.cancelFailedLocked(requestId, operatorId, remark));
     }
 
+    /**
+     * 批次2 商户自助撤回提现：仅本人绑定商户、仅 PENDING_REVIEW 可撤回；
+     * 与运营驳回同构释放冻结并取消待审批实例，落 CANCELLED（复用既有状态域）。
+     * 已批准进入打款（APPROVED/PAYING/PAID）不可撤回，防与渠道打款分叉。
+     */
+    public MerchantWithdrawRequestDto withdrawMine(Long userId, long requestId) {
+        MerchantWithdrawRequest pre = requireRequest(requestId);
+        // 归属校验：单据商户必须在账号绑定集合内（resolveMerchantId 同口径）
+        resolveMerchantId(userId, pre.getMerchantId());
+        return runWithMerchantWalletLock(pre.getMerchantId(),
+                () -> self.withdrawMineLocked(userId, requestId));
+    }
+
+    /** {@link #withdrawMine} 的事务体：持钱包锁进入，状态以锁内重查为准。 */
+    @Transactional
+    public MerchantWithdrawRequestDto withdrawMineLocked(Long userId, long requestId) {
+        MerchantWithdrawRequest request = requireRequest(requestId);
+        resolveMerchantId(userId, request.getMerchantId());
+        if ("CANCELLED".equals(request.getStatus())) {
+            return toDto(request);
+        }
+        if (!"PENDING_REVIEW".equals(request.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "当前状态不可撤回（" + request.getStatus() + "），已进入打款流程请联系客服");
+        }
+        Instant now = Instant.now();
+        if (!approvalWorkflowService.cancelPending(userId, BIZ_MERCHANT_WITHDRAW,
+                String.valueOf(requestId), "商户撤回提现申请")) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "提现已审批通过，不可撤回（防解冻与打款分叉），请联系客服");
+        }
+        request.setStatus("CANCELLED");
+        request.setReviewRemark("商户撤回");
+        request.setReviewedAt(now);
+        request.setUpdatedAt(now);
+        withdrawMapper.updateById(request);
+        merchantWalletService.releaseFrozen(request.getMerchantId(), request.getAmountCents(),
+                WITHDRAW, String.valueOf(request.getRequestId()), "提现撤回释放");
+        auditService.appendLog(userId, "MERCHANT_WITHDRAW_WITHDRAW", BIZ_MERCHANT_WITHDRAW,
+                String.valueOf(requestId), "商户撤回；金额(分)=" + request.getAmountCents());
+        return toDto(request);
+    }
+
     /** {@link #cancelFailed} 的事务体：只在持有钱包锁后进入，行状态以锁内重查为准。 */
     @Transactional
     public MerchantWithdrawRequestDto cancelFailedLocked(long requestId, Long operatorId, String remark) {
@@ -1894,12 +1937,14 @@ public class MerchantWithdrawService {
         }
         boolean deferred = false;
         try {
-            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            // 接缝审查（第10轮）：无实际事务时 afterCompletion 永不触发，锁漏放到租约到期。
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
+                    && org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
                 org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
                         new org.springframework.transaction.support.TransactionSynchronization() {
                             @Override
                             public void afterCompletion(int status) {
-                                distributedLockService.unlock(key);
+                                distributedLockService.unlockImmediately(key);
                             }
                         });
                 deferred = true;

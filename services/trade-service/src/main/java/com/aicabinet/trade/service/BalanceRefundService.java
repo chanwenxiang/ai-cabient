@@ -217,16 +217,19 @@ public class BalanceRefundService {
                             + "）。运营赠送或已消费对应充值的部分无法原路退回原支付渠道，请联系客服。");
         }
 
+        // 第10轮批次3 P3：冻结键只用不可变业务元素（用户+申请单号），不再含时间戳——
+        // 时间戳键每次不同，流水幂等/对账无法按单勾稽。单号先生成再冻结。
+        String requestNo = BizIds.nextNumeric();
         account.setFrozenCents(Math.max(0, account.getFrozenCents()) + amountCents);
         accountMapper.save(account);
         balanceLedgerService.recordFreezeOnly(userId, new BalanceLedgerService.BalanceFreezeCommand(
                 amountCents, "BALANCE_REFUND_FREEZE", null,
-                "BALANCE_REFUND_FREEZE:" + userId + ":" + Instant.now().toEpochMilli(),
+                "BALANCE_REFUND_FREEZE:" + userId + ":" + requestNo,
                 "余额退款申请冻结", account.getBalanceCents(), account.getBalanceCents(), null));
 
         Instant now = Instant.now();
         BalanceRefundRequest req = new BalanceRefundRequest();
-        req.setRequestNo(BizIds.nextNumeric());
+        req.setRequestNo(requestNo);
         req.setUserId(userId);
         req.setAmountCents(amountCents);
         req.setStatus(STATUS_PENDING);
@@ -240,7 +243,9 @@ public class BalanceRefundService {
             log.info("balance refund applied (auto-approve eligible) user={} amount={} request={}",
                     userId, amountCents, req.getRequestNo());
         } else {
-            // V636 金额分级：带本单金额（分）+申请人 userId 发起（口径同商户提现）。
+            // 第10轮批次3：带金额发起审批——V636 首节点 min_amount_cents=50001，
+            // ≤¥500 直达财务复核单节点、>¥500 双节点（引擎另按当日累计防拆单算
+            // effective_amount）。此前不传金额恒按最严双节点，放宽拍板从未生效。
             approvalWorkflowService.start(
                     BIZ_BALANCE_REFUND,
                     String.valueOf(req.getRequestId()),
@@ -391,6 +396,58 @@ public class BalanceRefundService {
         requestMapper.updateById(req);
         auditService.appendLog(operatorId, "BALANCE_REFUND_REJECT", BIZ_BALANCE_REFUND,
                 String.valueOf(req.getRequestId()), "驳回 " + req.getRequestNo());
+        return toDto(req);
+    }
+
+    /**
+     * 批次2 消费者撤回退余额申请：仅本人、仅 PENDING_REVIEW 可撤回；
+     * 与驳回同构释放冻结并取消待审批实例，落 WITHDRAWN 终态。
+     * 已进入渠道处理（PROCESSING/PARTIAL/REFUNDED）不可撤回，防渠道与本地分叉。
+     */
+    public BalanceRefundRequestDto withdrawMine(Long userId, long requestId) {
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
+        }
+        BalanceRefundRequest snapshot = requestMapper.selectById(requestId);
+        if (snapshot == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "退款申请不存在");
+        }
+        if (!userId.equals(snapshot.getUserId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权撤回他人的退款申请");
+        }
+        return runWithBalanceRefundLock(userId, () -> self.doWithdrawMine(userId, requestId));
+    }
+
+    /** 撤回事务体（持用户锁进入，行锁重查状态）。 */
+    @Transactional
+    public BalanceRefundRequestDto doWithdrawMine(Long userId, long requestId) {
+        BalanceRefundRequest req = requestMapper.selectByIdForUpdate(requestId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "退款申请不存在"));
+        if (!userId.equals(req.getUserId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权撤回他人的退款申请");
+        }
+        if ("WITHDRAWN".equals(req.getStatus())) {
+            return toDto(req);
+        }
+        if (!STATUS_PENDING.equals(req.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "当前状态不可撤回（" + req.getStatus() + "），已进入退款处理请等待结果");
+        }
+        // 接缝审查（第10轮）：cancelPending 返回 false=审批已 APPROVED，撤回必须拒绝，
+        // 否则解冻+WITHDRAWN 与已批准打款分叉（审批侧已声明调用方须拒绝）。
+        if (!approvalWorkflowService.cancelPending(userId, BIZ_BALANCE_REFUND,
+                String.valueOf(req.getRequestId()), "用户撤回退余额申请")) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "退款申请已审批通过，正在处理中，不可撤回");
+        }
+        releaseFreeze(req.getUserId(), req.getAmountCents(), req.getRequestNo());
+        req.setStatus("WITHDRAWN");
+        req.setReviewRemark("用户撤回");
+        req.setUpdatedAt(Instant.now());
+        requestMapper.updateById(req);
+        auditService.appendLog(userId, "BALANCE_REFUND_WITHDRAW", BIZ_BALANCE_REFUND,
+                String.valueOf(req.getRequestId()), "撤回 " + req.getRequestNo()
+                        + " amountCents=" + req.getAmountCents());
         return toDto(req);
     }
 

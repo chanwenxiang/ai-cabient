@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   canConfirmSatelliteReceive,
   canReceiveSatellitePurchase,
+  canWithdrawSatellitePurchase,
   canSubmitSatellitePurchase,
   defaultSatelliteReceiveBatch,
   defaultSatelliteReceiveExpiry,
@@ -185,5 +186,26 @@ describe('purchase-display', () => {
     expect(
       satelliteReceiveHint([{ batchNo: 'B1', expiryDate: '2027-01-01', receivedQty: 1 }])
     ).toBe('');
+  });
+});
+
+describe('批次2 采购撤回', () => {
+  it('待审核/待收货且未收货可撤回', () => {
+    expect(canWithdrawSatellitePurchase({ status: 'PENDING_APPROVAL', lines: [] })).toBe(true);
+    expect(
+      canWithdrawSatellitePurchase({ status: 'CREATED', lines: [{ alreadyReceived: 0 }] })
+    ).toBe(true);
+  });
+
+  it('已收货/已退/终态不可撤回', () => {
+    expect(
+      canWithdrawSatellitePurchase({ status: 'CREATED', lines: [{ alreadyReceived: 1 }] })
+    ).toBe(false);
+    expect(canWithdrawSatellitePurchase({ status: 'CREATED', lines: [{ returnedQty: 1 }] })).toBe(
+      false
+    );
+    for (const status of ['PARTIAL_RECEIVED', 'RECEIVED', 'REJECTED', 'CANCELLED', '']) {
+      expect(canWithdrawSatellitePurchase({ status, lines: [] })).toBe(false);
+    }
   });
 });

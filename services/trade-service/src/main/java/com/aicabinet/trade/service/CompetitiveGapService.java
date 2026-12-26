@@ -640,11 +640,14 @@ public class CompetitiveGapService {
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
         int from = p * s;
+        // 批次3：口径标识+数据时点随包下发（净额对账，与实付口径导出区分）
+        Instant asOf = Instant.now();
+        String basis = com.aicabinet.common.dto.ReportBasis.NET_PAID_FALLBACK_TOTAL_MINUS_REFUND;
         if (from >= all.size()) {
-            return new SalesReportPageDto(List.of(), p, s, all.size(), summary);
+            return new SalesReportPageDto(List.of(), p, s, all.size(), summary, basis, asOf);
         }
         int to = Math.min(from + s, all.size());
-        return new SalesReportPageDto(all.subList(from, to), p, s, all.size(), summary);
+        return new SalesReportPageDto(all.subList(from, to), p, s, all.size(), summary, basis, asOf);
     }
 
     /** 商户可读子集：商品 / 货柜 / 毛利（不含跨商户 MERCHANT 维）。 */
@@ -731,8 +734,12 @@ public class CompetitiveGapService {
     public String salesReportCsv(List<SalesReportRowDto> rows) {
         // 第六轮路C 对账中文化：中文表头、金额元+分并存、合计行。柜维 dimLabel 已是柜名、
         // dimKey 为柜机编号，两列并存勾稽；净额口径同 MetricsDictionary（退款已冲减）。
+        // 批次3：尾列带口径标识+数据时点，导出文件脱离页面后仍可判读口径（不改既有列序）
+        String basis = com.aicabinet.common.dto.ReportBasis.NET_PAID_FALLBACK_TOTAL_MINUS_REFUND;
+        String asOf = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+                .withZone(ZONE).format(Instant.now());
         StringBuilder sb = new StringBuilder(
-                "编号,名称,订单数,销售件数,销售额(元),销售额(分),商品成本(元),商品成本(分),毛利(元),毛利(分),退款(元),退款(分),退款订单数,营收净额(元),营收净额(分)\n");
+                "编号,名称,订单数,销售件数,销售额(元),销售额(分),商品成本(元),商品成本(分),毛利(元),毛利(分),退款(元),退款(分),退款订单数,营收净额(元),营收净额(分),口径标识,数据时点\n");
         long orders = 0, qty = 0, revenue = 0, cogs = 0, margin = 0, refunded = 0, refundOrders = 0, net = 0;
         for (SalesReportRowDto r : rows == null ? List.<SalesReportRowDto>of() : rows) {
             orders += r.orderCount();
@@ -753,6 +760,7 @@ public class CompetitiveGapService {
             appendYuanCents(sb, r.refundedCents());
             sb.append(',').append(r.refundOrderCount());
             appendYuanCents(sb, r.netRevenueCents());
+            sb.append(',').append(basis).append(',').append(asOf);
             sb.append('\n');
         }
         sb.append("合计,,").append(orders).append(',').append(qty);
@@ -762,6 +770,7 @@ public class CompetitiveGapService {
         appendYuanCents(sb, refunded);
         sb.append(',').append(refundOrders);
         appendYuanCents(sb, net);
+        sb.append(',').append(basis).append(',').append(asOf);
         sb.append('\n');
         return sb.toString();
     }

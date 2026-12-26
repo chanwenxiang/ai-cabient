@@ -19,6 +19,7 @@ import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.JiangyiDeviceMapper;
 import com.aicabinet.trade.mapper.ShoppingSessionMapper;
 import com.aicabinet.trade.service.DemoDataService;
+import com.aicabinet.trade.service.InventoryLotService;
 import com.aicabinet.trade.service.JiangyiDeviceDirectory;
 import com.aicabinet.trade.support.DemoFixture;
 
@@ -68,6 +69,9 @@ class ConsumerE2ETest extends AbstractContainerE2ETest {
 
     @Autowired
     private DemoDataService demoDataService;
+
+    @Autowired
+    private InventoryLotService inventoryLotService;
 
     @Autowired
     private JiangyiDeviceMapper jiangyiDeviceMapper;
@@ -240,6 +244,16 @@ class ConsumerE2ETest extends AbstractContainerE2ETest {
         String cartSkuId = demo.fallbackSkuId();
         assertNotNull(cartSkuId);
         assertTrue(!cartSkuId.isBlank(), "demo fallbackSku blank");
+        // 第10轮批次1后无批次裸库存物化为 BLOCKED 的 LEGACY-OPENING（不可售），
+        // 用例结算前须通过真实补货原语准备可售批次。
+        if (inventoryLotService.sellableQuantity(deviceId, cartSkuId) < 5) {
+            inventoryLotService.addRestock(deviceId, cartSkuId,
+                    new InventoryLotService.RestockCommand(
+                            "TEST-E2E-" + System.currentTimeMillis(),
+                            java.time.LocalDate.now(),
+                            java.time.LocalDate.now().plusDays(60),
+                            10, new InventoryLotService.LotMovementRef("TEST", "e2e-stock", null)));
+        }
 
         mockMvc.perform(post("/internal/v1/devices/" + deviceId + "/heartbeat")
                         .header("X-Internal-Api-Key", internalApiKey)

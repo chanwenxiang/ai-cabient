@@ -145,6 +145,17 @@ class ApprovalSuperAdminTest {
         verify(taskRepository, never()).findPendingByAssigneeUserId(eq(SUPER), anyInt());
     }
 
+    /** 批次1：停用超管不进补发/升级名单，否则单子派给登不进系统的人卡死。 */
+    @Test
+    void superAdminIds_filtersInactiveAndNonOperator() {
+        when(permissionRepository.findUserIdsByPermCode("ops:admin"))
+                .thenReturn(List.of(SUPER, USER_A, 42L));
+        when(userInfoMapper.findByUserIdIn(List.of(SUPER, USER_A))).thenReturn(List.of(
+                user(SUPER, "超管", "ACTIVE"), user(USER_A, "离职超管", "INACTIVE")));
+
+        assertEquals(java.util.Set.of(SUPER), service.superAdminIds());
+    }
+
     @Test
     void normalUser_seesOnlyOwnPendingTasks() {
         ApprovalTask mine = task(1L, 70L, USER_A);

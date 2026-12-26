@@ -186,11 +186,11 @@
           :title="`重算漂移：${driftInfo.driftedSkuCount} 个 SKU 的账面/实盘与审批版不一致（生成后底层又发生了业务）`"
         />
         <el-alert
-          v-if="detail && detail.status !== 'APPROVED'"
+          v-if="detail && detail.status === 'DRAFT'"
           type="warning"
           :closable="false"
           class="block"
-          title="未审批状态：随时可重新生成覆盖；差异处置须先审批锁单"
+          title="草稿状态：可重新生成覆盖或作废重建；差异处置须先审批锁单"
         />
 
         <div class="block drawer-actions">
@@ -519,7 +519,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { CircleCheck, View } from '@element-plus/icons-vue';
+import { CircleCheck, CircleClose, View } from '@element-plus/icons-vue';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { api, downloadAuthFile } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -527,6 +527,7 @@ import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { textOrNone, yuanTextZero } from '@/utils/display';
+import { canVoidWarehouseCloseSheet } from '@/utils/void-entries';
 
 interface CloseSheetLine {
   lineId: number;
@@ -679,12 +680,23 @@ const rowActions = (row: CloseSheet): CrudRowAction[] => {
       perm: 'ops:warehouse:edit'
     });
   }
+  // 批次2 月结作废：仅草稿可作废（已审批差异处置不可逆），作废后可重新生成
+  if (canVoidWarehouseCloseSheet(row.status)) {
+    list.push({
+      key: 'void',
+      label: '作废月结单',
+      icon: CircleClose,
+      type: 'danger',
+      perm: 'ops:warehouse:edit'
+    });
+  }
   return list;
 };
 
 function onRowAction({ key, row }: { key: string; row: CloseSheet }) {
   if (key === 'detail') void openDetail(row);
   else if (key === 'approve') void approve(row);
+  else if (key === 'void') void voidSheet(row);
 }
 
 // ── 详情 ──
@@ -750,6 +762,36 @@ async function approve(row: CloseSheet) {
     await crud.load();
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '审批失败');
+  }
+}
+
+async function voidSheet(row: CloseSheet) {
+  let reason = '';
+  try {
+    const input = await ElMessageBox.prompt(
+      `作废月结单 #${row.closeId}（${row.warehouseName} ${row.yearMonth}）？仅草稿可作废，作废后可重新生成；已审批单不可作废。理由必填并留审计。`,
+      '作废月结单',
+      {
+        type: 'warning',
+        inputType: 'textarea',
+        inputPlaceholder: '作废理由（必填，如生成错误/账期选错）',
+        inputValidator: (v: string) => (v && v.trim() ? true : '作废理由必填'),
+        confirmButtonText: '确认作废',
+        cancelButtonText: '取消'
+      }
+    );
+    reason = (input.value || '').trim();
+  } catch {
+    return;
+  }
+  if (!reason) return;
+  try {
+    await api.request(AdminEndpoints.warehouseCloseSheetVoid(row.closeId), 'POST', { reason });
+    ElMessage.success('月结单已作废，可重新生成');
+    if (detail.value?.closeId === row.closeId) detailOpen.value = false;
+    await crud.load();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '作废失败');
   }
 }
 

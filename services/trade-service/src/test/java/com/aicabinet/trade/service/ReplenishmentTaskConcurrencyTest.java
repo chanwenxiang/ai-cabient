@@ -57,6 +57,7 @@ class ReplenishmentTaskConcurrencyTest {
 
         assertThrows(ResponseStatusException.class, () -> service.completeTask(1L, 9L));
 
-        verify(distributedLockService).unlock(ReplenishmentService.replenishmentTaskLockKey(9L));
+        verify(distributedLockService).unlockAfterTransaction(
+                org.mockito.ArgumentMatchers.eq(ReplenishmentService.replenishmentTaskLockKey(9L)), org.mockito.ArgumentMatchers.any());
     }
 }

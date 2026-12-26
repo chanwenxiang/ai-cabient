@@ -205,7 +205,8 @@ export const DICT = {
     feedback_status: {
         PENDING: '待处理',
         HANDLED: '已回复',
-        CLOSED: '已关闭'
+        CLOSED: '已关闭',
+        WITHDRAWN: '已撤回'
     },
     split_status: {
         PENDING: '待处理',
@@ -256,7 +257,8 @@ export const DICT = {
     announcement_status: {
         DRAFT: '草稿',
         PUBLISHED: '已发布',
-        ARCHIVED: '已归档'
+        ARCHIVED: '已归档',
+        DELETED: '已删除'
     },
     balance_refund_status: {
         PENDING_REVIEW: '待审核',
@@ -264,7 +266,8 @@ export const DICT = {
         REJECTED: '已驳回',
         FAILED: '失败',
         PROCESSING: '处理中',
-        PARTIAL: '部分退款'
+        PARTIAL: '部分退款',
+        WITHDRAWN: '已撤回'
     },
     announcement_audience: {
         ALL: '全部用户',
@@ -345,7 +348,8 @@ export const DICT = {
         UNUSED: '待使用',
         USED: '已使用',
         EXPIRED: '已过期',
-        FROZEN: '已冻结'
+        FROZEN: '已冻结',
+        REVOKED: '已撤销'
     },
     /** R20 P3-1 第 14 批：OTA 发布/设备升级进度（升级域=OtaService ALLOWED_PROGRESS_STATUS 白名单，
      *  normalizeProgressStatus 对白名单外 fail-closed）；通知发送域单值 SENT（全仓写点恒 SENT，零 FAILED）。 */
@@ -382,7 +386,11 @@ export const DICT = {
     invoice_request_status: {
         PENDING: '待开票',
         ISSUED: '已开票',
-        REJECTED: '已驳回'
+        REJECTED: '已驳回',
+        DELIVERED: '已交付',
+        RED_FLUSH_PENDING: '待红冲',
+        RED_FLUSHED: '已红冲',
+        WITHDRAWN: '已撤回'
     },
     external_import_status: {
         PARSED: '已解析',
@@ -390,7 +398,8 @@ export const DICT = {
     },
     device_rental_deposit_status: {
         HELD: '已收取',
-        SETTLED: '已结算'
+        SETTLED: '已结算',
+        VOIDED: '已作废'
     },
     device_mqtt_credential_status: {
         ACTIVE: '生效中',
@@ -569,7 +578,10 @@ export const DICT = {
         BIN_MOVE_OUT: '货位移出',
         BIN_MOVE_IN: '货位移入',
         TRANSFER_LOSS: '调拨损耗核销',
-        TRANSFER_LOSS_ARRIVAL: '调拨损耗到账对冲'
+        TRANSFER_LOSS_ARRIVAL: '调拨损耗到账对冲',
+        // 批次2 作废/下架退回（第10轮批次3 治理收口）：采购退货作废回库 / 下架退回仓库
+        PURCHASE_RETURN_VOID: '采购退货作废',
+        PULL_OFF_RETURN: '下架退回'
     },
     business_reference_type: {
         PURCHASE_ORDER: '采购单',
@@ -592,7 +604,9 @@ export const DICT = {
         // 审计 2026-12 §11 P2 #1/#2：货位间移库 / 调拨在途损耗流水的关联业务码。
         BIN_MOVE: '货位间移库',
         TRANSFER: '调拨单',
-        TRANSFER_RETURN_IN: '调拨退回入库'
+        TRANSFER_RETURN_IN: '调拨退回入库',
+        // 下架退回仓库流水的关联业务类型（ReplenishmentService 下架任务回库）
+        REPLENISH: '补货'
     },
     /** 审批待办 / approval_instance.biz_type（与 sys_dict approval_biz_type 对齐） */
     approval_biz_type: {
@@ -737,7 +751,8 @@ export const DICT = {
     /** 商户月度结算单状态（V330，CB-020），与 settlement_batch_status 是两套枚举 */
     merchant_settlement_bill_status: {
         PENDING: '待确认',
-        CONFIRMED: '已确认'
+        CONFIRMED: '已确认',
+        VOIDED: '已作废'
     },
     sku_status: { ACTIVE: '在售', INACTIVE: '停用', DISABLED: '禁售' },
     // 商品建档枚举字段走字典维护（CB-026，采纳银豹「单位/分类先维护再选择」范式）：
@@ -931,7 +946,7 @@ export const DICT = {
     },
     // 月结单状态（V327 两步法 CB-017：DRAFT 可反复重生成，APPROVED 锁单）。
     //    与 warehouse_outbound_status 的 DRAFT 不同义，故单列一个类型，避免跨页串用。
-    close_sheet_status: { DRAFT: '未审批', APPROVED: '已审批' },
+    close_sheet_status: { DRAFT: '未审批', APPROVED: '已审批', VOIDED: '已作废' },
     // 月结期初来源：PERIOD_CLOSE=上一账期实盘结转（可信）/ BOOK=账面流水结转（须人工核对）
     close_sheet_opening_source: { PERIOD_CLOSE: '上期实盘结转', BOOK: '账面结转' },
     // 月结差异处置（后端 WarehouseCloseSheetLineDto.gapDisposition）

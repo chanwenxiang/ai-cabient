@@ -960,6 +960,8 @@ public class FileAttachmentService {
                     return;
                 }
             }
+            // 第11轮纵深：服务层自带 nosniff，不只依赖网关（直连端口时防 MIME 嗅探）
+            response.setHeader("X-Content-Type-Options", "nosniff");
             response.setContentType(row.getContentType() != null ? row.getContentType() : "application/octet-stream");
             if (!hasEtag) {
                 response.setHeader("Cache-Control", "private, max-age=3600");

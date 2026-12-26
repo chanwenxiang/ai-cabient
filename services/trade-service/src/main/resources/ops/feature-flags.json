@@ -720,7 +720,7 @@
       "group": "演示数据",
       "type": "BOOLEAN",
       "default": "true",
-      "description": "运营台是否显示「演示数据」横幅（仅 mock 支付模式生效）"
+      "description": "运营台「演示数据」横幅（兼容存量键）：mock/演示数据存在时不可关、关了也不生效，演示数字不得标生产口径"
     },
     {
       "key": "ops.config.audit.enabled",

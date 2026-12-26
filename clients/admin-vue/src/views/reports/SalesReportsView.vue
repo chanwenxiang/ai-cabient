@@ -59,6 +59,9 @@
       </el-form-item>
     </el-form>
 
+    <div v-if="reportMeta.asOf" class="kpi-hint">
+      净额对账口径 · 数据时点 {{ reportMeta.asOf }}（运营销售汇总导出为实付口径，差额先按口径解释）
+    </div>
     <div class="kpi-grid">
       <div
         v-for="tile in kpiTiles"
@@ -311,6 +314,7 @@ const dim = ref('PRODUCT');
 const deviceId = ref('');
 const rangePreset = ref<RangePreset>('7d');
 const summary = ref<SalesSummary | null>(null);
+const reportMeta = ref<{ basis?: string; asOf?: string }>({});
 // 服务端多列排序（营收/退款/毛利三列表头点击）：useCrudTable 单字段排序无法表达，保留页面级实现
 const sortBy = ref<SortProp>('');
 const sortDir = ref<'asc' | 'desc' | ''>('');
@@ -364,8 +368,13 @@ async function fetchPage(params: CrudPageParams) {
     items: SalesRow[];
     total: number;
     summary?: SalesSummary;
+    basis?: string;
+    asOf?: string;
   }>(AdminEndpoints.salesReportsList(queryParams(params)), 'GET');
-  if (seq === fetchSeq) summary.value = data.summary || null;
+  if (seq === fetchSeq) {
+    summary.value = data.summary || null;
+    reportMeta.value = { basis: data.basis, asOf: data.asOf };
+  }
   return data;
 }
 
@@ -457,8 +466,8 @@ const kpiTiles = computed(() => {
   const refunded = Number(s?.refundedCents || 0);
   const net = Number(s?.netRevenueCents || 0);
   const margin = Number(s?.marginCents || 0);
-  const refundRate = revenue > 0 ? `${((refunded / revenue) * 100).toFixed(1)}%` : '0.0%';
-  const marginRate = net > 0 ? `${((margin / net) * 100).toFixed(1)}%` : '暂无';
+  const refundRate = revenue > 0 ? ((refunded / revenue) * 100).toFixed(1) + '%' : '未统计';
+  const marginRate = net > 0 ? ((margin / net) * 100).toFixed(1) + '%' : '未统计';
   return [
     {
       label: '订单数',

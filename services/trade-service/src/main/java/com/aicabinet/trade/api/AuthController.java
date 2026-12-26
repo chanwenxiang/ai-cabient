@@ -20,6 +20,7 @@ import com.aicabinet.trade.service.CaptchaService;
 import com.aicabinet.trade.service.OperatorAuth;
 import com.aicabinet.trade.service.OpsTwoFactorService;
 import com.aicabinet.trade.support.ApiMessages;
+import com.aicabinet.trade.util.ClientIpResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -74,9 +75,10 @@ public class AuthController {
                                      @RequestParam(value = "captchaCode", required = false) String captchaCode,
                                      @RequestParam(value = "purpose", required = false) String purpose,
                                      HttpServletRequest httpRequest) {
-        // 第五轮路A IP 配额：只信 remoteAddr，不解析 X-Forwarded-For（可伪造轮换绕过 IP 限流；
-        // 反代部署须靠 server.forward-headers-strategy 让 remoteAddr 还原真实 IP）
-        String clientIp = httpRequest == null ? null : httpRequest.getRemoteAddr();
+        // 第五轮路A IP 配额 + 第11轮修正：forward-headers-strategy 实际未配置，
+        // 只信 remoteAddr 会让全平台共用网关 IP 配额桶；改走 ClientIpResolver
+        // （可信私网反代后采信网关覆写的 X-Real-IP，直连公网忽略伪造头）。
+        String clientIp = ClientIpResolver.resolve(httpRequest);
         boolean hasCaptcha = (captchaId != null && !captchaId.isBlank())
                 || (captchaCode != null && !captchaCode.isBlank());
         if ("consumer".equals(purpose)) {

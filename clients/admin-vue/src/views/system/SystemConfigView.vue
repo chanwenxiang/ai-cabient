@@ -5,7 +5,9 @@
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
             <span class="title"
-              >参数配置<HelpTip content="系统键值配置；支持导入导出。" aria-label="参数配置说明"
+              >参数配置<HelpTip
+                content="系统键值配置；支持导入导出。告警族键只在告警规则页维护，本页不再重复展示与写入。"
+                aria-label="参数配置说明"
             /></span>
           </div>
         </div>
@@ -439,6 +441,7 @@ import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import { registerUnsavedGuard } from '@/utils/unsaved-guard';
 import { validateImageFile } from '@/utils/upload-validate';
 import { parseMaxDisputes } from '@/utils/risk-admin-guards';
+import { isAlertOwnedConfigKey } from '@/utils/alert-config-keys';
 
 const BRAND_KEYS = {
   title: 'ops.brand.title',
@@ -558,6 +561,8 @@ const filtered = computed(() => {
   const q = keyword.value.trim().toLowerCase();
   const g = groupFilter.value;
   const rows = items.value.filter((row) => {
+    // 批次3 双写合并：告警族键只在告警规则页维护，本页排除（判据单源 alert-config-keys）
+    if (isAlertOwnedConfigKey(row.configKey)) return false;
     if (g && flagByKey.value[row.configKey]?.group !== g) return false;
     if (!q) return true;
     return [row.configKey, row.configValue, row.description].some((x) =>
@@ -616,6 +621,10 @@ const csvOptions: CrudCsvOptions = {
       const configKey = (row['配置键'] || row.configKey || '').trim();
       const configValue = (row['配置值'] || row.configValue || '').trim();
       if (!configKey) continue;
+      if (isAlertOwnedConfigKey(configKey)) {
+        failures.push(configKey + '：告警族键请在告警规则页维护，参数页导入已拒绝');
+        continue;
+      }
       // 🔴 逐行隔离：原实现中途失败就整批抛错 ⇒ 已写配置不报、列表也不刷新
       try {
         await api.request(AdminEndpoints.systemConfigs, 'PUT', {
@@ -1063,6 +1072,10 @@ async function confirmFundKeyChange() {
 async function save() {
   if (!form.configKey.trim()) {
     ElMessage.warning('请填写配置键');
+    return;
+  }
+  if (isAlertOwnedConfigKey(form.configKey.trim())) {
+    ElMessage.warning('告警族键请在告警规则页维护，参数页不再重复写入');
     return;
   }
   if (FUND_SENSITIVE_KEYS.includes(form.configKey.trim()) && !(await confirmFundKeyChange())) {

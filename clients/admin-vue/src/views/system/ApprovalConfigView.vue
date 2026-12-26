@@ -163,8 +163,10 @@
           </el-form-item>
         </el-col>
       </el-row>
+      <div v-if="hitPreview" class="flow-hit-preview">{{ hitPreview }}</div>
     </el-form>
     <template #footer>
+      <el-button v-if="!creating" @click="openFlowFromMeta">编辑流程图</el-button>
       <el-button @click="metaDlg = false">取消</el-button>
       <el-button type="primary" :loading="metaSaving" @click="saveMeta">保存</el-button>
     </template>
@@ -382,9 +384,12 @@ const editForm = reactive({
   bizType: '',
   defName: '',
   enabled: true,
+  noSelfApproval: false,
   remark: '',
   nodes: [] as ApprovalNode[]
 });
+/** 当前编辑行（命中预览与弹窗内进流程图用）。 */
+const editingRow = ref<ApprovalDef | null>(null);
 const metaForm = reactive({
   defId: 0,
   bizType: '',
@@ -398,9 +403,10 @@ const assigneeTypeOptions = computed(() => dictOptions('approval_assignee_type')
 const bizTypeOptions = computed(() => dictOptions('approval_biz_type'));
 
 function rowActions(_row: ApprovalDef): CrudRowAction[] {
+  // 批次1单入口：此前「编辑」与「编辑流程图」双入口各存一半字段，流程图保存不带
+  // noSelfApproval 易被误读为重置。现只保留一个编辑入口，流程图从编辑弹窗内进入。
   return [
     { key: 'edit', label: '编辑', icon: EditPen, type: 'primary' },
-    { key: 'flow', label: '编辑流程图', icon: Share, type: 'primary' },
     { key: 'start', label: '发起实例', icon: Share, type: 'primary' },
     { key: 'delete', label: '删除', icon: Delete, type: 'danger', overflow: true }
   ];
@@ -514,6 +520,7 @@ const crud = useCrudTable<ApprovalDef>({
 
 function openCreate() {
   creating.value = true;
+  editingRow.value = null;
   metaForm.defId = 0;
   metaForm.bizType = '';
   metaForm.defName = '';
@@ -525,6 +532,7 @@ function openCreate() {
 
 function openMetaEdit(row: ApprovalDef) {
   creating.value = false;
+  editingRow.value = row;
   metaForm.defId = row.defId;
   metaForm.bizType = row.bizType;
   metaForm.defName = row.defName;
@@ -534,11 +542,31 @@ function openMetaEdit(row: ApprovalDef) {
   metaDlg.value = true;
 }
 
+function openFlowFromMeta() {
+  if (!editingRow.value) return;
+  metaDlg.value = false;
+  openFlowEdit(editingRow.value);
+}
+
+/** 命中预览：保存前摊开这条定义实际命中的业务与禁自审口径，防改错流/误关禁自审。 */
+const hitPreview = computed(() => {
+  const biz = metaForm.bizType ? bizLabel(metaForm.bizType) : '未选业务类型';
+  const nodes = sortedNodes(editingRow.value?.nodes)
+    .map((n) => `${n.seq}.${n.nodeName}（${assigneeBrief(n)}）`)
+    .join(' → ');
+  return (
+    `命中：${biz}的审批单走本流；${metaForm.enabled ? '已启用' : '已停用（新单不走本流）'}；` +
+    `禁止提交人自审${metaForm.noSelfApproval ? '开（无有效审批人时拒绝提交）' : '关'}；` +
+    `节点：${nodes || '保存后在流程图里配置'}`
+  );
+});
+
 function openFlowEdit(row: ApprovalDef) {
   editForm.defId = row.defId;
   editForm.bizType = row.bizType;
   editForm.defName = row.defName;
   editForm.enabled = row.enabled;
+  editForm.noSelfApproval = !!row.noSelfApproval;
   editForm.remark = row.remark || '';
   editForm.nodes = sortedNodes(row.nodes).map((n) => ({ ...n, _key: nextKey() }));
   if (!editForm.nodes.length) insertNode(0);
@@ -658,6 +686,8 @@ async function save() {
     await api.request(AdminEndpoints.approvalsDefinition(editForm.defId), 'PUT', {
       defName: editForm.defName,
       enabled: editForm.enabled,
+      // 防重置：流程图保存显式带回当前禁自审口径，不靠后端 null 保留兜底
+      noSelfApproval: editForm.noSelfApproval,
       remark: editForm.remark,
       nodes: editForm.nodes.map((n) => ({
         nodeId: n.nodeId ?? null,
@@ -691,6 +721,17 @@ onActivated(() => {
 </script>
 
 <style scoped>
+/* 命中预览提示（替代常驻 el-alert；2026-12-26 横幅棘轮只降不升） */
+.flow-hit-preview {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--el-color-info-light-5);
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-color-info-light-9);
+  color: var(--el-color-info-dark-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
 .cell-hint {
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);

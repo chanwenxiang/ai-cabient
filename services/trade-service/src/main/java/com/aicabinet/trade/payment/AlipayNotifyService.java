@@ -51,6 +51,12 @@ public class AlipayNotifyService {
         if (!verified) {
             throw new IllegalArgumentException(ApiMessages.INVALID_ALIPAY_NOTIFY);
         }
+        // 第13轮：sign_type 必须为 RSA2（证书验签口径）。缺失/降级为 RSA 的通知
+        // 即使验签偶然通过也不入账，防算法降级与异口径报文混入。
+        if (!"RSA2".equals(params.getOrDefault("sign_type", "").trim())) {
+            log.warn("alipay notify sign_type not RSA2: {}", params.get("sign_type"));
+            throw new IllegalArgumentException(ApiMessages.INVALID_ALIPAY_NOTIFY);
+        }
         assertAppIdMatches(params);
         assertSellerIdMatches(params);
         // H13: notify_id 去重占位不在验签阶段执行 —— 移到「金额校验通过之后、入账之前」
@@ -98,7 +104,11 @@ public class AlipayNotifyService {
     private void assertAppIdMatches(Map<String, String> params) {
         String appId = params.get("app_id");
         if (appId == null || appId.isBlank()) {
-            return;
+            // 第13轮：与 seller_id 同口径 fail-closed。isConfigured 已保证本端
+            // appId 有值，官方异步通知必带 app_id；缺失即异口径报文，不再放行
+            // （原实现缺失直接 return，等于这一层校验可被省略字段绕过）。
+            log.warn("alipay notify missing app_id");
+            throw new IllegalArgumentException(ApiMessages.INVALID_ALIPAY_NOTIFY);
         }
         boolean matched = properties.appId() != null && properties.appId().equals(appId.trim());
         matched = matched || (miniProperties.appId() != null && miniProperties.appId().equals(appId.trim()));

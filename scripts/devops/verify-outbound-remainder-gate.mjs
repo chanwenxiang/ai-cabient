@@ -181,11 +181,11 @@ const INJECTS = [
     file: F.warehouse,
     from:
       '        List<WarehouseOutboundLine> allLines = outboundLineRepository.findByOutboundIdOrderByLineIdAsc(outboundId);\n' +
-      '        boolean allReceived = allLines.stream().allMatch(line -> RECEIVED.equals(line.getHandoverStatus()));',
+      '        // 整单交接态按非作废行判定：作废行不拖住 RECEIVED 收口',
     to:
       '        movementRepository.insert(buildShipMovement(outboundId, deviceId));\n' +
       '        List<WarehouseOutboundLine> allLines = outboundLineRepository.findByOutboundIdOrderByLineIdAsc(outboundId);\n' +
-      '        boolean allReceived = allLines.stream().allMatch(line -> RECEIVED.equals(line.getHandoverStatus()));',
+      '        // 整单交接态按非作废行判定：作废行不拖住 RECEIVED 收口',
     expect: '出现了库存流水写入'
   },
   {

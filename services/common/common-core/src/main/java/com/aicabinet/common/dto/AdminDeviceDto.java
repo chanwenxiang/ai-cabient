@@ -56,7 +56,11 @@ public record AdminDeviceDto(
         /** 柜级告警联系人（device_info.alert_contact_name）；null=未设置（回退商户级） */
         String alertContactName,
         /** 柜级告警联系电话（device_info.alert_contact_phone）；null=未设置（回退商户级） */
-        String alertContactPhone
+        String alertContactPhone,
+        /** 所属分仓名称（纯 ID 回填；未归线或查不到为 null） */
+        String homeWarehouseName,
+        /** 柜内温度上报时间（currentTempC 的新鲜度；从未上报为 null） */
+        Instant tempReportedAt
 ) {
     /** 旧 38 参构造（告警联系人加入前）：存量调用点保持兼容。 */
     public AdminDeviceDto(
@@ -78,7 +82,7 @@ public record AdminDeviceDto(
                 lifecycleStatus, imei, assetOwner, coopMode, depositCents, dataFeeCents,
                 opsTags, routeCode, deployedAt, lifecycleRemark, latitude, longitude, address,
                 id, currentTempC, targetTempC, firmwareVersion, salesLockReason, signalStrength,
-                homeWarehouseId, jiangyiSn, preauthTier, null, null);
+                homeWarehouseId, jiangyiSn, preauthTier, null, null, null, null);
     }
 
     public AdminDeviceDto(
@@ -98,7 +102,7 @@ public record AdminDeviceDto(
                 null, null, false,
                 null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null);
+                null, null, null, null, null, null);
     }
 
     public AdminDeviceDto(
@@ -120,7 +124,7 @@ public record AdminDeviceDto(
                 refundPolicy, effectiveRefundPolicy, false,
                 null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null);
+                null, null, null, null, null, null);
     }
 
     public AdminDeviceDto(
@@ -144,6 +148,6 @@ public record AdminDeviceDto(
                 refundPolicy, effectiveRefundPolicy, salesLocked,
                 null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null);
+                null, null, null, null, null, null);
     }
 }

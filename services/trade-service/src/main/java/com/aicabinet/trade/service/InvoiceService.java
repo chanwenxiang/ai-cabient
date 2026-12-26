@@ -267,6 +267,37 @@ public class InvoiceService {
         });
     }
 
+    /**
+     * 批次2 消费者撤回开票申请：仅本人、仅 PENDING（未受理开具）可撤回；
+     * 已受理/已交付须走红冲。撤回后订单开票名额释放（WITHDRAWN 不在 active 集合），可重新申请。
+     */
+    @Transactional
+    public InvoiceRequestDto withdrawMine(Long userId, Long invoiceId) {
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
+        }
+        return runWithInvoiceRequestLock(invoiceId, () -> {
+            InvoiceRequest row = invoiceRepository.findByIdForUpdate(invoiceId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "开票申请不存在"));
+            if (!userId.equals(row.getUserId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权撤回他人的开票申请");
+            }
+            if ("WITHDRAWN".equalsIgnoreCase(row.getStatus())) {
+                return toDto(row);
+            }
+            if (!STATUS_PENDING.equalsIgnoreCase(row.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "仅待处理开票申请可撤回（当前 " + row.getStatus() + "），已开具请联系客服红冲");
+            }
+            row.setStatus("WITHDRAWN");
+            row.setUpdatedAt(Instant.now());
+            invoiceRepository.updateById(row);
+            auditService.appendLog(userId, "INVOICE_WITHDRAW", "INVOICE_REQUEST",
+                    String.valueOf(invoiceId), "order=" + row.getOrderId() + ",status=WITHDRAWN");
+            return toDto(row);
+        });
+    }
+
     @Transactional(readOnly = true)
     public MerchantTaxProfileDto getTaxProfile(Long userId, String merchantId) {
         requireMerchantScope(userId, merchantId);

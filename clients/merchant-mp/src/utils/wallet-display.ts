@@ -58,3 +58,13 @@ export function walletLedgerRemark(remark?: string | null, title?: string): stri
   }
   return stripped;
 }
+
+/** 批次2 提现撤回可见性：仅商户钱包待审核单（线长提现无撤回端点）。 */
+export function canWithdrawMerchantWithdraw(role: string, status?: string | null): boolean {
+  return (
+    role === 'merchant' &&
+    String(status || '')
+      .trim()
+      .toUpperCase() === 'PENDING_REVIEW'
+  );
+}

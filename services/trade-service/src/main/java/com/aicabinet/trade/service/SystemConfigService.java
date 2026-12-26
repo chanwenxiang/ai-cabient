@@ -19,6 +19,7 @@ import com.aicabinet.trade.mapper.SystemConfigChangeRequestMapper;
 import com.aicabinet.trade.mapper.SystemConfigHistoryMapper;
 import com.aicabinet.trade.mapper.SystemConfigMapper;
 import com.aicabinet.trade.support.CommissionParamBounds;
+import com.aicabinet.trade.util.OutboundUrlGuard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
@@ -403,10 +404,18 @@ public class SystemConfigService {
     public static final String REPLENISHMENT_CHECK_IN_REQUIRE_LOCATION =
             "replenishment.check_in.require_location";
     /**
-     * 签到距柜机最大允许距离（米）。≤0 表示关闭距离校验。
+     * 签到距柜机最大允许距离（米）。默认 500（V267 种子，参数配置页可调）；
+     * 0 表示关闭距离校验；写侧校验范围 0~{@link #CHECK_IN_MAX_DISTANCE_CEILING_M} 米
+     * （批次3：此前任意非数值/负数/荒谬大值可直写，读侧 getInt 炸或静默关闸）。
      */
     public static final String REPLENISHMENT_CHECK_IN_MAX_DISTANCE_M =
             "replenishment.check_in.max_distance_m";
+
+    /** 签到距离配置天花板（米）：超此值等于不设防，须改代码评审而非在线直填。 */
+    static final int CHECK_IN_MAX_DISTANCE_CEILING_M = 5000;
+
+    /** 签到距离默认值（米），与 V267 种子/商户端兜底一致，单源于此。 */
+    public static final int CHECK_IN_MAX_DISTANCE_DEFAULT_M = 500;
     /**
      * 商户端完成补货是否必须先补货开门。
      * true=须有补货开门会话；false=可跳过（运营后台代完成本就不拦）。
@@ -434,7 +443,10 @@ public class SystemConfigService {
      * 留空则回退 Spring 属性 {@code tracing.otlp.endpoint}。
      */
     public static final String OPS_OBSERVABILITY_OTLP_ENDPOINT = "ops.observability.otlp_endpoint";
-    /** 运营台是否显示「演示数据」横幅。⚠️ 原先只有代码里读、没 seed ⇒ 运营台看不到（本次补齐）。 */
+    /**
+     * 运营台「演示数据」横幅开关（兼容存量键）。⚠️ mock/演示数据存在时不可关（doUpsert 守卫），
+     * 且 dataScope 恒以 mock 为准、关值不生效——演示数字绝不标「生产口径」。
+     */
     public static final String OPS_DEMO_DATA_BANNER = "ops.demo_data_banner";
     /** 风控自动处置：信息类工单多少小时后自动清除。⚠️ 原先只有代码里读、没 seed（本次补齐）。 */
     public static final String RISK_AUTO_CLEAR_INFO_HOURS = "risk.auto_clear_info_hours";
@@ -1001,6 +1013,23 @@ public class SystemConfigService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "资金配置 " + key + " 超出天花板 " + ceiling + "（S12 扩面 2026-11-14 拍板："
                             + "防手填荒谬值；如确需更高上限先改代码评审，勿在线上直填）");
+        }
+    }
+
+    /** 签到距离必须是 0~天花板的整数米（0=关闭校验）；负数/非数值/荒谬大值写侧拒绝。 */
+    static void validateCheckInMaxDistance(String value) {
+        int parsed;
+        try {
+            parsed = Integer.parseInt(value == null ? "" : value.trim());
+        } catch (NumberFormatException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "签到最大距离必须是整数米（0 表示关闭距离校验，默认 "
+                            + CHECK_IN_MAX_DISTANCE_DEFAULT_M + "）");
+        }
+        if (parsed < 0 || parsed > CHECK_IN_MAX_DISTANCE_CEILING_M) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "签到最大距离超出允许范围 0~" + CHECK_IN_MAX_DISTANCE_CEILING_M
+                            + " 米：" + value);
         }
     }
 
@@ -1617,8 +1646,20 @@ public class SystemConfigService {
         if (RISK_MAX_DISPUTES_PER_7_DAYS.equals(key)) {
             validateRiskMaxDisputes(value);
         }
+        if (REPLENISHMENT_CHECK_IN_MAX_DISTANCE_M.equals(key)) {
+            validateCheckInMaxDistance(value);
+        }
         if (BOOLEAN_SWITCH_KEYS.contains(key)) {
             validateBooleanSwitch(key, value);
+        }
+        validateWebhookValueIfNeeded(key, value);
+        // 第9轮残留：演示/mock 数据存在时不许关演示横幅——关掉会让演示数字标成「生产口径」。
+        // 读侧 dataScope 亦恒以 mock 为准（存量已关值/直改 DB 也不标生产），此为写侧第一道。
+        if (OPS_DEMO_DATA_BANNER.equals(key) && securityProperties.mockEnabled()
+                && !parseBooleanSwitch(value)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "演示/mock 数据存在时不可关闭演示数据横幅（ops.demo_data_banner）："
+                            + "演示数字不得标为生产口径；请先关闭 mock 再调整");
         }
         java.util.Optional<SystemConfig> existing = repository.findByIdForUpdate(key);
         // C1 白名单：未注册的新键名拒绝写入（防拼错键静默落行、任意键名污染）；
@@ -1749,6 +1790,10 @@ public class SystemConfigService {
         if (BOOLEAN_SWITCH_KEYS.contains(key)) {
             validateBooleanSwitch(key, value);
         }
+        if (REPLENISHMENT_CHECK_IN_MAX_DISTANCE_M.equals(key)) {
+            validateCheckInMaxDistance(value);
+        }
+        validateWebhookValueIfNeeded(key, value);
         java.util.Optional<SystemConfig> existing = repository.findById(key);
         if (!isRegisteredKey(key) && existing.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -1867,6 +1912,27 @@ public class SystemConfigService {
     /** 敏感配置的脱敏占位：查询返回它；写入收到它表示保持原值。 */
     public static final String MASKED_VALUE = "******";
 
+    /**
+     * 第11轮 SSRF 写时校验：webhook 类键只收公网 http/https 地址（语法+字面 IP 层，
+     * 不做 DNS）；发送时由 OpsAlertDispatcher 再做 DNS 全量校验，覆盖存量值。
+     * 掩码占位回传（不修改）与清空（关闭渠道）不校验。
+     */
+    static void validateWebhookValueIfNeeded(String key, String value) {
+        if (key == null || value == null || value.isBlank() || MASKED_VALUE.equals(value.trim())) {
+            return;
+        }
+        if (!key.toLowerCase(java.util.Locale.ROOT).contains("webhook")) {
+            return;
+        }
+        try {
+            OutboundUrlGuard.requirePublicHttpUrlSyntax(value);
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "webhook 配置 " + key + " 非法：" + e.getMessage()
+                            + "（只允许公网 http/https 地址；内网网关如确有需要请走显式 allowlist 立项）");
+        }
+    }
+
     /** 密码/密钥/令牌类键：这些值不得经列表接口或审计历史明文外泄。 */
     static boolean isSensitiveKey(String key) {
         if (key == null) return false;
@@ -1876,7 +1942,16 @@ public class SystemConfigService {
                 || k.contains("token")
                 || k.contains("access_key")
                 || k.contains("private_key")
-                || k.contains("webhook");
+                || k.contains("webhook")
+                // 第11轮：未来键形态防漂移（api_key/credential 等此前会明文下发）
+                || k.contains("api_key")
+                || k.contains("apikey")
+                || k.contains("credential")
+                || k.contains("authorization")
+                || k.contains("cookie")
+                || k.contains("jwt")
+                || k.contains("signing")
+                || k.contains("cert");
     }
 
     /** V620 路B：含手机号的配置（值班表 oncall_roster 等）——列表/历史/预览必须脱敏手机号。 */
@@ -1905,11 +1980,15 @@ public class SystemConfigService {
     }
 
     private static SystemConfigDto toDto(SystemConfig config) {
+        String raw = config.getConfigValue();
         return new SystemConfigDto(
                 config.getConfigKey(),
-                maskValue(config.getConfigKey(), config.getConfigValue()),
+                // 敏感键只下发掩码占位，绝不下发原值（webhook/签名密钥/SMTP 密码等）
+                maskValue(config.getConfigKey(), raw),
                 config.getDescription(),
-                config.getUpdatedAt()
+                config.getUpdatedAt(),
+                // 是否已设置按原值判定：掩码后前端靠此标识区分已配置/未配置
+                raw != null && !raw.isBlank()
         );
     }
 }

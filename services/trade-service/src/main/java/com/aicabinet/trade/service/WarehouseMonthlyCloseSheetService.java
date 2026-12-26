@@ -96,7 +96,9 @@ public class WarehouseMonthlyCloseSheetService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "该仓库该月月结单已审批锁定，不可重新生成");
             }
-            // DRAFT 重生成：删单（行级联 ON DELETE CASCADE）重建
+            // DRAFT/VOIDED 重生成：删单（行级联 ON DELETE CASCADE）重建。
+            // 批次2：VOIDED 是人工意图作废，自动 ensureDraft 不重建（已有单即跳过），
+            // 但人工 generateSheet 明确重出时允许删旧重建。
             // 🔴 先赋显式类型变量：BaseMapper.delete(Wrapper) 与 BaseTradeMapper.delete(T) 重载，
             //   直接链式 Wrappers.<T>lambdaQuery() 会让两个重载都匹配（泛型推断歧义）编译失败。
             com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<WarehouseMonthlyCloseLine> draftLines =
@@ -145,6 +147,28 @@ public class WarehouseMonthlyCloseSheetService {
         sheet.setApprovedBy(operatorId);
         sheet.setApprovedByName(operatorDisplayName(operatorId));
         sheet.setApprovedAt(Instant.now());
+        sheetMapper.updateById(sheet);
+        return toDto(sheet, true);
+    }
+
+    /**
+     * 批次2 月结作废：仅 DRAFT 可作废，理由必填（审计在控制器层落 CLOSE_SHEET_VOID）。
+     * APPROVED 已定案且差异处置不可逆，不可作废；作废后人工可重新生成，自动任务不重建。
+     */
+    @Transactional
+    public WarehouseCloseSheetDto voidSheet(Long operatorId, Long closeId, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "作废理由不能为空");
+        }
+        WarehouseMonthlyCloseSheet sheet = requireSheetForUpdate(closeId);
+        if (WarehouseMonthlyCloseSheet.STATUS_VOIDED.equals(sheet.getStatus())) {
+            return toDto(sheet, true);
+        }
+        if (!WarehouseMonthlyCloseSheet.STATUS_DRAFT.equals(sheet.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "仅草稿月结单可作废（当前 " + sheet.getStatus() + "），已审批单差异处置不可逆");
+        }
+        sheet.setStatus(WarehouseMonthlyCloseSheet.STATUS_VOIDED);
         sheetMapper.updateById(sheet);
         return toDto(sheet, true);
     }

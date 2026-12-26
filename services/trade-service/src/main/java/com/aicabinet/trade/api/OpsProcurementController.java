@@ -220,6 +220,16 @@ public class OpsProcurementController {
         return ApiResponse.ok(procurementService.createPurchaseReturn(operatorId(request), body));
     }
 
+    @RequiresPermissions("ops:procurement:edit")
+    @PostMapping("/purchase-returns/{returnId}/void")
+    public ApiResponse<PurchaseReturnDto> voidPurchaseReturn(
+            HttpServletRequest request,
+            @PathVariable Long returnId,
+            @RequestBody(required = false) java.util.Map<String, String> body) {
+        String reason = body == null ? null : body.get("reason");
+        return ApiResponse.ok(procurementService.voidPurchaseReturn(operatorId(request), returnId, reason));
+    }
+
     @RequiresPermissions("ops:procurement:list")
     @GetMapping("/suppliers/payables")
     public ApiResponse<PageResult<SupplierPayableDto>> payables(

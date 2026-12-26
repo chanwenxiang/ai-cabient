@@ -60,6 +60,14 @@ class ProcurementServiceTest {
         org.mockito.Mockito.lenient()
                 .when(skuCatalogRepository.existsById(org.mockito.ArgumentMatchers.anyString()))
                 .thenReturn(true);
+        // 第10轮批次3：运营建单同卫星路径走服务端 SKU 快照，默认目录价 120/件装 1
+        com.aicabinet.trade.domain.SkuCatalog defaultSku = new com.aicabinet.trade.domain.SkuCatalog();
+        defaultSku.setSkuId("SKU-A");
+        defaultSku.setPurchaseCostCents(120);
+        defaultSku.setPackQty(1);
+        org.mockito.Mockito.lenient()
+                .when(skuCatalogRepository.findById(org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(java.util.Optional.of(defaultSku));
         org.mockito.Mockito.lenient()
                 .when(distributedLockService.tryLock(
                         org.mockito.ArgumentMatchers.anyString(),
@@ -108,7 +116,8 @@ class ProcurementServiceTest {
     }
 
     private PurchaseOrderLineDto lineDto(String skuId, String batchNo, java.time.LocalDate expiry, int qty) {
-        return new PurchaseOrderLineDto(null, skuId, batchNo, null, expiry, qty, 0, 120, 0, 1);
+        // 第10轮批次3：收货显式实收（receivedQty=qty），0/空不再代全收
+        return new PurchaseOrderLineDto(null, skuId, batchNo, null, expiry, qty, qty, 120, 0, 1);
     }
 
     private void stubCreateHappyPath() {
@@ -715,6 +724,9 @@ class ProcurementServiceTest {
     @Test
     void cancelPurchaseOrder_pendingApproval_cancelsApprovalAndAudits() {
         orderWithStatus("PENDING_APPROVAL", 0, 0);
+        // 接缝审查（第10轮）：cancelPending 改 boolean，mock 默认 false=已批准会误拦作废
+        when(approvalWorkflowService.cancelPending(1L, "PURCHASE_ORDER", "9", "供应商缺货"))
+                .thenReturn(true);
         when(purchaseOrderRepository.cancelIfStatus(9L, "PENDING_APPROVAL")).thenReturn(1);
 
         var dto = service.cancelPurchaseOrder(1L, 9L, "供应商缺货");

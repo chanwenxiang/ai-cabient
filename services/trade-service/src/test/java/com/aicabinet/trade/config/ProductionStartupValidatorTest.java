@@ -15,6 +15,10 @@ class ProductionStartupValidatorTest {
     /** 最近一次 buildValidator(...) 造出的对账属性桩：用例可改桩后复验启动校验的分支。 */
     private ReconciliationProperties lastReconciliationProperties;
 
+    /** 最近一次 buildValidator(...) 造出的支付分/微信支付属性桩：支付分校验用例改桩复验。 */
+    private PayScoreProperties lastPayScoreProperties;
+    private WeChatPayProperties lastWeChatPayProperties;
+
     @Test
     void prodRejectsBuiltInMockSmsCode() {
         ProductionStartupValidator validator = buildValidator("prod", "123456", true, true);
@@ -213,6 +217,48 @@ class ProductionStartupValidatorTest {
                 .hasMessageContaining("RECON_SCHEDULED_ENABLED");
     }
 
+    /**
+     * 拿到微信下发的 service_id + 微信支付 V3 已配置即可开启支付分：旧口径还要求
+     * PAYSCORE_LIVE_CHARGE_ENABLED + 一个并不存在的代扣网关，合法配置被拦成启动失败。
+     */
+    @Test
+    void prodAcceptsPayScoreWithServiceIdWithoutChargeGateway() {
+        ProductionStartupValidator validator = buildValidator("prod", "482913", true, true);
+        when(lastPayScoreProperties.enabled()).thenReturn(true);
+        when(lastPayScoreProperties.hasServiceId()).thenReturn(true);
+        when(lastPayScoreProperties.liveChargeEnabled()).thenReturn(false);
+        when(lastPayScoreProperties.hasChargeGateway()).thenReturn(false);
+        when(lastWeChatPayProperties.enabled()).thenReturn(true);
+        when(lastWeChatPayProperties.isConfigured()).thenReturn(true);
+
+        validator.validateProductionConfig();
+    }
+
+    @Test
+    void prodRejectsPayScoreEnabledWithoutServiceId() {
+        ProductionStartupValidator validator = buildValidator("prod", "482913", true, true);
+        when(lastPayScoreProperties.enabled()).thenReturn(true);
+        when(lastPayScoreProperties.hasServiceId()).thenReturn(false);
+
+        assertThatThrownBy(validator::validateProductionConfig)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PAYSCORE_SERVICE_ID");
+    }
+
+    @Test
+    void prodRejectsPayScoreEnabledWithoutWeChatPay() {
+        // 支付分开、微信支付关：签约/创单/完结无 V3 通道，仍 fail-closed（消息指明支付分前置）
+        ProductionStartupValidator validator = buildValidator("prod", "482913", true, true);
+        when(lastPayScoreProperties.enabled()).thenReturn(true);
+        when(lastPayScoreProperties.hasServiceId()).thenReturn(true);
+        when(lastWeChatPayProperties.enabled()).thenReturn(false);
+        when(lastWeChatPayProperties.isConfigured()).thenReturn(false);
+
+        assertThatThrownBy(validator::validateProductionConfig)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PAYSCORE_ENABLED=true requires WeChat Pay V3");
+    }
+
     private ProductionStartupValidator buildValidatorWithMinioCorsCidr(
             Environment environment,
             MinioProperties minioProperties,
@@ -255,6 +301,8 @@ class ProductionStartupValidatorTest {
         ProfitSharingProperties profitSharingProperties = mock(ProfitSharingProperties.class);
         when(profitSharingProperties.enabled()).thenReturn(false);
         PayScoreProperties payScoreProperties = mock(PayScoreProperties.class);
+        lastPayScoreProperties = payScoreProperties;
+        lastWeChatPayProperties = weChatPayProperties;
         when(payScoreProperties.enabled()).thenReturn(false);
         ReconciliationProperties reconciliationProperties = mock(ReconciliationProperties.class);
         lastReconciliationProperties = reconciliationProperties;
@@ -327,6 +375,8 @@ class ProductionStartupValidatorTest {
         when(profitSharingProperties.enabled()).thenReturn(false);
 
         PayScoreProperties payScoreProperties = mock(PayScoreProperties.class);
+        lastPayScoreProperties = payScoreProperties;
+        lastWeChatPayProperties = weChatPayProperties;
         when(payScoreProperties.enabled()).thenReturn(false);
 
         ReconciliationProperties reconciliationProperties = mock(ReconciliationProperties.class);

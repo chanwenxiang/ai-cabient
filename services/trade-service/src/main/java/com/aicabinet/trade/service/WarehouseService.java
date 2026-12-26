@@ -7,6 +7,7 @@ import com.aicabinet.trade.domain.*;
 import com.aicabinet.trade.mapper.*;
 import com.aicabinet.common.util.PhoneMask;
 import com.aicabinet.trade.support.ApiMessages;
+import com.aicabinet.trade.support.BatchCostAllocator;
 import com.aicabinet.trade.support.SkuOnShelf;
 import com.aicabinet.trade.support.SkuStockLevel;
 import org.slf4j.Logger;
@@ -350,6 +351,7 @@ public class WarehouseService {
 
     @Transactional
     public void receivePurchaseStock(PurchaseReceiveCommand command) {
+        // CONCURRENCY: 入库单/明细同事务 INSERT；库存累加走 addWarehouseStock 的 runWithStockLock(Redis 锁)+批次行 FOR UPDATE 串行，流水同事务
         if (command.qty() <= 0) {
             throw badRequest(QUANTITY_MUST_BE_POSITIVE);
         }
@@ -379,15 +381,24 @@ public class WarehouseService {
         line.setExpiryDate(lot.expiryDate());
         line.setQuantity(command.qty());
         line.setUnitCostCents(command.unitCostCents());
+        line.setTotalCostCents(command.totalCostCents());
         inboundLineRepository.save(line);
 
-        addWarehouseStock(wh, lot.skuId(), lot.batchNo(), lot.productionDate(), lot.expiryDate(), command.qty());
+        addWarehouseStock(wh, lot.skuId(), lot.batchNo(), lot.productionDate(), lot.expiryDate(),
+                command.qty(), command.totalCostCents());
         recordWarehouseMovement(wh, lot.skuId(), lot.batchNo(),
                 new MovementSpec("PURCHASE_RECEIVE", command.qty(), refType, refId, command.operatorId()));
     }
 
     public record PurchaseReceiveCommand(String warehouseId, LotSpec lot, int qty, int unitCostCents,
-                                           Long operatorId, String refType, String refId) {}
+                                           Long operatorId, String refType, String refId,
+                                           /** V644 本次收货总成本（整数分）；null=未知。 */
+                                           Long totalCostCents) {
+        public PurchaseReceiveCommand(String warehouseId, LotSpec lot, int qty, int unitCostCents,
+                                      Long operatorId, String refType, String refId) {
+            this(warehouseId, lot, qty, unitCostCents, operatorId, refType, refId, null);
+        }
+    }
 
     @Transactional
     public void returnPurchaseStock(String warehouseId, String skuId, String batchNo, int qty,
@@ -404,6 +415,46 @@ public class WarehouseService {
         deductBinStock(binId, skuId, batchNo, qty);
         recordWarehouseMovement(wh, skuId, batchNo,
                 new MovementSpec("PURCHASE_RETURN", -qty, refType, refId, operatorId, binId));
+    }
+
+    /**
+     * 批次2 采购退货作废的仓库加回：与 {@link #returnPurchaseStock} 严格镜像
+     * （总仓 + 货位同增、流水 PURCHASE_RETURN_VOID 正量），日期传 null 保留批次行原效期。
+     */
+    @Transactional
+    public void restorePurchaseReturnStock(String warehouseId, String skuId, String batchNo, int qty,
+                                           Long binId, Long operatorId, String refType, String refId) {
+        if (qty <= 0) {
+            throw badRequest(QUANTITY_MUST_BE_POSITIVE);
+        }
+        String wh = resolveWriteWarehouseId(warehouseId, operatorId);
+        warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
+        requireManagedOutboundWarehouse(wh);
+        requireBin(wh, binId);
+        addWarehouseStock(wh, skuId, batchNo, null, null, qty);
+        addBinStock(binId, skuId, batchNo, null, null, qty);
+        recordWarehouseMovement(wh, skuId, batchNo,
+                new MovementSpec("PURCHASE_RETURN_VOID", qty, refType, refId, operatorId, binId));
+    }
+
+    /**
+     * 第10轮批次3 下架退仓入账：柜机下架货退回目标仓总账并携带批次成本
+     * （costCents=null 表示成本未知，混合后该批次成本显式未知不假 0），流水
+     * PULL_OFF_RETURN 留痕。货位由仓库后续上架作业分配（同手工入库只入总账口径）。
+     */
+    @Transactional
+    public void returnPullOffStock(String warehouseId, String skuId, String batchNo,
+                                   java.time.LocalDate productionDate, java.time.LocalDate expiryDate,
+                                   int qty, Long costCents, Long operatorId, String refId) {
+        if (qty <= 0) {
+            throw badRequest(QUANTITY_MUST_BE_POSITIVE);
+        }
+        String wh = resolveWriteWarehouseId(warehouseId, operatorId);
+        warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
+        requireManagedOutboundWarehouse(wh);
+        addWarehouseStock(wh, skuId, batchNo, productionDate, expiryDate, qty, costCents);
+        recordWarehouseMovement(wh, skuId, batchNo,
+                new MovementSpec("PULL_OFF_RETURN", qty, "REPLENISH", refId, operatorId));
     }
 
     /**
@@ -437,6 +488,15 @@ public class WarehouseService {
                     .findByBinIdAndSkuIdAndBatchNoForUpdate(command.binId(), lot.skuId(), lot.batchNo())
                     .map(row -> Math.max(0, row.getQuantity()))
                     .orElse(0);
+            // 第10轮批次1盘点审批绕过：审批/复核看的是建单快照 diff，过账 delta 却按
+            // 当前量重算——过账前入库+1000 可把实际差异放大免审。当前量与快照不一致
+            // 整笔 409，须重新盘点/复核后过账（不冻结全仓）。
+            if (command.expectedBookQty() != null && binCurrent != command.expectedBookQty()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "盘点账面已变化：sku=" + lot.skuId() + " batch=" + lot.batchNo()
+                                + " 建单快照=" + command.expectedBookQty() + " 当前=" + binCurrent
+                                + "，请重新盘点复核后再过账");
+            }
             int delta = command.countedQty() - binCurrent;
             if (delta == 0) {
                 return null;
@@ -465,10 +525,18 @@ public class WarehouseService {
                         "盘点后总账 " + newTotal + " 低于该批次出库预留占用 " + reserved
                                 + "，会把在途出库单永久卡死；请先完成/取消相关出库单，或修正实盘数");
             }
+            // V644 成本余额随盘点差异走：盘亏按剩余成本精确分摊扣减；盘盈成本未知，
+            // 与已有已知成本混合后整体未知（null），不假装已知。
+            if (delta < 0) {
+                allocateCostOnDeduct(inv, Math.min(-delta, Math.max(0, inv.getQuantity())));
+            } else if (inv.getQuantity() > 0) {
+                inv.setCostRemainingCents(null);
+            }
             inv.setQuantity(newTotal);
             if (inv.getProductionDate() == null) inv.setProductionDate(lot.productionDate());
             if (inv.getExpiryDate() == null) inv.setExpiryDate(lot.expiryDate());
             inventoryRepository.save(inv);
+            clearCostRemainingIfNull(inv);
             if (delta > 0) {
                 addBinStock(command.binId(), lot.skuId(), lot.batchNo(),
                         lot.productionDate(), lot.expiryDate(), delta);
@@ -487,7 +555,15 @@ public class WarehouseService {
     public record StocktakeAdjustCommand(String warehouseId, LotSpec lot, int countedQty,
                                          Long binId, Long operatorId, Long stocktakeId,
                                          /** V312盘点差异原因分类；null = 未分类（不强制填）。 */
-                                         String diffReason) {}
+                                         String diffReason,
+                                         /** 建单快照账面量（货位口径）；过账时当前量须与之一致。 */
+                                         Integer expectedBookQty) {
+        public StocktakeAdjustCommand(String warehouseId, LotSpec lot, int countedQty,
+                                      Long binId, Long operatorId, Long stocktakeId,
+                                      String diffReason) {
+            this(warehouseId, lot, countedQty, binId, operatorId, stocktakeId, diffReason, null);
+        }
+    }
 
     /** 货位操作同步仓库总库存：入库/出库调整仓库账面并记录流水；移库 delta=0 仅留痕。 */
     @Transactional
@@ -503,7 +579,8 @@ public class WarehouseService {
             // MA-109：入库方向与 inbound 三处同闸——P2-8 治理原只罩三个入口，
             // 货位入库/调拨收货复用本原语时显式传无主仓照样进（库存搁浅）
             requireManagedOutboundWarehouse(wh);
-            addWarehouseStock(wh, lot.skuId(), lot.batchNo(), lot.productionDate(), lot.expiryDate(), command.deltaQty());
+            addWarehouseStock(wh, lot.skuId(), lot.batchNo(), lot.productionDate(), lot.expiryDate(),
+                    command.deltaQty(), command.costCents());
             addBinStock(command.binId(), lot.skuId(), lot.batchNo(),
                     lot.productionDate(), lot.expiryDate(), command.deltaQty());
         } else {
@@ -516,7 +593,51 @@ public class WarehouseService {
     }
 
     public record BinStockChangeCommand(String warehouseId, LotSpec lot, int deltaQty,
-                                        Long binId, Long operatorId, String refType, String refId) {}
+                                        Long binId, Long operatorId, String refType, String refId,
+                                        /** V644 入库方向携带的批次成本（整数分）；null=未知。 */
+                                        Long costCents) {
+        public BinStockChangeCommand(String warehouseId, LotSpec lot, int deltaQty,
+                                     Long binId, Long operatorId, String refType, String refId) {
+            this(warehouseId, lot, deltaQty, binId, operatorId, refType, refId, null);
+        }
+    }
+
+    /**
+     * 批次成本估值（第10轮批次3）：批次实际成本优先——①仓库批次剩余成本精确分摊；
+     * ②同仓同批次入库总成本精确分摊；③目录每件采购价按件装精确分摊（估算）；
+     * ④皆无返回 null=未知，禁止回退售价或记 0。调用方对 null 走严档/审批。
+     */
+    @Transactional(readOnly = true)
+    public Long resolveBatchCostCents(String warehouseId, String skuId, String batchNo, int qty) {
+        if (qty <= 0 || skuId == null) {
+            return null;
+        }
+        if (warehouseId != null && batchNo != null && !batchNo.isBlank()) {
+            WarehouseInventory inv = inventoryRepository
+                    .findByWarehouseIdAndSkuIdAndBatchNo(warehouseId, skuId, batchNo)
+                    .orElse(null);
+            if (inv != null && inv.getCostRemainingCents() != null && inv.getQuantity() > 0) {
+                return BatchCostAllocator.allocate(
+                        inv.getCostRemainingCents(), inv.getQuantity(), qty);
+            }
+            WarehouseInboundLine costLine = inboundLineRepository.latestTotalCostLine(
+                    warehouseId, skuId, batchNo);
+            if (costLine != null && costLine.getTotalCostCents() != null) {
+                return BatchCostAllocator.allocate(
+                        costLine.getTotalCostCents(), costLine.getQuantity(), qty);
+            }
+            Integer unitCost = inboundLineRepository.latestUnitCostCents(warehouseId, skuId, batchNo);
+            if (unitCost != null && unitCost > 0) {
+                return (long) unitCost * qty;
+            }
+        }
+        SkuCatalog sku = skuCatalogRepository.findById(skuId).orElse(null);
+        if (sku != null && sku.getPurchaseCostCents() != null && sku.getPurchaseCostCents() > 0) {
+            return BatchCostAllocator.caseCostForPieces(
+                    sku.getPurchaseCostCents(), sku.getPackQty(), qty);
+        }
+        return null;
+    }
 
     @Transactional(readOnly = true)
     public List<ReplenishmentSuggestDto> suggestForDevice(String deviceId) {
@@ -1161,6 +1282,18 @@ public class WarehouseService {
         if (lines.isEmpty()) {
             throw badRequest("出库单无明细，无法拣货（可能库存不足未生成行项）");
         }
+        // 第10轮批次2 终态守卫：行级已作废（部分取消）/已签收的行不得被拣货复活为
+        // READY（此前整单未取消时逐行 setHandoverStatus(READY) 把 CANCELLED 行复活，
+        // 随后发运扣库；clamp 还可能把作废行删掉）。只拣非终态行，全终态明确冲突。
+        lines = lines.stream()
+                .filter(line -> !STATUS_CANCELLED.equals(line.getHandoverStatus())
+                        && !RECEIVED.equals(line.getHandoverStatus())
+                        && !PARTIAL.equals(line.getHandoverStatus()))
+                .toList();
+        if (lines.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "出库单行项已全部作废或签收，无法拣货");
+        }
         // OBS-017：拣货时即按货道余量截断；全部无余量则拒绝，避免落入 PICKED 后发运 400
         lines = clampLinesToSlotHeadroom(lines);
         if (lines.isEmpty()) {
@@ -1202,6 +1335,14 @@ public class WarehouseService {
         lines = lines.stream()
                 .filter(line -> !STATUS_CANCELLED.equals(line.getHandoverStatus()))
                 .toList();
+        // 第10轮批次2 终态守卫：已签收（RECEIVED/PARTIAL）行说明货已交接，
+        // 再发运会二次扣仓并把行状态打回 IN_TRANSIT；整单状态未 SHIPPED 时
+        // 出现签收行属时序错乱，fail-closed 拒绝而非静默重发。
+        if (lines.stream().anyMatch(line -> RECEIVED.equals(line.getHandoverStatus())
+                || PARTIAL.equals(line.getHandoverStatus()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "出库单已有签收行，无法重复领货出库");
+        }
         if (lines.stream().anyMatch(line -> !line.isPicked())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "outbound must be picked before ship");
         }
@@ -1249,6 +1390,9 @@ public class WarehouseService {
     }
 
     private void deductBinStock(Long binId, String skuId, String batchNo, int qty) {
+        if (qty <= 0) {
+            throw badRequest(QUANTITY_MUST_BE_POSITIVE);
+        }
         WarehouseBinStock row = binStockRepository
                 .findByBinIdAndSkuIdAndBatchNoForUpdate(binId, skuId, batchNo)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
@@ -1263,6 +1407,9 @@ public class WarehouseService {
 
     private void addBinStock(Long binId, String skuId, String batchNo,
                              LocalDate productionDate, LocalDate expiryDate, int qty) {
+        if (qty <= 0) {
+            throw badRequest(QUANTITY_MUST_BE_POSITIVE);
+        }
         // CONCURRENCY: 调用方持批次/货位锁，本行 FOR UPDATE 后累加，Math.addExact 防溢出。
         WarehouseBinStock row = binStockRepository
                 .findByBinIdAndSkuIdAndBatchNoForUpdate(binId, skuId, batchNo)
@@ -1276,9 +1423,12 @@ public class WarehouseService {
                     created.setQuantity(0);
                     return created;
                 });
+        // 第10轮批次1效期洗白统一：同批次已有日期不得被后到入库覆盖（与柜机同口径）
+        requireSameWarehouseLotDates(row.getProductionDate(), productionDate, batchNo, "生产日期");
+        requireSameWarehouseLotDates(row.getExpiryDate(), expiryDate, batchNo, "到期日期");
         row.setQuantity(addExactQuantity(row.getQuantity(), qty));
-        if (productionDate != null) row.setProductionDate(productionDate);
-        if (expiryDate != null) row.setExpiryDate(expiryDate);
+        if (row.getProductionDate() == null) row.setProductionDate(productionDate);
+        if (row.getExpiryDate() == null) row.setExpiryDate(expiryDate);
         row.setUpdatedAt(Instant.now());
         binStockRepository.save(row);
     }
@@ -1611,6 +1761,17 @@ public class WarehouseService {
      * @param receivedQtyBySku null=全量签收；非 null=按 SKU 分摊实收，未覆盖的部分即差额
      */
     private void applyLineReceipt(Long outboundId, String deviceId, Map<String, Integer> receivedQtyBySku) {
+        // 第10轮批次2 终态守卫：先锁整单再写行——整单已作废时迟到签收不得把行/
+        // 整单交接态复活为 RECEIVED/PARTIAL（此前先写行、后读整单且不判状态）。
+        WarehouseOutbound outbound = outboundRepository.findByIdForUpdate(outboundId).orElse(null);
+        if (outbound == null) {
+            return;
+        }
+        if (STATUS_CANCELLED.equals(outbound.getStatus())
+                || STATUS_CANCELLED.equals(outbound.getHandoverStatus())) {
+            log.warn("handover receipt ignored for cancelled outbound={} device={}", outboundId, deviceId);
+            return;
+        }
         List<WarehouseOutboundLine> deviceLines =
                 outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(outboundId, deviceId);
         if (deviceLines.isEmpty()) {
@@ -1627,6 +1788,11 @@ public class WarehouseService {
             }
         }
         for (WarehouseOutboundLine line : deviceLines) {
+            // 行级终态吸收：已作废行不复活；已满量签收行不被迟到小量签收打回 PARTIAL。
+            if (STATUS_CANCELLED.equals(line.getHandoverStatus())
+                    || RECEIVED.equals(line.getHandoverStatus())) {
+                continue;
+            }
             int shipped = Math.max(line.getQuantity(), 0);
             int received = shipped;
             if (!full) {
@@ -1634,16 +1800,26 @@ public class WarehouseService {
                 received = Math.min(left, shipped);
                 unallocated.put(skuKey(line.getSkuId()), left - received);
             }
+            // PARTIAL 行实收单调不减：迟到/重放的小量签收不得把已确认实收改小
+            // （remainder 只减不增），补签到满量才升 RECEIVED。
+            if (PARTIAL.equals(line.getHandoverStatus())) {
+                int alreadyReceived = shipped - Math.max(line.getRemainderQty(), 0);
+                received = Math.max(received, Math.min(alreadyReceived, shipped));
+            }
             line.setRemainderQty(shipped - received);
             line.setHandoverStatus(received >= shipped ? RECEIVED : PARTIAL);
             outboundLineRepository.save(line);
         }
-        WarehouseOutbound outbound = requireOutboundForUpdate(outboundId);
-        if (outbound == null) {
+        List<WarehouseOutboundLine> allLines = outboundLineRepository.findByOutboundIdOrderByLineIdAsc(outboundId);
+        // 整单交接态按非作废行判定：作废行不拖住 RECEIVED 收口
+        // （与 maybeFinalizeOutboundCancellation 同口径）。
+        List<WarehouseOutboundLine> activeLines = allLines.stream()
+                .filter(line -> !STATUS_CANCELLED.equals(line.getHandoverStatus()))
+                .toList();
+        if (activeLines.isEmpty()) {
             return;
         }
-        List<WarehouseOutboundLine> allLines = outboundLineRepository.findByOutboundIdOrderByLineIdAsc(outboundId);
-        boolean allReceived = allLines.stream().allMatch(line -> RECEIVED.equals(line.getHandoverStatus()));
+        boolean allReceived = activeLines.stream().allMatch(line -> RECEIVED.equals(line.getHandoverStatus()));
         if (allReceived) {
             outbound.setHandoverStatus(RECEIVED);
         } else {
@@ -1894,6 +2070,15 @@ public class WarehouseService {
 
     private void addWarehouseStock(String warehouseId, String skuId, String batchNo,
                                    LocalDate productionDate, LocalDate expiryDate, int qty) {
+        addWarehouseStock(warehouseId, skuId, batchNo, productionDate, expiryDate, qty, null);
+    }
+
+    private void addWarehouseStock(String warehouseId, String skuId, String batchNo,
+                                   LocalDate productionDate, LocalDate expiryDate, int qty,
+                                   Long addedCostCents) {
+        if (qty <= 0) {
+            throw badRequest(QUANTITY_MUST_BE_POSITIVE);
+        }
         // CONCURRENCY: 批次 Redis 锁 + 总仓行 FOR UPDATE，累加与流水同事务，Math.addExact 防溢出。
         runWithStockLock(warehouseId, skuId, batchNo, () -> {
             WarehouseInventory inv = inventoryRepository.findByWarehouseIdAndSkuIdAndBatchNoForUpdate(warehouseId, skuId, batchNo)
@@ -1906,15 +2091,51 @@ public class WarehouseService {
                         n.setExpiryDate(expiryDate);
                         return n;
                     });
+            requireSameWarehouseLotDates(inv.getProductionDate(), productionDate, batchNo, "生产日期");
+            requireSameWarehouseLotDates(inv.getExpiryDate(), expiryDate, batchNo, "到期日期");
+            // V644 成本余额：空批次以本次成本为始；已有库存与本次任一未知 ⇒ 混合成本未知（null），
+            // 显式未知不假装已知。两者已知才累加。
+            if (inv.getQuantity() <= 0) {
+                inv.setCostRemainingCents(addedCostCents);
+            } else if (inv.getCostRemainingCents() != null && addedCostCents != null) {
+                inv.setCostRemainingCents(inv.getCostRemainingCents() + addedCostCents);
+            } else {
+                inv.setCostRemainingCents(null);
+            }
             inv.setQuantity(addExactQuantity(inv.getQuantity(), qty));
-            if (productionDate != null) inv.setProductionDate(productionDate);
-            if (expiryDate != null) inv.setExpiryDate(expiryDate);
+            if (inv.getProductionDate() == null) inv.setProductionDate(productionDate);
+            if (inv.getExpiryDate() == null) inv.setExpiryDate(expiryDate);
             inventoryRepository.save(inv);
+            clearCostRemainingIfNull(inv);
             return null;
         });
     }
 
+    /** updateById 跳过 null 列：成本余额置空（未知）须显式 wrapper 落库。 */
+    private void clearCostRemainingIfNull(WarehouseInventory inv) {
+        if (inv.getInventoryId() != null && inv.getCostRemainingCents() == null) {
+            inventoryRepository.update(null,
+                    com.baomidou.mybatisplus.core.toolkit.Wrappers.<WarehouseInventory>lambdaUpdate()
+                            .eq(WarehouseInventory::getInventoryId, inv.getInventoryId())
+                            .set(WarehouseInventory::getCostRemainingCents, null));
+        }
+    }
+
+    /** 扣减时按剩余成本精确分摊并扣减成本余额，返回本次分摊成本（null=未知）。 */
+    private static Long allocateCostOnDeduct(WarehouseInventory inv, int qty) {
+        if (inv.getCostRemainingCents() == null || inv.getQuantity() <= 0) {
+            return null;
+        }
+        long allocated = BatchCostAllocator.allocate(
+                inv.getCostRemainingCents(), inv.getQuantity(), qty);
+        inv.setCostRemainingCents(inv.getCostRemainingCents() - allocated);
+        return allocated;
+    }
+
     private void deductAvailableWarehouseStock(String warehouseId, String skuId, String batchNo, int qty) {
+        if (qty <= 0) {
+            throw badRequest(QUANTITY_MUST_BE_POSITIVE);
+        }
         runWithStockLock(warehouseId, skuId, batchNo, () -> {
             WarehouseInventory inv = inventoryRepository
                     .findByWarehouseIdAndSkuIdAndBatchNoForUpdate(warehouseId, skuId, batchNo)
@@ -1926,21 +2147,28 @@ public class WarehouseService {
                         "仓库可用库存不足（含出库预留）：" + skuId + "/" + batchNo
                                 + " 现存=" + inv.getQuantity() + " 预留=" + allocated + " 本次扣减=" + qty);
             }
+            allocateCostOnDeduct(inv, qty);
             inv.setQuantity(inv.getQuantity() - qty);
             inventoryRepository.save(inv);
+            clearCostRemainingIfNull(inv);
             return null;
         });
     }
 
     private void deductWarehouseStock(String warehouseId, String skuId, String batchNo, int qty) {
+        if (qty <= 0) {
+            throw badRequest(QUANTITY_MUST_BE_POSITIVE);
+        }
         runWithStockLock(warehouseId, skuId, batchNo, () -> {
             WarehouseInventory inv = inventoryRepository.findByWarehouseIdAndSkuIdAndBatchNoForUpdate(warehouseId, skuId, batchNo)
                     .orElseThrow(() -> badRequest("warehouse stock insufficient: " + skuId + "/" + batchNo));
             if (inv.getQuantity() < qty) {
                 throw badRequest("warehouse stock insufficient: " + skuId + "/" + batchNo);
             }
+            allocateCostOnDeduct(inv, qty);
             inv.setQuantity(inv.getQuantity() - qty);
             inventoryRepository.save(inv);
+            clearCostRemainingIfNull(inv);
             return null;
         });
     }
@@ -1972,11 +2200,45 @@ public class WarehouseService {
         }
     }
 
+    private static void requireSameWarehouseLotDates(LocalDate existing, LocalDate incoming,
+                                                     String batchNo, String label) {
+        if (existing != null && incoming != null && !existing.equals(incoming)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "批次 " + batchNo + " 已有" + label + " " + existing
+                            + "，与本次录入 " + incoming + " 不一致，禁止覆盖批次效期");
+        }
+    }
+
+    /** 调拨/跨仓引用源批次真值：源仓无此批次或效期缺失即 fail-closed。 */
+    @Transactional(readOnly = true)
+    public LotSpec requireWarehouseLotDates(String warehouseId, String skuId, String batchNo) {
+        WarehouseInventory inv = inventoryRepository
+                .findByWarehouseIdAndSkuIdAndBatchNo(warehouseId, skuId, batchNo)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "调出仓无此批次库存：sku=" + skuId + " batch=" + batchNo));
+        if (inv.getExpiryDate() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "源批次效期未知，禁止调拨：sku=" + skuId + " batch=" + batchNo);
+        }
+        return new LotSpec(skuId, batchNo, inv.getProductionDate(), inv.getExpiryDate());
+    }
+
     private void validateInboundLine(WarehouseInboundLineDto dto) {
         if (dto.skuId() == null || dto.skuId().isBlank()) throw badRequest("skuId required");
         if (dto.batchNo() == null || dto.batchNo().isBlank()) throw badRequest("batchNo required");
         if (dto.expiryDate() == null) throw badRequest("expiryDate required");
         if (dto.quantity() <= 0) throw badRequest(QUANTITY_MUST_BE_POSITIVE);
+        // 第10轮批次1：手工入库效期须为真实未来日期（与柜机入库同口径），过期/临期禁售线内拒绝
+        LocalDate today = LocalDate.now(com.aicabinet.trade.support.ScheduleZones.ZONE);
+        if (dto.productionDate() != null && dto.productionDate().isAfter(today)) {
+            throw badRequest("productionDate must not be in the future");
+        }
+        if (dto.productionDate() != null && !dto.expiryDate().isAfter(dto.productionDate())) {
+            throw badRequest("expiryDate must be after productionDate");
+        }
+        if (!dto.expiryDate().isAfter(today)) {
+            throw badRequest("expiryDate must be in the future");
+        }
         if (!skuCatalogRepository.existsById(dto.skuId())) {
             throw badRequest("sku not found: " + dto.skuId());
         }

@@ -41,6 +41,7 @@
           >
             <el-option label="未结清 PENDING" value="PENDING" />
             <el-option label="已结清 SETTLED" value="SETTLED" />
+            <el-option label="已撤销 VOIDED" value="VOIDED" />
           </el-select>
           <el-select
             v-model="filterFeeType"
@@ -76,14 +77,18 @@
         </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <el-tag :type="row.status === 'SETTLED' ? 'success' : 'warning'" size="small">
-              {{ row.status === 'SETTLED' ? '已结清' : '未结清' }}
+            <el-tag :type="feeStatusTagType(row.status)" size="small">
+              {{ feeStatusLabel(row.status) }}
             </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="结清时间" width="160">
           <template #default="{ row }">{{
-            row.settledAt ? formatDateTime(row.settledAt) : '未结清'
+            row.settledAt
+              ? formatDateTime(row.settledAt)
+              : row.status === 'VOIDED'
+                ? '已撤销'
+                : '未结清'
           }}</template>
         </el-table-column>
         <el-table-column prop="remark" label="备注" min-width="180">
@@ -122,7 +127,7 @@
 import { yuanTextZero as yuan, centsToYuanDigits } from '@/utils/display';
 import { ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Check } from '@element-plus/icons-vue';
+import { Check, CircleClose } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components/CrudTable.vue';
@@ -131,6 +136,7 @@ import { useCrudTable } from '@/composables/useCrudTable';
 import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
+import { canVoidMerchantFeeLedger } from '@/utils/void-entries';
 
 interface MerchantFeeLedgerRow {
   ledgerId: number;
@@ -191,18 +197,44 @@ const csvOptions: CrudCsvOptions = {
       r.feeDate,
       feeTypeText(r.feeType),
       centsToYuanDigits(r.amountCents),
-      r.status === 'SETTLED' ? '已结清' : '未结清',
+      feeStatusLabel(r.status),
       r.settledAt ? formatDateTime(r.settledAt) : '',
       r.remark || ''
     ])
 };
 
+function feeStatusLabel(status: string): string {
+  if (status === 'SETTLED') return '已结清';
+  if (status === 'VOIDED') return '已撤销';
+  return '未结清';
+}
+
+function feeStatusTagType(status: string): string {
+  if (status === 'SETTLED') return 'success';
+  if (status === 'VOIDED') return 'info';
+  return 'warning';
+}
+
 function rowActions(row: MerchantFeeLedgerRow): CrudRowAction[] {
-  if (row.status === 'SETTLED') return [];
-  return [{ key: 'settle', label: '标记结清', icon: Check, perm: 'ops:merchant-withdraw:adjust' }];
+  // 批次2：仅 PENDING 可结清/撤销；SETTLED 已收款凭证、VOIDED 已撤销均无动作
+  if (!canVoidMerchantFeeLedger(row.status)) return [];
+  return [
+    { key: 'settle', label: '标记结清', icon: Check, perm: 'ops:merchant-withdraw:adjust' },
+    {
+      key: 'void',
+      label: '撤销台账',
+      icon: CircleClose,
+      type: 'danger',
+      perm: 'ops:merchant-withdraw:adjust'
+    }
+  ];
 }
 
 async function onRowAction(payload: { key: string; row: MerchantFeeLedgerRow }): Promise<void> {
+  if (payload.key === 'void') {
+    await voidLedger(payload.row);
+    return;
+  }
   if (payload.key !== 'settle') return;
   let remark = '线下收款结清';
   try {
@@ -224,6 +256,37 @@ async function onRowAction(payload: { key: string; row: MerchantFeeLedgerRow }):
     await crud.load();
   } catch (e) {
     ElMessage.error(errorMessage(e, '标记结清失败'));
+  }
+}
+
+async function voidLedger(row: MerchantFeeLedgerRow): Promise<void> {
+  let reason = '';
+  try {
+    const input = await ElMessageBox.prompt(
+      `撤销 ${row.merchantId} 的${feeTypeText(row.feeType)}（${row.feeDate}，${yuan(row.amountCents)}）。撤销后该行不再计入欠费，理由必填并留审计。`,
+      '撤销费用台账',
+      {
+        type: 'warning',
+        inputType: 'textarea',
+        inputPlaceholder: '撤销理由（必填，如误录/重复扣费）',
+        inputValidator: (v: string) => (v && v.trim() ? true : '撤销理由必填'),
+        confirmButtonText: '确认撤销',
+        cancelButtonText: '取消'
+      }
+    );
+    reason = (input.value || '').trim();
+  } catch (e) {
+    if (isUserDismiss(e)) return;
+    ElMessage.error(errorMessage(e, '弹窗不可用，已取消'));
+    return;
+  }
+  if (!reason) return;
+  try {
+    await api.request(AdminEndpoints.merchantFeeLedgerVoid(row.ledgerId), 'POST', { reason });
+    ElMessage.success('台账已撤销');
+    await crud.load();
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '撤销失败'));
   }
 }
 

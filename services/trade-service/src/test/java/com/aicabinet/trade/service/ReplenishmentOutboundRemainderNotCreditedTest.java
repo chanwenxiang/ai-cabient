@@ -104,6 +104,8 @@ class ReplenishmentOutboundRemainderNotCreditedTest {
         com.aicabinet.trade.domain.WarehouseOutboundLine outboundLine =
                 new com.aicabinet.trade.domain.WarehouseOutboundLine();
         outboundLine.setSkuId("100013");
+        outboundLine.setBatchNo("B-01");
+        outboundLine.setExpiryDate(java.time.LocalDate.of(2027, 4, 1));
         outboundLine.setQuantity(2);
         when(warehouseService.outboundLinesForDevice(500L, "EG-DOOR")).thenReturn(List.of(outboundLine));
         when(inTransitService.hasOpenForDevice(500L, "EG-DOOR")).thenReturn(true);
@@ -162,11 +164,16 @@ class ReplenishmentOutboundRemainderNotCreditedTest {
         pullOff.setSkuId("SKU-COLA");
         pullOff.setQuantity(2);
         pullOff.setApplied(false);
+        pullOff.setResponsibleParty("MERCHANT");
+        pullOff.setDisposition("RETURN_WAREHOUSE");
+        pullOff.setReturnWarehouseId("WH-1");
 
         when(taskRepository.findByIdForUpdate(53L)).thenReturn(Optional.of(task));
         when(taskLineRepository.findByTaskIdAndAppliedFalse(53L)).thenReturn(List.of(pullOff));
         when(taskLineRepository.findByTaskIdOrderByLineIdAsc(53L)).thenReturn(List.of(pullOff));
         when(inTransitService.hasOpenForDevice(503L, "EG-DOOR")).thenReturn(true);
+        when(inventoryLotService.sellableQuantity("EG-DOOR", "SKU-COLA")).thenReturn(10);
+        when(inventoryLotService.resolveDeviceBatchCostCents("EG-DOOR", "SKU-COLA", null, 2)).thenReturn(500L);
         when(deviceSlotService.isDoorCabinet("EG-DOOR")).thenReturn(true);
         when(deviceRepository.findById("EG-DOOR")).thenReturn(Optional.empty());
         when(taskRepository.save(any(ReplenishmentTask.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -189,6 +196,7 @@ class ReplenishmentOutboundRemainderNotCreditedTest {
                 new com.aicabinet.trade.domain.WarehouseOutboundLine();
         ol.setSkuId("SKU-COLA");
         ol.setBatchNo("B-1");
+        ol.setExpiryDate(java.time.LocalDate.of(2027, 4, 1));
         ol.setQuantity(4);
 
         when(taskRepository.findByIdForUpdate(51L)).thenReturn(Optional.of(task));

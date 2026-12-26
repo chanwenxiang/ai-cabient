@@ -317,4 +317,21 @@ assert(
   'why 必须点名 per-SN 与来源维度的独立配额语义——否则 why 退化成空话'
 );
 
+// 2026-12-26：V642 预授权冻结快照回填 IT 登记（第8-17轮门禁批同批补 S8③ 正向钉住）
+const preauthBackfill = entries.find(([, rel]) =>
+  rel.endsWith('PreauthStaleFrozenBackfillMigrationSqlIT.java')
+);
+assert(
+  !!preauthBackfill,
+  'PreauthStaleFrozenBackfillMigrationSqlIT 必须在 GUARDED 登记（真 PG 实证 V642 回填边界）'
+);
+assert(
+  preauthBackfill[2].includes("job: 'integration'"),
+  'PreauthStaleFrozenBackfillMigrationSqlIT 属 *IT.java ⇒ job 必须是 integration'
+);
+assert(
+  /FROZEN/.test(preauthBackfill[2]) && /V642/.test(preauthBackfill[2]),
+  'why 必须点名 V642 与 FROZEN 快照过滤口径'
+);
+
 console.log(`${TAG} OK：${checks} 项断言全过（GUARDED ${entries.length} 条逐条验真）`);

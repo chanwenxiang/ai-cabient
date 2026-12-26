@@ -96,6 +96,7 @@ class InventoryOpsExpiryAutoWriteOffTest {
         SkuCatalog sku = new SkuCatalog();
         sku.setPurchaseCostCents(100);
         when(skuCatalogRepository.findById("SKU1")).thenReturn(Optional.of(sku));
+        when(lotService.resolveDeviceBatchCostCents("D1", "SKU1", "B1", 5)).thenReturn(500L);
         when(writeOffRepository.save(any(InventoryWriteOff.class))).thenAnswer(inv -> inv.getArgument(0));
 
         boolean done = service.autoWriteOffExpiredLot("L1", TODAY, KEY);

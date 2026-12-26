@@ -65,7 +65,7 @@ public interface InventoryAdjustmentMapper extends BaseTradeMapper<InventoryAdju
             return 0L;
         }
         var rows = selectMaps(Wrappers.<InventoryAdjustment>query()
-                .select("COALESCE(SUM(cost_cents * (-delta)), 0) AS total_cents")
+                .select("COALESCE(SUM(COALESCE(total_cost_cents, cost_cents * (-delta))), 0) AS total_cents")
                 .eq("submitter_id", submitterId)
                 .eq("status", "PENDING")
                 .lt("delta", 0)
@@ -87,7 +87,7 @@ public interface InventoryAdjustmentMapper extends BaseTradeMapper<InventoryAdju
             return 0L;
         }
         var rows = selectMaps(Wrappers.<InventoryAdjustment>query()
-                .select("COALESCE(SUM(COALESCE(cost_cents, 0) * delta), 0) AS total_cents")
+                .select("COALESCE(SUM(COALESCE(total_cost_cents, COALESCE(cost_cents, 0) * delta)), 0) AS total_cents")
                 .eq("submitter_id", submitterId)
                 .eq("status", "APPROVED")
                 .gt("delta", 0)

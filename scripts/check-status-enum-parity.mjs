@@ -55,7 +55,10 @@ const MIGRATIONS = [
   // 通知失败留痕（MA-422）后续演进：V508 已扩 FAILED，V513 以 NOT VALID 形态纳入状态门禁。
   'V513__notification_log_status_parity.sql',
   // 用户券积分兑出冻结（V621）后续演进：V634 以同名 NOT VALID 重建纳入状态门禁，域扩 FROZEN。
-  'V634__user_coupon_status_frozen_parity.sql'
+  'V634__user_coupon_status_frozen_parity.sql',
+  // 第8-17轮批次2 撤回/作废状态域扩展（WITHDRAWN/DELETED/VOIDED/REVOKED/CANCELLED 等）：
+  // V643 对 7 条既有 chk_* 先 DROP 再以 NOT VALID 重建，须登记进列表以「最后定义」对齐字典族。
+  'V643__batch2_withdraw_void_statuses.sql'
 ].map((f) => `${MIG_DIR}/${f}`);
 
 const P = {

@@ -11,15 +11,18 @@
           <!-- 中文标签不加空格（「按会话编号」）；写成 `按 {{ … }}` 会在「按」后留一个半角空格 -->
           <span class="crud-table__meta-label">按{{ sortFieldLabel }}</span>
           <el-button-group size="small">
+            <!-- 选中态不能只靠 primary 颜色：aria-pressed 让读屏能报当前排序方向 -->
             <el-button
               :type="table.sortDir === 'asc' ? 'primary' : 'default'"
               :icon="CaretTop"
+              :aria-pressed="table.sortDir === 'asc'"
               @click="setSortDir('asc')"
               >升序</el-button
             >
             <el-button
               :type="table.sortDir === 'desc' ? 'primary' : 'default'"
               :icon="CaretBottom"
+              :aria-pressed="table.sortDir === 'desc'"
               @click="setSortDir('desc')"
               >降序</el-button
             >
@@ -47,6 +50,8 @@
           size="small"
           type="danger"
           plain
+          :loading="deletingData"
+          :disabled="deletingData"
           @click="dataBatchDelete()"
           >批量删除</el-button
         >
@@ -193,6 +198,13 @@
             另立滚动上下文，表体 td 的最近滚动容器变成「宽度=表格总宽」的纵向滚动容器，
             其 sticky right:0 只能钉在表格右缘＝自然位置 ⇒ 操作列不吸附，且与表头不一致。
          见 main.css「.crud-table__table」段落。 -->
+    <!-- 静默刷新失败且有旧数据：非阻塞过期标记（同商户柜机页 MA-575），不弹 toast 打断操作 -->
+    <div v-if="table.staleData && table.displayItems.length" class="crud-stale" role="status">
+      <span>刷新失败，当前显示的是上次成功加载的数据</span>
+      <el-button link type="primary" size="small" :loading="table.loading" @click="table.refresh()">
+        重新加载
+      </el-button>
+    </div>
     <div
       ref="tableWrapRef"
       class="crud-table__table"
@@ -220,19 +232,20 @@
           <div
             v-if="table.hydrated && !table.loading"
             class="crud-empty"
-            :role="table.loadFailed ? 'alert' : 'status'"
+            :role="table.loadFailed || table.staleData ? 'alert' : 'status'"
           >
-            <!-- 拉取失败与「真的没有数据」必须分开显示：以前失败也走空态，运营会以为库里没单 -->
+            <!-- 拉取失败与「真的没有数据」必须分开显示：以前失败也走空态，运营会以为库里没单。
+                 静默刷新失败（staleData）且无旧数据时同理，不能显示「暂无数据」。 -->
             <el-icon class="crud-empty__icon">
-              <WarningFilled v-if="table.loadFailed" />
+              <WarningFilled v-if="table.loadFailed || table.staleData" />
               <Files v-else />
             </el-icon>
             <p class="crud-empty__text">
-              {{ table.loadFailed ? '加载失败，数据可能未拉全' : emptyText }}
+              {{ table.loadFailed || table.staleData ? '加载失败，数据可能未拉全' : emptyText }}
             </p>
             <!-- 失败文案说重试就必须给就近出口（审查 §三.3），不要让运营去找工具行刷新 -->
             <el-button
-              v-if="table.loadFailed"
+              v-if="table.loadFailed || table.staleData"
               size="small"
               type="primary"
               plain
@@ -349,6 +362,7 @@ import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { ElMessage } from 'element-plus';
 import { confirmDanger } from '@/utils/danger-confirm';
+import { errorMessage } from '@/utils/error-message';
 
 /**
  * 全站统一表格壳：多选 / 升降序切换（无表头箭头）/ 固定操作列 / 分页 / 空态
@@ -677,7 +691,11 @@ function rowId(row: any): string {
   return String(row?.id ?? '');
 }
 
+/** 数据删除在途守卫：批量删除是逐行串行请求，期间按钮/行操作仍可点会重复发 DELETE。 */
+const deletingData = ref(false);
+
 async function dataDelete(row: any) {
+  if (deletingData.value) return;
   const id = rowId(row);
   if (!id) {
     ElMessage.error('无法确定该行主键，已取消删除');
@@ -688,17 +706,21 @@ async function dataDelete(row: any) {
     target: `${props.manageTable}.${id}`,
     consequence: '其可级联的下游数据会一并删除。'
   });
-  if (!confirmed) return;
+  if (!confirmed || deletingData.value) return;
+  deletingData.value = true;
   try {
     await api.request(AdminEndpoints.dataDelete(props.manageTable, id), 'DELETE');
     ElMessage.success('已删除');
     await table.load();
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '删除失败');
+    ElMessage.error(errorMessage(e, '删除失败，请重试'));
+  } finally {
+    deletingData.value = false;
   }
 }
 
 async function dataBatchDelete() {
+  if (deletingData.value) return;
   const rows = table.pickSelected(table.displayItems);
   if (!rows.length) return;
   const confirmed = await confirmDanger({
@@ -706,23 +728,28 @@ async function dataBatchDelete() {
     target: `选中的 ${rows.length} 行（${props.manageTable}）`,
     consequence: '其可级联的下游数据会一并删除。'
   });
-  if (!confirmed) return;
+  if (!confirmed || deletingData.value) return;
+  deletingData.value = true;
   let ok = 0;
   let noKey = 0;
   const failures: string[] = [];
-  for (const row of rows) {
-    const id = rowId(row);
-    if (!id) {
-      noKey++;
-      continue;
+  try {
+    for (const row of rows) {
+      const id = rowId(row);
+      if (!id) {
+        noKey++;
+        continue;
+      }
+      try {
+        await api.request(AdminEndpoints.dataDelete(props.manageTable, id), 'DELETE');
+        ok++;
+      } catch (e) {
+        // 不静默吞错：留下首条失败原因，避免「已删除 N 行」掩盖真实失败
+        if (failures.length === 0) failures.push(errorMessage(e, '删除失败'));
+      }
     }
-    try {
-      await api.request(AdminEndpoints.dataDelete(props.manageTable, id), 'DELETE');
-      ok++;
-    } catch (e) {
-      // 不静默吞错：留下首条失败原因，避免「已删除 N 行」掩盖真实失败
-      if (failures.length === 0) failures.push(e instanceof Error ? e.message : '删除失败');
-    }
+  } finally {
+    deletingData.value = false;
   }
   const failed = rows.length - ok - noKey;
   const tail = [
@@ -1334,6 +1361,17 @@ function bindCsvInput(el: Element | ComponentPublicInstance | null) {
 }
 .crud-empty__extra {
   margin-top: var(--space-1);
+}
+.crud-stale {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0;
+  padding: 6px var(--space-3);
+  border-radius: 6px;
+  background: var(--el-color-warning-light-9, #fdf6ec);
+  color: var(--el-color-warning-dark-2, #b88230);
+  font-size: var(--admin-font-size-table, 13px);
 }
 /*
  * EP 的 .el-table__empty-text 自带 `width: 50%; line-height: 60px`，

@@ -220,5 +220,19 @@ const REAL_SITES = [
   check('伪元组不入选', decoy.size === 0, JSON.stringify([...decoy]));
 }
 
+// 第8-17轮动态读取点登记 S8③ 正向钉住：InventoryAdjustmentService 的 configCents 动态 key
+// 必须显式登记在 EXPECTED_DYNAMIC_SITES，且 why 写明六个资金阈值常量约束（防空泛放行）
+const gateSrc = readFileSync(new URL('./check-feature-flags.mjs', import.meta.url), 'utf8');
+const dynBlock = gateSrc.slice(gateSrc.indexOf('const EXPECTED_DYNAMIC_SITES'));
+const dynStart = dynBlock.indexOf(
+  "'services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryAdjustmentService.java'"
+);
+const dynEntry = dynStart >= 0 ? dynBlock.slice(dynStart, dynBlock.indexOf('\n  ]', dynStart)) : '';
+check(
+  'InventoryAdjustmentService 动态 key 登记在 EXPECTED_DYNAMIC_SITES',
+  dynEntry.length > 0 && dynEntry.includes("exprs: ['key']") && dynEntry.includes('六个常量'),
+  dynEntry.slice(0, 200) || 'entry missing'
+);
+
 console.log(`\n[check-feature-flags.test] ${pass} 通过 / ${fail} 失败`);
 if (fail > 0) process.exit(1);

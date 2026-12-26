@@ -36,6 +36,39 @@ class DeviceCommandServiceTest {
     @BeforeEach
     void setUp() {
         service = new DeviceCommandService(mqttPublisher, commandTracker, tradeServiceClient);
+        // 第10轮批次2：默认 session claim 成功（本次抢到下发权）
+        org.mockito.Mockito.lenient()
+                .when(commandTracker.claimOpenDoor(anyString(), anyString(), anyString()))
+                .thenAnswer(inv -> new DeviceCommandTracker.OpenDoorClaim(
+                        true, inv.getArgument(2)));
+    }
+
+    @Test
+    void openDoor_duplicateSession_returnsExistingCommandWithoutSecondPublish() {
+        when(tradeServiceClient.deviceExists("CAB-001")).thenReturn(true);
+        when(commandTracker.claimOpenDoor(eq("S-1"), eq("CAB-001"), anyString()))
+                .thenReturn(new DeviceCommandTracker.OpenDoorClaim(false, "cmd-first"));
+
+        String commandId = service.openDoor("CAB-001", "S-1", 7L, false);
+
+        // HTTP 响应丢失重试：回首次 commandId，不双发 OPEN_DOOR、不重复登记
+        assertEquals("cmd-first", commandId);
+        verify(mqttPublisher, never()).publishOpenDoor(anyString(), anyString(), anyString(),
+                anyLong(), anyBoolean());
+        verify(commandTracker, never()).recordPublished(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void openDoor_recordFailure_releasesClaimForRetry() {
+        when(tradeServiceClient.deviceExists("CAB-001")).thenReturn(true);
+        doThrow(new IllegalStateException("redis command publish unavailable"))
+                .when(commandTracker).recordPublished(anyString(), anyString(), anyString());
+
+        assertThrows(IllegalStateException.class, () -> service.openDoor("CAB-001", "S-1", 7L, false));
+
+        verify(commandTracker).releaseOpenDoorClaim(eq("S-1"), anyString());
+        verify(mqttPublisher, never()).publishOpenDoor(anyString(), anyString(), anyString(),
+                anyLong(), anyBoolean());
     }
 
     /** Q8: 未知柜 OPEN_DOOR → 404，不向 broker 发令。 */

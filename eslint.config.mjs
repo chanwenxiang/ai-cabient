@@ -56,7 +56,12 @@ export default tseslint.config(
       ],
       'no-empty': ['error', { allowEmptyCatch: true }],
       'vue/multi-word-component-names': 'off',
-      'vue/no-v-html': 'off',
+      // 第13轮：原为 off 且无任何 XSS 门禁兜底；公告等富文本面实测走纯文本插值，
+      // 无合法 v-html 用途，改 error 与 check-unsafe-html-sql-injection 双钉。
+      'vue/no-v-html': 'error',
+      'no-eval': 'error',
+      'no-new-func': 'error',
+      'no-implied-eval': 'error',
       'vue/require-default-prop': 'off',
       'vue/attributes-order': 'off'
     }

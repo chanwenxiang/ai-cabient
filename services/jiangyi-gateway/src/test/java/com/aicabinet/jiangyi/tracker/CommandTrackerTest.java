@@ -47,7 +47,9 @@ class CommandTrackerTest {
 
     @Test
     void complete_openByForeignDevice_cannotRevokeVictimPending() {
-        when(hash.get("jiangyi:cmd:open:1234567890123123456789", "deviceId")).thenReturn("D-VICTIM");
+        // 第10轮批次2：owner 校验+出队+置 ACKED 一段 Lua，脚本返回 0 = 非 owner
+        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(), any(), any())).thenReturn(0L);
 
         boolean acked = tracker.complete(CommandTracker.Kind.OPEN, "1234567890123123456789", "D-ATTACKER");
 
@@ -58,7 +60,8 @@ class CommandTrackerTest {
 
     @Test
     void complete_withoutPendingRegistration_doesNotCreateOrphanHash() {
-        when(hash.get("jiangyi:cmd:close:9876543210987654321098", "deviceId")).thenReturn(null);
+        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(), any(), any())).thenReturn(0L);
 
         boolean acked = tracker.complete(CommandTracker.Kind.CLOSE, "9876543210987654321098", "D-1");
 
@@ -69,13 +72,27 @@ class CommandTrackerTest {
 
     @Test
     void complete_byRegisteredOwner_succeeds() {
-        when(hash.get("jiangyi:cmd:open:1112223334445556667778", "deviceId")).thenReturn("D-1");
+        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                eq(List.of("jiangyi:cmd:open:1112223334445556667778",
+                        "jiangyi:cmd:open:pending")),
+                eq("1112223334445556667778"), eq("D-1"))).thenReturn(1L);
 
         boolean acked = tracker.complete(CommandTracker.Kind.OPEN, "1112223334445556667778", "D-1");
 
         assertTrue(acked);
-        verify(zSet).remove("jiangyi:cmd:open:pending", "1112223334445556667778");
-        verify(hash).put("jiangyi:cmd:open:1112223334445556667778", "status", "ACKED");
+        // 原子 Lua 内完成出队+置 ACKED，不再分步 zrem/hset
+        verify(zSet, never()).remove(anyString(), anyString());
+        verify(hash, never()).put(anyString(), anyString(), any());
+    }
+
+    @Test
+    void markPullFailed_usesAtomicLuaOnlyForPending() {
+        tracker.markPullFailed(CommandTracker.Kind.OPEN, "1112223334445556667778", "D-1");
+
+        // 第16轮：owner 作为 ARGV 传入 Lua 校验，跨机不得误标他机会话
+        verify(redis).execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                eq(List.of("jiangyi:cmd:open:1112223334445556667778")), eq("D-1"));
+        verify(hash, never()).put(anyString(), anyString(), any());
     }
 
     @Test
@@ -137,6 +154,30 @@ class CommandTrackerTest {
         verify(hash, never()).putAll(anyString(), any(Map.class));
     }
 
+    /** 第16轮命令幂等：Lua 返回 2=同 owner 已 PENDING，registerClaim 须报 EXISTING
+     * （开门/模型调用方据此不重发帧），register 兼容口径仍为 true。 */
+    @Test
+    void registerClaim_existingPending_returnsExisting() {
+        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(), any(), any(), any(), any(), any(), any())).thenReturn(2L);
+
+        assertEquals(CommandTracker.RegisterOutcome.EXISTING,
+                tracker.registerClaim(CommandTracker.Kind.OPEN,
+                        "1728000000000123456789", "D-1", "id-1"));
+        assertTrue(tracker.register(CommandTracker.Kind.OPEN,
+                "1728000000000123456789", "D-1", "id-1"));
+    }
+
+    /** 第16轮：已 ACKED 的重复回执 Lua 返回 2，complete 不得冒充首次完成。 */
+    @Test
+    void complete_duplicateAck_returnsFalse() {
+        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(), any(), any())).thenReturn(2L);
+
+        assertFalse(tracker.complete(CommandTracker.Kind.OPEN,
+                "1112223334445556667778", "D-1"));
+    }
+
     @Test
     void recentOpen_returnsLatestMatchingDeviceWithinWindow() {
         String sessionId = "1728000000000123456789";
@@ -171,7 +212,13 @@ class CommandTrackerTest {
 
         tracker.evict(CommandTracker.Kind.OPEN, "1728000000000123456789");
 
-        verify(zSet).remove(CommandTracker.openRecentKey("D-1"), "1728000000000123456789");
+        // 第10轮批次2：出队+清 recent+删 hash 一段 Lua（KEYS[3]=recent 全键）；
+        // 第16轮 ARGV[2]=期望 owner，内部可信清理传空串
+        verify(redis).execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                eq(List.of("jiangyi:cmd:open:1728000000000123456789",
+                        "jiangyi:cmd:open:pending", CommandTracker.openRecentKey("D-1"))),
+                eq("1728000000000123456789"), eq(""));
+        verify(redis, never()).delete(anyString());
     }
 
     @Test
@@ -235,7 +282,7 @@ class CommandTrackerTest {
         verify(redis).execute(org.mockito.ArgumentMatchers.any(
                         org.springframework.data.redis.core.script.RedisScript.class),
                 eq(List.of("jiangyi:cmd:model:9", "jiangyi:cmd:model:pending",
-                        CommandTracker.modelDeviceKey("D-1"))), eq("9"));
+                        CommandTracker.modelDeviceKey("D-1"))), eq("9"), eq(""));
         verify(redis, never()).delete("jiangyi:cmd:model:9");
     }
 

@@ -47,6 +47,8 @@ public class DeviceEventOutboxService {
 
     /** 单轮投递上限（有界扫描，积压分轮消化）。 */
     static final int DUE_PAGE_SIZE = 100;
+    /** 逐行 claim 租约秒数：覆盖单行投递（识别 ingest/留档），崩溃后到期自动重试。 */
+    static final long CLAIM_LEASE_SECONDS = 120;
     /** payload 上限：识别 items 正常远小于此，超限视为异常报文拒绝入队。 */
     static final int MAX_PAYLOAD_CHARS = 65_536;
     private static final int MAX_ERROR_CHARS = 500;
@@ -142,8 +144,14 @@ public class DeviceEventOutboxService {
     /** 投递一轮到期事件 + 上报未提醒死信。返回本轮投递成功条数。 */
     public int dispatchDue() {
         int sent = 0;
-        for (DeviceEventOutbox row : mapper.findDue(DUE_PAGE_SIZE)) {
-            if (deliver(row)) {
+        // 第10轮批次2：逐行 claim（租约=next_retry_at 推后）替代普通 SELECT——
+        // 多实例同轮不再重复投递同一行；逐行使租约从该行投递开始计时。
+        for (int i = 0; i < DUE_PAGE_SIZE; i++) {
+            List<DeviceEventOutbox> claimed = mapper.claimDue(1, CLAIM_LEASE_SECONDS);
+            if (claimed == null || claimed.isEmpty()) {
+                break;
+            }
+            if (deliver(claimed.get(0))) {
                 sent++;
             }
         }
@@ -158,17 +166,28 @@ public class DeviceEventOutboxService {
         } catch (PermanentFailure e) {
             log.error("device-event outbox permanent failure id={} bizKey={}: {}",
                     row.getId(), row.getBizKey(), e.getMessage());
-            mapper.markDead(row.getId(), truncate(e.getMessage()));
+            int dead = mapper.markDeadCas(row.getId(), row.getStatus(), row.getRetryCount(),
+                    truncate(e.getMessage()));
+            if (dead == 0) {
+                log.warn("device-event outbox markDead CAS lost id={} bizKey={}",
+                        row.getId(), row.getBizKey());
+            }
             return false;
         } catch (Exception e) {
             String error = truncate(e.getClass().getSimpleName() + ": " + e.getMessage());
-            int dead = mapper.markDeadIfRetryExhausted(row.getId(), error, maxRetry);
+            int dead = mapper.markDeadIfRetryExhaustedCas(row.getId(), row.getStatus(),
+                    row.getRetryCount(), error, maxRetry);
             if (dead > 0) {
                 log.error("device-event outbox DEAD id={} bizKey={} retry={} error={}",
                         row.getId(), row.getBizKey(), row.getRetryCount() + 1, error);
             } else {
                 Instant next = Instant.now().plus(backoff(row.getRetryCount()));
-                mapper.markFailed(row.getId(), next, error, maxRetry);
+                int failed = mapper.markFailedCas(row.getId(), row.getStatus(),
+                        row.getRetryCount(), next, error, maxRetry);
+                if (failed == 0) {
+                    log.warn("device-event outbox markFailed CAS lost id={} bizKey={}",
+                            row.getId(), row.getBizKey());
+                }
                 log.warn("device-event outbox retry scheduled id={} bizKey={} attempt={} next={} error={}",
                         row.getId(), row.getBizKey(), row.getRetryCount() + 1, next, error);
             }

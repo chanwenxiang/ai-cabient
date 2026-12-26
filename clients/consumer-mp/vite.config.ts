@@ -32,8 +32,12 @@ function ensureLazyCodeLoading(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base: process.env.UNI_H5_BASE || '/',
+  // 第12轮包体：生产包剔除 console.log/debug/info（与 admin-vue/merchant-mp 同口径）
+  esbuild: {
+    pure: mode === 'production' ? ['console.log', 'console.debug', 'console.info'] : []
+  },
   plugins: [uni(), ensureLazyCodeLoading()],
   build: {
     target: alipayBuild ? 'es2015' : 'esnext'
@@ -67,4 +71,4 @@ export default defineConfig({
       '@aicabinet/shared-uni': path.resolve(__dirname, '../../packages/shared-uni/src')
     }
   }
-});
+}));

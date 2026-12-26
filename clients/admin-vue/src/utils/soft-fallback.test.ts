@@ -18,10 +18,15 @@ describe('softFallback', () => {
   });
 
   it('失败时回退并 warning', async () => {
+    await expect(
+      softFallback(Promise.reject(new Error('设备网络超时')), [], '设备列表')
+    ).resolves.toEqual([]);
+    expect(ElMessage.warning).toHaveBeenCalledWith('设备列表加载失败：设备网络超时');
+    // 纯英文技术文案不直达运营，回落中文兜底（error-message.ts 口径）
     await expect(softFallback(Promise.reject(new Error('boom')), [], '设备列表')).resolves.toEqual(
       []
     );
-    expect(ElMessage.warning).toHaveBeenCalledWith('设备列表加载失败：boom');
+    expect(ElMessage.warning).toHaveBeenCalledWith('设备列表加载失败：请稍后重试');
   });
 
   it('会话失效不 toast', async () => {

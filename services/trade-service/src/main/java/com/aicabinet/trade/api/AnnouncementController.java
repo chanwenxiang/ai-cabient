@@ -69,6 +69,20 @@ public class AnnouncementController {
     }
 
     @RequiresPermissions("ops:announcement:edit")
+    @PostMapping("/{id}/delete")
+    public ApiResponse<Announcement> delete(HttpServletRequest request, @PathVariable("id") Long id) {
+        return ApiResponse.ok(announcementService.delete(
+                (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID), id));
+    }
+
+    @RequiresPermissions("ops:announcement:edit")
+    @PostMapping("/{id}/restore")
+    public ApiResponse<Announcement> restore(HttpServletRequest request, @PathVariable("id") Long id) {
+        return ApiResponse.ok(announcementService.restore(
+                (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID), id));
+    }
+
+    @RequiresPermissions("ops:announcement:edit")
     @PostMapping("/{id}/archive")
     public ApiResponse<Announcement> archive(HttpServletRequest request, @PathVariable("id") Long id) {
         return ApiResponse.ok(announcementService.archive(

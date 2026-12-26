@@ -239,6 +239,27 @@
     },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/PlatformFundService.java#enableAccount": {
       "why": "findByIdForUpdate 行锁内 + 条件 lambdaUpdate set status=ACTIVE where account_id=? and status=INACTIVE，updated!=1 抛 409"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/BalanceRefundService.java#doWithdrawMine": {
+      "why": "退款申请行 selectByIdForUpdate 行锁内读改写（锁内判状态/调 cancelPending/releaseFreeze），updateById 为锁内补充更新"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceRentalService.java#voidDeposit": {
+      "why": "adjustBalance 条件 UPDATE（balance_cents + delta >= 0）先认领扣减，仅唯一成功者推进 status=VOIDED；并发失败方 409 不写状态"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/InvoiceService.java#withdrawMine": {
+      "why": "runWithInvoiceRequestLock 显式锁 + invoiceRepository.findByIdForUpdate 行锁内读改写（锁内判状态后 updateById）"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantFeeLedgerService.java#voidLedger": {
+      "why": "条件 UPDATE WHERE ledger_id=? AND status=PENDING 占位（updated<=0 幂等重读/409），占位成功后仅读回响应，无二次状态写"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSettlementBillService.java#voidBill": {
+      "why": "withLock(账期锁) + 条件 UPDATE WHERE merchant_id/period_month AND status=PENDING 占位（updated<=0 409），锁内重查后落审计"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java#withdrawMineLocked": {
+      "why": "外层 runWithMerchantWalletLock 持商户钱包锁（锁内重查状态 + cancelPending 拒绝已批准），updateById 为锁内读改写"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseMonthlyCloseSheetService.java#voidSheet": {
+      "why": "requireSheetForUpdate 即 sheetMapper.findByIdForUpdate 行锁内读改写（锁内判 DRAFT 后 updateById）"
     }
   }
 }

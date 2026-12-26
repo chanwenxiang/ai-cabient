@@ -116,6 +116,47 @@ public class DistributedLockService {
         doUnlock(lockKey);
     }
 
+    /**
+     * 立即释放锁，不做事务延后（第10轮批次1）。
+     *
+     * <p>仅供已在 {@code afterCompletion} 回调内、或锁本就取在事务外（内层事务已
+     * 提交/回滚）时使用。回调内事务同步仍在，若再调 {@link #unlock} 会二次延后：
+     * 新注册的回调不会再被触发，锁漏放到租约到期（约60秒卡死）。事务体内直调
+     * 本方法会重开「已解锁、未提交」窗口，禁止。</p>
+     */
+    public void unlockImmediately(String lockKey) {
+        doUnlock(lockKey);
+    }
+
+    /**
+     * 包装锁统一收口（第10轮批次2）：事务活跃时把「停心跳 + 立即解锁」一起延后到
+     * {@code afterCompletion}，无事务时立即停心跳并解锁。
+     *
+     * <p>与 {@link #unlock} 的区别只在心跳：{@code unlock()} 延后时仅续租 60s，
+     * 若外层事务在内层包装返回后还要跑超过 60s（渠道 HTTP/大批落库），锁会在提交前
+     * 到期被第二笔接管；本方法让心跳活到事务真正完成，持有区间 ⊇ 事务区间。
+     * 回调内必须 {@link #unlockImmediately}，再调 {@code unlock()} 会二次延后漏放
+     * （批次1已修三处同理）。嵌套包装各注册一个回调、各减一次重入计数，不合并。</p>
+     *
+     * @param heartbeat {@link #startHeartbeat} 返回的心跳句柄，可为 null
+     */
+    public void unlockAfterTransaction(String lockKey, ScheduledFuture<?> heartbeat) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    stopHeartbeat(heartbeat);
+                    unlockImmediately(lockKey);
+                }
+            });
+            log.debug("解锁+停心跳延后到事务完成 key={}", LOCK_PREFIX + lockKey);
+            return;
+        }
+        stopHeartbeat(heartbeat);
+        unlock(lockKey);
+    }
+
     /** 延后解锁时续租的租约秒数：只需覆盖 commit 窗口，取与主流调用方一致的 60s。 */
     private static final long DEFERRED_UNLOCK_LEASE_SECONDS = 60;
 
@@ -242,10 +283,36 @@ public class DistributedLockService {
         return null;
     }
 
-    /** 释放由 {@link #acquireLock} 取得的锁。 */
+    /**
+     * 释放由 {@link #acquireLock} 取得的锁（第10轮批次2：同型包装统一）。
+     *
+     * <p>此前直调 {@code lock.unlock()} 绕过 {@link #unlock} 的事务延后：事务体内
+     * acquire→release 时锁在提交前释放，第二笔可读未提交旧值。现与 {@code unlock()}
+     * 同口径——事务活跃时延后到 {@code afterCompletion}（回调内直解，不二次延后），
+     * 无事务立即释放。延后期间续租一轮覆盖提交窗口。</p>
+     */
     public void releaseLock(RLock lock) {
-        if (lock != null && lock.isHeldByCurrentThread()) {
-            lock.unlock();
+        if (lock == null || !lock.isHeldByCurrentThread()) {
+            return;
         }
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            String fullKey = lock.getName();
+            String lockKey = fullKey != null && fullKey.startsWith(LOCK_PREFIX)
+                    ? fullKey.substring(LOCK_PREFIX.length()) : fullKey;
+            if (lockKey != null) {
+                renew(lockKey, DEFERRED_UNLOCK_LEASE_SECONDS, Thread.currentThread().getId());
+            }
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (lock.isHeldByCurrentThread()) {
+                        lock.unlock();
+                    }
+                }
+            });
+            return;
+        }
+        lock.unlock();
     }
 }

@@ -167,6 +167,14 @@ public class AccountController {
         return ApiResponse.ok(invoiceService.listMine(userId));
     }
 
+    @org.springframework.web.bind.annotation.PostMapping("/invoices/{invoiceId}/withdraw")
+    public ApiResponse<InvoiceRequestDto> withdrawInvoice(
+            HttpServletRequest request,
+            @org.springframework.web.bind.annotation.PathVariable Long invoiceId) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(invoiceService.withdrawMine(userId, invoiceId));
+    }
+
     /**
      * AU-149（2026-10-19 拍板）：消费者<b>自助注销账户</b>（小程序「我的」页入口）。
      * PIPL 删除权 + 小程序审核硬要求；余额/协议/进行中退款未清 ⇒ 409 拒绝（fail-closed）。

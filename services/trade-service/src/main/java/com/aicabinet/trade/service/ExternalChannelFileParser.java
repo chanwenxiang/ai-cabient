@@ -39,6 +39,12 @@ import java.util.Set;
 @Component
 public class ExternalChannelFileParser {
 
+    // 第11轮文件上传加固：multipart 上限只约束压缩后体积，xlsx 解压后行列数无界
+    // 可致内存膨胀（zip bomb 形态）；解析层设硬上限，超限整文件拒绝。
+    static final int MAX_SHEETS = 64;
+    static final int MAX_ROWS = 100_000;
+    static final int MAX_COLS = 256;
+
     /** 乐摇摇补货人员列=「姓名+手机掩码」（如 李进学138****1234）——剥离数字/掩码取姓名。 */
     private static final String PHONE_MASK_CHARS = "[0-9*＊\\-—\\s]";
 
@@ -87,6 +93,9 @@ public class ExternalChannelFileParser {
                                  Map<String, String> colMap, List<String> errors) {
         String text = new String(content, Charset.forName("GB18030"));
         List<List<String>> table = parseCsvTable(text);
+        if (table.size() > MAX_ROWS) {
+            throw new IllegalArgumentException("文件行数超过上限 " + MAX_ROWS + "，拒绝解析");
+        }
         return parseTable(table, template, personOverride, colMap, errors);
     }
 
@@ -141,6 +150,9 @@ public class ExternalChannelFileParser {
             List<Integer> sheetFirstDataRow = new ArrayList<>();
             List<String> sheetNames = new ArrayList<>();
             boolean all = ExternalImportTemplate.SHEET_ALL.equals(template.getSheetStrategy());
+            if (wb.getNumberOfSheets() > MAX_SHEETS) {
+                throw new IllegalArgumentException("文件 sheet 数超过上限 " + MAX_SHEETS + "，拒绝解析");
+            }
             for (int s = 0; s < wb.getNumberOfSheets(); s++) {
                 if (!all && s > 0) {
                     break;
@@ -163,8 +175,14 @@ public class ExternalChannelFileParser {
     private int appendSheetTable(Sheet sheet, List<List<String>> table) {
         int start = table.size();
         for (Row row : sheet) {
+            if (table.size() >= MAX_ROWS) {
+                throw new IllegalArgumentException("文件行数超过上限 " + MAX_ROWS + "，拒绝解析");
+            }
             List<String> cells = new ArrayList<>();
             short last = row.getLastCellNum();
+            if (last > MAX_COLS) {
+                throw new IllegalArgumentException("文件列数超过上限 " + MAX_COLS + "，拒绝解析");
+            }
             for (int c = 0; c < last; c++) {
                 cells.add(cellText(row.getCell(c)));
             }

@@ -472,7 +472,9 @@
             :supplier-name="supplierName"
             :warehouse-name="warehouseName"
             :return-status-label="returnStatusLabel"
+            :can-void="canProcurementEdit"
             @selection-change="onSelectionChange"
+            @void="voidPurchaseReturn"
           />
         </el-tab-pane>
 
@@ -1709,7 +1711,8 @@ const {
   receivePurchase,
   openReturn,
   onReturnPoChange,
-  returnPurchase
+  returnPurchase,
+  voidPurchaseReturn
 } = useWarehousePurchaseOrders({
   saving,
   dialogBootLoading,

@@ -342,7 +342,7 @@ class DeviceAuthIT {
                 org.mockito.ArgumentMatchers.eq("S1"), anyString(),
                 org.mockito.ArgumentMatchers.eq("D1"),
                 org.mockito.ArgumentMatchers.eq(true));
-        verify(commandTracker).evict(CommandTracker.Kind.OPEN, "S1");
+        verify(commandTracker).evict(CommandTracker.Kind.OPEN, "S1", "D1");
     }
 
     @Test
@@ -363,8 +363,9 @@ class DeviceAuthIT {
                         .content("{\"orderNo\":null,\"doorPosition\":\"D\"}"))
                 .andExpect(status().isOk());
 
-        verify(commandTracker).markPullFailed(CommandTracker.Kind.OPEN, "S1");
-        verify(commandTracker, org.mockito.Mockito.never()).evict(CommandTracker.Kind.OPEN, "S1");
+        verify(commandTracker).markPullFailed(CommandTracker.Kind.OPEN, "S1", "D1");
+        verify(commandTracker, org.mockito.Mockito.never())
+                .evict(CommandTracker.Kind.OPEN, "S1", "D1");
     }
 
     @Test

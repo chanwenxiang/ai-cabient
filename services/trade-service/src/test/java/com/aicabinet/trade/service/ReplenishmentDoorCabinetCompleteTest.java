@@ -131,6 +131,8 @@ class ReplenishmentDoorCabinetCompleteTest {
         when(taskLineRepository.findByTaskIdOrderByLineIdAsc(41L)).thenReturn(java.util.List.of(line));
         WarehouseOutboundLine outboundLine = new WarehouseOutboundLine();
         outboundLine.setSkuId("SKU-COLA");
+        outboundLine.setBatchNo("B-2026-10-01");
+        outboundLine.setExpiryDate(LocalDate.of(2027, 4, 1));
         outboundLine.setQuantity(2);
         when(warehouseService.outboundLinesForDevice(401L, "EG-DOOR")).thenReturn(java.util.List.of(outboundLine));
         when(inTransitService.hasOpenForDevice(401L, "EG-DOOR")).thenReturn(true);

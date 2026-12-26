@@ -80,6 +80,13 @@ function testSources() {
 // value = { job: 'build' | 'integration', why: 人话依据 }
 const GUARDED = new Map([
   [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/PreauthStaleFrozenBackfillMigrationSqlIT.java',
+    {
+      job: 'integration',
+      why: 'failsafe 跑（*IT.java）；真 PG 实证 V642 仅回填「快照 FROZEN 且 hold 已终态」的存量行（终态对齐、仍冻结/无 hold/串户/非 FROZEN 不动、零资金移动）'
+    }
+  ],
+  [
     'services/trade-service/src/test/java/com/aicabinet/trade/integration/PrepOrderSqlIT.java',
     {
       job: 'integration',

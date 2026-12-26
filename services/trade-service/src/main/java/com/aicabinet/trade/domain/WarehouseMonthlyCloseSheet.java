@@ -24,6 +24,7 @@ public class WarehouseMonthlyCloseSheet {
 
     public static final String STATUS_DRAFT = "DRAFT";
     public static final String STATUS_APPROVED = "APPROVED";
+    public static final String STATUS_VOIDED = "VOIDED";
 
     /** V348 期初来源：上期单实盘结转（账实衔接的正规路径）。 */
     public static final String OPENING_PERIOD_CLOSE = "PERIOD_CLOSE";

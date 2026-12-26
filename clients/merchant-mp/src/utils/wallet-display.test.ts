@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { walletLedgerRefText, walletLedgerRemark, walletLedgerTitle } from './wallet-display';
+import {
+  canWithdrawMerchantWithdraw,
+  walletLedgerRefText,
+  walletLedgerRemark,
+  walletLedgerTitle
+} from './wallet-display';
 
 describe('walletLedgerTitle', () => {
   it('分账入账/冲正不再显示未知', () => {
@@ -24,5 +29,15 @@ describe('walletLedgerRefText', () => {
 describe('walletLedgerRemark', () => {
   it('与标题重复的备注不展示', () => {
     expect(walletLedgerRemark('分账冲正 17906', '分账冲正')).toBe('');
+  });
+});
+
+describe('批次2 提现撤回', () => {
+  it('仅商户钱包待审核可撤回', () => {
+    expect(canWithdrawMerchantWithdraw('merchant', 'PENDING_REVIEW')).toBe(true);
+    for (const s of ['APPROVED', 'PAYING', 'PAID', 'REJECTED', 'CANCELLED', '', null]) {
+      expect(canWithdrawMerchantWithdraw('merchant', s)).toBe(false);
+    }
+    expect(canWithdrawMerchantWithdraw('line', 'PENDING_REVIEW')).toBe(false);
   });
 });

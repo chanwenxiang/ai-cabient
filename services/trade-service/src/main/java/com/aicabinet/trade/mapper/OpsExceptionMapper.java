@@ -53,6 +53,20 @@ public interface OpsExceptionMapper extends BaseTradeMapper<OpsException> {
     return new org.springframework.data.domain.PageImpl<>(result.getRecords(), pageable, result.getTotal());
     }
 
+    /** 第15轮：工作台异常计数范围版（与 findByStatus 同判据不滤 archived，仅多设备范围；
+     *  deviceIds=null 全平台，空集 0）。 */
+    default long countByStatusAndDeviceIds(String status, Collection<String> deviceIds) {
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return 0L;
+        }
+        var query = Wrappers.<OpsException>lambdaQuery().eq(OpsException::getStatus, status);
+        if (deviceIds != null) {
+            query.in(OpsException::getDeviceId, deviceIds);
+        }
+        Long c = selectCount(query);
+        return c == null ? 0L : c;
+    }
+
     default Page<OpsException> findByStatusOrderByCreatedAtDesc(String status, Pageable pageable) {
     var mpPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<OpsException>(
             pageable.getPageNumber() + 1L, pageable.getPageSize());

@@ -53,6 +53,13 @@
             <text class="invoice-value">{{ formatTime(inv.promisedDeliverAt) }} 前</text>
           </view>
           <text class="invoice-link app-link-chevron">查看关联订单</text>
+          <!-- 批次2 开票撤回：仅待开票；stop 防触发卡片跳订单 -->
+          <app-button
+            v-if="canWithdrawInvoice(inv.status)"
+            :loading="withdrawingId === inv.invoiceId"
+            label="撤回开票申请"
+            @click.stop="onWithdraw(inv)"
+          />
         </view>
       </view>
     </view>
@@ -63,6 +70,8 @@
 import { ref } from 'vue';
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { consumerApi, ensureConsumerAuth, isConsumerLoggedIn } from '@/utils/consumer-api';
+import { showLongError, showSuccess, showConfirm } from '@/utils/notify';
+import { canWithdrawInvoice } from '@/utils/withdraw-entries';
 import { displayBizNo, formatDateTimeMinute, fmtMoney } from '@aicabinet/shared-uni/format';
 
 /**
@@ -107,6 +116,29 @@ async function load() {
     error.value = e instanceof Error ? e.message : '发票列表加载失败，请重试';
   } finally {
     if (seq === loadSeq) loading.value = false;
+  }
+}
+
+const withdrawingId = ref<number | null>(null);
+
+async function onWithdraw(inv: InvoiceRow) {
+  if (withdrawingId.value != null || !canWithdrawInvoice(inv.status)) return;
+  const confirmed = await showConfirm({
+    title: '撤回开票申请',
+    content: '确认撤回这张发票申请？撤回后可在订单详情重新申请开票。',
+    confirmText: '确认撤回'
+  });
+  if (!confirmed) return;
+  withdrawingId.value = inv.invoiceId;
+  try {
+    await consumerApi.withdrawInvoice(inv.invoiceId);
+    showSuccess('开票申请已撤回');
+    await load();
+  } catch (e) {
+    showLongError(e, '撤回失败');
+    await load();
+  } finally {
+    withdrawingId.value = null;
   }
 }
 
