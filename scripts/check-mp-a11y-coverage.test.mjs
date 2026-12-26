@@ -7,12 +7,14 @@
  *     （防退回只扫两端、把共享组件剔除出视野）；
  *  2. 三目录合规时门禁 exit 0 且输出真实计数；
  *  3. icon 缺 aria 的样本上报封顶 12 条、不错误拦截主流程（覆盖率只报告不设阈值口径）。
+ *
+ * 子进程统一走 scripts/lib/async-spawn.mjs（禁 spawnSync：WorkBuddy EBUSY 会把「没跑」记成全红）。
  */
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { runAsync } from './lib/async-spawn.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const GATE = resolve(ROOT, 'scripts/check-mp-a11y-coverage.mjs');
@@ -23,7 +25,7 @@ function assert(cond, msg) {
   if (!cond) throw new Error(`[check-mp-a11y-coverage.test] 断言失败：${msg}`);
 }
 
-function runInFixture(name, files) {
+async function runInFixture(files) {
   const dir = mkdtempSync(join(tmpdir(), 'mp-a11y-gate-'));
   try {
     for (const sub of [
@@ -38,12 +40,8 @@ function runInFixture(name, files) {
       mkdirSync(dirname(abs), { recursive: true });
       writeFileSync(abs, content, 'utf8');
     }
-    const r = spawnSync(process.execPath, [GATE], {
-      cwd: dir,
-      encoding: 'utf8',
-      shell: false
-    });
-    return { code: r.status ?? 1, out: `${r.stdout || ''}${r.stderr || ''}` };
+    const r = await runAsync(process.execPath, [GATE], { cwd: dir, shell: false });
+    return { code: r.spawnError ? 1 : r.status, out: `${r.stdout || ''}${r.stderr || ''}` };
   } finally {
     try {
       rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
@@ -57,7 +55,7 @@ const okView = '<template><view @click="a" role="button" aria-label="提交">x</
 const badView = '<template><view @click="a">x</view></template>\n';
 
 // 1) 正向：两端各 1 合规 + shared-uni 1 合规 ⇒ 3/3 (100%) 通过，证明 shared-uni 被计入分母/分子
-const pos = runInFixture('positive', {
+const pos = await runInFixture({
   'clients/consumer-mp/src/pages/a.vue': okView,
   'clients/merchant-mp/src/pages/b.vue': okView,
   'packages/shared-uni/src/components/c.vue': okView
@@ -65,7 +63,7 @@ const pos = runInFixture('positive', {
 assert(pos.code === 0 && pos.out.includes('3/3 (100%)'), `正向用例应 3/3 通过：${pos.out}`);
 
 // 2) 负向：违规可点只在 packages/shared-uni（两端全合规）⇒ 2/3 (66.7%) < 95%，门禁必须 exit 1
-const neg = runInFixture('shared-uni-violation', {
+const neg = await runInFixture({
   'clients/consumer-mp/src/pages/a.vue': okView,
   'clients/merchant-mp/src/pages/b.vue': okView,
   'packages/shared-uni/src/components/c.vue': badView
@@ -77,7 +75,7 @@ assert(
 
 // 3) icon 样本：14 个缺 aria 的 app-icon 只打 12 条 icon-sample，且不影响 role 通过率（exit 0）
 const icons = `<template>\n${Array.from({ length: 14 }, (_, i) => `<view app-icon="i${i}"></view>`).join('\n')}\n</template>\n`;
-const iconCase = runInFixture('icon-samples', {
+const iconCase = await runInFixture({
   'packages/shared-uni/src/components/icons.vue': icons
 });
 const sampleLines = iconCase.out.split(/\r?\n/).filter((l) => l.trim().startsWith('icon-sample'));
