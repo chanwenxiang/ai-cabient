@@ -16,6 +16,11 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const PROD_COMPOSE_FILES = [
+  // 生产链实际组合 = base + apps + production overlay；full 为测试服整栈。
+  // 此前三者不在清单内，apps/full 的未钉镜像（python/alertmanager 等）全盲。
+  'docker-compose.yml',
+  'docker-compose.apps.yml',
+  'docker-compose.full.yml',
   'docker-compose.production.yml',
   'docker-compose.prod-server.yml',
   'docker-compose.prod-managed.yml',

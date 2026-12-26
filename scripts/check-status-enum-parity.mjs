@@ -19,6 +19,14 @@
  *      🔴 第 12 批起键升级为 `${cls}::${getter}` 按列推 getter 精确锚定：DeviceInfo（online_status/
  *      lifecycle_status 双列）、WarehouseOutbound（status/handover_status 双列）等同实体多状态列，
  *      按类聚合会把 A 列写入值错拿去对 B 列 CHECK（跨列污染）。
+ *   ⑧ 状态列宽必须装得下值域最长值：V647 实锤 VARCHAR(16) 写不进
+ *      PARTIALLY_RECEIVED(18)/BREAK_GLASS_PENDING(19)，CHECK 与字典三方对齐
+ *      却仍在写入时被列宽拒绝。按迁移版本序回放 CREATE/ADD/ALTER TYPE 取终宽，
+ *      终宽可判定且 < 最长值即红；TEXT 视为不限宽。
+ *   ⑨ V479（第 16 批）之后新增/重建的状态 CHECK 必须登记：V639/V640 的新状态域
+ *      未登记进 MIGRATIONS 时本门禁全盲，直到 V647/V649 前向重建才收口。
+ *      以 table.column 为键取最后定义（同列旧约束改名重建不误报，如 V621→V643），
+ *      最后定义落在未登记迁移即红，逼同批登记 inventory + 字典族。
  *
  * 用法：
  *   node scripts/check-status-enum-parity.mjs             # 正向门禁
@@ -58,7 +66,15 @@ const MIGRATIONS = [
   'V634__user_coupon_status_frozen_parity.sql',
   // 第8-17轮批次2 撤回/作废状态域扩展（WITHDRAWN/DELETED/VOIDED/REVOKED/CANCELLED 等）：
   // V643 对 7 条既有 chk_* 先 DROP 再以 NOT VALID 重建，须登记进列表以「最后定义」对齐字典族。
-  'V643__batch2_withdraw_void_statuses.sql'
+  'V643__batch2_withdraw_void_statuses.sql',
+  // H-03/H-04 状态列宽修复：warehouse_transfer_order / system_config_change_request
+  // 此前已有 CHECK 但 VARCHAR(16) 写不进 PARTIALLY_RECEIVED / BREAK_GLASS_PENDING，
+  // 且无字典族。V647 扩列宽 + NOT VALID 重建 CHECK，两列新纳入三方对齐防再漂移。
+  'V647__transfer_and_config_change_status_width.sql',
+  // L-15：V640 调整单状态 CHECK 未 NOT VALID/未登记、V617 在途账 status 无 CHECK；
+  // 已发布迁移不改 checksum，V649 同名同值域 NOT VALID 重建 + 新增在途账 CHECK 后登记。
+  // V628/V639 配置复核状态域已由 V647 前向收口，不重复登记旧文件（旧文件含 DML）。
+  'V649__settlement_adjustment_and_transfer_in_transit_status_parity.sql'
 ].map((f) => `${MIG_DIR}/${f}`);
 
 const P = {
@@ -213,6 +229,50 @@ function collectDdlDefaults(sqlFiles) {
       let add;
       while ((add = addRe.exec(body))) {
         map.set(`${table}.${add[1]}`, add[2]);
+      }
+    }
+  }
+  return map;
+}
+
+/** R8：按版本序回放 DDL 取 table.column 终宽（VARCHAR(n)=n，TEXT=Infinity）。 */
+function migrationVersion(path) {
+  const m = /\/(?:V(\d+)__|R__)/.exec(path);
+  return m && m[1] ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+}
+function collectColumnWidths(sqlFiles) {
+  const map = new Map();
+  const ordered = [...sqlFiles].sort(
+    (a, b) => migrationVersion(a[0]) - migrationVersion(b[0]) || a[0].localeCompare(b[0])
+  );
+  const widthOf = (type, n) => (/^TEXT$/i.test(type) ? Infinity : Number(n));
+  for (const [, raw] of ordered) {
+    const s = maskSql(raw);
+    const createRe = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(/gi;
+    let m;
+    while ((m = createRe.exec(s))) {
+      const table = m[1];
+      const body = balanced(s, m.index + m[0].length);
+      for (const part of splitTop(body)) {
+        const cm =
+          /^(\w+)\s+(VARCHAR|CHARACTER\s+VARYING|TEXT)(?:\s*\(\s*(\d+)\s*\))?/i.exec(part);
+        if (cm) map.set(`${table}.${cm[1]}`, widthOf(cm[2], cm[3]));
+      }
+    }
+    const alterRe = /ALTER\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\b([\s\S]*?);/gi;
+    let alt;
+    while ((alt = alterRe.exec(s))) {
+      const table = alt[1];
+      const body = alt[2];
+      for (const add of body.matchAll(
+        /ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+(VARCHAR|CHARACTER\s+VARYING|TEXT)(?:\s*\(\s*(\d+)\s*\))?/gi
+      )) {
+        map.set(`${table}.${add[1]}`, widthOf(add[2], add[3]));
+      }
+      for (const chg of body.matchAll(
+        /ALTER\s+COLUMN\s+(\w+)\s+(?:SET\s+DATA\s+)?TYPE\s+(VARCHAR|CHARACTER\s+VARYING|TEXT)(?:\s*\(\s*(\d+)\s*\))?/gi
+      )) {
+        map.set(`${table}.${chg[1]}`, widthOf(chg[2], chg[3]));
       }
     }
   }
@@ -416,6 +476,51 @@ function evaluate(input) {
       sharedValues: fromTs.sort(),
       checkValues: c ? [...c.values].sort() : null
     });
+  }
+
+  // ── R8 列宽装得下值域最长值（V647 形态：三方对齐但 VARCHAR(16) 写不进长状态）──
+  const widths = collectColumnWidths(sqlFiles);
+  for (const t of inv.tables || []) {
+    const c = byConstraint.get(t.constraint);
+    if (!c || !c.values.length) continue;
+    const longest = c.values.reduce((a, b) => (b.length > a.length ? b : a));
+    const w = widths.get(`${t.table}.${t.column}`);
+    if (w !== undefined && w < longest.length)
+      bad(
+        `${t.table}.${t.column} 列宽 VARCHAR(${w}) 装不下状态值 '${longest}'（${longest.length} 字符）——写入会被列宽拒绝，须扩列宽迁移（同 V647）`
+      );
+  }
+
+  // ── R9 V479 后状态 CHECK 最后定义必须登记（V639/V640 未登记全盲形态）──
+  const registered = new Set(MIGRATIONS);
+  const lastDef = new Map(); // table.column -> {path, version}
+  for (const [path, raw] of sqlFiles) {
+    const version = migrationVersion(path);
+    if (version <= 479) continue;
+    const sql = maskSql(raw);
+    const defs = extractChecks(sql).map((c) => ({ table: c.table, column: c.column }));
+    // CREATE TABLE 内联 CHECK (status IN (...)) 同样是状态域定义，不得绕过登记
+    const createRe = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(/gi;
+    let cm;
+    while ((cm = createRe.exec(sql))) {
+      const body = balanced(sql, cm.index + cm[0].length);
+      for (const part of splitTop(body)) {
+        const im = /CHECK\s*\(\s*(\w+)\s+IN\s*\(/i.exec(part);
+        if (im) defs.push({ table: cm[1], column: im[1] });
+      }
+    }
+    for (const d of defs) {
+      if (!/(^|_)status$/.test(d.column)) continue;
+      const key = `${d.table}.${d.column}`;
+      const prev = lastDef.get(key);
+      if (!prev || version >= prev.version) lastDef.set(key, { path, version });
+    }
+  }
+  for (const [key, def] of lastDef) {
+    if (!registered.has(def.path))
+      bad(
+        `${key} 的状态 CHECK 最后定义在未登记迁移 ${def.path}——须登记进 check-status-enum-parity 的 MIGRATIONS + status-check-inventory + 字典族（同 V643/V647/V649），未登记时三方对齐全盲`
+      );
   }
 
   // ── R5 欠账棘轮：baselineMissingCheck − 已覆盖 = maxPendingColumns，只减不增 ──
@@ -811,6 +916,60 @@ function selfTest() {
       MIGRATIONS[17],
       (s) => s.replace("CHECK (status IN ('SENT', 'FAILED'))", "CHECK (status IN ('SENT'))"),
       'CHECK 值域与字典族不同源'
+    ],
+    [
+      'V649 调整单迁移删掉约束',
+      MIGRATIONS[21],
+      (s) =>
+        s.replace(
+          /ALTER TABLE merchant_settlement_bill_adjustment\n  ADD CONSTRAINT[\s\S]*?NOT VALID;\n/,
+          ''
+        ),
+      '找不到约束'
+    ],
+    [
+      'V649 迁移去掉 NOT VALID',
+      MIGRATIONS[21],
+      (s) => s.replace('NOT VALID;', ';'),
+      '缺 NOT VALID'
+    ],
+    [
+      'V649 调整单 CHECK 漏 CANCELLED（V640 值域收窄假绿测试）',
+      MIGRATIONS[21],
+      (s) =>
+        s.replace(
+          "CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'))",
+          "CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED'))"
+        ),
+      'CHECK 值域与字典族不同源'
+    ],
+    [
+      'V649 在途账 CHECK 漏 CLOSED（损耗/退回结清写点越界测试）',
+      MIGRATIONS[21],
+      (s) =>
+        s.replace(
+          "CHECK (status IN ('IN_TRANSIT', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CLOSED'))",
+          "CHECK (status IN ('IN_TRANSIT', 'PARTIALLY_RECEIVED', 'RECEIVED'))"
+        ),
+      'CHECK 值域与字典族不同源'
+    ],
+    [
+      'V647 列宽改回 VARCHAR(16)（BREAK_GLASS_PENDING 写不进回归）',
+      MIGRATIONS[20],
+      (s) =>
+        s.replace(
+          'ALTER TABLE system_config_change_request\n    ALTER COLUMN status TYPE VARCHAR(32);',
+          'ALTER TABLE system_config_change_request\n    ALTER COLUMN status TYPE VARCHAR(16);'
+        ),
+      '列宽'
+    ],
+    [
+      '未登记迁移新增状态 CHECK（V639/V640 全盲形态回归）',
+      `${MIG_DIR}/V640__settlement_bill_adjustment_cancel.sql`,
+      (s) =>
+        s +
+        "\nALTER TABLE ops_exception ADD CONSTRAINT chk_ops_exception_status_v2 CHECK (status IN ('OPEN')) NOT VALID;\n",
+      '未登记迁移'
     ]
   ];
   let passed = 0;
@@ -889,6 +1048,6 @@ else {
     process.exit(1);
   }
   console.log(
-    `[check-status-enum-parity] OK：${emit.length} 列三方自动对齐 + ${MIGRATIONS.length} 个迁移全 NOT VALID + DDL DEFAULT/源码锚点单向包含 + 欠账棘轮=${base.all.get(P.inv) ? JSON.parse(base.all.get(P.inv)).maxPendingColumns : '?'}，7 组判据全绿`
+    `[check-status-enum-parity] OK：${emit.length} 列三方自动对齐 + ${MIGRATIONS.length} 个迁移全 NOT VALID + DDL DEFAULT/源码锚点单向包含 + 欠账棘轮=${base.all.get(P.inv) ? JSON.parse(base.all.get(P.inv)).maxPendingColumns : '?'}，9 组判据全绿`
   );
 }

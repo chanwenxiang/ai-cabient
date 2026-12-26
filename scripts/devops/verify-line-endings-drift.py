@@ -114,22 +114,34 @@ def git(*args: str) -> str:
 # ---------- 注入器：每个都返回一个「还原」闭包 ----------
 
 
-def inject_crlf_on_disk(*paths: Path):
+def inject_crlf_on_disk(*paths: Path, allow_already_crlf: bool = False):
     saved = {p: p.read_bytes() for p in paths}
 
     def restore() -> None:
         for p, data in saved.items():
             p.write_bytes(data)
 
+    # 先全量校验再写：多文件注入时若第二个文件断言失败、第一个已写坏且 restore
+    # 闭包还没返回，工作树会被污染（2026-12-26 接线审查）。
     for p, data in saved.items():
+        if allow_already_crlf:
+            continue
         assert b"\r\n" not in data, f"{p} 本来就是 CRLF，本例前提不成立"
+    for p, data in saved.items():
+        # 非受管 .java 在 autocrlf=true 的检出下本来就是 CRLF：该状态本身就是
+        # 本例要验证的输入（门禁必须仍绿），无需再注入；强行断言纯 LF 会让
+        # 本夹具在 fresh clone 的 Windows 机器上恒崩（假红）。
+        if allow_already_crlf and b"\r\n" in data:
+            continue
         p.write_bytes(data.replace(b"\n", b"\r\n"))
     return restore
 
 
 def inject_crlf_in_index(path: Path):
-    orig = git("ls-files", "-s", "--", str(path.relative_to(ROOT))).split()[1]
+    # git pathspec 恒用正斜杠：Windows 下 relative_to 给反斜杠，ls-files 会匹配不到
+    # （接线后本夹具要在 Windows preflight 真跑，不能只在 Linux CI 成立）
     rel = str(path.relative_to(ROOT)).replace("\\", "/")
+    orig = git("ls-files", "-s", "--", rel).split()[1]
     crlf_blob = subprocess.run(
         ["git", "hash-object", "-w", "--stdin", "--no-filters"],
         cwd=str(ROOT),
@@ -271,7 +283,7 @@ CASES = [
         "9 非受管 .java 改 CRLF（不许越界管辖）",
         False,
         "",
-        lambda: inject_crlf_on_disk(UNMANAGED),
+        lambda: inject_crlf_on_disk(UNMANAGED, allow_already_crlf=True),
     ),
     Case(
         "11 新建未跟踪文件即 CRLF（git status 只显示 ??）",

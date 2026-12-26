@@ -1,1 +1,29 @@
-{"allowlist":[{"image":"mysql:8.0","reason":"docker-compose.production.yml 的 xxl-job-mysql 覆盖层未钉；仓内已验证 digest 见 docker-compose.full.yml/xxljob.yml 同镜像，下次改 production overlay 时同步钉上并删本条"},{"image":"xuxueli/xxl-job-admin:3.4.2","reason":"无仓内已验证 digest；待在可拉取环境实测 imagetools inspect 后钉版"},{"image":"grafana/loki:2.9.8","reason":"observability 栈未钉；待实测 digest 后钉版"},{"image":"grafana/promtail:2.9.8","reason":"observability 栈未钉；待实测 digest 后钉版"},{"image":"grafana/tempo:2.4.1","reason":"observability 栈未钉；待实测 digest 后钉版"}],"comment":"生产路径 compose 未钉 digest 的镜像豁免清单（scripts/check-compose-image-digests.mjs 执法）。只许缩小：钉版后必须删条目，门禁对过期条目判红。真实 digest 须实测拉取（docker buildx imagetools inspect <image>），禁止编造。"}
+{
+  "allowlist": [
+    {
+      "image": "xuxueli/xxl-job-admin:3.4.2",
+      "reason": "无仓内已验证 digest；待在可拉取环境实测 imagetools inspect 后钉版"
+    },
+    {
+      "image": "grafana/loki:2.9.8",
+      "reason": "observability 栈未钉；待实测 digest 后钉版"
+    },
+    {
+      "image": "grafana/promtail:2.9.8",
+      "reason": "observability 栈未钉；待实测 digest 后钉版"
+    },
+    {
+      "image": "grafana/tempo:2.4.1",
+      "reason": "observability 栈未钉；待实测 digest 后钉版"
+    },
+    {
+      "image": "python:3.12-slim",
+      "reason": "apps/full 飞书 relay 未钉（2026-12-26 门禁扩围至生产链+full 时登记）；待实测 digest 后钉版"
+    },
+    {
+      "image": "prom/alertmanager:v0.28.1",
+      "reason": "apps/full alertmanager 未钉（2026-12-26 门禁扩围至生产链+full 时登记）；待实测 digest 后钉版"
+    }
+  ],
+  "comment": "生产路径 compose 未钉 digest 的镜像豁免清单（scripts/check-compose-image-digests.mjs 执法）。只许缩小：钉版后必须删条目，门禁对过期条目判红。真实 digest 须实测拉取（docker buildx imagetools inspect <image>），禁止编造。"
+}

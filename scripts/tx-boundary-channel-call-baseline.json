@@ -20,14 +20,6 @@
     {
       "key": "services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreService.java#cancelWechatOrderForSession",
       "reason": "支付分取消是**释放**资金授权，失败留 CANCEL_FAILED 痕迹供对账；与扣款方向相反，回滚不会造成多扣。排期同 F3b 拆段。"
-    },
-    {
-      "key": "services/trade-service/src/main/java/com/aicabinet/trade/service/AccountService.java#verifyIdentity",
-      "reason": "实名二要素核验结果是本地 verified 落库前提（先外部事实后落库），必须同步返回；mock/真实核验均为只读查询不改资金，排期拆到事务外（先核验再短事务落库）"
-    },
-    {
-      "key": "services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreService.java#signAlipayAgreement",
-      "reason": "支付宝协议签约为同步返回签约表单（form 字符串），结果即接口返回值无法 afterCommit 延迟；写入仅 PENDING 标记，签约终态由异步通知激活，排期拆事务外"
     }
   ]
 }

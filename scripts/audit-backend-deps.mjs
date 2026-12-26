@@ -109,9 +109,12 @@ function parseDepList(text) {
 function runMvnDepList() {
   mkdirSync(join(root, 'target'), { recursive: true });
   // 相对路径 outputFile：每个模块写到自己的 target/，避免单文件被后执行模块覆盖
+  // M-09：jiangyi-gateway 是独立部署的设备面网关（自带 JJWT/aliyun SDK 等依赖），
+  // 此前不在扫描面内 ⇒ 其依赖漏洞全盲（JJWT 停在 0.12.5 即由此漏掉）。
   const moduleLists = [
     join(root, 'services', 'trade-service', 'target', 'dep-list-runtime.txt'),
-    join(root, 'services', 'device-service', 'target', 'dep-list-runtime.txt')
+    join(root, 'services', 'device-service', 'target', 'dep-list-runtime.txt'),
+    join(root, 'services', 'jiangyi-gateway', 'target', 'dep-list-runtime.txt')
   ];
   for (const f of moduleLists) {
     if (existsSync(f)) writeFileSync(f, '', 'utf8');
@@ -122,7 +125,7 @@ function runMvnDepList() {
     [
       '-ntp',
       '-pl',
-      ':trade-service,:device-service',
+      ':trade-service,:device-service,:jiangyi-gateway',
       '-am',
       'package',
       'dependency:list',
@@ -135,7 +138,9 @@ function runMvnDepList() {
   );
   if (r.status !== 0) {
     console.error(r.stderr?.slice(-1200) || r.stdout?.slice(-1200));
-    throw new Error('mvn package dependency:list failed for :trade-service,:device-service');
+    throw new Error(
+      'mvn package dependency:list failed for :trade-service,:device-service,:jiangyi-gateway'
+    );
   }
   const chunks = [];
   for (const f of moduleLists) {
@@ -398,7 +403,8 @@ const WAIVED = new Set([
   // GHSA-j78m-9g88-c867 / CVE-2026-142242：JJWT JWE 无界解压内存耗尽（jjwt-impl）。
   // 2026-12-24 CI OSV 新命中，无修复版（≤0.13.0 全受影响）。
   // ① 不可利用依据 + 缓解已落码：本项目 JWT 只用 HMAC 签名 JWS（JwtService signWith/parseSignedClaims），
-  //    从不用 JWE/压缩；已升 jjwt 0.12.5→0.12.7 并在 parser 处 zip().clear() 禁用解压，
+  //    从不用 JWE/压缩；trade 与 jiangyi-gateway 均已升 jjwt 0.12.5→0.12.7 并在 parser 处
+  //    zip().clear() 禁用解压（M-09：网关此前漏扫+漏升，现已纳入本扫描面），
   //    带 zip 头的 token 在解压前即被拒。
   // ② 是否临时：是。待 JJWT 发布修复版后升版并删除本豁免（zip().clear() 保留无害）。
   // ③ 跟进：引入 JWE/压缩 token 前必须先确认修复版已升；JJWT 出修复版时升版撤豁免复验。

@@ -109,6 +109,17 @@ assert.equal(
   1,
   '能力探测未豁免'
 );
+// M-12：带参 get/resolve/uses 不是零参能力探测，必须计入（旧前缀过滤漏报）
+assert.equal(
+  gate.channelCalls('wx.getOrder(id); wx.resolveChannel(x); wx.usesGateway(y);', ['wx']).length,
+  3,
+  '带参 get/resolve/uses 被漏报'
+);
+assert.equal(
+  gate.channelCalls('wx.isConfigured(); wx.hasSession(); wx.usesMock();', ['wx']).length,
+  0,
+  '零参能力探测被误报'
+);
 assert.deepEqual(gate.selfCalls('self.a(); this.b();'), ['a', 'b'], 'self 调用解析错误');
 assert.deepEqual(
   gate.selfCalls(
