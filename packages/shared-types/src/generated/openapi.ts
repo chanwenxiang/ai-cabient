@@ -7296,6 +7296,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/consents/video-recording/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["withdraw_3"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/auth/wx-login": {
         parameters: {
             query?: never;
@@ -7705,7 +7721,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["withdraw_3"];
+        post: operations["withdraw_4"];
         delete?: never;
         options?: never;
         head?: never;
@@ -38867,6 +38883,26 @@ export interface operations {
             };
         };
     };
+    withdraw_3: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVideoConsentView"];
+                };
+            };
+        };
+    };
     wxLogin: {
         parameters: {
             query?: never;
@@ -39468,7 +39504,7 @@ export interface operations {
             };
         };
     };
-    withdraw_3: {
+    withdraw_4: {
         parameters: {
             query?: never;
             header?: never;

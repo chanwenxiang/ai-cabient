@@ -57,15 +57,51 @@ class MediaAssetUploadSecurityTest {
 
     @Test
     void upload_acceptsJpeg() throws Exception {
+        // 第19轮C面：魔数+解码校验后，3 字节伪 JPEG 不再入库，须用真实图片字节
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(
+                new java.awt.image.BufferedImage(4, 3, java.awt.image.BufferedImage.TYPE_INT_RGB),
+                "jpg", out);
         MockMultipartFile file = new MockMultipartFile(
-                "file", "ad.jpg", "image/jpeg", new byte[]{(byte) 0xFF, (byte) 0xD8, 0x00});
+                "file", "ad.jpg", "image/jpeg", out.toByteArray());
         when(minioVideoService.putObject(anyString(), any(byte[].class), eq("image/jpeg")))
                 .thenReturn(Optional.of("minio://bucket/ad/x.jpg"));
 
         var dto = service.upload(1L, file, "海报", 5, "IMAGE");
 
         assertEquals("IMAGE", dto.assetType());
+        assertEquals(4, dto.imageWidth());
         verify(assetRepository).insert(any(MediaAsset.class));
+    }
+
+    @Test
+    void upload_rejectsHtmlDisguisedAsPng() {
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "ad.png", "image/png",
+                "<html><script>alert(1)</script></html>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.upload(1L, file, "海报", 5, "IMAGE"));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(minioVideoService, never()).putObject(anyString(), any(byte[].class), anyString());
+    }
+
+    @Test
+    void upload_rejectsFakeMp4AndOversizedPngHeader() {
+        MockMultipartFile fakeVideo = new MockMultipartFile(
+                "file", "ad.mp4", "video/mp4",
+                "<html>not a video at all</html>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThrows(ResponseStatusException.class,
+                () -> service.upload(1L, fakeVideo, "视频", 5, "VIDEO"));
+
+        // PNG 头声明 20000x20000：解码前按像素上限拒收（解压炸弹）
+        byte[] png = new byte[32];
+        png[0] = (byte) 0x89; png[1] = 'P'; png[2] = 'N'; png[3] = 'G';
+        png[16] = 0x00; png[17] = 0x00; png[18] = 0x4E; png[19] = 0x20; // 20000
+        png[20] = 0x00; png[21] = 0x00; png[22] = 0x4E; png[23] = 0x20;
+        MockMultipartFile huge = new MockMultipartFile("file", "huge.png", "image/png", png);
+        assertThrows(ResponseStatusException.class,
+                () -> service.upload(1L, huge, "大图", 5, "IMAGE"));
+        verify(minioVideoService, never()).putObject(anyString(), any(byte[].class), anyString());
     }
 
     @Test

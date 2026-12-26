@@ -168,6 +168,89 @@ class ExternalChannelFileParserTest {
         assertNull(ExternalChannelFileParser.normalizePerson(null));
     }
 
+    // ── 第19轮C面：编码/分隔符漂移、引号语义、数量/单价边界 ─────────────────────
+
+    @Test
+    void csvUtf8BomAndSemicolonDelimiter() {
+        String csv = "商品名称;补货数量;单价\n冰红茶;3;3.50\n";
+        byte[] body = csv.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] bytes = new byte[body.length + 3];
+        bytes[0] = (byte) 0xEF; bytes[1] = (byte) 0xBB; bytes[2] = (byte) 0xBF;
+        System.arraycopy(body, 0, bytes, 3, body.length);
+        ExternalImportTemplate t = template("CSV_GBK", "FIRST", "DIRECT", "NAME", "MANUAL",
+                "{\"extName\":\"商品名称\",\"qty\":\"补货数量\",\"unitPrice\":\"单价\"}");
+        ExternalChannelFileParser.ParseResult r = parser.parse(bytes, "utf8.csv", t, "张三");
+        assertEquals(1, r.rows().size());
+        assertEquals("冰红茶", r.rows().get(0).extName());
+        assertEquals(350L, r.rows().get(0).unitPriceCents());
+    }
+
+    @Test
+    void csvUnterminatedQuoteRejectedAndMidCellQuoteLiteral() {
+        ExternalImportTemplate t = template("CSV_GBK", "FIRST", "DIRECT", "NAME", "MANUAL",
+                "{\"extName\":\"商品名称\",\"qty\":\"补货数量\"}");
+        String ok = "商品名称,补货数量\n12\"寸蛋糕,2\n矿泉水,5\n";
+        ExternalChannelFileParser.ParseResult r = parser.parse(
+                ok.getBytes(Charset.forName("GB18030")), "q.csv", t, "张三");
+        assertEquals(2, r.rows().size());
+        assertEquals("12\"寸蛋糕", r.rows().get(0).extName());
+
+        String bad = "商品名称,补货数量\n\"冰红茶,3\n矿泉水,5\n";
+        IllegalArgumentException e = org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> parser.parse(bad.getBytes(Charset.forName("GB18030")), "bad.csv", t, "张三"));
+        assertTrue(e.getMessage().contains("引号未闭合"));
+    }
+
+    @Test
+    void negativePriceDecimalQtyAndOverflowAreErrorRows() {
+        String csv = """
+                商品名称,补货数量,单价
+                冰红茶,3,-5.00
+                矿泉水,1.5,2
+                可乐,3000000000,3
+                雪碧,4,3
+                """;
+        ExternalImportTemplate t = template("CSV_GBK", "FIRST", "DIRECT", "NAME", "MANUAL",
+                "{\"extName\":\"商品名称\",\"qty\":\"补货数量\",\"unitPrice\":\"单价\"}");
+        ExternalChannelFileParser.ParseResult r = parser.parse(
+                csv.getBytes(Charset.forName("GB18030")), "dirty2.csv", t, "张三");
+        assertEquals(1, r.rows().size());
+        assertEquals("雪碧", r.rows().get(0).extName());
+        assertEquals(3, r.errors().size());
+        assertTrue(r.errors().stream().anyMatch(m -> m.contains("单价为负")));
+    }
+
+    @Test
+    void hiddenSheetSkipped() throws Exception {
+        byte[] bytes;
+        try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet visible = wb.createSheet("李进学");
+            Row h1 = visible.createRow(0);
+            h1.createCell(0).setCellValue("商品名称");
+            h1.createCell(1).setCellValue("补货数量");
+            Row d1 = visible.createRow(1);
+            d1.createCell(0).setCellValue("冰红茶");
+            d1.createCell(1).setCellValue(3);
+            Sheet hidden = wb.createSheet("底稿");
+            Row h2 = hidden.createRow(0);
+            h2.createCell(0).setCellValue("商品名称");
+            h2.createCell(1).setCellValue("补货数量");
+            Row d2 = hidden.createRow(1);
+            d2.createCell(0).setCellValue("矿泉水");
+            d2.createCell(1).setCellValue(99);
+            wb.setSheetHidden(1, true);
+            wb.write(out);
+            bytes = out.toByteArray();
+        }
+        ExternalImportTemplate t = template("XLSX", "ALL", "DIRECT", "NAME", "SHEET_NAME",
+                "{\"extName\":\"商品名称\",\"qty\":\"补货数量\"}");
+        ExternalChannelFileParser.ParseResult r = parser.parse(bytes, "hidden.xlsx", t, null);
+        assertEquals(1, r.rows().size());
+        assertEquals(3, r.rows().get(0).qty());
+        assertTrue(r.errors().stream().anyMatch(m -> m.contains("隐藏 sheet")));
+    }
+
     @Test
     void emptyParseRejected() {
         String csv = ",\n,\n";

@@ -43,6 +43,13 @@ public class AccountService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private NewcomerCooldownService newcomerCooldownService;
 
+    /**
+     * 第19轮A面：注销残留清理（反馈联系方式/通知偏好与日志/短信验证码行/客服消息 openid）。
+     * setter 可选注入同上口径；与注销同事务，清理失败则注销整体回滚，不留半匿名化账号。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     private final UserInfoMapper userInfoRepository;
     private final UserAccountMapper userAccountRepository;
     private final PayScoreService payScoreService;
@@ -191,10 +198,38 @@ public class AccountService {
                 .set(UserInfo::getPayscoreContractId, null)
                 .set(UserInfo::getAlipayAgreementId, null)
                 .set(UserInfo::getAlipayUserId, null)
+                .set(UserInfo::isMustChangePassword, false)
                 .set(UserInfo::getStatus, "DELETED"));
+
+        wipeResidualPersonalData(userId, user.getPhoneNumber(), user.getWxOpenId());
 
         userConsentLogService.recordAccountDelete(userId);
         log.warn("consumer account deleted (self-service) userId={} phone/anon wiped", userId);
+    }
+
+    /**
+     * 第19轮A面：注销后 user_info 之外的个人数据残留清理（与注销同事务）。
+     * 只清无保留义务的直连标识：反馈联系方式（正文/图片属服务记录保留）、通知偏好、
+     * 通知日志（本有 6 个月保留窗，注销即删）、已用/过期短信验证码行（明文手机号）、
+     * 客服消息 openid（正文保留供争议举证，openid 置匿名占位满足 NOT NULL）。
+     * 订单/钱包/发票/积分券账本属法定或账务留存，不在此动（见第19轮报告残留项）。
+     */
+    private void wipeResidualPersonalData(Long userId, String phoneNumber, String wxOpenId) {
+        if (jdbcTemplate == null) {
+            return;
+        }
+        jdbcTemplate.update(
+                "UPDATE user_feedback SET contact_info = NULL WHERE user_id = ?", userId);
+        jdbcTemplate.update("DELETE FROM user_notify_pref WHERE user_id = ?", userId);
+        jdbcTemplate.update("DELETE FROM notification_log WHERE user_id = ?", userId);
+        if (phoneNumber != null && !phoneNumber.isBlank()) {
+            jdbcTemplate.update("DELETE FROM sms_verification_code WHERE phone_number = ? "
+                    + "AND (used_at IS NOT NULL OR expires_at < NOW())", phoneNumber);
+        }
+        if (wxOpenId != null && !wxOpenId.isBlank()) {
+            jdbcTemplate.update(
+                    "UPDATE wechat_kf_message SET openid = 'ANONYMIZED' WHERE openid = ?", wxOpenId);
+        }
     }
 
     @Transactional
@@ -348,11 +383,9 @@ public class AccountService {
     }
 
     private static String maskPhone(String phone) {
+        // 第19轮A面：原实现对 <7 位短号原样返回，错误文案会把他人短号明文回给请求者；统一走 PhoneMask。
         String p = phone == null ? "" : phone.trim();
-        if (p.length() >= 7) {
-            return p.substring(0, 3) + "****" + p.substring(p.length() - 4);
-        }
-        return p.isEmpty() ? "其他" : p;
+        return p.isEmpty() ? "其他" : com.aicabinet.common.util.PhoneMask.mask(p);
     }
 
     @Transactional(readOnly = true)

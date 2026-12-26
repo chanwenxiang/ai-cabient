@@ -9,6 +9,7 @@ import com.aicabinet.trade.mapper.PromotionPlacementMapper;
 import com.aicabinet.trade.mapper.MediaAssetMapper;
 import com.aicabinet.trade.storage.MinioVideoService;
 import com.aicabinet.trade.util.ImageDimensionReader;
+import com.aicabinet.trade.util.ImageMetadataStripper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -112,6 +113,11 @@ public class MediaAssetService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "文件读取失败: " + e.getMessage());
         }
+        // 第19轮C面：此前只信客户端声明的 Content-Type/扩展名，HTML 改名 .png
+        // 即可入库并经公开预览路径分发（FileAttachmentService 早已魔数嗅探+解码
+        // fail-closed，本服务漏同族）。按真实文件头校验与声明一致；图片另设
+        // 像素上限防解压炸弹，JPEG/PNG 去 EXIF/GPS 后再入库。
+        bytes = validateMagicAndPrepare(type, contentType, bytes);
         String storageUri;
         try {
             storageUri = minioVideoService.putObject(objectKey, bytes, contentType)
@@ -123,7 +129,7 @@ public class MediaAssetService {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "文件上传失败: " + e.getMessage());
         }
         MediaAsset asset = new MediaAsset();
-        asset.setTitle(title == null || title.isBlank() ? file.getOriginalFilename() : title.trim());
+        asset.setTitle(safeTitle(title, file.getOriginalFilename()));
         asset.setAssetType(type);
         asset.setStorageUri(storageUri);
         asset.setDurationSeconds(resolveDurationSeconds(durationSeconds, type));
@@ -149,7 +155,7 @@ public class MediaAssetService {
 
     private MediaAssetDto doUpdate(Long operatorId, Long assetId, UpsertMediaAssetRequest request) {
         MediaAsset asset = requireAssetForUpdate(assetId);
-        asset.setTitle(request.title().trim());
+        asset.setTitle(safeTitle(request.title(), asset.getTitle()));
         asset.setDurationSeconds(Math.max(0, request.durationSeconds()));
         if (request.status() != null && !request.status().isBlank()) {
             // MA-084：status 落白名单——垃圾值静默从全部 ACTIVE 过滤面消失，超 16 字符 22001→500
@@ -306,6 +312,106 @@ public class MediaAssetService {
         }
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                 "不支持的文件类型，仅允许 jpg/png/webp/gif/mp4/webm");
+    }
+
+    /** 标题净化：去路径段与控制字符、封顶 200 字（与 FileAttachmentService.safeName 同口径），防超长落库 500 与日志/审计注入。 */
+    private static String safeTitle(String title, String fallback) {
+        String raw = title == null || title.isBlank() ? fallback : title;
+        if (raw == null || raw.isBlank()) {
+            return "未命名素材";
+        }
+        String name = raw.replace('\\', '/');
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        StringBuilder sb = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c >= 0x20 && c != 0x7F) {
+                sb.append(c);
+            }
+        }
+        String cleaned = sb.toString().trim();
+        if (cleaned.isEmpty()) {
+            return "未命名素材";
+        }
+        return cleaned.substring(0, Math.min(cleaned.length(), 200));
+    }
+
+    private static byte[] validateMagicAndPrepare(String type, String contentType, byte[] bytes) {
+        if (IMAGE.equals(type)) {
+            String sniffed = sniffImageType(bytes);
+            if (sniffed == null || !sameImageType(sniffed, contentType)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "文件内容与声明的图片类型不一致，请上传真实图片文件");
+            }
+            int[] dim = ImageDimensionReader.read(bytes).orElseThrow(() ->
+                    new ResponseStatusException(HttpStatus.BAD_REQUEST, "图片尺寸无法识别，请上传真实图片文件"));
+            if (dim[0] > 8000 || dim[1] > 8000 || (long) dim[0] * dim[1] > 32_000_000L) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "图片尺寸 " + dim[0] + "x" + dim[1] + " 超出上限 8000px/32000000px");
+            }
+            if ("image/jpeg".equals(sniffed) || "image/jpg".equals(sniffed) || "image/png".equals(sniffed)) {
+                try {
+                    return ImageMetadataStripper.strip(bytes, sniffed);
+                } catch (RuntimeException e) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+                }
+            }
+            // GIF/WebP 保留原字节（动图帧不丢）；已过魔数+尺寸闸，分发带 nosniff
+            return bytes;
+        }
+        if (!sniffVideoType(contentType, bytes)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "文件内容与声明的视频类型不一致，请上传真实 mp4/webm 文件");
+        }
+        return bytes;
+    }
+
+    private static boolean sameImageType(String sniffed, String declared) {
+        if (sniffed.equals(declared)) {
+            return true;
+        }
+        return ("image/jpeg".equals(sniffed) || "image/jpg".equals(sniffed))
+                && ("image/jpeg".equals(declared) || "image/jpg".equals(declared));
+    }
+
+    private static String sniffImageType(byte[] b) {
+        if (b == null || b.length < 12) {
+            return null;
+        }
+        if ((b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') {
+            return "image/png";
+        }
+        if (b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8') {
+            return "image/gif";
+        }
+        if ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) {
+            return "image/jpeg";
+        }
+        if (b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
+                && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') {
+            return "image/webp";
+        }
+        return null;
+    }
+
+    private static boolean sniffVideoType(String contentType, byte[] b) {
+        if (b == null || b.length < 12) {
+            return false;
+        }
+        if ("video/webm".equals(contentType)) {
+            // EBML 头（WebM/Matroska 容器）
+            return (b[0] & 0xFF) == 0x1A && (b[1] & 0xFF) == 0x45
+                    && (b[2] & 0xFF) == 0xDF && (b[3] & 0xFF) == 0xA3;
+        }
+        // MP4：offset 4 起 ftyp box；QuickTime（qt 品牌）不是 mp4，拒收避免播放端不一致
+        if (!(b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p')) {
+            return false;
+        }
+        String brand = new String(b, 8, 4, java.nio.charset.StandardCharsets.US_ASCII);
+        return !"qt  ".equals(brand);
     }
 
     private static int resolveDurationSeconds(int durationSeconds, String type) {

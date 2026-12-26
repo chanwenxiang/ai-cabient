@@ -136,6 +136,9 @@ class UserConsentLogServiceTest {
 
     @Test
     void videoConsent_notRecorded_statusFalseWithCurrentVersion() {
+        when(consentLogMapper.findByUserTypeVersion(100L, UserConsentLog.TYPE_VIDEO_RECORDING_WITHDRAW,
+                UserConsentLogService.VIDEO_RECORDING_CONSENT_VERSION))
+                .thenReturn(Optional.empty());
         when(consentLogMapper.findByUserTypeVersion(100L, UserConsentLog.TYPE_VIDEO_RECORDING,
                 UserConsentLogService.VIDEO_RECORDING_CONSENT_VERSION))
                 .thenReturn(Optional.empty());
@@ -152,6 +155,9 @@ class UserConsentLogServiceTest {
     void videoConsent_record_insertsAndReturnsConsentedAt() {
         UserConsentLog row = new UserConsentLog();
         row.setConsentedAt(Instant.parse("2026-12-24T01:00:00Z"));
+        when(consentLogMapper.findByUserTypeVersion(100L, UserConsentLog.TYPE_VIDEO_RECORDING_WITHDRAW,
+                UserConsentLogService.VIDEO_RECORDING_CONSENT_VERSION))
+                .thenReturn(Optional.empty());
         when(consentLogMapper.findByUserTypeVersion(100L, UserConsentLog.TYPE_VIDEO_RECORDING,
                 UserConsentLogService.VIDEO_RECORDING_CONSENT_VERSION))
                 .thenReturn(Optional.of(row));
