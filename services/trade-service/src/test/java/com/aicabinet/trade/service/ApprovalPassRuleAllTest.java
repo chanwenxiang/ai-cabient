@@ -151,6 +151,28 @@ class ApprovalPassRuleAllTest {
     }
 
     @Test
+    void passRuleAll_historicalSkippedTask_doesNotBlockAdvance() {
+        // 接缝审查：驳回重提/失效补发去重留下的 SKIPPED 历史行与本轮待办同节点，
+        // 会签完成判据若要求全部 APPROVED 将永久卡死。
+        ApprovalInstance instance = instance(10L);
+        stubPendingInstance(instance);
+        when(nodeRepository.findByDefIdOrderBySeqAsc(1L)).thenReturn(List.of(node(1, "ALL")));
+        ApprovalTask historical = task(1L, 11L);
+        historical.setStatus("SKIPPED");
+        ApprovalTask rejected = task(2L, 22L);
+        rejected.setStatus("REJECTED");
+        ApprovalTask mine = task(3L, 33L);
+        when(taskRepository.findByInstanceIdAndNodeSeq(10L, 1))
+                .thenReturn(List.of(historical, rejected, mine));
+        when(instanceRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.completeApproved(33L, "MERCHANT_WITHDRAW", "77", "ok");
+
+        assertEquals("APPROVED", mine.getStatus());
+        assertEquals("APPROVED", instance.getStatus(), "历史终态行不得阻断 ALL 会签推进");
+    }
+
+    @Test
     void passRuleAny_oneApproval_skipsOthersAndAdvances() {
         ApprovalInstance instance = instance(10L);
         stubPendingInstance(instance);

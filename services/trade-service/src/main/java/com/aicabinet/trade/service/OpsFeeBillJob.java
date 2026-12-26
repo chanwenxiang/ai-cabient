@@ -54,30 +54,37 @@ public class OpsFeeBillJob {
         //     租期校验由 MA-273 的 isContractEffectiveInMonth 把关，不会给未生效/到期合同出账）；
         //   - feebill.auto_generate.enabled：保留原名与默认 false，只管流量费月结出账
         //     （流量费已改日扣，月结出账属对账用途，刻意停用）。
-        boolean rentEnabled = systemConfigService.getBoolean("feebill.site_rent.auto_generate.enabled", true);
-        boolean dataEnabled = systemConfigService.getBoolean("feebill.auto_generate.enabled", false);
-        if (!rentEnabled && !dataEnabled) {
-            taskService.finish(TASK_KEY, "SKIPPED",
-                    "租金/流量费月结出账开关均为 false（feebill.site_rent.auto_generate.enabled / "
-                            + "feebill.auto_generate.enabled）", taskStart);
-            return;
-        }
-        String month = monthResolver.resolve(null);
-        String summary = "账期 " + month + " 无新增";
+        // R19-B：开关读取与账期解析也在 try 内——此前任一抛错都不 finish，锁靠心跳续租
+        // 钉住（持锁线程已回池存活，心跳误判为长任务继续续租），任务台账无痕。
+        String month = null;
+        String summary = "运营费月结出账未执行";
         boolean failed = false;
+        boolean finished = false;
         try {
+            boolean rentEnabled = systemConfigService.getBoolean("feebill.site_rent.auto_generate.enabled", true);
+            boolean dataEnabled = systemConfigService.getBoolean("feebill.auto_generate.enabled", false);
+            if (!rentEnabled && !dataEnabled) {
+                finished = true;
+                taskService.finish(TASK_KEY, "SKIPPED",
+                        "租金/流量费月结出账开关均为 false（feebill.site_rent.auto_generate.enabled / "
+                                + "feebill.auto_generate.enabled）", taskStart);
+                return;
+            }
+            month = monthResolver.resolve(null);
+            summary = "账期 " + month + " 无新增";
             int rent = rentEnabled ? rentBillService.autoGenerate(month).size() : 0;
             int data = dataEnabled ? dataFeeBillService.autoGenerate(month).size() : 0;
             summary = "账期 " + month + " 租金账单 " + rent + " 条，流量费账单 " + data + " 条";
             log.info("ops fee bill job done: {}", summary);
         } catch (Exception e) {
             failed = true;
+            finished = true;
             log.error("ops fee bill job failed month={}", month, e);
             taskService.finish(TASK_KEY, "FAILED", e.getMessage(), taskStart);
             throw e;
         } finally {
-            if (!failed) {
-                taskService.finish(TASK_KEY, "SUCCESS", summary, taskStart);
+            if (!finished) {
+                taskService.finish(TASK_KEY, failed ? "FAILED" : "SUCCESS", summary, taskStart);
             }
         }
     }

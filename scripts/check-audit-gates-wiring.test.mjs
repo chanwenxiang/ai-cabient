@@ -401,6 +401,38 @@ function run({ gates, tests = [], sources = {}, files = [], registry }) {
     stale.problems.some((p) => p.includes('债务陈旧')),
     `已接线仍挂债务须红：${stale.problems.join('|')}`
   );
+  // 2026-12-26 销账批收紧：只提 basename（如 echo）不算接线，必须全相对路径
+  const basenameOnly = runWired({
+    registry: { ...base, fixtureMapUnwiredDebt: [], fixtureMapUnwiredDebtMax: 0 },
+    executableSources: 'echo verify-c.py'
+  });
+  assert(
+    basenameOnly.problems.some((p) => p.includes('fixtureMap 假覆盖')),
+    `basename 提及不得算接线：${basenameOnly.problems.join('|')}`
+  );
+  const wiredCleared = runWired({
+    registry: { ...base, fixtureMapUnwiredDebt: [], fixtureMapUnwiredDebtMax: 0 },
+    executableSources:
+      'node scripts/run-python-fixture.mjs scripts/devops/verify-c.py && node scripts/check-c.mjs'
+  });
+  assert(wiredCleared.problems.length === 0, `全路径接线+债务清零应绿：${wiredCleared.problems.join('|')}`);
+  // 删掉 max（拆棘轮）或 max 与债务不等 ⇒ 红
+  const noMax = runWired({
+    registry: { ...base, fixtureMapUnwiredDebt: [] },
+    executableSources: 'python scripts/devops/verify-c.py'
+  });
+  assert(
+    noMax.problems.some((p) => p.includes('棘轮缺失')),
+    `fixtureMapUnwiredDebtMax 缺失须红：${noMax.problems.join('|')}`
+  );
+  const looseMax = runWired({
+    registry: { ...base, fixtureMapUnwiredDebt: [], fixtureMapUnwiredDebtMax: 5 },
+    executableSources: 'python scripts/devops/verify-c.py'
+  });
+  assert(
+    looseMax.problems.some((p) => p.includes('债务棘轮')),
+    `max 松于债务（可加回）须红：${looseMax.problems.join('|')}`
+  );
 }
 
 // 21) 第18轮：YAML 注释里的 pnpm 引用不算接线（整行+行尾注释剥除，URL fragment 保留）
@@ -411,6 +443,24 @@ function run({ gates, tests = [], sources = {}, files = [], registry }) {
   assert(!stripped.includes('check:ghost'), `注释引用须剥除：${stripped}`);
   assert(stripped.includes('pnpm check:real'), '真实命令保留');
   assert(stripped.includes('#frag'), 'URL fragment 不得误删');
+}
+
+// 22) 2026-12-26 销账批：真实登记表债务清零，且每个 fixtureMap 目标都在
+//     package.json script 里以全相对路径被可执行引用（5 个 drift.py 在内）
+{
+  const registry = JSON.parse(
+    readFileSync(resolve(ROOT, 'scripts/gate-fixture-registry.json'), 'utf8')
+  );
+  assert(
+    (registry.fixtureMapUnwiredDebt || []).length === 0 &&
+      registry.fixtureMapUnwiredDebtMax === 0,
+    `fixtureMap 未接线债务应清零且 max 锁 0：${JSON.stringify(registry.fixtureMapUnwiredDebt)}`
+  );
+  const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8'));
+  const scriptBodies = Object.values(pkg.scripts || {}).join('\n');
+  for (const target of Object.values(registry.fixtureMap || {})) {
+    assert(scriptBodies.includes(target), `fixtureMap 目标未在 package.json 全路径接线：${target}`);
+  }
 }
 
 console.log(`${TAG} OK：${checks} 项断言全过`);

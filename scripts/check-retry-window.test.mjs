@@ -8,7 +8,7 @@ const ROOT = resolve(join(dirname(fileURLToPath(import.meta.url)), '..'));
 const gate = await import(pathToFileURL(join(ROOT, 'scripts', 'check-retry-window.mjs')).href);
 const base = {
   'services/trade-service/src/main/java/com/aicabinet/trade/service/RefundRetryScheduler.java':
-    'class R { private int exhaustOverdue() { String s = queryInitiatedRefundStatus(t); if ("UNKNOWN".equals(s)) continue; markRefundFailed(t, "x"); } }',
+    'class R { private int[] exhaustOverdue() { String s = queryInitiatedRefundStatus(t); if ("UNKNOWN".equals(s)) continue; markRefundFailed(t, "x"); } }',
   'services/trade-service/src/main/java/com/aicabinet/trade/service/SessionService.java':
     'class S { private void cancelPayScoreOrdersQuietly(ShoppingSession session) { findByOutOrderNo(session.getSessionId()); } }',
   'infra/xxl-job/seed_aicabinet_jobs.sql':
@@ -23,12 +23,23 @@ assert.deepEqual(gate.evaluate(read()), [], '基线应绿');
 const r1 = gate.evaluate(
   read({
     'services/trade-service/src/main/java/com/aicabinet/trade/service/RefundRetryScheduler.java':
-      'class R { private int exhaustOverdue() { markRefundFailed(t, "x"); } }'
+      'class R { private int[] exhaustOverdue() { markRefundFailed(t, "x"); } }'
   })
 );
 assert.ok(
   r1.some((e) => e.includes('R1')),
   'R1 未判红'
+);
+// R0 负向：签名结构漂移（如退回旧 int 返回签名）必须判「扫描面塌了」而非静默空跑
+const r0 = gate.evaluate(
+  read({
+    'services/trade-service/src/main/java/com/aicabinet/trade/service/RefundRetryScheduler.java':
+      'class R { private int legacyExhaustOverdue() { String s = queryInitiatedRefundStatus(t); markRefundFailed(t, "x"); } }'
+  })
+);
+assert.ok(
+  r0.some((e) => e.includes('R0')),
+  'R0 方法锚点缺失未判扫描面塌'
 );
 const r2 = gate.evaluate(
   read({
@@ -53,4 +64,4 @@ assert.ok(
   'R3 未判红'
 );
 
-console.log('[check-retry-window.test] OK：4 项断言全过（R1–R3 负向）');
+console.log('[check-retry-window.test] OK：5 项断言全过（R0–R3 负向）');

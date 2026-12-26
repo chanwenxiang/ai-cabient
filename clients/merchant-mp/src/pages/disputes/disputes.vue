@@ -421,6 +421,8 @@ const pendingTicketId = ref('');
 const pendingSessionId = ref('');
 const detailVisible = ref(false);
 const detail = ref<MerchantDisputeDetailView | null>(null);
+/** U-F11：详情请求序号——慢响应不得覆盖后打开的详情 */
+let detailSeq = 0;
 const detailAmountDiffNote = computed(() => merchantDisputeAmountDiffNote(detail.value));
 /**
  * 可播放的录像地址。
@@ -459,7 +461,7 @@ function evidenceSrc(img: { fileId?: number; url?: string }) {
   return (key && evidenceLocalSrc.value[key]) || '';
 }
 
-async function hydrateEvidenceLocal() {
+async function hydrateEvidenceLocal(seq = detailSeq) {
   const imgs = detail.value?.evidence || [];
   if (!imgs.length) {
     evidenceLocalSrc.value = {};
@@ -474,6 +476,7 @@ async function hydrateEvidenceLocal() {
       if (local) next[key] = local;
     })
   );
+  if (seq !== detailSeq) return;
   evidenceLocalSrc.value = next;
 }
 
@@ -736,6 +739,7 @@ function formatTime(t?: string) {
 
 async function onDetail(item: MerchantDisputeTicket | MerchantDisputeDetailView) {
   if (!item.ticketId) return;
+  const seq = ++detailSeq;
   let apiSlice: Parameters<typeof mergeDisputeDetailRow>[1] = null;
   try {
     const res = await merchantApi.disputeDetail(item.ticketId);
@@ -743,9 +747,11 @@ async function onDetail(item: MerchantDisputeTicket | MerchantDisputeDetailView)
   } catch {
     // 列表摘要兜底
   }
+  // U-F11：期间已打开另一条详情时，本次慢响应直接丢弃，不覆盖 detail/权限/录像判据
+  if (seq !== detailSeq) return;
   const row = mergeDisputeDetailRow(item, apiSlice);
   detail.value = row;
-  void hydrateEvidenceLocal();
+  void hydrateEvidenceLocal(seq);
   const perms = resolveDisputeDetailPermissions({
     status: row.status,
     canReplyFromApi: apiSlice?.canReply,

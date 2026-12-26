@@ -12,13 +12,13 @@
 #
 # 2026-12-24 批次B收口：49 处全量重校（原 44 处 + 19 处行号漂移销旧登新 + 7 处批次B新引入暂登记，净 44→49）。
 # 7 处新引入（非资金语义，已向用户报备，排期专项批量化）：
-# ApprovalTimeoutScheduler:132 / InventoryService:132 / OpsCatalogAdminService:243 /
+# ApprovalTimeoutScheduler:146 / InventoryService:132 / OpsCatalogAdminService:243 /
 # OpsExceptionScannerService:180 / PointsClawbackGuardService:62 / PriceSnapshotService:61 /
 # ReplenishmentService:2464
 # 2026-12-25 今日落码批次：14 处行号漂移重校（同上逐文件对照）；4 处新引入 N+1 已修代码不登记
 # （ApprovalWorkflowService escalateOverdueToSuperAdmins/pendingBizKeys/toTaskDtos 改 selectBatchIds 批量取实例；
 #  WarehouseStocktakeService stocktakeDiffAmountCents 改 selectBatchIds 批量取 SKU）。全量 49 条不变。
-services/trade-service/src/main/java/com/aicabinet/trade/service/ApprovalTimeoutScheduler.java:132
+services/trade-service/src/main/java/com/aicabinet/trade/service/ApprovalTimeoutScheduler.java:146
 services/trade-service/src/main/java/com/aicabinet/trade/service/CouponExpiryReminderScheduler.java:105
 services/trade-service/src/main/java/com/aicabinet/trade/service/DemoDataService.java:225
 services/trade-service/src/main/java/com/aicabinet/trade/service/DemoDataService.java:389
@@ -33,9 +33,9 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannel
 services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java:911
 services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryService.java:132
 services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiRestockService.java:127
-services/trade-service/src/main/java/com/aicabinet/trade/service/LineCommissionJob.java:100
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:381
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:554
+services/trade-service/src/main/java/com/aicabinet/trade/service/LineCommissionJob.java:104
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:385
+services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIncomeNotifyScheduler.java:558
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java:413
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java:538
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantIdService.java:53
@@ -56,7 +56,7 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.
 services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:989
 services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreOrderNotifyService.java:210
 services/trade-service/src/main/java/com/aicabinet/trade/service/PointsClawbackGuardService.java:62
-services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java:178
+services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java:200
 services/trade-service/src/main/java/com/aicabinet/trade/service/PriceSnapshotService.java:61
 services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:373
 services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:1247

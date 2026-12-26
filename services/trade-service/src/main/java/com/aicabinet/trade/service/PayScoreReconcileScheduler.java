@@ -23,7 +23,7 @@ public class PayScoreReconcileScheduler {
         this.taskService = taskService;
     }
 
-    @Scheduled(cron = "${aicabinet.payscore.reconcile-cron:0 */5 * * * *}", zone = "Asia/Shanghai")
+    @Scheduled(cron = "${aicabinet.payscore.reconcile-cron:0 */5 * * * *}", zone = "${aicabinet.schedule.zone:Asia/Shanghai}") 
     public void reconcile() {
         long start = System.nanoTime();
         if (!taskService.tryBegin(TASK_KEY, 300)) {

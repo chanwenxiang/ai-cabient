@@ -172,14 +172,17 @@ class NotificationDispatchOutboxDeadAlertTest {
         // V573：失败单不打标 ⇒ 下一轮重扫重试（至少一次）；成功单打标
         verify(outboxRepository, never()).markDeadAlerted(25L);
         verify(outboxRepository).markDeadAlerted(26L);
-        // 上报失败只是漏一条待办，不应把整个调度任务判 FAILED（否则看板又变成另一种假红）
-        verify(taskService).finish(eq(TASK_KEY), eq("SUCCESS"), anyString(), anyLong());
+        // R19-B：DEAD 扫报失败必须冒泡记 FAILED（否则死信漏报在任务看板恒绿无人知晓），
+        // 但仍继续处理其余行（行级隔离不变）。
+        ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
+        verify(taskService).finish(eq(TASK_KEY), eq("FAILED"), summary.capture(), anyLong());
+        assertTrue(summary.getValue().contains("DEAD 扫报失败 1 条"), "摘要实际=" + summary.getValue());
     }
 
-    /** V573：上报成功但 CAS 打标本身异常（DB 抖动）时，不应把已报出的条数回滚或让任务判 FAILED。 */
+    /** V573 + R19-B：打标异常已报出的条数如实计入摘要，同时失败计数冒泡使任务记 FAILED。 */
     @Test
-    @DisplayName("打标失败 ⇒ 仍记已报条数，任务保持 SUCCESS（下轮重报由 OPEN 卡去重）")
-    void markAlertedFailure_keepsTaskSuccessAndReportedCount() {
+    @DisplayName("打标失败 ⇒ 记已报条数且任务记 FAILED（下轮重报由 OPEN 卡去重）")
+    void markAlertedFailure_reportsFailedAndKeepsReportedCount() {
         when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
         when(outboxService.dispatchDue()).thenReturn(0);
         when(outboxRepository.findUnalertedDead())
@@ -191,14 +194,15 @@ class NotificationDispatchOutboxDeadAlertTest {
         verify(opsExceptionService).report(eq("NOTIFICATION_DEAD"), eq("HIGH"), any(),
                 eq("notification-outbox:25"), anyString(), anyString());
         ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
-        verify(taskService).finish(eq(TASK_KEY), eq("SUCCESS"), summary.capture(), anyLong());
+        verify(taskService).finish(eq(TASK_KEY), eq("FAILED"), summary.capture(), anyLong());
         assertTrue(summary.getValue().contains("DEAD 转运营待办 1 条"), "摘要实际=" + summary.getValue());
+        assertTrue(summary.getValue().contains("DEAD 扫报失败 1 条"), "摘要实际=" + summary.getValue());
     }
 
-    /** 扫描查询本身失败：任务仍按「无待办」成功收口，但不能静默——留 WARN 且不抛。 */
+    /** R19-B：扫描查询本身失败记 FAILED 并如实保留已发送条数，但不向外抛异常（不中断调度器）。 */
     @Test
-    @DisplayName("DEAD 扫描查询失败 ⇒ 不拖垮调度任务")
-    void sweepQueryFailure_doesNotFailTask() {
+    @DisplayName("DEAD 扫描查询失败 ⇒ 任务记 FAILED 且不向外抛")
+    void sweepQueryFailure_marksTaskFailedWithoutThrowing() {
         when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
         when(outboxService.dispatchDue()).thenReturn(3);
         when(outboxRepository.findUnalertedDead())
@@ -209,8 +213,9 @@ class NotificationDispatchOutboxDeadAlertTest {
         verify(opsExceptionService, never()).report(anyString(), anyString(), any(), anyString(),
                 anyString(), anyString());
         ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
-        verify(taskService).finish(eq(TASK_KEY), eq("SUCCESS"), summary.capture(), anyLong());
+        verify(taskService).finish(eq(TASK_KEY), eq("FAILED"), summary.capture(), anyLong());
         assertTrue(summary.getValue().contains("3 条"), "已发送条数仍要如实上报：" + summary.getValue());
+        assertTrue(summary.getValue().contains("DEAD 扫报失败"), "摘要实际=" + summary.getValue());
     }
 
     /** 多副本并发：两轮扫描都会命中同一行，去重交给 OpsExceptionService 的 OPEN 卡（本类只钉调用次数）。 */

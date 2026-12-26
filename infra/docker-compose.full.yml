@@ -148,7 +148,7 @@ services:
     stop_grace_period: 60s
     # R15-M1：宿主/Docker 重启后 Kafka 自动拉起（与 base 栈同口径）
     restart: unless-stopped
-    image: redpandadata/redpanda:v24.1.1
+    image: redpandadata/redpanda:v24.1.1@sha256:3387a7ac6b2307129032562bf957653de13373a2748f82de7ab588a39d50b88d # 钉 digest（同 docker-compose.yml 已验证值）
     # 审计 A2/P1-8：SASL/SCRAM 基线——配置文件挂载渲染（authentication_method 必须显式写在
     # 监听器上，--set kafka_api 数组写法会被 --kafka-addr 整段覆盖而静默丢失，2026-10-15 实证）。
     # REDPANDA_ADVERTISE=对内宣告地址（本栈恒为 redpanda）。
@@ -171,7 +171,7 @@ services:
   # ⇒ 起栈后用 `docker compose logs redpanda-init` 核对两行 create/exists 输出。
   redpanda-init:
     stop_grace_period: 30s
-    image: redpandadata/redpanda:v24.1.1
+    image: redpandadata/redpanda:v24.1.1@sha256:3387a7ac6b2307129032562bf957653de13373a2748f82de7ab588a39d50b88d # 钉 digest（同 docker-compose.yml 已验证值）
     entrypoint: ["/bin/bash", "-c"]
     command:
       - |
@@ -393,6 +393,31 @@ services:
       XXL_JOB_ACCESS_TOKEN: ${XXL_JOB_ACCESS_TOKEN:-dev-xxl-token}  # H48: 开发默认非空，与执行器一致
       XXL_JOB_EXECUTOR_APPNAME: ${XXL_JOB_EXECUTOR_APPNAME:-trade-service}
       XXL_JOB_EXECUTOR_PORT: ${XXL_JOB_EXECUTOR_PORT:-9999}
+      # 2026-12-26 审查补透传：以下键此前只在 docker-compose.apps.yml（生产链）透传，
+      # full 栈（测试服）恒取 application.yml 空/默认，.env 改了不生效（转账/实名/
+      # 收款账号加密/提现费在测试服无法按生产口径联调）。默认值与 apps.yml 逐字一致。
+      WECHAT_TRANSFER_ENABLED: ${WECHAT_TRANSFER_ENABLED:-false}
+      WECHAT_PAYOUT_MODE: ${WECHAT_PAYOUT_MODE:-CONFIRM}
+      WECHAT_PAYOUT_SCENE_ID: ${WECHAT_PAYOUT_SCENE_ID:-1005}
+      WECHAT_PAYOUT_REPORT_JOB: ${WECHAT_PAYOUT_REPORT_JOB:-商户经营者}
+      WECHAT_PAYOUT_REWARD_NOTE: ${WECHAT_PAYOUT_REWARD_NOTE:-平台结算款提现}
+      WECHAT_PAYOUT_RECV_PERCEPTION: ${WECHAT_PAYOUT_RECV_PERCEPTION:-}
+      WECHAT_PAYOUT_AUTH_NOTIFY_URL: ${WECHAT_PAYOUT_AUTH_NOTIFY_URL:-}
+      WECHAT_PAYOUT_TRANSFER_NOTIFY_URL: ${WECHAT_PAYOUT_TRANSFER_NOTIFY_URL:-}
+      AUTH_COOKIE_ENABLED: ${AUTH_COOKIE_ENABLED:-true}
+      DEVOPS_GRAFANA_EMBED_PATH: ${DEVOPS_GRAFANA_EMBED_PATH:-}
+      IDENTITY_VERIFY_BASE_URL: ${IDENTITY_VERIFY_BASE_URL:-}
+      IDENTITY_VERIFY_API_KEY: ${IDENTITY_VERIFY_API_KEY:-}
+      MERCHANT_WITHDRAW_FEE_CENTS: ${MERCHANT_WITHDRAW_FEE_CENTS:-50}
+      MERCHANT_WITHDRAW_FEE_BPS: ${MERCHANT_WITHDRAW_FEE_BPS:-60}
+      LINE_WITHDRAW_FEE_CENTS: ${LINE_WITHDRAW_FEE_CENTS:-50}
+      LINE_WITHDRAW_FEE_BPS: ${LINE_WITHDRAW_FEE_BPS:-50}
+      AICABINET_PAYOUT_ENCRYPTION_KEY: ${AICABINET_PAYOUT_ENCRYPTION_KEY:-}
+      AICABINET_SECURITY_MOCK_ENABLED: ${AICABINET_MOCK_ENABLED:-true}
+      RECON_MOCK_ENABLED: ${RECON_MOCK_ENABLED:-true}
+      INTERNAL_API_TRUSTED_PROXY_CIDRS: ${INTERNAL_API_TRUSTED_PROXY_CIDRS:-}
+      INTERNAL_API_ALLOWED_CIDRS: ${INTERNAL_API_ALLOWED_CIDRS:-}
+      INTERNAL_API_ALLOW_ANY_SOURCE: ${INTERNAL_API_ALLOW_ANY_SOURCE:-false}
       # 容器内 app 用户对 /app 无写权限，日志落到 /tmp
       XXL_JOB_EXECUTOR_LOG_PATH: ${XXL_JOB_EXECUTOR_LOG_PATH:-/tmp/xxl-job/jobhandler}
     volumes:
@@ -634,7 +659,7 @@ services:
     stop_grace_period: 30s
     # R15-M5：数据卷——uat 切栈 --force-recreate 不再丢指标历史（AU-189 同口径）
     restart: unless-stopped
-    image: prom/prometheus:v2.51.0
+    image: prom/prometheus:v2.51.0@sha256:5ccad477d0057e62a7cd1981ffcc43785ac10c5a35522dc207466ff7e7ec845f # 钉 digest（同 docker-compose.yml 已验证值）
     ports: ["127.0.0.1:9090:9090"]
     volumes:
       - "./monitoring/prometheus-full.yml:/etc/prometheus/prometheus.yml:ro"
@@ -651,7 +676,7 @@ services:
     stop_grace_period: 30s
     # R15-M5：数据卷——看板/账号设置 recreate 不再丢
     restart: unless-stopped
-    image: grafana/grafana:10.4.0
+    image: grafana/grafana:10.4.0@sha256:f9811e4e687ffecf1a43adb9b64096c50bc0d7a782f8608530f478b6542de7d5 # 钉 digest（同 docker-compose.yml 已验证值）
     ports: ["127.0.0.1:${GRAFANA_PORT:-13000}:3000"]
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}

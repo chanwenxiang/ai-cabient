@@ -289,4 +289,140 @@ class ScheduledTaskServiceTest {
         assertEquals("second", row.getLastMessage());
         assertEquals(ScheduledTaskService.RESULT_SUCCESS, row.getLastResult());
     }
+
+    /** R19-B：锁前启用、抢锁后被停用，本轮不得执行且必须释放刚抢到的锁。 */
+    @Test
+    void tryBegin_rechecksEnabledAfterLock() {
+        ScheduledTask enabled = new ScheduledTask();
+        enabled.setTaskKey("x");
+        enabled.setEnabled(true);
+        ScheduledTask disabled = new ScheduledTask();
+        disabled.setTaskKey("x");
+        disabled.setEnabled(false);
+        when(mapper.selectById("x")).thenReturn(enabled, disabled);
+        when(locks.tryLock("job:x", 600, 0)).thenReturn(true);
+
+        assertFalse(service(false).tryBegin("x", 600));
+        verify(locks).unlock("job:x");
+    }
+
+    /** 抢锁后复核查库抛错时必须立即解锁，不能等租约到期才恢复调度。 */
+    @Test
+    void tryBegin_unlocksWhenAfterLockRecheckFails() {
+        ScheduledTask enabled = new ScheduledTask();
+        enabled.setTaskKey("x");
+        enabled.setEnabled(true);
+        when(mapper.selectById("x"))
+                .thenReturn(enabled)
+                .thenThrow(new IllegalStateException("db unavailable"));
+        when(locks.tryLock("job:x", 600, 0)).thenReturn(true);
+
+        assertThrows(IllegalStateException.class, () -> service(false).tryBegin("x", 600));
+        verify(locks).unlock("job:x");
+    }
+
+    /** R19-B：长批处理中途被停用，ensureLeaseHeld 必须止住后续批次。 */
+    @Test
+    void ensureLeaseHeld_throwsWhenDisabledDuringRun() {
+        ScheduledTask enabled = new ScheduledTask();
+        enabled.setTaskKey("x");
+        enabled.setEnabled(true);
+        ScheduledTask disabled = new ScheduledTask();
+        disabled.setTaskKey("x");
+        disabled.setEnabled(false);
+        when(mapper.selectById("x")).thenReturn(enabled, enabled, disabled);
+        when(locks.tryLock("job:x", 600, 0)).thenReturn(true);
+        ScheduledTaskService svc = service(false);
+        assertTrue(svc.tryBegin("x", 600));
+        try {
+            assertThrows(IllegalStateException.class, () -> svc.ensureLeaseHeld("x"));
+        } finally {
+            svc.finish("x", "FAILED", "disabled during run", System.nanoTime());
+        }
+    }
+
+    /** R19-B：嵌套子任务 finish 后，外层任务的 ensureLeaseHeld 仍须有效。 */
+    @Test
+    void nestedTasks_restoreOuterCurrentTask() {
+        ScheduledTask row = new ScheduledTask();
+        row.setEnabled(true);
+        when(mapper.selectById(anyString())).thenReturn(row);
+        when(locks.tryLock(anyString(), eq(600L), eq(0L))).thenReturn(true);
+        ScheduledTaskService svc = service(false);
+        assertTrue(svc.tryBegin("outer", 600));
+        assertTrue(svc.tryBegin("inner", 600));
+        svc.finish("inner", "SUCCESS", "ok", System.nanoTime());
+        // 若当前任务被子任务清空，这里会静默放行（旧单值 ThreadLocal 的缺陷）。
+        svc.ensureLeaseHeld();
+        svc.finish("outer", "SUCCESS", "ok", System.nanoTime());
+    }
+
+    /** R19-B：旧代线程迟到 finish 不得解锁/覆盖正在跑的新一代。 */
+    @Test
+    void finish_fromNonHolderThread_doesNotUnlockOrRecord() throws Exception {
+        ScheduledTask row = new ScheduledTask();
+        row.setTaskKey("x");
+        row.setEnabled(true);
+        when(mapper.selectById("x")).thenReturn(row);
+        when(locks.tryLock("job:x", 600, 0)).thenReturn(true);
+        ScheduledTaskService svc = service(false);
+        java.util.concurrent.CountDownLatch began = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread holder = new Thread(() -> {
+            svc.tryBegin("x", 600);
+            began.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            svc.finish("x", "SUCCESS", "holder done", System.nanoTime());
+        }, "holder-generation");
+        holder.start();
+        began.await();
+        // 主线程模拟旧代迟到收尾：持锁标志是 holder 线程，必须整段忽略。
+        svc.finish("x", "SUCCESS", "stale generation", System.nanoTime());
+        verify(locks, never()).unlock("job:x");
+        verify(mapper, never()).save(any());
+        release.countDown();
+        holder.join();
+        verify(locks).unlock("job:x");
+    }
+
+    /**
+     * L-04：失锁标记按 generation 判代际，不按线程 id。旧代失锁后同一线程被池复用
+     * 跑新一代，新一代成功不得被旧代残留标记误判 FAILED；旧代迟到 finish 被忽略
+     * 并清理自己的标记，之后再跑一代仍为 SUCCESS。
+     */
+    @Test
+    void abortedMarker_doesNotFailNextGenerationOnReusedThread() {
+        ScheduledTask row = new ScheduledTask();
+        row.setTaskKey("x");
+        row.setEnabled(true);
+        when(mapper.selectById("x")).thenReturn(row);
+        when(mapper.findByIdForUpdate("x")).thenReturn(java.util.Optional.of(row));
+        when(locks.tryLock("job:x", 600, 0)).thenReturn(true);
+        ScheduledTaskService svc = service(false);
+
+        // 第一代：失锁被中断，finish 迟迟未到（标记残留）
+        assertTrue(svc.tryBegin("x", 600));
+        svc.stopLeaseAndInterrupt("x", Thread.currentThread().getId(), "LOST");
+        Thread.interrupted();
+
+        // 第二代复用同一线程：成功不得误判 FAILED
+        assertTrue(svc.tryBegin("x", 600));
+        svc.finish("x", "SUCCESS", "second generation ok", System.nanoTime());
+        assertEquals("SUCCESS", row.getLastResult());
+        assertEquals("second generation ok", row.getLastMessage());
+
+        // 第一代迟到 finish：旧代忽略，不覆盖第二代结果，并清理残留标记
+        svc.finish("x", "SUCCESS", "stale first generation", System.nanoTime());
+        assertEquals("second generation ok", row.getLastMessage());
+
+        // 第三代同线程再跑：仍 SUCCESS（标记已清/代际不等）
+        assertTrue(svc.tryBegin("x", 600));
+        svc.finish("x", "SUCCESS", "third generation ok", System.nanoTime());
+        assertEquals("SUCCESS", row.getLastResult());
+        assertEquals("third generation ok", row.getLastMessage());
+    }
 }

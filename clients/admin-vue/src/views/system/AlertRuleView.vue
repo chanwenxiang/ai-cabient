@@ -182,7 +182,9 @@
                 :placeholder="
                   isSecretKey(form.configKey)
                     ? '已配置时显示掩码 ******，保持不变即不修改；输入新值覆盖'
-                    : '请输入'
+                    : isPhoneKey(form.configKey)
+                      ? '已配置时显示脱敏号（如 138****1234），保持不变即不修改；改号请填完整手机号'
+                      : '请输入'
                 "
               />
             </el-form-item>
@@ -237,6 +239,7 @@ interface AlertChannelProbe {
 
 const BUILTIN_GROUPS: Record<string, string[]> = {
   设备离线与解锁: [
+    'device.offline.threshold_minutes',
     'device.offline.auto_sales_lock_minutes',
     'device.offline.manual_unlock_grace_minutes',
     'device.offline.auto_unlock_enabled',
@@ -270,7 +273,11 @@ const BUILTIN_GROUPS: Record<string, string[]> = {
     'ops.scan.recognition_stuck_minutes',
     'ops.scan.settlement_stuck_minutes'
   ],
-  自动处置: ['order.unpaid.auto_cancel_hours', 'recharge.pending.auto_cancel_minutes']
+  自动处置: [
+    'order.unpaid.auto_cancel_hours',
+    'order.unpaid.auto_blacklist',
+    'recharge.pending.auto_cancel_minutes'
+  ]
 };
 
 const CUSTOM_GROUP_PREFIX = '自定义';
@@ -278,6 +285,7 @@ const GROUP_META_KEY = ALERT_GROUP_META_KEY;
 
 /** 配置键 → 业务中文名（弹窗下拉展示用）。键名仍是唯一标识，故两者一并保留。 */
 const ALERT_KEY_LABELS: Record<string, string> = {
+  'device.offline.threshold_minutes': '离线判定阈值（无心跳时长）',
   'device.offline.auto_sales_lock_minutes': '离线自动锁售时长',
   'device.offline.manual_unlock_grace_minutes': '手动解锁宽限期',
   'device.offline.auto_unlock_enabled': '离线自动解锁',
@@ -289,6 +297,12 @@ const ALERT_KEY_LABELS: Record<string, string> = {
   'ops.alert.feishu_sign_secret': '飞书签名密钥',
   'ops.alert.dingtalk_webhook': '钉钉告警地址',
   'ops.alert.wecom_webhook': '企业微信告警地址',
+  'ops.alert.email.enabled': '邮件告警开关',
+  'ops.alert.email.smtp_host': '邮件告警 SMTP 服务器',
+  'ops.alert.email.smtp_port': '邮件告警 SMTP 端口',
+  'ops.alert.email.username': '邮件告警发件账号',
+  'ops.alert.email.password': '邮件告警发件密码',
+  'ops.alert.email.to': '邮件告警收件人',
   'ops.alert.webhook': '通用告警回调地址',
   'ops.alert.escalation_enabled': '告警升级链',
   'ops.alert.escalation_types': '触发升级的告警类型',
@@ -301,6 +315,7 @@ const ALERT_KEY_LABELS: Record<string, string> = {
   'ops.scan.recognition_stuck_minutes': '识别卡住阈值',
   'ops.scan.settlement_stuck_minutes': '结算卡住阈值',
   'order.unpaid.auto_cancel_hours': '未支付订单自动取消时长',
+  'order.unpaid.auto_blacklist': '未支付订单超时自动拉黑',
   'recharge.pending.auto_cancel_minutes': '充值待处理自动取消时长'
 };
 
@@ -440,9 +455,19 @@ function isAlertRelated(key: string): boolean {
   return isAlertOwnedConfigKey(key);
 }
 
-/** 密钥类键：签名密钥 / 密码 / Webhook（URL 内含 token）/ 手机号。 */
+/**
+ * 密钥类键：签名密钥 / 密码 / Webhook（URL 内含 token）。
+ * 手机号不是密钥（H-05）：后端只下发脱敏号（138****1234）且原样回传即不修改；
+ * 此前把 *_phone 当密钥回填 ******，后端不认该占位（phone 非 sensitive），
+ * 保存把字面量 ****** 覆盖落库，值班回落号码失效。
+ */
 function isSecretKey(key: string) {
-  return /secret|password|token|webhook|_phone$/.test(key);
+  return /secret|password|token|webhook/.test(key);
+}
+
+/** 含手机号的键：列表/编辑只见后端脱敏号，改号须填完整号码。 */
+function isPhoneKey(key: string) {
+  return /phone|mobile|oncall|roster/.test(key);
 }
 
 function displayValue(row: RuleRow) {

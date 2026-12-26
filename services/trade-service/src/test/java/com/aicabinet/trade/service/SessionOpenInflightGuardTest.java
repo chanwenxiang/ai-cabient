@@ -29,8 +29,11 @@ import static org.mockito.Mockito.when;
 class SessionOpenInflightGuardTest {
 
     private SessionOpenService build(ShoppingSessionMapper repo) {
-        return new SessionOpenService(repo, mock(UserValidationService.class), null, null, null,
-                null, null, null, null, null);
+        SessionOpenService svc = new SessionOpenService(repo, mock(UserValidationService.class),
+                null, null, null, null, null, null, null, null);
+        // L-13：停售闸强注入 + fail-closed，直构单测须显式注入 mock（默认不停售）。
+        svc.setGlobalSalesStopService(mock(GlobalSalesStopService.class));
+        return svc;
     }
 
     private ShoppingSession inflight(String deviceId, long minutesAgo) {

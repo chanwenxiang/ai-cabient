@@ -53,8 +53,13 @@
               <span class="cell-id">{{ displayBizNo(row.orderId) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="用户" width="100" class-name="col-text">
-            <template #default="{ row }">{{ row.userId ?? '无' }}</template>
+          <el-table-column label="用户" min-width="130" class-name="col-text">
+            <template #default="{ row }">
+              <div>{{ enrichedUserDisplay(row).primary }}</div>
+              <div v-if="enrichedUserDisplay(row).secondary" class="muted">
+                {{ enrichedUserDisplay(row).secondary }}
+              </div>
+            </template>
           </el-table-column>
           <el-table-column label="金额" width="120" align="center" class-name="col-money">
             <template #default="{ row }">{{ yuan(row.amountCents) }}</template>
@@ -149,6 +154,7 @@ import HelpTip from '@/components/HelpTip.vue';
 import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { yuanTextZero as yuan } from '@/utils/display';
+import { enrichedUserDisplay } from '@/utils/display-enrichment';
 import { REFUNDABLE_RECHARGE_STATUSES, canRefundRechargeStatus } from '@/utils/money-ui-contracts';
 import { useAuthStore } from '@/stores/auth';
 import type { PageResult } from '@aicabinet/shared-types';
@@ -181,10 +187,12 @@ const crud = useCrudTable<Record<string, unknown>>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '充值',
   exportPerm: 'ops:recharge:export',
-  headers: ['充值单', '用户', '金额', '渠道', '状态', '时间'],
+  headers: ['充值单', '用户', '用户手机', '用户ID', '金额', '渠道', '状态', '时间'],
   toRows: (rows) =>
     rows.map((row) => [
       row.orderId,
+      enrichedUserDisplay(row).primary,
+      row.userPhone || '',
       row.userId,
       centsToYuanDigits(Number(row.amountCents) || 0),
       displayLabel('pay_channel', String(row.channel || ''), '未知'),
@@ -232,7 +240,7 @@ async function refundRecharge(row: Record<string, unknown>) {
   const channelText = displayLabel('pay_channel', String(row.channel || ''), '未知渠道');
   try {
     const { value } = await ElMessageBox.prompt(
-      `充值单 ${displayBizNo(orderId)}｜用户 ${row.userId ?? '暂无'}｜${channelText}｜退款金额 ${amountText}（原路退回并按充值单核销）。请填写退款原因（可选）`,
+      `充值单 ${displayBizNo(orderId)}｜用户 ${enrichedUserDisplay(row).primary}${enrichedUserDisplay(row).secondary ? `（${enrichedUserDisplay(row).secondary}）` : ''}｜${channelText}｜退款金额 ${amountText}（原路退回并按充值单核销）。请填写退款原因（可选）`,
       `退款 ${amountText}`,
       {
         confirmButtonText: '确认退款',

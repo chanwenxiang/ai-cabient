@@ -1213,6 +1213,12 @@ export const consumerApi = {
       'POST',
       { agreed: true, version }
     ),
+  /** 撤回录像单独同意（POST 无 body；成功回包 consented=false，下次开门须重新同意）。 */
+  withdrawVideoRecordingConsent: () =>
+    request<{ consented: boolean; version: string; consentedAt?: string | null }>(
+      ConsumerEndpoints.videoRecordingConsentWithdraw,
+      'POST'
+    ),
   submitFeedback: (body: import('@aicabinet/shared-types').SubmitFeedbackRequest) =>
     request<import('@aicabinet/shared-types').UserFeedbackDto>(
       ConsumerEndpoints.feedback,

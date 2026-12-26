@@ -105,6 +105,29 @@ class ReplenishmentTimeoutSchedulerTest {
                 anyString(), contains("请核对库存"));
     }
 
+    /** 单条多步收口必须进入事务模板，关会话失败时由模板回滚已取消状态供下轮重试。 */
+    @org.junit.jupiter.api.Test
+    void expire_runsSingleTaskInsideTransactionTemplate() {
+        ReplenishmentTask snapshot = staleSnapshot(10L);
+        when(taskRepository.findByStatusAndCheckInAtBefore(eq("IN_PROGRESS"), any(Instant.class), eq(100)))
+                .thenReturn(List.of(snapshot));
+        when(taskLineRepository.findByTaskIdOrderByLineIdAsc(10L)).thenReturn(List.of());
+        when(taskRepository.cancelIfStatus(eq(10L), eq("IN_PROGRESS"), anyString())).thenReturn(1);
+        org.springframework.transaction.support.TransactionTemplate tx =
+                org.mockito.Mockito.mock(org.springframework.transaction.support.TransactionTemplate.class);
+        when(tx.execute(any())).thenAnswer(invocation -> {
+            org.springframework.transaction.support.TransactionCallback<Boolean> callback =
+                    invocation.getArgument(0);
+            return callback.doInTransaction(null);
+        });
+        scheduler.setTransactionTemplate(tx);
+
+        scheduler.expireStaleCheckedInTasks();
+
+        verify(tx).execute(any());
+        verify(sessionService).closeRestockSessionsForTask(eq(10L), anyString());
+    }
+
     private static ReplenishmentTask staleSnapshot(Long taskId) {
         ReplenishmentTask task = new ReplenishmentTask();
         task.setTaskId(taskId);

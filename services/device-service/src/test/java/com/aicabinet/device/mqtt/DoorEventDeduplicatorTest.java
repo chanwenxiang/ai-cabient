@@ -188,4 +188,59 @@ class DoorEventDeduplicatorTest {
                 "他人仍在途的抢占不得被误删");
         deduplicator.releaseForward("S-STALE-2", "CLOSED", "seq:1", current);
     }
+
+    /** U-D6：Redis 故障期只落本地的 mark，Redis 恢复后 seen 仍须命中本地。 */
+    @Test
+    void seen_afterRedisRecovery_checksLocalMark() {
+        // 本地 mark 命中后 seen 不再查 Redis，hasKey stub 会触发 UnnecessaryStubbing。
+        when(redis.opsForValue()).thenReturn(valueOps);
+        doAnswer(inv -> {
+            throw new IllegalStateException("redis down");
+        }).when(valueOps).set(anyString(), eq("1"), any(Duration.class));
+
+        DoorEventDeduplicator deduplicator = new DoorEventDeduplicator(redis);
+        deduplicator.mark("S-REC", "OPEN", "seq:1");
+        assertTrue(deduplicator.seen("S-REC", "OPEN", "seq:1"),
+                "Redis 已恢复但无键时，本地 mark 必须挡住重复转发");
+    }
+
+    /** U-D6：本地 in-flight 抢占在 Redis 恢复后仍挡第二份。 */
+    @Test
+    void tryClaimForward_localInflightBlocksAfterRedisRecovery() {
+        when(redis.opsForValue()).thenReturn(valueOps);
+        when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class)))
+                .thenThrow(new IllegalStateException("redis down"))
+                .thenReturn(true);
+
+        DoorEventDeduplicator deduplicator = new DoorEventDeduplicator(redis);
+        assertTrue(deduplicator.tryClaimForward("S-INF", "OPEN", "seq:1").isPresent());
+        assertTrue(deduplicator.tryClaimForward("S-INF", "OPEN", "seq:1").isEmpty(),
+                "故障期本地抢占未释放，恢复后不得放行第二份");
+    }
+
+    /** U-D6：并发 claimLocal 只有一个赢家。 */
+    @Test
+    void tryClaimForward_concurrentOnlyOneWins() throws Exception {
+        DoorEventDeduplicator deduplicator = new DoorEventDeduplicator();
+        int threads = 16;
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        var latch = new java.util.concurrent.CountDownLatch(1);
+        var wins = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            futures.add(pool.submit(() -> {
+                latch.await();
+                if (deduplicator.tryClaimForward("S-CONC", "OPEN", "seq:1").isPresent()) {
+                    wins.incrementAndGet();
+                }
+                return null;
+            }));
+        }
+        latch.countDown();
+        for (var f : futures) {
+            f.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        pool.shutdownNow();
+        assertEquals(1, wins.get());
+    }
 }

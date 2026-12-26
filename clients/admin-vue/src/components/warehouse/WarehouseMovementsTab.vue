@@ -2,6 +2,11 @@
 import type { AdminDynamicRow } from '@/types/admin-dynamic-row';
 import { dictLabel } from '@aicabinet/shared-dict';
 import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
+import {
+  enrichedActorDisplay,
+  enrichedNameDisplay,
+  enrichedSkuDisplay
+} from '@/utils/display-enrichment';
 
 export type WarehouseMovementRow = AdminDynamicRow;
 
@@ -58,13 +63,44 @@ const emit = defineEmits<{
           }}</template>
         </el-table-column>
         <el-table-column
-          label="商品"
-          min-width="180"
+          label="仓库 / 库位"
+          min-width="160"
           class-name="col-text"
           label-class-name="col-text"
         >
           <template #default="{ row }">
-            {{ skuName(row.skuId) }}
+            <div>{{ enrichedNameDisplay(row.warehouseName, null, row.warehouseId).primary }}</div>
+            <div v-if="row.binCode || row.binName" class="muted">
+              {{ row.binName || row.binCode }}
+              <span v-if="row.binName && row.binCode && row.binName !== row.binCode">
+                （{{ row.binCode }}）
+              </span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="商品"
+          min-width="220"
+          class-name="col-text"
+          label-class-name="col-text"
+        >
+          <template #default="{ row }">
+            <div class="sku-cell">
+              <img
+                v-if="row.skuImageUrl"
+                :src="row.skuImageUrl"
+                :alt="enrichedSkuDisplay(row, skuName(row.skuId)).primary"
+                class="sku-thumb"
+                loading="lazy"
+              />
+              <div v-else class="sku-thumb sku-thumb--empty">无图</div>
+              <div>
+                <div>{{ enrichedSkuDisplay(row, skuName(row.skuId)).primary }}</div>
+                <div v-if="enrichedSkuDisplay(row, skuName(row.skuId)).secondary" class="muted">
+                  {{ enrichedSkuDisplay(row, skuName(row.skuId)).secondary }}
+                </div>
+              </div>
+            </div>
           </template>
         </el-table-column>
         <el-table-column
@@ -109,6 +145,22 @@ const emit = defineEmits<{
           <template #default="{ row }">{{ displayBizNo(row.refId, '无') }}</template>
         </el-table-column>
         <el-table-column
+          label="操作人"
+          min-width="110"
+          class-name="col-text"
+          label-class-name="col-text"
+        >
+          <template #default="{ row }">
+            <div>{{ enrichedActorDisplay(row.operatorName, row.operatorId).primary }}</div>
+            <div
+              v-if="enrichedActorDisplay(row.operatorName, row.operatorId).secondary"
+              class="muted"
+            >
+              {{ enrichedActorDisplay(row.operatorName, row.operatorId).secondary }}
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column
           label="时间"
           min-width="170"
           align="center"
@@ -124,3 +176,29 @@ const emit = defineEmits<{
     </div>
   </div>
 </template>
+
+<style scoped>
+.sku-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sku-thumb {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--el-border-color-lighter);
+}
+.sku-thumb--empty {
+  display: grid;
+  place-items: center;
+  font-size: var(--admin-font-size-xs);
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-lighter);
+}
+.muted {
+  color: var(--el-text-color-secondary);
+}
+</style>

@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -150,6 +151,69 @@ class DeviceEventOutboxClientTest {
         assertEquals(15_000L, DeviceEventOutboxClient.backoffMs(1));
         assertEquals(30_000L, DeviceEventOutboxClient.backoffMs(2));
         assertEquals(900_000L, DeviceEventOutboxClient.backoffMs(20));
+    }
+
+    /** U-D1：门事件入本地持久队列（Redis 暂存），不进 trade outbox 表。 */
+    @Test
+    void enqueueDoorEventStagesLocally() {
+        client.enqueueDoorEvent("S1", "D1", com.aicabinet.common.enums.DoorState.OPEN, 123L);
+        verify(redis).execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(), anyString(), eq("DOOR_EVENT"), eq("DOOR_EVENT:S1:OPEN"),
+                eq("S1"), eq("D1"), anyString(), anyString(), anyString());
+        verify(trade, never()).enqueueDeviceEventOutbox(anyString(), anyString(),
+                anyString(), anyString(), anyString());
+    }
+
+    /** U-D1：暂存门事件 flush 时直接重投 trade door-event 并清理。 */
+    @Test
+    void flushDoorEventRedeliversToTrade() {
+        String bizKey = "DOOR_EVENT:S1:CLOSED";
+        when(zsetOps.rangeByScore(eq("jiangyi:outbox:staging:due"),
+                anyDouble(), anyDouble(), anyLong(), anyLong())).thenReturn(Set.of(bizKey));
+        Map<Object, Object> fields = new LinkedHashMap<>();
+        fields.put("eventType", "DOOR_EVENT");
+        fields.put("sessionId", "S1");
+        fields.put("deviceId", "D1");
+        fields.put("payloadJson",
+                "{\"sessionId\":\"S1\",\"deviceId\":\"D1\","
+                        + "\"doorState\":\"CLOSED\",\"occurredAtMs\":123}");
+        fields.put("attempts", "0");
+        fields.put("createdAt", String.valueOf(System.currentTimeMillis()));
+        fields.put("alerted", "false");
+        when(hashOps.entries(anyString())).thenReturn(fields);
+
+        client.flushStaging();
+
+        verify(trade).doorEvent(argThat(req -> "S1".equals(req.sessionId())
+                && "D1".equals(req.deviceId())
+                && req.doorState() == com.aicabinet.common.enums.DoorState.CLOSED));
+        verify(redis).delete(anyString());
+        verify(zsetOps).remove("jiangyi:outbox:staging:due", bizKey);
+    }
+
+    /** U-D2：recognize-timeout 暂存 flush 重投，成因透传。 */
+    @Test
+    void flushRecognizeTimeoutRedeliversToTrade() {
+        String bizKey = DeviceEventOutboxClient.recognizeTimeoutBizKey(
+                "S1", "DEVICE_ERROR_ORDER", "人工复核");
+        when(zsetOps.rangeByScore(eq("jiangyi:outbox:staging:due"),
+                anyDouble(), anyDouble(), anyLong(), anyLong())).thenReturn(Set.of(bizKey));
+        Map<Object, Object> fields = new LinkedHashMap<>();
+        fields.put("eventType", "RECOGNIZE_TIMEOUT");
+        fields.put("sessionId", "S1");
+        fields.put("deviceId", "D1");
+        fields.put("payloadJson",
+                "{\"sessionId\":\"S1\",\"deviceId\":\"D1\","
+                        + "\"cause\":\"DEVICE_ERROR_ORDER\",\"vendorDetail\":\"人工复核\"}");
+        fields.put("attempts", "0");
+        fields.put("createdAt", String.valueOf(System.currentTimeMillis()));
+        fields.put("alerted", "false");
+        when(hashOps.entries(anyString())).thenReturn(fields);
+
+        client.flushStaging();
+
+        verify(trade).recognizeTimeout("S1", "D1", "DEVICE_ERROR_ORDER", "人工复核");
+        verify(redis).delete(anyString());
     }
 
     private VisionRecognitionResultDto recognition(Instant occurredAt, int quantity) {

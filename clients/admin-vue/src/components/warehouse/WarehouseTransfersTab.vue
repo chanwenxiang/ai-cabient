@@ -6,6 +6,8 @@ export type WarehouseTransferRow = AdminDynamicRow;
 
 type TransferLine = {
   skuId?: string;
+  /** 后端 WarehouseTransferLineEnriched 展示字段 */
+  skuName?: string;
   quantity?: number;
   batchNo?: string;
 };
@@ -30,7 +32,8 @@ const emit = defineEmits<{
 function linesSummary(lines: TransferLine[] | undefined, skuName: (skuId?: string) => string) {
   return (lines || [])
     .map(
-      (l) => `${skuName(l.skuId) || l.skuId}×${l.quantity}${l.batchNo ? '(' + l.batchNo + ')' : ''}`
+      (l) =>
+        `${l.skuName || skuName(l.skuId) || l.skuId}×${l.quantity}${l.batchNo ? '(' + l.batchNo + ')' : ''}`
     )
     .join(' · ');
 }
@@ -48,14 +51,19 @@ function linesSummary(lines: TransferLine[] | undefined, skuName: (skuId?: strin
             <span class="cell-id">{{ displayBizNo(row.transferNo) }}</span>
           </template>
         </el-table-column>
+        <!-- 仓名优先后端 enrichment（目录未加载/仓已停用时目录回落裸 ID） -->
         <el-table-column label="调出仓" min-width="120">
           <template #default="{ row }">{{
-            warehouseName(String(row.fromWarehouseId || '')) || row.fromWarehouseId
+            row.fromWarehouseName ||
+            warehouseName(String(row.fromWarehouseId || '')) ||
+            row.fromWarehouseId
           }}</template>
         </el-table-column>
         <el-table-column label="调入仓" min-width="120">
           <template #default="{ row }">{{
-            warehouseName(String(row.toWarehouseId || '')) || row.toWarehouseId
+            row.toWarehouseName ||
+            warehouseName(String(row.toWarehouseId || '')) ||
+            row.toWarehouseId
           }}</template>
         </el-table-column>
         <el-table-column
@@ -126,12 +134,12 @@ function linesSummary(lines: TransferLine[] | undefined, skuName: (skuId?: strin
               >发运</el-button
             >
             <el-button
-              v-if="row.status === 'SHIPPED'"
+              v-if="row.status === 'SHIPPED' || row.status === 'PARTIALLY_RECEIVED'"
               link
               type="success"
               :disabled="saving"
               @click="emit('receive', row)"
-              >收货</el-button
+              >{{ row.status === 'PARTIALLY_RECEIVED' ? '继续收货' : '收货' }}</el-button
             >
             <el-button
               v-if="row.status === 'DRAFT'"

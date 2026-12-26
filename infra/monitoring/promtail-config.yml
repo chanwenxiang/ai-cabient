@@ -50,12 +50,22 @@ scrape_configs:
       # 手机号/证件/token 一旦被业务代码打进日志就会原样进 Loki 并被 Grafana 查询面扩散。
       # 这里只做整段遮蔽（不保留前后缀，避免 replace 捕获组展开语义差异导致半遮蔽）。
       # 注意：本机 docker json-file 原始日志仍是明文，根治靠业务代码不打敏感字段。
+      # M-10：必须带词边界且先证件后手机号。无边界的 `1[3-9][0-9]{9}` 会命中
+      # 13 位毫秒时间戳/长业务单号的前 11 位（改写成 ***PHONE***+余尾，毁追踪信息），
+      # 18 位证件号也会先被手机号规则部分命中、残片再被证件规则匹配，脱敏不完整。
+      # Promtail 用 Go RE2，不支持 lookahead/lookbehind，故用 \b（ASCII 词边界）：
+      # 数字串内部无边界 ⇒ 长数字串不会被部分命中；JSON/等号/空格分隔的真手机号照常遮。
+      # 代价：紧贴字母的嵌入式号码（如 ORD13800138000）不遮——那是单号形态而非手机号字段。
       - replace:
-          expression: '1[3-9][0-9]{9}'
+          expression: '\b[1-9][0-9]{16}[0-9Xx]\b'
+          replace: '***ID***'
+      # +86 前缀单独一段：\b 在空格与 + 之间不成立，合并写法会残留一个 +
+      - replace:
+          expression: '\+86[- ]?1[3-9][0-9]{9}\b'
           replace: '***PHONE***'
       - replace:
-          expression: '[0-9]{17}[0-9Xx]'
-          replace: '***ID***'
+          expression: '\b(?:86[- ]?)?1[3-9][0-9]{9}\b'
+          replace: '***PHONE***'
       - replace:
           expression: '(?i)bearer [A-Za-z0-9._~+/=-]+'
           replace: 'Bearer ***'

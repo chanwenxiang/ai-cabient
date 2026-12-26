@@ -179,8 +179,10 @@ public final class ScheduleZones {
             // 刷新 last_run_at ⇒ 收编不会误报 OVERDUE），停跑必须有看护。
             Map.entry("auto-replenish-task", Duration.ofMinutes(70)),
             Map.entry("sms-delivery-probe", Duration.ofHours(2)),
-            // 2026-12-17：重启补跑器（每天 12:00 补扫 + 启动延迟一次），3 轮静默算停跑
-            Map.entry("restart-catchup", Duration.ofHours(4)),
+            // 2026-12-17：重启补跑器（每天 12:00 补扫 + 启动延迟一次）。
+            // R19-B：阈值原为 4 小时，与每日周期不匹配——每天 16:00 后必然误报 OVERDUE
+            // 并挂异常卡。按日任务标准取 26 小时（周期 + 2 小时宽限）。
+            Map.entry("restart-catchup", Duration.ofHours(26)),
             // 2026-12-24 落码自审 A3：周期 ×3~4（日任务 26h 标准）；
             // device-event-outbox-retry 为 Spring 常驻（15 秒 outbox，同 notification 先例）
             Map.entry("merchant-incident-alert-retry", Duration.ofMinutes(20)), // 5min ×4

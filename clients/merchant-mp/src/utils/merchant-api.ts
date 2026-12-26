@@ -509,16 +509,18 @@ function uploadMerchantAuthedFileOnce(
       // #endif
       timeout: 30_000,
       success(res) {
-        if (res.statusCode === 401) {
-          reject(new Error('UPLOAD_AUTH_EXPIRED'));
-          return;
-        }
         try {
           const body = JSON.parse(String(res.data || '{}')) as {
             code?: number;
             message?: string;
             data?: unknown;
           };
+          // R18 接缝：X-Error-Mode 包装后 HTTP 恒 200，真实状态在 body.code，
+          // 401 须还原成哨兵走静默刷新重试（与消费端同口径），否则变「上传失败 (200)」
+          if (res.statusCode === 401 || body?.code === 401) {
+            reject(new Error('UPLOAD_AUTH_EXPIRED'));
+            return;
+          }
           const attachment = parseFileAttachmentDto(body?.data);
           if (res.statusCode >= 200 && res.statusCode < 300 && body?.code === 0 && attachment) {
             resolve(attachment);
@@ -526,7 +528,10 @@ function uploadMerchantAuthedFileOnce(
           }
           reject(new Error(localizeApiMessage(body?.message, `上传失败 (${res.statusCode})`)));
         } catch {
-          reject(new Error('上传响应解析失败'));
+          // 非 JSON 的真 401 同样走刷新重试，不降级成解析失败
+          reject(
+            new Error(res.statusCode === 401 ? 'UPLOAD_AUTH_EXPIRED' : '上传响应解析失败')
+          );
         }
       },
       fail() {
@@ -1636,16 +1641,17 @@ function uploadJiangyiCapturePhotoOnce(barCode: string, filePath: string): Promi
       header,
       timeout: 30_000,
       success(res) {
-        if (res.statusCode === 401) {
-          reject(new Error('UPLOAD_AUTH_EXPIRED'));
-          return;
-        }
         try {
           const body = JSON.parse(String(res.data || '{}')) as {
             code?: number;
             message?: string;
             data?: unknown;
           };
+          // 同 uploadMerchantAuthedFileOnce：包装后 401 在 body.code，须还原哨兵
+          if (res.statusCode === 401 || body?.code === 401) {
+            reject(new Error('UPLOAD_AUTH_EXPIRED'));
+            return;
+          }
           if (
             res.statusCode >= 200 &&
             res.statusCode < 300 &&
@@ -1657,7 +1663,9 @@ function uploadJiangyiCapturePhotoOnce(barCode: string, filePath: string): Promi
           }
           reject(new Error(localizeApiMessage(body?.message, `上传失败 (${res.statusCode})`)));
         } catch {
-          reject(new Error('上传响应解析失败'));
+          reject(
+            new Error(res.statusCode === 401 ? 'UPLOAD_AUTH_EXPIRED' : '上传响应解析失败')
+          );
         }
       },
       fail() {

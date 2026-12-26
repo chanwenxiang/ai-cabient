@@ -57,6 +57,8 @@ class DisputeAutoWaiveSchedulerTest {
         // 配置缺省走 properties 兜底
         lenient().when(systemConfigService.getInt(anyString(), org.mockito.ArgumentMatchers.anyInt()))
                 .thenAnswer(inv -> inv.getArgument(1));
+        lenient().when(systemConfigService.getPositiveLimit(anyString(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenAnswer(inv -> inv.getArgument(1));
         // 🔴 @Mock 的 getBoolean 默认返回 **false**：总开关改成读 SystemConfig 后，
         //    不补这条兜底桩会让「env=true 应扫」的用例集体变红（且是静默不扫，不是断言报错）。
         lenient().when(systemConfigService.getBoolean(anyString(), anyBoolean()))
@@ -171,7 +173,7 @@ class DisputeAutoWaiveSchedulerTest {
         when(disputeRepository.findOpenTimeoutUnclaimedCreatedBefore(any(), eq(200)))
                 .thenReturn(List.of());
         // 后台把阈值改成 999999 小时 ⇒ 4 天前的单不再够格（证明读的是配置而非 properties）
-        when(systemConfigService.getInt(
+        when(systemConfigService.getPositiveLimit(
                 eq(SystemConfigService.DISPUTE_AUTO_WAIVE_HOURS), org.mockito.ArgumentMatchers.anyInt()))
                 .thenReturn(999999);
 
@@ -194,5 +196,23 @@ class DisputeAutoWaiveSchedulerTest {
         scheduler.autoWaive();
 
         verify(alertDispatcher, never()).send(anyString(), anyString(), anyString());
+    }
+
+    /** R19-B：逐单失败不阻断其余工单，但任务结果必须记 FAILED（此前恒 SUCCESS 假绿）。 */
+    @Test
+    void partialFailure_continuesBatchButFinishesFailed() {
+        enable();
+        stubSession("S-1", 100L);
+        stubSession("S-2", 200L);
+        when(disputeRepository.findOpenTimeoutUnclaimedCreatedBefore(any(), eq(200)))
+                .thenReturn(List.of(ticket("T-1", "S-1"), ticket("T-2", "S-2")));
+        when(disputeService.autoWaiveTicket("T-1")).thenThrow(new RuntimeException("boom"));
+        when(disputeService.autoWaiveTicket("T-2")).thenReturn(
+                new ResolveDisputeResultDto(null, "WAIVE", 0, 0, 0, "已免单，无需扣款"));
+
+        scheduler.autoWaive();
+
+        verify(disputeService).autoWaiveTicket("T-2");
+        verify(taskService).finish(eq("dispute-auto-waive"), eq("FAILED"), anyString(), anyLong());
     }
 }

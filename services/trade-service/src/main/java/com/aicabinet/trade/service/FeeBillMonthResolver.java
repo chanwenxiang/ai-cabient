@@ -49,6 +49,11 @@ public class FeeBillMonthResolver {
         return Math.min(properties.maxPageSize(), Math.max(1, s));
     }
 
+    /**
+     * 费用账单分页钳制：<b>1-based</b>（下限 1），供 site-rent-bills、
+     * device-data-fee-bills 与 device-rental/bills 三处历史例外端点用——与全仓主流 0-based 不同，
+     * 勿改下限或复用到新端点。例外清单见 PageResult 类注释。
+     */
     public int clampPage(Integer page) {
         return page == null || page < 1 ? 1 : page;
     }

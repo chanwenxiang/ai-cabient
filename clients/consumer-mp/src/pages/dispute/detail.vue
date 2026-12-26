@@ -433,10 +433,12 @@ const timeline = computed(() => {
         t.resolvedAt || (t as { closedAt?: string }).closedAt
           ? formatTime(t.resolvedAt || (t as { closedAt?: string }).closedAt)
           : '',
+      // 括号不可省：|| 优先级高于 ?:，无括号时后端下发的 consumerStatusLabel/
+      // consumerReviewDetail 会被吞成布尔条件，有标签但 billed 为 null 时显「最终扣款 —」
       detail: resolved
-        ? t.consumerStatusLabel || t.consumerReviewDetail || t.billedAmountCents != null
-          ? `最终扣款 ${fmtMoney(t.billedAmountCents)}`
-          : '审核已完成'
+        ? t.consumerStatusLabel ||
+          t.consumerReviewDetail ||
+          (t.billedAmountCents != null ? `最终扣款 ${fmtMoney(t.billedAmountCents)}` : '审核已完成')
         : '结案后可在订单详情查看退款到账',
       done: resolved,
       current: false,

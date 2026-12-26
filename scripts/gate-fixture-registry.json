@@ -1,5 +1,5 @@
 {
-  "note": "S8④ 门禁夹具棘轮（check-audit-gates-wiring 规则 6）：每个 check-*.mjs（非 .test.mjs）必须有可执行负向夹具——sibling .test.mjs / fixtureMap 登记的 devops 验证脚本 / 门禁自带 selfTest(（--self-test，源码自动识别）三者其一，否则必须入 exempt 豁免。exempt 是 2026-11-12 棘轮切线时的存量：只许减不许增（seedExempt 子集锁定 + maxExempt 双保险），已带夹具的条目会被判「陈旧」强制移出。admin-gates-negative 覆盖的是 admin 门禁族（非单门禁 1:1），其成员暂留 exempt。 couplingDebt 已于 2026-11-13 夹具批全数销清（9/9），字段的棘轮语义保留：新欠账只能销旧的、不许净增。",
+  "note": "S8④ 门禁夹具棘轮（check-audit-gates-wiring 规则 6）：每个 check-*.mjs（非 .test.mjs）必须有可执行负向夹具——sibling .test.mjs / fixtureMap 登记的 devops 验证脚本 / 门禁自带 selfTest(（--self-test，源码自动识别）三者其一，否则必须入 exempt 豁免。exempt 是 2026-11-12 棘轮切线时的存量：只许减不许增（seedExempt 子集锁定 + maxExempt 双保险），已带夹具的条目会被判「陈旧」强制移出。admin-gates-negative 覆盖的是 admin 门禁族（非单门禁 1:1），其成员暂留 exempt。 couplingDebt 已于 2026-11-13 夹具批全数销清（9/9），字段的棘轮语义保留：新欠账只能销旧的、不许净增。fixtureMapUnwiredDebt 已于 2026-12-26 清零：第18轮登记的 5 个 verify-*-drift.py 全部接进对应 check:*（夹具先行，经 scripts/run-python-fixture.mjs 执行，聚合链串行独占），max 锁 0，只减不增——新 fixtureMap 目标必须同批可执行接线。",
   "seedDate": "2026-11-12",
   "maxExempt": 46,
   "seedExempt": [
@@ -137,14 +137,8 @@
     "check-vue-style-src-inline.mjs",
     "check-wxss-no-color-mix.mjs"
   ],
-  "fixtureMapUnwiredDebt": [
-    "scripts/devops/verify-compose-stop-grace-drift.py",
-    "scripts/devops/verify-line-endings-drift.py",
-    "scripts/devops/verify-metric-names-drift.py",
-    "scripts/devops/verify-miniapp-privacy-drift.py",
-    "scripts/devops/verify-ops-alert-channels-drift.py"
-  ],
-  "fixtureMapUnwiredDebtMax": 5,
+  "fixtureMapUnwiredDebt": [],
+  "fixtureMapUnwiredDebtMax": 0,
   "couplingDebt": [],
   "couplingDebtMax": 0,
   "couplingDebtSeed": [

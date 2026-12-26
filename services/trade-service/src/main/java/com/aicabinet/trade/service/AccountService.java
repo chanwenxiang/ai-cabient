@@ -43,6 +43,13 @@ public class AccountService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private NewcomerCooldownService newcomerCooldownService;
 
+    /**
+     * 第19轮A面：注销残留清理（反馈联系方式/通知偏好与日志/短信验证码行/客服消息 openid）。
+     * setter 可选注入同上口径；与注销同事务，清理失败则注销整体回滚，不留半匿名化账号。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     private final UserInfoMapper userInfoRepository;
     private final UserAccountMapper userAccountRepository;
     private final PayScoreService payScoreService;
@@ -191,10 +198,38 @@ public class AccountService {
                 .set(UserInfo::getPayscoreContractId, null)
                 .set(UserInfo::getAlipayAgreementId, null)
                 .set(UserInfo::getAlipayUserId, null)
+                .set(UserInfo::isMustChangePassword, false)
                 .set(UserInfo::getStatus, "DELETED"));
+
+        wipeResidualPersonalData(userId, user.getPhoneNumber(), user.getWxOpenId());
 
         userConsentLogService.recordAccountDelete(userId);
         log.warn("consumer account deleted (self-service) userId={} phone/anon wiped", userId);
+    }
+
+    /**
+     * 第19轮A面：注销后 user_info 之外的个人数据残留清理（与注销同事务）。
+     * 只清无保留义务的直连标识：反馈联系方式（正文/图片属服务记录保留）、通知偏好、
+     * 通知日志（本有 6 个月保留窗，注销即删）、已用/过期短信验证码行（明文手机号）、
+     * 客服消息 openid（正文保留供争议举证，openid 置匿名占位满足 NOT NULL）。
+     * 订单/钱包/发票/积分券账本属法定或账务留存，不在此动（见第19轮报告残留项）。
+     */
+    private void wipeResidualPersonalData(Long userId, String phoneNumber, String wxOpenId) {
+        if (jdbcTemplate == null) {
+            return;
+        }
+        jdbcTemplate.update(
+                "UPDATE user_feedback SET contact_info = NULL WHERE user_id = ?", userId);
+        jdbcTemplate.update("DELETE FROM user_notify_pref WHERE user_id = ?", userId);
+        jdbcTemplate.update("DELETE FROM notification_log WHERE user_id = ?", userId);
+        if (phoneNumber != null && !phoneNumber.isBlank()) {
+            jdbcTemplate.update("DELETE FROM sms_verification_code WHERE phone_number = ? "
+                    + "AND (used_at IS NOT NULL OR expires_at < NOW())", phoneNumber);
+        }
+        if (wxOpenId != null && !wxOpenId.isBlank()) {
+            jdbcTemplate.update(
+                    "UPDATE wechat_kf_message SET openid = 'ANONYMIZED' WHERE openid = ?", wxOpenId);
+        }
     }
 
     @Transactional
@@ -348,11 +383,9 @@ public class AccountService {
     }
 
     private static String maskPhone(String phone) {
+        // 第19轮A面：原实现对 <7 位短号原样返回，错误文案会把他人短号明文回给请求者；统一走 PhoneMask。
         String p = phone == null ? "" : phone.trim();
-        if (p.length() >= 7) {
-            return p.substring(0, 3) + "****" + p.substring(p.length() - 4);
-        }
-        return p.isEmpty() ? "其他" : p;
+        return p.isEmpty() ? "其他" : com.aicabinet.common.util.PhoneMask.mask(p);
     }
 
     @Transactional(readOnly = true)
@@ -360,15 +393,33 @@ public class AccountService {
         return userInfoRepository.findById(userId).orElse(null);
     }
 
-    @Transactional
+    /**
+     * M-12：实名二要素是外部网络调用，不得在 {@code @Transactional} + 用户行锁/
+     * 分布式锁内等待（旧形态被登记为事务边界门禁豁免）。拆段：先只读判已实名、
+     * 事务外调渠道核验、最后短事务 + 锁内落库（{@link #applyVerifiedIdentity}）。
+     * 并发两请求都过核验时，落库段串行化且复核 verified，先落者胜、后到者不覆盖。
+     */
     public AccountDto verifyIdentity(Long userId, VerifyIdentityRequest request) {
         if (userId >= CabinetConstants.OPERATOR_USER_ID_START) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_REQUEST);
         }
-        return runWithUserAccountLock(userId, () -> doVerifyIdentity(userId, request));
+        AccountDto current = self.getAccount(userId);
+        if (current.verified()) {
+            return current;
+        }
+        var outcome = identityVerifyClient.verify(request.realName(), request.idCard());
+        return self.applyVerifiedIdentity(userId, request, outcome);
     }
 
-    private AccountDto doVerifyIdentity(Long userId, VerifyIdentityRequest request) {
+    /** 核验结果落库段：短事务 + 账户锁 + 行锁，复核已实名后才写。 */
+    @Transactional
+    public AccountDto applyVerifiedIdentity(Long userId, VerifyIdentityRequest request,
+                                            IdentityVerifyClient.VerifyOutcome outcome) {
+        return runWithUserAccountLock(userId, () -> doApplyVerifiedIdentity(userId, request, outcome));
+    }
+
+    private AccountDto doApplyVerifiedIdentity(Long userId, VerifyIdentityRequest request,
+                                               IdentityVerifyClient.VerifyOutcome outcome) {
         UserInfo user = requireUserForUpdate(userId);
         if (user.isVerified()) {
             return self.getAccount(userId);
@@ -378,7 +429,6 @@ public class AccountService {
         //   输入任意姓名即实名成功 ⇒ 可提现 ⇒ 🔴 资金出口失守。
         //   ⇒ mock 时只记姓名（便于调试），verified 保持 false。
         //   2026-10-20：idCardLast4 → 完整 idCard（权威库二要素前提）；X 归一大写。
-        var outcome = identityVerifyClient.verify(request.realName(), request.idCard());
         user.setName(request.realName().trim());
         if (outcome.trusted()) {
             user.setVerified(true);

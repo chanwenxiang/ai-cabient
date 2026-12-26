@@ -60,7 +60,7 @@
     </el-form>
 
     <div v-if="reportMeta.asOf" class="kpi-hint">
-      净额对账口径 · 数据时点 {{ reportMeta.asOf }}（运营销售汇总导出为实付口径，差额先按口径解释）
+      净额对账口径 · 数据时点 {{ formatDateTimeMinute(reportMeta.asOf) }}（运营销售汇总导出为实付口径，差额先按口径解释）
     </div>
     <div class="kpi-grid">
       <div
@@ -278,6 +278,7 @@ import { useDeviceOptions } from '@/composables/useDeviceOptions';
 import { useListCsv } from '@/composables/useListCsv';
 import { useNavAccess } from '@/composables/useNavAccess';
 import { csvFileName } from '@/utils/csv';
+import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 
 interface SalesRow {
   dimKey?: string;

@@ -47,7 +47,6 @@ public class DeviceReportController {
     private static final String OUTCOME_EMPTY_FORMS = "EMPTY_FORMS";
     private static final String OUTCOME_BLANK_ORDERNO = "BLANK_ORDERNO";
     private static final String OUTCOME_FORWARD_FAILED = "FORWARD_FAILED";
-    private static final long OPEN_REJECT_LOOKBACK_MS = 15_000L;
 
     private final TradeInternalClient tradeInternalClient;
     private final RecognitionNormalizer recognitionNormalizer;
@@ -56,6 +55,13 @@ public class DeviceReportController {
     private final DeviceEventOutboxClient outboxClient;
     /** 自动门磁刷新下行（可空：存量单测构造形态缺席时跳过，不改变回包语义）。 */
     private final DeviceWebSocketHandler deviceWebSocketHandler;
+    /**
+     * U-D8：识别原始报文入队/处置留档/失败入队均为出站 RPC，原同步跑在设备请求线程，
+     * trade 抖动时拖慢识别回包（固件超时重报）。改有界池异步：任务先入队再处理主链，
+     * 队列满 CallerRuns 回压到请求线程（不丢数据，宁慢不丢）。存量单测构造形态传
+     * 直接执行器保持同步确定性。
+     */
+    private final java.util.concurrent.Executor asyncExecutor;
 
     @org.springframework.beans.factory.annotation.Autowired
     public DeviceReportController(TradeInternalClient tradeInternalClient,
@@ -64,12 +70,46 @@ public class DeviceReportController {
                                   ObjectMapper objectMapper,
                                   DeviceEventOutboxClient outboxClient,
                                   DeviceWebSocketHandler deviceWebSocketHandler) {
+        this(tradeInternalClient, recognitionNormalizer, commandTracker, objectMapper,
+                outboxClient, deviceWebSocketHandler, defaultAsyncExecutor());
+    }
+
+    DeviceReportController(TradeInternalClient tradeInternalClient,
+                           RecognitionNormalizer recognitionNormalizer,
+                           CommandTracker commandTracker,
+                           ObjectMapper objectMapper,
+                           DeviceEventOutboxClient outboxClient,
+                           DeviceWebSocketHandler deviceWebSocketHandler,
+                           java.util.concurrent.Executor asyncExecutor) {
         this.tradeInternalClient = tradeInternalClient;
         this.recognitionNormalizer = recognitionNormalizer;
         this.commandTracker = commandTracker;
         this.objectMapper = objectMapper;
         this.outboxClient = outboxClient;
         this.deviceWebSocketHandler = deviceWebSocketHandler;
+        this.asyncExecutor = asyncExecutor;
+    }
+
+    private static java.util.concurrent.Executor defaultAsyncExecutor() {
+        return new java.util.concurrent.ThreadPoolExecutor(
+                2, 2, 60L, java.util.concurrent.TimeUnit.SECONDS,
+                new java.util.concurrent.ArrayBlockingQueue<>(512),
+                r -> {
+                    Thread t = new Thread(r, "jiangyi-recognition-async");
+                    t.setDaemon(true);
+                    return t;
+                },
+                new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
+    }
+
+    /** U-D8 异步提交口：拒绝（队列满）时回压同步执行，绝不丢留档/入队任务。 */
+    private void submitAsync(String what, Runnable task) {
+        try {
+            asyncExecutor.execute(task);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            log.warn("jiangyi async queue full, running inline what={}", what);
+            task.run();
+        }
     }
 
     DeviceReportController(TradeInternalClient tradeInternalClient,
@@ -78,7 +118,7 @@ public class DeviceReportController {
                            ObjectMapper objectMapper,
                            DeviceEventOutboxClient outboxClient) {
         this(tradeInternalClient, recognitionNormalizer, commandTracker, objectMapper,
-                outboxClient, null);
+                outboxClient, null, Runnable::run);
     }
 
     /** 存量单测构造形态：outbox 入队为 fire-and-forget，缺席时跳过（不改变回包语义）。 */
@@ -246,13 +286,62 @@ public class DeviceReportController {
     }
 
     private void forwardDoorOpen(String deviceId, String orderNo) {
+        forwardDoorEvent(deviceId, orderNo, DoorState.OPEN);
+    }
+
+    /**
+     * U-D1：门事件转发失败不再吞掉回 200 了事——4xx 为 trade 永久拒绝（已关门
+     * TOO_EARLY/会话终局等幂等场景）只记日志；5xx/网络失败入本地持久队列退避重投
+     * （{@link DeviceEventOutboxClient#enqueueDoorEvent}），设备回包仍 200 防重试风暴。
+     */
+    private void forwardDoorEvent(String deviceId, String orderNo, DoorState state) {
+        long occurredAtMs = System.currentTimeMillis();
         try {
             tradeInternalClient.doorEvent(new DoorEventRequest(
-                    orderNo, deviceId, DoorState.OPEN, System.currentTimeMillis()));
-            log.info("jiangyi door-event OPEN forwarded deviceId={} sessionId={}", deviceId, orderNo);
+                    orderNo, deviceId, state, occurredAtMs));
+            log.info("jiangyi door-event {} forwarded deviceId={} sessionId={}",
+                    state, deviceId, orderNo);
         } catch (Exception e) {
-            log.warn("jiangyi door-event forward rejected deviceId={} sessionId={} reason={}",
-                    deviceId, orderNo, e.getMessage());
+            if (isPermanentRejection(e)) {
+                log.warn("jiangyi door-event {} permanently rejected deviceId={} sessionId={} reason={}",
+                        state, deviceId, orderNo, e.getMessage());
+                return;
+            }
+            log.error("jiangyi door-event {} forward failed, enqueue retry deviceId={} sessionId={}",
+                    state, deviceId, orderNo, e);
+            if (outboxClient != null) {
+                outboxClient.enqueueDoorEvent(orderNo, deviceId, state, occurredAtMs);
+            }
+        }
+    }
+
+    private static boolean isPermanentRejection(Exception e) {
+        return e instanceof org.springframework.web.client.HttpStatusCodeException http
+                && http.getStatusCode().is4xxClientError();
+    }
+
+    /**
+     * U-D2：recognize-timeout 转发统一出口。直发异常（非 4xx 永久拒绝）入本地持久
+     * 队列重投，不再吞掉——否则争议单成因丢失、会话只靠 watchdog 兜底。
+     *
+     * @return trade 是否已受理（入队重投时 false，调用方日志口径不变）
+     */
+    private boolean recognizeTimeoutOrEnqueue(String sessionId, String deviceId,
+                                              String cause, String vendorDetail) {
+        try {
+            return tradeInternalClient.recognizeTimeout(sessionId, deviceId, cause, vendorDetail);
+        } catch (Exception e) {
+            if (isPermanentRejection(e)) {
+                log.warn("jiangyi recognize-timeout permanently rejected sessionId={} cause={} reason={}",
+                        sessionId, cause, e.getMessage());
+                return false;
+            }
+            log.error("jiangyi recognize-timeout forward failed, enqueue retry sessionId={} cause={}",
+                    sessionId, cause, e);
+            if (outboxClient != null) {
+                outboxClient.enqueueRecognizeTimeout(sessionId, deviceId, cause, vendorDetail);
+            }
+            return false;
         }
     }
 
@@ -341,13 +430,20 @@ public class DeviceReportController {
         // trade 定时投递落留档台账；finally 里的处置留档保留（带 outcome/items 对照）。
         // 入队 fire-and-forget 永不抛，不改变回包与结算时序。
         if (outboxClient != null) {
+            // U-D8：原文先序列化（请求线程内定格），入队 RPC 异步——任务在归一化前
+            // 已提交队列（入队先行），不拖慢识别回包；队列满回压同步不丢。
+            String rawJson;
             try {
-                outboxClient.enqueueRecognitionRaw(
-                        isBlank(sessionId) ? null : sessionId, deviceId,
-                        objectMapper.writeValueAsString(body));
+                rawJson = objectMapper.writeValueAsString(body);
             } catch (Exception e) {
-                log.warn("jiangyi recognition raw inbox persist failed deviceId={} orderNo={}",
+                rawJson = null;
+                log.warn("jiangyi recognition raw serialize failed deviceId={} orderNo={}",
                         deviceId, sessionId, e);
+            }
+            if (rawJson != null) {
+                String raw = rawJson;
+                submitAsync("recognition-raw", () -> outboxClient.enqueueRecognitionRaw(
+                        isBlank(sessionId) ? null : sessionId, deviceId, raw));
             }
         }
         String outcome = OUTCOME_FORWARD_FAILED;
@@ -374,7 +470,7 @@ public class DeviceReportController {
                         ? "trade 未返回复核态"
                         : "classesVersion=" + mappingStatus.classesVersion()
                                 + " verifiedVersion=" + mappingStatus.verifiedVersion();
-                boolean handled = tradeInternalClient.recognizeTimeout(sessionId, deviceId,
+                boolean handled = recognizeTimeoutOrEnqueue(sessionId, deviceId,
                         TradeInternalClient.CAUSE_MAPPING_UNVERIFIED, detail);
                 log.warn("jiangyi recognition {} deviceId={} sessionId={} detail={} handled={}",
                         outcome, deviceId, sessionId, detail, handled);
@@ -387,7 +483,7 @@ public class DeviceReportController {
                 // 映射未命中或 forms 缺失仍 fail-closed；只有设备明确回传空数组才代表 0 件。
                 boolean isMiss = body.forms() != null;
                 outcome = isMiss ? OUTCOME_MAPPING_MISS : OUTCOME_EMPTY_FORMS;
-                boolean handled = tradeInternalClient.recognizeTimeout(sessionId, deviceId,
+                boolean handled = recognizeTimeoutOrEnqueue(sessionId, deviceId,
                         isMiss ? TradeInternalClient.CAUSE_CLASS_MAPPING_MISS
                                : TradeInternalClient.CAUSE_EMPTY_FORMS,
                         isMiss ? describeForms(body.forms()) : null);
@@ -449,12 +545,17 @@ public class DeviceReportController {
                 // trade 不可达时 Redis 暂存补入队），赶在 300s watchdog 转 DISPUTED 前送达。
                 // 设备回包不变（仍 200），CLOSE watchdog 保留作最后兜底。
                 if (outboxClient != null) {
-                    outboxClient.enqueueRecognition(result);
+                    submitAsync("recognition-outbox", () -> outboxClient.enqueueRecognition(result));
                 }
             }
             return ok();
         } finally {
-            archiveRecognition(deviceId, body, items, outcome);
+            // U-D8：留档 RPC 异步（定格 items/outcome 快照），不拖慢设备回包；
+            // 队列满回压同步执行，留档不丢。
+            List<VisionRecognitionResultDto.Item> itemsSnapshot = items;
+            String outcomeSnapshot = outcome;
+            submitAsync("recognition-archive",
+                    () -> archiveRecognition(deviceId, body, itemsSnapshot, outcomeSnapshot));
         }
     }
 
@@ -543,12 +644,9 @@ public class DeviceReportController {
             log.warn("jiangyi order error with blank orderNo deviceId={} — nothing to notify", deviceId);
             return ok();
         }
-        try {
-            tradeInternalClient.recognizeTimeout(body.orderNo(), deviceId,
-                    TradeInternalClient.CAUSE_DEVICE_ERROR_ORDER, vendorText);
-        } catch (Exception e) {
-            log.error("jiangyi recognize-timeout notify failed orderNo={}", body.orderNo(), e);
-        }
+        // U-D2：转发失败入本地持久队列重投，不再吞掉回 200（成因/争议单不丢）
+        recognizeTimeoutOrEnqueue(body.orderNo(), deviceId,
+                TradeInternalClient.CAUSE_DEVICE_ERROR_ORDER, vendorText);
         return ok();
     }
 
@@ -590,10 +688,12 @@ public class DeviceReportController {
                                                    @RequestBody DoubleDoorRequest body) {
         String deviceId = device(request);
         String sessionId = body.orderNo();
+        // U-D9：空 orderNo 不再回退「最近任意 OPEN 会话」——同柜并发/迟到上报会把
+        // 无关会话误置失败。无严格匹配即只审计不发，靠 watchdog 兜底真会话。
         if (isBlank(sessionId)) {
-            sessionId = commandTracker.recentOpen(deviceId, OPEN_REJECT_LOOKBACK_MS)
-                    .map(CommandTracker.RecentOpen::sessionId)
-                    .orElse(null);
+            log.warn("jiangyi double-door busy with blank orderNo deviceId={} doorPosition={} — audit only",
+                    deviceId, body.doorPosition());
+            return ok();
         }
         log.warn("jiangyi double-door busy deviceId={} orderNo={} sessionId={} doorPosition={}",
                 deviceId, body.orderNo(), sessionId, body.doorPosition());
@@ -739,17 +839,10 @@ public class DeviceReportController {
 
     // ---------- 内部 ----------
 
-    /** 合成关门事件转发（模式一：识别/关门上报前统一推进 SHOPPING→RECOGNIZING）。 */
+    /** 合成关门事件转发（模式一：识别/关门上报前统一推进 SHOPPING→RECOGNIZING）。
+     * U-D1：失败入队重投见 {@link #forwardDoorEvent}；识别转发继续，由 edge-results 侧校验。 */
     private void forwardDoorClosed(String deviceId, String sessionId) {
-        try {
-            tradeInternalClient.doorEvent(new DoorEventRequest(
-                    sessionId, deviceId, DoorState.CLOSED, System.currentTimeMillis()));
-            log.info("jiangyi door-event CLOSED forwarded deviceId={} sessionId={}", deviceId, sessionId);
-        } catch (Exception e) {
-            // TOO_EARLY（已关门）等幂等场景也在异常流里——识别转发继续，由 edge-results 侧校验
-            log.warn("jiangyi door-event forward rejected deviceId={} sessionId={} reason={}",
-                    deviceId, sessionId, e.getMessage());
-        }
+        forwardDoorEvent(deviceId, sessionId, DoorState.CLOSED);
     }
 
     private static String device(HttpServletRequest request) {

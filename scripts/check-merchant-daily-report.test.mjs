@@ -170,7 +170,9 @@ assert(noFailureLog !== real.notifier, '注入⑬锚点 FAILED 日志找不到')
 inject({ notifier: noFailureLog }, '注入⑬失败无日志', 'FAILED 日志');
 
 // ⑭ 调度忽略失败人数 —— 渠道全失败也记 SUCCESS
-const fakeSuccess = real.scheduler.replace('failed ? "FAILED" : "SUCCESS"', '"SUCCESS"');
+// 第19轮起文件内有 3 处同形表达式（日结 PROCESS / 早报 REPORT_PROCESS / 补跑 REPORT_RETRY_PROCESS），
+// 必须 replaceAll 才能覆盖到 notifyYesterdayReport 方法体内的那一处，单 replace 只改首处会漏检假红。
+const fakeSuccess = real.scheduler.replaceAll('failed ? "FAILED" : "SUCCESS"', '"SUCCESS"');
 assert(fakeSuccess !== real.scheduler, '注入⑭锚点 outcome.failed() 找不到');
 inject({ scheduler: fakeSuccess }, '注入⑭失败假成功', 'FAILED/SUCCESS');
 

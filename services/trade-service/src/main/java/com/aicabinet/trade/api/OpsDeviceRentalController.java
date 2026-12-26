@@ -94,6 +94,7 @@ public class OpsDeviceRentalController {
 
     // ── 月租账单 ──────────────────────────────────────────────────────────
 
+    // 分页 1-based 历史例外（page 从 1 开始、默认 1）：例外清单见 PageResult 类注释，勿改 0-based
     @RequiresPermissions("ops:fund:list")
     @GetMapping("/bills")
     public ApiResponse<PageResult<DeviceRentalBill>> bills(@RequestParam(required = false) String billMonth,

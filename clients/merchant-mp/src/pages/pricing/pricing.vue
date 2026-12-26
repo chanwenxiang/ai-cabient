@@ -219,7 +219,7 @@ import {
   formatSkuNameWithSpec,
   formatMerchantPriceHistoryDetail
 } from '@aicabinet/shared-uni/format';
-import { hasPerm, merchantApi, isMerchantLoggedIn, softFallback } from '@/utils/merchant-api';
+import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import {
   marginLevel,
   marginLevelLabel,
@@ -253,9 +253,9 @@ const keyword = ref(rememberedFilter.keyword || '');
 const selectedKeys = ref<Record<string, boolean>>({});
 const batchPriceYuan = ref('');
 const batchSaving = ref(false);
-/** 第六轮路B：近7天销量（velocity 按柜拉取，key=deviceId::skuId）；无 analytics 权限/失败时为空，行内显示「销量—」 */
+/** 第六轮路B：近7天销量（velocity 按柜拉取，key=deviceId::skuId）；U-F4 成功柜集合外（无权限/失败/超20柜截断）显「未统计」不假 0 */
 const soldQty7dByKey = ref<Record<string, number>>({});
-const velocityLoaded = ref(false);
+const velocityLoadedDeviceIds = ref<Set<string>>(new Set());
 
 function persistFilterMemory() {
   writeFilterMemory(PRICING_FILTER_KEY, {
@@ -338,7 +338,9 @@ function money(cents?: number | null) {
 /** 行内洞察：成本(每支) · 现价毛利率(单件毛利) · 近7天销量。成本未录/销量未取到如实标注。 */
 function insightText(p: MerchantSkuPricing) {
   const sold = soldQty7dByKey.value[draftKey(p)];
-  const soldText = velocityLoaded.value ? `近7天卖 ${sold ?? 0} 件` : '近7天销量 —';
+  const soldText = velocityLoadedDeviceIds.value.has(p.deviceId)
+    ? `近7天卖 ${sold ?? 0} 件`
+    : '近7天销量 未统计';
   if (p.unitCostCents == null) return `成本未录 · ${soldText}`;
   const margin = unitMarginCents(p.effectivePriceCents, p.unitCostCents);
   return `成本 ${money(p.unitCostCents)} · 毛利率 ${marginRateText(p.effectivePriceCents, p.unitCostCents)}（单件 ${money(margin)}） · ${soldText}`;
@@ -468,26 +470,32 @@ async function runPricingLoad(seq: number) {
  * 无 merchant:analytics:view 时不发请求（避免 403 噪音，与柜详情同纪律）；失败软兜底不阻塞定价。
  */
 async function loadVelocity7d(list: MerchantSkuPricing[], seq: number) {
-  velocityLoaded.value = false;
+  velocityLoadedDeviceIds.value = new Set();
+  soldQty7dByKey.value = {};
   if (!hasPerm(me.value, 'merchant:analytics:view')) return;
   const deviceIds = [...new Set(list.map((p) => p.deviceId).filter(Boolean))].slice(0, 20);
   if (!deviceIds.length) return;
+  // U-F4：逐柜区分成败——失败柜不进成功集（显未统计），不再 softFallback 空数组装 0 销量
   const results = await Promise.all(
-    deviceIds.map((deviceId) =>
-      softFallback(
-        merchantApi.skuVelocity(deviceId),
-        [] as MerchantSkuVelocity[],
-        '近7天销量'
-      ).then((rows) => ({ deviceId, rows }))
-    )
+    deviceIds.map(async (deviceId) => {
+      try {
+        const rows = await merchantApi.skuVelocity(deviceId);
+        return { deviceId, rows: rows as MerchantSkuVelocity[] | null };
+      } catch {
+        return { deviceId, rows: null };
+      }
+    })
   );
   if (seq !== loadSeq) return;
   const next: Record<string, number> = {};
+  const loaded = new Set<string>();
   for (const { deviceId, rows } of results) {
-    for (const v of rows || []) next[`${deviceId}::${v.skuId}`] = v.soldQty7d ?? 0;
+    if (!rows) continue;
+    loaded.add(deviceId);
+    for (const v of rows) next[`${deviceId}::${v.skuId}`] = v.soldQty7d ?? 0;
   }
   soldQty7dByKey.value = next;
-  velocityLoaded.value = true;
+  velocityLoadedDeviceIds.value = loaded;
 }
 
 async function load(soft = false) {

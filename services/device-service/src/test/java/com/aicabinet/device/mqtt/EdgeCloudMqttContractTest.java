@@ -201,7 +201,8 @@ class EdgeCloudMqttContractTest {
 
         listener.messageArrived(MqttTopics.event(DEVICE_ID), mqtt(payload));
 
-        verify(commandTracker).recordAck(eq("cmd-contract-1"), eq(true), eq(DEVICE_ID));
+        verify(commandTracker).recordAck(eq("cmd-contract-1"), eq(true), eq(DEVICE_ID),
+                org.mockito.ArgumentMatchers.isNull());
     }
 
     // --------------------------------------------------------------- ALERT

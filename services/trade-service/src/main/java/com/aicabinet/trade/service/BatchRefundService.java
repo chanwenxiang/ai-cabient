@@ -107,7 +107,22 @@ public class BatchRefundService {
         }
         var existing = batchMapper.findByClientBatchId(validated.clientBatchId());
         if (existing.isPresent()) {
-            return toResult(existing.get());
+            BatchRefund hit = existing.get();
+            // 接缝审查：clientBatchId 全局唯一，命中必须校验归属参数——此前同号
+            // 不同柜/时段/责任方直接回放他人批次（跨柜信息泄露且本请求被静默吞）。
+            if (!validated.deviceId().equals(hit.getDeviceId())
+                    || !validated.from().equals(hit.getWindowFrom())
+                    || !validated.to().equals(hit.getWindowTo())
+                    || !validated.reason().equals(hit.getReason())
+                    || !java.util.Objects.equals(validated.responsibilityParty(),
+                            hit.getResponsibilityParty())
+                    || !java.util.Objects.equals(request.restoreInventory(),
+                            hit.getRestoreInventory())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "clientBatchId 已被其它批量退款请求占用，请更换后重新提交");
+            }
+            merchantScopeService.requireDeviceAccess(operatorId, hit.getDeviceId());
+            return toResult(hit);
         }
         List<Candidate> candidates = candidates(validated);
         if (candidates.isEmpty()) {
@@ -150,9 +165,12 @@ public class BatchRefundService {
             itemMapper.insert(item);
         }
         if (approvalRequired) {
+            // 带整批金额（分）发起：节点分级/日累计防拆批/单人自批上限均按此判定，
+            // 此前不传金额恒按最严节点且自批上限无从校验。
             approvalWorkflowService.startRequired(APPROVAL_BIZ_TYPE, batch.getBatchId(), operatorId,
                     "批量退款 " + batch.getBatchId() + " 柜 " + validated.deviceId()
-                            + " 共 " + candidates.size() + " 单 " + totalCents + " 分");
+                            + " 共 " + candidates.size() + " 单 " + totalCents + " 分",
+                    totalCents);
         }
         return toResult(batch);
     }
@@ -167,14 +185,39 @@ public class BatchRefundService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "批量退款待审批通过后才能执行");
             }
-            batch.setStatus("APPROVED");
+            // H-01：审批通过必须先 CAS 落库再认领执行。只改内存状态时库里仍是
+            // PENDING_APPROVAL，下方认领 CAS（APPROVED/PARTIAL_FAILED/FAILED）永不匹配，
+            // 需审批的批次将永久 409。
+            int approvedRows = batchMapper.update(null, Wrappers.<BatchRefund>lambdaUpdate()
+                    .eq(BatchRefund::getBatchId, batch.getBatchId())
+                    .eq(BatchRefund::getStatus, "PENDING_APPROVAL")
+                    .set(BatchRefund::getStatus, "APPROVED")
+                    .set(BatchRefund::getUpdatedAt, Instant.now()));
+            if (approvedRows == 1) {
+                batch.setStatus("APPROVED");
+            } else {
+                // 并发执行者可能已落 APPROVED 甚至认领 EXECUTING：重读后交认领 CAS 仲裁，
+                // 仍停在 PENDING_APPROVAL 说明状态被并发改走，按冲突返回而非误执行。
+                batch = requireBatch(batch.getBatchId());
+                if ("PENDING_APPROVAL".equals(batch.getStatus())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "批量退款审批状态已变化，请刷新后重试");
+                }
+            }
         }
         if ("COMPLETED".equals(batch.getStatus())) {
             return toResult(batch);
         }
+        // 接缝审查：EXECUTING 无租约回收时进程在逐单执行中途崩溃，批次永久
+        // 卡死不可重试（已成功单靠 SUCCESS 明细跳过、单笔幂等防双退，重跑安全）。
+        // 执行中逐单刷新 updatedAt 作心跳；超过租约未心跳的 EXECUTING 可被 CAS 接管。
+        Instant staleBefore = Instant.now().minus(Duration.ofMinutes(10));
         int claimed = batchMapper.update(null, Wrappers.<BatchRefund>lambdaUpdate()
                 .eq(BatchRefund::getBatchId, batch.getBatchId())
-                .in(BatchRefund::getStatus, List.of("APPROVED", "PARTIAL_FAILED", "FAILED"))
+                .and(w -> w.in(BatchRefund::getStatus,
+                                List.of("APPROVED", "PARTIAL_FAILED", "FAILED"))
+                        .or(stale -> stale.eq(BatchRefund::getStatus, "EXECUTING")
+                                .lt(BatchRefund::getUpdatedAt, staleBefore)))
                 .set(BatchRefund::getStatus, "EXECUTING")
                 .set(BatchRefund::getUpdatedAt, Instant.now()));
         if (claimed == 0) {
@@ -187,6 +230,11 @@ public class BatchRefundService {
                 continue;
             }
             executeItem(operatorId, batch, item);
+            // 执行心跳：长批逐单刷新租约，防被误判僵死接管双跑
+            batchMapper.update(null, Wrappers.<BatchRefund>lambdaUpdate()
+                    .eq(BatchRefund::getBatchId, batch.getBatchId())
+                    .eq(BatchRefund::getStatus, "EXECUTING")
+                    .set(BatchRefund::getUpdatedAt, Instant.now()));
         }
         List<BatchRefundItem> items = itemMapper.findByBatchId(batch.getBatchId());
         long refunded = items.stream().mapToLong(BatchRefundItem::getRefundedCents).sum();
@@ -198,7 +246,20 @@ public class BatchRefundService {
         batch.setStatus(failure == 0 ? "COMPLETED" : (success == 0 ? "FAILED" : "PARTIAL_FAILED"));
         batch.setExecutedAt(Instant.now());
         batch.setUpdatedAt(Instant.now());
-        batchMapper.updateById(batch);
+        // 终态 CAS：仅仍 EXECUTING 才落终态，防僵死接管后旧执行者覆盖新结果
+        int finished = batchMapper.update(null, Wrappers.<BatchRefund>lambdaUpdate()
+                .eq(BatchRefund::getBatchId, batch.getBatchId())
+                .eq(BatchRefund::getStatus, "EXECUTING")
+                .set(BatchRefund::getStatus, batch.getStatus())
+                .set(BatchRefund::getRefundedCents, batch.getRefundedCents())
+                .set(BatchRefund::getSuccessCount, batch.getSuccessCount())
+                .set(BatchRefund::getFailureCount, batch.getFailureCount())
+                .set(BatchRefund::getExecutedAt, batch.getExecutedAt())
+                .set(BatchRefund::getUpdatedAt, batch.getUpdatedAt()));
+        if (finished == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "批量退款执行权已转移，请刷新后查看最新状态");
+        }
         log.info("batch refund executed batch={} success={} failure={} refundedCents={}",
                 batch.getBatchId(), success, failure, refunded);
         return toResult(batch, items);

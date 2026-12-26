@@ -1,6 +1,10 @@
 import { computed, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { csvFileName, csvRowsToObjects, downloadCsv, parseCsv } from '@/utils/csv';
+import { csvFileName, csvRowsToObjects, decodeCsvBytes, downloadCsv, parseCsv } from '@/utils/csv';
+
+/** 第19轮C面：导入封顶——此前任意大小文件全量读入并逐行发请求，超大文件挂浏览器/打爆接口。 */
+const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
+const IMPORT_MAX_ROWS = 5000;
 
 /** 导出范围：用于在「只导当前页」时明确告知真实总量，避免静默截断（P2-3/P2-4）。 */
 export type CsvExportScope = {
@@ -85,8 +89,16 @@ export function useListCsv(opts: {
     }
     importing.value = true;
     try {
-      const text = await file.text();
+      if (file.size > IMPORT_MAX_BYTES) {
+        ElMessage.warning('CSV 文件不能超过 5MB，请拆分后导入');
+        return;
+      }
+      const text = decodeCsvBytes(await file.arrayBuffer());
       const objects = csvRowsToObjects(parseCsv(text));
+      if (objects.length > IMPORT_MAX_ROWS) {
+        ElMessage.warning(`CSV 数据行超过 ${IMPORT_MAX_ROWS} 行上限，请拆分后导入`);
+        return;
+      }
       if (!objects.length) {
         ElMessage.warning('CSV 无有效数据行');
         return;

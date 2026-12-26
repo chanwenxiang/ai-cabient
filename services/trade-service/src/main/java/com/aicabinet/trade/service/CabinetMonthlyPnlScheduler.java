@@ -27,7 +27,8 @@ public class CabinetMonthlyPnlScheduler {
         this.taskService = taskService;
     }
 
-    @Scheduled(cron = "0 30 2 * * ?", zone = "Asia/Shanghai")
+    // R19-B：zone 走统一占位（此前硬编码，改 aicabinet.schedule.zone 时本任务不跟随）
+    @Scheduled(cron = "0 30 2 * * *", zone = "${aicabinet.schedule.zone:Asia/Shanghai}")
     public void scan() {
         long start = System.nanoTime();
         if (!taskService.tryBegin(TASK_KEY, 1800)) {

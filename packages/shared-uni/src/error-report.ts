@@ -3,13 +3,13 @@ import { getRuntimeApi } from './runtime-api';
 /**
  * 前端异常可观测性：全局捕获 → 本地队列（上限/去重/采样）→ 批量上报。
  *
- * 🔴 后端接收端点【尚不存在】（2026-12-24 按文件名核查 services/：
- *    Telemetry / ErrorReport / ClientError / Frontend / Crash / sentry 均 0 命中）。
- *    因此默认不发网络请求：未配置 transport 时只入本地内存队列 + 原有 console 兜底，
- *    不臆造「已通」。后端落地后，各端设置环境变量 VITE_CLIENT_ERROR_REPORT_URL
- *    指向下述契约地址即可开启上报，前端无需改代码。
+ * 后端接收端点已落地（POST /api/client-errors，网关精确 location 已部署，
+ *    2026-12-26 测试服 GET 返回 405 证路由通）。仍默认不发网络请求：
+ *    未配置 transport 时只入本地内存队列 + 原有 console 兜底。各端设置
+ *    环境变量 VITE_CLIENT_ERROR_REPORT_URL 指向下述契约地址即可开启上报，
+ *    前端无需改代码；未配置的端不会上报，部署时须逐端确认。
  *
- * 上报契约（待后端实现，trade-service 建议）：
+ * 上报契约（trade-service 已实现）： 
  *   POST /api/client-errors        （小程序端为 {API_BASE_URL}/api/client-errors 全地址）
  *   Content-Type: application/json
  *   鉴权：无（异常可能发生在登录前；禁止带 token，见脱敏）。后端须做：

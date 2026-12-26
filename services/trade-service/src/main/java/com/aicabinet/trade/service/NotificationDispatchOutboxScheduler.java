@@ -42,21 +42,28 @@ public class NotificationDispatchOutboxScheduler {
             return;
         }
         boolean failed = false;
+        boolean finished = false;
         String summary = "通知重试队列无待办";
         try {
             int sent = outboxService.dispatchDue();
             summary = sent == 0 ? "通知重试队列无待办" : "通知重试队列发送 " + sent + " 条";
-            int deadReported = reportNewlyDead();
-            if (deadReported > 0) {
-                summary = summary + "；DEAD 转运营待办 " + deadReported + " 条";
+            int[] deadOutcome = reportNewlyDead();
+            if (deadOutcome[0] > 0) {
+                summary = summary + "；DEAD 转运营待办 " + deadOutcome[0] + " 条";
+            }
+            // R19-B：DEAD 扫报失败此前只打日志、任务恒 SUCCESS——死信无人知晓正是本扫报要防的。
+            if (deadOutcome[1] > 0) {
+                summary = summary + "；DEAD 扫报失败 " + deadOutcome[1] + " 条";
+                failed = true;
             }
         } catch (Exception e) {
             failed = true;
+            finished = true;
             taskService.finish(TASK_KEY, "FAILED", e.getMessage(), start);
             log.error("notification outbox retry failed", e);
         } finally {
-            if (!failed) {
-                taskService.finish(TASK_KEY, "SUCCESS", summary, start);
+            if (!finished) {
+                taskService.finish(TASK_KEY, failed ? "FAILED" : "SUCCESS", summary, start);
             }
         }
     }
@@ -73,18 +80,19 @@ public class NotificationDispatchOutboxScheduler {
      * 让催收/客服有人工入口。是否已提醒由持久化标记 {@code dead_alerted_at} 决定（V573）：
      * 上报成功才 CAS 打标，失败不打标 ⇒ 下一轮重试（至少一次）；原先的 15 分钟时间窗口在调度
      * 被阻塞或重启跨过窗口时会永久漏报。重复上报由 {@code OpsExceptionService} 按
-     * {@code type:dedupScope} 的 OPEN 卡去重；本方法自身异常只记日志，不影响调度任务的成败判定。
+     * {@code type:dedupScope} 的 OPEN 卡去重；R19-B 起扫报失败计数冒泡，任务记 FAILED。
      *
-     * @return 本次新报出的条数
+     * @return [本次新报出的条数, 失败条数]
      */
-    private int reportNewlyDead() {
+    private int[] reportNewlyDead() {
         int reported = 0;
+        int failures = 0;
         List<NotificationDispatchOutbox> dead;
         try {
             dead = outboxRepository.findUnalertedDead();
         } catch (Exception e) {
             log.warn("notification outbox DEAD sweep query failed", e);
-            return 0;
+            return new int[]{0, 1};
         }
         for (NotificationDispatchOutbox row : dead) {
             try {
@@ -112,14 +120,16 @@ public class NotificationDispatchOutboxScheduler {
                 try {
                     outboxRepository.markDeadAlerted(row.getId());
                 } catch (Exception markEx) {
+                    failures++;
                     log.warn("notification outbox DEAD mark alerted failed id={}", row.getId(), markEx);
                 }
                 reported++;
             } catch (Exception e) {
+                failures++;
                 log.warn("notification outbox DEAD report failed id={}", row.getId(), e);
             }
         }
-        return reported;
+        return new int[]{reported, failures};
     }
 
     private NotificationDispatchMessage readMessage(NotificationDispatchOutbox row) {

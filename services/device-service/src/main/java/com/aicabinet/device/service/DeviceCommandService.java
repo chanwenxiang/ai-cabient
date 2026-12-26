@@ -33,6 +33,7 @@ public class DeviceCommandService {
         // 同 session 只回首次 commandId，不再双发 OPEN_DOOR。无 sessionId 的
         // 调用保持旧口径（无幂等键可依）。
         boolean claimed = false;
+        boolean republish = false;
         if (sessionId != null && !sessionId.isBlank()) {
             DeviceCommandTracker.OpenDoorClaim claim =
                     commandTracker.claimOpenDoor(sessionId, deviceId, commandId);
@@ -40,28 +41,52 @@ public class DeviceCommandService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "open-door session already claimed by another device");
             }
-            if (!claim.claimed()) {
+            if (!claim.claimed() && claim.publishStarted()) {
                 return claim.commandId();
             }
+            // U-D11：既有 claim 未发布（首次 publish 抛错未封）→ 同 commandId 补发，
+            // 不再只回 commandId 让会话等 ACK 超时判死。
+            republish = !claim.claimed();
+            commandId = claim.commandId();
             claimed = true;
         }
-        try {
-            commandTracker.recordPublished(commandId, deviceId, sessionId);
-        } catch (RuntimeException e) {
-            // 登记失败=尚未发布：释放 claim 让重试真正下发
-            if (claimed) {
-                commandTracker.releaseOpenDoorClaim(sessionId, commandId);
+        if (republish) {
+            DeviceCommandTracker.CommandStatus existing = commandTracker.getStatus(commandId);
+            if (existing != null && !"PENDING".equals(existing.status())) {
+                // 已 ACK/失败/超时终态：不补发，回既有 commandId
+                return commandId;
             }
-            throw e;
+            if (existing == null) {
+                commandTracker.recordPublished(commandId, deviceId, sessionId);
+            }
+        } else {
+            try {
+                commandTracker.recordPublished(commandId, deviceId, sessionId);
+            } catch (RuntimeException e) {
+                // 登记失败=尚未发布：释放 claim 让重试真正下发
+                if (claimed) {
+                    commandTracker.releaseOpenDoorClaim(sessionId, commandId);
+                }
+                throw e;
+            }
+        }
+        if (claimed && !commandTracker.tryBeginOpenDoorPublish(sessionId, commandId)) {
+            // 并发重试已抢到发布权/已发布：回既有 commandId 不双发
+            return commandId;
         }
         try {
             mqttPublisher.publishOpenDoor(commandId, deviceId, sessionId, userId, operatorMode);
-        } finally {
-            // 发布已尝试即封 claim：publish 抛错也可能已达 broker，释放重试会双发；
-            // 真未达时 ACK 超时回调 openDoorFailed 收口（既有残留口径）。
+        } catch (RuntimeException e) {
+            // U-D11：发布抛错不封 PUBLISHED，解封回 CLAIMED 供重试同 commandId 补发。
+            // 残留：抛错也可能已达 broker，补发同 commandId 依赖设备按 commandId 去重；
+            // 真未达时补发救回会话，优于旧口径直接等 ACK 超时判死。
             if (claimed) {
-                commandTracker.markOpenDoorPublished(sessionId, commandId);
+                commandTracker.revertOpenDoorPublish(sessionId, commandId);
             }
+            throw e;
+        }
+        if (claimed) {
+            commandTracker.markOpenDoorPublished(sessionId, commandId);
         }
         return commandId;
     }

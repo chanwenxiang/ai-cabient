@@ -1664,7 +1664,10 @@ public class ReplenishmentService {
     /**
      * 第10轮批次3 下架治理落账：完成时复核封顶/责任方/去向，成本按批次实际成本
      * （未知=null），超严档单笔阈值 ¥200 或成本未知须经理审批（PULL_OFF 定义，
-     * ≤¥200 带金额小额自过）；扣柜后按去向退仓入账（携带成本）或写报损台账，
+     * ≤¥200 带金额小额自过）；日累计防拆行：同操作人上海业务日当日已提交下架
+     * （待批+已批/自过，驳回/作废不计）累计+本行 >¥200 同样走经理审批，判定在
+     * ApprovalWorkflowService 按 effectiveAmountCents 落（同任务多行逐行独立事务
+     * 发起，前行实例先提交、后行累计含前行）；扣柜后按去向退仓入账（携带成本）或写报损台账，
      * 库存不再无声消失。审批未过抛 409 整笔回滚、审批实例独立事务保留待批，
      * 批准后重新完成任务即可（行未 applied，不重复扣库存）。
      */
@@ -1700,7 +1703,7 @@ public class ReplenishmentService {
                     costCents);
             if (!approved) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "下架成本超阈值或未知，已发起经理审批，批准后重新完成任务：sku=" + line.getSkuId());
+                        "下架成本超阈值、成本未知或当日累计超¥200，已发起经理审批，批准后重新完成任务：sku=" + line.getSkuId());
             }
         } else if (needsApproval) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,

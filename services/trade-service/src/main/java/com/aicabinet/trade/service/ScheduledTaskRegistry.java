@@ -274,7 +274,8 @@ public class ScheduledTaskRegistry {
         // 重启补跑：补回 XXL 执行器未注册窗口内触发失败的一次性日/月任务（2026-12-17）。
         // 同样刻意不进 XxlJobManagedTasks——它是「检测/补回 XXL 漏跑」的兜底，托管会让它同生共死。
         // 用 ObjectProvider 打破与 RestartCatchupJob（本类反向依赖）的构造器循环。
-        register("restart-catchup", "重启漏跑补跑", "SYSTEM", V_5, 600,
+        // R19-B：描述原为「每 5 分钟」，实际是每日 12:00 补扫 + 启动延迟一次，运营台展示须与实跑一致。
+        register("restart-catchup", "重启漏跑补跑", "SYSTEM", ScheduleZones.desc("每日 12:00 + 启动补扫"), 600,
                 () -> restartCatchupJobProvider.getIfAvailable().runOnce());
         // 2026-12-24 落码自审 A3：13 个新调度器接线（12 个 XXL 托管 +
         // device-event-outbox-retry Spring 常驻）。key 必须写字面量（门禁静态解析）。

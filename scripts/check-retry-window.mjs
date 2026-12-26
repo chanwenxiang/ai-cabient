@@ -37,7 +37,8 @@ function methodBody(src, sig) {
 export function evaluate(read) {
   const errors = [];
   const sched = read(SCHED);
-  const body = methodBody(sched, 'private int exhaustOverdue()');
+  // 第19轮 exhaustOverdue 改返回 int[]（部分失败计数）：锚点同步对齐新签名，避免 R0 扫描面塌掉
+  const body = methodBody(sched, 'private int[] exhaustOverdue()');
   if (!body) errors.push('R0 找不到 exhaustOverdue——扫描面塌了');
   else {
     const q = body.indexOf('queryInitiatedRefundStatus(');

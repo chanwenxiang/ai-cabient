@@ -259,7 +259,14 @@ public class OpsCsvExportService {
     }
 
     private static byte[] bytes(StringBuilder sb) {
-        return sb.toString().getBytes(StandardCharsets.UTF_8);
+        // 第19轮C面：统一带 UTF-8 BOM——此前仅 movements 表头有 BOM，其余导出
+        // 中文内容（仓名/供应商/风控详情）在 Excel/WPS 按本地编码打开乱码，
+        // 与 OpsReportExportService / 前端 toCsv 口径不一致。
+        String text = sb.toString();
+        if (!text.startsWith("\uFEFF")) {
+            text = "\uFEFF" + text;
+        }
+        return text.getBytes(StandardCharsets.UTF_8);
     }
 
     private static String csv(String value) {

@@ -33,7 +33,9 @@ describe('csv helpers', () => {
     expect(escapeCsvCell('+1+1')).toBe("'+1+1");
     expect(escapeCsvCell('-1+1')).toBe("'-1+1");
     expect(escapeCsvCell('@SUM(A1)')).toBe("'@SUM(A1)");
-    expect(escapeCsvCell('\tHYPERLINK')).toBe("'\tHYPERLINK");
+    expect(escapeCsvCell('\t=HYPERLINK')).toBe("'\t=HYPERLINK");
+    // 第19轮C面：剥前导空白后非 =+-@ 的普通文本不加 '（与后端 CsvCells 同口径）
+    expect(escapeCsvCell('\tHYPERLINK')).toBe('\tHYPERLINK');
     // quotes still CSV-escaped after formula neutralize
     expect(escapeCsvCell('=cmd|"/c calc"!A0')).toBe('"\'=cmd|""/c calc""!A0"');
   });

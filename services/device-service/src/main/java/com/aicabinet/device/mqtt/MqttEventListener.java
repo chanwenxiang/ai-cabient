@@ -77,8 +77,16 @@ public class MqttEventListener implements MqttCallbackExtended {
     /** R20-10：所有出站 trade HTTP 只能在这条 executor 上跑，Paho 回调线程一律不碰网络。 */
     private final Executor forwardExecutor;
 
-    /** C11：手动 ACK 模式下记录各消息连续处理失败次数（key = topic#messageId，重投之间保留）。 */
-    private final ConcurrentHashMap<String, Integer> deliveryFailures = new ConcurrentHashMap<>();
+    /**
+     * C11：手动 ACK 模式下记录各消息连续处理失败次数（key = topic#messageId，重投之间保留）。
+     * U-D10：messageId 仅 16 位会回绕，且未重投消息的条目此前永不清理——残留计数会串到
+     * 后来同 id 的不同消息上提前触发 ACK 丢弃。条目带报文指纹+时刻：指纹不同或超 TTL
+     * 即重置计数，表超阈值机会式清过期条目。
+     */
+    private record DeliveryFailure(int count, long lastFailureAtMs, int bodyHash) {}
+
+    private static final long DELIVERY_FAILURE_TTL_MS = 10 * 60_000L;
+    private final ConcurrentHashMap<String, DeliveryFailure> deliveryFailures = new ConcurrentHashMap<>(); 
 
     private MqttClient client;
 
@@ -274,7 +282,19 @@ public class MqttEventListener implements MqttCallbackExtended {
      */
     private void onProcessingFailure(String topic, String body, MqttMessage message, Exception e) {
         String key = failureKey(topic, message);
-        int failures = deliveryFailures.merge(key, 1, Integer::sum);
+        long now = System.currentTimeMillis();
+        int bodyHash = body == null ? 0 : body.hashCode();
+        if (deliveryFailures.size() > 1024) {
+            deliveryFailures.entrySet().removeIf(
+                    en -> now - en.getValue().lastFailureAtMs() > DELIVERY_FAILURE_TTL_MS);
+        }
+        // U-D10：同 key 但报文指纹不同（messageId 回绕串账）或条目已过期 → 计数从 1 起
+        DeliveryFailure updated = deliveryFailures.compute(key, (k, prev) ->
+                (prev == null || prev.bodyHash() != bodyHash
+                        || now - prev.lastFailureAtMs() > DELIVERY_FAILURE_TTL_MS)
+                        ? new DeliveryFailure(1, now, bodyHash)
+                        : new DeliveryFailure(prev.count() + 1, now, bodyHash));
+        int failures = updated.count(); 
         if (failures >= MAX_DELIVERY_FAILURES) {
             deliveryFailures.remove(key);
             log.error("mqtt message processing failed {} times, ack-drop topic={} messageId={} body={}",
@@ -304,10 +324,19 @@ public class MqttEventListener implements MqttCallbackExtended {
             log.warn("device ACK dropped: unsafe commandId len={} topic={}", commandId.length(), topic);
             return;
         }
-        commandTracker.recordAck(commandId, node.path("success").asBoolean(false),
-                extractDeviceId(topic));
-        log.debug("device ACK commandId={} success={}",
-                commandId, node.path("success").asBoolean(false));
+        // U-D3：success 缺失/非布尔（字符串/数字/null）视为未知，不判失败——
+        // 此前 asBoolean(false) 把畸形 ACK 当设备拒绝置 FAILED 并通知 trade 杀会话。
+        // 未知 ACK 只告警丢弃，命令保持 PENDING 由 ACK 超时兜底裁定。
+        JsonNode successNode = node.get("success");
+        if (successNode == null || !successNode.isBoolean()) {
+            log.warn("device ACK dropped: success missing/non-boolean commandId={} topic={}",
+                    commandId, topic);
+            return;
+        }
+        boolean success = successNode.asBoolean();
+        String ackSessionId = textOrNull(node, "sessionId");
+        commandTracker.recordAck(commandId, success, extractDeviceId(topic), ackSessionId);
+        log.debug("device ACK commandId={} success={}", commandId, success);
     }
 
     /**

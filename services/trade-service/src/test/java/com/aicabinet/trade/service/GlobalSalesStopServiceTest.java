@@ -82,6 +82,16 @@ class GlobalSalesStopServiceTest {
                 any(), any(), any());
     }
 
+    /** L-13：停售闸未注入时启动断言必须抛错（fail-closed），注入后放行。 */
+    @Test
+    void unwiredSessionOpenService_failsClosedAtStartupAssertion() {
+        SessionOpenService open = new SessionOpenService(
+                null, null, null, null, null, null, null, null, null, null);
+        assertThrows(IllegalStateException.class, open::assertGlobalSalesStopWired);
+        open.setGlobalSalesStopService(service);
+        open.assertGlobalSalesStopWired();
+    }
+
     @Test
     void onDisabled_auditsWithoutDraft() {
         service.onStopDisabled(7L);

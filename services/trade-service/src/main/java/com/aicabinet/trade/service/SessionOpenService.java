@@ -57,18 +57,36 @@ public class SessionOpenService {
         this.priceSnapshotService = priceSnapshotService;
     }
 
-    /** 第五轮路A 全局停售闸：setter 注入免改构造器；生产由 Spring 注入。 */
+    /**
+     * 第五轮路A 全局停售闸（L-13 强注入）：setter 免改构造器（单测直构多），但
+     * {@code @Autowired} 必填 + 启动断言 + 调用期 fail-closed 三重兜底——此前
+     * {@code required=false} + null 跳过意味着 bean 缺失/扫描遗漏时停售闸静默失效
+     * （fail-open），平台刹车形同虚设。无循环依赖：GlobalSalesStopService 只依赖
+     * SystemConfig/Announcement/AdminAudit，均不回指本类（SystemConfigService 对
+     * GlobalSalesStopService 的回指是 @Lazy setter，不构成构造环）。
+     */
     private GlobalSalesStopService globalSalesStopService;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     void setGlobalSalesStopService(GlobalSalesStopService globalSalesStopService) {
         this.globalSalesStopService = globalSalesStopService;
     }
 
-    private void assertSalesAllowed() {
-        if (globalSalesStopService != null) {
-            globalSalesStopService.assertSalesAllowed();
+    @jakarta.annotation.PostConstruct
+    void assertGlobalSalesStopWired() {
+        if (globalSalesStopService == null) {
+            throw new IllegalStateException(
+                    "GlobalSalesStopService 未注入：全局停售闸缺失，拒绝启动（fail-closed）");
         }
+    }
+
+    private void assertSalesAllowed() {
+        if (globalSalesStopService == null) {
+            // 直构未注入（绕过 Spring）时同样 fail-closed，绝不静默放行开门。
+            throw new IllegalStateException(
+                    "GlobalSalesStopService 未注入：全局停售闸缺失，拒绝开门（fail-closed）");
+        }
+        globalSalesStopService.assertSalesAllowed();
     }
 
     public SessionOpenService(ShoppingSessionMapper repository,

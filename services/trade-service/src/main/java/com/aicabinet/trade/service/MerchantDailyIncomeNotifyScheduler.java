@@ -2,7 +2,6 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.domain.Merchant;
 import com.aicabinet.trade.domain.MerchantFeeLedger;
-import com.aicabinet.trade.domain.MerchantWalletAccount;
 import com.aicabinet.trade.domain.NotificationLog;
 import com.aicabinet.trade.domain.OrderRevenueSplit;
 import com.aicabinet.trade.domain.DeviceInfo;
@@ -138,6 +137,7 @@ public class MerchantDailyIncomeNotifyScheduler {
             return;
         }
         boolean failed = false;
+        boolean finished = false;
         String summary = "日结通知未执行";
         try {
             LocalDate yesterday = yesterdayOf();
@@ -149,16 +149,20 @@ public class MerchantDailyIncomeNotifyScheduler {
                         ? "；另有 " + outcome.feeChargeFailed() + " 商户日扣失败（当日未扣到费，"
                             + "通知里费用按实扣显示为 0，需运营台「按日期重跑日扣」补）"
                         : "");
+            // R19-B：日扣失败是资金未收口，任务记 FAILED（此前只进 summary、恒 SUCCESS，
+            // XXL 重试与失败告警都不触发，漏扣只能靠人看执行记录）。
+            failed = outcome.feeChargeFailed() > 0;
             // CB-086：钱包欠款账龄只读探针——结果进运营台「执行记录」，不改余额/提现/柜机状态。
             summary += walletArrearsSummary(LocalDate.now(ScheduleZones.ZONE));
             log.info("scheduled daily income notify completed: {}", summary);
         } catch (Exception e) {
             failed = true;
+            finished = true;
             taskService.finish(PROCESS, "FAILED", e.getMessage(), start);
             log.error("scheduled daily income notify failed", e);
         } finally {
-            if (!failed) {
-                taskService.finish(PROCESS, "SUCCESS", summary, start);
+            if (!finished) {
+                taskService.finish(PROCESS, failed ? "FAILED" : "SUCCESS", summary, start);
             }
         }
     }

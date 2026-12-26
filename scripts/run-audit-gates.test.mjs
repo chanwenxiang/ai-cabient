@@ -61,6 +61,13 @@ check(
   '--self-test 必须串行独占'
 );
 check(
+  classifyGate({
+    name: 'x',
+    cmd: 'node scripts/run-python-fixture.mjs scripts/devops/verify-foo-drift.py && node scripts/check-foo.mjs'
+  }) === 'serial',
+  'Python drift 夹具（真注入改工作树）必须串行独占，不得与并行门禁并发'
+);
+check(
   classifyGate({ name: 'x', cmd: 'node scripts/run-bash.mjs scripts/check-foo.sh --self-test' }) ===
     'serial',
   'run-bash 必须串行独占'

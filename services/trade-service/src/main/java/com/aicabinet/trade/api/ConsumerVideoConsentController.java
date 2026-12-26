@@ -52,6 +52,13 @@ public class ConsumerVideoConsentController {
         }
     }
 
+    // authz: self-service —— 只撤回登录态 userId 本人的录像同意，撤回后开门门禁判未同意。
+    @PostMapping("/withdraw")
+    public ApiResponse<VideoConsentView> withdraw(HttpServletRequest request) {
+        return ApiResponse.ok(view(consentLogService.withdrawVideoRecordingConsent(
+                requireUserId(request))));
+    }
+
     private Long requireUserId(HttpServletRequest request) {
         Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
         if (userId == null) {

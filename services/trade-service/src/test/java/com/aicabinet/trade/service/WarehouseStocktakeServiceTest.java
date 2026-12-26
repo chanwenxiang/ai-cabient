@@ -337,6 +337,12 @@ class WarehouseStocktakeServiceTest {
                 WarehouseStocktakeService.BIZ_STOCKTAKE_DIFF, "1", "驳回", false);
         verify(warehouseService, org.mockito.Mockito.never())
                 .adjustStocktake(org.mockito.ArgumentMatchers.any());
+        // L-07：审批授权对齐收件箱口径（warehouse:edit 或 approval:list），
+        // 不再用只读码 ops:warehouse:list 把关审批动作。
+        verify(permissionService, org.mockito.Mockito.times(2))
+                .requireAnyPermission(9L, "ops:warehouse:edit", "ops:approval:list");
+        verify(permissionService, org.mockito.Mockito.never())
+                .requirePermission(9L, "ops:warehouse:list");
     }
 
     /** 第二人过账 ⇒ 通过，并留下 approved_by / approved_at 痕迹。 */

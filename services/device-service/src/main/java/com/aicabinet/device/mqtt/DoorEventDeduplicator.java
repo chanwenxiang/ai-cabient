@@ -50,6 +50,11 @@ public class DoorEventDeduplicator {
             return false;
         }
         String key = dedupKey(sessionId, doorState, fingerprint);
+        // U-D6：本地 mark 双写兜底，Redis 故障期只落本地；恢复后只查 Redis 会漏掉
+        // 本地已转发记录 → 重复转发。本地命中（TTL 内）即已见，先查本地。
+        if (localSeen(key)) {
+            return true;
+        }
         if (redis != null) {
             try {
                 Boolean exists = redis.hasKey(key);
@@ -200,6 +205,11 @@ public class DoorEventDeduplicator {
         }
         String key = INFLIGHT_MARK + sessionId + ":" + doorState + ":"
                 + (fingerprint != null ? fingerprint : "");
+        // U-D6：Redis 故障期本地抢占的 in-flight，恢复后只查 Redis 会放行第二份。
+        // 先原子抢本地（镜像），抢不到即已有在途；Redis 抢占失败再归还本地镜像。
+        if (!claimLocal(key, token)) {
+            return java.util.Optional.empty();
+        }
         if (redis != null) {
             try {
                 Boolean claimed = redis.opsForValue().setIfAbsent(key, token, INFLIGHT_TTL);
@@ -207,9 +217,13 @@ public class DoorEventDeduplicator {
                     redisAvailable = true;
                     log.info("redis door-event inflight recovered");
                 }
-                return Boolean.TRUE.equals(claimed)
-                        ? java.util.Optional.of(new ForwardClaim(token))
-                        : java.util.Optional.empty();
+                if (!Boolean.TRUE.equals(claimed)) {
+                    if (inflightLocal.remove(key, token)) {
+                        inflightLocalAt.remove(key);
+                    }
+                    return java.util.Optional.empty();
+                }
+                return java.util.Optional.of(new ForwardClaim(token)); 
             } catch (Exception e) {
                 if (redisAvailable) {
                     redisAvailable = false;
@@ -217,7 +231,8 @@ public class DoorEventDeduplicator {
                 }
             }
         }
-        return claimLocal(key, token) ? java.util.Optional.of(new ForwardClaim(token)) : java.util.Optional.empty();
+        // 本地镜像已抢到（Redis 缺席/故障回退）：本地抢占即为凭据
+        return java.util.Optional.of(new ForwardClaim(token));
     }
 
     /** 转发结束（成功/失败/提交被拒）释放 in-flight 抢占；token 不匹配时不动别人的键。 */
@@ -239,7 +254,14 @@ public class DoorEventDeduplicator {
         }
     }
 
+    /** U-D6：检查+写入须原子——此前两线程可同时通过 prev 检查双双抢占成功。 */
     private boolean claimLocal(String key, String token) {
+        synchronized (inflightLocal) {
+            return claimLocalLocked(key, token);
+        }
+    }
+
+    private boolean claimLocalLocked(String key, String token) {
         long now = System.currentTimeMillis();
         Long prev = inflightLocalAt.get(key);
         if (prev != null && now - prev < INFLIGHT_TTL.toMillis()) {

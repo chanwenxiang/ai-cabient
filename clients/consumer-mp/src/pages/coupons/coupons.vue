@@ -104,8 +104,9 @@ const couponTabItems = computed(() => tabs.map((t) => ({ key: t.key, label: t.la
 function onCouponTab(key: string) {
   activeTab.value = key;
   // 筛选会话级记忆（2026-12-24 体验审查）：进详情/切页回来不重置
+  // U-F8：「全部」key 为空串，与「无记忆」同形无法恢复——存储时用 ALL 哨兵
   try {
-    uni.setStorageSync('consumer_coupons_tab', key);
+    uni.setStorageSync('consumer_coupons_tab', key || 'ALL');
   } catch {
     /* ignore */
   }
@@ -126,14 +127,17 @@ onLoad((opts) => {
   const tab = String(q.tab || '')
     .trim()
     .toUpperCase();
-  if (tab === 'UNUSED' || tab === 'USED' || tab === 'EXPIRED') {
+  if (tab === 'ALL') {
+    activeTab.value = '';
+  } else if (tab === 'UNUSED' || tab === 'USED' || tab === 'EXPIRED') {
     activeTab.value = tab;
   } else {
-    // 无深链参数时恢复上次筛选（深链优先）
+    // 无深链参数时恢复上次筛选（深链优先）；U-F8：ALL 哨兵 = 「全部」
     try {
       const saved = String(uni.getStorageSync('consumer_coupons_tab') || '');
-      if (saved === '' || saved === 'UNUSED' || saved === 'USED' || saved === 'EXPIRED') {
-        if (uni.getStorageSync('consumer_coupons_tab') !== '') activeTab.value = saved;
+      if (saved === 'ALL') activeTab.value = '';
+      else if (saved === 'UNUSED' || saved === 'USED' || saved === 'EXPIRED') {
+        activeTab.value = saved;
       }
     } catch {
       /* ignore */
@@ -164,9 +168,7 @@ onShow(async () => {
   uni.removeStorageSync('preferred_coupon_id');
   if (!(await ensureConsumerAuth())) {
     // A14：登录回跳带当前 tab，回来不丢筛选
-    const target = activeTab.value
-      ? `/pages/coupons/coupons?tab=${encodeURIComponent(activeTab.value)}`
-      : '/pages/coupons/coupons';
+    const target = `/pages/coupons/coupons?tab=${encodeURIComponent(activeTab.value || 'ALL')}`;
     uni.navigateTo({
       url: '/pages/login/login?redirect=' + encodeURIComponent(target)
     });

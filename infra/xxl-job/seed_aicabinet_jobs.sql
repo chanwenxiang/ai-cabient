@@ -21,6 +21,11 @@
 --   切勿直接重跑本文件——重跑只会把乱码再写一遍。
 --
 -- 路由：FAILOVER（多实例下单选一台执行，失败的自动转下一台）；阻塞：SERIAL_EXECUTION。
+-- misfire：日/月级资金任务 FIRE_ONCE_NOW（错过补跑一次；R19-B 补齐线长佣金/毛利固化/
+--   商户日结扣费三条，此前 DO_NOTHING 时发版窗口跨过 00:05/00:20 即丢一整天账）。
+--   ON DUPLICATE 同步覆盖 misfire_strategy 与 executor_timeout——否则改了种子重跑不生效，
+--   存量库永远停在旧策略（此前须另跑 patch_fire_once_now_misfire.sql）。trigger_status
+--   刻意不覆盖：运营在调度台手动停掉的 job 不应被重跑种子悄悄重新启用。
 -- executor_fail_retry_count：只读巡检类 0，写型/资金/通知类 1~2。
 -- executor_timeout：🔴 **禁止写 0**（R19-22，2026-11-12）。XXL-JOB 把 0 解释为「永不超时」，
 --   而阻塞策略是 SERIAL_EXECUTION ⇒ 一个悬挂（死锁/等外部回调/线程被占死）的任务会让该 job
@@ -88,16 +93,16 @@ INSERT INTO `xxl_job_info`(
  'CRON', '0 30 10,14 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'reconciliationJob', '', 'SERIAL_EXECUTION', 1800, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 (105, 10, '线长佣金入账', now(), now(), 'aicabinet', '',
- 'CRON', '0 20 0 * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'CRON', '0 20 0 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'lineCommissionJob', '', 'SERIAL_EXECUTION', 1800, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 (106, 10, '财务保证金固化', now(), now(), 'aicabinet', '',
- 'CRON', '0 5 0 * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'CRON', '0 5 0 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'financeMarginJob', '', 'SERIAL_EXECUTION', 1800, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 (119, 10, '周期费用月结出账', now(), now(), 'aicabinet', '',
  'CRON', '0 30 1 1 * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'opsFeeBillMonthlyJob', '', 'SERIAL_EXECUTION', 3600, 1, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 (140, 10, '商户日结通知（T+1）', now(), now(), 'aicabinet', '',
- 'CRON', '0 20 0 * * ?', 'DO_NOTHING', 'FAILOVER',
+ 'CRON', '0 20 0 * * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
  'merchantDailyIncomeNotifyJob', '', 'SERIAL_EXECUTION', 1800, 0, 'BEAN', '', 'GLUE代码初始化', now(), '', 1, 0, 0),
 (141, 10, '机器账单出账（付场地方）', now(), now(), 'aicabinet', '',
  'CRON', '0 10 1 1 * ?', 'FIRE_ONCE_NOW', 'FAILOVER',
@@ -227,6 +232,8 @@ INSERT INTO `xxl_job_info`(
 ON DUPLICATE KEY UPDATE
   `job_desc`=VALUES(`job_desc`),
   `schedule_conf`=VALUES(`schedule_conf`),
+  `misfire_strategy`=VALUES(`misfire_strategy`),
+  `executor_timeout`=VALUES(`executor_timeout`),
   `executor_handler`=VALUES(`executor_handler`),
   `executor_param`=VALUES(`executor_param`),
   `executor_route_strategy`=VALUES(`executor_route_strategy`),

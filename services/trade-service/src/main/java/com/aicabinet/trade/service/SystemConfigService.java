@@ -919,7 +919,8 @@ public class SystemConfigService {
                 "merchant.wallet_arrears.alert_after_days", "merchant.wallet_arrears.lock_after_days",
                 "ops.alert.escalation_sms_aliyun_template", "ops.alert.escalation_sms_webhook",
                 "ops.log_retention.notify_months", "ops.log_retention.points_months",
-                "ops.log_retention.temperature_days", "wechat.consumer.unpaid_template",
+                "ops.log_retention.temperature_days", "ops.log_retention.sms_code_days",
+                "wechat.consumer.unpaid_template",
                 "wechat.official.unpaid_template"));
         for (java.lang.reflect.Field f : SystemConfigService.class.getFields()) {
             if (f.getType() == String.class
@@ -1675,11 +1676,20 @@ public class SystemConfigService {
         config.setConfigKey(key);
         // 敏感键：列表接口下发的是掩码；前端原样回传掩码表示「不修改」。
         String incoming = value == null ? "" : value;
-        if (isSensitiveKey(key) && MASKED_VALUE.equals(incoming)) {
+        // H-05：掩码占位 ****** 对任何键都表示「不修改」，不限敏感键——前端曾把
+        // ops.alert.super_admin_phone 当密钥回填 ******，后端 phone 键只认脱敏号
+        // 回传，字面量 ****** 被覆盖落库，P0 值班回落号码失效。占位永不是合法配置值。
+        if (MASKED_VALUE.equals(incoming.trim())) {
             incoming = oldValue == null ? "" : oldValue;
         }
         if (oldValue != null && incoming.indexOf('*') >= 0 && incoming.equals(maskValue(key, oldValue))) {
             incoming = oldValue;
+        }
+        // 脱敏手机号被部分编辑（如 139****1234）含星号但不等于原脱敏值：落库即成
+        // 打不通的假号码，拒绝并要求填完整号码（H-05 同类）。
+        if (OPS_ALERT_SUPER_ADMIN_PHONE.equals(key) && incoming.indexOf('*') >= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "超管回落手机号含脱敏星号，请填写完整手机号，或保持脱敏号不变表示不修改");
         }
         if (checkExpectedOldValue && !java.util.Objects.equals(expectedOldValue, oldValue)) {
             throw staleChangeRequest(key);

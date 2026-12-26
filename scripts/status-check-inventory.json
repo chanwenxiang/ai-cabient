@@ -1,7 +1,7 @@
 {
   "batch": 16,
   "baselineMissingCheck": 87,
-  "note": "R20 P3-1：仅封闭状态机列。值域由 SysDictBootstrap ↔ shared-dict ↔ CHECK 三方自动对齐，禁止人工枚举白名单。第 1~8 批按资金/订单/争议/对账/设备/主数据/内容链；第 9 批起引入通用族 active_inactive_status={ACTIVE,INACTIVE}（因 enable_status 受 MA-146 别名影响两端口不等，不可复用），覆盖纯启用/停用列；第 10 批续覆盖 8 列纯启用/停用（ops_department/sku_catalog/user_info/member_level_rule/points_redeem_item/coupon_definition/ops_role/platform_fund_account），platform_fund_account 同期从 excludedColumns 解停泊；第 11 批以专用族 user_account_status={ACTIVE,INACTIVE,DELETED} 收口 user_info（源码穷举实证真域为三值，DELETED=AU-149 账号注销）；第 12 批转入②类：7 列复用既有专用族（upload_status/handover_status×2/device_lifecycle/inventory_lot_status/risk_disposition_status/sku_review_status），零新族，门禁 R7 同批升级为按 getter 精确锚定（防同实体多状态列跨列污染）；第 13 批建 3 个专用族（approval_instance_status/approval_task_status 两列域不同必须分族 + coupon_status）销账审批链与用户券 3 列；第 14 批建 3 个专用族（ota_release_status/ota_upgrade_status 设备上报白名单 fail-closed/notification_log_status 单值 SENT）销账通知 OTA 3 列，merchant.audit_status 零写点登记排除。",
+  "note": "R20 P3-1：仅封闭状态机列。值域由 SysDictBootstrap ↔ shared-dict ↔ CHECK 三方自动对齐，禁止人工枚举白名单。第 1~8 批按资金/订单/争议/对账/设备/主数据/内容链；第 9 批起引入通用族 active_inactive_status={ACTIVE,INACTIVE}（因 enable_status 受 MA-146 别名影响两端口不等，不可复用），覆盖纯启用/停用列；第 10 批续覆盖 8 列纯启用/停用（ops_department/sku_catalog/user_info/member_level_rule/points_redeem_item/coupon_definition/ops_role/platform_fund_account），platform_fund_account 同期从 excludedColumns 解停泊；第 11 批以专用族 user_account_status={ACTIVE,INACTIVE,DELETED} 收口 user_info（源码穷举实证真域为三值，DELETED=AU-149 账号注销）；第 12 批转入②类：7 列复用既有专用族（upload_status/handover_status×2/device_lifecycle/inventory_lot_status/risk_disposition_status/sku_review_status），零新族，门禁 R7 同批升级为按 getter 精确锚定（防同实体多状态列跨列污染）；第 13 批建 3 个专用族（approval_instance_status/approval_task_status 两列域不同必须分族 + coupon_status）销账审批链与用户券 3 列；第 14 批建 3 个专用族（ota_release_status/ota_upgrade_status 设备上报白名单 fail-closed/notification_log_status 单值 SENT）销账通知 OTA 3 列，merchant.audit_status 零写点登记排除。第 17 批（H-03/H-04）：warehouse_transfer_order.status 与 system_config_change_request.status 此前已有 CHECK 但 VARCHAR(16) 写不进 PARTIALLY_RECEIVED(18)/BREAK_GLASS_PENDING(19) 且无字典族，V647 扩列宽并新纳入三方对齐；两列非 87 基线缺 CHECK 列，maxPendingColumns 按门禁派生公式 87-66=21 同步下调，特此注明非销基线欠账。第 18 批（L-15）：merchant_settlement_bill_adjustment.status（V640 已有 CHECK 未登记）与 warehouse_transfer_in_transit.status（V617 建表无状态 CHECK）经 V649 NOT VALID 重建/新增后纳入三方对齐；两列同属非 87 基线缺 CHECK 列，maxPendingColumns 按派生公式 87-68=19 同步下调。V628/V639 配置复核状态域已由 V647 收口，不重复登记。",
   "tables": [
     {
       "table": "cabinet_order",
@@ -578,9 +578,45 @@
       "chain": "order",
       "batch": 16,
       "migration": "V479__status_check_batch16_misc_final.sql"
+    },
+    {
+      "table": "warehouse_transfer_order",
+      "column": "status",
+      "dictFamily": "warehouse_transfer_status",
+      "constraint": "chk_wh_transfer_status",
+      "chain": "order",
+      "batch": 17,
+      "migration": "V647__transfer_and_config_change_status_width.sql"
+    },
+    {
+      "table": "system_config_change_request",
+      "column": "status",
+      "dictFamily": "system_config_change_status",
+      "constraint": "ck_sys_cfg_change_status",
+      "chain": "ops",
+      "batch": 17,
+      "migration": "V647__transfer_and_config_change_status_width.sql"
+    },
+    {
+      "table": "merchant_settlement_bill_adjustment",
+      "column": "status",
+      "dictFamily": "settlement_bill_adjustment_status",
+      "constraint": "ck_settlement_bill_adjustment_status",
+      "chain": "fund",
+      "batch": 18,
+      "migration": "V649__settlement_adjustment_and_transfer_in_transit_status_parity.sql"
+    },
+    {
+      "table": "warehouse_transfer_in_transit",
+      "column": "status",
+      "dictFamily": "warehouse_transfer_in_transit_status",
+      "constraint": "chk_wh_transfer_in_transit_status",
+      "chain": "order",
+      "batch": 18,
+      "migration": "V649__settlement_adjustment_and_transfer_in_transit_status_parity.sql"
     }
   ],
-  "maxPendingColumns": 23,
+  "maxPendingColumns": 19,
   "excludedColumns": [
     "commission_clawback.status",
     "consumer_preauth_hold.status",

@@ -405,6 +405,36 @@ export const DICT = {
   warehouse_inbound_status: {
     COMPLETED: '已完成'
   },
+  /** H-03/H-04（V647）：调拨单 / 危险配置复核单状态族，与 SysDictBootstrap 同步新增；
+   *  PARTIALLY_RECEIVED / BREAK_GLASS_PENDING 此前无标签且超 VARCHAR(16) 写不进库。 */
+  warehouse_transfer_status: {
+    DRAFT: '草稿',
+    SHIPPED: '已发运',
+    PARTIALLY_RECEIVED: '部分收货',
+    RECEIVED: '已收货',
+    CANCELLED: '已取消'
+  },
+  system_config_change_status: {
+    PENDING: '待复核',
+    APPROVED: '已批准',
+    REJECTED: '已驳回',
+    EXPIRED: '已过期',
+    WITHDRAWN: '已撤回',
+    BREAK_GLASS_PENDING: '破窗待生效'
+  },
+  /** L-15（V649）：月结调整单 / 调拨在途账状态族，与 SysDictBootstrap 同步新增。 */
+  settlement_bill_adjustment_status: {
+    PENDING: '待审批',
+    APPROVED: '已通过',
+    REJECTED: '已驳回',
+    CANCELLED: '已取消'
+  },
+  warehouse_transfer_in_transit_status: {
+    IN_TRANSIT: '在途',
+    PARTIALLY_RECEIVED: '部分收货',
+    RECEIVED: '已收货',
+    CLOSED: '已结清'
+  },
   /** R20 P3-1 第 16 批：杂项尾批 7 族。pull_off_task 零运行时写点（恒 DDL 默认 OPEN）单值族；
    *  preauth 域与 V141:13 DDL COMMENT 同口径；user_realname_auth.auth_status 设计性恒 0 行排除不入族。 */
   invoice_request_status: {
@@ -640,7 +670,11 @@ export const DICT = {
     LINE_WITHDRAW: '线长提现',
     BALANCE_REFUND: '余额退款',
     MERCHANT_WALLET_ADJUST: '商户调账',
-    MERCHANT_ONBOARD: '商户进件'
+    MERCHANT_ONBOARD: '商户进件',
+    INVENTORY_LOSS_ADJUSTMENT: '盘亏/仓库报损',
+    WAREHOUSE_STOCKTAKE_DIFF: '仓库盘点差异',
+    PULL_OFF: '柜机下架',
+    SETTLEMENT_BILL_ADJUSTMENT: '月结调整单'
   },
   replenishment_route_status: {
     PLANNED: '待执行',

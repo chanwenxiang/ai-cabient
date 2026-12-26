@@ -10,7 +10,7 @@
 
 覆盖的分支（与 check-miniapp-privacy-declaration.mjs 的 fail() 一一对应）
 ------------------------------------------------------------------------
-  1. 删掉 consumer-mp 的 `requiredPrivateInfos` 字段   → 「声明缺接口」
+  1. 删掉 merchant-mp 的 `requiredPrivateInfos` 字段   → 「声明缺接口」
   2. `requiredPrivateInfos` 改成空数组 `[]`            → 空数组同样算未声明
   3. 删掉整个 `permission` 段                          → 「授权弹窗文案缺失」
   4. `permission.scope.userLocation.desc` 改成空串      → 空串同样算缺失
@@ -34,9 +34,13 @@ from shutil import which
 
 ROOT = Path(__file__).resolve().parents[2]
 GATE = ROOT / "scripts" / "check-miniapp-privacy-declaration.mjs"
-CONSUMER_MANIFEST = ROOT / "clients" / "consumer-mp" / "src" / "manifest.json"
+# 2026-12-26 接线时发现锚点已漂移：consumer-mp 的 nearby 页与定位声明已移除
+# （manifest 无 requiredPrivateInfos/permission），旧锚点让本夹具一跑就
+# AssertionError 且无人接线发现。现真实调用方是 merchant-mp（补货签到定位），
+# 夹具改锚 merchant manifest；consumer 若恢复定位调用，门禁本身会覆盖它。
+MERCHANT_MANIFEST = ROOT / "clients" / "merchant-mp" / "src" / "manifest.json"
 
-DESC = "用于按当前位置为你推荐附近柜机"
+DESC = "用于补货签到校验是否到达柜机位置"
 REQUIRED_LINE = b'    "requiredPrivateInfos": ["getLocation"]\n'
 PERMISSION_BLOCK = (
     b'    "permission": {\n'
@@ -111,26 +115,26 @@ CASES = [
         "删掉 requiredPrivateInfos 字段",
         True,
         "未声明实际调用的隐私接口",
-        replace_tokens(CONSUMER_MANIFEST, [(b"    },\n" + REQUIRED_LINE, b"    }\n")]),
+        replace_tokens(MERCHANT_MANIFEST, [(b"    },\n" + REQUIRED_LINE, b"    }\n")]),
     ),
     Case(
         "requiredPrivateInfos 改空数组",
         True,
         "未声明实际调用的隐私接口",
-        replace_tokens(CONSUMER_MANIFEST, [(REQUIRED_LINE, b'    "requiredPrivateInfos": []\n')]),
+        replace_tokens(MERCHANT_MANIFEST, [(REQUIRED_LINE, b'    "requiredPrivateInfos": []\n')]),
     ),
     Case(
         "删掉 permission 段",
         True,
         "desc 缺失或为空",
-        replace_tokens(CONSUMER_MANIFEST, [(PERMISSION_BLOCK, b"")]),
+        replace_tokens(MERCHANT_MANIFEST, [(PERMISSION_BLOCK, b"")]),
     ),
     Case(
         "desc 改空串",
         True,
         "desc 缺失或为空",
         replace_tokens(
-            CONSUMER_MANIFEST,
+            MERCHANT_MANIFEST,
             [(f'"desc": "{DESC}"'.encode("utf-8"), b'"desc": ""')],
         ),
     ),
@@ -149,7 +153,7 @@ CASES = [
     Case("全部还原后回绿", False, "", lambda: None),
 ]
 
-TARGETS = [CONSUMER_MANIFEST, GATE]
+TARGETS = [MERCHANT_MANIFEST, GATE]
 
 
 def main() -> int:
