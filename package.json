@@ -153,7 +153,7 @@
     "check:admin-anti-jitter": "node scripts/check-admin-anti-jitter.mjs",
     "check:admin-menu-perm-type": "node scripts/check-admin-menu-perm-type.mjs",
     "check:admin-route-name-group": "node scripts/check-admin-route-name-group.test.mjs && node scripts/check-admin-route-name-group.mjs",
-    "check:mp-a11y": "node scripts/check-mp-a11y-coverage.mjs",
+    "check:mp-a11y": "node scripts/check-mp-a11y-coverage.test.mjs && node scripts/check-mp-a11y-coverage.mjs",
     "check:consumer-mp-extract-leftover": "node scripts/check-consumer-mp-extract-leftover.mjs",
     "check:balance-hold-types": "node scripts/check-balance-hold-types.mjs",
     "check:money-yuan-prefix": "node scripts/check-money-yuan-prefix.mjs",
