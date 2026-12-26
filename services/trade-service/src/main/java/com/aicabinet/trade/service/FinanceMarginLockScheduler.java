@@ -53,9 +53,19 @@ public class FinanceMarginLockScheduler {
             if (marginLockMapper == null) {
                 targets.add(yesterday);
             } else {
+                // 一次 selectBatchIds 查出窗口内已固化日，避免逐日 selectById 的 N+1（保持由远及近顺序）
+                List<LocalDate> candidates = new ArrayList<>();
                 for (int i = BACKFILL_DAYS - 1; i >= 0; i--) {
-                    LocalDate day = yesterday.minusDays(i);
-                    if (marginLockMapper.selectById(day) == null) {
+                    candidates.add(yesterday.minusDays(i));
+                }
+                java.util.Set<LocalDate> lockedDays = new java.util.HashSet<>();
+                for (var lock : marginLockMapper.selectBatchIds(candidates)) {
+                    if (lock != null && lock.getBizDate() != null) {
+                        lockedDays.add(lock.getBizDate());
+                    }
+                }
+                for (LocalDate day : candidates) {
+                    if (!lockedDays.contains(day)) {
                         targets.add(day);
                     }
                 }

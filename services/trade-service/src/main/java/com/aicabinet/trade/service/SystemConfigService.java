@@ -919,7 +919,8 @@ public class SystemConfigService {
                 "merchant.wallet_arrears.alert_after_days", "merchant.wallet_arrears.lock_after_days",
                 "ops.alert.escalation_sms_aliyun_template", "ops.alert.escalation_sms_webhook",
                 "ops.log_retention.notify_months", "ops.log_retention.points_months",
-                "ops.log_retention.temperature_days", "wechat.consumer.unpaid_template",
+                "ops.log_retention.temperature_days", "ops.log_retention.sms_code_days",
+                "wechat.consumer.unpaid_template",
                 "wechat.official.unpaid_template"));
         for (java.lang.reflect.Field f : SystemConfigService.class.getFields()) {
             if (f.getType() == String.class
