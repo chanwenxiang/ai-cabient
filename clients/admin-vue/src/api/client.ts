@@ -61,7 +61,7 @@ export function authHeaders(extra: Record<string, string> = {}): Record<string, 
   return headers;
 }
 
-/** 同源带 Cookie 的 fetch，供上传/下载等非 JSON ApiClient 路径使用。 */
+/** 同源带 Cookie 的 fetch，供上传/下载等非 JSON ApiClient 路径使用。调用方自带 signal 管超时。 */
 export function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
   const mergedHeaders = {
     ...authHeaders(),
@@ -179,16 +179,36 @@ export async function postJsonKeepErrorData<T = unknown>(
   body?: unknown,
   retried = false
 ): Promise<T> {
-  const res = await authFetch(`${getBaseUrl()}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: body == null ? undefined : JSON.stringify(body)
-  });
-  const json = (await res.json().catch(() => ({}))) as {
-    code?: number;
-    message?: string;
-    data?: unknown;
-  };
+  // R18-B：原先无超时——服务端挂起/慢滴 body 时 fetch+json 永不 settle，
+  // 动钱按钮 loading 卡死，运营刷新重提即重复动钱风险。与 ApiClient 默认
+  // 30s 同口径，计时覆盖读体；超时文案明示结果待确认，不诱导直接重试。
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
+  let res: Response;
+  let json: { code?: number; message?: string; data?: unknown };
+  try {
+    res = await authFetch(`${getBaseUrl()}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body == null ? undefined : JSON.stringify(body),
+      signal: controller.signal
+    });
+    json = (await res.json().catch(() => ({}))) as {
+      code?: number;
+      message?: string;
+      data?: unknown;
+    };
+    if (controller.signal.aborted) {
+      throw new Error('请求超时，结果待确认，请刷新核对后再重试');
+    }
+  } catch (e) {
+    if (controller.signal.aborted) {
+      throw new Error('请求超时，结果待确认，请刷新核对后再重试');
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
   if (res.status === 401 && !retried) {
     const outcome = await api.refreshWithOutcome();
     if (outcome.kind === 'ok') return postJsonKeepErrorData<T>(path, body, true);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { watch } from 'vue';
 import { onLaunch } from '@dcloudio/uni-app';
 import { ensureConsumerAuth, isConsumerLoggedIn } from '@/utils/consumer-api';
 import { loadRuntimeDict } from '@/utils/dict-runtime';
@@ -8,6 +9,7 @@ import { installAlipayPrivacyListener } from '@aicabinet/shared-uni/privacy-cons
 import { installAppGuards } from '@aicabinet/shared-uni/app-guards';
 import { createErrorReporter, createUniRequestTransport } from '@aicabinet/shared-uni/error-report';
 import { installUpdatePrompt } from '@aicabinet/shared-uni/update-prompt';
+import { useNetworkStatus } from '@aicabinet/shared-uni/use-network-status';
 import { onError, onPageNotFound, onUnhandledRejection } from '@dcloudio/uni-app';
 
 // 前端异常可观测性：全局异常入本地队列（上限/去重/采样/脱敏，见 error-report.ts）。
@@ -36,6 +38,19 @@ installAppGuards(
   }
 );
 installUpdatePrompt();
+
+// R18-B：断网全局监听对齐 merchant-mp/admin-vue。此前消费者端只有开门落地页
+// 接了 useNetworkStatus，充值/订单/结果等页断网无任何主动提示，用户点支付
+// 只能干等 12s 请求超时。App 级启动、引用计数与落地页共存；首帧不播报。
+const { offline: netOffline, startNetworkWatch } = useNetworkStatus();
+startNetworkWatch();
+watch(netOffline, (down) => {
+  uni.showToast({
+    title: down ? '网络已断开，请检查手机网络' : '网络已恢复',
+    icon: 'none',
+    duration: 2400
+  });
+});
 
 onLaunch(async () => {
   installAlipayPrivacyListener();

@@ -212,3 +212,68 @@ describe('runAlipayRecharge · MP 内已到账语义（F4）', () => {
     await expect(mod.runAlipayRecharge(2000, 'key-4')).rejects.toThrow('充值订单已取消或关闭');
   });
 });
+
+/**
+ * R18-B 弱网自愈：
+ * - 到账轮询单次查单网络失败不得 abort 整个轮询（旧写法第一次抖动即报失败，
+ *   钱可能已到账 ⇒ 诱导重复充值）；
+ * - 收银台结果未知收口（微信非取消 fail 对齐支付宝 F-08）：先查单，
+ *   PAID 按到账、仍待支付/查单失败保留 pending 抛确认中。
+ */
+describe('pollRechargePaid / settleUnknownRechargeOutcome · R18-B 弱网', () => {
+  let storage: StorageMap;
+  beforeEach(() => {
+    vi.resetModules();
+    storage = installUniMock({});
+    H.getRechargeOrder.mockReset();
+  });
+
+  it('轮询中一次网络失败后下一拍 PAID ⇒ 正常到账，不 abort', async () => {
+    const mod = await importModule();
+    H.getRechargeOrder
+      .mockRejectedValueOnce(new Error('网络不太稳定，请稍后再试'))
+      .mockResolvedValueOnce({ status: 'PENDING' })
+      .mockResolvedValueOnce({ status: 'PAID' });
+    const order = await mod.pollRechargePaid('R-9', 5, 1);
+    expect(order.status).toBe('PAID');
+    expect(H.getRechargeOrder).toHaveBeenCalledTimes(3);
+  });
+
+  it('轮询全程网络失败 ⇒ 次数耗尽抛确认超时（不伪装失败终态）', async () => {
+    const mod = await importModule();
+    H.getRechargeOrder.mockRejectedValue(new Error('请求超时，请稍后重试'));
+    await expect(mod.pollRechargePaid('R-10', 3, 1)).rejects.toThrow('充值结果确认超时');
+    expect(H.getRechargeOrder).toHaveBeenCalledTimes(3);
+  });
+
+  it('轮询到 CANCELLED 仍立即抛错（终态不被瞬态容忍吞掉）', async () => {
+    const mod = await importModule();
+    H.getRechargeOrder.mockResolvedValueOnce({ status: 'CANCELLED' });
+    await expect(mod.pollRechargePaid('R-11', 5, 1)).rejects.toThrow('充值订单已取消或关闭');
+    expect(H.getRechargeOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('结果未知但查单已 PAID ⇒ 按到账返回并清 pending', async () => {
+    const mod = await importModule();
+    storage['pending_recharge_order_id'] = 'R-12';
+    H.getRechargeOrder.mockResolvedValueOnce({ status: 'PAID' });
+    await expect(mod.settleUnknownRechargeOutcome('R-12')).resolves.toBe('paid');
+    expect(storage['pending_recharge_order_id']).toBeUndefined();
+  });
+
+  it('结果未知且仍待支付 ⇒ 保留 pending 抛确认中（不诱导重复付款）', async () => {
+    const mod = await importModule();
+    storage['pending_recharge_order_id'] = 'R-13';
+    H.getRechargeOrder.mockResolvedValueOnce({ status: 'PENDING' });
+    await expect(mod.settleUnknownRechargeOutcome('R-13')).rejects.toThrow('支付结果确认中');
+    expect(storage['pending_recharge_order_id']).toBe('R-13');
+  });
+
+  it('结果未知且查单本身网络失败 ⇒ 同样保留 pending', async () => {
+    const mod = await importModule();
+    storage['pending_recharge_order_id'] = 'R-14';
+    H.getRechargeOrder.mockRejectedValueOnce(new Error('网络不太稳定，请稍后再试'));
+    await expect(mod.settleUnknownRechargeOutcome('R-14')).rejects.toThrow('支付结果确认中');
+    expect(storage['pending_recharge_order_id']).toBe('R-14');
+  });
+});

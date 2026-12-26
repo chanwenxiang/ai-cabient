@@ -1981,9 +1981,22 @@ function goRechargeFromError() {
  * 全部付清后自动续开原柜，不重扫。待支付单可能不在订单首屏，按页扫描（上限 10 页）。
  * 选渠道 / 支付失败走本页弹层恢复，onPaid 链保留，恢复成功仍自动续开。
  */
+let payPendingInFlight = false;
 async function payPendingAndReopen() {
   const cabinetId = lastFailedDeviceId.value;
-  if (!cabinetId || payingPendingDebt.value) return;
+  // R18-B：paying 闩只在真正扣款阶段置位，扫描待支付单（弱网最长 10 页）
+  // 与多单确认阶段双击可穿透 ⇒ 两轮扫描/两个确认框、付清后第二轮再对
+  // 已支付单发起补缴。全程自带闩，finally 复位。
+  if (!cabinetId || payingPendingDebt.value || payPendingInFlight) return;
+  payPendingInFlight = true;
+  try {
+    await payPendingAndReopenInner(cabinetId);
+  } finally {
+    payPendingInFlight = false;
+  }
+}
+
+async function payPendingAndReopenInner(cabinetId: string) {
   const payable: Array<{ orderId: string; totalAmountCents: number }> = [];
   try {
     for (let page = 0; page < 10; page++) {

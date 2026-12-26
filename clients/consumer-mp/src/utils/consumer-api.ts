@@ -356,7 +356,10 @@ function uploadDisputeEvidenceOnce(
       return;
     }
     const header: Record<string, string> = {
-      'X-Requested-With': 'XMLHttpRequest'
+      'X-Requested-With': 'XMLHttpRequest',
+      // R18 接缝：上传通道不走 mpRequest，不带此头则后端 413/400 业务驳回不包装，
+      // 非 2xx 在部分 mp 运行时走 fail 丢 body，超限话术变「网络错误」。
+      'X-Error-Mode': '200-json'
     };
     const token = getConsumerToken();
     if (token) header.Authorization = 'Bearer ' + token;
@@ -382,7 +385,13 @@ function uploadDisputeEvidenceOnce(
           }
           // R3-C-R3-1：R2-C1 修复只改了判断侧（读 e.status），构造侧仍是裸 Error ⇒ 判据死代码。
           // 401 必须以结构化 status 到达 catch（对齐同文件下载通道与商户端哨兵式）。
-          const upStatus = res.statusCode === 401 || body?.code === 401 ? 401 : res.statusCode;
+          // R18 接缝：X-Error-Mode 包装后 HTTP 恒 200，真实状态在 body.code（413 等），须还原。
+          const upStatus =
+            res.statusCode === 401 || body?.code === 401
+              ? 401
+              : body?.code && body.code !== 0
+                ? body.code
+                : res.statusCode;
           reject(
             createMpApiError(
               localizeApiMessage(body?.message, `上传失败 (${res.statusCode})`),
