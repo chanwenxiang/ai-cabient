@@ -149,6 +149,14 @@ public class OpsReplenishmentAdminService {
         return replenishmentService.completeTask(operatorId, taskId);
     }
 
+    /** 批次1运营补救：转派卡死补货任务（数据范围下传服务层在锁内复核）。 */
+    public ReplenishmentTaskDto reassignTask(Long operatorId, Long taskId, Long assigneeUserId,
+                                             String reason) {
+        permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
+        return replenishmentService.reassignTask(operatorId, taskId, assigneeUserId, reason,
+                merchantScopeService.pushdownDeviceIds(operatorId, null));
+    }
+
     public ReplenishmentTaskDto cancelEmptyTask(Long operatorId, Long taskId) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
         return replenishmentService.cancelEmptyTask(operatorId, taskId);

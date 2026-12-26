@@ -82,26 +82,43 @@ public class ExportGuardAspect {
     record CsvCap(byte[] body, int rows, boolean truncated) {
     }
 
-    /** CSV 行数封顶：保留表头 + 前 {@link #MAX_EXPORT_ROWS} 行；未超限原样返回。 */
+    /**
+     * CSV 行数封顶：保留表头 + 前 {@link #MAX_EXPORT_ROWS} 条记录；未超限原样返回。
+     *
+     * <p>第15轮：按 CSV 记录而非物理行计数——CsvCells 会把含换行的字段引号包裹，
+     * 旧 split("\\n") 把引号内换行当新行：行数虚高、截断判定失真，且切点可能落在
+     * 引号字段中间把文件切坏。记录边界 = 引号外换行（"" 为转义引号）。
+     */
     static CsvCap capCsv(byte[] body) {
         String text = new String(body, StandardCharsets.UTF_8);
         if (text.isEmpty()) {
             return new CsvCap(body, 0, false);
         }
-        String[] lines = text.split("\n", -1);
-        int totalLines = lines.length;
-        if (totalLines > 0 && lines[totalLines - 1].isEmpty()) {
-            totalLines--;
+        java.util.List<Integer> recordEnds = new java.util.ArrayList<>();
+        boolean inQuotes = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '"') {
+                if (inQuotes && i + 1 < text.length() && text.charAt(i + 1) == '"') {
+                    i++;
+                } else {
+                    inQuotes = !inQuotes;
+                }
+            } else if (c == '\n' && !inQuotes) {
+                recordEnds.add(i + 1);
+            }
         }
-        int rows = Math.max(totalLines - 1, 0);
+        int records = recordEnds.size();
+        if (records == 0 || recordEnds.get(records - 1) < text.length()) {
+            records++;
+        }
+        int rows = Math.max(records - 1, 0);
         if (rows <= MAX_EXPORT_ROWS) {
             return new CsvCap(body, rows, false);
         }
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i <= MAX_EXPORT_ROWS; i++) {
-            sb.append(lines[i]).append('\n');
-        }
-        return new CsvCap(sb.toString().getBytes(StandardCharsets.UTF_8), MAX_EXPORT_ROWS, true);
+        int cut = recordEnds.get(MAX_EXPORT_ROWS);
+        return new CsvCap(text.substring(0, cut).getBytes(StandardCharsets.UTF_8),
+                MAX_EXPORT_ROWS, true);
     }
 
     /** 筛选留痕：保留参数名与非敏感值，手机号/关键词等脱敏，避免审计表反成 PII 副本。 */

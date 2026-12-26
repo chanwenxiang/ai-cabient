@@ -15,8 +15,10 @@ import java.nio.charset.StandardCharsets;
 @Service
 public class OpsCsvExportService {
 
-    /** 安全路2：导出行数统一上限（与 ExportGuardAspect 交付封顶同口径）。 */
+    /** 安全路2：导出交付上限 5000 行（ExportGuardAspect 封顶）；本层多取 1 行探截断，
+     *  切面见 5001 行才如实标 X-Export-Truncated=true，只取恰好 5000 会假报未截断（第15轮）。 */
     static final int EXPORT_MAX_ROWS = 5000;
+    static final int EXPORT_QUERY_LIMIT = EXPORT_MAX_ROWS + 1;
 
     private final PermissionService permissionService;
     private final RiskEventMapper riskEventRepository;
@@ -64,7 +66,7 @@ public class OpsCsvExportService {
         permissionService.requirePermission(operatorId, "ops:risk:list");
         java.util.Collection<String> deviceIds = merchantScopeService.pushdownDeviceIds(operatorId, null);
         var page = riskEventRepository.findAllByOrderByCreatedAtDesc(
-                deviceIds, PageRequest.of(0, 5000));
+                deviceIds, PageRequest.of(0, EXPORT_QUERY_LIMIT));
         StringBuilder sb = new StringBuilder("eventId,userId,deviceId,eventType,severity,detail,createdAt\n");
         for (RiskEvent e : page.getContent()) {
             sb.append(e.getEventId()).append(',')
@@ -84,7 +86,7 @@ public class OpsCsvExportService {
         permissionService.requirePermission(operatorId, "ops:risk:blacklist");
         StringBuilder sb = new StringBuilder("userId,reason,source,expiresAt,createdAt\n");
         // 安全路2：原 findAll() 无上限全表拖取；改分页查询封顶，与风控事件导出同口径。
-        for (UserBlacklist b : blacklistRepository.searchPage(0, EXPORT_MAX_ROWS).getRecords()) {
+        for (UserBlacklist b : blacklistRepository.searchPage(0, EXPORT_QUERY_LIMIT).getRecords()) {
             sb.append(b.getUserId()).append(',')
                     .append(csv(b.getReason())).append(',')
                     .append(csv(b.getSource())).append(',')
@@ -239,15 +241,17 @@ public class OpsCsvExportService {
         return bytes(sb);
     }
 
-    /** 交付行数封顶；源列表本身的全量加载由各列表服务口径决定，此处保证导出文件不超上限。 */
-    private static <T> java.util.List<T> cap(java.util.Collection<T> rows) {
+    /** 探行封顶：保留上限+1 行交给 ExportGuardAspect 切到交付上限并标截断；
+     *  此前此处先切到恰好 5000，切面永远标未截断（第15轮）。源列表若已被上游
+     *  列表服务封顶，此处仍无从探知，属残留（见第15轮报告）。 */
+    static <T> java.util.List<T> cap(java.util.Collection<T> rows) {
         if (rows == null || rows.isEmpty()) {
             return java.util.List.of();
         }
-        if (rows.size() <= EXPORT_MAX_ROWS) {
+        if (rows.size() <= EXPORT_QUERY_LIMIT) {
             return rows instanceof java.util.List<T> list ? list : new java.util.ArrayList<>(rows);
         }
-        return rows.stream().limit(EXPORT_MAX_ROWS).toList();
+        return rows.stream().limit(EXPORT_QUERY_LIMIT).toList();
     }
 
     private void requireWarehouseRead(Long operatorId) {

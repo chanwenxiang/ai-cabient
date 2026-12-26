@@ -29,7 +29,7 @@ class CommandTrackerRedisIT {
         try {
             CommandTracker tracker = new CommandTracker(template);
             tracker.register(CommandTracker.Kind.OPEN, "session-race", "device-1", "id-1");
-            tracker.markPullFailed(CommandTracker.Kind.OPEN, "session-race");
+            tracker.markPullFailed(CommandTracker.Kind.OPEN, "session-race", "device-1");
 
             assertFalse(tracker.evictOpenIfPullFailedUnchanged("session-race", false));
             assertTrue(template.hasKey("jiangyi:cmd:open:session-race"));

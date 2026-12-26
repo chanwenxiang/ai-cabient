@@ -180,7 +180,8 @@ public class SysDictBootstrap implements ApplicationRunner {
                 STATUS_CANCELLED, "已取消")));
         map.put("line_manager_status", t("线长状态", m(CabinetConstants.PROMOTION_STATUS_ACTIVE, "启用", CabinetConstants.SKU_STATUS_DISABLED, "停用")));
         map.put("announcement_status", t("公告状态", m(
-                CabinetConstants.PROMOTION_STATUS_DRAFT, "草稿", "PUBLISHED", "已发布", "ARCHIVED", "已归档")));
+                CabinetConstants.PROMOTION_STATUS_DRAFT, "草稿", "PUBLISHED", "已发布", "ARCHIVED", "已归档",
+                "DELETED", "已删除")));
         map.put("announcement_audience", t("公告受众", m(
                 "ALL", "全部用户", "MERCHANT", "商户", "CONSUMER", "消费者")));
         map.put("promotion_type", t("营销活动类型", m(
@@ -213,7 +214,7 @@ public class SysDictBootstrap implements ApplicationRunner {
         // V621 原单退款冻结积分兑出的未用券 FROZEN，不可核销）。
         map.put("coupon_status", t("用户券状态", m(
                 CabinetConstants.COUPON_STATUS_UNUSED, "待使用", CabinetConstants.COUPON_STATUS_USED, "已使用", CabinetConstants.COUPON_STATUS_EXPIRED, "已过期",
-                "FROZEN", "已冻结")));
+                "FROZEN", "已冻结", "REVOKED", "已撤销")));
         // R20 P3-1 第 14 批：OTA 发布/设备升级进度（升级域=OtaService ALLOWED_PROGRESS_STATUS 白名单，
         // normalizeProgressStatus 对白名单外 fail-closed 抛错，设备自由文本入不了库）；通知发送域含投递失败留痕。
         map.put("ota_release_status", t("OTA 发布状态", m(
@@ -234,11 +235,13 @@ public class SysDictBootstrap implements ApplicationRunner {
         // R20 P3-1 第 16 批：杂项尾批 7 族。pull_off_task 零运行时写点（恒 DDL 默认 OPEN）单值族；
         // preauth 域与 V141:13 DDL COMMENT 同口径；user_realname_auth.auth_status 设计性恒 0 行（WithdrawEligibilityService:24）排除不入族。
         map.put("invoice_request_status", t("开票申请状态", m(
-                "PENDING", "待开票", "ISSUED", "已开票", "REJECTED", "已驳回")));
+                "PENDING", "待开票", "ISSUED", "已开票", "REJECTED", "已驳回",
+                "DELIVERED", "已交付", "RED_FLUSH_PENDING", "待红冲", "RED_FLUSHED", "已红冲",
+                "WITHDRAWN", "已撤回")));
         map.put("external_import_status", t("外部渠道导入批次状态", m(
                 "PARSED", "已解析", "COMMITTED", "已入库")));
         map.put("device_rental_deposit_status", t("设备押金状态", m(
-                "HELD", "已收取", "SETTLED", "已结算")));
+                "HELD", "已收取", "SETTLED", "已结算", "VOIDED", "已作废")));
         map.put("device_mqtt_credential_status", t("设备MQTT凭证状态", m(
                 "ACTIVE", "生效中", "REVOKED", "已吊销")));
         map.put("pull_off_task_status", t("下柜任务状态", m(
@@ -432,7 +435,8 @@ public class SysDictBootstrap implements ApplicationRunner {
                 // 审计 2026-12 §11 P2 #1/#2：移库流水（净和 0，OUT/IN 互指对方货位）
                 // 与调拨在途损耗流水（LOSS 核销 + ARRIVAL 按发运数到账的对冲行）。
                 "BIN_MOVE_OUT", "货位移出", "BIN_MOVE_IN", "货位移入",
-                "TRANSFER_LOSS", "调拨损耗核销", "TRANSFER_LOSS_ARRIVAL", "调拨损耗到账对冲")));
+                "TRANSFER_LOSS", "调拨损耗核销", "TRANSFER_LOSS_ARRIVAL", "调拨损耗到账对冲",
+                "PURCHASE_RETURN_VOID", "采购退货作废", "PULL_OFF_RETURN", "下架退回")));
         map.put("business_reference_type", t("业务关联类型", m(
                 "PURCHASE_ORDER", "采购单", "PURCHASE_RETURN", "采购退货", "OUTBOUND_ORDER", "出库单",
                 "WAREHOUSE_INBOUND", "仓库入库", "WAREHOUSE_OUTBOUND", "仓库出库",
@@ -445,7 +449,7 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "STOCKTAKE", "盘点单", "BIN_INBOUND", "货位入库", "TRANSFER_OUT", "调拨出库", "TRANSFER_IN", "调拨入库",
                 // 审计 2026-12 §11 P2 #1/#2：货位间移库 / 调拨在途损耗流水的关联业务码。
                 "BIN_MOVE", "货位间移库", "TRANSFER", "调拨单",
-                "TRANSFER_RETURN_IN", "调拨退回入库")));
+                "TRANSFER_RETURN_IN", "调拨退回入库", "REPLENISH", "补货")));
         map.put("replenishment_route_status", t("补货路线状态", m(
                 "PLANNED", "待执行", STATUS_IN_PROGRESS, "执行中", STATUS_COMPLETED, "已完成", STATUS_CANCELLED, "已取消")));
         map.put("replenishment_task_status", t("补货任务状态", m(
@@ -461,7 +465,8 @@ public class SysDictBootstrap implements ApplicationRunner {
         map.put("feedback_type", t("反馈类型", m(
                 "COMPLAINT", "投诉", "SUGGESTION", "建议", "BUG", "缺陷", "PRAISE", "表扬")));
         map.put("feedback_status", t("反馈状态", m(
-                STATUS_PENDING, "待处理", "HANDLED", "已回复", STATUS_CLOSED, "已关闭")));
+                STATUS_PENDING, "待处理", "HANDLED", "已回复", STATUS_CLOSED, "已关闭",
+                "WITHDRAWN", "已撤回")));
         map.put("exception_type", t("异常类型", m(
                 DISPUTE, "消费争议", LOW_STOCK, "低库存", "EXPIRY", "临期商品",
                 "REPLENISHMENT_REQUIRED", "待补货", DEVICE_OFFLINE, "设备离线", "DEVICE_FAULT", "设备故障",
@@ -598,7 +603,7 @@ public class SysDictBootstrap implements ApplicationRunner {
         map.put("balance_refund_status", t("余额退款状态", m(
                 "PENDING_REVIEW", "待审核", "REFUNDED", "已退款",
                 "REJECTED", "已驳回", "FAILED", "失败",
-                "PROCESSING", "处理中", "PARTIAL", "部分退款")));
+                "PROCESSING", "处理中", "PARTIAL", "部分退款", "WITHDRAWN", "已撤回")));
         map.put("user_role", t("用户角色", m(
                 "CONSUMER", "消费者", "OPERATOR", "运营账号", "MERCHANT", "商户", "OPS", "运营")));
         map.put("wallet_ref_type", t("钱包关联类型", m(
@@ -617,9 +622,9 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "INVENTORY_FLAG", "未标记已扣库", "REFUND_OR_KEPT", "应有退款/留货库存流水",
                 "MISSING", "缺少退款/留货库存流水", "LINKED", "应有关联订单")));
         map.put("merchant_settlement_bill_status", t("商户结算单状态", m(
-                "PENDING", "待确认", "CONFIRMED", "已确认")));
+                "PENDING", "待确认", "CONFIRMED", "已确认", "VOIDED", "已作废")));
         map.put("close_sheet_status", t("月结单状态", m(
-                "DRAFT", "未审批", "APPROVED", "已审批")));
+                "DRAFT", "未审批", "APPROVED", "已审批", "VOIDED", "已作废")));
         map.put("close_sheet_opening_source", t("月结期初来源", m(
                 "PERIOD_CLOSE", "上期实盘结转", "BOOK", "账面结转")));
         map.put("close_sheet_disposition", t("月结差异处置", m(

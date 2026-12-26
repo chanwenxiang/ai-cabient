@@ -317,6 +317,10 @@ class ApprovalSingleModeTieringTest {
         overdue.setCreatedAt(Instant.now().minus(java.time.Duration.ofHours(50)));
         when(taskRepository.findPendingCreatedBefore(any(), anyInt())).thenReturn(List.of(overdue));
         when(permissionRepository.findUserIdsByPermCode("ops:admin")).thenReturn(List.of(SUPER));
+        com.aicabinet.trade.domain.UserInfo superInfo = new com.aicabinet.trade.domain.UserInfo();
+        superInfo.setUserId(SUPER);
+        superInfo.setStatus("ACTIVE");
+        when(userInfoMapper.findByUserIdIn(org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of(superInfo));
         when(taskRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(overdue));
         when(instanceRepository.selectBatchIds(org.mockito.ArgumentMatchers.anyCollection())).thenReturn(List.of(instance));
 

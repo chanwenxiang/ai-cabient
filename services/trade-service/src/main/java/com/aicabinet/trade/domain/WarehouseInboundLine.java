@@ -29,4 +29,7 @@ public class WarehouseInboundLine {
 
     private int unitCostCents;
 
+    /** V644：本行入库总成本（整数分，批次实际成本）；null=未知。 */
+    private Long totalCostCents;
+
 }

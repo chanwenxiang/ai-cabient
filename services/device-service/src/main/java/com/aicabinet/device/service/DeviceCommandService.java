@@ -29,8 +29,40 @@ public class DeviceCommandService {
         // 现在登记失败即拒绝下发：没有可追踪的命令就不开门。
         // 残留：登记成功但发布失败时，该命令会在 ACK 阈值后回调一次 openDoorFailed（trade 侧幂等）。
         String commandId = MqttCommandPublisher.newCommandId();
-        commandTracker.recordPublished(commandId, deviceId, sessionId);
-        mqttPublisher.publishOpenDoor(commandId, deviceId, sessionId, userId, operatorMode);
+        // 第10轮批次2：以 sessionId 为幂等键 claim——HTTP 响应丢失时 trade 重试
+        // 同 session 只回首次 commandId，不再双发 OPEN_DOOR。无 sessionId 的
+        // 调用保持旧口径（无幂等键可依）。
+        boolean claimed = false;
+        if (sessionId != null && !sessionId.isBlank()) {
+            DeviceCommandTracker.OpenDoorClaim claim =
+                    commandTracker.claimOpenDoor(sessionId, deviceId, commandId);
+            if (claim == null || (!claim.claimed() && claim.commandId() == null)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "open-door session already claimed by another device");
+            }
+            if (!claim.claimed()) {
+                return claim.commandId();
+            }
+            claimed = true;
+        }
+        try {
+            commandTracker.recordPublished(commandId, deviceId, sessionId);
+        } catch (RuntimeException e) {
+            // 登记失败=尚未发布：释放 claim 让重试真正下发
+            if (claimed) {
+                commandTracker.releaseOpenDoorClaim(sessionId, commandId);
+            }
+            throw e;
+        }
+        try {
+            mqttPublisher.publishOpenDoor(commandId, deviceId, sessionId, userId, operatorMode);
+        } finally {
+            // 发布已尝试即封 claim：publish 抛错也可能已达 broker，释放重试会双发；
+            // 真未达时 ACK 超时回调 openDoorFailed 收口（既有残留口径）。
+            if (claimed) {
+                commandTracker.markOpenDoorPublished(sessionId, commandId);
+            }
+        }
         return commandId;
     }
 

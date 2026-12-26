@@ -121,17 +121,22 @@ public class WeChatPayNotifyService {
         }
     }
 
+    /** 本实例占位的 nonce→token，释放时条件删只删自己的占位。 */
+    private final java.util.Map<String, String> nonceTokens = new java.util.concurrent.ConcurrentHashMap<>();
+
     private void assertNonceOnce(String nonce) {
         if (nonce == null || nonce.isBlank()) {
             throw new IllegalArgumentException(ApiMessages.INVALID_WECHAT_NOTIFY);
         }
         String key = NONCE_KEY_PREFIX + nonce.trim();
         RBucket<String> bucket = redisson.getBucket(key, StringCodec.INSTANCE);
-        boolean first = bucket.setIfAbsent("1", NONCE_TTL);
+        String token = java.util.UUID.randomUUID().toString();
+        boolean first = bucket.setIfAbsent(token, NONCE_TTL);
         if (!first) {
             log.warn("wechat notify nonce replay key={}", key);
             throw new IllegalArgumentException(ApiMessages.WECHAT_NOTIFY_REPLAY);
         }
+        nonceTokens.put(nonce.trim(), token);
     }
 
     /**
@@ -148,8 +153,21 @@ public class WeChatPayNotifyService {
             return;
         }
         try {
-            redisson.getBucket(NONCE_KEY_PREFIX + nonce.trim(), StringCodec.INSTANCE).delete();
-            log.info("wechat notify nonce released for retry（入账未完成，交回渠道重投）");
+            // 条件删：仅当占位仍是本实例 token 才释放，防 TTL 过期后误删他人新占位
+            // 导致重放窗口打开。无 token 记录（非本实例占位）不删，等 TTL。
+            String token = nonceTokens.remove(nonce.trim());
+            if (token == null) {
+                log.warn("wechat notify nonce release skipped: no local claim token");
+                return;
+            }
+            RBucket<String> bucket = redisson.getBucket(
+                    NONCE_KEY_PREFIX + nonce.trim(), StringCodec.INSTANCE);
+            if (bucket.compareAndSet(token, "released:" + token)) {
+                bucket.expire(Duration.ofSeconds(1));
+                log.info("wechat notify nonce released for retry（入账未完成，交回渠道重投）");
+            } else {
+                log.warn("wechat notify nonce release skipped: claim no longer owned");
+            }
         } catch (Exception e) {
             log.warn("wechat notify nonce release failed（等 TTL 过期）: {}", e.getMessage());
         }

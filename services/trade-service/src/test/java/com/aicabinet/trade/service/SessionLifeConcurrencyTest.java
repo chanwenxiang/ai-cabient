@@ -66,7 +66,7 @@ class SessionLifeConcurrencyTest {
         assertThrows(ResponseStatusException.class,
                 () -> service.cancelSession(1L, "S-LOCK-2"));
 
-        verify(distributedLockService).unlock(SessionService.sessionLifeLockKey("S-LOCK-2"));
+        verify(distributedLockService).unlockAfterTransaction(eq(SessionService.sessionLifeLockKey("S-LOCK-2")), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -81,7 +81,7 @@ class SessionLifeConcurrencyTest {
 
         service.settleAfterClose("S-LOCK-3");
 
-        verify(distributedLockService).unlock(SessionService.sessionLifeLockKey("S-LOCK-3"));
+        verify(distributedLockService).unlockAfterTransaction(eq(SessionService.sessionLifeLockKey("S-LOCK-3")), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -98,8 +98,9 @@ class SessionLifeConcurrencyTest {
 
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(heartbeat, distributedLockService);
         order.verify(heartbeat).start(eq(SessionService.sessionLifeLockKey("S-HEARTBEAT")), anyLong());
-        order.verify(heartbeat).stop(future);
-        order.verify(distributedLockService).unlock(SessionService.sessionLifeLockKey("S-HEARTBEAT"));
+        // 心跳活到事务完成：unlockAfterTransaction 携带同一 future，由事务同步器 afterCompletion 停心跳并解锁
+        order.verify(distributedLockService).unlockAfterTransaction(
+                eq(SessionService.sessionLifeLockKey("S-HEARTBEAT")), eq(future));
     }
 
     @Test
@@ -119,7 +120,7 @@ class SessionLifeConcurrencyTest {
 
         assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
         assertEquals(SessionState.SETTLING, session.getState());
-        verify(distributedLockService).unlock(SessionService.sessionLifeLockKey("S-LINKED"));
+        verify(distributedLockService).unlockAfterTransaction(eq(SessionService.sessionLifeLockKey("S-LINKED")), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -138,6 +139,6 @@ class SessionLifeConcurrencyTest {
                 () -> service.forceCancelForOperations("S-CHARGE", "test"));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
-        verify(distributedLockService).unlock(SessionService.sessionLifeLockKey("S-CHARGE"));
+        verify(distributedLockService).unlockAfterTransaction(eq(SessionService.sessionLifeLockKey("S-CHARGE")), org.mockito.ArgumentMatchers.any());
     }
 }

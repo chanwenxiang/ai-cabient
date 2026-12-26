@@ -71,6 +71,9 @@ class DuplicateCallbackTest {
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyLong(),
                 org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
+        org.mockito.Mockito.lenient().when(repository.saveWithStateCas(
+                org.mockito.ArgumentMatchers.any(ShoppingSession.class),
+                org.mockito.ArgumentMatchers.any(SessionState.class))).thenReturn(1);
         disputeService = new DisputeService(
                 disputeRepository, null, repository, null, null, null, null, null, null,
                 riskControlService, permissionService, null, null, null, null,

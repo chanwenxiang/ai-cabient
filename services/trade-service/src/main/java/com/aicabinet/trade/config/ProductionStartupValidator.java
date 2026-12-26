@@ -82,6 +82,7 @@ public class ProductionStartupValidator {
             return;
         }
         rejectMockFlagsInStrictProfile();
+        rejectSpringdocInStrictProfile();
         rejectWeakXxlJobAccessToken();
         requireSecret(authProperties.jwtSecret(), DEV_JWT_SECRET, "JWT_SECRET / aicabinet.auth.jwt-secret");
         requireSecret(internalApiProperties.key(), DEV_INTERNAL_KEY, "INTERNAL_API_KEY / aicabinet.internal-api.key");
@@ -149,6 +150,20 @@ public class ProductionStartupValidator {
         if (isProdProfile() && reconciliationProperties.mockEnabled()) {
             throw new IllegalStateException(
                     "Production profile cannot run with RECON_MOCK_ENABLED=true / aicabinet.reconciliation.mock-enabled=true");
+        }
+    }
+
+    /** 第11轮：strict profile 禁止 SpringDoc/Swagger（无鉴权暴露全部接口结构）；
+     *  prod/staging profile 文件已显式关闭，此处防 env 显式覆盖开启。
+     *  残余：自定义 strict profile（如 uat）若不带关闭配置，springdoc 默认开启，
+     *  须在该 profile 文件同样关闭（未设≠关闭的 fail-closed 化会误杀存量单测桩，待立项）。 */
+    private void rejectSpringdocInStrictProfile() {
+        boolean apiDocs = "true".equalsIgnoreCase(environment.getProperty("springdoc.api-docs.enabled"));
+        boolean swaggerUi = "true".equalsIgnoreCase(environment.getProperty("springdoc.swagger-ui.enabled"));
+        if (apiDocs || swaggerUi) {
+            throw new IllegalStateException(
+                    "Production/staging profile cannot expose SpringDoc/Swagger "
+                            + "(set springdoc.api-docs.enabled=false and springdoc.swagger-ui.enabled=false)");
         }
     }
 
@@ -243,14 +258,31 @@ public class ProductionStartupValidator {
         if (!payScoreProperties.enabled()) {
             return;
         }
-        if (!payScoreProperties.liveChargeEnabled()) {
+        // 微信支付分直连（免确认）的真实前置只有两件，与运行期
+        // PayScoreService.wechatRealChannelReady / WeChatPayScoreClient.isContractReady 同口径：
+        // ① 微信支付运营下发的 service_id；② 微信支付 V3 已配置（签约/创单/完结都走 V3 直连，
+        // 完结后由微信异步扣款+催收）。旧口径还要求 PAYSCORE_LIVE_CHARGE_ENABLED +
+        // PAYSCORE_CHARGE_GATEWAY_*（一个并不存在的代扣网关服务），导致拿到 service_id 也开不起来。
+        if (!payScoreProperties.hasServiceId()) {
             throw new IllegalStateException(
-                    "PAYSCORE_ENABLED=true requires PAYSCORE_LIVE_CHARGE_ENABLED=true and a real charge implementation");
+                    "PAYSCORE_ENABLED=true requires PAYSCORE_SERVICE_ID "
+                            + "(aicabinet.payscore.service-id, issued by WeChat Pay after PayScore approval)");
         }
-        if (!payScoreProperties.hasChargeGateway()) {
+        if (!weChatPayProperties.isConfigured()) {
             throw new IllegalStateException(
-                    "PAYSCORE_LIVE_CHARGE_ENABLED=true requires PAYSCORE_CHARGE_GATEWAY_URL and PAYSCORE_CHARGE_GATEWAY_API_KEY");
+                    "PAYSCORE_ENABLED=true requires WeChat Pay V3 configuration "
+                            + "(WECHAT_PAY_ENABLED=true with appId/mchId/notifyUrl/apiV3Key/merchantSerialNo/privateKey)");
         }
+        // live-charge 是旧同步代扣路径的开关（微信侧经 AgreementChargeClient 网关、支付宝侧经
+        // 原生协议），不是支付分服务单流程的前置：不开不影响签约/开门创单/结算完结。
+        // 开了却没配网关时不拦启动（支付宝原生协议不需要网关），但必须醒目提醒：
+        // 微信同步代扣会因网关未配置失败，纯微信支付分部署应保持 false。
+        if (payScoreProperties.liveChargeEnabled() && !payScoreProperties.hasChargeGateway()) {
+            log.warn("PAYSCORE_LIVE_CHARGE_ENABLED=true without PAYSCORE_CHARGE_GATEWAY_URL/API_KEY —— "
+                    + "旧同步代扣路径无网关可用（微信支付分服务单流程不需要它）；"
+                    + "纯微信支付分部署请置 PAYSCORE_LIVE_CHARGE_ENABLED=false");
+        }
+        log.info("WeChat PayScore enabled (service-id configured, WeChat Pay V3 configured)");
     }
 
     private void validateSmsMockCode() {

@@ -30,22 +30,52 @@ public class DisputeSlaReportService {
 
     private final DisputeSlaReportMapper reportRepository;
     private final CompensationPolicyService compensationPolicyService;
+    private final MerchantScopeService merchantScopeService;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public DisputeSlaReportService(DisputeSlaReportMapper reportRepository,
-                                   CompensationPolicyService compensationPolicyService) {
+                                   CompensationPolicyService compensationPolicyService,
+                                   MerchantScopeService merchantScopeService) {
         this.reportRepository = reportRepository;
         this.compensationPolicyService = compensationPolicyService;
+        this.merchantScopeService = merchantScopeService;
+    }
+
+    /** 测试构造：无范围服务时按全平台（生产走三参构造）。 */
+    DisputeSlaReportService(DisputeSlaReportMapper reportRepository,
+                            CompensationPolicyService compensationPolicyService) {
+        this(reportRepository, compensationPolicyService, null);
     }
 
     @Transactional(readOnly = true)
     public DisputeSlaReportDto report(int windowDays) {
+        return report(null, windowDays);
+    }
+
+    /**
+     * 第15轮：带操作人范围——此前报表恒全平台，域受限账号能看到别家工单 SLA 与
+     * 超时工单号清单。范围下推 SQL（LIMIT 在过滤之后），探行截断语义不变。
+     */
+    @Transactional(readOnly = true)
+    public DisputeSlaReportDto report(Long operatorId, int windowDays) {
         int days = Math.max(1, Math.min(windowDays, 180));
         Instant now = Instant.now();
         CompensationPolicyDto policy = compensationPolicyService.snapshot();
-        List<Map<String, Object>> rows = reportRepository.findTicketsSince(
-                now.minus(Duration.ofDays(days)), MAX_ROWS);
+        java.util.Set<String> scopedDevices = operatorId == null || merchantScopeService == null
+                ? null : merchantScopeService.allowedDeviceIds(operatorId);
+        if (scopedDevices != null && scopedDevices.isEmpty()) {
+            return summarize(days, List.of(), List.of(), now, policy);
+        }
+        // 多取 1 行探截断（summarize 内切片并置 truncated），恰好等于上限时不误报。
+        List<Map<String, Object>> rows = scopedDevices == null
+                ? reportRepository.findTicketsSince(now.minus(Duration.ofDays(days)), MAX_ROWS + 1)
+                : reportRepository.findTicketsSinceByDeviceIds(
+                        now.minus(Duration.ofDays(days)), scopedDevices, MAX_ROWS + 1);
         Instant cutoff = now.minus(Duration.ofHours(policy.disputeOverdueHours()));
-        List<Map<String, Object>> overdueRows = reportRepository.findOpenOlderThan(cutoff, MAX_OVERDUE_ROWS);
+        List<Map<String, Object>> overdueRows = scopedDevices == null
+                ? reportRepository.findOpenOlderThan(cutoff, MAX_OVERDUE_ROWS + 1)
+                : reportRepository.findOpenOlderThanByDeviceIds(
+                        cutoff, scopedDevices, MAX_OVERDUE_ROWS + 1);
         return summarize(days, rows, overdueRows, now, policy);
     }
 
@@ -54,6 +84,14 @@ public class DisputeSlaReportService {
                                          List<Map<String, Object>> overdueRows,
                                          Instant now,
                                          CompensationPolicyDto policy) {
+        boolean truncated = rows.size() > MAX_ROWS;
+        boolean overdueTruncated = overdueRows.size() > MAX_OVERDUE_ROWS;
+        if (truncated) {
+            rows = rows.subList(0, MAX_ROWS);
+        }
+        if (overdueTruncated) {
+            overdueRows = overdueRows.subList(0, MAX_OVERDUE_ROWS);
+        }
         long open = 0;
         long resolved = 0;
         long noFirstResponse = 0;
@@ -73,7 +111,8 @@ public class DisputeSlaReportService {
             Instant firstResponseAt = asInstant(row.get("first_response_at"));
             if (createdAt != null && firstResponseAt != null && !firstResponseAt.isBefore(createdAt)) {
                 firstResponseCount++;
-                firstResponseMinutesSum += Duration.between(createdAt, firstResponseAt).toMinutes();
+                // 秒级精度：toMinutes() 向下截断，59 秒首响记 0 分钟系统性低估均值。
+                firstResponseMinutesSum += Duration.between(createdAt, firstResponseAt).toSeconds() / 60.0;
             } else if (DisputeTicketTransitions.OPEN.equals(status)) {
                 noFirstResponse++;
             }
@@ -86,7 +125,7 @@ public class DisputeSlaReportService {
             if (isResolved) {
                 resolved++;
                 if (createdAt != null && resolvedAt != null && !resolvedAt.isBefore(createdAt)) {
-                    double minutes = Duration.between(createdAt, resolvedAt).toMinutes();
+                    double minutes = Duration.between(createdAt, resolvedAt).toSeconds() / 60.0;
                     resolutionCount++;
                     resolutionMinutesSum += minutes;
                     if (minutes <= thresholdMinutes) {
@@ -125,7 +164,9 @@ public class DisputeSlaReportService {
                         : Math.round(resolvedWithinThreshold * 1000.0 / resolutionCount) / 1000.0,
                 policy.disputeOverdueHours(),
                 policy.disputeOverdueCouponCents(),
-                overdue);
+                overdue,
+                truncated,
+                overdueTruncated);
     }
 
     private static double round1(double value) {

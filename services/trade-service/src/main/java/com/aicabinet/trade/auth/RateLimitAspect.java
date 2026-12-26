@@ -1,6 +1,7 @@
 package com.aicabinet.trade.auth;
 
 import com.aicabinet.trade.service.ApiRateLimitService;
+import com.aicabinet.trade.util.ClientIpResolver;
 import com.aicabinet.trade.support.ApiMessages;
 import jakarta.servlet.http.HttpServletRequest;
 import org.aspectj.lang.annotation.Aspect;
@@ -19,8 +20,9 @@ import org.springframework.web.server.ResponseStatusException;
  * {@link RateLimited} 切面。Order 100：排在 PermissionAspect 之后，
  * 无权限的请求先 403、不消耗限流配额。
  *
- * <p>IP 口径与短信发码一致：只信 {@code remoteAddr}，不解析 X-Forwarded-For
- * （可伪造轮换绕过；反代部署靠 forward-headers-strategy 还原真实 IP）。
+ * <p>IP 口径与短信发码一致：走 {@code ClientIpResolver}——可信私网反代后采信
+ * 网关覆写的 X-Real-IP，直连公网忽略伪造头（第11轮：forward-headers-strategy
+ * 实际未配置，只信 remoteAddr 会让全平台共用网关 IP 限流桶）。
  *
  * <p>高危4 fail-closed：未知 action、IP 型 action 未登记、以及无 HTTP 请求上下文
  * 一律拒绝并告警，禁止静默不限流。存量 {@code @RateLimited} 全部标注在
@@ -60,7 +62,7 @@ public class RateLimitAspect {
                 log.warn("rate limit action={} is ip-only but annotated ip=false, "
                         + "falling back to ip limit", action);
             }
-            rateLimitService.assertIpActionAllowed(action, request.getRemoteAddr());
+            rateLimitService.assertIpActionAllowed(action, ClientIpResolver.resolve(request));
             return;
         }
         Object userIdAttr = request.getAttribute(AuthInterceptor.ATTR_USER_ID);

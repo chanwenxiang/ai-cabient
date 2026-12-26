@@ -18,6 +18,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -53,25 +54,37 @@ class ReplenishmentSubmitLinesQuantityGateTest {
     @Mock private DistributedLockService distributedLockService;
     @Mock private SystemConfigService systemConfigService;
     @Mock private com.aicabinet.trade.mapper.DeviceSkuInventoryMapper inventoryRepository;
+    @Mock private com.aicabinet.trade.service.InventoryLotService inventoryLotService;
+    @Mock private com.aicabinet.trade.mapper.DeviceSkuLotMapper lotRepository;
 
     private ReplenishmentService replenishmentService;
 
     @BeforeEach
     void setUp() {
         replenishmentService = new ReplenishmentService(
-                inventoryRepository, routeRepository, taskRepository, taskLineRepository, null, null, null, pullOffTaskRepository,
+                inventoryRepository, routeRepository, taskRepository, taskLineRepository, null, inventoryLotService, lotRepository, pullOffTaskRepository,
                 new ObjectMapper(), warehouseService, deviceRepository, deviceSlotService, inTransitService,
                 sessionService, notificationService, distributedLockService, systemConfigService, null, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(replenishmentService, "self", replenishmentService);
         lenient().when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
         lenient().when(warehouseService.outboundLinesForDevice(anyLong(), anyString()))
-                .thenAnswer(inv -> List.of(outboundLine("SKU-COLA", 1000), outboundLine("SKU-SPRITE", 1000),
-                        outboundLine("SKU-NOCAP", 1000)));
+                .thenAnswer(inv -> List.of(outboundLine("SKU-COLA", 600, "B-01"),
+                        outboundLine("SKU-COLA", 400, "B-WH-SPRITE330-01"),
+                        outboundLine("SKU-SPRITE", 1000, "B-01"),
+                        outboundLine("SKU-SPRITE", 1000, "B-WH-SPRITE330-01"),
+                        outboundLine("SKU-NOCAP", 1000, "B-01")));
+        lenient().when(inventoryLotService.sellableQuantity(anyString(), anyString())).thenReturn(1000);
     }
 
     private static WarehouseOutboundLine outboundLine(String sku, int qty) {
+        return outboundLine(sku, qty, "B-01");
+    }
+
+    private static WarehouseOutboundLine outboundLine(String sku, int qty, String batchNo) {
         WarehouseOutboundLine line = new WarehouseOutboundLine();
         line.setSkuId(sku);
+        line.setBatchNo(batchNo);
+        line.setExpiryDate(LocalDate.of(2027, 4, 1));
         line.setQuantity(qty);
         return line;
     }
@@ -169,7 +182,8 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         when(taskLineRepository.findByTaskIdOrderByLineIdAsc(15L)).thenReturn(List.of());
 
         ReplenishmentTaskLineDto dto = new ReplenishmentTaskLineDto(
-                null, "PULL_OFF", "SKU-COLA", "可乐", "B-01", null, null, 2, "A1", false);
+                null, "PULL_OFF", "SKU-COLA", "可乐", "B-01", null, null, 2, "A1", false,
+                "MERCHANT", "RETURN_WAREHOUSE", "WH-1");
 
         replenishmentService.submitTaskLines(1L, 15L, new SubmitReplenishmentLinesRequest(List.of(dto)));
 
@@ -519,7 +533,8 @@ class ReplenishmentSubmitLinesQuantityGateTest {
         when(taskRepository.findByIdForUpdate(105L)).thenReturn(Optional.of(task));
         when(taskLineRepository.findByTaskIdOrderByLineIdAsc(105L)).thenReturn(List.of());
         ReplenishmentTaskLineDto dto = new ReplenishmentTaskLineDto(
-                null, "PULL_OFF", "SKU-COLA", "可乐", "B-01", null, null, 1, null, false);
+                null, "PULL_OFF", "SKU-COLA", "可乐", "B-01", null, null, 1, null, false,
+                "MERCHANT", "RETURN_WAREHOUSE", "WH-1");
 
         replenishmentService.submitTaskLines(1L, 105L, new SubmitReplenishmentLinesRequest(List.of(dto)));
 

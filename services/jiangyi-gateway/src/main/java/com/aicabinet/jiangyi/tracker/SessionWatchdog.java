@@ -24,8 +24,9 @@ import java.util.UUID;
  *   <li>大模型复核 doing 悬挂 10min 无二次甄别 → trade recognize-timeout。</li>
  * </ul>
  *
- * <p>P3：每组每轮最多处置 {@code CommandTracker.DUE_PAGE_SIZE} 条（按登记升序），
- * 积压分轮消化，避免一轮全量扫描+串行通知占满 30s 锁租约；未处置的下轮继续。</p>
+ * <p>P3：每组每轮最多处置 {@link #SWEEP_BATCH_SIZE} 条（按登记升序），
+ * 积压分轮消化；处置串行调 trade，锁租约 30s 内靠心跳续租（见 {@link #renewLockIfDue}），
+ * 续租失败（锁已易主）立即中止本轮，不与接管方双跑。未处置的下轮继续。</p>
  *
  * <p>处置幂等三重保险：① evict 先出队防重复处置；② trade 侧 markOpenDoorFailed /
  * markRecognitionTimeout 均按会话状态 CAS；③ 多实例由 Redis 锁互斥（单实例也开着，
@@ -67,6 +68,14 @@ public class SessionWatchdog {
     private static final RedisScript<Long> RELEASE_IF_OWNER = new DefaultRedisScript<>(
             "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
             Long.class);
+    /** 续租 fencing：仅锁里仍是自己 token 才延长租约（第10轮批次2）。 */
+    private static final RedisScript<Long> RENEW_IF_OWNER = new DefaultRedisScript<>(
+            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end",
+            Long.class);
+    /** 每组每轮处置上限：四组串行 HTTP 通知，50/组使单轮时长与 30s 租约+续租匹配。 */
+    static final int SWEEP_BATCH_SIZE = 50;
+    /** 续租间隔：租约/3，单条通知再慢也留两轮补救。 */
+    private static final long RENEW_INTERVAL_MS = LOCK_LEASE.toMillis() / 3;
 
     private final CommandTracker commandTracker;
     private final TradeInternalClient tradeInternalClient;
@@ -95,10 +104,11 @@ public class SessionWatchdog {
             }
             try {
                 long now = System.currentTimeMillis();
-                sweepOpen(now);
-                sweepClose(now);
-                sweepDoing(now);
-                sweepModel(now);
+                LockRenewal renewal = new LockRenewal(token, System.currentTimeMillis());
+                if (sweepOpen(now, renewal) && sweepClose(now, renewal)
+                        && sweepDoing(now, renewal)) {
+                    sweepModel(now, renewal);
+                }
             } finally {
                 redis.execute(RELEASE_IF_OWNER, List.of(WATCHDOG_LOCK), token);
             }
@@ -108,18 +118,96 @@ public class SessionWatchdog {
         }
     }
 
-    private void sweepOpen(long now) {
+    /** 本轮锁续租状态：token + 上次续租时刻（单线程 sweep 内使用）。 */
+    private static final class LockRenewal {
+        private final String token;
+        private long lastRenewMs;
+
+        private LockRenewal(String token, long nowMs) {
+            this.token = token;
+            this.lastRenewMs = nowMs;
+        }
+    }
+
+    /**
+     * 到期续租：距上次续租超过租约/3 时 Lua 校验 token 后延长租约。
+     *
+     * @return true=仍持锁可继续；false=锁已易主/丢失，调用方必须中止本轮
+     *         （处置侧 CAS 兜底不重复入账，但双跑通知与 evict 交错必须避免）
+     */
+    private boolean renewLockIfDue(LockRenewal renewal) {
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - renewal.lastRenewMs < RENEW_INTERVAL_MS) {
+            return true;
+        }
+        Long renewed = redis.execute(RENEW_IF_OWNER, List.of(WATCHDOG_LOCK),
+                renewal.token, String.valueOf(LOCK_LEASE.toMillis()));
+        if (renewed == null || renewed != 1L) {
+            log.error("jiangyi watchdog lock lost mid-sweep, aborting round");
+            return false;
+        }
+        renewal.lastRenewMs = nowMs;
+        return true;
+    }
+
+    /**
+     * 通知失败处置（第16轮毒丸防堵）：trade 明确 4xx 拒绝（会话不存在/参数非法等，
+     * 408/429 除外）重试永远不会成功，此前不出队 ⇒ 每轮 due 恒取最老 50 条，
+     * 50 条毒丸即可永久堵死整组 watchdog。永久拒绝直接出队死信（ERROR 留痕）；
+     * 5xx/网络类保留下轮重试。
+     */
+    private void handleNotifyFailure(CommandTracker.Kind kind, CommandTracker.Pending p,
+                                     Exception e) {
+        if (isPermanentRejection(e)) {
+            log.error("jiangyi watchdog notify permanently rejected, dead-letter evict "
+                    + "kind={} sessionId={} deviceId={}: {}",
+                    kind, p.sessionId(), p.deviceId(), e.getMessage());
+            commandTracker.evict(kind, p.sessionId());
+        } else {
+            log.error("jiangyi watchdog notify failed, retry next sweep kind={} sessionId={}",
+                    kind, p.sessionId(), e);
+        }
+    }
+
+    static boolean isPermanentRejection(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof org.springframework.web.client.RestClientResponseException rc) {
+                int status = rc.getStatusCode().value();
+                return status >= 400 && status < 500 && status != 408 && status != 429;
+            }
+        }
+        return false;
+    }
+
+    /** due 孤儿/终态残留清理：不通知 trade（无主/已 ACKED），只出队防堵队头。 */
+    private boolean evictOrphanIfNeeded(CommandTracker.Kind kind, CommandTracker.Pending p) {
+        if (!p.orphanOrTerminal()) {
+            return false;
+        }
+        log.warn("jiangyi watchdog due orphan/terminal evicted kind={} sessionId={} status={}",
+                kind, p.sessionId(), p.status());
+        commandTracker.evict(kind, p.sessionId());
+        return true;
+    }
+
+    private boolean sweepOpen(long now, LockRenewal renewal) {
         List<CommandTracker.Pending> due = commandTracker.due(
-                CommandTracker.Kind.OPEN, now - openTimeoutMs, 0, CommandTracker.DUE_PAGE_SIZE);
+                CommandTracker.Kind.OPEN, now - openTimeoutMs, 0, SWEEP_BATCH_SIZE);
         for (CommandTracker.Pending p : due) {
+            if (!renewLockIfDue(renewal)) {
+                return false;
+            }
+            if (evictOrphanIfNeeded(CommandTracker.Kind.OPEN, p)) {
+                continue;
+            }
             log.warn("jiangyi watchdog OPEN timeout sessionId={} deviceId={} — open-failed",
                     p.sessionId(), p.deviceId());
             try {
                 tradeInternalClient.postOpenFailed(p.sessionId(),
                         "将邑柜开门指令无设备回执（网关超时）", p.deviceId(), p.pullFailed());
             } catch (Exception e) {
-                log.error("jiangyi watchdog open-failed notify failed sessionId={}", p.sessionId(), e);
-                continue; // 下一趟再试（不出队）
+                handleNotifyFailure(CommandTracker.Kind.OPEN, p, e);
+                continue;
             }
             if (!commandTracker.evictOpenIfPullFailedUnchanged(p.sessionId(), p.pullFailed())) {
                 log.warn("jiangyi watchdog OPEN pullFailed changed during notify sessionId={}; retry next sweep",
@@ -127,52 +215,79 @@ public class SessionWatchdog {
                 continue;
             }
         }
+        return true;
     }
 
-    private void sweepClose(long now) {
+    private boolean sweepClose(long now, LockRenewal renewal) {
         List<CommandTracker.Pending> due = commandTracker.due(
-                CommandTracker.Kind.CLOSE, now - CLOSE_TIMEOUT_MS, 0, CommandTracker.DUE_PAGE_SIZE);
+                CommandTracker.Kind.CLOSE, now - CLOSE_TIMEOUT_MS, 0, SWEEP_BATCH_SIZE);
         for (CommandTracker.Pending p : due) {
+            if (!renewLockIfDue(renewal)) {
+                return false;
+            }
+            if (evictOrphanIfNeeded(CommandTracker.Kind.CLOSE, p)) {
+                continue;
+            }
             log.warn("jiangyi watchdog CLOSE timeout sessionId={} — recognize-timeout", p.sessionId());
             try {
                 tradeInternalClient.recognizeTimeout(p.sessionId(), p.deviceId(),
                         TradeInternalClient.CAUSE_NO_REPORT, null);
             } catch (Exception e) {
-                log.error("jiangyi watchdog recognize-timeout notify failed sessionId={}", p.sessionId(), e);
+                handleNotifyFailure(CommandTracker.Kind.CLOSE, p, e);
                 continue;
             }
             commandTracker.evict(CommandTracker.Kind.CLOSE, p.sessionId());
         }
+        return true;
     }
 
-    private void sweepDoing(long now) {
+    private boolean sweepDoing(long now, LockRenewal renewal) {
         List<CommandTracker.Pending> due = commandTracker.due(
-                CommandTracker.Kind.DOING, now - DOING_TIMEOUT_MS, 0, CommandTracker.DUE_PAGE_SIZE);
+                CommandTracker.Kind.DOING, now - DOING_TIMEOUT_MS, 0, SWEEP_BATCH_SIZE);
         for (CommandTracker.Pending p : due) {
+            if (!renewLockIfDue(renewal)) {
+                return false;
+            }
+            if (evictOrphanIfNeeded(CommandTracker.Kind.DOING, p)) {
+                continue;
+            }
             log.warn("jiangyi watchdog DOING timeout sessionId={} — recognize-timeout", p.sessionId());
             try {
                 tradeInternalClient.recognizeTimeout(p.sessionId(), p.deviceId(),
                         TradeInternalClient.CAUSE_NO_REPORT, null);
             } catch (Exception e) {
-                log.error("jiangyi watchdog doing-timeout notify failed sessionId={}", p.sessionId(), e);
+                handleNotifyFailure(CommandTracker.Kind.DOING, p, e);
                 continue;
             }
             commandTracker.evict(CommandTracker.Kind.DOING, p.sessionId());
         }
+        return true;
     }
 
     /** 模型下发超时（CB-023）：tracker key = deploymentId，超时置 deployment FAILED。 */
-    private void sweepModel(long now) {
+    private void sweepModel(long now, LockRenewal renewal) {
         List<CommandTracker.Pending> due = commandTracker.due(
-                CommandTracker.Kind.MODEL, now - MODEL_TIMEOUT_MS, 0, CommandTracker.DUE_PAGE_SIZE);
+                CommandTracker.Kind.MODEL, now - MODEL_TIMEOUT_MS, 0, SWEEP_BATCH_SIZE);
         for (CommandTracker.Pending p : due) {
+            if (!renewLockIfDue(renewal)) {
+                return;
+            }
+            if (evictOrphanIfNeeded(CommandTracker.Kind.MODEL, p)) {
+                continue;
+            }
             log.warn("jiangyi watchdog MODEL timeout deploymentId={} deviceId={} — push-failed",
                     p.sessionId(), p.deviceId());
             try {
                 tradeInternalClient.modelPushTimeout(Long.parseLong(p.sessionId()),
                         "模型下发10分钟无设备回执");
+            } catch (NumberFormatException e) {
+                // deploymentId 非数字（存量脏登记）：重试永不成功，死信出队防堵队头。
+                log.error("jiangyi watchdog MODEL poison deploymentId={} dead-letter evict",
+                        p.sessionId());
+                commandTracker.evict(CommandTracker.Kind.MODEL, p.sessionId());
+                continue;
             } catch (Exception e) {
-                log.error("jiangyi watchdog model-timeout notify failed deploymentId={}", p.sessionId(), e);
+                handleNotifyFailure(CommandTracker.Kind.MODEL, p, e);
                 continue;
             }
             commandTracker.evict(CommandTracker.Kind.MODEL, p.sessionId());

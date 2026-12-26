@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -57,7 +58,8 @@ class DeviceEventOutboxClientTest {
         client.enqueueOpenFailed("S1", "开锁失败", "D1", false);
         verify(trade).enqueueDeviceEventOutbox(eq("OPEN_FAILED"),
                 eq("OPEN_FAILED:S1:false"), eq("S1"), eq("D1"), anyString());
-        verify(hashOps, never()).putIfAbsent(anyString(), anyString(), anyString());
+        verify(redis, never()).execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -65,13 +67,14 @@ class DeviceEventOutboxClientTest {
         Mockito.doThrow(new IllegalStateException("trade down"))
                 .when(trade).enqueueDeviceEventOutbox(anyString(), anyString(),
                         anyString(), anyString(), anyString());
-        when(hashOps.putIfAbsent(anyString(), eq("payloadJson"), anyString())).thenReturn(true);
 
         client.enqueueOpenFailed("S1", "开锁失败", "D1", true);
 
-        verify(hashOps).putAll(anyString(), any(Map.class));
-        verify(zsetOps).add(eq("jiangyi:outbox:staging:due"),
-                eq("OPEN_FAILED:S1:true"), anyDouble());
+        // 第16轮：暂存改一段 Lua 原子写（hash 全字段+TTL+due 一起落），不再分步 put
+        verify(redis).execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(),
+                anyString(), eq("OPEN_FAILED"), eq("OPEN_FAILED:S1:true"), eq("S1"), eq("D1"),
+                anyString(), anyString(), anyString());
     }
 
     @Test
@@ -130,6 +133,16 @@ class DeviceEventOutboxClientTest {
         org.junit.jupiter.api.Assertions.assertTrue(
                 DeviceEventOutboxClient.recognitionRawBizKey(null, "D1", first)
                         .startsWith("RECOGNITION_RAW:device:D1:"));
+    }
+
+    /** 第16轮：设备上报超长 sessionId 时 bizKey 须有界（biz_key 列宽 160），且同值同键。 */
+    @Test
+    void openFailedBizKey_longSessionId_boundedAndStable() {
+        String longSession = "S".repeat(500);
+        String key = DeviceEventOutboxClient.openFailedBizKey(longSession, true);
+        org.junit.jupiter.api.Assertions.assertTrue(key.length() <= 160, key);
+        assertEquals(key, DeviceEventOutboxClient.openFailedBizKey(longSession, true));
+        assertNotEquals(key, DeviceEventOutboxClient.openFailedBizKey(longSession + "x", true));
     }
 
     @Test

@@ -16,6 +16,7 @@ public class DeviceRentalDeposit {
 
     public static final String STATUS_HELD = "HELD";
     public static final String STATUS_SETTLED = "SETTLED";
+    public static final String STATUS_VOIDED = "VOIDED";
     public static final String EVENT_CHARGE = "CHARGE";
     public static final String EVENT_DEDUCT = "DEDUCT";
     public static final String EVENT_RETURN = "RETURN";

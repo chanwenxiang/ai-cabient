@@ -357,18 +357,19 @@ class MemberOrderChainE2ETest extends AbstractContainerE2ETest {
 
     /** 共享容器补足演示柜 SKU 可售库存（批次账本柜走 restoreToBatch，非批次直写汇总）。 */
     private void ensureStock(String deviceId, String skuId, int qty) {
-        if (inventoryLotService.hasLotForSku(deviceId, skuId)) {
-            int have = inventoryLotService.sellableQuantity(deviceId, skuId);
-            if (have < qty) {
-                inventoryLotService.restoreToBatch(deviceId, skuId,
-                        "TEST-R11-" + System.currentTimeMillis(), qty - have, "TEST", "e2e-ensureStock");
-            }
-            return;
+        // 第10轮批次1后 restoreToBatch 新建批次一律入 BLOCKED（效期未知占位昨日，禁止洗白），
+        // 不能再用它给测试造可售库存；改用真实补货原语 addRestock（ON_SALE + 明确效期 + 汇总同步）。
+        int have = inventoryLotService.sellableQuantity(deviceId, skuId);
+        if (have < qty) {
+            inventoryLotService.addRestock(deviceId, skuId,
+                    new InventoryLotService.RestockCommand(
+                            "TEST-R11-" + System.currentTimeMillis(),
+                            java.time.LocalDate.now(),
+                            java.time.LocalDate.now().plusDays(60),
+                            qty - have, new InventoryLotService.LotMovementRef("TEST", "e2e-ensureStock", null)));
         }
-        jdbc.update("INSERT INTO device_sku_inventory (device_id, sku_id, quantity, capacity) "
-                        + "VALUES (?,?,?,?) ON CONFLICT (device_id, sku_id) "
-                        + "DO UPDATE SET quantity = EXCLUDED.quantity",
-                deviceId, skuId, qty, Math.max(qty, 50));
+        jdbc.update("UPDATE device_sku_inventory SET capacity = GREATEST(capacity, ?) "
+                + "WHERE device_id = ? AND sku_id = ?", Math.max(qty, 50), deviceId, skuId);
     }
 
     /** V611：首次开门前必须记录录像单独同意（服务端门禁，幂等）。 */

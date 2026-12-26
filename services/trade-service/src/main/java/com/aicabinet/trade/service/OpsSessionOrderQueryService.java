@@ -44,7 +44,9 @@ public class OpsSessionOrderQueryService {
     private static final org.slf4j.Logger log =
             org.slf4j.LoggerFactory.getLogger(OpsSessionOrderQueryService.class);
 
-    private static final int EXPORT_LIMIT = 5000;
+    /** 交付上限 5000 行（ExportGuardAspect 封顶）；查询多取 1 行探截断——
+     *  只取恰好 5000 时切面无从区分「正好 5000」与「还有更多」，会把截断标成未截断（第15轮）。 */
+    private static final int EXPORT_QUERY_LIMIT = 5001;
     /** 工作台「待支付」与订单页 overdue=1 对齐：超过该分钟仍 PENDING 计入。 */
     public static final int UNPAID_OPS_OVERDUE_MINUTES = 30;
     private static final String STATUS_PENDING = "PENDING";
@@ -108,7 +110,7 @@ public class OpsSessionOrderQueryService {
 
     public PageResult<AdminSessionDto> listSessions(Long operatorId, SessionListQuery query) {
         permissionService.requirePermission(operatorId, "ops:session:list");
-        Pageable pageable = PageRequest.of(query.page(), Math.min(query.size(), 100));
+        Pageable pageable = pageRequest(query.page(), query.size());
         Instant updatedBefore = query.stuckOnly()
                 ? Instant.now().minus(Math.max(query.stuckMinutes(), 1), ChronoUnit.MINUTES)
                 : null;
@@ -160,7 +162,7 @@ public class OpsSessionOrderQueryService {
     @Transactional(readOnly = true)
     public PageResult<OrderReadModel> listOrders(Long operatorId, OrderListQuery query) {
         permissionService.requirePermission(operatorId, "ops:order:list");
-        Pageable pageable = PageRequest.of(query.page(), Math.min(query.size(), 100));
+        Pageable pageable = pageRequest(query.page(), query.size());
         String status = query.status();
         Instant createdBefore = null;
         if (query.overdueOnly()) {
@@ -283,7 +285,7 @@ public class OpsSessionOrderQueryService {
     @Transactional(readOnly = true)
     public byte[] exportOrdersCsv(Long operatorId, OrderExportQuery query) {
         permissionService.requirePermission(operatorId, "ops:order:export");
-        Pageable pageable = PageRequest.of(0, EXPORT_LIMIT, Sort.by(Sort.Direction.DESC, CREATEDAT));
+        Pageable pageable = PageRequest.of(0, EXPORT_QUERY_LIMIT, Sort.by(Sort.Direction.DESC, CREATEDAT));
         Page<CabinetOrder> page = queryOrders(
                 operatorId,
                 new OrderQueryCriteria(
@@ -295,7 +297,7 @@ public class OpsSessionOrderQueryService {
         boolean byLines = query.mode() != null
                 && (query.mode().equalsIgnoreCase("lines") || query.mode().equalsIgnoreCase("product"));
         if (byLines) {
-            // R20 P2-14：逐单 findByOrderId 是 N+1（一页 EXPORT_LIMIT 单 ⇒ 同量级查询）。
+            // R20 P2-14：逐单 findByOrderId 是 N+1（一页 EXPORT_QUERY_LIMIT 单 ⇒ 同量级查询）。
             // 一次 in(...) 取回再分组；顺序由 findByOrderIds 的 line id ASC 保证（见 loadOrderLinesByOrderIds）。
             Map<String, List<CabinetOrderLine>> linesByOrderId = loadOrderLinesByOrderIds(
                     page.getContent().stream().map(CabinetOrder::getOrderId).toList());
@@ -384,7 +386,7 @@ public class OpsSessionOrderQueryService {
 
     public byte[] exportSessionsCsv(Long operatorId, SessionExportQuery query) {
         permissionService.requirePermission(operatorId, "ops:session:export");
-        Pageable pageable = PageRequest.of(0, EXPORT_LIMIT, Sort.by(Sort.Direction.DESC, CREATEDAT));
+        Pageable pageable = PageRequest.of(0, EXPORT_QUERY_LIMIT, Sort.by(Sort.Direction.DESC, CREATEDAT));
         Instant updatedBefore = query.stuckOnly()
                 ? Instant.now().minus(Math.max(query.stuckMinutes(), 1), ChronoUnit.MINUTES)
                 : null;
@@ -415,6 +417,11 @@ public class OpsSessionOrderQueryService {
                     .append(csv(String.valueOf(s.getUpdatedAt()))).append('\n');
         }
         return sb.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** 第14轮：page<0 / size<=0 此前 PageRequest.of 直接抛 IllegalArgument 变 500；钳制到合法域。 */
+    static Pageable pageRequest(int page, int size) {
+        return PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100));
     }
 
     private static String csv(String value) {

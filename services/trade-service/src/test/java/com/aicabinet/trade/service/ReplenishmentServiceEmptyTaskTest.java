@@ -4,6 +4,8 @@ import com.aicabinet.common.dto.ReplenishmentCheckInRequest;
 import com.aicabinet.trade.domain.DeviceInfo;
 import com.aicabinet.trade.domain.ReplenishmentTask;
 import com.aicabinet.trade.domain.ReplenishmentTaskLine;
+import com.aicabinet.trade.domain.UserInfo;
+import com.aicabinet.trade.mapper.UserInfoMapper;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.PullOffTaskMapper;
 import com.aicabinet.trade.mapper.ReplenishmentRouteMapper;
@@ -45,6 +47,10 @@ class ReplenishmentServiceEmptyTaskTest {
     @Mock private NotificationService notificationService;
     @Mock private DistributedLockService distributedLockService;
     @Mock private SystemConfigService systemConfigService;
+    @Mock private UserInfoMapper userInfoRepository;
+    @Mock private PermissionService permissionService;
+    @Mock private MerchantScopeService merchantScopeService;
+    @Mock private MerchantFeaturePackService merchantFeaturePackService;
 
     private ReplenishmentService replenishmentService;
 
@@ -55,7 +61,19 @@ class ReplenishmentServiceEmptyTaskTest {
                 new ObjectMapper(), warehouseService, deviceRepository, deviceSlotService, inTransitService,
                 sessionService, notificationService, distributedLockService, systemConfigService, null, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(replenishmentService, "self", replenishmentService);
+        // 转派目标校验闸（可选字段注入）：手工构造须显式装上，否则 fail-closed
+        org.springframework.test.util.ReflectionTestUtils.setField(replenishmentService, "userInfoRepository", userInfoRepository);
+        org.springframework.test.util.ReflectionTestUtils.setField(replenishmentService, "permissionService", permissionService);
+        org.springframework.test.util.ReflectionTestUtils.setField(replenishmentService, "merchantScopeService", merchantScopeService);
+        org.springframework.test.util.ReflectionTestUtils.setField(replenishmentService, "merchantFeaturePackService", merchantFeaturePackService);
         lenient().when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
+        // 默认转派目标合法：ACTIVE + 商户补货执行权 + 柜机在范围内（各用例按需覆盖）
+        UserInfo activeTarget = new UserInfo();
+        activeTarget.setStatus("ACTIVE");
+        lenient().when(userInfoRepository.selectById(any())).thenReturn(activeTarget);
+        lenient().when(permissionService.hasPermission(any(), eq("merchant:replenishment:request"))).thenReturn(true);
+        lenient().when(permissionService.hasPermission(any(), eq("ops:replenishment:edit"))).thenReturn(false);
+        lenient().when(merchantScopeService.canAccessDevice(any(), anyString())).thenReturn(true);
     }
 
     @Test
@@ -163,6 +181,111 @@ class ReplenishmentServiceEmptyTaskTest {
         task.setDeviceId("CAB-1");
         task.setRouteId(1L);
         return task;
+    }
+
+    /** 批次1转派：已签到卡死任务转派须解冻（清签到/关会话/回 PENDING），新处理人重签。 */
+    @Test
+    void reassignTask_checkedInTask_unfreezesAndReassigns() {
+        ReplenishmentTask task = baseTask(31L);
+        task.setStatus("IN_PROGRESS");
+        task.setAssigneeUserId(100L);
+        task.setCheckInAt(Instant.now());
+        task.setLinesConfirmedAt(Instant.now());
+        when(taskRepository.findByIdForUpdate(31L)).thenReturn(Optional.of(task));
+        when(taskRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        var dto = replenishmentService.reassignTask(1L, 31L, 200L, "原处理人离职", null);
+
+        assertEquals(200L, dto.assigneeUserId());
+        assertEquals("PENDING", dto.status());
+        assertNull(dto.checkInAt());
+        verify(sessionService).closeRestockSessionsForTask(eq(31L), anyString());
+    }
+
+    @Test
+    void reassignTask_terminalOrOutOfScope_rejected() {
+        ReplenishmentTask done = baseTask(32L);
+        done.setStatus("COMPLETED");
+        done.setAssigneeUserId(100L);
+        when(taskRepository.findByIdForUpdate(32L)).thenReturn(Optional.of(done));
+        assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.reassignTask(1L, 32L, 200L, null, null));
+
+        ReplenishmentTask open = baseTask(33L);
+        open.setStatus("PENDING");
+        open.setAssigneeUserId(100L);
+        when(taskRepository.findByIdForUpdate(33L)).thenReturn(Optional.of(open));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.reassignTask(1L, 33L, 200L, null, List.of("CAB-OTHER")));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(taskRepository, never()).save(any());
+    }
+
+    private ReplenishmentTask openTaskForReassign(long id) {
+        ReplenishmentTask task = baseTask(id);
+        task.setStatus("PENDING");
+        task.setAssigneeUserId(100L);
+        when(taskRepository.findByIdForUpdate(id)).thenReturn(Optional.of(task));
+        return task;
+    }
+
+    /** 第9轮残留：转派目标不存在/停用/无补货权限/柜机不在范围/FIELD 包未开通，一律拒绝且不落库。 */
+    @Test
+    void reassignTask_invalidTarget_rejected() {
+        openTaskForReassign(41L);
+        when(userInfoRepository.selectById(200L)).thenReturn(null);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.reassignTask(1L, 41L, 200L, null, null));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("不存在"));
+
+        openTaskForReassign(42L);
+        UserInfo inactive = new UserInfo();
+        inactive.setStatus("INACTIVE");
+        when(userInfoRepository.selectById(200L)).thenReturn(inactive);
+        ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.reassignTask(1L, 42L, 200L, null, null));
+        assertTrue(ex.getReason().contains("停用"));
+
+        openTaskForReassign(43L);
+        UserInfo active = new UserInfo();
+        active.setStatus("ACTIVE");
+        when(userInfoRepository.selectById(200L)).thenReturn(active);
+        when(permissionService.hasPermission(200L, "merchant:replenishment:request")).thenReturn(false);
+        ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.reassignTask(1L, 43L, 200L, null, null));
+        assertTrue(ex.getReason().contains("没有补货权限"));
+        verify(taskRepository, never()).save(any());
+    }
+
+    @Test
+    void reassignTask_targetOutOfScopeOrPackDenied_rejected() {
+        openTaskForReassign(44L);
+        when(merchantScopeService.canAccessDevice(200L, "CAB-1")).thenReturn(false);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.reassignTask(1L, 44L, 200L, null, null));
+        assertTrue(ex.getReason().contains("不在该柜机所属商户范围内"));
+
+        openTaskForReassign(45L);
+        when(merchantScopeService.canAccessDevice(200L, "CAB-1")).thenReturn(true);
+        doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "该商户未开通对应功能包"))
+                .when(merchantFeaturePackService).requireDevicePack(200L, "CAB-1", MerchantFeaturePacks.FIELD);
+        ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.reassignTask(1L, 45L, 200L, null, null));
+        assertTrue(ex.getReason().contains("功能包"));
+        verify(taskRepository, never()).save(any());
+    }
+
+    @Test
+    void reassignTask_sameAssigneeAndLongReason_rejected() {
+        openTaskForReassign(46L);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.reassignTask(1L, 46L, 100L, null, null));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.reassignTask(1L, 46L, 200L, "x".repeat(201), null));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(taskRepository, never()).save(any());
     }
 
     /** S-03：批量清理只处理「无出库单且未上架」的开放任务，已有出库单/已上架逐条失败不阻断其余。 */

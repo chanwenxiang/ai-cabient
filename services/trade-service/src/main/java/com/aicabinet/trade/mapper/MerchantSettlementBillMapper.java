@@ -50,7 +50,7 @@ public interface MerchantSettlementBillMapper extends BaseTradeMapper<MerchantSe
                 promotion_discount_cents = EXCLUDED.promotion_discount_cents,
                 platform_promotion_discount_cents = EXCLUDED.platform_promotion_discount_cents,
                 merchant_promotion_discount_cents = EXCLUDED.merchant_promotion_discount_cents
-            WHERE merchant_settlement_bill.status <> 'CONFIRMED'
+            WHERE merchant_settlement_bill.status NOT IN ('CONFIRMED', 'VOIDED')
             """)
     int upsertSnapshot(MerchantSettlementBill row);
 
@@ -120,7 +120,7 @@ return selectList(Wrappers.<MerchantSettlementBill>lambdaQuery()
     default boolean existsUnconfirmedByPeriod(LocalDate periodMonth) {
         Long pending = selectCount(Wrappers.<MerchantSettlementBill>lambdaQuery()
                 .eq(MerchantSettlementBill::getPeriodMonth, periodMonth)
-                .ne(MerchantSettlementBill::getStatus, "CONFIRMED"));
+                .eq(MerchantSettlementBill::getStatus, "PENDING"));
         return pending != null && pending > 0;
     }
 

@@ -2,6 +2,7 @@ package com.aicabinet.trade.domain;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 
 import java.time.Instant;
@@ -51,6 +52,12 @@ public class MerchantFeeLedger {
     private String status;
     private Instant settledAt;
     private String remark;
+    /** 柜机名称（纯 ID 回填，列表批量填充；非 DB 列） */
+    @TableField(exist = false)
+    private String deviceName;
+    /** 商户名称（纯 ID 回填，列表批量填充；非 DB 列） */
+    @TableField(exist = false)
+    private String merchantName;
 
     public Long getLedgerId() { return ledgerId; }
     public void setLedgerId(Long v) { this.ledgerId = v; }
@@ -68,4 +75,8 @@ public class MerchantFeeLedger {
     public void setSettledAt(Instant v) { this.settledAt = v; }
     public String getRemark() { return remark; }
     public void setRemark(String v) { this.remark = v; }
+    public String getDeviceName() { return deviceName; }
+    public void setDeviceName(String v) { this.deviceName = v; }
+    public String getMerchantName() { return merchantName; }
+    public void setMerchantName(String v) { this.merchantName = v; }
 }

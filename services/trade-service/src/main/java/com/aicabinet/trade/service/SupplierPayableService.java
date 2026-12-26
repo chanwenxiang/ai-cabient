@@ -313,6 +313,38 @@ public class SupplierPayableService {
         }
     }
 
+    /**
+     * 批次2 采购退货作废：应付金额加回。流水记 RECEIVE 型增量，保
+     * 「Σ(RECEIVE+OPENING)−Σ(RETURN)−Σ付款 ≡ 主表余额」不变量；
+     * 已付款单拒绝（与退货同口径，防作废把已付金额重复计入应付）。
+     */
+    @Transactional
+    public void recordReturnVoid(Long operatorId, PurchaseOrder order, long restoredValueCents) {
+        if (restoredValueCents <= 0 || order == null || order.getPurchaseOrderId() == null) {
+            return;
+        }
+        runWithPurchaseOrderLock(order.getPurchaseOrderId(), () -> {
+            SupplierPayable payable = payableRepository.findByPurchaseOrderIdForUpdate(order.getPurchaseOrderId())
+                    .orElse(null);
+            if (payable == null) {
+                return;
+            }
+            if (payable.getPaidAmountCents() > 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该采购单已有付款，不能作废采购退货；请走供应商退款或人工资金处理");
+            }
+            payable.setAmountCents(payable.getAmountCents() + restoredValueCents);
+            payable.setPaidAt(null);
+            refreshStatus(payable);
+            payable.setUpdatedAt(Instant.now());
+            payableRepository.save(payable);
+            // updateById 忽略 null 列：作废恢复应付必须显式清 paid_at
+            clearPaidAt(payable.getPayableId());
+            insertEntry(payable, SupplierPayableEntry.TYPE_RECEIVE, restoredValueCents, operatorId,
+                    "采购退货作废恢复应付");
+        });
+    }
+
     /** 插入应付流水；失败即整个事务回滚（主表与流水永远同生同死，不允许「改了账没留痕」）。 */
     private void insertEntry(SupplierPayable payable, String entryType, long amountCents,
                              Long operatorId, String notes) {
@@ -473,5 +505,13 @@ public class SupplierPayableService {
         if (value == null) return null;
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /** updateById 忽略 null 列：作废恢复应付显式清 paid_at。 */
+    private void clearPaidAt(Long payableId) {
+        payableRepository.update(null,
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<SupplierPayable>lambdaUpdate()
+                        .eq(SupplierPayable::getPayableId, payableId)
+                        .set(SupplierPayable::getPaidAt, null));
     }
 }

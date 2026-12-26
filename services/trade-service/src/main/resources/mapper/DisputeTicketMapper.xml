@@ -63,6 +63,22 @@
     ]]>
   </select>
 
+  <!-- 第15轮范围版：与 countOverdue/countNearSla 同判据，JOIN 会话下推设备范围 -->
+  <select id="countOverdueByDeviceIds" resultType="long">
+    SELECT COUNT(*) FROM dispute_ticket d
+                        JOIN shopping_session s ON d.session_id = s.session_id
+                        WHERE d.status = 'OPEN' AND d.sla_due_at IS NOT NULL AND d.sla_due_at &lt; #{now}
+                          AND s.device_id IN <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+  </select>
+
+  <select id="countNearSlaByDeviceIds" resultType="long">
+    SELECT COUNT(*) FROM dispute_ticket d
+                        JOIN shopping_session s ON d.session_id = s.session_id
+                        WHERE d.status = 'OPEN' AND d.sla_due_at IS NOT NULL
+                          AND d.sla_due_at &gt;= #{now} AND d.sla_due_at &lt;= #{threshold}
+                          AND s.device_id IN <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+  </select>
+
   <select id="countResolvedSince" resultType="long">
     <![CDATA[
     SELECT COUNT(*) FROM dispute_ticket d

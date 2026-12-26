@@ -49,7 +49,7 @@ public class DeviceCommandController {
     @PostMapping("/devices/{deviceId}/sound")
     public void sound(@PathVariable("deviceId") String deviceId,
                       @RequestBody SoundRequest request) {
-        if (request.switchOn() == null && request.volume() == null) {
+        if (request == null || (request.switchOn() == null && request.volume() == null)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "switchOn/volume 至少一项");
         }
         if (request.volume() != null && (request.volume() < 0 || request.volume() > 2)) {
@@ -101,7 +101,8 @@ public class DeviceCommandController {
     @PostMapping("/devices/{deviceId}/pull-video")
     public void pullVideo(@PathVariable("deviceId") String deviceId,
                           @RequestBody PullVideoRequest request) {
-        String orderNo = request.orderNo() == null ? "" : request.orderNo().trim();
+        String orderNo = request == null || request.orderNo() == null
+                ? "" : request.orderNo().trim();
         if (orderNo.isBlank() || !orderNo.matches("[A-Za-z0-9_-]{1,64}")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "orderNo 非法（1-64 位字母数字/_/-）");
         }

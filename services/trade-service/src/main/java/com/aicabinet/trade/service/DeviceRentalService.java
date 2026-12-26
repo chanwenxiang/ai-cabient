@@ -173,7 +173,10 @@ public class DeviceRentalService {
         if (amountCents <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "押金金额必须大于 0");
         }
-        if (depositMapper.findByDevice(deviceId).isPresent()) {
+        // 批次2：已作废押金不占登记名额（V643 唯一索引改部分索引 WHERE status<>'VOIDED'）
+        if (depositMapper.findByDevice(deviceId)
+                .filter(d -> !DeviceRentalDeposit.STATUS_VOIDED.equals(d.getStatus()))
+                .isPresent()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该柜机已登记押金，请先用扣款/结算处置原押金");
         }
         DeviceRentalDeposit deposit = new DeviceRentalDeposit();
@@ -333,6 +336,54 @@ public class DeviceRentalService {
         depositMapper.updateById(deposit);
         auditService.appendLog(operatorId, "DEVICE_RENTAL_DEPOSIT_SETTLE", "DEVICE", deposit.getDeviceId(),
                 "refund=" + refund + " installFee=" + installFee + " expired=" + contractExpired);
+        return deposit;
+    }
+
+    /**
+     * 批次2 押金作废：仅 HELD 且余额=本金（未扣款、未月退）可作废，理由必填。
+     * ONLINE 全额退回商户余额（幂等键 RENTAL_DEPOSIT_VOID 与收取/结算区分）；
+     * 已扣/已退的押金走结算不走作废。作废后可重新登记（部分唯一索引放行）。
+     */
+    @Transactional
+    public DeviceRentalDeposit voidDeposit(Long operatorId, Long depositId, String reason) {
+        permissionService.requirePermission(operatorId, "ops:rental:manage");
+        if (reason == null || reason.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "作废理由不能为空");
+        }
+        DeviceRentalDeposit deposit = requireDeposit(depositId);
+        merchantScopeService.requireDeviceAccess(operatorId, deposit.getDeviceId());
+        if (DeviceRentalDeposit.STATUS_VOIDED.equals(deposit.getStatus())) {
+            return deposit;
+        }
+        if (!DeviceRentalDeposit.STATUS_HELD.equals(deposit.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "押金已结算，不可作废（当前 " + deposit.getStatus() + "）");
+        }
+        long amount = deposit.getAmountCents() == null ? 0L : deposit.getAmountCents();
+        long balance = deposit.getBalanceCents() == null ? 0L : deposit.getBalanceCents();
+        if (balance != amount) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "押金已有扣款/退还（余额 " + balance + " / 本金 " + amount + " 分），不可作废，请走结算");
+        }
+        if (amount > 0 && depositMapper.adjustBalance(depositId, -amount) == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "押金余额推进失败，请重试");
+        }
+        if (amount > 0 && "ONLINE".equals(deposit.getChargeMode())) {
+            merchantWalletService.creditIfAbsent(deposit.getMerchantId(), amount,
+                    "DEPOSIT_VOID_RETURN", "RENTAL_DEPOSIT_VOID", String.valueOf(depositId),
+                    "押金作废全额退回（柜机 " + deposit.getDeviceId() + "）");
+        }
+        if (amount > 0) {
+            insertEvent(depositId, DeviceRentalDeposit.EVENT_RETURN, -amount,
+                    "押金作废退回：" + reason.trim(), operatorId);
+        }
+        deposit = depositMapper.selectById(depositId);
+        deposit.setStatus(DeviceRentalDeposit.STATUS_VOIDED);
+        deposit.setSettledAt(Instant.now(clock));
+        deposit.setUpdatedAt(Instant.now(clock));
+        depositMapper.updateById(deposit);
+        auditService.appendLog(operatorId, "DEVICE_RENTAL_DEPOSIT_VOID", "DEVICE",
+                deposit.getDeviceId(), "amount=" + amount + " reason=" + reason.trim());
         return deposit;
     }
 

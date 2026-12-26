@@ -38,5 +38,25 @@ public record MerchantMonthlyBillDto(
         /** C3：商户承担的券成本（分）；平台承担券不计入，利润已扣本项。 */
         long merchantCouponCostCents,
         long profitCents,
-        List<MerchantBillDayDto> days
-) {}
+        List<MerchantBillDayDto> days,
+        /**
+         * 批次3 双口径标注：恒为 {@link ReportBasis#REMAINING_LINES_SALES_PROFIT}
+         * （剩余行销售利润口径）；与月度结算单的分账口径
+         * （{@link ReportBasis#REVENUE_SPLIT_SETTLEMENT}）并存不互替，前端须显式标注。
+         */
+        String basis,
+        /** 数据时点（实时聚合的读取时刻；当月账单会随订单/退款继续变化）。 */
+        java.time.Instant asOf
+) {
+    public MerchantMonthlyBillDto(String month, String deviceId, String deviceName,
+                                  int orderCount, long salesCents, int salesQty,
+                                  long instantRefundCents, long balanceRefundCents,
+                                  long refundedCents, long cogsCents, long dataFeeCents,
+                                  String dataFeeBasis, long merchantCouponCostCents,
+                                  long profitCents, List<MerchantBillDayDto> days) {
+        this(month, deviceId, deviceName, orderCount, salesCents, salesQty,
+                instantRefundCents, balanceRefundCents, refundedCents, cogsCents, dataFeeCents,
+                dataFeeBasis, merchantCouponCostCents, profitCents, days,
+                ReportBasis.REMAINING_LINES_SALES_PROFIT, java.time.Instant.now());
+    }
+}

@@ -36,6 +36,8 @@ public class OpsAnalyticsQueryService {
     private static final String PERM_OPS_ANALYTICS_VIEW = "ops:analytics:view";
     private static final List<SessionState> CLOSED_STATES = List.of(
             SessionState.COMPLETED, SessionState.DISPUTED);
+    /** 运营趋势会话样本上限；超限 DTO.truncated=true 明示，不再静默（第15轮）。 */
+    static final int OPS_TREND_SAMPLE_LIMIT = 5000;
 
     private final PermissionService permissionService;
     private final MerchantScopeService merchantScopeService;
@@ -112,7 +114,12 @@ public class OpsAnalyticsQueryService {
         }
 
         Map<String, long[]> rechargeBuckets = new java.util.LinkedHashMap<>();
-        for (RechargeOrder recharge : rechargeOrderRepository.findByCreatedAtAfter(since)) {
+        // 第14轮：订单侧按设备范围下推，充值侧此前恒全平台——域受限账号在同一张
+        // 渠道报表里看到别家充值总额。充值无设备归属，无法下推，域受限时整段不下发
+        // （空段而非全平台数冒充本域数）。
+        boolean unrestricted = merchantScopeService.allowedDeviceIds(operatorId) == null;
+        for (RechargeOrder recharge : unrestricted
+                ? rechargeOrderRepository.findByCreatedAtAfter(since) : List.<RechargeOrder>of()) {
             if (!"PAID".equalsIgnoreCase(recharge.getStatus())) {
                 continue;
             }
@@ -142,10 +149,22 @@ public class OpsAnalyticsQueryService {
 
         Map<LocalDate, long[]> buckets = initDailyCountBuckets(start, window);
         Set<String> scopedDevices = merchantScopeService.allowedDeviceIds(operatorId);
-        accumulateOpsTrendSessions(buckets,
-                sessionRepository.findByStateInAndUpdatedAtAfter(CLOSED_STATES, since),
-                scopedDevices, zone);
-        return new AdminOpsTrendDto(toOpsDailyPoints(buckets));
+        if (scopedDevices != null && scopedDevices.isEmpty()) {
+            return new AdminOpsTrendDto(toOpsDailyPoints(buckets), false);
+        }
+        // 第15轮：此前全局 LIMIT 5000 后内存按范围过滤——截断静默（DTO 无标识）且
+        // 域受限账号自家会话被别家挤出窗口。现范围下推 SQL、多取 1 行探截断并明示。
+        List<ShoppingSession> sessions = scopedDevices == null
+                ? sessionRepository.findByStateInAndUpdatedAtAfter(
+                        CLOSED_STATES, since, OPS_TREND_SAMPLE_LIMIT + 1)
+                : sessionRepository.findByStateInAndUpdatedAtAfterForDevices(
+                        CLOSED_STATES, since, scopedDevices, OPS_TREND_SAMPLE_LIMIT + 1);
+        boolean truncated = sessions.size() > OPS_TREND_SAMPLE_LIMIT;
+        if (truncated) {
+            sessions = sessions.subList(0, OPS_TREND_SAMPLE_LIMIT);
+        }
+        accumulateOpsTrendSessions(buckets, sessions, scopedDevices, zone);
+        return new AdminOpsTrendDto(toOpsDailyPoints(buckets), truncated);
     }
 
     static int normalizeTrendDays(int days) {
@@ -207,7 +226,11 @@ public class OpsAnalyticsQueryService {
 
     private static List<AdminChannelStatDto> toChannelStats(Map<String, long[]> buckets) {
         return buckets.entrySet().stream()
-                .sorted((a, b) -> Long.compare(b.getValue()[1], a.getValue()[1]))
+                // 金额同值时按渠道名定序，避免每次刷新行序漂移。
+                .sorted((a, b) -> {
+                    int byAmount = Long.compare(b.getValue()[1], a.getValue()[1]);
+                    return byAmount != 0 ? byAmount : a.getKey().compareTo(b.getKey());
+                })
                 .map(e -> new AdminChannelStatDto(e.getKey(), e.getValue()[0], e.getValue()[1]))
                 .toList();
     }

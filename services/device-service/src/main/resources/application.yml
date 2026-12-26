@@ -1,15 +1,22 @@
 server:
   port: 8081
+  # 第12轮可靠性：与 trade/jiangyi 对齐优雅停机，SIGTERM 不硬断在途 internal 请求
+  shutdown: graceful
 
 spring:
   application:
     name: device-service
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
   data:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # 第12轮：Lettuce 默认命令超时 60s，Redis 假死会钉满请求线程；对齐 trade 3s
+      timeout: 3s
+      connect-timeout: 3s
       # L2-4：Redis 密码（dev 默认 devredis；生产 compose 强制强口令）
       password: ${REDIS_PASSWORD:}
 

@@ -325,6 +325,21 @@ class SettlementPayeeServiceTest {
         assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
     }
 
+    /** 批次1：收款方停用后存量 ACTIVE 账户不许设默认（默认指向付不出去的主体）。 */
+    @Test
+    void setDefault_disabledPayeeWithActiveAccount_isRejected() {
+        SettlementPayee payee = payee(1L, "COMPANY", "SUPPLIER", "DISABLED");
+        payee.setSupplierId("SUP-A");
+        when(payeeMapper.findByIdForUpdate(1L)).thenReturn(Optional.of(payee));
+        when(accountMapper.findByIdForUpdate(42L)).thenReturn(Optional.of(account(42L, 1L, "ACTIVE")));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.setDefault(1L, 1L, 42L));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+        verify(accountMapper, never()).clearDefault(any());
+    }
+
     private static SettlementPayeeAccountUpsertRequest accountRequest(String accountNo) {
         return new SettlementPayeeAccountUpsertRequest(1L, "BANK", "COMPANY", "测试收款方",
                 accountNo, "招商银行", "广东省", "深圳市", "科技园支行", "123456789012", true);

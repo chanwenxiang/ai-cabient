@@ -47,6 +47,25 @@ public class WeChatKfCallbackService {
         this.objectMapper = objectMapper;
     }
 
+    /** 第13轮：明文模式签名只覆盖 token/timestamp/nonce、<b>不覆盖 body</b>，
+     * 截获一组合法三元组即可无限重放并任意改报文落库。时效窗把重放面压到
+     * 10 分钟内（微信重推间隔在窗内；超窗按坏签名拒绝，宁可丢一条客服消息
+     * 也不开无限重放口）。 */
+    static final long MAX_TIMESTAMP_SKEW_SECONDS = 600L;
+
+    /** timestamp 是否在时效窗内（秒级 epoch；解析失败/超窗一律 false）。 */
+    public static boolean isFreshTimestamp(String timestamp, long nowEpochSeconds) {
+        if (isBlank(timestamp)) {
+            return false;
+        }
+        try {
+            long ts = Long.parseLong(timestamp.trim());
+            return Math.abs(nowEpochSeconds - ts) <= MAX_TIMESTAMP_SKEW_SECONDS;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
     /** 微信消息推送签名校验：SHA-1(sort(token, timestamp, nonce)) == signature。 */
     public static boolean verifySignature(String token, String timestamp, String nonce, String signature) {
         if (isBlank(token) || isBlank(timestamp) || isBlank(nonce) || isBlank(signature)) {

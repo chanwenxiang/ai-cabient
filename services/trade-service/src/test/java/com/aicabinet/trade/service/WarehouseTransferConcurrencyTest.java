@@ -73,10 +73,13 @@ class WarehouseTransferConcurrencyTest {
                 new com.aicabinet.trade.domain.Warehouse()));
         when(warehouseMapper.findById("WH-B")).thenReturn(java.util.Optional.of(
                 new com.aicabinet.trade.domain.Warehouse()));
+        java.time.LocalDate expiry = java.time.LocalDate.now().plusDays(30);
+        when(warehouseService.requireWarehouseLotDates("WH-A", "SKU-1", "B1"))
+                .thenReturn(new WarehouseService.LotSpec("SKU-1", "B1", null, expiry));
         CreateWarehouseTransferRequest request = new CreateWarehouseTransferRequest(
                 "WH-A", "WH-B", null,
                 java.util.List.of(new CreateWarehouseTransferRequest.Line(
-                        "SKU-1", "B1", java.time.LocalDate.now().plusDays(30), 5L, 2)));
+                        "SKU-1", "B1", expiry, 5L, 2)));
 
         service.create(1L, request);
 
@@ -101,6 +104,10 @@ class WarehouseTransferConcurrencyTest {
         line.setBatchNo("B1");
         line.setQuantity(2);
         line.setFromBinId(5L);
+        java.time.LocalDate expiry = java.time.LocalDate.now().plusDays(30);
+        line.setExpiryDate(expiry);
+        when(warehouseService.requireWarehouseLotDates("WH-A", "SKU-1", "B1"))
+                .thenReturn(new WarehouseService.LotSpec("SKU-1", "B1", null, expiry));
         when(lineMapper.findByTransferId(7L)).thenReturn(java.util.List.of(line));
 
         service.ship(1L, 7L);

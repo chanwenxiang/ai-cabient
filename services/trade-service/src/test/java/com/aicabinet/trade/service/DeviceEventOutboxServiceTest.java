@@ -85,7 +85,7 @@ class DeviceEventOutboxServiceTest {
     @Test
     void recognitionDeliveredMarksSent() throws Exception {
         DeviceEventOutbox row = recognitionRow(0);
-        when(mapper.findDue(anyInt())).thenReturn(List.of(row));
+        when(mapper.claimDue(eq(1), anyLong())).thenReturn(List.of(row), List.of());
         when(visionIngest.ingest(any())).thenReturn(new VisionResultIngestResponseDto(
                 true, VisionIngestOutcome.PROCESSED, null, "S1", null, "COMPLETED"));
         when(mapper.markSent(eq(1L), eq(DeviceEventOutbox.STATUS_PENDING), eq(0))).thenReturn(1);
@@ -93,23 +93,23 @@ class DeviceEventOutboxServiceTest {
         assertEquals(1, service.dispatchDue());
         verify(sessionService).handleDoorEvent(any());
         verify(mapper).markSent(1L, DeviceEventOutbox.STATUS_PENDING, 0);
-        verify(mapper, never()).markFailed(anyLong(), any(), anyString(), anyInt());
+        verify(mapper, never()).markFailedCas(anyLong(), anyString(), anyInt(), any(), anyString(), anyInt());
     }
 
     @Test
     void tooEarlyBacksOffExponentially() throws Exception {
         DeviceEventOutbox row = recognitionRow(1);
         row.setStatus(DeviceEventOutbox.STATUS_FAILED);
-        when(mapper.findDue(anyInt())).thenReturn(List.of(row));
+        when(mapper.claimDue(eq(1), anyLong())).thenReturn(List.of(row), List.of());
         when(visionIngest.ingest(any())).thenReturn(new VisionResultIngestResponseDto(
                 false, VisionIngestOutcome.TOO_EARLY, null, "S1", null, "SHOPPING"));
-        when(mapper.markDeadIfRetryExhausted(eq(1L), anyString(), eq(MAX_RETRY))).thenReturn(0);
+        when(mapper.markDeadIfRetryExhaustedCas(eq(1L), eq(DeviceEventOutbox.STATUS_FAILED), eq(1), anyString(), eq(MAX_RETRY))).thenReturn(0);
 
         Instant before = Instant.now();
         assertEquals(0, service.dispatchDue());
 
         ArgumentCaptor<Instant> next = ArgumentCaptor.forClass(Instant.class);
-        verify(mapper).markFailed(eq(1L), next.capture(), anyString(), eq(MAX_RETRY));
+        verify(mapper).markFailedCas(eq(1L), eq(DeviceEventOutbox.STATUS_FAILED), eq(1), next.capture(), anyString(), eq(MAX_RETRY));
         // attempt=1 ⇒ base 15s * 2^1 = 30s（容忍执行耗时）
         long delaySeconds = next.getValue().getEpochSecond() - before.getEpochSecond();
         assertTrue(delaySeconds >= 29 && delaySeconds <= 32, "delay=" + delaySeconds);
@@ -120,9 +120,9 @@ class DeviceEventOutboxServiceTest {
     void retryExhaustedBecomesDeadAndAlerts() throws Exception {
         DeviceEventOutbox row = recognitionRow(MAX_RETRY - 1);
         row.setStatus(DeviceEventOutbox.STATUS_FAILED);
-        when(mapper.findDue(anyInt())).thenReturn(List.of(row));
+        when(mapper.claimDue(eq(1), anyLong())).thenReturn(List.of(row), List.of());
         when(visionIngest.ingest(any())).thenThrow(new IllegalStateException("trade busy"));
-        when(mapper.markDeadIfRetryExhausted(eq(1L), anyString(), eq(MAX_RETRY))).thenReturn(1);
+        when(mapper.markDeadIfRetryExhaustedCas(eq(1L), eq(DeviceEventOutbox.STATUS_FAILED), eq(MAX_RETRY - 1), anyString(), eq(MAX_RETRY))).thenReturn(1);
         DeviceEventOutbox dead = recognitionRow(MAX_RETRY);
         dead.setStatus(DeviceEventOutbox.STATUS_DEAD);
         dead.setLastError("IllegalStateException: trade busy");
@@ -130,7 +130,7 @@ class DeviceEventOutboxServiceTest {
 
         assertEquals(0, service.dispatchDue());
 
-        verify(mapper, never()).markFailed(anyLong(), any(), anyString(), anyInt());
+        verify(mapper, never()).markFailedCas(anyLong(), anyString(), anyInt(), any(), anyString(), anyInt());
         verify(opsExceptionService).report(eq("DEVICE_EVENT_OUTBOX_DEAD"), eq("HIGH"),
                 any(), eq("device-event-outbox:1"), anyString(), anyString());
         verify(opsAlertDispatcher).trySend(eq("DEVICE_EVENT_OUTBOX_DEAD"),
@@ -142,10 +142,10 @@ class DeviceEventOutboxServiceTest {
     void unparsablePayloadGoesStraightToDead() throws Exception {
         DeviceEventOutbox row = recognitionRow(0);
         row.setPayloadJson("not-json");
-        when(mapper.findDue(anyInt())).thenReturn(List.of(row));
+        when(mapper.claimDue(eq(1), anyLong())).thenReturn(List.of(row), List.of());
 
         assertEquals(0, service.dispatchDue());
-        verify(mapper).markDead(eq(1L), anyString());
+        verify(mapper).markDeadCas(eq(1L), eq(DeviceEventOutbox.STATUS_PENDING), eq(0), anyString());
         verify(visionIngest, never()).ingest(any());
     }
 
@@ -160,7 +160,7 @@ class DeviceEventOutboxServiceTest {
         row.setStatus(DeviceEventOutbox.STATUS_PENDING);
         row.setPayloadJson("{\"sessionId\":\"S2\",\"reason\":\"拉门失败\","
                 + "\"deviceId\":\"D1\",\"pullFailed\":true}");
-        when(mapper.findDue(anyInt())).thenReturn(List.of(row));
+        when(mapper.claimDue(eq(1), anyLong())).thenReturn(List.of(row), List.of());
         when(mapper.markSent(eq(2L), eq(DeviceEventOutbox.STATUS_PENDING), eq(0))).thenReturn(1);
 
         assertEquals(1, service.dispatchDue());
@@ -180,7 +180,7 @@ class DeviceEventOutboxServiceTest {
         row.setCreatedAt(Instant.now());
         row.setPayloadJson("{\"orderNo\":\"S3\",\"transactionId\":\"TX1\",\"payType\":\"1\","
                 + "\"forms\":[{\"classId\":1,\"quantity\":2,\"price\":350}]}");
-        when(mapper.findDue(anyInt())).thenReturn(List.of(row));
+        when(mapper.claimDue(eq(1), anyLong())).thenReturn(List.of(row), List.of());
         when(mapper.markSent(eq(3L), eq(DeviceEventOutbox.STATUS_PENDING), eq(0))).thenReturn(1);
 
         assertEquals(1, service.dispatchDue());

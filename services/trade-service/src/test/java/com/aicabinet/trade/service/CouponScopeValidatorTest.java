@@ -37,9 +37,9 @@ class CouponScopeValidatorTest {
     }
 
     @Test
-    @DisplayName("未知类型按 ALL 放行，而不是拒（拒绝会让存量券集体失效）")
-    void unknownType_isTreatedAsAll() {
-        assertTrue(CouponScopeValidator.allowsDevice("BOGUS", null, null, "DEV-1", "MCH-A"));
+    @DisplayName("未知类型 fail-closed 拒绝（第10轮批次3 拍板）")
+    void unknownType_isRejected() {
+        assertFalse(CouponScopeValidator.allowsDevice("BOGUS", null, null, "DEV-1", "MCH-A"));
     }
 
     // ── DEVICE ─────────────────────────────────────────
@@ -66,16 +66,16 @@ class CouponScopeValidatorTest {
     }
 
     @Test
-    @DisplayName("🔴 DEVICE 但集合为空 ⇒ 不限制（退化为 ALL，而不是哪儿都不能用）")
-    void device_emptySet_degradesToAll() {
-        // 「建了券但还没选柜机」若判成「哪儿都不能用」，
-        // 失败原因在界面上完全看不出来 ⇒ 这类问题极难排查。
-        assertTrue(CouponScopeValidator.allowsDevice(
+    @DisplayName("DEVICE 但集合为空 ⇒ fail-closed 不可用（补配柜机后恢复）")
+    void device_emptySet_isRejected() {
+        assertFalse(CouponScopeValidator.allowsDevice(
                 CouponScopeType.DEVICE, new String[]{}, null, "DEV-9", "MCH-A"));
-        assertTrue(CouponScopeValidator.allowsDevice(
+        assertFalse(CouponScopeValidator.allowsDevice(
                 CouponScopeType.DEVICE, null, null, "DEV-9", "MCH-A"));
-        assertTrue(CouponScopeValidator.allowsDevice(
+        assertFalse(CouponScopeValidator.allowsDevice(
                 CouponScopeType.DEVICE, new String[]{"  ", null}, null, "DEV-9", "MCH-A"));
+        assertFalse(CouponScopeValidator.allowsDevice(
+                CouponScopeType.DEVICE, new String[]{"DEV-1"}, null, null, "MCH-A"));
     }
 
     // ── MERCHANT ───────────────────────────────────────
@@ -95,19 +95,18 @@ class CouponScopeValidatorTest {
     }
 
     @Test
-    @DisplayName("MERCHANT：声明了范围但没填商户 ⇒ 不限制（不阻断，配置治理靠 validate）")
-    void merchant_blankMerchant_doesNotBlock() {
-        // 拒绝会让这张券彻底不可用且无提示；放行与「未配置范围」语义一致。
-        assertTrue(CouponScopeValidator.allowsDevice(
+    @DisplayName("MERCHANT：声明了范围但没填商户 ⇒ fail-closed")
+    void merchant_blankMerchant_isRejected() {
+        assertFalse(CouponScopeValidator.allowsDevice(
                 CouponScopeType.MERCHANT, null, null, "DEV-1", "MCH-A"));
     }
 
     @Test
-    @DisplayName("MERCHANT：查不到柜机商户 ⇒ 放行（不因元数据缺失阻断交易）")
-    void merchant_unknownDeviceMerchant_doesNotBlock() {
-        assertTrue(CouponScopeValidator.allowsDevice(
+    @DisplayName("MERCHANT：查不到柜机商户/无柜机上下文 ⇒ fail-closed")
+    void merchant_unknownDeviceMerchant_isRejected() {
+        assertFalse(CouponScopeValidator.allowsDevice(
                 CouponScopeType.MERCHANT, null, "MCH-A", "DEV-1", null));
-        assertTrue(CouponScopeValidator.allowsDevice(
+        assertFalse(CouponScopeValidator.allowsDevice(
                 CouponScopeType.MERCHANT, null, "MCH-A", null, null));
     }
 
@@ -176,9 +175,10 @@ class CouponScopeValidatorTest {
     }
 
     @Test
-    @DisplayName("validate：DEVICE 空集合合法（过渡态）")
-    void validate_deviceEmptySet_isAllowed() {
-        assertNull(CouponScopeValidator.validate(CouponScopeType.DEVICE, new String[]{}, null));
+    @DisplayName("validate：DEVICE 空集合 fail-closed 拒绝（第10轮批次3：限柜券不得退化成全场券）")
+    void validate_deviceEmptySet_isRejected() {
+        assertEquals("范围类型选了「指定柜机」，但没有选择柜机",
+                CouponScopeValidator.validate(CouponScopeType.DEVICE, new String[]{}, null));
     }
 
     @Test

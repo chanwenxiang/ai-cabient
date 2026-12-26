@@ -8,6 +8,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -52,5 +53,15 @@ class CacheServiceTest {
             return "v2";
         }));
         assertEquals(1, loads.get());
+    }
+
+    @Test
+    void localCacheIsBounded() {
+        // 第12轮：L1 无容量上限时 key 基数被刷大即堆无界增长；超限必须封顶。
+        for (int i = 0; i < CacheService.MAX_LOCAL_ENTRIES + 2_000; i++) {
+            cacheService.get("t", "k" + i, 60_000L, () -> "v");
+        }
+        assertTrue(cacheService.totalSize() <= CacheService.MAX_LOCAL_ENTRIES,
+                "L1 size " + cacheService.totalSize() + " exceeds cap");
     }
 }

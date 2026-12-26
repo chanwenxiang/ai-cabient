@@ -52,6 +52,10 @@ public class PayScoreOrderNotifyService {
     private static final java.util.Set<String> DUNNING_STATES =
             java.util.Set.of("USER_PAYING", "EXPIRED", "REVOKED");
 
+    /** 已知支付分订单态白名单；未知状态只记日志不落库，防 DONE 被未知态倒退覆盖。 */
+    private static final java.util.Set<String> KNOWN_STATES = java.util.Set.of(
+            "CREATED", "USER_CONFIRM", "DOING", "USER_PAYING", "DONE", "EXPIRED", "REVOKED");
+
     private final PayScoreOrderMapper payScoreOrderMapper;
     private final CabinetOrderMapper cabinetOrderMapper;
     private final PaymentOperationMapper paymentOperationMapper;
@@ -112,6 +116,16 @@ public class PayScoreOrderNotifyService {
         if (state.isBlank()) {
             log.warn("wechat payscore order notify without state outOrderNo={} keys={}",
                     outOrderNo, event.fieldNames().toString());
+            return;
+        }
+        if (!KNOWN_STATES.contains(state)) {
+            log.warn("wechat payscore order notify unknown state={} outOrderNo={} current={} ignored",
+                    state, outOrderNo, po.getOrderState());
+            return;
+        }
+        if ("DONE".equals(po.getOrderState()) && !"DONE".equals(state)) {
+            log.warn("wechat payscore order {} late state={} ignored (already DONE)",
+                    po.getOutOrderNo(), state);
             return;
         }
         CabinetOrder order = po.getOrderId() == null ? null

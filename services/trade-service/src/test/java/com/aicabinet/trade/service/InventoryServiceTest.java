@@ -134,9 +134,11 @@ class InventoryServiceTest {
 
     @Test
     void adjust_reduceQty_returnsOriginalBatches() {
-        when(inventoryLotService.restoreToBatch(
-                eq("CAB-001"), eq("SKU-DEMO-001"), eq("BATCH-A"), eq(1), eq("ORDER"), isNull()))
-                .thenReturn("A1");
+        // 第10轮批次1：无原订单扣减证据禁止回补造库存（fail-closed），只按原扣减流水限额回补；
+        // 本用例无证据 ⇒ 不调 restoreToBatch，异常留痕但不阻断调整。
+        when(inventoryLotService.restoreFromDeductedBatches(
+                eq("CAB-001"), eq("SKU-DEMO-001"), eq("BATCH-A"), eq(1), isNull()))
+                .thenReturn(InventoryLotService.RestoreOutcome.notHandled());
 
         Map<String, String> batches = inventoryService.adjustForOrder(
                 "CAB-001",
@@ -145,8 +147,12 @@ class InventoryServiceTest {
                 Map.of("SKU-DEMO-001", "BATCH-A"));
 
         assertEquals("BATCH-A", batches.get("SKU-DEMO-001"));
-        verify(inventoryLotService).restoreToBatch(
-                "CAB-001", "SKU-DEMO-001", "BATCH-A", 1, "ORDER", null);
+        verify(inventoryLotService).restoreFromDeductedBatches(
+                "CAB-001", "SKU-DEMO-001", "BATCH-A", 1, null);
+        verify(inventoryLotService, never()).restoreToBatch(any(), any(), any(), anyInt(), any(), any());
+        verify(opsExceptionService).reportIndependent(
+                eq("INVENTORY_MISMATCH"), eq("MEDIUM"), any(),
+                eq("null:SKU-DEMO-001:no-evidence"), anyString(), anyString());
     }
 
     @Test
@@ -165,16 +171,17 @@ class InventoryServiceTest {
     /** 退货回库的库存流水必须挂 order_id（否则 CROSS_LINK B 退款缺审计永久 FAIL）。 */
     @Test
     void restoreForOrder_passesOrderIdAsMovementRef() {
-        when(inventoryLotService.restoreToBatch(
-                eq("CAB-001"), eq("SKU-DEMO-001"), eq("BATCH-A"), eq(2), eq("ORDER"), eq("O-777")))
-                .thenReturn("A1");
+        when(inventoryLotService.restoreFromDeductedBatches(
+                eq("CAB-001"), eq("SKU-DEMO-001"), eq("BATCH-A"), eq(2), eq("O-777")))
+                .thenReturn(new InventoryLotService.RestoreOutcome(true, 2, 0));
 
         inventoryService.restoreForOrder("CAB-001",
                 List.of(new RecognizedItem("SKU-DEMO-001", 2, 1f)),
                 Map.of("SKU-DEMO-001", "BATCH-A"), "O-777");
 
-        verify(inventoryLotService).restoreToBatch(
-                "CAB-001", "SKU-DEMO-001", "BATCH-A", 2, "ORDER", "O-777");
+        verify(inventoryLotService).restoreFromDeductedBatches(
+                "CAB-001", "SKU-DEMO-001", "BATCH-A", 2, "O-777");
+        verify(inventoryLotService, never()).restoreToBatch(any(), any(), any(), anyInt(), any(), any());
     }
 
     /** 2026-12-23 混合模式：有原订单扣减流水时按原批次限额回补，不再走新批次/汇总兜底。 */

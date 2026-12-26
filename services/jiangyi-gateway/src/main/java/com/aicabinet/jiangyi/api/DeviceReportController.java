@@ -138,7 +138,11 @@ public class DeviceReportController {
             return ok();
         }
         log.warn("jiangyi lock FAIL deviceId={} orderNo={} — notify open-failed", deviceId, orderNo);
-        notifyOpenFailed(orderNo, deviceId, "将邑设备上报开锁失败", false);
+        // 通知成功即撤 OPEN 登记（owner 守卫）：此前不撤，watchdog 到期再发一次
+        // open-failed（trade 幂等吸收但成因/时序噪音）；通知失败保留登记等 watchdog 重发。
+        if (notifyOpenFailed(orderNo, deviceId, "将邑设备上报开锁失败", false)) {
+            commandTracker.evict(CommandTracker.Kind.OPEN, orderNo, deviceId);
+        }
         return ok();
     }
 
@@ -174,6 +178,10 @@ public class DeviceReportController {
             requestDoorMagnetRefresh(request, "device-open-status");
             if (!isBlank(orderNo)) {
                 forwardDoorOpen(deviceId, orderNo);
+                // 与 handleDoorState 成功分支同口径登记关门 300s 兜底（第16轮）：
+                // 此前本路径只推进 OPEN 不登记 CLOSE，只走本路径的会话无识别超时兜底。
+                commandTracker.register(CommandTracker.Kind.CLOSE, orderNo, deviceId,
+                        String.valueOf(request.getAttribute(DeviceAuthInterceptor.ATTR_IDENTIFIER)));
             }
         }
         return ok();
@@ -196,9 +204,9 @@ public class DeviceReportController {
             // V16 §4.2.8「如果开门失败，不会上报订单结果」——明确失败才立即 open-failed（幂等）
             log.warn("jiangyi door FAIL deviceId={} orderNo={} — notify open-failed", deviceId, orderNo);
             if (notifyOpenFailed(orderNo, deviceId, "将邑设备上报拉门失败", true)) {
-                commandTracker.evict(CommandTracker.Kind.OPEN, orderNo);
+                commandTracker.evict(CommandTracker.Kind.OPEN, orderNo, deviceId);
             } else {
-                commandTracker.markPullFailed(CommandTracker.Kind.OPEN, orderNo);
+                commandTracker.markPullFailed(CommandTracker.Kind.OPEN, orderNo, deviceId);
             }
             return ok();
         }
@@ -521,7 +529,8 @@ public class DeviceReportController {
             }
             // R21-7：进入 10min 大模型复核前，必须先注销开门时登记的 5min CLOSE 兜底——否则
             // 大模型复核超过 5 分钟就被 sweepClose 提前判超时打成 DISPUTED，10 分钟窗口形同虚设。
-            commandTracker.evict(CommandTracker.Kind.CLOSE, orderNo);
+            // owner 守卫（第16轮）：他机报本机 orderNo doing 不得腰斩本机 CLOSE 兜底。
+            commandTracker.evict(CommandTracker.Kind.CLOSE, orderNo, deviceId);
             // 登记 10min 兜底：二次甄别若不来，超时转 DISPUTED
             commandTracker.register(CommandTracker.Kind.DOING, orderNo, deviceId,
                     String.valueOf(request.getAttribute(DeviceAuthInterceptor.ATTR_IDENTIFIER)));
@@ -591,9 +600,9 @@ public class DeviceReportController {
         if (!isBlank(sessionId)
                 && notifyOpenFailed(sessionId, deviceId,
                 "将邑设备上报正在使用中/维护态，拒绝开门", true)) {
-            commandTracker.evict(CommandTracker.Kind.OPEN, sessionId);
+            commandTracker.evict(CommandTracker.Kind.OPEN, sessionId, deviceId);
         } else if (!isBlank(sessionId)) {
-            commandTracker.markPullFailed(CommandTracker.Kind.OPEN, sessionId);
+            commandTracker.markPullFailed(CommandTracker.Kind.OPEN, sessionId, deviceId);
         }
         return ok();
     }

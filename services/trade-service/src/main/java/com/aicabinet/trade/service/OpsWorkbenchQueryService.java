@@ -23,13 +23,11 @@ import com.aicabinet.trade.mapper.ShoppingSessionMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.mapper.WarehouseInTransitMapper;
 import com.aicabinet.trade.support.SkuDisplayNames;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -133,16 +131,19 @@ public class OpsWorkbenchQueryService {
         permissionService.requirePermission(operatorId, PERM_OPS_DASHBOARD_VIEW);
         AdminStatsDto stats = stats(operatorId);
         OpsWorkbenchDto wb = workbench(operatorId);
-        long open = exceptionRepository
-                .findByStatusOrderByCreatedAtDesc("OPEN", PageRequest.of(0, 1))
-                .getTotalElements();
+        // 第15轮：异常计数带设备范围——此前域受限账号看到全平台 OPEN 数，
+        // 与同屏已下推的 stats/workbench 口径混排。
+        long open = exceptionRepository.countByStatusAndDeviceIds(
+                "OPEN", merchantScopeService.allowedDeviceIds(operatorId));
         return new OpsDashboardBundleDto(stats, wb, open);
     }
 
     public AdminStatsDto stats(Long operatorId) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_DASHBOARD_VIEW, PERM_OPS_ANALYTICS_VIEW);
-        Instant todayStart = LocalDate.now(ZoneId.systemDefault())
-                .atStartOfDay(ZoneId.systemDefault()).toInstant();
+        // 第14轮：自然日窗口统一 MetricsDictionary.ZONE（Asia/Shanghai），
+        // 禁 systemDefault——服务器 TZ=UTC 时「今日」会整体偏 8 小时，与趋势/财务对不上。
+        Instant todayStart = LocalDate.now(com.aicabinet.trade.service.support.MetricsDictionary.ZONE)
+                .atStartOfDay(com.aicabinet.trade.service.support.MetricsDictionary.ZONE).toInstant();
         Instant since24h = Instant.now().minus(24, ChronoUnit.HOURS);
         Set<String> scopedDevices = merchantScopeService.allowedDeviceIds(operatorId);
         if (scopedDevices != null && scopedDevices.isEmpty()) {
@@ -179,16 +180,18 @@ public class OpsWorkbenchQueryService {
                 orderRepository.countByDeviceIdIn(scopedDevices),
                 orderRepository.sumTotalAmountByDeviceIdIn(scopedDevices),
                 disputeRepository.countOpenByDeviceIds(scopedDevices),
-                disputeSlaService.countOverdue(),
-                disputeSlaService.countNearSla(),
+                // 第15轮：补齐第14轮残留——SLA 超时/临期与临期/过期/下架计数此前无范围版，
+                // 域受限分支混入全平台数；现走范围下推计数，与同卡其余 KPI 同口径。
+                disputeSlaService.countOverdue(scopedDevices),
+                disputeSlaService.countNearSla(scopedDevices),
                 slaRealtime.doorSuccessRate24h(),
                 disputeRate,
                 recognitionAutoRate,
-                inventoryRepository.countLowStock(),
-                splitRepository.countByStatusIn(PENDING_SPLIT_STATUSES),
-                inventoryLotService.countNearExpiryLots(),
-                inventoryLotService.countExpiredLotsWithStock(),
-                inventoryLotService.countOpenPullOffTasks()
+                countLowStock(scopedDevices),
+                splitRepository.countByStatusInAndDeviceIdIn(PENDING_SPLIT_STATUSES, scopedDevices),
+                inventoryLotService.countNearExpiryLots(scopedDevices),
+                inventoryLotService.countExpiredLotsWithStock(scopedDevices),
+                inventoryLotService.countOpenPullOffTasks(scopedDevices)
         );
     }
 
@@ -202,7 +205,7 @@ public class OpsWorkbenchQueryService {
         collectLowStockItems(scopedDevices, items);
         collectReplenishmentActionItems(scopedDevices, items);
         collectStaleSessionItems(scopedDevices, items);
-        collectReconMismatchItems(items);
+        collectReconMismatchItems(scopedDevices, items);
         collectSplitExceptionItems(scopedDevices, items);
         collectInTransitOverdueItems(scopedDevices, items);
 
@@ -351,7 +354,12 @@ public class OpsWorkbenchQueryService {
         )));
     }
 
-    private void collectReconMismatchItems(List<OpsActionItemDto> items) {
+    private void collectReconMismatchItems(Set<String> scopedDevices, List<OpsActionItemDto> items) {
+        // 第15轮：支付对账按渠道/日聚合、无设备归属，无法下推范围；域受限账号整段不下发
+        // （同第14轮渠道充值口径），否则别家渠道差额/未匹配数直接进本域待办。
+        if (scopedDevices != null) {
+            return;
+        }
         reconciliationRepository.findTop10ByStatusOrderByCompletedAtDesc("MISMATCH")
                 .forEach(r -> items.add(new OpsActionItemDto(
                         "RECON_MISMATCH",
@@ -393,7 +401,8 @@ public class OpsWorkbenchQueryService {
                                 null,
                                 s.getCreatedAt(),
                                 s.getSettleAfter() != null
-                                        ? s.getSettleAfter().atStartOfDay(ZoneId.systemDefault()).toInstant()
+                                        ? s.getSettleAfter().atStartOfDay(
+                                                com.aicabinet.trade.service.support.MetricsDictionary.ZONE).toInstant()
                                         : null
                         )))
         );
@@ -502,12 +511,14 @@ public class OpsWorkbenchQueryService {
         long devicesSalesLocked = scopedDeviceList.stream().filter(DeviceInfo::salesLockedEnabled).count();
         return new OpsWorkbenchDto(
                 countOpenDisputes(scopedDevices),
-                disputeSlaService.countOverdue(),
+                disputeSlaService.countOverdue(scopedDevices),
                 countOfflineDevices(scopedDevices),
                 countLowStock(scopedDevices),
                 countPendingReplenishments(scopedDevices),
                 countStaleSessions(scopedDevices),
-                reconciliationRepository.countByStatus("MISMATCH"),
+                // 对账无设备归属：域受限时计数同待办整段不下发（0 而非全平台数冒充本域）。
+                scopedDevices == null
+                        ? reconciliationRepository.countByStatus("MISMATCH") : 0L,
                 countSplitExceptions(scopedDevices),
                 countInTransitOverdue(scopedDevices),
                 items.stream().limit(100).toList(),

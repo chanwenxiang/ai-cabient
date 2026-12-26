@@ -497,6 +497,15 @@ public class MerchantPortalController {
                 procurementService.receiveSatellitePurchaseOrder(userId(request), purchaseOrderId, body));
     }
 
+    @RequiresPermissions("merchant:replenishment:view")
+    @PostMapping("/satellite-purchase/orders/{purchaseOrderId}/withdraw")
+    public ApiResponse<PurchaseOrderDto> withdrawSatellitePurchaseOrder(
+            HttpServletRequest request,
+            @PathVariable Long purchaseOrderId) {
+        return ApiResponse.ok(
+                procurementService.withdrawSatellitePurchaseOrder(userId(request), purchaseOrderId));
+    }
+
     @RequiresPermissions("merchant:inventory:view")
     @GetMapping("/inventory")
     public ApiResponse<List<DeviceInventoryDto>> inventory(
@@ -1150,6 +1159,14 @@ public class MerchantPortalController {
      * <p>顺带查单自愈：用户刚在微信确认完、回调未到时会当场落 PAID，返回 409 让前端刷新状态。
      * 票据过期/已用 → 404，前端提示「刷新后重试」，不要反复弹确认页。
      */
+    @RequiresPermissions("merchant:wallet:apply")
+    @PostMapping("/wallet/withdraws/{requestId}/withdraw")
+    public ApiResponse<MerchantWithdrawRequestDto> walletWithdrawWithdraw(
+            HttpServletRequest request, @PathVariable long requestId) {
+        return ApiResponse.ok(support.merchantWithdrawService()
+                .withdrawMine(userId(request), requestId));
+    }
+
     @RequiresPermissions("merchant:wallet:view")
     @GetMapping("/wallet/withdraws/{requestId}/confirm-ticket")
     public ApiResponse<WithdrawConfirmTicketDto> withdrawConfirmTicket(

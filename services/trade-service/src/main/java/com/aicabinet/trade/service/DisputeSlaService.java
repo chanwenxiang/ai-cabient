@@ -25,26 +25,50 @@ public class DisputeSlaService {
 
     @Transactional(readOnly = true)
     public long countOverdue() {
-        return disputeRepository.countOverdue(Instant.now());
+        return countOverdue(null);
+    }
+
+    /** 第15轮范围版：deviceIds=null 全平台，空集 0，非空只计本域设备工单。 */
+    @Transactional(readOnly = true)
+    public long countOverdue(java.util.Collection<String> deviceIds) {
+        if (deviceIds == null) {
+            return disputeRepository.countOverdue(Instant.now());
+        }
+        if (deviceIds.isEmpty()) {
+            return 0L;
+        }
+        return disputeRepository.countOverdueByDeviceIds(Instant.now(), deviceIds);
     }
 
     @Transactional(readOnly = true)
     public long countNearSla() {
+        return countNearSla(null);
+    }
+
+    /** 第15轮范围版：语义同 {@link #countOverdue(java.util.Collection)}。 */
+    @Transactional(readOnly = true)
+    public long countNearSla(java.util.Collection<String> deviceIds) {
         Instant now = Instant.now();
         Instant threshold = now.plus(
                 systemConfigService.getInt(SystemConfigService.DISPUTE_SLA_REMINDER_HOURS,
                         disputeSlaProperties.reminderHoursBefore()),
                 ChronoUnit.HOURS);
-        return disputeRepository.countNearSla(now, threshold);
+        if (deviceIds == null) {
+            return disputeRepository.countNearSla(now, threshold);
+        }
+        if (deviceIds.isEmpty()) {
+            return 0L;
+        }
+        return disputeRepository.countNearSlaByDeviceIds(now, threshold, deviceIds);
     }
 
     @Transactional(readOnly = true)
-    public double slaComplianceRate24h() {
+    /** 无已解决样本时返回 null（未统计），禁止假 0%/100%（批次3 去假值）。 */
+    public Double slaComplianceRate24h() {
         Instant since = Instant.now().minus(24, ChronoUnit.HOURS);
         long resolved = disputeRepository.countResolvedSince(since);
         if (resolved == 0) {
-            // 无已解决争议时不展示 100%，避免空样本误导（与开门成功率口径一致）
-            return 0.0;
+            return null;
         }
         long within = disputeRepository.countResolvedWithinSlaSince(since);
         return (double) within / resolved;

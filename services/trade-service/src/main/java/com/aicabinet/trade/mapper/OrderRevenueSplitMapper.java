@@ -146,7 +146,32 @@ public interface OrderRevenueSplitMapper extends BaseTradeMapper<OrderRevenueSpl
 
 
     default List<OrderRevenueSplit> findByMerchantIdInAndCreatedAtAfter( Collection<String> merchantIds, java.time.Instant since) {
-    return selectList(Wrappers.<OrderRevenueSplit>lambdaQuery().in(OrderRevenueSplit::getMerchantId, merchantIds).gt(OrderRevenueSplit::getCreatedAt, since));
+    // 第14轮：窗口起点含界（ge）——调用方传自然日零点，gt 会漏掉恰在零点生成的行，
+    // 与 sum*Since 的 >= 口径分叉。
+    return selectList(Wrappers.<OrderRevenueSplit>lambdaQuery().in(OrderRevenueSplit::getMerchantId, merchantIds).ge(OrderRevenueSplit::getCreatedAt, since));
+    }
+
+    /** 第14轮：商户趋势收益取数——状态集必传（EARNED），无状态集版本会把冲正行计入收益。 */
+    default List<OrderRevenueSplit> findByMerchantIdInAndStatusInAndCreatedAtAfter(
+            Collection<String> merchantIds, Collection<String> statuses, java.time.Instant since) {
+        if (merchantIds == null || merchantIds.isEmpty() || statuses == null || statuses.isEmpty()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<OrderRevenueSplit>lambdaQuery()
+                .in(OrderRevenueSplit::getMerchantId, merchantIds)
+                .in(OrderRevenueSplit::getStatus, statuses)
+                .ge(OrderRevenueSplit::getCreatedAt, since));
+    }
+
+    /** 第14轮：不限商户范围版（merchantIds=null 的趋势取数），状态集仍必传。 */
+    default List<OrderRevenueSplit> findByStatusInAndCreatedAtAfter(
+            Collection<String> statuses, java.time.Instant since) {
+        if (statuses == null || statuses.isEmpty()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<OrderRevenueSplit>lambdaQuery()
+                .in(OrderRevenueSplit::getStatus, statuses)
+                .ge(OrderRevenueSplit::getCreatedAt, since));
     }
 
     /**
@@ -172,7 +197,9 @@ public interface OrderRevenueSplitMapper extends BaseTradeMapper<OrderRevenueSpl
                         .ge(OrderRevenueSplit::getCreatedAt, from)
                         .lt(OrderRevenueSplit::getCreatedAt, to)
                         .eq(filterStatus, OrderRevenueSplit::getStatus, status)
-                        .orderByDesc(OrderRevenueSplit::getCreatedAt));
+                        // 第14轮：同刻多行时仅按 created_at 排序不稳定，翻页会重/漏；补主键次序。
+                        .orderByDesc(OrderRevenueSplit::getCreatedAt)
+                        .orderByDesc(OrderRevenueSplit::getSplitId));
         return new org.springframework.data.domain.PageImpl<>(result.getRecords(), pageable, result.getTotal());
     }
 

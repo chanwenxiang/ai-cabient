@@ -159,12 +159,14 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
         return c == null ? 0L : c;
     }
 
+    // 第14轮：*After 窗口取数统一含起点（ge）——调用方传自然日/月零点，gt 漏零点整行，
+    // 且与 sumTotalAmountSince 等 SQL 的 >= 分叉（计数与金额对不上同一窗口）。
     default java.util.List<CabinetOrder> findByCreatedAtAfter(Instant since) {
-    return selectList(Wrappers.<CabinetOrder>lambdaQuery().gt(CabinetOrder::getCreatedAt, since));
+    return selectList(Wrappers.<CabinetOrder>lambdaQuery().ge(CabinetOrder::getCreatedAt, since));
     }
 
     default long countByCreatedAtAfter(Instant since) {
-    Long c = selectCount(Wrappers.<CabinetOrder>lambdaQuery().gt(CabinetOrder::getCreatedAt, since));
+    Long c = selectCount(Wrappers.<CabinetOrder>lambdaQuery().ge(CabinetOrder::getCreatedAt, since));
     return c == null ? 0 : c;
     }
 
@@ -251,7 +253,7 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
     }
 
     default long countByDeviceIdInAndCreatedAtAfter(Collection<String> deviceIds, Instant since) {
-    Long c = selectCount(Wrappers.<CabinetOrder>lambdaQuery().in(CabinetOrder::getDeviceId, deviceIds).gt(CabinetOrder::getCreatedAt, since));
+    Long c = selectCount(Wrappers.<CabinetOrder>lambdaQuery().in(CabinetOrder::getDeviceId, deviceIds).ge(CabinetOrder::getCreatedAt, since));
     return c == null ? 0 : c;
     }
 
@@ -287,7 +289,7 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
     }
 
     default List<CabinetOrder> findByDeviceIdInAndCreatedAtAfter(Collection<String> deviceIds, Instant since) {
-    return selectList(Wrappers.<CabinetOrder>lambdaQuery().in(CabinetOrder::getDeviceId, deviceIds).gt(CabinetOrder::getCreatedAt, since));
+    return selectList(Wrappers.<CabinetOrder>lambdaQuery().in(CabinetOrder::getDeviceId, deviceIds).ge(CabinetOrder::getCreatedAt, since));
     }
 
     default List<CabinetOrder> findByStatusAndCreatedAtBefore(String status, Instant cutoff) {
@@ -431,7 +433,8 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
         }
         applyOrderExactFilters(q, criteria);
         applyOrderKeywordFilter(q, criteria.keyword());
-        q.orderByDesc(CabinetOrder::getCreatedAt);
+        // 第14轮：同刻多单仅按 created_at 排序不稳定，翻页重/漏；补主键次序。
+        q.orderByDesc(CabinetOrder::getCreatedAt).orderByDesc(CabinetOrder::getOrderId);
         var result = selectPage(mpPage, q);
         return new org.springframework.data.domain.PageImpl<>(result.getRecords(), pageable, result.getTotal());
     }

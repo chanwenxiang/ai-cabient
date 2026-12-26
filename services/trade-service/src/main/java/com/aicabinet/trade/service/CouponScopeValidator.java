@@ -28,10 +28,10 @@ public final class CouponScopeValidator {
      * 判断某张券在「当前这台柜机」上是否可用。
      *
      * @param scopeType       范围类型（null/空白按 ALL 处理）
-     * @param scopeDeviceIds  {@code scope_type=DEVICE} 时的柜机集合（null/空 = 不限制）
+     * @param scopeDeviceIds  {@code scope_type=DEVICE} 时的柜机集合（null/空 = 配置不完整，fail-closed 不可用）
      * @param scopeMerchantId {@code scope_type=MERCHANT} 时的商户 ID
-     * @param currentDeviceId 当前操作的柜机 ID（null = 场景不涉及柜机，如后台预览）
-     * @param deviceMerchantId 当前柜机所属商户（null = 查不到）
+     * @param currentDeviceId 当前操作的柜机 ID（null = 无柜机上下文，受限范围 fail-closed 不可用）
+     * @param deviceMerchantId 当前柜机所属商户（null = 查不到，MERCHANT 范围 fail-closed）
      * @return true = 该券在此柜机可用
      */
     public static boolean allowsDevice(
@@ -67,36 +67,36 @@ public final class CouponScopeValidator {
 
         if (CouponScopeType.DEVICE.equals(type)) {
             Set<String> allowed = normalizeIds(scopeDeviceIds);
-            // 🔴 空集合 = 「没配任何柜机」。此时**不限制**（退化为 ALL）而不是「哪儿都不能用」——
-            // 反过来会让「运营建了券但还没选柜机」变成「这张券永远用不了」，
-            // 而失败原因在界面上完全看不出来。
+            // 第10轮批次3拍板 fail-closed：声明 DEVICE 却没配柜机 = 配置不完整，
+            // 不再退化为 ALL 放行（限柜券变全场券是资损口径）；运营补配柜机后恢复。
             if (allowed.isEmpty()) {
-                return true;
+                return false;
             }
             if (currentDeviceId == null || currentDeviceId.isBlank()) {
-                // 无柜机上下文（后台预览/活动发券）⇒ 无法判定 ⇒ 放行。
-                // 理由：发券是运营的主动行为，在预览里就拒会让人以为券坏了。
-                return true;
+                // 无柜机上下文无法证明在范围内 ⇒ 不可用（预览亦然，宁可少选不可错选）。
+                return false;
             }
             return allowed.contains(currentDeviceId.trim().toUpperCase(Locale.ROOT));
         }
 
         if (CouponScopeType.MERCHANT.equals(type)) {
             if (scopeMerchantId == null || scopeMerchantId.isBlank()) {
-                // 🔴 声明了 MERCHANT 却没填商户 = 配置不完整。
-                // 这里**放行**而不是拒绝：拒绝会让这张券彻底不可用且无提示；
-                // 放行则与「未配置范围」的默认语义一致（不限制）。
-                // 真正的治理靠运营台提示「MERCHANT 必须选商户」。
-                return true;
+                // fail-closed：声明 MERCHANT 却没填商户 = 配置不完整，不放行成全场券。
+                return false;
             }
-            if (deviceMerchantId == null || currentDeviceId == null) {
-                return true; // 同上：无法判定 ⇒ 不阻断
+            if (deviceMerchantId == null || deviceMerchantId.isBlank() || currentDeviceId == null) {
+                return false; // 无法判定商户归属 ⇒ 不可用
             }
             return scopeMerchantId.trim().equalsIgnoreCase(deviceMerchantId.trim());
         }
 
-        // ALL（含null/空白/未知值）
-        return true;
+        // ALL（含 null/空白存量默认）不限；未知范围类型 fail-closed 不可用，
+        // 不再按 ALL 放行（脏配置/新类型未识别时宁可不可用）。
+        if (scopeType == null || scopeType.isBlank()
+                || CouponScopeType.ALL.equalsIgnoreCase(scopeType.trim())) {
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -129,7 +129,9 @@ public final class CouponScopeValidator {
                     return "柜机 ID 长度超限：" + id;
                 }
             }
-            // 空集合在判定侧等价于 ALL，**允许**（合法的过渡态）
+            if (ids.isEmpty()) {
+                return "范围类型选了「指定柜机」，但没有选择柜机";
+            }
         }
         if (CouponScopeType.MERCHANT.equals(type)) {
             if (scopeMerchantId == null || scopeMerchantId.isBlank()) {

@@ -23,6 +23,8 @@ public class NotificationDispatchOutboxService {
 
     private static final Logger log = LoggerFactory.getLogger(NotificationDispatchOutboxService.class);
     private static final int BATCH_SIZE = 100;
+    /** 逐行 claim 租约秒数（覆盖单行渠道发送；崩溃后到期自动重试）。 */
+    static final long CLAIM_LEASE_SECONDS = 90;
     /** WA-022：重试上限，达到后行转 DEAD 终态（不再无限退避重试，需人工排查后重放）。 */
     public static final int MAX_RETRY = 10;
 
@@ -63,10 +65,16 @@ public class NotificationDispatchOutboxService {
     }
 
     public int dispatchDue() {
-        List<NotificationDispatchOutbox> due = outboxRepository.findDue(BATCH_SIZE);
         int sent = 0;
-        for (NotificationDispatchOutbox row : due) {
-            if (dispatchNow(row.getId())) {
+        // 第10轮批次2：逐行 claim 替代普通 SELECT，多实例同轮不重复投递；
+        // dispatchRow 内行锁+重读仍作第二道防线（手动 dispatchNow/ByKey 路径）。
+        for (int i = 0; i < BATCH_SIZE; i++) {
+            List<NotificationDispatchOutbox> claimed =
+                    outboxRepository.claimDue(1, CLAIM_LEASE_SECONDS);
+            if (claimed == null || claimed.isEmpty()) {
+                break;
+            }
+            if (dispatchNow(claimed.get(0).getId())) {
                 sent++;
             }
         }
@@ -78,7 +86,8 @@ public class NotificationDispatchOutboxService {
             return false;
         }
         NotificationDispatchOutbox row = outboxRepository.findById(id);
-        if (row == null || "SENT".equals(row.getStatus())) {
+        if (row == null || !isDispatchable(row.getStatus())) {
+            // DEAD 是终态：自动/手动 dispatch 都不得重放（人工重放须先显式回置状态）
             return false;
         }
         return dispatchRow(row);
@@ -86,7 +95,7 @@ public class NotificationDispatchOutboxService {
 
     public boolean dispatchByKey(String key) {
         NotificationDispatchOutbox row = outboxRepository.findByKey(key);
-        if (row == null || "SENT".equals(row.getStatus())) {
+        if (row == null || !isDispatchable(row.getStatus())) {
             return false;
         }
         return dispatchRow(row);
@@ -131,7 +140,7 @@ public class NotificationDispatchOutboxService {
         }
         try {
             NotificationDispatchOutbox current = outboxRepository.findById(id);
-            if (current == null || "SENT".equals(current.getStatus())) {
+            if (current == null || !isDispatchable(current.getStatus())) {
                 return false;
             }
             row = current;
@@ -167,15 +176,30 @@ public class NotificationDispatchOutboxService {
 
     private void markFailed(NotificationDispatchOutbox row, String error) {
         // WA-022：达到重试上限转 DEAD 终态，不再安排下次重试；error 留档便于人工排查。
+        // 第10轮批次2：快照 CAS（status+retry_count），晚到失败不覆盖他人结论。
         if (row.getRetryCount() + 1 >= MAX_RETRY) {
-            outboxRepository.markDead(row.getId(), truncate(error));
-            log.error("notification outbox reached max retry, marked DEAD id={} retryCount={} error={}",
-                    row.getId(), row.getRetryCount(), error);
+            int dead = outboxRepository.markDeadCas(row.getId(), row.getStatus(),
+                    row.getRetryCount(), truncate(error));
+            if (dead == 0) {
+                log.warn("notification outbox markDead CAS lost id={}", row.getId());
+            } else {
+                log.error("notification outbox reached max retry, marked DEAD id={} retryCount={} error={}",
+                        row.getId(), row.getRetryCount(), error);
+            }
             return;
         }
         long delayMinutes = Math.min(1L << Math.min(row.getRetryCount(), 6), 360);
         Instant nextRetryAt = Instant.now().plus(Duration.ofMinutes(delayMinutes));
-        outboxRepository.markFailed(row.getId(), nextRetryAt, truncate(error));
+        int failed = outboxRepository.markFailedCas(row.getId(), row.getStatus(),
+                row.getRetryCount(), nextRetryAt, truncate(error));
+        if (failed == 0) {
+            log.warn("notification outbox markFailed CAS lost id={}", row.getId());
+        }
+    }
+
+    /** 可投递状态：仅 PENDING/FAILED；SENT/DEAD 为终态吸收。 */
+    private static boolean isDispatchable(String status) {
+        return "PENDING".equals(status) || "FAILED".equals(status);
     }
 
     private static String truncate(String value) {

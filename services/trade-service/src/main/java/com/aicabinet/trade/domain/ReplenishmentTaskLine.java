@@ -34,6 +34,15 @@ public class ReplenishmentTaskLine {
 
     private boolean applied;
 
+    /** V644 下架治理：责任方（仅 PULL_OFF 行，必填）。 */
+    private String responsibleParty;
+
+    /** V644 下架治理：库存去向 RETURN_WAREHOUSE / WRITE_OFF（仅 PULL_OFF 行，必填）。 */
+    private String disposition;
+
+    /** V644 下架治理：退仓目标仓（disposition=RETURN_WAREHOUSE 时必填）。 */
+    private String returnWarehouseId;
+
     private Instant createdAt;
 
 }

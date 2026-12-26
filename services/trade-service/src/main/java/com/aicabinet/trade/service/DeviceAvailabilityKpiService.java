@@ -249,7 +249,8 @@ public class DeviceAvailabilityKpiService {
         int auto = row.getAutoUnlockCount() == null ? 0 : row.getAutoUnlockCount();
         int manual = row.getManualUnlockCount() == null ? 0 : row.getManualUnlockCount();
         // 无解锁样本时记 0，避免前端出现空值/破折号；有样本则人工占比
-        row.setManualInterventionRate(auto + manual > 0 ? (double) manual / (auto + manual) : 0d);
+        // 批次3 去假值：无解锁样本时人工介入率未知（null=未统计），禁止假 0
+        row.setManualInterventionRate(auto + manual > 0 ? (double) manual / (auto + manual) : null);
         return row;
     }
 
@@ -263,7 +264,9 @@ public class DeviceAvailabilityKpiService {
                 nz(row.getManualUnlockCount()),
                 row.getAvgLockHours(),
                 row.getAvgRecoverHours(),
-                row.getManualInterventionRate());
+                // 历史行无样本落过假 0：读侧按未知（null）呈现，不回放假值
+                nz(row.getAutoUnlockCount()) + nz(row.getManualUnlockCount()) > 0
+                        ? row.getManualInterventionRate() : null); 
     }
 
     private static int nz(Integer v) {

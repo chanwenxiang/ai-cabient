@@ -23,6 +23,8 @@ public record ApprovalTaskDto(
         Instant readAt,
         List<String> assigneeNames,
         Long submitterId,
+        /** 审批提交人姓名（纯 ID 回填；查不到回落「用户{id}」） */
+        String submitterName,
         boolean assignedToMe,
         boolean selfSubmitted,
         Long amountCents,
@@ -33,7 +35,7 @@ public record ApprovalTaskDto(
                            String title, String nodeName, Integer nodeSeq, String status,
                            String actionPath, Instant createdAt, Instant readAt) {
         this(taskId, instanceId, bizType, bizId, title, nodeName, nodeSeq, status,
-                actionPath, createdAt, readAt, List.of(), null, false, false, null, false);
+                actionPath, createdAt, readAt, List.of(), null, null, false, false, null, false);
     }
 
     /** 兼容上一版构造点（无金额/单人标记）。 */
@@ -43,7 +45,7 @@ public record ApprovalTaskDto(
                            List<String> assigneeNames, Long submitterId,
                            boolean assignedToMe, boolean selfSubmitted) {
         this(taskId, instanceId, bizType, bizId, title, nodeName, nodeSeq, status,
-                actionPath, createdAt, readAt, assigneeNames, submitterId,
+                actionPath, createdAt, readAt, assigneeNames, submitterId, null,
                 assignedToMe, selfSubmitted, null, false);
     }
 }

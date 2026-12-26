@@ -110,6 +110,10 @@ class InventoryLotServiceTest {
         assertEquals(-2, movement.getValue().getDeltaQty());
         assertEquals("ADJ", movement.getValue().getMovementType());
         assertEquals(3, aggregate.getQuantity());
+        // 第10轮批次2：包装锁统一 unlockAfterTransaction（心跳活到事务完成）
+        verify(distributedLockService).unlockAfterTransaction(
+                org.mockito.ArgumentMatchers.eq(InventoryService.deviceLockKey("CAB-MIXED")),
+                org.mockito.ArgumentMatchers.any());
     }
 
     /** 2026-12-15 审查 P2：快照与库内当前值一致 ⇒ 正常调账。 */

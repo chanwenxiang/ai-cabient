@@ -85,4 +85,97 @@ class DistributedLockServiceTest {
             TransactionSynchronizationManager.clearSynchronization();
         }
     }
+
+    @Test
+    void unlockImmediately_insideTransaction_releasesNowWithoutDeferring() {
+        // afterCompletion 回调内入口：事务同步仍在也必须立即释放，不得二次延后漏放
+        when(rLock.isHeldByCurrentThread()).thenReturn(true);
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            lockService.unlockImmediately("inv:CAB-001");
+            verify(rLock).unlock();
+            assertEquals(0, TransactionSynchronizationManager.getSynchronizations().size());
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void unlockAfterTransaction_insideTransaction_keepsHeartbeatUntilAfterCompletion() {
+        // 第10轮批次2：心跳不得在 finally 停掉只靠续租60s——事务完成才停+解锁
+        when(rLock.isHeldByCurrentThread()).thenReturn(true);
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                mock(java.util.concurrent.ScheduledFuture.class);
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            lockService.unlockAfterTransaction("inv:CAB-001", heartbeat);
+            verify(rLock, never()).unlock();
+            verify(heartbeat, never()).cancel(anyBoolean());
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(s -> s.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
+            verify(heartbeat).cancel(false);
+            verify(rLock).unlock();
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void unlockAfterTransaction_noTransaction_releasesImmediately() {
+        when(rLock.isHeldByCurrentThread()).thenReturn(true);
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                mock(java.util.concurrent.ScheduledFuture.class);
+        lockService.unlockAfterTransaction("inv:CAB-001", heartbeat);
+        verify(heartbeat).cancel(false);
+        verify(rLock).unlock();
+    }
+
+    @Test
+    void releaseLock_insideTransaction_defersUntilAfterCompletion() {
+        // acquireLock/releaseLock 同型包装不得绕过事务延后
+        when(rLock.isHeldByCurrentThread()).thenReturn(true);
+        when(rLock.getName()).thenReturn("aicabinet:lock:inv:CAB-001");
+        RScript script = mock(RScript.class);
+        lenient().when(redissonClient.getId()).thenReturn("test-client");
+        lenient().when(redissonClient.getScript(StringCodec.INSTANCE)).thenReturn(script);
+        lenient().when(script.eval(any(), anyString(), any(), anyList(), any(), any()))
+                .thenReturn(1L);
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            lockService.releaseLock(rLock);
+            verify(rLock, never()).unlock();
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(s -> s.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
+            verify(rLock).unlock();
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void unlock_deferredCallback_releasesExactlyOnce() {
+        when(rLock.isHeldByCurrentThread()).thenReturn(true);
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            lockService.unlock("inv:CAB-001");
+            verify(rLock, never()).unlock();
+            List<TransactionSynchronization> syncs =
+                    TransactionSynchronizationManager.getSynchronizations();
+            assertEquals(1, syncs.size());
+            syncs.forEach(s -> s.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
+            verify(rLock, times(1)).unlock();
+            // 回调执行后不得再注册新的延后回调（双重延后漏放的钉子）
+            assertEquals(1, TransactionSynchronizationManager.getSynchronizations().size());
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
 }

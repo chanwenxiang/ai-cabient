@@ -15,6 +15,14 @@ aicabinet:
     mock-enabled: ${RECON_MOCK_ENABLED:false}
     scheduled-enabled: false
 
+# 第11轮：staging 同 prod 关闭 SpringDoc（此前只有 prod 关，预发直连端口时
+# 未鉴权 Swagger/OpenAPI 暴露全部接口结构）
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
 logging:
   level:
     root: INFO

@@ -196,6 +196,27 @@ public class OpsReplenishmentController {
         return ApiResponse.ok(cancelled);
     }
 
+    public record ReassignReplenishmentTaskRequest(Long assigneeUserId, String reason) {}
+
+    /** 批次1运营补救：转派派给离职/请假人员的卡死补货任务（已签到先解冻再转）。 */
+    @RequiresPermissions("ops:replenishment:edit")
+    @PostMapping("/replenishment/tasks/{taskId}/reassign")
+    public ApiResponse<ReplenishmentTaskDto> reassignTask(
+            HttpServletRequest request,
+            @PathVariable Long taskId,
+            @RequestBody ReassignReplenishmentTaskRequest body) {
+        Long operatorId = operatorId(request);
+        ReplenishmentTaskDto reassigned = replenishmentAdminService.reassignTask(
+                operatorId, taskId,
+                body == null ? null : body.assigneeUserId(),
+                body == null ? null : body.reason());
+        auditService.appendLog(operatorId, "REPLENISH_TASK_REASSIGN", "REPLENISHMENT_TASK",
+                String.valueOf(taskId),
+                "toUserId=" + reassigned.assigneeUserId()
+                        + ",reason=" + (body == null || body.reason() == null ? "" : body.reason().trim()));
+        return ApiResponse.ok(reassigned);
+    }
+
     /** S-03：批量取消上线前遗留的「无出库单且未上架」开放任务（逐任务校验，部分失败不阻断）。 */
     @RequiresPermissions("ops:replenishment:edit")
     @PostMapping("/replenishment/tasks/cancel-no-outbound")

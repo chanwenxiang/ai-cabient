@@ -26,6 +26,8 @@ import com.aicabinet.trade.domain.ReplenishmentTask;
 
 import com.aicabinet.trade.domain.ReplenishmentTaskLine;
 
+import com.aicabinet.trade.domain.UserInfo;
+
 import com.aicabinet.trade.domain.WarehouseOutboundLine;
 
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
@@ -42,6 +44,8 @@ import com.aicabinet.trade.mapper.ReplenishmentRouteMapper;
 import com.aicabinet.trade.mapper.ReplenishmentTaskLineMapper;
 
 import com.aicabinet.trade.mapper.ReplenishmentTaskMapper;
+
+import com.aicabinet.trade.mapper.UserInfoMapper;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -144,6 +148,33 @@ public class ReplenishmentService {
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private PrepOrderMapper prepOrderMapper;
+
+    /**
+     * 第9轮残留：转派目标校验依赖（同 prepOrderMapper 理由走可选字段注入，不改构造器签名、
+     * 不连带改 14 处手工构造单测）。与 prepOrderMapper 不同：这组是**权限/范围闸**，
+     * 缺注入时 {@link #validateReassignTarget} fail-closed 拒绝转派，绝不放行未校验目标。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private UserInfoMapper userInfoRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PermissionService permissionService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MerchantScopeService merchantScopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MerchantFeaturePackService merchantFeaturePackService;
+
+    /** 第10轮批次3 下架治理：超阈值审批/报损台账/审计（可选字段注入，不改构造器签名）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ApprovalWorkflowService approvalWorkflowService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicabinet.trade.mapper.InventoryWriteOffMapper writeOffRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AdminAuditService auditService;
 
     /**
      * 将邑「补货后库存同步」专用单线程执行器（R2-B7）。
@@ -863,6 +894,10 @@ public class ReplenishmentService {
         }
         // 2026-12-23 P0：补货清单不得凭空追加商品/放大数量——RESTOCK 必须受本任务出库单按 SKU 限额约束
         assertRestockQuantitiesWithinOutbound(task, restockQtyBySkuFromRequest(request), HttpStatus.BAD_REQUEST);
+        // 第10轮批次1：提交行自带批次/效期时必须与出库单批次真值一致（防效期洗白）
+        assertSubmittedRestockLotsWithinOutbound(task, request);
+        // 第10轮批次3 下架治理：封顶不超柜内量（同 SKU/批次多行合计）+ 责任方/去向必填
+        assertPullOffGovernance(task, request);
         taskLineRepository.deleteByTaskIdAndAppliedFalse(taskId);
         if (request.lines() != null) {
             for (ReplenishmentTaskLineDto dto : request.lines()) {
@@ -1037,8 +1072,85 @@ public class ReplenishmentService {
         line.setQuantity(dto.quantity());
         line.setSlotId(dto.slotId() != null && !dto.slotId().isBlank()
                 ? dto.slotId().trim().toUpperCase() : null);
+        line.setResponsibleParty(InventoryAdjustmentService.requireResponsibleParty(dto.responsibleParty()));
+        line.setDisposition(normalizePullOffDisposition(dto.disposition()));
+        line.setReturnWarehouseId("RETURN_WAREHOUSE".equals(line.getDisposition())
+                ? dto.returnWarehouseId().trim() : null);
         line.setApplied(false);
         taskLineRepository.save(line);
+    }
+
+    private static String normalizePullOffDisposition(String raw) {
+        String value = raw == null ? "" : raw.trim().toUpperCase();
+        if (!"RETURN_WAREHOUSE".equals(value) && !"WRITE_OFF".equals(value)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "下架库存去向必填：RETURN_WAREHOUSE（退仓）或 WRITE_OFF（报损）");
+        }
+        return value;
+    }
+
+    /**
+     * 第10轮批次3 下架治理提交闸：责任方必填、去向二选一（退仓须填目标仓）、
+     * 数量封顶不超柜内量（指定批次按该批次量，无批次按 SKU 可售总量；同键多行合计）。
+     */
+    private void assertPullOffGovernance(ReplenishmentTask task, SubmitReplenishmentLinesRequest request) {
+        if (request == null || request.lines() == null) {
+            return;
+        }
+        Map<String, Integer> sumByKey = new LinkedHashMap<>();
+        Map<String, ReplenishmentTaskLineDto> sampleByKey = new LinkedHashMap<>();
+        for (ReplenishmentTaskLineDto dto : request.lines()) {
+            if (dto == null || !PULL_OFF.equals(normalizeTaskLineType(dto.lineType()))) {
+                continue;
+            }
+            if (dto.skuId() == null || dto.skuId().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "下架行 skuId 必填");
+            }
+            if (dto.quantity() <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "下架数量必须大于 0（sku=" + dto.skuId() + "）");
+            }
+            InventoryAdjustmentService.requireResponsibleParty(dto.responsibleParty());
+            String disposition = normalizePullOffDisposition(dto.disposition());
+            if ("RETURN_WAREHOUSE".equals(disposition)
+                    && (dto.returnWarehouseId() == null || dto.returnWarehouseId().isBlank())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "下架退仓须填写目标仓 returnWarehouseId（sku=" + dto.skuId() + "）");
+            }
+            String batch = dto.batchNo() == null ? "" : dto.batchNo().trim();
+            String key = dto.skuId().trim() + "|" + batch;
+            sumByKey.merge(key, dto.quantity(), Integer::sum);
+            sampleByKey.putIfAbsent(key, dto);
+        }
+        for (Map.Entry<String, Integer> e : sumByKey.entrySet()) {
+            ReplenishmentTaskLineDto dto = sampleByKey.get(e.getKey());
+            int available = pullOffAvailableQty(task.getDeviceId(), dto.skuId().trim(), dto.batchNo());
+            if (e.getValue() > available) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "下架数量超出柜内库存：sku=" + dto.skuId() + " batch=" + dto.batchNo()
+                                + " 柜内=" + available + " 下架=" + e.getValue());
+            }
+        }
+    }
+
+    /** 柜内可下架量：指定批次按该批次行量合计，无批次按 SKU 可售总量（无批次账本回落汇总台账）。 */
+    private int pullOffAvailableQty(String deviceId, String skuId, String batchNo) {
+        if (batchNo != null && !batchNo.isBlank()) {
+            List<DeviceSkuLot> lots = lotRepository.findByDeviceIdAndSkuIdOrderByExpiryDateAsc(deviceId, skuId);
+            if (lots != null && !lots.isEmpty()) {
+                return lots.stream()
+                        .filter(l -> batchNo.trim().equals(l.getBatchNo()))
+                        .mapToInt(DeviceSkuLot::getQuantity)
+                        .sum();
+            }
+        }
+        int sellable = inventoryLotService.sellableQuantity(deviceId, skuId);
+        if (sellable > 0 || inventoryLotService.hasLotForSku(deviceId, skuId)) {
+            return sellable;
+        }
+        return inventoryRepository.findById(new DeviceSkuInventoryId(deviceId, skuId))
+                .map(DeviceSkuInventory::getQuantity)
+                .orElse(0);
     }
 
     private static String normalizeTaskLineType(String rawLineType) {
@@ -1202,6 +1314,9 @@ public class ReplenishmentService {
         }
         // 2026-12-23 P0：完成链路复核待上架 RESTOCK 行，防止历史/并发脏行绕过提交闸。
         assertRestockQuantitiesWithinOutbound(task, restockQtyBySkuFromLines(pending), HttpStatus.CONFLICT);
+        // 第10轮批次1：待上架行批次/效期按出库单归一并限额，未填的从出库行真值补，
+        // 自带不一致的整笔 409；归一后 applyReplenishmentLine 不再伪造效期。
+        normalizePendingRestockLots(task, pending);
         if (inTransitService.hasOpenForDevice(task.getOutboundId(), task.getDeviceId())) {
             return true;
         }
@@ -1307,6 +1422,162 @@ public class ReplenishmentService {
         }
     }
 
+    /** 出库批次键：sku|batch|expiry（效期为批次真值的一部分）。 */
+    private static String outboundLotKey(String skuId, String batchNo, LocalDate expiryDate) {
+        return skuId.trim() + "|" + (batchNo == null ? "" : batchNo.trim()) + "|" + expiryDate;
+    }
+
+    private Map<String, Integer> outboundQtyByLot(ReplenishmentTask task) {
+        Map<String, Integer> map = new LinkedHashMap<>();
+        if (task.getOutboundId() == null) {
+            return map;
+        }
+        List<WarehouseOutboundLine> lines =
+                warehouseService.outboundLinesForDevice(task.getOutboundId(), task.getDeviceId());
+        if (lines != null) {
+            for (WarehouseOutboundLine ol : lines) {
+                if (ol == null || ol.getSkuId() == null || ol.getSkuId().isBlank()
+                        || ol.getQuantity() <= 0) {
+                    continue;
+                }
+                map.merge(outboundLotKey(ol.getSkuId(), ol.getBatchNo(), ol.getExpiryDate()),
+                        ol.getQuantity(), Integer::sum);
+            }
+        }
+        return map;
+    }
+
+    private Map<String, Integer> appliedRestockQtyByLot(ReplenishmentTask task) {
+        Map<String, Integer> map = new LinkedHashMap<>();
+        if (task.getTaskId() == null) {
+            return map;
+        }
+        List<ReplenishmentTaskLine> lines = taskLineRepository.findByTaskIdOrderByLineIdAsc(task.getTaskId());
+        if (lines != null) {
+            for (ReplenishmentTaskLine line : lines) {
+                if (line == null || !line.isApplied() || line.getSkuId() == null
+                        || line.getSkuId().isBlank() || !RESTOCK.equalsIgnoreCase(line.getLineType())
+                        || line.getQuantity() <= 0) {
+                    continue;
+                }
+                map.merge(outboundLotKey(line.getSkuId(), line.getBatchNo(), line.getExpiryDate()),
+                        line.getQuantity(), Integer::sum);
+            }
+        }
+        return map;
+    }
+
+    /** 提交行自带批次/效期校验：与出库单不一致即 400；未填的留待完成前归一。 */
+    private void assertSubmittedRestockLotsWithinOutbound(ReplenishmentTask task,
+                                                          SubmitReplenishmentLinesRequest request) {
+        if (request == null || request.lines() == null || task.getOutboundId() == null) {
+            return;
+        }
+        Map<String, Integer> outboundByLot = outboundQtyByLot(task);
+        Map<String, Integer> appliedByLot = appliedRestockQtyByLot(task);
+        Map<String, Integer> submittedByLot = new LinkedHashMap<>();
+        for (ReplenishmentTaskLineDto dto : request.lines()) {
+            if (dto == null || dto.skuId() == null || dto.skuId().isBlank()
+                    || !RESTOCK.equals(normalizeTaskLineType(dto.lineType())) || dto.quantity() <= 0) {
+                continue;
+            }
+            boolean hasBatch = dto.batchNo() != null && !dto.batchNo().isBlank();
+            if (!hasBatch && dto.expiryDate() == null) {
+                continue;
+            }
+            String matchedKey = null;
+            for (String key : outboundByLot.keySet()) {
+                String[] parts = key.split("\\|", -1);
+                if (!parts[0].equals(dto.skuId().trim())) {
+                    continue;
+                }
+                if (hasBatch && !parts[1].equals(dto.batchNo().trim())) {
+                    continue;
+                }
+                if (dto.expiryDate() != null && !parts[2].equals(String.valueOf(dto.expiryDate()))) {
+                    continue;
+                }
+                matchedKey = key;
+                break;
+            }
+            if (matchedKey == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "补货批次/效期与本任务出库单不一致：sku=" + dto.skuId().trim()
+                                + " batch=" + dto.batchNo() + " expiry=" + dto.expiryDate());
+            }
+            submittedByLot.merge(matchedKey, dto.quantity(), Integer::sum);
+        }
+        for (Map.Entry<String, Integer> entry : submittedByLot.entrySet()) {
+            int available = outboundByLot.getOrDefault(entry.getKey(), 0)
+                    - appliedByLot.getOrDefault(entry.getKey(), 0);
+            if (entry.getValue() > available) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "补货批次数量超出本任务出库单：lot=" + entry.getKey()
+                                + " 可上架=" + available + " 本次=" + entry.getValue());
+            }
+        }
+    }
+
+    /** 完成前把待上架行批次/效期归一到出库单真值并按批次限额（累计含已应用行）。 */
+    private void normalizePendingRestockLots(ReplenishmentTask task,
+                                             List<ReplenishmentTaskLine> pending) {
+        if (pending == null || pending.isEmpty() || task.getOutboundId() == null) {
+            return;
+        }
+        // 纯下架行 / 全 0 上架行无需归一批次，避免无谓查询出库行（调用方对本场景钉了 never 查出库明细）
+        boolean hasPositiveRestock = pending.stream().anyMatch(l -> l != null
+                && RESTOCK.equalsIgnoreCase(l.getLineType()) && l.getQuantity() > 0
+                && l.getSkuId() != null);
+        if (!hasPositiveRestock) {
+            return;
+        }
+        Map<String, Integer> remainingByLot = new LinkedHashMap<>(outboundQtyByLot(task));
+        appliedRestockQtyByLot(task).forEach((key, qty) ->
+                remainingByLot.merge(key, -qty, Integer::sum));
+        for (ReplenishmentTaskLine line : pending) {
+            if (line == null || !RESTOCK.equalsIgnoreCase(line.getLineType())
+                    || line.getQuantity() <= 0 || line.getSkuId() == null) {
+                continue;
+            }
+            String matchedKey = null;
+            for (Map.Entry<String, Integer> entry : remainingByLot.entrySet()) {
+                if (entry.getValue() < line.getQuantity()) {
+                    continue;
+                }
+                String[] parts = entry.getKey().split("\\|", -1);
+                if (!parts[0].equals(line.getSkuId().trim())) {
+                    continue;
+                }
+                if (line.getBatchNo() != null && !line.getBatchNo().isBlank()
+                        && !parts[1].equals(line.getBatchNo().trim())) {
+                    continue;
+                }
+                if (line.getExpiryDate() != null
+                        && !parts[2].equals(String.valueOf(line.getExpiryDate()))) {
+                    continue;
+                }
+                matchedKey = entry.getKey();
+                break;
+            }
+            if (matchedKey == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "补货批次/效期与本任务出库单不一致或超额：sku=" + line.getSkuId()
+                                + " batch=" + line.getBatchNo() + " expiry=" + line.getExpiryDate()
+                                + " quantity=" + line.getQuantity());
+            }
+            String[] parts = matchedKey.split("\\|", -1);
+            line.setBatchNo(parts[1].isEmpty() ? null : parts[1]);
+            line.setExpiryDate("null".equals(parts[2]) ? null : LocalDate.parse(parts[2]));
+            if (line.getExpiryDate() == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "出库单批次缺少实际到期日期，禁止伪造效期上架：sku=" + line.getSkuId()
+                                + " batch=" + line.getBatchNo());
+            }
+            taskLineRepository.save(line);
+            remainingByLot.merge(matchedKey, -line.getQuantity(), Integer::sum);
+        }
+    }
+
     /** 同任务已应用的 RESTOCK 行按 SKU 汇总，用于累计守恒校验（防止重复上架超额）。 */
     private Map<String, Integer> appliedRestockQtyBySku(ReplenishmentTask task) {
         Map<String, Integer> map = new LinkedHashMap<>();
@@ -1375,7 +1646,11 @@ public class ReplenishmentService {
                 // 随后的 save 走 updateById，默认跳过 null ⇒ 残留货道号清不掉，须显式 SQL
                 taskLineRepository.clearSlotId(line.getLineId());
             }
-            inventoryLotService.applyReplenishmentLine(task.getDeviceId(), line, operatorId, refId);
+            if (PULL_OFF.equalsIgnoreCase(line.getLineType())) {
+                applyGovernedPullOffLine(task, line, operatorId, refId);
+            } else {
+                inventoryLotService.applyReplenishmentLine(task.getDeviceId(), line, operatorId, refId);
+            }
             if (RESTOCK.equalsIgnoreCase(line.getLineType())) {
                 deviceSlotService.recordRestock(task.getDeviceId(), line.getSlotId(), preservePhysical);
                 appliedRestockQty += line.getQuantity();
@@ -1384,6 +1659,91 @@ public class ReplenishmentService {
             taskLineRepository.save(line);
         }
         return appliedRestockQty;
+    }
+
+    /**
+     * 第10轮批次3 下架治理落账：完成时复核封顶/责任方/去向，成本按批次实际成本
+     * （未知=null），超严档单笔阈值 ¥200 或成本未知须经理审批（PULL_OFF 定义，
+     * ≤¥200 带金额小额自过）；扣柜后按去向退仓入账（携带成本）或写报损台账，
+     * 库存不再无声消失。审批未过抛 409 整笔回滚、审批实例独立事务保留待批，
+     * 批准后重新完成任务即可（行未 applied，不重复扣库存）。
+     */
+    private void applyGovernedPullOffLine(ReplenishmentTask task, ReplenishmentTaskLine line,
+                                          Long operatorId, String refId) {
+        String party = line.getResponsibleParty() == null ? null
+                : InventoryAdjustmentService.requireResponsibleParty(line.getResponsibleParty());
+        String disposition = line.getDisposition() == null ? null
+                : normalizePullOffDisposition(line.getDisposition());
+        if (party == null || disposition == null
+                || ("RETURN_WAREHOUSE".equals(disposition)
+                && (line.getReturnWarehouseId() == null || line.getReturnWarehouseId().isBlank()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "下架行缺少责任方/库存去向（退仓须填目标仓），请重新提交清单补齐治理信息：sku="
+                            + line.getSkuId());
+        }
+        int available = pullOffAvailableQty(task.getDeviceId(), line.getSkuId(), line.getBatchNo());
+        if (line.getQuantity() > available) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "下架数量超出柜内库存：sku=" + line.getSkuId() + " batch=" + line.getBatchNo()
+                            + " 柜内=" + available + " 下架=" + line.getQuantity());
+        }
+        Long costCents = inventoryLotService.resolveDeviceBatchCostCents(
+                task.getDeviceId(), line.getSkuId(), line.getBatchNo(), line.getQuantity());
+        boolean needsApproval = costCents == null || costCents > 20_000L;
+        if (approvalWorkflowService != null) {
+            boolean approved = approvalWorkflowService.startRequiredNewTx(
+                    PULL_OFF, task.getTaskId() + ":" + line.getLineId(), operatorId,
+                    "柜机下架审批 任务" + task.getTaskId() + "（柜 " + task.getDeviceId()
+                            + "，SKU " + line.getSkuId() + " ×" + line.getQuantity()
+                            + "，成本 " + (costCents == null ? "未知（严档审批）" : costCents + " 分")
+                            + "，责任方 " + party + "，去向 " + disposition + "）",
+                    costCents);
+            if (!approved) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "下架成本超阈值或未知，已发起经理审批，批准后重新完成任务：sku=" + line.getSkuId());
+            }
+        } else if (needsApproval) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "下架成本超阈值或未知，须审批后落账（审批通道未接线）：sku=" + line.getSkuId());
+        }
+        inventoryLotService.applyReplenishmentLine(task.getDeviceId(), line, operatorId, refId);
+        if ("RETURN_WAREHOUSE".equals(disposition)) {
+            warehouseService.returnPullOffStock(line.getReturnWarehouseId().trim(), line.getSkuId(),
+                    line.getBatchNo(), line.getProductionDate(), line.getExpiryDate(),
+                    line.getQuantity(), costCents, operatorId, refId);
+        } else {
+            if (writeOffRepository == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "下架报损台账通道未接线，拒绝无声核销：sku=" + line.getSkuId());
+            }
+            com.aicabinet.trade.domain.InventoryWriteOff entry =
+                    new com.aicabinet.trade.domain.InventoryWriteOff();
+            entry.setDeviceId(task.getDeviceId());
+            entry.setSkuId(line.getSkuId());
+            entry.setBatchNo(line.getBatchNo());
+            entry.setQuantity(line.getQuantity());
+            entry.setReason("OTHER");
+            entry.setResponsibleParty(party);
+            entry.setCostCents(costCents == null ? null
+                    : (int) Math.min(costCents, Integer.MAX_VALUE));
+            if (costCents != null && !InventoryAdjustmentService.PARTY_NONE.equals(party)
+                    && !InventoryAdjustmentService.PARTY_UNDETERMINED.equals(party)) {
+                entry.setClaimAmountCents(costCents);
+            }
+            entry.setOperatorId(operatorId);
+            entry.setCreatedAt(Instant.now());
+            writeOffRepository.save(entry);
+        }
+        if (auditService != null) {
+            auditService.appendLog(operatorId, "PULL_OFF_GOVERNANCE", PULL_OFF,
+                    task.getTaskId() + ":" + line.getLineId(),
+                    "device=" + task.getDeviceId() + "；sku=" + line.getSkuId()
+                            + "；batch=" + line.getBatchNo() + "；数量=" + line.getQuantity()
+                            + "；成本分=" + costCents + "；责任方=" + party
+                            + "；去向=" + disposition
+                            + ("RETURN_WAREHOUSE".equals(disposition)
+                            ? "；退仓=" + line.getReturnWarehouseId() : ""));
+        }
     }
 
     /**
@@ -1710,6 +2070,110 @@ public class ReplenishmentService {
         log.info("cancelEmptyTask taskId={} routeId={} deviceId={} operatorId={} alreadyCancelled={}",
                 taskId, task.getRouteId(), task.getDeviceId(), operatorId, alreadyCancelled);
         return toTaskDto(task);
+    }
+
+    /**
+     * 批次1运营补救：补货任务转派。此前任务派给离职/请假/停用人员后无转派入口，
+     * 只能取消重建（有出库单时还取消不了）＝卡死。
+     * 口径：仅开放状态（PENDING/IN_PROGRESS/历史 PLANNED）可转；终态拒绝。
+     * 已签到（人在柜边、柜机冻结售卖）时转派须先解冻：清签到与行确认、关补货开门会话、
+     * 状态回 PENDING，新处理人重新签到——不把旧人的签到/确认冒充新人的现场作业。
+     * 已上架明细不回滚（库存真值已动），新处理人接续完成。
+     *
+     * @param allowedDeviceIds 运营数据范围（null=全局）；任务柜机不在范围内拒绝，防跨商户转派
+     */
+    @Transactional
+    public ReplenishmentTaskDto reassignTask(Long operatorId, Long taskId, Long assigneeUserId,
+                                            String reason, java.util.Collection<String> allowedDeviceIds) {
+        if (assigneeUserId == null || assigneeUserId <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "转派目标不能为空");
+        }
+        if (reason != null && reason.trim().length() > 200) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "转派原因过长（上限 200 字）");
+        }
+        return runWithTaskLock(taskId, () -> {
+            ReplenishmentTask task = requireTaskForUpdate(taskId);
+            if (!isFulfillableStatus(task.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "仅待执行/进行中的补货任务可转派");
+            }
+            if (allowedDeviceIds != null && !allowedDeviceIds.contains(task.getDeviceId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该补货任务不在你的数据范围内");
+            }
+            Long fromUserId = task.getAssigneeUserId();
+            if (assigneeUserId.equals(fromUserId)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "转派目标与当前处理人相同");
+            }
+            // 锁内校验目标（存在/ACTIVE/补货权限/柜机范围）：校验与改派同临界区，
+            // 防「校验后目标被停用/解绑、任务仍派过去」再次卡死。
+            validateReassignTarget(task, assigneeUserId);
+            boolean wasCheckedIn = task.getCheckInAt() != null;
+            task.setAssigneeUserId(assigneeUserId);
+            if (wasCheckedIn) {
+                task.setCheckInAt(null);
+                task.setCheckInLat(null);
+                task.setCheckInLng(null);
+                task.setLinesConfirmedAt(null);
+                task.setStatus(STATUS_PENDING);
+                if (sessionService != null) {
+                    sessionService.closeRestockSessionsForTask(taskId, "补货任务已转派，自动关闭原处理人开门会话");
+                }
+            }
+            task = taskRepository.save(task);
+            if (wasCheckedIn) {
+                // updateById 忽略 null 列：改派清签到字段须显式 wrapper 清列（否则旧签到残留）
+                clearReassignCheckInFields(taskId);
+            }
+            // 通知新处理人所在商户（与建任务同通道；内部 try/catch，通知失败不回滚转派）
+            notifyTaskAssigned(task);
+            log.info("reassignTask taskId={} routeId={} deviceId={} operatorId={} fromUserId={} toUserId={} wasCheckedIn={} reason={}",
+                    taskId, task.getRouteId(), task.getDeviceId(), operatorId, fromUserId,
+                    assigneeUserId, wasCheckedIn, reason == null ? "" : reason.trim());
+            return toTaskDto(task);
+        });
+    }
+
+    /**
+     * 转派目标校验：存在（软删查不到）且 ACTIVE（与审批转派同口径）；有补货权限
+     * （商户执行权 merchant:replenishment:request 或运营补货编辑权 ops:replenishment:edit，
+     * 消费者两项皆无自然拒绝）；柜机在目标数据范围内；仅靠商户执行权时另须 FIELD 包
+     * （与签到 requireDevicePack 同判据）。不禁运营转给自己（本人接手是合法补救），
+     * 只禁转给当前处理人（调用方已校验）。校验闸缺注入 fail-closed。
+     */
+    private void validateReassignTarget(ReplenishmentTask task, Long assigneeUserId) {
+        if (userInfoRepository == null || permissionService == null
+                || merchantScopeService == null || merchantFeaturePackService == null) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "转派目标校验未就绪，请联系管理员");
+        }
+        UserInfo target = userInfoRepository.selectById(assigneeUserId);
+        if (target == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "转派目标用户不存在");
+        }
+        if (!"ACTIVE".equals(target.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "转派目标账号已停用或注销，不能接收补货任务");
+        }
+        boolean merchantExecutor = permissionService.hasPermission(
+                assigneeUserId, "merchant:replenishment:request");
+        boolean opsEditor = permissionService.hasPermission(
+                assigneeUserId, "ops:replenishment:edit");
+        if (!merchantExecutor && !opsEditor) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "转派目标没有补货权限（需商户补货或运营补货编辑权限）");
+        }
+        if (!merchantScopeService.canAccessDevice(assigneeUserId, task.getDeviceId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "转派目标不在该柜机所属商户范围内，无法执行该任务");
+        }
+        if (merchantExecutor && !opsEditor) {
+            try {
+                merchantFeaturePackService.requireDevicePack(
+                        assigneeUserId, task.getDeviceId(), MerchantFeaturePacks.FIELD);
+            } catch (ResponseStatusException packDenied) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "该柜机所属商户未开通现场补货功能包，转派目标无法执行该任务");
+            }
+        }
     }
 
     /**
@@ -2277,6 +2741,7 @@ public class ReplenishmentService {
     }
 
     private void persistPullOffTaskLines(Long taskId, String lineType, PullOffTask pull, PullOffTaskPlan plan) {
+        // CONCURRENCY: 私有落行助手：仅 INSERT 新建任务行（随建任务同事务），任务状态推进在 runWithTaskLock 锁内；新建行无并发更新面
         if (RESTOCK.equals(lineType)) {
             if (plan.restockAllocs().isEmpty()) {
                 // 开门柜：无货道分配 ⇒ 整行落无货道行（不能因空分配而少建行）
@@ -2309,6 +2774,10 @@ public class ReplenishmentService {
         line.setSkuId(pull.getSkuId());
         line.setBatchNo(pull.getBatchNo());
         line.setQuantity(plan.qty());
+        // 第10轮批次3：系统生成下架行（效期等）默认责任方待认定 + 报损去向，
+        // 完成时同走治理闸（超阈值/成本未知审批、报损台账），不无声消失。
+        line.setResponsibleParty(InventoryAdjustmentService.PARTY_UNDETERMINED);
+        line.setDisposition("WRITE_OFF");
         line.setApplied(false);
         taskLineRepository.save(line);
     }
@@ -2623,7 +3092,9 @@ public class ReplenishmentService {
 
                 line.getProductionDate(), line.getExpiryDate(), line.getQuantity(),
 
-                line.getSlotId(), line.isApplied()
+                line.getSlotId(), line.isApplied(),
+
+                line.getResponsibleParty(), line.getDisposition(), line.getReturnWarehouseId()
 
         );
 
@@ -2722,9 +3193,22 @@ public class ReplenishmentService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
-            distributedLockService.stopHeartbeat(heartbeat);
-            distributedLockService.unlock(lockKey);
+            // 接缝审查（第10轮）：与批次2 InventoryLot/Session 同口径——事务内延后到
+            // afterCompletion 再停心跳+解锁；stopHeartbeat+unlock() 仅续租 60s，
+            // 外层事务超 60s 时锁在提交前到期被第二笔接管。
+            distributedLockService.unlockAfterTransaction(lockKey, heartbeat);
         }
     }
 
+    /** updateById 忽略 null 列：改派清签到 4 列显式 wrapper 落库。 */
+    private void clearReassignCheckInFields(Long taskId) {
+        taskRepository.update(null,
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<ReplenishmentTask>lambdaUpdate()
+                        .eq(ReplenishmentTask::getTaskId, taskId)
+                        .set(ReplenishmentTask::getCheckInAt, null)
+                        .set(ReplenishmentTask::getCheckInLat, null)
+                        .set(ReplenishmentTask::getCheckInLng, null)
+                        .set(ReplenishmentTask::getLinesConfirmedAt, null)
+                        .set(ReplenishmentTask::getStatus, STATUS_PENDING));
+    }
 }

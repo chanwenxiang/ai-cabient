@@ -52,7 +52,14 @@ public class CommandTracker {
     /** OPEN 的「最近会话」反查索引存活时长（与旧实现一致：1 分钟）。 */
     private static final Duration OPEN_RECENT_TTL = Duration.ofMinutes(1);
     private static final RedisScript<Long> REGISTER_MODEL = new DefaultRedisScript<>(
-            "local ok = redis.call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[5]); "
+            // 第10轮批次2：已 ACKED 的部署不得被同 id 重登记复活；同设备同部署
+            // 重复登记（响应丢失重试）返回 2=EXISTING（第16轮：调用方据此不重发帧）
+            // 且不刷新 issuedAt/不重排队；1=NEW 才是首次登记。
+            "local st = redis.call('hget', KEYS[3], 'status'); "
+                    + "if st == 'ACKED' then return 0 end; "
+                    + "if st == 'PENDING' and redis.call('hget', KEYS[3], 'deviceId') == ARGV[2] "
+                    + "and redis.call('get', KEYS[1]) == ARGV[1] then return 2 end; "
+                    + "local ok = redis.call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[5]); "
                     + "if not ok then return 0 end; "
                     + "redis.call('zadd', KEYS[2], ARGV[4], ARGV[1]); "
                     + "redis.call('hset', KEYS[3], 'deviceId', ARGV[2], 'identifier', ARGV[3], "
@@ -75,8 +82,11 @@ public class CommandTracker {
                     + "redis.call('hset', hkey, 'status', 'ACKED'); "
                     + "redis.call('del', KEYS[1]); return 1",
             Long.class);
+    /** EVICT_MODEL owner 守卫（第16轮）：ARGV[2] 非空且与登记 owner 不符 ⇒ 返回 0 不删，
+     * 防一台设备/一次误重试腰斩另一台设备的部署追踪；ARGV[2] 空=内部可信清理（watchdog）。 */
     private static final RedisScript<Long> EVICT_MODEL = new DefaultRedisScript<>(
             "local marker = redis.call('hget', KEYS[1], 'deviceId'); "
+                    + "if marker and ARGV[2] ~= '' and marker ~= ARGV[2] then return 0 end; "
                     + "if marker and redis.call('get', KEYS[3]) == ARGV[1] then "
                     + "redis.call('del', KEYS[3]) end; "
                     + "redis.call('zrem', KEYS[2], ARGV[1]); redis.call('del', KEYS[1]); return 1",
@@ -99,6 +109,13 @@ public class CommandTracker {
             // 调用方（OpenDoorController 等）保持既有 fail-soft 语义（不登记、不抛错）。
             "local owner = redis.call('hget', KEYS[1], 'deviceId'); "
                     + "if owner and owner ~= ARGV[2] then return 0 end; "
+                    // 第10轮批次2：终态吸收——已 ACKED 同 session 重登记不得复活为
+                    // PENDING（迟到重试会让 watchdog 对已完成会话再判超时）；同 owner
+                    // PENDING 重登记返回 2=EXISTING（第16轮：开门调用方据此不重发帧），
+                    // 不刷新 issuedAt、不清 pullFailed；1=NEW。
+                    + "local st = redis.call('hget', KEYS[1], 'status'); "
+                    + "if st == 'ACKED' then return 0 end; "
+                    + "if st == 'PENDING' and owner == ARGV[2] then return 2 end; "
                     + "redis.call('zadd', KEYS[2], ARGV[3], ARGV[1]); "
                     + "if KEYS[3] ~= '' then "
                     + "redis.call('zadd', KEYS[3], ARGV[3], ARGV[1]); "
@@ -108,11 +125,47 @@ public class CommandTracker {
                     + "'issuedAt', ARGV[3], 'status', 'PENDING', 'pullFailed', 'false'); "
                     + "redis.call('pexpire', KEYS[1], ARGV[6]); return 1",
             Long.class);
+    /** complete 原子化（第10轮批次2）：owner 校验+出队+置 ACKED 一段 Lua，
+     * 消除 check-then-act 下 evict/register 交错把新登记腰斩或建无主 hash。
+     * 第16轮：已 ACKED 的重复回执返回 2（终态吸收），不再冒充首次完成——
+     * 此前重复 *Sure 与首次同为 true，日志/调用方无从区分重放。 */
+    private static final RedisScript<Long> COMPLETE_PENDING = new DefaultRedisScript<>(
+            "if redis.call('hget', KEYS[1], 'deviceId') ~= ARGV[2] then return 0 end; "
+                    + "if redis.call('hget', KEYS[1], 'status') == 'ACKED' then return 2 end; "
+                    + "redis.call('zrem', KEYS[2], ARGV[1]); "
+                    + "redis.call('hset', KEYS[1], 'status', 'ACKED'); return 1",
+            Long.class);
+    /** markPullFailed 原子化：仅 owner 本人的 PENDING 可标记（第16轮补 owner 校验——
+     * 此前任意已鉴权设备报他机 orderNo 拉门失败即可把他机会话标 pullFailed，
+     * watchdog 随后以 pullFailed=true 误回收其救援会话）；ACKED 后迟到标记不改终态。 */
+    private static final RedisScript<Long> MARK_PULL_FAILED = new DefaultRedisScript<>(
+            "if redis.call('hget', KEYS[1], 'deviceId') ~= ARGV[1] then return 0 end; "
+                    + "if redis.call('hget', KEYS[1], 'status') ~= 'PENDING' then return 0 end; "
+                    + "redis.call('hset', KEYS[1], 'pullFailed', 'true'); return 1",
+            Long.class);
+    /** evict 原子化：读 owner+出队+清 recent+删 hash 一段 Lua，消除半删孤儿
+     * （zset 成员残留而 hash 已删，due 扫出无主条目堵队头）。KEYS[3] 为 recent
+     * 全键或空串（非 OPEN/owner 未知时为空）。ARGV[2] 非空时须与 owner 一致才删
+     * （第16轮：设备面上报路径传本机 deviceId，防跨机腰斩他机 watchdog 登记；
+     * 空=内部可信清理 watchdog/孤儿回收）。 */
+    private static final RedisScript<Long> EVICT_PENDING = new DefaultRedisScript<>(
+            "local owner = redis.call('hget', KEYS[1], 'deviceId'); "
+                    + "if owner and ARGV[2] ~= '' and owner ~= ARGV[2] then return 0 end; "
+                    + "redis.call('zrem', KEYS[2], ARGV[1]); "
+                    + "if owner and KEYS[3] ~= '' then "
+                    + "redis.call('zrem', KEYS[3], ARGV[1]) end; "
+                    + "redis.call('del', KEYS[1]); return 1",
+            Long.class);
     private static final String HASH_FMT = "jiangyi:cmd:%s:%s";
     private static final java.util.regex.Pattern SAFE_SESSION_KEY =
             java.util.regex.Pattern.compile("[A-Za-z0-9_\\-]{1,64}");
 
     public enum Kind { OPEN, CLOSE, DOING, MODEL }
+
+    /** 登记结果三态（第16轮命令幂等）：NEW=首次登记（调用方应下发帧）；
+     * EXISTING=同 owner 已有 PENDING（响应丢失/重复请求，调用方不得重发帧）；
+     * REJECTED=他机占用/已 ACKED/非法键（调用方不得下发）。 */
+    public enum RegisterOutcome { NEW, EXISTING, REJECTED }
 
     private final StringRedisTemplate redis;
 
@@ -126,52 +179,68 @@ public class CommandTracker {
      * 登记时返回 false，不覆盖原记录（§04#17）。
      */
     public boolean register(Kind kind, String sessionId, String deviceId, String identifier) {
+        return registerClaim(kind, sessionId, deviceId, identifier) != RegisterOutcome.REJECTED;
+    }
+
+    /** 同 {@link #register} 但区分首次/重复登记，供下发类调用方做命令幂等（不重发帧）。 */
+    public RegisterOutcome registerClaim(Kind kind, String sessionId, String deviceId,
+                                         String identifier) {
         if (!isSafeSessionKey(sessionId)) {
             // AU-061：body.orderNo 固件不可信——直接 format 进 Redis key 会被注入
             // 空白/冒号/超长串污染键空间；非法字符集或超 64 字符一律不登记（trade 侧自会拒绝该订单）。
             log.warn("jiangyi tracker register SKIPPED (unsafe key) kind={} len={}",
                     kind, sessionId == null ? -1 : sessionId.length());
-            return false;
-        }
-        if (kind == Kind.MODEL) {
-            if (deviceId == null || deviceId.isBlank()) {
-                log.warn("jiangyi tracker MODEL register REJECTED blank deviceId deploymentId={}", sessionId);
-                return false;
-            }
-            String now = String.valueOf(System.currentTimeMillis());
-            Long registered = redis.execute(REGISTER_MODEL,
-                    List.of(modelDeviceKey(deviceId), zsetKey(kind), hashKey(kind, sessionId)),
-                    sessionId, deviceId, identifier, now, String.valueOf(MODEL_DEVICE_TTL.toMillis()));
-            if (registered == null || registered != 1L) {
-                log.warn("jiangyi tracker MODEL register REJECTED deviceId={} deploymentId={}",
-                        deviceId, sessionId);
-                return false;
-            }
-            log.info("jiangyi tracker registered kind=MODEL sessionId={} deviceId={}", sessionId, deviceId);
-            return true;
+            return RegisterOutcome.REJECTED;
         }
         if (deviceId == null || deviceId.isBlank()) {
-            // 历史实现用 Map.of 写 hash，deviceId=null 会直接 NPE（500）；这里显式 fail-soft 拒绝。
-            log.warn("jiangyi tracker register REJECTED blank deviceId kind={} deploymentId={}", kind, sessionId);
-            return false;
+            log.warn("jiangyi tracker register REJECTED blank deviceId kind={} sessionId={}",
+                    kind, sessionId);
+            return RegisterOutcome.REJECTED;
+        }
+        // owner 口径统一 trim：此前 OPEN 入库 trim、complete 不 trim，带空白的
+        // deviceId 登记后永远 complete 不了（watchdog 误判超时）。
+        String owner = deviceId.trim();
+        if (kind == Kind.MODEL) {
+            String now = String.valueOf(System.currentTimeMillis());
+            Long registered = redis.execute(REGISTER_MODEL,
+                    List.of(modelDeviceKey(owner), zsetKey(kind), hashKey(kind, sessionId)),
+                    sessionId, owner, identifier == null ? "" : identifier, now,
+                    String.valueOf(MODEL_DEVICE_TTL.toMillis()));
+            if (registered != null && registered == 2L) {
+                log.info("jiangyi tracker MODEL register EXISTING deviceId={} deploymentId={}",
+                        owner, sessionId);
+                return RegisterOutcome.EXISTING;
+            }
+            if (registered == null || registered != 1L) {
+                log.warn("jiangyi tracker MODEL register REJECTED deviceId={} deploymentId={}",
+                        owner, sessionId);
+                return RegisterOutcome.REJECTED;
+            }
+            log.info("jiangyi tracker registered kind=MODEL sessionId={} deviceId={}", sessionId, owner);
+            return RegisterOutcome.NEW;
         }
         long now = System.currentTimeMillis();
-        String recentKey = kind == Kind.OPEN ? openRecentKey(deviceId) : "";
+        String recentKey = kind == Kind.OPEN ? openRecentKey(owner) : "";
         Long registered = redis.execute(REGISTER_PENDING,
                 List.of(hashKey(kind, sessionId), zsetKey(kind), recentKey),
-                sessionId, deviceId.trim(), String.valueOf(now),
+                sessionId, owner, String.valueOf(now),
                 identifier == null ? "" : identifier,
                 String.valueOf(OPEN_RECENT_TTL.toMillis()),
                 String.valueOf(HASH_TTL.toMillis()));
+        if (registered != null && registered == 2L) {
+            log.info("jiangyi tracker register EXISTING kind={} sessionId={} deviceId={}",
+                    kind, sessionId, owner);
+            return RegisterOutcome.EXISTING;
+        }
         if (registered == null || registered != 1L) {
-            // §04#17：该 sessionId 已有别的设备在等回执 ⇒ 拒绝登记，不改写、不覆盖。
-            log.warn("jiangyi tracker register REJECTED kind={} sessionId={} caller={} (owned by another device)",
-                    kind, sessionId, deviceId);
-            return false;
+            // §04#17：该 sessionId 已有别的设备在等回执/已 ACKED ⇒ 拒绝登记，不改写、不覆盖。
+            log.warn("jiangyi tracker register REJECTED kind={} sessionId={} caller={} (owned by another device or acked)",
+                    kind, sessionId, owner);
+            return RegisterOutcome.REJECTED;
         }
         log.info("jiangyi tracker registered kind={} sessionId={} deviceId={}",
-                kind, sessionId, deviceId);
-        return true;
+                kind, sessionId, owner);
+        return RegisterOutcome.NEW;
     }
 
     /**
@@ -185,29 +254,37 @@ public class CommandTracker {
                     kind, sessionId == null ? -1 : sessionId.length());
             return false;
         }
+        if (deviceId == null || deviceId.isBlank()) {
+            log.warn("jiangyi tracker complete REJECTED kind={} sessionId={} caller={}",
+                    kind, sessionId, deviceId);
+            return false;
+        }
+        String owner = deviceId.trim();
         String hkey = hashKey(kind, sessionId);
         if (kind == Kind.MODEL) {
-            if (deviceId == null || deviceId.isBlank()) {
-                return false;
-            }
             Long completed = redis.execute(COMPLETE_MODEL,
-                    List.of(hkey, zsetKey(kind), modelDeviceKey(deviceId)), deviceId, sessionId);
+                    List.of(hkey, zsetKey(kind), modelDeviceKey(owner)), owner, sessionId);
             if (completed != null && completed == 1L) {
                 log.info("jiangyi tracker completed kind=MODEL sessionId={}", sessionId);
                 return true;
             }
             log.warn("jiangyi tracker complete REJECTED kind=MODEL sessionId={} caller={}",
-                    kind, sessionId, deviceId);
+                    kind, sessionId, owner);
             return false;
         }
-        Object owner = redis.opsForHash().get(hkey, "deviceId");
-        if (owner == null || !owner.toString().equals(deviceId)) {
-            log.warn("jiangyi tracker complete REJECTED kind={} sessionId={} caller={} owner={}",
-                    kind, sessionId, deviceId, owner);
+        Long completed = redis.execute(COMPLETE_PENDING,
+                List.of(hkey, zsetKey(kind)), sessionId, owner);
+        if (completed != null && completed == 2L) {
+            // 重复回执（终态吸收）：不冒充首次完成，调用方据此可判重放。
+            log.info("jiangyi tracker complete DUPLICATE kind={} sessionId={} deviceId={}",
+                    kind, sessionId, owner);
             return false;
         }
-        redis.opsForZSet().remove(zsetKey(kind), sessionId);
-        redis.opsForHash().put(hkey, "status", "ACKED");
+        if (completed == null || completed != 1L) {
+            log.warn("jiangyi tracker complete REJECTED kind={} sessionId={} caller={}",
+                    kind, sessionId, owner);
+            return false;
+        }
         log.info("jiangyi tracker completed kind={} sessionId={}", kind, sessionId);
         return true;
     }
@@ -217,16 +294,14 @@ public class CommandTracker {
      * 真机空 msgContent 回执因此不会误确认同设备的历史/其它部署。
      */
     public int completeByDevice(Kind kind, String deviceId) {
-        if (kind == Kind.MODEL) {
-            if (deviceId == null || deviceId.isBlank()) {
-                return 0;
-            }
-            Long completed = redis.execute(COMPLETE_MODEL_BY_DEVICE,
-                    List.of(modelDeviceKey(deviceId), zsetKey(kind)), deviceId, "jiangyi:cmd:model:");
-            return completed != null && completed == 1L ? 1 : 0;
-        }
         if (deviceId == null || deviceId.isBlank()) {
             return 0;
+        }
+        String owner = deviceId.trim();
+        if (kind == Kind.MODEL) {
+            Long completed = redis.execute(COMPLETE_MODEL_BY_DEVICE,
+                    List.of(modelDeviceKey(owner), zsetKey(kind)), owner, "jiangyi:cmd:model:");
+            return completed != null && completed == 1L ? 1 : 0;
         }
         // P3 看门狗扫描无界：此前 due(MAX) 把全部 pending 拉回内存再逐条比对。
         // 改分批分页扫描（每批 DUE_PAGE_SIZE），先收集本设备条目再 complete——
@@ -239,7 +314,7 @@ public class CommandTracker {
                 break;
             }
             for (Pending p : page) {
-                if (deviceId.equals(p.deviceId())) {
+                if (owner.equals(p.deviceId())) {
                     mine.add(p.sessionId());
                 }
             }
@@ -250,7 +325,7 @@ public class CommandTracker {
         }
         int done = 0;
         for (String sessionId : mine) {
-            if (complete(kind, sessionId, deviceId)) {
+            if (complete(kind, sessionId, owner)) {
                 done++;
             }
         }
@@ -269,7 +344,7 @@ public class CommandTracker {
         long cutoff = now - lookbackMs;
         Set<ZSetOperations.TypedTuple<String>> hits =
                 redis.opsForZSet().reverseRangeByScoreWithScores(
-                        openRecentKey(deviceId), (double) cutoff, (double) now, 0L, 1L);
+                        openRecentKey(deviceId.trim()), (double) cutoff, (double) now, 0L, 1L);
         if (hits == null || hits.isEmpty()) {
             return Optional.empty();
         }
@@ -283,22 +358,20 @@ public class CommandTracker {
             return Optional.empty();
         }
         Object owner = meta.get("deviceId");
-        if (owner != null && deviceId.equals(owner.toString())) {
+        if (owner != null && deviceId.trim().equals(owner.toString())) {
             return Optional.of(new RecentOpen(sessionId,
                     hit.getScore() == null ? 0L : hit.getScore().longValue()));
         }
         return Optional.empty();
     }
 
-    public void markPullFailed(Kind kind, String sessionId) {
-        if (kind != Kind.OPEN || !isSafeSessionKey(sessionId)) {
+    /** 标记拉门失败；仅登记 owner 本人可标（第16轮，防跨机误标他机会话）。 */
+    public void markPullFailed(Kind kind, String sessionId, String deviceId) {
+        if (kind != Kind.OPEN || !isSafeSessionKey(sessionId)
+                || deviceId == null || deviceId.isBlank()) {
             return;
         }
-        String hkey = hashKey(kind, sessionId);
-        if (redis.opsForHash().get(hkey, "deviceId") == null) {
-            return;
-        }
-        redis.opsForHash().put(hkey, "pullFailed", "true");
+        redis.execute(MARK_PULL_FAILED, List.of(hashKey(kind, sessionId)), deviceId.trim());
     }
 
     /** due 单批上限：watchdog 每 10s 一轮，积压再多也分轮处置，不一次全拉。 */
@@ -328,7 +401,8 @@ public class CommandTracker {
                             meta.get("deviceId") == null ? null : meta.get("deviceId").toString(),
                             meta.get("identifier") == null ? null : meta.get("identifier").toString(),
                             t.getScore() == null ? 0L : t.getScore().longValue(),
-                            "true".equals(String.valueOf(meta.get("pullFailed"))));
+                            "true".equals(String.valueOf(meta.get("pullFailed"))),
+                            meta.get("status") == null ? null : meta.get("status").toString());
                 })
                 .toList();
     }
@@ -347,25 +421,44 @@ public class CommandTracker {
         return evicted != null && evicted == 1L;
     }
 
-    /** 出队并清理（处置完成后调用，防重复处置）。 */
+    /** 出队并清理（内部可信路径：watchdog 处置完成/孤儿回收，防重复处置）。 */
     public void evict(Kind kind, String sessionId) {
+        evict(kind, sessionId, null);
+    }
+
+    /**
+     * 出队并清理，带 owner 守卫（第16轮）：{@code deviceId} 非空时仅登记 owner
+     * 本人可删——设备面上报/下发回滚路径必须传本机 deviceId，防跨机腰斩他机
+     * watchdog 登记、或重复请求发送失败时误删首次成功下发的追踪。
+     *
+     * @return true=已删除（或本就无登记）；false=owner 不符未删
+     */
+    public boolean evict(Kind kind, String sessionId, String deviceId) {
+        String expectedOwner = deviceId == null || deviceId.isBlank() ? "" : deviceId.trim();
         if (kind == Kind.MODEL && isSafeSessionKey(sessionId)) {
             Object owner = redis.opsForHash().get(hashKey(kind, sessionId), "deviceId");
             if (owner != null && !owner.toString().isBlank()) {
-                redis.execute(EVICT_MODEL,
-                        List.of(hashKey(kind, sessionId), zsetKey(kind), modelDeviceKey(owner.toString())),
-                        sessionId);
-                return;
+                Long evicted = redis.execute(EVICT_MODEL,
+                        List.of(hashKey(kind, sessionId), zsetKey(kind),
+                                modelDeviceKey(owner.toString())),
+                        sessionId, expectedOwner);
+                return evicted != null && evicted == 1L;
             }
         }
-        redis.opsForZSet().remove(zsetKey(kind), sessionId);
+        String recentKey = "";
         if (kind == Kind.OPEN) {
             Object owner = redis.opsForHash().get(hashKey(kind, sessionId), "deviceId");
             if (owner != null && !owner.toString().isBlank()) {
-                redis.opsForZSet().remove(openRecentKey(owner.toString()), sessionId);
+                recentKey = openRecentKey(owner.toString());
             }
         }
-        redis.delete(hashKey(kind, sessionId));
+        // 出队+清 recent+删 hash 原子执行：不再出现 zset 残留/hash 已删的 due 孤儿。
+        // recentKey 由脚本外读 owner 拼出，owner 在窗口内变化时至多漏清 recent
+        // （1 分钟 TTL 自愈），核心 pending 两件套仍原子。
+        Long evicted = redis.execute(EVICT_PENDING,
+                List.of(hashKey(kind, sessionId), zsetKey(kind), recentKey),
+                sessionId, expectedOwner);
+        return evicted != null && evicted == 1L;
     }
 
     static String modelDeviceKey(String deviceId) {
@@ -406,9 +499,20 @@ public class CommandTracker {
         return sessionId != null && SAFE_SESSION_KEY.matcher(sessionId).matches();
     }
 
-    /** 超时会话条目。 */
+    /** 超时会话条目。status 为 hash 状态快照（PENDING/ACKED/null=hash 已失，due 孤儿）。 */
     public record Pending(String sessionId, String deviceId, String identifier, long issuedAtMs,
-                          boolean pullFailed) {}
+                          boolean pullFailed, String status) {
+        /** 存量构造兼容（status 未知）。 */
+        public Pending(String sessionId, String deviceId, String identifier, long issuedAtMs,
+                       boolean pullFailed) {
+            this(sessionId, deviceId, identifier, issuedAtMs, pullFailed, null);
+        }
+
+        /** due 孤儿/终态残留：hash 已失或已 ACKED 却仍在 pending 队列。 */
+        public boolean orphanOrTerminal() {
+            return deviceId == null || "ACKED".equals(status);
+        }
+    }
 
     /** 最近开门条目：供无 orderNo 的维护态拒绝报文反查会话。 */
     public record RecentOpen(String sessionId, long issuedAtMs) {}

@@ -23,6 +23,14 @@ public class WeChatOfficialAccountOAuthController {
 
     private static final MediaType HTML = new MediaType(MediaType.TEXT_HTML, StandardCharsets.UTF_8);
 
+    /**
+     * 第13轮 XSS 纵深：本控制器自渲染 HTML（文案已 HtmlUtils 转义），再钉 CSP——
+     * 只允许内联 style 与同源表单提交，脚本/外链资源一律禁。即使将来某处漏转义，
+     * 注入的 script/img onerror 也执行不了。
+     */
+    private static final String CSP =
+            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'";
+
     private final WeChatOfficialAccountBindingService bindingService;
     private final AuthProperties authProperties;
 
@@ -51,6 +59,7 @@ public class WeChatOfficialAccountOAuthController {
                     .contentType(HTML)
                     .cacheControl(CacheControl.noStore())
                     .header("X-Content-Type-Options", "nosniff")
+                    .header("Content-Security-Policy", CSP)
                     .body(page(false, "绑定链接已失效", e.getReason() == null ? "绑定链接无效或已过期，请返回小程序重新发起" : e.getReason()));
         }
         WeChatOfficialBindingCookie.addBridgeCsrf(response, preview.bridgeCsrf(), authProperties.cookieSecure());
@@ -58,6 +67,7 @@ public class WeChatOfficialAccountOAuthController {
                 .contentType(HTML)
                 .cacheControl(CacheControl.noStore())
                 .header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", CSP)
                 .body(confirmPage(preview.maskedPhone(), preview.confirmToken()));
     }
 
@@ -78,6 +88,7 @@ public class WeChatOfficialAccountOAuthController {
                     .contentType(HTML)
                     .cacheControl(CacheControl.noStore())
                     .header("X-Content-Type-Options", "nosniff")
+                    .header("Content-Security-Policy", CSP)
                     .body(page(false, "绑定链接已失效", e.getReason() == null ? "绑定链接无效或已过期，请返回小程序重新发起" : e.getReason()));
         } finally {
             WeChatOfficialBindingCookie.clearBridgeCsrf(response, authProperties.cookieSecure());
@@ -103,12 +114,14 @@ public class WeChatOfficialAccountOAuthController {
                     .contentType(HTML)
                     .cacheControl(CacheControl.noStore())
                     .header("X-Content-Type-Options", "nosniff")
+                    .header("Content-Security-Policy", CSP)
                     .body(page(false, e.getReason() == null ? "绑定失败，请重试" : e.getReason()));
         } catch (RuntimeException e) {
             return ResponseEntity.internalServerError()
                     .contentType(HTML)
                     .cacheControl(CacheControl.noStore())
                     .header("X-Content-Type-Options", "nosniff")
+                    .header("Content-Security-Policy", CSP)
                     .body(page(false, "绑定失败，请稍后重试。"));
         } finally {
             WeChatOfficialBindingCookie.clear(response, authProperties.cookieSecure());
@@ -120,6 +133,7 @@ public class WeChatOfficialAccountOAuthController {
                 .contentType(HTML)
                 .cacheControl(CacheControl.noStore())
                 .header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", CSP)
                 .body(page(success, message));
     }
 

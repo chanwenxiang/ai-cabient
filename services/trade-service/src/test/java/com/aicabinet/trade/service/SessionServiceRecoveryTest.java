@@ -71,6 +71,10 @@ class SessionServiceRecoveryTest {
                 taskService,
                 service,
                 null);
+        // 第10轮批次2：transition 走状态 CAS，默认抢占成功
+        org.mockito.Mockito.lenient().when(repository.saveWithStateCas(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(1);
         org.mockito.Mockito.lenient().when(distributedLockService.tryLock(
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyLong(),
@@ -191,7 +195,7 @@ class SessionServiceRecoveryTest {
         verify(consumerPreauthService).releaseIfFrozen(stale);
         verify(disputeService).createTimeoutTicket(org.mockito.ArgumentMatchers.eq(stale),
                 org.mockito.ArgumentMatchers.contains("开门超时"));
-        verify(repository).save(stale);
+        verify(repository).saveWithStateCas(stale, SessionState.SHOPPING);
         verify(opsExceptionService).report(
                 org.mockito.ArgumentMatchers.eq("DOOR_OPEN_TOO_LONG"),
                 org.mockito.ArgumentMatchers.eq("CRITICAL"),
@@ -205,6 +209,40 @@ class SessionServiceRecoveryTest {
                 org.mockito.ArgumentMatchers.eq("SUCCESS"),
                 org.mockito.ArgumentMatchers.contains("关闭开门超时购物会话 1"),
                 org.mockito.ArgumentMatchers.anyLong());
+    }
+
+    @Test
+    void transition_casLostToTerminal_throwsAndRestoresCurrentState() {
+        // 迟到识别 vs 清扫竞态：清扫已转 COMPLETED，旧副本 RECOGNIZING->DISPUTED
+        // CAS 零行重读后明确冲突，整行不得盖回
+        ShoppingSession stale = session("S-CAS", 7L, "CAB-001", SessionState.RECOGNIZING);
+        ShoppingSession current = session("S-CAS", 7L, "CAB-001", SessionState.COMPLETED);
+        when(repository.saveWithStateCas(stale, SessionState.RECOGNIZING)).thenReturn(0);
+        when(repository.findById("S-CAS")).thenReturn(Optional.of(current));
+
+        assertThrows(ResponseStatusException.class,
+                () -> service.transition(stale, SessionState.DISPUTED));
+        assertEquals(SessionState.COMPLETED, stale.getState());
+        verify(domainEventPublisher, never()).publish(
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyMap());
+    }
+
+    @Test
+    void transition_casLostButAlreadyAtTarget_isIdempotent() {
+        ShoppingSession stale = session("S-CAS2", 7L, "CAB-001", SessionState.RECOGNIZING);
+        ShoppingSession current = session("S-CAS2", 7L, "CAB-001", SessionState.DISPUTED);
+        when(repository.saveWithStateCas(stale, SessionState.RECOGNIZING)).thenReturn(0);
+        when(repository.findById("S-CAS2")).thenReturn(Optional.of(current));
+
+        service.transition(stale, SessionState.DISPUTED);
+
+        assertEquals(SessionState.DISPUTED, stale.getState());
+        verify(domainEventPublisher, never()).publish(
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyMap());
     }
 
     private ShoppingSession session(String id, Long userId, String deviceId, SessionState state) {

@@ -120,6 +120,16 @@ class DeviceHandshakeInterceptorTest {
         assertEquals(401, response.getStatus());
     }
 
+    /** 第16轮：trade 不可达时握手回 503（依赖故障）而非未捕获 500，设备可退避重连。 */
+    @Test
+    void tradeUnavailableReturns503Not500() {
+        org.mockito.Mockito.when(tradeClient.device(DEVICE_ID))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("trade down"));
+        Map<String, Object> attrs = handshake("/websocket/device/" + IDENTIFIER + "?token=" + token());
+        assertTrue(attrs.isEmpty());
+        assertEquals(503, response.getStatus());
+    }
+
     @Test
     void wa004_revokedHandshakeNeverStoresToken() {
         org.mockito.Mockito.when(tradeClient.device(DEVICE_ID))

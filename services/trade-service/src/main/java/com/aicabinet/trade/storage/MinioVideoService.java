@@ -48,11 +48,21 @@ public class MinioVideoService {
         this.properties = properties;
     }
 
+    /** 第13轮：预签名有效期硬上限 24h——配置/调用方传超大值不得签出长效裸链。 */
+    static final int MAX_PRESIGN_EXPIRY_SECONDS = 24 * 60 * 60;
+
     public Optional<String> presignDownloadUrl(String storageUri, int expirySeconds) {
         if (storageUri == null || storageUri.isBlank()) {
             return Optional.empty();
         }
-        if (storageUri.startsWith(FILE) || storageUri.startsWith(HTTP) || storageUri.startsWith(HTTPS)) {
+        // 第13轮：file:// 不再透传——本地路径回吐前端既泄漏服务器目录结构，
+        // 也可能被当作可点链接；与 presignPlaybackUrl 的 H46 口径一致。
+        // 外部 http(s) 仍透传（存量外链视频），平台对象走下方预签名。
+        if (storageUri.startsWith(FILE)) {
+            log.warn("presignDownloadUrl rejected file:// uri");
+            return Optional.empty();
+        }
+        if (storageUri.startsWith(HTTP) || storageUri.startsWith(HTTPS)) {
             return Optional.of(storageUri);
         }
         ParsedUri parsed = parseUri(storageUri);
@@ -66,7 +76,7 @@ public class MinioVideoService {
                             .method(Method.GET)
                             .bucket(parsed.bucket())
                             .object(parsed.objectKey())
-                            .expiry(expirySeconds, TimeUnit.SECONDS)
+                            .expiry(clampPresignExpiry(expirySeconds), TimeUnit.SECONDS)
                             .build());
             return Optional.of(url);
         } catch (Exception e) {
@@ -213,6 +223,8 @@ public class MinioVideoService {
                             .build()).size();
 
             String contentType = contentTypeForKey(parsed.objectKey());
+            // 第11轮纵深：服务层自带 nosniff，不只依赖网关
+            response.setHeader("X-Content-Type-Options", "nosniff");
             response.setHeader("Accept-Ranges", "bytes");
             response.setHeader("Cache-Control", etag == null
                     ? "private, max-age=3600"
@@ -368,15 +380,32 @@ public class MinioVideoService {
         }
     }
 
+    /** 预签名有效期钳制到 [60, 24h]：0/负数回落 60s，超限截断，不签长效裸链。 */
+    static int clampPresignExpiry(int expirySeconds) {
+        if (expirySeconds <= 0) {
+            return 60;
+        }
+        return Math.min(expirySeconds, MAX_PRESIGN_EXPIRY_SECONDS);
+    }
+
     private ParsedUri parseUri(String videoUri) {
         for (String prefix : new String[]{MINIO, "oss://", "s3://"}) {
             if (videoUri.startsWith(prefix)) {
                 String rest = videoUri.substring(prefix.length());
                 int slash = rest.indexOf('/');
-                if (slash <= 0) {
+                if (slash <= 0 || slash == rest.length() - 1) {
                     return null;
                 }
-                return new ParsedUri(rest.substring(0, slash), rest.substring(slash + 1));
+                String bucket = rest.substring(0, slash);
+                // 第13轮 P1：只认本平台配置桶。原实现接受任意 bucket 并用平台凭据
+                // 预签名/流式读/删除——存量或被污染的 URI 指向同实例其他桶时即跨桶
+                // 读写。oss/s3 前缀仅作存量别名，桶名仍须等于配置桶；未配桶 fail-closed。
+                String configured = properties.bucket();
+                if (configured == null || configured.isBlank() || !configured.equals(bucket)) {
+                    log.warn("rejected storage uri for non-platform bucket={}", bucket);
+                    return null;
+                }
+                return new ParsedUri(bucket, rest.substring(slash + 1));
             }
         }
         return null;

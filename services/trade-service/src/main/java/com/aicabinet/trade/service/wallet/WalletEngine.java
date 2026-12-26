@@ -218,6 +218,7 @@ public class WalletEngine {
     public boolean txCreditIfAbsent(WalletDomain domain, String ownerId, long amountCents, String entryType,
                                   String refType, String refId, String remark) {
         requirePositive(amountCents);
+        requireRefWithinColumn(entryType, refType, refId);
         if (refType != null && refId != null
                 && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
             return false;
@@ -229,6 +230,7 @@ public class WalletEngine {
     private void doCredit(WalletDomain domain, String ownerId, long amountCents, String entryType,
                           String refType, String refId, String remark) {
         requirePositive(amountCents);
+        requireRefWithinColumn(entryType, refType, refId);
         warnIfDuplicateRef(domain, ownerId, refType, refId, "credit");
         WalletAccount account = reload(domain, ownerId);
         long balance = value(account.getBalanceCents()) + amountCents;
@@ -268,6 +270,7 @@ public class WalletEngine {
     public boolean txDebitIfAbsent(WalletDomain domain, String ownerId, long amountCents, String entryType,
                                  String refType, String refId, String remark) {
         requirePositive(amountCents);
+        requireRefWithinColumn(entryType, refType, refId);
         if (refType != null && refId != null
                 && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
             return false;
@@ -296,6 +299,7 @@ public class WalletEngine {
     public boolean txDebitIfAbsentAllowNegative(WalletDomain domain, String ownerId, long amountCents,
                                               String entryType, String refType, String refId, String remark) {
         requirePositive(amountCents);
+        requireRefWithinColumn(entryType, refType, refId);
         if (refType != null && refId != null
                 && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
             return false;
@@ -312,6 +316,7 @@ public class WalletEngine {
     private void doDebit(WalletDomain domain, String ownerId, long amountCents, String entryType,
                          String refType, String refId, String remark) {
         requirePositive(amountCents);
+        requireRefWithinColumn(entryType, refType, refId);
         warnIfDuplicateRef(domain, ownerId, refType, refId, "debit");
         WalletAccount account = reload(domain, ownerId);
         long available = value(account.getBalanceCents()) - value(account.getFrozenCents());
@@ -337,6 +342,7 @@ public class WalletEngine {
     public boolean txPayoutIfAbsent(WalletDomain domain, String ownerId, long amountCents, String entryType,
                                   String refType, String refId, String remark) {
         requirePositive(amountCents);
+        requireRefWithinColumn(entryType, refType, refId);
         if (refType != null && refId != null
                 && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
             return false;
@@ -365,6 +371,8 @@ public class WalletEngine {
                                           String reverseRefType, String reverseRefId,
                                           String originalRefType, String originalRefId, String remark) {
         requirePositive(amountCents);
+        requireRefWithinColumn(entryType, reverseRefType, reverseRefId);
+        requireRefWithinColumn(null, originalRefType, originalRefId);
         if (originalRefType == null || originalRefId == null
                 || ledgerMapper.findByRef(domain.column(), ownerId, originalRefType, originalRefId).isEmpty()) {
             return false;
@@ -401,6 +409,8 @@ public class WalletEngine {
                                                        String reverseRefId, String originalRefType,
                                                        String originalRefId, String remark) {
         requirePositive(amountCents);
+        requireRefWithinColumn(entryType, reverseRefType, reverseRefId);
+        requireRefWithinColumn(null, originalRefType, originalRefId);
         if (originalRefType == null || originalRefId == null
                 || ledgerMapper.findByRef(domain.column(), ownerId, originalRefType, originalRefId).isEmpty()) {
             return WalletMutationOutcome.IDEMPOTENT_SKIP;
@@ -439,6 +449,7 @@ public class WalletEngine {
     public WalletMutationOutcome txDebitIfAbsentGuarded(WalletDomain domain, String ownerId, long amountCents,
                                                       String entryType, String refType, String refId, String remark) {
         requirePositive(amountCents);
+        requireRefWithinColumn(entryType, refType, refId);
         if (refType != null && refId != null
                 && ledgerMapper.findByRef(domain.column(), ownerId, refType, refId).isPresent()) {
             return WalletMutationOutcome.IDEMPOTENT_SKIP;
@@ -483,6 +494,7 @@ public class WalletEngine {
     public void txFreezeForWithdraw(WalletDomain domain, String ownerId, long amountCents,
                                   String refType, String refId, String remark) {
         requirePositive(amountCents);
+        requireRefWithinColumn(null, refType, refId);
         WalletAccount account = reload(domain, ownerId);
         long available = value(account.getBalanceCents()) - value(account.getFrozenCents());
         if (available < amountCents) {
@@ -528,6 +540,7 @@ public class WalletEngine {
     public void txReleaseFrozen(WalletDomain domain, String ownerId, long amountCents,
                               String refType, String refId, String remark) {
         requirePositive(amountCents);
+        requireRefWithinColumn(null, refType, refId);
         WalletAccount account = reload(domain, ownerId);
         Long held = heldFrozenCents(domain, ownerId, refType, refId);
         if (held != null && held <= 0L) {
@@ -658,8 +671,36 @@ public class WalletEngine {
         return Math.max(0L, frozen - released - consumed);
     }
 
+    /** 流水列宽（wallet_ledger）：ref_type/entry_type 32、ref_id 64。 */
+    static final int MAX_REF_TYPE_CHARS = 32;
+    static final int MAX_REF_ID_CHARS = 64;
+    static final int MAX_ENTRY_TYPE_CHARS = 32;
+
+    /**
+     * 幂等键列宽校验（第10轮批次2）：查重按全长 ref、落库此前截断 64/32——
+     * 超长 ref 两次调用查重都查不到截断行，幂等失效可双入账/双扣；且不同
+     * 超长 ref 截断后可能撞同一行。超长直接抛错（调用方须只用不可变业务元素
+     * 拼短键，如单号/会话号，禁止把原因/时间戳拼进 ref），不静默截断。
+     * 校验在 appendLedger 收口：所有写路径都经此落流水，抛错使同事务余额
+     * 变更一并回滚（fail-closed）。
+     */
+    static void requireRefWithinColumn(String entryType, String refType, String refId) {
+        requireWithinColumn("entryType", entryType, MAX_ENTRY_TYPE_CHARS);
+        requireWithinColumn("refType", refType, MAX_REF_TYPE_CHARS);
+        requireWithinColumn("refId", refId, MAX_REF_ID_CHARS);
+    }
+
+    private static void requireWithinColumn(String field, String value, int maxChars) {
+        if (value != null && value.trim().length() > maxChars) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    field + " 超过 " + maxChars + " 字符上限（实际 " + value.trim().length()
+                            + "），幂等键只允许不可变业务元素拼短键，禁止截断落库");
+        }
+    }
+
     private void appendLedger(WalletDomain domain, String ownerId, String entryType, long amountCents,
                               BalanceSnapshot snapshot, String refType, String refId, String remark) {
+        requireRefWithinColumn(entryType, refType, refId);
         WalletLedger ledger = new WalletLedger();
         ledger.setDomain(domain.column());
         ledger.setOwnerId(ownerId);

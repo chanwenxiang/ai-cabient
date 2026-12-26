@@ -29,6 +29,14 @@ public class ConsumerBalanceRefundController {
         return ApiResponse.ok(balanceRefundService.listMine(userId));
     }
 
+    // authz: self-service —— userId 只取登录态 ATTR_USER_ID；仅可撤回本人余额退款申请（归属校验在 BalanceRefundService.doWithdrawMine）
+    @PostMapping("/{requestId}/withdraw")
+    public ApiResponse<BalanceRefundRequestDto> withdraw(
+            HttpServletRequest request, @PathVariable long requestId) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(balanceRefundService.withdrawMine(userId, requestId));
+    }
+
     @RateLimited(ApiRateLimitService.ACTION_REFUND_APPLY)
     @PostMapping
     public ApiResponse<BalanceRefundRequestDto> apply(

@@ -44,6 +44,7 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
      */
     @Override
     default ShoppingSession save(ShoppingSession entity) {
+        // CONCURRENCY: 整行保存只做预授权终态吸收，不推进 state；状态推进走 saveWithStateCas 条件更新或调用方会话锁，终态吸收由事务行锁串行
         if (entity == null || entity.getSessionId() == null) {
             return BaseTradeMapper.super.save(entity);
         }
@@ -59,6 +60,32 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
         }
         updateById(entity);
         return entity;
+    }
+
+    /**
+     * 状态快照 CAS 保存（第10轮批次2）：整行更新带 {@code state = expectedState}
+     * 条件，零行 = 并发方已推进状态（清扫/迟到识别/结算竞态），调用方重读裁定，
+     * 旧副本不得把终态/新状态整行盖回。预授权终态吸收守卫与 {@link #save} 同口径
+     * 先行同步（不破坏 2026-12-25 守卫）；其余字段照常整行更新。
+     *
+     * @return 1=已保存；0=状态已被并发推进（未写任何字段）
+     */
+    default int saveWithStateCas(ShoppingSession entity, SessionState expectedState) {
+        if (entity == null || entity.getSessionId() == null || expectedState == null) {
+            return 0;
+        }
+        ShoppingSession existing = selectById(entity.getSessionId());
+        if (existing == null) {
+            return 0;
+        }
+        if (isPreauthTerminal(existing.getPreauthStatus())
+                && !isPreauthTerminal(entity.getPreauthStatus())) {
+            entity.setPreauthCents(existing.getPreauthCents());
+            entity.setPreauthStatus(existing.getPreauthStatus());
+        }
+        return update(entity, Wrappers.<ShoppingSession>lambdaUpdate()
+                .eq(ShoppingSession::getSessionId, entity.getSessionId())
+                .eq(ShoppingSession::getState, expectedState));
     }
 
     private static boolean isPreauthTerminal(String status) {
@@ -350,7 +377,8 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
     }
 
     default long countByCreatedAtAfter(java.time.Instant since) {
-    Long c = selectCount(Wrappers.<ShoppingSession>lambdaQuery().gt(ShoppingSession::getCreatedAt, since));
+    // 第14轮：自然日窗口含起点（ge），与订单侧同口径。
+    Long c = selectCount(Wrappers.<ShoppingSession>lambdaQuery().ge(ShoppingSession::getCreatedAt, since));
     return c == null ? 0 : c;
     }
 
@@ -431,7 +459,7 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
     }
 
     default long countByDeviceIdInAndCreatedAtAfter(Collection<String> deviceIds, java.time.Instant since) {
-    Long c = selectCount(Wrappers.<ShoppingSession>lambdaQuery().in(ShoppingSession::getDeviceId, deviceIds).gt(ShoppingSession::getCreatedAt, since));
+    Long c = selectCount(Wrappers.<ShoppingSession>lambdaQuery().in(ShoppingSession::getDeviceId, deviceIds).ge(ShoppingSession::getCreatedAt, since));
     return c == null ? 0 : c;
     }
 
@@ -454,6 +482,14 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
             Collection<SessionState> states, java.time.Instant since) {
         return findByStateInAndUpdatedAtAfter(states, since, 5000);
     }
+
+    /** 第15轮：运营趋势范围版——设备范围下推进 SQL，LIMIT 落在过滤之后
+     *  （旧写法全局取 5000 再内存过滤，域受限账号自家会话被别家挤出窗口）。 */
+    List<ShoppingSession> findByStateInAndUpdatedAtAfterForDevices(
+            @Param("states") Collection<SessionState> states,
+            @Param("since") java.time.Instant since,
+            @Param("deviceIds") Collection<String> deviceIds,
+            @Param("limit") int limit);
 
     /** 设备列表占用态：仅拉活跃会话，避免全表 shopping_session。 */
     default List<ShoppingSession> findByStateIn(Collection<SessionState> states, int limit) {
@@ -520,7 +556,9 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
         }
         applySessionExactFilters(q, criteria);
         applySessionKeywordFilter(q, criteria.keyword());
-        q.orderByDesc(ShoppingSession::getUpdatedAt).orderByDesc(ShoppingSession::getCreatedAt);
+        // 第14轮：updated_at+created_at 同刻仍不稳定，补主键次序防翻页重/漏。
+        q.orderByDesc(ShoppingSession::getUpdatedAt).orderByDesc(ShoppingSession::getCreatedAt)
+                .orderByDesc(ShoppingSession::getSessionId);
         var result = selectPage(mpPage, q);
         return new org.springframework.data.domain.PageImpl<>(result.getRecords(), pageable, result.getTotal());
     }

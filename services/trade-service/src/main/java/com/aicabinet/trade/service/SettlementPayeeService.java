@@ -199,6 +199,11 @@ public class SettlementPayeeService {
         requirePayeeAccess(operatorId, payee);
         SettlementPayeeAccount account = accountMapper.findByIdForUpdate(accountId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款账户不存在"));
+        // 批次1卡死修复：收款方已停用时即使存量账户仍 ACTIVE 也不许设默认，
+        // 否则默认标记指向付不出去的主体，付款时才在 resolveForOffline 被拦（误报已配好）。
+        if (!"ACTIVE".equals(payee.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "收款方已停用，不能设默认账户");
+        }
         if (!payee.getPayeeId().equals(account.getPayeeId()) || !"ACTIVE".equals(account.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "账户不属于该收款方或已停用");
         }

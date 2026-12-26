@@ -52,8 +52,10 @@ public class WeChatKfCallbackController {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body("kf callback not configured");
         }
         if (!WeChatKfCallbackService.verifySignature(
-                properties.callbackToken(), timestamp, nonce, signature)) {
-            log.warn("wechat kf callback verify rejected: bad signature");
+                properties.callbackToken(), timestamp, nonce, signature)
+                || !WeChatKfCallbackService.isFreshTimestamp(
+                        timestamp, java.time.Instant.now().getEpochSecond())) {
+            log.warn("wechat kf callback verify rejected: bad signature or stale timestamp");
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body("bad signature");
         }
         return ResponseEntity.ok(echostr == null ? "" : echostr);
@@ -71,8 +73,10 @@ public class WeChatKfCallbackController {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body("kf callback not configured");
         }
         if (!WeChatKfCallbackService.verifySignature(
-                properties.callbackToken(), timestamp, nonce, signature)) {
-            log.warn("wechat kf callback push rejected: bad signature");
+                properties.callbackToken(), timestamp, nonce, signature)
+                || !WeChatKfCallbackService.isFreshTimestamp(
+                        timestamp, java.time.Instant.now().getEpochSecond())) {
+            log.warn("wechat kf callback push rejected: bad signature or stale timestamp");
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body("bad signature");
         }
         if (WeChatKfCallbackService.isEncryptedPayload(body)) {

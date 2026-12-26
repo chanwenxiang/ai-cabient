@@ -91,6 +91,22 @@ class InventoryAdjustmentServiceTest {
                         org.mockito.ArgumentMatchers.nullable(String.class), any()))
                 .thenReturn(1);
         lenient().when(skuCatalogRepository.selectBatchIds(any())).thenReturn(List.of(sku(30, 200)));
+        // 第10轮批次3：成本改为批次实际成本优先（inventoryLotService 在单测里被 mock），
+        // 这里按真实 fallback 口径复算：无批次成本时按 SKU 采购价 × 数量 / 包装数。
+        lenient().when(inventoryLotService.resolveDeviceBatchCostCents(anyString(), anyString(),
+                        org.mockito.ArgumentMatchers.nullable(String.class),
+                        org.mockito.ArgumentMatchers.anyInt()))
+                .thenAnswer(inv -> {
+                    String skuId = inv.getArgument(1);
+                    int qty = inv.getArgument(3);
+                    List<SkuCatalog> skus = skuCatalogRepository.selectBatchIds(List.of(skuId));
+                    SkuCatalog s = skus == null || skus.isEmpty() ? null : skus.get(0);
+                    Integer unit = s == null ? null : s.unitCostPerPieceCents();
+                    if (unit == null) {
+                        return null;
+                    }
+                    return (long) unit * qty;
+                });
     }
 
     private static SkuCatalog sku(int shelfDays, Integer costCents) {

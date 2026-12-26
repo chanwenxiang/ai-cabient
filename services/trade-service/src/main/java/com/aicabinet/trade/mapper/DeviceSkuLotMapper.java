@@ -112,7 +112,16 @@ public interface DeviceSkuLotMapper extends BaseTradeMapper<DeviceSkuLot> {
 
     long countNearExpiry(@Param("today") LocalDate today, @Param("nearDate") LocalDate nearDate);
 
+    /** 第15轮：范围版（判据与 countNearExpiry 逐字一致，仅多 device_id 范围）。 */
+    long countNearExpiryByDeviceIds(@Param("today") LocalDate today,
+                                    @Param("nearDate") LocalDate nearDate,
+                                    @Param("deviceIds") java.util.Collection<String> deviceIds);
+
     long countExpiredWithStock(@Param("today") LocalDate today);
+
+    /** 第15轮：范围版（判据与 countExpiredWithStock 逐字一致，仅多 device_id 范围）。 */
+    long countExpiredWithStockByDeviceIds(@Param("today") LocalDate today,
+                                          @Param("deviceIds") java.util.Collection<String> deviceIds);
 
     default List<DeviceSkuLot> findByStatusInAndQuantityGreaterThan(List<String> statuses, int quantity) {
         return selectList(Wrappers.<DeviceSkuLot>lambdaQuery()
@@ -175,6 +184,9 @@ public interface DeviceSkuLotMapper extends BaseTradeMapper<DeviceSkuLot> {
     @org.apache.ibatis.annotations.Update(
             "UPDATE device_sku_lot SET quantity = quantity - #{take}, "
                     + "status = CASE WHEN quantity - #{take} <= 0 THEN 'DEPLETED' ELSE status END, "
+                    + "cost_remaining_cents = CASE WHEN cost_remaining_cents IS NULL THEN NULL "
+                    + "WHEN quantity - #{take} <= 0 THEN 0 "
+                    + "ELSE cost_remaining_cents - cost_remaining_cents * #{take} / quantity END, "
                     + "updated_at = NOW() "
                     + "WHERE lot_id = #{lotId} AND quantity >= #{take}")
     int deductQuantityAtomic(@Param("lotId") String lotId, @Param("take") int take);
@@ -187,6 +199,9 @@ public interface DeviceSkuLotMapper extends BaseTradeMapper<DeviceSkuLot> {
     @org.apache.ibatis.annotations.Update(
             "UPDATE device_sku_lot SET quantity = quantity - #{take}, "
                     + "status = CASE WHEN quantity - #{take} <= 0 THEN 'DEPLETED' ELSE status END, "
+                    + "cost_remaining_cents = CASE WHEN cost_remaining_cents IS NULL THEN NULL "
+                    + "WHEN quantity - #{take} <= 0 THEN 0 "
+                    + "ELSE cost_remaining_cents - cost_remaining_cents * #{take} / quantity END, "
                     + "updated_at = NOW() "
                     + "WHERE lot_id = #{lotId} AND quantity >= #{take} "
                     + "AND status IN ('ON_SALE', 'NEAR_EXPIRY') "
@@ -201,12 +216,28 @@ public interface DeviceSkuLotMapper extends BaseTradeMapper<DeviceSkuLot> {
      *
      * <p>status 刻意<b>不在此处恢复</b>：DEPLETED/BLOCKED→ON_SALE/NEAR_EXPIRY 的判定依赖
      * 保质期与 SKU 配置（{@code resolveLotStatus}），SQL CASE 表达不了；恢复由调用方
-     * 用 {@link #updateStatusAndSlotById} 二段完成。两段同事务，外部不可见中间态。</p>
+     * 用 {@link #updateStatusAndSlotById} 二段完成。两段同事务，外部不可见中间态。
+     * V644：本入口新增成本未知，混合后 cost_remaining_cents 置 NULL（显式未知）；
+     * 已知成本累加走 {@link #increaseQuantityAndCostAtomic}。</p>
      */
     @org.apache.ibatis.annotations.Update(
-            "UPDATE device_sku_lot SET quantity = quantity + #{add}, updated_at = NOW() "
+            "UPDATE device_sku_lot SET quantity = quantity + #{add}, "
+                    + "cost_remaining_cents = NULL, updated_at = NOW() "
                     + "WHERE lot_id = #{lotId}")
     int increaseQuantityAtomic(@Param("lotId") String lotId, @Param("add") int add);
+
+    /**
+     * V644 带成本累加：空批次以本次成本为始；已有库存与本次任一未知 ⇒ 混合未知（NULL）；
+     * 两者已知才累加。addedCostCents 为本次新增数量的总成本（整数分）。
+     */
+    @org.apache.ibatis.annotations.Update(
+            "UPDATE device_sku_lot SET quantity = quantity + #{add}, "
+                    + "cost_remaining_cents = CASE WHEN quantity <= 0 THEN #{addedCostCents} "
+                    + "WHEN cost_remaining_cents IS NOT NULL AND #{addedCostCents} IS NOT NULL "
+                    + "THEN cost_remaining_cents + #{addedCostCents} ELSE NULL END, "
+                    + "updated_at = NOW() WHERE lot_id = #{lotId}")
+    int increaseQuantityAndCostAtomic(@Param("lotId") String lotId, @Param("add") int add,
+                                      @Param("addedCostCents") Long addedCostCents);
 
     /** 只写 status/slot_id 两列（R18-2 配套）：不触碰 quantity，避免与原子量写互相覆盖。 */
     @org.apache.ibatis.annotations.Update(

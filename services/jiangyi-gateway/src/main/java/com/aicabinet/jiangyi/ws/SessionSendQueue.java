@@ -94,6 +94,13 @@ final class SessionSendQueue {
         if (!queue.offer(item)) {
             return null;
         }
+        // offer/close 竞态（第16轮）：close 的 poll 可能发生在 offer 之前、
+        // closed 检查之后，item 入队后无人 drain 也无人 complete，关键消息
+        // 调用方只能等 backstop 超时。入队后复查：已关闭且能摘回则按关闭返回；
+        // 摘不回说明 drain 已取走，由 sendOne 的 closed 检查收口。
+        if (closed.get() && queue.remove(item)) {
+            return null;
+        }
         kickDrain();
         return item.result();
     }
@@ -153,6 +160,12 @@ final class SessionSendQueue {
 
     /** @return false 表示发送已失败/队列应停（handler 已 failClosed），drain 不再继续。 */
     private boolean sendOne(Item item) {
+        if (closed.get()) {
+            // drain 取走后、sendOne 前被 close：close 只 complete 队列内与 inFlight，
+            // 本条两者皆不在，必须在此收口，否则调用方等 backstop 超时。
+            item.result().complete(false);
+            return false;
+        }
         long now = System.currentTimeMillis();
         if (now > item.deadlineMs()) {
             item.result().complete(false);

@@ -629,7 +629,8 @@ public class SessionService {
         if (session.getState() == target) {
             return;
         }
-        if (!session.getState().canTransitionTo(target)) {
+        SessionState from = session.getState();
+        if (!from.canTransitionTo(target)) {
             cabinetMetrics.recordDoorOpen(false);
             throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.SESSION_STATE_INVALID);
         }
@@ -642,7 +643,22 @@ public class SessionService {
             session.setFailReason(session.getFailReason().substring(0, 990) + "...[截断,原长 "
                     + session.getFailReason().length() + "]");
         }
-        repository.save(session);
+        // 第10轮批次2：状态快照 CAS——并发清扫/迟到识别已推进状态时零行重读：
+        // 已到目标态视为幂等完成（不重复发事件）；已到其它态（含终态）明确冲突，
+        // 旧副本整行字段一并不得覆盖。预授权终态吸收在 mapper 内同口径保留。
+        int saved = repository.saveWithStateCas(session, from);
+        if (saved == 0) {
+            ShoppingSession current = repository.findById(session.getSessionId()).orElse(null);
+            if (current != null && current.getState() == target) {
+                session.setState(target);
+                log.info("session transition already applied session={} {}->{}",
+                        session.getSessionId(), from, target);
+                return;
+            }
+            session.setState(current == null ? from : current.getState());
+            cabinetMetrics.recordDoorOpen(false);
+            throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.SESSION_STATE_INVALID);
+        }
         cabinetMetrics.recordSessionState(target);
         domainEventPublisher.publish("SessionStateChanged", session.getSessionId(),
                 Map.of("state", target.name(), DEVICEID, session.getDeviceId()));
@@ -718,8 +734,8 @@ public class SessionService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
-            lifeLockHeartbeat.stop(heartbeat);
-            distributedLockService.unlock(lockKey);
+            // 心跳活到事务完成（unlockAfterTransaction），不只续租 60s
+            distributedLockService.unlockAfterTransaction(lockKey, heartbeat);
         }
     }
 
@@ -737,8 +753,7 @@ public class SessionService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
-            lifeLockHeartbeat.stop(heartbeat);
-            distributedLockService.unlock(lockKey);
+            distributedLockService.unlockAfterTransaction(lockKey, heartbeat);
         }
     }
 
@@ -756,8 +771,7 @@ public class SessionService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
-            lifeLockHeartbeat.stop(heartbeat);
-            distributedLockService.unlock(lockKey);
+            distributedLockService.unlockAfterTransaction(lockKey, heartbeat);
         }
     }
 }

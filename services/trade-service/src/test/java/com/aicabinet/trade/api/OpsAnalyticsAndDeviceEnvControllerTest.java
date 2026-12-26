@@ -38,10 +38,12 @@ class OpsAnalyticsAndDeviceEnvControllerTest {
                 OpsAnalyticsController.class.getAnnotation(RequestMapping.class).value()[0]);
         assertEquals("ops:analytics:footfall:view", method.getAnnotation(RequiresPermissions.class).value()[0]);
         assertEquals("/analytics/footfall", method.getAnnotation(GetMapping.class).value()[0]);
-        when(footfallAnalyticsService.analytics(7, 50, 20)).thenReturn(null);
-        ApiResponse<FootfallAnalyticsDto> response = controller.footfallAnalytics(null, 7, 50, 20);
+        HttpServletRequest request = org.mockito.Mockito.mock(HttpServletRequest.class);
+        when(request.getAttribute(com.aicabinet.trade.auth.AuthInterceptor.ATTR_USER_ID)).thenReturn(11L);
+        when(footfallAnalyticsService.analytics(11L, 7, 50, 20)).thenReturn(null);
+        ApiResponse<FootfallAnalyticsDto> response = controller.footfallAnalytics(request, 7, 50, 20);
         assertEquals(0, response.code());
-        verify(footfallAnalyticsService).analytics(7, 50, 20);
+        verify(footfallAnalyticsService).analytics(11L, 7, 50, 20);
     }
 
     @Test

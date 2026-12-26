@@ -51,6 +51,20 @@ public class DeviceEventOutboxClient {
 
     private static final String KEY_STAGING_DUE = "jiangyi:outbox:staging:due";
     private static final String KEY_STAGING_PREFIX = "jiangyi:outbox:staging:";
+    /** 暂存原子写入（第16轮）：此前 putIfAbsent(payload)+putAll(其余字段)+expire+zadd
+     * 四步非原子，进程在中间崩溃/被 flush 抢先读到只有 payload 的半成品 hash ⇒
+     * eventType 为空入队 trade 恒被拒、退避重试永不成功（毒丸）。Lua 一次写全：
+     * 已存在同 bizKey 暂存保留首份（幂等），但仍刷新 due 让补入队尽快发生。 */
+    private static final org.springframework.data.redis.core.script.RedisScript<Long> STAGE =
+            new org.springframework.data.redis.core.script.DefaultRedisScript<>(
+                    "if redis.call('hexists', KEYS[1], 'payloadJson') == 0 then "
+                            + "redis.call('hset', KEYS[1], 'payloadJson', ARGV[1], "
+                            + "'eventType', ARGV[2], 'bizKey', ARGV[3], 'sessionId', ARGV[4], "
+                            + "'deviceId', ARGV[5], 'attempts', '0', 'createdAt', ARGV[6], "
+                            + "'alerted', 'false'); "
+                            + "redis.call('pexpire', KEYS[1], ARGV[7]); end; "
+                            + "redis.call('zadd', KEYS[2], ARGV[8], ARGV[3]); return 1",
+                    Long.class);
     /** 暂存 hash 存活时长：远超告警阈值，避免运营未处置前被 TTL 清掉（7 天）。 */
     private static final Duration STAGING_TTL = Duration.ofDays(7);
     private static final int FLUSH_PAGE_SIZE = 100;
@@ -136,22 +150,13 @@ public class DeviceEventOutboxClient {
     private void stage(String eventType, String bizKey, String sessionId, String deviceId,
                        String payloadJson) {
         try {
-            String key = stagingKey(bizKey);
-            // putIfAbsent 抢占：同 bizKey 已暂存则保留首份 payload（幂等，与 DB ON CONFLICT 同口径）
-            Boolean claimed = redis.opsForHash().putIfAbsent(key, "payloadJson", payloadJson);
-            if (Boolean.TRUE.equals(claimed)) {
-                Map<String, String> fields = new LinkedHashMap<>();
-                fields.put("eventType", eventType);
-                fields.put("bizKey", bizKey);
-                fields.put("sessionId", sessionId == null ? "" : sessionId);
-                fields.put("deviceId", deviceId == null ? "" : deviceId);
-                fields.put("attempts", "0");
-                fields.put("createdAt", String.valueOf(System.currentTimeMillis()));
-                fields.put("alerted", "false");
-                redis.opsForHash().putAll(key, fields);
-                redis.expire(key, STAGING_TTL);
-            }
-            redis.opsForZSet().add(KEY_STAGING_DUE, bizKey, System.currentTimeMillis() + 15_000L);
+            long now = System.currentTimeMillis();
+            redis.execute(STAGE, java.util.List.of(stagingKey(bizKey), KEY_STAGING_DUE),
+                    payloadJson, eventType, bizKey,
+                    sessionId == null ? "" : sessionId,
+                    deviceId == null ? "" : deviceId,
+                    String.valueOf(now), String.valueOf(STAGING_TTL.toMillis()),
+                    String.valueOf(now + 15_000L));
         } catch (Exception e) {
             // trade 与 Redis 双不可达：最后防线只剩日志 + watchdog 兜底（既有行为，不劣化）
             log.error("jiangyi outbox staging failed type={} bizKey={} — event only in log/watchdog",
@@ -196,6 +201,15 @@ public class DeviceEventOutboxClient {
         String sessionId = str(fields.get("sessionId"));
         String deviceId = str(fields.get("deviceId"));
         String payloadJson = str(fields.get("payloadJson"));
+        if (eventType.isBlank() || payloadJson.isBlank()) {
+            // 存量半成品暂存（原子化前的崩溃窗口）：入队恒被 trade 拒，死信出队
+            // 防毒丸每轮空转；原文只剩日志（payload 长度留痕，不打全量）。
+            log.error("jiangyi outbox staging poison (blank type/payload) bizKey={} "
+                    + "payloadLen={} dead-letter evict", bizKey, payloadJson.length());
+            redis.delete(key);
+            redis.opsForZSet().remove(KEY_STAGING_DUE, bizKey);
+            return;
+        }
         try {
             tradeInternalClient.enqueueDeviceEventOutbox(eventType, bizKey,
                     sessionId.isEmpty() ? null : sessionId,
@@ -244,8 +258,15 @@ public class DeviceEventOutboxClient {
                 .map(item -> item.skuId() + "x" + item.quantity())
                 .sorted()
                 .collect(Collectors.joining(","));
-        return TYPE_RECOGNITION + ":" + result.sessionId() + ":"
+        return TYPE_RECOGNITION + ":" + bizScope(result.sessionId()) + ":"
                 + sha256Hex16(items + "|explicitEmpty=" + result.explicitEmpty());
+    }
+
+    /** sessionId 设备自报长度不可信：超 100 改哈希，保 biz_key 不超列宽 160
+     * （此前 RECOGNITION/OPEN_FAILED 两键未做，超长单号入队恒失败+暂存毒丸）。 */
+    private static String bizScope(String sessionId) {
+        String scope = sessionId == null ? "" : sessionId.trim();
+        return scope.length() > 100 ? sha256Hex16(scope) : scope;
     }
 
     /**
@@ -263,7 +284,7 @@ public class DeviceEventOutboxClient {
     }
 
     static String openFailedBizKey(String sessionId, boolean pullFailed) {
-        return TYPE_OPEN_FAILED + ":" + sessionId + ":" + pullFailed;
+        return TYPE_OPEN_FAILED + ":" + bizScope(sessionId) + ":" + pullFailed;
     }
 
     /** Redis key 不直接拼设备自报 sessionId（键空间注入面），对 bizKey 取哈希。 */

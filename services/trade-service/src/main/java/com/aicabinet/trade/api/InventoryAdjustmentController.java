@@ -62,6 +62,14 @@ public class InventoryAdjustmentController {
                 Boolean.TRUE.equals(body.selfReviewConfirmed())));
     }
 
+    @RequiresPermissions(value = {"ops:replenishment:edit", "ops:approval:list"},
+            logical = RequiresPermissions.Logical.OR)
+    @PostMapping("/{docNo}/withdraw")
+    public ApiResponse<List<InventoryAdjustmentDto>> withdrawInventoryAdjustment(
+            HttpServletRequest request, @PathVariable String docNo) {
+        return ApiResponse.ok(inventoryAdjustmentService.withdraw(operatorId(request), docNo));
+    }
+
     /** C9：BLOCKED 待核盘盈批次录入实际效期后放行（前端待接：审批列表对 expiryVerifiedAt=null 的已批盘盈单展示核实入口）。 */
     @RequiresPermissions(value = {"ops:replenishment:edit", "ops:approval:list"},
             logical = RequiresPermissions.Logical.OR)

@@ -84,7 +84,7 @@ class OpsProcurementControllerTest {
 
         com.aicabinet.common.dto.PurchaseOrderDto cancelled = new com.aicabinet.common.dto.PurchaseOrderDto(
                 9L, "SUP-1", null, "WH-1", null, "CANCELLED", null, 11L, null, null, null,
-                List.of(), null, null, List.of(), null, null);
+                List.of(), null, null, List.of(), null, null, null);
         when(procurementService.cancelPurchaseOrder(11L, 9L, "供应商缺货")).thenReturn(cancelled);
         ApiResponse<?> response = controller.cancelPurchaseOrder(
                 request, 9L, java.util.Map.of("reason", "供应商缺货"));

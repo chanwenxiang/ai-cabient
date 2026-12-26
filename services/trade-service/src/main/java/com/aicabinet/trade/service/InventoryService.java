@@ -88,7 +88,8 @@ public class InventoryService {
                     .registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
                         @Override
                         public void afterCompletion(int status) {
-                            lockService.unlock(lockKey);
+                            // 回调内必须立即解锁：再调 unlock() 会二次延后且新回调不再触发，漏放至租约到期
+                            lockService.unlockImmediately(lockKey);
                         }
                     });
             try {
@@ -191,21 +192,18 @@ public class InventoryService {
         if (items == null || items.isEmpty()) {
             return;
         }
-        boolean lotLedger = inventoryLotService.deviceUsesLotLedger(deviceId);
         for (RecognizedItem item : items) {
             if (item.quantity() <= 0) {
                 continue;
             }
-            restoreSingleItem(deviceId, item, batchBySku, lotLedger, orderId);
+            restoreSingleItem(deviceId, item, batchBySku, orderId);
         }
         // 货道实测回写随第十五刀②退场（对 BOUND 柜本就没有货道行，此步原为 no-op）
     }
 
     private String restoreSingleItem(String deviceId, RecognizedItem item,
-                                     Map<String, String> batchBySku, boolean lotLedger, String orderId) {
+                                     Map<String, String> batchBySku, String orderId) {
         String batch = batchBySku != null ? batchBySku.get(item.skuId()) : null;
-        // 回库审计必须挂 order_id：写侧 CROSS_LINK B 要求 inventory_movement.ref_id = 退款单号
-        String refId = (orderId != null && !orderId.isBlank()) ? orderId : null;
         // 2026-12-23 混合模式：优先按原订单扣减流水限额回补原批次（不向新批次/未扣减批次凭空加货）
         InventoryLotService.RestoreOutcome restored = inventoryLotService.restoreFromDeductedBatches(
                 deviceId, item.skuId(), batch, item.quantity(), orderId);
@@ -215,16 +213,34 @@ public class InventoryService {
             }
             return null;
         }
-        if (batch != null && !batch.isBlank()) {
-            return inventoryLotService.restoreToBatch(
-                    deviceId, item.skuId(), batch, item.quantity(), ORDER, refId);
-        }
-        if (lotLedger || inventoryLotService.hasSellableLots(deviceId, item.skuId())) {
-            return inventoryLotService.restoreToBatch(deviceId, item.skuId(),
-                    com.aicabinet.trade.util.BizIds.nextNumeric(), item.quantity(), ORDER, refId);
-        }
-        applyDelta(deviceId, item.skuId(), item.quantity());
+        // 第10轮批次1退款回补无证据造库存：无原订单扣减流水时禁止按批次提示/
+        // 随机新批次/汇总增量不限量回补（可重复退款刷库存）。fail-closed 不加库存，
+        // 落异常单供运营按实物核对后走盘盈调整单入账；退款主流程不阻断。
+        reportRestoreWithoutEvidence(deviceId, item, orderId, batch);
         return null;
+    }
+
+    /** 无扣减证据的回补请求：不加库存，异常留痕（独立事务，失败不阻断退款）。 */
+    private void reportRestoreWithoutEvidence(String deviceId, RecognizedItem item,
+                                              String orderId, String batchHint) {
+        String detail = "退款回库无原订单扣减流水证据，已拒绝回补以防造库存：柜机 " + deviceId
+                + " 商品 " + item.skuId() + " 申请回库 " + item.quantity()
+                + " 件，订单 " + orderId + "，批次提示 " + batchHint
+                + "。请核对柜内实物，确有实物走盘盈调整单入账。";
+        log.error("refund restore without deduction evidence rejected device={} sku={} order={} qty={}",
+                deviceId, item.skuId(), orderId, item.quantity());
+        if (opsExceptionService == null) {
+            return;
+        }
+        try {
+            opsExceptionService.reportIndependent("INVENTORY_MISMATCH", "MEDIUM",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(deviceId, null, orderId, null),
+                    orderId + ":" + item.skuId() + ":no-evidence",
+                    "退款回库无扣减证据已拒绝回补", detail);
+        } catch (RuntimeException e) {
+            log.warn("refund restore no-evidence report failed device={} sku={} order={}: {}",
+                    deviceId, item.skuId(), orderId, e.getMessage());
+        }
     }
 
     /**

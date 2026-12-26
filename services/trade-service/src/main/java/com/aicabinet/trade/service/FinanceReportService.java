@@ -95,11 +95,14 @@ public class FinanceReportService {
                 writeOffToday,
                 writeOffQty,
                 orderToday,
-                orderToday > 0 ? revenueToday / orderToday : 0,
-                revenueToday > 0 ? (double) grossMarginToday / revenueToday : 0.0,
+                // 批次3 去假值：无订单/无营收时客单价与毛利率未知（null=未统计），禁止假 0
+                orderToday > 0 ? revenueToday / orderToday : null,
+                revenueToday > 0 ? (double) grossMarginToday / revenueToday : null,
                 revenueTotal,
                 cogsTotal,
-                revenueTotal - cogsTotal
+                revenueTotal - cogsTotal,
+                com.aicabinet.common.dto.ReportBasis.NET_PAID_FALLBACK_TOTAL_MINUS_REFUND,
+                Instant.now()
         );
     }
 
@@ -139,7 +142,9 @@ public class FinanceReportService {
                     );
                 })
                 .toList();
-        return new FinanceReportDto(summary, daily, topSkus);
+        return new FinanceReportDto(summary, daily, topSkus,
+                com.aicabinet.common.dto.ReportBasis.NET_PAID_FALLBACK_TOTAL_MINUS_REFUND,
+                Instant.now());
     }
 
     private FinanceDailyDto buildDailyFinance(Long operatorId, Set<String> deviceIds,
@@ -189,6 +194,8 @@ public class FinanceReportService {
     }
 
     private static FinanceStatsDto emptyStats() {
-        return new FinanceStatsDto(0, 0, 0, 0, 0, 0, 0, 0.0, 0, 0, 0);
+        return new FinanceStatsDto(0, 0, 0, 0, 0, 0, null, null, 0, 0, 0,
+                com.aicabinet.common.dto.ReportBasis.NET_PAID_FALLBACK_TOTAL_MINUS_REFUND,
+                Instant.now());
     }
 }

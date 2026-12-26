@@ -12,6 +12,7 @@ import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -34,6 +35,14 @@ public class ConsumerFeedbackController {
             @Valid @RequestBody SubmitFeedbackRequest body) {
         Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
         return ApiResponse.ok(feedbackService.submit(userId, body));
+    }
+
+    // authz: self-service —— userId 只取登录态 ATTR_USER_ID；仅可撤回本人反馈（归属校验在 UserFeedbackService.withdrawMine）
+    @PostMapping("/{feedbackId}/withdraw")
+    public ApiResponse<UserFeedbackDto> withdraw(
+            HttpServletRequest request, @PathVariable Long feedbackId) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(feedbackService.withdrawMine(userId, feedbackId));
     }
 
     @GetMapping("/mine")

@@ -131,7 +131,10 @@ public class AdminDataManageService {
             //   登录标识 + PII，通用通道订正走业务接口（带验证），不走裸表通道；
             //   account_no/bank_account/tax_no/id_card 是证件/账号，cipher 是密文列。
             "open_id", "openid", "union_id", "phone", "mobile",
-            "account_no", "bank_account", "tax_no", "id_card", "cipher");
+            "account_no", "bank_account", "tax_no", "id_card", "cipher",
+            // 第11轮：未来凭据列形态防漂移（api_key/access_key 等此前可经通用通道读写）
+            "api_key", "apikey", "access_key", "private_key", "signing",
+            "authorization", "cookie", "jwt", "otp", "totp");
 
     /**
      * 哈希类后缀。取值是单向摘要、**不可能**是需要人工订正的业务数据，
@@ -412,7 +415,7 @@ public class AdminDataManageService {
                     "near_expiry_price_cents", "purchase_cost_cents")),
             Map.entry("slot_template_line", Set.of("price_cents")),
             Map.entry("user_coupon", Set.of("discount_cents", "snapshot_denomination_cents", "snapshot_min_spend_cents")),
-            Map.entry("warehouse_inbound_line", Set.of("unit_cost_cents")),
+            Map.entry("warehouse_inbound_line", Set.of("unit_cost_cents", "total_cost_cents")),
             // ↓ 配置值（2026-12-04，§15.2 签字前按常见情况先定）：这些列运营**该配**，
             //    但该走各自的业务页面/接口（券管理、活动管理、定价、点位、线路、等级规则）——
             //    通用通道无业务校验、无幂等、无业务上下文审计，所以挡金额列、留其余列订正能力。

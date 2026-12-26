@@ -85,7 +85,9 @@ public class SkuCatalog {
         if (pack <= 1) {
             return purchaseCostCents;
         }
-        return (int) Math.round((double) purchaseCostCents / pack);
+        // 整数四舍五入（不用 float/double）；仅供单支展示/估算，批次总成本
+        // 一律走 BatchCostAllocator 精确分摊，余数不靠本方法收口。
+        return (int) ((purchaseCostCents + pack / 2L) / pack);
     }
 
     @TableField(fill = FieldFill.INSERT)

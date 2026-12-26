@@ -135,14 +135,16 @@ public class DomainConfigController {
         String identifier = attr(request, DeviceAuthInterceptor.ATTR_IDENTIFIER);
         Object asked = body == null ? null : body.get("identifier");
         if (hasTokenIdentity && asked != null && !asked.equals(identifier)) {
-            log.warn("jiangyi domainConfig {} identifier MISMATCH token={} body={}", endpoint, identifier, asked);
+            log.warn("jiangyi domainConfig {} identifier MISMATCH token={} body={}",
+                    endpoint, maskId(identifier), maskId(String.valueOf(asked))); 
         }
         if (deviceBaseUrl == null) {
             log.warn("jiangyi domainConfig {} unanswered deviceId={} — 公网基址未配置", endpoint, deviceId);
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "jiangyi domain pin not configured");
         }
-        log.info("jiangyi domainConfig {} pinned deviceId={} identifier={} baseUrl={}",
-                endpoint, deviceId, identifier, deviceBaseUrl);
+        // 第11轮：免鉴权端点成功日志降 debug 并掩码 identifier，防未鉴权刷日志膨胀
+        log.debug("jiangyi domainConfig {} pinned deviceId={} identifier={} baseUrl={}",
+                endpoint, deviceId, maskId(identifier), deviceBaseUrl);
     }
 
     /** 照抄云侧形态：{@code status}/{@code msg} 为 null，只有 data 有值。 */
@@ -181,6 +183,14 @@ public class DomainConfigController {
         boolean secure = origin.startsWith("https://");
         String authority = origin.substring(origin.indexOf("://") + 3);
         return (secure ? "wss://" : "ws://") + authority + WS_PATH;
+    }
+
+    /** 设备标识掩码：只留尾 4 位供排障对号，原文不进日志。 */
+    private static String maskId(String value) {
+        if (value == null || value.length() <= 4) {
+            return "****";
+        }
+        return "****" + value.substring(value.length() - 4);
     }
 
     private static String attr(HttpServletRequest request, String name) {

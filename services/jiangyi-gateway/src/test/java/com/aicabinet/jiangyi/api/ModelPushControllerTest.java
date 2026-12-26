@@ -37,7 +37,8 @@ class ModelPushControllerTest {
                 "DEV-1", "SN-1", "ID-1", "model", "v1", "BOUND", 1L, null, null, true);
         when(tradeInternalClient.device("DEV-1")).thenReturn(Optional.of(device));
         when(deviceWebSocketHandler.isOnline("ID-1")).thenReturn(true);
-        when(commandTracker.register(CommandTracker.Kind.MODEL, "9", "DEV-1", "ID-1")).thenReturn(true);
+        when(commandTracker.registerClaim(CommandTracker.Kind.MODEL, "9", "DEV-1", "ID-1"))
+                .thenReturn(CommandTracker.RegisterOutcome.NEW);
         when(deviceWebSocketHandler.sendModelUpdate(eq("ID-1"), eq("model"), any(), any(), eq(1)))
                 .thenReturn(true);
 
@@ -45,7 +46,7 @@ class ModelPushControllerTest {
                 9L, "model", "https://example.test/model", "https://example.test/classes", 1));
 
         InOrder ordered = inOrder(commandTracker, deviceWebSocketHandler);
-        ordered.verify(commandTracker).register(CommandTracker.Kind.MODEL, "9", "DEV-1", "ID-1");
+        ordered.verify(commandTracker).registerClaim(CommandTracker.Kind.MODEL, "9", "DEV-1", "ID-1");
         ordered.verify(deviceWebSocketHandler).sendModelUpdate(eq("ID-1"), eq("model"), any(), any(), eq(1));
     }
 
@@ -57,7 +58,8 @@ class ModelPushControllerTest {
                 "DEV-1", "SN-1", "ID-1", "model", "v1", "BOUND", 1L, null, null, true);
         when(tradeInternalClient.device("DEV-1")).thenReturn(Optional.of(device));
         when(deviceWebSocketHandler.isOnline("ID-1")).thenReturn(true);
-        when(commandTracker.register(CommandTracker.Kind.MODEL, "9", "DEV-1", "ID-1")).thenReturn(true);
+        when(commandTracker.registerClaim(CommandTracker.Kind.MODEL, "9", "DEV-1", "ID-1"))
+                .thenReturn(CommandTracker.RegisterOutcome.NEW);
         when(deviceWebSocketHandler.sendModelUpdate(any(), any(), any(), any(), anyInt())).thenReturn(false);
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
@@ -65,7 +67,7 @@ class ModelPushControllerTest {
                         9L, "model", "url", "text", 1)));
 
         if (error.getStatusCode() != HttpStatus.SERVICE_UNAVAILABLE) throw new AssertionError(error);
-        verify(commandTracker).evict(CommandTracker.Kind.MODEL, "9");
+        verify(commandTracker).evict(CommandTracker.Kind.MODEL, "9", "DEV-1");
         verify(commandTracker, never()).completeByDevice(any(), any());
     }
 
@@ -76,8 +78,8 @@ class ModelPushControllerTest {
         TradeInternalClient.JiangyiDeviceView device = new TradeInternalClient.JiangyiDeviceView(
                 "DEV-1", "SN-1", "ID-1", "model", "v1", "BOUND", 1L, null, null, true);
         when(tradeInternalClient.device("DEV-1")).thenReturn(Optional.of(device));
-        when(deviceWebSocketHandler.isOnline("ID-1")).thenReturn(true);
-        when(commandTracker.register(CommandTracker.Kind.MODEL, "10", "DEV-1", "ID-1")).thenReturn(false);
+        when(commandTracker.registerClaim(CommandTracker.Kind.MODEL, "10", "DEV-1", "ID-1"))
+                .thenReturn(CommandTracker.RegisterOutcome.REJECTED);
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
                 () -> controller.modelPush("DEV-1", new ModelPushController.ModelPushRequest(
@@ -85,7 +87,7 @@ class ModelPushControllerTest {
 
         if (error.getStatusCode() != HttpStatus.CONFLICT) throw new AssertionError(error);
         verify(deviceWebSocketHandler, never()).sendModelUpdate(any(), any(), any(), any(), anyInt());
-        verify(commandTracker, never()).evict(any(), any());
+        verify(commandTracker, never()).evict(any(), any(), any());
     }
 
     @Test
@@ -96,7 +98,8 @@ class ModelPushControllerTest {
                 "DEV-1", "SN-1", "ID-1", "model", "v1", "BOUND", 1L, null, null, true);
         when(tradeInternalClient.device("DEV-1")).thenReturn(Optional.of(device));
         when(deviceWebSocketHandler.isOnline("ID-1")).thenReturn(true);
-        when(commandTracker.register(CommandTracker.Kind.MODEL, "9", "DEV-1", "ID-1")).thenReturn(true);
+        when(commandTracker.registerClaim(CommandTracker.Kind.MODEL, "9", "DEV-1", "ID-1"))
+                .thenReturn(CommandTracker.RegisterOutcome.NEW);
         when(deviceWebSocketHandler.sendModelUpdate(any(), any(), any(), any(), anyInt()))
                 .thenThrow(new IllegalStateException("ws closed"));
 
@@ -105,6 +108,24 @@ class ModelPushControllerTest {
                         9L, "model", "url", "text", 1)));
 
         if (error.getStatusCode() != HttpStatus.SERVICE_UNAVAILABLE) throw new AssertionError(error);
-        verify(commandTracker).evict(CommandTracker.Kind.MODEL, "9");
+        verify(commandTracker).evict(CommandTracker.Kind.MODEL, "9", "DEV-1");
+    }
+
+    /** 第16轮命令幂等：同 deployment 重复请求 EXISTING ⇒ 幂等成功、不重发帧、不撤追踪。 */
+    @Test
+    void modelPush_duplicateDeployment_suppressedWithoutResend() {
+        ModelPushController controller = new ModelPushController(
+                tradeInternalClient, deviceWebSocketHandler, commandTracker);
+        TradeInternalClient.JiangyiDeviceView device = new TradeInternalClient.JiangyiDeviceView(
+                "DEV-1", "SN-1", "ID-1", "model", "v1", "BOUND", 1L, null, null, true);
+        when(tradeInternalClient.device("DEV-1")).thenReturn(Optional.of(device));
+        when(commandTracker.registerClaim(CommandTracker.Kind.MODEL, "9", "DEV-1", "ID-1"))
+                .thenReturn(CommandTracker.RegisterOutcome.EXISTING);
+
+        controller.modelPush("DEV-1", new ModelPushController.ModelPushRequest(
+                9L, "model", "url", "text", 1));
+
+        verify(deviceWebSocketHandler, never()).sendModelUpdate(any(), any(), any(), any(), anyInt());
+        verify(commandTracker, never()).evict(any(), any(), any());
     }
 }

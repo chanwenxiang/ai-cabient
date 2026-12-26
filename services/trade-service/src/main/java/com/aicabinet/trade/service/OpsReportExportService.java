@@ -30,10 +30,12 @@ import java.util.Map;
  *       故不导出这两类列（当前库存是时点值，冒充历史前后库存会误导对账）。</li>
  *   <li>单价取当前生效价（柜机覆盖价 {@code device_sku_price.enabled} 优先，
  *       否则目录价 {@code sku_catalog.price_cents}），是导出时点价、非补货当时价。</li>
- *   <li>销售汇总按货柜 × 商品聚合；金额口径与现有销售报表同源
- *       （{@link CompetitiveGapService}）：状态 = 可计状态 + {@code REFUNDED}，
- *       订单冻结毛额（{@code paid_amount_cents}，为 0 时回落 {@code total_amount_cents}）
- *       与退款额按订单行金额比例摊到行、尾差归末行；净额 = 销售额 − 退款。
+ *   <li>销售汇总按货柜 × 商品聚合；状态集与现有销售报表同源
+ *       （{@link CompetitiveGapService}：可计状态 + {@code REFUNDED}），但金额为
+ *       <b>实付口径</b>（批次3：{@code paid_amount_cents} 为 0/空即 0，<b>不回落</b>
+ *       {@code total_amount_cents} 成交额——未实付/历史缺实付不得虚增已收销售额）；
+ *       实付与退款额按订单行金额比例摊到行、尾差归末行；净额 = 销售额 − 退款。
+ *       与销售报表（净额对账、paid=0 回落成交额）的差额靠尾列口径标识区分。
  *       系统没有门序号、商品外部编码一对多无唯一口径，故不导出这两列。</li>
  * </ul>
  *
@@ -60,7 +62,11 @@ public class OpsReportExportService {
     static final String SALES_SUMMARY_HEADER =
             "\uFEFF货柜编号,货柜名称,所属组织,商户ID,商户名称,商品ID,条码,商品名称,品牌,分类,"
                     + "销售数量,订单数,销售金额(元),销售金额(分),退款金额(元),退款金额(分),"
-                    + "净销售金额(元),净销售金额(分)\n";
+                    + "净销售金额(元),净销售金额(分),口径标识,数据时点\n";
+
+    /** 销售汇总导出口径标识（实付口径，paid=0 不回落成交额）。 */
+    static final String SALES_SUMMARY_BASIS =
+            com.aicabinet.common.dto.ReportBasis.PAID_ONLY_MINUS_REFUND;
 
     private final JdbcTemplate jdbc;
     private final PermissionService permissionService;
@@ -184,9 +190,8 @@ public class OpsReportExportService {
                         + " SELECT l.id, l.order_id, o.device_id, l.sku_id, l.sku_name,"
                         + " COALESCE(l.quantity, 0) AS quantity,"
                         + " COALESCE(l.line_amount_cents, 0) AS line_amount_cents,"
-                        + " CASE WHEN COALESCE(o.paid_amount_cents, 0) > 0"
-                        + " THEN o.paid_amount_cents"
-                        + " ELSE GREATEST(COALESCE(o.total_amount_cents, 0), 0) END AS order_gross,"
+                        // 批次3 实付口径：paid=0/空即 0，不回落 total 成交额虚增已收
+                        + " GREATEST(COALESCE(o.paid_amount_cents, 0), 0) AS order_gross,"
                         + " GREATEST(COALESCE(o.refunded_cents, 0), 0) AS order_refunded,"
                         + " SUM(COALESCE(l.line_amount_cents, 0)) OVER (PARTITION BY l.order_id)"
                         + " AS order_line_total,"
@@ -243,6 +248,7 @@ public class OpsReportExportService {
                 .append(EXPORT_QUERY_LIMIT);
 
         Map<String, String> labels = categoryLabels;
+        String asOf = DATE_TIME.format(java.time.Instant.now().atZone(ZONE));
         List<String> rows = jdbc.query(sql.toString(), (rs, i) -> {
             long revenue = rs.getLong("revenue_cents");
             long refunded = rs.getLong("refunded_cents");
@@ -266,7 +272,9 @@ public class OpsReportExportService {
                     yuan(refunded),
                     String.valueOf(refunded),
                     yuan(net),
-                    String.valueOf(net));
+                    String.valueOf(net),
+                    SALES_SUMMARY_BASIS,
+                    asOf);
         }, args.toArray());
         rows.forEach(row -> sb.append(row).append('\n'));
         return bytes(sb);
@@ -300,8 +308,14 @@ public class OpsReportExportService {
         if (value == null || value.isBlank()) {
             return null;
         }
+        String text = value.trim();
+        // 前端日期控件/其它调用方可能传 ISO 日期时间（yyyy-MM-ddTHH:mm:ss[.SSS][Z|±HH:mm]
+        // 或空格分隔）：业务日口径只取日期部分，避免整表导出因格式多带时间而校验失败。
+        if (text.length() > 10 && (text.charAt(10) == 'T' || text.charAt(10) == ' ')) {
+            text = text.substring(0, 10);
+        }
         try {
-            return LocalDate.parse(value.trim());
+            return LocalDate.parse(text);
         } catch (DateTimeParseException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     param + " 须为 yyyy-MM-dd");

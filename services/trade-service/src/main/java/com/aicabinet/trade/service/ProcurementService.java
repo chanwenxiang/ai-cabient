@@ -204,7 +204,13 @@ public class ProcurementService {
     public PurchaseOrderDto createPurchaseOrder(Long operatorId, CreatePurchaseOrderRequest request) {
         requireWarehouseWrite(operatorId);
         String warehouseId = resolveManagedWarehouseId(operatorId, request.warehouseId());
-        return persistNewPurchaseOrder(operatorId, request, warehouseId);
+        // 第10轮批次3：运营采购与商户卫星路径同口径——unitCostCents/packQty 一律
+        // 服务端 SKU 快照覆盖，客户端传值不采信。packQty 填大曾可凭空造幻影库存
+        // （收货件→支换算），单价填低/填高扭曲供应商应付与批次成本。
+        List<PurchaseOrderLineDto> filled = fillSatelliteLineCosts(request.lines());
+        CreatePurchaseOrderRequest body = new CreatePurchaseOrderRequest(
+                request.supplierId(), warehouseId, request.refNo(), request.notes(), filled);
+        return persistNewPurchaseOrder(operatorId, body, warehouseId);
     }
 
     /**
@@ -389,6 +395,10 @@ public class ProcurementService {
         }
         String bizId = String.valueOf(purchaseOrderId);
         if (!approve) {
+            // 批次2：审批人驳回必须填原因，提交人（商户/补货员）据此改单重提
+            if (trimToNull(remark) == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "驳回原因不能为空");
+            }
             approvalWorkflowService.completeRejected(operatorId, BIZ_PURCHASE_ORDER, bizId,
                     trimToNull(remark), selfReviewConfirmed);
             order.setStatus("REJECTED");
@@ -458,9 +468,13 @@ public class ProcurementService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "采购单已有收货/退货记录，不能作废；如需退回供应商请走采购退货");
             }
-            if (PENDING_APPROVAL.equals(fromStatus)) {
-                approvalWorkflowService.cancelPending(operatorId, BIZ_PURCHASE_ORDER,
-                        String.valueOf(purchaseOrderId), cancelReason);
+            if (PENDING_APPROVAL.equals(fromStatus)
+                    && !approvalWorkflowService.cancelPending(operatorId, BIZ_PURCHASE_ORDER,
+                            String.valueOf(purchaseOrderId), cancelReason)) {
+                // 接缝审查（第10轮）：false=审批已 APPROVED，不得作废与批准分叉；
+                // 先走审核落 CREATED 后再作废。
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "采购单已审批通过，请先审核落单后再作废");
             }
             int updated = purchaseOrderRepository.cancelIfStatus(purchaseOrderId, fromStatus);
             if (updated != 1) {
@@ -470,6 +484,57 @@ public class ProcurementService {
             auditService.appendLog(operatorId, "PURCHASE_ORDER_CANCEL", BIZ_PURCHASE_ORDER,
                     String.valueOf(purchaseOrderId),
                     "from=" + fromStatus + ",reason=" + cancelReason);
+            return toPurchaseDto(order);
+        });
+    }
+
+    /**
+     * 批次2 商户采购撤回：卫星仓补货员撤回自己提交、尚未收货的采购单。
+     * 归属三重校验：本人负责分仓 + 单据属该仓 + 提交人是本人；
+     * 状态守卫与运营作废同口径（仅 PENDING_APPROVAL/CREATED 且全行未收未退），
+     * 待审批同事务取消审批实例。已收货走采购退货。
+     */
+    @Transactional
+    public PurchaseOrderDto withdrawSatellitePurchaseOrder(Long operatorId, Long purchaseOrderId) {
+        Warehouse mine = requireOperatorManagedWarehouse(operatorId);
+        return runWithPurchaseOrderLock(purchaseOrderId, () -> {
+            PurchaseOrder order = purchaseOrderRepository.findByIdForUpdate(purchaseOrderId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, PURCHASE_ORDER_NOT_FOUND));
+            if (!mine.getWarehouseId().equals(order.getWarehouseId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.SATELLITE_WAREHOUSE_MISMATCH);
+            }
+            if (!operatorId.equals(order.getOperatorId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只能撤回自己提交的采购单");
+            }
+            String fromStatus = order.getStatus();
+            if (CANCELLED.equals(fromStatus)) {
+                return toPurchaseDto(order);
+            }
+            if (!PENDING_APPROVAL.equals(fromStatus) && !CREATED.equals(fromStatus)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "当前状态（" + fromStatus + "）的采购单不能撤回"
+                                + ("REJECTED".equals(fromStatus) ? "（已驳回为终态）" : "，已收货请走采购退货"));
+            }
+            List<PurchaseOrderLine> lines = purchaseOrderLineRepository
+                    .findByPurchaseOrderIdOrderByLineIdAsc(purchaseOrderId);
+            if (lines.stream().anyMatch(line ->
+                    line.getReceivedQty() != 0 || line.getReturnedQty() != 0)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "采购单已有收货/退货记录，不能撤回；如需退回供应商请走采购退货");
+            }
+            if (PENDING_APPROVAL.equals(fromStatus)
+                    && !approvalWorkflowService.cancelPending(operatorId, BIZ_PURCHASE_ORDER,
+                            String.valueOf(purchaseOrderId), "商户撤回采购单")) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "采购单已审批通过，不可撤回");
+            }
+            int updated = purchaseOrderRepository.cancelIfStatus(purchaseOrderId, fromStatus);
+            if (updated != 1) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "采购单状态已变化，请刷新后重试");
+            }
+            order.setStatus(CANCELLED);
+            auditService.appendLog(operatorId, "PURCHASE_ORDER_WITHDRAW", BIZ_PURCHASE_ORDER,
+                    String.valueOf(purchaseOrderId), "from=" + fromStatus + ",reason=商户撤回");
             return toPurchaseDto(order);
         });
     }
@@ -574,6 +639,82 @@ public class ProcurementService {
         return toPurchaseReturnDto(ret);
     }
 
+    /**
+     * 批次2 采购退货作废：逆转退货三件事——仓库加回（总仓+货位）、
+     * 采购行/分配台账已退量回退、供应商应付加回；理由必填。
+     * 仅 COMPLETED 可作废；已付款采购单拒绝（应付侧同闸）。
+     * 与建退货共用采购单锁，行锁内重查状态防并发双作废。
+     */
+    @Transactional
+    public PurchaseReturnDto voidPurchaseReturn(Long operatorId, Long returnId, String reason) {
+        requireWarehouseWrite(operatorId);
+        if (trimToNull(reason) == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "作废理由不能为空");
+        }
+        PurchaseReturn snapshot = purchaseReturnRepository.findById(returnId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "采购退货单不存在"));
+        return runWithPurchaseOrderLock(snapshot.getPurchaseOrderId(), () -> {
+            PurchaseOrder order = purchaseOrderRepository.findByIdForUpdate(snapshot.getPurchaseOrderId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, PURCHASE_ORDER_NOT_FOUND));
+            PurchaseReturn ret = purchaseReturnRepository.findById(returnId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "采购退货单不存在"));
+            if ("VOIDED".equals(ret.getStatus())) {
+                return toPurchaseReturnDto(ret);
+            }
+            if (!"COMPLETED".equals(ret.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "仅已完成采购退货可作废（当前 " + ret.getStatus() + "）");
+            }
+            supplierPayableService.assertPurchaseOrderNotPaid(order.getPurchaseOrderId());
+            List<PurchaseOrderLine> poLines = purchaseOrderLineRepository
+                    .findByPurchaseOrderIdOrderByLineIdAsc(order.getPurchaseOrderId());
+            long restoredValueCents = 0L;
+            for (PurchaseReturnLine retLine : purchaseReturnLineRepository
+                    .findByReturnIdOrderByLineIdAsc(ret.getReturnId())) {
+                PurchaseOrderLine poLine = poLines.stream()
+                        .filter(l -> retLine.getPurchaseLineId().equals(l.getLineId()))
+                        .findFirst()
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                                "采购退货行对应的采购行不存在，禁止作废"));
+                int packQty = poLine.getPackQty() > 0 ? poLine.getPackQty() : 1;
+                int returnCases = retLine.getQuantity();
+                int returnPieces = returnCases * packQty;
+                if (poLine.getReturnedQty() < returnCases) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "采购行已退量小于本退货单数量，台账不一致，禁止作废");
+                }
+                List<PurchaseReceiveAllocation> allocations =
+                        purchaseReceiveAllocationMapper.findByPurchaseLineIdForUpdate(poLine.getLineId());
+                PurchaseReceiveAllocation allocation = allocations.stream()
+                        .filter(a -> a.getAllocationId().equals(retLine.getSourceAllocationId()))
+                        .findFirst()
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                                "采购退货来源分配不存在，禁止作废"));
+                if (allocation.getReturnedQty() < returnPieces) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "分配台账已退量小于本退货单数量，台账不一致，禁止作废");
+                }
+                warehouseService.restorePurchaseReturnStock(allocation.getWarehouseId(),
+                        allocation.getSkuId(), allocation.getBatchNo(), returnPieces,
+                        retLine.getSourceBinId(), operatorId, "PURCHASE_RETURN_VOID",
+                        String.valueOf(ret.getReturnId()));
+                allocation.setReturnedQty(allocation.getReturnedQty() - returnPieces);
+                purchaseReceiveAllocationMapper.save(allocation);
+                poLine.setReturnedQty(poLine.getReturnedQty() - returnCases);
+                purchaseOrderLineRepository.save(poLine);
+                restoredValueCents += (long) returnCases * poLine.getUnitCostCents();
+            }
+            supplierPayableService.recordReturnVoid(operatorId, order, restoredValueCents);
+            ret.setStatus("VOIDED");
+            purchaseReturnRepository.save(ret);
+            auditService.appendLog(operatorId, "PURCHASE_RETURN_VOID", "PURCHASE_RETURN",
+                    String.valueOf(ret.getReturnId()),
+                    "po=" + order.getPurchaseOrderId() + " valueCents=" + restoredValueCents
+                            + " reason=" + reason.trim());
+            return toPurchaseReturnDto(ret);
+        });
+    }
+
     private void returnPurchaseStockByAllocation(PurchaseOrder order, PurchaseOrderLine poLine,
                                                  int returnPieces, Long sourceAllocationId, Long sourceBinId,
                                                  Long operatorId, String returnId) {
@@ -652,9 +793,13 @@ public class ProcurementService {
         }
         List<PurchaseOrderLine> existing = purchaseOrderLineRepository
                 .findByPurchaseOrderIdOrderByLineIdAsc(purchaseOrderId);
-        List<PurchaseOrderLineDto> received = request.lines() != null && !request.lines().isEmpty()
-                ? request.lines()
-                : existing.stream().map(this::toPurchaseLineDto).toList();
+        // 第10轮批次3 P3：收货改显式——空明细/0 不再等于全收。全收也须逐行填实收件数，
+        // 避免误触/旧客户端空请求把整单收货入账。
+        if (request.lines() == null || request.lines().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "收货明细必填：请逐行填写实收件数（全收也须显式填满，不再以空明细代全收）");
+        }
+        List<PurchaseOrderLineDto> received = request.lines(); 
         long receivedValueCents = 0L;
         String warehouseId = resolveReceiveWarehouse(order, request);
         for (PurchaseOrderLineDto receiveLine : received) {
@@ -679,8 +824,12 @@ public class ProcurementService {
         line.setBatchNo(batchNo);
         line.setExpiryDate(expiryDate);
         line.setProductionDate(productionDate);
-        int qty = receiveLine.receivedQty() > 0 ? receiveLine.receivedQty() : line.getOrderedQty();
-        if (qty <= 0 || qty > line.getOrderedQty()) {
+        int qty = receiveLine.receivedQty();
+        if (qty <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "收货数量须显式填写实收件数（0/空不再代全收）：sku=" + line.getSkuId());
+        }
+        if (qty > line.getOrderedQty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "收货数量不合法");
         }
         if (qty <= line.getReceivedQty()) {
@@ -707,8 +856,13 @@ public class ProcurementService {
                 purchaseReceiveAllocationMapper.findByPurchaseLineIdForUpdate(line.getLineId());
         validateAllocationTotals(line, allocations);
 
-        // 成本折算：unitCostCents 为「每件成本」，除以件装数得「每支成本」（四舍五入取整）。
-        int unitCostPerPiece = Math.round((float) line.getUnitCostCents() / packQty);
+        // 成本折算（第10轮批次3）：unitCostCents 为「每件成本」。每支展示价用整数
+        // 分摊（余数不丢的口径在总成本）：本次总成本 = 件数 × 每件价精确传递，
+        // 仓库批次以 cost_remaining_cents 携带，扣减时精确分摊。旧 float 取整
+        // （100分/3支→33，1分/24支→0）会丢余数甚至记 0。
+        long totalCostCents = (long) deltaCases * line.getUnitCostCents();
+        int unitCostPerPiece = (int) com.aicabinet.trade.support.BatchCostAllocator.allocate(
+                totalCostCents, stockDeltaPieces, 1);
         
         QualityResult quality = inspectPurchaseLine(line, deltaCases);
         if (!quality.accepted()) {
@@ -733,7 +887,8 @@ public class ProcurementService {
                 unitCostPerPiece,   // 成本按支计算
                 operatorId,
                 BIZ_PURCHASE_ORDER,
-                String.valueOf(order.getPurchaseOrderId())));
+                String.valueOf(order.getPurchaseOrderId()),
+                totalCostCents));
         PurchaseReceiveAllocation allocation = new PurchaseReceiveAllocation();
         allocation.setPurchaseOrderId(order.getPurchaseOrderId());
         allocation.setPurchaseLineId(line.getLineId());
@@ -941,7 +1096,13 @@ public class ProcurementService {
                 view != null ? view.pendingForUser() : null,
                 view != null ? view.pendingAssigneeNames() : List.of(),
                 view != null ? view.selfSubmitted() : null,
-                view != null ? view.submitterId() : null
+                view != null ? view.submitterId() : null,
+                // 批次2 驳回原因回填：仅 REJECTED 单查审批实例 remark，提交人可见
+                "REJECTED".equals(order.getStatus())
+                        ? approvalWorkflowService.approvalRejectReason(
+                                BIZ_PURCHASE_ORDER, String.valueOf(order.getPurchaseOrderId()))
+                                .orElse(null)
+                        : null
         );
     }
 

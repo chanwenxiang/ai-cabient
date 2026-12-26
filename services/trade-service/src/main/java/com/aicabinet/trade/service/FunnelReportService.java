@@ -38,6 +38,14 @@ public class FunnelReportService {
         if (start.isAfter(end)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "开始日期不能晚于结束日期");
         }
+        // 第14轮：窗口无上限时可传 1900→2999 拉全表队列聚合；封顶 366 天，
+        // 且结束日不得在未来（未来队列恒 0 会稀释转化率读数）。
+        if (end.isAfter(LocalDate.now(ZONE))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "结束日期不能晚于今天");
+        }
+        if (java.time.temporal.ChronoUnit.DAYS.between(start, end) > 365) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "漏斗窗口最长 366 天");
+        }
         String dimension = switch (groupBy == null ? "day" : groupBy.trim().toLowerCase()) {
             case "day" -> "reg_day::text";
             case "device" -> "first_device_id";
@@ -56,11 +64,11 @@ public class FunnelReportService {
                 first_session AS (
                     SELECT DISTINCT ON (s.user_id) s.user_id, s.device_id AS first_device_id
                     FROM shopping_session s JOIN cohort c ON c.user_id = s.user_id
-                    ORDER BY s.user_id, s.created_at
+                    ORDER BY s.user_id, s.created_at, s.session_id
                 ),
                 paid AS (
                     SELECT o.user_id, o.created_at, o.merchant_id,
-                           ROW_NUMBER() OVER (PARTITION BY o.user_id ORDER BY o.created_at) AS rn
+                           ROW_NUMBER() OVER (PARTITION BY o.user_id ORDER BY o.created_at, o.order_id) AS rn
                     FROM cabinet_order o JOIN cohort c ON c.user_id = o.user_id
                     WHERE UPPER(o.status) IN ('PAID', 'COMPLETED', 'PARTIAL_REFUNDED', 'REFUNDED')
                 ),

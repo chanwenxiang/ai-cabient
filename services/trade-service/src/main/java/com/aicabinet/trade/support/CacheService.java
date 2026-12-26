@@ -10,6 +10,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
@@ -38,6 +40,15 @@ public class CacheService {
     private static final Object NULL_PLACEHOLDER = new Object();
     private static final String NULL_ENVELOPE_TYPE = "__null__";
     private static final long NULL_TTL_MS = 60_000L;
+    /**
+     * L1 条目上限（第12轮性能审查）：原实现只有 TTL 清理、无容量上限，key 基数由
+     * 调用方参数决定（商户/设备/日期组合），基数被刷大时条目在过期前只进不出，
+     * 堆随基数线性涨直至 OOM。超限时先清过期，再抽样淘汰约 1/8（缓存语义允许
+     * 任意淘汰，Redis L2 仍在，淘汰只损失一次 L1 命中）。
+     */
+    static final int MAX_LOCAL_ENTRIES = 10_000;
+    /** 单飞锁分片数：固定分片替代 per-key 锁表（见 loadStripes 注释）。 */
+    private static final int LOAD_STRIPES = 64;
 
     /** 本实例标识：广播消息回环到自己时跳过（本地已在 evict 里清过）。 */
     private final String instanceId = java.util.UUID.randomUUID().toString();
@@ -55,13 +66,23 @@ public class CacheService {
     private final Map<String, CacheEntry> cache = new ConcurrentHashMap<>();
     private final Map<String, Long> hitCount = new ConcurrentHashMap<>();
     private final Map<String, Long> missCount = new ConcurrentHashMap<>();
-    private final Map<String, ReentrantLock> loadLocks = new ConcurrentHashMap<>();
+    /**
+     * 单飞加载锁（固定分片）。原 per-key 锁表有两个问题：① unlock 后 remove 与
+     * 等待者竞态——等待者还握着旧锁排队，新到达线程 computeIfAbsent 建出新锁，
+     * 两把锁并行进 loader，单飞在最需要它的高并发下失效；② 锁表随 key 基数涨、
+     * 只靠 remove 回收。分片锁恒定 64 把、无移除竞态，代价是不同 key 偶发同片
+     * 串行加载（1/64 概率，且只在双双 miss 时），换取正确性与有界内存。
+     */
+    private final ReentrantLock[] loadStripes = new ReentrantLock[LOAD_STRIPES];
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
 
     public CacheService(ObjectProvider<StringRedisTemplate> redisProvider, ObjectMapper objectMapper) {
         this.redis = redisProvider.getIfAvailable();
         this.objectMapper = objectMapper;
+        for (int i = 0; i < LOAD_STRIPES; i++) {
+            loadStripes[i] = new ReentrantLock();
+        }
     }
 
     /**
@@ -77,7 +98,7 @@ public class CacheService {
         if (first.hit()) {
             return first.value();
         }
-        ReentrantLock lock = loadLocks.computeIfAbsent(cacheKey, k -> new ReentrantLock());
+        ReentrantLock lock = loadStripes[Math.floorMod(cacheKey.hashCode(), LOAD_STRIPES)];
         lock.lock();
         try {
             Lookup<T> second = lookup(prefix, cacheKey);
@@ -91,7 +112,6 @@ public class CacheService {
             return value;
         } finally {
             lock.unlock();
-            loadLocks.remove(cacheKey, lock);
         }
     }
 
@@ -129,6 +149,9 @@ public class CacheService {
 
     private void putValue(String cacheKey, Object value, long ttlMs) {
         Object store = value == null ? NULL_PLACEHOLDER : value;
+        if (!cache.containsKey(cacheKey) && cache.size() >= MAX_LOCAL_ENTRIES) {
+            trimLocal();
+        }
         cache.put(cacheKey, new CacheEntry(store, ttlMs));
         if (redis != null) {
             try {
@@ -137,6 +160,26 @@ public class CacheService {
                 log.warn("redis cache write failed: {}", e.toString());
             }
         }
+    }
+
+    /**
+     * L1 超限回收：先清过期；仍超限则按迭代序淘汰约 1/8 条目（ConcurrentHashMap
+     * 迭代序近似随机，足够摊薄；不做 LRU 记账，避免每次 get 都写共享状态）。
+     * 并发 put 下 size 是近似值，回收后短暂略超上限可接受——上限的目的是封顶
+     * 数量级，不是精确配额。
+     */
+    private void trimLocal() {
+        purgeExpired();
+        int excess = cache.size() - MAX_LOCAL_ENTRIES + MAX_LOCAL_ENTRIES / 8;
+        if (excess <= 0) {
+            return;
+        }
+        var it = cache.keySet().iterator();
+        while (excess-- > 0 && it.hasNext()) {
+            it.next();
+            it.remove();
+        }
+        log.warn("cache L1 trimmed to {} entries (cap {})", cache.size(), MAX_LOCAL_ENTRIES);
     }
 
     private static long jitterTtl(long ttlMs) {
@@ -166,7 +209,7 @@ public class CacheService {
         long evicted = before - cache.size();
         if (redis != null) {
             try (var cursor = redis.scan(ScanOptions.scanOptions().match(KEY_PREFIX + prefix + ":*").count(200).build())) {
-                cursor.forEachRemaining(redis::delete);
+                deleteScanned(cursor);
             } catch (Exception e) {
                 log.warn("redis cache evict failed: {}", e.toString());
             }
@@ -184,13 +227,32 @@ public class CacheService {
         cache.clear();
         if (redis != null) {
             try (var cursor = redis.scan(ScanOptions.scanOptions().match(KEY_PREFIX + "*").count(200).build())) {
-                cursor.forEachRemaining(redis::delete);
+                deleteScanned(cursor);
             } catch (Exception e) {
                 log.warn("redis cache evictAll failed: {}", e.toString());
             }
             publishEvict(EVICT_ALL_PREFIX);
         }
         log.info("cache fully evicted");
+    }
+
+    /**
+     * 批量删 SCAN 命中的键：原逐键 delete 是每键一次往返，evict 大前缀时
+     * RTT 串行叠加且长时间占着调用线程（多在写路径的事务后回调里）。
+     * 按 500 攒批走多键 DEL，往返数降两个数量级。
+     */
+    private void deleteScanned(org.springframework.data.redis.core.Cursor<String> cursor) {
+        List<String> batch = new ArrayList<>(500);
+        cursor.forEachRemaining(key -> {
+            batch.add(key);
+            if (batch.size() >= 500) {
+                redis.delete(batch);
+                batch.clear();
+            }
+        });
+        if (!batch.isEmpty()) {
+            redis.delete(batch);
+        }
     }
 
     /** 只清本进程 L1（广播接收方走这里；Redis 键由发起方删除，接收方不重复删）。 */
@@ -241,7 +303,8 @@ public class CacheService {
     }
 
     private static boolean isNullEnvelope(String raw) {
-        return raw != null && raw.contains("\"" + NULL_ENVELOPE_TYPE + "\"");
+        // 只认信封头：原 contains 判定会把值里恰好含 __null__ 字样的正常缓存误判为空。
+        return raw != null && raw.startsWith("{\"type\":\"" + NULL_ENVELOPE_TYPE + "\"");
     }
 
     private Object deserialize(String raw) throws JsonProcessingException, ClassNotFoundException {

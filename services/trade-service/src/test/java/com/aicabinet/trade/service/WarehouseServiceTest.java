@@ -218,6 +218,96 @@ class WarehouseServiceTest {
         assertEquals("RECEIVED", outbound.getHandoverStatus());
     }
 
+    // ── 第10轮批次2：拣货/发运/收货终态守卫 ──
+
+    @Test
+    void markPicked_cancelledLineIsNotRevived() {
+        WarehouseOutbound outbound = outbound(11L, "DRAFT");
+        WarehouseOutboundLine cancelled = outboundLine(11L, 1, 1L, "CANCELLED");
+        cancelled.setDeviceId("DEV-A");
+        WarehouseOutboundLine pending = outboundLine(11L, 2, 1L, "PENDING");
+        pending.setDeviceId("DEV-A");
+        when(outboundRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(outbound));
+        when(outboundRepository.findById(11L)).thenReturn(Optional.of(outbound));
+        when(outboundLineRepository.findByOutboundIdOrderByLineIdAsc(11L))
+                .thenReturn(List.of(cancelled, pending));
+
+        warehouseService.markPicked(11L);
+
+        assertEquals("CANCELLED", cancelled.getHandoverStatus());
+        assertFalse(cancelled.isPicked());
+        assertEquals("READY", pending.getHandoverStatus());
+        assertTrue(pending.isPicked());
+        assertEquals("PICKED", outbound.getStatus());
+    }
+
+    @Test
+    void markPicked_allLinesCancelled_conflicts() {
+        WarehouseOutbound outbound = outbound(12L, "DRAFT");
+        WarehouseOutboundLine cancelled = outboundLine(12L, 1, 1L, "CANCELLED");
+        when(outboundRepository.findByIdForUpdate(12L)).thenReturn(Optional.of(outbound));
+        when(outboundLineRepository.findByOutboundIdOrderByLineIdAsc(12L))
+                .thenReturn(List.of(cancelled));
+
+        assertThrows(ResponseStatusException.class, () -> warehouseService.markPicked(12L));
+        assertEquals("CANCELLED", cancelled.getHandoverStatus());
+    }
+
+    @Test
+    void shipOutbound_receivedLine_conflictsWithoutDeducting() {
+        WarehouseOutbound outbound = outbound(13L, "PICKED");
+        WarehouseOutboundLine received = outboundLine(13L, 1, 1L, "RECEIVED");
+        received.setPicked(true);
+        when(outboundRepository.findByIdForUpdate(13L)).thenReturn(Optional.of(outbound));
+        when(outboundLineRepository.findByOutboundIdOrderByLineIdAsc(13L))
+                .thenReturn(List.of(received));
+
+        assertThrows(ResponseStatusException.class, () -> warehouseService.shipOutbound(1L, 13L));
+        assertEquals("RECEIVED", received.getHandoverStatus());
+        verify(movementRepository, never()).save(any());
+    }
+
+    @Test
+    void handoverReceipt_receivedNotDowngraded_cancelledNotRevived_partialMonotonic() {
+        WarehouseOutbound outbound = outbound(14L, "SHIPPED");
+        outbound.setHandoverStatus("IN_TRANSIT");
+        WarehouseOutboundLine received = outboundLine(14L, 5, 1L, "RECEIVED");
+        received.setDeviceId("DEV-A");
+        WarehouseOutboundLine cancelled = outboundLine(14L, 5, 1L, "CANCELLED");
+        cancelled.setDeviceId("DEV-A");
+        WarehouseOutboundLine partial = outboundLine(14L, 5, 1L, "PARTIAL");
+        partial.setDeviceId("DEV-A");
+        partial.setRemainderQty(2);
+        when(outboundRepository.findByIdForUpdate(14L)).thenReturn(Optional.of(outbound));
+        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(14L, "DEV-A"))
+                .thenReturn(List.of(received, cancelled, partial));
+        when(outboundLineRepository.findByOutboundIdOrderByLineIdAsc(14L))
+                .thenReturn(List.of(received, cancelled, partial));
+
+        // 迟到小量签收（1 件）：RECEIVED 不打回、PARTIAL 实收不从 3 改小、CANCELLED 不复活
+        warehouseService.markDeviceHandoverReceived(14L, "DEV-A", Map.of("SKU-1", 1));
+
+        assertEquals("RECEIVED", received.getHandoverStatus());
+        assertEquals(0, received.getRemainderQty());
+        assertEquals("CANCELLED", cancelled.getHandoverStatus());
+        assertEquals("PARTIAL", partial.getHandoverStatus());
+        assertEquals(2, partial.getRemainderQty());
+        assertEquals("PARTIAL", outbound.getHandoverStatus());
+    }
+
+    @Test
+    void handoverReceipt_cancelledOutbound_ignored() {
+        WarehouseOutbound outbound = outbound(15L, "CANCELLED");
+        outbound.setHandoverStatus("CANCELLED");
+        when(outboundRepository.findByIdForUpdate(15L)).thenReturn(Optional.of(outbound));
+
+        warehouseService.markDeviceHandoverReceivedFull(15L, "DEV-A");
+
+        assertEquals("CANCELLED", outbound.getHandoverStatus());
+        verify(outboundLineRepository, never()).save(any());
+        verify(outboundRepository, never()).save(any());
+    }
+
     @Test
     void upsertWarehouse_locksRowBeforeReadingManagers() {
         Warehouse existing = new Warehouse();

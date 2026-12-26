@@ -352,7 +352,7 @@ public class WarehouseStocktakeService {
             }
         }
         if (!toAdjust.isEmpty()) {
-            Long diffAmountCents = stocktakeDiffAmountCents(lines);
+            Long diffAmountCents = stocktakeDiffAmountCents(st.getWarehouseId(), lines);
             Long submitterId = st.getCompletedBy() != null ? st.getCompletedBy() : operatorId;
             String title = "仓库盘点差异审批 " + st.getStocktakeNo() + "（仓库 "
                     + st.getWarehouseId() + "，差异 "
@@ -372,14 +372,16 @@ public class WarehouseStocktakeService {
             }
         }
         // 方向/货位已在发起审批前预校验（V312：校验失败不得先改库存），此处直接过账。
-        // diffQty 是建单快照，adjustStocktake 内部按过账时刻账面重算 delta。
+        // 第10轮批次1：审批金额按建单快照 diffQty 计，过账必须校验货位当前量仍等于
+        // 快照 bookQty（expectedBookQty），不等整笔 409 重走盘点/审批——否则审批后
+        // 入库放大实际差异可绕过已批准金额。校验在 adjustStocktake 内与扣加同临界区。
         for (WarehouseStocktakeLine line : toAdjust) {
             warehouseService.adjustStocktake(new WarehouseService.StocktakeAdjustCommand(
                     st.getWarehouseId(),
                     new WarehouseService.LotSpec(line.getSkuId(), line.getBatchNo(),
                             line.getProductionDate(), line.getExpiryDate()),
                     line.getCountedQty(), line.getBinId(), operatorId, st.getStocktakeId(),
-                    line.getDiffReason()));
+                    line.getDiffReason(), line.getBookQty()));
             line.setStatus(ADJUSTED);
             line.setAdjustedAt(Instant.now());
             lineRepository.save(line);
@@ -401,38 +403,23 @@ public class WarehouseStocktakeService {
     }
 
     /**
-     * 整单未过账差异总成本（分）：Σ|diffQty|×单位成本（无采购成本以售价估算兜底，
-     * 同盘亏口径防零成本绕审批）。任一差异行 SKU 缺失 ⇒ 返回 null（金额未知，
-     * 引擎按最严走经理审批，绝不小额自过）。
+     * 整单未过账差异总成本（分）：逐行批次实际成本优先（仓库批次剩余/入库总成本
+     * 精确分摊，目录采购价估算兜底），禁止回退售价。任一行成本未知 ⇒ 返回 null
+     * （金额未知，引擎按最严走经理审批，绝不小额自过）。
      */
-    private Long stocktakeDiffAmountCents(List<WarehouseStocktakeLine> lines) {
+    private Long stocktakeDiffAmountCents(String warehouseId, List<WarehouseStocktakeLine> lines) {
         long total = 0L;
-        // 批量预取 SKU 快照（原循环内 computeIfAbsent 逐条 findById = N+1；铁律 88②）
-        java.util.List<String> skuIds = lines.stream()
-                .filter(l -> l.getCountedQty() != null && l.getDiffQty() != 0
-                        && !ADJUSTED.equals(l.getStatus()))
-                .map(WarehouseStocktakeLine::getSkuId)
-                .filter(java.util.Objects::nonNull)
-                .distinct()
-                .toList();
-        java.util.Map<String, SkuCatalog> skuById = skuIds.isEmpty()
-                ? java.util.Map.of()
-                : skuCatalogRepository.selectBatchIds(skuIds).stream()
-                        .collect(java.util.stream.Collectors.toMap(
-                                SkuCatalog::getSkuId, s -> s, (a, b) -> a));
         for (WarehouseStocktakeLine line : lines) {
             if (line.getCountedQty() == null || line.getDiffQty() == 0
                     || ADJUSTED.equals(line.getStatus())) {
                 continue;
             }
-            SkuCatalog sku = skuById.get(line.getSkuId());
-            if (sku == null) {
+            Long lineCost = warehouseService.resolveBatchCostCents(
+                    warehouseId, line.getSkuId(), line.getBatchNo(), Math.abs(line.getDiffQty()));
+            if (lineCost == null) {
                 return null;
             }
-            Integer unitCost = sku.unitCostPerPieceCents();
-            int effectiveUnitCostCents = unitCost != null
-                    ? unitCost : Math.max(0, sku.getPriceCents());
-            total += (long) effectiveUnitCostCents * Math.abs(line.getDiffQty());
+            total += lineCost;
         }
         return total;
     }

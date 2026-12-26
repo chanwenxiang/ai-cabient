@@ -45,6 +45,14 @@ public class PointsRedeemService {
         this.userCouponRepository = userCouponRepository;
     }
 
+    /** 自代理：兑换锁在事务外取放，事务边界在锁内（第10轮批次1防并发双扣）。 */
+    private PointsRedeemService self;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSelf(@org.springframework.context.annotation.Lazy PointsRedeemService self) {
+        this.self = self;
+    }
+
     /** V618（C12）：积分批次账（可选 setter 注入同上）。 */
     private PointsLotService pointsLotService;
 
@@ -137,7 +145,29 @@ public class PointsRedeemService {
 
     @Transactional(readOnly = true)
     public List<PointsRedeemItemDto> redeemItems() {
-        return redeemItemRepository.findActiveOrdered().stream().map(this::toDto).toList();
+        // 批次1假状态修复：兑换项 ACTIVE 但券模板已停用/被删时，用户端仍展示可兑、
+        // 点兑换才失败。用户端只展示券模板仍 ACTIVE 的项（运营 adminList 仍全量可见）。
+        // 一次 selectBatchIds 批量取定义，避免逐项 findById 的 N+1。
+        List<PointsRedeemItem> items = redeemItemRepository.findActiveOrdered();
+        java.util.Set<Long> defIds = items.stream()
+                .map(PointsRedeemItem::getCouponDefId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        if (defIds.isEmpty()) {
+            return List.of();
+        }
+        java.util.Map<Long, CouponDefinition> defs = couponDefinitionRepository.selectBatchIds(defIds)
+                .stream()
+                .collect(java.util.stream.Collectors.toMap(CouponDefinition::getCouponDefId, d -> d,
+                        (a, b) -> a));
+        return items.stream()
+                .filter(item -> {
+                    CouponDefinition def = defs.get(item.getCouponDefId());
+                    return def != null
+                            && CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(def.getStatus());
+                })
+                .map(item -> toDto(item, defs.get(item.getCouponDefId())))
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -145,8 +175,7 @@ public class PointsRedeemService {
         return redeemItemRepository.findAllOrdered().stream().map(this::toDto).toList();
     }
 
-    /** 老签名（不带幂等键）：行为与接入前逐字节一致。 */
-    @Transactional
+    /** 老签名（不带幂等键）。 */
     public CouponDto redeem(Long userId, Long itemId) {
         return redeem(userId, itemId, null);
     }
@@ -165,7 +194,6 @@ public class PointsRedeemService {
      * 幂等键与发券、扣积分在同一事务里（发券事务加入本事务），要么一起提交要么一起回滚，
      * 所以「券已发出」与「积分已扣」永远同时成立，不会出现只记幂等不扣分的情况。
      */
-    @Transactional
     public CouponDto redeem(Long userId, Long itemId, String idempotencyKey) {
         if (userId == null || userId <= 0) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "请先登录");
@@ -183,94 +211,113 @@ public class PointsRedeemService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "idempotencyKey 过长");
             }
         }
+        // 第10轮批次1并发双扣：锁必须在事务外取放。此前锁在 @Transactional 体内
+        // finally 释放，解锁早于提交，同键并发第二笔预检读不到未提交的券、行锁后
+        // 又不复检 ⇒ 双扣积分+双占库存只发一券。现在事务在锁内完整提交后才解锁，
+        // 且事务内行锁后复检 sourceRef（见 redeemInTransaction）。
         if (!distributedLockService.tryLock(MemberService.memberUserLockKey(userId), 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "会员处理中，请稍后重试");
         }
         String lockKey = "redeem:item:" + itemId + ":user:" + userId;
         if (!distributedLockService.tryLock(lockKey, 30, 3)) {
-            distributedLockService.unlock(MemberService.memberUserLockKey(userId));
+            distributedLockService.unlockImmediately(MemberService.memberUserLockKey(userId));
             throw new ResponseStatusException(HttpStatus.CONFLICT, "兑换繁忙，请稍后重试");
         }
         try {
-            // 🔴 幂等预检必须在**任何副作用之前**（建档 / 行锁 / 占库存 / 扣积分 / 发券）：
-            // 同一意图已兑过 ⇒ 直接返回那张券。
-            if (sourceRef != null) {
-                Optional<CouponDto> existing = couponService.findIssuedBySourceRef(userId, sourceRef);
-                if (existing.isPresent()) {
-                    return existing.get();
-                }
+            // 走 self 代理确保事务在锁内开启；单测无代理时回落 this（静态归因解析器只认字段接收者）
+            if (self != null) {
+                return self.redeemInTransaction(userId, itemId, sourceRef);
             }
-            if (memberService.getMemberByUserId(userId).isEmpty()) {
-                memberService.createMember(userId);
-            }
-            Member member = memberRepository.findByUserIdForUpdate(userId)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "会员不存在"));
-            PointsRedeemItem item = redeemItemRepository.findById(itemId)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "兑换商品不存在"));
-            if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(item.getStatus())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "该兑换已下架");
-            }
-            int cost = item.getPointsCost() == null ? 0 : item.getPointsCost();
-            if (nz(member.getAvailablePoints()) < cost) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "积分不足");
-            }
-            // V607 per-user 限兑：历史累计（含已过期退分，防循环刷券）；NULL/0=不限。
-            // 在占库存/扣分之前判，幂等重放已提前返回；同用户并发由 memberUserLock 串行。
-            int perUserLimit = item.getPerUserLimit() == null ? 0 : item.getPerUserLimit();
-            if (perUserLimit > 0 && pointsLogRepository
-                    .countRedeemsByMemberAndItem(member.getMemberId(), itemId) >= perUserLimit) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "该兑换每人限兑 " + perUserLimit + " 次，您已达上限");
-            }
-            if (redeemItemRepository.tryClaimStock(itemId) <= 0) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "该兑换已兑完");
-            }
-
-            CouponDto coupon = sourceRef == null
-                    ? couponService.issueToUser(userId, item.getCouponDefId())
-                    : couponService.issueToUser(null, userId, item.getCouponDefId(), sourceRef);
-
-            member.setAvailablePoints(nz(member.getAvailablePoints()) - cost);
-            if (userCouponRepository != null && coupon.couponId() != null && cost > 0) {
-                userCouponRepository.writePointsCostIfAbsent(coupon.couponId(), cost);
-            }
-            member.setUsedPoints(nz(member.getUsedPoints()) + cost);
-            member.setUpdatedAt(Instant.now());
-            memberRepository.save(member);
-            // V618（C12）：兑换消费按到期 FIFO 扣批次剩余，最早到期的积分先花掉
-            // V621：同时落批次溯源行——退分按原到期日恢复、原单退款溯源冻结未用券
-            if (pointsLotService != null && cost > 0) {
-                java.util.List<PointsLotService.LotAllocation> allocations =
-                        pointsLotService.consumeFifoAllocations(member.getMemberId(), cost);
-                if (allocationRepository != null && coupon.couponId() != null) {
-                    for (PointsLotService.LotAllocation a : allocations) {
-                        com.aicabinet.trade.domain.PointsRedeemLotAllocation row =
-                                new com.aicabinet.trade.domain.PointsRedeemLotAllocation();
-                        row.setCouponId(coupon.couponId());
-                        row.setMemberId(member.getMemberId());
-                        row.setLotId(a.lotId());
-                        row.setPoints(a.points());
-                        row.setLotExpireAt(a.expireAt());
-                        row.setLotSourceRef(a.sourceRef());
-                        allocationRepository.save(row);
-                    }
-                }
-            }
-
-            MemberPointsLog log = new MemberPointsLog();
-            log.setMemberId(member.getMemberId());
-            log.setPoints(-cost);
-            log.setPointsType("USE");
-            log.setSourceType("REDEEM");
-            log.setSourceId(coupon.couponId() == null ? "REDEEM-" + itemId : "REDEEM-" + itemId + ":" + coupon.couponId());
-            log.setDescription("兑换" + item.getTitle());
-            log.setExpireAt(Instant.now().plus(365, ChronoUnit.DAYS));
-            pointsLogRepository.save(log);
-            return coupon;
+            return redeemInTransaction(userId, itemId, sourceRef);
         } finally {
-            distributedLockService.unlock(lockKey);
-            distributedLockService.unlock(MemberService.memberUserLockKey(userId));
+            distributedLockService.unlockImmediately(lockKey);
+            distributedLockService.unlockImmediately(MemberService.memberUserLockKey(userId));
         }
+    }
+
+    /** 兑换事务体（锁内执行）：幂等预检 + 会员行锁后复检 + 占库存/发券/扣分同事务。 */
+    @Transactional
+    public CouponDto redeemInTransaction(Long userId, Long itemId, String sourceRef) {
+        if (sourceRef != null) {
+            Optional<CouponDto> existing = couponService.findIssuedBySourceRef(userId, sourceRef);
+            if (existing.isPresent()) {
+                return existing.get();
+            }
+        }
+        if (memberService.getMemberByUserId(userId).isEmpty()) {
+            memberService.createMember(userId);
+        }
+        Member member = memberRepository.findByUserIdForUpdate(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "会员不存在"));
+        // 行锁后复检：并发同键第一笔提交后第二笔才拿到行锁，此时已能读到已发券，
+        // 直接返回不再扣分/占库存（防双扣双占的第二道闸）。
+        if (sourceRef != null) {
+            Optional<CouponDto> existing = couponService.findIssuedBySourceRef(userId, sourceRef);
+            if (existing.isPresent()) {
+                return existing.get();
+            }
+        }
+        PointsRedeemItem item = redeemItemRepository.findById(itemId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "兑换商品不存在"));
+        if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(item.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该兑换已下架");
+        }
+        int cost = item.getPointsCost() == null ? 0 : item.getPointsCost();
+        if (cost < 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "兑换积分配置异常");
+        }
+        if (nz(member.getAvailablePoints()) < cost) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "积分不足");
+        }
+        int perUserLimit = item.getPerUserLimit() == null ? 0 : item.getPerUserLimit();
+        if (perUserLimit > 0 && pointsLogRepository
+                .countRedeemsByMemberAndItem(member.getMemberId(), itemId) >= perUserLimit) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该兑换每人限兑 " + perUserLimit + " 次，您已达上限");
+        }
+        if (redeemItemRepository.tryClaimStock(itemId) <= 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该兑换已兑完");
+        }
+        CouponDto coupon = sourceRef == null
+                ? couponService.issueToUser(userId, item.getCouponDefId())
+                : couponService.issueToUser(null, userId, item.getCouponDefId(), sourceRef);
+        member.setAvailablePoints(nz(member.getAvailablePoints()) - cost);
+        if (userCouponRepository != null && coupon.couponId() != null && cost > 0) {
+            userCouponRepository.writePointsCostIfAbsent(coupon.couponId(), cost);
+        }
+        member.setUsedPoints(nz(member.getUsedPoints()) + cost);
+        member.setUpdatedAt(Instant.now());
+        memberRepository.save(member);
+        // V618（C12）：兑换消费按到期 FIFO 扣批次剩余，最早到期的积分先花掉
+        // V621：同时落批次溯源行——退分按原到期日恢复、原单退款溯源冻结未用券
+        if (pointsLotService != null && cost > 0) {
+            java.util.List<PointsLotService.LotAllocation> allocations =
+                    pointsLotService.consumeFifoAllocations(member.getMemberId(), cost);
+            if (allocationRepository != null && coupon.couponId() != null) {
+                for (PointsLotService.LotAllocation a : allocations) {
+                    com.aicabinet.trade.domain.PointsRedeemLotAllocation row =
+                            new com.aicabinet.trade.domain.PointsRedeemLotAllocation();
+                    row.setCouponId(coupon.couponId());
+                    row.setMemberId(member.getMemberId());
+                    row.setLotId(a.lotId());
+                    row.setPoints(a.points());
+                    row.setLotExpireAt(a.expireAt());
+                    row.setLotSourceRef(a.sourceRef());
+                    allocationRepository.save(row);
+                }
+            }
+        }
+        MemberPointsLog log = new MemberPointsLog();
+        log.setMemberId(member.getMemberId());
+        log.setPoints(-cost);
+        log.setPointsType("USE");
+        log.setSourceType("REDEEM");
+        log.setSourceId(coupon.couponId() == null ? "REDEEM-" + itemId
+                : "REDEEM-" + itemId + ":" + coupon.couponId());
+        log.setDescription("兑换" + item.getTitle());
+        log.setExpireAt(Instant.now().plus(365, ChronoUnit.DAYS));
+        pointsLogRepository.save(log);
+        return coupon;
     }
 
     /**
@@ -362,9 +409,13 @@ public class PointsRedeemService {
 
     @Transactional
     public PointsRedeemItemDto adminSetStatus(Long operatorId, Long itemId, String status) {
+        if (status == null || status.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status 只能是 ACTIVE/INACTIVE");
+        }
         PointsRedeemItem item = redeemItemRepository.findById(itemId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "兑换项不存在"));
-        item.setStatus(CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(status) ? CabinetConstants.PROMOTION_STATUS_ACTIVE : "INACTIVE");
+        // 批次1假状态修复：未知状态词此前静默落 INACTIVE 并报成功，运营以为已上架。
+        item.setStatus(requireRedeemStatus(status));
         item.setUpdatedAt(Instant.now());
         PointsRedeemItem saved = redeemItemRepository.save(item);
         auditService.appendLog(operatorId, "POINTS_REDEEM_STATUS", "POINTS_REDEEM_ITEM",
@@ -373,16 +424,19 @@ public class PointsRedeemService {
     }
 
     private PointsRedeemItemDto toDto(PointsRedeemItem item) {
+        CouponDefinition d = item.getCouponDefId() == null
+                ? null
+                : couponDefinitionRepository.findById(item.getCouponDefId()).orElse(null);
+        return toDto(item, d);
+    }
+
+    private PointsRedeemItemDto toDto(PointsRedeemItem item, CouponDefinition d) {
         String couponName = null;
         Integer denomination = null;
         Integer minSpend = null;
         Integer validityDays = null;
         String deviceScope = null;
-        Optional<CouponDefinition> def = item.getCouponDefId() == null
-                ? Optional.empty()
-                : couponDefinitionRepository.findById(item.getCouponDefId());
-        if (def.isPresent()) {
-            CouponDefinition d = def.get();
+        if (d != null) {
             couponName = d.getCouponName();
             denomination = d.getDenominationCents();
             minSpend = d.getMinSpendCents();

@@ -83,6 +83,15 @@ public class OpsDeviceRentalController {
                 body == null ? null : str(body.get("remark"))));
     }
 
+    @RequiresPermissions("ops:rental:manage")
+    @PostMapping("/deposits/{depositId}/void")
+    public ApiResponse<DeviceRentalDeposit> voidDeposit(@PathVariable long depositId,
+                                                        @RequestBody(required = false) Map<String, Object> body,
+                                                        HttpServletRequest request) {
+        return ApiResponse.ok(rentalService.voidDeposit(operatorId(request), depositId,
+                body == null ? null : str(body.get("reason"))));
+    }
+
     // ── 月租账单 ──────────────────────────────────────────────────────────
 
     @RequiresPermissions("ops:fund:list")

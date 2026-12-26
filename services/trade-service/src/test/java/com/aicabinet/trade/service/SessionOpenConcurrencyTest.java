@@ -79,7 +79,7 @@ class SessionOpenConcurrencyTest {
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
         assertEquals("设备开门处理中，请稍后重试", ex.getReason());
-        verify(distributedLockService).unlock(SessionService.userOpenLockKey(1L));
+        verify(distributedLockService).unlockAfterTransaction(eq(SessionService.userOpenLockKey(1L)), org.mockito.ArgumentMatchers.any());
         verify(sessionOpenService, never()).persistConsumerOpeningSession(any(), any());
     }
 
@@ -99,8 +99,8 @@ class SessionOpenConcurrencyTest {
         InOrder order = inOrder(distributedLockService);
         order.verify(distributedLockService).tryLock(SessionService.userOpenLockKey(1L), 60L, 5L);
         order.verify(distributedLockService).tryLock(SessionService.sessionOpenLockKey("CAB-001"), 60L, 5L);
-        order.verify(distributedLockService).unlock(SessionService.sessionOpenLockKey("CAB-001"));
-        order.verify(distributedLockService).unlock(SessionService.userOpenLockKey(1L));
+        order.verify(distributedLockService).unlockAfterTransaction(eq(SessionService.sessionOpenLockKey("CAB-001")), org.mockito.ArgumentMatchers.any());
+        order.verify(distributedLockService).unlockAfterTransaction(eq(SessionService.userOpenLockKey(1L)), org.mockito.ArgumentMatchers.any());
         verify(deviceClient).requestOpenDoor("S-1", "CAB-001", 1L, false);
     }
 

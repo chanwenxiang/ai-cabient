@@ -494,18 +494,18 @@ class SettlementComboMatrixE2ETest extends AbstractContainerE2ETest {
         // 用批次和覆盖回旧值）。实测红线：combo=0-0-0 加购 2 件 SKU-MILK-001 报 409「库存不足 当前=1」。
         // 修法：有批次时走 restoreToBatch 补足（它内部正确维护批次 + syncAggregateInventory 汇总），
         // 无批次仍走汇总表直写（保持非 lot 模式的轻量）。
-        if (inventoryLotService.hasLotForSku(deviceId, skuId)) {
-            int have = inventoryLotService.sellableQuantity(deviceId, skuId);
-            if (have < qty) {
-                inventoryLotService.restoreToBatch(deviceId, skuId,
-                        "TEST-R17-" + System.currentTimeMillis(), qty - have, "TEST", "e2e-ensureStock");
-            }
-            return;
+        // 第10轮批次1后 restoreToBatch 新建批次入 BLOCKED（不可售），测试补可售库存须走 addRestock。
+        int have = inventoryLotService.sellableQuantity(deviceId, skuId);
+        if (have < qty) {
+            inventoryLotService.addRestock(deviceId, skuId,
+                    new InventoryLotService.RestockCommand(
+                            "TEST-R17-" + System.currentTimeMillis(),
+                            java.time.LocalDate.now(),
+                            java.time.LocalDate.now().plusDays(60),
+                            qty - have, new InventoryLotService.LotMovementRef("TEST", "e2e-ensureStock", null)));
         }
-        jdbc.update("INSERT INTO device_sku_inventory (device_id, sku_id, quantity, capacity) "
-                        + "VALUES (?,?,?,?) ON CONFLICT (device_id, sku_id) "
-                        + "DO UPDATE SET quantity = EXCLUDED.quantity",
-                deviceId, skuId, qty, Math.max(qty, 50));
+        jdbc.update("UPDATE device_sku_inventory SET capacity = GREATEST(capacity, ?) "
+                + "WHERE device_id = ? AND sku_id = ?", Math.max(qty, 50), deviceId, skuId);
     }
 
     /** 补扣链专用：只改 balance 不动 frozen——开门冻结须保留，结算 capture 扣的正是它。 */

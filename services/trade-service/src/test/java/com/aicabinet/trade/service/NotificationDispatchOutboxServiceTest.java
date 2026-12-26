@@ -65,7 +65,7 @@ class NotificationDispatchOutboxServiceTest {
     void dispatchDue_success_marksSent() throws Exception {
         NotificationDispatchOutbox row = row();
         row.setRetryCount(3);
-        when(outboxRepository.findDue(anyInt())).thenReturn(List.of(row));
+        when(outboxRepository.claimDue(eq(1), anyLong())).thenReturn(List.of(row), List.of());
         when(outboxRepository.findById(row.getId())).thenReturn(row);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(0L))).thenReturn(true);
         when(externalDispatcher.dispatchSuccessful(any())).thenReturn(true);
@@ -75,13 +75,13 @@ class NotificationDispatchOutboxServiceTest {
 
         assertEquals(1, sent);
         verify(outboxRepository).markSent(row.getId(), "PENDING", 3);
-        verify(outboxRepository, never()).markFailed(anyLong(), any(), anyString());
+        verify(outboxRepository, never()).markFailedCas(anyLong(), anyString(), anyInt(), any(), anyString());
     }
 
     @Test
     void dispatchDue_failure_marksFailedWithBackoff() throws Exception {
         NotificationDispatchOutbox row = row();
-        when(outboxRepository.findDue(anyInt())).thenReturn(List.of(row));
+        when(outboxRepository.claimDue(eq(1), anyLong())).thenReturn(List.of(row), List.of());
         when(outboxRepository.findById(row.getId())).thenReturn(row);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(0L))).thenReturn(true);
         when(externalDispatcher.dispatchSuccessful(any())).thenReturn(false);
@@ -89,7 +89,7 @@ class NotificationDispatchOutboxServiceTest {
         int sent = service.dispatchDue();
 
         assertEquals(0, sent);
-        verify(outboxRepository).markFailed(eq(row.getId()), any(Instant.class), eq("外部渠道发送失败"));
+        verify(outboxRepository).markFailedCas(eq(row.getId()), eq("PENDING"), eq(0), any(Instant.class), eq("外部渠道发送失败"));
         verify(outboxRepository, never()).markSent(anyLong(), anyString(), anyInt());
     }
 
@@ -98,15 +98,15 @@ class NotificationDispatchOutboxServiceTest {
         // WA-022：第 9 次失败（retryCount=8，+1=9 < 10）仍走退避重试，不进 DEAD。
         NotificationDispatchOutbox row = row();
         row.setRetryCount(8);
-        when(outboxRepository.findDue(anyInt())).thenReturn(List.of(row));
+        when(outboxRepository.claimDue(eq(1), anyLong())).thenReturn(List.of(row), List.of());
         when(outboxRepository.findById(row.getId())).thenReturn(row);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(0L))).thenReturn(true);
         when(externalDispatcher.dispatchSuccessful(any())).thenReturn(false);
 
         service.dispatchDue();
 
-        verify(outboxRepository).markFailed(eq(row.getId()), any(Instant.class), eq("外部渠道发送失败"));
-        verify(outboxRepository, never()).markDead(anyLong(), anyString());
+        verify(outboxRepository).markFailedCas(eq(row.getId()), eq("PENDING"), eq(8), any(Instant.class), eq("外部渠道发送失败"));
+        verify(outboxRepository, never()).markDeadCas(anyLong(), anyString(), anyInt(), anyString());
     }
 
     @Test
@@ -114,21 +114,21 @@ class NotificationDispatchOutboxServiceTest {
         // WA-022：第 10 次失败（retryCount=9，+1=10 >= MAX_RETRY）转 DEAD 终态，不再安排重试。
         NotificationDispatchOutbox row = row();
         row.setRetryCount(9);
-        when(outboxRepository.findDue(anyInt())).thenReturn(List.of(row));
+        when(outboxRepository.claimDue(eq(1), anyLong())).thenReturn(List.of(row), List.of());
         when(outboxRepository.findById(row.getId())).thenReturn(row);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(0L))).thenReturn(true);
         when(externalDispatcher.dispatchSuccessful(any())).thenReturn(false);
 
         service.dispatchDue();
 
-        verify(outboxRepository).markDead(eq(row.getId()), eq("外部渠道发送失败"));
-        verify(outboxRepository, never()).markFailed(anyLong(), any(), anyString());
+        verify(outboxRepository).markDeadCas(eq(row.getId()), eq("PENDING"), eq(9), eq("外部渠道发送失败"));
+        verify(outboxRepository, never()).markFailedCas(anyLong(), anyString(), anyInt(), any(), anyString());
     }
 
     @Test
     void dispatchDue_lockBusy_skipsWithoutSending() throws Exception {
         NotificationDispatchOutbox row = row();
-        when(outboxRepository.findDue(anyInt())).thenReturn(List.of(row));
+        when(outboxRepository.claimDue(eq(1), anyLong())).thenReturn(List.of(row), List.of());
         when(outboxRepository.findById(row.getId())).thenReturn(row);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(0L))).thenReturn(false);
 
@@ -142,7 +142,7 @@ class NotificationDispatchOutboxServiceTest {
     @Test
     void dispatchDue_dltRequeueBeforeMarkSent_doesNotOverwriteFailure() throws Exception {
         NotificationDispatchOutbox row = row();
-        when(outboxRepository.findDue(anyInt())).thenReturn(List.of(row));
+        when(outboxRepository.claimDue(eq(1), anyLong())).thenReturn(List.of(row), List.of());
         when(outboxRepository.findById(row.getId())).thenReturn(row);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(0L))).thenReturn(true);
         when(externalDispatcher.dispatchSuccessful(any())).thenReturn(true);
@@ -151,7 +151,7 @@ class NotificationDispatchOutboxServiceTest {
         int sent = service.dispatchDue();
 
         assertEquals(0, sent);
-        verify(outboxRepository, never()).markFailed(anyLong(), any(), anyString());
+        verify(outboxRepository, never()).markFailedCas(anyLong(), anyString(), anyInt(), any(), anyString());
     }
 
     @Test
@@ -193,6 +193,21 @@ class NotificationDispatchOutboxServiceTest {
 
         verify(externalDispatcher, never()).dispatchSuccessful(any());
         verify(outboxRepository, never()).markSent(anyLong(), anyString(), anyInt());
+    }
+
+    @Test
+    void dispatchByKey_deadRow_neverAutoReplays() throws Exception {
+        // 第10轮批次2：DEAD 终态吸收，手动 dispatch 也不得重放死信
+        NotificationDispatchOutbox row = row();
+        row.setStatus("DEAD");
+        when(outboxRepository.findByKey(row.getIdempotencyKey())).thenReturn(row);
+        when(outboxRepository.findById(row.getId())).thenReturn(row);
+
+        assertFalse(service.dispatchByKey(row.getIdempotencyKey()));
+        assertFalse(service.dispatchNow(row.getId()));
+
+        verify(externalDispatcher, never()).dispatchSuccessful(any());
+        verify(distributedLockService, never()).tryLock(anyString(), anyLong(), anyLong());
     }
 
     @Test

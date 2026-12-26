@@ -749,6 +749,13 @@ public class OpsDeviceAdminService {
                     .map(Merchant::getMerchantName)
                     .orElse(null);
         }
+        // 批次2 纯 ID 回填：所属分仓名称（列表逐行点查与 merchantName 同口径）
+        String homeWarehouseName = null;
+        if (d.getHomeWarehouseId() != null && warehouseRepository != null) {
+            homeWarehouseName = warehouseRepository.findById(d.getHomeWarehouseId())
+                    .map(w -> w.getWarehouseName())
+                    .orElse(null);
+        }
         return new AdminDeviceDto(
                 d.getDeviceId(),
                 d.getDeviceName(),
@@ -789,7 +796,9 @@ public class OpsDeviceAdminService {
                 jiangyiSn,
                 ConsumerPreauthService.normalizeTier(d.getPreauthTier()),
                 d.getAlertContactName(),
-                d.getAlertContactPhone()
+                d.getAlertContactPhone(),
+                homeWarehouseName,
+                d.getTempReportedAt()
         );
     }
 

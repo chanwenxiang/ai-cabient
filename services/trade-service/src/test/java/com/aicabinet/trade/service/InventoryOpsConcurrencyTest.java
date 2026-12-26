@@ -163,7 +163,7 @@ class InventoryOpsConcurrencyTest {
         // V600：盘亏统一走分级审批原语，责任方必填、库存不直接覆写
         when(inventoryAdjustmentService.requestLoss(any(), any(), any(), any(), any(), any(),
                 any(), any(), any(), any(), any(), any()))
-                .thenReturn(new InventoryAdjustmentService.LossRequestResult(null, false, 0L, List.of(), List.of()));
+                .thenReturn(new InventoryAdjustmentService.LossRequestResult(null, List.of(), false, 0L, List.of()));
 
         service.stocktakeAdjust(1L, new com.aicabinet.common.dto.StocktakeAdjustRequest(
                 "CAB-MIXED", "SKU-A", 3, null, null, 0L));

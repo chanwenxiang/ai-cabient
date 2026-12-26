@@ -28,7 +28,8 @@ public class OpsAnalyticsController {
             @RequestParam(name = "days", defaultValue = "7") int days,
             @RequestParam(name = "deviceLimit", defaultValue = "50") int deviceLimit,
             @RequestParam(name = "skuLimit", defaultValue = "20") int skuLimit) {
-        return ApiResponse.ok(footfallAnalyticsService.analytics(days, deviceLimit, skuLimit));
+        return ApiResponse.ok(footfallAnalyticsService.analytics(
+                operatorId(request), days, deviceLimit, skuLimit));
     }
 
     private static Long operatorId(HttpServletRequest request) {

@@ -45,6 +45,8 @@ class WeChatPayNotifyServiceTest {
         service = new WeChatPayNotifyService(properties, v3Client, aead, new ObjectMapper(), redisson);
         org.mockito.Mockito.lenient().when(redisson.getBucket(anyString(), eq(StringCodec.INSTANCE)))
                 .thenAnswer(inv -> nonceBucket);
+        org.mockito.Mockito.lenient().when(nonceBucket.compareAndSet(anyString(), anyString()))
+                .thenReturn(true);
     }
 
     /** H12: 验签失败必须先于 nonce 占位被拒，避免伪造通知抢占真实通知的 nonce 槽位。 */
@@ -69,7 +71,7 @@ class WeChatPayNotifyServiceTest {
         String ts = String.valueOf(Instant.now().getEpochSecond());
         when(v3Client.verifyNotifySignature(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(true);
-        when(nonceBucket.setIfAbsent(eq("1"), any(Duration.class))).thenReturn(false);
+        when(nonceBucket.setIfAbsent(anyString(), any(Duration.class))).thenReturn(false);
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> service.parseAndVerify("{}", ts, "replay-nonce-1", "sig", "serial"));
@@ -84,12 +86,13 @@ class WeChatPayNotifyServiceTest {
         String ts = String.valueOf(Instant.now().getEpochSecond());
         when(v3Client.verifyNotifySignature(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(true);
-        when(nonceBucket.setIfAbsent(eq("1"), any(Duration.class))).thenReturn(true);
+        when(nonceBucket.setIfAbsent(anyString(), any(Duration.class))).thenReturn(true);
 
         assertThrows(IllegalStateException.class,
                 () -> service.parseAndVerify("not-json", ts, "parse-nonce", "sig", "serial"));
 
-        verify(nonceBucket).delete();
+        verify(nonceBucket).compareAndSet(anyString(), anyString());
+        verify(nonceBucket).expire(any(Duration.class));
         verify(aead, never()).decrypt(anyString(), anyString(), anyString(), anyString());
     }
 
@@ -98,14 +101,15 @@ class WeChatPayNotifyServiceTest {
         String ts = String.valueOf(Instant.now().getEpochSecond());
         when(v3Client.verifyNotifySignature(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(true);
-        when(nonceBucket.setIfAbsent(eq("1"), any(Duration.class))).thenReturn(true);
+        when(nonceBucket.setIfAbsent(anyString(), any(Duration.class))).thenReturn(true);
         when(aead.decrypt(anyString(), anyString(), anyString(), anyString()))
                 .thenThrow(new IllegalStateException("bad ciphertext"));
 
         assertThrows(IllegalStateException.class,
                 () -> service.parseAndVerify("{}", ts, "decrypt-nonce", "sig", "serial"));
 
-        verify(nonceBucket).delete();
+        verify(nonceBucket).compareAndSet(anyString(), anyString());
+        verify(nonceBucket).expire(any(Duration.class));
     }
 
     @Test
@@ -113,7 +117,7 @@ class WeChatPayNotifyServiceTest {
         String ts = String.valueOf(Instant.now().getEpochSecond());
         when(v3Client.verifyNotifySignature(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(true);
-        when(nonceBucket.setIfAbsent(eq("1"), any(Duration.class))).thenReturn(true);
+        when(nonceBucket.setIfAbsent(anyString(), any(Duration.class))).thenReturn(true);
         when(aead.decrypt(anyString(), anyString(), anyString(), anyString()))
                 .thenReturn("{\"mchid\":\"mch-other\"}");
 
@@ -121,6 +125,7 @@ class WeChatPayNotifyServiceTest {
                 () -> service.parseAndVerify("{}", ts, "mch-nonce", "sig", "serial"));
 
         assertEquals(ApiMessages.INVALID_WECHAT_NOTIFY, ex.getMessage());
-        verify(nonceBucket).delete();
+        verify(nonceBucket).compareAndSet(anyString(), anyString());
+        verify(nonceBucket).expire(any(Duration.class));
     }
 }

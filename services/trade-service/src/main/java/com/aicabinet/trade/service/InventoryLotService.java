@@ -132,6 +132,51 @@ public class InventoryLotService {
     }
 
     /**
+     * 柜机批次成本估值（第10轮批次3）：指定批次剩余成本精确分摊优先；无批次号时
+     * 按 FEFO 顺序逐批分摊（任一批次成本未知且需动用 ⇒ 整体未知）；批次成本缺席
+     * 回落目录每件采购价精确分摊（估算）；皆无返回 null=未知，禁止回退售价/记 0。
+     */
+    public Long resolveDeviceBatchCostCents(String deviceId, String skuId, String batchNo, int qty) {
+        if (qty <= 0 || deviceId == null || skuId == null) {
+            return null;
+        }
+        List<DeviceSkuLot> lots = lotRepository
+                .findByDeviceIdAndSkuIdOrderByExpiryDateAsc(deviceId.trim(), skuId);
+        if (batchNo != null && !batchNo.isBlank()) {
+            lots = lots.stream().filter(l -> batchNo.trim().equals(l.getBatchNo())).toList();
+        }
+        int remaining = qty;
+        long total = 0L;
+        boolean anyLotCost = false;
+        for (DeviceSkuLot lot : lots) {
+            if (remaining <= 0) {
+                break;
+            }
+            if (lot.getQuantity() <= 0) {
+                continue;
+            }
+            int take = Math.min(lot.getQuantity(), remaining);
+            if (lot.getCostRemainingCents() == null) {
+                anyLotCost = false;
+                break;
+            }
+            anyLotCost = true;
+            total += com.aicabinet.trade.support.BatchCostAllocator.allocate(
+                    lot.getCostRemainingCents(), lot.getQuantity(), take);
+            remaining -= take;
+        }
+        if (anyLotCost && remaining <= 0) {
+            return total;
+        }
+        SkuCatalog sku = skuCatalogRepository.findById(skuId).orElse(null);
+        if (sku != null && sku.getPurchaseCostCents() != null && sku.getPurchaseCostCents() > 0) {
+            return com.aicabinet.trade.support.BatchCostAllocator.caseCostForPieces(
+                    sku.getPurchaseCostCents(), sku.getPackQty(), qty);
+        }
+        return null;
+    }
+
+    /**
      * 消费者/购物车可见可售量：有批次账本时用可售批次汇总，否则回退 device_sku_inventory。
      */
     public int availableSellableQuantity(String deviceId, String skuId) {
@@ -409,7 +454,10 @@ public class InventoryLotService {
     }
 
     private void doAddRestock(String deviceId, String skuId, RestockCommand command) {
-        validateRestockExpiry(skuId, command.expiryDate());
+        if (command.quantity() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "restock quantity must be positive");
+        }
+        validateRestockExpiry(skuId, command.productionDate(), command.expiryDate());
         String resolvedBatch = (command.batchNo() == null || command.batchNo().isBlank())
                 ? "B-" + LocalDate.now(ScheduleZones.ZONE) + "-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase()
                 : command.batchNo().trim();
@@ -429,15 +477,22 @@ public class InventoryLotService {
             lot.setExpiryDate(command.expiryDate());
             lot.setStatus(ON_SALE);
             lot.setQuantity(command.quantity());
+            lot.setCostRemainingCents(command.costCents() == null
+                    ? null : command.costCents().longValue());
             lot.setStatus(resolveLotStatus(lot));
             lotRepository.save(lot);
         } else {
+            // 第10轮批次1效期洗白统一：同批次号的实物生产/到期日期是批次身份的一部分，
+            // 后到入库携带不同日期不得覆盖/洗白既有批次（与仓库侧同口径，冲突整笔拒绝）。
+            requireSameLotDates(lot.getProductionDate(), command.productionDate(), resolvedBatch, "生产日期");
+            requireSameLotDates(lot.getExpiryDate(), command.expiryDate(), resolvedBatch, "到期日期");
             // MA-176（R18-2 同族残留）：已有批次不能再 `setQuantity(get + delta)` + save。
             // DeviceSkuLot 无 version，save 是绝对覆盖；设备锁失效窗口内，后写者会用旧快照
             // 把并发的下架/报损/FEFO 扣减覆盖回去（账面虚高、可再卖）。
             // 与 doRestoreToBatch 同一配方：数量走单语句原子累加，status 用只写属性列的
             // 独立 UPDATE；两段同事务，外部看不到中间态。slot 传 null = 保持原值（不引入新行为）。
-            lotRepository.increaseQuantityAtomic(lot.getLotId(), command.quantity());
+            lotRepository.increaseQuantityAndCostAtomic(lot.getLotId(), command.quantity(),
+                    command.costCents() == null ? null : command.costCents().longValue());
             String targetStatus = resolveLotStatus(lot);
             lotRepository.updateStatusAndSlotById(lot.getLotId(), targetStatus, null);
             lot.setStatus(targetStatus);
@@ -483,9 +538,11 @@ public class InventoryLotService {
                 lot.setExpiryDate(expiry);
                 lot.setStatus(BLOCKED);
                 lot.setQuantity(quantity);
+                lot.setCostRemainingCents(costCents == null ? null : costCents.longValue());
                 lotRepository.save(lot);
             } else {
-                lotRepository.increaseQuantityAtomic(lot.getLotId(), quantity);
+                lotRepository.increaseQuantityAndCostAtomic(lot.getLotId(), quantity,
+                        costCents == null ? null : costCents.longValue());
                 lotRepository.updateStatusAndSlotById(lot.getLotId(), BLOCKED, null);
             }
             recordMovement(deviceId, skuId, new InventoryMovementCommand(
@@ -547,6 +604,15 @@ public class InventoryLotService {
         });
     }
 
+    private static void requireSameLotDates(LocalDate existing, LocalDate incoming,
+                                            String batchNo, String label) {
+        if (existing != null && incoming != null && !existing.equals(incoming)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "批次 " + batchNo + " 已有" + label + " " + existing
+                            + "，与本次录入 " + incoming + " 不一致，禁止覆盖批次效期");
+        }
+    }
+
     @Transactional
     public void pullOff(String deviceId, String skuId, String batchNo, int quantity,
                         Long operatorId, String refId) {
@@ -558,7 +624,10 @@ public class InventoryLotService {
 
     private void doPullOff(String deviceId, String skuId, String batchNo, int quantity,
                            Long operatorId, String refId) {
-        if (quantity <= 0) {
+        if (quantity < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "pullOff quantity must not be negative");
+        }
+        if (quantity == 0) {
             return;
         }
         if (batchNo != null && !batchNo.isBlank()) {
@@ -583,7 +652,10 @@ public class InventoryLotService {
 
     private void doWriteOffLots(String deviceId, String skuId, String batchNo, int quantity,
                               Long operatorId, String refId) {
-        if (quantity <= 0) {
+        if (quantity < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "writeOff quantity must not be negative");
+        }
+        if (quantity == 0) {
             return;
         }
         if (batchNo != null && !batchNo.isBlank()) {
@@ -811,15 +883,11 @@ public class InventoryLotService {
             LocalDate expiry = line.getExpiryDate();
             LocalDate production = line.getProductionDate();
             if (expiry == null) {
-                SkuCatalog sku = skuCatalogRepository.findById(line.getSkuId()).orElse(null);
-                int shelfDays = sku != null && sku.getShelfLifeDays() != null ? sku.getShelfLifeDays() : 180;
-                if (production != null) {
-                    expiry = production.plusDays(shelfDays);
-                } else {
-                    // 现场补货未填批次日期时，按保质期从今天起算，避免阻断上架回传
-                    production = LocalDate.now();
-                    expiry = production.plusDays(shelfDays);
-                }
+                // 第10轮批次1：禁止用今天/生产日+保质期伪造效期。补货行效期须来自出库单
+                // 批次真值（ReplenishmentService 完成前归一），缺失即 fail-closed 整笔拒绝。
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "补货行缺少实际到期日期，禁止伪造效期上架：sku=" + line.getSkuId()
+                                + " batch=" + line.getBatchNo());
             }
             doAddRestock(deviceId, line.getSkuId(), new RestockCommand(
                     line.getBatchNo(), production, expiry, line.getQuantity(),
@@ -894,18 +962,54 @@ public class InventoryLotService {
 
     @Transactional(readOnly = true)
     public long countNearExpiryLots() {
+        return countNearExpiryLots(null);
+    }
+
+    /** 第15轮范围版：deviceIds=null 全平台，空集 0，非空只计本域设备批次。 */
+    @Transactional(readOnly = true)
+    public long countNearExpiryLots(java.util.Collection<String> deviceIds) {
         LocalDate today = LocalDate.now();
-        return lotRepository.countNearExpiry(today, today.plusDays(7));
+        if (deviceIds == null) {
+            return lotRepository.countNearExpiry(today, today.plusDays(7));
+        }
+        if (deviceIds.isEmpty()) {
+            return 0L;
+        }
+        return lotRepository.countNearExpiryByDeviceIds(today, today.plusDays(7), deviceIds);
     }
 
     @Transactional(readOnly = true)
     public long countExpiredLotsWithStock() {
-        return lotRepository.countExpiredWithStock(LocalDate.now());
+        return countExpiredLotsWithStock(null);
+    }
+
+    /** 第15轮范围版：语义同 {@link #countNearExpiryLots(java.util.Collection)}。 */
+    @Transactional(readOnly = true)
+    public long countExpiredLotsWithStock(java.util.Collection<String> deviceIds) {
+        if (deviceIds == null) {
+            return lotRepository.countExpiredWithStock(LocalDate.now());
+        }
+        if (deviceIds.isEmpty()) {
+            return 0L;
+        }
+        return lotRepository.countExpiredWithStockByDeviceIds(LocalDate.now(), deviceIds);
     }
 
     @Transactional(readOnly = true)
     public long countOpenPullOffTasks() {
-        return pullOffTaskRepository.countByStatus("OPEN");
+        return countOpenPullOffTasks(null);
+    }
+
+    /** 第15轮范围版：语义同 {@link #countNearExpiryLots(java.util.Collection)}。 */
+    @Transactional(readOnly = true)
+    public long countOpenPullOffTasks(java.util.Collection<String> deviceIds) {
+        if (deviceIds == null) {
+            return pullOffTaskRepository.countByStatus("OPEN");
+        }
+        if (deviceIds.isEmpty()) {
+            return 0L;
+        }
+        return pullOffTaskRepository.countByStatusAndDeviceIdIn("OPEN", deviceIds);
     }
 
     @Transactional
@@ -1057,12 +1161,25 @@ public class InventoryLotService {
     }
 
     private void validateRestockExpiry(String skuId, LocalDate expiryDate) {
+        validateRestockExpiry(skuId, null, expiryDate);
+    }
+
+    private void validateRestockExpiry(String skuId, LocalDate productionDate, LocalDate expiryDate) {
         if (expiryDate == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "expiryDate required");
         }
+        LocalDate today = LocalDate.now(ScheduleZones.ZONE);
+        if (productionDate != null && productionDate.isAfter(today)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "productionDate must not be in the future for sku=" + skuId);
+        }
+        if (productionDate != null && !expiryDate.isAfter(productionDate)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "expiryDate must be after productionDate for sku=" + skuId);
+        }
         SkuCatalog sku = skuCatalogRepository.findById(skuId).orElse(null);
         int blockDays = sku != null ? sku.getBlockSaleDaysBeforeExpiry() : 0;
-        LocalDate minExpiry = LocalDate.now().plusDays(blockDays);
+        LocalDate minExpiry = today.plusDays(blockDays);
         if (!expiryDate.isAfter(minExpiry)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "expiry too soon for sku=" + skuId + " min=" + minExpiry);
@@ -1077,12 +1194,13 @@ public class InventoryLotService {
         if (BLOCKED.equals(status) || DEPLETED.equals(status)) {
             return false;
         }
-        return lot.getExpiryDate().isAfter(minExpiry);
+        // 效期未知（null）一律不可售，fail-closed
+        return lot.getExpiryDate() != null && lot.getExpiryDate().isAfter(minExpiry);
     }
 
     private String resolveLotStatus(DeviceSkuLot lot) {
-        LocalDate today = LocalDate.now();
-        if (lot.getExpiryDate().isBefore(today)) {
+        LocalDate today = LocalDate.now(ScheduleZones.ZONE);
+        if (lot.getExpiryDate() == null || lot.getExpiryDate().isBefore(today)) {
             return BLOCKED;
         }
         SkuCatalog sku = skuCatalogRepository.findById(lot.getSkuId()).orElse(null);
@@ -1188,8 +1306,11 @@ public class InventoryLotService {
         lot.setDeviceId(deviceId);
         lot.setSkuId(skuId);
         lot.setBatchNo(batchNo);
-        lot.setExpiryDate(LocalDate.now().plusDays(365));
-        lot.setStatus(ON_SALE);
+        // 第10轮批次1：无批次支撑的历史裸库存/无扣减证据回库批次效期未知，
+        // 禁止 +365 天伪造新鲜效期入可售；入 BLOCKED 待核（expiry 非空约束下用
+        // 「昨日」占位=按已过期对待，与盘盈待核批次同口径），核实实际效期后放行/报损。
+        lot.setExpiryDate(LocalDate.now(ScheduleZones.ZONE).minusDays(1));
+        lot.setStatus(BLOCKED);
         lot.setQuantity(0);
         lot.setSlotId(resolvePrimarySlotCode(deviceId, skuId));
         return lot;
@@ -1254,8 +1375,10 @@ public class InventoryLotService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
-            distributedLockService.stopHeartbeat(heartbeat);
-            distributedLockService.unlock(lockKey);
+            // 第10轮批次2：与 InventoryService 同口径——事务内延后到 afterCompletion
+            // 再停心跳+解锁（此前 stopHeartbeat+unlock() 仅续租60s，外层事务超60s
+            // 时锁在提交前到期）；无事务立即释放。
+            distributedLockService.unlockAfterTransaction(lockKey, heartbeat);
         }
     }
 
