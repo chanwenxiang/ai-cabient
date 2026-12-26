@@ -256,11 +256,16 @@
           </el-table-column>
           <el-table-column
             label="用户"
-            width="96"
+            min-width="130"
             class-name="col-text"
             label-class-name="col-text"
           >
-            <template #default="{ row }">{{ row.userId ?? '无' }}</template>
+            <template #default="{ row }">
+              <div>{{ enrichedUserDisplay(row).primary }}</div>
+              <div v-if="enrichedUserDisplay(row).secondary" class="muted">
+                {{ enrichedUserDisplay(row).secondary }}
+              </div>
+            </template>
           </el-table-column>
           <el-table-column
             label="设备"
@@ -275,9 +280,21 @@
                 class="link-cell"
                 @click="goDevice(row.deviceId)"
               >
-                {{ row.deviceName || row.deviceId }}
+                {{
+                  enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary
+                }}
               </button>
-              <span v-else class="muted">无</span>
+              <div
+                v-if="
+                  enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).secondary
+                "
+                class="muted"
+              >
+                {{
+                  enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).secondary
+                }}
+              </div>
+              <span v-if="!row.deviceId" class="muted">无</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -287,7 +304,24 @@
             label-class-name="col-text"
           >
             <template #default="{ row }">
-              <span>{{ row.merchantName || row.merchantId || '无' }}</span>
+              <div>
+                {{
+                  enrichedNameDisplay(row.merchantDisplayName, row.merchantName, row.merchantId)
+                    .primary
+                }}
+              </div>
+              <div
+                v-if="
+                  enrichedNameDisplay(row.merchantDisplayName, row.merchantName, row.merchantId)
+                    .secondary
+                "
+                class="muted"
+              >
+                {{
+                  enrichedNameDisplay(row.merchantDisplayName, row.merchantName, row.merchantId)
+                    .secondary
+                }}
+              </div>
             </template>
           </el-table-column>
           <el-table-column
@@ -456,6 +490,12 @@
             <el-descriptions-item label="订单号">
               <span class="cell-id">{{ displayBizNo(detail.orderId) }}</span>
             </el-descriptions-item>
+            <el-descriptions-item label="用户">
+              {{ enrichedUserDisplay(detail).primary }}
+              <span v-if="enrichedUserDisplay(detail).secondary" class="muted">
+                （{{ enrichedUserDisplay(detail).secondary }}）
+              </span>
+            </el-descriptions-item>
             <el-descriptions-item label="流水号">
               <span class="mono">{{
                 displayBizNo(
@@ -482,12 +522,54 @@
                 class="link-cell"
                 @click="goDevice(detail.deviceId)"
               >
-                {{ detail.deviceName || detail.deviceId }}
+                {{
+                  enrichedNameDisplay(detail.deviceDisplayName, detail.deviceName, detail.deviceId)
+                    .primary
+                }}
+                <span
+                  v-if="
+                    enrichedNameDisplay(detail.deviceDisplayName, detail.deviceName, detail.deviceId)
+                      .secondary
+                  "
+                  class="muted"
+                >
+                  （{{
+                    enrichedNameDisplay(
+                      detail.deviceDisplayName,
+                      detail.deviceName,
+                      detail.deviceId
+                    ).secondary
+                  }}）
+                </span>
               </button>
               <span v-else class="muted">暂无</span>
             </el-descriptions-item>
-            <el-descriptions-item v-if="detail.merchantName || detail.merchantId" label="商户">
-              {{ detail.merchantName || detail.merchantId }}
+            <el-descriptions-item
+              v-if="detail.merchantDisplayName || detail.merchantName || detail.merchantId"
+              label="商户"
+            >
+              {{
+                enrichedNameDisplay(detail.merchantDisplayName, detail.merchantName, detail.merchantId)
+                  .primary
+              }}
+              <span
+                v-if="
+                  enrichedNameDisplay(
+                    detail.merchantDisplayName,
+                    detail.merchantName,
+                    detail.merchantId
+                  ).secondary
+                "
+                class="muted"
+              >
+                （{{
+                  enrichedNameDisplay(
+                    detail.merchantDisplayName,
+                    detail.merchantName,
+                    detail.merchantId
+                  ).secondary
+                }}）
+              </span>
             </el-descriptions-item>
             <el-descriptions-item label="状态">
               {{ dictLabel('order_status', detail.status) }}
@@ -823,6 +905,16 @@ import { orderAmountDiffNote } from '@/utils/dispute-amount-note';
 import { buildOrderRefundBody, canRefundOrderStatus } from '@/utils/money-ui-contracts';
 import { confirmDanger } from '@/utils/danger-confirm';
 import { parseGoodsLines } from '@/utils/order-line-summary';
+import { enrichedNameDisplay, enrichedUserDisplay } from '@/utils/display-enrichment';
+
+/** 后端 OrderEnriched 展示字段（DisplayEnrichmentService）：姓名/脱敏手机/柜名/商户名 */
+type OrderEnrichedFields = {
+  userName?: string;
+  userPhone?: string;
+  deviceDisplayName?: string;
+  merchantDisplayName?: string;
+};
+type OrderRow = OrderSummary & OrderEnrichedFields;
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 const UNPAID_OVERDUE_MS = 30 * 60 * 1000;
 
@@ -884,12 +976,12 @@ const orderEmptyText = computed(() => {
 
 const detailOpen = ref(false);
 const detailLoading = ref(false);
-const detail = ref<OrderReadModel | null>(null);
+const detail = ref<(OrderReadModel & OrderEnrichedFields) | null>(null);
 const selectedOrderAmountDiffNote = computed(() => orderAmountDiffNote(detail.value));
 
 // 列表状态机统一交给 CrudTable：分页 / 多选 / 竞态 / 空态 全部内建（本页无表头排序）
 // overdueOnly 兜底过滤与「创建时间新→旧」原在 displayItems 计算属性完成，现前移到取数处
-const crud = useCrudTable<OrderSummary>({
+const crud = useCrudTable<OrderRow>({
   rowKey: (r) => r.orderId,
   // 首查前需先应用路由查询参数（applyRouteQuery），故关闭 autoLoad 由 onMounted 显式首查
   autoLoad: false,
@@ -909,7 +1001,7 @@ const crud = useCrudTable<OrderSummary>({
       AdminEndpoints.ordersList(q),
       'GET'
     );
-    const rows = (data.items || []) as OrderSummary[];
+    const rows = (data.items || []) as unknown as OrderRow[];
     await maybeOpenFocusedOrder(rows);
     let list = rows;
     if (statusTab.value === 'PENDING' && overdueOnly.value) {
@@ -929,6 +1021,8 @@ const { onExport: exportSelectedCsv } = useListCsv({
   headers: [
     '订单号',
     '会话',
+    '用户',
+    '用户手机',
     '用户ID',
     '设备',
     '商户',
@@ -951,9 +1045,11 @@ const { onExport: exportSelectedCsv } = useListCsv({
       .map((row) => [
         row.orderId,
         row.sessionId,
+        enrichedUserDisplay(row).primary,
+        row.userPhone || '',
         row.userId,
-        row.deviceName || row.deviceId,
-        row.merchantName || row.merchantId || '',
+        enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary,
+        enrichedNameDisplay(row.merchantDisplayName, row.merchantName, row.merchantId).primary,
         displayBizNo(row.payTradeNo || row.paymentOperationId, ''),
         displayLabel('order_status', row.status, '未知状态'),
         paymentStatusLabel(row.status),

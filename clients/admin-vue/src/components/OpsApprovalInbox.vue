@@ -87,13 +87,16 @@
                   >驳回</el-button
                 >
               </template>
-              <!-- 批次2 库存调整撤回：仅提交人本人 -->
+              <!-- 批次2 库存调整撤回：仅提交人本人；权限门与 ApprovalInboxView 同款
+                   （铃铛仅 ops:replenishment:list 可见时不给注定 403 的按钮） -->
               <el-button
                 v-if="canWithdrawInventoryAdjustment(task.bizType, task.selfSubmitted)"
+                v-hasPermi="['ops:replenishment:edit', 'ops:approval:list']"
                 size="small"
                 type="warning"
                 plain
                 :loading="withdrawingTaskId === task.taskId"
+                :disabled="withdrawingTaskId != null"
                 @click.stop="withdrawInventoryAdjustment(task)"
                 >撤回调整单</el-button
               >
@@ -794,18 +797,19 @@ const withdrawingTaskId = ref<number | null>(null);
 
 async function withdrawInventoryAdjustment(task: ApprovalTask) {
   if (withdrawingTaskId.value != null || !task.bizId) return;
+  // 确认框期间即占闩（与 ApprovalInboxView L-10 同口径），防连点叠框/重复 POST
+  withdrawingTaskId.value = task.taskId;
   popoverVisible.value = false;
   try {
-    await ElMessageBox.confirm(
-      `确认撤回库存调整单 ${task.bizId}？仅待审批（全行 PENDING）可撤回，撤回后审批待办同步取消，库存不变。`,
-      '撤回库存调整单',
-      { type: 'warning', confirmButtonText: '确认撤回', cancelButtonText: '取消' }
-    );
-  } catch {
-    return;
-  }
-  withdrawingTaskId.value = task.taskId;
-  try {
+    try {
+      await ElMessageBox.confirm(
+        `确认撤回库存调整单 ${task.bizId}？仅待审批（全行 PENDING）可撤回，撤回后审批待办同步取消，库存不变。`,
+        '撤回库存调整单',
+        { type: 'warning', confirmButtonText: '确认撤回', cancelButtonText: '取消' }
+      );
+    } catch {
+      return;
+    }
     await api.request(AdminEndpoints.inventoryAdjustmentWithdraw(task.bizId), 'POST');
     ElMessage.success('库存调整单已撤回');
     await loadInbox();

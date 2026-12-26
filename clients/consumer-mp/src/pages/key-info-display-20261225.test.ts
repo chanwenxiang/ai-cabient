@@ -35,6 +35,12 @@ describe('订单/争议关键信息', () => {
     expect(dispute).not.toContain('line.skuName || line.skuId');
     expect(dispute).not.toContain('fmtMoney(ticket.billedAmountCents ?? 0)');
   });
+  it('争议时间线结案文案括号防 || 吞标签（2026-12-27 审查）', () => {
+    expect(dispute).toContain('(t.billedAmountCents != null ? `最终扣款 ${fmtMoney(t.billedAmountCents)}`');
+    expect(dispute).not.toContain(
+      't.consumerStatusLabel || t.consumerReviewDetail || t.billedAmountCents != null'
+    );
+  });
   it('订单详情下单/扣款分开、商户/余额变动/发票状态可见', () => {
     expect(orderDetail).toContain('下单时间');
     expect(orderDetail).not.toContain('order?.paidAt || order?.payTime || order?.createdAt');

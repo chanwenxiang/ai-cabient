@@ -14,7 +14,8 @@ import CrudTable, { type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { displayLabel } from '@aicabinet/shared-dict';
-import { EMPTY_TEXT } from '@/utils/display';
+import { EMPTY_TEXT, yuanText } from '@/utils/display';
+import { enrichedNameText, enrichedSkuDisplay } from '@/utils/display-enrichment';
 
 interface WarehouseOption {
   warehouseId: string;
@@ -25,6 +26,14 @@ interface ExpiryAlertRow {
   inventoryId: number;
   warehouseId?: string | null;
   skuId: string;
+  /** 后端 WarehouseExpiryEnriched 展示字段 */
+  warehouseName?: string;
+  skuName?: string;
+  skuImageUrl?: string;
+  unit?: string;
+  spec?: string;
+  /** L-02：SKU 主数据缺失时后端为 null（显「未统计」），不是假 ¥0.00 */
+  stockAmountCents?: number | null;
   batchNo?: string | null;
   expiryDate?: string | null;
   quantity: number;
@@ -71,8 +80,9 @@ const warehouseNameById = computed(() => {
   return map;
 });
 
-/** 仓库列：id→名称。查不到（仓库被删 / 超出目录 500 上限）时退回原 id，不显示「暂无」掩盖问题。 */
-function warehouseLabel(id?: string | null): string {
+/** 仓库列：优先后端回填 warehouseName，再 id→目录名称；都查不到退回原 id，不显示「暂无」掩盖问题。 */
+function warehouseLabel(id?: string | null, enrichedName?: string): string {
+  if (enrichedName?.trim()) return enrichedName.trim();
   if (!id) return EMPTY_TEXT;
   return warehouseNameById.value.get(id) ?? id;
 }
@@ -99,16 +109,18 @@ const crud = useCrudTable<ExpiryAlertRow>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '仓库近效期预警',
   exportPerm: 'ops:warehouse:export',
-  headers: ['商品', '批次', '到期日', '剩余', '紧急度', '数量', '仓库'],
+  headers: ['商品', '商品ID', '批次', '到期日', '剩余', '紧急度', '数量', '库存金额', '仓库'],
   toRows: (rows) =>
     rows.map((r) => [
+      enrichedSkuDisplay(r).primary,
       r.skuId,
       r.batchNo || '',
       r.expiryDate || '',
       daysText(r),
       URGENCY_LABEL[r.urgency] || r.urgency,
       r.quantity,
-      warehouseLabel(r.warehouseId)
+      r.stockAmountCents == null ? '' : yuanText(r.stockAmountCents),
+      warehouseLabel(r.warehouseId, r.warehouseName)
     ])
 };
 
@@ -219,9 +231,24 @@ function onDaysChange() {
       :empty-text="`没有 ${daysAhead} 天内到期的批次`"
       data-testid="warehouse-expiry-alerts"
     >
-      <el-table-column prop="skuId" label="商品" min-width="160">
+      <el-table-column prop="skuId" label="商品" min-width="200">
         <template #default="{ row }">
-          <span>{{ row.skuId }}</span>
+          <div class="sku-cell">
+            <img
+              v-if="row.skuImageUrl"
+              :src="row.skuImageUrl"
+              :alt="enrichedSkuDisplay(row).primary"
+              class="sku-thumb"
+              loading="lazy"
+            />
+            <div v-else class="sku-thumb sku-thumb--empty">无图</div>
+            <div>
+              <div>{{ enrichedSkuDisplay(row).primary }}</div>
+              <div v-if="enrichedSkuDisplay(row).secondary" class="muted">
+                {{ enrichedSkuDisplay(row).secondary }}
+              </div>
+            </div>
+          </div>
         </template>
       </el-table-column>
       <el-table-column prop="batchNo" label="批次" min-width="140">
@@ -273,7 +300,22 @@ function onDaysChange() {
         align="right"
         class-name="col-money"
         label-class-name="col-money"
-      />
+      >
+        <template #default="{ row }">{{ row.quantity }}{{ row.unit || '' }}</template>
+      </el-table-column>
+      <el-table-column
+        prop="stockAmountCents"
+        label="库存金额"
+        width="110"
+        align="right"
+        class-name="col-money"
+        label-class-name="col-money"
+      >
+        <template #default="{ row }">
+          <span v-if="row.stockAmountCents != null">{{ yuanText(row.stockAmountCents) }}</span>
+          <span v-else class="muted">未统计</span>
+        </template>
+      </el-table-column>
       <el-table-column
         prop="warehouseId"
         label="仓库"
@@ -281,9 +323,43 @@ function onDaysChange() {
         class-name="col-text"
         label-class-name="col-text"
       >
-        <template #default="{ row }">{{ warehouseLabel(row.warehouseId) }}</template>
+        <template #default="{ row }">
+          <div>{{ warehouseLabel(row.warehouseId, row.warehouseName) }}</div>
+          <div
+            v-if="row.warehouseId && warehouseLabel(row.warehouseId, row.warehouseName) !== row.warehouseId"
+            class="muted"
+          >
+            {{ enrichedNameText(row.warehouseId) }}
+          </div>
+        </template>
       </el-table-column>
     </CrudTable>
     <el-alert v-else type="warning" :closable="false" show-icon title="没有仓库查看权限" />
   </el-card>
 </template>
+
+<style scoped>
+.sku-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sku-thumb {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--el-border-color-lighter);
+}
+.sku-thumb--empty {
+  display: grid;
+  place-items: center;
+  font-size: var(--admin-font-size-xs);
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-lighter);
+}
+.muted {
+  color: var(--el-text-color-secondary);
+}
+</style>

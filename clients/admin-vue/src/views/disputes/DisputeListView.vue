@@ -138,18 +138,38 @@
               <span v-else class="muted">无</span>
             </template>
           </el-table-column>
+          <el-table-column label="用户" min-width="130" class-name="col-text">
+            <template #default="{ row }">
+              <div>{{ enrichedUserDisplay(row).primary }}</div>
+              <div v-if="enrichedUserDisplay(row).secondary" class="muted">
+                {{ enrichedUserDisplay(row).secondary }}
+              </div>
+            </template>
+          </el-table-column>
           <el-table-column label="设备" min-width="110" class-name="col-text">
             <template #default="{ row }">
               <button
                 v-if="row.deviceId"
                 type="button"
                 class="link-cell cell-ellipsis"
-                :title="row.deviceName ? `${row.deviceName}（${row.deviceId}）` : row.deviceId"
+                :title="`${enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary}（${row.deviceId}）`"
                 @click="goDevice(row.deviceId)"
               >
-                {{ row.deviceName || row.deviceId }}
+                {{
+                  enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary
+                }}
               </button>
-              <span v-else class="muted">无</span>
+              <div
+                v-if="
+                  enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).secondary
+                "
+                class="muted"
+              >
+                {{
+                  enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).secondary
+                }}
+              </div>
+              <span v-if="!row.deviceId" class="muted">无</span>
             </template>
           </el-table-column>
           <el-table-column label="会话" min-width="130" class-name="col-text">
@@ -465,6 +485,12 @@
                 </button>
                 <span v-else class="muted">暂无</span>
               </el-descriptions-item>
+              <el-descriptions-item label="用户">
+                {{ enrichedUserDisplay(selected).primary }}
+                <span v-if="enrichedUserDisplay(selected).secondary" class="muted">
+                  （{{ enrichedUserDisplay(selected).secondary }}）
+                </span>
+              </el-descriptions-item>
               <el-descriptions-item label="设备">
                 <button
                   v-if="selected.deviceId"
@@ -472,8 +498,31 @@
                   class="link-cell"
                   @click="goDevice(selected.deviceId)"
                 >
-                  {{ selected.deviceName || selected.deviceId }}
-                  <span v-if="selected.deviceName" class="muted">（{{ selected.deviceId }}）</span>
+                  {{
+                    enrichedNameDisplay(
+                      selected.deviceDisplayName,
+                      selected.deviceName,
+                      selected.deviceId
+                    ).primary
+                  }}
+                  <span
+                    v-if="
+                      enrichedNameDisplay(
+                        selected.deviceDisplayName,
+                        selected.deviceName,
+                        selected.deviceId
+                      ).secondary
+                    "
+                    class="muted"
+                  >
+                    （{{
+                      enrichedNameDisplay(
+                        selected.deviceDisplayName,
+                        selected.deviceName,
+                        selected.deviceId
+                      ).secondary
+                    }}）
+                  </span>
                 </button>
                 <span v-else class="muted">暂无</span>
               </el-descriptions-item>
@@ -996,6 +1045,7 @@ import {
   type DisputeRelated
 } from '@/utils/dispute-support';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { enrichedNameDisplay, enrichedUserDisplay } from '@/utils/display-enrichment';
 
 interface ResolveDisputeResultDto {
   order?: { orderId?: string } | null;
@@ -1010,6 +1060,11 @@ type SkuOption = { skuId: string; skuName: string; priceCents?: number };
 
 /** 第六轮后端新增字段（部署窗口容错，旧响应缺失不报错） */
 type DisputeRow = DisputeTicketDto & {
+  /** 后端 DisputeEnriched 展示字段（userId 经 session 回填，基础 DTO 无此字段） */
+  userId?: number;
+  userName?: string;
+  userPhone?: string;
+  deviceDisplayName?: string;
   overdue?: boolean;
   merchantMessage?: string;
   merchantMessages?: unknown;
@@ -1198,12 +1253,12 @@ async function loadDetailExtras(ticketId: string) {
 
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 多选 / 竞态 / 空态 全部内建。
 // 首查依赖路由查询参数（status/category/reviewCode/keyword/ticketId）先落位，故 autoLoad:false，onMounted 显式首查。
-const crud = useCrudTable<DisputeTicketDto>({
+const crud = useCrudTable<DisputeRow>({
   rowKey: (r) => r.ticketId,
   errorMessage: '加载失败，请重试',
   autoLoad: false,
   fetchPage: async (params) => {
-    const data = await api.request<PageResult<DisputeTicketDto>>(
+    const data = await api.request<PageResult<DisputeRow>>(
       AdminEndpoints.disputesList(buildDisputeListQuery(params.page, params.size)),
       'GET'
     );
@@ -1224,6 +1279,8 @@ const csvOptions: CrudCsvOptions = {
   exportPerm: 'ops:dispute:export',
   headers: [
     '工单',
+    '用户',
+    '用户手机',
     '设备',
     '会话',
     '关联订单',
@@ -1242,7 +1299,11 @@ const csvOptions: CrudCsvOptions = {
   toRows: (rows) =>
     rows.map((row) => [
       row.ticketId,
-      row.deviceName ? `${row.deviceName}（${row.deviceId}）` : row.deviceId,
+      enrichedUserDisplay(row).primary,
+      row.userPhone || '',
+      `${enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary}（${
+        row.deviceId || ''
+      }）`,
       row.sessionId,
       row.orderId,
       displayLabel('dispute_status', row.status, '未知'),

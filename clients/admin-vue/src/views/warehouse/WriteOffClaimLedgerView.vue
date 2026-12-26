@@ -131,6 +131,13 @@ const csvOptions: CrudCsvOptions = {
     ])
 };
 
+/** U-F7：汇总与台账同口径——选了责任方时只显该方汇总，不再全量汇总对筛选台账 */
+const displayedSummary = computed(() =>
+  partyFilter.value
+    ? summary.value.filter((r) => r.responsible_party === partyFilter.value)
+    : summary.value
+);
+
 /**
  * 拉「按责任方汇总」（谁该赔多少钱）。
  *
@@ -170,7 +177,8 @@ function lossRateText(row: LossRateRow) {
 }
 
 function onPartyFilter() {
-  void crud.load();
+  // U-F7：筛选变更走 search()（重置页码 + 清勾选），此前 load() 停在旧页码可能看空页
+  void crud.search();
   void loadSummary();
 }
 
@@ -212,7 +220,7 @@ function locationLabel(r: ClaimRow) {
     <el-card shadow="never" style="margin-bottom: 12px">
       <template #header>
         <div class="card-header">
-          <span>按责任方汇总（谁该赔多少钱）</span>
+          <span>按责任方汇总（谁该赔多少钱）{{ partyFilter ? ` · 已按「${partyLabel(partyFilter)}」筛选` : '' }}</span>
           <el-button
             v-if="canView"
             :loading="summaryLoading"
@@ -233,14 +241,14 @@ function locationLabel(r: ClaimRow) {
         data-testid="claim-summary-table"
       >
         <el-descriptions-item
-          v-for="row in summary"
+          v-for="row in displayedSummary"
           :key="row.responsible_party"
           :label="partyLabel(row.responsible_party)"
         >
           {{ row.claim_count }} 笔 ·
           <b>{{ yuanText(row.claim_cents) }}</b>
         </el-descriptions-item>
-        <el-descriptions-item v-if="!summary.length" label="待索赔">
+        <el-descriptions-item v-if="!displayedSummary.length" label="待索赔">
           <span class="muted">暂无待索赔记录</span>
         </el-descriptions-item>
       </el-descriptions>

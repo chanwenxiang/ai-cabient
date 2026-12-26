@@ -10,6 +10,7 @@
 
 /** 告警页内置分组键（与 AlertRuleView BUILTIN_GROUPS 同步，新增告警键先登记此处）。 */
 export const ALERT_BUILTIN_KEYS: ReadonlySet<string> = new Set([
+  'device.offline.threshold_minutes',
   'device.offline.auto_sales_lock_minutes',
   'device.offline.manual_unlock_grace_minutes',
   'device.offline.auto_unlock_enabled',
@@ -39,6 +40,10 @@ export const ALERT_BUILTIN_KEYS: ReadonlySet<string> = new Set([
   'ops.scan.recognition_stuck_minutes',
   'ops.scan.settlement_stuck_minutes',
   'order.unpaid.auto_cancel_hours',
+  // L-12：超时关单时是否自动拉黑，与 auto_cancel_hours 是同一自动处置的配套键；
+  // 此前仅靠 order.unpaid. 前缀被吞进告警页、无分组无中文名。登记为内置键
+  // 后在告警页「自动处置」组维护，不与配套键拆到参数页。
+  'order.unpaid.auto_blacklist',
   'recharge.pending.auto_cancel_minutes'
 ]);
 

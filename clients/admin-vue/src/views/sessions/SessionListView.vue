@@ -152,8 +152,13 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="用户" width="88" class-name="col-text">
-            <template #default="{ row }">{{ row.userId ?? '无' }}</template>
+          <el-table-column label="用户" min-width="130" class-name="col-text">
+            <template #default="{ row }">
+              <div>{{ enrichedUserDisplay(row).primary }}</div>
+              <div v-if="enrichedUserDisplay(row).secondary" class="muted">
+                {{ enrichedUserDisplay(row).secondary }}
+              </div>
+            </template>
           </el-table-column>
           <el-table-column label="设备" min-width="110" class-name="col-text">
             <template #default="{ row }">
@@ -163,9 +168,21 @@
                 class="link-cell"
                 @click="goPath(`/devices/${encodeURIComponent(row.deviceId)}`)"
               >
-                {{ row.deviceName || row.deviceId }}
+                {{
+                  enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary
+                }}
               </button>
-              <span v-else class="muted">无</span>
+              <div
+                v-if="
+                  enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).secondary
+                "
+                class="muted"
+              >
+                {{
+                  enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).secondary
+                }}
+              </div>
+              <span v-if="!row.deviceId" class="muted">无</span>
             </template>
           </el-table-column>
           <el-table-column label="订单" min-width="130" class-name="col-text">
@@ -268,6 +285,12 @@
           <el-descriptions-item label="会话">
             <span class="cell-id">{{ displayBizNo(timelineRow.sessionId) }}</span>
           </el-descriptions-item>
+          <el-descriptions-item label="用户">
+            {{ enrichedUserDisplay(timelineRow).primary }}
+            <span v-if="enrichedUserDisplay(timelineRow).secondary" class="muted">
+              （{{ enrichedUserDisplay(timelineRow).secondary }}）
+            </span>
+          </el-descriptions-item>
           <el-descriptions-item label="设备">
             <button
               v-if="timelineRow.deviceId"
@@ -275,7 +298,13 @@
               class="link-cell"
               @click="goPath(`/devices/${encodeURIComponent(timelineRow.deviceId)}`)"
             >
-              {{ timelineRow.deviceName || timelineRow.deviceId }}
+              {{
+                enrichedNameDisplay(
+                  timelineRow.deviceDisplayName,
+                  timelineRow.deviceName,
+                  timelineRow.deviceId
+                ).primary
+              }}
             </button>
             <span v-else class="muted">暂无</span>
           </el-descriptions-item>
@@ -369,12 +398,17 @@ import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
 import { csvFileName } from '@/utils/csv';
 import { DEFAULT_DATETIME_RANGE_TIME } from '@/utils/date-time-presets';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
+import { enrichedNameDisplay, enrichedUserDisplay } from '@/utils/display-enrichment';
 
 interface SessionRow {
   sessionId: string;
   userId?: string;
+  /** 后端 SessionEnriched 展示字段 */
+  userName?: string;
+  userPhone?: string;
   deviceId?: string;
   deviceName?: string;
+  deviceDisplayName?: string;
   state?: string;
   orderId?: string;
   failureReason?: string;
@@ -468,7 +502,10 @@ const { onExport: exportSelectedCsv } = useListCsv({
     '会话编号',
     '类型',
     '用户',
+    '用户手机',
+    '用户ID',
     '设备',
+    '设备ID',
     '订单',
     '状态',
     '等待原因',
@@ -483,7 +520,10 @@ const { onExport: exportSelectedCsv } = useListCsv({
       .map((row) => [
         row.sessionId,
         sessionKindLabel(row.sessionKind),
+        enrichedUserDisplay(row).primary,
+        row.userPhone || '',
         row.userId,
+        enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary,
         row.deviceId,
         row.orderId,
         dictLabel('session_state', row.state),

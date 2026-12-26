@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { AdminDynamicRow } from '@/types/admin-dynamic-row';
+import { yuanText } from '@/utils/display';
+import { enrichedNameDisplay, enrichedSkuDisplay } from '@/utils/display-enrichment';
 
 export type WarehouseInventoryRow = AdminDynamicRow;
 
@@ -45,16 +47,59 @@ const emit = defineEmits<{
           class-name="col-text"
           label-class-name="col-text"
         >
-          <template #default="{ row }">{{ warehouseName(String(row.warehouseId || '')) }}</template>
+          <template #default="{ row }">
+            <div>
+              {{
+                enrichedNameDisplay(
+                  row.warehouseName,
+                  warehouseName(String(row.warehouseId || '')),
+                  row.warehouseId
+                ).primary
+              }}
+            </div>
+            <div
+              v-if="
+                enrichedNameDisplay(
+                  row.warehouseName,
+                  warehouseName(String(row.warehouseId || '')),
+                  row.warehouseId
+                ).secondary
+              "
+              class="muted"
+            >
+              {{
+                enrichedNameDisplay(
+                  row.warehouseName,
+                  warehouseName(String(row.warehouseId || '')),
+                  row.warehouseId
+                ).secondary
+              }}
+            </div>
+          </template>
         </el-table-column>
         <el-table-column
           label="商品"
-          min-width="180"
+          min-width="220"
           class-name="col-text"
           label-class-name="col-text"
         >
           <template #default="{ row }">
-            {{ skuName(row.skuId) }}
+            <div class="sku-cell">
+              <img
+                v-if="row.skuImageUrl"
+                :src="row.skuImageUrl"
+                :alt="enrichedSkuDisplay(row, skuName(row.skuId)).primary"
+                class="sku-thumb"
+                loading="lazy"
+              />
+              <div v-else class="sku-thumb sku-thumb--empty">无图</div>
+              <div>
+                <div>{{ enrichedSkuDisplay(row, skuName(row.skuId)).primary }}</div>
+                <div v-if="enrichedSkuDisplay(row, skuName(row.skuId)).secondary" class="muted">
+                  {{ enrichedSkuDisplay(row, skuName(row.skuId)).secondary }}
+                </div>
+              </div>
+            </div>
           </template>
         </el-table-column>
         <el-table-column
@@ -87,7 +132,22 @@ const emit = defineEmits<{
           align="center"
           class-name="col-status"
           label-class-name="col-status"
-        />
+        >
+          <template #default="{ row }">{{ row.quantity }}{{ row.unit || '' }}</template>
+        </el-table-column>
+        <el-table-column
+          prop="stockAmountCents"
+          label="库存金额"
+          min-width="110"
+          align="right"
+          class-name="col-money"
+          label-class-name="col-money"
+        >
+          <template #default="{ row }">
+            <span v-if="row.stockAmountCents != null">{{ yuanText(row.stockAmountCents) }}</span>
+            <span v-else class="muted">未统计</span>
+          </template>
+        </el-table-column>
         <el-table-column
           label="效期"
           min-width="100"
@@ -108,3 +168,29 @@ const emit = defineEmits<{
     </div>
   </div>
 </template>
+
+<style scoped>
+.sku-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sku-thumb {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--el-border-color-lighter);
+}
+.sku-thumb--empty {
+  display: grid;
+  place-items: center;
+  font-size: var(--admin-font-size-xs);
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-lighter);
+}
+.muted {
+  color: var(--el-text-color-secondary);
+}
+</style>

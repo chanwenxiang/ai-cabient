@@ -34,6 +34,17 @@
           placeholder="输入目标用户ID"
           clearable
         />
+        <!-- 列表只拉前 200 人：超限时目标人可能不在下拉里，必须给手输兜底 -->
+        <template v-if="operatorsTruncated">
+          <p class="reassign-hint">
+            运营账号共 {{ operatorsTotal }} 人，下拉仅显示前 200 人；找不到目标人时可直接输入用户ID
+          </p>
+          <el-input
+            v-model="manualUserId"
+            placeholder="或输入目标用户ID（优先于下拉选择）"
+            clearable
+          />
+        </template>
       </el-form-item>
       <el-form-item label="转派原因" required>
         <el-input
@@ -54,7 +65,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -80,7 +91,10 @@ const emit = defineEmits<{
   done: [];
 }>();
 
+const OPERATORS_PAGE_SIZE = 200;
 const operators = ref<OperatorOption[]>([]);
+const operatorsTotal = ref(0);
+const operatorsTruncated = computed(() => operatorsTotal.value > OPERATORS_PAGE_SIZE);
 const loadingOperators = ref(false);
 const toUserId = ref<number | null>(null);
 const manualUserId = ref('');
@@ -98,15 +112,16 @@ async function loadOperators() {
   loadingOperators.value = true;
   try {
     const data = await api.request<ListPageLike<OperatorOption>>(
-      AdminEndpoints.rbacOperatorsPage(0, 200),
+      AdminEndpoints.rbacOperatorsPage(0, OPERATORS_PAGE_SIZE),
       'GET'
     );
-    operators.value = normalizeListPage(data).items.filter(
-      (op) => op?.userId != null && op.status !== 'INACTIVE'
-    );
+    const page = normalizeListPage(data);
+    operatorsTotal.value = page.total;
+    operators.value = page.items.filter((op) => op?.userId != null && op.status !== 'INACTIVE');
   } catch {
     // 无运营账号列表权限等场景：留空走手输用户ID兜底，转派本身由后端校验超管
     operators.value = [];
+    operatorsTotal.value = 0;
   } finally {
     loadingOperators.value = false;
   }
@@ -125,7 +140,8 @@ watch(
 
 async function submit() {
   if (props.taskId == null) return;
-  const rawTarget = operators.value.length ? toUserId.value : manualUserId.value.trim();
+  // 手输 ID 优先（截断兜底）；无手输时用下拉选择
+  const rawTarget = manualUserId.value.trim() || toUserId.value;
   if (rawTarget == null || rawTarget === '') {
     ElMessage.warning(operators.value.length ? '请选择转派处理人' : '请输入目标用户ID');
     return;
@@ -161,5 +177,11 @@ async function submit() {
   margin: 0 0 var(--space-3);
   font-weight: 600;
   word-break: break-word;
+}
+.reassign-hint {
+  margin: var(--space-2) 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 </style>

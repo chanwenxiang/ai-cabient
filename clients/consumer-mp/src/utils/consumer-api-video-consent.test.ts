@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * V611 录像单独同意 API 契约：GET 查状态 / POST 以 {agreed:true, version} 记录。
+ * V611 录像单独同意 API 契约：GET 查状态 / POST 以 {agreed:true, version} 记录 /
+ * POST /withdraw 无 body 撤回（只撤登录态本人）。
  * 版本必须原样回传服务端下发的弹窗文案版本，证据链才对得上。
  */
 
@@ -60,6 +61,21 @@ describe('videoRecordingConsent API（V611）', () => {
       '/api/v2/consents/video-recording',
       'POST',
       { agreed: true, version: '2026-12' },
+      true,
+      false
+    );
+  }, 15000);
+
+  it('撤回走 POST /consents/video-recording/withdraw 且无 body', async () => {
+    const mod = await import('./consumer-api');
+    H.mpRequest.mockResolvedValueOnce({ consented: false, version: '2026-12', consentedAt: null });
+    const withdrawn = await mod.consumerApi.withdrawVideoRecordingConsent();
+    expect(withdrawn.consented).toBe(false);
+    expect(H.mpRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      '/api/v2/consents/video-recording/withdraw',
+      'POST',
+      undefined,
       true,
       false
     );

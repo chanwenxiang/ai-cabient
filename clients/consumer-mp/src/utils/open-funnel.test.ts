@@ -48,7 +48,13 @@ describe('差额充值默认金额（A3）', () => {
   it('差额 = 门槛 − 可用余额（整数分，下限 0）', () => {
     expect(rechargeShortfallCents(2000, 350)).toBe(1650);
     expect(rechargeShortfallCents(2000, 2500)).toBe(0);
-    expect(rechargeShortfallCents(null, 0)).toBe(0);
+  });
+  it('U-F6 门槛未知/非法或余额未知 ⇒ null，不误报已达门槛（0）', () => {
+    expect(rechargeShortfallCents(null, 0)).toBeNull();
+    expect(rechargeShortfallCents(undefined, 999999)).toBeNull();
+    expect(rechargeShortfallCents(0, 0)).toBeNull();
+    expect(rechargeShortfallCents(2000, null)).toBeNull();
+    expect(rechargeShortfallCents(2000, undefined)).toBeNull(); 
   });
   it('无差额 ⇒ 现有默认 ¥20', () => {
     expect(

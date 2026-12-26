@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { ALERT_GROUP_META_KEY, isAlertOwnedConfigKey } from '@/utils/alert-config-keys';
+import {
+  ALERT_BUILTIN_KEYS,
+  ALERT_GROUP_META_KEY,
+  isAlertOwnedConfigKey
+} from '@/utils/alert-config-keys';
 
 /** 批次3：告警/参数双写合并——告警族键只归告警页，参数页排除判据钉死。 */
 describe('告警配置键归属', () => {
@@ -9,6 +13,13 @@ describe('告警配置键归属', () => {
     expect(isAlertOwnedConfigKey('device.offline.threshold_minutes')).toBe(true);
     expect(isAlertOwnedConfigKey('dispute.sla.hours')).toBe(true);
     expect(isAlertOwnedConfigKey(ALERT_GROUP_META_KEY)).toBe(true);
+  });
+
+  it('L-12：auto_blacklist/threshold 是登记的内置键，不只靠前缀被吞', () => {
+    // 与 auto_cancel_hours 同属自动处置配套键，须在告警页有分组+中文名维护
+    expect(ALERT_BUILTIN_KEYS.has('order.unpaid.auto_blacklist')).toBe(true);
+    expect(ALERT_BUILTIN_KEYS.has('device.offline.threshold_minutes')).toBe(true);
+    expect(isAlertOwnedConfigKey('order.unpaid.auto_blacklist')).toBe(true);
   });
 
   it('普通参数键不归告警页（参数页照常维护）', () => {

@@ -67,7 +67,12 @@ const emit = defineEmits<{
                   label-class-name="col-status"
                 >
                   <template #default="scope">
-                    {{ deviceName(scope.row.deviceId, scope.row.deviceName) }}
+                    {{
+                      deviceName(
+                        scope.row.deviceId,
+                        scope.row.deviceDisplayName || scope.row.deviceName
+                      )
+                    }}
                   </template>
                 </el-table-column>
                 <el-table-column
@@ -77,7 +82,7 @@ const emit = defineEmits<{
                   label-class-name="col-text"
                 >
                   <template #default="scope">
-                    {{ skuName(scope.row.skuId) }}
+                    {{ scope.row.skuName || skuName(scope.row.skuId) }}
                   </template>
                 </el-table-column>
                 <!-- 无「货道」列：出库明细行即补货任务行，开门柜（将邑 BOUND）slot_id 恒 null，
@@ -161,7 +166,7 @@ const emit = defineEmits<{
           label-class-name="col-status"
         >
           <template #default="{ row }">
-            {{ warehouseName(String(row.warehouseId || '')) }}
+            {{ row.warehouseName || warehouseName(String(row.warehouseId || '')) }}
           </template>
         </el-table-column>
         <el-table-column

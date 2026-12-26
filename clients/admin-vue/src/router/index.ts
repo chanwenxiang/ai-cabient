@@ -34,7 +34,7 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'dashboard',
     name: 'dashboard',
     component: () => import('@/views/dashboard/DashboardView.vue'),
-    meta: { title: '运营工作台', group: '数据报表' }
+    meta: { title: '运营工作台', group: '交易与客服' }
   },
   {
     path: 'analytics',
@@ -86,7 +86,7 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'device-rental',
     name: 'device-rental',
     component: () => import('@/views/finance/DeviceRentalView.vue'),
-    meta: { title: '设备租赁', group: '财务结算', perm: 'ops:fund:list' }
+    meta: { title: '设备租赁', group: '商户与场地', perm: 'ops:fund:list' }
   },
   {
     path: 'sales-reports',
@@ -98,7 +98,7 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'stock-health',
     name: 'stock-health',
     component: () => import('@/views/reports/StockHealthView.vue'),
-    meta: { title: '库存健康', group: '数据报表' }
+    meta: { title: '库存健康', group: '柜机与商品' }
   },
   {
     path: 'devices',
@@ -199,13 +199,13 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'line-routes',
     name: 'line-routes',
     component: () => import('@/views/finance/LineRoutesView.vue'),
-    meta: { title: '线路与提成', group: '商户与场地', perm: 'ops:replenishment:list' }
+    meta: { title: '线路与提成', group: '补货与仓储', perm: 'ops:replenishment:list' }
   },
   {
     path: 'machine-payee-bills',
     name: 'machine-payee-bills',
     component: () => import('@/views/finance/MachinePayeeBillsView.vue'),
-    meta: { title: '机器账单（场地方）', group: '财务结算', perm: 'ops:device:list' }
+    meta: { title: '机器账单（场地方）', group: '商户与场地', perm: 'ops:device:list' }
   },
   {
     // 2026-12-01：补 name + meta.group（原路由只写了 title，fd9022bb 引入时遗漏）。
@@ -230,7 +230,7 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'merchant-withdraw',
     name: 'merchant-withdraw',
     component: () => import('@/views/finance/MerchantWithdrawView.vue'),
-    meta: { title: '商户提现', group: '商户与场地' }
+    meta: { title: '商户提现', group: '财务结算' }
   },
   {
     path: 'reconciliation',
@@ -323,7 +323,7 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'invoices',
     name: 'invoices',
     component: () => import('@/views/finance/InvoiceListView.vue'),
-    meta: { title: '开票申请', group: '商户与场地' }
+    meta: { title: '开票申请', group: '财务结算' }
   },
   {
     path: 'merchant-onboarding',
@@ -335,7 +335,7 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'users',
     name: 'users',
     component: () => import('@/views/users/UserListView.vue'),
-    meta: { title: '用户余额', group: '商户与场地' }
+    meta: { title: '用户余额', group: '营销与用户' }
   },
   {
     path: 'phone-verify',
@@ -359,13 +359,13 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'ota',
     name: 'ota',
     component: () => import('@/views/ota/OtaView.vue'),
-    meta: { title: '固件版本', group: '补货与仓储' }
+    meta: { title: '固件版本', group: '柜机与商品' }
   },
   {
     path: 'sla',
     name: 'sla',
     component: () => import('@/views/sla/SlaView.vue'),
-    meta: { title: '服务时限监控', group: '补货与仓储' }
+    meta: { title: '服务时限监控', group: '柜机与商品' }
   },
   {
     path: 'risk',
@@ -438,7 +438,7 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'org-sites',
     name: 'org-sites',
     component: () => import('@/views/system/OrgSitesView.vue'),
-    meta: { title: '组织与点位', group: '系统管理' }
+    meta: { title: '组织与点位', group: '商户与场地' }
   },
   {
     path: 'announcements',
@@ -505,7 +505,7 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'marketing-roi',
     name: 'marketing-roi',
     component: () => import('@/views/growth/MarketingRoiView.vue'),
-    meta: { title: '活动效果分析', group: '营销与用户' }
+    meta: { title: '活动效果分析', group: '数据报表' }
   },
   {
     path: 'replenishment-staff',
@@ -535,7 +535,7 @@ const bizChildren: RouteRecordRaw[] = [
     path: 'feedback',
     name: 'feedback',
     component: () => import('@/views/feedback/FeedbackView.vue'),
-    meta: { title: '用户反馈', group: '营销与用户' }
+    meta: { title: '用户反馈', group: '交易与客服' }
   },
   {
     path: 'profile',
