@@ -27,6 +27,7 @@
 #   KEEP_DAYS      本地保留天数（默认 7）
 #   BACKUP_REMOTE_CMD  远端归档钩子（可选；收到的参数 = 本地备份文件路径）
 set -Eeuo pipefail
+umask 077
 
 PG_CONTAINER="${PG_CONTAINER:-ai-cabinet-postgres-1}"
 PG_USER="${PG_USER:-aicabinet}"
@@ -90,7 +91,18 @@ fi
 
 SIZE="$(stat -c%s "$TMP_FILE" 2>/dev/null || stat -f%z "$TMP_FILE")"
 [ "$SIZE" -ge 1024 ] || die "pg_dump 产物仅 ${SIZE} 字节，疑似空库/失败 —— 拒绝入库备份集"
-gzip -t "$TMP_FILE" 2>/dev/null || true   # -Fc 自带压缩，gzip -t 仅对非 -Fc 产物有意义；失败不致命
+# 完整性校验：旧写法 gzip -t 对 -Fc 产物恒失败又被 || true 吞掉，是死校验（假绿）。
+# 改 pg_restore --list 解析归档目录，校验不过拒绝入库。
+if [ -n "${DB_URL:-}" ]; then
+  if command -v pg_restore >/dev/null 2>&1; then
+    pg_restore --list "$TMP_FILE" >/dev/null || die "pg_restore --list 校验失败，dump 不可恢复 —— 拒绝入库备份集"
+  else
+    log "WARN: 宿主无 pg_restore，跳过 dump 完整性校验"
+  fi
+else
+  docker exec -i "$PG_CONTAINER" pg_restore --list < "$TMP_FILE" >/dev/null \
+    || die "pg_restore --list 校验失败，dump 不可恢复 —— 拒绝入库备份集"
+fi
 mv "$TMP_FILE" "$FINAL_FILE"
 log "local backup ok size=${SIZE}B file=$FINAL_FILE"
 

@@ -46,3 +46,16 @@ scrape_configs:
       - drop:
           older_than: 10m
           drop_counter_reason: startup_backlog
+      # 入 Loki 前脱敏（纵深防御，2026-12-26 第18轮审查）：应用日志 pattern 无脱敏转换器，
+      # 手机号/证件/token 一旦被业务代码打进日志就会原样进 Loki 并被 Grafana 查询面扩散。
+      # 这里只做整段遮蔽（不保留前后缀，避免 replace 捕获组展开语义差异导致半遮蔽）。
+      # 注意：本机 docker json-file 原始日志仍是明文，根治靠业务代码不打敏感字段。
+      - replace:
+          expression: '1[3-9][0-9]{9}'
+          replace: '***PHONE***'
+      - replace:
+          expression: '[0-9]{17}[0-9Xx]'
+          replace: '***ID***'
+      - replace:
+          expression: '(?i)bearer [A-Za-z0-9._~+/=-]+'
+          replace: 'Bearer ***'
