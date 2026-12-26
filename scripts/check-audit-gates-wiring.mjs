@@ -70,6 +70,25 @@ export function extendReachability(reached, scripts, checkScriptNames) {
   return reached;
 }
 
+/**
+ * 剥 JS 注释（判据只认代码）：workflow/preflight 原文里注释提到的门禁名、
+ * `pnpm check:xxx`、CI 锚点命令串都不算接线——注释掉的 CI 步骤若仍能满足
+ * 可达性/豁免锚点，等于「删步骤不红」（2026-12-26 第18轮审查）。
+ */
+export function stripJsComments(src) {
+  return String(src)
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
+}
+
+/** 剥 YAML 注释：整行注释与「空白+#」行尾注释。URL fragment（无空白前缀）不受影响。 */
+export function stripYamlComments(src) {
+  return String(src)
+    .split(/\r?\n/)
+    .map((line) => (/^\s*#/.test(line) ? '' : line.replace(/\s+#.*$/, '')))
+    .join('\n');
+}
+
 export function findUnwiredGateTests(testFiles, executableSources) {
   const wired = new Set(
     [...executableSources.matchAll(/check-[A-Za-z0-9_.-]+\.test\.mjs/g)].map((m) => m[0])
@@ -77,7 +96,14 @@ export function findUnwiredGateTests(testFiles, executableSources) {
   return testFiles.filter((rel) => !wired.has(rel.split(/[\\/]/).pop()));
 }
 
-export function evaluateFixtureCoverage({ gateNames, registry, testExists, sourceOf, existsFn }) {
+export function evaluateFixtureCoverage({
+  gateNames,
+  registry,
+  testExists,
+  sourceOf,
+  existsFn,
+  executableSources
+}) {
   const problems = [];
   const fixtureMap = registry.fixtureMap || {};
   const exempt = new Set(registry.exempt || []);
@@ -93,10 +119,17 @@ export function evaluateFixtureCoverage({ gateNames, registry, testExists, sourc
     // `--selftest` + `if (process.argv.includes('--selftest'))` 内联自测块 ⇒ 被误判成
     // 「无夹具」而长期挂在 exempt 里。两种参数拼法与两种自测入口形态都要认。
     // src 已由调用方 stripJsComments ⇒ 注释里提到不算覆盖。
-    const selfTestArg = /(?:--self-test|--selftest)\b/.test(src);
-    const selfTestEntry =
-      /\bselfTest\s*\(/.test(src) ||
-      /process\.argv\.includes\(\s*['"](?:--self-test|--selftest)['"]\s*\)/.test(src);
+    // 字符串字面量里的标记不算覆盖：`const s = "--self-test selfTest("` 此前能假绿。
+    // argv.includes('--self-test') 是真入口形态，单独在原文上认；其余标记只认剥字符串后的代码。
+    const argvSelfTest = /process\.argv\.includes\(\s*['"](?:--self-test|--selftest)['"]\s*\)/.test(
+      src
+    );
+    const codeNoStrings = src.replace(
+      /'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g,
+      '""'
+    );
+    const selfTestArg = argvSelfTest || /(?:--self-test|--selftest)\b/.test(codeNoStrings);
+    const selfTestEntry = argvSelfTest || /\bselfTest\s*\(/.test(codeNoStrings);
     const selfTest = selfTestArg && selfTestEntry;
     if (hasTest || mappedOk || selfTest) {
       if (exempt.has(name)) {
@@ -131,6 +164,14 @@ export function evaluateFixtureCoverage({ gateNames, registry, testExists, sourc
       `豁免棘轮击穿：exempt ${exempt.size} > maxExempt ${maxExempt}（新门禁必须带夹具，不得扩豁免）`
     );
   }
+  // maxExempt 必须与当前 exempt 等值：此前 maxExempt=67 > seedExempt 62 > exempt 46，
+  // 「双保险」第二重是空的，且已移出的豁免可凭 seed 子集悄悄加回（2026-12-26 第18轮）。
+  // 移出豁免的同批必须把 maxExempt 同步下调，棘轮才真的只减不增。
+  if (typeof registry.maxExempt === 'number' && maxExempt > exempt.size) {
+    problems.push(
+      `豁免棘轮松动：maxExempt ${maxExempt} > exempt ${exempt.size}，须同批下调 maxExempt 至 ${exempt.size}（否则已移出豁免可加回）`
+    );
+  }
   for (const [gate, target] of Object.entries(fixtureMap)) {
     if (!existsFn(target)) {
       problems.push(`fixtureMap 假覆盖：${gate} 指向的验证脚本不存在：${target}`);
@@ -140,6 +181,40 @@ export function evaluateFixtureCoverage({ gateNames, registry, testExists, sourc
     }
     if (exempt.has(gate)) {
       problems.push(`登记冲突：${gate} 同时在 fixtureMap 与 exempt`);
+    }
+  }
+  // fixtureMap 覆盖 ≠ 夹具会被执行：5 个 verify-*-drift.py 只登记在 fixtureMap、
+  // package.json/CI/preflight 全无引用，锚点漂移也无人发现（metric-names 夹具实证）。
+  // 存量走 fixtureMapUnwiredDebt 显式登记（只减不增，max 等值锁定）；新登记的
+  // fixtureMap 目标必须有可执行接线，已接线的债务条目必须移出。
+  if (typeof executableSources === 'string') {
+    const debt = new Set(registry.fixtureMapUnwiredDebt || []);
+    const debtMax = registry.fixtureMapUnwiredDebtMax;
+    if (typeof debtMax === 'number' && debt.size !== debtMax) {
+      problems.push(
+        `fixtureMap 未接线债务棘轮：debt ${debt.size} ≠ fixtureMapUnwiredDebtMax ${debtMax}（接线销账须同批下调 max，不得新增债务）`
+      );
+    }
+    const targets = new Set(Object.values(fixtureMap));
+    for (const target of targets) {
+      const wired = executableSources.includes(target.split(/[\\/]/).pop());
+      if (!wired && !debt.has(target)) {
+        problems.push(
+          `fixtureMap 假覆盖：${target} 未被 package script/CI/preflight 可执行引用（登记不等于会跑）；接线它，或显式入 fixtureMapUnwiredDebt 并说明`
+        );
+      }
+      if (wired && debt.has(target)) {
+        problems.push(
+          `fixtureMap 债务陈旧：${target} 已接线，必须移出 fixtureMapUnwiredDebt 并下调 max`
+        );
+      }
+    }
+    for (const target of debt) {
+      if (!targets.has(target)) {
+        problems.push(
+          `fixtureMap 债务陈旧：${target} 已不在 fixtureMap，必须移出 fixtureMapUnwiredDebt 并下调 max`
+        );
+      }
     }
   }
   return { problems, stats: { exempt: exempt.size, maxExempt } };
@@ -192,14 +267,17 @@ function main() {
     ? readdirSync(workflowDir).filter((f) => /\.ya?ml$/.test(f))
     : [];
   if (workflows.length === 0) fail('.github/workflows 下没有工作流文件，门禁已失效');
-  const workflowRaw = workflows.map((f) => readFileSync(join(workflowDir, f), 'utf8')).join('\n');
+  // 注释不算接线：注释掉的 CI 步骤不得满足可达性/豁免锚点/脚本存在性判据。
+  const workflowRaw = stripYamlComments(
+    workflows.map((f) => readFileSync(join(workflowDir, f), 'utf8')).join('\n')
+  );
 
   // pre-push 预检直调形态：diff 级门禁（如判据改动↔夹具同批耦合）只在本地有 git range，
   // 不进 CI 聚合链——接线证据=真实出现在 preflight 源里（与 CI 锚点同哲学：锚内容不锚行号）。
   const preflightPath = join(root, 'scripts', 'pre-push-ci-preflight.mjs');
   if (!existsSync(preflightPath))
     fail('找不到 scripts/pre-push-ci-preflight.mjs（预检直调锚点失效）');
-  const preflightRaw = readFileSync(preflightPath, 'utf8');
+  const preflightRaw = stripJsComments(readFileSync(preflightPath, 'utf8'));
 
   // S8④ 夹具棘轮登记表：exempt 只许减不许增（见 evaluateFixtureCoverage 注释）
   const registryPath = join(root, 'scripts', 'gate-fixture-registry.json');
@@ -379,22 +457,27 @@ function main() {
   // ── 规则 6 实跑 ──
   // selfTest 识别必须剥注释：本门禁自己的规则注释里就写着「selfTest(」，不剥会自报假覆盖
   // （实测第一版就红在这——注释形态把 check-audit-gates-wiring 自己判成已带夹具）。
-  const stripJsComments = (src) =>
-    src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
-  const nonTestGateNames = gateFiles
-    .map((p) =>
-      p
-        .slice(scriptsDir.length + 1)
-        .split(/[\\/]/)
-        .pop()
-    )
-    .filter((n) => !n.endsWith('.test.mjs'));
+  // 子目录门禁按相对路径读源码（旧实现只 join basename：子目录 check-*.mjs 会读错文件或崩）。
+  const gateRelByBase = new Map();
+  for (const p of gateFiles) {
+    const rel = p.slice(scriptsDir.length + 1);
+    const base = rel.split(/[\\/]/).pop();
+    if (gateRelByBase.has(base) && gateRelByBase.get(base) !== rel) {
+      problems.push(
+        `门禁 basename 冲突：${gateRelByBase.get(base)} 与 ${rel} 同名，接线判据按 basename 比对会串话，须改名`
+      );
+    }
+    gateRelByBase.set(base, rel);
+  }
+  const nonTestGateNames = [...gateRelByBase.keys()].filter((n) => !n.endsWith('.test.mjs'));
   const coverage = evaluateFixtureCoverage({
     gateNames: nonTestGateNames,
     registry: fixtureRegistry,
-    testExists: (name) => existsSync(join(scriptsDir, name)),
-    sourceOf: (name) => stripJsComments(readFileSync(join(scriptsDir, name), 'utf8')),
-    existsFn: (rel) => existsSync(join(root, rel))
+    testExists: (name) => gateRelByBase.has(name) || existsSync(join(scriptsDir, name)),
+    sourceOf: (name) =>
+      stripJsComments(readFileSync(join(scriptsDir, gateRelByBase.get(name) || name), 'utf8')),
+    existsFn: (rel) => existsSync(join(root, rel)),
+    executableSources: workflowRaw + '\n' + reachedBodies + '\n' + preflightRaw
   });
   problems.push(...coverage.problems);
 

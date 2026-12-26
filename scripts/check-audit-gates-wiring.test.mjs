@@ -11,8 +11,20 @@ import {
   evaluateFixtureCoverage,
   extendReachability,
   findUnwiredGateTests,
-  resolveAggregateChain
+  resolveAggregateChain,
+  stripYamlComments
 } from './check-audit-gates-wiring.mjs';
+
+function runWired({ registry, executableSources }) {
+  return evaluateFixtureCoverage({
+    gateNames: ['check-c.mjs'],
+    registry,
+    testExists: () => false,
+    sourceOf: () => '',
+    existsFn: () => true,
+    executableSources
+  });
+}
 
 const TAG = '[check-audit-gates-wiring.test]';
 let checks = 0;
@@ -328,6 +340,77 @@ function run({ gates, tests = [], sources = {}, files = [], registry }) {
   );
   const missing = resolveAggregateChain({});
   assert(missing.problems.length === 1, '无 check:audit-gates 必须 fail-closed');
+}
+
+// 18) 第18轮：字符串字面量里的 selfTest 标记不算覆盖
+{
+  const r = run({
+    gates: ['check-x.mjs'],
+    sources: { 'check-x.mjs': 'const s = "--self-test selfTest("; console.log(s);' },
+    registry: { exempt: [], maxExempt: 0, seedExempt: [], fixtureMap: {} }
+  });
+  assert(
+    r.problems.some((p) => p.includes('没有可执行负向夹具')),
+    `字符串里的自测标记不该算覆盖：${r.problems.join('|')}`
+  );
+}
+
+// 19) 第18轮：maxExempt 松于 exempt（棘轮可加回）⇒ 红；等值绿
+{
+  const loose = run({
+    gates: ['check-b.mjs'],
+    registry: { maxExempt: 5, seedExempt: ['check-b.mjs'], exempt: ['check-b.mjs'], fixtureMap: {} }
+  });
+  assert(
+    loose.problems.some((p) => p.includes('棘轮松动')),
+    `maxExempt>exempt 须红：${loose.problems.join('|')}`
+  );
+}
+
+// 20) 第18轮：fixtureMap 登记但无可执行接线 ⇒ 红；入债务登记绿；已接线仍挂债务 ⇒ 陈旧红
+{
+  const base = {
+    exempt: [],
+    maxExempt: 0,
+    seedExempt: [],
+    fixtureMap: { 'check-c.mjs': 'scripts/devops/verify-c.py' }
+  };
+  const unwired = runWired({ registry: base, executableSources: 'node scripts/check-c.mjs' });
+  assert(
+    unwired.problems.some((p) => p.includes('fixtureMap 假覆盖')),
+    `fixtureMap 未接线须红：${unwired.problems.join('|')}`
+  );
+  const debt = runWired({
+    registry: {
+      ...base,
+      fixtureMapUnwiredDebt: ['scripts/devops/verify-c.py'],
+      fixtureMapUnwiredDebtMax: 1
+    },
+    executableSources: 'node scripts/check-c.mjs'
+  });
+  assert(debt.problems.length === 0, `债务登记后应绿：${debt.problems.join('|')}`);
+  const stale = runWired({
+    registry: {
+      ...base,
+      fixtureMapUnwiredDebt: ['scripts/devops/verify-c.py'],
+      fixtureMapUnwiredDebtMax: 1
+    },
+    executableSources: 'python scripts/devops/verify-c.py'
+  });
+  assert(
+    stale.problems.some((p) => p.includes('债务陈旧')),
+    `已接线仍挂债务须红：${stale.problems.join('|')}`
+  );
+}
+
+// 21) 第18轮：YAML 注释里的 pnpm 引用不算接线（整行+行尾注释剥除，URL fragment 保留）
+{
+  const stripped = stripYamlComments(
+    '# run: pnpm check:ghost\n- run: pnpm check:real # pnpm check:ghost2\n- run: curl https://x.test/#frag'
+  );
+  assert(!stripped.includes('check:ghost'), `注释引用须剥除：${stripped}`);
+  assert(stripped.includes('pnpm check:real'), '真实命令保留');
+  assert(stripped.includes('#frag'), 'URL fragment 不得误删');
 }
 
 console.log(`${TAG} OK：${checks} 项断言全过`);

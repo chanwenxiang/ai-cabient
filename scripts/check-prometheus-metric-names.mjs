@@ -102,11 +102,26 @@ function allow(base, suffixes) {
   allowedSuffixes.set(base, set);
 }
 
-const javaFiles = walk(join(root, 'services'), (n) => n.endsWith('.java'));
+// 只认 src/main 注册点：src/test 里注册的指标生产不存在，此前算「已注册」= 假绿
+// （2026-12-26 第18轮审查）。注释里的注册点同样不算，先剥注释再解析。
+const javaFiles = walk(join(root, 'services'), (n) => n.endsWith('.java')).filter(
+  (f) => !/[\\/]src[\\/]test[\\/]/.test(f)
+);
 let registered = 0;
+/** prometheus 指标名 -> tag -> 字面量取值集合（告警 selector 标签值校验用）。 */
+const knownTagValues = new Map();
+function noteTagValue(promName, tag, value) {
+  const byTag = knownTagValues.get(promName) ?? new Map();
+  const set = byTag.get(tag) ?? new Set();
+  set.add(value);
+  byTag.set(tag, set);
+  knownTagValues.set(promName, byTag);
+}
 
 for (const file of javaFiles) {
-  const src = readFileSync(file, 'utf8');
+  const src = readFileSync(file, 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
   // 常量表：`String NAME = "a.b.c";`（含 static final）
   const consts = new Map();
   for (const m of src.matchAll(
@@ -143,6 +158,27 @@ for (const file of javaFiles) {
       ]);
     else if (kind === 'summary') allow(base, ['', '_count', '_sum', '_max']);
     else continue;
+    // 字面量 tag 对：counter("cabinet.door.open", RESULT, "success") / ("..", "state", "DISPUTED")。
+    // 告警 selector 写错标签值（result="sucess"）时指标名全对、规则永不触发，此前无人校验。
+    if (kind === 'counter') {
+      const tail = src.slice(m.index, m.index + 300);
+      const argsEnd = tail.indexOf(')');
+      const args = argsEnd > 0 ? tail.slice(0, argsEnd) : '';
+      // 含三元/变量取值的注册点（如 human_verdict 的 verdict 变量）字面量配对会错位，整段跳过。
+      const literals = args.includes('?') ? [] : [...args.matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+      // literals[0] 是指标名（字面量形态）或首个 tag 名（常量形态）；RESULT 常量单独认。
+      const rest = m[3] ? literals.slice(1) : literals;
+      if (/\bRESULT\b/.test(args) && rest.length >= 1 && !m[3]) {
+        noteTagValue(`${base}_total`, 'result', rest[0]);
+      } else if (/\bRESULT\b/.test(args) && rest.length >= 1) {
+        noteTagValue(`${base}_total`, 'result', rest[0]);
+      } else {
+        for (let i = 0; i + 1 < rest.length; i += 2) {
+          if (/^[a-z_][a-z0-9_]*$/.test(rest[i]))
+            noteTagValue(`${base}_total`, rest[i], rest[i + 1]);
+        }
+      }
+    }
     registered++;
   }
   // DistributionSummary/Timer 的 baseUnit 会拼进名字（如 cabinet.charge.amount + cents）
@@ -257,6 +293,26 @@ const PROMQL_KEYWORDS = new Set([
   'humanizePercentage'
 ]);
 
+/**
+ * selector 标签值校验：metric{tag="value"} 精确匹配时，若该指标该 tag 在 Java 注册点
+ * 有字面量取值集合，value 必须在集合内。只判精确等号（=~ 正则/模板变量跳过），
+ * 只判已知集合（动态 tag 不误报）。标签值拼错 = 指标名全对但规则永不触发。
+ */
+function badLabelValues(expr) {
+  const out = [];
+  for (const m of expr.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*\{([^}]*)\}/g)) {
+    const byTag = knownTagValues.get(m[1]);
+    if (!byTag) continue;
+    for (const sel of m[2].matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"/g)) {
+      const allowed = byTag.get(sel[1]);
+      if (allowed && !allowed.has(sel[2])) {
+        out.push(`${m[1]}{${sel[1]}="${sel[2]}"}（注册点取值：${[...allowed].join('/')}）`);
+      }
+    }
+  }
+  return out;
+}
+
 /** 从一段 PromQL 里抽指标名：先剥掉 `{...}`（标签名）与 `[...]`（范围选择器，否则 `5m`/`1h` 会留下 `m`/`h`）。 */
 function metricsIn(expr) {
   const noLabels = expr.replace(/\{[^}]*\}/g, ' ').replace(/\[[^\]]*\]/g, ' ');
@@ -286,7 +342,8 @@ function exprsOfYaml(file) {
   for (let i = 0; i < lines.length; i++) {
     const m = /^(\s*)expr:\s*(.*)$/.exec(lines[i]);
     if (!m) continue;
-    if (m[2].trim() === '|' || m[2].trim() === '') {
+    // 块标量全形态：| |- |+ > >- >+（此前只认 |，expr: > 的规则整条静默跳过校验）
+    if (/^[|>][+-]?$/.test(m[2].trim()) || m[2].trim() === '') {
       const indent = m[1].length;
       let body = '';
       for (let j = i + 1; j < lines.length; j++) {
@@ -308,13 +365,14 @@ const ruleFiles = walk(join(root, 'infra'), (n) => /\.ya?ml$/.test(n)).filter((f
 );
 
 // ── R1：规则文件必须被加载，或显式标记为草稿 ──────────────────────────────
-const promConfigs = [
-  'infra/monitoring/prometheus.yml',
-  'infra/monitoring/prometheus.compose.yml',
-  'infra/monitoring/prometheus-full.yml'
-]
-  .map((p) => join(root, p))
-  .filter((p) => existsSync(p));
+// 自动发现 prometheus*.yml：清单写死三份时，新加的 prometheus-xxx.yml 加载的规则
+// 文件会被误判死配置、其 rule_files 也无人校验（清单漏新文件同类，2026-12-26 第18轮）。
+const promConfigDir = join(root, 'infra/monitoring');
+const promConfigs = existsSync(promConfigDir)
+  ? readdirSync(promConfigDir)
+      .filter((n) => /^prometheus.*\.ya?ml$/.test(n))
+      .map((n) => join(promConfigDir, n))
+  : [];
 if (promConfigs.length === 0) fail('找不到任何 prometheus 配置，门禁已失效');
 
 const loadedBasenames = new Set();
@@ -349,6 +407,11 @@ for (const f of ruleFiles) {
   }
   // R2：被加载的规则文件 → 校验指标名
   for (const { text, line } of exprsOfYaml(f)) {
+    for (const bad of badLabelValues(text)) {
+      problems.push(
+        `${rel(f)}:${line} selector 标签值不存在 ${bad} —— 该规则永不触发（指标名对、标签值错）`
+      );
+    }
     for (const name of metricsIn(text)) {
       refCount++;
       if (!isKnownMetric(name)) {
@@ -385,7 +448,15 @@ for (const f of dashboards) {
     problems.push(`${rel(f)} 不是合法 JSON（${e.message}）—— 本门禁无法校验它的指标名`);
     continue;
   }
-  for (const panel of doc.panels ?? []) {
+  const allPanels = [];
+  const collectPanels = (panels) => {
+    for (const p of panels || []) {
+      allPanels.push(p);
+      if (Array.isArray(p.panels)) collectPanels(p.panels);
+    }
+  };
+  collectPanels(doc.panels);
+  for (const panel of allPanels) {
     const panelProm = isPromDs(panel.datasource);
     for (const t of panel.targets ?? []) {
       const expr = typeof t.expr === 'string' ? t.expr : '';
@@ -396,6 +467,9 @@ for (const f of dashboards) {
         continue;
       }
       promExprs++;
+      for (const bad of badLabelValues(expr)) {
+        problems.push(`${rel(f)} 面板 selector 标签值不存在 ${bad}`);
+      }
       for (const name of metricsIn(expr)) {
         refCount++;
         if (!isKnownMetric(name)) problems.push(`${rel(f)} 面板引用了不存在的指标 \`${name}\``);
@@ -416,6 +490,9 @@ for (const f of adminViews) {
   const raw = readFileSync(f, 'utf8');
   for (const m of raw.matchAll(/expr:\s*(?:'([^']+)'|"([^"]+)")/g)) {
     const expr = m[1] ?? m[2];
+    for (const bad of badLabelValues(expr)) {
+      problems.push(`${rel(f)} 运维页 selector 标签值不存在 ${bad}`);
+    }
     for (const name of metricsIn(expr)) {
       refCount++;
       if (!isKnownMetric(name)) problems.push(`${rel(f)} 引用了不存在的指标 \`${name}\``);

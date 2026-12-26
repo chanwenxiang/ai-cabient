@@ -160,7 +160,15 @@ def mount_draft_rule() -> None:
 
 CASES = [
     Case("注册点改回 gauge 的 .total", True, "引用了不存在的指标", replace_tokens(METRICS_JAVA, [(GOOD, BAD)])),
-    Case("告警规则改回 cabinet_devices_total", True, "引用了不存在的指标", replace_tokens(ALERT_RULES, [(GOOD_M, BAD_M)])),
+    # 2026-12-26 第18轮：alert_rules 已无 cabinet_devices_count 字面量（分母改 activated），
+    # 旧锚点让本夹具一跑就 AssertionError 且无人接线发现；改用 expr 里真实存在的 online。
+    Case("告警规则改回 cabinet_devices_total", True, "引用了不存在的指标", replace_tokens(ALERT_RULES, [(b"cabinet_devices_online", BAD_M)])),
+    Case(
+        "告警 selector 标签值拼错 result=sucess",
+        True,
+        "selector 标签值不存在",
+        replace_tokens(ALERT_RULES, [(b'result="success"', b'result="sucess"')]),
+    ),
     Case("Grafana 看板改回 cabinet_devices_total", True, "引用了不存在的指标", replace_tokens(DASHBOARD, [(GOOD_M, BAD_M)])),
     Case("admin 运维页改回 cabinet_devices_total", True, "引用了不存在的指标", replace_tokens(ADMIN_VIEW, [(GOOD_M, BAD_M)])),
     Case(
