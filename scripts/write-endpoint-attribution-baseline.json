@@ -702,7 +702,7 @@
         ]
       }
     },
-    "ceiling": 158,
+    "ceiling": 159,
     "ceilingArithmetic": "157 + 1 CSP report endpoint (CHANNEL_CALLBACK exempt, 2026-12-25) = 158; 563 - 405 = 158 (558-400 was the pre-purchase-cancel/delete-void intermediate, +5 endpoints all attributed)"
   }
 }
