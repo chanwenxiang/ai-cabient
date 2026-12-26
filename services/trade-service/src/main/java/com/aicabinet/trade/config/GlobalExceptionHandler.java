@@ -12,6 +12,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
@@ -78,8 +80,11 @@ public class GlobalExceptionHandler {
             return withTrace(ResponseEntity.status(ex.getStatusCode())
                     .body(ApiResponse.error(ex.getStatusCode().value(), clientMessage)));
         }
+        // 4xx 同样净化内部诊断：第18轮实证批量/包装路径会把 SQL 约束报文塞进 400 reason，
+        // 此前只有 5xx 分支净化，4xx 原样回落客户端。业务话术不受影响。
+        String clientMessage = ApiMessages.sanitizeForClient(raw, ApiMessages.INVALID_REQUEST);
         return withTrace(ResponseEntity.status(ex.getStatusCode())
-                .body(ApiResponse.error(ex.getStatusCode().value(), ApiMessages.translate(raw))));
+                .body(ApiResponse.error(ex.getStatusCode().value(), clientMessage)));
     }
 
     private static java.sql.SQLException findSqlException(Throwable cause) {
@@ -134,9 +139,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiResponse<Void>> handleIllegalArgument(IllegalArgumentException ex) {
-        log.warn("bad request {} {}", RequestCorrelation.summary(), ex.getMessage());
+        log.warn("bad request {} {}", RequestCorrelation.summary(), AuditPiiMask.maskText(ex.getMessage()));
         return withTrace(ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(ApiResponse.error(HttpStatus.BAD_REQUEST.value(), ApiMessages.translate(ex.getMessage()))));
+                .body(ApiResponse.error(HttpStatus.BAD_REQUEST.value(),
+                        ApiMessages.sanitizeForClient(ex.getMessage(), ApiMessages.INVALID_REQUEST))));
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -151,11 +157,71 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleValidation(MethodArgumentNotValidException ex) {
-        String message = ex.getBindingResult().getFieldErrors().stream()
+        return validationResponse(ex.getBindingResult());
+    }
+
+    /**
+     * 表单/查询串绑定校验（@ModelAttribute @Valid）抛 BindException 而非
+     * MethodArgumentNotValidException，此前落通用 500。第18轮补齐，口径与 JSON 体校验一致。
+     */
+    @ExceptionHandler(org.springframework.validation.BindException.class)
+    public ResponseEntity<ApiResponse<Void>> handleBind(org.springframework.validation.BindException ex) {
+        return validationResponse(ex);
+    }
+
+    private ResponseEntity<ApiResponse<Void>> validationResponse(
+            org.springframework.validation.BindingResult result) {
+        // 字段错误优先；只有类级（全局）约束失败时此前只回一句泛化话术，成因丢失。
+        String message = result.getFieldErrors().stream()
                 .findFirst()
                 .map(error -> ApiMessages.formatValidationFieldError(error.getField(), error.getDefaultMessage()))
-                .orElse("请求参数校验失败");
+                .orElseGet(() -> result.getGlobalErrors().stream()
+                        .findFirst()
+                        .map(error -> ApiMessages.sanitizeForClient(
+                                error.getDefaultMessage(), "请求参数校验失败"))
+                        .orElse("请求参数校验失败"));
         log.warn("validation failed {} {}", RequestCorrelation.summary(), message);
+        return withTrace(ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.error(HttpStatus.BAD_REQUEST.value(), ApiMessages.translate(message))));
+    }
+
+    /**
+     * 方法参数约束（@Validated 控制器上的 @Min/@Max 等，如分页参数）抛
+     * ConstraintViolationException，此前落通用 500「系统繁忙」——参数不合法不是服务端故障。
+     */
+    @ExceptionHandler(jakarta.validation.ConstraintViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleConstraintViolation(
+            jakarta.validation.ConstraintViolationException ex) {
+        String message = ex.getConstraintViolations().stream()
+                .findFirst()
+                .map(violation -> {
+                    String path = String.valueOf(violation.getPropertyPath());
+                    String field = path.substring(path.lastIndexOf('.') + 1);
+                    return ApiMessages.formatValidationFieldError(field, violation.getMessage());
+                })
+                .orElse("请求参数校验失败");
+        log.warn("constraint violation {} {}", RequestCorrelation.summary(), message);
+        return withTrace(ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.error(HttpStatus.BAD_REQUEST.value(), ApiMessages.translate(message))));
+    }
+
+    /**
+     * Spring 6.1+ 方法参数校验（无 @Validated 时 @RequestParam 上的约束）抛
+     * HandlerMethodValidationException；其 reason 为英文框架文案，必须换成中文成因。
+     */
+    @ExceptionHandler(org.springframework.web.method.annotation.HandlerMethodValidationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleHandlerMethodValidation(
+            org.springframework.web.method.annotation.HandlerMethodValidationException ex) {
+        String message = "请求参数校验失败";
+        for (var result : ex.getAllValidationResults()) {
+            if (!result.getResolvableErrors().isEmpty()) {
+                message = ApiMessages.formatValidationFieldError(
+                        result.getMethodParameter().getParameterName(),
+                        result.getResolvableErrors().get(0).getDefaultMessage());
+                break;
+            }
+        }
+        log.warn("method validation failed {} {}", RequestCorrelation.summary(), message);
         return withTrace(ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ApiResponse.error(HttpStatus.BAD_REQUEST.value(), ApiMessages.translate(message))));
     }
@@ -196,9 +262,95 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<ApiResponse<Void>> handleIllegalState(IllegalStateException ex) {
-        log.warn("illegal state {} {}", RequestCorrelation.summary(), ex.getMessage());
+        log.warn("illegal state {} {}", RequestCorrelation.summary(), AuditPiiMask.maskText(ex.getMessage()));
         return withTrace(ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(ApiResponse.error(HttpStatus.CONFLICT.value(), ApiMessages.translate(ex.getMessage()))));
+                .body(ApiResponse.error(HttpStatus.CONFLICT.value(),
+                        ApiMessages.sanitizeForClient(ex.getMessage(), "当前状态不允许此操作，请刷新后重试"))));
+    }
+
+    /**
+     * 第18轮：框架层 4xx 此前被通用 Exception 处理器截胡成 500「系统繁忙」——
+     * 上传缺文件、文件超限、Content-Type 不对都是调用方问题，状态码与话术必须如实。
+     * mp 证据照片上传超限是真实消费面（商户端现场凭证）。
+     */
+    @ExceptionHandler(org.springframework.web.multipart.support.MissingServletRequestPartException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMissingPart(
+            org.springframework.web.multipart.support.MissingServletRequestPartException ex) {
+        String message = "缺少上传文件: " + ex.getRequestPartName();
+        log.warn("missing request part {} {}", RequestCorrelation.summary(), ex.getRequestPartName());
+        return withTrace(ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.error(HttpStatus.BAD_REQUEST.value(), message)));
+    }
+
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMaxUploadSize(
+            org.springframework.web.multipart.MaxUploadSizeExceededException ex) {
+        log.warn("upload too large {} max={}", RequestCorrelation.summary(), ex.getMaxUploadSize());
+        return withTrace(ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                .body(ApiResponse.error(HttpStatus.PAYLOAD_TOO_LARGE.value(), "文件过大，请压缩后重试")));
+    }
+
+    @ExceptionHandler(org.springframework.web.multipart.MultipartException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMultipart(
+            org.springframework.web.multipart.MultipartException ex) {
+        log.warn("multipart parse failed {} {}", RequestCorrelation.summary(),
+                AuditPiiMask.maskText(ex.getMessage()));
+        return withTrace(ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.error(HttpStatus.BAD_REQUEST.value(), "文件上传格式错误，请重新选择文件后重试")));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMediaTypeNotSupported(
+            HttpMediaTypeNotSupportedException ex) {
+        log.warn("unsupported media type {} {}", RequestCorrelation.summary(), ex.getContentType());
+        return withTrace(ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+                .body(ApiResponse.error(HttpStatus.UNSUPPORTED_MEDIA_TYPE.value(), "不支持的请求内容类型")));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMediaTypeNotAcceptable(
+            HttpMediaTypeNotAcceptableException ex) {
+        log.warn("media type not acceptable {} {}", RequestCorrelation.summary(),
+                AuditPiiMask.maskText(ex.getMessage()));
+        return withTrace(ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE)
+                .body(ApiResponse.error(HttpStatus.NOT_ACCEPTABLE.value(), "不支持的响应格式")));
+    }
+
+    /** 缺 Cookie/矩阵变量等绑定失败（MissingServletRequestParameter/Header 已有专属处理）。 */
+    @ExceptionHandler(org.springframework.web.bind.ServletRequestBindingException.class)
+    public ResponseEntity<ApiResponse<Void>> handleServletRequestBinding(
+            org.springframework.web.bind.ServletRequestBindingException ex) {
+        log.warn("request binding failed {} {}", RequestCorrelation.summary(),
+                AuditPiiMask.maskText(ex.getMessage()));
+        return withTrace(ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.error(HttpStatus.BAD_REQUEST.value(), "请求参数不完整")));
+    }
+
+    @ExceptionHandler(org.springframework.web.bind.UnsatisfiedServletRequestParameterException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnsatisfiedParameter(
+            org.springframework.web.bind.UnsatisfiedServletRequestParameterException ex) {
+        log.warn("unsatisfied request parameter {} {}", RequestCorrelation.summary(),
+                AuditPiiMask.maskText(ex.getMessage()));
+        return withTrace(ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.error(HttpStatus.BAD_REQUEST.value(), "请求参数不完整")));
+    }
+
+    /** 乐观锁冲突是可重试的并发冲突（409），不是服务端故障；文案与 ApiMessages 既有口径一致。 */
+    @ExceptionHandler(org.springframework.dao.OptimisticLockingFailureException.class)
+    public ResponseEntity<ApiResponse<Void>> handleOptimisticLocking(
+            org.springframework.dao.OptimisticLockingFailureException ex) {
+        log.warn("optimistic locking conflict {} {}", RequestCorrelation.summary(),
+                AuditPiiMask.maskText(ex.getMessage()));
+        return withTrace(ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiResponse.error(HttpStatus.CONFLICT.value(), ApiMessages.OPTIMISTIC_LOCK_CONFLICT)));
+    }
+
+    @ExceptionHandler(org.springframework.web.context.request.async.AsyncRequestTimeoutException.class)
+    public ResponseEntity<ApiResponse<Void>> handleAsyncTimeout(
+            org.springframework.web.context.request.async.AsyncRequestTimeoutException ex) {
+        log.warn("async request timeout {}", RequestCorrelation.summary());
+        return withTrace(ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(ApiResponse.error(HttpStatus.SERVICE_UNAVAILABLE.value(), "请求处理超时，请稍后重试")));
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
@@ -212,7 +364,14 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleMethodNotSupported(HttpRequestMethodNotSupportedException ex) {
         String method = Objects.toString(ex.getMethod(), "UNKNOWN");
         log.warn("method not allowed {} {} {}", RequestCorrelation.summary(), method, ex.getMessage());
-        return withTrace(ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+        // RFC 9110：405 必须带 Allow 头列出可用方法，此前丢弃，调用方无从自纠。
+        var builder = ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED);
+        if (ex.getSupportedHttpMethods() != null && !ex.getSupportedHttpMethods().isEmpty()) {
+            builder.header(HttpHeaders.ALLOW, ex.getSupportedHttpMethods().stream()
+                    .map(org.springframework.http.HttpMethod::name)
+                    .collect(java.util.stream.Collectors.joining(", ")));
+        }
+        return withTrace(builder
                 .body(ApiResponse.error(HttpStatus.METHOD_NOT_ALLOWED.value(), "不支持的请求方法: " + method)));
     }
 
@@ -238,6 +397,13 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleGeneric(Exception ex) {
+        // 被普通 RuntimeException 包装的完整性冲突同样还原 409（与 ResponseStatus 包装同口径，
+        // 此前只有后者还原，前者落 500）。
+        org.springframework.dao.DataIntegrityViolationException integrity =
+                findIntegrityViolation(ex.getCause());
+        if (integrity != null) {
+            return handleDataIntegrityViolation(integrity);
+        }
         // S-P2-2：通用 500 必须带 traceId/sessionId，便于对照网关与日志。
         // cause 链含 DB 异常（如 MyBatis 包装的 PSQLException）时只记脱敏报文不打堆栈，
         // 防 duplicate key 列值经堆栈进日志（安全修复路1）。
@@ -286,7 +452,8 @@ public class GlobalExceptionHandler {
             return null; // 非请求上下文（测试直调等）保持原样
         }
         int code = status.value();
-        if (code == 400 || code == 409 || code == 412 || code == 422 || code == 429) {
+        // 413 同属用户可自纠的业务驳回（mp 证据照片超限），与 412/429 同口径包装（第18轮）。
+        if (code == 400 || code == 409 || code == 412 || code == 413 || code == 422 || code == 429) {
             return code;
         }
         return null;

@@ -4,6 +4,8 @@ import com.aicabinet.common.dto.ApiResponse;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.AdminDataManageService;
+import com.aicabinet.trade.support.ApiMessages;
+import com.aicabinet.trade.support.RequestCorrelation;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -103,8 +105,15 @@ public class AdminDataManageController {
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiResponse<Void>> onIntegrity(DataIntegrityViolationException e) {
         ResponseStatusException mapped = service.translateIntegrity(e);
-        return ResponseEntity.status(mapped.getStatusCode())
-                .body(ApiResponse.error(mapped.getStatusCode().value(), mapped.getReason()));
+        // 本地处理器绕过 GlobalExceptionHandler：trace 头与文案净化口径须手工对齐（第18轮），
+        // 否则同一类 409 在本端点无 X-Trace-Id、且 reason 若带 SQL 诊断会原样回落。
+        var builder = ResponseEntity.status(mapped.getStatusCode());
+        String traceId = RequestCorrelation.traceId();
+        if (!"-".equals(traceId)) {
+            builder.header("X-Trace-Id", traceId);
+        }
+        return builder.body(ApiResponse.error(mapped.getStatusCode().value(),
+                ApiMessages.sanitizeForClient(mapped.getReason(), "数据校验未通过：请检查必填项与唯一性后重试")));
     }
 
     private static Long operatorId(HttpServletRequest request) {

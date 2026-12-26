@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.PageResult;
+import com.aicabinet.trade.support.PagingSupport;
 import com.aicabinet.common.dto.PaySupplierRequest;
 import com.aicabinet.common.dto.SupplierPayableDto;
 import com.aicabinet.common.dto.SupplierPayableSummaryDto;
@@ -103,7 +104,7 @@ public class SupplierPayableService {
         }
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        int from = p * s;
+        int from = PagingSupport.offset(p, s, all.size());
         if (from >= all.size()) {
             return new PageResult<>(List.of(), p, s, all.size());
         }

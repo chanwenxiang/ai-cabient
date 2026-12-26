@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.PageResult;
+import com.aicabinet.trade.support.PagingSupport;
 import com.aicabinet.common.dto.BinInboundRequest;
 import com.aicabinet.common.dto.BinMoveRequest;
 import com.aicabinet.common.dto.UpsertWarehouseBinRequest;
@@ -118,7 +119,7 @@ public class WarehouseBinService {
         List<WarehouseBinStockDto> all = buildBinStockList(warehouseId, binId);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        int from = p * s;
+        int from = PagingSupport.offset(p, s, all.size());
         if (from >= all.size()) {
             return new PageResult<>(List.of(), p, s, all.size());
         }

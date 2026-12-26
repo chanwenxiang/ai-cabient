@@ -25,6 +25,7 @@ import com.aicabinet.trade.mapper.ShoppingSessionMapper;
 import com.aicabinet.trade.mapper.WarehouseMapper;
 import com.aicabinet.trade.support.AlertContactSupport;
 import com.aicabinet.trade.support.ApiMessages;
+import com.aicabinet.trade.support.PagingSupport;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -164,7 +165,7 @@ public class OpsDeviceAdminService {
 
         int safeSize = Math.min(Math.max(query.size(), 1), 200);
         int safePage = Math.max(query.page(), 0);
-        int from = Math.min(safePage * safeSize, filtered.size());
+        int from = PagingSupport.offset(safePage, safeSize, filtered.size());
         int to = Math.min(from + safeSize, filtered.size());
         return new PageResult<>(filtered.subList(from, to), safePage, safeSize, filtered.size());
     }
@@ -288,7 +289,7 @@ public class OpsDeviceAdminService {
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
         long total = filtered.size();
-        int from = Math.min(p * s, filtered.size());
+        int from = PagingSupport.offset(p, s, filtered.size());
         int to = Math.min(from + s, filtered.size());
         return new PageResult<>(filtered.subList(from, to), p, s, total);
     }

@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.constants.CabinetConstants;
+import com.aicabinet.trade.support.PagingSupport;
 import com.aicabinet.common.dto.FinanceMarginLockDto;
 import com.aicabinet.common.dto.FundDailyBillDto;
 import com.aicabinet.common.dto.FundLedgerEntryDto;
@@ -334,7 +335,7 @@ public class FundBillService {
         List<FundDailyBillDto> all = filterDailyBills(self.listDailyBills(operatorId, fromDate, toDate), keyword);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        int from = p * s;
+        int from = PagingSupport.offset(p, s, all.size());
         if (from >= all.size()) {
             return new PageResult<>(List.of(), p, s, all.size());
         }
@@ -434,7 +435,7 @@ public class FundBillService {
         rows = filterLedgerRows(rows, keyword, deviceNames);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        int fromIdx = Math.min(p * s, rows.size());
+        int fromIdx = PagingSupport.offset(p, s, rows.size());
         int toIdx = Math.min(fromIdx + s, rows.size());
         return new PageResult<>(rows.subList(fromIdx, toIdx), p, s, rows.size());
     }

@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.PurchaseSuggestionDto;
 import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.trade.config.RopProperties;
+import com.aicabinet.trade.support.PagingSupport;
 import com.aicabinet.trade.mapper.CabinetOrderLineMapper;
 import com.aicabinet.trade.mapper.PurchaseOrderLineMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
@@ -152,7 +153,7 @@ public class PurchaseSuggestionService {
         List<PurchaseSuggestionDto> all = self.suggest(operatorId, warehouseId, leadTimeDays, coverageDays);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        int from = p * s;
+        int from = PagingSupport.offset(p, s, all.size());
         if (from >= all.size()) {
             return new PageResult<>(List.of(), p, s, all.size());
         }

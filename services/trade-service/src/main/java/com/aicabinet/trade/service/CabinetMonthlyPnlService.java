@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.CabinetMonthlyPnlDto;
 import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.trade.domain.DeviceInfo;
+import com.aicabinet.trade.support.PagingSupport;
 import com.aicabinet.trade.domain.RevenueSplitStatuses;
 import com.aicabinet.trade.mapper.CabinetMonthlyPnlMapper;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
@@ -80,7 +81,7 @@ public class CabinetMonthlyPnlService {
                 .thenComparing(CabinetMonthlyPnlDto::deviceId));
         int p = Math.max(page, 1);
         int s = clampSize(size);
-        int from = Math.min((p - 1) * s, rows.size());
+        int from = PagingSupport.offsetOneBased(p, s, rows.size());
         int to = Math.min(from + s, rows.size());
         return new PageResult<>(rows.subList(from, to), p, s, rows.size());
     }

@@ -14,6 +14,7 @@ import com.aicabinet.trade.service.NotificationService;
 import com.aicabinet.trade.service.OpsWarehouseAdminService;
 import com.aicabinet.trade.service.ProcurementService;
 import com.aicabinet.trade.service.WarehouseStocktakeService;
+import com.aicabinet.trade.support.ApiMessages;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -174,14 +175,23 @@ public class ApprovalController {
                 ? selfReviewReason : remark;
         // 去重：同一单在一次请求里只审一次，防重复分发
         Map<String, Map<?, ?>> deduped = new LinkedHashMap<>();
+        List<Map<String, Object>> results = new ArrayList<>();
         for (Object raw : items) {
             if (raw instanceof Map<?, ?> item) {
                 String bizType = item.get("bizType") == null ? "" : String.valueOf(item.get("bizType"));
                 String bizId = item.get("bizId") == null ? "" : String.valueOf(item.get("bizId"));
                 deduped.putIfAbsent(bizType + "|" + bizId, item);
+            } else {
+                // 第18轮：非对象条目此前被静默丢弃，total/succeeded 与提交数对不上，
+                // 调用方会误判「全部处理完」。逐项回失败，total 含这类条目。
+                Map<String, Object> invalid = new LinkedHashMap<>();
+                invalid.put("bizType", "");
+                invalid.put("bizId", "");
+                invalid.put("ok", false);
+                invalid.put("message", "items 条目格式不合法");
+                results.add(invalid);
             }
         }
-        List<Map<String, Object>> results = new ArrayList<>();
         int succeeded = 0;
         for (Map<?, ?> item : deduped.values()) {
             String bizType = item.get("bizType") == null ? "" : String.valueOf(item.get("bizType"));
@@ -208,13 +218,15 @@ public class ApprovalController {
                 succeeded++;
             } catch (ResponseStatusException e) {
                 result.put("ok", false);
-                result.put("message", e.getReason() == null ? "审批失败" : e.getReason());
+                // 逐项失败绕过 GlobalExceptionHandler，净化口径必须一致：
+                // SQL/约束名等内部诊断不得随 results 回落客户端（第18轮）。
+                result.put("message", ApiMessages.sanitizeForClient(e.getReason(), "审批失败"));
             } catch (NumberFormatException e) {
                 result.put("ok", false);
                 result.put("message", "bizId 不合法");
             } catch (RuntimeException e) {
                 result.put("ok", false);
-                result.put("message", e.getMessage() == null ? "审批失败" : e.getMessage());
+                result.put("message", ApiMessages.sanitizeForClient(e.getMessage(), "审批失败"));
             }
             results.add(result);
         }
