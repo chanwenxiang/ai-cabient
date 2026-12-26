@@ -222,7 +222,7 @@ public class InventoryLotService {
         materializeUntrackedInventory(deviceId, skuId);
         SkuCatalog sku = skuCatalogRepository.findById(skuId).orElse(null);
         int blockDays = sku != null ? sku.getBlockSaleDaysBeforeExpiry() : 0;
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(ScheduleZones.ZONE);
         LocalDate minExpiry = today.plusDays(blockDays);
 
         // 批 3b 第十八刀：FEFO 不再有「按货道扣减」维度（开门柜无货道；真柜 lot.slot_id 恒 NULL）
@@ -369,7 +369,7 @@ public class InventoryLotService {
                                   String movementType, String refType, String refId, Long operatorId) {
         SkuCatalog sku = skuCatalogRepository.findById(skuId).orElse(null);
         int blockDays = sku != null ? sku.getBlockSaleDaysBeforeExpiry() : 0;
-        LocalDate minExpiry = LocalDate.now().plusDays(blockDays);
+        LocalDate minExpiry = LocalDate.now(ScheduleZones.ZONE).plusDays(blockDays);
 
         List<DeviceSkuLot> lots = lotRepository.findByDeviceIdAndSkuIdOrderByExpiryDateAsc(deviceId, skuId);
         int remaining = quantity;
@@ -723,6 +723,47 @@ public class InventoryLotService {
         return new StocktakeDelta(current, countedQuantity - current);
     }
 
+    /** 指定批次在柜总量（跨货道汇总，含 BLOCKED）：报损指定批次提交前校验批次量足够。 */
+    public int batchQuantity(String deviceId, String skuId, String batchNo) {
+        if (deviceId == null || skuId == null || batchNo == null || batchNo.isBlank()) {
+            return 0;
+        }
+        return lotRepository.findAllByDeviceIdAndSkuIdAndBatchNo(
+                        deviceId.trim(), skuId.trim(), batchNo.trim()).stream()
+                .mapToInt(lot -> Math.max(0, lot.getQuantity()))
+                .sum();
+    }
+
+    /**
+     * 指定批次盘亏落账：总量先与提交快照 quantityBefore 做 CAS（expectedQuantity），
+     * 再只扣指定批次（不走 FEFO 扣别的批次），流水语义与 {@link #stocktakeAdjust}
+     * 一致（ADJ/STOCKTAKE）。此前 applyLossRow 忽略指定批次走 FEFO，成本按指定
+     * 批次估值、库存却扣最早效期批次，批次账与报损台账成本双双失真。
+     */
+    @Transactional
+    public void stocktakeAdjustBatch(String deviceId, String skuId, String batchNo, int quantity,
+                                     int countedQuantity, Long operatorId, String refId,
+                                     Integer expectedQuantity) {
+        runWithDeviceLotLock(deviceId, () -> {
+            if (quantity <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "stocktakeAdjustBatch quantity must be positive");
+            }
+            StocktakeDelta d = computeStocktakeDelta(deviceId, skuId, countedQuantity,
+                    expectedQuantity, hasLotForSku(deviceId, skuId));
+            if (d.delta() != -quantity) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "台账已变化：商品 " + skuId + " 盘亏量应为 " + quantity
+                                + "，按实盘数算得 " + (-d.delta()) + "，请刷新后重新提交");
+            }
+            deductBatchAcrossLots(deviceId, skuId, new BatchLotDeductCommand(
+                    batchNo.trim(), quantity, "ADJ",
+                    new LotMovementRef("STOCKTAKE", refId, operatorId)));
+            self.syncAggregateInventory(deviceId, skuId);
+            return null;
+        });
+    }
+
     @Transactional
     public void stocktakeAdjust(String deviceId, String skuId, int countedQuantity,
                                 Long operatorId, String refId) {
@@ -968,7 +1009,7 @@ public class InventoryLotService {
     /** 第15轮范围版：deviceIds=null 全平台，空集 0，非空只计本域设备批次。 */
     @Transactional(readOnly = true)
     public long countNearExpiryLots(java.util.Collection<String> deviceIds) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(ScheduleZones.ZONE);
         if (deviceIds == null) {
             return lotRepository.countNearExpiry(today, today.plusDays(7));
         }
@@ -986,13 +1027,14 @@ public class InventoryLotService {
     /** 第15轮范围版：语义同 {@link #countNearExpiryLots(java.util.Collection)}。 */
     @Transactional(readOnly = true)
     public long countExpiredLotsWithStock(java.util.Collection<String> deviceIds) {
+        LocalDate today = LocalDate.now(ScheduleZones.ZONE);
         if (deviceIds == null) {
-            return lotRepository.countExpiredWithStock(LocalDate.now());
+            return lotRepository.countExpiredWithStock(today);
         }
         if (deviceIds.isEmpty()) {
             return 0L;
         }
-        return lotRepository.countExpiredWithStockByDeviceIds(LocalDate.now(), deviceIds);
+        return lotRepository.countExpiredWithStockByDeviceIds(today, deviceIds);
     }
 
     @Transactional(readOnly = true)
@@ -1014,7 +1056,7 @@ public class InventoryLotService {
 
     @Transactional
     public int scanExpiryAlerts() {
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(ScheduleZones.ZONE);
         // 覆盖常见 nearExpiryDays（通常 ≤30）；更长窗口留给后续批次/手动盘点
         LocalDate horizon = today.plusDays(90);
         int alerts = 0;
@@ -1112,7 +1154,7 @@ public class InventoryLotService {
         }
         return pullOffTaskRepository.findByLotIdAndStatus(lot.getLotId(), "OPEN")
                 .orElseGet(() -> {
-                    LocalDate today = LocalDate.now();
+                    LocalDate today = LocalDate.now(ScheduleZones.ZONE);
                     String reason = lot.getExpiryDate() != null && lot.getExpiryDate().isBefore(today)
                             ? "EXPIRED" : NEAR_EXPIRY;
                     if (ON_SALE.equals(lot.getStatus()) && NEAR_EXPIRY.equals(reason)) {
@@ -1241,7 +1283,7 @@ public class InventoryLotService {
         }
         SkuCatalog catalog = skuCatalogRepository.findById(sku).orElse(null);
         int blockDays = catalog != null ? catalog.getBlockSaleDaysBeforeExpiry() : 0;
-        LocalDate minExpiry = LocalDate.now().plusDays(blockDays);
+        LocalDate minExpiry = LocalDate.now(ScheduleZones.ZONE).plusDays(blockDays);
         List<DeviceSkuLot> lots = lotRepository.findByDeviceIdAndSkuIdOrderByExpiryDateAsc(dev, sku);
         for (DeviceSkuLot lot : lots) {
             if (isSellable(lot, minExpiry)) {
@@ -1273,7 +1315,7 @@ public class InventoryLotService {
         }
         SkuCatalog catalog = skuCatalogRepository.findById(sku).orElse(null);
         int blockDays = catalog != null ? catalog.getBlockSaleDaysBeforeExpiry() : 0;
-        LocalDate minExpiry = LocalDate.now().plusDays(blockDays);
+        LocalDate minExpiry = LocalDate.now(ScheduleZones.ZONE).plusDays(blockDays);
         return lotRepository.findByDeviceIdAndSkuIdOrderByCreatedAtAsc(dev, sku).stream()
                 .filter(lot -> lot.getExpiryDate() != null)
                 .filter(lot -> isSellable(lot, minExpiry))

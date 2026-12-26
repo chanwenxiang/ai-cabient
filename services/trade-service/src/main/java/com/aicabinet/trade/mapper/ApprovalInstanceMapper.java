@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 @Mapper
 public interface ApprovalInstanceMapper extends BaseTradeMapper<ApprovalInstance> {
@@ -56,8 +57,20 @@ public interface ApprovalInstanceMapper extends BaseTradeMapper<ApprovalInstance
     }
 
     /**
-     * 日累计防拆单：同类型同提交人、since 起、未驳回/未取消实例的已登记金额（分）合计。
-     * excludeBizId 排除本单自身（重提重启时旧实例金额不重复计入）。
+     * 日累计防拆单/拆行事务锁：同 bizType + 同提交人串行化「读当日累计 → 建实例」，
+     * 防两笔并发各自读到旧累计双双小额自过。必须由调用方事务包裹；xact 锁随
+     * 提交/回滚自动释放（写法同 PaymentOperationMapper.lockChannelFeeDay）。
+     */
+    @Select("SELECT pg_advisory_xact_lock(hashtextextended("
+            + "concat('approval-daily:', #{bizType}, ':', #{submitterId}), 0))")
+    String lockDailyCumulative(@Param("bizType") String bizType,
+                               @Param("submitterId") Long submitterId);
+
+    /**
+     * 日累计防拆单/拆行：同类型同提交人、since（上海业务日零点）起发起、
+     * 未驳回/未取消实例的已登记金额（分）合计——PENDING 待批与 APPROVED
+     * 已批/小额自过均计入，REJECTED 驳回/CANCELLED 作废不计，金额未知
+     * （null）不计。excludeBizId 排除本单自身（重提重启时旧实例不重复计入）。
      */
     default long sumAmountCentsBySubmitterSince(String bizType, Long submitterId,
                                                 java.time.Instant since, String excludeBizId) {

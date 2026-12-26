@@ -25,7 +25,10 @@ import java.util.List;
  *
  * <p>契约：FK 非空 ⇒ 对应 *Name 非空（主数据缺失/名称为空时回落可读占位，见
  * {@code DisplayEnrichmentService}）；手机号恒为脱敏值。金额汇总恒由服务端按
- * sku_catalog.price_cents × 数量计算（分，long 防溢出），前端不得再自行汇总。
+ * sku_catalog.price_cents × 数量计算（分，Long 防溢出），前端不得再自行汇总。
+ * L-02：金额字段一律可空 Long——SKU 主数据缺失、无目录价时为 null（前端显
+ * 「未统计」），不得用原始 long 回落 0 冒充真 ¥0.00；含未知行金额的单据
+ * 总金额同样为 null，不给部分汇总的假总数。
  */
 public final class DisplayEnrichedDtos {
 
@@ -92,7 +95,7 @@ public final class DisplayEnrichedDtos {
             LocalDate productionDate,
             LocalDate expiryDate,
             int quantity,
-            long stockAmountCents) {}
+            Long stockAmountCents) {}
 
     /** 仓库近效期行：同库存回填 + 到期天数/紧急度（基础 DTO 已算）。 */
     public record WarehouseExpiryEnriched(
@@ -110,7 +113,7 @@ public final class DisplayEnrichedDtos {
             int daysRemaining,
             boolean expired,
             String urgency,
-            long stockAmountCents) {}
+            Long stockAmountCents) {}
 
     /** 货位库存行：仓库名/库位名/商品图/单位 + 金额汇总。 */
     public record WarehouseBinStockEnriched(
@@ -129,7 +132,7 @@ public final class DisplayEnrichedDtos {
             LocalDate productionDate,
             LocalDate expiryDate,
             int quantity,
-            long stockAmountCents) {}
+            Long stockAmountCents) {}
 
     /** 库存流水行：仓库名/商品名/图/单位/库位/操作人。 */
     public record WarehouseMovementEnriched(
@@ -173,7 +176,7 @@ public final class DisplayEnrichedDtos {
             Long binId,
             String binCode,
             String binName,
-            long lineAmountCents) {}
+            Long lineAmountCents) {}
 
     /** 出库单：仓库名/领货人 + 总件数/总金额（服务端汇总行）。 */
     public record WarehouseOutboundEnriched(
@@ -189,7 +192,7 @@ public final class DisplayEnrichedDtos {
             Instant createdAt,
             Instant shippedAt,
             int totalQuantity,
-            long totalAmountCents,
+            Long totalAmountCents,
             List<WarehouseOutboundLineEnriched> lines) {}
 
     /** 调拨单行：商品名/图/单位/调出调入库位 + 行金额。 */
@@ -215,7 +218,7 @@ public final class DisplayEnrichedDtos {
             String lossNote,
             int returnedQty,
             int inTransitQty,
-            long lineAmountCents) {}
+            Long lineAmountCents) {}
 
     /** 调拨单：调出/调入仓库名/操作人 + 总件数/总金额（服务端汇总）。 */
     public record WarehouseTransferEnriched(
@@ -233,7 +236,7 @@ public final class DisplayEnrichedDtos {
             Instant receivedAt,
             Instant createdAt,
             int totalQuantity,
-            long totalAmountCents,
+            Long totalAmountCents,
             List<WarehouseTransferLineEnriched> lines) {}
 
     /** 在途行：仓库名（经出库单）/商品名/图/单位/库位/到期（经出库行）/设备展示名。 */
@@ -259,7 +262,7 @@ public final class DisplayEnrichedDtos {
             String status,
             Instant createdAt,
             Instant receivedAt,
-            long lineAmountCents) {}
+            Long lineAmountCents) {}
 
     /** 补货建议：设备名/归属仓名/商品名/图/单位 + 建议金额（服务端算）。 */
     public record ReplenishmentSuggestEnriched(
@@ -269,7 +272,7 @@ public final class DisplayEnrichedDtos {
             String warehouseName,
             String skuName,
             String skuImageUrl,
-            long suggestAmountCents) {}
+            Long suggestAmountCents) {}
 
     /** 下架（近效期 PullOff）任务：设备名/商品名/图/单位。 */
     public record PullOffEnriched(

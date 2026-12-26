@@ -306,6 +306,21 @@ class ScheduledTaskServiceTest {
         verify(locks).unlock("job:x");
     }
 
+    /** 抢锁后复核查库抛错时必须立即解锁，不能等租约到期才恢复调度。 */
+    @Test
+    void tryBegin_unlocksWhenAfterLockRecheckFails() {
+        ScheduledTask enabled = new ScheduledTask();
+        enabled.setTaskKey("x");
+        enabled.setEnabled(true);
+        when(mapper.selectById("x"))
+                .thenReturn(enabled)
+                .thenThrow(new IllegalStateException("db unavailable"));
+        when(locks.tryLock("job:x", 600, 0)).thenReturn(true);
+
+        assertThrows(IllegalStateException.class, () -> service(false).tryBegin("x", 600));
+        verify(locks).unlock("job:x");
+    }
+
     /** R19-B：长批处理中途被停用，ensureLeaseHeld 必须止住后续批次。 */
     @Test
     void ensureLeaseHeld_throwsWhenDisabledDuringRun() {
@@ -372,5 +387,42 @@ class ScheduledTaskServiceTest {
         release.countDown();
         holder.join();
         verify(locks).unlock("job:x");
+    }
+
+    /**
+     * L-04：失锁标记按 generation 判代际，不按线程 id。旧代失锁后同一线程被池复用
+     * 跑新一代，新一代成功不得被旧代残留标记误判 FAILED；旧代迟到 finish 被忽略
+     * 并清理自己的标记，之后再跑一代仍为 SUCCESS。
+     */
+    @Test
+    void abortedMarker_doesNotFailNextGenerationOnReusedThread() {
+        ScheduledTask row = new ScheduledTask();
+        row.setTaskKey("x");
+        row.setEnabled(true);
+        when(mapper.selectById("x")).thenReturn(row);
+        when(mapper.findByIdForUpdate("x")).thenReturn(java.util.Optional.of(row));
+        when(locks.tryLock("job:x", 600, 0)).thenReturn(true);
+        ScheduledTaskService svc = service(false);
+
+        // 第一代：失锁被中断，finish 迟迟未到（标记残留）
+        assertTrue(svc.tryBegin("x", 600));
+        svc.stopLeaseAndInterrupt("x", Thread.currentThread().getId(), "LOST");
+        Thread.interrupted();
+
+        // 第二代复用同一线程：成功不得误判 FAILED
+        assertTrue(svc.tryBegin("x", 600));
+        svc.finish("x", "SUCCESS", "second generation ok", System.nanoTime());
+        assertEquals("SUCCESS", row.getLastResult());
+        assertEquals("second generation ok", row.getLastMessage());
+
+        // 第一代迟到 finish：旧代忽略，不覆盖第二代结果，并清理残留标记
+        svc.finish("x", "SUCCESS", "stale first generation", System.nanoTime());
+        assertEquals("second generation ok", row.getLastMessage());
+
+        // 第三代同线程再跑：仍 SUCCESS（标记已清/代际不等）
+        assertTrue(svc.tryBegin("x", 600));
+        svc.finish("x", "SUCCESS", "third generation ok", System.nanoTime());
+        assertEquals("SUCCESS", row.getLastResult());
+        assertEquals("third generation ok", row.getLastMessage());
     }
 }

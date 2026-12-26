@@ -157,6 +157,97 @@ class BatchRefundServiceTest {
         assertThrows(ResponseStatusException.class, () -> service.execute(1L, "B2"));
     }
 
+    /**
+     * H-01 回归：审批已通过的 PENDING_APPROVAL 批次必须先 CAS 落库 APPROVED 再认领执行，
+     * 只改内存状态会让认领 CAS 永不匹配、永久 409。
+     */
+    @Test
+    void execute_pendingApprovalApproved_persistsApprovedThenExecutes() {
+        BatchRefund batch = new BatchRefund();
+        batch.setBatchId("B3");
+        batch.setDeviceId("D1");
+        batch.setReason("识别故障批量退款");
+        batch.setRestoreInventory(false);
+        batch.setResponsibilityParty("VENDOR");
+        batch.setStatus("PENDING_APPROVAL");
+        batch.setTotalOrders(1);
+        batch.setTotalAmountCents(1200L);
+        BatchRefundItem ok = item(3L, "O1", 1200L);
+        ok.setBatchId("B3");
+        when(batchMapper.findById("B3")).thenReturn(Optional.of(batch));
+        when(approvalWorkflowService.isInstanceApproved("BATCH_ORDER_REFUND", "B3"))
+                .thenReturn(true);
+        when(batchMapper.update(any(), any())).thenReturn(1);
+        when(itemMapper.findByBatchId("B3")).thenReturn(List.of(ok));
+        when(disputeService.refundByOperator(eq(1L), eq("O1"), any()))
+                .thenReturn(new OrderRefundResultDto("O1", "S1", null, "REFUNDED", 1200,
+                        "BALANCE", "ok", false, false));
+
+        BatchRefundResultDto result = service.execute(1L, "B3");
+
+        assertEquals("COMPLETED", result.status());
+        assertEquals(1, result.successCount());
+        // 落库序：PENDING_APPROVAL→APPROVED、认领 EXECUTING、逐单心跳、终态 CAS。
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper>
+                wrapperCaptor = ArgumentCaptor.forClass(
+                        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(batchMapper, org.mockito.Mockito.times(4)).update(any(), wrapperCaptor.capture());
+        // MP 3.5.5 参数惰性 format：须先触发 SQL 渲染 pairs 才有值（SET 与 WHERE 分开渲染）。
+        wrapperCaptor.getAllValues().forEach(w -> {
+            w.getSqlSet();
+            w.getSqlSegment();
+        });
+        assertTrue(wrapperCaptor.getAllValues().get(0).getParamNameValuePairs().values()
+                .containsAll(List.of("PENDING_APPROVAL", "APPROVED")));
+        assertTrue(wrapperCaptor.getAllValues().get(1).getParamNameValuePairs().values()
+                .contains("EXECUTING"));
+    }
+
+    @Test
+    void create_clientBatchIdReusedWithDifferentDevice_rejected() {
+        BatchRefund existing = new BatchRefund();
+        existing.setBatchId("B9");
+        existing.setDeviceId("D2");
+        existing.setWindowFrom(from);
+        existing.setWindowTo(to);
+        existing.setReason("识别故障批量退款");
+        existing.setResponsibilityParty("VENDOR");
+        existing.setRestoreInventory(false);
+        when(batchMapper.findByClientBatchId("client-batch-1"))
+                .thenReturn(Optional.of(existing));
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.create(1L, request(true)));
+        assertTrue(e.getReason().contains("已被其它"));
+    }
+
+    @Test
+    void execute_staleExecuting_reclaimedAndCompletes() {
+        BatchRefund batch = new BatchRefund();
+        batch.setBatchId("B4");
+        batch.setDeviceId("D1");
+        batch.setReason("识别故障批量退款");
+        batch.setRestoreInventory(false);
+        batch.setResponsibilityParty("VENDOR");
+        batch.setStatus("EXECUTING");
+        batch.setUpdatedAt(Instant.now().minus(java.time.Duration.ofMinutes(30)));
+        batch.setTotalOrders(1);
+        batch.setTotalAmountCents(1200L);
+        BatchRefundItem ok = item(4L, "O1", 1200L);
+        ok.setBatchId("B4");
+        when(batchMapper.findById("B4")).thenReturn(Optional.of(batch));
+        when(batchMapper.update(any(), any())).thenReturn(1);
+        when(itemMapper.findByBatchId("B4")).thenReturn(List.of(ok));
+        when(disputeService.refundByOperator(eq(1L), eq("O1"), any()))
+                .thenReturn(new OrderRefundResultDto("O1", "S1", null, "REFUNDED", 1200,
+                        "BALANCE", "ok", false, false));
+
+        BatchRefundResultDto result = service.execute(1L, "B4");
+
+        assertEquals("COMPLETED", result.status());
+        assertEquals(1200L, result.refundedCents());
+    }
+
     private static BatchRefundItem item(Long id, String orderId, long amountCents) {
         BatchRefundItem item = new BatchRefundItem();
         item.setItemId(id);

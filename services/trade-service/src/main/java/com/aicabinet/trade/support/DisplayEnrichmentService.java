@@ -105,8 +105,9 @@ public class DisplayEnrichmentService {
 
     public record UserDisplay(Long userId, String userName, String userPhone) {}
 
+    /** priceCents 可空：SKU 主数据缺失时为 null（L-02，未知价不得回落 0 冒充真 0 元）。 */
     public record SkuDisplay(String skuId, String skuName, String skuImageUrl, String unit,
-                             String spec, String brand, String barcode, int priceCents) {}
+                             String spec, String brand, String barcode, Integer priceCents) {}
 
     public record DeviceDisplay(String deviceId, String deviceName, String merchantId,
                                 String homeWarehouseId) {}
@@ -148,7 +149,7 @@ public class DisplayEnrichmentService {
         for (String id : ids) {
             SkuCatalog s = rows.get(id);
             if (s == null) {
-                out.put(id, new SkuDisplay(id, id, null, null, null, null, null, 0));
+                out.put(id, new SkuDisplay(id, id, null, null, null, null, null, null));
             } else {
                 String name = SkuDisplayNames.of(s);
                 out.put(id, new SkuDisplay(id, name != null ? name : id, s.getImageUrl(),
@@ -578,8 +579,8 @@ public class DisplayEnrichmentService {
                     }).toList();
             int totalQty = lines.stream().mapToInt(
                     DisplayEnrichedDtos.WarehouseOutboundLineEnriched::quantity).sum();
-            long totalAmount = lines.stream().mapToLong(
-                    DisplayEnrichedDtos.WarehouseOutboundLineEnriched::lineAmountCents).sum();
+            Long totalAmount = totalAmountCents(lines.stream()
+                    .map(DisplayEnrichedDtos.WarehouseOutboundLineEnriched::lineAmountCents).toList());
             return new DisplayEnrichedDtos.WarehouseOutboundEnriched(
                     o.outboundId(), o.warehouseId(), warehouseName(whs, o.warehouseId()),
                     o.routeId(), o.status(), o.assigneeUserId(),
@@ -641,8 +642,8 @@ public class DisplayEnrichmentService {
                     }).toList();
             int totalQty = lines.stream().mapToInt(
                     DisplayEnrichedDtos.WarehouseTransferLineEnriched::quantity).sum();
-            long totalAmount = lines.stream().mapToLong(
-                    DisplayEnrichedDtos.WarehouseTransferLineEnriched::lineAmountCents).sum();
+            Long totalAmount = totalAmountCents(lines.stream()
+                    .map(DisplayEnrichedDtos.WarehouseTransferLineEnriched::lineAmountCents).toList());
             return new DisplayEnrichedDtos.WarehouseTransferEnriched(
                     t.transferId(), t.transferNo(), t.fromWarehouseId(),
                     warehouseName(whs, t.fromWarehouseId()), t.toWarehouseId(),
@@ -789,15 +790,30 @@ public class DisplayEnrichmentService {
 
     private static SkuDisplay sku(Map<String, SkuDisplay> skus, String skuId) {
         if (skuId == null || skuId.isBlank()) {
-            return new SkuDisplay(skuId, skuId, null, null, null, null, null, 0);
+            return new SkuDisplay(skuId, skuId, null, null, null, null, null, null);
         }
         return skus.getOrDefault(skuId,
-                new SkuDisplay(skuId, skuId, null, null, null, null, null, 0));
+                new SkuDisplay(skuId, skuId, null, null, null, null, null, null));
     }
 
-    /** 金额汇总服务端算：sku 目录价（分）× 数量，long 防 int 溢出。 */
-    static long amountCents(SkuDisplay sku, int quantity) {
-        return (long) sku.priceCents() * quantity;
+    /**
+     * 金额汇总服务端算：sku 目录价（分）× 数量，Long 防 int 溢出。
+     * L-02：目录价未知（SKU 缺失）返回 null，前端显「未统计」而非假 ¥0.00。
+     */
+    static Long amountCents(SkuDisplay sku, int quantity) {
+        return sku.priceCents() == null ? null : (long) sku.priceCents() * quantity;
+    }
+
+    /** 单据总金额：任一行金额未知 ⇒ 总额未知（null），不给部分汇总的假总数。 */
+    static Long totalAmountCents(List<Long> lineAmounts) {
+        long total = 0L;
+        for (Long amount : lineAmounts) {
+            if (amount == null) {
+                return null;
+            }
+            total += amount;
+        }
+        return total;
     }
 
     private static <T> List<T> safe(List<T> items) {

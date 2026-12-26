@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.trade.config.ProviderModeProperties;
 import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.ProviderProfitSharingInstruction;
+import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.MerchantPaymentOnboardingMapper;
 import com.aicabinet.trade.mapper.ProviderProfitSharingInstructionMapper;
 import com.aicabinet.trade.mapper.ProviderProfitSharingRefundEventMapper;
@@ -35,11 +36,14 @@ import java.util.Optional;
  * 金额一律整数分。</p>
  *
  * <p>⚠️ 上线前未定口径（第10轮批次3 残留，开关开启前必须拍板，勿默认）：
- * ① 分账回退取整尘埃归谁（平台/商户）；② 分账指令未提交（PENDING）时先退款
- * 的顺序与状态收口。开关默认关期间不改现行口径。</p>
+ * ① 分账回退取整尘埃归谁（平台/商户，现 floor 归平台）；② LEASE_BILL
+ * （&gt;30%）租赁账单的生成/收取语义。两者未定前由
+ * {@link #validateProviderModeWiring} 启动守卫禁止开启未接线配置。
+ * 退款先于分账提交的顺序已收口：累加保留 PENDING/FAILED，提交成功链式回退。</p>
  */
 @Service
-public class ProviderProfitSharingService {
+public class ProviderProfitSharingService
+        implements org.springframework.beans.factory.InitializingBean {
 
     private static final Logger log = LoggerFactory.getLogger(ProviderProfitSharingService.class);
     static final int PROFIT_SHARING_CAP_BPS = 3000;
@@ -63,6 +67,45 @@ public class ProviderProfitSharingService {
         this.channelClient = channelClient;
     }
 
+    /** 设备→商户解析（setter 可选注入，手工构造夹具零改动；未注入时下单解析 fail-closed）。 */
+    private DeviceInfoMapper deviceInfoMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDeviceInfoMapper(DeviceInfoMapper deviceInfoMapper) {
+        this.deviceInfoMapper = deviceInfoMapper;
+    }
+
+    /**
+     * U-B1/U-B4 启动守卫（全 profile，含 dev/staging）：服务商模式未接线时禁止开启。
+     * 渠道客户端未配置（现仅 Noop 实现）时 enabled=true 会让用户付款进平台号（二清）
+     * 且分账永远停 PENDING；platformFeeBps&gt;3000 时 LEASE_BILL 无生成/消费方
+     * （现有 DeviceDataFeeBill 是设备流量费月账单，非销售额比例租赁费，不得硬接），
+     * 指令永久 PENDING。两者一律启动失败，须先完成渠道联调/租赁账单语义拍板再开启。
+     */
+    @Override
+    public void afterPropertiesSet() {
+        validateProviderModeWiring();
+    }
+
+    void validateProviderModeWiring() {
+        if (!properties.enabled()) {
+            return;
+        }
+        if (!channelClient.isConfigured()) {
+            throw new IllegalStateException(
+                    "aicabinet.provider-mode.enabled=true but provider channel client is not "
+                            + "configured (待微信支付服务商凭据联调); refusing to start to avoid "
+                            + "collecting merchant funds into the platform account (二清)");
+        }
+        if (properties.platformFeeBps() > PROFIT_SHARING_CAP_BPS) {
+            throw new IllegalStateException(
+                    "aicabinet.provider-mode.platform-fee-bps=" + properties.platformFeeBps()
+                            + " exceeds profit-sharing cap " + PROFIT_SHARING_CAP_BPS
+                            + "bps and LEASE_BILL has no bill generation/consumer yet; "
+                            + "refusing to start (租赁账单语义待拍板)");
+        }
+    }
+
     public boolean isEnabled() {
         return properties.enabled();
     }
@@ -76,6 +119,21 @@ public class ProviderProfitSharingService {
                 .filter(row -> "ACTIVE".equals(row.getStatus()))
                 .map(row -> row.getExternalMchId())
                 .filter(id -> id != null && !id.isBlank());
+    }
+
+    /**
+     * 下单侧子商户号解析（U-B1）：会话只有 deviceId，经设备行取 merchantId 再走
+     * {@link #resolveSubMchId}。开关关返回空（直连口径）；开关开但设备/商户/进件
+     * 任一缺失也返回空，调用方必须 fail-closed 拒绝下单，不得回落平台号收款。
+     */
+    public Optional<String> resolveSubMchIdForDevice(String deviceId) {
+        if (!properties.enabled() || deviceId == null || deviceId.isBlank()
+                || deviceInfoMapper == null) {
+            return Optional.empty();
+        }
+        return deviceInfoMapper.findById(deviceId)
+                .map(device -> device.getMerchantId())
+                .flatMap(this::resolveSubMchId);
     }
 
     /**
@@ -121,6 +179,14 @@ public class ProviderProfitSharingService {
         ins.setCreatedAt(Instant.now());
         ins.setUpdatedAt(Instant.now());
         instructionMapper.insert(ins);
+        if ("LEASE_BILL".equals(ins.getMode())) {
+            // U-B4 纵深：启动守卫已禁 >3000bps 配置；仍走到这里说明配置被绕过/历史数据，
+            // LEASE_BILL 无账单生成/消费方，指令将停 PENDING，必须 ERROR 留痕转人工，
+            // 不得静默当作已收费（租赁账单语义待拍板，见 validateProviderModeWiring）。
+            log.error("provider LEASE_BILL instruction has no bill consumer, stays PENDING "
+                    + "for manual handling instruction={} order={} feeBps={} platformFeeCents={}",
+                    ins.getInstructionId(), ins.getOrderId(), feeBps, ins.getPlatformFeeCents());
+        }
         scheduleAfterCommit(() -> submitIfPossible(ins));
         return Optional.of(ins);
     }
@@ -154,6 +220,14 @@ public class ProviderProfitSharingService {
         if (ins.getTotalAmountCents() <= 0 || ins.getPlatformFeeCents() <= 0) {
             return Optional.of(ins);
         }
+        if (!"PROFIT_SHARING".equals(ins.getMode())) {
+            // LEASE_BILL：平台费未走分账抽取（且账单未生成，见 U-B4），无可回退的
+            // 已抽额；不落事件、不改状态，避免指令被推入 RETURN_PENDING 永久悬空。
+            log.warn("provider refund return skipped for non-PROFIT_SHARING instruction={} "
+                    + "order={} mode={} refundCents={}",
+                    ins.getInstructionId(), orderId, ins.getMode(), refundCents);
+            return Optional.of(ins);
+        }
         int proportional = (int) ((long) ins.getPlatformFeeCents() * refundCents
                 / ins.getTotalAmountCents());
         int cumulative = Math.min(ins.getPlatformFeeCents(),
@@ -165,21 +239,59 @@ public class ProviderProfitSharingService {
             // 重放：不重复累加；回退未完成则重试渠道（金额取既有累计值）。
             log.info("provider refund return replay ignored order={} refundEventId={} cumulative={}",
                     orderId, refundEventId.trim(), ins.getRefundReturnCents());
-            if ("RETURN_PENDING".equals(ins.getStatus()) && ins.getRefundReturnCents() > 0) {
+            if (ins.getRefundReturnCents() > 0
+                    && ("RETURN_PENDING".equals(ins.getStatus())
+                    || "SUBMITTED".equals(ins.getStatus()))) {
+                // SUBMITTED+已有累计 = 回退腿曾漏触发（如分账提交成功后才累加），
+                // 重放时自愈推入 RETURN_PENDING 再提交；CAS 防并发重复推进。
                 int retryCumulative = ins.getRefundReturnCents();
+                if ("SUBMITTED".equals(ins.getStatus())) {
+                    int moved = instructionMapper.update(null,
+                            Wrappers.<ProviderProfitSharingInstruction>lambdaUpdate()
+                                    .set(ProviderProfitSharingInstruction::getStatus,
+                                            "RETURN_PENDING")
+                                    .set(ProviderProfitSharingInstruction::getUpdatedAt,
+                                            Instant.now())
+                                    .eq(ProviderProfitSharingInstruction::getInstructionId,
+                                            ins.getInstructionId())
+                                    .eq(ProviderProfitSharingInstruction::getStatus, "SUBMITTED")
+                                    .eq(ProviderProfitSharingInstruction::getRefundReturnCents,
+                                            retryCumulative));
+                    if (moved == 0) {
+                        return Optional.of(ins);
+                    }
+                    ins.setStatus("RETURN_PENDING");
+                }
                 scheduleAfterCommit(() -> submitReturnIfPossible(ins, retryCumulative));
             }
             return Optional.of(ins);
         }
-        // CAS 累加：并发退款已改累计值时本次整事务回滚（含事件台账），
+        if (applied <= 0) {
+            // U-B3：比例取整为 0（尘埃）或累计已封顶时只落事件台账（上方已插入，
+            // applied=0），不改累计、不改状态、不提交渠道——此前无条件置
+            // RETURN_PENDING 会让已 RETURNED 的指令倒退并重复 submitReturn。
+            log.info("provider refund return applied=0, state unchanged order={} "
+                    + "refundEventId={} status={} cumulative={}",
+                    orderId, refundEventId.trim(), ins.getStatus(), cumulative);
+            return Optional.of(ins);
+        }
+        // 分账尚未提交（PENDING/FAILED）时先退款：累加回退额但保留原状态，
+        // 否则覆盖成 RETURN_PENDING 后 submitIfPossible 的 CAS（PENDING/FAILED）
+        // 永不命中、分账永不提交；提交成功后由 submitIfPossible 链式触发回退。
+        boolean sharingSubmitted = "SUBMITTED".equals(ins.getStatus())
+                || "RETURN_PENDING".equals(ins.getStatus())
+                || "RETURNED".equals(ins.getStatus());
+        String nextStatus = sharingSubmitted ? "RETURN_PENDING" : ins.getStatus();
+        // CAS 累加：并发退款已改累计值/状态时本次整事务回滚（含事件台账），
         // 调用方以同一 refundEventId 重试即可，不丢累加、不重复累加。
         int updated = instructionMapper.update(null,
                 Wrappers.<ProviderProfitSharingInstruction>lambdaUpdate()
                         .set(ProviderProfitSharingInstruction::getRefundReturnCents, cumulative)
-                        .set(ProviderProfitSharingInstruction::getStatus, "RETURN_PENDING")
+                        .set(ProviderProfitSharingInstruction::getStatus, nextStatus)
                         .set(ProviderProfitSharingInstruction::getUpdatedAt, Instant.now())
                         .eq(ProviderProfitSharingInstruction::getInstructionId,
                                 ins.getInstructionId())
+                        .eq(ProviderProfitSharingInstruction::getStatus, ins.getStatus())
                         .eq(ProviderProfitSharingInstruction::getRefundReturnCents,
                                 ins.getRefundReturnCents()));
         if (updated == 0) {
@@ -188,10 +300,15 @@ public class ProviderProfitSharingService {
                             + orderId);
         }
         ins.setRefundReturnCents(cumulative);
-        ins.setStatus("RETURN_PENDING");
+        ins.setStatus(nextStatus);
         ins.setUpdatedAt(Instant.now());
-        if (cumulative > 0) {
+        if (sharingSubmitted) {
             scheduleAfterCommit(() -> submitReturnIfPossible(ins, cumulative));
+        } else {
+            log.warn("provider refund return accumulated before profit sharing submitted "
+                    + "instruction={} order={} status={} cumulative={} "
+                    + "(return will chain after submit succeeds)",
+                    ins.getInstructionId(), orderId, nextStatus, cumulative);
         }
         return Optional.of(ins);
     }
@@ -260,6 +377,30 @@ public class ProviderProfitSharingService {
                 ins.setStatus("SUBMITTED");
                 ins.setChannelRef(channelRef);
                 ins.setLastError(null);
+                // 退款先于分账提交时回退额已累加在指令上（markRefundReturn 保留
+                // PENDING/FAILED 状态）；提交成功后重读最新累计，链式触发回退，
+                // 否则平台费全额抽取后无人回退。
+                instructionMapper.findByOrderId(ins.getOrderId())
+                        .filter(fresh -> fresh.getRefundReturnCents() > 0)
+                        .ifPresent(fresh -> {
+                            int cumulative = fresh.getRefundReturnCents();
+                            int moved = instructionMapper.update(null,
+                                    Wrappers.<ProviderProfitSharingInstruction>lambdaUpdate()
+                                            .set(ProviderProfitSharingInstruction::getStatus,
+                                                    "RETURN_PENDING")
+                                            .set(ProviderProfitSharingInstruction::getUpdatedAt,
+                                                    Instant.now())
+                                            .eq(ProviderProfitSharingInstruction::getInstructionId,
+                                                    ins.getInstructionId())
+                                            .eq(ProviderProfitSharingInstruction::getStatus,
+                                                    "SUBMITTED")
+                                            .eq(ProviderProfitSharingInstruction::getRefundReturnCents,
+                                                    cumulative));
+                            if (moved > 0) {
+                                fresh.setStatus("RETURN_PENDING");
+                                submitReturnIfPossible(fresh, cumulative);
+                            }
+                        });
             } else {
                 log.warn("provider profit sharing submit CAS missed instruction={} "
                         + "(concurrent state change), channelRef={}",

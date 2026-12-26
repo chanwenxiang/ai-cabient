@@ -616,6 +616,16 @@ public class MerchantWithdrawService {
                 operatorId, BIZ_MERCHANT_WITHDRAW, String.valueOf(request.getRequestId()), trim(remark));
         if (!approvalWorkflowService.isInstanceApproved(
                 BIZ_MERCHANT_WITHDRAW, String.valueOf(request.getRequestId()))) {
+            String instanceStatus = approvalWorkflowService.instanceStatus(
+                    BIZ_MERCHANT_WITHDRAW, String.valueOf(request.getRequestId())).orElse(null);
+            if (!"PENDING".equals(instanceStatus)) {
+                // 实例已驳回/取消时 completeApproved 静默 no-op：不得报初审通过
+                // 让单据永久停 PENDING_REVIEW，整笔 409 回滚说清状态。
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "审批实例未批准（当前状态 " + instanceStatus + "），提现单不可批准");
+            }
+            // 初审人/备注/时间必须落库（此前只改内存，DTO 显示已审、库里仍空）
+            withdrawMapper.updateById(request);
             auditService.appendLog(operatorId, MERCHANT_WITHDRAW_REVIEW, BIZ_MERCHANT_WITHDRAW,
                     String.valueOf(request.getRequestId()), "初审通过；金额(分)=" + request.getAmountCents());
             return PayoutGate.done(toDto(request));

@@ -32,6 +32,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
@@ -55,10 +56,17 @@ public class ScheduledTaskService {
      * （restart-catchup → finance-margin），单值 ThreadLocal 会被子任务覆盖、子任务 finish
      * 后又被清空，外层任务后续的 {@link #ensureLeaseHeld()} 从此静默失效。
      */
-    private static final ThreadLocal<Deque<String>> CURRENT_TASK_STACK = new ThreadLocal<>();
+    /**
+     * L-04：一次持锁执行的代际身份。generation 为进程内单调递增序号，永不复用——
+     * 此前以线程 id 判代际，旧代 finish 被忽略后失锁标记残留，线程被池复用跑新一代时
+     * 同 id 命中残留标记，新一代成功被误判 FAILED。
+     */
+    private record LeaseRun(String taskKey, long generation) {}
 
-    private static Deque<String> currentTaskStack() {
-        Deque<String> stack = CURRENT_TASK_STACK.get();
+    private static final ThreadLocal<Deque<LeaseRun>> CURRENT_TASK_STACK = new ThreadLocal<>();
+
+    private static Deque<LeaseRun> currentTaskStack() {
+        Deque<LeaseRun> stack = CURRENT_TASK_STACK.get();
         if (stack == null) {
             stack = new ArrayDeque<>();
             CURRENT_TASK_STACK.set(stack);
@@ -66,12 +74,33 @@ public class ScheduledTaskService {
         return stack;
     }
 
+    /** 当前线程最近一次 tryBegin 该任务的代际；未走 tryBegin（存量直调 finish）返回 null。 */
+    private static Long currentGeneration(String taskKey) {
+        Deque<LeaseRun> stack = CURRENT_TASK_STACK.get();
+        if (stack == null) {
+            return null;
+        }
+        for (LeaseRun run : stack) {
+            if (run.taskKey().equals(taskKey)) {
+                return run.generation();
+            }
+        }
+        return null;
+    }
+
     private static void popCurrentTask(String taskKey) {
-        Deque<String> stack = CURRENT_TASK_STACK.get();
+        Deque<LeaseRun> stack = CURRENT_TASK_STACK.get();
         if (stack == null) {
             return;
         }
-        stack.removeFirstOccurrence(taskKey);
+        // 栈顶为最近压入：同任务嵌套时先摘内层代际，外层代际保留。
+        var it = stack.iterator();
+        while (it.hasNext()) {
+            if (it.next().taskKey().equals(taskKey)) {
+                it.remove();
+                break;
+            }
+        }
         if (stack.isEmpty()) {
             CURRENT_TASK_STACK.remove();
         }
@@ -300,25 +329,46 @@ public class ScheduledTaskService {
             recordSkip("lock busy");
             return false;
         }
-        // R19-B：锁后复核启停开关。锁前检查与抢锁之间运营可能刚停用该任务
-        // （紧急停用正是为了拦住下一轮），只查锁前会让被停用的任务照跑一整轮。
-        ScheduledTask afterLock = taskRepository.selectById(taskKey);
-        if (afterLock != null && !Boolean.TRUE.equals(afterLock.getEnabled())) {
-            lockService.unlock("job:" + taskKey);
-            recordSkip("task disabled");
-            return false;
+        Long generation = null;
+        boolean lockHeld = true;
+        try {
+            // R19-B：锁后复核启停开关。锁前检查与抢锁之间运营可能刚停用该任务
+            // （紧急停用正是为了拦住下一轮），只查锁前会让被停用的任务照跑一整轮。
+            ScheduledTask afterLock = taskRepository.selectById(taskKey);
+            if (afterLock != null && !Boolean.TRUE.equals(afterLock.getEnabled())) {
+                lockService.unlock("job:" + taskKey);
+                lockHeld = false;
+                recordSkip("task disabled");
+                return false;
+            }
+            // 集群就绪 P-3：显式租约下 Redisson watchdog 不激活，任务体超过租约时
+            // 第二实例能进临界区造成双跑——持锁后启动租约心跳按周期续租。
+            // R18-6 配套：登记「执行中」标志（finish finally 移除），心跳续租前校验——
+            // 防止 finish 已收尾而心跳句柄晚到/漏 cancel 时把锁继续钉在续租上限。
+            leaseHolders.put(taskKey, Thread.currentThread());
+            // L-04：每代分配单调递增 generation 作为代际身份（见 LeaseRun/leaseAborted），
+            // 新一代 tryBegin 不得清掉上一代尚未 finish 的失锁标记——标记按代际区分，
+            // 旧代迟到的 finish 自行清理，新一代不会误消费。
+            generation = leaseGenerationSeq.incrementAndGet();
+            leaseGenerations.put(taskKey, generation);
+            currentTaskStack().push(new LeaseRun(taskKey, generation));
+            startLeaseHeartbeat(taskKey, leaseSeconds, Thread.currentThread().getId(), generation);
+            LAST_SKIP_REASON.remove();
+            return true;
+        } catch (RuntimeException e) {
+            // 抢锁后任何登记/复核失败都必须回滚本次持锁状态；否则异常冒泡后
+            // 没有 finish 入口，锁只能等租约到期，期间同任务在全集群被误判忙碌。
+            if (generation != null) {
+                leaseGenerations.remove(taskKey, generation);
+                popCurrentTask(taskKey);
+                leaseHolders.remove(taskKey, Thread.currentThread());
+                cancelLeaseHeartbeat(taskKey);
+            }
+            if (lockHeld) {
+                lockService.unlock("job:" + taskKey);
+            }
+            throw e;
         }
-        // 集群就绪 P-3：显式租约下 Redisson watchdog 不激活，任务体超过租约时
-        // 第二实例能进临界区造成双跑——持锁后启动租约心跳按周期续租。
-        // R18-6 配套：登记「执行中」标志（finish finally 移除），心跳续租前校验——
-        // 防止 finish 已收尾而心跳句柄晚到/漏 cancel 时把锁继续钉在续租上限。
-        leaseHolders.put(taskKey, Thread.currentThread());
-        // R19-B：失锁标记按持锁线程登记（见 leaseAborted），新一代 tryBegin 不得清掉
-        // 上一代尚未 finish 的标记，否则旧代迟到的 finish 会报假 SUCCESS。
-        currentTaskStack().push(taskKey);
-        startLeaseHeartbeat(taskKey, leaseSeconds, Thread.currentThread().getId());
-        LAST_SKIP_REASON.remove();
-        return true;
     }
 
     private static void recordSkip(String reason) {
@@ -334,10 +384,10 @@ public class ScheduledTaskService {
 
     /** 长任务每批副作用前调用：锁已丢失、被中断或任务被中途停用时立即停止，避免继续写入。 */
     public void ensureLeaseHeld() {
-        Deque<String> stack = CURRENT_TASK_STACK.get();
-        String taskKey = stack == null ? null : stack.peek();
-        if (taskKey != null) {
-            ensureLeaseHeld(taskKey);
+        Deque<LeaseRun> stack = CURRENT_TASK_STACK.get();
+        LeaseRun top = stack == null ? null : stack.peek();
+        if (top != null) {
+            ensureLeaseHeld(top.taskKey());
         }
     }
 
@@ -360,15 +410,31 @@ public class ScheduledTaskService {
         }
     }
 
+    /** 存量直调形态（无代际上下文）：按当前登记代际记失锁标记。 */
     void stopLeaseAndInterrupt(String taskKey, long holderThreadId, String reason) {
+        stopLeaseAndInterrupt(taskKey, holderThreadId, leaseGenerations.get(taskKey), reason);
+    }
+
+    void stopLeaseAndInterrupt(String taskKey, long holderThreadId, Long generation, String reason) {
+        Long currentGeneration = leaseGenerations.get(taskKey);
+        if (generation != null && currentGeneration != null
+                && !generation.equals(currentGeneration)) {
+            // L-04：旧代心跳晚到（新一代已接管）——不得中断新一代、不得给新一代
+            // 记失锁标记、不得摘新一代心跳（无身份 cancel 会误摘）。整段忽略。
+            log.warn("任务旧代心跳晚到终止锁，已忽略以免误伤新一代 task={} staleGeneration={} currentGeneration={} reason={}",
+                    taskKey, generation, currentGeneration, reason);
+            return;
+        }
         Thread holder = leaseHolders.get(taskKey);
         if (holder != null && holder.getId() == holderThreadId) {
             holder.interrupt();
             leaseHolders.remove(taskKey, holder);
         }
         // MA-435：记下「本代失锁」，让 finish 把这一轮的结果标成不可信。
-        // R19-B：按持锁线程登记，旧代标记不被新一代 tryBegin/finish 误清/误消费。
-        leaseAborted.put(taskKey, holderThreadId);
+        // L-04：标记值是代际 generation 而非线程 id，线程复用跑新一代不误命中；
+        // 无代际登记时（直调形态）分配新序号占位，finish 无上下文时一次性消费。
+        leaseAborted.put(taskKey,
+                generation != null ? generation : leaseGenerationSeq.incrementAndGet());
         cancelLeaseHeartbeat(taskKey);
         log.error("任务锁已终止 task={} reason={} —— 已中断持锁线程，防止继续产生副作用", taskKey, reason);
     }
@@ -424,10 +490,20 @@ public class ScheduledTaskService {
         // 在跑。旧代无条件 remove 持锁标志 + cancel 心跳 + unlock，会把新一代的锁解掉
         // 并停掉它的续租，第三个实例随即进临界区与新一代双跑；其结果记录也会覆盖新一代。
         // 持锁标志是别的线程时，本次 finish 只摘自己的任务栈，其余一概不碰。
+        Long myGeneration = currentGeneration(taskKey);
+        Long currentGeneration = leaseGenerations.get(taskKey);
         Thread holder = leaseHolders.get(taskKey);
-        if (holder != null && holder != Thread.currentThread()) {
+        boolean staleGeneration = myGeneration != null && currentGeneration != null
+                && !myGeneration.equals(currentGeneration);
+        if (staleGeneration || (holder != null && holder != Thread.currentThread())) {
             log.error("任务旧代迟到 finish，已忽略以免误解锁新一代 task={} holderThread={} currentThread={}",
-                    taskKey, holder.getId(), Thread.currentThread().getId());
+                    taskKey, holder == null ? null : holder.getId(),
+                    Thread.currentThread().getId());
+            // L-04：旧代收尾清理自己的失锁标记（按代际精确摘除，不碰新一代标记），
+            // 此前忽略分支不清理，标记残留到线程复用时误判新一代 FAILED。
+            if (myGeneration != null) {
+                leaseAborted.remove(taskKey, myGeneration);
+            }
             popCurrentTask(taskKey);
             return;
         }
@@ -435,9 +511,12 @@ public class ScheduledTaskService {
         // 避免调度台显示一条两个实例都成功、实际却不可信的记录。
         String effectiveResult = result;
         String effectiveMessage = message;
-        Long abortedBy = leaseAborted.get(taskKey);
-        if (abortedBy != null && abortedBy == Thread.currentThread().getId()
-                && leaseAborted.remove(taskKey, abortedBy)) {
+        Long abortedGeneration = leaseAborted.get(taskKey);
+        // L-04：只消费本代的失锁标记；无代际上下文的存量直调 finish 一次性消费占位标记。
+        // 残留的旧代标记（旧代从未 finish）代际不等，不误判本代。
+        if (abortedGeneration != null
+                && (myGeneration == null || abortedGeneration.equals(myGeneration))
+                && leaseAborted.remove(taskKey, abortedGeneration)) {
             effectiveResult = RESULT_FAILED;
             effectiveMessage = (message == null || message.isBlank())
                     ? "锁已丢失：本轮执行被中断，结果不可信"
@@ -462,6 +541,11 @@ public class ScheduledTaskService {
         } finally {
             // 先停心跳再解锁：解锁后 hash 已删、在途续租的 owner 校验必失败，此序无竞态窗口。
             leaseHolders.remove(taskKey, Thread.currentThread());
+            // L-04：本代失锁标记随收尾清理；leaseGenerations 保留本代序号，
+            // 使更旧代际迟到 finish 仍能被 staleGeneration 判出（下代 tryBegin 覆盖）。
+            if (myGeneration != null) {
+                leaseAborted.remove(taskKey, myGeneration);
+            }
             popCurrentTask(taskKey);
             lastEnabledCheckAt.remove(taskKey);
             // R19-B：本轮已真实执行并收尾，内层子任务的 skip 痕迹不得冒充本轮结果
@@ -501,9 +585,13 @@ public class ScheduledTaskService {
      *
      * <p>因此把「失锁」记为一次性的标记：{@code finish} 读到它时把结果强制改写为 FAILED
      * 并保留原文，让运维在调度台看到「这轮不可信」而不是一条假的 SUCCESS。
-     * R19-B：标记值是失锁代持锁线程 id，只被该线程自己的 finish 消费，不跨代误清。
+     * L-04：标记值是失锁代的 generation（单调递增、永不复用），只被该代自己的
+     * finish 消费/清理；此前用线程 id，旧代标记残留会被复用同一线程的新一代误命中。
      */
     private final Map<String, Long> leaseAborted = new ConcurrentHashMap<>();
+    /** L-04：代际序号源与 taskKey → 当前（最近）代际登记，finish/心跳判旧代用。 */
+    private final AtomicLong leaseGenerationSeq = new AtomicLong();
+    private final Map<String, Long> leaseGenerations = new ConcurrentHashMap<>();
 
     /** R19-B：ensureLeaseHeld 复核启停开关的节流表（taskKey 到上次复核毫秒）。 */
     private static final long ENABLED_RECHECK_INTERVAL_MS = 5_000L;
@@ -546,13 +634,24 @@ public class ScheduledTaskService {
      *  此前瞬断也返回 false ⇒ 一次抖动即永久停租。R18-8：取消只摘「自己这一代」的句柄
      *  （remove(key, future)），上一轮晚到的失败分支摘不掉新一代心跳。</p>
      */
-    private void startLeaseHeartbeat(String taskKey, long leaseSeconds, long holderThreadId) {
+    private void startLeaseHeartbeat(String taskKey, long leaseSeconds, long holderThreadId,
+                                     long generation) {
         String lockKey = "job:" + taskKey;
         long period = Math.max(1, leaseSeconds / HEARTBEAT_DIVISOR);
         AtomicInteger renewals = new AtomicInteger();
         AtomicReference<ScheduledFuture<?>> selfRef = new AtomicReference<>();
         ScheduledFuture<?> future = heartbeatExecutor().scheduleAtFixedRate(() -> {
             try {
+                // L-04：代际已被新一代覆盖时本心跳即旧代——即使持锁线程被复用为同一
+                // 线程对象，线程判据也会误判 CONTINUE 给新一代续租/误报失锁。
+                Long currentGeneration = leaseGenerations.get(taskKey);
+                if (currentGeneration == null || currentGeneration != generation) {
+                    ScheduledFuture<?> self = selfRef.get();
+                    if (self != null) {
+                        cancelLeaseHeartbeat(taskKey, self);
+                    }
+                    return;
+                }
                 Thread holder = leaseHolders.get(taskKey);
                 RenewalGuard guard = inspectRenewalGuard(holder, holderThreadId);
                 if (guard == RenewalGuard.STOP_FLAG_GONE) {
@@ -578,7 +677,7 @@ public class ScheduledTaskService {
                 DistributedLockService.RenewOutcome outcome =
                         lockService.renew(lockKey, leaseSeconds, holderThreadId);
                 if (outcome == DistributedLockService.RenewOutcome.LOST) {
-                    stopLeaseAndInterrupt(taskKey, holderThreadId, "LOST");
+                    stopLeaseAndInterrupt(taskKey, holderThreadId, generation, "LOST");
                     return;
                 }
                 // TRANSIENT：锁状态未知（Redis 瞬断）——保留心跳，下一周期再试
@@ -586,7 +685,7 @@ public class ScheduledTaskService {
                 log.warn("任务锁续租异常 task={}: {}", taskKey, t.toString());
             }
             if (renewals.incrementAndGet() >= MAX_HEARTBEAT_RENEWALS) {
-                stopLeaseAndInterrupt(taskKey, holderThreadId, "MAX_RENEWALS");
+                stopLeaseAndInterrupt(taskKey, holderThreadId, generation, "MAX_RENEWALS");
             }
         }, period, period, TimeUnit.SECONDS);
         selfRef.set(future);

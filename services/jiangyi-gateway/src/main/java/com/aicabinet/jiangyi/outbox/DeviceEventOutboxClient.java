@@ -1,7 +1,10 @@
 package com.aicabinet.jiangyi.outbox;
 
+import com.aicabinet.common.dto.DoorEventRequest;
 import com.aicabinet.common.dto.VisionRecognitionResultDto;
+import com.aicabinet.common.enums.DoorState;
 import com.aicabinet.jiangyi.client.TradeInternalClient;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +51,14 @@ public class DeviceEventOutboxClient {
     public static final String TYPE_OPEN_FAILED = "OPEN_FAILED";
     /** 归一化前原始识别报文 inbox（V611）：入口先持久化原文，trade 投递落留档台账。 */
     public static final String TYPE_RECOGNITION_RAW = "RECOGNITION_RAW";
+    /**
+     * U-D1/U-D2 本地持久队列类型：trade device_event_outbox 只收 RECOGNITION/
+     * OPEN_FAILED/RECOGNITION_RAW（未知类型入队恒 400），门事件/识别超时转发失败
+     * 不能伪装成既有类型入队。复用本类 Redis 暂存（hash+ZSET，survive 重启、退避、
+     * 超阈值告警），flush 时由 gateway 直接重投 trade 对应端点，不进 trade outbox 表。
+     */
+    public static final String TYPE_DOOR_EVENT = "DOOR_EVENT";
+    public static final String TYPE_RECOGNIZE_TIMEOUT = "RECOGNIZE_TIMEOUT";
 
     private static final String KEY_STAGING_DUE = "jiangyi:outbox:staging:due";
     private static final String KEY_STAGING_PREFIX = "jiangyi:outbox:staging:";
@@ -133,6 +144,55 @@ public class DeviceEventOutboxClient {
         }
     }
 
+    /** U-D1：门 OPEN/CLOSED 转发 trade 失败（非 4xx 永久拒绝）→ 本地持久队列重投。 */
+    public void enqueueDoorEvent(String sessionId, String deviceId, DoorState doorState,
+                                 long occurredAtMs) {
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("sessionId", sessionId);
+            payload.put("deviceId", deviceId);
+            payload.put("doorState", doorState.name());
+            payload.put("occurredAtMs", occurredAtMs);
+            stage(TYPE_DOOR_EVENT, doorEventBizKey(sessionId, doorState), sessionId, deviceId,
+                    objectMapper.writeValueAsString(payload), 1_000L);
+        } catch (Exception e) {
+            log.error("jiangyi outbox door-event stage failed sessionId={} state={}",
+                    sessionId, doorState, e);
+        }
+    }
+
+    /** U-D2：recognize-timeout 转发失败 → 本地持久队列重投（争议单成因不丢）。 */
+    public void enqueueRecognizeTimeout(String sessionId, String deviceId, String cause,
+                                        String vendorDetail) {
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("sessionId", sessionId);
+            payload.put("deviceId", deviceId);
+            payload.put("cause", cause);
+            payload.put("vendorDetail", vendorDetail);
+            stage(TYPE_RECOGNIZE_TIMEOUT,
+                    recognizeTimeoutBizKey(sessionId, cause, vendorDetail), sessionId, deviceId,
+                    objectMapper.writeValueAsString(payload), 1_000L);
+        } catch (Exception e) {
+            log.error("jiangyi outbox recognize-timeout stage failed sessionId={} cause={}",
+                    sessionId, cause, e);
+        }
+    }
+
+    static String doorEventBizKey(String sessionId, DoorState doorState) {
+        return TYPE_DOOR_EVENT + ":" + bizScope(sessionId) + ":" + doorState.name();
+    }
+
+    static String recognizeTimeoutBizKey(String sessionId, String cause, String vendorDetail) {
+        return TYPE_RECOGNIZE_TIMEOUT + ":" + bizScope(sessionId) + ":"
+                + (cause == null ? "" : cause) + ":"
+                + sha256Hex16(vendorDetail == null ? "" : vendorDetail);
+    }
+
+    private static boolean isLocalType(String eventType) {
+        return TYPE_DOOR_EVENT.equals(eventType) || TYPE_RECOGNIZE_TIMEOUT.equals(eventType);
+    }
+
     /** 入队 trade DB；失败暂存 Redis 待补入队。永不抛异常（不改变设备回包语义）。 */
     void enqueue(String eventType, String bizKey, String sessionId, String deviceId,
                  String payloadJson) {
@@ -143,12 +203,12 @@ public class DeviceEventOutboxClient {
         } catch (Exception e) {
             log.warn("jiangyi outbox enqueue to trade failed, staging in redis type={} bizKey={}: {}",
                     eventType, bizKey, e.getMessage());
-            stage(eventType, bizKey, sessionId, deviceId, payloadJson);
+            stage(eventType, bizKey, sessionId, deviceId, payloadJson, 15_000L);
         }
     }
 
     private void stage(String eventType, String bizKey, String sessionId, String deviceId,
-                       String payloadJson) {
+                       String payloadJson, long delayMs) {
         try {
             long now = System.currentTimeMillis();
             redis.execute(STAGE, java.util.List.of(stagingKey(bizKey), KEY_STAGING_DUE),
@@ -156,7 +216,7 @@ public class DeviceEventOutboxClient {
                     sessionId == null ? "" : sessionId,
                     deviceId == null ? "" : deviceId,
                     String.valueOf(now), String.valueOf(STAGING_TTL.toMillis()),
-                    String.valueOf(now + 15_000L));
+                    String.valueOf(now + delayMs));
         } catch (Exception e) {
             // trade 与 Redis 双不可达：最后防线只剩日志 + watchdog 兜底（既有行为，不劣化）
             log.error("jiangyi outbox staging failed type={} bizKey={} — event only in log/watchdog",
@@ -211,9 +271,7 @@ public class DeviceEventOutboxClient {
             return;
         }
         try {
-            tradeInternalClient.enqueueDeviceEventOutbox(eventType, bizKey,
-                    sessionId.isEmpty() ? null : sessionId,
-                    deviceId.isEmpty() ? null : deviceId, payloadJson);
+            deliverStaged(eventType, bizKey, sessionId, deviceId, payloadJson); 
             redis.delete(key);
             redis.opsForZSet().remove(KEY_STAGING_DUE, bizKey);
             log.info("jiangyi outbox staging flushed to trade type={} bizKey={}", eventType, bizKey);
@@ -244,6 +302,44 @@ public class DeviceEventOutboxClient {
                     log.warn("jiangyi outbox staging alert mark failed bizKey={}", bizKey, redisEx);
                 }
             }
+        }
+    }
+
+    /**
+     * 暂存投递：trade outbox 类型补入队 DB；本地类型（U-D1/U-D2）直接重投对应端点。
+     * 4xx = trade 永久拒绝（会话已终局/TOO_EARLY 等幂等场景），视为已投递出队，
+     * 不无限重试成毒丸；5xx/网络异常抛出走既有退避+超阈值告警。
+     */
+    private void deliverStaged(String eventType, String bizKey, String sessionId,
+                               String deviceId, String payloadJson) throws Exception {
+        if (!isLocalType(eventType)) {
+            tradeInternalClient.enqueueDeviceEventOutbox(eventType, bizKey,
+                    sessionId.isEmpty() ? null : sessionId,
+                    deviceId.isEmpty() ? null : deviceId, payloadJson);
+            return;
+        }
+        JsonNode payload = objectMapper.readTree(payloadJson);
+        try {
+            if (TYPE_DOOR_EVENT.equals(eventType)) {
+                tradeInternalClient.doorEvent(new DoorEventRequest(
+                        payload.path("sessionId").asText(null),
+                        payload.path("deviceId").asText(null),
+                        DoorState.valueOf(payload.path("doorState").asText()),
+                        payload.path("occurredAtMs").asLong(System.currentTimeMillis())));
+            } else {
+                tradeInternalClient.recognizeTimeout(
+                        payload.path("sessionId").asText(null),
+                        payload.path("deviceId").asText(null),
+                        payload.path("cause").asText(null),
+                        payload.path("vendorDetail").isNull()
+                                ? null : payload.path("vendorDetail").asText(null));
+            }
+        } catch (org.springframework.web.client.HttpStatusCodeException e) {
+            if (!e.getStatusCode().is4xxClientError()) {
+                throw e;
+            }
+            log.warn("jiangyi outbox local deliver permanently rejected type={} bizKey={} status={} — evict",
+                    eventType, bizKey, e.getStatusCode());
         }
     }
 

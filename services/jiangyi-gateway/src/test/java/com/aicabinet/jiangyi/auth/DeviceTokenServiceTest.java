@@ -51,6 +51,19 @@ class DeviceTokenServiceTest {
         assertThrows(IllegalStateException.class, () -> service.issue(device()));
     }
 
+    /** M-09：带 zip 压缩头的 token 必须被拒（zip().clear() 禁用解压，防无界解压 DoS）。 */
+    @Test
+    void verifyRejectsCompressedToken() {
+        DeviceTokenService service = new DeviceTokenService(SECRET_32, 3600);
+        String compressed = io.jsonwebtoken.Jwts.builder()
+                .subject("D1")
+                .compressWith(io.jsonwebtoken.Jwts.ZIP.DEF)
+                .signWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(
+                        SECRET_32.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .compact();
+        assertThrows(JwtException.class, () -> service.verify(compressed));
+    }
+
     @Test
     void verifyRejectsTamperedSignature() {
         DeviceTokenService service = new DeviceTokenService(SECRET_32, 3600);

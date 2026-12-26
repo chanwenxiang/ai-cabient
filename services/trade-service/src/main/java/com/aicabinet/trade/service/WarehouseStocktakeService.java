@@ -43,6 +43,8 @@ import java.util.Set;
 public class WarehouseStocktakeService {
     private static final String PERM_OPS_WAREHOUSE_EDIT = "ops:warehouse:edit";
     private static final String PERM_OPS_WAREHOUSE_LIST = "ops:warehouse:list";
+    /** L-07：审批收件箱/默认审批节点权限码（ApprovalController 与入库审批同口径）。 */
+    private static final String PERM_OPS_APPROVAL_LIST = "ops:approval:list";
     /** V636 仓库盘点差异审批类型：差异金额 ≤¥500 带金额发起小额自过，>¥500 经理审核。 */
     public static final String BIZ_STOCKTAKE_DIFF = "WAREHOUSE_STOCKTAKE_DIFF";
     private static final String STATUS_IN_PROGRESS = "IN_PROGRESS";
@@ -432,7 +434,7 @@ public class WarehouseStocktakeService {
     public void reviewDiffApproval(Long operatorId, Long stocktakeId, boolean approve,
                                    String remark, boolean selfReviewConfirmed) {
         WarehouseStocktake st = requireStocktake(stocktakeId);
-        authorize(operatorId, PERM_OPS_WAREHOUSE_LIST, st.getWarehouseId());
+        authorizeDiffReview(operatorId, st.getWarehouseId());
         if (approve) {
             approvalWorkflowService.completeApproved(operatorId, BIZ_STOCKTAKE_DIFF,
                     String.valueOf(stocktakeId), remark, selfReviewConfirmed);
@@ -475,6 +477,23 @@ public class WarehouseStocktakeService {
             return;
         }
         permissionService.requirePermission(operatorId, permission);
+    }
+
+    /**
+     * L-07：差异审批授权对齐审批收件箱/入库审批口径。此前用只读码
+     * {@code ops:warehouse:list} 把关审批动作：指派审批人（默认节点挂
+     * {@code ops:approval:list}，收件箱/批量审批入口同码）若无仓库只读码被 403
+     * 挡在门外；反之仅有只读码者反而能进审批动作。改为与
+     * OpsWarehouseAdminService 入库审批一致的
+     * {@code ops:warehouse:edit} 或 {@code ops:approval:list} 任一，
+     * 该仓负责人仍可审（商户侧入口），节点指派/禁自审仍由审批引擎复核。
+     */
+    private void authorizeDiffReview(Long operatorId, String warehouseId) {
+        if (operatorId != null && warehouseId != null && isManagedBy(operatorId, warehouseId)) {
+            return;
+        }
+        permissionService.requireAnyPermission(operatorId,
+                PERM_OPS_WAREHOUSE_EDIT, PERM_OPS_APPROVAL_LIST);
     }
 
     /**

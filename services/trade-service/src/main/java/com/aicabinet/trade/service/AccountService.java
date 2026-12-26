@@ -393,15 +393,33 @@ public class AccountService {
         return userInfoRepository.findById(userId).orElse(null);
     }
 
-    @Transactional
+    /**
+     * M-12：实名二要素是外部网络调用，不得在 {@code @Transactional} + 用户行锁/
+     * 分布式锁内等待（旧形态被登记为事务边界门禁豁免）。拆段：先只读判已实名、
+     * 事务外调渠道核验、最后短事务 + 锁内落库（{@link #applyVerifiedIdentity}）。
+     * 并发两请求都过核验时，落库段串行化且复核 verified，先落者胜、后到者不覆盖。
+     */
     public AccountDto verifyIdentity(Long userId, VerifyIdentityRequest request) {
         if (userId >= CabinetConstants.OPERATOR_USER_ID_START) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_REQUEST);
         }
-        return runWithUserAccountLock(userId, () -> doVerifyIdentity(userId, request));
+        AccountDto current = self.getAccount(userId);
+        if (current.verified()) {
+            return current;
+        }
+        var outcome = identityVerifyClient.verify(request.realName(), request.idCard());
+        return self.applyVerifiedIdentity(userId, request, outcome);
     }
 
-    private AccountDto doVerifyIdentity(Long userId, VerifyIdentityRequest request) {
+    /** 核验结果落库段：短事务 + 账户锁 + 行锁，复核已实名后才写。 */
+    @Transactional
+    public AccountDto applyVerifiedIdentity(Long userId, VerifyIdentityRequest request,
+                                            IdentityVerifyClient.VerifyOutcome outcome) {
+        return runWithUserAccountLock(userId, () -> doApplyVerifiedIdentity(userId, request, outcome));
+    }
+
+    private AccountDto doApplyVerifiedIdentity(Long userId, VerifyIdentityRequest request,
+                                               IdentityVerifyClient.VerifyOutcome outcome) {
         UserInfo user = requireUserForUpdate(userId);
         if (user.isVerified()) {
             return self.getAccount(userId);
@@ -411,7 +429,6 @@ public class AccountService {
         //   输入任意姓名即实名成功 ⇒ 可提现 ⇒ 🔴 资金出口失守。
         //   ⇒ mock 时只记姓名（便于调试），verified 保持 false。
         //   2026-10-20：idCardLast4 → 完整 idCard（权威库二要素前提）；X 归一大写。
-        var outcome = identityVerifyClient.verify(request.realName(), request.idCard());
         user.setName(request.realName().trim());
         if (outcome.trusted()) {
             user.setVerified(true);

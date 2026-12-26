@@ -34,6 +34,10 @@ public class SettlementPartialRefundService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RefundFlowService refundFlowService;
 
+    /** U-B2：服务商分账退款回退（setter 可选注入；开关关时 markRefundReturn 直接返回空）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ProviderProfitSharingService providerProfitSharingService;
+
     /** 部分退款终态通知；正常落库与断点续跑共用同一幂等令牌。 */
     @org.springframework.beans.factory.annotation.Autowired
     private NotificationService notificationService;
@@ -363,6 +367,12 @@ public class SettlementPartialRefundService {
         }
         // V605：责任方读订单行戳记（运营入口渠道退款前落库；续跑 finalize 同路重读）。
         revenueSplitService.adjustSplitAfterPartialRefund(order, full, order.getRefundResponsibilityParty());
+        // U-B2：服务商模式平台抽成按本笔退款比例回退。与 finalize 同事务落事件
+        // 台账+RETURN_PENDING，渠道回退 afterCommit 出事务；事件键见下方派生。
+        if (providerProfitSharingService != null && refundCents > 0) {
+            providerProfitSharingService.markRefundReturn(order.getOrderId(),
+                    providerRefundEventId(order.getOrderId(), prep), refundCents);
+        }
         orderRepository.save(order);
         orderSupport.replaceOrderLines(order);
         // 与 finalize 同事务落本笔 DONE 标记（CAS 幂等），杜绝「finalize 已提交但外层未标 DONE」时重复冲分账
@@ -391,6 +401,23 @@ public class SettlementPartialRefundService {
         return notificationKey != null && notificationKey.startsWith(prefix)
                 ? notificationKey.substring(prefix.length())
                 : null;
+    }
+
+    /**
+     * U-B2 分账回退事件键（列宽 VARCHAR(128)，主键含 instruction_id 故单内唯一即可）：
+     * 有 clientRefundId 时直接用它（入口校验 8–128 位、字符集无冒号，与指纹键不撞）；
+     * 无则用 notificationKey（PARTIAL:orderId:16位指纹）；两者皆缺时以
+     * priorRefunded+refundCents 派生（同额第二笔 prior 不同，不误判重放）。
+     */
+    static String providerRefundEventId(String orderId, PartialRefundPrep prep) {
+        String clientRefundId = clientRefundIdFromNotificationKey(orderId, prep.notificationKey());
+        if (clientRefundId != null && !clientRefundId.isBlank()) {
+            return clientRefundId;
+        }
+        if (prep.notificationKey() != null && !prep.notificationKey().isBlank()) {
+            return prep.notificationKey();
+        }
+        return "PARTIAL:" + orderId + ":" + prep.priorRefunded() + "+" + prep.refundCents();
     }
 
     private void notifyRefundFinalized(CabinetOrder order, int refundCents, String notificationKey) {

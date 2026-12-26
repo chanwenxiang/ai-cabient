@@ -261,4 +261,44 @@ class ExternalChannelFileParserTest {
                 IllegalArgumentException.class, () -> parser.parse(bytes, "empty.csv", t, "张三"));
         assertTrue(e.getMessage().contains("未解析到任何数据行"));
     }
+
+    /** L-05：首行标题行（含逗号）不得把分号 CSV 误判成逗号——多行统计以表头/数据行为准。 */
+    @Test
+    void csvTitleLineBeforeSemicolonTable() {
+        String csv = "2026年6月补货报表,渠道导出\n商品名称;补货数量;单价\n冰红茶;3;3.50\n矿泉水;5;2\n";
+        ExternalImportTemplate t = template("CSV_GBK", "FIRST", "DIRECT", "NAME", "MANUAL",
+                "{\"extName\":\"商品名称\",\"qty\":\"补货数量\",\"unitPrice\":\"单价\"}");
+        ExternalChannelFileParser.ParseResult r = parser.parse(
+                csv.getBytes(Charset.forName("GB18030")), "title-semi.csv", t, "张三");
+        assertEquals(2, r.rows().size());
+        assertEquals("冰红茶", r.rows().get(0).extName());
+        assertEquals(3, r.rows().get(0).qty());
+        assertEquals(350L, r.rows().get(0).unitPriceCents());
+    }
+
+    /** L-05：sep=; 声明行以声明为准且不污染表头定位。 */
+    @Test
+    void csvSepDeclarationSemicolon() {
+        String csv = "sep=;\n商品名称;补货数量\n冰红茶;3\n";
+        ExternalImportTemplate t = template("CSV_GBK", "FIRST", "DIRECT", "NAME", "MANUAL",
+                "{\"extName\":\"商品名称\",\"qty\":\"补货数量\"}");
+        ExternalChannelFileParser.ParseResult r = parser.parse(
+                csv.getBytes(Charset.forName("GB18030")), "sep-semi.csv", t, "张三");
+        assertEquals(1, r.rows().size());
+        assertEquals("冰红茶", r.rows().get(0).extName());
+        assertEquals(3, r.rows().get(0).qty());
+    }
+
+    /** L-05：标题行在前、制表符分隔同样靠多行统计识别。 */
+    @Test
+    void csvTitleLineBeforeTabTable() {
+        String csv = "补货明细导出\n商品名称\t补货数量\t单价\n冰红茶\t3\t3.50\n矿泉水\t5\t2\n";
+        ExternalImportTemplate t = template("CSV_GBK", "FIRST", "DIRECT", "NAME", "MANUAL",
+                "{\"extName\":\"商品名称\",\"qty\":\"补货数量\",\"unitPrice\":\"单价\"}");
+        ExternalChannelFileParser.ParseResult r = parser.parse(
+                csv.getBytes(Charset.forName("GB18030")), "title-tab.csv", t, "张三");
+        assertEquals(2, r.rows().size());
+        assertEquals("矿泉水", r.rows().get(1).extName());
+        assertEquals(5, r.rows().get(1).qty());
+    }
 }

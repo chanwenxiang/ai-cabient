@@ -23,18 +23,20 @@ import static org.mockito.Mockito.when;
 
 class DeviceCommandTrackerTest {
 
+    /** U-D7：终态吸收——重复 ACK 不覆写 ACKED 结论。 */
     @Test
-    void recordAck_marksDuplicateAckWithoutLosingOriginalContext() {
+    void recordAck_duplicateAckDoesNotOverwriteTerminal() {
         DeviceCommandTracker tracker = new DeviceCommandTracker(
                 new DeviceMqttMetrics(new SimpleMeterRegistry()));
 
         tracker.recordPublished("cmd-1", "CAB-001", "sess-1");
         tracker.recordAck("cmd-1", true);
-        tracker.recordAck("cmd-1", true);
+        tracker.recordAck("cmd-1", false);
 
         DeviceCommandTracker.CommandStatus status = tracker.getStatus("cmd-1");
         assertNotNull(status);
-        assertEquals("DUPLICATE_ACK", status.status());
+        assertEquals("ACKED", status.status());
+        assertEquals(Boolean.TRUE, status.success());
         assertEquals("CAB-001", status.deviceId());
         assertEquals("sess-1", status.sessionId());
 
@@ -261,7 +263,7 @@ class DeviceCommandTrackerTest {
         tracker.recordPublished("cmd-late", "CAB-008", "sess-late");
         tracker.forceExpireForTest("cmd-late");
         tracker.recordAck("cmd-late", true, "CAB-008");
-        verify(tradeClient, timeout(2000)).notifyOpsAlert(eq("DEVICE_LATE_ACK"), anyString(), eq("CAB-008"));
+        verify(tradeClient, timeout(5000)).notifyOpsAlert(eq("DEVICE_LATE_ACK"), anyString(), eq("CAB-008"));
         tracker.stop();
     }
 
@@ -279,6 +281,76 @@ class DeviceCommandTrackerTest {
         verify(tradeClient, never()).openDoorFailed(anyString(), anyString());
         assertEquals("TIMEOUT", tracker.getStatus("cmd-58").status());
 
+        tracker.stop();
+    }
+
+    /** U-D4：无 session 命令迟到成功 ACK 不转争议、不发虚假告警。 */
+    @Test
+    void lateAckWithoutSession_doesNotNotifyDispute() throws Exception {
+        TradeServiceClient tradeClient = mock(TradeServiceClient.class);
+        DeviceCommandTracker tracker = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()), null, tradeClient);
+        tracker.recordPublished("cmd-nosess", "CAB-009", null);
+        tracker.forceExpireForTest("cmd-nosess");
+        tracker.recordAck("cmd-nosess", true, "CAB-009");
+        Thread.sleep(300);
+        verify(tradeClient, never()).lateAck(anyString(), anyString(), anyString());
+        verify(tradeClient, never()).notifyOpsAlert(anyString(), anyString(), anyString());
+        tracker.stop();
+    }
+
+    /** U-D4：ACK 自带 sessionId 与登记不符时不通知争议。 */
+    @Test
+    void lateAckSessionMismatch_doesNotNotifyDispute() throws Exception {
+        TradeServiceClient tradeClient = mock(TradeServiceClient.class);
+        DeviceCommandTracker tracker = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()), null, tradeClient);
+        tracker.recordPublished("cmd-mismatch", "CAB-010", "sess-real");
+        tracker.forceExpireForTest("cmd-mismatch");
+        tracker.recordAck("cmd-mismatch", true, "CAB-010", "sess-other");
+        Thread.sleep(300);
+        verify(tradeClient, never()).lateAck(anyString(), anyString(), anyString());
+        tracker.stop();
+    }
+
+    /** U-D5：显式 ACK 失败通知 trade 抖动时退避重试，恢复后送达。 */
+    @Test
+    void explicitAckFailure_notifyRetriesUntilSuccess() {
+        TradeServiceClient tradeClient = mock(TradeServiceClient.class);
+        java.util.concurrent.atomic.AtomicInteger calls =
+                new java.util.concurrent.atomic.AtomicInteger();
+        org.mockito.Mockito.doAnswer(inv -> {
+            if (calls.incrementAndGet() < 3) {
+                throw new RuntimeException("trade down");
+            }
+            return null;
+        }).when(tradeClient).openDoorFailed(anyString(), anyString());
+        DeviceCommandTracker tracker = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()), null, tradeClient);
+        tracker.recordPublished("cmd-retry", "CAB-011", "sess-retry");
+        tracker.recordAck("cmd-retry", false, "CAB-011");
+        verify(tradeClient, timeout(5000).times(3)).openDoorFailed(eq("sess-retry"), anyString());
+        tracker.stop();
+    }
+
+    /** U-D11：发布抛错解封后 claim 仍未发布；补发抢权互斥；成功封后不再补发。 */
+    @Test
+    void openDoorClaim_publishFailureRevertsForRepublish() {
+        DeviceCommandTracker tracker = new DeviceCommandTracker(
+                new DeviceMqttMetrics(new SimpleMeterRegistry()));
+        assertTrue(tracker.claimOpenDoor("sess-pub", "CAB-012", "cmd-pub").claimed());
+        assertTrue(tracker.tryBeginOpenDoorPublish("sess-pub", "cmd-pub"));
+        assertFalse(tracker.tryBeginOpenDoorPublish("sess-pub", "cmd-pub"),
+                "发布在途时并发重试不得双发");
+        tracker.revertOpenDoorPublish("sess-pub", "cmd-pub");
+        DeviceCommandTracker.OpenDoorClaim retry =
+                tracker.claimOpenDoor("sess-pub", "CAB-012", "cmd-other");
+        assertFalse(retry.claimed());
+        assertEquals("cmd-pub", retry.commandId());
+        assertFalse(retry.publishStarted(), "发布失败未封，重试须补发");
+        assertTrue(tracker.tryBeginOpenDoorPublish("sess-pub", "cmd-pub"));
+        tracker.markOpenDoorPublished("sess-pub", "cmd-pub");
+        assertTrue(tracker.claimOpenDoor("sess-pub", "CAB-012", "cmd-x").publishStarted());
         tracker.stop();
     }
 }

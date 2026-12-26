@@ -316,13 +316,25 @@ public class WarehouseTransferService {
                     r == null ? null : r.returnedQty(),
                     r == null ? null : r.lossReason());
             int received = res.received();
+            // 接缝审查：成本必须在入仓/退仓改动批次剩余成本之前按调出仓批次预解析，
+            // 并随收货/退回携带入仓——此前 binStockChange 不带成本，调入仓批次
+            // 成本变未知（混合后整体 null），后续报损/盘点估值被迫走严档或假未知。
+            Long receivedCostCents = received > 0 ? warehouseService.resolveBatchCostCents(
+                    order.getFromWarehouseId(), line.getSkuId(), line.getBatchNo(), received) : null;
+            Long returnedCostCents = res.returned() > 0 ? warehouseService.resolveBatchCostCents(
+                    order.getFromWarehouseId(), line.getSkuId(), line.getBatchNo(),
+                    res.returned()) : null;
+            Long lossCostCents = res.loss() > 0 ? warehouseService.resolveBatchCostCents(
+                    order.getFromWarehouseId(), line.getSkuId(), line.getBatchNo(),
+                    res.loss()) : null;
             if (received > 0) {
                 Long toBinId = r == null ? null : r.toBinId();
                 warehouseService.requireBin(order.getToWarehouseId(), toBinId);
                 warehouseService.binStockChange(new WarehouseService.BinStockChangeCommand(
                         order.getToWarehouseId(),
                         new WarehouseService.LotSpec(line.getSkuId(), line.getBatchNo(), null, line.getExpiryDate()),
-                        received, toBinId, operatorId, "TRANSFER_IN", String.valueOf(transferId)));
+                        received, toBinId, operatorId, "TRANSFER_IN", String.valueOf(transferId),
+                        receivedCostCents));
                 line.setToBinId(toBinId);
             }
             if (res.returned() > 0) {
@@ -332,7 +344,7 @@ public class WarehouseTransferService {
                         order.getFromWarehouseId(),
                         new WarehouseService.LotSpec(line.getSkuId(), line.getBatchNo(), null, line.getExpiryDate()),
                         res.returned(), line.getFromBinId(), operatorId,
-                        "TRANSFER_RETURN_IN", String.valueOf(transferId)));
+                        "TRANSFER_RETURN_IN", String.valueOf(transferId), returnedCostCents));
             }
             line.setReceivedQty(line.getReceivedQty() + received);
             line.setLossQty(line.getLossQty() + res.loss());
@@ -348,7 +360,7 @@ public class WarehouseTransferService {
             if (res.loss() > 0) {
                 recordTransferLoss(order, line,
                         new TransferLossValidator.Result(received, res.loss(), res.lossReason()),
-                        operatorId);
+                        operatorId, lossCostCents);
             }
             if (res.remainingAfter() > 0) {
                 allSettled = false;
@@ -389,7 +401,8 @@ public class WarehouseTransferService {
      * </ol>
      */
     private void recordTransferLoss(WarehouseTransferOrder order, WarehouseTransferLine line,
-                                    TransferLossValidator.Result res, Long operatorId) {
+                                    TransferLossValidator.Result res, Long operatorId,
+                                    Long lossCostCents) {
         // CONCURRENCY: 由调拨单确认事务持有 FOR UPDATE 行锁串行推进，本方法只写本次已校验损耗的报损台账与对冲流水。
         String wh = order.getToWarehouseId();
         String refId = String.valueOf(order.getTransferId());
@@ -400,10 +413,7 @@ public class WarehouseTransferService {
         saveLossMovement(wh, line, res.loss(), "TRANSFER_LOSS_ARRIVAL", refId, operatorId);
 
         int loss = res.loss();
-        // 第10轮批次3：批次实际成本优先（调出仓批次剩余/入库总成本精确分摊，
-        // 目录采购价估算兜底）；皆无=null 未知，禁止记 0。
-        Long lossCostCents = warehouseService.resolveBatchCostCents(
-                order.getFromWarehouseId(), line.getSkuId(), line.getBatchNo(), loss); 
+        // 成本由收货入口在入仓/退仓前预解析传入（批次实际成本优先，皆无=null 未知）
         String reason = writeOffReasonFor(res.lossReason());
         InventoryWriteOff entry = new InventoryWriteOff();
         // 在途损耗不属于任何设备/货位：device_id 与 bin_id 均为 null，

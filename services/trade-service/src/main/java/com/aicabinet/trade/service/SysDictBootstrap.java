@@ -232,6 +232,23 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "ACTIVE", "在册")));
         map.put("warehouse_inbound_status", t("入库单状态", m(
                 "COMPLETED", "已完成")));
+        // H-03/H-04（V647）：调拨单 / 危险配置复核单状态此前无字典族，前端借别族标签、
+        // PARTIALLY_RECEIVED / BREAK_GLASS_PENDING 显示裸码；且两列 VARCHAR(16) 写不进长值。
+        // 扩列宽 + CHECK 后纳入 status-enum-parity 三方对齐，防再漂移。
+        map.put("warehouse_transfer_status", t("调拨单状态", m(
+                CabinetConstants.PROMOTION_STATUS_DRAFT, "草稿", "SHIPPED", "已发运",
+                "PARTIALLY_RECEIVED", "部分收货", RECEIVED, "已收货", STATUS_CANCELLED, "已取消")));
+        map.put("system_config_change_status", t("配置复核单状态", m(
+                STATUS_PENDING, "待复核", "APPROVED", "已批准", "REJECTED", "已驳回",
+                "EXPIRED", "已过期", "WITHDRAWN", "已撤回", "BREAK_GLASS_PENDING", "破窗待生效")));
+        // L-15（V649）：月结调整单（V640 CHECK 未登记）/ 调拨在途账（V617 无状态 CHECK）
+        // 此前无字典族，纳入 status-enum-parity 三方对齐防再漂移。
+        map.put("settlement_bill_adjustment_status", t("月结调整单状态", m(
+                STATUS_PENDING, "待审批", "APPROVED", "已通过", "REJECTED", "已驳回",
+                STATUS_CANCELLED, "已取消")));
+        map.put("warehouse_transfer_in_transit_status", t("调拨在途账状态", m(
+                "IN_TRANSIT", "在途", "PARTIALLY_RECEIVED", "部分收货",
+                RECEIVED, "已收货", "CLOSED", "已结清")));
         // R20 P3-1 第 16 批：杂项尾批 7 族。pull_off_task 零运行时写点（恒 DDL 默认 OPEN）单值族；
         // preauth 域与 V141:13 DDL COMMENT 同口径；user_realname_auth.auth_status 设计性恒 0 行（WithdrawEligibilityService:24）排除不入族。
         map.put("invoice_request_status", t("开票申请状态", m(

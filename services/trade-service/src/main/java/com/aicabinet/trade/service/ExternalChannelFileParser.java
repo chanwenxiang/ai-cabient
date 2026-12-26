@@ -145,13 +145,34 @@ public class ExternalChannelFileParser {
         return hits;
     }
 
-    /** 分隔符探测：Excel 区域设置另存可能用分号/制表符，按首个非空行引号外计数取多者。 */
+    /**
+     * 分隔符探测：Excel 区域设置另存可能用分号/制表符。
+     * L-05：此前只看首个非空行——首行是标题行（无分隔符或含逗号）时分号/制表符
+     * 文件被判成逗号，整表并成一列识别不到表头。改为前 20 行多行统计引号外计数：
+     * 跳过空行与 {@code sep=} 声明行（其分隔符字符不计入统计），标题行至多贡献
+     * 个别计数，表头+数据行的真实分隔符占优。首部出现合法 {@code sep=X} 声明时
+     * 以声明为准（Excel 语义），X 仅认 {@code , ; \t}。
+     */
     private static char detectDelimiter(String text) {
-        for (String line : text.split("\\r?\\n", 20)) {
+        int comma = 0, semi = 0, tab = 0;
+        int sampled = 0;
+        for (String line : text.split("\\r?\\n", 200)) {
+            if (sampled >= 20) {
+                break;
+            }
             if (line.isBlank()) {
                 continue;
             }
-            int comma = 0, semi = 0, tab = 0;
+            String trimmed = line.trim();
+            if (trimmed.length() >= 5
+                    && trimmed.regionMatches(true, 0, "sep=", 0, 4)) {
+                char declared = trimmed.charAt(4);
+                if (declared == ',' || declared == ';' || declared == '\t') {
+                    return declared;
+                }
+                continue;
+            }
+            sampled++;
             boolean quoted = false;
             for (int i = 0; i < line.length(); i++) {
                 char c = line.charAt(i);
@@ -165,13 +186,12 @@ public class ExternalChannelFileParser {
                     tab++;
                 }
             }
-            if (semi > comma && semi >= tab) {
-                return ';';
-            }
-            if (tab > comma && tab > semi) {
-                return '\t';
-            }
-            return ',';
+        }
+        if (semi > comma && semi >= tab) {
+            return ';';
+        }
+        if (tab > comma && tab > semi) {
+            return '\t';
         }
         return ',';
     }

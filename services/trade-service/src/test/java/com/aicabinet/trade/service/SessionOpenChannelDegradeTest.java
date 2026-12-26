@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -52,6 +53,8 @@ class SessionOpenChannelDegradeTest {
                 distributedLockService, opsAlertDispatcher, payScoreService);
         breaker = new PayChannelCircuitBreaker(1, 60_000L, new AtomicLong(0L)::get);
         service.setPayChannelCircuitBreaker(breaker);
+        // L-13：停售闸强注入 + fail-closed，直构单测须显式注入 mock（默认不停售）。
+        service.setGlobalSalesStopService(mock(GlobalSalesStopService.class));
         when(repository.findByIdForUpdate(anyString())).thenAnswer(inv -> {
             ShoppingSession s = new ShoppingSession();
             s.setSessionId(inv.getArgument(0));

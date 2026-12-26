@@ -35,6 +35,10 @@ public class SettlementWaiveRefundService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RefundFlowService refundFlowService;
 
+    /** U-B2：服务商分账退款回退（setter 可选注入；开关关时 markRefundReturn 直接返回空）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ProviderProfitSharingService providerProfitSharingService;
+
     /** 退款终态通知；同步、mock、争议免单与续跑统一在本 finalizer 收口。 */
     @org.springframework.beans.factory.annotation.Autowired
     private NotificationService notificationService;
@@ -137,6 +141,9 @@ public class SettlementWaiveRefundService {
         CabinetOrder order = orderRepository.findByIdForUpdate(prep.order().getOrderId())
                 .orElse(prep.order());
         if (CabinetConstants.ORDER_STATUS_REFUNDED.equals(order.getStatus())) {
+            // U-B2 自愈：续跑/历史单 finalize 已提交但分账回退未落时，同一事件键
+            // 补落（幂等台账防重复累加）；正常路径与下方同事务落账，此处为重放。
+            markProviderRefundReturn(order.getOrderId(), prep.refundCents());
             notifyRefundFinalized(order, prep.refundCents());
             return prep.refundCents();
         }
@@ -172,10 +179,22 @@ public class SettlementWaiveRefundService {
         platformCouponCostLedgerService.syncCostForOrder(order);
         // V605：责任方读订单行戳记（运营入口渠道退款前落库；续跑 finalize 同路重读）。
         revenueSplitService.voidSplitOnFullRefund(order.getOrderId(), order.getRefundResponsibilityParty());
+        // U-B2：服务商模式平台抽成按退款比例回退。与 finalize 同事务落事件台账+
+        // RETURN_PENDING，渠道回退由 markRefundReturn 注册 afterCommit（出事务）。
+        // prep.refundCents 为本轮净退额（此前部分退已各自回退），不重复计。
+        markProviderRefundReturn(order.getOrderId(), prep.refundCents());
         log.info("争议免单退款完成 order={} refund={} channel={} restoreInventory={}",
                 order.getOrderId(), prep.refundCents(), order.getPayChannel(), prep.restoreInventory());
         notifyRefundFinalized(order, prep.refundCents());
         return prep.refundCents();
+    }
+
+    /** U-B2：全额退事件键与续跑 token 同源（FULL:orderId），重放只累加一次。 */
+    private void markProviderRefundReturn(String orderId, int refundCents) {
+        if (providerProfitSharingService != null && refundCents > 0) {
+            providerProfitSharingService.markRefundReturn(
+                    orderId, RefundResumeService.fullToken(orderId), refundCents);
+        }
     }
 
     private void notifyRefundFinalized(CabinetOrder order, int refundCents) {

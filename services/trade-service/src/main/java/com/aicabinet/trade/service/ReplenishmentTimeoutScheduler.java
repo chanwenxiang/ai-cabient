@@ -45,6 +45,15 @@ public class ReplenishmentTimeoutScheduler {
         this.transferOrderMapper = transferOrderMapper;
     }
 
+    /** 单条任务多步收口事务（setter 可选注入，手工构造零改动）。 */
+    private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTransactionTemplate(
+            org.springframework.transaction.support.TransactionTemplate transactionTemplate) {
+        this.transactionTemplate = transactionTemplate;
+    }
+
     public ReplenishmentTimeoutScheduler(ReplenishmentTaskMapper taskRepository,
                                          ReplenishmentTaskLineMapper taskLineRepository,
                                          ReplenishmentRouteMapper routeRepository,
@@ -117,29 +126,49 @@ public class ReplenishmentTimeoutScheduler {
         int failures = 0;
         for (ReplenishmentTask task : taskRepository.findPendingOverdue(Instant.now(), 100)) {
             try {
-            String note = "补货任务超过截止时间未处理，系统自动取消并释放自动补货";
-            String prev = task.getNotes();
-            String merged = prev == null || prev.isBlank() ? note : prev + "；" + note;
-            int rows = taskRepository.cancelIfStatus(task.getTaskId(), "PENDING",
-                    TextTruncate.safeTruncate(merged, 256));
-            if (rows <= 0) {
-                continue;
+            boolean expired = executeInTransaction(() -> expirePendingOne(task));
+            if (expired) {
+                done++;
             }
-            finalizeRouteIfReady(task.getRouteId());
-            opsExceptionService.report("RESTOCK_TASK_OVERDUE",
-                    "HIGH".equals(task.getPriority()) ? "HIGH" : "MEDIUM",
-                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
-                            task.getDeviceId(), null, null, null),
-                    "补货任务超时未处理",
-                    "任务 " + task.getTaskId() + "（" + task.getPriority()
-                            + "）超过截止 " + task.getDueAt() + " 未签到，已自动取消");
-            done++;
             } catch (Exception e) {
                 failures++;
                 log.warn("expire overdue pending replenishment failed taskId={}", task.getTaskId(), e);
             }
         }
         return new int[]{done, failures};
+    }
+
+    private boolean expirePendingOne(ReplenishmentTask task) {
+        String note = "补货任务超过截止时间未处理，系统自动取消并释放自动补货";
+        String prev = task.getNotes();
+        String merged = prev == null || prev.isBlank() ? note : prev + "；" + note;
+        int rows = taskRepository.cancelIfStatus(task.getTaskId(), "PENDING",
+                TextTruncate.safeTruncate(merged, 256));
+        if (rows <= 0) {
+            return false;
+        }
+        finalizeRouteIfReady(task.getRouteId());
+        opsExceptionService.report("RESTOCK_TASK_OVERDUE",
+                "HIGH".equals(task.getPriority()) ? "HIGH" : "MEDIUM",
+                new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                        task.getDeviceId(), null, null, null),
+                "补货任务超时未处理",
+                "任务 " + task.getTaskId() + "（" + task.getPriority()
+                        + "）超过截止 " + task.getDueAt() + " 未签到，已自动取消");
+        return true;
+    }
+
+    /**
+     * 单条任务的取消、关会话、路线收口与异常卡必须同事务：任一步失败整条回滚，
+     * 任务仍保留原状态供下一轮重试；整批仍逐条隔离，不恢复整批共享事务。
+     * 手工构造未注入模板时直跑（单测以模板替身验证事务边界）。
+     */
+    private boolean executeInTransaction(java.util.function.BooleanSupplier action) {
+        if (transactionTemplate == null) {
+            return action.getAsBoolean();
+        }
+        Boolean result = transactionTemplate.execute(status -> action.getAsBoolean());
+        return Boolean.TRUE.equals(result);
     }
 
     /** SHIPPED 超 72h 未收货：异常卡告警（同单重复扫描靠异常台去重口径收敛）。 */
@@ -183,7 +212,7 @@ public class ReplenishmentTimeoutScheduler {
     /** @return 1=已取消，0=并发抢先跳过，-1=失败 */
     private int expireStaleTaskSafely(ReplenishmentTask task) {
         try {
-            return expireOne(task) ? 1 : 0;
+            return executeInTransaction(() -> expireOne(task)) ? 1 : 0;
         } catch (Exception e) {
             log.warn("expire stale replenishment task failed taskId={}", task.getTaskId(), e);
             return -1;

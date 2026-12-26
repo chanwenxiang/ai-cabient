@@ -72,7 +72,12 @@ public class DeviceTokenService {
 
     /** 验签 + 解 claims；签名不符/过期抛 {@link JwtException}。 */
     public Claims verify(String token) {
-        return Jwts.parser().verifyWith(secretKey()).build()
+        // GHSA-j78m-9g88-c867 缓解（M-09，与 trade JwtService 同口径）：设备 token 只用
+        // HMAC 签名 JWS，从不用 JWE/压缩；清空 zip 算法集禁用解压，带 zip 头的 token
+        // 在解压前即被拒，堵无界解压内存耗尽（设备面 token 由外部设备持有，须防伪造压缩包）。
+        return Jwts.parser()
+                .zip().clear().and()
+                .verifyWith(secretKey()).build()
                 .parseSignedClaims(token).getPayload();
     }
 

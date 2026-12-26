@@ -34,6 +34,10 @@ public class SettlementConfirmDisputeService {
     /** R20-6：可改单的订单状态白名单（钱收到且未退款）。 */
     private static final Set<String> ADJUSTABLE_STATUS = Set.of("PAID", "PENDING", "DISPUTED");
 
+    /** U-B2：服务商分账退款回退（setter 可选注入；开关关时 markRefundReturn 直接返回空）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ProviderProfitSharingService providerProfitSharingService;
+
     private final ShoppingSessionMapper sessionRepository;
     private final CabinetOrderMapper orderRepository;
     private final OrderPaymentService orderPaymentService;
@@ -323,6 +327,16 @@ public class SettlementConfirmDisputeService {
             // V605：责任方读订单行戳记（争议 prepare 阶段落库）。
             revenueSplitService.adjustSplitAfterOrderChange(order, prep.originalPayable(),
                     order.getRefundResponsibilityParty());
+        }
+        // U-B2：改单退差（delta<0，渠道退款已在 applyPaymentDelta 成功）时平台抽成
+        // 按退差比例回退，与 finalize 同事务落台账、渠道回退 afterCommit。事件键含
+        // 原价→新价：改单要求 refundedCents=0，退差后不可再改单，同键重放即同一事件。
+        // delta>0 补扣的新增平台费不在此处理（分账指令总额口径待服务商联调拍板）。
+        if (providerProfitSharingService != null && prep.paymentDelta() < 0) {
+            providerProfitSharingService.markRefundReturn(order.getOrderId(),
+                    "ADJUST:" + order.getOrderId() + ":" + prep.originalPayable()
+                            + "->" + prep.finalTotal(),
+                    -prep.paymentDelta());
         }
         orderRepository.save(order);
         // N-002：改单后券抵扣已按门槛重算（或清零返还），同步平台券成本台账。
