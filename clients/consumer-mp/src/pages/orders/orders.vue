@@ -47,6 +47,13 @@
         lower-threshold="120"
         @scrolltolower="loadMore"
       >
+        <!-- 有旧订单时刷新失败不再无声过期（同商户柜机页 MA-575）：error 此前只在无订单时展示 -->
+        <view v-if="error && orders.length" class="stale-banner" role="status">
+          <text>刷新失败，当前显示的是上次数据</text>
+          <text role="button" aria-label="重新加载订单" class="stale-retry" @click="load"
+            >重试</text
+          >
+        </view>
         <!--
           🔴 「需要关注」区在 issue 档必须整体隐藏（2026-10-08 用户报「我的订单重复了」）。
           成因：两块渲染的是**同一个数组**——
@@ -125,6 +132,7 @@
               v-model="searchKeyword"
               class="search-input"
               type="text"
+              aria-label="搜索订单"
               placeholder="搜索订单号 / 柜机 / 商户 / 商品"
               placeholder-class="search-placeholder"
               confirm-type="search"
@@ -144,6 +152,7 @@
               :key="t.value"
               class="aux-link"
               :class="{ active: timeRange === t.value }"
+              :aria-label="`${t.label}${timeRange === t.value ? '，已选中' : ''}`"
               @click="timeRange = t.value"
               >{{ t.label }}</text
             >
@@ -151,6 +160,7 @@
               role="button"
               class="aux-link"
               :class="{ active: hideZeroOrders }"
+              :aria-label="hideZeroOrders ? '隐藏零元单，已开启，点击显示' : '零元单，点击隐藏'"
               @click="toggleHideZeroOrders"
               >{{ hideZeroOrders ? '隐藏零元单' : '零元单' }}</text
             >

@@ -359,6 +359,7 @@ import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { useDictOptions } from '@/composables/useDictOptions';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
+import { canVoidRentalDeposit } from '@/utils/void-entries';
 
 interface RentalBill {
   billId: number;
@@ -556,7 +557,8 @@ async function voidBill(row: RentalBill) {
 // ── 押金 ──────────────────────────────────────────────────────────────
 const DEPOSIT_LABELS: Record<string, string> = {
   HELD: '冻结中',
-  SETTLED: '已结算'
+  SETTLED: '已结算',
+  VOIDED: '已作废'
 };
 
 function depositLabel(s: string) {
@@ -564,7 +566,7 @@ function depositLabel(s: string) {
 }
 
 function depositTagType(s: string) {
-  return s === 'SETTLED' ? 'info' : 'warning';
+  return s === 'SETTLED' || s === 'VOIDED' ? 'info' : 'warning';
 }
 
 // 押金台账导出：列顺序与界面一致；installFeeDeductCents 为空按 0（模板 ?? 0 同口径）。
@@ -619,6 +621,16 @@ function depositActions(row: RentalDeposit): CrudRowAction[] {
         perm: 'ops:rental:manage'
       }
     );
+    // 批次2 押金作废：仅未扣款/未月退（余额=本金）可作废，已动过余额走结算返还
+    if (canVoidRentalDeposit(row.status, row.amountCents, row.balanceCents)) {
+      acts.push({
+        key: 'void',
+        label: '作废押金',
+        icon: CircleClose,
+        type: 'danger',
+        perm: 'ops:rental:manage'
+      });
+    }
   }
   return acts;
 }
@@ -627,6 +639,7 @@ function onDepositAction({ key, row }: { key: string; row: RentalDeposit }) {
   if (key === 'events') void openEvents(row);
   else if (key === 'deduct') openDeduct(row);
   else if (key === 'settle') void settle(row);
+  else if (key === 'void') void voidDeposit(row);
 }
 
 const registerVisible = ref(false);
@@ -788,6 +801,38 @@ async function settle(row: RentalDeposit) {
     await depositsCrud.load();
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '结算失败');
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function voidDeposit(row: RentalDeposit) {
+  let reason = '';
+  try {
+    const input = await ElMessageBox.prompt(
+      `作废设备 ${row.deviceId} 的押金 ${yuan(row.amountCents)}？仅未扣款/未月退的押金可作废，作废后可重新登记；线上押金将退回商户余额。理由必填并留审计。`,
+      '作废押金',
+      {
+        type: 'warning',
+        inputType: 'textarea',
+        inputPlaceholder: '作废理由（必填，如登记错误/重复登记）',
+        inputValidator: (v: string) => (v && v.trim() ? true : '作废理由必填'),
+        confirmButtonText: '确认作废',
+        cancelButtonText: '取消'
+      }
+    );
+    reason = (input.value || '').trim();
+  } catch {
+    return;
+  }
+  if (!reason) return;
+  submitting.value = true;
+  try {
+    await api.request(AdminEndpoints.rentalDepositVoid(row.depositId), 'POST', { reason });
+    ElMessage.success('押金已作废，可重新登记');
+    await depositsCrud.load();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '作废失败');
   } finally {
     submitting.value = false;
   }

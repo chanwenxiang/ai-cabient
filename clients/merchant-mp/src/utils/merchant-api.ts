@@ -1009,6 +1009,9 @@ export const merchantApi = {
   /** 多商户绑定时必须显式带 merchantId，否则后端 400「请指定提现商户」（H53） */
   walletWithdraw: (body: { amountCents: number; requestNo?: string; merchantId?: string }) =>
     request(MerchantEndpoints.walletWithdraw, 'POST', body),
+  /** 批次2 提现撤回：仅待审核可撤，冻结金额释放回可用余额 */
+  walletWithdrawWithdraw: (requestId: number | string) =>
+    request(MerchantEndpoints.walletWithdrawWithdraw(requestId), 'POST'),
   dailySettlements: (from: string, to: string) =>
     request<import('@aicabinet/shared-types').MerchantDailySettlement[]>(
       MerchantEndpoints.settlementsDaily(from, to)
@@ -1495,6 +1498,12 @@ export const merchantApi = {
       MerchantEndpoints.satellitePurchaseReceive(purchaseOrderId),
       'POST',
       body
+    ),
+  /** 批次2 采购撤回：仅本人提交且待审核/待收货未收货 */
+  withdrawSatellitePurchaseOrder: (purchaseOrderId: number) =>
+    request<{ purchaseOrderId: number; status: string }>(
+      MerchantEndpoints.satellitePurchaseWithdraw(purchaseOrderId),
+      'POST'
     )
 };
 

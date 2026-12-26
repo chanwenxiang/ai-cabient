@@ -7,6 +7,8 @@ export type WarehousePurchaseReturnRow = AdminDynamicRow;
 defineProps<{
   loading: boolean;
   hydrated: boolean;
+  /** 批次2 采购退货作废权限（ops:procurement:edit），父页按权限传入 */
+  canVoid: boolean;
   rows: WarehousePurchaseReturnRow[];
   skuName: (skuId?: string) => string;
   supplierName: (id: string) => string;
@@ -16,6 +18,7 @@ defineProps<{
 
 const emit = defineEmits<{
   'selection-change': [rows: WarehousePurchaseReturnRow[]];
+  void: [row: WarehousePurchaseReturnRow];
 }>();
 </script>
 
@@ -121,7 +124,29 @@ const emit = defineEmits<{
           label-class-name="col-status"
         >
           <template #default="{ row }">
-            <el-tag type="success" size="small">{{ returnStatusLabel(row.status) }}</el-tag>
+            <el-tag :type="row.status === 'VOIDED' ? 'info' : 'success'" size="small">{{
+              returnStatusLabel(row.status)
+            }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column
+          v-if="canVoid"
+          label="操作"
+          min-width="110"
+          align="center"
+          class-name="col-status"
+          label-class-name="col-status"
+        >
+          <template #default="{ row }">
+            <!-- 批次2：仅已完成退货可作废（应付/已退量逆转），已作废无动作 -->
+            <el-button
+              v-if="row.status === 'COMPLETED'"
+              link
+              type="danger"
+              @click="emit('void', row)"
+              >作废退货</el-button
+            >
+            <span v-else class="muted">—</span>
           </template>
         </el-table-column>
         <el-table-column

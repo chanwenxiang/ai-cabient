@@ -399,6 +399,9 @@ export const AdminEndpoints = {
   /** CB-038 任务级：只取消单张任务，不像路线级那样连带同路线其它任务 */
   replenishmentTaskCancelEmpty: (taskId: string | number) =>
     `${ops}/replenishment/tasks/${encodeURIComponent(String(taskId))}/cancel-empty`,
+  /** 批次1运营补救：转派卡死补货任务（已签到先解冻再转） */
+  replenishmentTaskReassign: (taskId: string | number) =>
+    `${ops}/replenishment/tasks/${encodeURIComponent(String(taskId))}/reassign`,
   /** S-03：批量取消上线前遗留的「无出库单且未上架」开放任务 */
   replenishmentTasksCancelNoOutbound: `${ops}/replenishment/tasks/cancel-no-outbound`,
   /** C3 商品模板（铺货模板）：设备货道陈列存为模板 / 套用（V368） */
@@ -491,6 +494,9 @@ export const AdminEndpoints = {
     `${ops}/warehouse/close-sheets/${encodeURIComponent(String(closeId))}`,
   warehouseCloseSheetApprove: (closeId: string | number) =>
     `${ops}/warehouse/close-sheets/${encodeURIComponent(String(closeId))}/approve`,
+  /** 批次2 月结作废：仅 DRAFT，body { reason } 必填（ops:warehouse:edit） */
+  warehouseCloseSheetVoid: (closeId: string | number) =>
+    `${ops}/warehouse/close-sheets/${encodeURIComponent(String(closeId))}/void`,
   warehouseCloseSheetDispose: (closeId: string | number, lineId: string | number) =>
     `${ops}/warehouse/close-sheets/${encodeURIComponent(String(closeId))}/lines/${encodeURIComponent(String(lineId))}/disposition`,
   /** 草稿阶段行编辑（V348）：实盘修正/摇机·费用抵扣补录/备注。 */
@@ -568,6 +574,9 @@ export const AdminEndpoints = {
   purchaseReturns: `${ops}/purchase-returns`,
   purchaseReturnSources: (purchaseOrderId: string | number) =>
     `${ops}/purchase-orders/${encodeURIComponent(String(purchaseOrderId))}/return-sources`,
+  /** 批次2 采购退货作废：仅 COMPLETED，body { reason } 必填，应付/已退量逆转（ops:procurement:edit） */
+  purchaseReturnVoid: (returnId: string | number) =>
+    `${ops}/purchase-returns/${encodeURIComponent(String(returnId))}/void`,
   purchaseReturnsList: (query: URLSearchParams | string) =>
     typeof query === 'string'
       ? `${ops}/purchase-returns?${query}`
@@ -620,6 +629,9 @@ export const AdminEndpoints = {
     `${ops}/settlement-bills/${encodeURIComponent(billNo)}/adjustments/${encodeURIComponent(String(adjustmentId))}/cancel`,
   /** CONFIRMED 月结单候选（调整单查询下拉，ops 端 merchant-settlement-bills） */
   merchantSettlementBills: `${ops}/merchant-settlement-bills`,
+  /** 批次2 商户结算单作废：仅 PENDING，body { reason } 必填（ops:merchant-withdraw:review） */
+  merchantSettlementBillVoid: (billNo: string) =>
+    `${ops}/merchant-settlement-bills/${encodeURIComponent(billNo)}/void`,
   /** 设备租赁闭环（CB-034）：押金收据化 + 月租应收账单（ops:fund:list / ops:rental:manage） */
   rentalDeposits: `${ops}/device-rental/deposits`,
   rentalDepositEvents: (depositId: string | number) =>
@@ -628,6 +640,9 @@ export const AdminEndpoints = {
     `${ops}/device-rental/deposits/${encodeURIComponent(String(depositId))}/deduct`,
   rentalDepositSettle: (depositId: string | number) =>
     `${ops}/device-rental/deposits/${encodeURIComponent(String(depositId))}/settle`,
+  /** 批次2 押金作废：仅 HELD 且余额=本金，body { reason } 必填（ops:rental:manage） */
+  rentalDepositVoid: (depositId: string | number) =>
+    `${ops}/device-rental/deposits/${encodeURIComponent(String(depositId))}/void`,
   rentalBills: (query: URLSearchParams | string) =>
     typeof query === 'string'
       ? `${ops}/device-rental/bills?${query}`
@@ -683,6 +698,9 @@ export const AdminEndpoints = {
   merchantFeeLedgerSettle: (ledgerId: string | number, remark?: string) =>
     `${ops}/merchant-fee-ledgers/${encodeURIComponent(String(ledgerId))}/settle` +
     (remark ? `?remark=${encodeURIComponent(remark)}` : ''),
+  /** 批次2 费用台账撤销：仅 PENDING，body { reason } 必填（ops:merchant-withdraw:adjust） */
+  merchantFeeLedgerVoid: (ledgerId: string | number) =>
+    `${ops}/merchant-fee-ledgers/${encodeURIComponent(String(ledgerId))}/void`,
   merchantFeeLedgerRerun: (feeDate: string) =>
     `${ops}/merchant-fee-ledgers/rerun-daily-fees?feeDate=${encodeURIComponent(feeDate)}`,
   lineManagers: `${ops}/line-managers`,
@@ -863,6 +881,9 @@ export const AdminEndpoints = {
     `${ops}/inventory-adjustments/${encodeURIComponent(docNo)}`,
   inventoryAdjustmentReview: (docNo: string) =>
     `${ops}/inventory-adjustments/${encodeURIComponent(docNo)}/review`,
+  /** 批次2 库存调整撤回：仅提交人本人且全行 PENDING（ops:replenishment:edit / ops:approval:list） */
+  inventoryAdjustmentWithdraw: (docNo: string) =>
+    `${ops}/inventory-adjustments/${encodeURIComponent(docNo)}/withdraw`,
   approvalsTaskRead: (taskId: string | number) =>
     `${ops}/approvals/tasks/${encodeURIComponent(String(taskId))}/read`,
   /** 超管转派待办：POST { toUserId, reason }，仅超级管理员（后端校验，前端仅超管可见入口） */
@@ -1172,6 +1193,9 @@ export const AdminEndpoints = {
       : `${API_PREFIX}/coupons/definitions/line-managers`,
   couponIssue: `${API_PREFIX}/coupons/issue`,
   couponBatchIssue: `${API_PREFIX}/coupons/batch-issue`,
+  /** 批次2 已发券撤销：仅 UNUSED，body { reason } 必填（ops:coupon:create / ops:coupon:issue） */
+  couponUserCouponRevoke: (couponId: string | number) =>
+    `${API_PREFIX}/coupons/user-coupons/${encodeURIComponent(String(couponId))}/revoke`,
 
   promotionsList: (query: URLSearchParams | string) =>
     typeof query === 'string'
@@ -1213,6 +1237,12 @@ export const AdminEndpoints = {
     `${API_PREFIX}/ops/announcements/${encodeURIComponent(String(announceId))}/publish`,
   announcementArchive: (announceId: string | number) =>
     `${API_PREFIX}/ops/announcements/${encodeURIComponent(String(announceId))}/archive`,
+  /** 批次2 公告软删：仅 DRAFT/ARCHIVED（已发布须先归档），可恢复（ops:announcement:edit） */
+  announcementDelete: (announceId: string | number) =>
+    `${API_PREFIX}/ops/announcements/${encodeURIComponent(String(announceId))}/delete`,
+  /** 批次2 公告恢复为草稿：仅 ARCHIVED/DELETED（ops:announcement:edit） */
+  announcementRestore: (announceId: string | number) =>
+    `${API_PREFIX}/ops/announcements/${encodeURIComponent(String(announceId))}/restore`,
 
   feedbackList: (query: URLSearchParams | string) =>
     typeof query === 'string'

@@ -57,6 +57,9 @@ export const ConsumerEndpoints = {
   accountPhoneRebind: `${API_PREFIX}/account/phone-rebind`,
   accountPhoneRebindSendCode: `${API_PREFIX}/account/phone-rebind/send-code`,
   balanceRefunds: `${API_PREFIX}/account/balance-refunds`,
+  /** 批次2 退余额撤回：仅 PENDING_REVIEW */
+  balanceRefundWithdraw: (requestId: number | string) =>
+    `${API_PREFIX}/account/balance-refunds/${encodeURIComponent(String(requestId))}/withdraw`,
   rechargePrepay: `${API_PREFIX}/payment/recharge/prepay`,
   rechargeOrder: (orderId: string) =>
     `${API_PREFIX}/payment/recharge/${encodeURIComponent(orderId)}`,
@@ -115,6 +118,9 @@ export const ConsumerEndpoints = {
     `${API_PREFIX}/devices/${encodeURIComponent(deviceId)}/fault-report`,
   /** 账户发票（AccountController /invoices） */
   accountInvoices: `${API_PREFIX}/account/invoices`,
+  /** 批次2 开票撤回：仅 PENDING */
+  accountInvoiceWithdraw: (invoiceId: number | string) =>
+    `${API_PREFIX}/account/invoices/${encodeURIComponent(String(invoiceId))}/withdraw`,
   /** 公开配置（无鉴权） */
   publicConsumerConfig: `${API_PREFIX}/public/consumer-config`,
   publicHelp: `${API_PREFIX}/public/help`,
@@ -125,6 +131,9 @@ export const ConsumerEndpoints = {
   /** 反馈 */
   feedback: `${API_PREFIX}/feedback`,
   feedbackMine: `${API_PREFIX}/feedback/mine`,
+  /** 批次2 反馈撤回：仅 PENDING */
+  feedbackWithdraw: (feedbackId: number | string) =>
+    `${API_PREFIX}/feedback/${encodeURIComponent(String(feedbackId))}/withdraw`,
   /** 第六轮售后：反馈已回复/已处理后满意度评价（与争议评价同口径） */
   feedbackRating: (feedbackId: string) =>
     `${API_PREFIX}/consumer/feedback/${encodeURIComponent(feedbackId)}/rating`,

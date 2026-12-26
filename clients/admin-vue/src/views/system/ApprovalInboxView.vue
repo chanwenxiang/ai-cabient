@@ -80,6 +80,17 @@
             </template>
             <span v-else-if="row.assignedToMe === false" class="muted">待他人处理</span>
             <span v-else class="muted">业务页处理</span>
+            <!-- 批次2 库存调整撤回：仅提交人本人（selfSubmitted），与是否当前处理人无关 -->
+            <el-button
+              v-if="canWithdrawInventoryAdjustment(row.bizType, row.selfSubmitted)"
+              v-hasPermi="['ops:replenishment:edit', 'ops:approval:list']"
+              size="small"
+              type="warning"
+              plain
+              @click="withdrawInventoryAdjustment(row)"
+            >
+              撤回调整单
+            </el-button>
             <el-button v-if="isSuperAdmin" size="small" plain @click="openReassign(row)">
               转派
             </el-button>
@@ -122,6 +133,18 @@
             >
               驳回
             </el-button>
+          </div>
+          <div
+            v-if="canWithdrawInventoryAdjustment(detailTask.bizType, detailTask.selfSubmitted)"
+            class="detail-actions"
+          >
+            <el-button
+              v-hasPermi="['ops:replenishment:edit', 'ops:approval:list']"
+              type="warning"
+              plain
+              @click="withdrawInventoryAdjustment(detailTask)"
+              >撤回调整单</el-button
+            >
           </div>
           <div v-if="isSuperAdmin" class="detail-actions">
             <el-button plain @click="openReassign(detailTask)">转派</el-button>
@@ -214,6 +237,7 @@ import { AdminEndpoints } from '@/api/endpoints';
 import { errorMessage } from '@/utils/error-message';
 import { yuanText } from '@/utils/display';
 import type { AdminDynamicRow } from '@/types/admin-dynamic-row';
+import { canWithdrawInventoryAdjustment } from '@/utils/void-entries';
 
 type ApprovalTask = {
   taskId: number;
@@ -534,6 +558,27 @@ async function submitReview() {
     ElMessage.error(errorMessage(e, '审批失败'));
   } finally {
     reviewing.value = false;
+  }
+}
+
+async function withdrawInventoryAdjustment(row: ApprovalTask) {
+  try {
+    await ElMessageBox.confirm(
+      `确认撤回库存调整单 ${row.bizId}？仅待审批（全行 PENDING）可撤回，撤回后审批待办同步取消，库存不变。`,
+      '撤回库存调整单',
+      { type: 'warning', confirmButtonText: '确认撤回', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  try {
+    await api.request(AdminEndpoints.inventoryAdjustmentWithdraw(row.bizId), 'POST');
+    ElMessage.success('库存调整单已撤回');
+    detailVisible.value = false;
+    crud.clearSelection();
+    await crud.load();
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '撤回失败'));
   }
 }
 

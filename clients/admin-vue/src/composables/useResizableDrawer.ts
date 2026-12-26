@@ -136,10 +136,21 @@ export function useResizableDrawer(options: ResizableDrawerOptions) {
     globalThis.addEventListener('pointercancel', onCancel);
   }
 
+  /** 键盘调宽（无障碍：拖拽手柄可聚焦后用方向键）：夹取并持久化，与拖拽松手同口径。 */
+  function setWidth(next: number) {
+    const finalW = reclampedWidth(next);
+    width.value = finalW;
+    try {
+      sessionStorage.setItem(options.storageKey, String(finalW));
+    } catch {
+      /* ignore */
+    }
+  }
+
   onBeforeUnmount(() => {
     detach?.();
     globalThis.removeEventListener('resize', onViewportResize);
   });
 
-  return { width, onResizeStart };
+  return { width, onResizeStart, setWidth, minWidth, maxWidthCap };
 }

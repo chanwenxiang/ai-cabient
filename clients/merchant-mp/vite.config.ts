@@ -128,8 +128,13 @@ function patchUniEchartsToValue(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base: process.env.UNI_H5_BASE || '/',
+  // 第12轮包体：生产包剔除 console.log/debug/info（与 admin-vue 同口径；
+  // 小程序主包有体积上限，日志调用与字符串字面量都占包）。warn/error 保留。
+  esbuild: {
+    pure: mode === 'production' ? ['console.log', 'console.debug', 'console.info'] : []
+  },
   // 2026-10-23 审计 L4：「我的」页版本号从 package.json 注入（原硬编码 v1.0.0，发版忘改即过期）
   define: {
     __APP_VERSION__: JSON.stringify(
@@ -172,4 +177,4 @@ export default defineConfig({
       '@aicabinet/shared-uni': path.resolve(__dirname, '../../packages/shared-uni/src')
     }
   }
-});
+}));

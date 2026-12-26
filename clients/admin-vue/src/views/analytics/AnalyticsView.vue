@@ -260,7 +260,10 @@
     </div>
 
     <div class="chart-grid chart-grid--split">
-      <ChartPanel title="识别质量" :hint="`${rangeLabel} · 识别率 vs 争议率`">
+      <ChartPanel
+        title="识别质量"
+        :hint="`${rangeLabel} · 识别率 vs 争议率${opsTrendTruncated ? ' · 样本截断（仅前 5000 会话）' : ''}`"
+      >
         <template #actions>
           <fieldset class="chart-type-switch" aria-label="图表类型">
             <button type="button" :class="{ active: opsKind === 'line' }" @click="opsKind = 'line'">
@@ -460,6 +463,8 @@ const days = ref(parseDays(route.query.days));
 const stats = ref<AdminStats>({});
 const trend = ref<DailyStat[]>([]);
 const opsTrend = ref<OpsDaily[]>([]);
+/** 第15轮：运营趋势样本截断标识（后端 DTO.truncated），截断时明示样本口径 */
+const opsTrendTruncated = ref(false);
 const finance = ref<FinanceStats | null>(null);
 const channels = ref<ChannelBreakdown>({});
 
@@ -605,7 +610,9 @@ async function load(opts?: { resetSeries?: boolean }) {
     const [s, t, o, f, c] = await Promise.all([
       api.request<AdminStats>(AdminEndpoints.stats, 'GET').catch(() => null),
       api.request<{ last7Days: DailyStat[] }>(AdminEndpoints.trend(d), 'GET').catch(() => null),
-      api.request<{ last7Days: OpsDaily[] }>(AdminEndpoints.trendOps(d), 'GET').catch(() => null),
+      api
+        .request<{ last7Days: OpsDaily[]; truncated?: boolean }>(AdminEndpoints.trendOps(d), 'GET')
+        .catch(() => null),
       api.request<FinanceStats>(AdminEndpoints.financeStats, 'GET').catch(() => null),
       api.request<ChannelBreakdown>(AdminEndpoints.trendChannels(d), 'GET').catch(() => ({}))
     ]);
@@ -619,6 +626,7 @@ async function load(opts?: { resetSeries?: boolean }) {
     stats.value = s || {};
     trend.value = t?.last7Days || [];
     opsTrend.value = o?.last7Days || [];
+    opsTrendTruncated.value = o?.truncated === true;
     finance.value = f;
     channels.value = c || {};
   } catch (e) {

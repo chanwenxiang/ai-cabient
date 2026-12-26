@@ -166,7 +166,8 @@
                   </el-tag>
                 </div>
               </el-tooltip>
-              <el-tag v-else size="small" type="success" effect="plain">全局</el-tag>
+              <!-- 批次1口径修复：空商户范围=未绑定（门户 403），不是全局；超管不在本列表 -->
+              <el-tag v-else size="small" type="info" effect="plain">未绑定商户</el-tag>
             </template>
           </el-table-column>
         </CrudTable>
@@ -710,7 +711,7 @@ const csvOptions: CrudCsvOptions = {
       (row.roleNames || []).join('、') || '未分配',
       (row.merchantNames || row.merchantIds || []).length
         ? (row.merchantNames || row.merchantIds || []).join('、')
-        : '全局'
+        : '未绑定商户'
     ]),
   templateSample: [
     '',

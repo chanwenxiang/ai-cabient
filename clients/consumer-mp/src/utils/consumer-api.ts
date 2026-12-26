@@ -940,6 +940,12 @@ export const consumerApi = {
         ...(idemKey ? { idemKey } : {})
       }
     ),
+  /** 批次2 退余额撤回：仅待审核，冻结释放 */
+  withdrawBalanceRefund: (requestId: number | string) =>
+    request<import('@aicabinet/shared-types').BalanceRefundRequestDto>(
+      ConsumerEndpoints.balanceRefundWithdraw(requestId),
+      'POST'
+    ),
   deviceStatus: (deviceId: string) =>
     request<import('@aicabinet/shared-types').DeviceStatusDto>(
       ConsumerEndpoints.deviceStatus(deviceId)
@@ -1157,6 +1163,12 @@ export const consumerApi = {
         deliveredAt?: string;
       }>
     >(ConsumerEndpoints.accountInvoices),
+  /** 批次2 开票撤回：仅待开票 */
+  withdrawInvoice: (invoiceId: number | string) =>
+    request<{ invoiceId: number; status: string }>(
+      ConsumerEndpoints.accountInvoiceWithdraw(invoiceId),
+      'POST'
+    ),
   consumerPublicConfig: () =>
     request<Record<string, string>>(ConsumerEndpoints.publicConsumerConfig, 'GET', null, false),
   // 2026-12-24 支付宝审查：远端协议按渠道分版，支付宝端必须带 channel=alipay，
@@ -1200,6 +1212,12 @@ export const consumerApi = {
     ),
   listMyFeedback: () =>
     request<import('@aicabinet/shared-types').UserFeedbackDto[]>(ConsumerEndpoints.feedbackMine),
+  /** 批次2 反馈撤回：仅待处理 */
+  withdrawFeedback: (feedbackId: number | string) =>
+    request<import('@aicabinet/shared-types').UserFeedbackDto>(
+      ConsumerEndpoints.feedbackWithdraw(feedbackId),
+      'POST'
+    ),
   /** 反馈已回复/已处理后满意度评价（与争议评价同口径） */
   rateFeedback: (feedbackId: string, body: { rating: number; comment?: string }) =>
     postSatisfactionRating(

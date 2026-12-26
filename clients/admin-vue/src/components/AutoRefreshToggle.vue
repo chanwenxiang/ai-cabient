@@ -8,7 +8,18 @@
     />
     <span class="auto-refresh__label">自动刷新</span>
     <template v-if="enabled">
-      <span class="auto-refresh__count" :class="{ 'is-busy': refreshing }">{{ countdown }}s</span>
+      <!-- hint 文案承诺「点击倒计时可立即刷新」，这里必须是真按钮（此前是纯 span，点了没反应） -->
+      <button
+        type="button"
+        class="auto-refresh__count"
+        :class="{ 'is-busy': refreshing }"
+        :disabled="refreshing"
+        :aria-label="refreshing ? '正在刷新' : `立即刷新（${countdown} 秒后自动刷新）`"
+        title="立即刷新"
+        @click="refreshNow"
+      >
+        {{ countdown }}s
+      </button>
       <el-select
         v-model="intervalSec"
         size="small"
@@ -68,10 +79,21 @@ defineExpose({ refreshNow });
 }
 .auto-refresh__count {
   min-width: 34px;
+  padding: 2px var(--space-1);
+  border: 0;
+  background: transparent;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   text-align: right;
   color: var(--el-text-color-secondary);
+  cursor: pointer;
+}
+.auto-refresh__count:hover:not(:disabled),
+.auto-refresh__count:focus-visible {
+  color: var(--el-color-primary);
+}
+.auto-refresh__count:disabled {
+  cursor: default;
 }
 .auto-refresh__count.is-busy {
   opacity: 0.45;

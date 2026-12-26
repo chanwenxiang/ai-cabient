@@ -181,7 +181,12 @@
       </view>
 
       <view class="section">
-        <text class="section-title">月度结算单（按上方日期区间，最多 24 个月）</text>
+        <text class="section-title"
+          >月度结算单 · 分账发生额口径（按上方日期区间，最多 24 个月）</text
+        >
+        <text class="section-sub"
+          >与「月账单」的剩余行销售利润口径并存不互替，金额不可直接互减。</text
+        >
         <view v-if="billsWarn" class="section-warn">{{ billsWarn }}</view>
         <view v-if="loading && !bills.length" class="loading-inline">{{
           loadingLabel('月度结算单')
@@ -785,6 +790,12 @@ function onExport() {
 .section-title {
   font-size: var(--font-size-md);
   font-weight: 600;
+  margin-bottom: var(--gap-xs);
+  display: block;
+}
+.section-sub {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
   margin-bottom: var(--gap-xs);
   display: block;
 }

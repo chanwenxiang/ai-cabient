@@ -61,7 +61,8 @@
       <div class="trend-toolbar">
         <div>
           <span class="trend-title">趋势与商品</span>
-          <span class="header-hint">当前范围：近 {{ days }} 天</span>
+          <span class="header-hint">近 {{ days }} 天 · 净额对账口径</span>
+          <span v-if="stats.asOf" class="header-asof">· 数据时点 {{ stats.asOf }}</span>
         </div>
         <el-radio-group v-model="days" size="default" @change="onDaysChange">
           <el-radio-button :value="1">今天</el-radio-button>
@@ -262,8 +263,10 @@ interface FinanceStats {
   writeOffTodayCents?: number;
   writeOffTodayQty?: number;
   orderToday?: number;
-  averageOrderValueTodayCents?: number;
-  grossMarginRateToday?: number;
+  averageOrderValueTodayCents?: number | null;
+  grossMarginRateToday?: number | null;
+  basis?: string;
+  asOf?: string;
   revenueTotalCents?: number;
   cogsTotalCents?: number;
   grossMarginTotalCents?: number;
@@ -290,6 +293,8 @@ interface FinanceReport {
   summary: FinanceStats;
   daily: FinanceDaily[];
   topSkus: FinanceSku[];
+  basis?: string;
+  asOf?: string;
 }
 
 const { router, canAccessPath, goPath, goHome } = useNavAccess();
@@ -391,7 +396,7 @@ function buildFinanceKpiTiles(
   ready: boolean,
   canAnalytics: boolean,
   canOrders: boolean,
-  marginRate: number,
+  marginRate: number | null,
   marginCents: number
 ): FinanceKpiTile[] {
   const loadingHint = ready ? undefined : UI_COPY.loading;
@@ -420,9 +425,9 @@ function buildFinanceKpiTiles(
     },
     {
       label: '今日毛利率',
-      value: ready ? `${marginRate.toFixed(1)}%` : '…',
+      value: !ready ? '…' : marginRate == null ? '未统计' : marginRate.toFixed(1) + '%',
       accent: 'accent-rate',
-      warn: ready && marginRate < 0,
+      warn: ready && marginRate != null && marginRate < 0,
       hint: loadingHint
     },
     {
@@ -436,7 +441,10 @@ function buildFinanceKpiTiles(
     },
     {
       label: '今日客单',
-      value: financeKpiMoney(ready, stats.value.averageOrderValueTodayCents || 0),
+      value:
+        ready && stats.value.averageOrderValueTodayCents == null
+          ? '未统计'
+          : financeKpiMoney(ready, stats.value.averageOrderValueTodayCents || 0),
       accent: 'accent-aov',
       hint: loadingHint
     }
@@ -444,7 +452,8 @@ function buildFinanceKpiTiles(
 }
 
 const kpiTiles = computed(() => {
-  const marginRate = (stats.value.grossMarginRateToday || 0) * 100;
+  const marginRate =
+    stats.value.grossMarginRateToday == null ? null : stats.value.grossMarginRateToday * 100;
   const marginCents = stats.value.grossMarginTodayCents || 0;
   return buildFinanceKpiTiles(
     crud.hydrated,

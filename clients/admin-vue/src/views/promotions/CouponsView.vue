@@ -26,6 +26,10 @@
             >手动发券</el-button
           >
           <el-button v-hasPermi="['ops:coupon:create']" @click="openBatchIssue">批量发券</el-button>
+          <!-- 批次2 已发券撤销：运营端无已发券列表面，按券编号撤销（仅 UNUSED，理由必填） -->
+          <el-button v-hasPermi="['ops:coupon:create', 'ops:coupon:issue']" @click="openRevoke"
+            >撤销已发券</el-button
+          >
         </div>
       </div>
     </template>
@@ -447,6 +451,34 @@
       <template #footer>
         <el-button @click="batchVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="onBatchIssueSubmit">批量发放</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="revokeVisible" title="撤销已发券" width="520px">
+      <div class="revoke-hint">
+        仅未使用（UNUSED）的已发券可撤销；已使用/冻结中/已过期不可撤销。券编号为发券成功时返回的编号，理由必填并留审计。
+      </div>
+      <el-form label-width="auto" style="margin-top: 16px">
+        <el-form-item label="券编号" required>
+          <el-input-number
+            v-model="revokeForm.couponId"
+            :min="1"
+            controls-position="right"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="撤销理由" required>
+          <el-input
+            v-model="revokeForm.reason"
+            type="textarea"
+            maxlength="500"
+            placeholder="撤销理由（必填，如误发/发错用户）"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="revokeVisible = false">取消</el-button>
+        <el-button type="danger" :loading="saving" @click="onRevokeSubmit">确认撤销</el-button>
       </template>
     </el-dialog>
   </el-card>
@@ -1015,8 +1047,14 @@ async function onIssueSubmit() {
   }
   saving.value = true;
   try {
-    await api.request(AdminEndpoints.couponIssue, 'POST', issueForm.value);
-    ElMessage.success('发券成功');
+    const issued = await api.request<{ couponId?: number }>(
+      AdminEndpoints.couponIssue,
+      'POST',
+      issueForm.value
+    );
+    ElMessage.success(
+      issued?.couponId ? `发券成功，券编号 ${issued.couponId}（撤销时凭此编号）` : '发券成功'
+    );
     showIssue.value = false;
   } catch (e) {
     ElMessage.error(errorMessage(e, '发券失败'));
@@ -1065,6 +1103,37 @@ async function onBatchIssueSubmit() {
     batchVisible.value = false;
   } catch (e) {
     ElMessage.error(errorMessage(e, '发券失败'));
+  } finally {
+    saving.value = false;
+  }
+}
+
+const revokeVisible = ref(false);
+const revokeForm = ref<{ couponId: number | null; reason: string }>({ couponId: null, reason: '' });
+
+function openRevoke() {
+  revokeForm.value = { couponId: null, reason: '' };
+  revokeVisible.value = true;
+}
+
+async function onRevokeSubmit() {
+  if (!revokeForm.value.couponId) {
+    return ElMessage.warning('请填写券编号');
+  }
+  const reason = revokeForm.value.reason.trim();
+  if (!reason) {
+    return ElMessage.warning('撤销理由必填');
+  }
+  saving.value = true;
+  try {
+    await api.request(AdminEndpoints.couponUserCouponRevoke(revokeForm.value.couponId), 'POST', {
+      reason
+    });
+    ElMessage.success('已发券已撤销');
+    revokeVisible.value = false;
+    await crud.load();
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '撤销失败'));
   } finally {
     saving.value = false;
   }
@@ -1205,5 +1274,16 @@ onActivated(() => {
 .muted {
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);
+}
+/* 撤销弹窗提示（替代常驻 el-alert；2026-12-26 横幅棘轮只降不升） */
+.revoke-hint {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
+  line-height: 1.6;
 }
 </style>

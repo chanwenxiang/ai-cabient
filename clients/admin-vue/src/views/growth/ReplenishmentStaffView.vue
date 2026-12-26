@@ -371,7 +371,8 @@ const exportingReplenishment = ref(false);
 const exportingSales = ref(false);
 
 function exportQuery(): URLSearchParams | null {
-  const [fromDate, toDate] = exportRange.value ?? [];
+  // 日期控件 value-format 已是 YYYY-MM-DD；再截断防御带时间部分的值触发后端校验失败
+  const [fromDate, toDate] = (exportRange.value ?? []).map((v) => String(v).slice(0, 10));
   if (!fromDate || !toDate) {
     ElMessage.warning('请先选择导出时间区间');
     return null;

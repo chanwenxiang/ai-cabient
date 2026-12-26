@@ -211,7 +211,8 @@
               >
                 <template #prefix>¥</template>
               </el-input>
-              <span v-else>{{ yuanTextZero(row.priceCents) }}</span>
+              <!-- 批次1：售价缺失可空显示未定价，不假 ¥0.00 -->
+              <span v-else>{{ yuanText(row.priceCents, '未定价') }}</span>
             </template>
           </el-table-column>
           <!-- purchaseCostCents 是每件成本、售价是每最小单位售价，列名与折合行必须标明口径 -->
@@ -710,13 +711,7 @@ import {
   officialUnitTail,
   toEnglishSpecUnit
 } from '@/utils/barcode-spec-clean';
-import {
-  yuanToCents,
-  yuanText,
-  yuanTextZero,
-  centsToYuanFixed,
-  centsToYuanNumber
-} from '@/utils/display';
+import { yuanToCents, yuanText, centsToYuanFixed, centsToYuanNumber } from '@/utils/display';
 import { validateImageFile } from '@/utils/upload-validate';
 import { needsPerCaseCostConfirm, perUnitCostText } from '@/utils/purchase-cost-display';
 import type {
@@ -742,11 +737,16 @@ const inlinePriceSavingId = ref<string | null>(null);
 const inlinePriceDraft = ref<Record<string, string>>({});
 
 function inlinePriceText(row: SkuCatalog) {
-  return inlinePriceDraft.value[row.skuId] ?? centsToYuanFixed(row.priceCents);
+  // 售价缺失（null）显示空待填，不假 0.00
+  return (
+    inlinePriceDraft.value[row.skuId] ??
+    (row.priceCents == null ? '' : centsToYuanFixed(row.priceCents))
+  );
 }
 function startInlinePrice(row: SkuCatalog) {
   if (inlinePriceDraft.value[row.skuId] == null) {
-    inlinePriceDraft.value[row.skuId] = centsToYuanFixed(row.priceCents);
+    inlinePriceDraft.value[row.skuId] =
+      row.priceCents == null ? '' : centsToYuanFixed(row.priceCents);
   }
 }
 /** 行内调价：只改 priceCents（整数分），其余字段原样回写（toUpsertBody），状态不变。 */

@@ -2,7 +2,7 @@
   <view class="rating-box">
     <text class="rating-title">服务满意度评价</text>
     <view v-if="submittedRating" class="rating-readonly">
-      <view class="rating-stars" aria-label="已评价星级">
+      <view class="rating-stars" role="text" :aria-label="`已评价 ${submittedRating} 星`">
         <text
           v-for="n in 5"
           :key="n"
@@ -23,7 +23,7 @@
           role="button"
           class="rating-star"
           :class="{ on: n <= selected }"
-          :aria-label="`${n} 星`"
+          :aria-label="`${n} 星${n === selected ? '，已选' : ''}`"
           @click="selected = n"
           >{{ n <= selected ? '★' : '☆' }}</view
         >

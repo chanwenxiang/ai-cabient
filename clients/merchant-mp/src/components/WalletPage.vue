@@ -163,6 +163,16 @@
                  2026-12-17 按钮收敛：整块手写实心 .confirm-row → app-button primary（block 通栏）。
                  · 说明文字从「品牌底上的白字」挪到按钮下方（底色没了，白字不可读）⇒ 改 muted。
                  · 原「正在打开微信…」文案换成组件 loading（转圈 + 自动禁用），防连点语义不变。 -->
+            <!-- 批次2 提现撤回：仅商户钱包待审核，撤回释放冻结；线长钱包无此端点 -->
+            <view v-if="canWithdrawMerchantWithdraw(props.role, w.status)" class="confirm-row">
+              <app-button
+                :loading="withdrawingId === Number(w.requestId)"
+                aria-label="撤回提现申请"
+                label="撤回提现"
+                @click="withdrawRequest(w)"
+              />
+              <text class="confirm-hint">待审核可撤回，冻结金额将释放回可用余额</text>
+            </view>
             <view v-if="canConfirmPayout(w)" class="confirm-row">
               <app-button
                 :loading="confirmingId === Number(w.requestId)"
@@ -259,7 +269,12 @@ import {
   validateWalletWithdrawAmount,
   validateWalletWithdrawMerchant
 } from '@/utils/money-ui-contracts';
-import { walletLedgerRefText, walletLedgerRemark, walletLedgerTitle } from '@/utils/wallet-display';
+import {
+  canWithdrawMerchantWithdraw,
+  walletLedgerRefText,
+  walletLedgerRemark,
+  walletLedgerTitle
+} from '@/utils/wallet-display';
 import {
   lineWithdrawFeeParams,
   lineWithdrawMinCents,
@@ -507,6 +522,39 @@ interface WxMerchantTransferApi {
  * <p>线长提现也可能走支付宝，且线长端没有微信确认入口（后端对微信确认模式直接判失败），
  * 所以这里必须按角色 + 通道裁剪——否则按钮点了只会报错。
  */
+const withdrawingId = ref<number | null>(null);
+
+async function withdrawRequest(w: { requestId?: number | string; status?: string }) {
+  if (withdrawingId.value != null || w.requestId == null) return;
+  if (!canWithdrawMerchantWithdraw(props.role, w.status)) return;
+  if (!hasPerm(me.value, 'merchant:wallet:apply')) {
+    showError('当前账号没有提现权限，请联系管理员');
+    return;
+  }
+  const confirmed = await new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: '撤回提现',
+      content: '确认撤回这笔提现申请？冻结金额将释放回可用余额，之后可重新发起。',
+      confirmText: '确认撤回',
+      cancelText: '再想想',
+      success: (res) => resolve(res.confirm === true),
+      fail: () => resolve(false)
+    });
+  });
+  if (!confirmed) return;
+  withdrawingId.value = Number(w.requestId);
+  try {
+    await merchantApi.walletWithdrawWithdraw(w.requestId);
+    showSuccess('提现已撤回，冻结已释放');
+    await load();
+  } catch (e) {
+    showLongError(e, '撤回失败');
+    void load();
+  } finally {
+    withdrawingId.value = null;
+  }
+}
+
 function canConfirmPayout(w: { status?: string; payChannel?: string }) {
   return props.role === 'merchant' && w.status === 'PAYING' && w.payChannel === 'WECHAT';
 }

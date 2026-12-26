@@ -8,16 +8,18 @@
     aria-modal="true"
     :aria-label="title"
     data-testid="confirm-dialog"
-    @click="emit('cancel')"
+    @click="onCancel"
     @touchmove.stop.prevent
   >
-    <view role="button" class="confirm-card" @click.stop>
+    <!-- 卡片只是点击吸收层，不能报 role=button（整卡会被读屏当成一个按钮，内嵌按钮语义全乱） -->
+    <view role="presentation" class="confirm-card" @click.stop>
       <text class="confirm-title">{{ title }}</text>
       <text class="confirm-body">{{ content }}</text>
       <view
         v-if="rememberLabel"
         class="confirm-remember"
         role="checkbox"
+        :aria-label="rememberLabel"
         :aria-checked="rememberChecked"
         data-testid="confirm-remember"
         @click.stop="emit('update:rememberChecked', !rememberChecked)"
@@ -38,14 +40,16 @@
           :aria-label="cancelText"
           data-testid="confirm-cancel"
           :label="cancelText"
-          @click.stop="emit('cancel')"
+          :disabled="acted"
+          @click.stop="onCancel"
         />
         <app-button
           :variant="tone === 'danger' ? 'danger' : 'primary'"
           :aria-label="confirmText"
           data-testid="confirm-ok"
           :label="confirmText"
-          @click.stop="emit('confirm')"
+          :disabled="acted"
+          @click.stop="onConfirm"
         />
       </view>
     </view>
@@ -53,7 +57,9 @@
 </template>
 
 <script setup lang="ts">
-withDefaults(
+import { ref, watch } from 'vue';
+
+const props = withDefaults(
   defineProps<{
     visible: boolean;
     title: string;
@@ -77,6 +83,39 @@ const emit = defineEmits<{
   cancel: [];
   'update:rememberChecked': [boolean];
 }>();
+
+/**
+ * 防连点：破坏性确认连点会重复 emit，父页可能重复提交。
+ * 只锁短窗（800ms）而非整段展示——父页校验失败保持弹窗打开时，按钮要能恢复。
+ */
+const acted = ref(false);
+let actedTimer: ReturnType<typeof setTimeout> | null = null;
+watch(
+  () => props.visible,
+  (visible) => {
+    if (visible) acted.value = false;
+  }
+);
+
+function act(kind: 'confirm' | 'cancel') {
+  if (acted.value) return;
+  acted.value = true;
+  if (actedTimer) clearTimeout(actedTimer);
+  actedTimer = setTimeout(() => {
+    acted.value = false;
+  }, 800);
+  // 分支调用而非 emit(kind)：defineEmits 重载签名不接受联合事件名（vue-tsc TS2769）
+  if (kind === 'confirm') emit('confirm');
+  else emit('cancel');
+}
+
+function onConfirm() {
+  act('confirm');
+}
+
+function onCancel() {
+  act('cancel');
+}
 </script>
 
 <style scoped>

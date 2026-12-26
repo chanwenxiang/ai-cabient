@@ -207,6 +207,14 @@
             label="货已到仓，确认收货"
             @click="receive(order)"
           />
+          <!-- 批次2 采购撤回：待审核/待收货且未收货，本人提交由后端校验 -->
+          <app-button
+            v-if="canWithdrawSatellitePurchase(order)"
+            block
+            :loading="withdrawingId === order.purchaseOrderId"
+            label="撤回采购单"
+            @click="withdrawOrder(order)"
+          />
           <text
             v-if="
               canReceiveSatellitePurchase(order.status) && satelliteReceiveHint(order.lines || [])
@@ -236,6 +244,7 @@ import {
   canConfirmSatelliteReceive,
   canReceiveSatellitePurchase,
   canSubmitSatellitePurchase,
+  canWithdrawSatellitePurchase,
   defaultSatelliteReceiveBatch,
   defaultSatelliteReceiveExpiry,
   isSuspectSingleUnitPurchaseCost,
@@ -364,6 +373,7 @@ const orders = ref<
 const listLoading = ref(false);
 const listError = ref('');
 const receivingId = ref<number | null>(null);
+const withdrawingId = ref<number | null>(null);
 
 /** 金额（分→¥）。采购页此前没有任何金额展示，2026-12-09 补。 */
 const money = (cents?: number | null) => fmtMoney(cents);
@@ -609,6 +619,35 @@ function onReceivedQtyInput(line: OrderLine, e: unknown) {
     showError(`实收数量须在 ${floor}–${max} 件之间，已调整为 ${parsed} 件`);
   }
   line.receivedQty = parsed;
+}
+
+async function withdrawOrder(order: {
+  purchaseOrderId: number;
+  status: string;
+  lines?: OrderLine[];
+}) {
+  if (withdrawingId.value || !canWithdrawSatellitePurchase(order)) return;
+  const confirmed = await new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: '撤回采购单',
+      content: `确认撤回采购单 ${order.purchaseOrderId}？撤回后单据作废，待审核的审批同步取消；已收货的单据不能撤回。`,
+      confirmText: '确认撤回',
+      cancelText: '再想想',
+      success: (res) => resolve(res.confirm === true),
+      fail: () => resolve(false)
+    });
+  });
+  if (!confirmed) return;
+  withdrawingId.value = order.purchaseOrderId;
+  try {
+    await merchantApi.withdrawSatellitePurchaseOrder(order.purchaseOrderId);
+    showSuccess(`已撤回采购单 ${order.purchaseOrderId}`);
+    await loadOrders();
+  } catch (e) {
+    showError(requestActionErrorMessage(e, '撤回失败'));
+  } finally {
+    withdrawingId.value = null;
+  }
 }
 
 async function receive(order: { purchaseOrderId: number; lines?: OrderLine[] }) {

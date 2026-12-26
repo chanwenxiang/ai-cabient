@@ -52,6 +52,23 @@ export function satelliteReceiveHint(
   return missing.length ? `还需：${missing.join('、')}` : '';
 }
 
+/**
+ * 批次2 采购撤回可见性：仅待审核/待收货，且全行未收货未退货（与后端守卫同口径）。
+ * 本人提交由后端校验（列表本就是本仓单据，他人单点了会 403 提示）。
+ */
+export function canWithdrawSatellitePurchase(order: {
+  status?: string;
+  lines?: { alreadyReceived?: number; returnedQty?: number }[];
+}): boolean {
+  const key = String(order?.status || '')
+    .trim()
+    .toUpperCase();
+  if (key !== 'PENDING_APPROVAL' && key !== 'CREATED') return false;
+  return (order.lines || []).every(
+    (line) => !(Number(line.alreadyReceived) > 0) && !(Number(line.returnedQty) > 0)
+  );
+}
+
 export function canReceiveSatellitePurchase(status: string): boolean {
   const key = String(status || '')
     .trim()

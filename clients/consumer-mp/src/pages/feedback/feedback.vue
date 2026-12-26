@@ -133,6 +133,13 @@
                 <text v-if="msg.createdAt" class="reply-time">{{ formatTime(msg.createdAt) }}</text>
               </view>
             </view>
+            <!-- 批次2 反馈撤回：仅待处理 -->
+            <app-button
+              v-if="canWithdrawFeedback(item.status)"
+              :loading="withdrawingId === feedbackKey(item)"
+              label="撤回反馈"
+              @click="onWithdraw(item)"
+            />
             <!-- 已回复/已处理后满意度评价，一次提交后只读 -->
             <view v-if="canRateItem(item)" class="rating-wrap">
               <satisfaction-rating
@@ -151,10 +158,11 @@
 
 <script setup lang="ts">
 import { onLoad, onShow } from '@dcloudio/uni-app';
-import { showError, showLongError, showSuccess } from '@/utils/notify';
+import { showConfirm, showError, showLongError, showSuccess } from '@/utils/notify';
 import { ref, computed } from 'vue';
 import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
 import { consumerApi, ensureConsumerAuth } from '@/utils/consumer-api';
+import { canWithdrawFeedback } from '@/utils/withdraw-entries';
 import { eventInputValue, readDomFieldValue, readDomTextarea } from '@/utils/form-bind';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 import type { UserFeedbackDto } from '@aicabinet/shared-types';
@@ -250,6 +258,30 @@ function feedbackKey(item: UserFeedbackDto): string {
 
 function feedbackMessages(item: UserFeedbackDto) {
   return extractSupportMessages(item);
+}
+
+const withdrawingId = ref('');
+
+async function onWithdraw(item: UserFeedbackDto) {
+  const id = feedbackKey(item);
+  if (!id || withdrawingId.value || !canWithdrawFeedback(item.status)) return;
+  const confirmed = await showConfirm({
+    title: '撤回反馈',
+    content: '确认撤回这条反馈？撤回后客服将不再处理，如需帮助可重新提交。',
+    confirmText: '确认撤回'
+  });
+  if (!confirmed) return;
+  withdrawingId.value = id;
+  try {
+    await consumerApi.withdrawFeedback(id);
+    showSuccess('反馈已撤回');
+    await loadHistory();
+  } catch (e) {
+    showLongError(e, '撤回失败');
+    await loadHistory();
+  } finally {
+    withdrawingId.value = '';
+  }
 }
 
 function canRateItem(item: UserFeedbackDto): boolean {

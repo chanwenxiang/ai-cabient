@@ -260,7 +260,7 @@
                           </el-table-column>
                           <el-table-column
                             label="操作"
-                            :width="canEdit ? 260 : 70"
+                            :width="canEdit ? 320 : 70"
                             align="center"
                             class-name="col-action"
                             fixed="right"
@@ -296,6 +296,14 @@
                                 data-testid="cancel-empty-task"
                                 @click.stop="cancelEmptyTask(scope.row)"
                                 >取消</el-button
+                              >
+                              <el-button
+                                v-if="canEdit && canReassignReplenishmentTask(scope.row.status)"
+                                link
+                                type="primary"
+                                data-testid="reassign-task"
+                                @click.stop="openReassign(scope.row, row.assigneeUserId)"
+                                >转派</el-button
                               >
                             </template>
                           </el-table-column>
@@ -567,6 +575,25 @@
                   >
                 </template>
               </el-table-column>
+              <el-table-column
+                v-if="canEdit"
+                label="操作"
+                width="90"
+                align="center"
+                class-name="col-action"
+                fixed="right"
+              >
+                <template #default="{ row }">
+                  <el-button
+                    v-if="canReassignReplenishmentTask(row.status)"
+                    link
+                    type="primary"
+                    data-testid="reassign-task-fulfillment"
+                    @click="openReassign(row)"
+                    >转派</el-button
+                  >
+                </template>
+              </el-table-column>
             </el-table>
           </div>
         </div>
@@ -741,6 +768,58 @@
       @create="createPlan"
       @go-stock-health="goStockHealthFromPlan"
     />
+    <el-dialog v-model="reassignDialog" title="转派补货任务" width="440px" destroy-on-close>
+      <el-form label-width="96px">
+        <el-form-item label="任务">
+          <span>{{ reassignTargetTaskId }}（{{ reassignDeviceLabel }}）</span>
+        </el-form-item>
+        <el-form-item label="当前处理人">
+          <span>{{ assigneeLabel(reassignCurrentAssigneeId, '无') }}</span>
+        </el-form-item>
+        <el-form-item label="新处理人" required>
+          <el-select
+            v-model="reassignForm.assigneeUserId"
+            filterable
+            clearable
+            :loading="assigneeLoading"
+            placeholder="选择在职补货人员"
+            style="width: 100%"
+            data-testid="reassign-assignee-select"
+          >
+            <el-option
+              v-for="op in reassignAssigneeOptions"
+              :key="op.userId"
+              :label="assigneeOptionLabel(op)"
+              :value="op.userId"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="转派原因">
+          <el-input
+            v-model="reassignForm.reason"
+            type="textarea"
+            :rows="2"
+            maxlength="200"
+            show-word-limit
+            placeholder="如：原处理人离职/请假（选填，留痕审计）"
+          />
+        </el-form-item>
+        <div v-if="reassignCheckedIn" class="reassign-hint">
+          该任务已签到：转派将清签到并关闭原处理人开门会话，新处理人需重新签到
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="reassignDialog = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="reassignSaving"
+          :disabled="!reassignForm.assigneeUserId"
+          data-testid="reassign-submit"
+          @click="submitReassign"
+          >确认转派</el-button
+        >
+      </template>
+    </el-dialog>
     <RestockVideoDialog ref="restockVideoDialog" />
   </el-card>
 </template>
@@ -775,6 +854,7 @@ import {
   formatReplenRequestProduct as _formatReplenRequestProduct
 } from '@aicabinet/shared-uni/format';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { canReassignReplenishmentTask } from '../../utils/replenishment-reassign';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 多 tab 动态行，字段随业务表变化
 type Row = Record<string, any>;
@@ -1330,6 +1410,53 @@ function setPlanDialog(open: boolean) {
   planDialog.value = open;
 }
 
+/** 第9轮残留：补货任务转派（运营补救入口，后端做目标全量校验）。 */
+const reassignDialog = ref(false);
+const reassignSaving = ref(false);
+const reassignTargetTaskId = ref<number | null>(null);
+const reassignCurrentAssigneeId = ref<number | null>(null);
+const reassignDeviceLabel = ref('');
+const reassignCheckedIn = ref(false);
+const reassignForm = ref<{ assigneeUserId: number | undefined; reason: string }>({
+  assigneeUserId: undefined,
+  reason: ''
+});
+const reassignAssigneeOptions = computed(() =>
+  assigneeOptions.value.filter((op) => op.userId !== reassignCurrentAssigneeId.value)
+);
+
+function openReassign(task: Row, routeAssigneeUserId?: number | string | null) {
+  if (!task || !task.taskId) return;
+  reassignTargetTaskId.value = Number(task.taskId);
+  const current = Number(task.assigneeUserId || routeAssigneeUserId || 0);
+  reassignCurrentAssigneeId.value = current > 0 ? current : null;
+  reassignDeviceLabel.value = deviceName(task.deviceId, task.deviceName);
+  reassignCheckedIn.value = Boolean(task.checkInAt);
+  reassignForm.value = { assigneeUserId: undefined, reason: '' };
+  void loadAssignees();
+  reassignDialog.value = true;
+}
+
+async function submitReassign() {
+  const taskId = reassignTargetTaskId.value;
+  const assigneeUserId = reassignForm.value.assigneeUserId;
+  if (!taskId || !assigneeUserId || reassignSaving.value) return;
+  reassignSaving.value = true;
+  try {
+    await api.request(AdminEndpoints.replenishmentTaskReassign(taskId), 'POST', {
+      assigneeUserId,
+      reason: reassignForm.value.reason.trim() || undefined
+    });
+    ElMessage.success('任务 ' + taskId + ' 已转派给 ' + assigneeLabel(assigneeUserId));
+    reassignDialog.value = false;
+    await loadTab(tab.value, true);
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '转派失败'));
+  } finally {
+    reassignSaving.value = false;
+  }
+}
+
 function goStockHealthFromPlan() {
   closePlan();
   router.push('/stock-health');
@@ -1835,5 +1962,16 @@ onActivated(() => {
 <style scoped>
 .tab-desc-hint {
   margin: 0 0 var(--space-3);
+}
+/* 转派提示（替代常驻 el-alert；2026-12-26 横幅棘轮只降不升） */
+.reassign-hint {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
+  line-height: 1.6;
 }
 </style>

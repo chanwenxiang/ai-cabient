@@ -240,6 +240,28 @@
   justify-content: center;
 }
 
+.stale-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  margin: var(--gap-xs) var(--page-gutter);
+  padding: 12rpx var(--gap-sm);
+  border-radius: var(--radius-tag);
+  background: var(--warning-soft);
+  color: var(--color-warning);
+  font-size: 24rpx;
+  box-sizing: border-box;
+}
+.stale-retry {
+  flex-shrink: 0;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+}
 .filter-block {
   width: 100%;
   max-width: 100%;
