@@ -188,8 +188,8 @@
       <div v-if="reviewerWarning" class="reviewer-warning">{{ reviewerWarning }}</div>
       <div v-if="!pendingChangeRequests.length" class="reviewer-warning">
         当前无待复核单。破窗入口在此：先在下方保存危险配置生成待复核单；若当时无可用复核人，
-        超级管理员（申请人本人）会在该单行内看到「破窗」按钮，填写理由并通过 TOTP 二次确认后
-        1 小时延迟生效，窗口内可撤回。有可用复核人时破窗不开放，请走双人复核批准。
+        超级管理员（申请人本人）会在该单行内看到「破窗」按钮，填写理由并通过 TOTP 二次确认后 1
+        小时延迟生效，窗口内可撤回。有可用复核人时破窗不开放，请走双人复核批准。
       </div>
       <el-table
         v-if="pendingChangeRequests.length"
@@ -611,7 +611,11 @@ const alertKeySearchHint = computed(() => {
   const hit = items.value.find(
     (row) =>
       isAlertOwnedConfigKey(row.configKey) &&
-      [row.configKey, row.description].some((x) => String(x || '').toLowerCase().includes(q))
+      [row.configKey, row.description].some((x) =>
+        String(x || '')
+          .toLowerCase()
+          .includes(q)
+      )
   );
   if (hit) return `配置键 ${hit.configKey} `;
   if ('ops.alert.super_admin_phone'.includes(q) || q.includes('超管') || q.includes('值班')) {

@@ -1334,7 +1334,7 @@ export function formatConsistencyMessage(message: string | null | undefined): st
   );
   const isIdentChar = (ch: string | undefined) => ch != null && /[A-Za-z0-9_]/.test(ch);
   let out = '';
-  for (let i = 0; i < text.length; ) {
+  for (let i = 0; i < text.length;) {
     const hit = entries.find(
       ([en]) =>
         text.startsWith(en, i) && !isIdentChar(text[i - 1]) && !isIdentChar(text[i + en.length])
@@ -1347,13 +1347,15 @@ export function formatConsistencyMessage(message: string | null | undefined): st
       i += 1;
     }
   }
-  return out
-    .replace(/\border_id\b/g, '订单号')
-    .replace(/\bBALANCE\b/g, '余额渠道')
-    .replace(/\bbalance_after\b/g, '流水后余额')
-    .replace(/\bnull\b/g, '暂无')
-    // 英文 token 与中文之间的分隔空格在中文化后多余（BALANCE 流水 → 余额渠道流水），仅删中文-中文间空格
-    .replace(/([\u4e00-\u9fff]) +(?=[\u4e00-\u9fff])/g, '$1');
+  return (
+    out
+      .replace(/\border_id\b/g, '订单号')
+      .replace(/\bBALANCE\b/g, '余额渠道')
+      .replace(/\bbalance_after\b/g, '流水后余额')
+      .replace(/\bnull\b/g, '暂无')
+      // 英文 token 与中文之间的分隔空格在中文化后多余（BALANCE 流水 → 余额渠道流水），仅删中文-中文间空格
+      .replace(/([\u4e00-\u9fff]) +(?=[\u4e00-\u9fff])/g, '$1')
+  );
 }
 
 export function displayLabel(

@@ -90,7 +90,8 @@ const call = (
 const mount = (el: AnyEl, codes: string | string[]) => call('mounted', el, codes);
 const update = (el: AnyEl, codes: string | string[]) => call('updated', el, codes);
 const mountAll = (el: AnyEl, codes: string | string[]) => call('mounted', el, codes, { all: true });
-const updateAll = (el: AnyEl, codes: string | string[]) => call('updated', el, codes, { all: true });
+const updateAll = (el: AnyEl, codes: string | string[]) =>
+  call('updated', el, codes, { all: true });
 
 describe('v-hasPermi', () => {
   beforeEach(() => {

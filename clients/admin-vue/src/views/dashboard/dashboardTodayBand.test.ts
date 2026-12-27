@@ -53,7 +53,10 @@ describe('运营工作台今日需处理顶部带', () => {
   });
 
   it('零待办分类不渲染，未登记优先级的新分类排最后但不丢', () => {
-    const links = buildTodayBandLinks([link('新分类', 4), link('补货任务', 1), link('异常中心', 0)], null);
+    const links = buildTodayBandLinks(
+      [link('新分类', 4), link('补货任务', 1), link('异常中心', 0)],
+      null
+    );
     expect(links.map((i) => i.label)).toEqual(['补货任务', '新分类']);
     expect(sumTodayBandLinks(links)).toBe(5);
     expect(buildTodayBandLinks([link('异常中心', 0)], null)).toEqual([]);
@@ -73,6 +76,6 @@ describe('运营工作台今日需处理顶部带', () => {
     expect(dashboardView).toContain('@click="goUrgentActions"');
     expect(dashboardView).toContain("severityFilter.value = 'urgent';");
     expect(dashboardView).toContain('ref="alertQueueRef"');
-    expect(dashboardView).toContain('scrollIntoView({ behavior: \'smooth\', block: \'start\' })');
+    expect(dashboardView).toContain("scrollIntoView({ behavior: 'smooth', block: 'start' })");
   });
 });

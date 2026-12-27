@@ -348,7 +348,10 @@ function valueTitle(row: Row, role: 'expected' | 'actual') {
   const raw = role === 'expected' ? row.expectedValue : row.actualValue;
   const label = role === 'expected' ? valueHint(row) : actualHint(row);
   const display = displayValue(row, role);
-  const rawText = raw == null || String(raw).trim() === '' || String(raw).trim() === 'null' ? '暂无' : String(raw);
+  const rawText =
+    raw == null || String(raw).trim() === '' || String(raw).trim() === 'null'
+      ? '暂无'
+      : String(raw);
   if (display !== rawText) return `${label}：${display}（原始 ${rawText}）`;
   return `${label}：${display}`;
 }

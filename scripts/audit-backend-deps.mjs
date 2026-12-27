@@ -55,7 +55,11 @@ const WAIVERS = [
   //    · 若将来因其他原因升级到 Boot 4.x（Framework 7.0.9+）→ 撤销本豁免并复验；
   //    · 若安全审计/客户合规要求清零所有 high+ → 本条为唯一阻碍，需重新评估上述决策。
   //    2026-10-06 风险接受（决策：不订阅、不升级；接受结构性不可达 + 长期无补丁）。
-  { id: 'GHSA-pc63-qcmh-9cmg', packages: ['org.springframework:spring-webmvc'], expires: '2027-03-27' },
+  {
+    id: 'GHSA-pc63-qcmh-9cmg',
+    packages: ['org.springframework:spring-webmvc'],
+    expires: '2027-03-27'
+  },
   { id: 'CVE-2026-47884', packages: ['org.springframework:spring-webmvc'], expires: '2027-03-27' },
 
   // GHSA-j9f9-w8pj-32f8：Spring MVC/WebFlux 在「SSE + 视图片段」下渲染流被破坏（CVSS 9.8，C/I/A 全高）。
@@ -83,7 +87,11 @@ const WAIVERS = [
   //    · 若升级到 Boot 4.x（Framework 7.0.9+）→ 撤销本豁免并复验；
   //    · 与 GHSA-pc63-qcmh-9cmg 同为「Framework 6.2 EOL 线」风险，两条须一并复评。
   //    2026-10-08 风险接受（决策：不订阅、不升级；接受结构性不可达 + 该线无 OSS 修复）。
-  { id: 'GHSA-j9f9-w8pj-32f8', packages: ['org.springframework:spring-webmvc'], expires: '2027-03-27' },
+  {
+    id: 'GHSA-j9f9-w8pj-32f8',
+    packages: ['org.springframework:spring-webmvc'],
+    expires: '2027-03-27'
+  },
 
   // GHSA-549f-4rpc-3rw9 / CVE-2026-59281：Spring Framework 反射型 XSS via EscapedErrors（CVSS MODERATE，
   // AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N）。2026-12-03 OSV 首次命中（advisory 2026-08-27 发布，
@@ -114,7 +122,11 @@ const WAIVERS = [
   //    · 若升级到 Boot 4.x（Framework 7.0.9+）→ 撤销本豁免并复验；
   //    · 与 GHSA-pc63-qcmh-9cmg / GHSA-j9f9-w8pj-32f8 同为「Framework 6.2 EOL 线」风险，三条须一并复评。
   //    2026-12-04 风险接受（决策：不订阅、不升级；接受结构性不可达 + 该线无 OSS 修复）。
-  { id: 'GHSA-549f-4rpc-3rw9', packages: ['org.springframework:spring-web'], expires: '2027-03-27' },
+  {
+    id: 'GHSA-549f-4rpc-3rw9',
+    packages: ['org.springframework:spring-web'],
+    expires: '2027-03-27'
+  },
 
   // GHSA-53cv-4frm-9p27 / CVE-2026-47889：Spring Framework Jetty reactive adapter 响应 Cookie 丢 SameSite 属性。
   // 2026-12-23 CI run 51333890253 首红（OSV 将 spring-web 6.2.x 纳入 affected）。
@@ -141,7 +153,11 @@ const WAIVERS = [
   //    · 若将来引入 Jetty 12 响应式适配器或 WebFlux（含 WebClient 切 Jetty reactor 适配）→ 立即撤豁免并先升级；
   //    · 若升级到 Boot 4.x（Framework 7.0.9+）→ 删除本豁免并复跑本门禁。
   //    2026-12-23 风险接受。
-  { id: 'GHSA-53cv-4frm-9p27', packages: ['org.springframework:spring-web'], expires: '2027-03-27' },
+  {
+    id: 'GHSA-53cv-4frm-9p27',
+    packages: ['org.springframework:spring-web'],
+    expires: '2027-03-27'
+  },
   { id: 'CVE-2026-47889', packages: ['org.springframework:spring-web'], expires: '2027-03-27' },
 
   // GHSA-qrf8-rpgm-gx6r / CVE-2026-59414：Spring Boot EndpointRequest/PathRequest 尾斜杠路径归一化致授权绕过（CRITICAL）。
@@ -173,8 +189,22 @@ const WAIVERS = [
   //      端点改走 Security 匹配器鉴权）→ 本 CVE 立即转为高危可利用，**必须先升 Boot 到修复线再上线**；
   //    · 若升级到 Boot 4.0.10+/4.1.3+ → 删除本豁免并复验。
   //    2026-12-23 风险接受。
-  { id: 'GHSA-qrf8-rpgm-gx6r', packages: ['org.springframework.boot:spring-boot-autoconfigure', 'org.springframework.boot:spring-boot-actuator-autoconfigure'], expires: '2027-03-27' },
-  { id: 'CVE-2026-59414', packages: ['org.springframework.boot:spring-boot-autoconfigure', 'org.springframework.boot:spring-boot-actuator-autoconfigure'], expires: '2027-03-27' },
+  {
+    id: 'GHSA-qrf8-rpgm-gx6r',
+    packages: [
+      'org.springframework.boot:spring-boot-autoconfigure',
+      'org.springframework.boot:spring-boot-actuator-autoconfigure'
+    ],
+    expires: '2027-03-27'
+  },
+  {
+    id: 'CVE-2026-59414',
+    packages: [
+      'org.springframework.boot:spring-boot-autoconfigure',
+      'org.springframework.boot:spring-boot-actuator-autoconfigure'
+    ],
+    expires: '2027-03-27'
+  },
 
   // GHSA-cqhh-73qg-8434 / CVE-2026-59313：Spring MVC 函数式端点 SSE 流损坏。2026-12-24 CI OSV 新命中。
   // ① 不可利用依据：触发需函数式 Web 框架（RouterFunction/ServerResponse）+ SSE 流响应；本项目为注解式
@@ -184,7 +214,11 @@ const WAIVERS = [
   //    与上方 Framework 6.2 EOL 族同一决策（不订阅、不为单条不可达 CVE 强升 Boot 4），长期风险接受。
   // ③ 跟进：引入 SSE 或函数式端点前必须先处置/撤豁免；升 Boot 4.x（Framework 7.0.9+）时删除本豁免复验。
   //    2026-12-24 风险接受。
-  { id: 'GHSA-cqhh-73qg-8434', packages: ['org.springframework:spring-webmvc'], expires: '2027-03-27' },
+  {
+    id: 'GHSA-cqhh-73qg-8434',
+    packages: ['org.springframework:spring-webmvc'],
+    expires: '2027-03-27'
+  },
   { id: 'CVE-2026-59313', packages: ['org.springframework:spring-webmvc'], expires: '2027-03-27' },
 
   // GHSA-96vf-qc2m-7q49 / CVE-2026-59282：Spring 数据绑定无界列表增长 DoS（spring-beans）。2026-12-24 CI OSV 新命中。
@@ -196,7 +230,11 @@ const WAIVERS = [
   //    与上方 Framework 6.2 EOL 族同一决策，长期风险接受。
   // ③ 跟进：引入 @ModelAttribute 表单绑定/WebDataBinder/BeanWrapper 处理用户输入前必须先处置/撤豁免并做
   //    全仓 grep 复核；升 Boot 4.x（Framework 7.0.9+）时删除本豁免复验。2026-12-24 风险接受。
-  { id: 'GHSA-96vf-qc2m-7q49', packages: ['org.springframework:spring-beans'], expires: '2027-03-27' },
+  {
+    id: 'GHSA-96vf-qc2m-7q49',
+    packages: ['org.springframework:spring-beans'],
+    expires: '2027-03-27'
+  },
   { id: 'CVE-2026-59282', packages: ['org.springframework:spring-beans'], expires: '2027-03-27' },
 
   // GHSA-5jp2-w3vg-5w3x / CVE-2026-47863：Reactor Core Flux.bufferTimeout fair-backpressure 竞态致管道永久挂起。
@@ -208,7 +246,11 @@ const WAIVERS = [
   //    管理，单独抬 3.8.x 跨 Boot 管理线有兼容风险，故先豁免，待 Boot 升级或 BOM 抬版时自然消除。
   // ③ 跟进：引入 WebFlux/Reactor 响应式代码（尤其 bufferTimeout）前必须先抬 reactor-core 到 3.8.7+ 并撤豁免；
   //    升 Boot 4.x 时删除本豁免复验。2026-12-24 风险接受。
-  { id: 'GHSA-5jp2-w3vg-5w3x', packages: ['io.projectreactor:reactor-core'], expires: '2027-03-27' },
+  {
+    id: 'GHSA-5jp2-w3vg-5w3x',
+    packages: ['io.projectreactor:reactor-core'],
+    expires: '2027-03-27'
+  },
   { id: 'CVE-2026-47863', packages: ['io.projectreactor:reactor-core'], expires: '2027-03-27' },
 
   // GHSA-p9xf-3946-vr35 / CVE-2026-47857：Reactor Core Flux.windowTimeout fair-backpressure 索引回绕致流永久挂起。
@@ -218,7 +260,11 @@ const WAIVERS = [
   // ② 是否临时：是（相对）。3.7 线 last_affected=3.7.19，修复在 3.8.7；同上一条，待 Boot/BOM 抬版消除。
   // ③ 跟进：引入 windowTimeout 等 Reactor 操作符前先抬 reactor-core 到 3.8.7+ 并撤豁免；升 Boot 4.x 时
   //    删除本豁免复验。2026-12-24 风险接受。
-  { id: 'GHSA-p9xf-3946-vr35', packages: ['io.projectreactor:reactor-core'], expires: '2027-03-27' },
+  {
+    id: 'GHSA-p9xf-3946-vr35',
+    packages: ['io.projectreactor:reactor-core'],
+    expires: '2027-03-27'
+  },
   { id: 'CVE-2026-47857', packages: ['io.projectreactor:reactor-core'], expires: '2027-03-27' },
 
   // GHSA-7xcv-9qfj-9q57 / GHSA-ppj6-m59w-vr92：Kafka Broker 侧协议解析无界分配 OOM DoS
@@ -230,8 +276,16 @@ const WAIVERS = [
   //    管理，单独跨大版本抬 4.x 与 spring-kafka 兼容风险大于收益，待 Boot/BOM 抬版消除。
   // ③ 跟进：若自建/内嵌 Broker 或升 Boot 带 kafka-clients 4.2.2+，删除本豁免复验。
   //    2026-12-24 风险接受。
-  { id: 'GHSA-7xcv-9qfj-9q57', packages: ['org.apache.kafka:kafka-clients'], expires: '2027-03-27' },
-  { id: 'GHSA-ppj6-m59w-vr92', packages: ['org.apache.kafka:kafka-clients'], expires: '2027-03-27' },
+  {
+    id: 'GHSA-7xcv-9qfj-9q57',
+    packages: ['org.apache.kafka:kafka-clients'],
+    expires: '2027-03-27'
+  },
+  {
+    id: 'GHSA-ppj6-m59w-vr92',
+    packages: ['org.apache.kafka:kafka-clients'],
+    expires: '2027-03-27'
+  },
 
   // GHSA-j78m-9g88-c867 / CVE-2026-142242：JJWT JWE 无界解压内存耗尽（jjwt-impl）。
   // 2026-12-24 CI OSV 新命中，无修复版（≤0.13.0 全受影响）。
@@ -260,8 +314,18 @@ const WAIVERS = [
   //    会 NoClassDefFoundError，故暂不摘除，待升级 SDK 或替换 STS 调用方式。
   // ③ 跟进：升级 aliyun-java-sdk-core 或改用无 ini4j 的 SDK v2/STS 实现后删除本豁免复验；若任何入口
   //    接入本地 ini 配置加载（ProfileCredentialsProvider），先复核再放行。2026-12-27 风险接受。
-  { id: 'GHSA-jr6h-r7vg-f9mc', packages: ['org.ini4j:ini4j'], modules: ['jiangyi-gateway'], expires: '2027-03-27' },
-  { id: 'CVE-2022-41404', packages: ['org.ini4j:ini4j'], modules: ['jiangyi-gateway'], expires: '2027-03-27' }
+  {
+    id: 'GHSA-jr6h-r7vg-f9mc',
+    packages: ['org.ini4j:ini4j'],
+    modules: ['jiangyi-gateway'],
+    expires: '2027-03-27'
+  },
+  {
+    id: 'CVE-2022-41404',
+    packages: ['org.ini4j:ini4j'],
+    modules: ['jiangyi-gateway'],
+    expires: '2027-03-27'
+  }
 ];
 
 /** 豁免匹配：advisory ID + 包坐标（+可选模块来源）全对上才算豁免，余者 fail-closed。 */
@@ -344,8 +408,8 @@ function runWaiverSelfTest() {
     'all waivers report EXPIRED after 2027-03-27'
   );
   ok(
-    validateWaivers([{ id: 'GHSA-x', packages: [], expires: '2027-03-27' }], '2026-12-27')
-      .length > 0,
+    validateWaivers([{ id: 'GHSA-x', packages: [], expires: '2027-03-27' }], '2026-12-27').length >
+      0,
     'empty packages rejected (no global waiver)'
   );
   ok(
@@ -451,7 +515,6 @@ if (process.argv.includes('--self-test')) {
     }
   }
 }
-
 
 function readProp(pomText, name) {
   const m = pomText.match(new RegExp(`<${name}>([^<]+)</${name}>`));
