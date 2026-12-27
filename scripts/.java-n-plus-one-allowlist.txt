@@ -44,7 +44,6 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantRepleni
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:654
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSelfServiceGate.java:33
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantTeamAdminService.java:502
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantWithdrawService.java:1822
 services/trade-service/src/main/java/com/aicabinet/trade/service/OpsCatalogAdminService.java:243
 services/trade-service/src/main/java/com/aicabinet/trade/service/OpsExceptionScannerService.java:180
 services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:1120
