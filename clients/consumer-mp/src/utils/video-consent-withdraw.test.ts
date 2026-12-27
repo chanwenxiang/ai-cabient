@@ -18,15 +18,15 @@ describe('开门录像同意撤回入口判据', () => {
     expect(canWithdrawVideoConsent({ ...base, status: { consented: true } })).toBe(true);
     expect(canWithdrawVideoConsent({ ...base, status: { consented: false } })).toBe(false);
     expect(canWithdrawVideoConsent({ ...base, status: null })).toBe(false);
-    expect(
-      canWithdrawVideoConsent({ ...base, authed: false, status: { consented: true } })
-    ).toBe(false);
+    expect(canWithdrawVideoConsent({ ...base, authed: false, status: { consented: true } })).toBe(
+      false
+    );
     expect(canWithdrawVideoConsent({ ...base, busy: true, status: { consented: true } })).toBe(
       false
     );
-    expect(
-      canWithdrawVideoConsent({ ...base, loading: true, status: { consented: true } })
-    ).toBe(false);
+    expect(canWithdrawVideoConsent({ ...base, loading: true, status: { consented: true } })).toBe(
+      false
+    );
   });
 
   it('副标题如实呈现状态，未知/失败不假报', () => {

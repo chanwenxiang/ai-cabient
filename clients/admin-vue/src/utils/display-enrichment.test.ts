@@ -13,9 +13,10 @@ import {
  */
 describe('display-enrichment', () => {
   it('用户：姓名为主、脱敏手机为次', () => {
-    expect(
-      enrichedUserDisplay({ userName: '张三', userPhone: '138****6077', userId: 7 })
-    ).toEqual({ primary: '张三', secondary: '138****6077' });
+    expect(enrichedUserDisplay({ userName: '张三', userPhone: '138****6077', userId: 7 })).toEqual({
+      primary: '张三',
+      secondary: '138****6077'
+    });
   });
 
   it('用户：无手机时次行退回 ID，缺姓名回落「用户{id}」', () => {
@@ -63,9 +64,10 @@ describe('display-enrichment', () => {
   });
 
   it('商品：skuName 为主、skuId/单位为次，缺名回落目录名再回落 skuId', () => {
-    expect(
-      enrichedSkuDisplay({ skuName: '东鹏特饮250ml', skuId: 'SKU-1', unit: '罐' })
-    ).toEqual({ primary: '东鹏特饮250ml', secondary: 'SKU-1 · 单位 罐' });
+    expect(enrichedSkuDisplay({ skuName: '东鹏特饮250ml', skuId: 'SKU-1', unit: '罐' })).toEqual({
+      primary: '东鹏特饮250ml',
+      secondary: 'SKU-1 · 单位 罐'
+    });
     expect(enrichedSkuDisplay({ skuId: 'SKU-1' }, '目录名')).toEqual({
       primary: '目录名',
       secondary: 'SKU-1'

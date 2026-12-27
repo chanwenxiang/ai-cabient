@@ -1,19 +1,19 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import menu from '../config/menu?raw';
+import router from '../router/index?raw';
+import opsInbox from '../components/OpsApprovalInbox.vue?raw';
+import announcements from './announcements/AnnouncementsView.vue?raw';
+import reassign from '../components/ApprovalReassignDialog.vue?raw';
+import transfers from '../components/warehouse/WarehouseTransfersTab.vue?raw';
+import outbounds from '../components/warehouse/WarehouseOutboundsTab.vue?raw';
+import transit from '../components/warehouse/WarehouseTransitTab.vue?raw';
 
 /**
  * 2026-12-27 前端逐文件审查回归钉（PR #22-#24 + 未提交面）：
  * 菜单/路由分组一致、撤回权限门、公告假 ID、enrichment 名称消费、转派截断兜底。
+ * 源码走 Vite `?raw` 导入（与 admin-info-display.test.ts 同口径），不走 node:fs
+ * （admin-vue tsconfig 无 node 类型，vue-tsc 会 TS2307）。
  */
-const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
-const menu = read('../config/menu.ts');
-const router = read('../router/index.ts');
-const opsInbox = read('../components/OpsApprovalInbox.vue');
-const announcements = read('./announcements/AnnouncementsView.vue');
-const reassign = read('../components/ApprovalReassignDialog.vue');
-const transfers = read('../components/warehouse/WarehouseTransfersTab.vue');
-const outbounds = read('../components/warehouse/WarehouseOutboundsTab.vue');
-const transit = read('../components/warehouse/WarehouseTransitTab.vue');
 
 /** 逐条切分 path 块再取块内首个 group，避免跨条目误配。 */
 function pathGroups(source: string, slashPrefixed: boolean): Map<string, string> {

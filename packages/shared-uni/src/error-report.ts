@@ -9,7 +9,7 @@ import { getRuntimeApi } from './runtime-api';
  *    环境变量 VITE_CLIENT_ERROR_REPORT_URL 指向下述契约地址即可开启上报，
  *    前端无需改代码；未配置的端不会上报，部署时须逐端确认。
  *
- * 上报契约（trade-service 已实现）： 
+ * 上报契约（trade-service 已实现）：
  *   POST /api/client-errors        （小程序端为 {API_BASE_URL}/api/client-errors 全地址）
  *   Content-Type: application/json
  *   鉴权：无（异常可能发生在登录前；禁止带 token，见脱敏）。后端须做：

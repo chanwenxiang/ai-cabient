@@ -54,7 +54,7 @@ describe('差额充值默认金额（A3）', () => {
     expect(rechargeShortfallCents(undefined, 999999)).toBeNull();
     expect(rechargeShortfallCents(0, 0)).toBeNull();
     expect(rechargeShortfallCents(2000, null)).toBeNull();
-    expect(rechargeShortfallCents(2000, undefined)).toBeNull(); 
+    expect(rechargeShortfallCents(2000, undefined)).toBeNull();
   });
   it('无差额 ⇒ 现有默认 ¥20', () => {
     expect(

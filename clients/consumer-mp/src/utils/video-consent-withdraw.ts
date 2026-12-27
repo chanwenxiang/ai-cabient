@@ -23,12 +23,7 @@ export function canWithdrawVideoConsent(input: {
   loading: boolean;
   status: VideoConsentStatusView | null;
 }): boolean {
-  return (
-    input.authed === true &&
-    !input.busy &&
-    !input.loading &&
-    input.status?.consented === true
-  );
+  return input.authed === true && !input.busy && !input.loading && input.status?.consented === true;
 }
 
 /** 菜单行副标题：如实呈现服务端状态，未知/失败不冒充任一状态。 */
@@ -54,8 +49,7 @@ export function videoConsentWithdrawConfirm(): {
 } {
   return {
     title: '撤回录像同意',
-    content:
-      '撤回后，下次开门前需重新阅读并同意开门录像告知，未同意将无法开门购物。确定撤回吗？',
+    content: '撤回后，下次开门前需重新阅读并同意开门录像告知，未同意将无法开门购物。确定撤回吗？',
     confirmText: '确认撤回'
   };
 }

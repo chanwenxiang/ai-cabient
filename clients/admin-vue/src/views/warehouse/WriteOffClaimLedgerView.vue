@@ -220,7 +220,11 @@ function locationLabel(r: ClaimRow) {
     <el-card shadow="never" style="margin-bottom: 12px">
       <template #header>
         <div class="card-header">
-          <span>按责任方汇总（谁该赔多少钱）{{ partyFilter ? ` · 已按「${partyLabel(partyFilter)}」筛选` : '' }}</span>
+          <span
+            >按责任方汇总（谁该赔多少钱）{{
+              partyFilter ? ` · 已按「${partyLabel(partyFilter)}」筛选` : ''
+            }}</span
+          >
           <el-button
             v-if="canView"
             :loading="summaryLoading"

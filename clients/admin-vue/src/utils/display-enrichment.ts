@@ -89,11 +89,14 @@ export function enrichedActorDisplay(
  * 旧响应缺 skuName 时回落前端目录查得名（catalogName），再回落 skuId。
  * unit 只在次行附带，避免与 skuName 内含规格重复拼规格。
  */
-export function enrichedSkuDisplay(row: {
-  skuName?: unknown;
-  skuId?: unknown;
-  unit?: unknown;
-}, catalogName?: unknown): EnrichedDisplay {
+export function enrichedSkuDisplay(
+  row: {
+    skuName?: unknown;
+    skuId?: unknown;
+    unit?: unknown;
+  },
+  catalogName?: unknown
+): EnrichedDisplay {
   const primary = enrichedNameText(row?.skuName, catalogName, row?.skuId);
   const idText = clean(row?.skuId);
   const unit = clean(row?.unit);

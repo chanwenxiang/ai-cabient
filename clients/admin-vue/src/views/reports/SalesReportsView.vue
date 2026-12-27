@@ -60,7 +60,8 @@
     </el-form>
 
     <div v-if="reportMeta.asOf" class="kpi-hint">
-      净额对账口径 · 数据时点 {{ formatDateTimeMinute(reportMeta.asOf) }}（运营销售汇总导出为实付口径，差额先按口径解释）
+      净额对账口径 · 数据时点
+      {{ formatDateTimeMinute(reportMeta.asOf) }}（运营销售汇总导出为实付口径，差额先按口径解释）
     </div>
     <div class="kpi-grid">
       <div

@@ -326,7 +326,10 @@ function onDaysChange() {
         <template #default="{ row }">
           <div>{{ warehouseLabel(row.warehouseId, row.warehouseName) }}</div>
           <div
-            v-if="row.warehouseId && warehouseLabel(row.warehouseId, row.warehouseName) !== row.warehouseId"
+            v-if="
+              row.warehouseId &&
+              warehouseLabel(row.warehouseId, row.warehouseName) !== row.warehouseId
+            "
             class="muted"
           >
             {{ enrichedNameText(row.warehouseId) }}

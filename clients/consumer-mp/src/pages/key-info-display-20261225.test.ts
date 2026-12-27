@@ -36,7 +36,9 @@ describe('订单/争议关键信息', () => {
     expect(dispute).not.toContain('fmtMoney(ticket.billedAmountCents ?? 0)');
   });
   it('争议时间线结案文案括号防 || 吞标签（2026-12-27 审查）', () => {
-    expect(dispute).toContain('(t.billedAmountCents != null ? `最终扣款 ${fmtMoney(t.billedAmountCents)}`');
+    expect(dispute).toContain(
+      '(t.billedAmountCents != null ? `最终扣款 ${fmtMoney(t.billedAmountCents)}`'
+    );
     expect(dispute).not.toContain(
       't.consumerStatusLabel || t.consumerReviewDetail || t.billedAmountCents != null'
     );

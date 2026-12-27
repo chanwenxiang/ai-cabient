@@ -528,8 +528,11 @@
                 }}
                 <span
                   v-if="
-                    enrichedNameDisplay(detail.deviceDisplayName, detail.deviceName, detail.deviceId)
-                      .secondary
+                    enrichedNameDisplay(
+                      detail.deviceDisplayName,
+                      detail.deviceName,
+                      detail.deviceId
+                    ).secondary
                   "
                   class="muted"
                 >
@@ -549,8 +552,11 @@
               label="商户"
             >
               {{
-                enrichedNameDisplay(detail.merchantDisplayName, detail.merchantName, detail.merchantId)
-                  .primary
+                enrichedNameDisplay(
+                  detail.merchantDisplayName,
+                  detail.merchantName,
+                  detail.merchantId
+                ).primary
               }}
               <span
                 v-if="

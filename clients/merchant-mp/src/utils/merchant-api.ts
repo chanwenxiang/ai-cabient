@@ -529,9 +529,7 @@ function uploadMerchantAuthedFileOnce(
           reject(new Error(localizeApiMessage(body?.message, `上传失败 (${res.statusCode})`)));
         } catch {
           // 非 JSON 的真 401 同样走刷新重试，不降级成解析失败
-          reject(
-            new Error(res.statusCode === 401 ? 'UPLOAD_AUTH_EXPIRED' : '上传响应解析失败')
-          );
+          reject(new Error(res.statusCode === 401 ? 'UPLOAD_AUTH_EXPIRED' : '上传响应解析失败'));
         }
       },
       fail() {
@@ -1663,9 +1661,7 @@ function uploadJiangyiCapturePhotoOnce(barCode: string, filePath: string): Promi
           }
           reject(new Error(localizeApiMessage(body?.message, `上传失败 (${res.statusCode})`)));
         } catch {
-          reject(
-            new Error(res.statusCode === 401 ? 'UPLOAD_AUTH_EXPIRED' : '上传响应解析失败')
-          );
+          reject(new Error(res.statusCode === 401 ? 'UPLOAD_AUTH_EXPIRED' : '上传响应解析失败'));
         }
       },
       fail() {

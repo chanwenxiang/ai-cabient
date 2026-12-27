@@ -1,13 +1,11 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import skuList from './skus/SkuListView.vue?raw';
+import approval from './system/ApprovalInboxView.vue?raw';
+import purchase from '../composables/warehouse/useWarehousePurchaseOrders?raw';
+import claimLedger from './warehouse/WriteOffClaimLedgerView.vue?raw';
+import globalSearch from '../components/GlobalSearch.vue?raw';
 
 /** U-F1/F2/F3/F7/F9/F10 回归钉（2026-12-27 前端审查批）。 */
-const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
-const skuList = read('./skus/SkuListView.vue');
-const approval = read('./system/ApprovalInboxView.vue');
-const purchase = read('../composables/warehouse/useWarehousePurchaseOrders.ts');
-const claimLedger = read('./warehouse/WriteOffClaimLedgerView.vue');
-const globalSearch = read('../components/GlobalSearch.vue');
 
 describe('U-F admin 前端批', () => {
   it('U-F1 另一行保存中保留本行调价草稿并提示，不先删草稿', () => {
