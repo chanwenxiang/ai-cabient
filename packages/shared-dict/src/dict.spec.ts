@@ -12,7 +12,10 @@ import {
   isRuntimeDictLoaded,
   setDictOverrides,
   auditActionLabel,
-  auditTargetLabel
+  auditTargetLabel,
+  formatConsistencyMessage,
+  formatConsistencyTableName,
+  formatConsistencyValue
 } from './index.ts';
 
 function assert(cond: unknown, msg: string) {
@@ -75,5 +78,47 @@ eq(dictTagType(null), 'info', '空 tag info');
 eq(auditActionLabel(null), '暂无', '空审计动作');
 eq(auditActionLabel('NO_SUCH_ACTION_XYZ'), '其他操作', '未知审计动作兜底');
 eq(auditTargetLabel('NO_SUCH_TARGET_XYZ'), '其他对象', '未知审计对象兜底');
+
+// 一致性巡检中文化：表名/说明/null/异常类型不外露英文
+clearDictOverrides();
+eq(formatConsistencyTableName('payment_operation'), '支付流水表', '表名中文');
+eq(formatConsistencyTableName('no_such_table'), '其他表', '未知表名兜底');
+eq(formatConsistencyTableName(null), '暂无', '空表名暂无');
+eq(
+  formatConsistencyMessage('BALANCE 流水存在但 user_account 无此账户，order_id=null'),
+  '余额渠道流水存在但用户账户表无此账户，订单号=暂无',
+  '说明清洗'
+);
+eq(formatConsistencyValue('WALLET_BALANCE', 'actual', 'null'), '暂无', '字面 null 暂无');
+// 未知/长名/member 前缀：不外露、不截断（下划线是标识符字符，中文紧邻仍替换）
+eq(formatConsistencyTableName('toString'), '其他表', '原型链键不算已知表');
+eq(
+  formatConsistencyMessage('cabinet_order_line 明细与 cabinet_order 不一致'),
+  '订单明细表明细与订单表不一致',
+  '长表名优先不被短名前缀截断'
+);
+eq(formatConsistencyMessage('表cabinet_order_line不存在'), '表订单明细表不存在', '中文紧邻长表名');
+eq(
+  formatConsistencyMessage('member_level_rule 未收录，member 已收录'),
+  'member_level_rule 未收录，会员表已收录',
+  'member 前缀不截断未收录表名'
+);
+eq(
+  formatConsistencyMessage('cabinet_order_lines 未收录'),
+  'cabinet_order_lines 未收录',
+  '后缀标识符字符不截断'
+);
+setDictOverrides({
+  consistency_table_name: { payment_operation: '支付流水（运营改）', brand_new_table: '新表' }
+});
+eq(formatConsistencyTableName('payment_operation'), '支付流水（运营改）', '表名 runtime 覆盖优先');
+eq(formatConsistencyTableName('brand_new_table'), '新表', 'runtime 新增表名按覆盖展示');
+clearDictOverrides();
+eq(dictLabel('exception_type', 'NOTIFICATION_DEAD'), '通知重试达上限未送达', '通知死信类型中文');
+eq(
+  dictLabel('exception_type', 'PLATFORM_FUND_PAYOUT_MISSING'),
+  '提现已打款但资金池无出款流水',
+  '资金池出款类型中文'
+);
 
 console.log('shared-dict dict.spec: 全部通过');

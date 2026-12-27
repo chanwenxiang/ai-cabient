@@ -405,22 +405,28 @@ public class DataConsistencyService {
     }
 
     /**
-     * 净入账（COMPLETED 入账类型 − REFUND，清单取自 {@link PaymentOperationTypes}）vs 订单应付。
-     * PAID / PARTIAL_REFUNDED 比对订单头；REFUNDED 期望净额为 0（全额退）。LEFT JOIN 可检出「已付状态却无流水」。
+     * 净入账（COMPLETED 入账类型 − REFUND，清单取自 {@link PaymentOperationTypes}）vs 订单应付净额。
+     * 期望 = 订单头 − 已退（{@code refunded_cents}）；REFUNDED 期望净额为 0（全额退，
+     * 状态与已退额不一致时仍能检出）。LEFT JOIN 可检出「已付状态却无流水」。
+     *
+     * <p>🔴 此后期望直接取订单头：凡退过款（PARTIAL_REFUNDED，或状态仍 PAID 的部分退款——
+     * 本系统常态）净入账必然比订单头少一个退款额，恒报「期望≠实际」假阳性，
+     * 且本类型可点「修复」，误报会把运营引向错误的多收退款判断。</p>
      */
     void checkPaymentConsistency() {
         String netCase = PaymentOperationTypes.netCaseSql("po.");
+        String expectedExpr = "CASE WHEN o.status = 'REFUNDED' THEN 0 "
+                + "ELSE o.total_amount_cents - COALESCE(o.refunded_cents, 0) END";
         String sql = "SELECT o.order_id, "
-                + "CASE WHEN o.status = 'REFUNDED' THEN 0 ELSE o.total_amount_cents END AS expected_cents, "
+                + expectedExpr + " AS expected_cents, "
                 + "COALESCE(SUM(" + netCase + "), 0) AS net_paid "
                 + "FROM cabinet_order o "
                 + "LEFT JOIN payment_operation po ON po.order_id = o.order_id "
                 + "AND po.status = 'COMPLETED' "
                 + "AND " + PaymentOperationTypes.netTypesFilterSql("po.") + " "
                 + "WHERE o.status IN ('PAID', 'REFUNDED', 'PARTIAL_REFUNDED') "
-                + "GROUP BY o.order_id, o.status, o.total_amount_cents "
-                + "HAVING CASE WHEN o.status = 'REFUNDED' THEN 0 ELSE o.total_amount_cents END "
-                + "<> COALESCE(SUM(" + netCase + "), 0) "
+                + "GROUP BY o.order_id, o.status, o.total_amount_cents, o.refunded_cents "
+                + "HAVING " + expectedExpr + " <> COALESCE(SUM(" + netCase + "), 0) "
                 + "LIMIT " + CHECK_BATCH;
 
         Set<String> failing = new HashSet<>();
@@ -827,7 +833,7 @@ public class DataConsistencyService {
                     String.valueOf(row.get(EXPECTED)),
                     String.valueOf(row.get(ACTUAL)),
                     noFlow
-                            ? "账户余额 " + row.get(EXPECTED) + " ≠ 0 但无任何 BALANCE 流水"
+                            ? "账户余额 " + row.get(EXPECTED) + " ≠ 0 但无任何余额渠道流水"
                                     + "（盲区①：请人工核对充值/调账来源）"
                             : "账户余额 " + row.get(EXPECTED) + " ≠ 最近流水余额 "
                                     + row.get(ACTUAL) + "（请人工核对充值/退款/调账）");
@@ -839,7 +845,7 @@ public class DataConsistencyService {
             failing.add(userId);
             recordInconsistency(WALLET_BALANCE, "user_account",
                     userId, null, null,
-                    "BALANCE 流水存在但 user_account 无此账户（盲区②：删号残留，请人工核对）");
+                    "余额渠道流水存在但用户账户表无此账户（删号残留，请人工核对）");
         }
         resolveStaleFailuresIfComplete(WALLET_BALANCE, failing, foundCount);
     }

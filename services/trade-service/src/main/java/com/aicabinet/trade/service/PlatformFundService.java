@@ -636,7 +636,7 @@ public class PlatformFundService {
         // ③ 漏记巡检：已 PAID 但平台资金池无对应 PAYOUT 流水（只读，只报异常卡点）
         int missingPayout = reportMissingPayoutFlows(now);
         if (missingPayout > 0) {
-            summary.append(" 已打款但无 PAYOUT 流水 ").append(missingPayout).append(" 笔（已报异常卡点）");
+            summary.append(" 已打款但无出款流水 ") .append(missingPayout).append(" 笔（已报异常卡点）");
         }
         return summary.toString();
     }
@@ -672,7 +672,7 @@ public class PlatformFundService {
                     "HIGH",
                     new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
                     refId,
-                    "提现已打款但平台资金池无 PAYOUT 流水",
+                    "提现已打款但平台资金池无出款流水",
                     "提现单 " + refId + "（商户 " + request.getMerchantId() + "，渠道 "
                             + request.getPayChannel() + "，金额 "
                             + yuan(request.getAmountCents() == null ? 0L : request.getAmountCents())

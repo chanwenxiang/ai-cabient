@@ -119,4 +119,36 @@ class ExportGuardAspectTest {
         assertEquals("2", entity.getHeaders().getFirst(ExportGuardAspect.HEADER_EXPORT_ROWS));
         assertEquals("false", entity.getHeaders().getFirst(ExportGuardAspect.HEADER_EXPORT_TRUNCATED));
     }
+
+    /**
+     * 🔴 补货明细导出回归：端点串「exportReplenishmentRecords + URI」长 73，
+     * 超 admin_audit_log.target_id VARCHAR(64)（V6）⇒ 审计插入失败、fail-closed 整单 500。
+     * 审计 target_id 必须 ≤64（销售汇总端点串长 57 此前恰好未爆）。
+     */
+    @Test
+    void guard_longEndpointName_auditTargetIdWithin64() throws Throwable {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(OPERATOR);
+        when(request.getRequestURI())
+                .thenReturn("/api/v2/ops/admin/replenishment-records/export");
+        when(request.getQueryString()).thenReturn("fromDate=2026-11-28&toDate=2026-12-27");
+        when(joinPoint.getSignature()).thenReturn(signature);
+        when(signature.getName()).thenReturn("exportReplenishmentRecords");
+        byte[] csv = "a\n1\n".getBytes(StandardCharsets.UTF_8);
+        when(joinPoint.proceed()).thenReturn(ResponseEntity.ok()
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(csv));
+
+        aspect.guard(joinPoint);
+
+        ArgumentCaptor<String> targetId = ArgumentCaptor.forClass(String.class);
+        verify(auditService).appendLogIndependent(
+                org.mockito.ArgumentMatchers.eq(OPERATOR),
+                org.mockito.ArgumentMatchers.eq("EXPORT"),
+                org.mockito.ArgumentMatchers.eq("EXPORT_CSV"),
+                targetId.capture(),
+                org.mockito.ArgumentMatchers.anyString());
+        assertTrue(targetId.getValue().length() <= 64,
+                "审计 target_id 列宽 64，实际: " + targetId.getValue());
+        assertTrue(targetId.getValue().startsWith("exportReplenishmentRecords "));
+    }
 }

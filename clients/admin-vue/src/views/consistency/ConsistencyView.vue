@@ -97,7 +97,7 @@
           <el-table-column prop="tableName" label="表" width="140" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-ellipsis" :title="row.tableName || ''">{{
-                row.tableName || '暂无'
+                formatConsistencyTableName(row.tableName)
               }}</span>
             </template>
           </el-table-column>
@@ -130,7 +130,7 @@
             <template #default="{ row }">
               <!-- 勿用：横滚/右侧 sticky 操作列时会漂到操作列上 -->
               <span v-if="row.errorMessage" class="err-msg" :title="row.errorMessage">{{
-                row.errorMessage
+                formatConsistencyMessage(row.errorMessage)
               }}</span>
               <span v-else class="muted">暂无</span>
             </template>
@@ -176,7 +176,13 @@ import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
-import { dictOptions, displayLabel, formatConsistencyValue } from '@aicabinet/shared-dict';
+import {
+  dictOptions,
+  displayLabel,
+  formatConsistencyMessage,
+  formatConsistencyTableName,
+  formatConsistencyValue
+} from '@aicabinet/shared-dict';
 
 type Row = {
   id: number;
@@ -261,11 +267,11 @@ const csvOptions: CrudCsvOptions = {
     rows.map((r) => [
       typeLabel(r.checkType),
       r.checkKey,
-      r.tableName || '暂无',
+      formatConsistencyTableName(r.tableName),
       severityLabel(r),
       displayValue(r, 'expected'),
       displayValue(r, 'actual'),
-      r.errorMessage || '',
+      formatConsistencyMessage(r.errorMessage),
       statusLabel(r.status),
       formatDateTime(r.checkedAt)
     ])
@@ -342,7 +348,10 @@ function valueTitle(row: Row, role: 'expected' | 'actual') {
   const raw = role === 'expected' ? row.expectedValue : row.actualValue;
   const label = role === 'expected' ? valueHint(row) : actualHint(row);
   const display = displayValue(row, role);
-  const rawText = raw == null || String(raw).trim() === '' ? '暂无' : String(raw);
+  const rawText =
+    raw == null || String(raw).trim() === '' || String(raw).trim() === 'null'
+      ? '暂无'
+      : String(raw);
   if (display !== rawText) return `${label}：${display}（原始 ${rawText}）`;
   return `${label}：${display}`;
 }

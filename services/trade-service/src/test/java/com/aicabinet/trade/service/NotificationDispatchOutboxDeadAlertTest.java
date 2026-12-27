@@ -110,7 +110,7 @@ class NotificationDispatchOutboxDeadAlertTest {
 
         ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
         verify(taskService).finish(eq(TASK_KEY), eq("SUCCESS"), summary.capture(), anyLong());
-        assertTrue(summary.getValue().contains("DEAD 转运营待办 1 条"),
+        assertTrue(summary.getValue().contains("通知死信转运营待办 1 条"),
                 "摘要实际=" + summary.getValue());
     }
 
@@ -176,10 +176,10 @@ class NotificationDispatchOutboxDeadAlertTest {
         // 但仍继续处理其余行（行级隔离不变）。
         ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
         verify(taskService).finish(eq(TASK_KEY), eq("FAILED"), summary.capture(), anyLong());
-        assertTrue(summary.getValue().contains("DEAD 扫报失败 1 条"), "摘要实际=" + summary.getValue());
+        assertTrue(summary.getValue().contains("通知死信扫报失败 1 条"), "摘要实际=" + summary.getValue());
     }
 
-    /** V573 + R19-B：打标异常已报出的条数如实计入摘要，同时失败计数冒泡使任务记 FAILED。 */
+    /** V573 + R19-B ：打标异常已报出的条数如实计入摘要，同时失败计数冒泡使任务记 FAILED。 */
     @Test
     @DisplayName("打标失败 ⇒ 记已报条数且任务记 FAILED（下轮重报由 OPEN 卡去重）")
     void markAlertedFailure_reportsFailedAndKeepsReportedCount() {
@@ -195,8 +195,8 @@ class NotificationDispatchOutboxDeadAlertTest {
                 eq("notification-outbox:25"), anyString(), anyString());
         ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
         verify(taskService).finish(eq(TASK_KEY), eq("FAILED"), summary.capture(), anyLong());
-        assertTrue(summary.getValue().contains("DEAD 转运营待办 1 条"), "摘要实际=" + summary.getValue());
-        assertTrue(summary.getValue().contains("DEAD 扫报失败 1 条"), "摘要实际=" + summary.getValue());
+        assertTrue(summary.getValue().contains("通知死信转运营待办 1 条"), "摘要实际=" + summary.getValue());
+        assertTrue(summary.getValue().contains("通知死信扫报失败 1 条"), "摘要实际=" + summary.getValue());
     }
 
     /** R19-B：扫描查询本身失败记 FAILED 并如实保留已发送条数，但不向外抛异常（不中断调度器）。 */
@@ -215,7 +215,7 @@ class NotificationDispatchOutboxDeadAlertTest {
         ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
         verify(taskService).finish(eq(TASK_KEY), eq("FAILED"), summary.capture(), anyLong());
         assertTrue(summary.getValue().contains("3 条"), "已发送条数仍要如实上报：" + summary.getValue());
-        assertTrue(summary.getValue().contains("DEAD 扫报失败"), "摘要实际=" + summary.getValue());
+        assertTrue(summary.getValue().contains("通知死信扫报失败"), "摘要实际=" + summary.getValue());
     }
 
     /** 多副本并发：两轮扫描都会命中同一行，去重交给 OpsExceptionService 的 OPEN 卡（本类只钉调用次数）。 */

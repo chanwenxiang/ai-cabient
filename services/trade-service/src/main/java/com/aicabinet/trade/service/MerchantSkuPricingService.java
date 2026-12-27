@@ -607,8 +607,10 @@ public class MerchantSkuPricingService {
         return Integer.parseInt(token.trim());
     }
 
+    /** 整数分 → 元标签（整数拆分，禁止 {@code cents / 100.0} 浮点除法进展示）。 */
     private static String yuanLabel(int cents) {
-        return String.format(Locale.CHINA, "¥%.2f", cents / 100.0);
+        long abs = Math.abs((long) cents);
+        return (cents < 0 ? "-¥" : "¥") + (abs / 100) + "." + String.format("%02d", abs % 100);
     }
 
     /**

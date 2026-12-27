@@ -72,7 +72,7 @@
         </div>
         <div class="bs-panel" style="flex: 1">
           <div class="bs-panel-title">
-            <i class="bs-arrow" />品类销售构成（近 30 天）<i class="bs-title-line" />
+            <i class="bs-arrow" />{{ categoryPanelTitle }}<i class="bs-title-line" />
           </div>
           <div class="bs-panel-body bs-donut-layout">
             <EChart
@@ -82,7 +82,8 @@
               empty-text="暂无品类销售 · 订单产生后自动生成"
             />
             <ul v-if="categoryParts.some((p) => p.value > 0)" class="bs-legend">
-              <li v-for="p in categoryParts" :key="p.label">
+              <!-- key 带下标：真实品类可能就叫「其余品类」，与合并档同名时防 key 冲突 -->
+              <li v-for="(p, i) in categoryParts" :key="`${p.label}-${i}`">
                 <i :style="{ background: p.color }" />
                 <span class="bs-legend-name">{{ p.label }}</span>
                 <span class="bs-legend-pct">{{ p.pct }}</span>
@@ -248,11 +249,13 @@ import {
 } from '@/utils/amap';
 import {
   CHART_FONT_FAMILY,
+  DONUT_OTHER_COLOR,
   donutColor,
   donutOption,
   seriesOption,
   type EChartsOption
 } from '@/utils/echarts';
+import { buildCategoryParts, categoryTitle } from '@/utils/bigscreen-category';
 
 /** KPI 卡配置：竞品风格（圆底图标 + 大数字 + 副标）。 */
 const KPI_ICONS = { Monitor, Wallet, Tickets, TrendCharts, Connection, Warning } as const;
@@ -527,17 +530,14 @@ const trendOption = computed<EChartsOption | null>(() => {
   };
 });
 
-const categoryParts = computed(() => {
-  const rows = categoryRows.value.slice(0, 6).map((r, i) => ({
-    label: r.dimLabel,
-    value: r.revenueCents,
-    color: donutColor(i)
-  }));
-  const total = rows.reduce((s, r) => s + Math.max(r.value, 0), 0);
-  return rows
-    .filter((r) => r.value > 0)
-    .map((r) => ({ ...r, pct: total > 0 ? `${((r.value / total) * 100).toFixed(1)}%` : '0%' }));
-});
+// 占比分母为全部正营收品类，Top6 之外合并「其余品类」（口径见 bigscreen-category）
+const categoryParts = computed(() =>
+  buildCategoryParts(categoryRows.value).map((p, i) => ({
+    ...p,
+    color: p.isOther ? DONUT_OTHER_COLOR : donutColor(i)
+  }))
+);
+const categoryPanelTitle = computed(() => categoryTitle(categoryRows.value));
 
 const categoryOption = computed<EChartsOption | null>(() => {
   const parts = categoryParts.value;

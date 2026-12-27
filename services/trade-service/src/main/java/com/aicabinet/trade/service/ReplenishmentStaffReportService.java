@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.ReplenishmentStaffRowDto;
+import com.aicabinet.common.util.PhoneMask;
 import com.aicabinet.trade.domain.ReplenishmentTask;
 import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.ReplenishmentTaskMapper;
@@ -100,32 +101,44 @@ public class ReplenishmentStaffReportService {
         agg.totalTasks++;
         if ("COMPLETED".equalsIgnoreCase(task.getStatus())) {
             agg.completedTasks++;
-            if (task.getCompletedAt() != null) {
-                agg.durations.add(Duration.between(startTime(task), task.getCompletedAt()).toMinutes());
-            }
+            recordDuration(agg, task);
         }
     }
 
     private static void recordBoundaryCompleted(StaffAgg agg, ReplenishmentTask task) {
         agg.totalTasks++;
         agg.completedTasks++;
-        if (task.getCompletedAt() != null) {
-            agg.durations.add(Duration.between(startTime(task), task.getCompletedAt()).toMinutes());
+        recordDuration(agg, task);
+    }
+
+    /**
+     * 耗时样本（秒）：开始（签到优先、否则创建）与完成时刻齐全且完成不早于开始才计入。
+     * 原先用 toMinutes() 截断，1 分钟内完成的任务全记 0 分，平均耗时假 0；
+     * 开始时刻缺失（存量数据）也不得硬算/抛错，该任务不进样本，无样本时平均为 null 显暂无。
+     */
+    private static void recordDuration(StaffAgg agg, ReplenishmentTask task) {
+        Instant start = startTime(task);
+        Instant completed = task.getCompletedAt();
+        if (start == null || completed == null || completed.isBefore(start)) {
+            return;
         }
+        agg.durationSeconds.add(Duration.between(start, completed).getSeconds());
     }
 
     private ReplenishmentStaffRowDto toStaffRow(Long userId, StaffAgg agg, int window) {
         long open = Math.max(0, agg.totalTasks - agg.completedTasks);
         double completionRate = agg.totalTasks > 0 ? (double) agg.completedTasks / agg.totalTasks : 0.0;
-        Double avgMinutes = agg.durations.isEmpty()
+        // 无耗时样本（无完成任务/时刻不全）平均为 null，前端显暂无，不假报 0
+        Double avgMinutes = agg.durationSeconds.isEmpty()
                 ? null
-                : agg.durations.stream().mapToDouble(Long::doubleValue).average().orElse(0.0);
+                : agg.durationSeconds.stream().mapToDouble(Long::doubleValue).average().orElse(0.0) / 60.0;
         double avgDaily = agg.totalTasks / (double) window;
         UserInfo user = userInfoRepository.findById(userId).orElse(null);
         return new ReplenishmentStaffRowDto(
                 userId,
                 user != null ? user.getName() : null,
-                user != null ? user.getPhoneNumber() : null,
+                // 手机号一律脱敏下发（与异常中心同口径，超管也不明文；前端/CSV 再兜底脱敏）
+                user != null ? PhoneMask.mask(user.getPhoneNumber()) : null,
                 agg.totalTasks,
                 agg.completedTasks,
                 completionRate,
@@ -142,6 +155,6 @@ public class ReplenishmentStaffReportService {
     private static final class StaffAgg {
         long totalTasks;
         long completedTasks;
-        final List<Long> durations = new ArrayList<>();
+        final List<Long> durationSeconds = new ArrayList<>();
     }
 }

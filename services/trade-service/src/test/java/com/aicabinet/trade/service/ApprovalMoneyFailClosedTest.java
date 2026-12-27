@@ -182,4 +182,68 @@ class ApprovalMoneyFailClosedTest {
                 () -> service.start("CUSTOM_FLOW", "77", 31L, "自定义资金流"));
         verify(taskRepository, never()).save(any(ApprovalTask.class));
     }
+
+    /**
+     * 待办金额列：调账/月结调整登记的是绝对值，展示还原符号；存量未登记金额
+     * 从标题解析兜底（标题含金额、金额列为空的运营反馈）；非调整类不猜。
+     */
+    @Test
+    void displayAmountCents_signedAdjustAndLegacyTitleFallback() {
+        ApprovalInstance adjust = new ApprovalInstance();
+        adjust.setBizType("MERCHANT_WALLET_ADJUST");
+        adjust.setTitle("商户调账 测试商户 ¥-123.45");
+        adjust.setAmountCents(12345L);
+        assertEquals(-12345L, ApprovalWorkflowService.displayAmountCents(adjust));
+
+        adjust.setAmountCents(null);
+        assertEquals(-12345L, ApprovalWorkflowService.displayAmountCents(adjust));
+
+        ApprovalInstance settlement = new ApprovalInstance();
+        settlement.setBizType("SETTLEMENT_BILL_ADJUSTMENT");
+        settlement.setTitle("月结调整 SBA-1 商户=M1 调整=88.00元");
+        assertEquals(8800L, ApprovalWorkflowService.displayAmountCents(settlement));
+
+        ApprovalInstance withdraw = new ApprovalInstance();
+        withdraw.setBizType("MERCHANT_WITHDRAW");
+        withdraw.setTitle("商户提现 ¥100.00");
+        org.junit.jupiter.api.Assertions.assertNull(
+                ApprovalWorkflowService.displayAmountCents(withdraw));
+        withdraw.setAmountCents(10000L);
+        assertEquals(10000L, ApprovalWorkflowService.displayAmountCents(withdraw));
+    }
+
+    /**
+     * 商户名含「¥金额/调整=金额」字样时只能认标题尾部固定金额段：取首个匹配会把
+     * 名字里的金额当真金额，符号误判（正调账显负、扣减显正）。正负两向、
+     * 已登记绝对值与存量未登记（标题兜底）都要钉。
+     */
+    @Test
+    void displayAmountCents_merchantNameWithAmountLikeText_parsesTitleTailOnly() {
+        ApprovalInstance adjust = new ApprovalInstance();
+        adjust.setBizType("MERCHANT_WALLET_ADJUST");
+        // 名字里是负数样字样，真金额为正：不得显负
+        adjust.setTitle("商户调账 ¥-999特价 调整=-888商店 ¥12.34");
+        adjust.setAmountCents(1234L);
+        assertEquals(1234L, ApprovalWorkflowService.displayAmountCents(adjust));
+        adjust.setAmountCents(null);
+        assertEquals(1234L, ApprovalWorkflowService.displayAmountCents(adjust));
+
+        // 名字里是正数样字样，真金额为负（扣减）：不得显正
+        adjust.setTitle("商户调账 ¥999.99优选 调整=777商店 ¥-12.34");
+        adjust.setAmountCents(1234L);
+        assertEquals(-1234L, ApprovalWorkflowService.displayAmountCents(adjust));
+        adjust.setAmountCents(null);
+        assertEquals(-1234L, ApprovalWorkflowService.displayAmountCents(adjust));
+
+        // 月结同理：单号/商户段含金额样字样，只认尾部「调整=…元」
+        ApprovalInstance settlement = new ApprovalInstance();
+        settlement.setBizType("SETTLEMENT_BILL_ADJUSTMENT");
+        settlement.setTitle("月结调整 SBA-¥999 商户=M调整=777 调整=-88.00元");
+        settlement.setAmountCents(8800L);
+        assertEquals(-8800L, ApprovalWorkflowService.displayAmountCents(settlement));
+        settlement.setTitle("月结调整 SBA-¥-999 商户=M调整=-777 调整=88.00元");
+        assertEquals(8800L, ApprovalWorkflowService.displayAmountCents(settlement));
+        settlement.setAmountCents(null);
+        assertEquals(8800L, ApprovalWorkflowService.displayAmountCents(settlement));
+    }
 }

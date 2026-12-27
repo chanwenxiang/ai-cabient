@@ -85,7 +85,8 @@ class MerchantWithdrawAdjustHoldTest {
         verify(adjustHoldMapper).insert(argThat((MerchantWalletAdjustHold h) ->
                 "REQ-1".equals(h.getRequestNo()) && h.getAmountCents() == 150_000L
                         && MerchantWalletAdjustHold.STATUS_HELD.equals(h.getStatus())));
-        verify(approvalWorkflowService).startRequired(eq("MERCHANT_WALLET_ADJUST"), eq("REQ-1"), eq(9L), anyString());
+        verify(approvalWorkflowService).startRequired(eq("MERCHANT_WALLET_ADJUST"), eq("REQ-1"),
+                eq(9L), anyString(), eq(150_000L));
     }
 
     @Test
@@ -97,7 +98,8 @@ class MerchantWithdrawAdjustHoldTest {
 
         verify(merchantWalletService, never()).freezeForWithdraw(any(), anyLong(), any(), any(), any());
         verify(adjustHoldMapper, never()).insert(any());
-        verify(approvalWorkflowService).start(eq("MERCHANT_WALLET_ADJUST"), eq("REQ-2"), eq(9L), anyString());
+        verify(approvalWorkflowService).start(eq("MERCHANT_WALLET_ADJUST"), eq("REQ-2"),
+                eq(9L), anyString(), eq(100_000L));
     }
 
     private MerchantWalletAdjustHold held(long amountCents) {

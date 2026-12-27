@@ -49,11 +49,11 @@ public class NotificationDispatchOutboxScheduler {
             summary = sent == 0 ? "通知重试队列无待办" : "通知重试队列发送 " + sent + " 条";
             int[] deadOutcome = reportNewlyDead();
             if (deadOutcome[0] > 0) {
-                summary = summary + "；DEAD 转运营待办 " + deadOutcome[0] + " 条";
+                summary = summary + "；通知死信转运营待办 " + deadOutcome[0] + " 条";
             }
             // R19-B：DEAD 扫报失败此前只打日志、任务恒 SUCCESS——死信无人知晓正是本扫报要防的。
             if (deadOutcome[1] > 0) {
-                summary = summary + "；DEAD 扫报失败 " + deadOutcome[1] + " 条";
+                summary = summary + "；通知死信扫报失败 " + deadOutcome[1] + " 条";
                 failed = true;
             }
         } catch (Exception e) {
@@ -108,7 +108,7 @@ public class NotificationDispatchOutboxScheduler {
                         "HIGH",
                         new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, userId),
                         "notification-outbox:" + row.getId(),
-                        "通知重试达上限转 DEAD（用户未收到）",
+                        "通知发送失败（重试达上限，用户未收到）",
                         "outbox id=" + row.getId() + " 模板=" + template + " 业务=" + biz
                                 + " 重试=" + row.getRetryCount() + " 次"
                                 + "；最后错误=" + row.getLastError()

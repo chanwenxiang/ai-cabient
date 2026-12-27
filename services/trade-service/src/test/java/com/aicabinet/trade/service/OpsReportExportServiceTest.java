@@ -106,6 +106,12 @@ class OpsReportExportServiceTest {
                 OPERATOR, "2026-12-01", "2026-12-25", "CAB-1", "M-1"), StandardCharsets.UTF_8);
 
         assertTrue(csv.startsWith("\uFEFF商户ID,商户名称,补货时间"), "须带 BOM 供 Excel 识别中文");
+        // 同销售汇总的列位纪律：补货明细 20 列冻结，新列只能尾部追加（表头/行同钉）
+        String[] replenishmentLines = csv.split("\n");
+        assertEquals(20, replenishmentLines[0].substring(1).split(",", -1).length,
+                "补货明细表头须为 20 列");
+        assertEquals(20, replenishmentLines[1].split(",", -1).length,
+                "补货明细数据行列数须与表头一致");
         // 2026-12-20T02:30Z = Asia/Shanghai 10:30
         assertTrue(csv.contains("M-1,商户甲,2026-12-20 10:30:00,42,CAB-1,一号柜,,SKU-A,可乐,"
                 + "品牌甲,330ml,3.50,350,上架,6,B1,2026-12-01,2027-06-01,10001,张三"));
@@ -162,6 +168,27 @@ class OpsReportExportServiceTest {
         assertTrue(csv.startsWith("\uFEFF货柜编号,货柜名称,所属组织"));
         assertTrue(csv.contains("CAB-1,一号柜,华东区,M-1,商户甲,SKU-A,6900001,可乐,品牌甲,饮料,"
                 + "10,8,35.00,3500,3.50,350,31.50,3150"));
+        // 列位兼容钉死：口径说明是后加列，只能尾部追加。既有 20 列列位冻结
+        // （口径标识第 19 列、数据时点第 20 列），说明列第 21 列；插队平移会让
+        // 按列号对账的下游把说明读成数据时点。表头与数据行列数/列序一起钉。
+        String[] lines = csv.split("\n");
+        String[] headerCols = lines[0].substring(1).split(",", -1); // 去 BOM
+        assertEquals(21, headerCols.length, "销售汇总须为 21 列");
+        assertEquals(List.of("货柜编号", "货柜名称", "所属组织", "商户ID", "商户名称", "商品ID",
+                        "条码", "商品名称", "品牌", "分类", "销售数量", "订单数",
+                        "销售金额(元)", "销售金额(分)", "退款金额(元)", "退款金额(分)",
+                        "净销售金额(元)", "净销售金额(分)", "口径标识", "数据时点", "口径说明"),
+                List.of(headerCols), "表头列序冻结，新列只能尾部追加");
+        String[] rowCols = lines[1].split(",", -1);
+        assertEquals(21, rowCols.length, "数据行列数须与表头一致");
+        assertEquals("PAID_ONLY_MINUS_REFUND", rowCols[18], "口径标识保留机器码且列位不变");
+        assertTrue(rowCols[19].matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}"),
+                "数据时点列位不变（第 20 列），实际：" + rowCols[19]);
+        assertEquals("实付减退款（未实付不计入）", rowCols[20], "口径中文说明在尾列");
+        // 所属组织为空显「暂无」
+        assertEquals("暂无", OpsReportExportService.orgNameOrNone(null));
+        assertEquals("暂无", OpsReportExportService.orgNameOrNone("  "));
+        assertEquals("华东区", OpsReportExportService.orgNameOrNone("华东区"));
         verify(permissionService).requirePermission(OPERATOR, "ops:report:export");
         verify(permissionService).requirePermission(OPERATOR, "ops:sales-report:list");
         String sql = capturedSql.get();

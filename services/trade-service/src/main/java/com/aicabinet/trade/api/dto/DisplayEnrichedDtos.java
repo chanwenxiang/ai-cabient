@@ -40,9 +40,18 @@ public final class DisplayEnrichedDtos {
             String userName,
             String userPhone) {}
 
-    /** 运营订单：userName/userPhone + 设备/商户展示名兜底（快照为空时）。 */
+    /**
+     * 运营订单：userName/userPhone + 设备/商户展示名兜底（快照为空时）。
+     *
+     * <p>🔴 {@code base} 必须带 {@code @JsonView(Admin)}：运营订单端点标了
+     * {@code @JsonView(OrderViews.Admin)}，而 Spring Boot 默认关闭
+     * {@code MapperFeature.DEFAULT_VIEW_INCLUSION}——无视图注解的
+     * {@code @JsonUnwrapped} 属性会被整包裁掉，列表只剩下面四个展示字段，
+     * 前端订单号列显「无单号」、金额/状态/会话全空（ApiResponse/PageResult
+     * 标 Public 视图正是同一原因）。base 内各字段再按自身视图二次裁剪。
+     */
     public record OrderEnriched(
-            @JsonUnwrapped OrderReadModel base,
+            @JsonUnwrapped @JsonView(OrderViews.Admin.class) OrderReadModel base,
             @JsonView(OrderViews.Admin.class) String userName,
             @JsonView(OrderViews.Admin.class) String userPhone,
             @JsonView(OrderViews.Admin.class) String deviceDisplayName,

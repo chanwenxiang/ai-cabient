@@ -42,6 +42,7 @@ import com.aicabinet.trade.mapper.WarehouseBinMapper;
 import com.aicabinet.trade.mapper.WarehouseMapper;
 import com.aicabinet.trade.mapper.WarehouseOutboundLineMapper;
 import com.aicabinet.trade.mapper.WarehouseOutboundMapper;
+import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.time.Instant;
@@ -286,10 +287,17 @@ class DisplayEnrichmentContractTest {
         OrderReadModel order = new OrderReadModel("O1", "S1", 7L, "DEV-1", "M1", null, null,
                 500, 500, 0, 0, 0, 500, "PAID", "WECHAT", 1, "东鹏特饮", "SKU-1", null,
                 null, null, null, 0, false, null, Instant.now(), null, null, null, null, null);
-        ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
+        // 🔴 必须复刻 Spring Boot 运行时：Boot 默认关闭 DEFAULT_VIEW_INCLUSION，
+        // 裸 ObjectMapper 默认开启——旧写法下无视图注解的 @JsonUnwrapped base
+        // 也能平铺，掩盖了运营订单列表整包基础字段被裁（前端显「无单号」）。
+        ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule())
+                .disable(MapperFeature.DEFAULT_VIEW_INCLUSION);
         String json = mapper.writerWithView(OrderViews.Admin.class)
                 .writeValueAsString(display.enrichOrder(order));
         assertTrue(json.contains("\"orderId\":\"O1\""), json);
+        assertTrue(json.contains("\"sessionId\":\"S1\""), json);
+        assertTrue(json.contains("\"status\":\"PAID\""), json);
+        assertTrue(json.contains("\"totalAmountCents\":500"), json);
         assertTrue(json.contains("\"userName\":\"李四\""), json);
         assertTrue(json.contains("\"userPhone\":\"137****1111\""), json);
         assertFalse(json.contains("13700001111"), json);

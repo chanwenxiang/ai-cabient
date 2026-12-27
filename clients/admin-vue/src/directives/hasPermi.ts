@@ -8,6 +8,11 @@ import { adminDevWarn } from '@/utils/admin-dev-log';
  * Shows the element when the user has **any** listed permission (OR);
  * hides when none match. Re-evaluates when auth.permissions change.
  *
+ * 后端双码 AND 端点（如导出码 + 列表码）用 `.all` 修饰符：
+ * `v-hasPermi.all="['ops:report:export', 'ops:sales-report:list']"`
+ * 须**全部**命中才显示，与后端 `@RequiresPermissions(logical = AND)` 对齐；
+ * 普通写法是 OR，拿它挂双码会把只持一码的用户放进来点出 403。
+ *
  * 无权限时除 display:none 外，在**捕获阶段拦截 click**，避免自动化或脚本对隐藏节点 click
  * 仍弹出业务弹窗。空码 / 空数组 **fail-closed**（隐藏 + 拦 click，dev 下 warn 点名）：
  * 挂了本指令就表示「需要权限」，码为空只可能是漏填/动态绑定未就绪，放行等于无门禁。
@@ -61,10 +66,16 @@ function applyPermi(el: ElWithPermi, binding: DirectiveBinding<string | string[]
 
   el.__hasPermiDisplay ??= el.style.display;
 
+  const requireAll = Boolean(binding.modifiers?.all);
   const auth = useAuthStore();
   const sync = () => {
-    // 空码 fail-closed：codes 为空时 some() 恒 false，天然走隐藏 + 守卫分支
-    const ok = codes.some((code) => auth.hasPerm(code));
+    // 空码 fail-closed：OR 的 some() 恒 false，但 AND 的 every() 恒 true，
+    // 故两种模式都必须显式要求 codes 非空，否则 .all 空码会误放行
+    const ok =
+      codes.length > 0 &&
+      (requireAll
+        ? codes.every((code) => auth.hasPerm(code))
+        : codes.some((code) => auth.hasPerm(code)));
     el.style.display = ok ? el.__hasPermiDisplay || '' : 'none';
     el.style.pointerEvents = ok ? '' : 'none';
     el.setAttribute('aria-hidden', ok ? 'false' : 'true');

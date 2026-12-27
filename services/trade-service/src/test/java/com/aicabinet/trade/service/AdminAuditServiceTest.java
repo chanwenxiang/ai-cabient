@@ -39,6 +39,27 @@ class AdminAuditServiceTest {
         assertEquals("SKU-A", captor.getValue().getTargetId());
     }
 
+    /**
+     * 🔴 补货明细导出一直失败根因：ExportGuardAspect 以「方法名 + URI」作审计 target_id，
+     * 补货端点串长 73 > admin_audit_log.target_id VARCHAR(64)（V6），审计插入
+     * value too long 且导出守卫 fail-closed ⇒ 整单 500（销售汇总端点串长 57 未爆）。
+     * action/target_type/target_id 须与 detail 同口径按列宽截断保落库。
+     */
+    @Test
+    void appendLog_overlongActionTargetTypeTargetId_truncatedToColumnWidths() {
+        String endpoint = "exportReplenishmentRecords"
+                + " /api/v2/ops/admin/replenishment-records/export";
+        assertEquals(73, endpoint.length());
+        service.appendLog(1L, "A".repeat(80), "T".repeat(40), endpoint, "rows=1");
+
+        ArgumentCaptor<AdminAuditLog> captor = ArgumentCaptor.forClass(AdminAuditLog.class);
+        verify(repository).save(captor.capture());
+        assertEquals(64, captor.getValue().getAction().length());
+        assertEquals(32, captor.getValue().getTargetType().length());
+        assertEquals(64, captor.getValue().getTargetId().length());
+        assertEquals(endpoint.substring(0, 64), captor.getValue().getTargetId());
+    }
+
     @Test
     void appendLog_overlongDetail_isTruncatedTo512() {
         service.appendLog(1L, "X", "Y", "1", "a".repeat(600));

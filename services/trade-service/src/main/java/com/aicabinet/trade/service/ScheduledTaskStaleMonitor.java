@@ -296,7 +296,10 @@ if (stale.isEmpty()) {
             ScheduledTask row = rowsByKey.get(key);
             if (row == null) {
                 setSilence(key, -1);
-                stale.add(new StaleTask(key, key, Reason.MISSING_ROW, null, null, maxSilence, false));
+                // 标题/正文用注册表中文名，勿把英文 key 当任务名外露（key 仍在正文括号内）
+                String displayName = registry == null ? key
+                        : registry.get(key).map(ScheduledTaskRegistry.TaskDescriptor::name).orElse(key);
+                stale.add(new StaleTask(key, displayName, Reason.MISSING_ROW, null, null, maxSilence, false));
                 continue;
             }
             if (!Boolean.TRUE.equals(row.getEnabled())) {
@@ -307,7 +310,20 @@ if (stale.isEmpty()) {
             if (lastRunAt == null) {
                 setSilence(key, -1);
                 // 无执行记录：给一个阈值宽限期，让本次启动后的首次调度有机会发生。
-                if (Duration.between(serviceStart, now).compareTo(maxSilence) > 0) {
+                // 宽限起点还须含「刚种子/刚启用」：默认停用任务被运营启用时进程早已运行很久，
+                // 只看 serviceStart 会在首轮调度前恒报 NEVER_RUN（日任务可挂近一天）。
+                // updatedAt 仅在从未执行/跳过（lastResult 为空）时可信——finish/markSkipped
+                // 都会刷新它，拿它给已跑过的任务宽限会掩盖真停摆（让位跳过刷 updatedAt）。
+                // 配置编辑也不得续期：ScheduledTaskService 的改名/说明/备注不刷 updatedAt、
+                // 重复启用（状态未真变）不刷，它只在建行/启停真变时推进（见 ScheduledTask
+                // 字段注释），故此处可作「刚种子/刚启用」起点；种子迁移 ON CONFLICT DO
+                // NOTHING 不动既有行，配置订正迁移亦不得顺手 updated_at = NOW()。
+                Instant graceStart = serviceStart;
+                if ((row.getLastResult() == null || row.getLastResult().isBlank())
+                        && row.getUpdatedAt() != null && row.getUpdatedAt().isAfter(graceStart)) {
+                    graceStart = row.getUpdatedAt();
+                }
+                if (Duration.between(graceStart, now).compareTo(maxSilence) > 0) {
                     stale.add(new StaleTask(key, row.getTaskName(), Reason.NEVER_RUN, null, null,
                             maxSilence, false));
                 }
@@ -346,7 +362,7 @@ if (stale.isEmpty()) {
         log.warn("scheduled task stale detected count={} tasks={}", stale.size(), fingerprint);
         exceptionService.report(ALERT_TYPE, "CRITICAL",
                 new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
-                "定时任务未按时执行（" + stale.size() + " 个）", detailOf(stale));
+                titleOf(stale), detailOf(stale));
         Instant now = Instant.now();
         boolean newSet = !fingerprint.equals(lastAlertFingerprint);
         if (!newSet && Duration.between(lastAlertAt, now).compareTo(realertInterval) < 0) {
@@ -359,6 +375,16 @@ if (stale.isEmpty()) {
         alertDispatcher.send(ALERT_TYPE, "定时任务未按时执行",
                 detailOf(stale) + "\n判据：scheduled_task.last_run_at（不看调度台状态）",
                 Map.of("count", stale.size()));
+    }
+
+    /** 异常标题列任务名（只报个数时运营须点开详情才知哪两个停摆）；超 5 个截断，明细在正文。 */
+    static String titleOf(List<StaleTask> stale) {
+        String names = stale.stream().limit(5).map(StaleTask::taskName)
+                .collect(Collectors.joining("、"));
+        if (stale.size() > 5) {
+            names += " 等";
+        }
+        return "定时任务未按时执行（" + stale.size() + " 个）：" + names;
     }
 
     private static String detailOf(List<StaleTask> stale) {

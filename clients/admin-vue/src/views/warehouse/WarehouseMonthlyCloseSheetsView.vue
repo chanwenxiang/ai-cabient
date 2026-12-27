@@ -202,7 +202,14 @@
           >
             重算漂移核对
           </el-button>
-          <el-button size="small" data-testid="mcs-export-csv" @click="exportCsv"
+          <!-- 后端双码 AND：ops:warehouse:list + ops:warehouse:export
+               （OpsWarehouseController close-sheets export）；本页页码只有 list，
+               无 export 码者此前能看到按钮、点击必 403，故 .all 双码齐全才显示 -->
+          <el-button
+            v-hasPermi.all="['ops:warehouse:list', 'ops:warehouse:export']"
+            size="small"
+            data-testid="mcs-export-csv"
+            @click="exportCsv"
             >导出 XLSX（财务 18 列）</el-button
           >
         </div>

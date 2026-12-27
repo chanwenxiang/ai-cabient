@@ -12,10 +12,19 @@
           <el-button v-if="canBlacklist && tab === 'blacklist'" type="primary" @click="openAdd">
             加入黑名单
           </el-button>
-          <!-- 后端全量导出保留页头；部分选中时的前端 CSV 回退逻辑不变 -->
-          <el-button v-hasPermi="['ops:risk:export']" @click="onExport">{{
-            exportButtonLabel
-          }}</el-button>
+          <!-- 后端全量导出保留页头；部分选中时的前端 CSV 回退逻辑不变。
+               双 tab 后端双码不同：事件 AND risk:export+risk:list（页码 list 兜得住），
+               黑名单 AND risk:export+risk:blacklist（页码兜不住），
+               故按 tab 动态 .all，只挂导出码时无 blacklist 码者点黑名单导出必 403 -->
+          <el-button
+            v-hasPermi.all="
+              tab === 'blacklist'
+                ? ['ops:risk:export', 'ops:risk:blacklist']
+                : ['ops:risk:export', 'ops:risk:list']
+            "
+            @click="onExport"
+            >{{ exportButtonLabel }}</el-button
+          >
         </div>
       </div>
     </template>

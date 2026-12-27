@@ -107,6 +107,10 @@ class DataConsistencyServiceTest {
         assertTrue(sql.contains("REFUND"));
         assertTrue(sql.contains("net_paid") || sql.contains("-po.amount_cents"));
         assertTrue(sql.contains("REFUNDED"));
+        // 期望净额 = 订单头 − 已退：部分退款单净入账必然少一个退款额，
+        // 期望不扣已退会恒报假阳性（且本类型可点修复，误导多收退款判断）
+        assertTrue(sql.contains("total_amount_cents - COALESCE(o.refunded_cents, 0)"),
+                "期望净额须扣已退额，实际 SQL=" + sql);
     }
 
     @Test

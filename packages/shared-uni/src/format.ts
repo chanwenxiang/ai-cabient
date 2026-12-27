@@ -188,7 +188,13 @@ export function centsToYuanDigits(cents?: number | null, empty = '0.00'): string
 }
 
 /**
- * 元（表单输入）→ 分。经 toFixed(2) 再拆整/小位，避免 `0.29*100` 浮点误差。
+ * 元（表单输入）→ 分（整数）。按**十进制字符串**拆整/小位并四舍五入到分，
+ * 不做 `yuan * 100`、也不用 `toFixed(2)`：两者都先把十进制压进二进制浮点，
+ * `0.29*100=28.999…`、`2.675` 的二进制值略小于十进制故 `toFixed(2)` 给 `2.67`
+ * （覆盖价输 2.675 元会落 267 分而非 268 分）。字符串口径下第三位小数 ≥5 即进位
+ * （半分及以上进 1 分，负数按绝对值同理，即远离零的 HALF_UP）。
+ * number 入参先经 `String(n)` 取最短往返十进制（`String(2.675)==='2.675'`、
+ * 浮点残留 `2.99999999` 也在此边界归一为 300 分），再走同一条字符串路径。
  * @returns 非法输入或超出安全整数范围返回 null（B-24）
  */
 export function yuanToCents(yuan: unknown): number | null {
@@ -198,12 +204,26 @@ export function yuanToCents(yuan: unknown): number | null {
   if (typeof yuan === 'string' && /[eE]/.test(yuan)) return null;
   const n = Number(yuan);
   if (!Number.isFinite(n)) return null;
-  // 超过 Number 安全整数对应元时 toFixed/运算会丢精度
+  // 超过 Number 安全整数对应元时字符串拆分/乘 100 会丢精度
   const maxAbsYuan = Math.floor(Number.MAX_SAFE_INTEGER / 100);
   if (Math.abs(n) > maxAbsYuan) return null;
-  const sign = n < 0 ? -1 : 1;
-  const [whole, frac = '00'] = Math.abs(n).toFixed(2).split('.');
-  const cents = sign * (Number(whole) * 100 + Number(frac));
+  const text = (typeof yuan === 'string' ? yuan.trim() : String(n))
+    .replace(/^\+/, '')
+    .replace(/^(-?)\./, '$10.')
+    .replace(/\.$/, '.0');
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(text);
+  if (!match) {
+    // 非十进制文本（十六进制串等 Number() 能吞的形态）不猜口径，按非法处理
+    if (typeof yuan === 'string') return null;
+    // number 的 String() 出现科学计数法只剩极小值（<1e-6 元），四舍五入必为 0 分
+    return Math.abs(n) < 0.005 ? 0 : null;
+  }
+  const [, minus, whole, frac = ''] = match;
+  const centsAbs =
+    Number(whole) * 100 +
+    Number((frac + '00').slice(0, 2)) +
+    (frac.length > 2 && frac[2] >= '5' ? 1 : 0);
+  const cents = minus ? -centsAbs : centsAbs;
   if (!Number.isSafeInteger(cents)) return null;
   return cents;
 }

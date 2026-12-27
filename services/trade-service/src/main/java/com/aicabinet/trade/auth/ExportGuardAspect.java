@@ -159,7 +159,10 @@ public class ExportGuardAspect {
                 : joinPoint.getSignature().getName();
         String uri = request == null ? "" : request.getRequestURI();
         String endpoint = method + " " + uri;
-        return endpoint.length() > 128 ? endpoint.substring(0, 128) : endpoint;
+        // 审计 target_id 列宽 VARCHAR(64)（V6）：此前截到 128 仍超列宽，
+        // 补货明细导出端点串长 73 ⇒ 审计插入 value too long、fail-closed 整单 500
+        // （销售汇总端点串长 57 未爆）。AdminAuditService 亦按列宽截断兜底。
+        return endpoint.length() > 64 ? endpoint.substring(0, 64) : endpoint;
     }
 
     private static Long operatorId(HttpServletRequest request) {
