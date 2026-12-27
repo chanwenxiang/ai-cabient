@@ -25615,6 +25615,18 @@ export interface components {
             message?: string;
             data?: components["schemas"]["BalanceRefundRequestDto"][];
         };
+        /** @description 统一错误包体（ApiResponse 错误形态），由 GlobalExceptionHandler 产出；追踪号在 X-Trace-Id 响应头，不在包体内 */
+        ApiErrorResponse: {
+            /**
+             * Format: int32
+             * @description 成功为 0；错误时等于 HTTP 状态码。当前无独立业务错误码表，GlobalExceptionHandler 以 ApiResponse.error(状态码, 话术) 产出；X-Error-Mode: 200-json 兼容模式下业务驳回为 HTTP 200 + code=原状态码
+             */
+            code: number;
+            /** @description 用户可见话术（经 ApiMessages.sanitizeForClient 净化，内部诊断不外泄；5xx 为通用话术，可能附追踪号）。文案非稳定契约，客户端不得按文案分支 */
+            message: string;
+            /** @description 错误时为 null（统一包 ApiResponse 的 data 字段） */
+            data?: unknown;
+        };
         OrderReadModel_Admin: {
             orderId?: string;
             sessionId?: string;
@@ -25717,7 +25729,107 @@ export interface components {
             total?: number;
         };
     };
-    responses: never;
+    responses: {
+        /** @description 请求不合法：参数校验/绑定失败、请求体格式错误、缺少参数或请求头 */
+        ApiError400: {
+            headers: {
+                /** @description 请求追踪号，与服务端日志对照（GlobalExceptionHandler 在有追踪号时下发） */
+                "X-Trace-Id"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiErrorResponse"];
+            };
+        };
+        /** @description 未登录或令牌无效 */
+        ApiError401: {
+            headers: {
+                /** @description 请求追踪号，与服务端日志对照（GlobalExceptionHandler 在有追踪号时下发） */
+                "X-Trace-Id"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiErrorResponse"];
+            };
+        };
+        /** @description 无权限：角色/权限不足、CSRF 标记缺失或首登强制改密未完成 */
+        ApiError403: {
+            headers: {
+                /** @description 请求追踪号，与服务端日志对照（GlobalExceptionHandler 在有追踪号时下发） */
+                "X-Trace-Id"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiErrorResponse"];
+            };
+        };
+        /** @description 资源不存在 */
+        ApiError404: {
+            headers: {
+                /** @description 请求追踪号，与服务端日志对照（GlobalExceptionHandler 在有追踪号时下发） */
+                "X-Trace-Id"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiErrorResponse"];
+            };
+        };
+        /** @description 状态冲突：当前状态不允许此操作、数据唯一性/完整性冲突或乐观锁冲突，请刷新后重试 */
+        ApiError409: {
+            headers: {
+                /** @description 请求追踪号，与服务端日志对照（GlobalExceptionHandler 在有追踪号时下发） */
+                "X-Trace-Id"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiErrorResponse"];
+            };
+        };
+        /** @description 请求过于频繁（限流），请稍后重试 */
+        ApiError429: {
+            headers: {
+                /** @description 请求追踪号，与服务端日志对照（GlobalExceptionHandler 在有追踪号时下发） */
+                "X-Trace-Id"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiErrorResponse"];
+            };
+        };
+        /** @description 系统繁忙：服务端未预期错误，message 为通用话术（可能附追踪号），请凭 X-Trace-Id 定位日志 */
+        ApiError500: {
+            headers: {
+                /** @description 请求追踪号，与服务端日志对照（GlobalExceptionHandler 在有追踪号时下发） */
+                "X-Trace-Id"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiErrorResponse"];
+            };
+        };
+        /** @description 服务暂不可用或请求处理超时，请稍后重试 */
+        ApiError503: {
+            headers: {
+                /** @description 请求追踪号，与服务端日志对照（GlobalExceptionHandler 在有追踪号时下发） */
+                "X-Trace-Id"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiErrorResponse"];
+            };
+        };
+        /** @description 文件过大，请压缩后重试（仅 multipart 上传端点） */
+        ApiError413: {
+            headers: {
+                /** @description 请求追踪号，与服务端日志对照（GlobalExceptionHandler 在有追踪号时下发） */
+                "X-Trace-Id"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiErrorResponse"];
+            };
+        };
+    };
     parameters: never;
     requestBodies: never;
     headers: never;
@@ -25749,6 +25861,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSessionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     update: {
@@ -25775,6 +25895,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePromotionActivityDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     placements: {
@@ -25797,6 +25925,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPromotionPlacementDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     replacePlacements: {
@@ -25823,6 +25959,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPromotionPlacementDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     update_1: {
@@ -25851,6 +25995,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAnnouncement"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsertWarehouse: {
@@ -25877,6 +26029,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateStocktakeLine: {
@@ -25904,6 +26064,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStocktakeLineDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     bins: {
@@ -25926,6 +26094,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListWarehouseBinDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsertBin: {
@@ -25950,6 +26126,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseBinDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list: {
@@ -25970,6 +26154,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSystemConfigDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsert: {
@@ -25994,6 +26186,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSystemConfigDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsertSupplier: {
@@ -26020,6 +26220,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSupplierDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateSku: {
@@ -26046,6 +26254,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSkuCatalogDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_1: {
@@ -26068,6 +26284,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListJiangyiSkuJiangyiLink"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     bind: {
@@ -26094,6 +26318,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBindResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsertSiteContract: {
@@ -26120,6 +26352,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSiteContractDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_2: {
@@ -26142,6 +26382,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSiteRentSplitRuleDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     replace: {
@@ -26168,6 +26416,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSiteRentSplitRuleDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     update_2: {
@@ -26194,6 +26450,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSettlementPayeeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateMeta: {
@@ -26220,6 +26484,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseScheduledTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     delete: {
@@ -26242,6 +26514,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateRemark: {
@@ -26268,6 +26548,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseScheduledTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     setEnabled: {
@@ -26294,6 +26582,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseScheduledTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     riskRuntimeConfig: {
@@ -26314,6 +26610,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRiskRuntimeConfigDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateRiskRuntimeConfig: {
@@ -26338,6 +26642,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRiskRuntimeConfigDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     userRoles: {
@@ -26360,6 +26672,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsUserRolesDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     assignRoles: {
@@ -26386,6 +26706,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsUserRolesDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     userMerchants: {
@@ -26408,6 +26736,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsUserMerchantsDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     assignMerchants: {
@@ -26434,6 +26770,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsUserMerchantsDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     userDevices: {
@@ -26456,6 +26800,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsUserDeviceScopeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     assignDevices: {
@@ -26482,6 +26834,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsUserDeviceScopeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateRole: {
@@ -26508,6 +26868,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsRoleDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     rolePermissions: {
@@ -26530,6 +26898,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsRolePermissionsDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     assignRolePermissions: {
@@ -26556,6 +26932,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsRolePermissionsDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updatePermission: {
@@ -26582,6 +26966,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsPermissionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deletePermission: {
@@ -26604,6 +26996,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateOperator: {
@@ -26630,6 +27030,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsOperatorDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disableOperator: {
@@ -26652,6 +27060,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     myProfile: {
@@ -26672,6 +27088,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsMeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateMyProfile: {
@@ -26696,6 +27120,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsMeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     changeMyPassword: {
@@ -26720,6 +27152,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updatePhoneVerify: {
@@ -26746,6 +27186,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePhoneVerifyLogDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deletePhoneVerify: {
@@ -26768,6 +27216,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsertOrgNode: {
@@ -26792,6 +27248,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOrgNodeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     assignOrgDevices: {
@@ -26818,6 +27282,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOrgNodeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     getOpsConfig: {
@@ -26840,6 +27312,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantOpsConfigDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     saveOpsConfig: {
@@ -26866,6 +27346,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantOpsConfigDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateRoleTemplate: {
@@ -26892,6 +27380,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantRoleTemplateDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteRoleTemplate: {
@@ -26914,6 +27410,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     update_3: {
@@ -26940,6 +27444,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantPaymentOnboardingDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     config: {
@@ -26962,6 +27474,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMachinePositionConfig"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     saveConfig: {
@@ -26988,6 +27508,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     update_4: {
@@ -27014,6 +27542,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     members: {
@@ -27036,6 +27572,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListLineRouteMember"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsertMember: {
@@ -27062,6 +27606,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     update_5: {
@@ -27088,6 +27640,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLinePromoTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     inventory: {
@@ -27111,6 +27671,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDeviceInventoryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsertInventory: {
@@ -27135,6 +27703,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceInventoryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     redeemItems: {
@@ -27155,6 +27731,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPointsRedeemItemDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsertRedeemItem: {
@@ -27179,6 +27763,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePointsRedeemItemDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateNotification: {
@@ -27205,6 +27797,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseNotificationDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteNotification: {
@@ -27227,6 +27827,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     memberLevels: {
@@ -27247,6 +27855,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMemberLevelRuleDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateMemberLevel: {
@@ -27271,6 +27887,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMemberLevelRuleDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createMemberLevel: {
@@ -27295,6 +27919,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMemberLevelRuleDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateItem: {
@@ -27322,6 +27954,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDictDataDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     tempPlan: {
@@ -27344,6 +27984,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceTempPlanDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsertTempPlan: {
@@ -27370,6 +28018,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceTempPlanDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsertDeviceSkuInventory: {
@@ -27396,6 +28052,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceInventoryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateDeviceSkuPrice: {
@@ -27423,6 +28087,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceSkuPricingRowDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     getPolicy: {
@@ -27445,6 +28117,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDevicePolicyDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updatePolicy: {
@@ -27471,6 +28151,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDevicePolicyDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     setSound: {
@@ -27497,6 +28185,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateIndustrialControlModel: {
@@ -27523,6 +28219,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsertMapping: {
@@ -27550,6 +28254,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiClassMappingDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     update_6: {
@@ -27576,6 +28288,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsDepartmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     members_1: {
@@ -27598,6 +28318,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsDepartmentMembersDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     assignMembers: {
@@ -27624,6 +28352,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsDepartmentMembersDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateRow: {
@@ -27653,6 +28389,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteRow: {
@@ -27676,6 +28420,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateDefinition: {
@@ -27702,6 +28454,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseApprovalDefinitionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteDefinition: {
@@ -27724,6 +28484,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adCampaign: {
@@ -27746,6 +28514,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdCampaignDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateAdCampaign: {
@@ -27772,6 +28548,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdCampaignDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteAdCampaign: {
@@ -27794,6 +28578,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateAdAsset: {
@@ -27820,6 +28612,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMediaAssetDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteAdAsset: {
@@ -27842,6 +28642,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateLine: {
@@ -27869,6 +28677,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStocktakeLineDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     getTaxProfile: {
@@ -27891,6 +28707,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantTaxProfileDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     saveTaxProfile: {
@@ -27915,6 +28739,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantTaxProfileDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     savePrepOrderItems: {
@@ -27941,6 +28773,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantPrepOrderDetailDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     getMyOpsConfig: {
@@ -27963,6 +28803,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantOpsConfigDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     saveMyOpsConfig: {
@@ -27989,6 +28837,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantOpsConfigDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     prefs: {
@@ -28009,6 +28865,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListNotifyPrefDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updatePref: {
@@ -28035,6 +28899,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseNotifyPrefDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateDefinition_1: {
@@ -28061,6 +28933,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCouponDefinitionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     setDefinitionStatus: {
@@ -28085,6 +28965,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCouponDefinitionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateNickname: {
@@ -28111,6 +28999,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     edgeResults: {
@@ -28135,6 +29031,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVisionResultIngestResponseDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     anomalyEvents: {
@@ -28159,6 +29063,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListOpsExceptionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     openDoorFailed: {
@@ -28185,6 +29097,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     liveCart: {
@@ -28211,6 +29131,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLiveCartDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     lateAck: {
@@ -28237,6 +29165,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     gravityDeltas: {
@@ -28261,6 +29197,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSessionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     doorEvent: {
@@ -28285,6 +29229,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSessionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     edgeAlert: {
@@ -28309,6 +29261,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     recognizeTimeout: {
@@ -28335,6 +29295,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBoolean"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     restockDoorOpened: {
@@ -28358,6 +29326,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBoolean"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     restockDoorClosed: {
@@ -28380,6 +29356,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBoolean"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     recognitionReport: {
@@ -28404,6 +29388,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLong"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     orderVideoReport: {
@@ -28428,6 +29420,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBoolean"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     retire: {
@@ -28450,6 +29450,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiDevice"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     register: {
@@ -28474,6 +29482,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiDevice"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     bindDomain: {
@@ -28498,6 +29514,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiDevice"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     modelPushTimeout: {
@@ -28524,6 +29548,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     wsOnline: {
@@ -28546,6 +29578,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     wsOffline: {
@@ -28568,6 +29608,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     saveTopology: {
@@ -28594,6 +29642,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     tokenRevoke: {
@@ -28616,6 +29672,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     tokenIssued: {
@@ -28638,6 +29702,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     signal: {
@@ -28664,6 +29736,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     modelConfirmed: {
@@ -28690,6 +29770,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     modelConfirmedByTxt: {
@@ -28716,6 +29804,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     doorState: {
@@ -28742,6 +29838,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceFaultOrder: {
@@ -28766,6 +29870,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     mappings: {
@@ -28788,6 +29900,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListJiangyiClassMapping"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsertMapping_1: {
@@ -28812,6 +29932,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiClassMapping"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     setMappingStatus: {
@@ -28839,6 +29967,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     recoveryHandshake: {
@@ -28865,6 +30001,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseHandshakeResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reportOtaProgress: {
@@ -28891,6 +30035,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOtaUpgradeProgressDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     heartbeat: {
@@ -28917,6 +30069,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adPlay: {
@@ -28943,6 +30103,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     enqueue: {
@@ -28967,6 +30135,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     ensure: {
@@ -28987,6 +30163,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDemoContext"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     verify: {
@@ -29012,6 +30196,14 @@ export interface operations {
                     "text/plain": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     callback: {
@@ -29040,6 +30232,14 @@ export interface operations {
                     "text/plain": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create: {
@@ -29064,6 +30264,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSessionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     demoClose: {
@@ -29086,6 +30294,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSessionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancel: {
@@ -29108,6 +30324,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSessionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     bridgeConfirm: {
@@ -29130,6 +30354,14 @@ export interface operations {
                     "*/*": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     transferNotify: {
@@ -29158,6 +30390,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     requestAuthorization: {
@@ -29182,6 +30422,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWechatPayoutAuthResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     authorizationNotify: {
@@ -29210,6 +30458,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     refundNotify: {
@@ -29238,6 +30494,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     notify: {
@@ -29266,6 +30530,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancelRecharge: {
@@ -29288,6 +30560,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRechargeOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     rechargePrepay: {
@@ -29312,6 +30592,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRechargePrepayResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     notify_1: {
@@ -29340,6 +30628,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     notify_2: {
@@ -29366,6 +30662,14 @@ export interface operations {
                     "*/*": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     refund: {
@@ -29392,6 +30696,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOrderRefundResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     estimateRefund: {
@@ -29418,6 +30730,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRefundEstimateDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     payPending: {
@@ -29444,6 +30764,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOrderReadModel_Consumer"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     applyInvoice: {
@@ -29470,6 +30798,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInvoiceRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     openDoorForRestock: {
@@ -29494,6 +30830,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSessionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listAll: {
@@ -29519,6 +30863,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultPromotionActivityDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_1: {
@@ -29543,6 +30895,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePromotionActivityDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     stop: {
@@ -29565,6 +30925,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePromotionActivityDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     launch: {
@@ -29587,6 +30955,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePromotionActivityDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reply: {
@@ -29613,6 +30989,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFeedbackEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     resolve: {
@@ -29639,6 +31023,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseResolveDisputeResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reopen: {
@@ -29665,6 +31057,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDisputeEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     close: {
@@ -29691,6 +31091,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDisputeEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     claim: {
@@ -29713,6 +31121,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDisputeEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     batchClose: {
@@ -29737,6 +31153,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListBatchItemResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     batchClaim: {
@@ -29761,6 +31185,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListBatchItemResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_3: {
@@ -29787,6 +31219,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultAnnouncement"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_2: {
@@ -29813,6 +31253,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAnnouncement"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     restore: {
@@ -29835,6 +31283,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAnnouncement"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     publish: {
@@ -29857,6 +31313,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAnnouncement"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     delete_1: {
@@ -29879,6 +31343,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAnnouncement"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     archive: {
@@ -29901,6 +31373,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAnnouncement"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_4: {
@@ -29925,6 +31405,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultWarehouseTransferEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_3: {
@@ -29949,6 +31437,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseTransferEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     ship: {
@@ -29971,6 +31467,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseTransferEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     receive: {
@@ -29997,6 +31501,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseTransferEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancel_1: {
@@ -30019,6 +31531,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseTransferEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     stocktakes: {
@@ -30044,6 +31564,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultStocktakeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createStocktake: {
@@ -30068,6 +31596,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStocktakeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     completeStocktake: {
@@ -30090,6 +31626,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStocktakeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     completeAndAdjustStocktake: {
@@ -30112,6 +31656,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStocktakeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancelStocktake: {
@@ -30134,6 +31686,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStocktakeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adjustStocktake: {
@@ -30160,6 +31720,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStocktakeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     shipOutbound: {
@@ -30182,6 +31750,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseOutboundEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     pickOutbound: {
@@ -30204,6 +31780,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseOutboundEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancelUnreceivedOutbound: {
@@ -30226,6 +31810,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseOutboundEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cleanupStaleOutbounds: {
@@ -30246,6 +31838,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseStaleCleanupResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     warehouseInbound: {
@@ -30270,6 +31870,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseInboundApprovalDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reviewWarehouseInboundAdjustment: {
@@ -30296,6 +31904,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseInboundApprovalDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     voidCloseSheet: {
@@ -30324,6 +31940,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseCloseSheetDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disposeCloseLine: {
@@ -30351,6 +31975,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseCloseSheetDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     approveCloseSheet: {
@@ -30373,6 +32005,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseCloseSheetDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     generateCloseSheet: {
@@ -30397,6 +32037,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseCloseSheetDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     binMove: {
@@ -30421,6 +32069,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     binInbound: {
@@ -30445,6 +32101,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseInboundApprovalDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     verifyUser: {
@@ -30471,6 +32135,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdminUserDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adjustBalance: {
@@ -30497,6 +32169,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdminUserDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     rollback: {
@@ -30523,6 +32203,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSystemConfigDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     preview: {
@@ -30547,6 +32235,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     withdrawChangeRequest: {
@@ -30569,6 +32265,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseChangeRequestView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     rejectChangeRequest: {
@@ -30595,6 +32299,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseChangeRequestView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     breakGlassChangeRequest: {
@@ -30621,6 +32333,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseChangeRequestView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     approveChangeRequest: {
@@ -30647,6 +32367,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseChangeRequestView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     uploadBrandLogo: {
@@ -30674,6 +32402,15 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFileAttachmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            413: components["responses"]["ApiError413"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     testAlertChannels: {
@@ -30694,6 +32431,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListChannelProbe"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     payPayable: {
@@ -30720,6 +32465,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSupplierPayableDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     payout: {
@@ -30748,6 +32501,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBoolean"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     skus: {
@@ -30777,6 +32538,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultSkuCatalogDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createSku: {
@@ -30801,6 +32570,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSkuCatalogDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     recallSku: {
@@ -30829,6 +32606,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     shelfBatch: {
@@ -30855,6 +32640,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBatchShelfJob"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateMainImage: {
@@ -30878,6 +32671,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiSkuJiangyiLink"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     pullTextName: {
@@ -30900,6 +32701,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_4: {
@@ -30926,6 +32735,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBindResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     uploadSkuImage: {
@@ -30953,6 +32770,15 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFileAttachmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            413: components["responses"]["ApiError413"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     voidBill: {
@@ -30975,6 +32801,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSiteRentBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     markPaid: {
@@ -31001,6 +32835,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSiteRentBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     generateAll: {
@@ -31025,6 +32867,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSiteRentBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     generateOne: {
@@ -31051,6 +32901,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSiteRentBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_5: {
@@ -31078,6 +32936,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSettlementPayeeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_5: {
@@ -31102,6 +32968,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSettlementPayeeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createAccount: {
@@ -31128,6 +33002,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSettlementPayeeAccountDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disableAccount: {
@@ -31151,6 +33033,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     setDefault: {
@@ -31174,6 +33064,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSettlementPayeeAccountDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     summary: {
@@ -31196,6 +33094,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSettlementBillAdjustmentSummary"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_6: {
@@ -31222,6 +33128,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSettlementBillAdjustmentItem"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     review: {
@@ -31249,6 +33163,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSettlementBillAdjustmentItem"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancel_2: {
@@ -31278,6 +33200,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSettlementBillAdjustmentItem"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancelSession: {
@@ -31300,6 +33230,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSessionEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_6: {
@@ -31320,6 +33258,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListScheduledTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_7: {
@@ -31344,6 +33290,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseScheduledTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     run: {
@@ -31366,6 +33320,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseScheduledTaskRunResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disposeRiskEvent: {
@@ -31392,6 +33354,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRiskEventDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     blacklist: {
@@ -31412,6 +33382,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListUserBlacklistDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     addBlacklist: {
@@ -31436,6 +33414,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reassignTask: {
@@ -31462,6 +33448,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseReplenishmentTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancelEmptyTask: {
@@ -31484,6 +33478,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseReplenishmentTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancelNoOutboundTasks: {
@@ -31508,6 +33510,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCancelReplenishmentTasksResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createTaskFromSuggestion: {
@@ -31532,6 +33542,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseReplenishmentRouteDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancelEmptyRoute: {
@@ -31554,6 +33572,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseReplenishmentRouteDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     planRoute: {
@@ -31578,6 +33604,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseReplenishmentRouteDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_7: {
@@ -31605,6 +33639,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultRepairTicketDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_8: {
@@ -31631,6 +33673,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRepairTicketDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     transition: {
@@ -31659,6 +33709,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRepairTicketDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     batchAssign: {
@@ -31685,6 +33743,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     runReconciliation: {
@@ -31708,6 +33774,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePaymentReconciliationDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     runAllReconciliation: {
@@ -31730,6 +33804,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListReconRunAllItem"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     refundRecharge: {
@@ -31756,6 +33838,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseUserEnrichedRechargeOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     roles: {
@@ -31776,6 +33866,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListOpsRoleDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createRole: {
@@ -31800,6 +33898,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsRoleDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     permissions: {
@@ -31822,6 +33928,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListOpsPermissionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createPermission: {
@@ -31846,6 +33960,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsPermissionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     operators: {
@@ -31870,6 +33992,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultOpsOperatorDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createOperator: {
@@ -31894,6 +34024,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCreateOperatorResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     resetOperatorPassword: {
@@ -31916,6 +34054,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCreateOperatorResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     resendTempPassword: {
@@ -31938,6 +34084,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCreateOperatorResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disableTwoFactor: {
@@ -31962,6 +34116,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     confirmTwoFactor: {
@@ -31986,6 +34148,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     sendPhoneChangeSmsCode: {
@@ -32008,6 +34178,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     uploadMyAvatar: {
@@ -32035,6 +34213,15 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFileAttachmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            413: components["responses"]["ApiError413"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     purchaseReturns: {
@@ -32060,6 +34247,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultPurchaseReturnDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createPurchaseReturn: {
@@ -32084,6 +34279,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePurchaseReturnDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     voidPurchaseReturn: {
@@ -32112,6 +34315,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePurchaseReturnDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     purchaseOrders: {
@@ -32139,6 +34350,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultPurchaseOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createPurchaseOrder: {
@@ -32163,6 +34382,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePurchaseOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reviewPurchaseOrder: {
@@ -32191,6 +34418,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePurchaseOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     receivePurchaseOrder: {
@@ -32217,6 +34452,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePurchaseOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancelPurchaseOrder: {
@@ -32245,6 +34488,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePurchaseOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     accounts: {
@@ -32265,6 +34516,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPlatformFundAccount"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_9: {
@@ -32291,6 +34550,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePlatformFundAccount"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     sweep: {
@@ -32319,6 +34586,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePlatformFundAccount"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     recharge: {
@@ -32347,6 +34622,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePlatformFundAccount"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     enable: {
@@ -32369,6 +34652,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePlatformFundAccount"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disable: {
@@ -32397,6 +34688,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePlatformFundAccount"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adjust: {
@@ -32425,6 +34724,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePlatformFundAccount"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     phoneVerifyLogs: {
@@ -32450,6 +34757,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultPhoneVerifyLogDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createPhoneVerify: {
@@ -32474,6 +34789,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePhoneVerifyLogDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_8: {
@@ -32497,6 +34820,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPayoutAccountDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_10: {
@@ -32521,6 +34852,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePayoutAccountDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disable_1: {
@@ -32547,6 +34886,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     setDefault_1: {
@@ -32573,6 +34920,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listOta: {
@@ -32593,6 +34948,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListOtaReleaseDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     publishOta: {
@@ -32617,6 +34980,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOtaReleaseDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     unpublishOta: {
@@ -32639,6 +35010,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOtaReleaseDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     toggleOrgNode: {
@@ -32663,6 +35042,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOrgNodeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     remindUnpaidOrder: {
@@ -32685,6 +35072,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseUnpaidOrderActionResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     refundOrder: {
@@ -32711,6 +35106,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOrderRefundResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     collectUnpaidOrder: {
@@ -32733,6 +35136,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOrderEnriched_Admin"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancelUnpaidOrder: {
@@ -32759,6 +35170,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseUnpaidOrderActionResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_9: {
@@ -32783,6 +35202,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultMerchantDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsert_1: {
@@ -32807,6 +35234,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     submitWeChatProfitSharing: {
@@ -32833,6 +35268,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRevenueSplitDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     refreshWeChatProfitSharing: {
@@ -32855,6 +35298,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRevenueSplitDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     confirmLedgerOnly: {
@@ -32881,6 +35332,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRevenueSplitDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     uploadBusinessLicense: {
@@ -32908,6 +35367,15 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFileAttachmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            413: components["responses"]["ApiError413"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     review_1: {
@@ -32934,6 +35402,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantWithdrawRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     payout_1: {
@@ -32956,6 +35432,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantWithdrawRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancel_3: {
@@ -32982,6 +35466,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantWithdrawRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reviewWalletAdjustment: {
@@ -33008,6 +35500,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     withdraw: {
@@ -33034,6 +35534,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantWithdrawRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     writeOffArrears: {
@@ -33060,6 +35568,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWriteOffResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adjust_1: {
@@ -33086,6 +35602,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantWalletAccountDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     voidBill_1: {
@@ -33114,6 +35638,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantSettlementBill"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     confirm: {
@@ -33138,6 +35670,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantSettlementBill"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     roleTemplates: {
@@ -33158,6 +35698,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantRoleTemplateDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createRoleTemplate: {
@@ -33182,6 +35730,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantRoleTemplateDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_10: {
@@ -33206,6 +35762,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantPaymentOnboardingDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_11: {
@@ -33230,6 +35794,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantPaymentOnboardingDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     review_2: {
@@ -33258,6 +35830,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantPaymentOnboardingDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reviewQualification: {
@@ -33286,6 +35866,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseGovernanceView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     settle: {
@@ -33308,6 +35896,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseGovernanceView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     observe: {
@@ -33330,6 +35926,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseGovernanceView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     freeze: {
@@ -33352,6 +35956,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseGovernanceView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disableTeam: {
@@ -33374,6 +35986,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseGovernanceView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     voidLedger: {
@@ -33402,6 +36022,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantFeeLedger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     settle_1: {
@@ -33426,6 +36054,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantFeeLedger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     rerunDailyFees: {
@@ -33449,6 +36085,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     voidBill_2: {
@@ -33473,6 +36117,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     settle_2: {
@@ -33499,6 +36151,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     generate: {
@@ -33521,6 +36181,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     review_3: {
@@ -33547,6 +36215,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineWithdrawRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     payout_2: {
@@ -33569,6 +36245,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineWithdrawRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancel_4: {
@@ -33595,6 +36279,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineWithdrawRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_11: {
@@ -33615,6 +36307,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListLineRoute"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_12: {
@@ -33639,6 +36339,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineRoute"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     archive_1: {
@@ -33661,6 +36369,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_12: {
@@ -33686,6 +36402,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultLinePromoTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_13: {
@@ -33710,6 +36434,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLinePromoTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_13: {
@@ -33735,6 +36467,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultLineManagerDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_14: {
@@ -33761,6 +36501,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineManagerDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     withdraw_1: {
@@ -33789,6 +36537,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineWithdrawRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     identityVerify: {
@@ -33817,6 +36573,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineManagerDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     bindDevice: {
@@ -33845,6 +36609,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineManagerDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adjust_2: {
@@ -33873,6 +36645,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineManagerDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     setTenantDomain: {
@@ -33897,6 +36677,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseTenantDomainView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     submitPhoneCapture: {
@@ -33925,6 +36713,15 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiSkuJiangyiLink"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            413: components["responses"]["ApiError413"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     refreshProductStates: {
@@ -33949,6 +36746,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createProduct: {
@@ -33973,6 +36778,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiSkuJiangyiLink"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     pullOrderVideo: {
@@ -33997,6 +36810,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reject: {
@@ -34025,6 +36846,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseUserEnrichedInvoiceRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     redFlush: {
@@ -34047,6 +36876,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseUserEnrichedInvoiceRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     issue: {
@@ -34069,6 +36906,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseUserEnrichedInvoiceRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deliver: {
@@ -34091,6 +36936,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseUserEnrichedInvoiceRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     writeOff: {
@@ -34115,6 +36968,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWriteOffDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     stocktakeAdjust: {
@@ -34139,6 +37000,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceInventoryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     withdrawInventoryAdjustment: {
@@ -34161,6 +37030,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListInventoryAdjustmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     verifyGainExpiry: {
@@ -34187,6 +37064,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListInventoryAdjustmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reviewInventoryAdjustment: {
@@ -34213,6 +37098,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListInventoryAdjustmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     userRecall: {
@@ -34239,6 +37132,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseUserRecallResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     decideSku: {
@@ -34267,6 +37168,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSkuDelistReviewDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     runSkuReview: {
@@ -34289,6 +37198,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSkuDelistReviewDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     setRedeemItemStatus: {
@@ -34317,6 +37234,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePointsRedeemItemDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     sendNotification: {
@@ -34341,6 +37266,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseNotificationDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     batchDeleteNotifications: {
@@ -34367,6 +37300,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     setMemberLevelStatus: {
@@ -34395,6 +37336,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMemberLevelRuleDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     solidifyMargin: {
@@ -34417,6 +37366,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFinanceMarginLockDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     bindMapping: {
@@ -34443,6 +37400,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExternalProductDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     unbindMapping: {
@@ -34465,6 +37430,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExternalProductDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     preview_1: {
@@ -34496,6 +37469,15 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExternalImportBatchDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            413: components["responses"]["ApiError413"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     commit: {
@@ -34522,6 +37504,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExternalImportBatchDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createFromExpiry: {
@@ -34548,6 +37538,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseReplenishmentRouteDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     ensureExpiryAlert: {
@@ -34574,6 +37572,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePullOffEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     batchCreateFromExpiry: {
@@ -34598,6 +37604,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListBatchExpiryItemResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     unarchive: {
@@ -34620,6 +37634,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     transfer: {
@@ -34646,6 +37668,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     retry: {
@@ -34672,6 +37702,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     resolve_1: {
@@ -34698,6 +37736,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     resolveWithRepair: {
@@ -34724,6 +37770,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     note: {
@@ -34750,6 +37804,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     manualResolve: {
@@ -34776,6 +37838,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     claim_1: {
@@ -34798,6 +37868,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancelSession_1: {
@@ -34824,6 +37902,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     archive_2: {
@@ -34846,6 +37932,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExceptionEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     batchClaim_1: {
@@ -34870,6 +37964,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListBatchItemResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     batchArchive: {
@@ -34894,6 +37996,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListBatchItemResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reply_1: {
@@ -34920,6 +38030,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseReplyView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     relatedExceptionCard: {
@@ -34942,6 +38060,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     rejectMoney: {
@@ -34968,6 +38094,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCsMoneyAction"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     approveMoney: {
@@ -34994,6 +38128,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCsMoneyAction"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listItems: {
@@ -35016,6 +38158,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDictDataDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createItem: {
@@ -35042,6 +38192,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDictDataDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     upsertType: {
@@ -35066,6 +38224,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDictTypeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     triggerSonarScan: {
@@ -35086,6 +38252,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDevOpsSonarScanDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     devices: {
@@ -35115,6 +38289,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultAdminDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createDevice: {
@@ -35139,6 +38321,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdminDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     applyTempPlan: {
@@ -35161,6 +38351,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceTempPlanDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     status: {
@@ -35183,6 +38381,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     issue_1: {
@@ -35211,6 +38417,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     revoke: {
@@ -35235,6 +38449,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     resetHardwareBinding: {
@@ -35257,6 +38479,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdminDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     regenerateDeviceId: {
@@ -35279,6 +38509,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdminDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     resetDevicePricing: {
@@ -35301,6 +38539,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     status_1: {
@@ -35323,6 +38569,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     issue_2: {
@@ -35351,6 +38605,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     revoke_1: {
@@ -35375,6 +38637,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceLifecycle: {
@@ -35401,6 +38671,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdminDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateSn: {
@@ -35427,6 +38705,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     retire_1: {
@@ -35449,6 +38735,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     restockSubmit: {
@@ -35475,6 +38769,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSubmitResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     register_1: {
@@ -35501,6 +38803,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reboot: {
@@ -35525,6 +38835,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     modelSync: {
@@ -35551,6 +38869,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     modelSyncExplicit: {
@@ -35577,6 +38903,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     modelPush: {
@@ -35603,6 +38937,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLong"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     modelPushExplicit: {
@@ -35629,6 +38971,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLong"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     mappingRebuildPlan: {
@@ -35656,6 +39006,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRebuildPlan"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     mappingRebuildApply: {
@@ -35682,6 +39040,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseApplyResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     doorState_1: {
@@ -35704,6 +39070,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDoorStateView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     requestDoorState: {
@@ -35726,6 +39100,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     requestDeviceInfo: {
@@ -35748,6 +39130,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deactivate: {
@@ -35770,6 +39160,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     confirmActivate: {
@@ -35796,6 +39194,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     closeDoor: {
@@ -35820,6 +39226,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     setMappingStatus_1: {
@@ -35847,6 +39261,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     activatePregenerated: {
@@ -35873,6 +39295,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cabinetCaptureFinish: {
@@ -35896,6 +39326,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCabinetCaptureSession"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cabinetCaptureCancel: {
@@ -35919,6 +39357,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCabinetCaptureSession"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cabinetCaptureStart: {
@@ -35945,6 +39391,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCabinetCaptureSession"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     bind_1: {
@@ -35971,6 +39425,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     activate: {
@@ -35993,6 +39455,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     status_2: {
@@ -36015,6 +39485,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     issue_3: {
@@ -36043,6 +39521,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     revoke_2: {
@@ -36067,6 +39553,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     generateOne_1: {
@@ -36093,6 +39587,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceDataFeeBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceCommand: {
@@ -36119,6 +39621,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceOpsCommandResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deposits: {
@@ -36139,6 +39649,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDeviceRentalDeposit"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     registerDeposit: {
@@ -36165,6 +39683,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceRentalDeposit"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     voidDeposit: {
@@ -36193,6 +39719,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceRentalDeposit"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     settle_3: {
@@ -36221,6 +39755,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceRentalDeposit"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deduct: {
@@ -36249,6 +39791,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceRentalDeposit"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     voidBill_3: {
@@ -36271,6 +39821,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceRentalBill"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     markPaid_1: {
@@ -36293,6 +39851,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceRentalBill"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     generate_1: {
@@ -36319,6 +39885,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     voidBill_4: {
@@ -36341,6 +39915,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceDataFeeBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     markPaid_2: {
@@ -36363,6 +39945,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceDataFeeBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     generateAll_1: {
@@ -36387,6 +39977,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDeviceDataFeeBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_14: {
@@ -36407,6 +40005,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListOpsDepartmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_15: {
@@ -36431,6 +40037,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsDepartmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     delete_2: {
@@ -36459,6 +40073,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsDepartmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     insertRow: {
@@ -36487,6 +40109,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     fix: {
@@ -36509,6 +40139,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFixResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     run_1: {
@@ -36529,6 +40167,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRunResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     runCommercialFlow: {
@@ -36553,6 +40199,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCommercialFlowRunResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createBatchRefund: {
@@ -36577,6 +40231,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBatchRefundResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     executeBatchRefund: {
@@ -36599,6 +40261,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBatchRefundResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     previewBatchRefund: {
@@ -36623,6 +40293,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBatchRefundResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     review_4: {
@@ -36649,6 +40327,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBalanceRefundRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reassignTask_1: {
@@ -36675,6 +40361,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseApprovalTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     markTaskRead: {
@@ -36697,6 +40391,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     markMessageRead: {
@@ -36719,6 +40421,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     startInstance: {
@@ -36745,6 +40455,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     markInboxRead: {
@@ -36771,6 +40489,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringInteger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     definitions: {
@@ -36791,6 +40517,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListApprovalDefinitionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createDefinition: {
@@ -36815,6 +40549,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseApprovalDefinitionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     batchReview: {
@@ -36841,6 +40583,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adCampaigns: {
@@ -36866,6 +40616,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultAdCampaignDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createAdCampaign: {
@@ -36890,6 +40648,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdCampaignDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     stopAdCampaign: {
@@ -36912,6 +40678,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdCampaignDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     launchAdCampaign: {
@@ -36934,6 +40708,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdCampaignDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adAssets: {
@@ -36957,6 +40739,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultMediaAssetDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     uploadAdAsset: {
@@ -36988,6 +40778,15 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMediaAssetDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            413: components["responses"]["ApiError413"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_15: {
@@ -37012,6 +40811,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultStocktakeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     create_16: {
@@ -37036,6 +40843,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStocktakeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listEvidence: {
@@ -37058,6 +40873,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListFileAttachmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     uploadEvidence: {
@@ -37087,6 +40910,15 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFileAttachmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            413: components["responses"]["ApiError413"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     complete: {
@@ -37109,6 +40941,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStocktakeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     completeAndAdjust: {
@@ -37131,6 +40971,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStocktakeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancel_5: {
@@ -37153,6 +41001,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStocktakeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     walletWithdrawWithdraw: {
@@ -37175,6 +41031,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantWithdrawRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     walletWithdraw: {
@@ -37199,6 +41063,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantWithdrawRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     teamUsers: {
@@ -37219,6 +41091,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantUserDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createTeamUser: {
@@ -37243,6 +41123,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantUserDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     transferOwnership: {
@@ -37265,6 +41153,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantUserDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     resetTeamUserPassword: {
@@ -37291,6 +41187,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantUserDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     enableTeamUser: {
@@ -37313,6 +41217,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantUserDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disableTeamUser: {
@@ -37335,6 +41247,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantUserDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     submitJiangyiPhoneCapture: {
@@ -37361,6 +41281,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiSkuJiangyiLink"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     uploadJiangyiCapturePhoto: {
@@ -37390,6 +41318,15 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseString"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            413: components["responses"]["ApiError413"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     satellitePurchaseOrders: {
@@ -37410,6 +41347,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPurchaseOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createSatellitePurchaseOrder: {
@@ -37434,6 +41379,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePurchaseOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     withdrawSatellitePurchaseOrder: {
@@ -37456,6 +41409,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePurchaseOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     receiveSatellitePurchaseOrder: {
@@ -37482,6 +41443,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePurchaseOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     openReplenishmentDoor: {
@@ -37504,6 +41473,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSessionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     replenishmentTaskLines: {
@@ -37526,6 +41503,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListReplenishmentTaskLineDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     confirmReplenishmentTaskLines: {
@@ -37552,6 +41537,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListReplenishmentTaskLineDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listReplenishmentEvidence: {
@@ -37574,6 +41567,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListFileAttachmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     uploadReplenishmentEvidence: {
@@ -37603,6 +41604,15 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFileAttachmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            413: components["responses"]["ApiError413"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     completeReplenishmentTask: {
@@ -37629,6 +41639,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseReplenishmentTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     checkInReplenishmentTask: {
@@ -37655,6 +41673,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseReplenishmentTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancelReplenishmentTask: {
@@ -37677,6 +41703,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseReplenishmentTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     selfInitiateReplenishment: {
@@ -37701,6 +41735,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseReplenishmentTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updatePricingBatch: {
@@ -37725,6 +41767,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBatchMerchantSkuPriceResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     lockPrepOrder: {
@@ -37747,6 +41797,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantPrepOrderDetailDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cancelPrepOrder: {
@@ -37769,6 +41827,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantPrepOrderDetailDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     generatePrepOrder: {
@@ -37791,6 +41857,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantPrepOrderDetailDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     batchLockPrepOrders: {
@@ -37815,6 +41889,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListBatchItemResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     passwordChange: {
@@ -37839,6 +41921,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     notifyWxUnbind: {
@@ -37859,6 +41949,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantNotifyPrefDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     notifyWxBind: {
@@ -37883,6 +41981,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantNotifyPrefDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     notifySubscribe: {
@@ -37907,6 +42013,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantNotifyPrefDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     officialAccountUnbind: {
@@ -37927,6 +42041,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     officialAccountBindTicket: {
@@ -37947,6 +42069,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWeChatOfficialBindTicketDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     markRead: {
@@ -37969,6 +42099,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     lineWalletWithdraw: {
@@ -37993,6 +42131,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineWithdrawRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     ack: {
@@ -38016,6 +42162,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     resolve_2: {
@@ -38042,6 +42196,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsExceptionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disputeResolve: {
@@ -38068,6 +42230,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseResolveDisputeResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disputeReply: {
@@ -38094,6 +42264,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantDisputeDetailDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disputeClaim: {
@@ -38116,6 +42294,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDisputeTicketDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     uploadStocktakeEvidence: {
@@ -38145,6 +42331,15 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFileAttachmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            413: components["responses"]["ApiError413"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     openStocktakeDoor: {
@@ -38167,6 +42362,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSessionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     submitDoorStocktake: {
@@ -38193,6 +42396,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantDoorStocktakeResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceCommand_1: {
@@ -38219,6 +42430,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceOpsCommandResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     redeem: {
@@ -38243,6 +42462,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCouponDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     markRead_1: {
@@ -38265,6 +42492,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     markAllRead: {
@@ -38285,6 +42520,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     consumerOfficialAccountUnbind: {
@@ -38305,6 +42548,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     officialAccountBindTicket_1: {
@@ -38325,6 +42576,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWeChatOfficialBindTicketDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     bindInvite: {
@@ -38349,6 +42608,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMemberInviteSummaryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     placementEvent: {
@@ -38373,6 +42640,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     claim_2: {
@@ -38395,6 +42670,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCouponDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adEvent: {
@@ -38421,6 +42704,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     submit: {
@@ -38445,6 +42736,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseUserFeedbackDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     withdraw_2: {
@@ -38467,6 +42766,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseUserFeedbackDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     file: {
@@ -38491,6 +42798,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDisputeTicketDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     uploadEvidence_1: {
@@ -38518,6 +42833,15 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFileAttachmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            413: components["responses"]["ApiError413"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     faultReport: {
@@ -38544,6 +42868,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringString"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adPlay_1: {
@@ -38570,6 +42902,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     mockNotify: {
@@ -38592,6 +42932,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     confirmMockRecharge: {
@@ -38614,6 +42962,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRechargeOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     mockNotify_1: {
@@ -38636,6 +42992,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     revokeIssuedCoupon: {
@@ -38664,6 +43028,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCouponDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     useCoupon: {
@@ -38688,6 +43060,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCouponDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     issue_4: {
@@ -38712,6 +43092,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCouponDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listDefinitions: {
@@ -38737,6 +43125,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultCouponDefinitionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     createDefinition_1: {
@@ -38761,6 +43157,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCouponDefinitionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     batchIssue: {
@@ -38785,6 +43189,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListCouponDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     rateFeedback: {
@@ -38811,6 +43223,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRatingView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     rateDispute: {
@@ -38837,6 +43257,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRatingView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     status_3: {
@@ -38857,6 +43285,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVideoConsentView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     record: {
@@ -38881,6 +43317,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVideoConsentView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     withdraw_3: {
@@ -38901,6 +43345,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVideoConsentView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     wxLogin: {
@@ -38925,6 +43377,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLoginResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     wxH5Login: {
@@ -38949,6 +43409,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLoginResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     sendSms: {
@@ -38974,6 +43442,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     refresh: {
@@ -38996,6 +43472,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLoginResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     passwordLogin: {
@@ -39020,6 +43504,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLoginResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     merchantPasswordLogin: {
@@ -39044,6 +43536,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLoginResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     logout: {
@@ -39066,6 +43566,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     login: {
@@ -39090,6 +43598,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLoginResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     alipayLogin: {
@@ -39114,6 +43630,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLoginResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adminPasswordReset: {
@@ -39138,6 +43662,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adminPasswordLogin: {
@@ -39162,6 +43694,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLoginResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adminLogin: {
@@ -39186,6 +43726,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLoginResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     verifyTwoFactor: {
@@ -39210,6 +43758,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLoginResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     recoveryTwoFactor: {
@@ -39234,6 +43790,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLoginResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     verifyIdentity: {
@@ -39258,6 +43822,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAccountDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     rebindPhone: {
@@ -39282,6 +43854,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLoginResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     sendPhoneRebindCode: {
@@ -39306,6 +43886,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     bindPhone: {
@@ -39330,6 +43918,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     sendPhoneBindCode: {
@@ -39354,6 +43950,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     signPayScore: {
@@ -39374,6 +43978,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePayContractDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     unsignPayContract: {
@@ -39394,6 +44006,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAccountDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     withdrawInvoice: {
@@ -39416,6 +44036,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseInvoiceRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteOwnAccount: {
@@ -39436,6 +44064,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     bindOpenId: {
@@ -39458,6 +44094,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listMine: {
@@ -39478,6 +44122,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListBalanceRefundRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     apply: {
@@ -39502,6 +44154,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBalanceRefundRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     withdraw_4: {
@@ -39524,6 +44184,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBalanceRefundRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     signAlipayAgreement: {
@@ -39544,6 +44212,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePayContractDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     report: {
@@ -39562,6 +44238,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     report_1: {
@@ -39584,6 +44268,14 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateCloseLine: {
@@ -39611,6 +44303,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseCloseSheetDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     detail: {
@@ -39633,6 +44333,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRepairTicketDetailDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     update_7: {
@@ -39661,6 +44369,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRepairTicketDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     detail_1: {
@@ -39683,6 +44399,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineManagerDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     update_8: {
@@ -39711,6 +44435,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineManagerDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     getDevice: {
@@ -39733,6 +44465,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdminDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateDevice: {
@@ -39759,6 +44499,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdminDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateTeamUser: {
@@ -39785,6 +44533,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantUserDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateProfile: {
@@ -39809,6 +44565,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updatePricing: {
@@ -39835,6 +44599,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantSkuPricingDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceSettings: {
@@ -39857,6 +44629,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantDeviceSettingsDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     updateDeviceSettings: {
@@ -39883,6 +44663,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantDeviceSettingsDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     openLanding: {
@@ -39905,6 +44693,14 @@ export interface operations {
                     "text/html": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     latestCode: {
@@ -39927,6 +44723,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLatestSmsCodeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     skuByProduct: {
@@ -39949,6 +44753,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseString"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     orderVideosByOrder: {
@@ -39971,6 +44783,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListJiangyiOrderVideo"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     orderVideosByDevice: {
@@ -39994,6 +44814,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListJiangyiOrderVideo"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     device: {
@@ -40016,6 +44844,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiDevice"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     routable: {
@@ -40038,6 +44874,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBoolean"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     mappingStatus: {
@@ -40060,6 +44904,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMappingStatus"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     floorGoods: {
@@ -40082,6 +44934,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListFloorGoods"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceBySn: {
@@ -40104,6 +44964,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiDevice"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     resolveMapping: {
@@ -40127,6 +44995,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiClassMapping"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     screenContent: {
@@ -40149,6 +45025,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseScreenContentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     checkOta: {
@@ -40174,6 +45058,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOtaCheckResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exists: {
@@ -40196,6 +45088,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     context: {
@@ -40216,6 +45116,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDemoContext"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     get: {
@@ -40238,6 +45146,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSessionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     getOrder: {
@@ -40260,6 +45176,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOrderReadModel_Consumer"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     liveCart_1: {
@@ -40282,6 +45206,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLiveCartDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     active: {
@@ -40302,6 +45234,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSessionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     callback_1: {
@@ -40325,6 +45265,14 @@ export interface operations {
                     "*/*": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     bridgePage: {
@@ -40347,6 +45295,14 @@ export interface operations {
                     "*/*": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     policies: {
@@ -40369,6 +45325,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListConsumerPolicyDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     opsBranding: {
@@ -40389,6 +45353,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsBrandDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     merchantConfig: {
@@ -40409,6 +45381,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringString"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     help: {
@@ -40429,6 +45409,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseConsumerHelpDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     consumerConfig: {
@@ -40449,6 +45437,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringString"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listRecharges: {
@@ -40472,6 +45468,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultRechargeOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     getRecharge: {
@@ -40494,6 +45498,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRechargeOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_16: {
@@ -40517,6 +45529,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultOrderReadModel_Consumer"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     get_1: {
@@ -40539,6 +45559,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOrderReadModel_Consumer"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     pendingCount: {
@@ -40559,6 +45587,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringLong"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listSkus: {
@@ -40579,6 +45615,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSkuCatalogDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     skuOptions: {
@@ -40599,6 +45643,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPromotionSkuOptionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listRunning: {
@@ -40619,6 +45671,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPromotionActivityDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     lineManagerOptions: {
@@ -40641,6 +45701,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListLineManagerOptionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listActive: {
@@ -40661,6 +45729,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPromotionActivityDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_17: {
@@ -40685,6 +45761,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultFeedbackEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_18: {
@@ -40714,6 +45798,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultDisputeEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     get_2: {
@@ -40736,6 +45828,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDisputeEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     workbench: {
@@ -40756,6 +45856,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsWorkbenchDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     workbenchBundle: {
@@ -40776,6 +45884,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsDashboardBundleDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     detail_2: {
@@ -40798,6 +45914,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseTransferEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     stocktakeDetail: {
@@ -40820,6 +45944,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStocktakeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     warehouseOutbounds: {
@@ -40846,6 +45978,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultWarehouseOutboundEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     warehouseOutbound: {
@@ -40868,6 +46008,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseOutboundEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     warehouseMovements: {
@@ -40893,6 +46041,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultWarehouseMovementEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     warehouseMonthlyClose: {
@@ -40916,6 +46072,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseMonthlyCloseDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     warehouseMonthlyCloseRestockDetail: {
@@ -40939,6 +46103,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListWarehouseMonthlyCloseRestockLineDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     warehouses: {
@@ -40963,6 +46135,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultWarehouseDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     warehouseInventory: {
@@ -40988,6 +46168,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultWarehouseInventoryEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     warehouseInboundAdjustmentDetail: {
@@ -41010,6 +46198,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseInboundApprovalDetailDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     warehouseInTransit: {
@@ -41035,6 +46231,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultWarehouseInTransitEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportWarehouse: {
@@ -41059,6 +46263,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     warehouseExpiryAlerts: {
@@ -41084,6 +46296,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultWarehouseExpiryEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     closeSheets: {
@@ -41108,6 +46328,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultWarehouseCloseSheetDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     closeSheetDetail: {
@@ -41130,6 +46358,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseCloseSheetDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportCloseSheet: {
@@ -41152,6 +46388,14 @@ export interface operations {
                     "*/*": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     closeSheetDrift: {
@@ -41174,6 +46418,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     binStock: {
@@ -41199,6 +46451,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultWarehouseBinStockEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     users: {
@@ -41227,6 +46487,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultAdminUserDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     trend: {
@@ -41249,6 +46517,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdminTrendDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     opsTrend: {
@@ -41271,6 +46547,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdminOpsTrendDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     channelBreakdown: {
@@ -41293,6 +46577,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdminChannelBreakdownDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     history: {
@@ -41315,6 +46607,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSystemConfigHistoryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     featureFlags: {
@@ -41335,6 +46635,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFeatureFlagCatalogDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reviewerAvailability: {
@@ -41355,6 +46663,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseReviewerAvailability"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     pendingChangeRequests: {
@@ -41375,6 +46691,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListChangeRequestView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     suppliers: {
@@ -41399,6 +46723,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultSupplierDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     payables: {
@@ -41425,6 +46757,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultSupplierPayableDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     payableSummary: {
@@ -41447,6 +46787,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSupplierPayableSummaryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     stats: {
@@ -41467,6 +46815,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAdminStatsDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_19: {
@@ -41490,6 +46846,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultStaffWalletAccount"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     ledger: {
@@ -41512,6 +46876,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListStaffWalletLedger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     sla: {
@@ -41532,6 +46904,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSlaMetricsDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     shelfCandidates: {
@@ -41554,6 +46934,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSkuShelfCandidates"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     shelfBatchJob: {
@@ -41577,6 +46965,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBatchShelfJob"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     barcodeLookup: {
@@ -41599,6 +46995,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBarcodeLookupDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_20: {
@@ -41625,6 +47029,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultSiteRentBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     siteContracts: {
@@ -41648,6 +47060,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultSiteContractDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listByContract: {
@@ -41672,6 +47092,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSiteRentBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     missing: {
@@ -41692,6 +47120,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     sessions: {
@@ -41725,6 +47161,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultSessionEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportSessions: {
@@ -41756,6 +47200,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportSalesSummary: {
@@ -41781,6 +47233,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     salesReports: {
@@ -41810,6 +47270,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSalesReportPageDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     salesReportsExport: {
@@ -41835,6 +47303,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     riskEvents: {
@@ -41858,6 +47334,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultRiskEventDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportRiskEvents: {
@@ -41878,6 +47362,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportBlacklist: {
@@ -41898,6 +47390,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     stockHealth: {
@@ -41926,6 +47426,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStockHealthPageDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportStockHealth: {
@@ -41951,6 +47459,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceReports: {
@@ -41977,6 +47493,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultAdminDeviceReportDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceDailyRevenue: {
@@ -42000,6 +47524,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListAdminDeviceDailyRevenueDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     replenishmentSummary: {
@@ -42020,6 +47552,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseReplenishmentOpsSummaryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     routes: {
@@ -42044,6 +47584,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultReplenishmentRouteDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportReplenishmentRoutes: {
@@ -42064,6 +47612,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     myTasks: {
@@ -42084,6 +47640,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListReplenishmentTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     fulfillmentTasks: {
@@ -42111,6 +47675,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultReplenishmentFulfillmentTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     tallyRecords: {
@@ -42138,6 +47710,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultTallyRecordRowDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     staffReport: {
@@ -42160,6 +47740,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListReplenishmentStaffRowDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     purchaseCompare: {
@@ -42182,6 +47770,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPurchaseCompareRowDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportReplenishmentRecords: {
@@ -42207,6 +47803,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     byDevice: {
@@ -42231,6 +47835,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListRepairTicketDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reconciliation: {
@@ -42255,6 +47867,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPaymentReconciliationDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     reconciliationDetail: {
@@ -42277,6 +47897,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePaymentReconciliationDetailDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     recharges: {
@@ -42302,6 +47930,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultUserEnrichedRechargeOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     merchantUsers: {
@@ -42324,6 +47960,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsMerchantUsersDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     twoFactorStatus: {
@@ -42344,6 +47988,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseTwoFactorStatusDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     enrollTwoFactor: {
@@ -42364,6 +48016,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseTwoFactorEnrollDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     myPermissions: {
@@ -42384,6 +48044,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSetString"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     myActiveNav: {
@@ -42404,6 +48072,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSetString"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     purchaseOrder: {
@@ -42426,6 +48102,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePurchaseOrderDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     purchaseReturnSources: {
@@ -42448,6 +48132,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPurchaseReturnSourceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     purchaseSuggestions: {
@@ -42474,6 +48166,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultPurchaseSuggestionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     supplierReconciliation: {
@@ -42497,6 +48197,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSupplierReconciliationDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     flows: {
@@ -42521,6 +48229,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPlatformFundFlow"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listOtaReports: {
@@ -42543,6 +48259,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListOtaUpgradeProgressDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     orgTree: {
@@ -42563,6 +48287,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListOrgNodeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     orders: {
@@ -42598,6 +48330,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultOrderEnriched_Admin"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     orderDetail: {
@@ -42620,6 +48360,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOrderEnriched_Admin"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportOrders: {
@@ -42653,6 +48401,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     detail_3: {
@@ -42675,6 +48431,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     revenueSplits: {
@@ -42700,6 +48464,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultRevenueSplitDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportRevenueSplits: {
@@ -42723,6 +48495,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     profitSharingStatus: {
@@ -42743,6 +48523,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseProfitSharingStatusDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_21: {
@@ -42768,6 +48556,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultMerchantWithdrawRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     payoutReconciliation: {
@@ -42790,6 +48586,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     payoutMode: {
@@ -42810,6 +48614,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_22: {
@@ -42835,6 +48647,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultMerchantWalletAccountDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     ledgers: {
@@ -42859,6 +48679,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantWalletLedgerDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     arrearsCsv: {
@@ -42879,6 +48707,14 @@ export interface operations {
                     "*/*": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     candidates: {
@@ -42901,6 +48737,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSettlementBillAdjustmentCandidate"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     liveHints: {
@@ -42921,6 +48765,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     get_3: {
@@ -42943,6 +48795,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseGovernanceView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_23: {
@@ -42967,6 +48827,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantFeeLedger"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_24: {
@@ -42990,6 +48858,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMachinePayeeBill"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_25: {
@@ -43015,6 +48891,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultLineWithdrawRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     payoutMode_1: {
@@ -43035,6 +48919,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     monthlySummary: {
@@ -43057,6 +48949,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     chiefManagers: {
@@ -43077,6 +48977,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     ledgers_1: {
@@ -43101,6 +49009,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListLineWalletLedgerDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     kpi: {
@@ -43126,6 +49042,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineManagerKpiDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     search: {
@@ -43151,6 +49075,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStdSkuSearchResult"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     productState: {
@@ -43173,6 +49105,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiSkuJiangyiLink"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     categories: {
@@ -43193,6 +49133,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListJiangyiCategory"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     pendingGather: {
@@ -43215,6 +49163,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPendingGatherView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     orderVideoPlayUrl: {
@@ -43237,6 +49193,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePlayUrlView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     orderVideosByTask: {
@@ -43259,6 +49223,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListVideoListItem"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     orderVideosByOrder_1: {
@@ -43281,6 +49253,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListVideoListItem"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     orderVideosByDevice_1: {
@@ -43304,6 +49284,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListVideoListItem"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     models: {
@@ -43326,6 +49314,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListModelPreview"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listActiveLinks: {
@@ -43346,6 +49342,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListJiangyiSkuJiangyiLink"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     flowSummary: {
@@ -43366,6 +49370,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFlowSummaryView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     capturePolicy: {
@@ -43386,6 +49398,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePhoneCapturePolicy"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_26: {
@@ -43410,6 +49430,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultUserEnrichedInvoiceRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     taxForOrder: {
@@ -43432,6 +49460,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantTaxProfileDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     lossRate: {
@@ -43455,6 +49491,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListInventoryLossRateRowDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     writeOffClaims: {
@@ -43481,6 +49525,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultWriteOffDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     writeOffClaimsSummary: {
@@ -43504,6 +49556,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listInventoryAdjustments: {
@@ -43528,6 +49588,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListInventoryAdjustmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     getInventoryAdjustment: {
@@ -43550,6 +49618,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListInventoryAdjustmentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     userAnalysis: {
@@ -43572,6 +49648,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseUserBehaviorSummaryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     skuReviews: {
@@ -43595,6 +49679,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultSkuDelistReviewDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     recallBatch: {
@@ -43617,6 +49709,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     pointsLiability: {
@@ -43637,6 +49737,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     notifications: {
@@ -43660,6 +49768,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultNotificationDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     marketingRoi: {
@@ -43682,6 +49798,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMarketingRoiRowDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     marketingPlacementEffects: {
@@ -43704,6 +49828,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPlacementEffectRowDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     couponCostSummary: {
@@ -43727,6 +49859,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePlatformCouponCostSummaryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     couponCostLedger: {
@@ -43752,6 +49892,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultPlatformCouponCostLedgerDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     growthCostMonthlyBill: {
@@ -43775,6 +49923,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     funnel: {
@@ -43799,6 +49955,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     geoStatus: {
@@ -43819,6 +49983,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringBoolean"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     geocode: {
@@ -43843,6 +50015,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseGeocodeResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     districts: {
@@ -43865,6 +50045,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListGeoDistrictNode"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     ledger_1: {
@@ -43893,6 +50081,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultFundLedgerEntryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     dailyBills: {
@@ -43919,6 +50115,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultFundDailyBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportDailyBills: {
@@ -43942,6 +50146,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     financeStats: {
@@ -43962,6 +50174,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFinanceStatsDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     financeReport: {
@@ -43984,6 +50204,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFinanceReportDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     marginLocks: {
@@ -44007,6 +50235,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListFinanceMarginLockDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_27: {
@@ -44031,6 +50267,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultCabinetMonthlyPnlDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     single: {
@@ -44055,6 +50299,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCabinetMonthlyPnlDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     feedbackMessages: {
@@ -44077,6 +50329,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     products: {
@@ -44103,6 +50363,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultExternalProductDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     templates: {
@@ -44123,6 +50391,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListExternalImportTemplateDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     flows_1: {
@@ -44147,6 +50423,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListExternalChannelFlowDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     batches: {
@@ -44172,6 +50456,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultExternalImportBatchDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     batch: {
@@ -44194,6 +50486,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseExternalImportBatchDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteBatch: {
@@ -44216,6 +50516,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     expiryAlerts: {
@@ -44240,6 +50548,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultPullOffEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_28: {
@@ -44267,6 +50583,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultExceptionEnriched"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     detail_4: {
@@ -44289,6 +50613,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsExceptionDetailDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     assignees: {
@@ -44309,6 +50641,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListAssigneeOption"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     driftReport: {
@@ -44332,6 +50672,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDriftMonitorReportDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     related: {
@@ -44354,6 +50702,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRelatedView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     evidence: {
@@ -44376,6 +50732,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseEvidenceView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     satisfactionReport: {
@@ -44398,6 +50762,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSatisfactionReport"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     pendingMoneyApprovals: {
@@ -44418,6 +50790,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListCsMoneyAction"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disputeSlaReport: {
@@ -44440,6 +50820,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDisputeSlaReportDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listTypes: {
@@ -44460,6 +50848,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDictTypeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     runtime: {
@@ -44480,6 +50876,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDictRuntimeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     hub: {
@@ -44500,6 +50904,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDevOpsHubDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceWxaCode: {
@@ -44522,6 +50934,14 @@ export interface operations {
                     "*/*": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceQrPng: {
@@ -44544,6 +50964,14 @@ export interface operations {
                     "*/*": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceQrLink: {
@@ -44566,6 +50994,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceQrLinkDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     devicePricing: {
@@ -44588,6 +51024,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDeviceSkuPricingRowDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceLifecycleEvents: {
@@ -44612,6 +51056,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDeviceLifecycleEventDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     view: {
@@ -44634,6 +51086,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiBindingViewDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     vendorShelf: {
@@ -44656,6 +51116,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVendorShelf"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     signal_1: {
@@ -44678,6 +51146,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseSignalView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     restockProgress: {
@@ -44701,6 +51177,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseRestockProgress"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     restockPreview: {
@@ -44723,6 +51207,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePreview"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     modelDeployments: {
@@ -44745,6 +51237,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDeploymentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     mappingStatus_1: {
@@ -44767,6 +51267,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMappingStatus"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     faultOrders: {
@@ -44791,6 +51299,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListFaultListItem"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     classDecode: {
@@ -44817,6 +51333,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseClassDecodeView"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cabinetCaptureList: {
@@ -44839,6 +51363,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListCabinetCaptureProduct"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     cabinetCaptureStatus: {
@@ -44862,6 +51394,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCabinetCaptureSession"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     envReadings: {
@@ -44888,6 +51428,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDeviceEnvReadingDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceDetail: {
@@ -44910,6 +51458,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceDetailDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceRefs: {
@@ -44930,6 +51486,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDeviceRefDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceMapPoints: {
@@ -44954,6 +51518,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDeviceMapPointDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     depositEvents: {
@@ -44976,6 +51548,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDeviceRentalDepositEvent"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     bills: {
@@ -45002,6 +51582,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultDeviceRentalBill"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceOpsEvents: {
@@ -45032,6 +51620,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultDeviceOpsEventDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_29: {
@@ -45058,6 +51654,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultDeviceDataFeeBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     get_4: {
@@ -45080,6 +51684,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceAvailabilityKpiDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     tables: {
@@ -45100,6 +51712,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListString"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     schema: {
@@ -45122,6 +51742,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListColumnMeta"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     row: {
@@ -45145,6 +51773,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringObject"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteCapabilities: {
@@ -45165,6 +51801,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringBoolean"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     dataScope: {
@@ -45185,6 +51829,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDataScopeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     failures: {
@@ -45205,6 +51857,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDataConsistencyRecord"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     compensationPolicy: {
@@ -45225,6 +51885,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCompensationPolicyDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     getBatchRefund: {
@@ -45247,6 +51915,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseBatchRefundResultDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_30: {
@@ -45272,6 +51948,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultBalanceRefundRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     auditLogs: {
@@ -45299,6 +51983,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultAdminAuditLogDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     sensitiveAuditSummary: {
@@ -45321,6 +52013,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListAdminAuditSensitiveSummaryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     recentAuditLogs: {
@@ -45344,6 +52044,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListAdminAuditLogDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     pendingTasks: {
@@ -45366,6 +52074,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListApprovalTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     pendingCount_1: {
@@ -45386,6 +52102,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLong"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     inbox: {
@@ -45408,6 +52132,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseApprovalInboxDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     footfallAnalytics: {
@@ -45432,6 +52164,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseFootfallAnalyticsDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     workbench_1: {
@@ -45452,6 +52192,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantWorkbenchDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     detail_5: {
@@ -45474,6 +52222,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseStocktakeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     streamEvidence: {
@@ -45495,6 +52251,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     wallet: {
@@ -45517,6 +52281,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantWalletOverviewDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     withdrawConfirmTicket: {
@@ -45539,6 +52311,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWithdrawConfirmTicketDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     trend_1: {
@@ -45561,6 +52341,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantTrendDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     teamRoles: {
@@ -45581,6 +52369,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantTeamRoleDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     stats_1: {
@@ -45601,6 +52397,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantDashboardStatsDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     jiangyiProductState: {
@@ -45623,6 +52427,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseJiangyiSkuJiangyiLink"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     jiangyiCapturePolicy: {
@@ -45643,6 +52455,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePhoneCapturePolicy"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     settlementOverview: {
@@ -45663,6 +52483,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantSettlementOverviewDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     monthlySettlementBills: {
@@ -45686,6 +52514,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantSettlementBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     monthlyBill: {
@@ -45709,6 +52545,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantMonthlyBillDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     settlementFeeLedgers: {
@@ -45732,6 +52576,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultMerchantFeeLedgerItemDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportSettlements: {
@@ -45755,6 +52607,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     dailySettlements: {
@@ -45778,6 +52638,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantDailySettlementDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     settlementBatches: {
@@ -45801,6 +52669,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantSettlementBatchDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     settlementBatchDetail: {
@@ -45823,6 +52699,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListRevenueSplitDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     settlementAdjustments: {
@@ -45846,6 +52730,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultMerchantSettlementAdjustmentItemDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     satelliteWarehouse: {
@@ -45866,6 +52758,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWarehouseDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     satellitePurchaseSuppliers: {
@@ -45886,6 +52786,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSupplierDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     satellitePurchaseSkus: {
@@ -45906,6 +52814,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSatelliteSkuOptionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     revenueSplits_1: {
@@ -45932,6 +52848,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultRevenueSplitDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportSplits: {
@@ -45956,6 +52880,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     replenishmentWarehouseStock: {
@@ -45978,6 +52910,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantWarehouseStockDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     replenishmentTasks: {
@@ -46003,6 +52943,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListReplenishmentTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     replenishmentTaskVideos: {
@@ -46025,6 +52973,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOrderVideoPlaylistDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     replenishmentTaskHeadroom: {
@@ -46047,6 +53003,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListReplenishmentHeadroomDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     streamReplenishmentEvidence: {
@@ -46068,6 +53032,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     replenishmentDoorSession: {
@@ -46090,6 +53062,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantReplenishmentDoorSessionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     replenishmentSuggestions: {
@@ -46112,6 +53092,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListReplenishmentSuggestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     shortageSummary: {
@@ -46132,6 +53120,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantShortageSummaryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     replenishmentPrepPreview: {
@@ -46154,6 +53150,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantPrepPreviewGroupDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     replenishmentPrepList: {
@@ -46174,6 +53178,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantPrepGroupDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     myReplenishmentEfficiency: {
@@ -46194,6 +53206,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantReplenishmentEfficiencyDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     replenishmentDeviceAccess: {
@@ -46216,6 +53236,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantReplenishmentDeviceAccessDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     pricingSkus: {
@@ -46238,6 +53266,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantSkuPricingDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     pricingHistory: {
@@ -46261,6 +53297,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantSkuPriceChangeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listPrepOrders: {
@@ -46283,6 +53327,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantPrepOrderListDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     getPrepOrderDetail: {
@@ -46305,6 +53357,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantPrepOrderDetailDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     summarizePrepOrders: {
@@ -46327,6 +53387,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantPrepSummaryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     orgs: {
@@ -46347,6 +53415,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantOrgDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     orders_1: {
@@ -46377,6 +53453,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultOrderReadModel_Merchant"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     order: {
@@ -46399,6 +53483,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOrderReadModel_Merchant"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     orderVideos: {
@@ -46421,6 +53513,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOrderVideoPlaylistDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportOrders_1: {
@@ -46443,6 +53543,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     notifyPrefs: {
@@ -46463,6 +53571,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantNotifyPrefDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     officialAccountStatus: {
@@ -46483,6 +53599,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWeChatOfficialBindingStatusDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_31: {
@@ -46505,6 +53629,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListNotificationDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     unreadCount: {
@@ -46525,6 +53657,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringLong"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     me: {
@@ -46545,6 +53685,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantMeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     lineWallet: {
@@ -46565,6 +53713,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineWalletOverviewDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     inventory_1: {
@@ -46588,6 +53744,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDeviceInventoryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     active_1: {
@@ -46608,6 +53772,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantIncidentAlertDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     expiryAlerts_1: {
@@ -46628,6 +53800,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPullOffTaskDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_32: {
@@ -46652,6 +53832,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultOpsExceptionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disputes: {
@@ -46677,6 +53865,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultMerchantDisputeSummaryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     disputeDetail: {
@@ -46699,6 +53895,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantDisputeDetailDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     devices_1: {
@@ -46719,6 +53923,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceDetail_1: {
@@ -46741,6 +53953,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceDetailDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     temperatureHistory: {
@@ -46765,6 +53985,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDeviceTemperatureReadingDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     tallyRecords_1: {
@@ -46791,6 +54019,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultTallyRecordRowDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     streamStocktakeEvidence: {
@@ -46812,6 +54048,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     stocktakeEvents: {
@@ -46837,6 +54081,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultDeviceOpsEventDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceSalesSummary: {
@@ -46859,6 +54111,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantDeviceSalesSummaryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     jiangyiGatherStatus: {
@@ -46881,6 +54141,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantGatherStatusDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceFaultOrders: {
@@ -46905,6 +54173,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListFaultListItem"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deviceReports_1: {
@@ -46925,6 +54201,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantDeviceReportDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     exportDeviceReports: {
@@ -46945,6 +54229,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_33: {
@@ -46965,6 +54257,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListAnnouncementDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     detail_6: {
@@ -46987,6 +54287,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAnnouncementDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     analyticsVelocity: {
@@ -47009,6 +54317,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantSkuVelocityDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     analyticsSkuSales: {
@@ -47032,6 +54348,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantSkuSalesDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     salesReports_1: {
@@ -47057,6 +54381,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListSalesReportRowDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     salesReportsExport_1: {
@@ -47082,6 +54414,14 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     analyticsOverview: {
@@ -47105,6 +54445,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantAnalyticsOverviewDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     analyticsExpirySummary: {
@@ -47125,6 +54473,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantExpirySummaryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     analyticsDeviceCompare: {
@@ -47148,6 +54504,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMerchantDeviceCompareDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     aiInsight: {
@@ -47171,6 +54535,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMerchantAiInsightDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     redeemItems_1: {
@@ -47191,6 +54563,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListPointsRedeemItemDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     profile: {
@@ -47211,6 +54591,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMemberProfileDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     points: {
@@ -47231,6 +54619,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMemberPointsSummaryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     pointsLog: {
@@ -47253,6 +54649,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMemberPointsLogDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_34: {
@@ -47275,6 +54679,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListNotificationDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     unreadCount_1: {
@@ -47295,6 +54707,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMapStringLong"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     officialAccountStatus_1: {
@@ -47315,6 +54735,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseWeChatOfficialBindingStatusDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     inviteMe: {
@@ -47335,6 +54763,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseMemberInviteSummaryDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     skuImage: {
@@ -47355,6 +54791,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     opsBrand: {
@@ -47375,6 +54819,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     opsAvatar: {
@@ -47395,6 +54847,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     businessLicense: {
@@ -47415,6 +54875,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     adAsset: {
@@ -47435,6 +54903,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     popups: {
@@ -47458,6 +54934,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMarketingPopupDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     activeCampaigns: {
@@ -47478,6 +54962,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMarketingCampaignDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     banners: {
@@ -47500,6 +54992,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListMarketingBannerDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     mine: {
@@ -47520,6 +55020,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListUserFeedbackDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     mine_1: {
@@ -47540,6 +55048,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDisputeTicketDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     mineDetail: {
@@ -47563,6 +55079,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDisputeTicketDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     downloadEvidence: {
@@ -47583,6 +55107,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     runtime_1: {
@@ -47603,6 +55135,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDictRuntimeDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     status_4: {
@@ -47625,6 +55165,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseDeviceStatusDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     screenContent_1: {
@@ -47647,6 +55195,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseScreenContentDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     products_1: {
@@ -47669,6 +55225,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListDeviceProductDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     nearby: {
@@ -47694,6 +55258,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListNearbyDeviceDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     listMyCoupons: {
@@ -47716,6 +55288,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListCouponDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     lineManagerOptions_1: {
@@ -47738,6 +55318,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListLineManagerOptionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     countAvailable: {
@@ -47758,6 +55346,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLong"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     serverBoot: {
@@ -47778,6 +55374,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLong"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     captcha: {
@@ -47798,6 +55402,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseCaptchaResponse"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     list_35: {
@@ -47818,6 +55430,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListAnnouncementDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     detail_7: {
@@ -47840,6 +55460,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAnnouncementDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     getAccount: {
@@ -47860,6 +55488,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAccountDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     transactions: {
@@ -47883,6 +55519,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponsePageResultBalanceTransactionDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     myInvoices: {
@@ -47903,6 +55547,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseListInvoiceRequestDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteAccountPreview: {
@@ -47923,6 +55575,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseAccountDeletionPreviewDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     delete_3: {
@@ -47945,6 +55605,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     delete_4: {
@@ -47969,6 +55637,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     unbind: {
@@ -47992,6 +55668,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteInJiangyi: {
@@ -48015,6 +55699,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteSiteContract: {
@@ -48037,6 +55729,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     removeBlacklist: {
@@ -48059,6 +55759,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     revokeMerchant: {
@@ -48082,6 +55790,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseOpsUserMerchantsDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteOrgNode: {
@@ -48104,6 +55820,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     removeMember: {
@@ -48127,6 +55851,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     unbindDevice: {
@@ -48150,6 +55882,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseLineManagerDto"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteType: {
@@ -48172,6 +55912,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     deleteItem: {
@@ -48194,6 +55942,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
     removeDeviceSkuInventory: {
@@ -48217,6 +55973,14 @@ export interface operations {
                     "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
         };
     };
 }
