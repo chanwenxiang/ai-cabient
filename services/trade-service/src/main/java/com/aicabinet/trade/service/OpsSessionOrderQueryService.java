@@ -560,7 +560,7 @@ public class OpsSessionOrderQueryService {
      */
     private Map<String, Instant> loadRecognitionEndBySession(List<ShoppingSession> sessions) {
         if (recognitionResultRepository == null || sessions == null || sessions.isEmpty()) {
-            return new java.util.HashMap<>();
+            return Map.of();
         }
         Map<String, Instant> closeBySession = new java.util.HashMap<>();
         for (ShoppingSession s : sessions) {
