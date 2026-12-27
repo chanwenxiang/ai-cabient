@@ -151,10 +151,11 @@ function selfTest() {
   // 而 P3-75 的真实形态是「3 个写入口裸奔、但审批锁单有 perm」—— 那种形态页面级判据判绿，
   // 只能靠逐按钮核对（报告 §20.6 的四段链脚本）兜。详见文件头「为什么是整页」。
   cases.push([
-    '注入：WarehouseMonthlyCloseSheets 去掉 3 处 v-hasPermi + rowActions 的 perm',
+    '注入：WarehouseMonthlyCloseSheets 去掉全部 v-hasPermi(.all) + rowActions 的 perm',
     'warehouse/WarehouseMonthlyCloseSheetsView.vue',
     okPage
       .replace(/\s*v-hasPermi="\[?'?ops:warehouse:edit'?\]?"/g, '')
+      .replace(/\s*v-hasPermi\.all="[^"]*"/g, '')
       .replace(/,\s*\n?\s*perm:\s*'ops:warehouse:edit'/g, '')
       .replace(/ops:warehouse:edit/g, '')
       .replace(/canVoidWarehouseCloseSheet/g, 'allowVoid'),

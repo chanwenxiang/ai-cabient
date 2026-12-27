@@ -551,7 +551,7 @@ public class OpsSessionOrderQueryService {
      */
     private Map<String, Instant> loadRecognitionEndBySession(List<ShoppingSession> sessions) {
         if (recognitionResultRepository == null || sessions == null || sessions.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         List<String> sessionIds = sessions.stream()
                 .filter(s -> s.getCloseTime() != null && s.getSessionId() != null)
@@ -559,7 +559,7 @@ public class OpsSessionOrderQueryService {
                 .distinct()
                 .toList();
         if (sessionIds.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, Instant> out = new java.util.HashMap<>();
         for (var row : recognitionResultRepository.findBySessionIds(sessionIds)) {

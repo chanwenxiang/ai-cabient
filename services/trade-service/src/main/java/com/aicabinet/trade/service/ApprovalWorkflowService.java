@@ -1793,8 +1793,9 @@ public class ApprovalWorkflowService {
             return null;
         }
         try {
-            return new java.math.BigDecimal(m.group(1)).movePointRight(2).longValueExact();
-        } catch (ArithmeticException | NumberFormatException ex) {
+            // 元→分统一走 YuanFen（scale>2 拒止，不静默四舍五入；铁律 S3-3b 单源）
+            return com.aicabinet.trade.util.YuanFen.toCents(new java.math.BigDecimal(m.group(1)));
+        } catch (ArithmeticException | IllegalArgumentException ex) {
             return null;
         }
     }
