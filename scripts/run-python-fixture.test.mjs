@@ -39,11 +39,11 @@ check(
   'devops 下 .py 应放行'
 );
 check(resolveFixtureTarget('scripts/check-x.mjs') === null, '非 devops/.py 形态须拒绝');
+check(resolveFixtureTarget('scripts/devops/../../etc/probe.py') === null, '.. 越界路径须拒绝');
 check(
-  resolveFixtureTarget('scripts/devops/../../etc/probe.py') === null,
-  '.. 越界路径须拒绝'
+  resolveFixtureTarget('') === null && resolveFixtureTarget(undefined) === null,
+  '无参数须拒绝'
 );
-check(resolveFixtureTarget('') === null && resolveFixtureTarget(undefined) === null, '无参数须拒绝');
 
 async function runWrapper(args) {
   return runAsync(process.execPath, [WRAPPER, ...args], { cwd: ROOT });

@@ -415,7 +415,10 @@ function run({ gates, tests = [], sources = {}, files = [], registry }) {
     executableSources:
       'node scripts/run-python-fixture.mjs scripts/devops/verify-c.py && node scripts/check-c.mjs'
   });
-  assert(wiredCleared.problems.length === 0, `全路径接线+债务清零应绿：${wiredCleared.problems.join('|')}`);
+  assert(
+    wiredCleared.problems.length === 0,
+    `全路径接线+债务清零应绿：${wiredCleared.problems.join('|')}`
+  );
   // 删掉 max（拆棘轮）或 max 与债务不等 ⇒ 红
   const noMax = runWired({
     registry: { ...base, fixtureMapUnwiredDebt: [] },
@@ -452,8 +455,7 @@ function run({ gates, tests = [], sources = {}, files = [], registry }) {
     readFileSync(resolve(ROOT, 'scripts/gate-fixture-registry.json'), 'utf8')
   );
   assert(
-    (registry.fixtureMapUnwiredDebt || []).length === 0 &&
-      registry.fixtureMapUnwiredDebtMax === 0,
+    (registry.fixtureMapUnwiredDebt || []).length === 0 && registry.fixtureMapUnwiredDebtMax === 0,
     `fixtureMap 未接线债务应清零且 max 锁 0：${JSON.stringify(registry.fixtureMapUnwiredDebt)}`
   );
   const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8'));

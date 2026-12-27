@@ -254,8 +254,7 @@ function collectColumnWidths(sqlFiles) {
       const table = m[1];
       const body = balanced(s, m.index + m[0].length);
       for (const part of splitTop(body)) {
-        const cm =
-          /^(\w+)\s+(VARCHAR|CHARACTER\s+VARYING|TEXT)(?:\s*\(\s*(\d+)\s*\))?/i.exec(part);
+        const cm = /^(\w+)\s+(VARCHAR|CHARACTER\s+VARYING|TEXT)(?:\s*\(\s*(\d+)\s*\))?/i.exec(part);
         if (cm) map.set(`${table}.${cm[1]}`, widthOf(cm[2], cm[3]));
       }
     }

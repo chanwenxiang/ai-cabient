@@ -720,6 +720,25 @@ const GUARDED = new Map([
         'failsafe 跑（*IT.java）；MA-451 真 PG 钉 V510 唯一 sku+batch 历史流水回填、歧义跳过、' +
         '退货按原仓批分配与空分配 409 fail-closed'
     }
+  ],
+  [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/StatusColumnWidthMigrationSqlIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；H-03/H-04 真 PG 跑 V647：warehouse_transfer_order.status 与 ' +
+        'system_config_change_request.status 由 VARCHAR(16) 扩到 32，PARTIALLY_RECEIVED(18)/' +
+        'BREAK_GLASS_PENDING(19) 可写、非法值仍被 CHECK 拒、重放幂等'
+    }
+  ],
+  [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/InventoryAdjustmentPendingUniqueIndexMigrationSqlIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；真 PG 跑 V648：inventory_adjustment 待审批唯一索引改为 COALESCE ' +
+        '表达式、设备单/仓库单同口径去重、终态不阻塞、存量重复先报错不处置业务单'
+    }
   ]
 ]);
 
