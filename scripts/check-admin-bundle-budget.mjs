@@ -123,7 +123,17 @@ const BUDGET = {
   //   ② 最大 route DeviceDetailView 135.5KB（≤150）、index 121.4（≤138）、ui-vendor 1051.6（≤1200）
   //      与 leaflet/echarts 持平，无第三方整包误引入、无素材 base64 内联；
   //   ③ 仅越界 4.6KB，按惯例抬额并留 ≈0.9% 余量（3760），不删功能压体积。
-  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3760)
+  // 2026-12-27 第十一次校准（3761.2KB，仅越界 1.2KB = 0.03%）：第20轮审查修复落码后重建
+  //   static/admin 对齐源码，先归因再抬到 3800（≈1.0% 余量）。
+  //   ① 相对上一版已提交产物 3747.1KB 增 14.1KB，逐 chunk 拆解（按去哈希名对比）无单页暴涨：
+  //      OrderListView +1.5、WarehouseInventoryTab +1.3、WarehouseMovementsTab +1.3、
+  //      ExceptionListView +1.2、WarehouseExpiryAlertsView +1.1、DisputeListView +1.0、
+  //      display-enrichment 新 chunk +0.9、ApprovalInboxView +0.9、SessionListView +0.8 等，
+  //      均为第20轮审查修复/展示契约与字段回填的真实功能增量；
+  //   ② 最大 route DeviceDetailView 135.5KB（≤150）、leaflet 179.7（≤220）、echarts-vendor
+  //      510.3（≤600）、ui-vendor 1051.6（≤1200）均未越界，无第三方整包误引入；
+  //   ③ 无素材 base64 内联、无跨 chunk 重复模块；按惯例抬额，不删功能压体积。
+  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3800)
 };
 
 function kb(bytes) {

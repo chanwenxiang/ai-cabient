@@ -364,6 +364,36 @@ export declare const DICT: {
     readonly warehouse_inbound_status: {
         readonly COMPLETED: "已完成";
     };
+    /** H-03/H-04（V647）：调拨单 / 危险配置复核单状态族，与 SysDictBootstrap 同步新增；
+     *  PARTIALLY_RECEIVED / BREAK_GLASS_PENDING 此前无标签且超 VARCHAR(16) 写不进库。 */
+    readonly warehouse_transfer_status: {
+        readonly DRAFT: "草稿";
+        readonly SHIPPED: "已发运";
+        readonly PARTIALLY_RECEIVED: "部分收货";
+        readonly RECEIVED: "已收货";
+        readonly CANCELLED: "已取消";
+    };
+    readonly system_config_change_status: {
+        readonly PENDING: "待复核";
+        readonly APPROVED: "已批准";
+        readonly REJECTED: "已驳回";
+        readonly EXPIRED: "已过期";
+        readonly WITHDRAWN: "已撤回";
+        readonly BREAK_GLASS_PENDING: "破窗待生效";
+    };
+    /** L-15（V649）：月结调整单 / 调拨在途账状态族，与 SysDictBootstrap 同步新增。 */
+    readonly settlement_bill_adjustment_status: {
+        readonly PENDING: "待审批";
+        readonly APPROVED: "已通过";
+        readonly REJECTED: "已驳回";
+        readonly CANCELLED: "已取消";
+    };
+    readonly warehouse_transfer_in_transit_status: {
+        readonly IN_TRANSIT: "在途";
+        readonly PARTIALLY_RECEIVED: "部分收货";
+        readonly RECEIVED: "已收货";
+        readonly CLOSED: "已结清";
+    };
     /** R20 P3-1 第 16 批：杂项尾批 7 族。pull_off_task 零运行时写点（恒 DDL 默认 OPEN）单值族；
      *  preauth 域与 V141:13 DDL COMMENT 同口径；user_realname_auth.auth_status 设计性恒 0 行排除不入族。 */
     readonly invoice_request_status: {
@@ -593,6 +623,10 @@ export declare const DICT: {
         readonly BALANCE_REFUND: "余额退款";
         readonly MERCHANT_WALLET_ADJUST: "商户调账";
         readonly MERCHANT_ONBOARD: "商户进件";
+        readonly INVENTORY_LOSS_ADJUSTMENT: "盘亏/仓库报损";
+        readonly WAREHOUSE_STOCKTAKE_DIFF: "仓库盘点差异";
+        readonly PULL_OFF: "柜机下架";
+        readonly SETTLEMENT_BILL_ADJUSTMENT: "月结调整单";
     };
     readonly replenishment_route_status: {
         readonly PLANNED: "待执行";

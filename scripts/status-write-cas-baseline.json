@@ -213,6 +213,9 @@
     "services/trade-service/src/main/java/com/aicabinet/trade/service/ProviderProfitSharingService.java#submitReturnIfPossible": {
       "why": "afterCommit 退款事件重放幂等 CAS：lambdaUpdate WHERE instruction_id=? AND status=RETURN_PENDING AND refund_return_cents=cumulative，累计变化即 CAS miss 保持 RETURN_PENDING 等新一轮提交"
     },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/ProviderProfitSharingService.java#equals": {
+      "why": "站点实为 markRefundReturn 重放自愈分支（门禁方法名解析把多行 if 条件里的 string.equals( 调用误记成方法名 equals，已知取舍「宁滥勿漏」）：状态推进走条件 CAS lambdaUpdate SET status=RETURN_PENDING WHERE instruction_id=? AND status=SUBMITTED AND refund_return_cents=?，moved==0 直接返回不调度；随后的 ins.setStatus 仅同步内存对象供 afterCommit 提交回退腿，不落无条件库写"
+    },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/BatchRefundService.java#execute": {
       "why": "先 lambdaUpdate CAS WHERE batch_id=? AND status IN (APPROVED,PARTIAL_FAILED,FAILED) 认领 EXECUTING，认领失败即 409；终态 updateById 仅由 CAS 认领者在同批独占写（EXECUTING 不在可认领集合），无并发双跑"
     },

@@ -345,7 +345,7 @@ function onDaysChange() {
 .sku-cell {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .sku-thumb {
   width: 40px;
