@@ -396,16 +396,22 @@ class DeviceReportControllerTest {
                 TradeInternalClient.CAUSE_DEVICE_ERROR_ORDER, "人工复核");
     }
 
-    /** U-D9：双门占用空 orderNo 不回退任意 OPEN 会话，只审计不发。 */
+    /**
+     * MA-498（2026-11-30 真机 P1）：双门占用/维护态报文空 orderNo 时，反查 15 秒内该设备最近
+     * OPEN 会话并 postOpenFailed(pullFailed=true)，成功后 evict；trade 侧只回收未物理开门的
+     * 消费者会话。第 20 轮 U-D9 曾改成「空 orderNo 只审计」导致回归，本用例钉住 MA-498 契约。
+     */
     @Test
-    void doubleDoorBlankOrderNoDoesNotFailAnySession() {
+    void doubleDoorBlankOrderNoFailsRecentOpenSessionWithPullFailed() {
+        when(commandTracker.recentOpen(DEVICE_ID, 15_000L))
+                .thenReturn(Optional.of(new CommandTracker.RecentOpen(SESSION_ID, 1L)));
+
         Map<String, Object> resp = controller.openDoubleDoorError(authedRequest(),
                 new DeviceReportController.DoubleDoorRequest("", "left"));
 
         assertEquals(200, resp.get("status"));
-        verify(trade, never()).postOpenFailed(anyString(), anyString(), anyString(),
-                Mockito.anyBoolean());
-        verify(commandTracker, never()).recentOpen(anyString(), Mockito.anyLong());
+        verify(trade).postOpenFailed(eq(SESSION_ID), anyString(), eq(DEVICE_ID), eq(true));
+        verify(commandTracker).evict(CommandTracker.Kind.OPEN, SESSION_ID, DEVICE_ID);
     }
 
     /** U-D8：识别留档/原始入队走异步执行器，不占请求线程同步 RPC。 */

@@ -689,23 +689,19 @@ public class DeviceReportController {
                                                    @RequestBody DoubleDoorRequest body) {
         String deviceId = device(request);
         String sessionId = body.orderNo();
-        // U-D9：空 orderNo 不再回退「最近任意 OPEN 会话」——同柜并发/迟到上报会把
-        // 无关会话误置失败。无严格匹配即只审计不发，靠 watchdog 兜底真会话。
+        // MA-498（2026-11-30 真机 P1，2026-12-27 复核确认保留）：设备维护态/正在使用中拒开时
+        // 真机报的是 orderNo=null；此时解锁 ACK 已把会话推进到 SHOPPING 但 physical_open_confirmed=false，
+        // 必须按设备反查 15 秒最近 OPEN 会话通知 postOpenFailed(pullFailed=true)，trade 侧
+        // pullFailedAfterUnlockOnly 守卫只回收未物理开门的消费者会话。
+        // 第 20 轮审查项 U-D9 曾改为「空 orderNo 只审计」（c1a74420），使本端点对真机报文失效、
+        // 会话再次卡在「门已开」并冻结预授权；已回退该改动并恢复 MA-498 契约（DeviceAuthIT 钉住）。
         if (isBlank(sessionId)) {
-            log.warn("jiangyi double-door busy with blank orderNo deviceId={} doorPosition={} — audit only",
-                    deviceId, body.doorPosition());
-            return ok();
+            sessionId = commandTracker.recentOpen(deviceId, OPEN_REJECT_LOOKBACK_MS)
+                    .map(CommandTracker.RecentOpen::sessionId)
+                    .orElse(null);
         }
         log.warn("jiangyi double-door busy deviceId={} orderNo={} sessionId={} doorPosition={}",
                 deviceId, body.orderNo(), sessionId, body.doorPosition());
-        // MA-498：先按设备反查最近 OPEN 会话（短时窗口）确认维护态关联，再通知拉门失败；
-        // U-D9 已在上方对空 orderNo 早退，不回退任意最近会话，避免同柜并发/迟到上报串单。
-        CommandTracker.RecentOpen recentOpen =
-                commandTracker.recentOpen(deviceId, OPEN_REJECT_LOOKBACK_MS).orElse(null);
-        if (recentOpen != null && !sessionId.equals(recentOpen.sessionId())) {
-            log.warn("jiangyi double-door busy orderNo differs from recent OPEN deviceId={} orderNo={} recent={}",
-                    deviceId, sessionId, recentOpen.sessionId());
-        }
         if (!isBlank(sessionId)
                 && notifyOpenFailed(sessionId, deviceId,
                 "将邑设备上报正在使用中/维护态，拒绝开门", true)) {
