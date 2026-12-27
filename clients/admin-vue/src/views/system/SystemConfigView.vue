@@ -159,14 +159,21 @@
       </el-form>
     </el-card>
 
-    <!-- 危险配置双人复核：保存危险键返回 409 后在此待批，另一管理员批准才生效 -->
-    <el-card v-if="pendingChangeRequests.length" class="brand-card" shadow="never">
+    <!-- 危险配置双人复核与破窗（紧急）：保存危险键返回 409 后在此待批，另一管理员批准才生效。
+         超管常驻可见本卡（无待复核单也展示破窗步骤），避免紧急时找不到破窗入口；
+         破窗按钮仍只在「本人申请 + 超管 + 无可用复核人」时出现在待复核单行内（后端同口径校验）。 -->
+    <el-card
+      v-if="pendingChangeRequests.length || auth.isSuperAdmin"
+      id="config-break-glass"
+      class="brand-card"
+      shadow="never"
+    >
       <template #header>
         <div class="brand-card-head">
-          <span>待复核的危险配置变更（{{ pendingChangeRequests.length }}）</span>
+          <span>危险配置复核与破窗（紧急）· 待复核 {{ pendingChangeRequests.length }} 单</span>
           <HelpTip
-            content="危险配置保存后不立即生效，须另一管理员批准；申请人不能批准/驳回自己的变更。"
-            aria-label="双人复核说明"
+            content="危险配置保存后不立即生效，须另一管理员批准；申请人不能批准/驳回自己的变更。无可用复核人时，超级管理员申请人可在此对本人待复核单破窗（二次确认+TOTP+理由，1 小时后生效、窗口内可撤回）。"
+            aria-label="双人复核与破窗说明"
           />
           <el-button
             link
@@ -179,7 +186,18 @@
       </template>
       <!-- 即时提示：行内警告块替代常驻 el-alert（横幅棘轮只降不升，2026-12-25） -->
       <div v-if="reviewerWarning" class="reviewer-warning">{{ reviewerWarning }}</div>
-      <el-table v-loading="pendingChangeLoading" :data="pendingChangeRequests" border size="small">
+      <div v-if="!pendingChangeRequests.length" class="reviewer-warning">
+        当前无待复核单。破窗入口在此：先在下方保存危险配置生成待复核单；若当时无可用复核人，
+        超级管理员（申请人本人）会在该单行内看到「破窗」按钮，填写理由并通过 TOTP 二次确认后
+        1 小时延迟生效，窗口内可撤回。有可用复核人时破窗不开放，请走双人复核批准。
+      </div>
+      <el-table
+        v-if="pendingChangeRequests.length"
+        v-loading="pendingChangeLoading"
+        :data="pendingChangeRequests"
+        border
+        size="small"
+      >
         <el-table-column label="复核单" width="90" class-name="col-text">
           <template #default="{ row }">#{{ row.requestId }}</template>
         </el-table-column>
@@ -249,7 +267,7 @@
               type="danger"
               :loading="reviewingId === row.requestId"
               @click="onBreakGlassChangeRequest(row)"
-              >破窗</el-button
+              >破窗（紧急）</el-button
             >
           </template>
         </el-table-column>
@@ -261,7 +279,7 @@
         <el-input
           v-model="keyword"
           clearable
-          placeholder="配置键 / 值 / 说明"
+          placeholder="配置键 / 值 / 说明（告警键、破窗也可搜）"
           @keyup.enter="search"
           @clear="search"
         />
@@ -281,6 +299,15 @@
         <el-button @click="reset">重置</el-button>
       </el-form-item>
     </el-form>
+
+    <div v-if="alertKeySearchHint" class="reviewer-warning">
+      {{ alertKeySearchHint }}在「告警规则」页维护（本页不重复展示告警族键）。
+      <el-button link type="primary" @click="goAlertRules">去告警规则填写</el-button>
+    </div>
+    <div v-if="breakGlassSearchHint" class="reviewer-warning">
+      破窗（紧急）入口在上方「危险配置复核与破窗（紧急）」卡：保存危险配置生成待复核单后，
+      无可用复核人时超管申请人在单行内点「破窗（紧急）」（理由+TOTP，1 小时后生效）。
+    </div>
 
     <div class="table-scroll">
       <div class="table-scroll-inner">
@@ -573,6 +600,35 @@ const filtered = computed(() => {
   });
   return sortByPrimaryKey(rows, 'configKey', 'asc');
 });
+
+/**
+ * 关键词命中告警族键时指路：该族键只在告警规则页维护，本页搜到 0 条不等于键不存在
+ * （如 ops.alert.super_admin_phone 超管回落手机号，V637 已种子、告警页「告警升级链」组可填）。
+ */
+const alertKeySearchHint = computed(() => {
+  const q = keyword.value.trim().toLowerCase();
+  if (!q) return '';
+  const hit = items.value.find(
+    (row) =>
+      isAlertOwnedConfigKey(row.configKey) &&
+      [row.configKey, row.description].some((x) => String(x || '').toLowerCase().includes(q))
+  );
+  if (hit) return `配置键 ${hit.configKey} `;
+  if ('ops.alert.super_admin_phone'.includes(q) || q.includes('超管') || q.includes('值班')) {
+    return '超管回落手机号 ops.alert.super_admin_phone ';
+  }
+  return '';
+});
+
+/** 搜「破窗/紧急/break-glass」时指路到上方复核卡（入口不在配置列表里）。 */
+const breakGlassSearchHint = computed(() => {
+  const q = keyword.value.trim().toLowerCase();
+  return q.includes('破窗') || q.includes('紧急') || q.includes('break');
+});
+
+function goAlertRules() {
+  void router.push({ name: 'alert-rules', query: { keyword: keyword.value.trim() } });
+}
 
 function groupOf(key: string) {
   return flagByKey.value[key]?.group || '';

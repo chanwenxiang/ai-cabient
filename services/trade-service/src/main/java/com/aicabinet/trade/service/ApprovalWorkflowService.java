@@ -406,6 +406,13 @@ public class ApprovalWorkflowService {
      */
     @Transactional
     public ApprovalInstance startManual(Long operatorId, String bizType, String bizId, String title) {
+        return startManual(operatorId, bizType, bizId, title, null);
+    }
+
+    /** 带金额（整数分，绝对值口径同 {@link #start}）的手动发起：待办金额列据此展示，不再只藏在标题里。 */
+    @Transactional
+    public ApprovalInstance startManual(Long operatorId, String bizType, String bizId, String title,
+                                        Long amountCents) {
         if (bizType == null || bizType.isBlank() || bizId == null || bizId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "bizType 与 bizId 均必填");
         }
@@ -425,7 +432,7 @@ public class ApprovalWorkflowService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "该业务单已有审批实例（" + existing.get().getStatus() + "），不可重复发起");
         }
-        start(type, id, operatorId, title);
+        start(type, id, operatorId, title, amountCents);
         ApprovalInstance instance = instanceRepository.findByBizTypeAndBizId(type, id).orElseThrow();
         // ADMIN_DEBT 销账：后台手动发起此前零留痕（业务自动 start 的归因在各业务单据侧，
         // 手动发起没有上游单据动作可依，必须在此记发起人）
@@ -1743,6 +1750,56 @@ public class ApprovalWorkflowService {
     }
 
     /**
+     * 待办展示金额（分）：实例 amount_cents 是分级口径的绝对值；商户调账/月结调整
+     * 本身带方向，展示须还原符号（扣减显负数），方向取标题中带符号金额。
+     * 存量实例未登记金额（发起时没传）时从标题解析兜底——标题含金额而金额列为空
+     * 正是运营反馈的问题；新单已在发起侧登记绝对值，标题解析只作存量补救。
+     * 非调整类且未登记金额仍为 null（前端显 —，不猜）。
+     */
+    static Long displayAmountCents(ApprovalInstance instance) {
+        if (instance == null) {
+            return null;
+        }
+        String type = instance.getBizType() == null ? "" : instance.getBizType();
+        boolean signedAdjust = "MERCHANT_WALLET_ADJUST".equals(type)
+                || "SETTLEMENT_BILL_ADJUSTMENT".equals(type);
+        Long amount = instance.getAmountCents();
+        if (!signedAdjust) {
+            return amount;
+        }
+        Long titleCents = parseTitleAmountCents(instance.getTitle());
+        if (amount == null) {
+            return titleCents;
+        }
+        return titleCents != null && titleCents < 0 ? -Math.abs(amount) : amount;
+    }
+
+    /**
+     * 解析调整类标题中的带符号金额（元→分）。标题构造固定为尾部金额段：
+     * 调账「商户调账 {商户名} ¥-12.34」、月结「月结调整 {单号} 商户={id} 调整=-12.34元」。
+     * 必须锚定标题结尾取最后一段：商户名/单号里可以含「¥-999」「调整=-888」字样，
+     * 取首个匹配会把名字里的金额当真金额、符号随之误判（扣减显成增加）。
+     * 实例无 direction 字段，{@link #displayAmountCents} 以 amountCents 绝对值为
+     * 幅度、只从这里取符号；存量未登记金额时这里的带符号值即展示值。
+     */
+    static Long parseTitleAmountCents(String title) {
+        if (title == null || title.isBlank()) {
+            return null;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\\s(?:¥|调整=)(-?\\d+(?:\\.\\d+)?)(?:元)?\\s*$")
+                .matcher(title);
+        if (!m.find()) {
+            return null;
+        }
+        try {
+            return new java.math.BigDecimal(m.group(1)).movePointRight(2).longValueExact();
+        } catch (ArithmeticException | NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    /**
      * 批量组装待办 DTO：assigneeNames 为该任务所在节点全部 PENDING 处理人姓名
      * （姓名批量查 user_info，避免逐条 N+1）；assignedToMe/selfSubmitted 相对 viewer。
      */
@@ -1837,7 +1894,7 @@ public class ApprovalWorkflowService {
                             : nameById.getOrDefault(submitterId, "用户" + submitterId),
                     viewerUserId != null && viewerUserId.equals(task.getAssigneeUserId()),
                     viewerUserId != null && viewerUserId.equals(submitterId),
-                    instance != null ? instance.getAmountCents() : null,
+                    displayAmountCents(instance),
                     instance != null && Boolean.TRUE.equals(instance.getSelfApprovedSingleMode())));
         }
         return out;
@@ -1874,7 +1931,7 @@ public class ApprovalWorkflowService {
                                 ? "· 单人自批" : ""),
                 actionPath(bizType, bizId),
                 actedAt,
-                instance != null ? instance.getAmountCents() : null,
+                displayAmountCents(instance),
                 instance != null && Boolean.TRUE.equals(instance.getSelfApprovedSingleMode()));
     }
 

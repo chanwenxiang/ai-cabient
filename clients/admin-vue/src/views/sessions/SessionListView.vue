@@ -146,9 +146,10 @@
             label-class-name="col-text"
           >
             <template #default="{ row }">
-              <div>{{ formatDurationMs(row.shoppingDurationMs) }}</div>
-              <div v-if="formatDurationMs(row.recognitionDurationMs)" class="muted tiny">
-                识 {{ formatDurationMs(row.recognitionDurationMs) }}
+              <div>{{ formatDurationMs(row.shoppingDurationMs) || '暂无' }}</div>
+              <!-- 识别时长=识别结束-关门（后端 recognitionDurationMs）；无结束时刻显暂无，不拿当前时间假算 -->
+              <div class="muted tiny">
+                识 {{ formatDurationMs(row.recognitionDurationMs) || '暂无' }}
               </div>
             </template>
           </el-table-column>

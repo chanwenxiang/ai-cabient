@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.ReplenishmentStaffRowDto;
 import com.aicabinet.trade.domain.ReplenishmentTask;
+import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.ReplenishmentTaskMapper;
 import com.aicabinet.trade.mapper.UserInfoMapper;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -64,6 +66,38 @@ class ReplenishmentStaffReportServiceTest {
         ReplenishmentStaffRowDto staff8 = rows.stream()
                 .filter(r -> r.userId() == 8L).findFirst().orElseThrow();
         assertEquals(0.0, staff8.completionRate(), 0.001);
+        assertNull(staff8.avgDurationMinutes());
+    }
+
+    /**
+     * 1 分钟内完成不得截断成假 0（原 toMinutes 口径）；手机号脱敏下发（与异常中心同口径）。
+     * 无耗时样本（完成时刻缺失）平均为 null 显暂无。
+     */
+    @Test
+    void report_subMinuteDurationNotFakeZeroAndPhoneMasked() {
+        ReplenishmentStaffReportService service =
+                new ReplenishmentStaffReportService(taskRepository, userInfoRepository);
+        Instant now = Instant.now();
+        when(taskRepository.findByCreatedAtAfter(any())).thenReturn(List.of(
+                task(7L, "COMPLETED", now.minus(1, ChronoUnit.HOURS),
+                        now.minus(30, ChronoUnit.SECONDS), now),
+                task(8L, "COMPLETED", now.minus(1, ChronoUnit.HOURS), null, null)
+        ));
+        when(taskRepository.findByCompletedAtAfter(any())).thenReturn(List.of());
+        UserInfo user = new UserInfo();
+        user.setUserId(7L);
+        user.setName("补货员甲");
+        user.setPhoneNumber("13900000001");
+        when(userInfoRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userInfoRepository.findById(8L)).thenReturn(Optional.empty());
+
+        List<ReplenishmentStaffRowDto> rows = service.report(30);
+        ReplenishmentStaffRowDto staff7 = rows.stream()
+                .filter(r -> r.userId() == 7L).findFirst().orElseThrow();
+        assertEquals(0.5, staff7.avgDurationMinutes(), 0.001);
+        assertEquals("139****0001", staff7.phone());
+        ReplenishmentStaffRowDto staff8 = rows.stream()
+                .filter(r -> r.userId() == 8L).findFirst().orElseThrow();
         assertNull(staff8.avgDurationMinutes());
     }
 

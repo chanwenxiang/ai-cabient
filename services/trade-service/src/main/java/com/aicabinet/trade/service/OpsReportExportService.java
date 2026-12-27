@@ -62,11 +62,17 @@ public class OpsReportExportService {
     static final String SALES_SUMMARY_HEADER =
             "\uFEFF货柜编号,货柜名称,所属组织,商户ID,商户名称,商品ID,条码,商品名称,品牌,分类,"
                     + "销售数量,订单数,销售金额(元),销售金额(分),退款金额(元),退款金额(分),"
-                    + "净销售金额(元),净销售金额(分),口径标识,数据时点\n";
+                    // 口径说明是后加列：只能追加在尾列之后，插在口径标识与数据时点之间会
+                    // 平移既有列位（20→21 列时数据时点从第 20 列变第 21 列），按列号对账的
+                    // 下游会把说明读成数据时点。既有列位冻结，新列一律尾部追加。
+                    + "净销售金额(元),净销售金额(分),口径标识,数据时点,口径说明\n";
 
     /** 销售汇总导出口径标识（实付口径，paid=0 不回落成交额）。 */
     static final String SALES_SUMMARY_BASIS =
             com.aicabinet.common.dto.ReportBasis.PAID_ONLY_MINUS_REFUND;
+
+    /** 口径标识的中文说明列（尾列追加，标识码保留供机器对账，运营看中文）。 */
+    static final String SALES_SUMMARY_BASIS_LABEL = "实付减退款（未实付不计入）";
 
     private final JdbcTemplate jdbc;
     private final PermissionService permissionService;
@@ -257,7 +263,7 @@ public class OpsReportExportService {
             return String.join(",",
                     csv(rs.getString("device_id")),
                     csv(rs.getString("device_name")),
-                    csv(rs.getString("org_name")),
+                    csv(orgNameOrNone(rs.getString("org_name"))),
                     csv(rs.getString("merchant_id")),
                     csv(rs.getString("merchant_name")),
                     csv(rs.getString("sku_id")),
@@ -274,7 +280,8 @@ public class OpsReportExportService {
                     yuan(net),
                     String.valueOf(net),
                     SALES_SUMMARY_BASIS,
-                    asOf);
+                    asOf,
+                    csv(SALES_SUMMARY_BASIS_LABEL));
         }, args.toArray());
         rows.forEach(row -> sb.append(row).append('\n'));
         return bytes(sb);
@@ -355,5 +362,10 @@ public class OpsReportExportService {
 
     private static String csv(String value) {
         return CsvCells.escape(value);
+    }
+
+    /** 所属组织未挂接时显「暂无」，勿留空让运营误以为导出丢列。 */
+    static String orgNameOrNone(String orgName) {
+        return orgName == null || orgName.isBlank() ? "暂无" : orgName;
     }
 }

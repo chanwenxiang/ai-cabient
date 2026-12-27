@@ -276,6 +276,54 @@ class ScheduledTaskStaleMonitorTest {
     }
 
     @Test
+    void scan_neverRunGetsGraceFromRecentEnable() {
+        // 默认停用任务刚被启用：进程已运行很久（serviceStart=EPOCH），首轮调度前不得误报
+        allHealthy();
+        Instant now = Instant.now();
+        ScheduledTask row = rows.get("reconciliation"); // 阈值 26 小时
+        row.setLastRunAt(null);
+        row.setLastResult(null);
+        row.setUpdatedAt(now.minus(Duration.ofHours(1)));
+        assertTrue(monitor.scan(now).isEmpty(), "刚启用未到首轮调度不应报 NEVER_RUN");
+
+        row.setUpdatedAt(now.minus(Duration.ofHours(27)));
+        List<ScheduledTaskStaleMonitor.StaleTask> stale = monitor.scan(now);
+        assertEquals(1, stale.size(), "启用后超过阈值仍无执行记录须照报");
+        assertEquals(ScheduledTaskStaleMonitor.Reason.NEVER_RUN, stale.get(0).reason());
+    }
+
+    @Test
+    void scan_neverRunRecentUpdatedAtWithSkipResultDoesNotExtendGrace() {
+        // 让位跳过（markSkipped）会刷 updatedAt 并写 lastResult=SKIPPED：这种
+        // 「最近被刷过」不是刚启用，不得续期宽限——进程已运行超阈值仍无执行记录须照报。
+        // 配置编辑侧同理已收口（ScheduledTaskService 改名/备注/重复启用不刷 updatedAt，
+        // 见 ScheduledTaskServiceTest），此处钉看护侧不认跳过落痕的刷新。
+        allHealthy();
+        Instant now = Instant.now();
+        ScheduledTask row = rows.get("reconciliation"); // 阈值 26 小时
+        row.setLastRunAt(null);
+        row.setLastResult("SKIPPED");
+        row.setUpdatedAt(now.minus(Duration.ofMinutes(1)));
+        monitor.serviceStart = now.minus(Duration.ofHours(27));
+
+        List<ScheduledTaskStaleMonitor.StaleTask> stale = monitor.scan(now);
+
+        assertEquals(1, stale.size(), "跳过落痕刷的 updatedAt 不得掩盖从未执行");
+        assertEquals(ScheduledTaskStaleMonitor.Reason.NEVER_RUN, stale.get(0).reason());
+    }
+
+    @Test
+    void titleOf_listsTaskNames() {
+        var stale = List.of(
+                new ScheduledTaskStaleMonitor.StaleTask("a", "任务甲",
+                        ScheduledTaskStaleMonitor.Reason.OVERDUE, null, null, Duration.ofHours(1), false),
+                new ScheduledTaskStaleMonitor.StaleTask("b", "任务乙",
+                        ScheduledTaskStaleMonitor.Reason.NEVER_RUN, null, null, Duration.ofHours(1), false));
+        assertEquals("定时任务未按时执行（2 个）：任务甲、任务乙",
+                ScheduledTaskStaleMonitor.titleOf(stale));
+    }
+
+    @Test
     void everyManagedTaskHasSilenceThresholdAndMonitorIsNotManaged() {
         ScheduledTaskStaleMonitor.watchedKeys().forEach(key ->
                 assertTrue(com.aicabinet.trade.support.ScheduleZones.MAX_SILENCE_BY_TASK.containsKey(key),

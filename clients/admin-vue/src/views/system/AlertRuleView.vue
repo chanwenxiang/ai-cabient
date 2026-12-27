@@ -206,6 +206,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { Delete, EditPen } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
@@ -327,7 +328,9 @@ const auth = useAuthStore();
 const saving = ref(false);
 const batchLoading = ref(false);
 const testingAlert = ref(false);
-const keyword = ref('');
+// 参数配置页搜告警族键（如 super_admin_phone）会带关键词跳来，首查即按该词过滤定位。
+const route = useRoute();
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 /** 全量派生规则（未做关键词过滤），供「新增」白名单键排除已存在键使用 */
 const rows = ref<RuleRow[]>([]);
 const customGroupMap = ref<Record<string, string>>({});
@@ -377,7 +380,8 @@ async function fetchPage(params: CrudPageParams) {
             .includes(kw) ||
           String(row.description || '')
             .toLowerCase()
-            .includes(kw)
+            .includes(kw) ||
+          alertKeyLabel(row.configKey).toLowerCase().includes(kw)
       )
     : out;
   const start = params.page * params.size;

@@ -35,15 +35,24 @@
         </div>
       </template>
 
-      <!-- 今日需处理优先级带（审查 §三.2）：全页唯一的待办总数出口，按处置优先级排前四类；
+      <!-- 今日需处理优先级带（审查 §三.2）：全页唯一的待办总数出口，按处置优先级列全
+           所有非零分类，chip 合计与总数同源（勿再截前四类，否则合计对不上总数）；
            下方 KPI/分区/明细不再重复报总数。零待办折叠为一行正常态。 -->
       <div v-if="listHydrated" class="today-band" role="status" aria-label="今日需处理">
         <span class="today-band__label">今日需处理</span>
         <template v-if="totalIssues > 0">
           <strong class="today-band__total">{{ totalIssues }}</strong>
-          <span v-if="urgentActionCount > 0" class="today-band__urgent">
-            其中紧急明细 {{ urgentActionCount }} 条
-          </span>
+          <!-- 紧急明细是告警明细的子集（不计入分类合计），做成可点击 chip：
+               点击切「仅紧急」筛选并滚动到下方告警明细 -->
+          <el-button
+            v-if="urgentActionCount > 0"
+            size="small"
+            class="today-band__chip today-band__chip--urgent"
+            :aria-label="`查看紧急明细 ${urgentActionCount} 条`"
+            @click="goUrgentActions"
+          >
+            其中紧急明细 <strong>{{ urgentActionCount }}</strong> 条
+          </el-button>
           <el-button
             v-for="item in priorityLinks"
             :key="item.label"
@@ -101,7 +110,7 @@
             @keydown.enter="goDevicesByOnlineRate"
             @keydown.space.prevent="goDevicesByOnlineRate"
           >
-            <div class="stat-label">设备在线率</div>
+            <div class="stat-label">投放柜在线率</div>
             <div class="stat-value">
               {{ statsFailed ? '—' : listHydrated ? `${onlineRate.toFixed(1)}%` : '…' }}
             </div>
@@ -234,7 +243,7 @@
       </el-col>
     </el-row>
 
-    <el-card class="page-card queue-card" shadow="never">
+    <el-card ref="alertQueueRef" class="page-card queue-card" shadow="never">
       <template #header>
         <div class="page-card-head">
           <div class="page-card-head__meta">
@@ -310,7 +319,7 @@
 
 <script setup lang="ts">
 import { yuanTextZero } from '@/utils/display';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch, type ComponentPublicInstance } from 'vue';
 import { Refresh, Right } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { api } from '@/api/client';
@@ -325,6 +334,7 @@ import { displayBizNo } from '@aicabinet/shared-uni/format';
 import type { OpsWorkbench, PageResult } from '@aicabinet/shared-types';
 import { normalizeListPage } from '@/utils/normalize-list-page';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { buildTodayBandLinks, sumTodayBandLinks, type TodayBandLink } from './dashboardTodayBand';
 
 interface OpsStats {
   deviceTotal?: number;
@@ -348,12 +358,7 @@ interface OpsActionItem {
   taskId?: number | string;
 }
 
-interface QuickLink {
-  label: string;
-  count: number;
-  path: string;
-  query?: Record<string, string | undefined>;
-}
+type QuickLink = TodayBandLink;
 
 const { router, canAccessPath, goPath } = useNavAccess();
 const loading = ref(false);
@@ -385,6 +390,8 @@ const workbench = ref<OpsWorkbench | null>(null);
 const openExceptionCount = ref(0);
 const showZeroLinks = ref(false);
 const severityFilter = ref<'all' | 'urgent'>('all');
+/** 告警明细卡（顶部「紧急明细」chip 点击后滚动定位到此处） */
+const alertQueueRef = ref<ComponentPublicInstance | null>(null);
 const onboardPending = ref(0);
 
 const quickLinks = computed<QuickLink[]>(() => [
@@ -413,10 +420,12 @@ const quickLinks = computed<QuickLink[]>(() => [
     query: { salesLocked: 'true' }
   },
   {
-    label: '离线设备',
+    // 工作台离线只算投放柜（后端 countOfflineDevices 限 lifecycle=DEPLOYED，
+    // 在库/退役柜不计）；档案页默认全量，故标注口径且跳转带同筛选，避免 3 vs 4 对不上
+    label: '投放柜离线',
     count: workbench.value?.offlineDevices || 0,
     path: '/devices',
-    query: { online: 'OFFLINE' }
+    query: { online: 'OFFLINE', lifecycleStatus: 'DEPLOYED' }
   },
   {
     label: '缺货柜/SKU',
@@ -480,7 +489,7 @@ function filterZone(labels: string[]) {
 const workZones = computed(() => {
   const fund = filterZone(['超时待支付', '对账差异', '分账异常']);
   const fulfill = filterZone(['待审争议', '异常中心', '异常会话', '补货任务', '未上柜超时']);
-  const device = filterZone(['停售货柜', '离线设备', '缺货柜/SKU', '临期批次']);
+  const device = filterZone(['停售货柜', '投放柜离线', '缺货柜/SKU', '临期批次']);
   const onboard: QuickLink[] = canAccessPath('/merchant-onboarding')
     ? [
         {
@@ -572,41 +581,26 @@ const onlineRate = computed(() =>
   stats.value.deviceTotal ? ((stats.value.deviceOnline || 0) / stats.value.deviceTotal) * 100 : 0
 );
 
-const totalIssues = computed(
-  () => accessibleQuickLinks.value.reduce((sum, item) => sum + item.count, 0) + onboardPending.value
+/**
+ * 顶部带列全所有非零分类（按处置优先级排序），总数与 chip 同源求和，
+ * 保证「今日需处理 N = 各分类 chip 合计」。进件待办无权限时不进 chip、
+ * 也不计入总数（旧实现总数无条件加 onboardPending，与 chip 口径可不一致）。
+ */
+const priorityLinks = computed(() =>
+  buildTodayBandLinks(
+    accessibleQuickLinks.value,
+    canAccessPath('/merchant-onboarding')
+      ? {
+          label: '进件待办',
+          count: onboardPending.value,
+          path: '/merchant-onboarding',
+          query: { status: 'SUBMITTED' }
+        }
+      : null
+  )
 );
 
-/** 今日需处理优先级：先资金与争议（动钱/客诉），再异常与设备，最后库存与补货 */
-const PRIORITY_ORDER = [
-  '对账差异',
-  '分账异常',
-  '待审争议',
-  '进件待办',
-  '超时待支付',
-  '异常中心',
-  '异常会话',
-  '离线设备',
-  '停售货柜',
-  '未上柜超时',
-  '缺货柜/SKU',
-  '临期批次',
-  '补货任务'
-];
-const priorityLinks = computed(() => {
-  const links = [...accessibleQuickLinks.value];
-  if (onboardPending.value > 0 && canAccessPath('/merchant-onboarding')) {
-    links.push({
-      label: '进件待办',
-      count: onboardPending.value,
-      path: '/merchant-onboarding',
-      query: { status: 'SUBMITTED' }
-    });
-  }
-  return links
-    .filter((item) => item.count > 0)
-    .sort((a, b) => PRIORITY_ORDER.indexOf(a.label) - PRIORITY_ORDER.indexOf(b.label))
-    .slice(0, 4);
-});
+const totalIssues = computed(() => sumTodayBandLinks(priorityLinks.value));
 
 const sortedActions = computed(() => {
   const items = [...(workbench.value?.actionItems || [])];
@@ -715,6 +709,12 @@ function goQuick(item: QuickLink) {
       )
     : undefined;
   goPath(item.path, query);
+}
+
+/** 顶部「紧急明细」chip：切到仅紧急筛选（watch 负责回第一页重切）并滚动到告警明细 */
+function goUrgentActions() {
+  severityFilter.value = 'urgent';
+  alertQueueRef.value?.$el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function goExceptions() {
@@ -943,8 +943,9 @@ onMounted(() => load({ silent: true }));
   font-size: var(--font-size-lg, 16px);
   color: var(--danger);
 }
-.today-band__urgent {
+.today-band__chip--urgent {
   color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--layout-border));
 }
 .today-band__ok {
   color: var(--layout-muted);
@@ -1027,6 +1028,8 @@ onMounted(() => load({ silent: true }));
 }
 .queue-card {
   margin-top: var(--space-1);
+  /* 紧急 chip 滚动定位时与吸顶头留间距 */
+  scroll-margin-top: var(--space-3);
 }
 .stats-row {
   margin-bottom: var(--space-1);

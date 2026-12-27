@@ -352,7 +352,7 @@ public class DeviceEventOutboxService {
                         "HIGH",
                         new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
                         "device-event-outbox:" + row.getId(),
-                        "设备事件投递达上限转 DEAD（" + row.getEventType() + "）",
+                        "设备事件投递失败（重试达上限）",
                         "outbox id=" + row.getId() + " 类型=" + row.getEventType()
                                 + " bizKey=" + row.getBizKey()
                                 + " sessionId=" + row.getSessionId()

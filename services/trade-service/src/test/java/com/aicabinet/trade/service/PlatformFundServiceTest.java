@@ -591,7 +591,7 @@ class PlatformFundServiceTest {
         verify(opsExceptionService).report(eq(PlatformFundService.EXCEPTION_PAYOUT_FLOW_MISSING), eq("HIGH"),
                 any(OpsExceptionService.ExceptionReport.ExceptionRefs.class), eq("2"),
                 anyString(), contains("platform_fund_flow"));
-        assertThat(summary).contains("无 PAYOUT 流水");
+        assertThat(summary).contains("无出款流水");
         // 🔴 只读：绝不补录流水、绝不改余额
         verify(flowMapper, never()).insert(any(PlatformFundFlow.class));
         verify(accountMapper, never()).adjustBalance(anyLong(), anyLong());

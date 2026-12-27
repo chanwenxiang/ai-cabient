@@ -2,6 +2,7 @@ package com.aicabinet.trade.mapper;
 
 import com.aicabinet.trade.domain.RecognitionResult;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Insert;
@@ -23,6 +24,20 @@ public interface RecognitionResultMapper extends BaseTradeMapper<RecognitionResu
                 .eq(RecognitionResult::getSessionId, sessionId)
                 .last("LIMIT 1"));
         return rows.stream().findFirst();
+    }
+
+    /**
+     * 按会话批量取识别结果（开门记录列表算识别时长用，一次 IN 查询防 N+1）。
+     * 只取 session_id/created_at 两列：created_at 即识别结果落库时刻（识别结束），
+     * 不得拿会话 updated_at 代替——它会被后续退款/争议等运维动作刷新而虚增时长。
+     */
+    default List<RecognitionResult> findBySessionIds(Collection<String> sessionIds) {
+        if (sessionIds == null || sessionIds.isEmpty()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<RecognitionResult>lambdaQuery()
+                .select(RecognitionResult::getSessionId, RecognitionResult::getCreatedAt)
+                .in(RecognitionResult::getSessionId, sessionIds));
     }
 
     /**

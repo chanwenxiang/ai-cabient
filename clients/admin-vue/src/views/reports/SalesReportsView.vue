@@ -12,8 +12,14 @@
           </div>
         </div>
         <div class="page-card-head__actions">
-          <!-- 后端有整单导出端点：页头导出按钮保留页面内实现（选中行走页内 CSV，无选中走后端导出） -->
-          <el-button @click="onExport">{{ crud.exportButtonLabel }}</el-button>
+          <!-- 后端有整单导出端点：页头导出按钮保留页面内实现（选中行走页内 CSV，无选中走后端导出）。
+               门禁对齐后端实际：GET /sales-reports/export 只有单码 ops:sales-report:list
+               （OpsGapFeaturesController，service 层 OR analytics/finance 亦不含导出码），
+               不是 report:export 双码 AND——挂 .all 会把后端放行的合法用户挡在门外；
+               页码同为 sales-report:list，挂单码是防跨页复用/守卫失效时裸露。 -->
+          <el-button v-hasPermi="['ops:sales-report:list']" @click="onExport">{{
+            crud.exportButtonLabel
+          }}</el-button>
         </div>
       </div>
     </template>

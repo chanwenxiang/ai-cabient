@@ -182,7 +182,9 @@ public class MerchantSettlementBillAdjustmentService {
         approvalWorkflowService.startManual(operatorId == null ? SystemConfigService.SYSTEM_OPERATOR_ID : operatorId,
                 APPROVAL_BIZ_TYPE, String.valueOf(row.getAdjustmentId()),
                 "月结调整 " + row.getAdjustmentNo() + " 商户=" + row.getMerchantId()
-                        + " 调整=" + BigDecimal.valueOf(merchant, 2).toPlainString() + "元");
+                        + " 调整=" + BigDecimal.valueOf(merchant, 2).toPlainString() + "元",
+                // 商户调整额绝对值登记审批金额（待办金额列展示，符号由 DTO 按标题还原）
+                Math.abs(merchant));
         adminAuditService.appendLog(operatorId, "SETTLEMENT_BILL_ADJUSTMENT_CREATE",
                 "MERCHANT_SETTLEMENT_BILL", bill.getBillNo(),
                 "adjustmentId=" + row.getAdjustmentId() + ";merchantDeltaCents=" + merchant

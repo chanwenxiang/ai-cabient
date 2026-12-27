@@ -320,12 +320,15 @@ public class MerchantWithdrawService {
         if (freezePendingReview) {
             Merchant merchant = requireMerchant(merchantId);
             // fail-closed：无审批定义时整笔回滚，绝不留「冻结了却无人能审」的孤儿资金。
+            // 金额登记绝对值（审批分级口径非负）；带符号展示由待办 DTO 按标题方向还原，
+            // 不传金额则审批待办金额列为空（标题里有金额也对不上列）。
             approvalWorkflowService.startRequired(
                     BIZ_WALLET_ADJUST,
                     requestNo,
                     operatorId,
                     "商户调账 " + merchant.getMerchantName() + " ¥"
-                            + yuan(amountCents));
+                            + yuan(amountCents),
+                    Math.abs(amountCents));
         } else if (Math.abs(amountCents) >= policy.merchantReviewThresholdCents()) {
             Merchant merchant = requireMerchant(merchantId);
             approvalWorkflowService.start(
@@ -333,7 +336,8 @@ public class MerchantWithdrawService {
                     requestNo,
                     operatorId,
                     "商户调账 " + merchant.getMerchantName() + " ¥"
-                            + yuan(amountCents));
+                            + yuan(amountCents),
+                    Math.abs(amountCents));
         }
         return toAccountDto(requireMerchant(merchantId)); 
     }

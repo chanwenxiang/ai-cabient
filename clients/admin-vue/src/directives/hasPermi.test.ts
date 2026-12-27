@@ -81,10 +81,16 @@ function makeEl(initial: { disabled?: boolean } = {}) {
 
 // `Directive` 是 ObjectDirective | FunctionDirective 的联合，联合上取不到 `mounted`，先收窄。
 const dir = hasPermi as ObjectDirective<AnyEl, string | string[]>;
-const call = (hook: 'mounted' | 'updated', el: AnyEl, codes: string | string[]) =>
-  dir[hook]?.(el as never, { value: codes } as never, null as never, null as never);
+const call = (
+  hook: 'mounted' | 'updated',
+  el: AnyEl,
+  codes: string | string[],
+  modifiers: Record<string, boolean> = {}
+) => dir[hook]?.(el as never, { value: codes, modifiers } as never, null as never, null as never);
 const mount = (el: AnyEl, codes: string | string[]) => call('mounted', el, codes);
 const update = (el: AnyEl, codes: string | string[]) => call('updated', el, codes);
+const mountAll = (el: AnyEl, codes: string | string[]) => call('mounted', el, codes, { all: true });
+const updateAll = (el: AnyEl, codes: string | string[]) => call('updated', el, codes, { all: true });
 
 describe('v-hasPermi', () => {
   beforeEach(() => {
@@ -159,5 +165,75 @@ describe('v-hasPermi', () => {
     expect(el.style.display).toBe('');
     expect(el.listenerCount('click')).toBe(0);
     expect(el.dispatchClick()).toBe(true);
+  });
+
+  // 后端双码 AND 导出端点（导出码 + 列表码）的前端判据：.all 须全部命中
+  describe('v-hasPermi.all（AND 双码）', () => {
+    const codes = ['ops:report:export', 'ops:sales-report:list'];
+
+    it('双码齐全才显示', () => {
+      auth.__setPermissions([...codes]);
+      const el = makeEl();
+      mountAll(el, codes);
+      expect(el.style.display).toBe('');
+      expect(el.listenerCount('click')).toBe(0);
+      expect(el.dispatchClick()).toBe(true);
+    });
+
+    it('只持导出码（缺列表码）隐藏并拦 click——OR 写法会误放行点出 403', () => {
+      auth.__setPermissions(['ops:report:export']);
+      const el = makeEl();
+      mountAll(el, codes);
+      expect(el.style.display).toBe('none');
+      expect(el.getAttribute('aria-hidden')).toBe('true');
+      expect(el.listenerCount('click')).toBe(1);
+      expect(el.dispatchClick()).toBe(false);
+    });
+
+    it('只持列表码（缺导出码）同样隐藏', () => {
+      auth.__setPermissions(['ops:sales-report:list']);
+      const el = makeEl();
+      mountAll(el, codes);
+      expect(el.style.display).toBe('none');
+      expect(el.dispatchClick()).toBe(false);
+    });
+
+    it('空码 .all 仍 fail-closed（every() 对空数组恒 true，不得误放行）', () => {
+      auth.__setPermissions([...codes]);
+      const el = makeEl();
+      mountAll(el, []);
+      expect(el.style.display).toBe('none');
+      expect(el.listenerCount('click')).toBe(1);
+      expect(el.dispatchClick()).toBe(false);
+    });
+
+    it('权限补齐后经 watch 自动恢复显示并撤守卫', async () => {
+      auth.__setPermissions(['ops:report:export']);
+      const el = makeEl();
+      mountAll(el, codes);
+      expect(el.style.display).toBe('none');
+
+      auth.__setPermissions([...codes]);
+      await nextTick();
+      expect(el.style.display).toBe('');
+      expect(el.listenerCount('click')).toBe(0);
+      expect(el.dispatchClick()).toBe(true);
+    });
+
+    it('绑定码随 tab 切换（updated 换码）按新双码重判', () => {
+      // 风控页同钮双 tab：事件 AND export+list，黑名单 AND export+blacklist
+      auth.__setPermissions(['ops:risk:export', 'ops:risk:list']);
+      const el = makeEl();
+      mountAll(el, ['ops:risk:export', 'ops:risk:list']);
+      expect(el.style.display).toBe('');
+
+      updateAll(el, ['ops:risk:export', 'ops:risk:blacklist']);
+      expect(el.style.display, '切到黑名单 tab 且无 blacklist 码必须隐藏').toBe('none');
+      expect(el.dispatchClick()).toBe(false);
+
+      updateAll(el, ['ops:risk:export', 'ops:risk:list']);
+      expect(el.style.display).toBe('');
+      expect(el.dispatchClick()).toBe(true);
+    });
   });
 });

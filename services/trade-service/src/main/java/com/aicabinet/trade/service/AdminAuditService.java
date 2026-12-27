@@ -14,6 +14,17 @@ public class AdminAuditService {
 
     private static final Logger log = LoggerFactory.getLogger(AdminAuditService.class);
 
+    // admin_audit_log 列宽（V6）：action VARCHAR(64) / target_type VARCHAR(32) /
+    // target_id VARCHAR(64) / detail VARCHAR(512)。超长不截断会在插入时抛
+    // value too long，审计 fail-closed 的链路（如 ExportGuardAspect 导出守卫）
+    // 会被整单拖成 500——补货明细导出端点串
+    // "exportReplenishmentRecords /api/v2/ops/admin/replenishment-records/export"
+    // 长 73 > 64，销售汇总端点串长 57 恰好没爆，故只有补货导出一直失败。
+    static final int MAX_ACTION_LENGTH = 64;
+    static final int MAX_TARGET_TYPE_LENGTH = 32;
+    static final int MAX_TARGET_ID_LENGTH = 64;
+    static final int MAX_DETAIL_LENGTH = 512;
+
     private final AdminAuditLogMapper repository;
 
     public AdminAuditService(AdminAuditLogMapper repository) {
@@ -49,16 +60,21 @@ public class AdminAuditService {
         }
         AdminAuditLog entry = new AdminAuditLog();
         entry.setOperatorId(actor);
-        entry.setAction(action);
-        entry.setTargetType(targetType);
+        // 列宽截断与 detail 同口径：审计是留痕面，超长截断保落库，
+        // 不能反过来把被审计的业务动作（导出等 fail-closed 链路）拖失败。
+        entry.setAction(truncate(action, MAX_ACTION_LENGTH));
+        entry.setTargetType(truncate(targetType, MAX_TARGET_TYPE_LENGTH));
         // 安全修复路1：审计 detail/targetId 落库前统一脱敏 PII（电话/证件/账号/
         // openid/验证码形态），最后一道防线——调用方拼 detail 时漏脱敏也不落明文。
-        entry.setTargetId(AuditPiiMask.maskText(targetId));
-        detail = AuditPiiMask.maskText(detail);
-        if (detail != null && detail.length() > 512) {
-            detail = detail.substring(0, 512);
-        }
-        entry.setDetail(detail);
+        entry.setTargetId(truncate(AuditPiiMask.maskText(targetId), MAX_TARGET_ID_LENGTH));
+        entry.setDetail(truncate(AuditPiiMask.maskText(detail), MAX_DETAIL_LENGTH));
         repository.save(entry);
+    }
+
+    private static String truncate(String value, int maxLength) {
+        if (value == null || value.length() <= maxLength) {
+            return value;
+        }
+        return value.substring(0, maxLength);
     }
 }

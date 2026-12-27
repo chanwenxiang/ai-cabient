@@ -796,6 +796,10 @@ export declare const DICT: {
         readonly BAD_CABINET_SUSPECT: "坏柜嫌疑";
         readonly DEVICE_EVENT_OUTBOX_DEAD: "设备事件投递死信";
         readonly INVOICE_RED_FLUSH_PENDING: "已开票订单退款待红冲";
+        readonly NOTIFICATION_DEAD: "通知重试达上限未送达";
+        readonly WITHDRAW_PAYING_MANUAL: "商户提现打款中待核对";
+        readonly LINE_WITHDRAW_PAYING_MANUAL: "线长提现打款中待核对";
+        readonly PLATFORM_FUND_PAYOUT_MISSING: "提现已打款但资金池无出款流水";
     };
     readonly ops_exception_action: {
         readonly OPS_EXCEPTION_CLAIM: "领取异常";
@@ -980,12 +984,34 @@ export declare const DICT: {
     };
     /** 一致性巡检「基准/对照」列：内部诊断码 → 中文（勿把 SALE_OK 等直接露出） */
     readonly consistency_diag_code: {
-        readonly SALE_OK: "应有 SALE 扣库流水";
-        readonly MISSING_SALE: "缺少 SALE 扣库流水";
+        readonly SALE_OK: "应有销售扣库流水";
+        readonly MISSING_SALE: "缺少销售扣库流水";
         readonly INVENTORY_FLAG: "未标记已扣库";
         readonly REFUND_OR_KEPT: "应有退款/留货库存流水";
         readonly MISSING: "缺少退款/留货库存流水";
         readonly LINKED: "应有关联订单";
+    };
+    /** 一致性巡检「表」列：英文表名 → 中文（原表名保留在 title 悬浮供排查） */
+    readonly consistency_table_name: {
+        readonly cabinet_order: "订单表";
+        readonly cabinet_order_line: "订单明细表";
+        readonly payment_operation: "支付流水表";
+        readonly user_account: "用户账户表";
+        readonly wallet_account: "钱包账户表";
+        readonly wallet_ledger: "钱包流水表";
+        readonly member: "会员表";
+        readonly device_sku_inventory: "柜机库存汇总表";
+        readonly device_sku_lot: "柜机库存批次表";
+        readonly inventory_movement: "库存流水表";
+        readonly warehouse_inventory: "仓存表";
+        readonly warehouse_outbound_line: "仓库出库明细表";
+        readonly coupon_definition: "优惠券定义表";
+        readonly user_coupon: "用户优惠券表";
+        readonly dispute_ticket: "争议工单表";
+        readonly recharge_order: "充值订单表";
+        readonly refund_flow: "退款流水表";
+        readonly order_revenue_split: "订单分账表";
+        readonly platform_fund_account: "平台资金池账户表";
     };
     readonly sku_perf_level: {
         readonly BEST_SELLER: "畅销";
@@ -1142,6 +1168,13 @@ export type DictTagType = 'success' | 'warning' | 'danger' | 'info' | 'primary';
 export declare function dictLabel(type: DictType | string, code: string | null | undefined): string;
 /** 一致性巡检「基准/对照」展示：枚举码中文化；金额/数量保留可读数值 */
 export declare function formatConsistencyValue(checkType: string, role: 'expected' | 'actual', raw: string | null | undefined, checkKey?: string | null): string;
+/** 一致性巡检「表」列中文名；未知表名不外露英文，统一「其他表」（原名走 title 悬浮）。 */
+export declare function formatConsistencyTableName(tableName: string | null | undefined): string;
+/**
+ * 一致性巡检「说明」清洗：存量记录的说明里混有英文表名/字段名/渠道码与字面 null，
+ * 展示与 CSV 导出统一中文化（新记录后端已写中文，此为存量兜底）。
+ */
+export declare function formatConsistencyMessage(message: string | null | undefined): string;
 export declare function displayLabel(type: DictType | string, code: string | null | undefined, empty?: string): string;
 /** 操作人展示：系统任务 / 无姓名时可读 */
 export declare function actorDisplayName(input: {

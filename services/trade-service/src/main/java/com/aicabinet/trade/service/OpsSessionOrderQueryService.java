@@ -10,6 +10,7 @@ import com.aicabinet.trade.domain.ShoppingSession;
 import com.aicabinet.trade.mapper.CabinetOrderLineMapper;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.OrderRevenueSplitMapper;
+import com.aicabinet.trade.mapper.RecognitionResultMapper;
 import com.aicabinet.trade.mapper.ShoppingSessionMapper;
 import com.aicabinet.trade.service.view.OrderViewAssembler;
 import com.aicabinet.trade.support.ApiMessages;
@@ -72,6 +73,18 @@ public class OpsSessionOrderQueryService {
     private final ConsumerPreauthService consumerPreauthService;
     private final DisputeService disputeService;
 
+    /**
+     * 识别结果（可选注入）：开门记录识别时长 = 识别结果落库时刻 - 关门时刻。
+     * 构造器不加参，避免打断既有手工构造点；未注入（单测）时识别时长为 null（前端显暂无），
+     * 绝不回落会话 updated_at 假算——updated_at 会被后续运维动作刷新，越旧的单时长越大。
+     */
+    private RecognitionResultMapper recognitionResultRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRecognitionResultRepository(RecognitionResultMapper recognitionResultRepository) {
+        this.recognitionResultRepository = recognitionResultRepository;
+    }
+
     public OpsSessionOrderQueryService(PermissionService permissionService,
                                        MerchantScopeService merchantScopeService,
                                        ShoppingSessionMapper sessionRepository,
@@ -124,8 +137,11 @@ public class OpsSessionOrderQueryService {
                         query.deviceId(), query.state(), stuckStates, query.sessionId(), query.userId(),
                         query.from(), query.to(), query.keyword(), updatedBefore, query.sessionKind()),
                 pageable);
+        Map<String, Instant> recognitionEndBySession = loadRecognitionEndBySession(result.getContent());
         return new PageResult<>(
-                result.getContent().stream().map(this::toSessionDto).toList(),
+                result.getContent().stream()
+                        .map(s -> toSessionDto(s, recognitionEndBySession.get(s.getSessionId())))
+                        .toList(),
                 result.getNumber(),
                 result.getSize(),
                 result.getTotalElements()
@@ -529,16 +545,55 @@ public class OpsSessionOrderQueryService {
         return OrderViewAssembler.buildLineSummary(lines);
     }
 
+    /**
+     * 批量取识别结束时刻（识别结果落库 created_at），按会话归组取最早一行。
+     * 无识别结果行（未识别完/存量单/识别失败）不入表 ⇒ 时长 null，前端显暂无，不假算。
+     */
+    private Map<String, Instant> loadRecognitionEndBySession(List<ShoppingSession> sessions) {
+        if (recognitionResultRepository == null || sessions == null || sessions.isEmpty()) {
+            return Map.of();
+        }
+        List<String> sessionIds = sessions.stream()
+                .filter(s -> s.getCloseTime() != null && s.getSessionId() != null)
+                .map(ShoppingSession::getSessionId)
+                .distinct()
+                .toList();
+        if (sessionIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Instant> out = new java.util.HashMap<>();
+        for (var row : recognitionResultRepository.findBySessionIds(sessionIds)) {
+            if (row.getSessionId() == null || row.getCreatedAt() == null) {
+                continue;
+            }
+            out.merge(row.getSessionId(), row.getCreatedAt(),
+                    (a, b) -> a.isBefore(b) ? a : b);
+        }
+        return out;
+    }
+
+    /**
+     * 识别时长（毫秒）= 识别结束 - 关门（识别开始）。任一时刻缺失或结束早于关门
+     * （时钟/存量数据异常）返回 null 显暂无；严禁用当前时间或会话 updated_at 兜底，
+     * 那会让历史单的「识别时长」随年龄无限放大（实测 1608m33s）。
+     */
+    static Long recognitionDurationMs(Instant closeTime, Instant recognitionEnd) {
+        if (closeTime == null || recognitionEnd == null || recognitionEnd.isBefore(closeTime)) {
+            return null;
+        }
+        return java.time.Duration.between(closeTime, recognitionEnd).toMillis();
+    }
+
     private AdminSessionDto toSessionDto(ShoppingSession s) {
+        return toSessionDto(s, null);
+    }
+
+    private AdminSessionDto toSessionDto(ShoppingSession s, Instant recognitionEnd) {
         Long shoppingMs = null;
         if (s.getOpenTime() != null && s.getCloseTime() != null) {
             shoppingMs = Math.max(0L, java.time.Duration.between(s.getOpenTime(), s.getCloseTime()).toMillis());
         }
-        Long recognitionMs = null;
-        if (s.getCloseTime() != null && s.getUpdatedAt() != null
-                && !s.getUpdatedAt().isBefore(s.getCloseTime())) {
-            recognitionMs = Math.max(0L, java.time.Duration.between(s.getCloseTime(), s.getUpdatedAt()).toMillis());
-        }
+        Long recognitionMs = recognitionDurationMs(s.getCloseTime(), recognitionEnd);
         return new AdminSessionDto(
                 s.getSessionId(), s.getUserId(), s.getDeviceId(), s.getState(),
                 s.getOpenTime(), s.getCloseTime(), s.getOrderId(),

@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import systemConfigSource from './SystemConfigView.vue?raw';
+import alertRuleSource from './AlertRuleView.vue?raw';
+import sessionSource from '../sessions/SessionListView.vue?raw';
+import staffSource from '../growth/ReplenishmentStaffView.vue?raw';
+
+/**
+ * 运营反馈五组的可发现性/假数据回归：
+ * 1) 参数配置搜 ops.alert.super_admin_phone 为 0 条时必须指路告警规则页（键在 V637 已种子，
+ *    告警族键按设计只在告警页维护），并带关键词跳转、告警页首查定位。
+ * 2) 破窗入口超管常驻可见（无待复核单也展示步骤），按钮文案含「紧急」，搜破窗有指路。
+ * 3) 开门记录识别时长无结束时刻显暂无，不假算。
+ * 4) 补货员手机号脱敏、平均耗时无样本暂无/不足 1 分钟不假报 0。
+ */
+describe('config discoverability (super_admin_phone / break-glass)', () => {
+  it('system config search hints alert-owned keys and jumps with keyword', () => {
+    expect(systemConfigSource).toContain('alertKeySearchHint');
+    expect(systemConfigSource).toContain('ops.alert.super_admin_phone');
+    expect(systemConfigSource).toContain("name: 'alert-rules'");
+    expect(alertRuleSource).toContain('route.query.keyword');
+  });
+
+  it('break-glass card is always visible to super admin with steps', () => {
+    expect(systemConfigSource).toContain('pendingChangeRequests.length || auth.isSuperAdmin');
+    expect(systemConfigSource).toContain('危险配置复核与破窗（紧急）');
+    expect(systemConfigSource).toContain('破窗（紧急）');
+    expect(systemConfigSource).toContain('breakGlassSearchHint');
+    expect(systemConfigSource).toContain('onBreakGlassChangeRequest');
+  });
+});
+
+describe('no fake durations / masked phone', () => {
+  it('session recognition duration shows 暂无 without end time', () => {
+    expect(sessionSource).toContain("formatDurationMs(row.recognitionDurationMs) || '暂无'");
+  });
+
+  it('replenishment staff masks phone and does not fake zero avg duration', () => {
+    expect(staffSource).toContain('maskPhone(row.phone)');
+    expect(staffSource).toContain('maskPhone(r.phone)');
+    expect(staffSource).toContain('formatAvgDuration');
+    expect(staffSource).not.toContain('row.phone ||');
+  });
+});

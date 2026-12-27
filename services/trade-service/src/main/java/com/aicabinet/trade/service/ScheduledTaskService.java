@@ -218,7 +218,9 @@ public class ScheduledTaskService {
         row.setTaskGroup(normalizeGroup(req.taskGroup()));
         row.setScheduleDesc(blankToNull(req.scheduleDesc()));
         row.setRemark(blankToNull(req.remark()));
-        row.setUpdatedAt(Instant.now());
+        // 刻意不刷 updatedAt：它是超期看护 NEVER_RUN 宽限的起点（无 enabled_at 列，
+        // updatedAt 只在建行/启停状态真变/执行落痕时推进，见 ScheduledTask 字段注释）。
+        // 改名/改说明/改备注若刷它，从未执行任务的宽限会被配置编辑无限续期、永不告警。
         taskRepository.save(row);
         // R13-MA-174：显式清列——updateById 跳 null，scheduleDesc/remark 清空后无法落库（M01 家族）。
         if (row.getScheduleDesc() == null) {
@@ -265,8 +267,12 @@ public class ScheduledTaskService {
 
     private ScheduledTaskDto doSetEnabled(Long operatorId, String taskKey, boolean enabled) {
         ScheduledTask row = requireTaskForUpdate(taskKey);
+        // updatedAt 只在启停状态真变时推进：它是 NEVER_RUN 宽限起点（刚启用给首轮
+        // 调度留宽限）；对已启用任务重复点「启用」若刷它，宽限会被反复续期掩盖停摆。
+        if (!Boolean.valueOf(enabled).equals(row.getEnabled())) {
+            row.setUpdatedAt(Instant.now());
+        }
         row.setEnabled(enabled);
-        row.setUpdatedAt(Instant.now());
         taskRepository.save(row);
         auditService.appendLog(operatorId, enabled ? "SCHEDULED_TASK_ENABLE" : "SCHEDULED_TASK_DISABLE",
                 SCHEDULED_TASK, taskKey, row.getTaskName());
@@ -282,7 +288,7 @@ public class ScheduledTaskService {
     private ScheduledTaskDto doSetRemark(Long operatorId, String taskKey, String remark) {
         ScheduledTask row = requireTaskForUpdate(taskKey);
         row.setRemark(remark == null ? null : remark.trim());
-        row.setUpdatedAt(Instant.now());
+        // 同 doUpdateMeta：备注编辑不刷 updatedAt，不得续期 NEVER_RUN 宽限。
         taskRepository.save(row);
         // R13-MA-174 兄弟路径（2026-11-12 核查补）：备注清空走同一"updateById 跳 null"陷阱。
         // doUpdateMeta 已带 wrapper，本端点（PUT /{taskKey}/remark）此前漏盖 ⇒ remark=null 清不掉旧值。

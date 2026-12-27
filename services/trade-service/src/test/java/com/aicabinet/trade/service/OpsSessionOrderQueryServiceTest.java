@@ -71,6 +71,23 @@ class OpsSessionOrderQueryServiceTest {
                 OpsSessionOrderQueryService.buildAdminLineSummary(List.of(a, b, c)));
     }
 
+    /**
+     * 识别时长只认识别结束-关门：无结束时刻（未识别完/存量单）必须 null 显暂无，
+     * 不得用当前时间/updated_at 假算（历史单曾显 1608m33s 且越旧越大）。
+     */
+    @Test
+    void recognitionDurationMs_usesRecognitionEndNotNow() {
+        Instant close = Instant.parse("2026-12-20T02:00:00Z");
+        assertEquals(15_600L, OpsSessionOrderQueryService.recognitionDurationMs(
+                close, close.plusMillis(15_600)));
+        org.junit.jupiter.api.Assertions.assertNull(
+                OpsSessionOrderQueryService.recognitionDurationMs(close, null));
+        org.junit.jupiter.api.Assertions.assertNull(
+                OpsSessionOrderQueryService.recognitionDurationMs(null, close));
+        org.junit.jupiter.api.Assertions.assertNull(
+                OpsSessionOrderQueryService.recognitionDurationMs(close, close.minusSeconds(1)));
+    }
+
     @Test
     void cancelSession_recognizing_conflicts() {
         ShoppingSession session = new ShoppingSession();

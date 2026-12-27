@@ -814,7 +814,12 @@ export const DICT = {
         TRANSFER_IN_TRANSIT_OVERDUE: '调拨在途超时未收货',
         BAD_CABINET_SUSPECT: '坏柜嫌疑',
         DEVICE_EVENT_OUTBOX_DEAD: '设备事件投递死信',
-        INVOICE_RED_FLUSH_PENDING: '已开票订单退款待红冲'
+        INVOICE_RED_FLUSH_PENDING: '已开票订单退款待红冲',
+        // 与 SysDictBootstrap exception_type 同步：此前前端缺项，异常台类型列落英文/未知
+        NOTIFICATION_DEAD: '通知重试达上限未送达',
+        WITHDRAW_PAYING_MANUAL: '商户提现打款中待核对',
+        LINE_WITHDRAW_PAYING_MANUAL: '线长提现打款中待核对',
+        PLATFORM_FUND_PAYOUT_MISSING: '提现已打款但资金池无出款流水'
     },
     ops_exception_action: {
         OPS_EXCEPTION_CLAIM: '领取异常',
@@ -992,12 +997,34 @@ export const DICT = {
     },
     /** 一致性巡检「基准/对照」列：内部诊断码 → 中文（勿把 SALE_OK 等直接露出） */
     consistency_diag_code: {
-        SALE_OK: '应有 SALE 扣库流水',
-        MISSING_SALE: '缺少 SALE 扣库流水',
+        SALE_OK: '应有销售扣库流水',
+        MISSING_SALE: '缺少销售扣库流水',
         INVENTORY_FLAG: '未标记已扣库',
         REFUND_OR_KEPT: '应有退款/留货库存流水',
         MISSING: '缺少退款/留货库存流水',
         LINKED: '应有关联订单'
+    },
+    /** 一致性巡检「表」列：英文表名 → 中文（原表名保留在 title 悬浮供排查） */
+    consistency_table_name: {
+        cabinet_order: '订单表',
+        cabinet_order_line: '订单明细表',
+        payment_operation: '支付流水表',
+        user_account: '用户账户表',
+        wallet_account: '钱包账户表',
+        wallet_ledger: '钱包流水表',
+        member: '会员表',
+        device_sku_inventory: '柜机库存汇总表',
+        device_sku_lot: '柜机库存批次表',
+        inventory_movement: '库存流水表',
+        warehouse_inventory: '仓存表',
+        warehouse_outbound_line: '仓库出库明细表',
+        coupon_definition: '优惠券定义表',
+        user_coupon: '用户优惠券表',
+        dispute_ticket: '争议工单表',
+        recharge_order: '充值订单表',
+        refund_flow: '退款流水表',
+        order_revenue_split: '订单分账表',
+        platform_fund_account: '平台资金池账户表'
     },
     sku_perf_level: {
         BEST_SELLER: '畅销',
@@ -1197,9 +1224,12 @@ const CONSISTENCY_MONEY_TYPES = new Set([
 ]);
 /** 一致性巡检「基准/对照」展示：枚举码中文化；金额/数量保留可读数值 */
 export function formatConsistencyValue(checkType, role, raw, checkKey) {
-    if (raw == null || String(raw).trim() === '')
+    if (raw == null || String(raw).trim() === '' || String(raw).trim() === 'null')
         return '暂无';
     const v = String(raw).trim();
+    // 归属快照为空时后端可能拼出字面 null，勿外露（仅整值/斜杠分隔段，防误伤含 null 的编号）
+    if (v.split('/').every((seg) => seg.trim() === 'null' || seg.trim() === ''))
+        return '暂无';
     if (checkType === 'CROSS_LINK' && checkKey) {
         if (checkKey.startsWith('DSP|')) {
             if (role === 'expected')
@@ -1243,6 +1273,51 @@ export function formatConsistencyValue(checkType, role, raw, checkKey) {
     if (/^[A-Z][A-Z0-9_]*$/.test(v))
         return '未知';
     return v;
+}
+/** 一致性巡检「表」列中文名；未知表名不外露英文，统一「其他表」（原名走 title 悬浮）。 */
+export function formatConsistencyTableName(tableName) {
+    if (tableName == null || String(tableName).trim() === '')
+        return '暂无';
+    const name = String(tableName).trim();
+    // displayLabel 对小写未知码会原样回退（dictLabel 只拦 SCREAMING_SNAKE），须先判存在性：
+    // 未收录表名统一「其他表」不外露英文；runtime 覆盖新增的表名仍按覆盖 label 展示。
+    const known = Object.prototype.hasOwnProperty.call(DICT.consistency_table_name, name) ||
+        Object.prototype.hasOwnProperty.call(runtimeOverrides.consistency_table_name ?? {}, name);
+    if (!known)
+        return '其他表';
+    return displayLabel('consistency_table_name', name, '其他表');
+}
+/**
+ * 一致性巡检「说明」清洗：存量记录的说明里混有英文表名/字段名/渠道码与字面 null，
+ * 展示与 CSV 导出统一中文化（新记录后端已写中文，此为存量兜底）。
+ */
+export function formatConsistencyMessage(message) {
+    if (message == null || String(message).trim() === '')
+        return '暂无';
+    const text = String(message);
+    // 长名优先 + 标识符边界单趟替换：cabinet_order 不能先吃掉 cabinet_order_line 的前缀，
+    // member 也不能截断未收录的 member_level_rule（下划线是标识符字符）；中文/标点紧邻仍替换。
+    const entries = Object.entries(DICT.consistency_table_name).sort((a, b) => b[0].length - a[0].length);
+    const isIdentChar = (ch) => ch != null && /[A-Za-z0-9_]/.test(ch);
+    let out = '';
+    for (let i = 0; i < text.length;) {
+        const hit = entries.find(([en]) => text.startsWith(en, i) && !isIdentChar(text[i - 1]) && !isIdentChar(text[i + en.length]));
+        if (hit) {
+            out += hit[1];
+            i += hit[0].length;
+        }
+        else {
+            out += text[i];
+            i += 1;
+        }
+    }
+    return out
+        .replace(/\border_id\b/g, '订单号')
+        .replace(/\bBALANCE\b/g, '余额渠道')
+        .replace(/\bbalance_after\b/g, '流水后余额')
+        .replace(/\bnull\b/g, '暂无')
+        // 英文 token 与中文之间的分隔空格在中文化后多余（BALANCE 流水 → 余额渠道流水），仅删中文-中文间空格
+        .replace(/([\u4e00-\u9fff]) +(?=[\u4e00-\u9fff])/g, '$1');
 }
 export function displayLabel(type, code, empty = '暂无') {
     if (code == null || String(code).trim() === '')

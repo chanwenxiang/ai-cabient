@@ -255,6 +255,9 @@ export function donutColor(index: number): string {
   return DONUT_PALETTE[index % DONUT_PALETTE.length];
 }
 
+/** TopN 之外合并档（「其余」）的中性色：与彩色品类区分，避免误读为单个品类。 */
+export const DONUT_OTHER_COLOR = '#64748b';
+
 /** 环形图 option（替代旧 buildDonutChart），中心为合计文本。dark: 大屏暗色文字。 */
 export function donutOption(opts: {
   parts: DonutPart[];

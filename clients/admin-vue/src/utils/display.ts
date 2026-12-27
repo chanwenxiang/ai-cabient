@@ -1,14 +1,15 @@
 /** 管理后台空值展示：不用「- / —」，给出可读中文。 */
 import { adminDevWarn } from '@/utils/admin-dev-log';
+import { centsToYuanDigits } from '@aicabinet/shared-uni/format';
 
 /**
  * 金额契约是整数分；出现小数分说明上游口径已漂移（元误传/浮点除法残留）。
  * 展示仍按旧行为截断（不改生产行为），但 dev 下 warn 点名函数与原值，
  * 避免静默截断把错账藏进 UI。
  */
-function warnFractionalCents(fn: string, n: number) {
+function warnFractionalCents(fn: string, n: number, action = '截断展示') {
   if (!Number.isInteger(n)) {
-    adminDevWarn(`[${fn}] 收到非整数分 ${n}，已截断展示；金额契约应为整数分，请查上游口径`);
+    adminDevWarn(`[${fn}] 收到非整数分 ${n}，已${action}；金额契约应为整数分，请查上游口径`);
   }
 }
 
@@ -116,7 +117,7 @@ export function yuanTextZero(cents: unknown): string {
  * R4-A27：admin 侧「纯数字元」入口（CSV 导出等不带 ¥ 的场景）——
  * 单源在 shared-uni/format，此处 re-export 免得各页直跨包导入。
  */
-export { centsToYuanDigits } from '@aicabinet/shared-uni/format';
+export { centsToYuanDigits };
 
 export function yuanTextNone(cents: unknown): string {
   return yuanText(cents, '暂无');
@@ -134,12 +135,19 @@ export function bpsText(v: unknown, digits = 2, empty = EMPTY_STAT): string {
   return `${(n / 100).toFixed(digits)}%`;
 }
 
-/** 金额分 → 元（数值，表单回填用；空/非法按 0）。 */
+/**
+ * 金额分 → 元（数值，表单回填用；空/非法按 0）。
+ * 这是覆盖价等可编辑金额的**回填边界**：先四舍五入到整数分、再经单源
+ * {@link centsToYuanDigits} 整数拆分转数值，禁止 `cents / 100` 浮点除法——
+ * 旧实现截断 + 除法会把上游浮点残留 `299.999999` 分回填成 2.99 元（少 1 分，
+ * 失焦保存即把错价落库），且与写回的 `yuanToCents` 不互逆。
+ * 纯展示函数（yuanText 等）仍保持截断 + warn 的既有契约，不在此改口径。
+ */
 export function centsToYuanNumber(cents: unknown): number {
   const n = Number(cents);
   if (!Number.isFinite(n)) return 0;
-  warnFractionalCents('centsToYuanNumber', n);
-  return Math.trunc(n) / 100;
+  warnFractionalCents('centsToYuanNumber', n, '四舍五入到分回填');
+  return Number(centsToYuanDigits(Math.round(n)));
 }
 
 /** 金额分 → 元（无货币符号的两位小数，CSV 导出用）。 */

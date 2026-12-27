@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.ScheduledTaskDto;
+import com.aicabinet.common.dto.UpdateScheduledTaskMetaRequest;
 import com.aicabinet.trade.domain.ScheduledTask;
 import com.aicabinet.trade.mapper.ScheduledTaskMapper;
 import org.junit.jupiter.api.Test;
@@ -47,6 +48,57 @@ class ScheduledTaskServiceTest {
         verify(audit).appendLog(eq(100L), eq("SCHEDULED_TASK_REMARK"),
                 eq("SCHEDULED_TASK"), eq("unpaid-cancel"), anyString());
         verify(locks).unlock(ScheduledTaskService.scheduledTaskAdminLockKey("unpaid-cancel"));
+    }
+
+    /**
+     * updatedAt 是超期看护 NEVER_RUN 宽限起点：配置编辑（改名/说明/备注）刷它会给
+     * 从未执行的任务无限续期宽限、永不告警，故这些写路径刻意不推进 updatedAt。
+     */
+    @Test
+    void updateMetaAndRemark_doNotRefreshUpdatedAt() {
+        java.time.Instant seededAt = java.time.Instant.parse("2026-12-01T00:00:00Z");
+        ScheduledTask row = new ScheduledTask();
+        row.setTaskKey("unpaid-cancel");
+        row.setTaskName("未付订单自动取消");
+        row.setEnabled(true);
+        row.setUpdatedAt(seededAt);
+        when(locks.tryLock(ScheduledTaskService.scheduledTaskAdminLockKey("unpaid-cancel"), 60, 5))
+                .thenReturn(true);
+        when(mapper.findByIdForUpdate("unpaid-cancel")).thenReturn(java.util.Optional.of(row));
+        ScheduledTaskService svc = service(false);
+
+        svc.updateMeta(100L, "unpaid-cancel", new UpdateScheduledTaskMetaRequest(
+                "未付订单取消（改名）", "TRADE", "每 5 分钟", "新备注"));
+        assertEquals(seededAt, row.getUpdatedAt(), "改名/说明/备注不得续期 NEVER_RUN 宽限");
+
+        svc.setRemark(100L, "unpaid-cancel", "再改备注");
+        assertEquals(seededAt, row.getUpdatedAt(), "改备注不得续期 NEVER_RUN 宽限");
+    }
+
+    /**
+     * 启停只在状态真变时推进 updatedAt：刚启用要给首轮调度宽限（真变刷），
+     * 对已启用任务重复点启用不得续期（未真变不刷）。
+     */
+    @Test
+    void setEnabled_refreshesUpdatedAtOnlyOnTransition() {
+        java.time.Instant seededAt = java.time.Instant.parse("2026-12-01T00:00:00Z");
+        ScheduledTask row = new ScheduledTask();
+        row.setTaskKey("expiry-auto-writeoff");
+        row.setTaskName("过期批次自动报废");
+        row.setEnabled(true);
+        row.setUpdatedAt(seededAt);
+        when(locks.tryLock(ScheduledTaskService.scheduledTaskAdminLockKey("expiry-auto-writeoff"), 60, 5))
+                .thenReturn(true);
+        when(mapper.findByIdForUpdate("expiry-auto-writeoff")).thenReturn(java.util.Optional.of(row));
+        ScheduledTaskService svc = service(false);
+
+        svc.setEnabled(100L, "expiry-auto-writeoff", true);
+        assertEquals(seededAt, row.getUpdatedAt(), "重复启用（状态未真变）不得续期宽限");
+
+        row.setEnabled(false);
+        svc.setEnabled(100L, "expiry-auto-writeoff", true);
+        assertTrue(row.getUpdatedAt().isAfter(seededAt), "停用→启用真变须推进宽限起点");
+        assertTrue(Boolean.TRUE.equals(row.getEnabled()));
     }
 
     @Test

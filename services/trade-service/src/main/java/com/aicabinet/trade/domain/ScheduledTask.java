@@ -25,6 +25,13 @@ public class ScheduledTask {
     private String lastMessage;
     private Long lastDurationMs;
     private String remark;
+    /**
+     * 语义收口（无 enabled_at/created_at 列）：只在建行、启停状态真变、执行落痕
+     * （finish/markSkipped）时推进；改名/说明/备注等配置编辑刻意不刷它。
+     * 超期看护拿它作「刚种子/刚启用」的 NEVER_RUN 宽限起点——任何新写路径
+     * （含迁移 SQL 的配置订正）若顺手 {@code updated_at = NOW()}，都会给从未
+     * 执行的任务续期宽限、掩盖真停摆，新增写路径前先核对这条不变量。
+     */
     private Instant updatedAt;
 
 }

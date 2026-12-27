@@ -43,15 +43,21 @@
         />
       </el-form-item>
       <el-form-item class="filter-item-actions">
+        <!-- 后端双码 AND：ops:replenishment:export + ops:replenishment:list
+             （OpsReportExportController），.all 须双码齐全；只挂导出码时
+             无 list 码者能看到按钮、点击必 403 -->
         <el-button
-          v-hasPermi="['ops:replenishment:export']"
+          v-hasPermi.all="['ops:replenishment:export', 'ops:replenishment:list']"
           :loading="exportingReplenishment"
           :disabled="exportingSales"
           @click="exportReplenishmentDetail"
           >导出补货记录明细</el-button
         >
+        <!-- 销售汇总后端双码 AND 为 ops:report:export + ops:sales-report:list，
+             本页页码是 ops:replenishment:list、兜不住 sales-report:list，
+             必须 .all 双码齐全才显示，不能沿用补货的 ops:replenishment:export -->
         <el-button
-          v-hasPermi="['ops:replenishment:export']"
+          v-hasPermi.all="['ops:report:export', 'ops:sales-report:list']"
           :loading="exportingSales"
           :disabled="exportingReplenishment"
           @click="exportSalesSummary"
@@ -100,7 +106,7 @@
           class-name="col-text"
           label-class-name="col-text"
         >
-          <template #default="{ row }">{{ row.phone || '暂无' }}</template>
+          <template #default="{ row }">{{ maskPhone(row.phone) || '暂无' }}</template>
         </el-table-column>
         <el-table-column
           prop="totalTasks"
@@ -132,9 +138,7 @@
           class-name="col-text"
           label-class-name="col-text"
         >
-          <template #default="{ row }">{{
-            row.avgDurationMinutes != null ? row.avgDurationMinutes.toFixed(0) : '暂无'
-          }}</template>
+          <template #default="{ row }">{{ formatAvgDuration(row.avgDurationMinutes) }}</template>
         </el-table-column>
         <el-table-column
           prop="openTasks"
@@ -570,11 +574,11 @@ const csvOptions: CrudCsvOptions = {
     rows.map((r) => [
       r.userId,
       r.name || '',
-      r.phone || '',
+      maskPhone(r.phone),
       r.totalTasks,
       r.completedTasks,
       pct(r.completionRate),
-      r.avgDurationMinutes == null ? '' : r.avgDurationMinutes.toFixed(0),
+      r.avgDurationMinutes == null ? '' : formatAvgDuration(r.avgDurationMinutes),
       r.openTasks,
       r.avgDailyTasks
     ])
@@ -621,6 +625,24 @@ function search() {
 function reset() {
   keyword.value = '';
   void crud.search();
+}
+
+/**
+ * 手机号脱敏（与异常中心/后端 PhoneMask 同口径 138****1234，超管也不明文）。
+ * 后端已脱敏下发，此处兜底防旧接口/缓存回明文；已脱敏值原样保留。
+ */
+function maskPhone(phone?: string | null) {
+  const v = String(phone ?? '').trim();
+  if (!v || v.includes('*')) return v;
+  if (v.length < 7) return '***';
+  return `${v.slice(0, 3)}****${v.slice(-4)}`;
+}
+
+/** 平均耗时：无样本显暂无；不足 1 分钟显 <1 不假报 0；其余保留一位小数去尾零。 */
+function formatAvgDuration(minutes?: number | null) {
+  if (minutes == null || !Number.isFinite(minutes)) return '暂无';
+  if (minutes > 0 && minutes < 1) return '<1';
+  return String(Math.round(minutes * 10) / 10);
 }
 
 function pct(v?: number) {

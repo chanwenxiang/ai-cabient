@@ -49,12 +49,21 @@ public final class SkuPriceBounds {
         int max = maxAllowedPrice(sku);
         if (priceCents < min) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "价格不能低于最低限价 ¥" + (min / 100.0));
+                    "价格不能低于最低限价 " + yuanLabel(min));
         }
         if (priceCents > max) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "价格不能高于最高限价 ¥" + (max / 100.0));
+                    "价格不能高于最高限价 " + yuanLabel(max));
         }
+    }
+
+    /**
+     * 整数分 → 元标签（整数拆分，禁止 {@code cents / 100.0} 浮点除法：
+     * 10 分会拼成 {@code ¥0.1} 而非 {@code ¥0.10}，与前端单源展示口径不一致）。
+     */
+    static String yuanLabel(int cents) {
+        long abs = Math.abs((long) cents);
+        return (cents < 0 ? "-¥" : "¥") + (abs / 100) + "." + String.format("%02d", abs % 100);
     }
 
     /** 校验限价设置自身自洽：min ≤ max（都设置时），否则 400。 */
