@@ -56,7 +56,7 @@ describe('config discoverability (super_admin_phone / break-glass)', () => {
 
 describe('no fake durations / masked phone', () => {
   it('session recognition duration shows 暂无 without end time', () => {
-    expect(sessionSource).toContain("formatDurationMs(row.recognitionDurationMs) || '暂无'");
+    expect(sessionSource).toContain("durationMsText(row.recognitionDurationMs) || '暂无'");
   });
 
   it('replenishment staff masks phone and does not fake zero avg duration', () => {

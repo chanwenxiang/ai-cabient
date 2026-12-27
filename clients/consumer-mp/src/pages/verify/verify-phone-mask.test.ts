@@ -9,7 +9,7 @@ const source = readFileSync(new URL('./verify.vue', import.meta.url), 'utf8');
 
 describe('verify.vue · 登录手机号脱敏', () => {
   it('展示走 displayPhone，不直出 account.phoneNumber', () => {
-    expect(source).toContain('displayPhone(account?.phoneNumber)');
+    expect(source).toContain('displayPhone(account.phoneNumber)');
     expect(source).not.toContain('{{ account?.phoneNumber }}');
   });
 

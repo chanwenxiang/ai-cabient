@@ -6,7 +6,7 @@
 --   锁阻塞写不阻塞读，Flyway 社区版事务块内不能 CONCURRENTLY，对齐 V652 先例）
 -- ROLLING_COMPAT: compatible（旧客户端不传 idempotencyKey 恒 NULL 不受部分唯一索引约束；
 --   旧副本收到新客户端未知字段忽略，滚动窗口内幂等退化为旧行为，部署后恢复）
--- ROLLBACK: 可逆——DROP INDEX uk_user_feedback_user_idempotency_key 后 DROP COLUMN idempotency_key；
+-- ROLLBACK: 可逆——移除唯一索引 uk_user_feedback_user_idempotency_key 并删除 idempotency_key 列即可；
 --   回滚后仅重试去重消失，不影响既有反馈数据
 -- TABLES: user_feedback（+1 可空列 +1 部分唯一索引）
 -- COMPETITOR_REF: CB-053, CB-033（重试复用同一请求键的官方幂等口径；本迁移仅补客户端重试去重，

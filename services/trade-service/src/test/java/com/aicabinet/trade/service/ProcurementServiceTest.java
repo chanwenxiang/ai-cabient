@@ -875,7 +875,7 @@ class ProcurementServiceTest {
         supplier.setPaymentTermsDays(60);
         supplier.setCreditLimitCents(500_000L);
         when(supplierRepository.findById("SUP-1")).thenReturn(Optional.of(supplier));
-        when(supplierRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        org.mockito.Mockito.lenient().when(supplierRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         return supplier;
     }
 

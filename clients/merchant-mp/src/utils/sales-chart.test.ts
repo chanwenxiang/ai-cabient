@@ -95,7 +95,10 @@ describe('buildSalesChartOption', () => {
   });
 
   it('缺 dimLabel 时回退 dimKey；两者都缺则空串（不产生 undefined 标签）', () => {
-    const option = buildSalesChartOption([{ dimKey: 'K' }, {}], 'revenue');
+    const option = buildSalesChartOption(
+      [{ dimKey: 'K', revenueCents: 0 }, { revenueCents: 0 }],
+      'revenue'
+    );
     expect(axisLabels(option)).toEqual(['K', '']);
   });
 

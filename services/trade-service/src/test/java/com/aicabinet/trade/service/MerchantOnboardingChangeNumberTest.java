@@ -47,6 +47,10 @@ class MerchantOnboardingChangeNumberTest {
 
     @BeforeEach
     void setUp() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                com.aicabinet.trade.domain.MerchantPaymentOnboarding.class);
         service = new MerchantOnboardingService(onboardingMapper, merchantMapper, permissionService,
                 merchantScopeService, auditService, new SecurityProperties(true),
                 new WeChatPayProperties(false, "", "", "", "", "", "", "", true),
@@ -72,7 +76,7 @@ class MerchantOnboardingChangeNumberTest {
         merchant.setMerchantName("测试商户");
         when(merchantMapper.findById("M-1")).thenReturn(Optional.of(merchant));
         when(onboardingMapper.findByIdForUpdate(7L)).thenReturn(Optional.of(row));
-        when(approvalWorkflowService.isDefinitionEnabled("MERCHANT_ONBOARD")).thenReturn(true);
+        org.mockito.Mockito.lenient().when(approvalWorkflowService.isDefinitionEnabled("MERCHANT_ONBOARD")).thenReturn(true);
     }
 
     private UpsertMerchantOnboardingRequest req(String status, String externalMchId) {

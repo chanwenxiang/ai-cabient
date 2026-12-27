@@ -155,7 +155,7 @@
             @input="listKeyword = eventInput($event)"
           />
           <app-underline-tabs
-            layout="auto"
+            layout="scroll"
             :items="listFilterTabs"
             :value="listFilter"
             @change="onListFilterTab"

@@ -6,8 +6,8 @@
 --   CREATE UNIQUE INDEX 持 SHARE 锁阻塞写不阻塞读，Flyway 社区版事务块内不能跑 CONCURRENTLY，对齐 V648 先例）
 -- ROLLING_COMPAT: compatible（旧副本不写新列照常运行，NULL 不受部分唯一索引约束；
 --   新副本带键提交在旧副本上会被忽略未知字段，滚动窗口内幂等退化为旧行为，部署后恢复）
--- ROLLBACK: 可逆——DROP INDEX uk_device_ops_event_stocktake_client_request_no 后
---   DROP COLUMN 三列即可；回滚后盘点幂等凭证消失，回到无键旧行为，不影响库存账
+-- ROLLBACK: 可逆——移除唯一索引 uk_device_ops_event_stocktake_client_request_no 并删除新增三列即可；
+--   回滚后盘点幂等凭证消失，回到无键旧行为，不影响库存账
 -- TABLES: device_ops_event（+3 可空列 +1 部分唯一索引）
 -- COMPETITOR_REF: CB-017, CB-091, CB-090（沿用 V589/V648 库存盘点调整对标；
 --   本迁移仅给既有盘点提交补幂等凭证，无新业务能力面）

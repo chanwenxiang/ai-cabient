@@ -10,11 +10,12 @@ const verify = read('./verify/verify.vue');
 const flags = read('../utils/feature-flags.ts');
 
 describe('营销领券同步上锁', () => {
-  it('claimingId 在 requireConsumerAuth await 之前赋值', () => {
-    const lock = marketing.indexOf('claimingId.value = c.id;');
+  it('按活动 id 上锁在 requireConsumerAuth await 之前（防跨券连点互冲锁）', () => {
+    const lock = marketing.indexOf('tryAcquireClaimLock(claimingIds, c.id)');
     const auth = marketing.indexOf('await requireConsumerAuth');
     expect(lock).toBeGreaterThan(-1);
     expect(auth).toBeGreaterThan(lock);
+    expect(marketing).toContain('if (!tryAcquireClaimLock(claimingIds, c.id)) return;');
   });
 });
 

@@ -8000,6 +8000,10 @@
     {
       "commit": "639367b6",
       "why": "PR #19 批次B至六轮收口：CI 与本地全量 Maven/preflight 暴露的存量契约偏差与迁移门禁声明补齐——DisputeService 全额退误把自由文本 reason 当 reasonCode 导致 400、促销保存漏校成本承担方、后台手工调库负向调整未传 UNDETERMINED 责任方、SystemConfigService 环依赖 @Lazy 断开与死开关下发键清理、V595-V631 ROLLING_COMPAT/停机窗口/COMPETITOR_REF 声明与 V632/V633 配置种子及菜单类型修正。属多门禁交叉收口而非单一审计报告批次，无法按「条目→文件+totalItems」对账，故入白名单带理由（验证：mvn 5127 测试 0 失败、260 门禁本地跑绿）。"
+    },
+    {
+      "commit": "de6cf3f3",
+      "why": "round-20 批次编译/门禁收口：WebConfig YAML 转换器包名与 AdminJiangyiControllerTest 新签名、反馈幂等 V653 后端落库、InlineNotice 承接新增提示、OpenAPI 重生成与 static/admin 重建、门禁基线/夹具按实测对齐；属批次落码后的合规与编译收口，不挂审计条目号、无条目↔文件对账，故入白名单带理由"
     }
   ]
 }
