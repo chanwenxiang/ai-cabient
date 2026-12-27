@@ -12,6 +12,10 @@ import com.aicabinet.trade.mapper.MerchantFeeLedgerMapper;
 import com.aicabinet.trade.mapper.MerchantTaxProfileMapper;
 import com.aicabinet.trade.mapper.UserFeedbackMapper;
 import com.aicabinet.trade.support.MerchantPortalGuard;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -49,6 +53,19 @@ class Batch2WithdrawVoidTest {
     @Mock private PermissionService permissionService;
     @Mock private MerchantDailyIncomeNotifyScheduler feeScheduler;
     @Mock private MerchantScopeService merchantScopeService;
+
+    /**
+     * 纯单测没有 Spring 容器，MyBatis-Plus 的 lambda 列缓存不会自动初始化；
+     * AnnouncementService.restore → clearPublishAtOnRestore 用
+     * Wrappers.<Announcement>lambdaUpdate().set(Announcement::getPublishAt, null)，
+     * 缺缓存直接抛「can not find lambda cache」。不显式注册时本类只能碰巧在全量
+     * 测试里排在 @SpringBootTest 之后才绿——单跑必红的顺序依赖假绿（CI 2026-12-27 实锤）。
+     */
+    @BeforeEach
+    void initLambdaTableInfo() {
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), Announcement.class);
+    }
 
     private Announcement announcement(String status) {
         Announcement a = new Announcement();
