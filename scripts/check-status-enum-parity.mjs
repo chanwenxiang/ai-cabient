@@ -74,7 +74,12 @@ const MIGRATIONS = [
   // L-15：V640 调整单状态 CHECK 未 NOT VALID/未登记、V617 在途账 status 无 CHECK；
   // 已发布迁移不改 checksum，V649 同名同值域 NOT VALID 重建 + 新增在途账 CHECK 后登记。
   // V628/V639 配置复核状态域已由 V647 前向收口，不重复登记旧文件（旧文件含 DML）。
-  'V649__settlement_adjustment_and_transfer_in_transit_status_parity.sql'
+  'V649__settlement_adjustment_and_transfer_in_transit_status_parity.sql',
+  // 第 19 批：存量 10 份迁移（V531/V534/V595/V596/V605/V608/V611/V621/V625/V626）的 13 个
+  // 状态列 CHECK 最后定义未登记 ⇒ 三方对齐全盲。已发布迁移不改 checksum，V651 同值域
+  // NOT VALID 前向重建并登记（13 族：通知 outbox / 收款方 / 凭据 / 设备 outbox / 调账冻结 /
+  // 商户资质与退出 / 追偿 / 分账指令 / 召回目标 / 客服动钱 / 事故告警）。
+  'V651__status_enum_parity_register_batch19.sql'
 ].map((f) => `${MIG_DIR}/${f}`);
 
 const P = {

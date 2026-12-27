@@ -394,6 +394,79 @@ export declare const DICT: {
         readonly RECEIVED: "已收货";
         readonly CLOSED: "已结清";
     };
+    /** R20 P3-1 第 19 批（CI 红灯 V651）：10 份存量迁移 13 个状态列纳入三方对齐，与 SysDictBootstrap 同步。 */
+    readonly notification_dispatch_outbox_status: {
+        readonly PENDING: "待投递";
+        readonly FAILED: "失败退避";
+        readonly SENT: "已投递";
+        readonly DEAD: "重试超限";
+    };
+    readonly settlement_payee_status: {
+        readonly ACTIVE: "启用";
+        readonly DISABLED: "停用";
+    };
+    readonly settlement_payee_account_status: {
+        readonly ACTIVE: "启用";
+        readonly DISABLED: "停用";
+    };
+    readonly device_settlement_credential_status: {
+        readonly ACTIVE: "生效";
+        readonly REVOKED: "已吊销";
+    };
+    readonly device_event_outbox_status: {
+        readonly PENDING: "待投递";
+        readonly FAILED: "失败退避";
+        readonly SENT: "已投递";
+        readonly DEAD: "重试超限";
+    };
+    readonly merchant_wallet_adjust_hold_status: {
+        readonly HELD: "冻结待审";
+        readonly RELEASED: "已解冻";
+        readonly REVERSED: "已冲正";
+    };
+    readonly merchant_qualification_status: {
+        readonly PENDING: "待审核";
+        readonly APPROVED: "已通过";
+        readonly REJECTED: "已驳回";
+    };
+    readonly merchant_exit_status: {
+        readonly NONE: "未退出";
+        readonly EXIT_FROZEN: "退出冻结";
+        readonly EXIT_OBSERVING: "退出观察期";
+        readonly EXIT_SETTLED: "已清算";
+        readonly EXIT_COMPLETED: "已退出";
+    };
+    readonly merchant_debt_recovery_status: {
+        readonly OPEN: "待追偿";
+        readonly RECOVERED: "已追回";
+        readonly WRITTEN_OFF: "已核销";
+    };
+    readonly provider_profit_sharing_instruction_status: {
+        readonly PENDING: "待提交";
+        readonly SUBMITTED: "已提交";
+        readonly RETURN_PENDING: "回退待处理";
+        readonly RETURNED: "已回退";
+        readonly FAILED: "失败";
+    };
+    readonly recall_target_status: {
+        readonly ISSUED: "已发券";
+        readonly CONTROL_HELD: "对照组";
+        readonly SKIPPED_COOLDOWN: "冷却跳过";
+    };
+    readonly cs_money_action_status: {
+        readonly RESERVED: "已预留";
+        readonly PENDING_APPROVAL: "待审批";
+        readonly APPROVED: "已批准";
+        readonly REJECTED: "已驳回";
+        readonly EXECUTED: "已执行";
+        readonly RELEASED: "已释放";
+    };
+    readonly merchant_incident_alert_status: {
+        readonly PENDING: "待通知";
+        readonly SENT: "已通知";
+        readonly ACKED: "已确认";
+        readonly RESOLVED: "已解决";
+    };
     /** R20 P3-1 第 16 批：杂项尾批 7 族。pull_off_task 零运行时写点（恒 DDL 默认 OPEN）单值族；
      *  preauth 域与 V141:13 DDL COMMENT 同口径；user_realname_auth.auth_status 设计性恒 0 行排除不入族。 */
     readonly invoice_request_status: {
