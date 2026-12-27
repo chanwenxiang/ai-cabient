@@ -731,6 +731,7 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - **将邑 openDoubleDoorError 空 orderNo**：第 20 轮审查项 U-D9（c1a74420）改为「空 orderNo 只审计」并新增单测断言不调 `recentOpen`，与真机验证的 P1 修复 MA-498（DeviceAuthIT 两条用例）直接冲突；用户 2026-12-27 拍板恢复 MA-498——空 orderNo 反查 15s 最近 OPEN 会话并 `postOpenFailed(...,pullFailed=true)`，成功 `evict`、失败 `markPullFailed`；U-D9 单测改写为钉 MA-498 契约（`doubleDoorBlankOrderNoFailsRecentOpenSessionWithPullFailed`）。
 - **check-status-enum-parity 第 19 批**：V531/V534/V595/V596/V605/V608/V611/V621/V625/V626 的 13 个状态列 CHECK 最后定义落在未登记迁移（门禁 R9 红）；新增 `V651__status_enum_parity_register_batch19.sql` 同值域 NOT VALID 前向重建，登记 MIGRATIONS + `status-check-inventory.json`（81 列，maxPendingColumns 87−81=6）+ SysDictBootstrap/shared-dict 13 族（dist 重建）。
 - **check:fix-batch-coverage**：`e468e9f8`（fix(backend)）未在 `scripts/fix-batch-registry.json` 登记，补登 4 条「条目→文件」批次。
+- **audit-backend-deps（OSV）**：`jiangyi-gateway ← aliyun-java-sdk-core:4.5.17 ← org.ini4j:ini4j:0.5.4` 新命中 GHSA-jr6h-r7vg-f9mc / CVE-2022-41404（ini4j `BasicProfile.fetch()` 恶意 INI DoS）；SDK 内仅 `ProfileCredentialsProvider`（读取本机 ~/.aliyun/config）引用 ini4j，本仓零引用且 `OssStsService` 走 `DefaultProfile.getProfile(region, ak, sk)` 显式凭据，无用户输入流入 ini4j ⇒ 记 WAIVED（三段依据见脚本内注释，待升 SDK/换 STS 实现后撤销）。
 - 验证：`mvn -o -B verify -pl services/jiangyi-gateway -am` failsafe IT 30/30（含 DeviceAuthIT 17）、gateway 单测 299；trade `*Dict*Test` 9；`check-status-enum-parity`（含 --self-test 59 断言）、`check-operational-p0-p1-contracts`、`check-fix-batch-coverage`、`check-shared-dist-fresh`、`check-line-endings` 均绿。
 
 ### 2026-12-24（CI OSV 真红因处置：kafka/jjwt 公告）
