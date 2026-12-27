@@ -1815,33 +1815,46 @@ public class MerchantWithdrawService {
         }
         // 处置提示与配置同源：阈值改了文案跟着变，不写死 90（否则报表会撒谎）
         int lockDays = walletArrearsService.lockThresholdDays();
-        walletArrearsService.negativeAccounts().stream()
-                .filter(a -> allowed.contains(a.merchantId()))
-                .sorted(java.util.Comparator.comparingLong(MerchantWalletArrearsService.Arrears::arrearsCents).reversed())
-                .forEach(a -> {
-                    Merchant m = merchantMapper.findById(a.merchantId()).orElse(null);
-                    String phone = m == null ? "" : firstNonBlank(m.getContactPhone(), m.getAlertContactPhone());
-                    String hint;
-                    if (a.ageDays() < 0) {
-                        hint = "账龄不可判（无流水），人工核对";
-                    } else if (lockDays > 0 && a.ageDays() >= lockDays) {
-                        hint = "已满 " + lockDays + " 天（可停售；核销需商户非 ACTIVE）";
-                    } else if (lockDays > 0) {
-                        hint = "未满 " + lockDays + " 天";
-                    } else {
-                        hint = "锁柜已关闭（仅告警）";
-                    }
-                    // 统一走 CsvCells：CSV 公式注入中和 + RFC 转义（审计 P1-7 纪律）
-                    sb.append(CsvCells.escape(a.merchantId())).append(',')
-                            .append(CsvCells.escape(m == null ? "" : m.getMerchantName())).append(',')
-                            .append(CsvCells.escape(phone)).append(',')
-                            .append(CsvCells.escape(m == null ? "" : m.getStatus())).append(',')
-                            .append(BigDecimal.valueOf(a.arrearsCents(), 2).toPlainString()).append(',')
-                            .append(CsvCells.escape(a.since() == null ? "" : a.since().toString())).append(',')
-                            .append(a.ageDays() < 0 ? "" : String.valueOf(a.ageDays())).append(',')
-                            .append(CsvCells.escape(hint))
-                            .append('\n');
-                });
+        List<MerchantWalletArrearsService.Arrears> arrears =
+                walletArrearsService.negativeAccounts().stream()
+                        .filter(a -> allowed.contains(a.merchantId()))
+                        .sorted(Comparator.comparingLong(
+                                MerchantWalletArrearsService.Arrears::arrearsCents).reversed())
+                        .toList();
+        // 批量预取商户（原循环内 findById = N+1，铁律 88②）：按非空主键一次 IN 查回；
+        // 四参 toMap 带合并函数与 HashMap factory 防重复键异常。
+        Map<String, Merchant> merchants = arrears.isEmpty() ? Map.of()
+                : merchantMapper.findAllById(arrears.stream()
+                                .map(MerchantWalletArrearsService.Arrears::merchantId)
+                                .distinct().toList())
+                        .stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                Merchant::getMerchantId, m -> m, (a, b) -> a,
+                                java.util.HashMap::new));
+        for (MerchantWalletArrearsService.Arrears a : arrears) {
+            Merchant m = merchants.get(a.merchantId());
+            String phone = m == null ? "" : firstNonBlank(m.getContactPhone(), m.getAlertContactPhone());
+            String hint;
+            if (a.ageDays() < 0) {
+                hint = "账龄不可判（无流水），人工核对";
+            } else if (lockDays > 0 && a.ageDays() >= lockDays) {
+                hint = "已满 " + lockDays + " 天（可停售；核销需商户非 ACTIVE）";
+            } else if (lockDays > 0) {
+                hint = "未满 " + lockDays + " 天";
+            } else {
+                hint = "锁柜已关闭（仅告警）";
+            }
+            // 统一走 CsvCells：CSV 公式注入中和 + RFC 转义（审计 P1-7 纪律）
+            sb.append(CsvCells.escape(a.merchantId())).append(',')
+                    .append(CsvCells.escape(m == null ? "" : m.getMerchantName())).append(',')
+                    .append(CsvCells.escape(phone)).append(',')
+                    .append(CsvCells.escape(m == null ? "" : m.getStatus())).append(',')
+                    .append(BigDecimal.valueOf(a.arrearsCents(), 2).toPlainString()).append(',')
+                    .append(CsvCells.escape(a.since() == null ? "" : a.since().toString())).append(',')
+                    .append(a.ageDays() < 0 ? "" : String.valueOf(a.ageDays())).append(',')
+                    .append(CsvCells.escape(hint))
+                    .append('\n');
+        }
         return sb.toString();
     }
 

@@ -24,6 +24,23 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-java-batch-query-safety]';
 
+/**
+ * R1 窄豁免（file:line → 依据）：只豁免「只读返回空 Map、且调用方 key 恒非空」的场景。
+ * 🔴 不可整体删掉 R1：Java ImmutableCollections.MapN.get(null) 仍会 requireNonNull 抛 NPE
+ * （JDK 21 实测），空 Map.of() 并非对任意 key 都安全。每条豁免必须写明 key 来源与无写操作，
+ * 行号漂移即重新报红（棘轮只许收缩）。
+ */
+const R1_READONLY_ALLOWLIST = new Map([
+  [
+    'services/trade-service/src/main/java/com/aicabinet/trade/service/OpsSessionOrderQueryService.java:554',
+    'loadRecognitionEndBySession 空分支只读返回；唯一调用方 :144 用 s.getSessionId() 取键（ShoppingSession 主键恒非空），无 put/merge 写入'
+  ],
+  [
+    'services/trade-service/src/main/java/com/aicabinet/trade/service/OpsSessionOrderQueryService.java:562',
+    '同上：sessionIds 为空分支只读返回空 Map，调用方只用非空 sessionId 取键'
+  ]
+]);
+
 const SCAN_DIRS = [
   'services/trade-service/src/main/java',
   'services/payment-service/src/main/java',
@@ -71,8 +88,11 @@ function maskComments(content) {
     .replace(/\/\/.*$/gm, (m) => ' '.repeat(m.length));
 }
 
-function checkOneFile(filePath) {
-  const _rel = filePath.replace(root, '').replace(/^[\\/]/, '');
+function checkOneFile(filePath, allowlist = R1_READONLY_ALLOWLIST) {
+  const rel = filePath
+    .replace(root, '')
+    .replace(/^[\\/]/, '')
+    .replace(/\\/g, '/');
   const content = readFileSync(filePath, 'utf-8');
   const masked = maskComments(content);
   const _lines = masked.split('\n');
@@ -119,7 +139,7 @@ function checkOneFile(filePath) {
     });
   }
 
-  return hits;
+  return hits.filter((h) => !(h.rule === 'R1' && allowlist.has(`${rel}:${h.line}`)));
 }
 
 /**
@@ -187,7 +207,7 @@ function run() {
     console.error(`${TAG} FAIL：发现 ${failures.length} 处批量查询安全隐患（R1/R2）：`);
     for (const f of failures) console.error(`  - ${f}`);
     console.error(
-      `${TAG} 修法：Map.of() 空分支 → new java.util.HashMap<>()；toMap 两参加 (a,b)->a + java.util.HashMap::new`
+      `${TAG} 修法：Map.of() 空分支 → new java.util.HashMap<>()（确属只读且调用方 key 恒非空时，在 R1_READONLY_ALLOWLIST 登记 file:line + 依据）；toMap 两参加 (a,b)->a + java.util.HashMap::new`
     );
     process.exit(1);
   }
@@ -284,6 +304,39 @@ function selfTest() {
     } else {
       console.error(`  ✗ ${path}: ${desc} — expected ${expectHit}, got ${got}`);
       for (const h of hits) console.error(`      hit: ${h.rule} line ${h.line}: ${h.msg}`);
+      fail++;
+    }
+  }
+  // R1 窄豁免双向自检：未登记仍红，登记后放行（证明不是把 R1 整体关掉）
+  {
+    const f = join(tmpDir, 'MockServiceReadonlyExempt.java');
+    writeFileSync(
+      f,
+      [
+        'package com.example.service;',
+        'public class MockServiceReadonlyExempt {',
+        '  public Map<String, DeviceInfo> prefetchDevices(Collection<String> ids) {',
+        '    if (ids.isEmpty()) {',
+        '      return Map.of();',
+        '    }',
+        '    return Map.of();',
+        '  }',
+        '}'
+      ].join('\n')
+    );
+    const rel = f
+      .replace(root, '')
+      .replace(/^[\\/]/, '')
+      .replace(/\\/g, '/');
+    const unregistered = checkOneFile(f);
+    const registered = checkOneFile(f, new Map([[`${rel}:5`, '只读空返回、调用方 key 恒非空']]));
+    if (unregistered.length === 2 && registered.length === 1) {
+      console.log('  ✓ R1 窄豁免：未登记 2 命中仍红、登记 1 条后仅剩 1 条（R1 未整体关闭）');
+      pass++;
+    } else {
+      console.error(
+        `  ✗ R1 窄豁免：未登记 ${unregistered.length} / 登记后 ${registered.length}（期望 2 / 1）`
+      );
       fail++;
     }
   }
