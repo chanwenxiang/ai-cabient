@@ -43,9 +43,14 @@
       </div>
     </template>
 
-    <div v-if="payoutMode" class="payout-status">
-      <!-- 真实出款=常态（真实通道已接），用 info 不再用 error 红叉；记账打款才是需要警惕的异常态，保持 warning -->
-      <el-alert :type="payoutMode.mockEnabled ? 'warning' : 'info'" :closable="false" show-icon>
+    <div class="payout-status">
+      <!-- 真实出款=常态用 info；记账打款与模式未知都是需要警惕的异常态，保持 warning。
+           未知（未加载/读取失败/字段缺失）不得洗成真实出款。 -->
+      <el-alert
+        :type="payoutModeKind(payoutMode) === 'real' ? 'info' : 'warning'"
+        :closable="false"
+        show-icon
+      >
         <template #title>
           <span class="payout-note"
             >{{ payoutModeLabel
@@ -192,7 +197,7 @@
               label-class-name="col-status"
             >
               <template #default="{ row }">
-                {{ ((Number(row.commissionRateBps) || 0) / 100).toFixed(2) }}%
+                {{ bpsText(row.commissionRateBps) }}
               </template>
             </el-table-column>
             <el-table-column
@@ -366,7 +371,7 @@
             >
               <template #default="{ row }">{{
                 row.feeCents == null
-                  ? '—'
+                  ? '未统计'
                   : yuan(row.feeCents) + (Number(row.feeCents) === 0 ? '（免收）' : '')
               }}</template>
             </el-table-column>
@@ -888,7 +893,10 @@
     >
       <div v-loading="!kpiHydrated" class="kpi-box">
         <p>成交总额 {{ yuan(kpi?.gmvCents) }} · 佣金 {{ yuan(kpi?.commissionCents) }}</p>
-        <p>绑柜 {{ kpi?.deviceCount ?? 0 }} · 有数天数 {{ kpi?.activeDays ?? 0 }}</p>
+        <p>
+          绑柜 {{ reportCountText(kpi?.deviceCount) }} · 有数天数
+          {{ reportCountText(kpi?.activeDays) }}
+        </p>
         <el-table :data="kpi?.dailies || []" size="small" stripe max-height="360">
           <el-table-column prop="bizDate" label="日期" width="120" />
           <el-table-column label="成交总额" width="100">
@@ -906,19 +914,15 @@
           >
             <template #default="{ row }">
               {{
-                row.orderCount > 0
-                  ? yuan(Math.round(Number(row.gmvCents || 0) / Number(row.orderCount)))
-                  : '暂无'
+                row.orderCount != null && row.orderCount > 0 && row.gmvCents != null
+                  ? yuan(Math.round(Number(row.gmvCents) / Number(row.orderCount)))
+                  : '未统计'
               }}
             </template>
           </el-table-column>
           <el-table-column label="佣金率" width="90">
             <template #default="{ row }">
-              {{
-                Number(row.gmvCents) > 0
-                  ? `${((Number(row.commissionCents || 0) / Number(row.gmvCents)) * 100).toFixed(1)}%`
-                  : '暂无'
-              }}
+              {{ reportRateText(row.commissionCents, row.gmvCents) }}
             </template>
           </el-table-column>
         </el-table>
@@ -1007,7 +1011,14 @@ import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
 import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
 import { useDictOptions } from '@/composables/useDictOptions';
 import { useIdColumnSort } from '@/composables/useIdColumnSort';
-import { yuanTextZero as yuan, yuanToCents, centsToYuanNumber } from '@/utils/display';
+import { bpsText, yuanText as yuan, yuanToCents, centsToYuanNumber } from '@/utils/display'; // 钱包/佣金/KPI 缺失显未统计，不假 ¥0.00
+import {
+  payoutModeConfirmText,
+  payoutModeKind,
+  payoutModeLabel as resolvePayoutModeLabel,
+  type PayoutModeInfo
+} from '@/utils/payout-mode';
+import { reportCountText, reportRateText, sumKnown } from '@/utils/report-metrics';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import {
   buildLineWithdrawReviewBody,
@@ -1102,18 +1113,14 @@ interface PromoTask {
 
 const auth = useAuthStore();
 const tab = ref('managers');
-type PayoutMode = {
-  mockEnabled?: boolean;
-  note?: string;
-  channelReadiness?: Record<string, { ready?: boolean }>;
-};
+type PayoutMode = PayoutModeInfo;
 const PAYOUT_CHANNEL_LABELS: Record<string, string> = {
   WECHAT: '微信零钱',
   ALIPAY: '支付宝'
 };
 const PAYOUT_CHANNEL_ORDER = ['WECHAT', 'ALIPAY'];
 const payoutMode = ref<PayoutMode | null>(null);
-const payoutModeLabel = computed(() => (payoutMode.value?.mockEnabled ? '记账打款' : '真实出款'));
+const payoutModeLabel = computed(() => resolvePayoutModeLabel(payoutMode.value));
 const payoutModeHelp = computed(() => {
   const note = payoutMode.value?.note?.trim();
   const rule =
@@ -1361,8 +1368,8 @@ async function loadPayoutMode() {
   } catch {
     if (!loadSeq.isCurrent(seq, 'loadPayoutMode')) return;
     payoutMode.value = {
-      mockEnabled: true,
-      note: '无法读取打款模式；当前可能为记账打款（非真实转账到零钱）'
+      unknown: true,
+      note: '无法读取打款模式；无法确认审核通过后是真实转账还是仅记账，请刷新页面确认后再审核'
     };
   }
 }
@@ -1862,10 +1869,10 @@ async function review(row: Withdraw, approve: boolean) {
     await ElMessageBox.confirm(
       approve
         ? `确认通过该提现申请并打款 ${yuan(row.amountCents)}${
-            row.feeCents != null
-              ? `（扣手续费 ${yuan(row.feeCents)}，实付约 ${yuan((row.amountCents ?? 0) - row.feeCents)}）`
+            row.feeCents != null && row.amountCents != null
+              ? `（扣手续费 ${yuan(row.feeCents)}，实付约 ${yuan(row.amountCents - row.feeCents)}）`
               : ''
-          }？`
+          }？${payoutModeConfirmText(payoutMode.value)}`
         : `确认驳回该提现申请？`,
       approve ? '通过并打款' : '驳回申请',
       { type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' }
@@ -1894,11 +1901,15 @@ async function batchReviewWithdraws(approve: boolean) {
   const label = approve ? '通过并打款' : '驳回';
   // P1-33（2026-12-04）：批量打款必须在确认框里给出**合计金额**。只报条数时，
   // 「100 条 × 5 元」和「100 条 × 500 元」在确认框里长得一模一样，运营看不出这次点下去会转出多少钱。
-  const totalCents = targets.reduce((sum, r) => sum + (r.amountCents || 0), 0);
+  const totalCents = sumKnown(targets.map((r) => r.amountCents));
+  if (totalCents == null) {
+    ElMessage.warning('所选提现申请有金额未统计，不能批量确认，请逐单核对');
+    return;
+  }
   try {
     await ElMessageBox.confirm(
       approve
-        ? `确认批量通过 ${targets.length} 条线长提现申请并打款？合计 ${yuan(totalCents)}。`
+        ? `确认批量通过 ${targets.length} 条线长提现申请并打款？合计 ${yuan(totalCents)}。${payoutModeConfirmText(payoutMode.value)}`
         : `确认批量驳回 ${targets.length} 条线长提现申请（合计 ${yuan(totalCents)}）？`,
       `批量${label}`,
       { type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' }

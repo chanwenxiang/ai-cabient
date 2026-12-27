@@ -128,7 +128,9 @@
               </div>
               <div v-else class="budget-remain">
                 <span>{{
-                  yuan(Math.max(0, Number(row.budgetCents || 0) - Number(row.usedCents || 0)))
+                  row.budgetCents == null || row.usedCents == null
+                    ? '未统计'
+                    : yuan(Math.max(0, Number(row.budgetCents) - Number(row.usedCents)))
                 }}</span>
                 <el-tag
                   v-if="isBudgetExhausted(row)"
@@ -581,7 +583,7 @@ import {
   centsToYuanNumber,
   discountBpsToZhe,
   discountZheText,
-  yuanTextZero as yuan,
+  yuanText as yuan, // 预算/已用缺失显未统计，不假 ¥0.00
   yuanToCents,
   zheToDiscountBps
 } from '@/utils/display';
@@ -1294,8 +1296,8 @@ const csvOptions: CrudCsvOptions = {
       row.discountBps ? discountBpsToZhe(row.discountBps).toFixed(1) : '',
       row.fixedPriceCents ? centsToYuanFixed(row.fixedPriceCents) : '',
       parseRuleConfig(row.ruleConfig).skuIds.join(','),
-      yuan(row.budgetCents || 0),
-      row.userLimit ?? 0,
+      centsToYuanFixed(row.budgetCents), // CSV 纯数字元，缺失空串不假 0
+      row.userLimit ?? '',
       row.description || '',
       statusLabel(row.status)
     ]),

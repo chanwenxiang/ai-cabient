@@ -1,5 +1,40 @@
 import { describe, expect, it } from 'vitest';
-import { csvRowsToObjects, decodeCsvBytes, escapeCsvCell, parseCsv } from '@/utils/csv';
+import { csvRowsToObjects, decodeCsvBytes, escapeCsvCell, maskCsvPiiCell, parseCsv, toCsv } from '@/utils/csv';
+
+describe('maskCsvPiiCell', () => {
+  it('masks whole-cell phone/email/id-card, keeps barcodes and order numbers', () => {
+    expect(maskCsvPiiCell('13900000001')).toBe('139****0001');
+    expect(maskCsvPiiCell('zhangsan@example.com')).toBe('z***@example.com');
+    expect(maskCsvPiiCell('110101199001011234')).toBe('110***********1234');
+    expect(maskCsvPiiCell('6901234567890')).toBe('6901234567890');
+    expect(maskCsvPiiCell(13900000001)).toBe(13900000001);
+    expect(toCsv(['电话'], [['13900000001']])).toContain('139****0001');
+    expect(toCsv(['电话'], [['13900000001']])).not.toContain('13900000001');
+  });
+
+  it('masks PII embedded in free text, keeps names and long codes', () => {
+    expect(maskCsvPiiCell('联系人 13900000001 备用')).toBe('联系人 139****0001 备用');
+    expect(maskCsvPiiCell('邮箱 zhangsan@example.com')).toBe('邮箱 z***@example.com');
+    expect(maskCsvPiiCell('证件 110101199001011234')).toBe('证件 110***********1234');
+    expect(maskCsvPiiCell('税号 91310115MA1K3X5678')).toBe('税号 9131****5678');
+    expect(maskCsvPiiCell('前海易购')).toBe('前海易购');
+    expect(maskCsvPiiCell('单号1790508321710280131581')).toBe('单号1790508321710280131581');
+    // 自由文本公式前缀 + 嵌入手机号：脱敏后仍被 escapeCsvCell 中和
+    expect(toCsv(['备注'], [['=cmd 13900000001']])).toContain("'=cmd 139****0001");
+  });
+
+  it('masks phone variants, landline, grouped card and lowercase tax no', () => {
+    expect(maskCsvPiiCell('电话 +86 13900000001')).toBe('电话 139****0001');
+    expect(maskCsvPiiCell('电话 139 0000 0001')).toBe('电话 139****0001');
+    expect(maskCsvPiiCell('电话 139-0000-0001')).toBe('电话 139****0001');
+    expect(maskCsvPiiCell('座机 010-12345678')).toBe('座机 010-****5678');
+    expect(maskCsvPiiCell('卡 6222 0212 3456 7890')).toBe('卡 ****7890');
+    expect(maskCsvPiiCell('税号 91310115ma1k3x5678')).toBe('税号 9131****5678');
+    // 日期/条码/长单号不误伤
+    expect(maskCsvPiiCell('2026-12-27')).toBe('2026-12-27');
+    expect(maskCsvPiiCell('6901234567890')).toBe('6901234567890');
+  });
+});
 
 /** 第19轮C面：CSV 公式注入前导空白绕过 / 引号语义 / 表头重复 / GBK 解码。 */
 describe('escapeCsvCell', () => {

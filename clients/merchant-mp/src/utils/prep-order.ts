@@ -48,3 +48,51 @@ export function sortByGeneratedAt<T extends TimedPrepOrder>(orders: T[], dir: Pr
       String(a.deviceId ?? '').localeCompare(String(b.deviceId ?? ''))
   );
 }
+
+export interface PrepPickOrder {
+  prepOrderId?: number | string | null;
+  deviceId?: string | null;
+  deviceName?: string | null;
+  status?: string | null;
+}
+
+/** 按当前列表裁剪批量锁定勾选：已锁定/撤销/消失/切组织后的旧勾选一律剔除。 */
+export function prunePickedPrepIds(picked: number[], orders: PrepPickOrder[]): number[] {
+  const draftIds = new Set(
+    orders
+      .filter((o) => o.status === 'DRAFT' && Number(o.prepOrderId) > 0)
+      .map((o) => Number(o.prepOrderId))
+  );
+  return [...new Set(picked.map(Number))].filter((id) => draftIds.has(id));
+}
+
+/** 提交前以最新列表校验勾选，返回仍可锁定的单与已失效的勾选 id。 */
+export function batchLockTargets(
+  picked: number[],
+  orders: PrepPickOrder[]
+): { targets: PrepPickOrder[]; staleIds: number[] } {
+  const kept = prunePickedPrepIds(picked, orders);
+  const keptSet = new Set(kept);
+  const byId = new Map(orders.map((o) => [Number(o.prepOrderId), o]));
+  return {
+    targets: kept.map((id) => byId.get(id)).filter((o): o is PrepPickOrder => Boolean(o)),
+    staleIds: [...new Set(picked.map(Number))].filter((id) => id > 0 && !keptSet.has(id))
+  };
+}
+
+/** 未知状态明示待确认，不得默认「待锁定」诱导批量锁定。 */
+export function prepOrderStatusLabel(status?: string | null): string {
+  if (status === 'COMPLETED') return '已备货';
+  if (status === 'LOCKED') return '已锁定';
+  if (status === 'CANCELLED') return '已撤销';
+  if (status === 'DRAFT') return '待锁定';
+  return '状态待确认';
+}
+
+export function prepTaskStatusLabel(status?: string | null): string {
+  if (status === 'COMPLETED') return '已完成';
+  if (status === 'CANCELLED') return '已取消';
+  if (status === 'IN_PROGRESS') return '进行中';
+  if (status === 'PENDING' || status === 'ASSIGNED') return '待开始';
+  return '状态待确认';
+}

@@ -64,13 +64,49 @@ describe('商户端扩展功能开关读取器', () => {
     expect(a).toEqual(b);
   });
 
-  it('成功后再次调用不再发请求（进程内一次）', async () => {
+  it('成功后 TTL 内再次调用不再发请求', async () => {
     merchantPublicConfig.mockResolvedValue({ chartsEnabled: 'true' });
     const m = await fresh();
     await m.loadMerchantFlags();
     await m.loadMerchantFlags();
     expect(merchantPublicConfig).toHaveBeenCalledTimes(1);
     expect(m.merchantChartsEnabled()).toBe(true);
+  });
+
+  it('正缓存过期（>5 分钟）后下一次读取重拉，不再进程内钉死旧配置', async () => {
+    merchantPublicConfig
+      .mockResolvedValueOnce({ servicePhone: '111' })
+      .mockResolvedValueOnce({ servicePhone: '222' });
+    const m = await fresh();
+    const now = vi.spyOn(Date, 'now');
+    try {
+      now.mockReturnValue(1_000_000);
+      await m.loadMerchantFlags();
+      expect(m.merchantServicePhone()).toBe('111');
+      now.mockReturnValue(1_000_000 + 5 * 60_000 + 1);
+      await m.loadMerchantFlags();
+      expect(merchantPublicConfig).toHaveBeenCalledTimes(2);
+      expect(m.merchantServicePhone()).toBe('222');
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('过期重拉失败回旧值，不把已生效开关打回 fail-closed 空表', async () => {
+    merchantPublicConfig
+      .mockResolvedValueOnce({ chartsEnabled: 'true' })
+      .mockRejectedValueOnce(new Error('network down'));
+    const m = await fresh();
+    const now = vi.spyOn(Date, 'now');
+    try {
+      now.mockReturnValue(2_000_000);
+      await m.loadMerchantFlags();
+      now.mockReturnValue(2_000_000 + 5 * 60_000 + 1);
+      await expect(m.loadMerchantFlags()).resolves.toEqual({ chartsEnabled: 'true' });
+      expect(m.merchantChartsEnabled()).toBe(true);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('下发订阅模板 ID 后可读取；缺省为空串', async () => {

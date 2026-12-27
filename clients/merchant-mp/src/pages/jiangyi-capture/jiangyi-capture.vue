@@ -37,7 +37,7 @@
         <text class="tip"
           >提示：点「查状态」会查询该条码的识别状态（未采集商品会同时建立采集任务）；请确认状态后再拍摄。</text
         >
-        <view v-if="state" class="meta">
+        <view v-if="state && stateMatchesBarCode" class="meta">
           <text>当前状态：{{ stateLabel }}</text>
           <text v-if="state.nextAction">下一步：{{ jiangyiNextActionText(state.nextAction) }}</text>
           <text v-if="state.rejectCause" class="err">驳回原因：{{ state.rejectCause }}</text>
@@ -109,6 +109,7 @@ import {
   type JiangyiCapturePolicy,
   type JiangyiCaptureState
 } from '@/utils/merchant-api';
+import { canCaptureForBarCode, captureStateMatchesBarCode } from '@/utils/jiangyi-capture-guard';
 
 const barCode = ref('');
 const state = ref<JiangyiCaptureState | null>(null);
@@ -120,6 +121,14 @@ const picking = ref(false);
 const scanning = ref(false);
 /** 是否已对该条码完成过一次查状态（区分「未查」与「查无记录」）。 */
 const stateQueried = ref(false);
+/**
+ * state 属于哪个条码。查询 A 后手改成 B，A 的状态不得放行 B 拍摄/提交：
+ * B 未查状态（可能已 READY/审核中），且查状态会建采集任务，须对 B 显式点击。
+ */
+const stateForBarCode = ref('');
+const stateMatchesBarCode = computed(() =>
+  captureStateMatchesBarCode(stateForBarCode.value, barCode.value)
+);
 
 /**
  * R12-MA-173：loadState 竞态守卫。
@@ -130,15 +139,18 @@ let stateLoadSeq = 0;
 
 const stateLabel = computed(() => jiangyiStateText(state.value?.jiangyiState));
 
-/** 仅 NEED_PHONE / REJECTED 需要商户拍照；其余状态（READY 免采集/审核中/已通过等）只展示指引。 */
-const showCaptureForm = computed(() => {
-  const s = state.value?.jiangyiState;
-  return s === 'NEED_PHONE' || s === 'REJECTED';
-});
+/** 仅当前条码已查状态且 NEED_PHONE / REJECTED 才拍照；手改条码后表单立即收起，须重新查状态。 */
+const showCaptureForm = computed(() =>
+  canCaptureForBarCode({
+    stateForBarCode: stateForBarCode.value,
+    barCode: barCode.value,
+    jiangyiState: state.value?.jiangyiState
+  })
+);
 
 /** 按商品状态给出下一步指引，避免在不该拍的阶段误提交。 */
 const stateGuide = computed(() => {
-  if (!stateQueried.value) {
+  if (!stateQueried.value || !stateMatchesBarCode.value) {
     return '请先输入或扫描条码并点击「查状态」，确认待手机采集后再拍摄。';
   }
   if (!state.value) {
@@ -173,6 +185,7 @@ function resetPhotos(): void {
 
 const canSubmit = computed(
   () =>
+    showCaptureForm.value &&
     !!policy.value &&
     photos.value.length === policy.value.shotCount &&
     photos.value.every((path) => !!path)
@@ -202,25 +215,31 @@ async function loadState() {
   // 条码变了 ⇒ 已拍的照片与状态不再属于这件商品，先清空再查状态
   if (photosForBarCode !== code) {
     resetPhotos();
+  }
+  if (!captureStateMatchesBarCode(stateForBarCode.value, code)) {
     state.value = null;
     stateQueried.value = false;
+    stateForBarCode.value = '';
   }
   const seq = ++stateLoadSeq;
   const requestedCode = code;
   error.value = '';
   try {
     const result = await fetchJiangyiCaptureState(code);
-    // R12-MA-173：只有最新请求才写入 —— 防止 onLoad 与 scan 并发时旧响应覆盖新状态
-    if (seq !== stateLoadSeq || requestedCode !== code) {
+    // R12-MA-173：只有最新请求才写入；查询在途手改条码时旧响应也不得冒充新条码状态
+    if (seq !== stateLoadSeq || requestedCode !== barCode.value.trim()) {
       return;
     }
     state.value = result;
     stateQueried.value = true;
+    stateForBarCode.value = requestedCode;
   } catch (e) {
-    if (seq !== stateLoadSeq || requestedCode !== code) {
+    if (seq !== stateLoadSeq || requestedCode !== barCode.value.trim()) {
       return;
     }
     state.value = null;
+    stateQueried.value = false;
+    stateForBarCode.value = '';
     error.value = e instanceof Error ? e.message : '查询商品状态失败';
   }
 }
@@ -245,6 +264,10 @@ async function scan() {
 
 async function take(index: number) {
   if (picking.value) return;
+  if (!showCaptureForm.value) {
+    error.value = '条码已变更或尚未查状态，请先点击「查状态」确认待手机采集后再拍摄';
+    return;
+  }
   // R3-B-R3-2：手改条码不点「查状态」直接拍/提交的旁路 —— 槽里的照片还属于上一个条码。
   if (photosForBarCode !== barCode.value.trim()) resetPhotos();
   picking.value = true;
@@ -267,6 +290,10 @@ async function take(index: number) {
 }
 
 async function submit() {
+  if (!showCaptureForm.value) {
+    error.value = '条码已变更或尚未查状态，请先点击「查状态」确认待手机采集后再提交';
+    return;
+  }
   if (!barCode.value || !canSubmit.value) {
     return;
   }
@@ -293,6 +320,7 @@ async function submit() {
     }
     state.value = await submitJiangyiPhoneCapture(code, imageUrls);
     stateQueried.value = true;
+    stateForBarCode.value = code;
     uni.showToast({ title: '已提交，等待审核', icon: 'none' });
     // 提交成功后清空：下一件商品从零开始拍，不会误把上一件的图带进去
     resetPhotos();

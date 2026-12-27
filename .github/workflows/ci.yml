@@ -857,6 +857,11 @@ jobs:
       - name: Shared RBAC unit tests
         run: pnpm --filter @aicabinet/shared-rbac test
 
+      # shared-dict 的 dict.spec.ts 此前只挂在根 check:shared，CI 与 preflight
+      # 聚合链都不跑它（2026-12-27 接线复核）⇒ 字典覆盖契约改坏了也恒绿。
+      - name: Shared dict unit tests
+        run: pnpm --filter @aicabinet/shared-dict test
+
       # admin 单测此前从不被 CI 调用（与 test:mp 同一类覆盖缺口）
       # AU-191（2026-10-19）：vitest 输出 tee 落盘 + 用例数下限断言——文件数基线
       # （check-mp-unit-tests-wired）只数文件，「清空某文件内全部 it()」仍绿。

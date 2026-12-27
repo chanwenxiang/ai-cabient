@@ -397,4 +397,63 @@ class MerchantSettlementBillRebuildTest {
         assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
         verify(auditService, never()).appendLog(any(), any(), any(), any(), any());
     }
+
+    // —— 2026-12-27 月结错单：未到月末不得定版/作废，未来账期不生成 ——
+
+    private MerchantSettlementBill pendingBillIn(YearMonth period) {
+        MerchantSettlementBill bill = new MerchantSettlementBill();
+        bill.setMerchantId("M1");
+        bill.setPeriodMonth(period.atDay(1));
+        bill.setBillNo(MerchantSettlementBillService.buildBillNo(period, "M1"));
+        bill.setStatus("PENDING");
+        bill.setMerchantCents(900);
+        return bill;
+    }
+
+    /** 本月滚动快照未到月末确认定版 → 409，金额不冻结、剩余天数分账仍可进单。 */
+    @Test
+    void confirm_currentMonthBill_isRejected() {
+        YearMonth current = YearMonth.now(ZONE);
+        MerchantSettlementBill bill = pendingBillIn(current);
+        when(billRepository.selectList(any())).thenReturn(List.of(bill));
+
+        org.springframework.web.server.ResponseStatusException error =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.confirm(7L, bill.getBillNo(), 900L));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
+        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(auditService, never()).appendLog(any(), any(), any(), any(), any());
+    }
+
+    /** 本月单作废（永久墓碑）→ 409，不得挡住本月剩余天数自动出账。 */
+    @Test
+    void voidBill_currentMonthBill_isRejected() {
+        YearMonth current = YearMonth.now(ZONE);
+        MerchantSettlementBill bill = pendingBillIn(current);
+        when(billRepository.selectList(any())).thenReturn(List.of(bill));
+
+        org.springframework.web.server.ResponseStatusException error =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.voidBill(7L, bill.getBillNo(), "本月误作废"));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
+        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+    }
+
+    /** 未来账期重建 → 400，不生成错月份单据，也不取账期锁。 */
+    @Test
+    void rebuildMonth_futureMonth_isRejected() {
+        YearMonth future = YearMonth.now(ZONE).plusMonths(1);
+
+        org.springframework.web.server.ResponseStatusException error =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.rebuildMonth(future));
+
+        assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verify(billRepository, never()).upsertSnapshot(any());
+    }
 }

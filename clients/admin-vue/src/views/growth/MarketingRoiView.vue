@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >活动效果分析<HelpTip
-                content="发券 → 核销 → 带动营收；「预算已用」为活动占用预算，「订单优惠」为订单实扣优惠。口径提示：优惠券部分退款期间预算仍按核销时全额占用（仅整单全退才释放），按「预算已用/核销数」评估营销成本会高于订单净优惠；「带动营收/订单优惠」按窗口内订单毛额统计（含退款单），不筛订单状态。"
+                content="同行窗口混排已在列名标注：预算/发券/核销/核销率为累计，订单优惠/带动订单/带动营收为所选窗口内。核销率=累计核销/累计发券，发券0显—。「预算已用」为活动占用预算，「订单优惠」为订单实扣优惠；部分退款期间预算仍按核销时全额占用（仅整单全退才释放），按「预算已用/核销数」评估成本会高于订单净优惠；窗口营收为毛额（含退款单），不筛订单状态，与财务净营收不可直接对账。"
                 aria-label="活动效果分析说明"
             /></span>
           </div>
@@ -87,7 +87,7 @@
         }}</template>
       </el-table-column>
       <el-table-column
-        label="预算已用(元)"
+        label="预算已用·累计(元)"
         width="110"
         align="center"
         class-name="col-money"
@@ -97,7 +97,7 @@
       </el-table-column>
       <el-table-column
         prop="claimedCount"
-        label="发券数"
+        label="发券数·累计"
         width="90"
         align="center"
         class-name="col-status"
@@ -105,23 +105,23 @@
       />
       <el-table-column
         prop="usedCount"
-        label="核销数"
+        label="核销数·累计"
         width="90"
         align="center"
         class-name="col-status"
         label-class-name="col-status"
       />
       <el-table-column
-        label="核销率"
+        label="核销率·累计"
         width="90"
         align="center"
         class-name="col-status"
         label-class-name="col-status"
       >
-        <template #default="{ row }">{{ pct(row.redeemRate) }}</template>
+        <template #default="{ row }">{{ redeemRateText(row) }}</template>
       </el-table-column>
       <el-table-column
-        label="订单优惠(元)"
+        label="订单优惠·窗口(元)"
         width="110"
         align="center"
         class-name="col-money"
@@ -131,14 +131,14 @@
       </el-table-column>
       <el-table-column
         prop="orderCount"
-        label="带动订单"
+        label="带动订单·窗口"
         width="90"
         align="center"
         class-name="col-status"
         label-class-name="col-status"
       />
       <el-table-column
-        label="带动营收(元)"
+        label="带动毛营收·窗口(元)"
         width="120"
         align="center"
         class-name="col-money"
@@ -152,8 +152,8 @@
 
     <el-divider content-position="left">
       <span class="title"
-        >活动位效果（按展示位）<HelpTip
-          content="人均与峰值只按已归因（有登录主体）的行算，未归因行单独列出——把它们混进分母会把人均压成假低值。"
+        >活动位效果（按展示位，窗口同上）<HelpTip
+          content="曝光次数含未归因，人均曝光=已归因曝光/已归因人数，峰值只按已归因行算；未归因行=无用户ID的曝光+点击行数。无已归因人数时人均/峰值显—，不是0。"
           aria-label="活动位效果说明"
       /></span>
     </el-divider>
@@ -179,11 +179,11 @@
         class-name="col-status"
         label-class-name="col-status"
       >
-        <template #default="{ row }">{{ row.subjectName || '#' + row.subjectId }}</template>
+        <template #default="{ row }">{{ subjectText(row) }}</template>
       </el-table-column>
       <el-table-column
         prop="exposureCount"
-        label="曝光次数"
+        label="曝光次数(含未归因)"
         width="100"
         align="center"
         class-name="col-status"
@@ -191,7 +191,7 @@
       />
       <el-table-column
         prop="exposureUsers"
-        label="曝光人数"
+        label="曝光人数(已归因)"
         width="100"
         align="center"
         class-name="col-status"
@@ -207,13 +207,14 @@
         <template #default="{ row }">{{ perUserText(row) }}</template>
       </el-table-column>
       <el-table-column
-        prop="maxExposurePerUser"
-        label="单用户峰值"
-        width="110"
+        label="单用户峰值(已归因)"
+        width="130"
         align="center"
         class-name="col-status"
         label-class-name="col-status"
-      />
+      >
+        <template #default="{ row }">{{ row.maxExposurePerUser ?? '—' }}</template>
+      </el-table-column>
       <el-table-column
         prop="clickCount"
         label="点击次数"
@@ -224,7 +225,7 @@
       />
       <el-table-column
         prop="unattributedCount"
-        label="未归因行"
+        label="未归因行(曝光+点击)"
         width="100"
         align="center"
         class-name="col-status"
@@ -263,7 +264,7 @@ type RoiRow = {
   orderCount: number;
   orderRevenueCents: number;
   discountCents: number;
-  redeemRate: number;
+  redeemRate: number | null;
 };
 
 type PlacementRow = {
@@ -274,8 +275,8 @@ type PlacementRow = {
   exposureCount: number;
   exposureUsers: number;
   clickCount: number;
-  exposurePerUser: number;
-  maxExposurePerUser: number;
+  exposurePerUser: number | null;
+  maxExposurePerUser: number | null;
   unattributedCount: number;
 };
 
@@ -300,11 +301,27 @@ const placementsCrud = useCrudTable<PlacementRow>({
 });
 
 function positionLabel(p: string) {
-  return displayLabel('promotion_placement_position', p, p || '未知');
+  // 未知位置码不裸显英文：UNKNOWN 为柜机屏侧无位置行，其余未知统一标注
+  if (!p || p === 'UNKNOWN') return '未知位置（柜机屏侧）';
+  return displayLabel('promotion_placement_position', p, '未知位置');
+}
+
+function subjectText(row: PlacementRow) {
+  if (row.subjectName) return row.subjectName;
+  return row.subjectId == null ? '未知主体' : `#${row.subjectId}`;
 }
 
 function perUserText(row: PlacementRow) {
-  return row.exposureUsers > 0 ? row.exposurePerUser.toFixed(1) : '—';
+  if (row.exposureUsers <= 0 || row.exposurePerUser == null) return '—';
+  return row.exposurePerUser.toFixed(1);
+}
+
+/** 核销率样本守卫：累计发券 0 时显 —，拦截旧后端假 0.0%。 */
+function redeemRateText(row: RoiRow) {
+  if (row.claimedCount <= 0 || row.redeemRate == null || !Number.isFinite(row.redeemRate)) {
+    return '—';
+  }
+  return `${(row.redeemRate * 100).toFixed(1)}%`;
 }
 
 // 活动位打点明细导出：列序对齐界面；主体缺名退回 #subjectId，人均曝光沿用展示口径。
@@ -319,18 +336,20 @@ const placementsCsvOptions: CrudCsvOptions = {
     '人均曝光',
     '单用户峰值',
     '点击次数',
-    '未归因行'
+    '未归因行',
+    '口径说明'
   ],
   toRows: (rows) =>
     rows.map((r) => [
       positionLabel(r.position),
-      r.subjectName || `#${r.subjectId}`,
+      subjectText(r),
       r.exposureCount,
       r.exposureUsers,
       perUserText(r),
-      r.maxExposurePerUser,
+      r.maxExposurePerUser ?? '',
       r.clickCount,
-      r.unattributedCount
+      r.unattributedCount,
+      `窗口近${days.value}天；曝光含未归因，人均=已归因曝光/已归因人数，未归因行=曝光+点击`
     ])
 };
 
@@ -367,21 +386,24 @@ const csvOptions: CrudCsvOptions = {
     '核销率',
     '订单优惠(元)',
     '带动订单',
-    '带动营收(元)'
+    '带动营收(元)',
+    '口径说明'
   ],
   toRows: (rows) =>
     rows.map((r) => [
       r.activityName,
       typeLabel(r.activityType),
       displayLabel('enable_status', r.status, '未知'),
-      centsToYuanFixed(r.budgetCents),
-      centsToYuanFixed(r.usedCents),
+      // 与界面一致：定价类活动预算不适用，导出留空不报假预算
+      isPricedType(r) ? '' : centsToYuanFixed(r.budgetCents),
+      isPricedType(r) ? '' : centsToYuanFixed(r.usedCents),
       r.claimedCount,
       r.usedCount,
-      pct(r.redeemRate),
+      redeemRateText(r),
       centsToYuanFixed(r.discountCents),
       r.orderCount,
-      centsToYuanFixed(r.orderRevenueCents)
+      centsToYuanFixed(r.orderRevenueCents),
+      `预算/发券/核销/核销率为累计；订单优惠/带动订单/带动营收为近${days.value}天窗口毛额(含退款单)`
     ])
 };
 
@@ -396,11 +418,8 @@ function reset() {
 }
 
 function typeLabel(t: string) {
-  return displayLabel('promotion_type', t, '活动');
-}
-function pct(v?: number) {
-  if (v == null || !Number.isFinite(v)) return '暂无';
-  return `${(v * 100).toFixed(1)}%`;
+  // 未知类型不冒充普通「活动」
+  return displayLabel('promotion_type', t, '未知类型');
 }
 </script>
 

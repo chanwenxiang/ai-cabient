@@ -92,7 +92,7 @@ class PointsRedeemServiceTest {
         stubRedeemLocks(100L, 1L);
         when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
         when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
-        when(redeemItemRepository.findById(1L)).thenReturn(Optional.of(item));
+        when(redeemItemRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(item));
         when(redeemItemRepository.tryClaimStock(1L)).thenReturn(1);
         when(couponService.issueToUser(100L, 2L)).thenReturn(coupon);
 
@@ -118,7 +118,7 @@ class PointsRedeemServiceTest {
         stubRedeemLocks(100L, 1L);
         when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
         when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
-        when(redeemItemRepository.findById(1L)).thenReturn(Optional.of(item));
+        when(redeemItemRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(item));
 
         assertThrows(ResponseStatusException.class, () -> service.redeem(100L, 1L));
         verify(couponService, never()).issueToUser(anyLong(), anyLong());
@@ -132,7 +132,7 @@ class PointsRedeemServiceTest {
         stubRedeemLocks(100L, 1L);
         when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
         when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
-        when(redeemItemRepository.findById(1L)).thenReturn(Optional.of(item));
+        when(redeemItemRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(item));
         when(redeemItemRepository.tryClaimStock(1L)).thenReturn(0);
 
         assertThrows(ResponseStatusException.class, () -> service.redeem(100L, 1L));
@@ -204,7 +204,7 @@ class PointsRedeemServiceTest {
         });
         PointsRedeemItem persisted = item(10, 0, 100);
         persisted.setItemId(7L);
-        when(redeemItemRepository.findById(7L)).thenReturn(Optional.of(persisted));
+        when(redeemItemRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(persisted));
         PointsRedeemItemDto dto = new PointsRedeemItemDto(null, "满 20 减 5 券", null, "🎁",
                 100, 2L, null, 10, 0, 10, 1, "ACTIVE", null);
 
@@ -246,13 +246,24 @@ class PointsRedeemServiceTest {
     @Test
     void adminUpsert_paramGates_reject400BeforeAnyDbRead() {
         assertRedeemRejected("title 必填", redeemDto("  ", 100, 2L, 10, 1, "ACTIVE"));
-        // 负 pointsCost 是铸分参数：判定 available < cost 恒假，扣积分变成倒增
-        assertRedeemRejected("pointsCost 不得为负", redeemDto("券", -1, 2L, 10, 1, "ACTIVE"));
+        // 负 pointsCost 是铸分参数：判定 available < cost 恒假，扣积分变成倒增；0 分是免费发券
+        assertRedeemRejected("pointsCost 必须大于 0", redeemDto("券", -1, 2L, 10, 1, "ACTIVE"));
+        assertRedeemRejected("pointsCost 必须大于 0", redeemDto("券", 0, 2L, 10, 1, "ACTIVE"));
         assertRedeemRejected("stockTotal 不得为负", redeemDto("券", 100, 2L, -1, 1, "ACTIVE"));
         assertRedeemRejected("sortOrder 不得为负", redeemDto("券", 100, 2L, 10, -1, "ACTIVE"));
         assertRedeemRejected("couponDefId 必填", redeemDto("券", 100, null, 10, 1, "ACTIVE"));
         // couponDefId 为 null 时必须先判空再打库（否则撞成无字段名的泛化 409）
         verify(couponDefinitionRepository, never()).findById(anyLong());
+    }
+
+    @Test
+    void adminUpsert_stockTotalBelowRedeemed_rejected400() {
+        stubCouponDef(2L, "ACTIVE");
+        when(redeemItemRepository.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(item(10, 5, 100)));
+        PointsRedeemItemDto dto = new PointsRedeemItemDto(1L, "券", null, "🎁",
+                100, 2L, null, 3, 5, 0, 1, "ACTIVE", null);
+        assertRedeemRejected("stockTotal 不能小于已兑换数 5", dto);
     }
 
     @Test
@@ -278,6 +289,57 @@ class PointsRedeemServiceTest {
     void adminUpsert_inactiveCouponDef_rejected400() {
         stubCouponDef(2L, "DRAFT");
         assertRedeemRejected("不能挂成在架兑换项", redeemDto("券", 100, 2L, 10, 1, "ACTIVE"));
+    }
+
+    /** 切 ACTIVE 与 adminUpsert 同闸：券模板停用/不存在不得上架；切 INACTIVE 不受模板状态影响。 */
+    @Test
+    void adminSetStatus_activeRequiresActiveCouponDef_inactiveAlwaysAllowed() {
+        PointsRedeemItem persisted = item(10, 0, 100);
+        persisted.setStatus("INACTIVE");
+        when(redeemItemRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(persisted));
+        stubCouponDef(2L, "INACTIVE");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.adminSetStatus(42L, 1L, "ACTIVE"));
+        assertEquals(400, ex.getStatusCode().value());
+        assertEquals("INACTIVE", persisted.getStatus(), "被拒后不得改状态");
+
+        // 下架方向不查模板：模板已停用时更要能把兑换项下架
+        service.adminSetStatus(42L, 1L, "INACTIVE");
+        assertEquals("INACTIVE", persisted.getStatus());
+    }
+
+    @Test
+    void adminSetStatus_activeWithMissingCouponDefOrZeroCost_rejected() {
+        PointsRedeemItem persisted = item(10, 0, 100);
+        persisted.setStatus("INACTIVE");
+        when(redeemItemRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(persisted));
+        when(couponDefinitionRepository.findById(2L)).thenReturn(Optional.empty());
+        assertThrows(ResponseStatusException.class,
+                () -> service.adminSetStatus(42L, 1L, "ACTIVE"));
+
+        persisted.setPointsCost(0);
+        stubCouponDef(2L, "ACTIVE");
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.adminSetStatus(42L, 1L, "ACTIVE"));
+        assertEquals(true, ex.getReason() != null && ex.getReason().contains("pointsCost 必须大于 0"));
+        assertEquals("INACTIVE", persisted.getStatus());
+    }
+
+    /** 存量 0 分在架行兑换 fail-closed，不得免费发券。 */
+    @Test
+    void redeem_zeroPointsCostLegacyItem_rejectedBeforeStockAndCoupon() {
+        Member member = member(500, 500, 0);
+        PointsRedeemItem zeroCost = item(10, 0, 0);
+        stubRedeemLocks(100L, 1L);
+        when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
+        when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
+        when(redeemItemRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(zeroCost));
+
+        assertThrows(ResponseStatusException.class, () -> service.redeem(100L, 1L));
+        assertEquals(500, member.getAvailablePoints());
+        verify(redeemItemRepository, never()).tryClaimStock(anyLong());
+        verify(couponService, never()).issueToUser(anyLong(), anyLong());
     }
 
     @Test
@@ -329,7 +391,7 @@ class PointsRedeemServiceTest {
                 .thenReturn(Optional.empty());
         when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
         when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
-        when(redeemItemRepository.findById(1L)).thenReturn(Optional.of(item));
+        when(redeemItemRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(item));
         when(redeemItemRepository.tryClaimStock(1L)).thenReturn(1);
         when(couponService.issueToUser(null, 100L, 2L, "REDEEM:1:abcdefgh12345678"))
                 .thenReturn(coupon);
@@ -364,7 +426,7 @@ class PointsRedeemServiceTest {
         stubRedeemLocks(100L, 1L);
         when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
         when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
-        when(redeemItemRepository.findById(1L)).thenReturn(Optional.of(item));
+        when(redeemItemRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(item));
         when(redeemItemRepository.tryClaimStock(1L)).thenReturn(1);
         when(couponService.issueToUser(100L, 2L)).thenReturn(coupon);
 
@@ -386,7 +448,7 @@ class PointsRedeemServiceTest {
         stubRedeemLocks(100L, 1L);
         when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
         when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
-        when(redeemItemRepository.findById(1L)).thenReturn(Optional.of(item));
+        when(redeemItemRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(item));
         when(pointsLogRepository.countRedeemsByMemberAndItem(10L, 1L)).thenReturn(3L);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
@@ -396,6 +458,25 @@ class PointsRedeemServiceTest {
         assertEquals(500, member.getAvailablePoints());
         verify(redeemItemRepository, never()).tryClaimStock(anyLong());
         verify(couponService, never()).issueToUser(anyLong(), anyLong());
+    }
+
+    /** 回归：存量 perUserLimit=null 按默认 3 限兑，不得当 0=不限。 */
+    @Test
+    void redeem_nullPerUserLimit_defaultsToThree() {
+        Member member = member(500, 500, 300);
+        PointsRedeemItem item = item(10, 3, 100);
+        item.setPerUserLimit(null);
+        stubRedeemLocks(100L, 1L);
+        when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
+        when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
+        when(redeemItemRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(item));
+        when(pointsLogRepository.countRedeemsByMemberAndItem(10L, 1L)).thenReturn(3L);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.redeem(100L, 1L));
+
+        assertEquals(true, ex.getMessage().contains("每人限兑 3 次"));
+        verify(redeemItemRepository, never()).tryClaimStock(anyLong());
     }
 
     @Test
@@ -411,7 +492,7 @@ class PointsRedeemServiceTest {
         stubRedeemLocks(100L, 1L);
         when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
         when(memberRepository.findByUserIdForUpdate(100L)).thenReturn(Optional.of(member));
-        when(redeemItemRepository.findById(1L)).thenReturn(Optional.of(item));
+        when(redeemItemRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(item));
         when(pointsLogRepository.countRedeemsByMemberAndItem(10L, 1L)).thenReturn(2L);
         when(redeemItemRepository.tryClaimStock(1L)).thenReturn(1);
         when(couponService.issueToUser(100L, 2L)).thenReturn(coupon);

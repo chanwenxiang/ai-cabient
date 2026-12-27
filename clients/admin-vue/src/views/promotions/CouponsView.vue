@@ -94,7 +94,7 @@
           <el-table-column label="面值" width="96" align="center" class-name="col-money">
             <template #default="{ row }">
               <template v-if="row.couponType === 'PERCENT_OFF'">
-                {{ row.discountPercent || 0 }}%
+                {{ row.discountPercent == null ? '未统计' : `${row.discountPercent}%` }}
               </template>
               <template v-else>{{ yuan(row.denominationCents) }}</template>
             </template>
@@ -145,8 +145,9 @@
           >
             <template #default="{ row }">
               <span v-if="!row.maxIssueCount">不限</span>
+              <span v-else-if="row.issuedCount == null">未统计</span>
               <span v-else>{{
-                Math.max(0, Number(row.maxIssueCount) - Number(row.issuedCount || 0))
+                Math.max(0, Number(row.maxIssueCount) - Number(row.issuedCount))
               }}</span>
             </template>
           </el-table-column>
@@ -490,7 +491,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { SwitchButton, Ticket, EditPen } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
-import { yuanTextZero as yuan, yuanToCents, centsToYuanFixed } from '@/utils/display';
+import { yuanText as yuan, yuanToCents, centsToYuanFixed } from '@/utils/display'; // 面值/门槛缺失显未统计，不假 ¥0.00
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import HelpTip from '@/components/HelpTip.vue';
@@ -713,7 +714,10 @@ const CSV_HEADERS = [
   '可用范围',
   '适用商户',
   '适用设备',
-  '适用线长'
+  '适用线长',
+  // 成本承担方/绑定活动必须随 CSV 往返：此前导入不带，平台承担券静默变商户承担、活动预算脱钩
+  '成本承担方',
+  '绑定活动ID'
 ];
 
 /** 范围标签 ↔ 码（与表单 SCOPE_TYPE_OPTIONS 同源，避免 CSV 里出现英文码）。 */
@@ -781,17 +785,23 @@ const csvOptions: CrudCsvOptions = {
     rows.map((row) => [
       row.couponName,
       displayLabel('coupon_type', row.couponType, '未知类型'),
-      centsToYuanFixed(row.denominationCents || 0),
-      centsToYuanFixed(row.minSpendCents || 0),
+      centsToYuanFixed(row.denominationCents),
+      centsToYuanFixed(row.minSpendCents), // 缺失导空串，不假 0.00
       row.discountPercent ?? '',
       row.validityDays,
-      row.maxIssueCount || 0,
+      row.maxIssueCount ?? '',
       row.description || '',
       displayLabel('enable_status', row.status, '未知状态'),
       scopeLabelOf(row.scopeType),
       row.scopeMerchantId || '',
       (row.scopeDeviceIds || []).join(';'),
-      (row.scopeManagerIds || []).join(';')
+      (row.scopeManagerIds || []).join(';'),
+      (row as { costBearer?: string }).costBearer === 'PLATFORM'
+        ? '平台承担'
+        : (row as { costBearer?: string }).costBearer === 'MERCHANT'
+          ? '商户承担'
+          : (row as { costBearer?: string }).costBearer || '',
+      row.activityId == null ? '' : String(row.activityId)
     ]),
   templateSample: [
     '示例优惠券',
@@ -806,56 +816,180 @@ const csvOptions: CrudCsvOptions = {
     '全平台通用',
     '',
     '',
+    '',
+    '商户承担',
     ''
   ],
   onImportRows: async (rows) => {
-    let ok = 0;
+    // 先全量严格校验再提交：任一行非法整批不导入（旧实现逐行边导边跳，半批成功后
+    // 用户整表重导即重复建券；数值列 Number(...)||默认值 还把非法值静默改成 90/30/0）。
+    type ImportPayload = {
+      lineNo: number;
+      name: string;
+      wantsActive: boolean;
+      body: Record<string, unknown>;
+    };
+    const payloads: ImportPayload[] = [];
     const rejected: string[] = [];
-    for (const row of rows) {
-      const name = row['名称'] || row.couponName;
-      if (!name?.trim()) continue;
+    const cell = (row: Record<string, string>, ...keys: string[]) => {
+      for (const k of keys) {
+        if (row[k] != null) return String(row[k]).trim();
+      }
+      return '';
+    };
+    const hasCol = (row: Record<string, string>, ...keys: string[]) =>
+      keys.some((k) => k in row);
+    // 金额（元）：非负、最多两位小数；返回分，非法 null。空串由调用方按列语义处理。
+    const parseYuanCents = (raw: string): number | null => {
+      if (!/^\d+(\.\d{1,2})?$/.test(raw)) return null;
+      const cents = yuanToCents(raw);
+      return cents != null && cents <= 2147483647 ? cents : null;
+    };
+    const parseIntStrict = (raw: string, min: number, max: number): number | null => {
+      if (!/^\d+$/.test(raw)) return null;
+      const n = Number(raw);
+      return Number.isSafeInteger(n) && n >= min && n <= max ? n : null;
+    };
+
+    rows.forEach((row, idx) => {
+      const lineNo = idx + 2; // 第 1 行是表头
+      const name = cell(row, '名称', 'couponName');
+      const fail = (reason: string) => rejected.push(`第${lineNo}行${name ? `「${name}」` : ''}：${reason}`);
+      if (!name) {
+        // 整行皆空（尾部空行）跳过；有数据却没名称必须报行号，不得静默丢弃
+        if (Object.values(row).some((v) => String(v ?? '').trim())) fail('名称不能为空');
+        return;
+      }
+      const typeRaw = cell(row, '类型', 'couponType');
+      const couponType = typeCodeByLabel[typeRaw] ?? typeCodeByLabel[typeRaw.toUpperCase()];
+      if (!couponType) return fail(`类型无法识别「${typeRaw || '空'}」`);
+      const isPercent = couponType === 'PERCENT_OFF';
+
+      const denominationRaw = cell(row, '面值(元)', 'denominationYuan');
+      let denominationCents = 0;
+      if (isPercent) {
+        if (denominationRaw && parseYuanCents(denominationRaw) !== 0) {
+          return fail('折扣券面值须为空或 0');
+        }
+      } else {
+        const v = denominationRaw ? parseYuanCents(denominationRaw) : null;
+        if (v == null || v <= 0) return fail(`面值(元)非法「${denominationRaw || '空'}」（须为大于 0、最多两位小数）`);
+        denominationCents = v;
+      }
+      const minSpendRaw = cell(row, '最低消费(元)', 'minSpendYuan');
+      const minSpendCents = minSpendRaw ? parseYuanCents(minSpendRaw) : 0;
+      if (minSpendCents == null) return fail(`最低消费(元)非法「${minSpendRaw}」`);
+
+      const discountRaw = cell(row, '折扣百分比', 'discountPercent');
+      let discountPercent: number | null = null;
+      if (isPercent) {
+        discountPercent = parseIntStrict(discountRaw, 1, 99);
+        if (discountPercent == null) return fail(`折扣百分比非法「${discountRaw || '空'}」（须为 1~99 整数）`);
+      } else if (discountRaw && discountRaw !== '0' && parseIntStrict(discountRaw, 1, 99) == null) {
+        return fail(`折扣百分比非法「${discountRaw}」`);
+      }
+      const validityRaw = cell(row, '有效天数', 'validityDays');
+      const validityDays = parseIntStrict(validityRaw, 1, 9999);
+      if (validityDays == null) return fail(`有效天数非法「${validityRaw || '空'}」（须为 1~9999 整数）`);
+      const maxIssueRaw = cell(row, '总量限制', 'maxIssueCount');
+      const maxIssueCount = maxIssueRaw ? parseIntStrict(maxIssueRaw, 0, 2147483647) : 0;
+      if (maxIssueCount == null) return fail(`总量限制非法「${maxIssueRaw}」（须为非负整数，空=不限）`);
+
+      const statusRaw = cell(row, '状态', 'status');
+      const activeLabel = displayLabel('enable_status', 'ACTIVE');
+      const inactiveLabel = displayLabel('enable_status', 'INACTIVE');
+      let wantsActive: boolean;
+      if (statusRaw.toUpperCase() === 'ACTIVE' || statusRaw === activeLabel) wantsActive = true;
+      else if (statusRaw.toUpperCase() === 'INACTIVE' || statusRaw === inactiveLabel) wantsActive = false;
+      else if (!statusRaw && !hasCol(row, '状态', 'status')) wantsActive = false;
+      else return fail(`状态无法识别「${statusRaw || '空'}」`);
+
+      // 成本承担方：老模板无此列按商户承担（与后端默认一致）；有列却为空/无法识别整行拒绝，
+      // 绝不把平台承担静默降级为商户承担（资损向）。
+      const bearerRaw = cell(row, '成本承担方', 'costBearer');
+      let costBearer: 'PLATFORM' | 'MERCHANT';
+      if (!hasCol(row, '成本承担方', 'costBearer')) costBearer = 'MERCHANT';
+      else if (bearerRaw === '平台承担' || bearerRaw.toUpperCase() === 'PLATFORM') costBearer = 'PLATFORM';
+      else if (bearerRaw === '商户承担' || bearerRaw.toUpperCase() === 'MERCHANT') costBearer = 'MERCHANT';
+      else return fail(`成本承担方无法识别「${bearerRaw || '空'}」（须为 平台承担/商户承担）`);
+
+      // 绑定活动ID 以字符串传输防雪花 ID 丢精度；空=不绑定，非空须正整数
+      const activityRaw = cell(row, '绑定活动ID', 'activityId');
+      if (activityRaw && !/^[1-9]\d*$/.test(activityRaw)) {
+        return fail(`绑定活动ID非法「${activityRaw}」`);
+      }
+
       const scope = parseScopeFromCsv(row);
       if (!scope) {
-        // 范围不可识别/缺商户：拒绝该行，绝不静默降级成全平台券
-        rejected.push(name.trim());
-        continue;
+        return fail('可用范围无法识别，或选了「指定商户/线长」却没填对应内容');
       }
-      const created = await api.request<OpenApiCouponDefinitionDto>(
-        AdminEndpoints.couponDefinitions,
-        'POST',
-        {
-          couponName: name.trim(),
-          couponType: typeCodeByLabel[row['类型'] || row.couponType] || 'AMOUNT_OFF',
-          denominationCents: yuanToCents(row['面值(元)'] || row.denominationYuan) ?? 0,
-          minSpendCents: yuanToCents(row['最低消费(元)'] || row.minSpendYuan) ?? 0,
-          discountPercent: Number(row['折扣百分比'] || row.discountPercent) || 90,
-          validityDays: Number(row['有效天数'] || row.validityDays) || 30,
-          maxIssueCount: Number(row['总量限制'] || row.maxIssueCount) || 0,
-          description: row['描述'] || row.description || '',
+      payloads.push({
+        lineNo,
+        name,
+        wantsActive,
+        body: {
+          couponName: name,
+          couponType,
+          denominationCents,
+          minSpendCents,
+          discountPercent,
+          validityDays,
+          maxIssueCount,
+          description: cell(row, '描述', 'description'),
+          activityId: activityRaw || null,
           scopeType: scope.scopeType,
           scopeMerchantId: scope.scopeMerchantId,
           scopeDeviceIds: scope.scopeDeviceIds,
-          scopeManagerIds: scope.scopeManagerIds
+          scopeManagerIds: scope.scopeManagerIds,
+          costBearer
         }
+      });
+    });
+
+    if (rejected.length) {
+      throw new Error(
+        `导入已取消（未导入任何行），共 ${rejected.length} 行校验失败：` +
+          `${rejected.slice(0, 10).join('；')}${rejected.length > 10 ? ' 等' : ''}。修正后重新导入整表即可。`
       );
-      const statusRaw = (row['状态'] || row.status || '').trim();
-      const wantsActive =
-        statusRaw.toUpperCase() === 'ACTIVE' ||
-        statusRaw === displayLabel('enable_status', 'ACTIVE');
-      if (!wantsActive && created?.couponDefId) {
-        await api.request(
-          AdminEndpoints.couponDefinitionStatus(created.couponDefId, 'INACTIVE'),
-          'PUT'
+    }
+    if (!payloads.length) return 0;
+
+    // 提交阶段逐行隔离并汇总：后端无批次幂等，半批失败时必须明示已导入行，
+    // 提示只补失败行、切勿整表重导（否则已导入行重复建券）。
+    let ok = 0;
+    const failures: string[] = [];
+    for (const item of payloads) {
+      try {
+        const created = await api.request<OpenApiCouponDefinitionDto>(
+          AdminEndpoints.couponDefinitions,
+          'POST',
+          item.body
         );
+        if (!item.wantsActive && created?.couponDefId) {
+          try {
+            await api.request(
+              AdminEndpoints.couponDefinitionStatus(created.couponDefId, 'INACTIVE'),
+              'PUT'
+            );
+          } catch (e) {
+            failures.push(
+              `第${item.lineNo}行「${item.name}」已创建但停用失败（当前为启用，请手动停用）：${errorMessage(e, '停用失败')}`
+            );
+            ok++;
+            continue;
+          }
+        }
+        ok++;
+      } catch (e) {
+        failures.push(`第${item.lineNo}行「${item.name}」：${errorMessage(e, '导入失败')}`);
       }
-      ok++;
     }
     await crud.load();
     await loadActiveCoupons();
-    if (rejected.length) {
+    if (failures.length) {
       throw new Error(
-        `已导入 ${ok} 条；另有 ${rejected.length} 条未导入（可用范围无法识别，或选了「指定商户/线长」却没填对应内容）：` +
-          `${rejected.slice(0, 5).join('、')}${rejected.length > 5 ? ' 等' : ''}`
+        `已导入 ${ok}/${payloads.length} 条；失败 ${failures.length} 条：${failures.slice(0, 10).join('；')}` +
+          `${failures.length > 10 ? ' 等' : ''}。请只修正并导入失败行，切勿整表重导（已导入行会重复建券）。`
       );
     }
     return ok;
@@ -1073,18 +1207,43 @@ async function onBatchIssueSubmit() {
     ElMessage.warning('请选择优惠券');
     return;
   }
-  const userIds = batchForm.value.userIdsText
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter((s) => /^\d+$/.test(s))
-    .map(Number);
+  // 逐行解析：非法行回显行号并整批拦截（旧实现静默过滤，运营以为全发了）；
+  // 重复用户去重（同一用户重复发多张）；ID 全程字符串传输防雪花 ID 丢精度
+  // （后端 List<Long> 由 Jackson 从字符串解析）。
+  const invalid: string[] = [];
+  const seen = new Set<string>();
+  const userIds: string[] = [];
+  let duplicates = 0;
+  batchForm.value.userIdsText.split(/\r?\n/).forEach((line, idx) => {
+    line
+      .split(/[,，;；]/)
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .forEach((token) => {
+        if (!/^[1-9]\d*$/.test(token)) {
+          invalid.push(`第${idx + 1}行「${token}」`);
+        } else if (seen.has(token)) {
+          duplicates++;
+        } else {
+          seen.add(token);
+          userIds.push(token);
+        }
+      });
+  });
+  if (invalid.length) {
+    ElMessage.warning(
+      `以下用户编号非法，未发放任何券：${invalid.slice(0, 10).join('、')}${invalid.length > 10 ? ' 等' : ''}`
+    );
+    return;
+  }
   if (!userIds.length) {
     ElMessage.warning('请至少填写一个有效的用户ID');
     return;
   }
   try {
     await ElMessageBox.confirm(
-      `确认向 ${userIds.length} 个用户批量发放优惠券 ${batchForm.value.couponDefId}？`,
+      `确认向 ${userIds.length} 个用户批量发放优惠券 ${batchForm.value.couponDefId}？` +
+        (duplicates ? `（已自动去重 ${duplicates} 个重复编号）` : ''),
       '批量发券确认',
       { type: 'warning' }
     );
@@ -1096,7 +1255,7 @@ async function onBatchIssueSubmit() {
     // 2026-12-15 审查 P2：回显以服务端实发列表为准（后端同一事务、全成或全回滚，
     // 返回几条就是真发出几张），不再用输入行数冒充实发数。
     const issued = await api.request<unknown[]>(AdminEndpoints.couponBatchIssue, 'POST', {
-      couponDefId: batchForm.value.couponDefId,
+      couponDefId: String(batchForm.value.couponDefId),
       userIds
     });
     ElMessage.success(`已向 ${Array.isArray(issued) ? issued.length : userIds.length} 个用户发券`);

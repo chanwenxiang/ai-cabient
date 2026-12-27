@@ -7,6 +7,8 @@
   padding: var(--gap-sm) var(--gap-lg) calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
+.refresh-banner{display:flex;justify-content:space-between;gap:var(--gap-sm);margin-bottom:var(--gap-sm);padding:12rpx var(--gap-sm);border-radius:var(--radius-tag);background:var(--warning-soft,#fff7ed);color:var(--color-warning,#b45309);font-size:24rpx}
+.refresh-retry{font-weight:600;min-width:88rpx;text-align:right}
 .invite-card {
   display: flex;
   align-items: center;

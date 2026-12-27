@@ -3,6 +3,7 @@ package com.aicabinet.trade.messaging;
 import com.aicabinet.common.constants.KafkaTopics;
 import com.aicabinet.common.dto.NotificationDispatchMessage;
 import com.aicabinet.trade.service.ExternalNotificationDispatcher;
+import com.aicabinet.trade.service.NotificationDispatchOutboxService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -82,7 +83,22 @@ public class NotificationDispatchListener {
 
     @KafkaListener(topics = KafkaTopics.NOTIFY_DISPATCH_REQUEST, groupId = "trade-service")
     public void onMessage(String payload) {
-        String key = DEDUPE_KEY_PREFIX + sha256Hex(payload);
+        // 消息重复修复（lane D）：去重键此前是整包 payload 哈希——同一逻辑消息只要正文/
+        // 短信参数字段序/金额渲染有任何差异（如 outbox 重投时参数重组装），哈希就不同，
+        // DONE 槽拦不住、外部渠道真重发。改用与 outbox 入队同一语义幂等键
+        // （audience/userId/merchantId/template/bizType/bizId 不可变字段派生，
+        // refund_success 用 clientMsgId），与 enqueue/DLT 查行口径一致。
+        // payload 不可解析时回退整包哈希占槽，再按原语义抛错进 DLT（毒消息不静默吞）。
+        NotificationDispatchMessage parsed = null;
+        Exception parseFailure = null;
+        try {
+            parsed = objectMapper.readValue(payload, NotificationDispatchMessage.class);
+        } catch (Exception e) {
+            parseFailure = e;
+        }
+        String key = DEDUPE_KEY_PREFIX + (parsed != null
+                ? NotificationDispatchOutboxService.idempotencyKey(parsed)
+                : sha256Hex(payload));
         String owner = UUID.randomUUID().toString();
         Claim claim;
         try {
@@ -112,8 +128,10 @@ public class NotificationDispatchListener {
             owner = waited.owner();
         }
         try {
-            NotificationDispatchMessage msg = objectMapper.readValue(payload, NotificationDispatchMessage.class);
-            dispatcher.dispatch(msg);
+            if (parseFailure != null) {
+                throw parseFailure;
+            }
+            dispatcher.dispatch(parsed);
             markDone(key, owner);
         } catch (NotifyClaimBusyException e) {
             // WA-024：声明锁被并发发送方持有 ⇒ dispatch 未实际发送即抛。绝不 markDone——

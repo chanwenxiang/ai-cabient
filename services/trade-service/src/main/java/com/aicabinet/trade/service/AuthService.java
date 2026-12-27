@@ -166,6 +166,18 @@ public class AuthService {
 
     @Transactional
     public LoginResponse login(LoginRequest request) {
+        UserInfo user = verifySmsLoginUser(request);
+        // 与 loginByPassword 的 P0-1 同类：消费者短信口不得给运营账号签会话，
+        // 否则运营号凭短信码绕过 TOTP 直接拿到全权 token，2FA 形同虚设。
+        if (OperatorAuth.isOperator(user)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "运营账号请使用管理端登录入口（需二次验证）");
+        }
+        return tokenFor(user);
+    }
+
+    /** 短信码校验共用段（消费者 login 与运营 adminLogin）：只验码、不签 token。 */
+    private UserInfo verifySmsLoginUser(LoginRequest request) {
         String phone = normalizePhone(request.phoneNumber());
         String code = normalizeCode(request.code());
         if (!phone.matches(V_1_D_10)) {
@@ -178,7 +190,7 @@ public class AuthService {
         }
         loginThrottleService.clearFailures(phone);
         auditPhoneVerify(user.getUserId(), phone, "SMS");
-        return tokenFor(user);
+        return user;
     }
 
     @Transactional
@@ -206,17 +218,16 @@ public class AuthService {
     /** 运营后台登录：拒绝消费者账号；开启 TOTP 的账号走与密码登录一致的 2FA 流程（H22）。 */
     @Transactional
     public LoginResponse adminLogin(LoginRequest request) {
-        LoginResponse response = self.login(request);
-        UserInfo user = userInfoRepository.findById(response.userId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
+        // 不再先签全权 token 再丢弃换 challenge：验码后先判运营/TOTP 再决定签什么
+        UserInfo user = verifySmsLoginUser(request);
         requireOperator(user);
-        requireActiveAccount(response.userId());
+        requireActiveAccount(user.getUserId());
         if (user.isTotpEnabled()) {
             String challenge = jwtService.createTwoFactorChallengeToken(user.getUserId());
             return new LoginResponse(challenge, user.getUserId(), 300L,
                     serverBootMarker.epochMillis(), authProperties.cookieEnabled(), true, false);
         }
-        return response;
+        return tokenFor(user);
     }
 
     @Transactional
@@ -244,6 +255,10 @@ public class AuthService {
         requireActiveAccount(userId);
         UserInfo user = userInfoRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
+        requireOperator(user);
+        if (!user.isTotpEnabled()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "双因子认证未启用，请重新登录");
+        }
         return tokenFor(user);
     }
 
@@ -364,6 +379,7 @@ public class AuthService {
             var byAlipay = userInfoRepository.findByAlipayUserId(alipayUserId);
             if (byAlipay.isPresent()) {
                 requireLoginable(byAlipay.get());
+                requireConsumerLogin(byAlipay.get());
                 return tokenFor(byAlipay.get());
             }
             return tokenFor(createAlipayConsumer(alipayUserId));
@@ -381,6 +397,7 @@ public class AuthService {
             if (byOpenId.isPresent()) {
                 UserInfo byOpenIdUser = byOpenId.get();
                 requireLoginable(byOpenIdUser);
+                requireConsumerLogin(byOpenIdUser);
                 return tokenFor(bindAuthorizedPhone(byOpenIdUser, phone));
             }
             if (!phone.isBlank()) {
@@ -388,6 +405,8 @@ public class AuthService {
                 UserInfo locked = userInfoRepository.findByIdForUpdate(user.getUserId())
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
                 requireLoginable(locked);
+                // 运营手机号不得经微信授权绑 openid 并签会话（绕 TOTP）；先拒再绑
+                requireConsumerLogin(locked);
                 locked.setWxOpenId(openId);
                 userInfoRepository.save(locked);
                 return tokenFor(locked);
@@ -722,6 +741,14 @@ public class AuthService {
     private static void requireOperator(UserInfo user) {
         if (!OperatorAuth.isOperator(user)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.CONSUMER_CANNOT_USE_ADMIN);
+        }
+    }
+
+    /** 消费者入口（短信/微信/支付宝）不得给运营账号签会话，否则绕过 TOTP（P0-1 同类）。 */
+    private static void requireConsumerLogin(UserInfo user) {
+        if (OperatorAuth.isOperator(user)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "运营账号请使用管理端登录入口（需二次验证）");
         }
     }
 

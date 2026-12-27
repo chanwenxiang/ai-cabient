@@ -95,6 +95,23 @@ public class ApprovalWorkflowService {
             "PULL_OFF",
             "BATCH_ORDER_REFUND");
 
+    /**
+     * 系统业务审批类型（资金/承诺类 + 调账知会 + 已下线要货）：实例只能由对应业务
+     * 服务在校验单据、归属与金额（整数分）后自动发起。后台手动发起若放行这类
+     * bizType，持 ops:approval:config 者可对任意 bizId 预造 PENDING/APPROVED
+     * 实例，业务 start() 遇已有实例直接返回，等于绕过业务校验预置批准。
+     * 手动发起仅限非资金自定义类型；定义勾了 noSelfApproval 的自定义类型同属
+     * 承诺类，一并拒绝（见 startManual）。新增系统 bizType 必须同步登记此处
+     * 与前端 ApprovalConfigView 的 MANUAL_START_FORBIDDEN_BIZ_TYPES。
+     */
+    private static final Set<String> SYSTEM_BIZ_TYPES = Set.of(
+            "BALANCE_REFUND", "MERCHANT_WITHDRAW", "LINE_WITHDRAW",
+            "MERCHANT_WALLET_ADJUST", "SETTLEMENT_BILL_ADJUSTMENT",
+            "MERCHANT_ONBOARD", "PURCHASE_ORDER", "INVENTORY_ADJUSTMENT",
+            "INVENTORY_LOSS_ADJUSTMENT", "WAREHOUSE_INBOUND",
+            "WAREHOUSE_STOCKTAKE_DIFF", "CS_MONEY_ACTION", "PULL_OFF",
+            "BATCH_ORDER_REFUND", "MERCHANT_REPLEN_REQUEST");
+
     private final ApprovalDefinitionMapper definitionRepository;
     private final ApprovalNodeMapper nodeRepository;
     private final ApprovalInstanceMapper instanceRepository;
@@ -403,6 +420,9 @@ public class ApprovalWorkflowService {
      * R9 拍板：后台手动发起审批——让「新建审批流定义」零代码即可用（选定义+填业务单号直接建实例）。
      * 与业务自动触发的 {@link #start} 不同：定义缺失/禁用/无节点必须 fail-loud（400），
      * 而非静默不建；同 bizType+bizId 已有 PENDING/APPROVED 实例时拒绝重复发起。
+     * 🔴 仅限非资金自定义类型：{@link #SYSTEM_BIZ_TYPES}（资金/承诺/资产类）与
+     * noSelfApproval 定义一律 400——这类实例必须由业务服务校验单据/归属/金额后
+     * 自动发起，手动预造会让业务 start() 把预置实例当真批准直接放行。
      */
     @Transactional
     public ApprovalInstance startManual(Long operatorId, String bizType, String bizId, String title) {
@@ -416,10 +436,19 @@ public class ApprovalWorkflowService {
         if (bizType == null || bizType.isBlank() || bizId == null || bizId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "bizType 与 bizId 均必填");
         }
-        String type = bizType.trim();
+        // 定义 bizType 建时已归一大写；手动入参同样归一，防小写资金类型绕过下行名单
+        String type = bizType.trim().toUpperCase(Locale.ROOT);
         String id = bizId.trim();
+        if (SYSTEM_BIZ_TYPES.contains(type)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "资金/系统业务审批不可手动发起，请从对应业务页面提交：" + type);
+        }
         ApprovalDefinition def = definitionRepository.findByBizType(type)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批定义不存在：" + type));
+        if (Boolean.TRUE.equals(def.getNoSelfApproval())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "禁自审（资金/承诺类）审批不可手动发起，请从对应业务页面提交：" + type);
+        }
         if (Boolean.FALSE.equals(def.getEnabled())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批定义已停用：" + type);
         }
@@ -440,6 +469,74 @@ public class ApprovalWorkflowService {
                 String.valueOf(instance.getInstanceId()),
                 "bizType=" + type + ",bizId=" + id + ",status=" + instance.getStatus());
         return instance;
+    }
+
+    /**
+     * 已生效单据的关键字段变更后重开一轮审批（如商户进件换外部商户号）：
+     * {@link #start} 对 APPROVED 实例是幂等 no-op（防重试重复发起），不能拿来
+     * 给「改号后重新提交」建新一轮——旧 APPROVED 会被误当新号的批准。本方法
+     * 是显式 opt-in：仅当现存实例为 APPROVED 时，锁行复核后重置为 PENDING、
+     * 跳过残留待办、按首节点重新建任务并记审计；历史已办任务保留。
+     * 定义缺失/停用/无节点时 fail-loud 抛 409，绝不让业务单落到「已提交但
+     * 无审批实例」的假状态。无金额口径（金额列清空、走最严节点）。
+     *
+     * @return true=已重开一轮；false=现存实例不是 APPROVED（调用方走 start）
+     */
+    @Transactional
+    public boolean restartAfterApproved(String bizType, String bizId, Long submitterId, String title) {
+        if (bizType == null || bizType.isBlank() || bizId == null || bizId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "bizType 与 bizId 均必填");
+        }
+        String type = bizType.trim();
+        String id = bizId.trim();
+        ApprovalInstance existing = instanceRepository.findByBizTypeAndBizId(type, id).orElse(null);
+        if (existing == null || !STATUS_APPROVED.equals(existing.getStatus())) {
+            return false;
+        }
+        ApprovalDefinition def = definitionRepository.findByBizType(type)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                        "审批定义不存在：" + type + "，请联系管理员配置后再提交"));
+        if (Boolean.FALSE.equals(def.getEnabled())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批定义已停用：" + type + "，请联系管理员配置后再提交");
+        }
+        List<ApprovalNode> nodes = nodeRepository.findByDefIdOrderBySeqAsc(def.getDefId());
+        if (nodes.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批流未配置审批节点：" + type + "，请联系管理员配置后再提交");
+        }
+        ApprovalInstance locked = instanceRepository.findByIdForUpdate(existing.getInstanceId())
+                .orElseThrow();
+        if (!STATUS_APPROVED.equals(locked.getStatus())) {
+            return false;
+        }
+        ApprovalNode first = firstApplicableNode(nodes, null);
+        skipOpenTasks(locked.getInstanceId());
+        locked.setDefId(def.getDefId());
+        locked.setTitle(title != null && !title.isBlank() ? title.trim() : type + " " + id);
+        locked.setStatus(STATUS_PENDING);
+        locked.setSubmitterId(submitterId);
+        locked.setCreatedAt(Instant.now());
+        locked.setAmountCents(null);
+        locked.setEffectiveAmountCents(null);
+        locked.setSelfApprovedSingleMode(false);
+        locked.setCurrentNodeSeq(first.getSeq());
+        locked.setRemark(null);
+        locked.setFinishedAt(null);
+        instanceRepository.save(locked);
+        // updateById 忽略 null 字段，remark/finishedAt/金额清不掉：显式 set null（同 start 重提分支）
+        instanceRepository.update(null,
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<ApprovalInstance>lambdaUpdate()
+                        .eq(ApprovalInstance::getInstanceId, locked.getInstanceId())
+                        .set(ApprovalInstance::getRemark, null)
+                        .set(ApprovalInstance::getFinishedAt, null)
+                        .set(ApprovalInstance::getAmountCents, null)
+                        .set(ApprovalInstance::getEffectiveAmountCents, null));
+        createTasksForNode(locked, first);
+        auditService.appendLog(submitterId, "APPROVAL_INSTANCE_RESTART_AFTER_APPROVED",
+                "APPROVAL_INSTANCE", String.valueOf(locked.getInstanceId()),
+                "bizType=" + type + ",bizId=" + id);
+        return true;
     }
 
     @Transactional
@@ -1123,8 +1220,19 @@ public class ApprovalWorkflowService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
         }
         String bizType = req.bizType() == null ? "" : req.bizType().trim().toUpperCase(Locale.ROOT);
-        if (bizType.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "业务类型不能为空");
+        if (bizType.isBlank() || bizType.length() > 32
+                || !bizType.matches("[A-Z0-9_]+") ) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "业务类型须为 1-32 位大写字母/数字/下划线");
+        }
+        if (req.defName() == null || req.defName().isBlank() || req.defName().trim().length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批流名称须为 1-64 字");
+        }
+        if (req.remark() != null && req.remark().trim().length() > 256) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "备注上限 256 字");
+        }
+        if (req.nodes() != null && !req.nodes().isEmpty()) {
+            validateNodeDtos(req.nodes());
         }
         if (definitionRepository.findByBizType(bizType).isPresent()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "业务类型已存在审批流: " + bizType);
@@ -1160,8 +1268,19 @@ public class ApprovalWorkflowService {
         if (def == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "审批定义不存在");
         }
-        if (req.defName() != null && !req.defName().isBlank()) {
+        // 节点先全量校验（含空命中拦截）再改定义，避免校验失败时靠事务回滚兜底。
+        if (req.nodes() != null) {
+            validateNodeDtos(req.nodes());
+        }
+        if (req.defName() != null) {
+            // 此前传空名静默保留旧名，前端却报「已保存」；空名明确拒绝。
+            if (req.defName().isBlank() || req.defName().trim().length() > 64) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批流名称须为 1-64 字");
+            }
             def.setDefName(req.defName().trim());
+        }
+        if (req.remark() != null && req.remark().trim().length() > 256) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "备注上限 256 字");
         }
         if (req.enabled() != null) {
             def.setEnabled(req.enabled());
@@ -1268,6 +1387,13 @@ public class ApprovalWorkflowService {
             if (plan.existing() != null) {
                 applyNodeFields(plan.existing(), plan.dto(), plan.seq());
                 nodeRepository.updateById(plan.existing());
+                // updateById 跳 null：门槛清一侧须显式清列，否则旧门槛残留。
+                if (plan.dto().minAmountCents() != null || plan.dto().maxAmountCents() != null) {
+                    nodeRepository.update(null, Wrappers.<ApprovalNode>lambdaUpdate()
+                            .eq(ApprovalNode::getNodeId, plan.existing().getNodeId())
+                            .set(ApprovalNode::getMinAmountCents, plan.dto().minAmountCents())
+                            .set(ApprovalNode::getMaxAmountCents, plan.dto().maxAmountCents()));
+                }
             } else {
                 ApprovalNode created = buildApprovalNode(defId, plan.dto(), plan.seq());
                 nodeRepository.insert(created);
@@ -1293,10 +1419,14 @@ public class ApprovalWorkflowService {
         node.setSeq(seq);
         node.setNodeName(n.nodeName().trim());
         node.setAssigneeType(assigneeType);
-        node.setAssigneeValue("DEPT".equals(assigneeType) || "ROLE".equals(assigneeType) || "PERM".equals(assigneeType)
-                ? assigneeValue.toUpperCase(Locale.ROOT)
-                : assigneeValue);
+        node.setAssigneeValue(normalizeAssigneeValue(assigneeType, assigneeValue));
         node.setPassRule(passRule);
+        // 金额门槛：入参带了任一侧即按入参落（可清一侧）；两侧都 null 保留存量门槛，
+        // 旧客户端不传门槛保存流程图不得把分级静默清掉。
+        if (n.minAmountCents() != null || n.maxAmountCents() != null) {
+            node.setMinAmountCents(n.minAmountCents());
+            node.setMaxAmountCents(n.maxAmountCents());
+        }
     }
 
     private static ApprovalNode buildApprovalNode(Long defId, ApprovalNodeDto n, int seq) {
@@ -1307,8 +1437,9 @@ public class ApprovalWorkflowService {
     }
 
     private static void validateNodeDto(ApprovalNodeDto n) {
-        if (n == null || n.nodeName() == null || n.nodeName().isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "节点名称不能为空");
+        if (n == null || n.nodeName() == null || n.nodeName().isBlank()
+                || n.nodeName().trim().length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "节点名称须为 1-64 字");
         }
         String assigneeType = n.assigneeType() == null ? "" : n.assigneeType().trim().toUpperCase(Locale.ROOT);
         if (!ASSIGNEE_TYPES.contains(assigneeType)) {
@@ -1316,25 +1447,121 @@ public class ApprovalWorkflowService {
                     "assigneeType 仅支持 PERM/ROLE/DEPT/USER");
         }
         String assigneeValue = n.assigneeValue() == null ? "" : n.assigneeValue().trim();
-        if (assigneeValue.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批人取值不能为空");
+        if (assigneeValue.isBlank() || assigneeValue.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批人取值须为 1-64 字");
+        }
+        if ("USER".equals(assigneeType) && !assigneeValue.matches("[0-9]+")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "节点「" + n.nodeName().trim() + "」指定用户须填用户编号（纯数字）");
         }
         String passRule = n.passRule() == null || n.passRule().isBlank()
                 ? "ANY" : n.passRule().trim().toUpperCase(Locale.ROOT);
         if (!PASS_RULES.contains(passRule)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "passRule 仅支持 ANY/ALL");
         }
+        if ((n.minAmountCents() != null && n.minAmountCents() < 0)
+                || (n.maxAmountCents() != null && n.maxAmountCents() < 0)
+                || (n.minAmountCents() != null && n.maxAmountCents() != null
+                        && n.minAmountCents() > n.maxAmountCents())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "节点「" + n.nodeName().trim() + "」金额门槛（分）不合法：须非负且下限不大于上限");
+        }
+    }
+
+    /**
+     * 指派值归一：部门键大写（dept_key 种子大写），权限码/角色键小写
+     * （perm_code/role_key 种子小写，如 ops:approval:list / finance）。
+     * 此前三者一律转大写，管理台保存一次流程图就把 PERM/ROLE 节点改成
+     * OPS:APPROVAL:LIST，PostgreSQL 等值比较大小写敏感，之后永远命中 0 人。
+     */
+    static String normalizeAssigneeValue(String assigneeType, String assigneeValue) {
+        String value = assigneeValue == null ? "" : assigneeValue.trim();
+        if ("DEPT".equals(assigneeType)) {
+            return value.toUpperCase(Locale.ROOT);
+        }
+        if ("PERM".equals(assigneeType) || "ROLE".equals(assigneeType)) {
+            return value.toLowerCase(Locale.ROOT);
+        }
+        return value;
+    }
+
+    /**
+     * 节点全量校验：结构 + 重复 nodeId + 空命中拦截。空命中（部门无人/权限码或角色键
+     * 写错/指定用户不存在或停用）此前能落库，提交时才发现无审批人、整单卡死或补发超管；
+     * 保存时直接拒绝并点名节点。ALL 会签同口径：至少命中 1 人才可保存。
+     */
+    private void validateNodeDtos(List<ApprovalNodeDto> nodes) {
+        if (nodes == null || nodes.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "至少配置一个审批节点");
+        }
+        Set<Long> seenNodeIds = new HashSet<>();
+        for (ApprovalNodeDto dto : nodes) {
+            validateNodeDto(dto);
+            if (dto.nodeId() != null && !seenNodeIds.add(dto.nodeId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "审批节点重复（nodeId=" + dto.nodeId() + "），请刷新后重试");
+            }
+            ApprovalNode probe = new ApprovalNode();
+            probe.setAssigneeType(dto.assigneeType().trim().toUpperCase(Locale.ROOT));
+            probe.setAssigneeValue(normalizeAssigneeValue(probe.getAssigneeType(), dto.assigneeValue()));
+            if (resolveAssignees(probe).isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "节点「" + dto.nodeName().trim() + "」当前命中 0 名有效审批人（"
+                                + probe.getAssigneeType() + "=" + probe.getAssigneeValue()
+                                + "），请先在部门/角色/权限管理中配置，或改指派后再保存");
+            }
+        }
+    }
+
+    /** 命中预览：管理台编辑指派时实时查人数与姓名，不落库。 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> previewAssignees(Long operatorId, String assigneeType, String assigneeValue) {
+        permissionService.requirePermission(operatorId, PERM_OPS_APPROVAL_CONFIG);
+        String type = assigneeType == null ? "" : assigneeType.trim().toUpperCase(Locale.ROOT);
+        if (!ASSIGNEE_TYPES.contains(type)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "assigneeType 仅支持 PERM/ROLE/DEPT/USER");
+        }
+        ApprovalNode probe = new ApprovalNode();
+        probe.setAssigneeType(type);
+        probe.setAssigneeValue(normalizeAssigneeValue(type, assigneeValue));
+        Set<Long> ids = resolveAssignees(probe);
+        return Map.of("hitCount", ids.size(), "assigneeNames", assigneeNames(ids));
+    }
+
+    /** 命中人姓名（至多 10 人，超出只报人数）。 */
+    private List<String> assigneeNames(Set<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        List<Long> capped = ids.stream().limit(10).toList();
+        List<UserInfo> users = userInfoRepository.findByUserIdIn(capped);
+        if (users == null || users.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, String> nameById = new java.util.HashMap<>();
+        for (UserInfo user : users) {
+            nameById.put(user.getUserId(), displayName(user));
+        }
+        return capped.stream().map(id -> nameById.getOrDefault(id, "用户" + id)).toList();
     }
 
     private ApprovalDefinitionDto toDefinitionDto(ApprovalDefinition def) {
         List<ApprovalNodeDto> nodes = nodeRepository.findByDefIdOrderBySeqAsc(def.getDefId()).stream()
-                .map(n -> new ApprovalNodeDto(
-                        n.getNodeId(),
-                        n.getSeq(),
-                        n.getNodeName(),
-                        n.getAssigneeType(),
-                        n.getAssigneeValue(),
-                        n.getPassRule()))
+                .map(n -> {
+                    Set<Long> hits = resolveAssignees(n);
+                    return new ApprovalNodeDto(
+                            n.getNodeId(),
+                            n.getSeq(),
+                            n.getNodeName(),
+                            n.getAssigneeType(),
+                            n.getAssigneeValue(),
+                            n.getPassRule(),
+                            n.getMinAmountCents(),
+                            n.getMaxAmountCents(),
+                            hits.size(),
+                            assigneeNames(hits));
+                })
                 .toList();
         return new ApprovalDefinitionDto(
                 def.getDefId(),
@@ -1343,7 +1570,8 @@ public class ApprovalWorkflowService {
                 !Boolean.FALSE.equals(def.getEnabled()),
                 Boolean.TRUE.equals(def.getNoSelfApproval()),
                 def.getRemark(),
-                nodes);
+                nodes,
+                instanceRepository.countPendingByDefId(def.getDefId()));
     }
 
     /** 读定义列 no_self_approval；缺定义/未设一律按 false（不阻断），由 MONEY_BIZ_TYPES 兜资金类。 */
@@ -1713,12 +1941,23 @@ public class ApprovalWorkflowService {
         if (value.isBlank()) {
             return ids;
         }
+        // 归一后查询：兼容此前被转成大写落库的 PERM/ROLE 节点，存量行无需迁移即自愈。
+        String normalized = normalizeAssigneeValue(type, value);
         if ("PERM".equals(type)) {
-            ids.addAll(permissionRepository.findUserIdsByPermCode(value));
+            List<Long> found = permissionRepository.findUserIdsByPermCode(normalized);
+            if (found != null) {
+                ids.addAll(found);
+            }
         } else if ("ROLE".equals(type)) {
-            ids.addAll(permissionRepository.findUserIdsByRoleKey(value));
+            List<Long> found = permissionRepository.findUserIdsByRoleKey(normalized);
+            if (found != null) {
+                ids.addAll(found);
+            }
         } else if ("DEPT".equals(type)) {
-            ids.addAll(userDepartmentRepository.findUserIdsByDeptKey(value.toUpperCase(Locale.ROOT)));
+            List<Long> found = userDepartmentRepository.findUserIdsByDeptKey(normalized);
+            if (found != null) {
+                ids.addAll(found);
+            }
         } else if ("USER".equals(type)) {
             try {
                 long userId = Long.parseLong(value);

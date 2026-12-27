@@ -16,14 +16,27 @@ import { consumerApi, ensureConsumerAuth } from '@/utils/consumer-api';
 const busy = ref(false);
 const message = ref('');
 const success = ref(false);
+/**
+ * 授权状态：unknown=未查/查不到，pending=已拉起待微信确认，authorized=后端明确已开通。
+ * 后端暂无授权状态查询接口（只有 POST 发起），onShow 无法对账——残留见汇报，
+ * 不编造接口；仅当发起响应 state 明确已开通时禁用按钮。
+ */
+const authState = ref<'unknown' | 'pending' | 'authorized'>('unknown');
 
 async function onAuthorize() {
-  if (busy.value) return;
+  if (busy.value || authState.value === 'authorized') return;
   busy.value = true;
   message.value = '';
   // #ifdef MP-WEIXIN
   try {
     const res = await consumerApi.requestWechatPayoutAuthorization();
+    if (/AUTHORIZED|ACTIVE|ENABLED/i.test(String(res.state || ''))) {
+      authState.value = 'authorized';
+      success.value = true;
+      message.value = '免密收款已开通，无需重复授权';
+      busy.value = false;
+      return;
+    }
     if (!res.packageInfo || !res.mchId) {
       throw new Error('微信未返回授权参数，请稍后重试');
     }
@@ -59,12 +72,14 @@ async function onAuthorize() {
         // 批次1假状态修复：err_msg:ok 仅代表授权页展示成功，不等于用户已同意，
         // 不置成功态（绿色），只报待确认；授权结果以微信回调/后端状态为准。
         success.value = false;
+        authState.value = 'pending';
         message.value = r.errMsg?.includes(':ok')
           ? '已拉起微信授权页，请在微信中完成确认；确认前不算开通成功'
           : '已发起授权，请在微信中完成确认；确认前不算开通成功';
       },
       fail: (r) => {
         busy.value = false;
+        authState.value = 'unknown';
         message.value = r.errMsg?.includes(':cancel')
           ? '已取消授权，下次仍可重新开通'
           : '拉起微信授权失败，请稍后重试';
@@ -90,6 +105,11 @@ async function onAuthorize() {
  * 「门闩晚于鉴权 await」（提交路径里并没有鉴权 await）。位置不影响语义（都在 setup 期注册）。
  */
 onShow(async () => {
+  // 回到本页（可能刚从微信授权页返回）：后端无状态查询接口，无法确认是否已开通，
+  // 只如实提示待确认，不把 pending 洗成成功、也不假装查过。
+  if (authState.value === 'pending') {
+    message.value = '已发起授权，请在微信中完成确认；确认结果以微信/后端通知为准，如已开通无需重复操作';
+  }
   if (!(await ensureConsumerAuth())) {
     uni.navigateTo({
       url:
@@ -127,9 +147,17 @@ onShow(async () => {
       <app-button
         variant="primary"
         block
-        :disabled="busy"
+        :disabled="busy || authState === 'authorized'"
         :loading="busy"
-        :label="busy ? '提交中…' : '开通免密收款'"
+        :label="
+          authState === 'authorized'
+            ? '已开通免密收款'
+            : busy
+              ? '提交中…'
+              : authState === 'pending'
+                ? '重新发起授权'
+                : '开通免密收款'
+        "
         @click="onAuthorize"
       />
 

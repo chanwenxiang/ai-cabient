@@ -31,6 +31,7 @@ public interface AdPlayEventMapper extends BaseTradeMapper<AdPlayEvent> {
                    CASE WHEN activity_id IS NOT NULL THEN 'ACTIVITY' ELSE 'AD_CAMPAIGN' END AS subject_kind,
                    COALESCE(activity_id, campaign_id) AS subject_id,
                    COUNT(*) FILTER (WHERE event_type = 'IMPRESSION') AS exposure_count,
+                   COUNT(*) FILTER (WHERE event_type = 'IMPRESSION' AND user_id IS NOT NULL) AS attributed_exposure_count,
                    COUNT(DISTINCT user_id) FILTER (WHERE event_type = 'IMPRESSION') AS exposure_users,
                    COUNT(*) FILTER (WHERE event_type = 'CLICK') AS click_count,
                    COUNT(*) FILTER (WHERE user_id IS NULL) AS unattributed_count

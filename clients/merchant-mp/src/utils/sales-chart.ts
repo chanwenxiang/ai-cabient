@@ -5,7 +5,7 @@
  * 2026-09-21 起改用 **ECharts** 渲染（`uni-echarts` 组件）。为免把「取哪个字段、怎么
  * 格式化、怎么组织 option」散进组件，这里统一收敛成纯函数，组件只负责挂载图表。
  *
- * ⚠️ 缺字段一律按 0（生成类型里所有字段可选），避免 NaN 进入坐标轴与展示。
+ * ⚠️ 缺字段 = 未知：构成图不画假 0 条（该行不进图），避免把未统计读成零销售。
  * ⚠️ 金额字段单位是**分**（`revenueCents` / `marginCents`），展示前由 `formatSalesMetric` 换算。
  */
 import type { EChartsOption } from 'echarts';
@@ -44,6 +44,21 @@ function num(v?: number | null): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** 指标原始值：缺失/非法 ⇒ null（未知），与真实 0 区分。 */
+export function salesMetricRaw(row: SalesChartRow, metric: SalesChartMetric): number | null {
+  const raw =
+    metric === 'margin'
+      ? row.marginCents
+      : metric === 'qty'
+        ? row.qty
+        : metric === 'orders'
+          ? row.orderCount
+          : row.revenueCents;
+  if (raw == null) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
 /** 取某行在某指标下的原始值（缺字段/非法值 ⇒ 0）。 */
 export function salesMetricValue(row: SalesChartRow, metric: SalesChartMetric): number {
   switch (metric) {
@@ -78,7 +93,12 @@ export function buildSalesChartOption(
   metric: SalesChartMetric,
   limit: number = SALES_CHART_MAX_ROWS
 ): EChartsOption {
-  const picked = (rows || []).slice(0, Math.max(1, limit));
+  // 先按当前指标降序再取 TopN：旧实现按入参序 slice，切到毛利/销量时展示的
+  // 仍是营收前 8 名而非该指标 Top8；指标缺失的行未知，不以 0 顶替进图。
+  const picked = (rows || [])
+    .filter((r) => salesMetricRaw(r, metric) != null)
+    .sort((a, b) => salesMetricValue(b, metric) - salesMetricValue(a, metric))
+    .slice(0, Math.max(1, limit));
   const labels = picked.map((r) => r.dimLabel || r.dimKey || '');
   const values = picked.map((r) => salesMetricValue(r, metric));
   const formatValue = (value: unknown) => formatSalesMetric(Number(value), metric);

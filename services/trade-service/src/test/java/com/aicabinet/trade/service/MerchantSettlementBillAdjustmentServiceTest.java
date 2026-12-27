@@ -151,6 +151,8 @@ class MerchantSettlementBillAdjustmentServiceTest {
         before.setMerchantCents(900);
         MerchantSettlementBillAdjustment existing = new MerchantSettlementBillAdjustment();
         existing.setAdjustmentId(7L);
+        existing.setBillNo("SB202609-M1");
+        existing.setSourceType("REFUND");
         existing.setSourceId("O-1");
         existing.setGrossDeltaCents(-1000);
         existing.setPlatformDeltaCents(-100);
@@ -208,12 +210,66 @@ class MerchantSettlementBillAdjustmentServiceTest {
     void create_reusedKeyWithDifferentAmount_isRejected() {
         givenConfirmedBill();
         MerchantSettlementBillAdjustment existing = new MerchantSettlementBillAdjustment();
+        existing.setBillNo("SB202609-M1");
+        existing.setSourceType("MANUAL");
         existing.setSourceId("ticket-1");
         existing.setGrossDeltaCents(-1);
         existing.setPlatformDeltaCents(0);
         existing.setMerchantDeltaCents(-1);
         existing.setReason("跨月退款冲正");
         when(adjustmentRepository.findByMerchantAndKey("M1", "key-1")).thenReturn(Optional.of(existing));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.create(10L, request("key-1")));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(adjustmentRepository, never()).insert(any());
+    }
+
+    /**
+     * 2026-12-27 月结错单：幂等键唯一域不含账期——同商户同键、金额/来源单/
+     * 原因全同但换一张月结单（错月份）重放，不得静默返回旧账期调整单。
+     */
+    @Test
+    void create_reusedKeyOnDifferentBill_isRejected() {
+        MerchantSettlementBill october = confirmedBill();
+        october.setBillNo("SB202610-M1");
+        october.setPeriodMonth(LocalDate.of(2026, 10, 1));
+        when(billRepository.selectList(any())).thenReturn(List.of(october));
+        MerchantSettlementBillAdjustment existing = new MerchantSettlementBillAdjustment();
+        existing.setBillNo("SB202609-M1");
+        existing.setSourceType("MANUAL");
+        existing.setSourceId("ticket-1");
+        existing.setGrossDeltaCents(-1000);
+        existing.setPlatformDeltaCents(-100);
+        existing.setMerchantDeltaCents(-900);
+        existing.setReason("跨月退款冲正");
+        when(adjustmentRepository.findByMerchantAndKey("M1", "key-1"))
+                .thenReturn(Optional.of(existing));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.create(10L, new CreateRequest("SB202610-M1", "key-1", "MANUAL",
+                        "ticket-1", -1000L, -100L, -900L, "跨月退款冲正", null)));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(adjustmentRepository, never()).insert(any());
+        verifyNoInteractions(approvalWorkflowService);
+    }
+
+    /** 同键同单但来源类型不同（人工冒充退款冲正）重放 → 409，不静默串单。 */
+    @Test
+    void create_reusedKeyWithDifferentSourceType_isRejected() {
+        givenConfirmedBill();
+        MerchantSettlementBillAdjustment existing = new MerchantSettlementBillAdjustment();
+        existing.setBillNo("SB202609-M1");
+        existing.setSourceType("REFUND");
+        existing.setSourceId("ticket-1");
+        existing.setGrossDeltaCents(-1000);
+        existing.setPlatformDeltaCents(-100);
+        existing.setMerchantDeltaCents(-900);
+        existing.setReason("跨月退款冲正");
+        when(adjustmentRepository.findByMerchantAndKey("M1", "key-1"))
+                .thenReturn(Optional.of(existing));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.create(10L, request("key-1")));
@@ -287,9 +343,11 @@ class MerchantSettlementBillAdjustmentServiceTest {
         when(approvalWorkflowService.instanceStatus("SETTLEMENT_BILL_ADJUSTMENT", "1"))
                 .thenReturn(Optional.of("PENDING"), Optional.of("PENDING"));
 
-        service.review(12L, 1L, "SB202609-M1", true, "本节点通过，等待财务终审");
+        var item = service.review(12L, 1L, "SB202609-M1", true, "本节点通过，等待财务终审");
 
         assertEquals("PENDING", row.getStatus());
+        // 返回 status 仍 PENDING：前端据此提示本节点通过、未终审，不得报已通过
+        assertEquals("PENDING", item.status());
         verify(adjustmentRepository, never()).updateById(any());
     }
 
@@ -313,6 +371,29 @@ class MerchantSettlementBillAdjustmentServiceTest {
         assertNotNull(row.getReviewedAt());
         verify(adjustmentRepository).updateById(row);
         verify(auditRepository).insert(any());
+    }
+
+    /** 审批备注后端必填：空/空白直调接口 400，且不推进审批流。 */
+    @Test
+    void review_blankRemark_isBadRequest() {
+        MerchantSettlementBillAdjustment row = new MerchantSettlementBillAdjustment();
+        row.setAdjustmentId(1L);
+        row.setMerchantId("M1");
+        row.setBillNo("SB202609-M1");
+        row.setStatus("PENDING");
+        row.setRequestedBy(11L);
+        when(adjustmentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(row));
+
+        for (String blank : new String[] {null, "", "   "}) {
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                    () -> service.review(12L, 1L, "SB202609-M1", true, blank));
+            assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        }
+        ResponseStatusException rejectEx = assertThrows(ResponseStatusException.class,
+                () -> service.review(12L, 1L, "SB202609-M1", false, null));
+        assertEquals(HttpStatus.BAD_REQUEST, rejectEx.getStatusCode());
+        verifyNoInteractions(approvalWorkflowService);
+        assertEquals("PENDING", row.getStatus());
     }
 
     @Test

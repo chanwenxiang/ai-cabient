@@ -50,6 +50,9 @@ class PointsExpiryPartialTest {
                 pointsLogRepository, memberRepository, notificationService, null, taskService);
         scheduler.setLotRepository(lotRepository);
         scheduler.setPointsLotService(new PointsLotService(lotRepository));
+        org.mockito.Mockito.lenient()
+                .when(lotRepository.markExpiryRemindedIfRemaining(
+                        org.mockito.ArgumentMatchers.anyLong(), any())).thenReturn(1);
     }
 
     private static Member member(long memberId, long userId, int available) {
@@ -132,6 +135,7 @@ class PointsExpiryPartialTest {
                 org.mockito.ArgumentMatchers.eq("expire-1"));
         assertEquals("30", vars.getValue().get("points"), "面额 100 已花 70，只提醒将过期的 30");
         assertNotNull(lot.getRemindedAt());
+        org.mockito.Mockito.verify(lotRepository, org.mockito.Mockito.never()).save(any());
     }
 
     /** 发送失败不标记已提醒（可重试）、不计数；其余成员照常。 */

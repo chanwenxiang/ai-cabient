@@ -65,6 +65,7 @@ class SupplierPayableServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(true);
         when(paymentRepository.insertIfAbsent(any())).thenReturn(1);
+        when(payableRepository.insertIfAbsent(any())).thenReturn(1);
         when(settlementPayeeService.resolveForOffline(41L, 42L, "SUP-001", null, null))
                 .thenReturn(PAYEE);
     }
@@ -83,6 +84,44 @@ class SupplierPayableServiceTest {
         assertEquals(5000L, p.getAmountCents());
         assertEquals("UNPAID", p.getStatus());
         assertEquals(LocalDate.now(ZONE).plusDays(30), p.getDueDate());
+    }
+
+    /** 回归：首收并发另一事务先建单（ON CONFLICT 返回 0）⇒ 回查后累加，不建双单不回滚。 */
+    @Test
+    void recordReceive_concurrentFirstCreate_requeriesAndAccumulates() {
+        SupplierPayable raced = payable(3000L, 0L, "UNPAID");
+        when(supplierRepository.findById("SUP-001")).thenReturn(Optional.of(supplier(30)));
+        when(payableRepository.findByPurchaseOrderIdForUpdate(any()))
+                .thenReturn(Optional.empty(), Optional.of(raced));
+        when(payableRepository.insertIfAbsent(any())).thenReturn(0);
+
+        service.recordReceive(1L, order(), 2000L);
+
+        assertEquals(5000L, raced.getAmountCents(), "冲突回查后必须累加到既有应付单");
+        verify(payableRepository).save(raced);
+    }
+
+    /** 回归：事务未完成前不得释放采购单锁（旧 finally 立即 unlock ⇒ 首收双单窗口）。 */
+    @Test
+    void recordReceive_lockReleasedOnlyAfterTransactionCompletion() {
+        SupplierPayable existing = payable(3000L, 0L, "UNPAID");
+        when(payableRepository.findByPurchaseOrderIdForUpdate(any()))
+                .thenReturn(Optional.of(existing));
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.recordReceive(1L, order(), 2000L);
+            verify(distributedLockService, org.mockito.Mockito.never())
+                    .unlock(SupplierPayableService.purchaseOrderPayableLockKey(100L));
+            var syncs = org.springframework.transaction.support.TransactionSynchronizationManager
+                    .getSynchronizations();
+            assertEquals(1, syncs.size(), "必须登记 afterCompletion 释放");
+            syncs.forEach(s -> s.afterCompletion(
+                    org.springframework.transaction.support.TransactionSynchronization.STATUS_COMMITTED));
+            verify(distributedLockService)
+                    .unlock(SupplierPayableService.purchaseOrderPayableLockKey(100L));
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @Test

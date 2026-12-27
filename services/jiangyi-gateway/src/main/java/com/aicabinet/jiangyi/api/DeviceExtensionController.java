@@ -109,15 +109,27 @@ public class DeviceExtensionController {
         String deviceId = attr(request, DeviceAuthInterceptor.ATTR_DEVICE_ID);
         List<Map<String, Object>> products;
         try {
-            products = tradeInternalClient.listFloorGoods(deviceId).stream()
-                    .filter(g -> g.classId() != null)
+            var goods = tradeInternalClient.listFloorGoods(deviceId);
+            // 价格/库存未知（null/非正价/负库存）整行剔除 fail-closed：补 0 会让设备
+            // 把未知价当 0 元识别回填、未知库存当无货偏向，宁可该行不下发
+            long dropped = goods.stream()
+                    .filter(g -> g.classId() == null || g.salePrice() == null || g.salePrice() <= 0
+                            || g.stock() == null || g.stock() < 0)
+                    .count();
+            if (dropped > 0) {
+                log.warn("jiangyi floor getFloorByDevice dropped {} rows with unknown price/stock deviceId={}",
+                        dropped, deviceId);
+            }
+            products = goods.stream()
+                    .filter(g -> g.classId() != null && g.salePrice() != null && g.salePrice() > 0
+                            && g.stock() != null && g.stock() >= 0)
                     .map(g -> {
                         Map<String, Object> row = new java.util.LinkedHashMap<String, Object>();
                         row.put("classId", g.classId());
                         row.put("thirdPid", g.thirdPid() == null ? 0 : g.thirdPid());
                         row.put("productName", g.productName());
-                        row.put("salePrice", g.salePrice() == null ? 0 : g.salePrice());
-                        row.put("stock", g.stock() == null ? 0 : g.stock());
+                        row.put("salePrice", g.salePrice());
+                        row.put("stock", g.stock());
                         return (Map<String, Object>) row;
                     })
                     .toList();

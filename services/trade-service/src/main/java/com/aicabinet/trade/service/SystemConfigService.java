@@ -1686,11 +1686,16 @@ public class SystemConfigService {
             incoming = oldValue;
         }
         // 脱敏手机号被部分编辑（如 139****1234）含星号但不等于原脱敏值：落库即成
-        // 打不通的假号码，拒绝并要求填完整号码（H-05 同类）。
-        if (OPS_ALERT_SUPER_ADMIN_PHONE.equals(key) && incoming.indexOf('*') >= 0) {
+        // 打不通的假号码，拒绝并要求填完整号码（H-05 同类）。值班表 oncall_roster
+        // 同理：列表下发的是脱敏 JSON，只改姓名保留脱敏号保存，此前会把整表号码
+        // 覆盖成 138****1234，升级链全打不通——含星号一律拒绝（原样回传已在上方
+        // 按「等于脱敏原值」识别为不修改）。
+        if (isPhoneBearingKey(key) && !isSensitiveKey(key) && incoming.indexOf('*') >= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "超管回落手机号含脱敏星号，请填写完整手机号，或保持脱敏号不变表示不修改");
+                    "配置 " + key + " 含脱敏星号，请填写完整手机号（值班表请填完整号码的 JSON），"
+                            + "或保持脱敏值不变表示不修改");
         }
+        validateAlertConfigValue(key, incoming);
         if (checkExpectedOldValue && !java.util.Objects.equals(expectedOldValue, oldValue)) {
             throw staleChangeRequest(key);
         }
@@ -1759,7 +1764,7 @@ public class SystemConfigService {
                     "危险配置 " + configKey + " 删除已提交双人复核（requestId=" + requestId
                             + "），须另一管理员批准后才生效");
         }
-        delete(configKey, operatorId); 
+        delete(configKey, operatorId);
     }
 
     /** 带操作人的删除重载；删除同样留一条历史（newValue 为 null）。 */
@@ -1804,6 +1809,11 @@ public class SystemConfigService {
             validateCheckInMaxDistance(value);
         }
         validateWebhookValueIfNeeded(key, value);
+        // 预览与保存同源校验（掩码占位/脱敏号原样预览不误报，见 validateAlertConfigValue）
+        if (value == null || !MASKED_VALUE.equals(value.trim())
+                && !(isPhoneBearingKey(key) && value.indexOf('*') >= 0)) {
+            validateAlertConfigValue(key, value);
+        }
         java.util.Optional<SystemConfig> existing = repository.findById(key);
         if (!isRegisteredKey(key) && existing.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -1921,6 +1931,119 @@ public class SystemConfigService {
 
     /** 敏感配置的脱敏占位：查询返回它；写入收到它表示保持原值。 */
     public static final String MASKED_VALUE = "******";
+
+    /**
+     * 告警族配置写侧校验（2026-12-27 告警汇总/规则审查）：此前告警开关、阈值、
+     * 手机号、值班表、SMTP 端口/收件人均可任意直写——拼错开关读侧按关、非数值阈值
+     * 读侧回落默认、坏值班表解析为空表，页面却报「已保存并生效」，等于假就绪。
+     * 空串恒允许（清空渠道/回落代码默认）；非空必须形态合法。
+     */
+    static void validateAlertConfigValue(String key, String value) {
+        if (key == null || value == null || value.isBlank()
+                || MASKED_VALUE.equals(value.trim())) {
+            return;
+        }
+        String v = value.trim();
+        java.util.Set<String> booleanKeys = java.util.Set.of(
+                OPS_ALERT_ESCALATION_ENABLED, OPS_ALERT_EMAIL_ENABLED,
+                DEVICE_STABLE_ONLINE_AUTO_UNLOCK_ENABLED, UNPAID_AUTO_BLACKLIST,
+                OPS_EXCEPTION_ALERT_ENABLED);
+        if (booleanKeys.contains(key)) {
+            validateBooleanSwitch(key, v);
+            return;
+        }
+        java.util.Map<String, int[]> numericRanges = java.util.Map.ofEntries(
+                java.util.Map.entry(DEVICE_OFFLINE_THRESHOLD_MINUTES,
+                        new int[] {1, MAX_DEVICE_OFFLINE_THRESHOLD_MINUTES}),
+                java.util.Map.entry(DEVICE_OFFLINE_AUTO_LOCK_MINUTES, new int[] {0, 10080}),
+                java.util.Map.entry(DEVICE_OFFLINE_MANUAL_UNLOCK_GRACE_MINUTES,
+                        new int[] {0, 10080}),
+                java.util.Map.entry(DEVICE_STABLE_ONLINE_AUTO_UNLOCK_MINUTES,
+                        new int[] {0, 10080}),
+                java.util.Map.entry(DISPUTE_SLA_HOURS, new int[] {0, 8760}),
+                java.util.Map.entry(DISPUTE_SLA_REMINDER_HOURS, new int[] {0, 8760}),
+                java.util.Map.entry(OPS_SCAN_DOOR_OPEN_MINUTES, new int[] {0, 10080}),
+                java.util.Map.entry(OPS_SCAN_RECOGNITION_STUCK_MINUTES, new int[] {0, 10080}),
+                java.util.Map.entry(OPS_SCAN_SETTLEMENT_STUCK_MINUTES, new int[] {0, 10080}),
+                java.util.Map.entry(UNPAID_AUTO_CANCEL_HOURS, new int[] {0, 8760}),
+                java.util.Map.entry(RECHARGE_AUTO_CANCEL_MINUTES, new int[] {0, 10080}),
+                java.util.Map.entry(OPS_ALERT_EMAIL_SMTP_PORT, new int[] {1, 65535}),
+                java.util.Map.entry(OPS_EXCEPTION_SLA_REMINDER_MINUTES, new int[] {0, 10080}),
+                java.util.Map.entry(OPS_EXCEPTION_SLA_REMIND_INTERVAL_HOURS,
+                        new int[] {1, 8760}),
+                java.util.Map.entry(OPS_EXCEPTION_BACKLOG_THRESHOLD, new int[] {0, 1000000}));
+        int[] range = numericRanges.get(key);
+        if (range != null) {
+            int parsed;
+            try {
+                parsed = Integer.parseInt(v);
+            } catch (NumberFormatException ex) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "告警配置 " + key + " 必须是整数（" + range[0] + "~" + range[1]
+                                + "），当前值非法：" + value);
+            }
+            if (parsed < range[0] || parsed > range[1]) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "告警配置 " + key + " 超出允许范围 " + range[0] + "~" + range[1]
+                                + "：" + value);
+            }
+            return;
+        }
+        if (OPS_ALERT_SUPER_ADMIN_PHONE.equals(key)) {
+            if (!v.matches("1[3-9]\\d{9}")) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "超管回落手机号必须是 11 位手机号（留空表示不回落）");
+            }
+            return;
+        }
+        if (OPS_ALERT_ONCALL_ROSTER.equals(key)) {
+            // [] = 显式清空值班表（回落超管号）；其余必须至少解析出一条可用值班人，
+            // 坏 JSON/脱敏号/时段非法此前保存成功但升级时解析为空表、静默不升级。
+            if (!"[]".equals(v) && OnCallRoster.parse(v).isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "值班表不是可用的 JSON 数组（每条需 name、11 位 phone，"
+                                + "days 为 1~7、startHour/endHour 为 0~24 且不相等）；"
+                                + "清空请填 [] 或留空");
+            }
+            return;
+        }
+        if (OPS_EXCEPTION_ALERT_LOW_MODE.equals(key)) {
+            String mode = v.toUpperCase(java.util.Locale.ROOT);
+            if (!java.util.Set.of("DIGEST", "OFF", "IMMEDIATE").contains(mode)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "异常卡低级告警模式只能是 DIGEST（摘要）/OFF（不发）/IMMEDIATE（即时）");
+            }
+            return;
+        }
+        if (OPS_ALERT_ESCALATION_TYPES.equals(key)) {
+            // 读侧逐字相等匹配告警类型；中文逗号/小写/中文词永远匹配不上等于静默不升级
+            for (String token : v.split(",")) {
+                if (!token.trim().matches("[A-Z][A-Z0-9_]*")) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "触发升级的告警类型须为英文大写类型码、英文逗号分隔"
+                                    + "（留空=全部类型都升级），非法项：" + token.trim());
+                }
+            }
+            return;
+        }
+        if (OPS_ALERT_EMAIL_TO.equals(key)) {
+            for (String addr : v.split(",")) {
+                if (!addr.trim().matches("[^@\\s<>]+@[^@\\s<>]+\\.[^@\\s<>]+")) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "邮件告警收件人须为邮箱地址、英文逗号分隔，非法项：" + addr.trim());
+                }
+            }
+            return;
+        }
+        if (OPS_ALERT_EMAIL_SMTP_HOST.equals(key)) {
+            try {
+                OutboundUrlGuard.requirePublicHostSyntax(v);
+            } catch (IllegalArgumentException e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "邮件告警 SMTP 服务器非法：" + e.getMessage());
+            }
+        }
+    }
 
     /**
      * 第11轮 SSRF 写时校验：webhook 类键只收公网 http/https 地址（语法+字面 IP 层，

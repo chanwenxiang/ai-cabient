@@ -221,4 +221,72 @@ class SystemConfigSensitiveMaskTest {
         assertThat(db.get(SystemConfigService.OPS_DEMO_DATA_BANNER).getConfigValue())
                 .isEqualTo("false");
     }
+
+    @Test
+    void upsertRosterMaskedPhoneEdited_rejectedAndOriginalKept() {
+        String roster = "[{\"name\":\"张三\",\"phone\":\"13812341234\","
+                + "\"startHour\":0,\"endHour\":24}]";
+        seed(SystemConfigService.OPS_ALERT_ONCALL_ROSTER, roster);
+        SystemConfigService service = service(false);
+
+        // 脱敏 JSON 原样回传 = 不修改
+        service.upsert(SystemConfigService.OPS_ALERT_ONCALL_ROSTER,
+                SystemConfigService.maskValue(SystemConfigService.OPS_ALERT_ONCALL_ROSTER, roster),
+                "改说明");
+        assertThat(db.get(SystemConfigService.OPS_ALERT_ONCALL_ROSTER).getConfigValue())
+                .isEqualTo(roster);
+
+        // 只改姓名保留脱敏号：此前会把整表号码覆盖成脱敏号，必须拒绝
+        String editedMasked = "[{\"name\":\"李四\",\"phone\":\"138****1234\","
+                + "\"startHour\":0,\"endHour\":24}]";
+        assertThatThrownBy(() -> service.upsert(
+                SystemConfigService.OPS_ALERT_ONCALL_ROSTER, editedMasked, "改名"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(db.get(SystemConfigService.OPS_ALERT_ONCALL_ROSTER).getConfigValue())
+                .isEqualTo(roster);
+    }
+
+    @Test
+    void alertConfigValues_validatedOnWrite() {
+        // 开关拼错、阈值非数值/越界、手机号/值班表/模式/升级类型/收件人非法一律 400
+        assertThatThrownBy(() -> SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "ture"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.DEVICE_OFFLINE_THRESHOLD_MINUTES, "abc"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.DEVICE_OFFLINE_THRESHOLD_MINUTES, "31"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.OPS_ALERT_EMAIL_SMTP_PORT, "99999"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE, "12345"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.OPS_ALERT_ONCALL_ROSTER, "{not json"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.OPS_EXCEPTION_ALERT_LOW_MODE, "SOMETIMES"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.OPS_ALERT_ESCALATION_TYPES, "设备离线，DEVICE_OFFLINE"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.OPS_ALERT_EMAIL_TO, "not-an-email"))
+                .isInstanceOf(ResponseStatusException.class);
+
+        // 合法值与清空（停用/回落默认）放行
+        SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "true");
+        SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.DEVICE_OFFLINE_THRESHOLD_MINUTES, "2");
+        SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.OPS_ALERT_ONCALL_ROSTER, "[]");
+        SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE, "");
+        SystemConfigService.validateAlertConfigValue(
+                SystemConfigService.OPS_ALERT_ESCALATION_TYPES, "DEVICE_OFFLINE,OPS_EXCEPTION_CREATED");
+    }
 }

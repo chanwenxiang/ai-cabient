@@ -120,7 +120,7 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ row.impressionCount ?? 0 }}</template>
+            <template #default="{ row }">{{ row.impressionCount ?? '未统计' }}</template>
           </el-table-column>
           <el-table-column
             label="完播"
@@ -129,7 +129,7 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ row.completeCount ?? 0 }}</template>
+            <template #default="{ row }">{{ row.completeCount ?? '未统计' }}</template>
           </el-table-column>
           <el-table-column
             label="完播率"
@@ -139,11 +139,7 @@
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              {{
-                Number(row.impressionCount) > 0
-                  ? `${((Number(row.completeCount || 0) / Number(row.impressionCount)) * 100).toFixed(1)}%`
-                  : '暂无'
-              }}
+              {{ reportRateText(row.completeCount, row.impressionCount) }}
             </template>
           </el-table-column>
           <el-table-column
@@ -295,6 +291,7 @@ import { useCrudTable } from '@/composables/useCrudTable';
 import { DEFAULT_DATETIME_RANGE_TIME } from '@/utils/date-time-presets';
 import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
 import type { AdCampaignDto, MediaAssetDto } from '@aicabinet/shared-types';
+import { reportRateText } from '@/utils/report-metrics';
 
 const keyword = ref('');
 const saving = ref(false);
@@ -339,8 +336,8 @@ const csvOptions: CrudCsvOptions = {
       statusLabel(r.status),
       r.deviceScope === 'SPECIFIC' ? `${r.deviceIds.length} 台定向` : '全部设备',
       r.assetIds.length,
-      r.impressionCount ?? 0,
-      r.completeCount ?? 0,
+      r.impressionCount ?? '',
+      r.completeCount ?? '',
       formatRange(r)
     ])
 };

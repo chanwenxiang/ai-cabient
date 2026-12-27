@@ -203,7 +203,7 @@ public class MerchantFinanceService {
             totalQty += qty;
             sb.append(csv(o.getOrderId())).append(',')
                     .append(csv(o.getSessionId())).append(',')
-                    .append(csv(o.getDeviceName() == null || o.getDeviceName().isBlank()
+                    .append(csvText(o.getDeviceName() == null || o.getDeviceName().isBlank()
                             ? o.getDeviceId() : o.getDeviceName())).append(',')
                     .append(csv(o.getDeviceId())).append(',')
                     .append(com.aicabinet.trade.service.support.ReconciliationCsv
@@ -790,9 +790,9 @@ public class MerchantFinanceService {
             merchant += s.getMerchantCents();
             sb.append(csv(s.getSplitId())).append(',')
                     .append(csv(s.getOrderId())).append(',')
-                    .append(csv(merchantNames.get(s.getMerchantId()))).append(',')
+                    .append(csvText(merchantNames.get(s.getMerchantId()))).append(',')
                     .append(csv(s.getMerchantId())).append(',')
-                    .append(csv(deviceNameByOrder.getOrDefault(s.getOrderId(), s.getDeviceId()))).append(',')
+                    .append(csvText(deviceNameByOrder.getOrDefault(s.getOrderId(), s.getDeviceId()))).append(',')
                     .append(csv(s.getDeviceId()));
             appendYuanCents(sb, s.getGrossCents());
             appendYuanCents(sb, s.getPlatformCents());
@@ -1034,6 +1034,11 @@ public class MerchantFinanceService {
     private static String csv(String value) {
         // S3/审计 P1-7：统一走 CsvCells——补 \t\r 前缀覆盖
         return com.aicabinet.trade.support.CsvCells.escape(value);
+    }
+
+    /** 自由文本列（商户/柜机名）：嵌入 PII 脱敏后再转义。 */
+    private static String csvText(String value) {
+        return com.aicabinet.trade.support.CsvCells.escapeFreeText(value);
     }
 
     private static Instant parseDateStart(String date) {

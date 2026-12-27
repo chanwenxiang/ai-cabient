@@ -11,6 +11,7 @@ import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { sortByPrimaryKey } from '@/utils/sort-by-pk';
+import { isMaskedDisplayValue, maskPhoneDisplay } from '@/utils/phone-mask';
 import type {
   SettlementPayee,
   SettlementPayeeAccount
@@ -66,7 +67,7 @@ const csvOptions: CrudCsvOptions = {
       typeLabel(r.payeeType),
       categoryLabel(r.category),
       r.contactName || '',
-      r.contactPhone || '',
+      maskPhoneDisplay(r.contactPhone),
       (r.accounts || [])
         .map((a: SettlementPayeeAccount) => `${channelLabel(a.channel)} ${a.accountNoMask}`)
         .join('; '),
@@ -229,6 +230,10 @@ function openAccount(row: SettlementPayee) {
 }
 
 async function savePayee() {
+  // 后端若回掩码联系电话，禁止把掩码写回覆盖原号码：须重填完整号码（或清空）再保存。
+  if (isMaskedDisplayValue(payeeForm.contactPhone)) {
+    return ElMessage.warning('联系电话为脱敏值，请重新填写完整号码（或清空）后再保存');
+  }
   if (!payeeForm.payeeName.trim()) return ElMessage.warning('请填写收款方名称');
   if (payeeForm.category === 'SUPPLIER' && !payeeForm.supplierId) {
     return ElMessage.warning('请选择绑定的供应商');
@@ -410,7 +415,9 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
         <template #default="{ row }">{{ categoryLabel(row.category) }}</template>
       </el-table-column>
       <el-table-column prop="contactName" label="联系人" width="110" class-name="col-text" />
-      <el-table-column prop="contactPhone" label="联系电话" width="130" class-name="col-text" />
+      <el-table-column label="联系电话" width="130" class-name="col-text">
+        <template #default="{ row }">{{ maskPhoneDisplay(row.contactPhone) || '暂无' }}</template>
+      </el-table-column>
       <el-table-column label="默认账户" min-width="220" class-name="col-text">
         <template #default="{ row }">
           <template v-if="row.accounts?.length">

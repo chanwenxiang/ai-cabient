@@ -21,7 +21,14 @@
         icon="/static/menu/notice.png"
         :title="emptyTitle"
         hint="补货、结算到账会出现在这里。争议和库存请去「待办」。"
-      />
+      >
+        <!-- 筛选档位为空不等于没消息（且档位会被记忆）：给一键回全部，避免误判空列表 -->
+        <app-button
+          v-if="filter !== 'all'"
+          label="查看全部消息"
+          @click="onFilterChange('all')"
+        />
+      </empty-state>
       <view v-else class="msg-days">
         <!-- 按日聚合（MA-511 ③）：每天一张卡，日期在卡头；同一天指向同一业务对象的同名通知并成一行（正文逐条保留） -->
         <view v-for="g in dayGroupsView" :key="g.dayKey || 'unknown'" class="msg-day">
@@ -96,7 +103,11 @@ import {
   sanitizeNotifyTitle,
   shanghaiParts
 } from '@aicabinet/shared-uni/format';
-import { buildMessageDayGroups, type MessageRow } from '@/utils/message-groups';
+import {
+  buildMessageDayGroups,
+  dedupeNotifications,
+  type MessageRow
+} from '@/utils/message-groups';
 
 const { me, refresh: refreshMe } = useMerchantMe();
 
@@ -210,8 +221,16 @@ const dayGroupsView = computed<DayGroupView[]>(() =>
   }))
 );
 
-const unreadCount = computed(() => list.value.filter((m) => !m.read).length);
-// 未读同步到「我的」Tab 角标（消息入口所在 Tab），读完自动清角标
+const listUnreadCount = computed(() => list.value.filter((m) => !m.read).length);
+/**
+ * 服务端未读总数：列表只拉最近 100 条，纯按列表计数在未读超 100 时少报，
+ * 且与「我的」页角标（服务端计数）对不上。null=尚未拉到/拉取失败，回退列表计数。
+ */
+const serverUnreadCount = ref<number | null>(null);
+const unreadCount = computed(() => serverUnreadCount.value ?? listUnreadCount.value);
+// 未读同步到「我的」Tab 角标（消息入口所在 Tab），读完自动清角标。
+// 注意 watch 只在变化时触发：load 成功后须显式校准一次（见 load），
+// 否则未读为 0 且与初始值相同时，上一会话残留角标永远清不掉。
 watch(unreadCount, (n) => setMessagesTabBadge(n));
 
 // 2026-10-23 审计 L5：接口只有 limit 无游标分页，满页=可能有更早消息被截，
@@ -243,12 +262,30 @@ function applyEntryQuery(opts?: Record<string, string | undefined>) {
     .trim()
     .toUpperCase();
   if (!raw) return;
-  if (raw === 'SPLIT') {
+  // all/unread 是小写键：转大写后直接比对永远命中不了，深链会停在记忆档位藏消息
+  if (raw === 'ALL') {
+    filter.value = 'all';
+    return;
+  }
+  if (raw === 'UNREAD') {
+    filter.value = 'unread';
+    return;
+  }
+  if (raw === 'SPLIT' || raw === 'DAILY_INCOME') {
     filter.value = 'SETTLEMENT';
     return;
   }
-  if (raw === 'WITHDRAW') {
+  if (raw === 'WITHDRAW' || raw === 'FEE_REMINDER') {
     filter.value = 'WALLET';
+    return;
+  }
+  // DISPUTE 无独立档位且被「其他」排除表挡住 ⇒ 回「全部」才能看到争议通知
+  if (raw === 'DISPUTE') {
+    filter.value = 'all';
+    return;
+  }
+  if (raw === 'DEVICE' || raw === 'ALERT' || raw === 'ANNOUNCEMENT') {
+    filter.value = 'OTHER';
     return;
   }
   const hit = filters.find((f) => f.key === raw);
@@ -281,15 +318,23 @@ async function load() {
   if (!list.value.length) loading.value = true;
   loadError.value = '';
   try {
-    const rows = await merchantApi.notifications(100);
+    // 未读总数与列表并行拉；计数失败只回退列表计数，不拖垮列表本身
+    const [rows, unread] = await Promise.all([
+      merchantApi.notifications(100),
+      merchantApi.notificationUnreadCount().catch(() => null)
+    ]);
     if (seq !== listSeq) return;
-    list.value = rows;
+    list.value = dedupeNotifications(rows);
+    serverUnreadCount.value =
+      unread && Number.isFinite(Number(unread.count)) ? Math.max(0, Number(unread.count)) : null;
+    // 显式校准角标（含未读为 0 清残留，watch 变化触发覆盖不到这一情形）
+    setMessagesTabBadge(unreadCount.value);
   } catch (e) {
     if (seq !== listSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
-    // MA-580：后端的业务长文案（50 字级）走 showError 会被共享 toast 截成 19 字，
-    // 商户只看到半句；showLongError 在 >20 字时改用 modal 展示全文。
-    showLongError(e, '加载失败');
+    // 空列表时 error-state 已展示全文+重试，再弹 modal 是重复打扰；
+    // 已有列表的刷新失败才需要 toast/modal 告知（MA-580 长文案走 showLongError）。
+    if (list.value.length) showLongError(e, '加载失败');
   } finally {
     if (seq === listSeq) loading.value = false;
   }
@@ -309,14 +354,17 @@ function bizTypeLabel(type?: string) {
   return '';
 }
 
-async function markNotificationReadIfNeeded(m: OpenApiNotificationDto) {
+/** @returns 本次是否新标记成功（供服务端未读总数同步扣减） */
+async function markNotificationReadIfNeeded(m: OpenApiNotificationDto): Promise<boolean> {
   // id 缺失时无法标记已读（生成类型可选），直接跳过，避免打到 /notifications/undefined/read
-  if (m.read || m.id == null) return;
+  if (m.read || m.id == null) return false;
   try {
     await merchantApi.markNotificationRead(m.id);
     m.read = true;
+    return true;
   } catch {
-    /* 忽略已读失败 */
+    /* 忽略已读失败：保持未读 */
+    return false;
   }
 }
 
@@ -413,13 +461,25 @@ function navigateForNotification(type: string, id: string) {
   NOTIFICATION_NAVIGATORS[type]?.(id);
 }
 
+let openingRow = false;
 async function onOpenRow(row: MessageRow) {
+  // 连点防重：标已读是 await，期间二次点击会重复标已读并重复 navigateTo 叠页
+  if (openingRow) return;
   const lead = row.items[0];
   if (!lead) return;
-  // 聚合行里的每一条都标记已读（否则未读圆点会一直挂着）；跳转按最新一条
-  await Promise.all(row.items.map((m) => markNotificationReadIfNeeded(m)));
-  const id = lead.bizId ? encodeURIComponent(lead.bizId) : '';
-  navigateForNotification(String(lead.bizType || '').toUpperCase(), id);
+  openingRow = true;
+  try {
+    // 聚合行里的每一条都标记已读（否则未读圆点会一直挂着）；跳转按最新一条
+    const marked = await Promise.all(row.items.map((m) => markNotificationReadIfNeeded(m)));
+    const markedCount = marked.filter(Boolean).length;
+    if (markedCount > 0 && serverUnreadCount.value != null) {
+      serverUnreadCount.value = Math.max(0, serverUnreadCount.value - markedCount);
+    }
+    const id = lead.bizId ? encodeURIComponent(lead.bizId) : '';
+    navigateForNotification(String(lead.bizType || '').toUpperCase(), id);
+  } finally {
+    openingRow = false;
+  }
 }
 
 /**

@@ -293,7 +293,9 @@ public class AliyunSmsSender implements SmsSender {
         if (body == null) {
             return "";
         }
-        return body.length() <= 200 ? body : body.substring(0, 200) + "...";
+        // 脱敏车道：渠道响应体可能回显手机号，先按值形态脱敏再截断进日志/异常
+        String masked = com.aicabinet.trade.support.AuditPiiMask.maskText(body);
+        return masked.length() <= 200 ? masked : masked.substring(0, 200) + "...";
     }
 
     private static String blankOr(String v, String def) {

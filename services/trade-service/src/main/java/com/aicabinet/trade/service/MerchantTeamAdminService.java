@@ -275,6 +275,10 @@ public class MerchantTeamAdminService {
             sessionRevocationService.bumpUserEpochQuietly(targetUserId);
         }
         target.setPasswordHash(passwordEncoder.encode(request.password()));
+        // 他人代设的密码只是临时密码：与运营侧建号/重置对齐，置首登强制改密，
+        // 否则设密人长期知晓成员口令、「初始/临时」文案与实际不符。
+        // 自重置（API 直调）是本人自选密码，视为已改密，与短信自助重置口径一致。
+        target.setMustChangePassword(!targetUserId.equals(operatorId));
         userInfoRepository.save(target);
         auditService.appendLog(operatorId, "MERCHANT_USER_RESET_PASSWORD", "USER", String.valueOf(targetUserId), null);
         return toMerchantUserDto(target, targetUserId.equals(operatorId));
@@ -316,6 +320,9 @@ public class MerchantTeamAdminService {
         user.setVerified(false);
         user.setStatus(CabinetConstants.PROMOTION_STATUS_ACTIVE);
         user.setPasswordHash(passwordEncoder.encode(request.password()));
+        // 管理员代设的初始密码只是临时密码：首登强制改密（同运营侧建号），
+        // 避免邀请人长期知晓成员口令。
+        user.setMustChangePassword(true);
         // 同 OpsRbacService.doCreateOperator：分配来的 id 只允许 insert，撞号必须报错回滚而不是覆盖已有账号
         userInfoRepository.insert(user);
 
@@ -471,7 +478,8 @@ public class MerchantTeamAdminService {
         };
         return new MerchantUserDto(
                 user.getUserId(),
-                user.getPhoneNumber(),
+                // 脱敏车道：团队成员电话仅本人看全，他人后端脱敏（此前商户管理员可批量拿全号）
+                self ? user.getPhoneNumber() : PhoneMask.mask(user.getPhoneNumber()),
                 user.getName(),
                 roleKey,
                 roleName,

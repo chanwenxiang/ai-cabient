@@ -62,7 +62,11 @@
             @click="$emit('scan-product', line)"
           />
         </view>
-        <text v-else class="qty">× {{ line.quantity }}</text>
+        <view v-else class="qty-readonly">
+          <text class="qty">× {{ line.quantity }}</text>
+          <text v-if="blockedQtyText(line)" class="qty-after">{{ blockedQtyText(line) }}</text>
+          <text v-else-if="!completed" class="qty-after">{{ qtyInputUnitLabel(line) }}</text>
+        </view>
         <template v-if="!completed">
           <text v-if="line.batchNo" class="fact">批次 {{ line.batchNo }}</text>
           <text v-if="line.productionDate" class="fact">生产 {{ line.productionDate }}</text>
@@ -82,6 +86,14 @@ import { computed, reactive } from 'vue';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import { isPullOffType as lineIsPullOff } from '@/composables/useReplenishmentDisplay';
 import { showError } from '@/utils/notify';
+import {
+  inputToAddQty,
+  lineInputSemantics,
+  qtyInputDisplayValue,
+  type LineInputSemantics
+} from '@/utils/replenish-input-mode';
+import { doorHeadroomForSku } from '@/utils/replenishment-headroom';
+import type { OpenApiReplenishmentHeadroomDto } from '@aicabinet/shared-types';
 
 type Line = import('@aicabinet/shared-types').OpenApiReplenishmentTaskLineDto;
 type Fn<A extends unknown[], R> = ((...args: A) => R) | undefined;
@@ -100,35 +112,52 @@ const props = defineProps<{
   lineTypeLabel?: (t?: string | null) => string;
   lineStatusLabel?: (line: Line) => string;
   isPullOffType?: (t?: string | null) => boolean;
-  /** 补货输入方式：ADD_QTY（补充数量，默认） / AFTER_QTY（补后数量） */
+  /** 补货输入方式：ADD_QTY（本次补充量） / AFTER_QTY（补后总量） / UNKNOWN（未确认，暂停改量） */
   inputMode?: string;
   inventoryCaps?: Record<string, { quantity: number; capacity: number }>;
+  /** 台账是否已成功加载：已加载且无该 SKU 行=在架 0（首铺）；未加载=在架未知 */
+  inventoryCapsLoaded?: boolean;
+  headroomBySku?: Record<string, OpenApiReplenishmentHeadroomDto>;
 }>();
 
-/** R-13：AFTER_QTY 模式下输入框语义=补后总数（提交前换算为本次补充量）。 */
-function afterModeCap(line: Line): { quantity: number; capacity: number } | null {
-  if (props.inputMode !== 'AFTER_QTY' || props.pullOff) return null;
-  if (callFn(props.isPullOffType, false, line.lineType)) return null;
-  const cap = props.inventoryCaps?.[String(line.skuId || '')];
-  return cap || null;
+/**
+ * 单行录入语义（P1 补货口径）：AFTER_QTY 必须有可信在架量（后端可补量优先、台账次之），
+ * 取不到即 BLOCKED——此前静默按补充量录入，与商户配置的补后总量语义相反。
+ */
+function semanticsOf(line: Line): LineInputSemantics {
+  const pullOffLine = !!props.pullOff || callFn(props.isPullOffType, false, line.lineType);
+  const skuId = String(line.skuId || '');
+  const headroom = doorHeadroomForSku(skuId, props.headroomBySku, props.inventoryCaps);
+  const cap = props.inventoryCaps?.[skuId];
+  const onShelfQty = headroom
+    ? headroom.onShelfQty
+    : cap
+      ? Number(cap.quantity) || 0
+      : props.inventoryCapsLoaded
+        ? 0
+        : null;
+  return lineInputSemantics({ mode: props.inputMode, pullOff: pullOffLine, onShelfQty });
 }
 
 function qtyInputValue(line: Line): string {
-  const cap = afterModeCap(line);
-  return cap ? String(cap.quantity + (Number(line.quantity) || 0)) : String(line.quantity);
+  return String(qtyInputDisplayValue(semanticsOf(line), Number(line.quantity) || 0));
 }
 
 function qtyInputUnitLabel(line: Line): string {
-  return afterModeCap(line) ? '补后数量' : '数量';
+  const sem = semanticsOf(line);
+  if (sem.kind === 'AFTER') return '补后总量';
+  if (props.pullOff || callFn(props.isPullOffType, false, line.lineType)) return '本次下架量';
+  return '本次补充量';
 }
 
-/**
- * 补后数量模式下额外提示本次实际补充量（输入框里已是补后总数）。
- */
+/** 输入框旁可见语义标注（不只靠 aria-label）：与实际换算同源。 */
 function afterQtyText(line: Line): string {
-  const cap = afterModeCap(line);
-  if (!cap) return '';
-  return `本次补充 ${Number(line.quantity) || 0}`;
+  const sem = semanticsOf(line);
+  if (sem.kind === 'BLOCKED') {
+    return sem.reason === 'MODE_UNKNOWN' ? '口径未确认，暂停改量' : '在架量未取到，暂停改量';
+  }
+  if (sem.kind === 'AFTER') return `补后总量 · 本次补充 ${Number(line.quantity) || 0}`;
+  return qtyInputUnitLabel(line);
 }
 
 const emit = defineEmits<{
@@ -151,22 +180,23 @@ function emitQtyInput(line: Line, e: any) {
     showError(`数量无效，已恢复为 ${qtyInputValue(line)}`);
     return;
   }
-  let value = Number(text);
-  if (!Number.isSafeInteger(value)) {
+  const input = Number(text);
+  if (!Number.isSafeInteger(input)) {
     resetQtyInput(line);
     showError(`数量无效，已恢复为 ${qtyInputValue(line)}`);
     return;
   }
-  // R-13：AFTER_QTY 输入的是补后总数，换算成本次补充量再交给页面封顶。
-  const cap = afterModeCap(line);
-  if (cap) {
-    const onShelf = Number(cap.quantity) || 0;
-    if (value < onShelf) {
-      resetQtyInput(line);
-      showError(`补后数量不能少于在架 ${onShelf}，已恢复为 ${qtyInputValue(line)}`);
-      return;
-    }
-    value -= onShelf;
+  // R-13 + P1 口径：AFTER_QTY 输入补后总量换算补充量；口径/在架未知时拒绝落值。
+  const sem = semanticsOf(line);
+  const value = inputToAddQty(sem, input);
+  if (value == null) {
+    resetQtyInput(line);
+    showError(
+      sem.kind === 'AFTER'
+        ? `补后总量不能少于在架 ${sem.onShelfQty}，已恢复为 ${qtyInputValue(line)}`
+        : `${afterQtyText(line)}，已恢复为 ${qtyInputValue(line)}`
+    );
+    return;
   }
   emit('set-qty', line, value);
 }
@@ -217,9 +247,16 @@ function resolveLineStatusLabel(line: Line) {
   return callFn(props.lineStatusLabel, fallback, line);
 }
 
-/** 可改数量：父页允许编辑，且任务未完成、该行未入柜 */
+/** 可改数量：父页允许编辑、任务未完成、该行未入柜，且录入口径已确认（BLOCKED 不可改） */
 function isLineEditable(line: Line) {
-  return !!props.canEdit && !props.completed && !line.applied;
+  return (
+    !!props.canEdit && !props.completed && !line.applied && semanticsOf(line).kind !== 'BLOCKED'
+  );
+}
+
+/** BLOCKED 行也要把原因摆在数量旁，不能只剩一个裸数字让人猜语义。 */
+function blockedQtyText(line: Line): string {
+  return semanticsOf(line).kind === 'BLOCKED' && !props.completed ? afterQtyText(line) : '';
 }
 
 function recapPrimary(line: Line) {
@@ -360,7 +397,12 @@ function recapSecondary(line: Line) {
   gap: 12rpx;
   flex-shrink: 0;
 }
-/* AFTER_QTY 核对提示：只报补后合计，不参与提交 */
+.qty-readonly {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+/* 数量语义标注（本次补充/补后总量/口径未确认）：只报口径，不参与提交 */
 .qty-after {
   font-size: var(--font-size-xs);
   color: var(--text-subtle);

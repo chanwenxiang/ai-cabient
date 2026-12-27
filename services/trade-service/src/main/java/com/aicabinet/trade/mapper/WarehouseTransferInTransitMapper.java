@@ -22,6 +22,29 @@ public interface WarehouseTransferInTransitMapper extends BaseTradeMapper<Wareho
                 .orderByAsc(WarehouseTransferInTransit::getLineId));
     }
 
+    /**
+     * 超时告警定向更新：只写 overdue_alerted_at/updated_at，且仅当行仍在途未结清
+     * （状态 IN_TRANSIT/PARTIALLY_RECEIVED、已超 dueAt、在途量仍 &gt;0）。
+     * 禁全字段 updateById——扫描快照在收货并发后写回会覆盖 received/loss/returned/status。
+     *
+     * @return 1=已标记；0=已被收货结清/状态已变，调用方不得计命中
+     */
+    default int markOverdueAlertedIfStillInTransit(Long transitId, Instant now) {
+        if (transitId == null) {
+            return 0;
+        }
+        return update(
+                null,
+                Wrappers.<WarehouseTransferInTransit>lambdaUpdate()
+                        .eq(WarehouseTransferInTransit::getTransitId, transitId)
+                        .in(WarehouseTransferInTransit::getStatus,
+                                List.of("IN_TRANSIT", "PARTIALLY_RECEIVED"))
+                        .lt(WarehouseTransferInTransit::getDueAt, now)
+                        .apply("shipped_qty - received_qty - loss_qty - returned_qty > 0")
+                        .set(WarehouseTransferInTransit::getOverdueAlertedAt, now)
+                        .set(WarehouseTransferInTransit::getUpdatedAt, now));
+    }
+
     /** 超时未结清在途（仍有在途量且超过 dueAt），供 72h 异常卡扫描。 */
     default List<WarehouseTransferInTransit> findOverdue(Instant now, int limit) {
         int lim = Math.max(1, Math.min(limit, 500));

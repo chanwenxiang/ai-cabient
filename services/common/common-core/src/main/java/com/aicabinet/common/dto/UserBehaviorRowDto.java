@@ -5,7 +5,9 @@ import java.time.Instant;
 
 public record UserBehaviorRowDto(
         Long userId,
+        /** 手机号脱敏值（PhoneMask 前 3 后 4），禁止明文下发：本行同时进页面与 CSV 导出 */
         String phone,
+        /** 姓名脱敏值（SensitiveMask.name 只留首字），禁止明文下发 */
         String name,
         int orderCount,
         /** 累计消费（元，兼容旧前端） */

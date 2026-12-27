@@ -97,6 +97,69 @@ class MerchantDevicePortalServiceTest {
                         org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
     }
 
+    /** 盘点串柜 P1：草稿所属柜机与路径柜机不一致 ⇒ 整单 409，任何调账都不发生。 */
+    @Test
+    void submitDoorStocktake_draftDeviceMismatch_rejectsBeforeAnyAdjust() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.submitDoorStocktake(1L, "EG-DOOR-B",
+                        new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
+                                List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine(
+                                        "SKU-1", 0, 3)), null, null, null, "EG-DOOR-A", "DST-1")));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("其他柜机"));
+        org.mockito.Mockito.verify(inventoryLotService, org.mockito.Mockito.never())
+                .stocktakeAdjust(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+    }
+
+    /** 盘点串柜 P1：A 柜凭证照片不能满足 B 柜盘点必填，整单 409。 */
+    @Test
+    void submitDoorStocktake_evidenceFromOtherDevice_rejectsBeforeAnyAdjust() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.submitDoorStocktake(1L, "EG-DOOR-B",
+                        new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
+                                List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine(
+                                        "SKU-1", 0, 3)),
+                                "/api/v2/merchant/devices/EG-DOOR-A/stocktake-evidence/42",
+                                null, null, "EG-DOOR-B", "DST-2")));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("凭证属于其他柜机"));
+        org.mockito.Mockito.verify(inventoryLotService, org.mockito.Mockito.never())
+                .stocktakeAdjust(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+    }
+
+    /** 幂等键已被其他柜机的盘点占用 ⇒ 409，不回放、不串记、不调账。 */
+    @Test
+    void submitDoorStocktake_clientRequestNoUsedByOtherDevice_rejectsBeforeAnyAdjust() {
+        com.aicabinet.trade.domain.DeviceOpsEvent prior =
+                new com.aicabinet.trade.domain.DeviceOpsEvent();
+        prior.setDeviceId("EG-DOOR-A");
+        prior.setStocktakeClientRequestNo("DST-3");
+        prior.setStocktakeOperatorId(1L);
+        prior.setStocktakePayloadFingerprint("prior-fingerprint");
+        when(opsEventRepository.selectOne(org.mockito.ArgumentMatchers
+                .<com.baomidou.mybatisplus.core.conditions.Wrapper<com.aicabinet.trade.domain.DeviceOpsEvent>>any()))
+                .thenReturn(prior);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.submitDoorStocktake(1L, "EG-DOOR-B",
+                        new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
+                                List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine(
+                                        "SKU-1", 0, 3)), null, null, null, "EG-DOOR-B", "DST-3")));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("clientRequestNo"));
+        org.mockito.Mockito.verify(inventoryLotService, org.mockito.Mockito.never())
+                .stocktakeAdjust(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+    }
+
     @Test
     void isTempOutOfRange_whenDiffAbove3() {
         DeviceInfo d = new DeviceInfo();
@@ -493,5 +556,75 @@ class MerchantDevicePortalServiceTest {
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any());
+    }
+
+    /** 盘亏责任方此前 DTO 无字段被静默丢弃：现须落事件 detail + 审计，且指纹非空。 */
+    @Test
+    void submitDoorStocktake_responsibleParty_persistedToEventDetailAndAudit() {
+        when(jiangyiDeviceDirectory.isJiangyi("EG-DOOR")).thenReturn(true);
+        when(inventoryLotService.deviceUsesLotLedger("EG-DOOR")).thenReturn(true);
+        when(inventoryLotService.hasLotForSku("EG-DOOR", "SKU-1")).thenReturn(true);
+        when(inventoryLotService.sellableQuantity("EG-DOOR", "SKU-1")).thenReturn(4, 2);
+
+        service.submitDoorStocktake(1L, "EG-DOOR", new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
+                List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine("SKU-1", 2, 4)),
+                null, null, null, "EG-DOOR", "DST-RP-1", "LOGISTICS"));
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.aicabinet.trade.domain.DeviceOpsEvent.class);
+        org.mockito.Mockito.verify(opsEventRepository).insert(captor.capture());
+        assertTrue(captor.getValue().getDetail().contains("盘亏责任方=LOGISTICS"),
+                "事件 detail 必须落责任方：" + captor.getValue().getDetail());
+        assertTrue(captor.getValue().getStocktakePayloadFingerprint() != null
+                        && captor.getValue().getStocktakePayloadFingerprint().length() == 64,
+                "带幂等键提交必须落指纹");
+        org.mockito.Mockito.verify(auditService).appendLog(
+                org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq("MERCHANT_DEVICE_STOCKTAKE"),
+                org.mockito.ArgumentMatchers.eq("DEVICE"),
+                org.mockito.ArgumentMatchers.eq("EG-DOOR"),
+                org.mockito.ArgumentMatchers.argThat(
+                        (String s) -> s != null && s.contains("盘亏责任方=LOGISTICS")));
+    }
+
+    /** 非法责任方整单 400，任何调账/事件都不发生（不静默丢弃、不落脏值）。 */
+    @Test
+    void submitDoorStocktake_invalidResponsibleParty_rejectsBeforeAnyAdjust() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.submitDoorStocktake(1L, "EG-DOOR",
+                        new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
+                                List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine(
+                                        "SKU-1", 2, 4)),
+                                null, null, null, "EG-DOOR", "DST-RP-2", "PLATFORM")));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("责任方"));
+        org.mockito.Mockito.verify(inventoryLotService, org.mockito.Mockito.never())
+                .stocktakeAdjust(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verify(opsEventRepository, org.mockito.Mockito.never())
+                .insert(org.mockito.ArgumentMatchers.any());
+    }
+
+    /** 同键异责任方 = 异意图：指纹必须随责任方变化，否则同键换责任方会被当同一提交。 */
+    @Test
+    void submitDoorStocktake_fingerprintChangesWithResponsibleParty() {
+        when(jiangyiDeviceDirectory.isJiangyi("EG-DOOR")).thenReturn(true);
+        when(inventoryLotService.deviceUsesLotLedger("EG-DOOR")).thenReturn(true);
+        when(inventoryLotService.hasLotForSku("EG-DOOR", "SKU-1")).thenReturn(true);
+        when(inventoryLotService.sellableQuantity("EG-DOOR", "SKU-1")).thenReturn(4, 2, 4, 2);
+
+        for (String party : List.of("MERCHANT", "SUPPLIER")) {
+            service.submitDoorStocktake(1L, "EG-DOOR", new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
+                    List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine("SKU-1", 2, 4)),
+                    null, null, null, "EG-DOOR", "DST-RP-3", party));
+        }
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.aicabinet.trade.domain.DeviceOpsEvent.class);
+        org.mockito.Mockito.verify(opsEventRepository, org.mockito.Mockito.times(2)).insert(captor.capture());
+        String first = captor.getAllValues().get(0).getStocktakePayloadFingerprint();
+        String second = captor.getAllValues().get(1).getStocktakePayloadFingerprint();
+        assertTrue(first != null && second != null && !first.equals(second),
+                "异责任方指纹必须不同");
     }
 }

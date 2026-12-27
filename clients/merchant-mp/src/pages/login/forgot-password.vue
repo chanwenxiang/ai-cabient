@@ -42,7 +42,7 @@
             />
             <view
               class="code-btn"
-              :class="{ 'is-disabled': sending || submitting || countdown > 0 }"
+              :class="{ 'is-disabled': sending || submitting || resetDone || countdown > 0 }"
               role="button"
               aria-label="获取短信验证码"
               data-testid="fp-send-sms"
@@ -88,7 +88,7 @@
           size="md"
           shape="pill"
           :loading="submitting"
-          :disabled="submitting"
+          :disabled="submitting || resetDone"
           :label="submitting ? '提交中…' : '重置密码'"
           @click="onSubmit"
         />
@@ -99,7 +99,7 @@
 </template>
 
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue';
+import { onUnmounted, ref, watch } from 'vue';
 import { sendSmsCode, resetMerchantPassword } from '@/utils/merchant-api';
 import loginBgUrl from '@/static/bg-vending-night.jpg';
 
@@ -111,6 +111,9 @@ const err = ref('');
 const sending = ref(false);
 const submitting = ref(false);
 const countdown = ref(0);
+/** 验证码绑定的手机号 + 重置成功锁：改号清码重置冷却，成功后保持禁用至跳转 */
+const codePhone = ref('');
+const resetDone = ref(false);
 let timer: ReturnType<typeof setInterval> | null = null;
 
 function clearTimer() {
@@ -120,6 +123,15 @@ function clearTimer() {
   }
 }
 onUnmounted(clearTimer);
+
+watch(phone, (next) => {
+  if (codePhone.value && next.trim() !== codePhone.value) {
+    smsCode.value = '';
+    codePhone.value = '';
+    countdown.value = 0;
+    clearTimer();
+  }
+});
 
 function startCountdown() {
   clearTimer();
@@ -132,7 +144,7 @@ function startCountdown() {
 
 async function onSendSms() {
   err.value = '';
-  if (sending.value || submitting.value || countdown.value > 0) return;
+  if (sending.value || submitting.value || resetDone.value || countdown.value > 0) return;
   const target = phone.value.trim();
   if (!/^1\d{10}$/.test(target)) {
     err.value = '请输入正确的11位手机号';
@@ -141,6 +153,7 @@ async function onSendSms() {
   sending.value = true;
   try {
     await sendSmsCode(target);
+    codePhone.value = target;
     uni.showToast({ title: '若该号码已开通，验证码将发送到该手机', icon: 'none' });
     smsCode.value = '';
     startCountdown();
@@ -152,11 +165,19 @@ async function onSendSms() {
 }
 
 async function onSubmit() {
-  if (submitting.value) return;
+  if (submitting.value || resetDone.value) return;
   err.value = '';
   const target = phone.value.trim();
   if (!/^1\d{10}$/.test(target)) {
     err.value = '请输入正确的11位手机号';
+    return;
+  }
+  if (codePhone.value && target !== codePhone.value) {
+    err.value = '手机号已变更，请重新获取验证码';
+    smsCode.value = '';
+    codePhone.value = '';
+    countdown.value = 0;
+    clearTimer();
     return;
   }
   if (!smsCode.value.trim()) {
@@ -178,6 +199,8 @@ async function onSubmit() {
       smsCode: smsCode.value.trim(),
       newPassword: newPassword.value
     });
+    // 成功后保持禁用至跳转，防 800ms 窗口内重复提交同一验证码
+    resetDone.value = true;
     uni.showToast({ title: '密码已重置，请登录', icon: 'none' });
     setTimeout(() => {
       uni.navigateBack({ fail: () => uni.reLaunch({ url: '/pages/login/login' }) });
@@ -185,7 +208,7 @@ async function onSubmit() {
   } catch (e) {
     err.value = e instanceof Error ? e.message : '重置密码失败';
   } finally {
-    submitting.value = false;
+    if (!resetDone.value) submitting.value = false;
   }
 }
 </script>

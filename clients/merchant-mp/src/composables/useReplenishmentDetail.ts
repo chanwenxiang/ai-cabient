@@ -35,6 +35,8 @@ export function useReplenishmentDetail(opts: {
    * 兜底判官在后端提交校验（assertDoorCabinetHeadroom），不能因台账加载失败挡住补货。
    */
   inventoryCaps: Ref<Record<string, { quantity: number; capacity: number }>>;
+  /** 台账是否已成功加载（P1 口径）：AFTER_QTY 下区分「无行=在架0」与「没取到=未知暂停改量」 */
+  inventoryCapsLoaded?: Ref<boolean>;
   /**
    * 后端下发的开门柜可补量（键=skuId，值含 room=上限−在架−他单已领未上柜）。
    * D28-A5：录入封顶与提交校验共用同一个数，前端不再自己算一层。
@@ -136,6 +138,7 @@ export function useReplenishmentDetail(opts: {
     if (typeof taskId === 'number') opts.restoreDoorState(taskId);
     opts.detailLoading.value = true;
     opts.inventoryCaps.value = {};
+    if (opts.inventoryCapsLoaded) opts.inventoryCapsLoaded.value = false;
     opts.headroomBySku.value = {};
   }
 
@@ -200,6 +203,8 @@ export function useReplenishmentDetail(opts: {
       };
     }
     opts.inventoryCaps.value = invMap;
+    // deviceDetail 拉到（非 null）才算台账已知；失败 softFallback 给 null ⇒ 在架未知
+    if (opts.inventoryCapsLoaded) opts.inventoryCapsLoaded.value = deviceDetail != null;
     const headroomMap: Record<string, Headroom> = {};
     for (const row of headroomRows || []) {
       const skuId = String(row?.skuId || '').trim();

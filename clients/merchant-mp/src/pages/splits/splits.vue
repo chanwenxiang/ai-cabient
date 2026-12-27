@@ -39,7 +39,7 @@
             {{ splitSettleMeta(s, formatTime) }}
           </text>
           <text v-if="s.wechatOutOrderNo" class="meta">外部单 {{ s.wechatOutOrderNo }}</text>
-          <text v-if="s.failureReason" class="fail">失败原因：{{ s.failureReason }}</text>
+          <text v-if="s.failureReason" class="fail">失败原因：{{ splitFailureReasonLabel(s.failureReason) }}</text>
         </view>
         <view v-if="hasMore && !focusOrderId" class="load-more" role="button" @click="loadMore">{{
           loadingMore ? UI_COPY.loading : loadMoreLabel
@@ -65,7 +65,7 @@ import {
 } from '@aicabinet/shared-uni/format';
 import type { RevenueSplit } from '@aicabinet/shared-types';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
-import { splitSettleMeta } from '@/utils/list-meta-display';
+import { splitFailureReasonLabel, splitSettleMeta } from '@/utils/list-meta-display';
 
 /** M-P2-6：分页尺寸；与订单列表同量级，禁止一次拉 100。 */
 const PAGE_SIZE = 20;

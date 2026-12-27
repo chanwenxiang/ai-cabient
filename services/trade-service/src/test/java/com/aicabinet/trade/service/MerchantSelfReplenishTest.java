@@ -7,6 +7,7 @@ import com.aicabinet.trade.domain.DeviceInfo;
 import com.aicabinet.trade.domain.ReplenishmentRoute;
 import com.aicabinet.trade.domain.ReplenishmentTask;
 import com.aicabinet.trade.domain.Warehouse;
+import com.aicabinet.trade.domain.WarehouseOutboundLine;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.ReplenishmentRouteMapper;
 import com.aicabinet.trade.mapper.ReplenishmentTaskMapper;
@@ -458,6 +459,98 @@ class MerchantSelfReplenishTest {
 
         assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
         verify(taskRepository, never()).save(any());
+    }
+
+    /** 同柜不同操作人复用同键 ⇒ 409，不得回放他人任务吞掉本次意图。 */
+    @Test
+    void selfInitiate_rejectsReplayByOtherOperator() {
+        when(deviceRepository.findById("CAB-001"))
+                .thenReturn(Optional.of(deviceWithHomeWarehouse("WH-001")));
+        ReplenishmentTask other = new ReplenishmentTask();
+        other.setTaskId(66L);
+        other.setDeviceId("CAB-001");
+        other.setStatus("PENDING");
+        other.setNotes("self-initiated by user 7");
+        other.setAssigneeUserId(9L);
+        when(taskRepository.findByClientRequestNo("req-other-user")).thenReturn(Optional.of(other));
+
+        org.springframework.web.server.ResponseStatusException ex =
+                assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.selfInitiateTask(9L, bodyWithRequestNo("req-other-user")));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(taskRepository, never()).save(any());
+        verify(replenishmentService, never()).getTaskDto(anyLong());
+    }
+
+    private WarehouseOutboundLine outboundLine(String skuId, int quantity) {
+        WarehouseOutboundLine line = new WarehouseOutboundLine();
+        line.setSkuId(skuId);
+        line.setQuantity(quantity);
+        return line;
+    }
+
+    /** 同键同柜同人但改量重提 ⇒ 409，不得回放旧任务静默吞掉改量。 */
+    @Test
+    void selfInitiate_rejectsReplayWithChangedLines() {
+        when(deviceRepository.findById("CAB-001"))
+                .thenReturn(Optional.of(deviceWithHomeWarehouse("WH-001")));
+        ReplenishmentTask original = new ReplenishmentTask();
+        original.setTaskId(66L);
+        original.setDeviceId("CAB-001");
+        original.setStatus("PENDING");
+        original.setNotes("self-initiated by user 9");
+        original.setOutboundId(501L);
+        when(taskRepository.findByClientRequestNo("req-changed")).thenReturn(Optional.of(original));
+        when(warehouseService.outboundLinesForDevice(501L, "CAB-001"))
+                .thenReturn(List.of(outboundLine("4709", 5)));
+
+        org.springframework.web.server.ResponseStatusException ex =
+                assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.selfInitiateTask(9L, bodyWithRequestNo("req-changed")));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(taskRepository, never()).save(any());
+    }
+
+    /** 同键同柜同人同明细（出库按批次拆行、聚合量一致）⇒ 正常回放原任务。 */
+    @Test
+    void selfInitiate_replaysWhenOutboundSplitByBatch() {
+        when(deviceRepository.findById("CAB-001"))
+                .thenReturn(Optional.of(deviceWithHomeWarehouse("WH-001")));
+        ReplenishmentTask original = new ReplenishmentTask();
+        original.setTaskId(66L);
+        original.setDeviceId("CAB-001");
+        original.setStatus("PENDING");
+        original.setNotes("self-initiated by user 9");
+        original.setOutboundId(501L);
+        when(taskRepository.findByClientRequestNo("req-split")).thenReturn(Optional.of(original));
+        when(warehouseService.outboundLinesForDevice(501L, "CAB-001"))
+                .thenReturn(List.of(outboundLine("4709", 6), outboundLine("4709", 4)));
+        when(replenishmentService.getTaskDto(66L)).thenReturn(
+                new ReplenishmentTaskDto(66L, null, "CAB-001", 9L, "PENDING",
+                        null, null, null, null, null, null, 501L, null));
+
+        ReplenishmentTaskDto result = service.selfInitiateTask(9L, bodyWithRequestNo("req-split"));
+
+        assertEquals(66L, result.taskId());
+        verify(taskRepository, never()).save(any());
+    }
+
+    /** 跨柜同键并发越过按键查询、撞 V401 唯一索引 ⇒ 409 明确拒绝而非 500。 */
+    @Test
+    void selfInitiate_duplicateKeyRaceReturnsConflict() {
+        stubHappyPath();
+        when(taskRepository.findByClientRequestNo("req-race")).thenReturn(Optional.empty());
+        when(taskRepository.save(any(ReplenishmentTask.class)))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException(
+                        "uk_replenishment_task_client_request_no"));
+
+        org.springframework.web.server.ResponseStatusException ex =
+                assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.selfInitiateTask(9L, bodyWithRequestNo("req-race")));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
     }
 
     /** 键超长 ⇒ 400（列宽 64，防 DB 截断破坏唯一性语义）。 */

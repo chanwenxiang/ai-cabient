@@ -6,6 +6,7 @@ import type { createLoadSeq } from '@/composables/createLoadSeq';
 import type { ReplenishmentDeviceRef } from '@/composables/replenishment/useReplenishmentTaskActions';
 import type { AdminDynamicRow } from '@/types/admin-dynamic-row';
 import type { PageResult } from '@aicabinet/shared-types';
+import { maskPhoneDisplay } from '@/utils/phone-mask';
 
 export type ReplenishmentAssigneeOption = {
   userId: number;
@@ -49,13 +50,18 @@ export function useReplenishmentRoutePlanning(deps: UseReplenishmentRoutePlannin
   });
 
   function localDate() {
-    const now = new Date();
-    return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    // 计划日期按业务时区 Asia/Shanghai，不随运营电脑时区漂移（与路线名同口径）
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
   }
 
   function assigneeOptionLabel(op: ReplenishmentAssigneeOption) {
     const name = (op.name || '').trim() || '未命名';
-    const phone = (op.phoneNumber || '').trim();
+    const phone = maskPhoneDisplay(op.phoneNumber);
     return phone ? `${name}（${phone}）` : `${name}（${op.userId}）`;
   }
 
@@ -91,6 +97,9 @@ export function useReplenishmentRoutePlanning(deps: UseReplenishmentRoutePlannin
       if (!deps.loadSeq.isCurrent(seq, 'loadAssignees')) return;
       assigneeOptions.value = items;
       ensureAssigneeOption(deps.currentUserId(), deps.currentUserName());
+      if (Number(data.total) > (data.items || []).length) {
+        ElMessage.warning('负责人名单超过100人，下拉仅显示前100人，未显示者请联系管理员');
+      }
     } catch {
       if (!deps.loadSeq.isCurrent(seq, 'loadAssignees')) return;
       ensureAssigneeOption(deps.currentUserId(), deps.currentUserName());
@@ -160,6 +169,7 @@ export function useReplenishmentRoutePlanning(deps: UseReplenishmentRoutePlannin
   }
 
   async function createPlan() {
+    if (planSaving.value) return;
     if (!planForm.routeName.trim()) return ElMessage.warning('请填写路线名称');
     if (!planForm.assigneeUserId) return ElMessage.warning('请选择负责人');
     if (!planForm.deviceIds.length) return ElMessage.warning('请至少选择一台设备');
@@ -172,13 +182,22 @@ export function useReplenishmentRoutePlanning(deps: UseReplenishmentRoutePlannin
       });
       planDialog.value = false;
       await deps.onRouteCreated();
-      const outbounds =
-        (
-          await api
-            .request<{ items: AdminDynamicRow[] }>(AdminEndpoints.warehouseOutboundsAll, 'GET')
-            .catch(() => ({ items: [] as AdminDynamicRow[] }))
-        ).items || [];
-      const linked = (outbounds || []).filter((o) => o.routeId === created?.routeId);
+      let outbounds: AdminDynamicRow[] | null = null;
+      try {
+        outbounds =
+          (await api.request<{ items: AdminDynamicRow[] }>(AdminEndpoints.warehouseOutboundsAll, 'GET'))
+            .items || [];
+      } catch {
+        outbounds = null;
+      }
+      if (outbounds == null) {
+        ElMessage.warning({
+          message: '路线已创建，但出库单状态查询失败，请到仓库页核对是否已生成出库单',
+          duration: 5000
+        });
+        return;
+      }
+      const linked = outbounds.filter((o) => String(o.routeId) === String(created?.routeId));
       if (linked.length) {
         ElMessage.success({
           message: `路线已创建，出库单 ${linked[0].outboundId} 待拣货、领货（仓库页）`,

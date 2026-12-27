@@ -96,6 +96,12 @@ function getConsumerRawToken() {
   return uni.getStorageSync(TOKEN_KEY) || '';
 }
 
+/** 当前登录用户 id（登录/续期时 applyTokenSession 落 storage）；未登录/旧会话无记录返回 ''。 */
+export function getConsumerUserId(): string {
+  const raw = uni.getStorageSync(USER_KEY);
+  return raw == null ? '' : String(raw);
+}
+
 export function getConsumerToken() {
   const token = uni.getStorageSync(TOKEN_KEY) || '';
   if (!token) return '';

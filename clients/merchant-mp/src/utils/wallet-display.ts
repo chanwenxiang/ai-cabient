@@ -59,6 +59,64 @@ export function walletLedgerRemark(remark?: string | null, title?: string): stri
   return stripped;
 }
 
+/** 提现终态失败/撤回：钱未到账，列表不得再显「到账 ¥X」。 */
+export function isWithdrawNoArrivalStatus(status?: string | null): boolean {
+  return ['FAILED', 'REJECTED', 'CANCELLED'].includes(
+    String(status || '')
+      .trim()
+      .toUpperCase()
+  );
+}
+
+function normalizedWithdrawStatus(status?: string | null): string {
+  return String(status || '')
+    .trim()
+    .toUpperCase();
+}
+
+/** 已知在途状态：钱还没到账，只能显「预计到账」。未知状态不在此列（显「到账 —」）。 */
+export function isWithdrawInFlightStatus(status?: string | null): boolean {
+  return ['PENDING_REVIEW', 'APPROVED', 'PAYING'].includes(normalizedWithdrawStatus(status));
+}
+
+function validNetCents(
+  amountCents?: number | string | null,
+  feeCents?: number | string | null
+): number | null {
+  if (amountCents == null || feeCents == null) return null;
+  if (String(amountCents).trim() === '' || String(feeCents).trim() === '') return null;
+  const amount = Number(amountCents);
+  const fee = Number(feeCents);
+  if (!Number.isFinite(amount) || !Number.isFinite(fee)) return null;
+  // 金额/手续费为负、或手续费大于金额都是数据异常：显「—」待核对，禁止钳成 ¥0.00 冒充到账
+  if (amount < 0 || fee < 0 || fee > amount) return null;
+  return amount - fee;
+}
+
+/**
+ * 提现实际到账金额（分）：仅 PAID 才算已到账。
+ * 待审核/已批准/打款中/未知状态、失败单、手续费或金额未知/异常，一律 null，
+ * 禁止把在途或未知状态显成「到账 ¥X」（2026-12-27 P1 残留）。
+ */
+export function withdrawNetCents(
+  status?: string | null,
+  amountCents?: number | string | null,
+  feeCents?: number | string | null
+): number | null {
+  if (normalizedWithdrawStatus(status) !== 'PAID') return null;
+  return validNetCents(amountCents, feeCents);
+}
+
+/** 提现预计到账金额（分）：仅已知在途状态；PAID/失败/未知一律 null。 */
+export function withdrawExpectedNetCents(
+  status?: string | null,
+  amountCents?: number | string | null,
+  feeCents?: number | string | null
+): number | null {
+  if (!isWithdrawInFlightStatus(status)) return null;
+  return validNetCents(amountCents, feeCents);
+}
+
 /** 批次2 提现撤回可见性：仅商户钱包待审核单（线长提现无撤回端点）。 */
 export function canWithdrawMerchantWithdraw(role: string, status?: string | null): boolean {
   return (

@@ -39,15 +39,14 @@
              不说明就是静默截断——商户会把「最近 200 条」当成全部费用。 -->
         <!-- 2026-12-09 复审 #29：两个 tab 都以「后端 total > 已返回条数」判定截断，文案带总数 -->
         <text v-if="truncated" class="meta"
-          >共 {{ totalCount }} 条，仅显示最近
-          {{ FEE_LIMIT }} 条（按时间倒序）；更早记录请在运营后台导出</text
+          >共 {{ totalCount }} 条，仅显示最近 {{ rows.length }} 条（按时间倒序）；更早记录请在运营后台导出</text
         >
         <!-- 费用明细 -->
         <template v-if="tab === 'fee'">
           <view v-for="row in fees" :key="'fee-' + row.ledgerId" class="card item">
             <view class="head">
               <text class="tag" :class="row.status === 'SETTLED' ? 'done' : 'pending'">{{
-                row.status === 'SETTLED' ? '已结清' : '待结清'
+                feeStatusLabel(row.status)
               }}</text>
               <text class="time">{{ row.feeDate || '' }}</text>
             </view>
@@ -87,7 +86,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app';
+import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { fmtMoney, formatDateTimeShort } from '@aicabinet/shared-uni/format';
 import { adjustmentMeta, feeSettledLabel } from '@/utils/list-meta-display';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
@@ -112,9 +111,6 @@ const feeFilters = [
   { value: 'PENDING', label: '待结清' },
   { value: 'SETTLED', label: '已结清' }
 ];
-
-/** 与后端 MerchantFinanceService.listFeeLedgers 的 `.last("limit 200")` 同源口径 */
-const FEE_LIMIT = 200;
 
 const tab = ref<'fee' | 'adjust'>('fee');
 const feeStatus = ref('');
@@ -142,10 +138,19 @@ const signedMoney = (cents?: number | null) => {
   const v = Number(cents);
   return `${v >= 0 ? '+' : ''}${fmtMoney(v)}`;
 };
+// lane B：未知状态/类型不得冒充「待结清/待审批」，英文码不得直接露出。
+const feeStatusLabel = (status?: string) =>
+  status === 'SETTLED' ? '已结清' : status === 'PENDING' ? '待结清' : '未知状态';
 const feeTypeLabel = (type?: string) =>
-  type === 'REN' ? '租金' : type === 'DATA' ? '流量费' : type || '费用';
+  type === 'REN' ? '租金' : type === 'DATA' ? '流量费' : '费用';
 const adjStatusLabel = (status?: string) =>
-  status === 'APPROVED' ? '已通过' : status === 'REJECTED' ? '已驳回' : '待审批';
+  status === 'APPROVED'
+    ? '已通过'
+    : status === 'REJECTED'
+      ? '已驳回'
+      : status === 'PENDING'
+        ? '待审批'
+        : '未知状态';
 const adjStatusClass = (status?: string) =>
   status === 'APPROVED' ? 'done' : status === 'REJECTED' ? 'rejected' : 'pending';
 
@@ -223,8 +228,14 @@ async function load() {
   }
 }
 
+let shownOnce = false;
 onLoad((query) => {
   if (query?.tab === 'adjust') tab.value = 'adjust';
+  void load();
+});
+onShow(() => {
+  // 首次 onShow 与 onLoad 同拍不重复拉；从其它页返回时刷新状态
+  if (!shownOnce) { shownOnce = true; return; }
   void load();
 });
 onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));

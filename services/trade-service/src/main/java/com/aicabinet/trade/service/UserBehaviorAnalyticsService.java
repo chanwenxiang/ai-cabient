@@ -2,6 +2,8 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.UserBehaviorRowDto;
 import com.aicabinet.common.dto.UserBehaviorSummaryDto;
+import com.aicabinet.common.util.PhoneMask;
+import com.aicabinet.common.util.SensitiveMask;
 import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
@@ -78,10 +80,11 @@ public class UserBehaviorAnalyticsService {
                 .map(e -> row(e.getKey(), e.getValue()))
                 .toList();
 
-        double avgOrder = windowMetrics.orders() > 0
-                ? (double) windowMetrics.revenue() / windowMetrics.orders() : 0.0;
-        double repeatRate7 = windowMetrics.active7() > 0
-                ? (double) windowMetrics.repeat7() / windowMetrics.active7() : 0.0;
+        // 无样本（窗口 0 单 / 近 7 天 0 活跃）⇒ null 未统计，禁止假 ¥0 / 假 0.0%
+        Double avgOrder = windowMetrics.orders() > 0
+                ? (double) windowMetrics.revenue() / windowMetrics.orders() : null;
+        Double repeatRate7 = windowMetrics.active7() > 0
+                ? (double) windowMetrics.repeat7() / windowMetrics.active7() : null;
 
         return new UserBehaviorSummaryDto(
                 windowMetrics.active7(),
@@ -184,8 +187,10 @@ public class UserBehaviorAnalyticsService {
 
     private UserBehaviorRowDto row(Long userId, UserAgg u) {
         UserInfo info = userInfoRepository.findById(userId).orElse(null);
-        String phone = info != null ? info.getPhoneNumber() : null;
-        String name = info != null ? info.getName() : null;
+        // 出口脱敏（勿只靠前端遮）：本 DTO 同时喂页面两表与前端 CSV 导出，沉睡名单上限 1000 人，
+        // 明文下发等于有查看权即可批量导出手机号/姓名。召回走 userId 系统侧发券，不需要明文。
+        String phone = info != null ? PhoneMask.mask(info.getPhoneNumber()) : null;
+        String name = info != null ? SensitiveMask.name(info.getName()) : null;
         return new UserBehaviorRowDto(
                 userId,
                 phone,
@@ -197,10 +202,22 @@ public class UserBehaviorAnalyticsService {
         );
     }
 
+    /**
+     * 与累计聚合 {@code aggregatePaidOrdersByUser} 同一白名单（审计 §14#105）：
+     * 原 {@code status <> 'PENDING'} 补集把 CANCELLED/FAILED 与未来新状态算作
+     * 已支付，导致窗口活跃/营收与累计消费两套口径同页不一致。
+     */
+    private static final java.util.Set<String> PAID_STATUSES =
+            java.util.Set.of("PAID", "COMPLETED", "PARTIAL_REFUNDED", "REFUNDED");
+
+    static boolean isPaidStatus(String status) {
+        return status != null && PAID_STATUSES.contains(status.trim().toUpperCase());
+    }
+
     private static List<CabinetOrder> paid(List<CabinetOrder> orders) {
         List<CabinetOrder> out = new ArrayList<>();
         for (CabinetOrder o : orders) {
-            if (o.getUserId() != null && !"PENDING".equals(o.getStatus())) {
+            if (o.getUserId() != null && isPaidStatus(o.getStatus())) {
                 out.add(o);
             }
         }

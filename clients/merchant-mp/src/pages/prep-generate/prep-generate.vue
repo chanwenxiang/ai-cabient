@@ -10,6 +10,12 @@
         aria-label="按柜机名称或编码筛选柜机"
       />
 
+      <text class="basis-hint"
+        >建议补充量口径：有动销按近7日有销量日日均×7天目标覆盖（扣库存与已领未上柜、受容量钳制），无动销按容量缺口；建议为0不等于已补满</text
+      >
+      <text v-if="orgScopeUnknown" class="err"
+        >组织范围未能确认（柜机列表拉取失败），已禁止生成备货单以免串组织，请下拉刷新重试</text
+      >
       <view v-if="loading" class="empty-inline">{{ loadingLabel('预览') }}</view>
       <view v-else-if="!groups.length" class="card">
         <empty-state title="暂无可备货柜机" hint="名下柜机里没有已上架商品" />
@@ -61,8 +67,8 @@
           <view class="line-copy">
             <text class="sku-name">{{ item.skuName }}</text>
             <text class="sku-suggest"
-              >建议 {{ prepQtyText(item.suggestQty, item.packQty, item.unit)
-              }}<text v-if="item.suggestQty === 0"> · 已满</text></text
+              >建议补充 {{ prepQtyText(item.suggestQty, item.packQty, item.unit)
+              }}<text v-if="item.suggestQty === 0"> · 暂无需补</text></text
             >
             <text class="sku-stock"
               >当前库存 {{ item.currentQty }}{{ item.unit }} · 容量
@@ -82,7 +88,7 @@
 
       <app-button
         v-if="visibleGroups.length"
-        :disabled="submitting || !submittableCount || !canRequest"
+        :disabled="submitting || !submittableCount || !canRequest || orgScopeUnknown"
         :loading="submitting"
         :label="submitLabel"
         @click="submit"
@@ -136,7 +142,7 @@ interface PrepGroupView {
     unit: string;
     /** 确认量（支）——提交 body 的 qty 取它；默认=建议量，可下调 */
     qty: number;
-    /** 建议量（支）= 上限 − 实际 − 已领未上柜，同时也是上调上限 */
+    /** 建议补充量（最小单位）：动销覆盖口径见页头提示，受容量缺口钳制 */
     suggestQty: number;
     /** 件装数：把「支」换算成「X 件 + Y 支」展示（CB-061） */
     packQty: number;
@@ -151,6 +157,8 @@ const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const permUnknown = ref(false);
 const loading = ref(false);
 const submitting = ref(false);
+/** 已选组织但设备表拉取失败/为空：范围不可知 ⇒ fail-closed 禁生成（原 fail-open 展示全部组织柜机） */
+const orgScopeUnknown = ref(false);
 const groups = ref<PrepGroupView[]>([]);
 const keyword = ref('');
 const canRequest = computed(() => hasPerm(me.value, 'merchant:replenishment:request'));
@@ -243,26 +251,49 @@ function groupLineCount(group: PrepGroupView): number {
   return group.items.filter((item) => item.qty > 0).length;
 }
 
+let previewSeq = 0;
+
 async function loadPreview() {
+  const seq = ++previewSeq;
   loading.value = true;
   try {
     // 手动生成要看柜内全量在架商品（建议量 0 也列），备货单页才只列缺货行
     const rows = await merchantApi.replenishmentPrepPreview(true);
+    if (seq !== previewSeq) return;
     // 2026-12-15 审查 P2：与备货单页同口径按所选组织收窄（原先本页看全树、柜机/订单只看该组织）
+    // 已选组织时设备表失败/为空 = 范围不可知：fail-closed（明示+禁生成），
+    // 原 fail-open 会展示并可生成全部组织柜机，串组织建单。
+    const org = getOrgFilter();
     let scope: Set<string> | null = null;
-    try {
-      scope = orgDeviceScope(getOrgFilter(), (await merchantApi.devices()) || []);
-    } catch {
-      scope = null; // 设备表拉不到时 fail-open，不把整页静默清空
+    let scopeUnknown = false;
+    if (org) {
+      try {
+        const devices = (await merchantApi.devices()) || [];
+        if (seq !== previewSeq) return;
+        if (!devices.length) scopeUnknown = true;
+        else scope = orgDeviceScope(org, devices);
+      } catch {
+        if (seq !== previewSeq) return;
+        scopeUnknown = true;
+      }
     }
-    groups.value = toView(
+    orgScopeUnknown.value = scopeUnknown;
+    // 刷新保留勾选：代际守卫丢弃迟到响应，勾选按 deviceId 回填（原刷新全量重置勾选）
+    const prevChecked = new Map(groups.value.map((g) => [g.deviceId, g.checked]));
+    const next = toView(
       keepRowsInOrg(rows || [], scope, (g) => (g.deviceId ? String(g.deviceId) : undefined))
     );
+    for (const g of next) {
+      if (prevChecked.has(g.deviceId)) g.checked = prevChecked.get(g.deviceId) as boolean;
+    }
+    groups.value = next;
   } catch (e) {
+    if (seq !== previewSeq) return;
     groups.value = [];
+    orgScopeUnknown.value = false;
     showLongError(e, '预览加载失败');
   } finally {
-    loading.value = false;
+    if (seq === previewSeq) loading.value = false;
   }
 }
 
@@ -299,6 +330,10 @@ function toggleGroup(group: PrepGroupView) {
  */
 async function submit() {
   if (submitting.value) return;
+  if (orgScopeUnknown.value) {
+    showError('组织范围未能确认，已禁止生成，请下拉刷新重试');
+    return;
+  }
   const targets = visibleGroups.value.filter((g) => g.checked && groupLineCount(g) > 0);
   if (!targets.length) {
     showError('请至少勾选一台柜机，且确认量不能全为 0');

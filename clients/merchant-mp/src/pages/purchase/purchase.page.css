@@ -337,3 +337,17 @@ textarea,
 .total-row--order .total-amount {
   font-size: var(--font-size-lg);
 }
+
+/* 2026-12-27 采购单 sweep：搜索/筛选/审批进度 */
+.search-input {
+  margin-bottom: var(--gap-sm);
+}
+.list-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.req-meta--approval {
+  color: var(--warning);
+  font-weight: 600;
+}

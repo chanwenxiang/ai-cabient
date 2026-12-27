@@ -95,4 +95,29 @@ class AuthInterceptorTest {
 
         assertTrue(interceptor.preHandle(request, response, new Object()));
     }
+
+    @Test
+    void corsPreFlight_unauthenticated_passesToFrameworkHandler() throws Exception {
+        // 预检不带凭据：此前 401 使跨域调用在预检阶段失败
+        MockHttpServletRequest request = new MockHttpServletRequest("OPTIONS", "/api/v2/ops/devices");
+        request.setRequestURI("/api/v2/ops/devices");
+        request.addHeader("Origin", "https://cabinet.easygovm.com");
+        request.addHeader("Access-Control-Request-Method", "GET");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertTrue(interceptor.preHandle(request, response, new Object()));
+    }
+
+    @Test
+    void plainOptions_unauthenticated_still401() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("OPTIONS", "/api/v2/ops/devices");
+        request.setRequestURI("/api/v2/ops/devices");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        when(sessionCookieService.resolveTokenForPath(eq(request), eq("/api/v2/ops/devices")))
+                .thenReturn(null);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> interceptor.preHandle(request, response, new Object()));
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatusCode());
+    }
 }

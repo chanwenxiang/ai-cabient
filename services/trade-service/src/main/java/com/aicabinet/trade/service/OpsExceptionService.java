@@ -213,6 +213,11 @@ public class OpsExceptionService {
         if (!enabled) {
             return;
         }
+        OpsAlertDispatcher.ChannelStatus channelStatus = alertDispatcher.channelStatus();
+        if (channelStatus != null && !channelStatus.anyConfigured()) {
+            // 无可用渠道不标记 lastAlertedAt：配好后低级卡仍可进摘要、高级卡靠 SLA 催办补发
+            return;
+        }
         OpsExceptionSeverity severity = OpsExceptionSeverity.normalize(item.getSeverity());
         boolean immediate = severity.rank() >= OpsExceptionSeverity.HIGH.rank();
         if (!immediate) {
@@ -273,16 +278,26 @@ public class OpsExceptionService {
     @Transactional(readOnly = true)
     public PageResult<OpsExceptionDto> list(Long operatorId, String status, String severity,
                                             boolean overdueOnly, Boolean archived, int page, int size) {
+        return self.list(operatorId, status, severity, null, overdueOnly, false, archived,
+                page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<OpsExceptionDto> list(Long operatorId, String status, String severity,
+                                            String type, boolean overdueOnly,
+                                            boolean unresolvedOnly, Boolean archived,
+                                            int page, int size) {
         requireExceptionRead(operatorId);
         var pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100));
         String statusFilter = status == null || status.isBlank() ? null : status.trim().toUpperCase();
         String severityFilter = severity == null || severity.isBlank() ? null : severity.trim().toUpperCase();
+        String typeFilter = type == null || type.isBlank() ? null : type.trim().toUpperCase();
         Set<String> scopedDevices = merchantScopeService.allowedDeviceIds(operatorId);
         if (scopedDevices != null && scopedDevices.isEmpty()) {
             return new PageResult<>(List.of(), pageable.getPageNumber(), pageable.getPageSize(), 0);
         }
-        var result = repository.findFiltered(statusFilter, severityFilter, overdueOnly, archived,
-                scopedDevices, pageable);
+        var result = repository.findFiltered(statusFilter, severityFilter, typeFilter,
+                overdueOnly, unresolvedOnly, archived, scopedDevices, pageable);
         return new PageResult<>(toListDtos(result.getContent()),
                 result.getNumber(), result.getSize(), result.getTotalElements());
     }
@@ -327,7 +342,7 @@ public class OpsExceptionService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "异常已被他人认领（处理人=" + item.getAssigneeUserId() + "），请走转派");
             }
-            item.setAssigneeUserId(operatorId); item.setStatus(PROCESSING); 
+            item.setAssigneeUserId(operatorId); item.setStatus(PROCESSING);
             support.auditService().appendLog(operatorId, "OPS_EXCEPTION_CLAIM", OPS_EXCEPTION, exceptionId, item.getExceptionType());
             return toDto(item);
         });

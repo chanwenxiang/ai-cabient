@@ -5,7 +5,10 @@ import {
   mergeTodoItems,
   sortTodoItems,
   summarizeTodoItems,
-  todoBadgeCount
+  todoBadgeAfterLoad,
+  todoBadgeCount,
+  todoExceptionsTruncationText,
+  todoPartialFailureText
 } from './todo-list';
 import type {
   TodoKpiKey,
@@ -576,5 +579,27 @@ describe('sortTodoItems 默认排序：逾期 > 截止 > 优先级', () => {
       'due-later',
       'no-due-high'
     ]);
+  });
+});
+
+describe('部分失败/截断/角标（不静默少报）', () => {
+  it('逐源点名失败来源', () => {
+    expect(todoPartialFailureText(['异常待办', '临期提醒', '异常待办'])).toContain(
+      '异常待办、临期提醒'
+    );
+    expect(todoPartialFailureText([])).toBe('');
+  });
+
+  it('部分失败时角标不下降，全成功时以新计数为准', () => {
+    expect(todoBadgeAfterLoad({ previousBadge: 12, computedBadge: 5, partialFailure: true })).toBe(12);
+    expect(todoBadgeAfterLoad({ previousBadge: 12, computedBadge: 15, partialFailure: true })).toBe(15);
+    expect(todoBadgeAfterLoad({ previousBadge: 12, computedBadge: 5, partialFailure: false })).toBe(5);
+  });
+
+  it('100 条截断明示，未截断不提示', () => {
+    expect(todoExceptionsTruncationText(137, 100)).toContain('共 137 条');
+    expect(todoExceptionsTruncationText(137, 100)).toContain('前 100 条');
+    expect(todoExceptionsTruncationText(100, 100)).toBe('');
+    expect(todoExceptionsTruncationText(0, 0)).toBe('');
   });
 });

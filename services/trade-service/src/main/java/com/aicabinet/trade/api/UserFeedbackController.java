@@ -36,9 +36,16 @@ public class UserFeedbackController {
     public ApiResponse<PageResult<DisplayEnrichedDtos.FeedbackEnriched>> list(
             HttpServletRequest request,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String feedbackType,
+            @RequestParam(required = false) String createdFrom,
+            @RequestParam(required = false) String createdTo,
+            @RequestParam(defaultValue = "false") boolean overdueOnly,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(display().enrichFeedbacks(feedbackService.listPage(operatorId(request), status, page, size)));
+        return ApiResponse.ok(display().enrichFeedbacks(feedbackService.listPage(
+                operatorId(request), status, keyword, feedbackType, createdFrom, createdTo,
+                overdueOnly, page, size)));
     }
 
     @RequiresPermissions("ops:feedback:reply")

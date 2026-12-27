@@ -126,7 +126,9 @@ async function loadMore() {
       );
       if (seq !== loadMoreSeq) return;
       const rows = toRestockRows(res);
-      restockRows.value = restockRows.value.concat(rows);
+      // 翻页去重：台账在翻页间新增会让页边界重叠，同 lineId 只留一份
+      const seen = new Set(restockRows.value.map((r) => r.lineId));
+      restockRows.value = restockRows.value.concat(rows.filter((r) => !seen.has(r.lineId)));
       restockTotal.value = Number(res.total ?? restockTotal.value);
       restockPage.value += 1;
       restockHasMore.value = restockRows.value.length < restockTotal.value;
@@ -138,7 +140,8 @@ async function loadMore() {
       );
       if (seq !== loadMoreSeq) return;
       const rows = toStocktakeRows(res);
-      stocktakeRows.value = stocktakeRows.value.concat(rows);
+      const seen = new Set(stocktakeRows.value.map((r) => r.eventId));
+      stocktakeRows.value = stocktakeRows.value.concat(rows.filter((r) => !seen.has(r.eventId)));
       stocktakeTotal.value = Number(res.total ?? stocktakeTotal.value);
       stocktakePage.value += 1;
       stocktakeHasMore.value = stocktakeRows.value.length < stocktakeTotal.value;
@@ -156,8 +159,8 @@ function toRestockRows(res: OpenApiPageResultTallyRecordRowDto): RestockRow[] {
     lineId: Number(r.lineId ?? 0),
     taskId: Number(r.taskId ?? 0),
     lineType: String(r.lineType || ''),
-    skuName: String(r.skuName || ''),
-    quantity: r.quantity == null ? null : Number(r.quantity),
+    skuName: String(r.skuName || '').trim() || '未知商品',
+    quantity: r.quantity == null || !Number.isFinite(Number(r.quantity)) ? null : Number(r.quantity),
     slotId: r.slotId == null ? null : String(r.slotId),
     operatorName: r.operatorName == null ? null : String(r.operatorName),
     taskStatus: String(r.taskStatus || ''),
@@ -270,7 +273,7 @@ function goBack() {
               </text>
               <text class="record-title">{{ r.skuName }}</text>
               <text class="record-qty" :class="isPullOff(r.lineType) ? 'off' : 'on'">
-                {{ isPullOff(r.lineType) ? '-' : '+' }}{{ r.quantity ?? 0 }}
+                {{ r.quantity == null ? '—' : `${isPullOff(r.lineType) ? '-' : '+'}${r.quantity}` }}
               </text>
             </view>
             <text class="meta">
@@ -296,7 +299,7 @@ function goBack() {
           <view v-for="e in stocktakeRows" :key="e.eventId" class="card record-card">
             <view class="record-head">
               <text class="record-tag st">盘点</text>
-              <text class="record-title">{{ e.title }}</text>
+              <text class="record-title">{{ e.title?.trim() || '未知商品' }}</text>
             </view>
             <text v-if="e.detail" class="meta">{{ e.detail }}</text>
             <text v-if="recordTime('stocktake', e.createdAt)" class="meta">

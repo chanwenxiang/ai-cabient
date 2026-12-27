@@ -49,12 +49,18 @@ class OpsTwoFactorConcurrencyTest {
 
     @Test
     void enroll_whenLockBusy_rejectsWithConflict() {
+        UserInfo user = new UserInfo();
+        user.setUserId(OPERATOR_ID);
+        user.setPhoneNumber("13900000001");
+        user.setPasswordHash("HASH");
+        when(userInfoRepository.findById(OPERATOR_ID)).thenReturn(java.util.Optional.of(user));
+        when(passwordEncoder.matches("pw", "HASH")).thenReturn(true);
         when(distributedLockService.tryLock(
                 OpsTwoFactorService.opsTwoFactorLockKey(OPERATOR_ID), 60L, 5L))
                 .thenReturn(false);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.enroll(OPERATOR_ID));
+                () -> service.enroll(OPERATOR_ID, "pw"));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
     }
@@ -67,6 +73,8 @@ class OpsTwoFactorConcurrencyTest {
         // §04#13 后 step-up 在锁外先跑：本用例测的是「锁释放」，密码 stub 放行，
         // 让异常发生在 doConfirm 的 findByIdForUpdate 空用户（404）上
         UserInfo user = new UserInfo();
+        user.setUserId(OPERATOR_ID);
+        user.setPhoneNumber("13900000001");
         user.setPasswordHash("HASH");
         when(userInfoRepository.findById(OPERATOR_ID)).thenReturn(java.util.Optional.of(user));
         when(passwordEncoder.matches(org.mockito.ArgumentMatchers.any(),

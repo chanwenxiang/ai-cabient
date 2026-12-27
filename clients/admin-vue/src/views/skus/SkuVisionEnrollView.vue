@@ -25,8 +25,16 @@
 
     <VisionFlowSteps :active="1" />
 
-    <el-steps class="jy-steps" direction="vertical" :active="5" space="72px">
-      <el-step v-for="step in steps" :key="step.title" :title="step.title" :status="step.status">
+    <el-alert
+      type="info"
+      :closable="false"
+      show-icon
+      title="以下为流程说明，不代表某个商品或柜机已完成对应步骤"
+      description="具体进度请按条码在「将邑商品」查状态、或到设备详情核对；上方数字面板为全站汇总。"
+      style="margin-top: var(--space-3)"
+    />
+    <el-steps class="jy-steps" direction="vertical" :active="0" space="72px">
+      <el-step v-for="step in steps" :key="step.title" :title="step.title" status="wait">
         <template #description>
           <div class="jy-step-body">
             <div class="jy-step-desc">{{ step.desc }}</div>
@@ -35,7 +43,7 @@
             </ul>
             <div v-if="step.action" class="jy-step-action">
               <el-button
-                v-if="step.action.path"
+                v-if="step.action.path && canAccessPath(step.action.path)"
                 size="small"
                 :type="step.action.primary ? 'primary' : 'default'"
                 @click="goPath(step.action.path)"
@@ -77,8 +85,7 @@ interface StepView {
   title: string;
   desc: string;
   points: string[];
-  status: 'finish' | 'process' | 'wait';
-  action?: { label: string; path?: string; hint?: string; primary?: boolean };
+  action?:  { label: string; path?: string; hint?: string; primary?: boolean };
 }
 
 const steps: StepView[] = [
@@ -90,7 +97,6 @@ const steps: StepView[] = [
       '已有生效挂接的 SKU 需先在「当前挂接」解挂，才能重新建档或换绑',
       '主图可选不传：留空由将邑按条码自动带出标准库资料；后台上传的商品图仅展示，不参与识别'
     ],
-    status: 'finish',
     action: { label: '去商品管理', path: '/skus', primary: true }
   },
   {
@@ -102,7 +108,6 @@ const steps: StepView[] = [
       '手机图审核中：等待将邑审图；审核通过、可补货后进入第③步',
       '「将邑商品」页可建档、批量刷新状态、看驳回原因；建档只建将邑商品，不会建立平台商品 挂接'
     ],
-    status: 'process',
     action: { label: '去将邑商品', path: '/jiangyi-products', primary: true }
   },
   {
@@ -113,7 +118,6 @@ const steps: StepView[] = [
       '一次提交 = 该层最终库存，未列出的商品会被下架；清单只放行已就绪（可补货）商品',
       '需柜机在线；提交后看参数下发进度，显示就绪（ready=true）即完成'
     ],
-    status: 'process',
     action: { label: '去设备详情', path: '/devices', primary: true }
   },
   {
@@ -124,7 +128,6 @@ const steps: StepView[] = [
       '仅已上架商品可发起；同一台柜同时只能有一个采集会话',
       '审核通过后识别参数自动更新，不影响已就绪商品的识别售卖'
     ],
-    status: 'process',
     action: { label: '去设备详情', path: '/devices' }
   },
   {
@@ -134,8 +137,7 @@ const steps: StepView[] = [
       '识别由将邑端侧按商品特征完成，结算按挂接的 SKU 计价',
       '若未命中会转争议处理，先核对商品挂接与状态是否为就绪',
       '改库存或售价后不会自动重推，需重新提交一次「同步上架到将邑」'
-    ],
-    status: 'wait'
+    ]
   }
 ];
 </script>

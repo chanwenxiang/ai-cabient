@@ -446,7 +446,15 @@ import { seedMerchantMeDisplayCache, useMerchantMe } from '@/composables/useMerc
 import { getOrgFilter } from '@/utils/org-filter';
 import { keepRowsInOrg, orgDeviceScope } from '@/utils/org-scope';
 import { matchDeviceKeyword } from '@/utils/prep-filter';
-import { sortByGeneratedAt, sortByGeneratedTime, taskTimeMs } from '@/utils/prep-order';
+import {
+  batchLockTargets,
+  prepOrderStatusLabel,
+  prepTaskStatusLabel,
+  prunePickedPrepIds,
+  sortByGeneratedAt,
+  sortByGeneratedTime,
+  taskTimeMs
+} from '@/utils/prep-order';
 import { formatDateTimeShort } from '@aicabinet/shared-uni/format';
 import { prepPackText, prepQtyText } from '@/utils/prep-pack';
 import {
@@ -667,28 +675,63 @@ onShow(async () => {
 
 onPullDownRefresh(() => loadAll().finally(() => uni.stopPullDownRefresh()));
 
+/** 多路加载上下文：序号 + 组织快照。迟到响应不得覆盖新一轮，组织切换不串 scope。 */
+interface PrepLoadCtx {
+  seq: number;
+  scope: Set<string> | null;
+}
+let prepLoadSeq = 0;
+function isCurrentLoad(ctx: PrepLoadCtx) {
+  return ctx.seq === prepLoadSeq;
+}
+
 async function loadAll() {
+  const seq = ++prepLoadSeq;
   // 2026-12-15 审查 P2：本页原先不受「切换组织」约束，与柜机/订单/待办口径分叉
   // （切到某组织后那些页只剩该组织的柜，这里却仍列全树）。先取设备表算 scope，再并行取数。
-  await loadOrgScope();
+  // 组织过滤在入口快照：加载中途切组织不改变本轮口径，下一轮 onShow 再按新组织拉。
+  const orgFilter = getOrgFilter();
+  const scope = await loadOrgScope(seq, orgFilter);
+  if (seq !== prepLoadSeq) return;
+  const ctx: PrepLoadCtx = { seq, scope };
   await Promise.all([
-    loadPreview(),
-    loadGenerated(),
-    loadSkuImages(),
-    loadRecentTasks(),
-    loadPrepOrders()
+    loadPreview(ctx),
+    loadGenerated(ctx),
+    loadSkuImages(ctx),
+    loadRecentTasks(ctx),
+    loadPrepOrders(ctx)
   ]);
+}
+
+/** 非 loadAll 的局部刷新（锁定/撤销/生成后）：同一序号+当前组织快照，五路不互相作废。 */
+async function refreshPrepData(
+  parts: Array<'orders' | 'preview' | 'generated' | 'recent' | 'images'>
+) {
+  const ctx: PrepLoadCtx = { seq: ++prepLoadSeq, scope: orgScope.value };
+  const jobs: Promise<void>[] = [];
+  if (parts.includes('orders')) jobs.push(loadPrepOrders(ctx));
+  if (parts.includes('preview')) jobs.push(loadPreview(ctx));
+  if (parts.includes('generated')) jobs.push(loadGenerated(ctx));
+  if (parts.includes('recent')) jobs.push(loadRecentTasks(ctx));
+  if (parts.includes('images')) jobs.push(loadSkuImages(ctx));
+  await Promise.all(jobs);
 }
 
 /** 所选组织下的柜机集合；null=不收窄（未选组织，或设备表拉取失败时 fail-open）。 */
 const orgScope = ref<Set<string> | null>(null);
-async function loadOrgScope() {
+async function loadOrgScope(
+  seq: number,
+  orgFilter: ReturnType<typeof getOrgFilter>
+): Promise<Set<string> | null> {
   try {
     const deviceRows = (await merchantApi.devices()) || [];
-    orgScope.value = orgDeviceScope(getOrgFilter(), deviceRows);
+    const scope = orgDeviceScope(orgFilter, deviceRows);
+    if (seq === prepLoadSeq) orgScope.value = scope;
+    return scope;
   } catch {
     // 设备表拉不到时宁可多显示，也不要把备货单整页静默清空（与待办页同口径）
-    orgScope.value = null;
+    if (seq === prepLoadSeq) orgScope.value = null;
+    return null;
   }
 }
 
@@ -699,7 +742,7 @@ async function loadOrgScope() {
  * 撤销/已备货的历史单堆积会把较早的 DRAFT/LOCKED 挤出窗口（页面上看起来单据丢了）。
  * 四次并行小查询各自封顶 200，互不挤占。</p>
  */
-async function loadPrepOrders() {
+async function loadPrepOrders(ctx: PrepLoadCtx) {
   try {
     const [draft, locked, cancelled, completed] = await Promise.all([
       merchantApi.prepOrders('DRAFT'),
@@ -707,40 +750,30 @@ async function loadPrepOrders() {
       merchantApi.prepOrders('CANCELLED'),
       merchantApi.prepOrders('COMPLETED')
     ]);
+    if (!isCurrentLoad(ctx)) return;
     prepOrders.value = keepRowsInOrg(
       [...(draft?.items || []), ...(locked?.items || [])],
-      orgScope.value,
+      ctx.scope,
       (o) => o.deviceId
     );
-    cancelledOrders.value = keepRowsInOrg(
-      cancelled?.items || [],
-      orgScope.value,
-      (o) => o.deviceId
-    );
-    completedOrders.value = keepRowsInOrg(
-      completed?.items || [],
-      orgScope.value,
-      (o) => o.deviceId
-    );
+    cancelledOrders.value = keepRowsInOrg(cancelled?.items || [], ctx.scope, (o) => o.deviceId);
+    completedOrders.value = keepRowsInOrg(completed?.items || [], ctx.scope, (o) => o.deviceId);
     prepOrdersTruncated.value = Boolean(
       draft?.truncated || locked?.truncated || cancelled?.truncated || completed?.truncated
     );
+    // 加载后按当前 DRAFT 裁剪勾选：已锁定/撤销/切组织消失的旧勾选不得带进批量锁定
+    pickedPrepIds.value = prunePickedPrepIds(pickedPrepIds.value, prepOrders.value);
   } catch (e) {
+    if (!isCurrentLoad(ctx)) return;
     // 🔴 2026-12-15 审查修复：失败不能静默置空——否则「加载失败」与「没有备货单」在
     // 「已生成」页签上长得一模一样（备货单锁定后会产生出库，商户会以为单据丢了）。
     prepOrders.value = [];
     cancelledOrders.value = [];
     completedOrders.value = [];
     prepOrdersTruncated.value = false;
+    pickedPrepIds.value = [];
     showLongError(e, '备货单列表加载失败');
   }
-}
-
-function prepOrderStatusLabel(status?: string) {
-  if (status === 'COMPLETED') return '已备货';
-  if (status === 'LOCKED') return '已锁定';
-  if (status === 'CANCELLED') return '已撤销';
-  return '待锁定';
 }
 
 /** 汇总入口：有未撤销的备货单才出现（撤销干净了就没有可汇总的） */
@@ -769,7 +802,7 @@ function isPrepPicked(order: OpenApiMerchantPrepOrderDto) {
 }
 function togglePickPrep(order: OpenApiMerchantPrepOrderDto) {
   const id = Number(order.prepOrderId);
-  if (!id) return;
+  if (!id || order.status !== 'DRAFT' || batchLocking.value) return;
   pickedPrepIds.value = isPrepPicked(order)
     ? pickedPrepIds.value.filter((x) => x !== id)
     : [...pickedPrepIds.value, id];
@@ -780,14 +813,33 @@ function togglePickAllDrafts() {
     : draftPrepOrders.value.map((o) => Number(o.prepOrderId));
 }
 function batchLockPicked() {
-  const ids = [...pickedPrepIds.value];
-  if (!ids.length || batchLocking.value) return;
+  if (batchLocking.value) return;
+  // 入口先以最新列表校验并裁剪旧勾选，确认框列柜机名让商户核对锁的是哪几台
+  const { targets, staleIds } = batchLockTargets(pickedPrepIds.value, prepOrders.value);
+  pickedPrepIds.value = targets.map((o) => Number(o.prepOrderId));
+  if (staleIds.length) showError(`${staleIds.length} 张已选备货单已失效，已取消勾选`);
+  if (!targets.length) return;
+  const ids = targets.map((o) => Number(o.prepOrderId));
+  const names = targets.map((o) => o.deviceName || o.deviceId || String(o.prepOrderId));
+  const nameText =
+    names.length > 10 ? `${names.slice(0, 10).join('、')} 等 ${names.length} 台柜` : names.join('、');
+  batchLocking.value = true; // 同步占门闩覆盖确认框，防连点开多个弹窗
   uni.showModal({
     title: '批量锁定备货单',
-    content: `锁定 ${ids.length} 张备货单并生成补货任务？锁定后数量不能再改。`,
+    content: `锁定 ${ids.length} 张备货单（${nameText}）并生成补货任务？锁定后数量不能再改。`,
     success: async (res) => {
-      if (!res.confirm) return;
-      batchLocking.value = true;
+      if (!res.confirm) {
+        batchLocking.value = false;
+        return;
+      }
+      // 提交前再以最新列表复验：确认期间被他人锁定/撤销的单不得再提交，须重新确认
+      const recheck = batchLockTargets(ids, prepOrders.value);
+      if (recheck.staleIds.length || recheck.targets.length !== ids.length) {
+        pickedPrepIds.value = recheck.targets.map((o) => Number(o.prepOrderId));
+        batchLocking.value = false;
+        showError('部分备货单状态已变化，已取消失效勾选，请重新确认后再锁定');
+        return;
+      }
       try {
         const results = await merchantApi.batchLockPrepOrders(ids);
         const ok = results.filter((r) => r.ok).length;
@@ -802,12 +854,15 @@ function batchLockPicked() {
             '批量锁定部分失败'
           );
         pickedPrepIds.value = failed.map((r) => r.id);
-        await Promise.all([loadPrepOrders(), loadPreview(), loadGenerated()]);
+        await refreshPrepData(['orders', 'preview', 'generated']);
       } catch (e) {
         showLongError(e, '批量锁定失败');
       } finally {
         batchLocking.value = false;
       }
+    },
+    fail: () => {
+      batchLocking.value = false;
     }
   });
 }
@@ -825,7 +880,7 @@ function cancelPrepOrder(order: OpenApiMerchantPrepOrderDto) {
       try {
         await merchantApi.cancelPrepOrder(order.prepOrderId || '');
         showSuccess('已撤销');
-        await Promise.all([loadPrepOrders(), loadPreview()]);
+        await refreshPrepData(['orders', 'preview']);
       } catch (e) {
         showLongError(e, '撤销失败');
       }
@@ -834,17 +889,19 @@ function cancelPrepOrder(order: OpenApiMerchantPrepOrderDto) {
 }
 
 /** 最近备货记录：任务列表接口含已完成/已取消（最多取 6 条，按生成时间倒序） */
-async function loadRecentTasks() {
+async function loadRecentTasks(ctx: PrepLoadCtx) {
   try {
     const rows = (await merchantApi.replenishmentTasks()) || [];
+    if (!isCurrentLoad(ctx)) return;
     const ts = (t: OpenApiReplenishmentTaskDto) => {
       const ms = new Date(t.createdAt || t.completedAt || 0).getTime();
       return Number.isFinite(ms) ? ms : 0;
     };
-    recentTasks.value = keepRowsInOrg(rows, orgScope.value, (t) => t.deviceId)
+    recentTasks.value = keepRowsInOrg(rows, ctx.scope, (t) => t.deviceId)
       .sort((a, b) => ts(b) - ts(a))
       .slice(0, 6);
   } catch (e) {
+    if (!isCurrentLoad(ctx)) return;
     // 🔴 2026-12-15 审查修复：同上，失败必须可见，不能与「暂无备货记录」空态同形。
     recentTasks.value = [];
     showLongError(e, '最近补货记录加载失败');
@@ -852,10 +909,7 @@ async function loadRecentTasks() {
 }
 
 function taskStatusLabel(status?: string) {
-  if (status === 'COMPLETED') return '已完成';
-  if (status === 'CANCELLED') return '已取消';
-  if (status === 'IN_PROGRESS') return '进行中';
-  return '待开始';
+  return prepTaskStatusLabel(status);
 }
 
 /**
@@ -864,9 +918,10 @@ function taskStatusLabel(status?: string) {
  * 图只是增强：失败静默，行内回落到名称首字。
  */
 const skuImageMap = ref<Record<string, string>>({});
-async function loadSkuImages() {
+async function loadSkuImages(ctx: PrepLoadCtx) {
   try {
     const rows = (await merchantApi.pricing()) || [];
+    if (!isCurrentLoad(ctx)) return;
     const map: Record<string, string> = {};
     for (const s of rows) {
       const id = String(s?.skuId || '');
@@ -881,35 +936,34 @@ function imgOf(dtoImage: string | undefined, skuId?: string) {
   return dtoImage || (skuId ? skuImageMap.value[skuId] : '') || '';
 }
 
-async function loadPreview() {
+async function loadPreview(ctx: PrepLoadCtx) {
   try {
     // 取全量（includeZero=true）再在页内分流：列表只留缺口行，柜级合计要把已满 SKU 也算进去
     const rows = await merchantApi.replenishmentPrepPreview(true);
+    if (!isCurrentLoad(ctx)) return;
     pendingGroups.value = toView(
-      keepRowsInOrg(rows || [], orgScope.value, (g) =>
-        g.deviceId ? String(g.deviceId) : undefined
-      )
+      keepRowsInOrg(rows || [], ctx.scope, (g) => (g.deviceId ? String(g.deviceId) : undefined))
     );
   } catch (e) {
+    if (!isCurrentLoad(ctx)) return;
     pendingGroups.value = [];
     showLongError(e, '备货单加载失败');
   } finally {
-    previewLoading.value = false;
+    if (isCurrentLoad(ctx)) previewLoading.value = false;
   }
 }
 
-async function loadGenerated() {
+async function loadGenerated(ctx: PrepLoadCtx) {
   try {
-    generatedGroups.value = keepRowsInOrg(
-      (await merchantApi.replenishmentPrepList()) || [],
-      orgScope.value,
-      (g) => g.deviceId
-    );
+    const rows = (await merchantApi.replenishmentPrepList()) || [];
+    if (!isCurrentLoad(ctx)) return;
+    generatedGroups.value = keepRowsInOrg(rows, ctx.scope, (g) => g.deviceId);
   } catch (e) {
+    if (!isCurrentLoad(ctx)) return;
     generatedGroups.value = [];
     showLongError(e, '备货单加载失败');
   } finally {
-    generatedLoading.value = false;
+    if (isCurrentLoad(ctx)) generatedLoading.value = false;
   }
 }
 
@@ -1056,7 +1110,7 @@ async function submit() {
   if (okDevices.length && !failures.length) {
     showSuccess(`已生成 ${okDevices.length} 台柜的备货单`);
     tab.value = 'generated';
-    await Promise.all([loadPrepOrders(), loadPreview()]);
+    await refreshPrepData(['orders', 'preview']);
     return;
   }
   if (okDevices.length) {
@@ -1064,7 +1118,7 @@ async function submit() {
       `已生成：${okDevices.join('、')}。失败：${failures.join('；')}`,
       '部分柜机生成失败'
     );
-    await Promise.all([loadPrepOrders(), loadPreview()]);
+    await refreshPrepData(['orders', 'preview']);
     return;
   }
   showLongError(failures.join('；') || '生成失败，请稍后重试', '生成失败');

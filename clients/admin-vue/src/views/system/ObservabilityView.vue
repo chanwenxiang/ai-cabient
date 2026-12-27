@@ -5,7 +5,7 @@
         <h2>
           日志中心
           <HelpTip
-            content="全栈容器日志与链路追踪（Grafana · Loki / Tempo）。日志按主题拆成 6 个页签（含 ERROR 计数与运营概览），切上面即可；看板与「DevOps 中心」共用同一个 Grafana 实例，这里只是把它嵌到系统模块里直达。"
+            content="服务日志与链路追踪。日志按主题拆成 6 个页签（含错误计数与运营概览），切换上方页签即可；与「DevOps 中心」共用同一个看板，这里直达日志。请从本页入口进入；若看板区显示后台首页而非看板，说明当前环境看板入口未配置或路由未生效，请联系运维，不要在框内重复登录。"
             aria-label="日志中心说明"
           />
         </h2>
@@ -31,7 +31,7 @@
       v-else-if="!loading && !grafanaOnline"
       class="obs-alert"
       :image-size="64"
-      description="Grafana 未启动，无法嵌入看板。Grafana 随全栈启动（.\docker-up.ps1）；要看日志还需 Loki/promtail/tempo 在跑：infra\observability.ps1 on"
+      description="Grafana 未启动或未配置，无法嵌入看板（仅内网部署时远程不可达）。请联系运维确认看板与日志服务及入口配置。"
     />
 
     <el-card class="obs-panel" shadow="never">
@@ -46,49 +46,40 @@
         </div>
       </template>
       <div ref="frameWrap" class="obs-frame-wrap">
-        <template v-if="grafanaOnline">
-          <iframe
-            v-for="b in boards"
-            v-show="activeBoard === b.key"
-            :key="b.key"
-            :src="b.kioskUrl"
-            :title="b.title"
-            class="obs-frame"
-            scrolling="no"
-            referrerpolicy="no-referrer"
-            @load="fitFrames"
-          />
-        </template>
-        <el-empty v-else-if="loadFailed" description="运维看板信息加载失败" />
-        <el-empty v-else description="Grafana 未启动，无法嵌入看板" />
+        <!-- 只挂当前页签一个 iframe：6 个同时加载会并发打看板且互相抢会话/高度测量 -->
+        <iframe
+          v-if="grafanaOnline"
+          :key="activeBoard"
+          :src="activeBoardMeta.kioskUrl"
+          :title="activeBoardMeta.title"
+          class="obs-frame"
+          scrolling="no"
+          referrerpolicy="no-referrer"
+          @load="fitFrames"
+        />
+        <el-empty v-else-if="loadFailed" description="运维看板信息加载失败，请点上方刷新重试" />
+        <el-empty
+          v-else
+          description="Grafana 未启动或未配置（仅内网部署时远程不可达），无法嵌入看板"
+        />
       </div>
     </el-card>
 
     <el-card class="obs-tips" shadow="never">
       <template #header>
         <div class="obs-panel-head">
-          <span>看日志的其它入口</span>
-          <span class="hint">完整用法与 6 个必知限制见 docs/OBSERVABILITY_USAGE.md</span>
+          <span>排查提示</span>
         </div>
       </template>
       <ul class="obs-tip-list">
+        <li><b>故障先看「错误与告警」</b>，再用「全栈日志流」按服务与关键词缩小范围。</li>
+        <li><b>单次请求</b>：把日志中的追踪编号粘到「一次调用追踪」，按时间串起整条链路。</li>
         <li>
-          <b>终端跟日志</b>：<code>docker logs -f ai-cabinet-trade-service-1 --tail 100</code>
-        </li>
-        <li>
-          <b>Grafana Explore</b>：在 Grafana 里直接写 LogQL，例如
-          <code>{service=&quot;trade-service&quot;} |= &quot;412&quot;</code>
-        </li>
-        <li>
-          <b>Loki API</b>：<code
-            >curl --noproxy "*" -G http://127.0.0.1:13100/loki/api/v1/query_range --data-urlencode
-            'query={service="trade-service"}'</code
-          >
+          <b>看板打不开</b>：若显示未配置/仅内网或跳回后台首页，说明当前环境入口未生效，请联系运维确认，不要反复刷新或在框内重复登录。
         </li>
       </ul>
       <p class="hint obs-warn">
-        两个最容易踩的：promtail 只保留最近 10 分钟（停机超 10 分钟期间的日志永久丢失）； 日志里有
-        traceId ≠ 该链路已上报 Tempo（采样概率默认 0.1）。
+        注意：日志保留时长以运维配置为准，服务停机期间的日志可能缺失；日志里有追踪编号不代表该链路已完整上报。
       </p>
     </el-card>
   </div>
@@ -141,7 +132,14 @@ const grafanaOnline = computed(() => grafanaTool.value?.online ?? false);
 const grafanaPath = computed(() => {
   const raw = grafanaTool.value?.url || '';
   try {
-    return new URL(raw).pathname.replace(/\/$/, '') || '/devops/grafana';
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    const pageIsLocal = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+    const toolIsLocal =
+      host === 'localhost' || host === '::1' || host.startsWith('127.') || host.endsWith('.local');
+    // 远程访问时不采信本机/内网工具地址的路径，统一走同源嵌入入口；入口未生效时页面已有明确提示。
+    if (toolIsLocal && !pageIsLocal) return '/devops/grafana';
+    return parsed.pathname.replace(/\/$/, '') || '/devops/grafana';
   } catch {
     return '/devops/grafana';
   }
@@ -168,7 +166,7 @@ const boards = computed<Board[]>(() => {
       'errors',
       'ai-cabinet-logs-errors',
       '错误与告警',
-      '只看 error / warn / exception / fail 的行 —— 排查故障先看这页'
+      '只看错误、警告与异常行 —— 排查故障先看这页'
     ),
     page(
       'rate',
@@ -179,20 +177,20 @@ const boards = computed<Board[]>(() => {
     page(
       'errorcount',
       'ai-cabinet-logs-errorcount',
-      'ERROR 计数',
-      '5 分钟内 ERROR 行数（⚠️ 日志计数，不是业务失败率）'
+      '错误计数',
+      '5 分钟内错误日志行数（注意：这是日志计数，不是业务失败率）'
     ),
     page(
       'trace',
       'ai-cabinet-logs-trace',
       '一次调用追踪',
-      '粘一个 traceId，把这次调用的日志按时间串起来'
+      '粘贴追踪编号，把这次调用的日志按时间串起来'
     ),
     page(
       'overview',
       'ai-cabinet-overview',
       '运营概览',
-      'Prometheus 指标：开门成功率、设备在线、对账 MISMATCH、MQTT 链路等'
+      '指标概览：开门成功率、设备在线、对账不一致、设备消息链路等'
     )
   ];
 });

@@ -14,7 +14,7 @@
     "dev:merchant-h5": "pnpm --filter @aicabinet/merchant-mp dev:h5",
     "build:merchant-mp": "pnpm --filter @aicabinet/merchant-mp build:mp-weixin",
     "build:packages": "pnpm -r --filter @aicabinet/shared-types --filter @aicabinet/shared-dict --filter @aicabinet/shared-rbac --filter @aicabinet/shared-api build",
-    "check:shared": "pnpm build:packages && pnpm --filter @aicabinet/shared-rbac test && pnpm check:nav-perms",
+    "check:shared": "pnpm build:packages && pnpm --filter @aicabinet/shared-rbac test && pnpm --filter @aicabinet/shared-dict test && pnpm check:nav-perms",
     "test:mp": "pnpm --filter @aicabinet/consumer-mp run test:mp && pnpm --filter @aicabinet/merchant-mp run test:mp",
     "ui:screenshot": "node scripts/ui-screenshot-runner.mjs",
     "check:nav-perms": "node scripts/check-nav-perms.mjs",

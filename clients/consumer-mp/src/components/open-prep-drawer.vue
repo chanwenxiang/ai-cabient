@@ -186,7 +186,7 @@ import {
   resolveClientPreauthCents,
   type EntryChannel
 } from '@/utils/account';
-import { runAlipayRecharge, runWeChatRecharge } from '@/utils/recharge';
+import { runAlipayRecharge, runMockRecharge, runWeChatRecharge } from '@/utils/recharge';
 import { insufficientBalanceHint, isRechargeAvailable } from '@/utils/recharge-availability';
 import { buildRechargeUrl, rechargeShortfallCents } from '@/utils/open-funnel';
 import { secureRandomToken } from '@/utils/secure-id';
@@ -474,8 +474,14 @@ async function onSignPayScore() {
       return;
     }
     account.value = await consumerApi.account();
-    showSuccess('支付分已开通');
-    if (payReady.value) emit('done', entryChannel.value || 'WECHAT');
+    // lane B：签约接口返回不等于已生效——刷新后账户未开通时不得报「已开通」。
+    if (account.value?.payscoreEnabled) {
+      showSuccess('支付分已开通');
+      if (payReady.value) emit('done', entryChannel.value || 'WECHAT');
+    } else {
+      err.value = '开通申请已提交，生效后即可开门；若长时间未生效请稍后重试';
+      void waitPayScoreSettled();
+    }
   } catch (e) {
     err.value = e instanceof Error ? e.message : '开通失败';
   } finally {
@@ -504,8 +510,13 @@ async function onSignAlipay() {
       return;
     }
     account.value = await consumerApi.account();
-    showSuccess('支付宝免密已开通');
-    if (payReady.value) emit('done', entryChannel.value || 'ALIPAY');
+    // lane B：同支付分，刷新后未开通不得报「已开通」。
+    if (account.value?.alipayAgreementEnabled) {
+      showSuccess('支付宝免密已开通');
+      if (payReady.value) emit('done', entryChannel.value || 'ALIPAY');
+    } else {
+      err.value = '开通申请已提交，生效后即可开门；若长时间未生效请稍后重试';
+    }
   } catch (e) {
     err.value = e instanceof Error ? e.message : '开通失败';
   } finally {
@@ -564,8 +575,7 @@ async function onMockRecharge() {
   err.value = '';
   try {
     const key = `prep-recharge-${Date.now()}-${secureRandomToken(6)}`;
-    const order = await consumerApi.createMockRecharge(quickRechargeCents.value, key);
-    await consumerApi.confirmMockRecharge(order.orderId);
+    await runMockRecharge(quickRechargeCents.value, key);
     account.value = await consumerApi.account();
     showSuccess('余额已到账');
   } catch (error) {

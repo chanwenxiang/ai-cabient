@@ -63,20 +63,64 @@ public class JiangyiOrderVideoService {
      *
      * <p>AU-040：将邑转发链的 {@code deviceId} 取自上报设备自身 token，而 {@code orderNo}
      * 就是我方 sessionId（免映射枢纽约定）——不比对归属时，任一已激活设备拿他人 orderNo
-     * 上报即可整行覆盖受害者录像（复核证据被偷换/抹除）。会话查不到时不拒：无从证明冲突，
-     * 且不存在受害者行被覆盖，拒了反而把「上报先到、会话后落」变成录像丢失。</p>
+     * 上报即可整行覆盖受害者录像（复核证据被偷换/抹除）。会话查不到（补货/无会话）时
+     * 改以存量台账行归属为准：已有行属他柜即拒，首报无存量才放行（保「上报先到」不丢，
+     * 且后续他柜无法再覆盖）。设备标识缺失/unknown 一律拒，不再绕过归属校验。</p>
+     *
+     * <p>片号缺失（补货固件不带 serialNum）不默认 1 互相覆盖：按内容去重——同柜同地址
+     * 已有行视为重报直接吸收；新内容分配 max(serial)+1 新片。</p>
      */
     public boolean upsertReport(String orderNo, String deviceId, Integer serialNum,
                                 Integer videoQuantity, List<String> videoUrls) {
-        ShoppingSession session = orderNo == null ? null
-                : shoppingSessionMapper.findById(orderNo.trim()).orElse(null);
-        if (session != null && deviceId != null && !deviceId.isBlank()
-                && !deviceId.equals(session.getDeviceId())) {
+        String normalizedOrderNo = orderNo == null ? "" : orderNo.trim();
+        String normalizedDeviceId = deviceId == null ? "" : deviceId.trim();
+        if (normalizedOrderNo.isEmpty() || normalizedDeviceId.isEmpty()
+                || "unknown".equalsIgnoreCase(normalizedDeviceId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "录像上报缺少订单号或设备标识，已拒绝落库");
+        }
+        if (serialNum != null && serialNum < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "录像片号须 ≥1");
+        }
+        if (videoQuantity != null && videoQuantity < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "录像总片数须 ≥1");
+        }
+        ShoppingSession session = shoppingSessionMapper.findById(normalizedOrderNo).orElse(null);
+        if (session != null && !normalizedDeviceId.equals(session.getDeviceId())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     ApiMessages.DEVICE_MISMATCH + "：录像上报设备与会话归属不一致，已拒绝覆盖");
         }
+        List<JiangyiOrderVideo> existingRows = jiangyiOrderVideoMapper.findByOrderNo(normalizedOrderNo);
+        if (existingRows == null) {
+            existingRows = List.of();
+        }
+        for (JiangyiOrderVideo row : existingRows) {
+            if (row != null && row.getDeviceId() != null && !row.getDeviceId().isBlank()
+                    && !normalizedDeviceId.equals(row.getDeviceId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        ApiMessages.DEVICE_MISMATCH + "：该订单录像已归属其他柜机，已拒绝覆盖");
+            }
+        }
+        List<String> safeUrls = videoUrls == null ? List.of()
+                : videoUrls.stream().map(u -> u == null ? "" : u.trim()).toList();
+        Integer effectiveSerial = serialNum;
+        if (effectiveSerial == null) {
+            String joined = String.join(",", safeUrls);
+            boolean duplicate = existingRows.stream()
+                    .anyMatch(row -> row != null && joined.equals(
+                            row.getVideoUrls() == null ? "" : row.getVideoUrls().trim()));
+            if (duplicate && !joined.isBlank()) {
+                return false;
+            }
+            effectiveSerial = existingRows.stream()
+                    .map(JiangyiOrderVideo::getSerialNum)
+                    .filter(java.util.Objects::nonNull)
+                    .max(Integer::compareTo)
+                    .orElse(0) + 1;
+        }
         return jiangyiOrderVideoMapper.upsertReport(
-                orderNo, deviceId, serialNum, videoQuantity, videoUrls, Instant.now());
+                normalizedOrderNo, normalizedDeviceId, effectiveSerial, videoQuantity,
+                safeUrls, Instant.now());
     }
 
     /**

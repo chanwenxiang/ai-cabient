@@ -17,7 +17,18 @@
         <text class="section-desc"
           >仅用于柜机离线、停售等设备异常提醒（微信订阅消息）；日报与提现结果走服务号，与此无关。</text
         >
-        <view v-if="isMpWeixin && subscribeReady" class="actions bind-actions">
+        <view v-if="isMpWeixin && wxBound === null" class="actions bind-actions">
+          <view class="bind-action">
+            <app-button
+              variant="outline"
+              block
+              :loading="statusLoading"
+              label="重试"
+              @click="loadNotifyStatus"
+            />
+          </view>
+        </view>
+        <view v-else-if="isMpWeixin && subscribeReady" class="actions bind-actions">
           <view class="bind-action">
             <app-button
               variant="soft"
@@ -44,10 +55,15 @@
 
       <!-- 服务号卡：改前是「左侧文案 + 右侧竖排按钮」的左右结构，长文案被按钮挤成参差换行；
            改为与上面同构的「标题行 + 全文说明 + 标签 + 底部双按钮」。 -->
-      <view v-if="isMpWeixin && officialConfigured" class="card official-card">
+      <view
+        v-if="isMpWeixin && (officialConfigured || officialLoadFailed)"
+        class="card official-card"
+      >
         <view class="row">
           <text class="field-label">服务号通知</text>
-          <text class="status-val">{{ officialBound ? '已绑定' : '未绑定' }}</text>
+          <text class="status-val">{{
+            officialBound === null ? '状态未知' : officialBound ? '已绑定' : '未绑定'
+          }}</text>
         </view>
         <text class="section-desc"
           >经营日报（含低库存/临期汇总）、提现成功与失败、争议结果发送到服务号，点击可回小程序。</text
@@ -56,7 +72,18 @@
           <text>经营日报</text>
           <text>提现结果</text>
         </view>
-        <view class="actions bind-actions">
+        <view v-if="officialBound === null" class="actions bind-actions">
+          <view class="bind-action">
+            <app-button
+              variant="outline"
+              block
+              :loading="statusLoading"
+              label="重试"
+              @click="loadNotifyStatus"
+            />
+          </view>
+        </view>
+        <view v-else class="actions bind-actions">
           <view class="bind-action">
             <app-button
               variant="soft"
@@ -94,8 +121,18 @@
             <text>{{ t.label }}</text>
           </view>
         </view>
+        <text v-if="!prefsLoaded" class="hint">提醒偏好尚未加载成功，保存已禁用，请先重试加载</text>
         <view class="actions">
           <app-button
+            v-if="!prefsLoaded"
+            variant="outline"
+            block
+            :loading="statusLoading"
+            label="重试加载偏好"
+            @click="loadNotifyStatus"
+          />
+          <app-button
+            v-else
             variant="primary"
             block
             :loading="notifyBusy"
@@ -132,12 +169,17 @@ import { loadMerchantFlags, merchantSubscribeTemplateId } from '@/utils/merchant
 const { me, refresh: refreshMe } = useMerchantMe();
 const notifyBusy = ref(false);
 const officialConfigured = ref(false);
-const officialBound = ref(false);
+/** null = 状态未知（未加载/接口失败），不得伪装「未绑定」引导重复绑定。 */
+const officialBound = ref<boolean | null>(null);
+const officialLoadFailed = ref(false);
 const officialBusy = ref(false);
-const wxBound = ref(false);
+const wxBound = ref<boolean | null>(null);
+const statusLoading = ref(false);
 const enabledTypes = ref<string[]>([]);
 // MA-R3-2：后端订阅是全量替换，偏好未成功加载时禁止提交（否则 [] = 关停全部告警）
 const prefsLoaded = ref(false);
+/** 未保存的开关编辑：onShow 重拉不得覆盖（去服务号绑定页回来编辑丢失）。 */
+const prefsDirty = ref(false);
 const alertTypeOptions = MERCHANT_ALERT_TYPES;
 const runtimeSubscribeTmplId = ref('');
 const subscribeReady = computed(() => hasSubscribeTemplates(subscribeTmplIds()));
@@ -146,7 +188,9 @@ let isMpWeixin = false;
 // #ifdef MP-WEIXIN
 isMpWeixin = true;
 // #endif
-const bindLabel = computed(() => (wxBound.value ? '已绑定' : '未绑定'));
+const bindLabel = computed(() =>
+  wxBound.value === null ? '状态未知' : wxBound.value ? '已绑定' : '未绑定'
+);
 
 function subscribeTmplIds(): string[] {
   const id = (runtimeSubscribeTmplId.value || '').trim();
@@ -158,6 +202,7 @@ function onToggleType(type: string, on: boolean) {
   if (on) set.add(type);
   else set.delete(type);
   enabledTypes.value = [...set];
+  prefsDirty.value = true;
 }
 
 function switchEnabled(e: unknown) {
@@ -166,6 +211,11 @@ function switchEnabled(e: unknown) {
 }
 
 async function onBindWx() {
+  if (notifyBusy.value) return;
+  if (wxBound.value === null) {
+    showError('绑定状态未知，请重试确认后再操作');
+    return;
+  }
   if (!isMpWeixin) {
     showError('请在微信小程序中开启提醒');
     return;
@@ -237,6 +287,10 @@ async function onUnbindOfficial() {
 }
 
 async function onOfficialBind() {
+  if (officialBound.value === null) {
+    showError('绑定状态未知，请重试确认后再操作');
+    return;
+  }
   if (!isMpWeixin || officialBusy.value) return;
   officialBusy.value = true;
   try {
@@ -259,10 +313,11 @@ async function onOfficialBind() {
 }
 
 async function onSaveSubscribe() {
+  if (notifyBusy.value) return;
   // MA-R3-2：后端是全量替换（既有偏好统一关闭，再按本次勾选重建）。偏好未成功加载时提交 []
   // 会静默关停商户全部告警订阅 ⇒ 未加载成功一律不提交。
   if (!prefsLoaded.value) {
-    showError('提醒偏好尚未加载成功，请退出本页重新进入后再保存');
+    showError('提醒偏好尚未加载成功，请先点重试加载偏好');
     return;
   }
   notifyBusy.value = true;
@@ -273,6 +328,8 @@ async function onSaveSubscribe() {
     }
     const prefs = await merchantApi.notifySubscribe(enabledTypes.value);
     enabledTypes.value = [...(prefs.enabledAlertTypes || [])];
+    prefsDirty.value = false;
+    prefsLoaded.value = true;
     if (!isMpWeixin) {
       showSuccess('偏好已保存（推送请在微信小程序开启）');
     } else if (subscribe?.status === 'ok') {
@@ -304,25 +361,40 @@ onShow(async () => {
   }
   await loadMerchantFlags({ refresh: true });
   runtimeSubscribeTmplId.value = merchantSubscribeTemplateId();
-  // MA-R3-2：两接口分别落地——任一失败不连累另一个（原先 Promise.all 一失败就整块丢弃，
-  // 偏好停在 []，此时点「保存」会把 [] 当「关闭全部提醒」提交）。
-  const [prefsRes, officialRes] = await Promise.allSettled([
-    merchantApi.notifyPrefs(),
-    merchantApi.notifyOfficialAccountStatus()
-  ]);
-  if (prefsRes.status === 'fulfilled') {
-    wxBound.value = !!prefsRes.value.wxBound;
-    enabledTypes.value = [...(prefsRes.value.enabledAlertTypes || [])];
-    prefsLoaded.value = true;
-  } else {
-    prefsLoaded.value = false;
-    showError('提醒偏好加载失败，请退出本页重新进入后再保存');
-  }
-  if (officialRes.status === 'fulfilled') {
-    officialConfigured.value = !!officialRes.value?.configured;
-    officialBound.value = !!officialRes.value?.bound;
-  }
+  await loadNotifyStatus();
 });
+
+async function loadNotifyStatus() {
+  if (statusLoading.value) return;
+  statusLoading.value = true;
+  try {
+    // MA-R3-2：两接口分别落地——任一失败不连累另一个（原先 Promise.all 一失败就整块丢弃，
+    // 偏好停在 []，此时点「保存」会把 [] 当「关闭全部提醒」提交）。
+    const [prefsRes, officialRes] = await Promise.allSettled([
+      merchantApi.notifyPrefs(),
+      merchantApi.notifyOfficialAccountStatus()
+    ]);
+    if (prefsRes.status === 'fulfilled') {
+      wxBound.value = !!prefsRes.value.wxBound;
+      if (!prefsDirty.value) enabledTypes.value = [...(prefsRes.value.enabledAlertTypes || [])];
+      prefsLoaded.value = true;
+    } else {
+      // 失败保持未知态（null），不回落「未绑定」；已确认过的值也不被一次抖动抹掉。
+      if (!prefsLoaded.value) wxBound.value = null;
+      prefsLoaded.value = false;
+      showError('提醒偏好加载失败，绑定状态未知，请重试');
+    }
+    if (officialRes.status === 'fulfilled') {
+      officialConfigured.value = !!officialRes.value?.configured;
+      officialBound.value = !!officialRes.value?.bound;
+      officialLoadFailed.value = false;
+    } else if (officialBound.value === null) {
+      officialLoadFailed.value = true;
+    }
+  } finally {
+    statusLoading.value = false;
+  }
+}
 </script>
 
 <style scoped src="./notify.page.css"></style>

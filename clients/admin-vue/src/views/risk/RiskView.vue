@@ -12,7 +12,7 @@
           <el-button v-if="canBlacklist && tab === 'blacklist'" type="primary" @click="openAdd">
             加入黑名单
           </el-button>
-          <!-- 后端全量导出保留页头；部分选中时的前端 CSV 回退逻辑不变。
+          <!-- 无勾选走后端全量导出，有勾选（含勾满当前页）只导勾选行。
                双 tab 后端双码不同：事件 AND risk:export+risk:list（页码 list 兜得住），
                黑名单 AND risk:export+risk:blacklist（页码兜不住），
                故按 tab 动态 .all，只挂导出码时无 blacklist 码者点黑名单导出必 403 -->
@@ -199,7 +199,7 @@
                 class-name="col-status"
                 label-class-name="col-status"
               >
-                <template #default="{ row }">{{ row.source || '暂无' }}</template>
+                <template #default="{ row }">{{ blacklistSourceLabel(row.source) }}</template>
               </el-table-column>
               <el-table-column label="到期" width="150" class-name="col-text">
                 <template #default="{ row }">
@@ -249,6 +249,14 @@
     </el-dialog>
 
     <el-dialog v-model="addDialog" title="加入黑名单" destroy-on-close>
+      <!-- 手工加黑不传 expiresAt ⇒ 永久封禁（到期列显「永久」），此前弹窗零提示 -->
+      <el-alert
+        type="warning"
+        :closable="false"
+        show-icon
+        title="手工加入为永久封禁，不会自动到期；如需解除，须在本页手工移出。"
+        style="margin-bottom: 12px"
+      />
       <!-- H08：userId 不预填 1，必填校验走 el-form rules -->
       <el-form ref="addFormRef" :model="addForm" :rules="addRules" label-width="auto">
         <el-form-item label="用户 ID" prop="userId">
@@ -299,19 +307,19 @@ import {
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import {
+  blacklistSourceLabel,
   canDisposeRiskEvent,
+  dispositionLabel,
   normalizeDispositionNote,
+  RISK_BLACKLIST_EXPORT_HEADERS,
+  RISK_EVENT_EXPORT_HEADERS,
+  riskBlacklistExportRow,
+  riskEventExportRow,
+  riskExportButtonLabel,
+  riskExportUsesSelection,
   validDispositionNote
 } from '@/utils/risk-admin-guards';
 
-function dispositionLabel(s?: string) {
-  const m: Record<string, string> = {
-    OPEN: '待处置',
-    AUTO_CLEARED: '自动结清',
-    ACKED: '已确认'
-  };
-  return (s && m[s]) || (s ? '未知' : '待处置');
-}
 function dispositionTag(s?: string) {
   if (s === 'AUTO_CLEARED') return 'success';
   if (s === 'ACKED') return 'info';
@@ -328,7 +336,9 @@ const canDispose = computed(() => auth.hasPerm('ops:risk:dispose'));
 
 const saving = ref(false);
 const tab = ref('events');
-const loaded = ref(new Set<string>(['events']));
+// 🔴 不得预置 'events'：深链 ?tab=blacklist 首查只拉黑名单，loaded 却声称事件已拉，
+// 切回风险事件时 onTabChange 跳过加载 ⇒ 永久空表（只能 F5）。两 tab 都以实际拉取成功为准。
+const loaded = ref(new Set<string>());
 const addDialog = ref(false);
 // H08：不再预填 userId=1（误触会把无关用户拉黑）；必填校验交给 el-form rules
 const addFormRef = ref<FormInstance>();
@@ -352,12 +362,14 @@ const eventsCrud = useCrudTable<RiskEventRow>({
   errorMessage: '风险事件加载失败',
   // 首查依赖路由 query.tab 的解析结果，故关闭自动加载，onMounted 里显式首查当前 Tab
   autoLoad: false,
-  fetchPage: (params) => {
+  fetchPage: async (params) => {
     const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
-    return api.request<PageResult<RiskEventRow> | RiskEventRow[]>(
+    const data = await api.request<PageResult<RiskEventRow> | RiskEventRow[]>(
       AdminEndpoints.riskEventsList(q),
       'GET'
     );
+    loaded.value.add('events');
+    return data;
   }
 });
 
@@ -387,57 +399,64 @@ const blacklistCrud = useCrudTable<BlacklistRow>({
 });
 
 const exportButtonLabel = computed(() =>
-  tab.value === 'blacklist' ? blacklistCrud.exportButtonLabel : eventsCrud.exportButtonLabel
+  riskExportButtonLabel(
+    tab.value === 'blacklist'
+      ? blacklistCrud.selectedKeys.length
+      : eventsCrud.selectedKeys.length
+  )
 );
 
-// 页头「导出」按钮的部分选中回退：勾选了部分行时走前端 CSV，否则走后端全量导出
+// 页头导出：有勾选（含勾满当前页）只导勾选行，无勾选走后端全量（上限 5000 条，
+// ExportGuardAspect 审计+限流+截断头）。选中导出是纯前端 CSV：数据已在当前页可见、
+// 按钮有双码门，但无服务端审计/限流——残留，是否建「按 ID 后端导出」端点待拍板。
+// 两种导出共用同一列集（risk-admin-guards 常量，后端 OpsCsvExportService 同序）。
 const { onExport: exportEvents } = useListCsv({
   filePrefix: '风险事件',
-  headers: ['事件ID', '用户', '类型', '级别', '时间'],
+  headers: RISK_EVENT_EXPORT_HEADERS,
   toRows: () =>
-    eventsCrud
-      .pickSelected(eventsCrud.items)
-      .map((row) => [
-        row.eventId,
-        row.userId,
-        dictLabel('risk_event_type', row.eventType),
-        dictLabel('risk_severity', row.severity),
-        formatDateTime(row.createdAt)
-      ])
+    eventsCrud.pickSelected(eventsCrud.items).map((row) =>
+      riskEventExportRow(row, {
+        eventTypeLabel: (code) => displayLabel('risk_event_type', code, '未知'),
+        severityLabel: (code) => dictLabel('risk_severity', code),
+        detailText: (detail) => (detail ? formatRiskEventDetail(detail) : ''),
+        formatDateTime: (value) => formatDateTime(value ?? undefined)
+      })
+    )
 });
 
 const { onExport: exportBlacklist } = useListCsv({
   filePrefix: '黑名单',
-  headers: ['用户ID', '原因', '加入时间'],
+  headers: RISK_BLACKLIST_EXPORT_HEADERS,
   toRows: () =>
     blacklistCrud
       .pickSelected(blacklistCrud.items)
-      .map((row) => [row.userId, row.reason || '', formatDateTime(row.createdAt)])
+      .map((row) => riskBlacklistExportRow(row, (value) => formatDateTime(value ?? undefined)))
 });
 
 async function onExport() {
-  if (tab.value === 'blacklist') {
-    const selected = blacklistCrud.pickSelected(blacklistCrud.items);
-    if (selected.length && selected.length < blacklistCrud.items.length) {
-      exportBlacklist();
-      return;
-    }
-    try {
-      await downloadAuthFile(AdminEndpoints.riskBlacklistExport, csvFileName('黑名单'));
-      ElMessage.success('已导出');
-    } catch (e) {
-      ElMessage.error(e instanceof Error ? e.message : '导出失败');
-    }
-    return;
-  }
-  const selected = eventsCrud.pickSelected(eventsCrud.items);
-  if (selected.length && selected.length < eventsCrud.items.length) {
-    exportEvents();
+  const isBlacklist = tab.value === 'blacklist';
+  const selectedCount = isBlacklist
+    ? blacklistCrud.selectedKeys.length
+    : eventsCrud.selectedKeys.length;
+  if (riskExportUsesSelection(selectedCount)) {
+    if (isBlacklist) exportBlacklist();
+    else exportEvents();
     return;
   }
   try {
-    await downloadAuthFile(AdminEndpoints.riskEventsExport, csvFileName('风险事件'));
-    ElMessage.success('已导出');
+    const result = await downloadAuthFile(
+      isBlacklist ? AdminEndpoints.riskBlacklistExport : AdminEndpoints.riskEventsExport,
+      csvFileName(isBlacklist ? '黑名单' : '风险事件')
+    );
+    if (result.truncated) {
+      ElMessage.warning(
+        `已导出最新 ${result.rows ?? 5000} 条（已达 5000 条上限，其余未导出）`
+      );
+    } else if (result.rows != null) {
+      ElMessage.success(`已导出全部 ${result.rows} 条`);
+    } else {
+      ElMessage.success('已导出');
+    }
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '导出失败');
   }
@@ -534,6 +553,15 @@ async function saveBlacklist() {
   }
   if (!addForm.userId || !addForm.reason.trim()) {
     return ElMessage.warning('请填写用户 ID 和原因');
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认将用户 ${addForm.userId} 永久加入黑名单？不会自动到期，解除须手工移出。`,
+      '永久封禁确认',
+      { type: 'warning', confirmButtonText: '永久加入', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
   }
   saving.value = true;
   try {

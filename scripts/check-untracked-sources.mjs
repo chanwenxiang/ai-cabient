@@ -9,7 +9,9 @@
  * 判据：`git ls-files --others --exclude-standard` 取未跟踪文件，过滤掉
  *   - 忽略目录：.tmp/ .trae/ .lingxi/ .cursor/ node_modules/ dist/ .idea/ .vscode/
  *   - 纯非源码（图片/字体/日志/.DS_Store 等）——靠下面的源码扩展名白名单天然排除；
- * 剩余的源码文件（.java .kt .ts .tsx .vue .js .mjs .cjs .sql .sh .ps1 .yml .yaml .xml .json）
+ * 剩余的源码文件（.java .kt .ts .tsx .vue .js .mjs .cjs .sql .sh .ps1 .yml .yaml .xml .json
+ * .md .conf .css .html——后四类 2026-12-27 补：根目录审查报告 .md、网关 .conf、
+ * 小程序 .page.css 此前不在白名单，未跟踪也恒绿；编辑器 tmp 残留 ~*.tmp/*.TMP 同判红）
  * ⇒ **判红并列出清单**，提示「确认要提交就 git add；不提交就加 .gitignore 或移出工作区」。
  *
  * 逃生阀：环境变量 `ALLOW_UNTRACKED=1`（只认精确值 1）时降级为**警告并退出 0**，
@@ -43,7 +45,11 @@ export const SOURCE_EXTENSIONS = [
   '.yml',
   '.yaml',
   '.xml',
-  '.json'
+  '.json',
+  '.md',
+  '.conf',
+  '.css',
+  '.html'
 ];
 
 export const IGNORED_DIRS = [
@@ -53,6 +59,7 @@ export const IGNORED_DIRS = [
   '.cursor',
   'node_modules',
   'dist',
+  'target',
   '.idea',
   '.vscode'
 ];
@@ -63,9 +70,20 @@ export function isIgnoredPath(p) {
   return segments.some((s) => IGNORED_DIRS.includes(s));
 }
 
-/** 扩展名在源码白名单里 ⇒ true（图片/字体/日志/.DS_Store 等天然为 false）。 */
+/**
+ * 扩展名在源码白名单里 ⇒ true（图片/字体/日志/.DS_Store 等天然为 false）。
+ * 编辑器 tmp 残留（~Foo.vue.A1B2.tmp、Foo.vue~RF123.TMP）同样判红：
+ * 它们是源码副本，留着会被 git add <目录> 扫入或掩盖真文件状态。
+ */
+export function isTmpResidual(p) {
+  const lower = p.replace(/\\/g, '/').toLowerCase();
+  const base = lower.split('/').pop() ?? '';
+  return base.startsWith('~') || lower.endsWith('.tmp');
+}
+
 export function isSourceFile(p) {
   const lower = p.replace(/\\/g, '/').toLowerCase();
+  if (isTmpResidual(p)) return true;
   return SOURCE_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
@@ -105,6 +123,20 @@ async function main() {
     process.exit(1);
   }
   const files = listed.out.split('\0').filter(Boolean);
+  // *.tmp/*.TMP 在 .gitignore 里 ⇒ --exclude-standard 永远列不到编辑器 tmp
+  // 残留，judge 里的 tmp 判据是死代码（2026-12-27 接线复核）。补扫 ignored
+  // 清单，只取 tmp 残留并入（其余 ignored 文件如 runtime-config.json 不判）。
+  const ignored = await gitAsync(
+    ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'],
+    { cwd: ROOT }
+  );
+  if (!ignored.ok) {
+    console.error(`${TAG} FAIL：git ignored 清单取数失败（fail-closed）：${ignored.out}`);
+    process.exit(1);
+  }
+  for (const p of ignored.out.split('\0').filter(Boolean)) {
+    if (isTmpResidual(p) && !isIgnoredPath(p)) files.push(p);
+  }
   const allowUntracked = process.env.ALLOW_UNTRACKED === '1';
   const r = judge(files, { allowUntracked });
   if (r.status === 'green') {

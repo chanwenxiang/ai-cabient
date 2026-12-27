@@ -47,13 +47,15 @@
         <!-- #endif -->
         <view class="status-row">
           <text class="status-label">登录手机号</text>
-          <text class="status-val">{{ displayPhone(account?.phoneNumber) }}</text>
+          <text class="status-val">{{
+            account ? displayPhone(account.phoneNumber) : '状态未知'
+          }}</text>
         </view>
         <view class="status-row">
           <text class="status-label">可用余额</text>
           <text class="status-val">{{ balanceYuan }}</text>
         </view>
-        <view v-if="frozenYuan !== '¥0.00'" class="status-row">
+        <view v-if="account && frozenYuan !== '¥0.00'" class="status-row">
           <text class="status-label">冻结中</text>
           <text class="status-val">{{ frozenYuan }}</text>
         </view>
@@ -64,14 +66,18 @@
         <!-- #ifndef MP-ALIPAY -->
         <view class="status-row">
           <text class="status-label">微信支付分</text>
-          <text class="status-val">{{ wechatReady ? '已开通' : '未开通' }}</text>
+          <text class="status-val">{{
+            !account ? '状态未知' : wechatReady ? '已开通' : '未开通'
+          }}</text>
         </view>
         <!-- #endif -->
         <!-- 支付宝免密只在支付宝端展示（2026-12-09 F5：微信端删掉支付宝入口） -->
         <!-- #ifndef MP-WEIXIN -->
         <view class="status-row">
           <text class="status-label">支付宝免密</text>
-          <text class="status-val">{{ alipayReady ? '已开通' : '未开通' }}</text>
+          <text class="status-val">{{
+            !account ? '状态未知' : alipayReady ? '已开通' : '未开通'
+          }}</text>
         </view>
         <!-- #endif -->
         <!--
@@ -85,7 +91,8 @@
         <view class="btn-slot" :class="{ 'sign-pulse': pendingChannel === 'WECHAT' }">
           <app-button
             :loading="signing"
-            :label="signing ? '开通中…' : '开通微信支付分'"
+            :disabled="!account || signing"
+            :label="!account ? '状态确认中…' : signing ? '开通中…' : '开通微信支付分'"
             @click="onSignPayScore"
           />
           <text v-if="pendingChannel === 'WECHAT'" class="sign-pulse-hint"
@@ -126,6 +133,9 @@
           ><!-- #ifdef MP-ALIPAY -->体验环境：支付宝代扣（芝麻先享）未配置，签约不可用。<!-- #endif --><!-- #ifndef MP-ALIPAY -->当前为体验开通流程；正式环境将跳转微信签约。<!-- #endif --></text
         >
         <text v-if="err" class="err">{{ err }}</text>
+        <view v-if="accountLoadFailed" role="button" class="link" @click="loadAccountStatus">
+          状态加载失败，点击重试
+        </view>
       </view>
 
       <view v-else class="card done-card">
@@ -177,6 +187,8 @@ const isMpAlipay = ref(false);
 isMpAlipay.value = true;
 // #endif
 const account = ref<AccountDto | null>(null);
+/** account 为 null = 状态未知（未加载/失败），不得显「未开通/未绑定/¥0」。 */
+const accountLoadFailed = ref(false);
 const signing = ref(false);
 const signingAlipay = ref(false);
 const err = ref('');
@@ -192,7 +204,9 @@ const preauthCents = computed(() =>
   resolveClientPreauthCents({ configPreauthCents: configPreauthCents.value })
 );
 const needYuan = computed(() => preauthYuanLabel(preauthCents.value));
-const balanceYuan = computed(() => fmtMoney(availableCents(account.value)));
+const balanceYuan = computed(() =>
+  account.value ? fmtMoney(availableCents(account.value)) : '—'
+);
 const frozenYuan = computed(() => fmtMoney(Math.max(0, account.value?.frozenCents || 0)));
 const payReady = computed(() => isPayReady(account.value, null, preauthCents.value));
 const wechatReady = computed(() => !!account.value?.payscoreEnabled);
@@ -205,8 +219,10 @@ const alipayReady = computed(() => !!account.value?.alipayAgreementEnabled);
 const showPayScoreSlogan = computed(() => !isMpAlipay.value && wechatReady.value);
 
 function maskPhone(phone?: string | number) {
-  const p = String(phone || '').replaceAll(/\D/g, '');
-  if (p.length < 7) return String(phone || '');
+  const p = String(phone || '')
+    .replaceAll(/\D/g, '')
+    .replace(/^86(?=1\d{10}$)/, '');
+  if (p.length < 7) return '未绑定（可去登录页用手机号一键授权绑定）';
   return p.slice(0, 3) + '****' + p.slice(-4);
 }
 
@@ -217,7 +233,9 @@ function maskPhone(phone?: string | number) {
  */
 function displayPhone(phone?: string | number) {
   const p = String(phone || '').trim();
-  if (/^1\d{10}$/.test(p)) return maskPhone(p);
+  // 接口回脱敏号时原样展示，不得误判「未绑定」（脱敏口径不一致）；原文/+86 统一掩码。
+  if (/^\d{3}\*{4}\d{4}$/.test(p)) return p;
+  if (/^(\+?86)?1\d{10}$/.test(p.replaceAll(/[\s-]/g, ''))) return maskPhone(p);
   return '未绑定（可去登录页用手机号一键授权绑定）';
 }
 
@@ -236,21 +254,28 @@ onShow(async () => {
     });
     return;
   }
+  await loadAccountStatus();
+});
+
+async function loadAccountStatus() {
   try {
     // 🔴 2026-12-10 审查 §14 P3：原先每次 onShow 直打 consumerPublicConfig()；
     // 改走 flags 进程内缓存（命中即零请求），与其它页同口径。取不到 ⇒ 预授权走默认档。
     const [acc, cfg] = await Promise.all([consumerApi.account(), loadConsumerFlags()]);
     account.value = acc;
+    accountLoadFailed.value = false;
     // 目标渠道其实已开通（例如用户签完约返回本页）⇒ 引导提示立即失效
     if (pendingChannel.value === 'WECHAT' && acc.payscoreEnabled) pendingChannel.value = '';
     if (pendingChannel.value === 'ALIPAY' && acc.alipayAgreementEnabled) pendingChannel.value = '';
     configPreauthCents.value = parsePreauthCents(cfg?.preauthCents);
   } catch (e) {
+    if (!account.value) accountLoadFailed.value = true;
     err.value = e instanceof Error ? e.message : '加载账户失败';
   }
-});
+}
 
 async function onSignPayScore() {
+  if (!account.value || signing.value) return;
   signing.value = true;
   err.value = '';
   try {
@@ -291,10 +316,16 @@ async function onSignPayScore() {
       return;
     }
     account.value = await consumerApi.account();
-    if (pendingChannel.value === 'WECHAT') pendingChannel.value = '';
-    showSuccess(res.message || '开通成功');
-    if (fromOpen.value) {
-      setTimeout(goShop, 600);
+    // lane B：刷新后账户未开通时不得报开通成功、不得跳购物（后端 message 也可能只是受理回执）。
+    if (account.value?.payscoreEnabled) {
+      if (pendingChannel.value === 'WECHAT') pendingChannel.value = '';
+      showSuccess(res.message || '开通成功');
+      if (fromOpen.value) {
+        setTimeout(goShop, 600);
+      }
+    } else {
+      pendingChannel.value = 'WECHAT';
+      err.value = '开通申请已提交，生效后即可开门；若长时间未生效请稍后重试';
     }
   } catch (e) {
     err.value = e instanceof Error ? e.message : '开通失败';
@@ -334,10 +365,16 @@ async function onSignAlipay() {
       return;
     }
     account.value = await consumerApi.account();
-    if (pendingChannel.value === 'ALIPAY') pendingChannel.value = '';
-    showSuccess(res.message || '开通成功');
-    if (fromOpen.value) {
-      setTimeout(goShop, 600);
+    // lane B：同支付分，刷新后未开通不得报开通成功、不得跳购物。
+    if (account.value?.alipayAgreementEnabled) {
+      if (pendingChannel.value === 'ALIPAY') pendingChannel.value = '';
+      showSuccess(res.message || '开通成功');
+      if (fromOpen.value) {
+        setTimeout(goShop, 600);
+      }
+    } else {
+      pendingChannel.value = 'ALIPAY';
+      err.value = '开通申请已提交，生效后即可开门；若长时间未生效请稍后重试';
     }
   } catch (e) {
     err.value = e instanceof Error ? e.message : '开通失败';

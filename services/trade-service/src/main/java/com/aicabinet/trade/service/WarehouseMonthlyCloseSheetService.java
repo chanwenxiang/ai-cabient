@@ -351,9 +351,12 @@ public class WarehouseMonthlyCloseSheetService {
                 Row row = xs.createRow(r++);
                 int c = 0;
                 row.createCell(c++).setCellValue(sheet.yearMonth());
-                row.createCell(c++).setCellValue(sheet.warehouseName());
+                // 名称列自由文本：嵌联系方式/URL 脱敏后落盘（与 CSV escapeFreeText 同口径）
+                row.createCell(c++).setCellValue(
+                        com.aicabinet.trade.support.CsvCells.maskFreeText(sheet.warehouseName()));
                 row.createCell(c++).setCellValue(l.skuId());
-                row.createCell(c++).setCellValue(l.skuName());
+                row.createCell(c++).setCellValue(
+                        com.aicabinet.trade.support.CsvCells.maskFreeText(l.skuName()));
                 row.createCell(c++).setCellValue(l.openingQty());
                 row.createCell(c++).setCellValue(l.purchaseInQty());
                 row.createCell(c++).setCellValue(l.transferInQty());

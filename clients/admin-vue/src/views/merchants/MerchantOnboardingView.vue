@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >进件工作台<HelpTip
-                content="仅登记外部门店号与进件状态，不推送到支付渠道。这里只登记外部门店号与进件状态并留痕，不调用微信/支付宝进件接口；记录须审批通过后才生效，审批中的记录走审批操作、不能重复提交。"
+                content="仅登记外部门店号与进件状态，不推送到支付渠道。这里只登记外部门店号与进件状态并留痕，不调用微信/支付宝进件接口；记录须审批通过后才生效，审批中的记录不可改号、走审批操作；已生效记录换外部商户号须重新提交审批，不能直接改号生效。"
                 aria-label="进件口径"
             /></span>
           </div>
@@ -35,15 +35,19 @@
       </div>
     </template>
 
+    <!-- hints 拉取失败时显未知+error：此前 catch→null 后 type 落 success、渠道全显「测试」，
+         正式环境接口抖动会被误读成测试模式的绿色成功条 -->
     <el-alert
-      :type="hints?.mockEnabled ? 'warning' : 'success'"
+      :type="hintsFailed ? 'error' : hints?.mockEnabled ? 'warning' : 'success'"
       :closable="false"
       show-icon
       class="mb"
-      :title="hints?.hint || '加载支付模式…'"
+      :title="hintsFailed ? '支付模式加载失败，当前模式未知，请刷新重试' : hints?.hint || '加载支付模式…'"
     >
       <template #default>
-        <span>
+        <span v-if="hintsFailed">微信 未知 · 支付宝 未知 · 支付分 未知</span>
+        <span v-else-if="!hints">加载中…</span>
+        <span v-else>
           {{ hints?.registryOnly ? '模式：仅登记 · ' : '' }}微信
           {{ hints?.wechatPayLive ? '正式' : '测试' }} · 支付宝
           {{ hints?.alipayPayLive ? '正式' : '测试' }} · 支付分
@@ -164,7 +168,7 @@
       </el-form-item>
       <el-form-item label="状态">
         <el-select v-model="form.status" style="width: 100%">
-          <el-option value="DRAFT" label="草稿" />
+          <el-option value="DRAFT" label="草稿" :disabled="form.origStatus === 'ACTIVE'" />
           <el-option value="SUBMITTED" label="提交审批" />
           <el-option
             v-if="form.onboardingId && form.status === 'ACTIVE'"
@@ -177,6 +181,9 @@
       </el-form-item>
       <el-form-item label="外部商户号">
         <el-input v-model="form.externalMchId" placeholder="仅登记，不推送到渠道" />
+        <div v-if="form.origStatus === 'ACTIVE'" class="muted">
+          已生效记录换号（外部商户号/外部单号）须把状态选为「提交审批」，审批通过后新号才生效；审批期间该进件不处于已生效状态。
+        </div>
       </el-form-item>
       <el-form-item label="外部单号/引用">
         <el-input v-model="form.externalRef" placeholder="仅登记" />
@@ -233,16 +240,16 @@ const merchantId = ref('');
 const channel = ref('');
 const status = ref('');
 const hints = ref<Record<string, any> | null>(null);
+const hintsFailed = ref(false);
 const highlightId = ref<number | null>(null);
 
 // 列表状态机统一交给 CrudTable：分页 / 多选 / 竞态 / 空态 / 刷新 / CSV 全部内建
 const crud = useCrudTable<OnboardRow>({
   rowKey: (r) => r.onboardingId,
   fetchPage: async (params) => {
-    const q = new URLSearchParams({
-      page: String(params.page), // 0 起
-      size: String(params.size)
-    });
+    // 后端 list 无 page/size 参数、返回全量数组：此前原样返回，CrudTable 每页渲染全部行、
+    // 分页器形同虚设（假分页）。与黑名单/会员等级同口径：前端切片，total 取全量长度。
+    const q = new URLSearchParams();
     if (merchantId.value.trim()) q.set('merchantId', merchantId.value.trim());
     if (channel.value) q.set('channel', channel.value);
     if (status.value) q.set('status', status.value);
@@ -256,8 +263,11 @@ const crud = useCrudTable<OnboardRow>({
         .catch(() => null)
     ]);
     hints.value = h;
+    hintsFailed.value = h == null;
     applyRouteHighlight();
-    return list;
+    const all = Array.isArray(list) ? list : (list.items ?? []);
+    const start = params.page * params.size;
+    return { items: all.slice(start, start + params.size), total: all.length };
   },
   errorMessage: '加载失败'
 });
@@ -347,7 +357,11 @@ const form = reactive({
   status: 'DRAFT',
   externalMchId: '',
   externalRef: '',
-  note: ''
+  note: '',
+  // 打开编辑时的原值快照（不提交）：判定已生效记录是否换号
+  origStatus: '',
+  origExternalMchId: '',
+  origExternalRef: ''
 });
 
 function channelLabel(c?: string) {
@@ -406,7 +420,10 @@ function openCreate() {
     status: 'DRAFT',
     externalMchId: '',
     externalRef: '',
-    note: ''
+    note: '',
+    origStatus: '',
+    origExternalMchId: '',
+    origExternalRef: ''
   });
   dlg.value = true;
 }
@@ -419,7 +436,10 @@ function openEdit(row: OnboardRow) {
     status: row.status,
     externalMchId: row.externalMchId || '',
     externalRef: row.externalRef || '',
-    note: row.note || ''
+    note: row.note || '',
+    origStatus: row.status || '',
+    origExternalMchId: row.externalMchId || '',
+    origExternalRef: row.externalRef || ''
   });
   dlg.value = true;
 }
@@ -427,6 +447,28 @@ function openEdit(row: OnboardRow) {
 async function save() {
   if (!form.merchantId.trim() || !form.channel) {
     ElMessage.warning('请填写商户与渠道');
+    return;
+  }
+  const externalChanged =
+    form.externalMchId.trim() !== form.origExternalMchId.trim() ||
+    form.externalRef.trim() !== form.origExternalRef.trim();
+  if (form.origStatus === 'ACTIVE' && externalChanged && hints.value?.approvalEnabled !== false) {
+    if (form.status !== 'SUBMITTED') {
+      ElMessage.warning('已生效进件换号须重新提交审批：请把状态选为「提交审批」');
+      return;
+    }
+    try {
+      await ElMessageBox.confirm(
+        '换号提交后该进件将回到审批中，审批通过后新号才生效；审批驳回后需重新提交。确认提交？',
+        '进件换号',
+        { type: 'warning' }
+      );
+    } catch {
+      return;
+    }
+  }
+  if (form.origStatus === 'ACTIVE' && !externalChanged && form.status === 'SUBMITTED') {
+    ElMessage.warning('已生效进件无变更无需重复提交审批');
     return;
   }
   saving.value = true;

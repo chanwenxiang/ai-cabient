@@ -43,6 +43,24 @@ public class ExportGuardAspect {
     private static final Set<String> SENSITIVE_PARAMS = Set.of(
             "phone", "phonenumber", "q", "keyword", "name", "token", "password", "captchaid", "captchacode");
 
+    /** 参数名含这些子串即敏感（contactPhone/alertContactEmail/merchantName/taxNo 等此前漏判，
+     *  明文进审计 filter）。单号/日期/状态类参数名不含这些子串，留痕不受影响。 */
+    private static final java.util.List<String> SENSITIVE_PARAM_PARTS = java.util.List.of(
+            "phone", "mobile", "email", "name", "address", "tax", "idcard", "id_card",
+            "account", "openid", "open_id", "union", "contact", "keyword", "search",
+            "query", "remark", "token", "password", "secret", "webhook", "receiver", "license");
+
+    /** 值形态兜底：参数名不敏感但值本身是 PII（或 URL 编码后是 PII）也整值抹掉。
+     *  只判联系方式/证件形态，不判纯长数字——单号/商户号等勾稽标识留痕保留。 */
+    private static final java.util.regex.Pattern PII_VALUE = java.util.regex.Pattern.compile(
+            "(?<!\\d)(?:\\+?86[ -]?)?1[3-9]\\d(?:[ -]?\\d{4}){2}(?!\\d)"
+                    + "|(?<!\\d)0\\d{2,3}[- ]\\d{7,8}(?!\\d)"
+                    + "|(?<!\\d)(?:\\d{4}[ -]){3}\\d{4}(?:[ -]\\d{1,3})?(?!\\d)"
+                    + "|(?<!\\d)\\d{17}[\\dXx](?![\\dXx])"
+                    + "|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"
+                    + "|(?<![0-9A-Za-z])(?=[0-9A-HJ-NPQRTUWXYa-hj-npqrtuwxy]*[A-HJ-NPQRTUWXYa-hj-npqrtuwxy])"
+                    + "[0-9][0-9A-HJ-NPQRTUWXYa-hj-npqrtuwxy]{17}(?![0-9A-Za-z])");
+
     private final ApiRateLimitService rateLimitService;
     private final AdminAuditService auditService;
 
@@ -137,7 +155,8 @@ public class ExportGuardAspect {
             if (!sb.isEmpty()) {
                 sb.append('&');
             }
-            if (SENSITIVE_PARAMS.contains(key.toLowerCase(java.util.Locale.ROOT))) {
+            String value = eq > 0 ? pair.substring(eq + 1) : "";
+            if (isSensitiveParam(key, value)) {
                 sb.append(key).append("=***");
             } else {
                 sb.append(pair);
@@ -145,6 +164,27 @@ public class ExportGuardAspect {
         }
         String out = sb.toString();
         return out.length() > 300 ? out.substring(0, 300) : out;
+    }
+
+    private static boolean isSensitiveParam(String key, String value) {
+        String k = urlDecode(key).toLowerCase(java.util.Locale.ROOT);
+        if (SENSITIVE_PARAMS.contains(k)
+                || SENSITIVE_PARAM_PARTS.stream().anyMatch(k::contains)) {
+            return true;
+        }
+        return PII_VALUE.matcher(urlDecode(value)).find();
+    }
+
+    /** query 串是 URL 编码形态：%31%33%38… 编码后的手机号按原文判不出，先解码再判。 */
+    private static String urlDecode(String s) {
+        if (s == null || s.isEmpty()) {
+            return "";
+        }
+        try {
+            return java.net.URLDecoder.decode(s, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            return s;
+        }
     }
 
     private static boolean isCsv(ResponseEntity<?> entity) {

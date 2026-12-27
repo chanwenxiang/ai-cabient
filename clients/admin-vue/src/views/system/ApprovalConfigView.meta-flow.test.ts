@@ -18,3 +18,21 @@ describe('ApprovalConfigView meta → flow handoff (M-11)', () => {
     expect(source).not.toContain('openFlowEdit(editingRow.value)');
   });
 });
+
+describe('ApprovalConfigView assignee hit preview and in-flight guard', () => {
+  it('previews assignee hits and blocks zero-hit save', () => {
+    expect(source).toContain('approvalsPreviewAssignees');
+    expect(source).toContain('命中 0 人');
+  });
+
+  it('warns about in-flight instances before saving', () => {
+    expect(source).toContain('pendingInstanceCount');
+    expect(source).toContain('confirmInFlight');
+  });
+
+  it('round-trips amount thresholds instead of dropping them', () => {
+    expect(source).toContain('minAmountCents: n.minAmountCents');
+    expect(source).toContain('maxAmountCents: n.maxAmountCents');
+    expect(source).toContain('confirmRemoveThresholdNode');
+  });
+});

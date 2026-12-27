@@ -14,16 +14,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const H = vi.hoisted(() => ({
   createRechargePrepay: vi.fn(),
+  createMockRecharge: vi.fn(),
   getRechargeOrder: vi.fn(),
   confirmMockRecharge: vi.fn(),
   tradePay: vi.fn(),
   showSuccess: vi.fn(),
-  showError: vi.fn()
+  showError: vi.fn(),
+  getConsumerUserId: vi.fn(() => '')
 }));
 
 vi.mock('@/utils/consumer-api', () => ({
+  getConsumerUserId: H.getConsumerUserId,
   consumerApi: {
     createRechargePrepay: H.createRechargePrepay,
+    createMockRecharge: H.createMockRecharge,
     getRechargeOrder: H.getRechargeOrder,
     confirmMockRecharge: H.confirmMockRecharge
   }
@@ -386,5 +390,143 @@ describe('isWxPayDefinitelyNotInitiated · L-09', () => {
       (H as Record<string, unknown>).tradePay = original;
     }
     expect(storage['pending_recharge_order_id']).toBeUndefined();
+  });
+});
+
+/**
+ * 充值幂等 attempt：同意图重试复用同 key，成功/终态清 attempt，PAID 重放不拉收银台。
+ * 旧实现每次点击新 key：预下单超时/确认中后重试 = 新单 + 再付一次。
+ */
+describe('recharge attempt 幂等键生命周期', () => {
+  let storage: StorageMap;
+  beforeEach(() => {
+    vi.resetModules();
+    storage = installUniMock({});
+    H.createRechargePrepay.mockReset();
+    H.createMockRecharge.mockReset();
+    H.getRechargeOrder.mockReset();
+    H.confirmMockRecharge.mockReset();
+    H.tradePay.mockReset();
+  });
+
+  it('预下单网络失败后同意图重试复用同 key；成功后下一次换新 key', async () => {
+    const mod = await importModule();
+    H.createRechargePrepay
+      .mockRejectedValueOnce(new Error('请求超时，请稍后重试'))
+      .mockResolvedValueOnce({ orderId: 'R-A1', debugInfo: { mode: 'mock' } })
+      .mockResolvedValueOnce({ orderId: 'R-A2', debugInfo: { mode: 'mock' } });
+    H.confirmMockRecharge.mockResolvedValue({ status: 'PAID' });
+
+    await expect(mod.runAlipayRecharge(2000, 'fresh-1')).rejects.toThrow('请求超时');
+    await expect(mod.runAlipayRecharge(2000, 'fresh-2')).resolves.toMatchObject({ orderId: 'R-A1' });
+    // 第二次调用必须仍用 fresh-1（同意图），第三次（成功后新意图）才用 fresh-3
+    expect(H.createRechargePrepay.mock.calls[1][2]).toBe('fresh-1');
+    await mod.runAlipayRecharge(2000, 'fresh-3');
+    expect(H.createRechargePrepay.mock.calls[2][2]).toBe('fresh-3');
+  });
+
+  it('改金额视为新意图，不复用旧 attempt', async () => {
+    const mod = await importModule();
+    H.createRechargePrepay.mockRejectedValue(new Error('请求超时，请稍后重试'));
+    await expect(mod.runAlipayRecharge(2000, 'fresh-1')).rejects.toThrow('请求超时');
+    await expect(mod.runAlipayRecharge(5000, 'fresh-2')).rejects.toThrow('请求超时');
+    expect(H.createRechargePrepay.mock.calls[1][2]).toBe('fresh-2');
+  });
+
+  it('服务端 PAID 重放 ⇒ 按已到账返回，不拉收银台不调 mock 确认', async () => {
+    const mod = await importModule();
+    H.createRechargePrepay.mockResolvedValueOnce({
+      orderId: 'R-PAID',
+      debugInfo: { mode: 'live', status: 'PAID' }
+    });
+    const result = await mod.runAlipayRecharge(2000, 'fresh-paid');
+    expect(result).toEqual({ orderId: 'R-PAID', mode: 'live', settled: true });
+    expect(H.tradePay).not.toHaveBeenCalled();
+    expect(H.confirmMockRecharge).not.toHaveBeenCalled();
+    expect(storage['pending_recharge_attempt']).toBeUndefined();
+  });
+
+  it('同 key 单已取消（终态冲突）⇒ 清 attempt，下一次换新 key', async () => {
+    const mod = await importModule();
+    H.createRechargePrepay
+      .mockRejectedValueOnce(new Error('请求超时，请稍后重试'))
+      .mockRejectedValueOnce(new Error('充值订单已取消或关闭，请重新发起充值'))
+      .mockResolvedValueOnce({ orderId: 'R-A3', debugInfo: { mode: 'mock' } });
+    H.confirmMockRecharge.mockResolvedValue({ status: 'PAID' });
+    await expect(mod.runAlipayRecharge(2000, 'fresh-1')).rejects.toThrow('请求超时');
+    await expect(mod.runAlipayRecharge(2000, 'fresh-2')).rejects.toThrow('已取消或关闭');
+    await mod.runAlipayRecharge(2000, 'fresh-3');
+    expect(H.createRechargePrepay.mock.calls[2][2]).toBe('fresh-3');
+  });
+
+  it('mock 确认失败后重试复用同 key；PAID 重放跳过 confirm', async () => {
+    const mod = await importModule();
+    H.createMockRecharge
+      .mockResolvedValueOnce({ orderId: 'R-M1', debugInfo: { mode: 'mock' } })
+      .mockResolvedValueOnce({ orderId: 'R-M1', debugInfo: { mode: 'live', status: 'PAID' } });
+    H.confirmMockRecharge.mockRejectedValueOnce(new Error('请求超时，请稍后重试'));
+    await expect(mod.runMockRecharge(2000, 'mock-fresh-1')).rejects.toThrow('请求超时');
+    await expect(mod.runMockRecharge(2000, 'mock-fresh-2')).resolves.toEqual({ orderId: 'R-M1' });
+    expect(H.createMockRecharge.mock.calls[1][1]).toBe('mock-fresh-1');
+    expect(H.confirmMockRecharge).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('resolveRechargeAttemptKey · attempt 绑定用户（切账号不复用旧 key）', () => {
+  let storage: StorageMap;
+  const now = 1_700_000_000_000;
+
+  beforeEach(() => {
+    vi.resetModules();
+    storage = installUniMock({});
+    H.getConsumerUserId.mockReset();
+    H.getConsumerUserId.mockReturnValue('');
+  });
+
+  it('同用户同渠道同额 TTL 内复用；切账号同额换新 key 并改绑新用户', async () => {
+    const mod = await importModule();
+    expect(mod.resolveRechargeAttemptKey('WECHAT', 2000, 'key-a', now, 'user-1')).toBe('key-a');
+    expect(mod.resolveRechargeAttemptKey('WECHAT', 2000, 'key-b', now + 1000, 'user-1')).toBe(
+      'key-a'
+    );
+    // 切账号：旧 key 归 user-1，服务端会整单 409，必须换新 key
+    expect(mod.resolveRechargeAttemptKey('WECHAT', 2000, 'key-c', now + 2000, 'user-2')).toBe(
+      'key-c'
+    );
+    expect(JSON.parse(String(storage['pending_recharge_attempt'])).userId).toBe('user-2');
+    expect(mod.resolveRechargeAttemptKey('WECHAT', 2000, 'key-d', now + 3000, 'user-2')).toBe(
+      'key-c'
+    );
+  });
+
+  it('存量无 userId 的 attempt：当前用户已知时不复用，两边未知时维持复用', async () => {
+    const mod = await importModule();
+    storage['pending_recharge_attempt'] = JSON.stringify({
+      key: 'legacy-key',
+      channel: 'ALIPAY',
+      amountCents: 5000,
+      createdAt: now
+    });
+    expect(mod.resolveRechargeAttemptKey('ALIPAY', 5000, 'fresh-1', now + 1000, 'user-1')).toBe(
+      'fresh-1'
+    );
+    storage['pending_recharge_attempt'] = JSON.stringify({
+      key: 'legacy-key',
+      channel: 'ALIPAY',
+      amountCents: 5000,
+      createdAt: now
+    });
+    expect(mod.resolveRechargeAttemptKey('ALIPAY', 5000, 'fresh-2', now + 1000, '')).toBe(
+      'legacy-key'
+    );
+  });
+
+  it('默认取当前登录用户（getConsumerUserId）绑定 attempt', async () => {
+    const mod = await importModule();
+    H.getConsumerUserId.mockReturnValue('user-9');
+    expect(mod.resolveRechargeAttemptKey('WECHAT', 1000, 'key-9', now)).toBe('key-9');
+    expect(JSON.parse(String(storage['pending_recharge_attempt'])).userId).toBe('user-9');
+    H.getConsumerUserId.mockReturnValue('user-10');
+    expect(mod.resolveRechargeAttemptKey('WECHAT', 1000, 'key-10', now + 1000)).toBe('key-10');
   });
 });

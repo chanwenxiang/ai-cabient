@@ -201,10 +201,12 @@
               <el-input-number
                 v-model="form.pointsRate"
                 :min="0"
+                :max="10"
                 :precision="2"
                 :step="0.1"
                 style="width: 100%"
               />
+              <div class="form-hint">上限 10 倍；如 1.5 表示消费返分 ×1.5（勿填百分比）</div>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -416,17 +418,23 @@ async function batchSetStatus(next: 'ACTIVE' | 'INACTIVE') {
   } catch {
     return;
   }
-  try {
-    for (const row of targets) {
-      await api.request<LevelRule>(AdminEndpoints.growthMemberLevelStatus(row.id), 'POST', {
+  // 此前串行 for+await：中途一条失败就抛错，后面的不再执行、已成功的也不报数。
+  // 与其它批量页同口径 allSettled 报成功/失败数。
+  const results = await Promise.allSettled(
+    targets.map((row) =>
+      api.request<LevelRule>(AdminEndpoints.growthMemberLevelStatus(row.id), 'POST', {
         status: next
-      });
-    }
-    ElMessage.success(`已批量${action} ${targets.length} 条`);
-    await crud.load();
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : `批量${action}失败`);
+      })
+    )
+  );
+  const okCount = results.filter((r) => r.status === 'fulfilled').length;
+  const failCount = targets.length - okCount;
+  if (failCount === 0) {
+    ElMessage.success('已批量' + action + ' ' + okCount + ' 条');
+  } else {
+    ElMessage.warning('批量' + action + '完成：成功 ' + okCount + ' 条，失败 ' + failCount + ' 条');
   }
+  await crud.load();
 }
 
 /**

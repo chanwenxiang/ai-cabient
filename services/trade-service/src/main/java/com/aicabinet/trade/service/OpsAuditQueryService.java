@@ -8,6 +8,7 @@ import com.aicabinet.trade.domain.AdminAuditLog;
 import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.AdminAuditLogMapper;
 import com.aicabinet.trade.mapper.UserInfoMapper;
+import com.aicabinet.trade.support.AuditPiiMask;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -56,12 +57,39 @@ public class OpsAuditQueryService {
             String action,
             String targetType,
             boolean mineOnly) {
+        return listAuditLogs(operatorId, page, size, logIdAsc, action, targetType, mineOnly,
+                null, null, null, null);
+    }
+
+    /**
+     * 审计筛选全量形态。operatorFilterId 为按操作人筛选（mineOnly 时以本人为准，
+     * 忽略外部传入，防「仅看我的」被参数改写成看他人）；keyword/from/to 见
+     * {@link AdminAuditLogMapper#searchPage}。空参即全量，但权限点
+     * {@code ops:audit:list} 恒校验——日志可见性本身是权限点，不存在空参越权。
+     */
+    public PageResult<AdminAuditLogDto> listAuditLogs(
+            Long operatorId,
+            int page,
+            int size,
+            boolean logIdAsc,
+            String action,
+            String targetType,
+            boolean mineOnly,
+            Long operatorFilterId,
+            String keyword,
+            Instant from,
+            Instant to) {
         permissionService.requirePermission(operatorId, "ops:audit:list");
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "审计时间范围起止倒置");
+        }
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        Long operatorFilter = mineOnly ? operatorId : null;
+        Long operatorFilter = mineOnly ? operatorId : operatorFilterId;
         Page<AdminAuditLog> result = auditLogRepository.searchPage(
-                operatorFilter, blankToNull(action), blankToNull(targetType), logIdAsc, p, s);
+                operatorFilter, blankToNull(action), blankToNull(targetType),
+                blankToNull(keyword), from, to, logIdAsc, p, s);
         return toAuditPage(result);
     }
 
@@ -109,9 +137,12 @@ public class OpsAuditQueryService {
         } else if (name == null || name.isBlank()) {
             name = phone != null && !phone.isBlank() ? phone : ("账号 " + opId);
         }
+        // detail 读时再脱敏一遍：写时脱敏（AuditPiiMask）上线前的历史行可能含明文
+        // 手机号/凭据，列表、最近、CSV 导出（前端以行数据导出）都走本 DTO，一处收口。
         return new AdminAuditLogDto(
                 log.getLogId(), opId, phone, name, log.getAction(),
-                log.getTargetType(), log.getTargetId(), log.getDetail(), log.getCreatedAt()
+                log.getTargetType(), log.getTargetId(), AuditPiiMask.maskText(log.getDetail()),
+                log.getCreatedAt()
         );
     }
 

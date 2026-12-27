@@ -14,17 +14,21 @@
         <div class="page-card-head__actions">
           <el-button
             v-hasPermi="['ops:dept:edit']"
-            :disabled="!crud.hasSelection"
+            :disabled="!crud.hasSelection || crud.loading || crud.loadFailed || batchSaving"
             @click="batchSetStatus('ACTIVE')"
             >批量启用</el-button
           >
           <el-button
             v-hasPermi="['ops:dept:edit']"
-            :disabled="!crud.hasSelection"
+            :disabled="!crud.hasSelection || crud.loading || crud.loadFailed || batchSaving"
             @click="batchSetStatus('INACTIVE')"
             >批量停用</el-button
           >
-          <el-button v-hasPermi="['ops:dept:edit']" type="primary" @click="openDept()"
+          <el-button
+            v-hasPermi="['ops:dept:edit']"
+            type="primary"
+            :disabled="crud.loading || crud.loadFailed"
+            @click="openDept()"
             >新增部门</el-button
           >
         </div>
@@ -108,6 +112,14 @@
   </el-card>
 
   <el-dialog v-model="deptDlg" :title="deptForm.deptId ? '编辑部门' : '新增部门'" destroy-on-close>
+    <el-alert
+      v-if="crud.loading || crud.loadFailed"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="部门列表尚未加载完成或加载失败，上级部门选项可能不全；请关闭后刷新列表再保存。"
+      style="margin-bottom: 12px"
+    />
     <el-form label-width="auto">
       <el-form-item label="编码" required>
         <el-input
@@ -149,7 +161,13 @@
     </el-form>
     <template #footer>
       <el-button @click="deptDlg = false">取消</el-button>
-      <el-button type="primary" :loading="savingDept" @click="saveDept">保存</el-button>
+      <el-button
+        type="primary"
+        :loading="savingDept"
+        :disabled="crud.loading || crud.loadFailed"
+        @click="saveDept"
+        >保存</el-button
+      >
     </template>
   </el-dialog>
 
@@ -162,9 +180,27 @@
     <div class="cell-hint" style="margin-bottom: 12px">
       左侧勾选运营账号，点中间箭头加入右侧部门成员（可多选）
     </div>
-    <div v-loading="operatorLoading" class="member-transfer-wrap">
+    <el-alert
+      v-if="memberLoadState === 'failed'"
+      type="error"
+      :closable="false"
+      show-icon
+      :title="`部门成员加载失败：${memberLoadError || '请重试'}。为防误清空成员，加载成功前不可保存。`"
+      style="margin-bottom: 12px"
+    >
+      <el-button
+        link
+        type="primary"
+        :disabled="!memberDept"
+        @click="memberDept && openMembers(memberDept)"
+      >
+        重新加载
+      </el-button>
+    </el-alert>
+    <div v-loading="memberLoadState === 'loading'" class="member-transfer-wrap">
       <el-transfer
         v-model="memberUserIds"
+        :disabled="memberLoadState !== 'ready'"
         filterable
         :data="transferData"
         :titles="['可选账号', '部门成员']"
@@ -175,7 +211,13 @@
     </div>
     <template #footer>
       <el-button @click="memberDlg = false">取消</el-button>
-      <el-button type="primary" :loading="savingMembers" @click="saveMembers">保存</el-button>
+      <el-button
+        type="primary"
+        :loading="savingMembers"
+        :disabled="memberLoadState !== 'ready'"
+        @click="saveMembers"
+        >保存</el-button
+      >
     </template>
   </el-dialog>
 </template>
@@ -191,6 +233,10 @@ import HelpTip from '@/components/HelpTip.vue';
 import { displayLabel } from '@aicabinet/shared-dict';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import { useCrudTable, type CrudPageParams } from '@/composables/useCrudTable';
+import { createLoadSeq } from '@/composables/createLoadSeq';
+import { useAuthStore } from '@/stores/auth';
+
+const auth = useAuthStore();
 
 interface DeptRow {
   deptId: number;
@@ -264,8 +310,15 @@ const memberDlg = ref(false);
 const memberDept = ref<DeptRow | null>(null);
 const memberUserIds = ref<number[]>([]);
 const allOperators = ref<OperatorRow[]>([]);
-const operatorLoading = ref(false);
 const savingMembers = ref(false);
+const batchSaving = ref(false);
+/**
+ * 部门成员四态：此前加载标记只覆盖运营账号那一路，
+ * 成员请求未回/失败时 memberUserIds=[]、保存可点 ⇒ PUT [] 整表清空成员。
+ */
+const memberLoadState = ref<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+const memberLoadError = ref('');
+const memberLoadSeq = createLoadSeq();
 
 const transferData = computed<TransferItem[]>(() =>
   allOperators.value.map((op) => ({
@@ -290,6 +343,7 @@ function onAction({ key, row }: { key: string; row: DeptRow }) {
 }
 
 async function deleteDept(row: DeptRow) {
+  if (!auth.hasPerm('ops:dept:edit')) return ElMessage.warning('当前账号无编辑部门的权限');
   try {
     const { value } = await ElMessageBox.prompt(
       `删除部门「${row.deptName}」（${row.deptKey}，成员 ${row.memberCount} 人）？软删后列表不再展示，编码不释放；有成员/子部门时后端会拒绝。请输入删除理由`,
@@ -325,6 +379,15 @@ function openDept(row?: DeptRow) {
 }
 
 async function saveDept() {
+  if (!auth.hasPerm('ops:dept:edit')) return ElMessage.warning('当前账号无编辑部门的权限');
+  // 上级选项来自全量列表：列表未就绪/失败时保存可能把上级误清或选错，fail-closed
+  if (crud.loading || crud.loadFailed) {
+    return ElMessage.warning('部门列表尚未加载完成或加载失败，请刷新列表后再保存');
+  }
+  if (!deptForm.deptId && !deptForm.deptKey.trim()) {
+    ElMessage.warning('请填写部门编码');
+    return;
+  }
   if (!deptForm.deptName.trim()) {
     ElMessage.warning('请填写部门名称');
     return;
@@ -355,7 +418,8 @@ async function saveDept() {
 }
 
 async function batchSetStatus(status: 'ACTIVE' | 'INACTIVE') {
-  if (!crud.hasSelection) return;
+  if (!auth.hasPerm('ops:dept:edit')) return ElMessage.warning('当前账号无编辑部门的权限');
+  if (!crud.hasSelection || crud.loading || crud.loadFailed || batchSaving.value) return;
   const targets = crud.pickSelected(crud.items);
   const label = displayLabel('enable_status', status);
   try {
@@ -366,6 +430,7 @@ async function batchSetStatus(status: 'ACTIVE' | 'INACTIVE') {
   } catch {
     return;
   }
+  batchSaving.value = true;
   // 🔴 原实现串行 for…await，首个失败即抛错：已成功的条数不报、列表也不刷新（界面停在旧状态）
   const results = await Promise.allSettled(
     targets.map((row) =>
@@ -394,42 +459,41 @@ async function batchSetStatus(status: 'ACTIVE' | 'INACTIVE') {
   } else {
     ElMessage.success(`已批量${label}（${ok} 个部门）`);
   }
+  batchSaving.value = false;
   await crud.load();
 }
 
-async function loadAllOperators() {
-  operatorLoading.value = true;
-  try {
-    const page = await api.request<{ items?: OperatorRow[]; content?: OperatorRow[] }>(
-      AdminEndpoints.rbacOperatorsPage(0, 200),
-      'GET'
-    );
-    const list = page?.items || page?.content || [];
-    // 以后端 accountType 为准，勿硬编码 userId >= 100000001
-    allOperators.value = list.filter((op) => {
-      const t = String(op.accountType || 'OPERATOR').toUpperCase();
-      return t === 'OPERATOR';
-    });
-  } catch (e) {
-    allOperators.value = [];
-    ElMessage.error(e instanceof Error ? e.message : '加载运营账号失败');
-  } finally {
-    operatorLoading.value = false;
-  }
+async function loadAllOperators(): Promise<OperatorRow[]> {
+  const page = await api.request<{ items?: OperatorRow[]; content?: OperatorRow[] }>(
+    AdminEndpoints.rbacOperatorsPage(0, 200),
+    'GET'
+  );
+  const list = page?.items || page?.content || [];
+  // 以后端 accountType 为准，勿硬编码 userId >= 100000001
+  // 失败必须上抛：此前 catch 后置 []，穿梭框把「加载失败」伪装成「无可选账号」
+  return list.filter((op) => {
+    const t = String(op.accountType || 'OPERATOR').toUpperCase();
+    return t === 'OPERATOR';
+  });
 }
 
 async function openMembers(row: DeptRow) {
+  const seq = memberLoadSeq.begin('openMembers');
   memberDept.value = row;
   memberDlg.value = true;
   memberUserIds.value = [];
+  memberLoadState.value = 'loading';
+  memberLoadError.value = '';
   try {
-    const [data] = await Promise.all([
+    const [data, operators] = await Promise.all([
       api.request<{ userIds: number[]; userNames: string[] }>(
         AdminEndpoints.departmentMembers(row.deptId),
         'GET'
       ),
       loadAllOperators()
     ]);
+    if (!memberLoadSeq.isCurrent(seq, 'openMembers')) return;
+    allOperators.value = operators;
     memberUserIds.value = [...(data?.userIds || [])];
     // ensure current members appear even if not in operators page
     const known = new Set(allOperators.value.map((o) => o.userId));
@@ -442,13 +506,22 @@ async function openMembers(row: DeptRow) {
         });
       }
     });
+    memberLoadState.value = 'ready';
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '加载成员失败');
+    if (!memberLoadSeq.isCurrent(seq, 'openMembers')) return;
+    memberLoadState.value = 'failed';
+    memberLoadError.value = e instanceof Error ? e.message : '加载成员失败';
+    ElMessage.error(memberLoadError.value);
   }
 }
 
 async function saveMembers() {
   if (!memberDept.value) return;
+  if (!auth.hasPerm('ops:dept:edit')) return ElMessage.warning('当前账号无编辑部门的权限');
+  // fail-closed：成员/可选账号未加载成功前保存 = 把空勾选当全量覆盖写回
+  if (memberLoadState.value !== 'ready') {
+    return ElMessage.warning('部门成员尚未加载完成或加载失败，请重新加载后再保存');
+  }
   savingMembers.value = true;
   try {
     await api.request(AdminEndpoints.departmentMembers(memberDept.value.deptId), 'PUT', {

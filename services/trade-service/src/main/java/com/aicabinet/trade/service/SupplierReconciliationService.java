@@ -34,8 +34,8 @@ import java.util.Map;
  * 查那些月份返回的期初/发生/期末都是 0——这是「没数据」，不是「余额为 0」。
  * 视图层应提示用户对账单最早可用月份 = V326 上线月份。
  *
- * <p>🔴 <b>月边界口径</b>：用 UTC（与仓内其他统计一致，如 {@code WriteOffClaimLedgerService}）。
- * 跨月边界的 8 小时时区差异对月度对账影响极小，且本方与供应商对账时双方同看同一张单。
+ * <p>🔴 <b>月边界口径</b>：Asia/Shanghai 自然月（与月结/资金报表统一）；付款按
+ * {@code paid_at}（空则 created_at）归月，期初须扣月首前全部历史付款。
  */
 @Service
 public class SupplierReconciliationService {
@@ -74,9 +74,13 @@ public class SupplierReconciliationService {
         Instant monthStart = ym.atDay(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
         Instant monthEnd = ym.plusMonths(1).atDay(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
 
-        long opening = signedEntrySum(supplierId, monthStart);
-        long received = entrySum(supplierId, "RECEIVE", monthStart, monthEnd);
-        long returned = entrySum(supplierId, "RETURN", monthStart, monthEnd);
+        // 期初 = 月首前净应付流水 − 月首前已付款。旧口径只汇总应付流水、漏扣历史付款，
+        // 上月已付清的单在本月对账里期初/期末双双虚高（closing 同步虚高）。
+        long opening = signedEntrySum(supplierId, monthStart) - paymentSum(supplierId, null, monthStart);
+        // 本月 OPENING（V326 启用快照落在当月）与 RECEIVE 同向计入本期新增应付，
+        // 否则启用当月 closing 漏掉整笔期初快照、与 ledgerBalance 脱节。
+        long received = entrySum(supplierId, java.util.List.of("RECEIVE", "OPENING"), monthStart, monthEnd);
+        long returned = entrySum(supplierId, java.util.List.of("RETURN"), monthStart, monthEnd);
         long paid = paymentSum(supplierId, monthStart, monthEnd);
         long closing = closingOf(opening, received, returned, paid);
 
@@ -112,23 +116,32 @@ public class SupplierReconciliationService {
         return rows.isEmpty() || rows.get(0) == null ? 0L : asLong(rows.get(0).get("net_cents"));
     }
 
-    /** 本期发生：指定类型在 [from, to) 内的合计。 */
-    private long entrySum(String supplierId, String entryType, Instant from, Instant to) {
+    /** 本期发生：指定类型集合在 [from, to) 内的合计。 */
+    private long entrySum(String supplierId, List<String> entryTypes, Instant from, Instant to) {
         List<Map<String, Object>> rows = entryMapper.selectMaps(Wrappers.<com.aicabinet.trade.domain.SupplierPayableEntry>query()
                 .select("COALESCE(SUM(amount_cents), 0) AS sum_cents")
                 .eq("supplier_id", supplierId)
-                .eq("entry_type", entryType)
+                .in("entry_type", entryTypes)
                 .ge("created_at", from)
                 .lt("created_at", to));
         return rows.isEmpty() || rows.get(0) == null ? 0L : asLong(rows.get(0).get("sum_cents"));
     }
 
+    /**
+     * 付款按实际付款时刻 {@code paid_at} 归月（补录上月付款不得挤进本月对账）；
+     * 历史行 paid_at 为空时回落 created_at，避免整笔付款从对账中消失。
+     */
     private long paymentSum(String supplierId, Instant from, Instant to) {
-        List<Map<String, Object>> rows = paymentMapper.selectMaps(Wrappers.<com.aicabinet.trade.domain.SupplierPayment>query()
+        var query = Wrappers.<com.aicabinet.trade.domain.SupplierPayment>query()
                 .select("COALESCE(SUM(amount_cents), 0) AS sum_cents")
-                .eq("supplier_id", supplierId)
-                .ge(from != null, "created_at", from)
-                .lt(to != null, "created_at", to));
+                .eq("supplier_id", supplierId);
+        if (from != null) {
+            query.apply("COALESCE(paid_at, created_at) >= {0}", from);
+        }
+        if (to != null) {
+            query.apply("COALESCE(paid_at, created_at) < {0}", to);
+        }
+        List<Map<String, Object>> rows = paymentMapper.selectMaps(query);
         return rows.isEmpty() || rows.get(0) == null ? 0L : asLong(rows.get(0).get("sum_cents"));
     }
 

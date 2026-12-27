@@ -1403,6 +1403,21 @@ async function onAuthenticatedShow() {
   void resumePendingRechargeIfAny();
   await refreshReviewState();
   if (scanned.value && deviceId.value) refreshDeviceStatus();
+  // 首页是 tabBar 常驻页且 disableScroll、无下拉刷新：切去订单/我的再回来时，
+  // 此前只刷设备状态、不重拉商品目录，价目/库存（分/件）停在扫码那一刻。
+  // 浏览态（无进行中会话、未在开门）回访必须静默重拉；会话中价格已锁定不打扰，
+  // reopen/browse 交接键在场时由下方流程负责加载，避免同一次 onShow 双拉。
+  if (
+    scanned.value &&
+    deviceId.value &&
+    !sessionActive.value &&
+    !opening.value &&
+    !enteringFlow.value &&
+    !uni.getStorageSync('reopen_device_id') &&
+    !uni.getStorageSync('browse_device_id')
+  ) {
+    void loadDeviceAndProducts({ silent: true });
+  }
   if (await resumeReopenDeviceFlow()) return;
   await resumeBrowseDeviceFlow();
   restoreActiveSession();
@@ -2313,10 +2328,12 @@ function confirmDevice() {
   startShoppingFlow(id, parsed.channel);
 }
 
-async function loadDeviceAndProducts() {
+async function loadDeviceAndProducts(opts?: { silent?: boolean }) {
   // F3 门闩前置（2026-10-24 缺陷类门禁）：ensureConsumerAuth 握手窗口内可二次进入，
   // 与 feedback.vue 修后形态一致——先置位，鉴权失败走 finally 复位。
-  productsLoading.value = true;
+  // silent（onShow 回访重载）：已有目录时不闪 loading、失败不弹 toast，保留旧目录。
+  const silent = opts?.silent === true && products.value.length > 0;
+  if (!silent) productsLoading.value = true;
   try {
     if (!(await ensureConsumerAuth())) return;
     // A13：柜状态与商品并行（状态只查一次，refreshDeviceStatus 内部即 deviceStatus）
@@ -2327,7 +2344,7 @@ async function loadDeviceAndProducts() {
     products.value = normalizeProducts(list);
     clampSelectionToStock();
   } catch (e) {
-    showError(formatError(e));
+    if (!silent) showError(formatError(e));
   } finally {
     productsLoading.value = false;
   }

@@ -5,9 +5,7 @@
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
             <span class="title"
-              >用户反馈<HelpTip
-                content="回复为运营备注，不推送用户；用户可在「我的反馈」自行查看。"
-                aria-label="用户反馈说明"
+              >用户反馈<HelpTip :content="FEEDBACK_REPLY_VISIBILITY_TIP" aria-label="用户反馈说明"
             /></span>
           </div>
         </div>
@@ -15,6 +13,15 @@
     </template>
 
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="关键词" class="filter-item-md">
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="内容 / 回复"
+          @keyup.enter="search"
+          @clear="search"
+        />
+      </el-form-item>
       <el-form-item label="状态" class="filter-item-sm">
         <el-select v-model="status" clearable placeholder="全部" @change="search">
           <el-option
@@ -24,6 +31,31 @@
             :value="item.value"
           />
         </el-select>
+      </el-form-item>
+      <el-form-item label="类型" class="filter-item-sm">
+        <el-select v-model="feedbackType" clearable placeholder="全部" @change="search">
+          <el-option
+            v-for="item in dictOptions('feedback_type')"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="提交日期">
+        <el-date-picker
+          v-model="dateRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          clearable
+          @change="search"
+        />
+      </el-form-item>
+      <el-form-item label="超期">
+        <el-checkbox v-model="overdueOnly" @change="search">只看超期未处理</el-checkbox>
       </el-form-item>
       <el-form-item>
         <el-button type="primary" @click="search">查询</el-button>
@@ -58,7 +90,9 @@
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              {{ dictLabel('feedback_type', row.feedbackType) || '反馈' }}
+              <span :title="row.feedbackType || ''">{{
+                feedbackTypeLabel(dictLabel('feedback_type', row.feedbackType), row.feedbackType)
+              }}</span>
             </template>
           </el-table-column>
           <el-table-column label="内容" min-width="220" class-name="col-text">
@@ -68,17 +102,16 @@
               }}</span>
             </template>
           </el-table-column>
-          <!-- contactInfo/reply/handlerId/handledAt 后端 UserFeedbackDto 一直下发，此前整列未展示：
-               运营看不到用户留的联系方式，也看不到已回复内容与处理人 -->
-          <el-table-column label="联系方式" min-width="120" class-name="col-text">
+          <!-- 联系方式后端运营视图只下发脱敏值，展示/导出再过 maskFeedbackContact 兜底，原文不上屏 -->
+          <el-table-column label="联系方式（脱敏）" min-width="120" class-name="col-text">
             <template #default="{ row }">
-              <span v-if="row.contactInfo" class="cell-ellipsis" :title="row.contactInfo">{{
-                row.contactInfo
+              <span v-if="maskFeedbackContact(row.contactInfo)" class="cell-ellipsis">{{
+                maskFeedbackContact(row.contactInfo)
               }}</span>
               <span v-else class="muted">未留</span>
             </template>
           </el-table-column>
-          <el-table-column label="回复 / 处理" min-width="160" class-name="col-text">
+          <el-table-column label="回复（用户可见）/ 处理" min-width="160" class-name="col-text">
             <template #default="{ row }">
               <template v-if="row.reply">
                 <span class="cell-ellipsis" :title="row.reply">{{ row.reply }}</span>
@@ -146,8 +179,8 @@
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              <el-tag :type="dictTagType(row.status)" size="small">
-                {{ dictLabel('feedback_status', row.status) }}
+              <el-tag :type="dictTagType(row.status)" size="small" :title="row.status || ''">
+                {{ feedbackStatusLabel(dictLabel('feedback_status', row.status), row.status) }}
               </el-tag>
             </template>
           </el-table-column>
@@ -199,21 +232,43 @@
     </div>
   </el-card>
 
-  <el-dialog v-model="replyDialog" title="回复反馈" destroy-on-close>
+  <el-dialog
+    v-model="replyDialog"
+    :title="isAppendReply(current?.status) ? '追加回复（用户可见）' : '回复反馈（用户可见）'"
+    destroy-on-close
+  >
+    <el-alert
+      type="warning"
+      :closable="false"
+      show-icon
+      :title="FEEDBACK_REPLY_DIALOG_WARNING"
+      class="reply-warning"
+    />
     <p class="reply-content">{{ current?.content }}</p>
-    <p v-if="current?.contactInfo" class="muted">联系方式：{{ current.contactInfo }}</p>
-    <p v-if="current?.sessionId" class="muted">关联会话：{{ current.sessionId }}</p>
+    <p v-if="maskFeedbackContact(current?.contactInfo)" class="muted">
+      联系方式（脱敏）：{{ maskFeedbackContact(current?.contactInfo) }}
+    </p>
+    <template v-if="isAppendReply(current?.status) && current?.reply">
+      <p class="muted">上一条已发出的回复（不可修改/撤回）：</p>
+      <p class="reply-content">{{ current.reply }}</p>
+    </template>
     <el-input
       v-model="replyText"
       type="textarea"
       :rows="4"
       maxlength="2000"
       show-word-limit
-      placeholder="回复内容"
+      :placeholder="
+        isAppendReply(current?.status)
+          ? '追加回复内容（用户可见）'
+          : '回复内容（用户可见，请勿填写内部备注）'
+      "
     />
     <template #footer>
       <el-button @click="replyDialog = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="submitReply">提交回复</el-button>
+      <el-button type="primary" :loading="saving" @click="submitReply">
+        {{ isAppendReply(current?.status) ? '提交追加回复' : '提交回复' }}
+      </el-button>
     </template>
   </el-dialog>
 </template>
@@ -234,6 +289,17 @@ import { dictLabel, dictOptions, dictTagType } from '@aicabinet/shared-dict';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import type { UserFeedbackDto } from '@aicabinet/shared-types';
 import { feedbackCategoryLabel, slaState } from '@/utils/dispute-support';
+import {
+  FEEDBACK_REPLY_DIALOG_WARNING,
+  FEEDBACK_REPLY_VISIBILITY_TIP,
+  canDeleteFeedback,
+  canReplyFeedback,
+  feedbackReplyConfirmText,
+  feedbackStatusLabel,
+  feedbackTypeLabel,
+  isAppendReply,
+  maskFeedbackContact
+} from '@/utils/feedback-support';
 import {
   enrichedActorDisplay,
   enrichedNameDisplay,
@@ -268,7 +334,11 @@ const canReply = computed(() => auth.hasPerm('ops:feedback:reply'));
 const canDelete = computed(() => auth.hasPerm('ops:feedback:reply'));
 
 const saving = ref(false);
+const keyword = ref('');
 const status = ref('');
+const feedbackType = ref('');
+const dateRange = ref<string[] | null>(null);
+const overdueOnly = ref(false);
 const replyDialog = ref(false);
 const replyText = ref('');
 const current = ref<Row | null>(null);
@@ -284,6 +354,11 @@ const crud = useCrudTable<Row>({
       size: String(params.size)
     });
     if (status.value) q.set('status', status.value);
+    if (keyword.value.trim()) q.set('keyword', keyword.value.trim());
+    if (feedbackType.value) q.set('feedbackType', feedbackType.value);
+    if (dateRange.value?.[0]) q.set('createdFrom', dateRange.value[0]);
+    if (dateRange.value?.[1]) q.set('createdTo', dateRange.value[1]);
+    if (overdueOnly.value) q.set('overdueOnly', 'true');
     return api.request<{ items: Row[]; total: number }>(AdminEndpoints.feedbackList(q), 'GET');
   },
   // 反馈编号本地排序（替代原 useIdColumnSort 表头排序，改由壳内「按反馈编号 升/降序」切换）
@@ -300,8 +375,8 @@ const csvOptions: CrudCsvOptions = {
     '分类',
     'SLA',
     '内容',
-    '联系方式',
-    '回复',
+    '联系方式（脱敏）',
+    '回复（用户可见）',
     '处理人',
     '处理时间',
     '用户',
@@ -313,35 +388,56 @@ const csvOptions: CrudCsvOptions = {
   toRows: (rows) =>
     rows.map((row) => [
       row.feedbackId,
-      dictLabel('feedback_type', row.feedbackType),
+      feedbackTypeLabel(dictLabel('feedback_type', row.feedbackType), row.feedbackType),
       feedbackCategoryLabel(row),
       slaState(row).label,
       row.content,
-      row.contactInfo || '',
+      maskFeedbackContact(row.contactInfo),
       row.reply || '',
       enrichedActorDisplay(row.handlerName, row.handlerId, '').primary,
       row.handledAt ? formatDateTime(row.handledAt) : '',
       enrichedUserDisplay(row).primary,
       enrichedNameDisplay(row.deviceName, null, row.deviceId).primary,
       row.rating,
-      dictLabel('feedback_status', row.status),
+      feedbackStatusLabel(dictLabel('feedback_status', row.status), row.status),
       formatDateTime(row.createdAt)
     ])
 };
 
 function syncRouteQuery() {
   const query: Record<string, string> = {};
+  if (keyword.value.trim()) query.keyword = keyword.value.trim();
   if (status.value) query.status = status.value;
+  if (feedbackType.value) query.feedbackType = feedbackType.value;
+  if (dateRange.value?.[0]) query.createdFrom = dateRange.value[0];
+  if (dateRange.value?.[1]) query.createdTo = dateRange.value[1];
+  if (overdueOnly.value) query.overdueOnly = 'true';
   router.replace({ query });
 }
 
 function applyRouteQuery() {
-  const qStatus = typeof route.query.status === 'string' ? route.query.status : '';
-  if (qStatus !== status.value) {
-    status.value = qStatus;
-    return true;
-  }
-  return false;
+  const q = (key: string): string =>
+    typeof route.query[key] === 'string' ? (route.query[key] as string) : '';
+  const nextKeyword = q('keyword');
+  const nextStatus = q('status');
+  const nextType = q('feedbackType');
+  const nextFrom = q('createdFrom');
+  const nextTo = q('createdTo');
+  const nextOverdue = q('overdueOnly') === 'true';
+  const nextRange = nextFrom || nextTo ? [nextFrom, nextTo] : null;
+  const changed =
+    nextKeyword !== keyword.value ||
+    nextStatus !== status.value ||
+    nextType !== feedbackType.value ||
+    nextOverdue !== overdueOnly.value ||
+    JSON.stringify(nextRange) !== JSON.stringify(dateRange.value);
+  if (!changed) return false;
+  keyword.value = nextKeyword;
+  status.value = nextStatus;
+  feedbackType.value = nextType;
+  dateRange.value = nextRange;
+  overdueOnly.value = nextOverdue;
+  return true;
 }
 
 function search() {
@@ -350,43 +446,55 @@ function search() {
 }
 
 function reset() {
+  keyword.value = '';
   status.value = '';
+  feedbackType.value = '';
+  dateRange.value = null;
+  overdueOnly.value = false;
   syncRouteQuery();
   void crud.search();
 }
 
 function openReply(row: Row) {
   current.value = row;
-  // 已有回复回填，避免运营看不到原文就覆盖重写
-  replyText.value = row.reply || '';
+  // 追加回复不回填旧回复：旧条已发出不可改，回填提交会把同一条重复通知用户；
+  // 旧回复在弹窗内只读展示，新回复从空开始写。
+  replyText.value = '';
   replyDialog.value = true;
 }
 
 function feedbackActions(row: Row): CrudRowAction[] {
   const acts: CrudRowAction[] = [];
-  if (row.status === 'PENDING') {
+  if (canReplyFeedback(row.status)) {
     acts.push({
       key: 'reply',
-      label: '回复',
+      label: isAppendReply(row.status) ? '追加回复' : '回复',
       icon: ChatDotRound,
       type: 'primary',
       perm: 'ops:feedback:reply'
     });
   }
-  acts.push({
-    key: 'delete',
-    label: '删除',
-    icon: Delete,
-    type: 'danger',
-    // 与后端 UserFeedbackController 的 @RequiresPermissions("ops:feedback:reply") 对齐
-    perm: 'ops:feedback:reply'
-  });
+  // 物理删仅待处理/已撤回（后端同口径）：已处理有用户可见回复，不能只剩删除入口
+  if (canDeleteFeedback(row.status)) {
+    acts.push({
+      key: 'delete',
+      label: '删除',
+      icon: Delete,
+      type: 'danger',
+      // 与后端删除端点权限对齐：只认回复码，查看码不得触发物理删
+      perm: 'ops:feedback:reply'
+    });
+  }
   return acts;
 }
 
 /** 当前页无可操作项时隐藏操作列（与行操作配置同口径：权限 + 状态） */
-const showActionColumn = computed(
-  () => canDelete.value || (canReply.value && crud.items.some((row) => row.status === 'PENDING'))
+const showActionColumn = computed(() =>
+  crud.items.some(
+    (row) =>
+      (canReply.value && canReplyFeedback(row.status)) ||
+      (canDelete.value && canDeleteFeedback(row.status))
+  )
 );
 
 function onFeedbackAction({ key, row }: { key: string; row: Row }) {
@@ -396,9 +504,11 @@ function onFeedbackAction({ key, row }: { key: string; row: Row }) {
 
 async function removeFeedback(row: Row) {
   try {
-    await ElMessageBox.confirm(`确认删除反馈 ${row.feedbackId}？`, '删除反馈', {
-      type: 'warning'
-    });
+    await ElMessageBox.confirm(
+      `确认删除反馈 ${row.feedbackId}？这是物理删除，用户原文将被抹除且不可恢复（审计仅留非敏感摘要）。`,
+      '删除反馈',
+      { type: 'warning', confirmButtonText: '确认删除' }
+    );
   } catch {
     return;
   }
@@ -414,13 +524,23 @@ async function removeFeedback(row: Row) {
 async function submitReply() {
   if (!current.value) return;
   if (!replyText.value.trim()) return ElMessage.warning('请填写回复内容');
+  // 提交前二次确认可见性：回复用户可见 + 站内通知，不是内部备注
+  try {
+    await ElMessageBox.confirm(
+      feedbackReplyConfirmText(isAppendReply(current.value.status)),
+      '回复用户确认',
+      { type: 'warning', confirmButtonText: '确认发送给用户' }
+    );
+  } catch {
+    return;
+  }
   saving.value = true;
   try {
     await api.request(AdminEndpoints.feedbackReply(current.value.feedbackId), 'POST', {
       reply: replyText.value.trim()
     });
     replyDialog.value = false;
-    ElMessage.success('已保存回复（仅运营备注，未推送用户）');
+    ElMessage.success('已回复用户，用户可在「我的反馈」查看（站内通知已触发）');
     await crud.load();
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '回复失败');
@@ -441,7 +561,14 @@ async function reloadFromRouteQuery() {
 }
 
 watch(
-  () => route.query.status,
+  () => [
+    route.query.keyword,
+    route.query.status,
+    route.query.feedbackType,
+    route.query.createdFrom,
+    route.query.createdTo,
+    route.query.overdueOnly
+  ],
   () => {
     void reloadFromRouteQuery();
   }
@@ -496,6 +623,9 @@ onActivated(() => {
 }
 :deep(.row-sla-overdue) > td.el-table__cell {
   background: var(--el-color-danger-light-9) !important;
+}
+.reply-warning {
+  margin-bottom: var(--space-3);
 }
 .reply-content {
   margin: 0 0 var(--space-3);

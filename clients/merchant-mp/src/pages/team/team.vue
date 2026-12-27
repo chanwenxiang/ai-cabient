@@ -20,6 +20,10 @@
         hint="可邀请同事登录商户端协同补货与经营"
       />
       <view v-else class="list">
+        <view v-if="error" class="refresh-banner">
+          <text>刷新失败，当前显示的是上次数据</text>
+          <text role="button" class="refresh-retry" @click="load">重试</text>
+        </view>
         <text class="list-count">共 {{ list.length }} 人</text>
         <view
           v-for="u in list"
@@ -37,7 +41,7 @@
               }}</text>
               <text class="role-tag">{{ teamRoleLabel(u.roleKey, u.roleName) }}</text>
             </view>
-            <text class="sub">{{ u.phoneNumber || '无手机号' }}</text>
+            <text class="sub">{{ maskTeamPhone(u.phoneNumber) || '无手机号' }}</text>
             <view class="status-row">
               <text class="status-tag" :class="{ off: u.status === 'INACTIVE' }">{{
                 teamStatusLabel(u.status)
@@ -56,7 +60,7 @@
         :visible="inviteVisible"
         :body-scroll="false"
         aria-label="邀请成员"
-        @close="inviteVisible = false"
+        @close="closeInvite"
       >
         <text class="dialog-title">邀请成员</text>
         <scroll-view scroll-y class="sheet-scroll">
@@ -71,10 +75,11 @@
           <input
             class="input"
             password
-            placeholder="初始密码（6-64 位）"
+            placeholder="临时密码（6-64 位，须含字母和数字）"
             :value="form.password"
             @input="form.password = eventInput($event)"
           />
+          <text class="hint">请把临时密码转告本人；对方首次登录须修改密码后才能使用，不要与自己的密码相同。</text>
           <input
             class="input"
             placeholder="显示名（选填）"
@@ -97,10 +102,15 @@
              两枚仍等分 ⇒ 各套一层 .btn-cell（flex:1），页面 CSS 穿不进组件内部，宽度只能由宿主给。 -->
         <view class="dialog-actions">
           <view class="btn-cell">
-            <app-button variant="ghost" label="取消" @click="inviteVisible = false" />
+            <app-button variant="ghost" label="取消" @click="closeInvite" />
           </view>
           <view class="btn-cell">
-            <app-button :loading="saving" label="确认邀请" @click="onInvite" />
+            <app-button
+              :loading="saving"
+              :disabled="!rolesLoaded"
+              label="确认邀请"
+              @click="onInvite"
+            />
           </view>
         </view>
       </AppSheet>
@@ -109,13 +119,13 @@
         :visible="!!(manageVisible && manageUser)"
         :body-scroll="false"
         aria-label="成员管理"
-        @close="manageVisible = false"
+        @close="closeManage"
       >
         <text class="dialog-title">{{
           teamMemberTitle(manageUser?.displayName, manageUser?.phoneNumber, manageUser?.userId)
         }}</text>
         <text class="hint"
-          >{{ manageUser?.phoneNumber || '无手机号' }} ·
+          >{{ maskTeamPhone(manageUser?.phoneNumber) || '无手机号' }} ·
           {{ teamRoleLabel(manageUser?.roleKey, manageUser?.roleName) }}</text
         >
 
@@ -133,7 +143,15 @@
                 >{{ teamRoleLabel(r.roleKey, r.roleName) }}</text
               >
             </view>
-            <app-button :loading="saving" label="保存角色" @click="onSaveRole" />
+            <text v-if="!rolesLoaded" class="hint"
+              >角色列表未加载成功，暂不可改角色，请下拉刷新重试</text
+            >
+            <app-button
+              :loading="saving"
+              :disabled="!rolesLoaded"
+              label="保存角色"
+              @click="onSaveRole"
+            />
           </view>
 
           <view v-if="canReset" class="section">
@@ -142,10 +160,11 @@
               class="input"
               password
               maxlength="64"
-              placeholder="新密码（6-64 位）"
+              placeholder="临时密码（6-64 位，须含字母和数字）"
               :value="resetPassword"
               @input="resetPassword = eventInput($event)"
             />
+            <text class="hint">重置后请把临时密码转告本人；对方下次登录须修改密码后才能使用。</text>
             <!-- 重置密码 = 改掉他人登录凭证（不可逆、影响对方）⇒ danger-outline：
                  红色描边保留「否定类」语义，但不与上方实心「保存角色」抢权重。 -->
             <app-button
@@ -160,12 +179,16 @@
             v-if="
               manageUser &&
               !manageUser.self &&
-              (manageUser.status !== 'INACTIVE' ? canDisable : canEdit)
+              (manageUser.status === 'ACTIVE'
+                ? canDisable
+                : manageUser.status === 'INACTIVE'
+                  ? canEdit
+                  : false)
             "
             class="section"
           >
             <app-button
-              v-if="manageUser.status !== 'INACTIVE'"
+              v-if="manageUser.status === 'ACTIVE'"
               variant="danger"
               :loading="saving"
               label="停用该成员"
@@ -174,7 +197,7 @@
             <app-button v-else :loading="saving" label="重新启用" @click="onEnable" />
           </view>
         </scroll-view>
-        <app-button variant="ghost" label="关闭" @click="manageVisible = false" />
+        <app-button variant="ghost" label="关闭" @click="closeManage" />
       </AppSheet>
     </view>
   </view>
@@ -188,7 +211,12 @@ import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import AppSheet from '@/components/AppSheet.vue';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import type { MerchantTeamRoleDto, MerchantUserDto } from '@aicabinet/shared-types';
-import { teamMemberTitle, teamRoleLabel, teamStatusLabel } from '@/utils/team-display';
+import {
+  maskTeamPhone,
+  teamMemberTitle,
+  teamRoleLabel,
+  teamStatusLabel
+} from '@/utils/team-display';
 
 const { me, refresh: refreshMe } = useMerchantMe();
 const canInvite = computed(() => hasPerm(me.value, 'merchant:users:invite'));
@@ -201,8 +229,12 @@ const loading = ref(true);
 const saving = ref(false);
 const error = ref('');
 const list = ref<MerchantUserDto[]>([]);
+/**
+ * 角色列表未从服务端加载成功时为 false：邀请/改角色一律禁用。
+ * 默认列表不含商户管理员——原静默回落含管理员，列表拉取失败时可越权邀管理员。
+ */
+const rolesLoaded = ref(false);
 const roles = ref<MerchantTeamRoleDto[]>([
-  { roleKey: 'merchant', roleName: '商户管理员' },
   { roleKey: 'merchant_store_manager', roleName: '店长' },
   { roleKey: 'merchant_finance', roleName: '财务' },
   { roleKey: 'merchant_replenisher', roleName: '补货员' },
@@ -242,7 +274,28 @@ function eventInput(e: unknown) {
   return String(ev?.detail?.value ?? ev?.target?.value ?? '');
 }
 
+function closeInvite() {
+  if (saving.value) {
+    showError('保存中，请等待完成后再关闭');
+    return;
+  }
+  inviteVisible.value = false;
+}
+
+function closeManage() {
+  if (saving.value) {
+    showError('保存中，请等待完成后再关闭');
+    return;
+  }
+  manageVisible.value = false;
+}
+
 function openInvite() {
+  if (saving.value) return;
+  if (!rolesLoaded.value) {
+    showError('角色列表未加载成功，暂不可邀请，请下拉刷新重试');
+    return;
+  }
   form.phoneNumber = '';
   form.password = '';
   form.displayName = '';
@@ -254,6 +307,7 @@ function openInvite() {
 }
 
 function openManage(u: MerchantUserDto) {
+  if (saving.value) return;
   if (u.self) return;
   if (!canManage.value) {
     // MA-572：无管理权限点成员行给明确提示（原静默 return，用户点了没反应）
@@ -266,18 +320,24 @@ function openManage(u: MerchantUserDto) {
   manageVisible.value = true;
 }
 
+let loadSeq = 0;
 async function load() {
+  const seq = ++loadSeq;
   if (!list.value.length) loading.value = true;
   error.value = '';
   try {
     await refreshMe();
+    if (seq !== loadSeq) return;
     if (!hasPerm(me.value, 'merchant:users:list')) {
       error.value = '无团队成员权限';
       list.value = [];
       return;
     }
-    list.value = (await merchantApi.teamUsers()) || [];
+    const users = (await merchantApi.teamUsers()) || [];
+    if (seq !== loadSeq) return;
+    list.value = users;
     if (canInvite.value || canEdit.value) {
+      rolesLoaded.value = false;
       try {
         const rs = await merchantApi.teamRoles();
         if (rs?.length) {
@@ -285,39 +345,41 @@ async function load() {
             ...r,
             roleName: teamRoleLabel(r.roleKey, r.roleName)
           }));
+          rolesLoaded.value = true;
         }
       } catch {
-        /* keep defaults */
+        // 失败不静默回落默认角色：rolesLoaded 保持 false，邀请/改角色禁用并明示
+        rolesLoaded.value = false;
       }
     }
   } catch (e) {
-    if (!isMerchantLoggedIn()) return;
+    if (seq !== loadSeq || !isMerchantLoggedIn()) return;
     seedMerchantMeDisplayCache(me);
-    if (!list.value.length) {
-      list.value = [];
-      error.value = e instanceof Error ? e.message : '加载失败';
-    }
+    error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
 async function onInvite() {
   if (saving.value) return;
+  if (!rolesLoaded.value) {
+    showError('角色列表未加载成功，暂不可邀请，请下拉刷新重试');
+    return;
+  }
   const phone = form.phoneNumber.trim();
-  const password = form.password.trim();
+  const password = form.password;
+  if (password !== password.trim()) {
+    showError('临时密码不能以空格开头或结尾');
+    return;
+  }
   if (!/^1\d{10}$/.test(phone)) {
     showError('请输入正确手机号');
     return;
   }
-  if (password.length < 6) {
-    showError('密码至少 6 位');
-    return;
-  }
-  // 上限 6-64 位（与运营后台账号管理改密口径一致；2026-10-23 第四轮审计）：
-  // 此前本页无上限，超长密码直撞后端才报错
-  if (password.length > 64) {
-    showError('密码最多 64 位');
+  // 与后端 PasswordPolicy 对齐：6-64 位且须同时含字母和数字（此前只查长度，纯数字直撞后端才报错）
+  if (!/^(?=.*[A-Za-z])(?=.*\d).{6,64}$/.test(password)) {
+    showError('临时密码须6-64位且同时包含字母和数字');
     return;
   }
   // 2026-12-02：可邀请角色已固定 5 个，但服务端列表是运行态拉取的——提交前校验所选角色
@@ -326,19 +388,28 @@ async function onInvite() {
     showError('所选角色不可用，请重新选择');
     return;
   }
+  const displayName = form.displayName.trim() || undefined;
+  const roleKey = form.roleKey;
   saving.value = true;
   try {
     await merchantApi.createTeamUser({
       phoneNumber: phone,
       password,
-      displayName: form.displayName.trim() || undefined,
-      roleKey: form.roleKey
+      displayName,
+      roleKey
     });
-    showSuccess('已邀请');
+    showSuccess('已邀请，请转告临时密码');
     inviteVisible.value = false;
     await load();
   } catch (e) {
-    showLongError(e, '邀请失败');
+    // 结果未知先对账：成员已建则报成功，避免重复邀请撞已存在
+    await load();
+    if (list.value.some((u) => u.phoneNumber === phone)) {
+      showSuccess('已邀请，请转告临时密码');
+      inviteVisible.value = false;
+    } else {
+      showLongError(e, '邀请失败');
+    }
   } finally {
     saving.value = false;
   }
@@ -346,11 +417,21 @@ async function onInvite() {
 
 async function onSaveRole() {
   if (!manageUser.value || saving.value) return;
+  if (!rolesLoaded.value) {
+    showError('角色列表未加载成功，暂不可改角色，请下拉刷新重试');
+    return;
+  }
+  if (!roles.value.some((r) => r.roleKey === manageRoleKey.value)) {
+    showError('所选角色不可用，请重新选择');
+    return;
+  }
+  const userId = manageUser.value.userId;
+  const roleKey = manageRoleKey.value;
   saving.value = true;
   try {
-    await merchantApi.updateTeamUser(manageUser.value.userId, { roleKey: manageRoleKey.value });
+    await merchantApi.updateTeamUser(userId, { roleKey });
     showSuccess('已更新角色');
-    manageVisible.value = false;
+    if (manageUser.value?.userId === userId) manageVisible.value = false;
     await load();
   } catch (e) {
     showLongError(e, '更新失败');
@@ -361,28 +442,31 @@ async function onSaveRole() {
 
 async function onResetPassword() {
   if (!manageUser.value || saving.value) return;
-  const pwd = resetPassword.value.trim();
-  if (pwd.length < 6) {
-    showError('密码至少 6 位');
+  const userId = manageUser.value.userId;
+  const pwd = resetPassword.value;
+  if (pwd !== pwd.trim()) {
+    showError('临时密码不能以空格开头或结尾');
     return;
   }
-  // 上限与运营后台账号管理改密口径一致（6-64 位，2026-10-23 第四轮审计）
-  if (pwd.length > 64) {
-    showError('密码最多 64 位');
+  // 与后端 PasswordPolicy 对齐：6-64 位且须同时含字母和数字
+  if (!/^(?=.*[A-Za-z])(?=.*\d).{6,64}$/.test(pwd)) {
+    showError('临时密码须6-64位且同时包含字母和数字');
     return;
   }
   // M-11：重置他人密码是不可逆凭证变更，增加二次确认。
   const confirmed = await showConfirm({
     title: '重置该成员密码？',
-    content: '重置后对方需用新密码登录，当前会话立即失效。',
+    content: '重置后对方需用你设置的临时密码登录，当前会话立即失效；下次登录须先修改密码。',
     confirmText: '确认重置'
   });
   if (!confirmed) return;
+  // 确认期间弹层已被锁定关闭/切换时（saving 尚未置位）以捕获 userId 为准，不串单
+  if (manageUser.value?.userId !== userId) return;
   saving.value = true;
   try {
-    await merchantApi.resetTeamUserPassword(manageUser.value.userId, pwd);
-    showSuccess('密码已重置');
-    resetPassword.value = '';
+    await merchantApi.resetTeamUserPassword(userId, pwd);
+    showSuccess('已重置，请转告临时密码');
+    if (manageUser.value?.userId === userId) resetPassword.value = '';
   } catch (e) {
     showLongError(e, '重置失败');
   } finally {
@@ -392,11 +476,26 @@ async function onResetPassword() {
 
 async function onDisable() {
   if (!manageUser.value || saving.value) return;
+  const userId = manageUser.value.userId;
+  const title = teamMemberTitle(
+    manageUser.value.displayName,
+    manageUser.value.phoneNumber,
+    manageUser.value.userId
+  );
+  // 停用即断对方登录（误触代价高）⇒ 二次确认，与重置密码同口径
+  const confirmed = await showConfirm({
+    title: '停用该成员？',
+    content: `停用后「${title}」将无法登录商户端，当前会话立即失效；之后可重新启用。`,
+    confirmText: '确认停用'
+  });
+  if (!confirmed) return;
+  // 确认期间弹层被关闭/切换成员时以捕获 userId 为准校验，不串人停用
+  if (saving.value || manageUser.value?.userId !== userId) return;
   saving.value = true;
   try {
-    await merchantApi.disableTeamUser(manageUser.value.userId);
+    await merchantApi.disableTeamUser(userId);
     showSuccess('已停用');
-    manageVisible.value = false;
+    if (manageUser.value?.userId === userId) manageVisible.value = false;
     await load();
   } catch (e) {
     showLongError(e, '停用失败');
@@ -407,11 +506,12 @@ async function onDisable() {
 
 async function onEnable() {
   if (!manageUser.value || saving.value) return;
+  const userId = manageUser.value.userId;
   saving.value = true;
   try {
-    await merchantApi.enableTeamUser(manageUser.value.userId);
+    await merchantApi.enableTeamUser(userId);
     showSuccess('已启用');
-    manageVisible.value = false;
+    if (manageUser.value?.userId === userId) manageVisible.value = false;
     await load();
   } catch (e) {
     showLongError(e, '启用失败');

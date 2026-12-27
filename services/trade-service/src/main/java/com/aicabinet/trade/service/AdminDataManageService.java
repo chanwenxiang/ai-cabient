@@ -134,7 +134,10 @@ public class AdminDataManageService {
             "account_no", "bank_account", "tax_no", "id_card", "cipher",
             // 第11轮：未来凭据列形态防漂移（api_key/access_key 等此前可经通用通道读写）
             "api_key", "apikey", "access_key", "private_key", "signing",
-            "authorization", "cookie", "jwt", "otp", "totp");
+            "authorization", "cookie", "jwt", "otp", "totp",
+            // 脱敏车道：webhook 地址含签名令牌、receiver_id 是收款身份标识，
+            // 此前可经通用通道读出/改写（与 AuditPiiMask 判据对齐）。
+            "webhook", "receiver_id");
 
     /**
      * 哈希类后缀。取值是单向摘要、**不可能**是需要人工订正的业务数据，
@@ -156,6 +159,12 @@ public class AdminDataManageService {
             "account_type",       // user_info.account_type 改写=消费者升运营；payout 账户类型同理
             "email", "contact_email",
             "legal_person",       // 商户法人姓名（自然人 PII）
+            // 脱敏车道：联系人姓名/反馈联系方式/头像/证照号与图/回调地址此前可经
+            // 通用通道明文读出（*_email 另在 isCredentialColumn 按后缀兜底）。
+            "contact_name", "alert_contact_name", "account_name", "payee_name",
+            "real_name", "holder_name", "contact_info", "avatar_url",
+            "business_license_no", "food_business_license_no", "license_image_url",
+            "callback_url", "notify_url",
             "business_license_url", // 执照图 fileId 指针：读=枚举入口，写=换执照
             "storage_path",       // file_attachment 对象存储路径（绕过媒体归属校验直达文件）
             "alipay_user_id", "alipay_agreement_id", "payscore_contract_id",
@@ -168,9 +177,16 @@ public class AdminDataManageService {
      * （V412 多人负责人）。若放开，运营在「数据管理」改这一列会改出「派生列说 A、集合说 B」，
      * 而权限判据读集合 ⇒ 改完不生效且无人察觉。前置条件已由「仓库概览」弹窗承接
      * （那里同时写集合与派生列，并记审计）。</p>
+     *
+     * <p>对账原文列同理读写皆排除：{@code payment_platform_bill_line.raw_detail} 是渠道
+     * 账单整行原文（含用户标识/对方账户/备注 PII），{@code payment_reconciliation.detail}
+     * 含错误摘要/账单预览——对账页出口已脱敏，通用通道若可读原文等于绕过脱敏、可写等于
+     * 篡改对账留证。运营核对走对账页（脱敏后仍可比对金额/状态）。</p>
      */
-    private static final Map<String, Set<String>> DERIVED_COLUMNS = Map.of(
-            "warehouse", Set.of("manager_user_id"));
+    private static final Map<String, Set<String>> DERIVED_COLUMNS = Map.ofEntries(
+            Map.entry("warehouse", Set.of("manager_user_id")),
+            Map.entry("payment_platform_bill_line", Set.of("raw_detail")),
+            Map.entry("payment_reconciliation", Set.of("detail")));
 
     /** 该表不可经本通道读写的派生列；无则空集。包级可见：可被纯逻辑单测直接钉住。 */
     static Set<String> derivedColumns(String table) {
@@ -186,7 +202,9 @@ public class AdminDataManageService {
             return true;
         }
         String c = column.toLowerCase();
-        if (CREDENTIAL_COLUMNS.contains(c) || c.endsWith(CREDENTIAL_COLUMN_SUFFIX)) {
+        if (CREDENTIAL_COLUMNS.contains(c) || c.endsWith(CREDENTIAL_COLUMN_SUFFIX)
+                // alert_contact_email 等 *_email 此前漏判（只认 email/contact_email 精确名）
+                || c.endsWith("_email")) {
             return true;
         }
         return CREDENTIAL_COLUMN_PATTERNS.stream().anyMatch(c::contains);

@@ -178,7 +178,12 @@ class AdminDataManageTablePolicyTest {
                 "phone_number", "contact_phone", "alert_contact_phone", "phone", "mobile",
                 "account_no", "account_no_cipher", "bank_account", "tax_no", "id_card",
                 "account_type", "email", "legal_person", "business_license_url",
-                "storage_path", "alipay_user_id");
+                "storage_path", "alipay_user_id",
+                // 脱敏车道：webhook/receiver_id/*_email/联系人/证照/回调地址
+                "ops_alert_webhook", "webhook_url", "wechat_receiver_id",
+                "alert_contact_email", "contact_name", "alert_contact_name",
+                "contact_info", "avatar_url", "business_license_no",
+                "license_image_url", "callback_url", "notify_url");
         List<String> missed = mustBlock.stream()
                 .filter(c -> !AdminDataManageService.isCredentialColumn(c))
                 .sorted()
@@ -284,6 +289,15 @@ class AdminDataManageTablePolicyTest {
                 blocked.isEmpty(),
                 "warehouse 的派生列排除集里出现了未登记成员：" + blocked
                         + "。新增派生列必须同步说明它与哪份真相同步，否则会静默禁掉业务列");
+    }
+
+    /** 对账原文列读写皆排除：通用通道可读 raw_detail/detail 等于绕过对账页脱敏。 */
+    @Test
+    void reconciliationRawColumns_areBlockedFromGenericChannel() {
+        assertTrue(AdminDataManageService.derivedColumns("payment_platform_bill_line")
+                .contains("raw_detail"));
+        assertTrue(AdminDataManageService.derivedColumns("PAYMENT_RECONCILIATION")
+                .contains("detail"));
     }
 
     // —— 核心守卫：源码实体 ↔ 保护规则 双向对账 ——————————————————————————

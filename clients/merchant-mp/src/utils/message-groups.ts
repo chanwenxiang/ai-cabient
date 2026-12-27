@@ -76,6 +76,23 @@ function mergeKey(m: OpenApiNotificationDto): string {
   return `${String(m.bizType || '').toUpperCase()}|${String(m.title || '')}|${String(m.bizId ?? '')}`;
 }
 
+/**
+ * 同一 id 重复出现（接口重试/分页重叠/上游重复投递的同一行）只保留第一条：
+ * 否则列表重复、未读数翻倍、点开还会对同一 id 重复标已读。
+ * id 缺失的行无法判定同一性，全部保留（靠行级唯一键区分展示）。
+ */
+export function dedupeNotifications(
+  list: readonly OpenApiNotificationDto[]
+): OpenApiNotificationDto[] {
+  const seen = new Set<number>();
+  return list.filter((m) => {
+    if (m.id == null) return true;
+    if (seen.has(m.id)) return false;
+    seen.add(m.id);
+    return true;
+  });
+}
+
 export function buildMessageDayGroups(
   list: readonly OpenApiNotificationDto[],
   options: BuildMessageDayGroupsOptions = {}
@@ -85,32 +102,49 @@ export function buildMessageDayGroups(
   const groups: MessageDayGroup[] = [];
   const groupByDay = new Map<string, MessageDayGroup>();
   const rowByMerge = new Map<string, MessageRow>();
+  const seenBodiesByRow = new Map<MessageRow, Set<string>>();
 
-  for (const m of list) {
+  let rowSeq = 0;
+  for (const m of dedupeNotifications(list)) {
     const dayKey = messageDayKey(m.createdAt);
     let group = groupByDay.get(dayKey);
     if (!group) {
       group = { dayKey, dayLabel: messageDayLabel(dayKey, now), rows: [] };
       groupByDay.set(dayKey, group);
-      // 输入是时间倒序：分组与行都按「首次出现」的先后顺次追加；日期无法确定的分组自然落在最后
       groups.push(group);
     }
-    const key = `${dayKey}::${mergeKey(m)}`;
+    // 无 bizId 的同名通知无法证明是同一业务对象（如多条系统通知/公告），
+    // 按 mergeKey 合并会把独立事件吞成一行、未读与跳转只剩最新一条 ⇒ 每条独立成行。
+    const hasBizId = String(m.bizId ?? '').trim() !== '';
+    const key = hasBizId ? `${dayKey}::${mergeKey(m)}` : `${dayKey}::solo:${rowSeq++}:${m.id ?? ''}`;
     let row = rowByMerge.get(key);
     if (!row) {
       row = { key, items: [], lead: m, unread: false, bodies: [], hiddenBodies: 0 };
       rowByMerge.set(key, row);
       group.rows.push(row);
     }
-    const raw = String(m.body ?? '');
-    // 先判重再入列：入列后它会匹配到自己，正文永远进不了展示列表
-    const isNewBody = !row.items.some((x) => String(x.body ?? '') === raw);
+    // 按**展示文案**判重：原文不同但改写后相同（如单号被统一改写）时，
+    // 原文判重会把同一句话在聚合行里重复铺两遍。
+    const displayBody = bodyOf(m);
+    let seenBodies = seenBodiesByRow.get(row);
+    if (!seenBodies) {
+      seenBodies = new Set();
+      seenBodiesByRow.set(row, seenBodies);
+    }
+    const isNewBody = !seenBodies.has(displayBody);
+    seenBodies.add(displayBody);
     row.items.push(m);
     row.unread = row.unread || !m.read;
     if (isNewBody) {
-      if (row.bodies.length < MAX_MESSAGE_BODIES) row.bodies.push(bodyOf(m));
+      if (row.bodies.length < MAX_MESSAGE_BODIES) row.bodies.push(displayBody);
       else row.hiddenBodies += 1;
     }
   }
-  return groups;
+  // 日期倒序、未知日期恒在最后：不能只靠「首次出现」——未知日期行若排在接口前面，
+  // 它会顶到列表最上方且没有日期标签，看起来像最新消息。
+  return groups.sort((a, b) => {
+    if (!a.dayKey) return 1;
+    if (!b.dayKey) return -1;
+    return b.dayKey.localeCompare(a.dayKey);
+  });
 }

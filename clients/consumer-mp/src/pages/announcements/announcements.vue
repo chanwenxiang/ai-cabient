@@ -52,6 +52,7 @@
 
 <script setup lang="ts">
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
+import { displayLabel } from '@aicabinet/shared-dict';
 import OfflinePill from '@/components/offline-pill.vue';
 import { useAnnouncementsList } from '@aicabinet/shared-uni/announcements';
 import { consumerApi } from '@/utils/consumer-api';
@@ -71,11 +72,13 @@ const {
 
 function typeLabel(t?: string) {
   const v = String(t || '').toUpperCase();
+  if (!v) return '';
   if (v === 'MAINTENANCE') return '维护';
   if (v === 'ACTIVITY' || v === 'CAMPAIGN') return '活动';
   if (v === 'RULE' || v === 'POLICY') return '规则';
   if (v === 'SYSTEM') return '系统';
-  return t ? String(t) : '';
+  // 未知类型走字典，不裸露英文码
+  return displayLabel('announcement_type', v, '未知类型');
 }
 
 function expireHint(expireAt?: string) {

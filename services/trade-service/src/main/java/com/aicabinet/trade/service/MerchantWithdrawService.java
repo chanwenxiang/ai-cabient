@@ -1788,7 +1788,8 @@ public class MerchantWithdrawService {
         return new MerchantWalletAccountDto(
                 merchant.getMerchantId(),
                 merchant.getMerchantName(),
-                merchant.getContactPhone(),
+                // 脱敏车道：运营钱包账户列表与商户列表同口径，联系电话后端脱敏
+                com.aicabinet.common.util.PhoneMask.mask(merchant.getContactPhone()),
                 merchant.getStatus(),
                 balance,
                 frozen,
@@ -1832,9 +1833,11 @@ public class MerchantWithdrawService {
                         hint = "锁柜已关闭（仅告警）";
                     }
                     // 统一走 CsvCells：CSV 公式注入中和 + RFC 转义（审计 P1-7 纪律）
+                    // 脱敏车道：欠款 CSV 落盘电话脱敏，全号走商户详情（编辑权限）查看
                     sb.append(CsvCells.escape(a.merchantId())).append(',')
                             .append(CsvCells.escape(m == null ? "" : m.getMerchantName())).append(',')
-                            .append(CsvCells.escape(phone)).append(',')
+                            .append(CsvCells.escape(
+                                    com.aicabinet.common.util.PhoneMask.mask(phone))).append(',')
                             .append(CsvCells.escape(m == null ? "" : m.getStatus())).append(',')
                             .append(BigDecimal.valueOf(a.arrearsCents(), 2).toPlainString()).append(',')
                             .append(CsvCells.escape(a.since() == null ? "" : a.since().toString())).append(',')

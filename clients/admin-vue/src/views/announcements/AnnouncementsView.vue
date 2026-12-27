@@ -12,8 +12,10 @@
           </div>
         </div>
         <div class="page-card-head__actions">
+          <!-- 入口按 create 显隐：弹窗内可保存草稿（create）/直接发布（另需 publish），
+               只有 create 的账号不再打开弹窗后无路可走 -->
           <el-button v-hasPermi="['ops:announcement:create']" type="primary" @click="openCreate"
-            >发布公告</el-button
+            >新建公告</el-button
           >
         </div>
       </div>
@@ -86,7 +88,7 @@
           >
             <template #default="{ row }">
               <el-tag :type="priorityType(row.priority) || 'info'" size="small">
-                {{ priorityMap[row.priority] || '普通' }}
+                {{ announcementKnownLabel(row.priority, priorityMap, '普通') }}
               </el-tag>
             </template>
           </el-table-column>
@@ -97,7 +99,7 @@
             label-class-name="col-text"
           >
             <template #default="{ row }">{{
-              displayLabel('announcement_audience', row.targetScope)
+              announcementKnownLabel(row.targetScope, scopeMap)
             }}</template>
           </el-table-column>
           <el-table-column
@@ -109,7 +111,7 @@
           >
             <template #default="{ row }">
               <el-tag :type="statusType(row.status)" size="small">
-                {{ displayLabel('announcement_status', row.status) }}
+                {{ announcementKnownLabel(row.status, statusMap) }}
               </el-tag>
             </template>
           </el-table-column>
@@ -128,7 +130,15 @@
       </div>
     </div>
 
-    <el-dialog v-model="showForm" :title="editingId ? '编辑公告' : '发布公告'" destroy-on-close>
+    <el-dialog v-model="showForm" :title="editingId ? '编辑公告' : '新建公告'" destroy-on-close>
+      <el-alert
+        v-if="editingId && editingStatus === 'PUBLISHED'"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="该公告已发布，保存后立即对客户端可见（编辑会留审计日志）"
+        style="margin-bottom: 12px"
+      />
       <el-form :model="form" label-width="auto">
         <el-form-item label="标题" required>
           <el-input v-model="form.title" maxlength="100" show-word-limit />
@@ -173,14 +183,22 @@
           @click="onSaveSubmit"
           >保存</el-button
         >
-        <el-button
-          v-else
-          v-hasPermi="['ops:announcement:publish']"
-          type="primary"
-          :loading="saving"
-          @click="onPublishSubmit"
-          >发布</el-button
-        >
+        <template v-else>
+          <!-- 只有 create 无 publish 时仍可保存草稿，不再是死路；发布按钮按 publish 显隐 -->
+          <el-button
+            v-hasPermi="['ops:announcement:create']"
+            :loading="saving"
+            @click="onSaveDraftSubmit"
+            >保存草稿</el-button
+          >
+          <el-button
+            v-hasPermi="['ops:announcement:publish']"
+            type="primary"
+            :loading="saving"
+            @click="onPublishSubmit"
+            >发布</el-button
+          >
+        </template>
       </template>
     </el-dialog>
 
@@ -188,13 +206,13 @@
       <el-descriptions v-if="previewRow" :column="2" border>
         <el-descriptions-item label="标题" :span="2">{{ previewRow.title }}</el-descriptions-item>
         <el-descriptions-item label="优先级">{{
-          priorityMap[previewRow.priority || ''] || '普通'
+          announcementKnownLabel(previewRow.priority, priorityMap, '普通')
         }}</el-descriptions-item>
         <el-descriptions-item label="目标">{{
-          displayLabel('announcement_audience', previewRow.targetScope)
+          announcementKnownLabel(previewRow.targetScope, scopeMap)
         }}</el-descriptions-item>
         <el-descriptions-item label="状态">{{
-          displayLabel('announcement_status', previewRow.status)
+          announcementKnownLabel(previewRow.status, statusMap)
         }}</el-descriptions-item>
         <el-descriptions-item label="发布时间">{{
           formatTime(previewRow.publishAt || '') || '无'
@@ -219,7 +237,12 @@ import {
   View
 } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
+import { dictOptions } from '@aicabinet/shared-dict';
+import { useAuthStore } from '@/stores/auth';
+import {
+  announcementKnownLabel,
+  parseAnnouncementImportRows
+} from '@/utils/announcement-import';
 import type { OpenApiAnnouncement, OpenApiPageResultAnnouncement } from '@aicabinet/shared-types';
 import { get, post, put } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -244,6 +267,8 @@ type AnnouncementForm = {
 
 const route = useRoute();
 const router = useRouter();
+const auth = useAuthStore();
+const editingStatus = ref('');
 const saving = ref(false);
 const keyword = ref('');
 const statusFilter = ref('');
@@ -286,6 +311,21 @@ const crud = useCrudTable<OpenApiAnnouncement>({
 const priorityMap: Record<string, string> = Object.fromEntries(
   dictOptions('dispute_priority').map((o) => [o.value, o.label])
 );
+const scopeMap: Record<string, string> = Object.fromEntries(
+  dictOptions('announcement_audience').map((o) => [o.value, o.label])
+);
+const statusMap: Record<string, string> = Object.fromEntries(
+  dictOptions('announcement_status').map((o) => [o.value, o.label])
+);
+const statusCodeByLabel: Record<string, string> = Object.fromEntries(
+  dictOptions('announcement_status').flatMap(
+    (o) =>
+      [
+        [o.label, o.value],
+        [o.value, o.value]
+      ] as [string, string][]
+  )
+);
 const scopeCodeByLabel: Record<string, string> = Object.fromEntries(
   dictOptions('announcement_audience').flatMap(
     (o) =>
@@ -312,54 +352,76 @@ const csvOptions: CrudCsvOptions = {
   exportPerm: 'ops:announcement:export',
   importPerm: 'ops:announcement:import',
   headers: ['标题', '内容', '目标', '优先级', '状态', '发布时间'],
-  templateSample: [
-    '示例公告',
-    '公告正文',
-    '全部',
-    '普通',
-    displayLabel('announcement_status', 'PUBLISHED'),
-    ''
-  ],
+  // 示例行用草稿：此前示例是已发布，原样导入模板就会把示例公告发出去
+  templateSample: ['示例公告', '公告正文', '全部用户', '普通', '草稿', ''],
   toRows: (rows) =>
     rows.map((row) => [
       row.title,
       row.content || '',
-      displayLabel('announcement_audience', row.targetScope),
-      priorityMap[row.priority || ''] || '普通',
-      displayLabel('announcement_status', row.status),
+      announcementKnownLabel(row.targetScope, scopeMap),
+      announcementKnownLabel(row.priority, priorityMap, '普通'),
+      announcementKnownLabel(row.status, statusMap),
       formatTime(row.publishAt || '')
     ]),
   onImportRows: async (rows) => {
-    const statusCodeByLabel: Record<string, string> = Object.fromEntries(
-      dictOptions('announcement_status').flatMap(
-        (o) =>
-          [
-            [o.label, o.value],
-            [o.value, o.value]
-          ] as [string, string][]
-      )
+    // 1) 先全量校验：未知目标/优先级/状态整行跳过并报行号，不静默回落默认值
+    const parsed = parseAnnouncementImportRows(
+      rows,
+      {
+        scopeByLabel: scopeCodeByLabel,
+        priorityByLabel: priorityCodeByLabel,
+        statusByLabel: statusCodeByLabel
+      },
+      { canPublish: auth.hasPerm('ops:announcement:publish') }
     );
-    let ok = 0;
-    for (const row of rows) {
-      const title = row['标题'] || row.title;
-      if (!title?.trim()) continue;
-      // 后端 create 固定为 DRAFT，忽略 body.publishAt；需发布时再调 publish
-      const created = await post<OpenApiAnnouncement>(AdminEndpoints.announcements, {
-        title: title.trim(),
-        content: row['内容'] || row.content || '',
-        targetScope: scopeCodeByLabel[row['目标'] || row.targetScope] || 'ALL',
-        priority: priorityCodeByLabel[row['优先级'] || row.priority] || 'NORMAL'
+    if (!parsed.valid.length) {
+      return { ok: 0, failed: parsed.errors.length, errors: parsed.errors };
+    }
+    // 2) 导入前预览确认：可导入/跳过/默认值/警告一次说清，取消则零写入
+    const previewLines = [
+      `共 ${rows.length} 行，可导入 ${parsed.valid.length} 行（草稿 ${parsed.draftCount}、已发布 ${parsed.publishCount}）`,
+      parsed.errors.length ? `跳过 ${parsed.errors.length} 行：\n${parsed.errors.slice(0, 5).join('\n')}` : '',
+      parsed.defaultedRowCount
+        ? `${parsed.defaultedRowCount} 行目标/优先级/状态为空，将按全部用户/普通/草稿导入`
+        : '',
+      ...parsed.warnings,
+      '整批一个事务提交：任一行被后端拒绝则整批不写入，可修正后整文件重试。'
+    ].filter(Boolean);
+    try {
+      await ElMessageBox.confirm(previewLines.join('\n'), '公告导入预览', {
+        type: 'warning',
+        confirmButtonText: '确认导入',
+        cancelButtonText: '取消'
       });
-      const statusRaw = String(row['状态'] || row.status || '').trim();
-      const status = statusCodeByLabel[statusRaw] || statusRaw.toUpperCase();
-      const announceId = created?.data?.announceId;
-      if (status === 'PUBLISHED' && announceId != null) {
-        await post(AdminEndpoints.announcementPublish(announceId));
-      }
-      ok++;
+    } catch {
+      throw new Error('已取消导入，未写入任何公告');
+    }
+    // 3) 整批一次提交（后端事务），不再逐行 create+publish 中途失败留半批
+    let createdCount: number;
+    try {
+      const res = await post<OpenApiAnnouncement[]>(AdminEndpoints.announcementImport, {
+        rows: parsed.valid.map(({ rowNo, title, content, targetScope, priority, status }) => ({
+          rowNo,
+          title,
+          content,
+          targetScope,
+          priority,
+          status
+        }))
+      });
+      createdCount = Array.isArray(res?.data) ? res.data.length : parsed.valid.length;
+    } catch (e: unknown) {
+      await crud.load();
+      throw new Error(
+        `导入失败：${errorMessage(e, '请稍后重试')}。整批事务未确认成功前请先核对列表再重试，避免重复导入`
+      );
     }
     await crud.load();
-    return ok;
+    const errors = [...parsed.errors];
+    if (createdCount !== parsed.valid.length) {
+      errors.push(`后端返回创建 ${createdCount} 条，与可导入 ${parsed.valid.length} 行不一致，请核对列表`);
+    }
+    return { ok: createdCount, failed: errors.length, errors };
   }
 };
 
@@ -491,12 +553,14 @@ function onRowAction({ key, row }: { key: string; row: OpenApiAnnouncement }) {
 
 function openCreate() {
   editingId.value = null;
+  editingStatus.value = '';
   form.value = emptyForm();
   showForm.value = true;
 }
 
 function openEdit(row: OpenApiAnnouncement) {
   editingId.value = row.announceId ?? null;
+  editingStatus.value = row.status || '';
   form.value = {
     title: row.title || '',
     content: row.content || '',
@@ -531,6 +595,28 @@ async function onSaveSubmit() {
     await crud.load();
   } catch (e: unknown) {
     ElMessage.error(errorMessage(e, '保存失败'));
+  } finally {
+    saving.value = false;
+  }
+}
+
+/** 只有 create 无 publish 的出口：后端 create 固定落草稿，之后由有 publish 权限者发布。 */
+async function onSaveDraftSubmit() {
+  if (!form.value.title.trim() || !form.value.content.trim()) {
+    ElMessage.warning('请填写公告标题和内容');
+    return;
+  }
+  saving.value = true;
+  try {
+    await post<OpenApiAnnouncement>(AdminEndpoints.announcements, formBody());
+    ElMessage.success('已保存为草稿');
+    showForm.value = false;
+    editingId.value = null;
+    editingStatus.value = '';
+    form.value = emptyForm();
+    await crud.load();
+  } catch (e: unknown) {
+    ElMessage.error(errorMessage(e, '保存草稿失败'));
   } finally {
     saving.value = false;
   }

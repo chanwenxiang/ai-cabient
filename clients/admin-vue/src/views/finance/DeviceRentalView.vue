@@ -173,7 +173,7 @@
             class-name="col-money"
             label-class-name="col-money"
           >
-            <template #default="{ row }">{{ yuan(row.installFeeDeductCents ?? 0) }}</template>
+            <template #default="{ row }">{{ yuan(row.installFeeDeductCents) }}</template>
           </el-table-column>
           <el-table-column
             label="收取方式"
@@ -232,6 +232,9 @@
 
     <!-- 登记押金 -->
     <el-dialog v-model="registerVisible" title="登记押金" width="420px">
+      <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 12px">
+        登记即从该柜所属商户的余额真扣押金（线上收取），余额不足会挂欠款；这不是线下收据登记，线下已收的押金不要在此重复登记。
+      </el-alert>
       <el-form label-width="90px">
         <el-form-item label="设备编号" required>
           <el-input v-model="registerForm.deviceId" placeholder="RENTAL 模式设备" />
@@ -259,7 +262,7 @@
           <span class="hint">押金已退完且未满期时向商户余额追扣（资损面，默认关）</span>
         </el-form-item>
         <el-form-item label="备注">
-          <el-input v-model="registerForm.remark" placeholder="收据号 / 收款方式" />
+          <el-input v-model="registerForm.remark" placeholder="合同号 / 备注" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -347,7 +350,7 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero as yuan, centsToYuanDigits, yuanToCents } from '@/utils/display';
+import { yuanText as yuan, centsToYuanCsv, yuanToCents } from '@/utils/display';
 import { computed, reactive, ref, watch } from 'vue';
 import { CircleCheck, CircleClose, Money, Refresh, Tickets } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -468,7 +471,7 @@ const billCsvOptions: CrudCsvOptions = {
       r.deviceName || '',
       r.merchantId || '',
       r.billMonth,
-      centsToYuanDigits(r.amountCents),
+      centsToYuanCsv(r.amountCents),
       billLabel(r.status),
       r.lockAt ? '已锁' : ''
     ])
@@ -569,7 +572,7 @@ function depositTagType(s: string) {
   return s === 'SETTLED' || s === 'VOIDED' ? 'info' : 'warning';
 }
 
-// 押金台账导出：列顺序与界面一致；installFeeDeductCents 为空按 0（模板 ?? 0 同口径）。
+// 押金台账导出：列顺序与界面一致；金额缺失导空串（未知），真实 0 导 0.00。
 const depositCsvOptions: CrudCsvOptions = {
   filePrefix: '设备押金台账',
   exportPerm: 'ops:finance:export',
@@ -589,9 +592,9 @@ const depositCsvOptions: CrudCsvOptions = {
       r.depositId,
       r.deviceId,
       r.merchantId || '',
-      centsToYuanDigits(r.amountCents),
-      centsToYuanDigits(r.balanceCents),
-      centsToYuanDigits(r.installFeeDeductCents ?? 0),
+      centsToYuanCsv(r.amountCents),
+      centsToYuanCsv(r.balanceCents),
+      centsToYuanCsv(r.installFeeDeductCents),
       r.chargeMode === 'OFFLINE' ? '线下' : '线上',
       depositLabel(r.status),
       formatTime(r.createdAt)
@@ -668,17 +671,31 @@ async function submitRegister() {
     ElMessage.warning('请填写设备编号与押金金额');
     return;
   }
+  // 🔴 登记即真扣：后端 registerDeposit 恒 ONLINE，从商户余额扣押金（可挂负=欠款）。
+  // 原先弹窗像收据登记（备注还写收据号/收款方式）、提交无确认，运营易把线下已收押金
+  // 再登记一次造成商户被真扣。与同页扣款/结算/作废的确认口径对齐。
+  const amountCents = yuanToCents(registerForm.yuan) ?? 0;
+  try {
+    await ElMessageBox.confirm(
+      `设备 ${registerForm.deviceId.trim()}｜登记押金 ${yuan(amountCents)}，将立即从该柜所属商户余额真扣（余额不足挂欠款）。` +
+        `这不是线下收据登记——线下已收取的押金请勿在此登记。确认登记并扣款？`,
+      '确认登记押金并扣款',
+      { type: 'warning', confirmButtonText: '确认登记并扣款', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
   submitting.value = true;
   try {
     await api.request(AdminEndpoints.rentalDeposits, 'POST', {
       deviceId: registerForm.deviceId.trim(),
-      amountCents: yuanToCents(registerForm.yuan),
+      amountCents,
       remark: registerForm.remark.trim() || null,
       installFeeDeductCents: yuanToCents(registerForm.installFeeYuan),
       contractYears: registerForm.contractYears,
       installFeeClawbackEnabled: registerForm.installFeeClawbackEnabled
     });
-    ElMessage.success('押金已登记');
+    ElMessage.success('押金已登记并从商户余额扣除');
     registerVisible.value = false;
     tab.value = 'deposits';
     await depositsCrud.load();

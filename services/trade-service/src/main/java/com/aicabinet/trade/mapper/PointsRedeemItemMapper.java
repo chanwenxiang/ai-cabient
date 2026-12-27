@@ -23,6 +23,14 @@ public interface PointsRedeemItemMapper extends BaseTradeMapper<PointsRedeemItem
                 .orderByAsc(PointsRedeemItem::getItemId));
     }
 
+    PointsRedeemItem findByIdForUpdateRaw(@Param("itemId") Long itemId);
+
+    /** 行锁读：兑换读配置与运营改配置互斥，防旧 pointsCost/perUserLimit/couponDefId 落账、
+     *  及运营全字段 save 把并发 tryClaimStock 已递增的 redeemed_count 覆盖回旧值（库存复活）。 */
+    default java.util.Optional<PointsRedeemItem> findByIdForUpdate(Long itemId) {
+        return java.util.Optional.ofNullable(findByIdForUpdateRaw(itemId));
+    }
+
     /** 原子扣减可兑库存，返回受影响行数（0 表示已兑完或已下架）。 */
     int tryClaimStock(@Param("itemId") Long itemId);
 }

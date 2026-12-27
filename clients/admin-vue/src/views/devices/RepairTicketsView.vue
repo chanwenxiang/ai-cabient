@@ -447,6 +447,9 @@ interface Ticket {
   createdAt?: string;
   updatedAt?: string;
   closedAt?: string;
+  /** 仅完成流转响应有值：UNLOCKED/ALREADY_UNLOCKED/SKIPPED_*/NOT_REQUESTED */
+  unlockResult?: string;
+  deviceUnlocked?: boolean;
 }
 
 interface Detail {
@@ -815,12 +818,28 @@ async function transition(row: Ticket, next: string) {
       if (otherRemark === null) return;
       remark = otherRemark;
     }
-    await api.request(AdminEndpoints.repairTicketTransition(row.ticketId), 'POST', {
+    const result = await api.request<Ticket>(AdminEndpoints.repairTicketTransition(row.ticketId), 'POST', {
       status: next,
       remark,
       unlockDevice: unlockDevice ? 'true' : 'false'
     });
-    ElMessage.success(unlockDevice ? '已完成并解锁' : '已更新');
+    // 完成 ≠ 已解锁：后端可能因同设备还有未完工单/设备不存在跳过解锁，
+    // 必须按 unlockResult 提示，不得无条件报「已完成并解锁」。
+    if (next === 'DONE' && unlockDevice) {
+      if (result?.unlockResult === 'UNLOCKED') {
+        ElMessage.success('已完成并解锁');
+      } else if (result?.unlockResult === 'ALREADY_UNLOCKED') {
+        ElMessage.success('已完成，柜机原本未锁机');
+      } else if (result?.unlockResult === 'SKIPPED_OTHER_OPEN_TICKETS') {
+        ElMessage.warning('工单已完成，但同设备还有未完工单，柜机未解锁');
+      } else if (result?.unlockResult === 'SKIPPED_DEVICE_NOT_FOUND') {
+        ElMessage.warning('工单已完成，但设备不存在，未能解锁');
+      } else {
+        ElMessage.warning('工单已完成，解锁结果未知，请到设备详情确认锁机状态');
+      }
+    } else {
+      ElMessage.success(next === 'DONE' ? '已完成（未解锁）' : '已更新');
+    }
     await crud.load();
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') {

@@ -78,7 +78,9 @@
               }}</template>
             </el-table-column>
             <el-table-column prop="payeeName" label="收款人（场地方）" width="130" />
-            <el-table-column prop="payeePhone" label="电话" width="130" />
+            <el-table-column label="电话" width="130">
+              <template #default="{ row }">{{ maskPhoneDisplay(row.payeePhone) || '暂无' }}</template>
+            </el-table-column>
             <el-table-column label="付款凭证" min-width="140">
               <template #default="{ row }">{{ row.voucherNo || '—' }}</template>
             </el-table-column>
@@ -99,13 +101,7 @@
                   "
                   size="small"
                 >
-                  {{
-                    row.status === 'SETTLED'
-                      ? '已结清'
-                      : row.status === 'VOID'
-                        ? '已作废'
-                        : '未结清'
-                  }}
+                  {{ billStatusText(row.status) }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -202,7 +198,7 @@
           >{{ settleTarget?.billMonth }} ·
           {{ feeTypeText(settleTarget?.feeType || '') }}</el-form-item
         >
-        <el-form-item label="应付金额">{{ yuan(settleTarget?.amountCents || 0) }}</el-form-item>
+        <el-form-item label="应付金额">{{ yuan(settleTarget?.amountCents) }}</el-form-item>
         <SettlementPayeePicker
           :model-value="settleSelection"
           :categories="['SITE', 'OPERATOR']"
@@ -261,12 +257,8 @@
 </template>
 
 <script setup lang="ts">
-import {
-  yuanTextZero as yuan,
-  centsToYuanNumber,
-  centsToYuanDigits,
-  yuanToCents
-} from '@/utils/display';
+import { yuanText as yuan, centsToYuanNumber, centsToYuanCsv, yuanToCents } from '@/utils/display';
+import { isMaskedDisplayValue, maskPhoneDisplay } from '@/utils/phone-mask';
 import { computed, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Check, CircleClose } from '@element-plus/icons-vue';
@@ -313,7 +305,19 @@ const filterMonth = ref<string | null>(null);
 const filterStatus = ref<string | null>(null);
 
 function feeTypeText(t: string): string {
-  return t === 'ELECTRIC' ? '电费' : t === 'SHARE' ? '销售分成' : t;
+  // lane B：未知费用类型不得把英文码直接露出。
+  return t === 'ELECTRIC' ? '电费' : t === 'SHARE' ? '销售分成' : '其他费用';
+}
+
+function billStatusText(status: string): string {
+  // lane B：未知状态不得冒充「未结清」（会诱导重复结清）。
+  return status === 'SETTLED'
+    ? '已结清'
+    : status === 'VOID'
+      ? '已作废'
+      : status === 'PENDING'
+        ? '未结清'
+        : '未知状态';
 }
 
 // 列表状态机统一交给 CrudTable（防回潮门禁：新页面禁裸 el-table）。
@@ -369,13 +373,13 @@ const csvOptions: CrudCsvOptions = {
       r.billMonth,
       r.deviceId,
       feeTypeText(r.feeType),
-      centsToYuanDigits(r.amountCents),
-      r.gmvCents == null ? '' : centsToYuanDigits(r.gmvCents),
+      centsToYuanCsv(r.amountCents),
+      centsToYuanCsv(r.gmvCents),
       r.payeeName || '',
-      r.payeePhone || '',
+      maskPhoneDisplay(r.payeePhone),
       r.voucherNo || '',
       r.paidAt ? formatDateTime(r.paidAt) : '',
-      r.status === 'SETTLED' ? '已结清' : r.status === 'VOID' ? '已作废' : '未结清',
+      billStatusText(r.status),
       r.remark || ''
     ])
 };
@@ -599,6 +603,11 @@ async function saveConfig(): Promise<void> {
     return;
   }
   if (configSaving.value) return;
+  // 后端若回掩码收款人电话，禁止把掩码写回覆盖原号码。
+  if (isMaskedDisplayValue(configForm.value.payeePhone)) {
+    ElMessage.warning('收款人电话为脱敏值，请重新填写完整号码（或清空）后再保存');
+    return;
+  }
   const body = { ...configForm.value, enabled: configEnabled.value ? 1 : 0 };
   configSaving.value = true;
   try {

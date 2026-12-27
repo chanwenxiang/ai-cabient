@@ -137,7 +137,7 @@
         >
         <p v-if="err" class="err" role="alert">{{ err }}</p>
         <div class="twofa-extras">
-          <button type="button" class="link-btn" @click="usingRecovery = !usingRecovery">
+          <button type="button" class="link-btn" @click="toggleRecovery">
             {{ usingRecovery ? '改用动态码' : '使用后备码登录' }}
           </button>
           <button type="button" class="link-btn" @click="backToPassword">返回密码登录</button>
@@ -747,15 +747,24 @@ async function onSubmit() {
   }
 }
 
+function toggleRecovery() {
+  usingRecovery.value = !usingRecovery.value;
+  twoFactorCode.value = '';
+  err.value = '';
+}
+
 function backToPassword() {
   twoFactorStep.value = false;
   twoFactorCode.value = '';
   usingRecovery.value = false;
+  err.value = '';
+  // 返回即放弃本次 challenge，不留 sessionStorage 供后续误用
+  auth.cancelTwoFactor();
 }
 
 async function onSubmitTwoFactor() {
   if (loading.value) return;
-  const code = twoFactorCode.value.trim();
+  const code = twoFactorCode.value.replace(/\s/g, '');
   if (!code) {
     err.value = usingRecovery.value ? '请输入后备码' : '请输入动态码';
     return;

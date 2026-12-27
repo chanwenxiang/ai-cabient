@@ -80,6 +80,8 @@ class MerchantTeamAdminServiceTest {
         order.verify(sessionRevocationService).bumpUserEpochQuietly(2L);
         order.verify(userInfoRepository).save(target);
         assertEquals("hash-new", target.getPasswordHash());
+        // 他人代设＝临时密码，首登必须改密（设密人不得长期知晓成员口令）
+        assertTrue(target.isMustChangePassword());
         assertEquals(2L, dto.userId());
         verify(auditService).appendLog(1L, "MERCHANT_USER_RESET_PASSWORD", "USER", "2", null);
         verify(distributedLockService).unlock(AccountService.userAccountLockKey(2L));
@@ -157,6 +159,32 @@ class MerchantTeamAdminServiceTest {
                         new CreateMerchantUserRequest("13900009999", "pass12", "成员", "merchant_staff")));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    }
+
+    @Test
+    void createTeamUser_setsMustChangePasswordForAdminSetInitialPassword() {
+        when(distributedLockService.tryLock(
+                MerchantTeamAdminService.merchantTeamPhoneLockKey("13900009998"), 60L, 5L))
+                .thenReturn(true);
+        when(userInfoRepository.findByPhoneNumber("13900009998"))
+                .thenReturn(java.util.Optional.empty());
+        when(merchantFeaturePackService.allowedMerchantIdsForPack(1L, MerchantFeaturePacks.TEAM))
+                .thenReturn(java.util.Set.of("M-1"));
+        when(operatorUserIdAllocator.nextId()).thenReturn(9L);
+        when(passwordEncoder.encode("initpass123")).thenReturn("hash-init");
+        when(userRoleRepository.findByIdUserId(9L))
+                .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(9L, 7L)));
+        when(roleRepository.findById(7L))
+                .thenReturn(java.util.Optional.of(role(7L, "merchant_staff")));
+
+        var dto = service.createTeamUser(1L,
+                new CreateMerchantUserRequest("13900009998", "initpass123", "成员", "merchant_staff"));
+
+        assertEquals(9L, dto.userId());
+        // 邀请人代设的初始密码只是临时密码：落库必须带首登强制改密标志
+        verify(userInfoRepository).insert(org.mockito.ArgumentMatchers.argThat(
+                (com.aicabinet.trade.domain.UserInfo u) ->
+                        u.isMustChangePassword() && "hash-init".equals(u.getPasswordHash())));
     }
 
     private com.aicabinet.trade.domain.UserInfo teamUser(long userId, String status) {

@@ -90,6 +90,27 @@ class ExportGuardAspectTest {
     }
 
     @Test
+    void sanitizeFilter_masksSensitiveParamNamesAndEncodedPiiValues() {
+        // 参数名变体（contactPhone/merchantName/taxNo）此前漏判；值 URL 编码后按原文也判不出
+        when(request.getQueryString()).thenReturn(
+                "status=PAID&contactPhone=13900000001&merchantName=%E5%BC%A0%E4%B8%89"
+                        + "&taxNo=91310115MA1K3X5678&deviceId=DEV-001&from=2026-01-01"
+                        + "&filter=%31%33%39%30%30%30%30%30%30%30%31&orderId=1790508321710280131581");
+        String filter = ExportGuardAspect.sanitizeFilter(request);
+        assertTrue(filter.contains("status=PAID"), filter);
+        assertTrue(filter.contains("contactPhone=***"), filter);
+        assertTrue(filter.contains("merchantName=***"), filter);
+        assertTrue(filter.contains("taxNo=***"), filter);
+        assertTrue(filter.contains("filter=***"), filter);
+        assertFalse(filter.contains("13900000001"), filter);
+        assertFalse(filter.contains("91310115MA1K3X5678"), filter);
+        // 勾稽标识/日期留痕保留
+        assertTrue(filter.contains("deviceId=DEV-001"), filter);
+        assertTrue(filter.contains("from=2026-01-01"), filter);
+        assertTrue(filter.contains("orderId=1790508321710280131581"), filter);
+    }
+
+    @Test
     void guard_rateLimitsAndAuditsWithRowsAndFilter() throws Throwable {
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(OPERATOR);
         when(request.getRequestURI()).thenReturn("/api/v2/ops/admin/orders/export");

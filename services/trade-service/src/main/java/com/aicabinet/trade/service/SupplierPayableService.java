@@ -252,6 +252,15 @@ public class SupplierPayableService {
             payable.setStatus("UNPAID");
             payable.setDueDate(LocalDate.now(ZONE).plusDays(termsDays(order.getSupplierId())));
             payable.setCreatedAt(Instant.now());
+            payable.setUpdatedAt(Instant.now());
+            // 首收并发兜底：V159 uq_supplier_payable_po 唯一索引 + ON CONFLICT DO NOTHING。
+            // 锁过期/释放时序竞态下另一事务先建单 ⇒ 回查 FOR UPDATE 后走同一累加路径，
+            // 不建双单、也不因 DuplicateKey 把整个收货事务打回滚。
+            if (payableRepository.insertIfAbsent(payable) == 0) {
+                payable = payableRepository.findByPurchaseOrderIdForUpdate(order.getPurchaseOrderId())
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                                "应付账款并发创建冲突，请重试"));
+            }
         }
         payable.setAmountCents(payable.getAmountCents() + receivedValueCents);
         refreshStatus(payable);
@@ -370,18 +379,7 @@ public class SupplierPayableService {
     }
 
     private <T> T runWithPayableLock(Long payableId, java.util.function.Supplier<T> action) {
-        if (!distributedLockService.tryLock(payableLockKey(payableId), 60, 5)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "应付账款处理中，请稍后重试");
-        }
-        try {
-            return action.get();
-        } catch (ResponseStatusException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
-        } finally {
-            distributedLockService.unlock(payableLockKey(payableId));
-        }
+        return runWithLock(payableLockKey(payableId), action);
     }
 
     private void runWithPurchaseOrderLock(Long purchaseOrderId, Runnable action) {
@@ -392,9 +390,28 @@ public class SupplierPayableService {
     }
 
     private <T> T runWithPurchaseOrderLock(Long purchaseOrderId, java.util.function.Supplier<T> action) {
-        if (!distributedLockService.tryLock(purchaseOrderPayableLockKey(purchaseOrderId), 60, 5)) {
+        return runWithLock(purchaseOrderPayableLockKey(purchaseOrderId), action);
+    }
+
+    /**
+     * 持锁执行并把释放延到事务完成（afterCompletion，提交/回滚都释放）。
+     *
+     * <p>旧实现 finally 立即 unlock，而调用方 recordReceive/pay 等带 {@code @Transactional}
+     * （或被外层收货事务包裹）：锁在提交前释放，另一事务查不到未提交的应付单、
+     * FOR UPDATE 也锁不到不存在的行 ⇒ 首收可并发建双单（靠唯一索引才没真双写，
+     * 但败者整笔收货回滚）。无事务时（单测直调）立即释放，保持原行为。
+     */
+    private <T> T runWithLock(String lockKey, java.util.function.Supplier<T> action) {
+        if (!distributedLockService.tryLock(lockKey, 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "应付账款处理中，请稍后重试");
         }
+        java.util.concurrent.atomic.AtomicBoolean released =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        Runnable unlockOnce = () -> {
+            if (released.compareAndSet(false, true)) {
+                distributedLockService.unlock(lockKey);
+            }
+        };
         try {
             return action.get();
         } catch (ResponseStatusException e) {
@@ -402,7 +419,19 @@ public class SupplierPayableService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
-            distributedLockService.unlock(purchaseOrderPayableLockKey(purchaseOrderId));
+            if (org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager
+                        .registerSynchronization(
+                                new org.springframework.transaction.support.TransactionSynchronization() {
+                                    @Override
+                                    public void afterCompletion(int status) {
+                                        unlockOnce.run();
+                                    }
+                                });
+            } else {
+                unlockOnce.run();
+            }
         }
     }
 

@@ -128,9 +128,9 @@
                    地址降为 --text-muted，与时间戳弱化行拉开层次。 -->
               <view v-if="canSeeRevenue" class="rev-row">
                 <text class="rev-label">今日收入</text>
-                <text class="rev-num">{{
-                  fmtMoney(revenueCentsByDevice[d.deviceId ?? ''] || 0)
-                }}</text>
+                <!-- 2026-12-27 P2：报表失败/未回/缺字段显示 —，不伪装 ¥0 -->
+                <text class="rev-num">{{ revenueText(d.deviceId) }}</text>
+                <text v-if="revenueState === 'failed'" class="rev-label">收入暂不可用</text>
               </view>
               <text v-if="d.address" class="meta addr">{{ d.address }}</text>
               <!-- 状态/经营指标合并为可换行 chips 行：此前三条竖排 meta 让卡片又高又散（2026-10-25 排版优化）。
@@ -194,10 +194,9 @@ import OfflineBar from '@/components/OfflineBar.vue';
 import { readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
-import { softFallback } from '@/utils/soft-fallback';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import { scanCabinetDeviceId } from '@/utils/scan-cabinet';
-import { getOrgFilter } from '@/utils/org-filter';
+import { getOrgFilter, reconcileOrgFilter } from '@/utils/org-filter';
 import {
   clearPreferredDeviceId,
   getPreferredDeviceId,
@@ -222,7 +221,14 @@ const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 /** 今日营业额仅报表可见角色展示（店长/财务；店员/补货员不展示，权限口径 2026-09-30 与运营确认） */
 // MA-574：统一走 hasPerm（支持 merchant:reports:* 通配），原 includes 精确匹配会让通配授权角色不显示
 const canSeeRevenue = computed(() => hasPerm(me.value, 'merchant:reports:view'));
-const revenueCentsByDevice = ref<Record<string, number>>({});
+const revenueCentsByDevice = ref<Record<string, number | null>>({});
+/** 今日收入报表状态：unknown=未回，ok=已回，failed=拉取失败（显示 — + 提示，不伪装 ¥0） */
+const revenueState = ref<'unknown' | 'ok' | 'failed'>('unknown');
+function revenueText(deviceId?: string): string {
+  if (revenueState.value !== 'ok') return '—';
+  const cents = revenueCentsByDevice.value[deviceId ?? ''];
+  return cents == null ? '—' : fmtMoney(cents);
+}
 const canListDevices = computed(() => hasPerm(me.value, 'merchant:devices:list'));
 const canReplenishment = computed(() => hasPerm(me.value, 'merchant:replenishment:view'));
 
@@ -342,6 +348,10 @@ async function load() {
     seedMerchantMeDisplayCache(me);
   }
   if (seq !== loadSeq) return;
+  // 不可见组织自动清（me 为服务端权威时才判；空集不可知不清）
+  if (meFromServer.value) {
+    reconcileOrgFilter((me.value?.merchants || []).map((m) => m.merchantId));
+  }
   if (!me.value) {
     seedMerchantMeDisplayCache(me);
   }
@@ -367,17 +377,34 @@ async function load() {
       ...d,
       online: (d.onlineStatus || '').toUpperCase() === 'ONLINE'
     }));
+    // 常驻柜已不在可见柜机里（换号/解绑）自动清，不留幽灵常驻
+    if (preferredId.value && !devices.value.some((d) => d.deviceId === preferredId.value)) {
+      clearPreferredDeviceId();
+      preferredId.value = '';
+    }
     if (canSeeRevenue.value) {
-      softFallback(merchantApi.deviceReports(), [], '报表')
+      revenueState.value = 'unknown';
+      merchantApi
+        .deviceReports()
         .then((rows) => {
           if (seq !== loadSeq) return;
-          const map: Record<string, number> = {};
-          for (const r of rows as { deviceId?: string; revenueTodayCents?: number }[]) {
-            if (r.deviceId) map[r.deviceId] = Number(r.revenueTodayCents || 0);
+          const map: Record<string, number | null> = {};
+          for (const r of rows as { deviceId?: string; revenueTodayCents?: number | null }[]) {
+            if (r.deviceId) {
+              map[r.deviceId] =
+                r.revenueTodayCents == null || !Number.isFinite(Number(r.revenueTodayCents))
+                  ? null
+                  : Number(r.revenueTodayCents);
+            }
           }
           revenueCentsByDevice.value = map;
+          revenueState.value = 'ok';
         })
-        .catch(() => {});
+        .catch(() => {
+          if (seq !== loadSeq) return;
+          revenueCentsByDevice.value = {};
+          revenueState.value = 'failed';
+        });
     }
   } catch (e) {
     if (seq !== loadSeq) return;

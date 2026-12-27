@@ -17,7 +17,11 @@ public interface JiangyiOrderVideoMapper extends BaseTradeMapper<JiangyiOrderVid
      */
     default boolean upsertReport(String orderNo, String deviceId, Integer serialNum,
                                  Integer videoQuantity, List<String> videoUrls, Instant reportedAt) {
-        String joined = String.join(",", videoUrls == null ? List.of() : videoUrls);
+        // null 元素保留为空段（该路失败位置不丢），不让 String.join NPE 打成 500
+        List<String> safeUrls = videoUrls == null ? List.of()
+                : videoUrls.stream().map(u -> u == null ? "" : u.trim()).toList();
+        String joined = String.join(",", safeUrls);
+        boolean hasPlayable = safeUrls.stream().anyMatch(u -> !u.isBlank());
         JiangyiOrderVideo existing = selectOne(Wrappers.<JiangyiOrderVideo>lambdaQuery()
                 .eq(JiangyiOrderVideo::getOrderNo, orderNo)
                 .eq(JiangyiOrderVideo::getSerialNum, serialNum));
@@ -31,9 +35,17 @@ public interface JiangyiOrderVideoMapper extends BaseTradeMapper<JiangyiOrderVid
             row.setReportedAt(reportedAt);
             return insert(row) > 0;
         }
-        existing.setDeviceId(deviceId);
-        existing.setVideoQuantity(videoQuantity);
-        existing.setVideoUrls(joined);
+        // 归属已在 service 校验；此处不改 deviceId，防绕过 service 的调用把行改归他人
+        if (videoQuantity != null) {
+            existing.setVideoQuantity(videoQuantity);
+        }
+        // 空上报（失败片）不得抹除已落库的可播证据；仅当存量也无可播地址时才更新失败标记
+        boolean existingPlayable = existing.getVideoUrls() != null
+                && java.util.Arrays.stream(existing.getVideoUrls().split(",", -1))
+                        .anyMatch(u -> !u.isBlank());
+        if (hasPlayable || !existingPlayable) {
+            existing.setVideoUrls(joined);
+        }
         existing.setReportedAt(reportedAt);
         updateById(existing);
         // 契约：返回「是否新插入」；更新路径恒 false（调用方只用于日志/排障区分分支）

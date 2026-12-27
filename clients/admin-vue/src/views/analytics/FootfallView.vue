@@ -22,27 +22,29 @@
     <div v-loading="loading" class="footfall-stack">
       <div v-if="data" class="kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-n">{{ data.overview.totalOpens }}</div>
+          <div class="kpi-n">{{ data.overview.totalOpens ?? '未统计' }}</div>
           <div class="kpi-l">开门次数（客流）</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-n">{{ data.overview.totalPaidOrders }}</div>
+          <div class="kpi-n">{{ data.overview.totalPaidOrders ?? '未统计' }}</div>
           <div class="kpi-l">支付订单</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-n">{{ (data.overview.conversionRate ?? 0).toFixed(1) }}%</div>
+          <div class="kpi-n">
+            {{ conversionRateText(data.overview.conversionRate, data.overview.totalOpens) }}
+          </div>
           <div class="kpi-l">开门转化率</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-n">{{ yuanTextZero(data.overview.avgOrderValueCents) }}</div>
+          <div class="kpi-n">{{ yuanText(data.overview.avgOrderValueCents) }}</div>
           <div class="kpi-l">客单价</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-n">{{ data.overview.repeatBuyers }}</div>
+          <div class="kpi-n">{{ data.overview.repeatBuyers ?? '未统计' }}</div>
           <div class="kpi-l">复购用户</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-n">{{ data.overview.deviceCount }}</div>
+          <div class="kpi-n">{{ data.overview.deviceCount ?? '未统计' }}</div>
           <div class="kpi-l">柜机数</div>
         </div>
       </div>
@@ -61,7 +63,7 @@
 
       <h4 class="section-title">
         柜机坪效排行（营收/开门/转化）
-        <span class="section-hint">开门=统计窗内会话；有单无开门时转化显示「—」</span>
+        <span class="section-hint">开门=统计窗内会话；有单无开门时转化显示「—」；订单可关联更早会话，转化率可能超过100%</span>
       </h4>
       <!-- 不要再套带白底/边框的 table-scroll：边框就是 el-table 自己的 border，不会和内容脱节 -->
       <div class="footfall-table-wrap">
@@ -103,7 +105,7 @@
                 title="统计窗内无开门会话，但有支付订单（订单可能关联更早会话）；转化率不适用"
                 >—</span
               >
-              <span v-else>{{ (row.conversionRate ?? 0).toFixed(1) }}%</span>
+              <span v-else>{{ conversionRateText(row.conversionRate, row.opens) }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -113,7 +115,7 @@
             class-name="col-money"
             label-class-name="col-money"
           >
-            <template #default="{ row }">{{ yuanTextZero(row.revenueCents) }}</template>
+            <template #default="{ row }">{{ yuanText(row.revenueCents) }}</template>
           </el-table-column>
         </el-table>
       </div>
@@ -146,7 +148,7 @@
             class-name="col-money"
             label-class-name="col-money"
           >
-            <template #default="{ row }">{{ yuanTextZero(row.revenueCents) }}</template>
+            <template #default="{ row }">{{ yuanText(row.revenueCents) }}</template>
           </el-table-column>
           <el-table-column
             label="件均价"
@@ -157,25 +159,21 @@
           >
             <template #default="{ row }">
               {{
-                (row.qtySold ?? 0) > 0
-                  ? `¥${((row.revenueCents ?? 0) / row.qtySold / 100).toFixed(2)}`
-                  : '暂无'
+                row.qtySold != null && row.qtySold > 0 && row.revenueCents != null
+                  ? yuanText(Math.round(row.revenueCents / row.qtySold))
+                  : '未统计'
               }}
             </template>
           </el-table-column>
           <el-table-column
-            label="营收占比"
+            label="TOP20内营收占比"
             width="100"
             align="center"
             class-name="col-money"
             label-class-name="col-money"
           >
             <template #default="{ row }">
-              {{
-                topSkuRevenueTotal > 0
-                  ? `${(((row.revenueCents ?? 0) / topSkuRevenueTotal) * 100).toFixed(1)}%`
-                  : '暂无'
-              }}
+              {{ shareText(row.revenueCents, topSkuRevenueTotal) }}
             </template>
           </el-table-column>
         </el-table>
@@ -185,7 +183,8 @@
 </template>
 
 <script setup lang="ts">
-import { yuanText, yuanTextZero } from '@/utils/display';
+import { yuanText } from '@/utils/display';
+import { positiveTotal, shareText } from '@/utils/report-metrics';
 import { computed, onMounted, ref } from 'vue';
 import { createLoadSeq } from '@/composables/createLoadSeq';
 import { Refresh } from '@element-plus/icons-vue';
@@ -198,9 +197,19 @@ const loading = ref(false);
 const days = ref(7);
 const data = ref<FootfallAnalytics | null>(null);
 
-const topSkuRevenueTotal = computed(() =>
-  (data.value?.topSkus || []).reduce((sum, row) => sum + Number(row.revenueCents || 0), 0)
-);
+/** 转化率（后端百分数）：缺失显未统计；开门为 0 时比率不存在显 —，不假 0.0%。 */
+function conversionRateText(rate?: number | null, opens?: number | null): string {
+  if (opens != null && Number(opens) <= 0) return '—';
+  if (rate == null || !Number.isFinite(Number(rate))) return '未统计';
+  return `${Number(rate).toFixed(1)}%`;
+}
+
+/** 占比分母：任一行营收缺失 ⇒ 合计未知（null），不把未知当 0 低估分母抬高占比。 */
+const topSkuRevenueTotal = computed<number | null>(() => {
+  const rows = data.value?.topSkus || [];
+  if (!rows.length || rows.some((row) => row.revenueCents == null)) return null;
+  return positiveTotal(rows.map((row) => row.revenueCents));
+});
 
 onMounted(() => {
   load();
@@ -224,7 +233,7 @@ async function load() {
     if (!loadSeq.isCurrent(seq)) return;
     ElMessage.error(e instanceof Error ? e.message : '加载失败，请重试');
   } finally {
-    loading.value = false;
+    if (loadSeq.isCurrent(seq)) loading.value = false;
   }
 }
 

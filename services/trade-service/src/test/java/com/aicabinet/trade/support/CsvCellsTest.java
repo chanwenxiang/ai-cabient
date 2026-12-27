@@ -44,6 +44,41 @@ class CsvCellsTest {
     }
 
     @Test
+    void freeText_embeddedPii_maskedThenEscaped() {
+        // 自由文本嵌入 PII：手机/邮箱/身份证/税号（统一社会信用代码）逐个脱敏，
+        // 名称本身保留；公式前缀与逗号破列仍中和/包裹
+        assertEquals("联系人 139****0001 备用", CsvCells.escapeFreeText("联系人 13900000001 备用"));
+        assertEquals("邮箱 z***@example.com", CsvCells.escapeFreeText("邮箱 zhangsan@example.com"));
+        assertEquals("证件 110***********1234", CsvCells.escapeFreeText("证件 110101199001011234"));
+        assertEquals("税号 9131****5678", CsvCells.escapeFreeText("税号 91310115MA1K3X5678"));
+        assertEquals("'=cmd 139****0001", CsvCells.escapeFreeText("=cmd 13900000001"));
+        assertEquals("\"备注,139****0001\"", CsvCells.escapeFreeText("备注,13900000001"));
+        // 无 PII 的名称原样；更长编码串中的数字段不误伤
+        assertEquals("前海易购", CsvCells.escapeFreeText("前海易购"));
+        assertEquals("单号1790508321710280131581", CsvCells.escapeFreeText("单号1790508321710280131581"));
+        assertEquals("", CsvCells.escapeFreeText(null));
+    }
+
+    @Test
+    void freeText_piiVariants_masked() {
+        // 变体形态此前整段漏检：+86/分组手机号、座机、分组银行卡、小写税号、URL、密钥 KV
+        assertEquals("电话 139****0001", CsvCells.escapeFreeText("电话 +86 13900000001"));
+        assertEquals("电话 139****0001", CsvCells.escapeFreeText("电话 139 0000 0001"));
+        assertEquals("电话 139****0001", CsvCells.escapeFreeText("电话 139-0000-0001"));
+        assertEquals("座机 010-****5678", CsvCells.escapeFreeText("座机 010-12345678"));
+        assertEquals("卡 ****7890", CsvCells.escapeFreeText("卡 6222 0212 3456 7890"));
+        assertEquals("税号 9131****5678", CsvCells.escapeFreeText("税号 91310115ma1k3x5678"));
+        assertEquals("附件 ***", CsvCells.escapeFreeText("附件 https://example.com/license/1.png?sign=abc"));
+        assertEquals("token=***", CsvCells.escapeFreeText("token=sk-live-123456"));
+        // 日期/长单号不误伤
+        assertEquals("日期 2026-12-27", CsvCells.escapeFreeText("日期 2026-12-27"));
+        assertEquals("单号1790508321710280131581", CsvCells.escapeFreeText("单号1790508321710280131581"));
+        // XLSX 复用口径：只脱敏不转义
+        assertEquals("仓 139****0001", CsvCells.maskFreeText("仓 13900000001"));
+        assertEquals("", CsvCells.maskFreeText(null));
+    }
+
+    @Test
     void plainText_andNulls_unchanged() {
         assertEquals("前海易购", CsvCells.escape("前海易购"));
         assertEquals("1790508321710280131581", CsvCells.escape("1790508321710280131581"));

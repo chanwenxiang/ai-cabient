@@ -69,7 +69,8 @@ class SkuDelistReviewServiceTest {
         inv.setSkuId("SKU-A");
         inv.setQuantity(12);
         inv.setCapacity(20);
-        when(inventoryRepository.findAllLimit(5000)).thenReturn(List.of(inv));
+        when(inventoryRepository.findAllAfter(null, null, SkuDelistReviewService.STOCK_PAGE_SIZE))
+                .thenReturn(List.of(inv));
         when(inventoryLotService.deviceUsesLotLedger(anyString())).thenReturn(false);
         when(skuCatalogRepository.findAllByOrderBySkuIdAsc())
                 .thenReturn(List.of(sku("SKU-A", "可乐", "ACTIVE"), sku("SKU-B", "果汁", "ACTIVE")));
@@ -86,7 +87,8 @@ class SkuDelistReviewServiceTest {
     void runReview_shouldSkipInactiveSkus() {
         SkuDelistReviewService service = service();
         when(lineRepository.skuBreakdownSince(any())).thenReturn(List.<Object[]>of());
-        when(inventoryRepository.findAllLimit(5000)).thenReturn(List.of());
+        when(inventoryRepository.findAllAfter(null, null, SkuDelistReviewService.STOCK_PAGE_SIZE))
+                .thenReturn(List.of());
         when(skuCatalogRepository.findAllByOrderBySkuIdAsc())
                 .thenReturn(List.of(sku("SKU-A", "可乐", "ACTIVE"), sku("SKU-B", "果汁", "INACTIVE")));
         when(reviewRepository.findBySkuId(anyString())).thenReturn(Optional.empty());
@@ -110,7 +112,8 @@ class SkuDelistReviewServiceTest {
     void runReview_nullOperatorFromScheduler_shouldAuditAsSystemOperator() {
         SkuDelistReviewService service = service();
         when(lineRepository.skuBreakdownSince(any())).thenReturn(List.<Object[]>of());
-        when(inventoryRepository.findAllLimit(5000)).thenReturn(List.of());
+        when(inventoryRepository.findAllAfter(null, null, SkuDelistReviewService.STOCK_PAGE_SIZE))
+                .thenReturn(List.of());
         when(skuCatalogRepository.findAllByOrderBySkuIdAsc())
                 .thenReturn(List.of(sku("SKU-A", "可乐", "ACTIVE")));
         when(reviewRepository.findBySkuId(anyString())).thenReturn(Optional.empty());
@@ -124,6 +127,42 @@ class SkuDelistReviewServiceTest {
                 org.mockito.ArgumentMatchers.eq("SKU_DELIST_REVIEW"),
                 org.mockito.ArgumentMatchers.eq("-"),
                 org.mockito.ArgumentMatchers.eq("days=30,rows=0"));
+    }
+
+    @Test
+    void runReview_stockBeyondFirstPage_isAggregatedNotTruncated() {
+        SkuDelistReviewService service = service();
+        // 窗口 30 天销量 30 ⇒ 日均 1，库存天数 = 总库存，可直接验聚合是否漏页
+        when(lineRepository.skuBreakdownSince(any()))
+                .thenReturn(List.<Object[]>of(new Object[]{"SKU-A", "可乐", 30, 6000L, 3000L}));
+        int pageSize = SkuDelistReviewService.STOCK_PAGE_SIZE;
+        java.util.List<DeviceSkuInventory> firstPage = new java.util.ArrayList<>();
+        for (int i = 0; i < pageSize; i++) {
+            DeviceSkuInventory inv = new DeviceSkuInventory();
+            inv.setDeviceId(String.format("CAB-%04d", i));
+            inv.setSkuId("SKU-A");
+            inv.setQuantity(1);
+            firstPage.add(inv);
+        }
+        DeviceSkuInventory tail = new DeviceSkuInventory();
+        tail.setDeviceId("CAB-ZZZZ");
+        tail.setSkuId("SKU-A");
+        tail.setQuantity(7);
+        when(inventoryRepository.findAllAfter(null, null, pageSize)).thenReturn(firstPage);
+        when(inventoryRepository.findAllAfter(
+                String.format("CAB-%04d", pageSize - 1), "SKU-A", pageSize))
+                .thenReturn(List.of(tail));
+        when(inventoryLotService.deviceUsesLotLedger(anyString())).thenReturn(false);
+        when(skuCatalogRepository.findAllByOrderBySkuIdAsc())
+                .thenReturn(List.of(sku("SKU-A", "可乐", "ACTIVE")));
+        when(reviewRepository.findBySkuId(anyString())).thenReturn(Optional.empty());
+        when(reviewRepository.findAll()).thenReturn(List.of());
+
+        service.runReview(1L, 30);
+
+        // 旧 findAllLimit(5000) 口径下尾页 7 件会被截断，库存天数只剩第一页件数
+        verify(reviewRepository).insert(org.mockito.ArgumentMatchers.argThat(
+                r -> r != null && Integer.valueOf(pageSize + 7).equals(r.getStockDays())));
     }
 
     @Test

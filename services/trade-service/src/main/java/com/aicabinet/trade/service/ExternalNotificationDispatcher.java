@@ -680,6 +680,20 @@ public class ExternalNotificationDispatcher {
     }
 
     private void saveLog(NotificationDispatchMessage msg, String channel, String status, String body) {
+        // 消息重复修复（lane D）：FAILED 行按「resolved clientMsgId + channel」只留一条——
+        // outbox/Kafka 每重试一轮就落一条 FAILED，运营消息列表被同一失败刷屏、未读数虚高。
+        // SENT 行不走此闸（alreadySent 是发送前防重，本行是其凭据，必须落）。
+        if ("FAILED".equals(status)) {
+            Long existing = logRepository.selectCount(Wrappers.<NotificationLog>lambdaQuery()
+                    .eq(NotificationLog::getClientMsgId, resolveClientMsgId(msg))
+                    .eq(NotificationLog::getChannel, channel)
+                    .eq(NotificationLog::getStatus, "FAILED"));
+            if (existing != null && existing > 0) {
+                log.info("external notification FAILED log deduped channel={} template={} userId={}",
+                        channel, msg.templateCode(), msg.userId());
+                return;
+            }
+        }
         NotificationLog logEntry = new NotificationLog();
         logEntry.setTemplateCode(msg.templateCode());
         logEntry.setCategory(msg.templateCode() == null || msg.templateCode().isBlank() ? null
@@ -694,7 +708,12 @@ public class ExternalNotificationDispatcher {
         logEntry.setBody(body);
         logEntry.setBizType(msg.bizType());
         logEntry.setBizId(msg.bizId());
-        logEntry.setClientMsgId("WECHAT_OFFICIAL".equals(channel) ? resolveClientMsgId(msg) : msg.clientMsgId());
+        // 消息重复修复（lane D）：所有渠道统一存 resolved clientMsgId。此前仅 WECHAT_OFFICIAL
+        // 存 resolved、SMS/WECHAT_SUBSCRIBE 存原始 msg.clientMsgId()——直发生产者不带
+        // clientMsgId 时落 NULL，而 alreadySent 按 resolved 哈希查 ⇒ 永不命中，outbox 重试 /
+        // Kafka 重投 / DLT 回置每一轮都真重发短信与订阅消息。键只由不可变业务字段派生
+        // （见 resolveClientMsgId），与 alreadySent / 声明锁同一口径。
+        logEntry.setClientMsgId(resolveClientMsgId(msg));
         // SENT = 渠道已受理（阿里云 Code=OK / 微信 errcode=0），不代表用户已收到；
         // notification_log 没有投递回执字段，需要到达率时另接渠道回执查询。
         logEntry.setStatus(status);

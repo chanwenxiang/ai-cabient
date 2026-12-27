@@ -26,7 +26,9 @@ public record PlacementEffectRowDto(
         long exposureCount,
         long exposureUsers,
         long clickCount,
-        double exposurePerUser,
-        long maxExposurePerUser,
+        /** 已归因曝光/已归因人数；无已归因人数时 null（未统计），禁止假 0。 */
+        Double exposurePerUser,
+        /** 无已归因曝光样本时 null（未统计），禁止假 0 峰值。 */
+        Long maxExposurePerUser,
         long unattributedCount
 ) {}

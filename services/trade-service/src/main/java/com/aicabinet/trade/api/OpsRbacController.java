@@ -47,9 +47,11 @@ public class OpsRbacController {
         return ApiResponse.ok(opsTwoFactorService.status(operatorId(request)));
     }
 
-    @GetMapping("/rbac/me/two-factor/enroll")
-    public ApiResponse<TwoFactorEnrollDto> enrollTwoFactor(HttpServletRequest request) {
-        return ApiResponse.ok(opsTwoFactorService.enroll(operatorId(request)));
+    // 绑定有副作用（下发密钥、作废旧后备码）且须验当前密码：POST，不再用 GET
+    @PostMapping("/rbac/me/two-factor/enroll")
+    public ApiResponse<TwoFactorEnrollDto> enrollTwoFactor(HttpServletRequest request,
+                                                           @Valid @RequestBody TwoFactorEnrollRequest body) {
+        return ApiResponse.ok(opsTwoFactorService.enroll(operatorId(request), body.password()));
     }
 
     @PostMapping("/rbac/me/two-factor/confirm")

@@ -6,7 +6,8 @@
           <div class="page-card-head__title">
             <span class="title">服务时限监控</span>
             <span class="hint"
-              >开门成功率、开门时长与投放柜时点在线率（非时长加权可用率）；无样本显未统计</span
+              >上方卡片为最近快照日（开门）+ 当前时点（在线）混排，标签已逐项标注；下方为近 24h
+              实时。开门成功=会话完成/争议（不含进行中/失败）；在线率为投放柜时点在线率（非时长加权可用率）；无样本显未统计{{ basisAsOfText }}</span
             >
           </div>
         </div>
@@ -45,20 +46,21 @@
         <el-descriptions-item label="24h 开门成功率">
           {{ pct(data.realtime.doorSuccessRate24h) }}
         </el-descriptions-item>
-        <el-descriptions-item label="当前在线率">
+        <el-descriptions-item label="投放柜在线率（当前时点）">
           {{ pct(data.realtime.deviceOnlineRateNow) }}
         </el-descriptions-item>
         <el-descriptions-item label="24h 开门均时长">
           {{ formatDoorDurationMs(data.realtime.avgRecognizeMs24h) }}
         </el-descriptions-item>
-        <el-descriptions-item label="争议时限达标率">
-          {{ pct(data.realtime.disputeSlaCompliance24h) }}
+        <el-descriptions-item label="24h 争议时限达标率（全站，分母=24h 已解决）">
+          {{ sampleRateText(data.realtime.disputeSlaCompliance24h, data.realtime.disputeResolved24h) }}
+          （已解决 {{ reportCountText(data.realtime.disputeResolved24h) }}）
         </el-descriptions-item>
-        <el-descriptions-item label="开放争议">
-          {{ data.realtime.disputeOpen ?? 0 }}
+        <el-descriptions-item label="开放争议（当前范围）">
+          {{ reportCountText(data.realtime.disputeOpen) }}
         </el-descriptions-item>
-        <el-descriptions-item label="逾期争议">
-          {{ data.realtime.disputeOverdue ?? 0 }}
+        <el-descriptions-item label="逾期争议（当前范围）">
+          {{ reportCountText(data.realtime.disputeOverdue) }}
         </el-descriptions-item>
       </el-descriptions>
     </template>
@@ -72,6 +74,8 @@ import { ElMessage } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+
+import { basisLabel, countPairText, reportCountText, sampleRateText } from '@/utils/report-metrics';
 
 interface SlaRealtime {
   doorSuccessRate24h?: number | null;
@@ -104,9 +108,18 @@ const data = ref<SlaMetrics | null>(null);
 let loadSeq = 0;
 
 function pct(v?: number | null) {
-  if (v == null || Number.isNaN(v)) return '未统计';
+  if (v == null || !Number.isFinite(v)) return '未统计';
+  if (v < 0 || v > 1) return '数据异常（比率超出 0–100%）';
   return `${(v * 100).toFixed(1)}%`;
 }
+
+/** 后端 basis/asOf 已下发但此前未展示：明示口径与读取时点，不与快照日混淆。 */
+const basisAsOfText = computed(() => {
+  const d = data.value;
+  if (!d) return '';
+  const asOf = d.asOf ? ` · 读取时点 ${String(d.asOf).slice(0, 19).replace('T', ' ')}` : '';
+  return ` · ${basisLabel(d.basis, '投放柜时点在线率')}${asOf}`;
+});
 
 /** 开门时长常含超时关门样本，禁止只丢裸毫秒让运营误读成「识别慢」。 */
 function formatDoorDurationMs(ms?: number | null) {
@@ -124,24 +137,27 @@ function formatDoorDurationMs(ms?: number | null) {
 const statTiles = computed(() => {
   const d = data.value;
   return [
-    { label: '快照日期', value: d?.snapshotDate || '未统计' },
+    { label: '快照日期（开门指标）', value: d?.snapshotDate || '未统计（无快照）' },
     {
-      label: '开门成功率',
-      value: pct(d?.doorSuccessRate)
+      label: '开门成功率（快照日）',
+      value: sampleRateText(d?.doorSuccessRate, d?.doorOpenAttempts)
     },
     {
-      label: '开门成功/尝试',
-      value: `${d?.doorOpenSuccess ?? 0}/${d?.doorOpenAttempts ?? 0}`
+      label: '开门成功/尝试（快照日）',
+      value: countPairText(d?.doorOpenSuccess, d?.doorOpenAttempts)
     },
     {
       // 与同排「快照日期」区分：这三个是**当前**口径（服务端 #194/#198 刻意对齐工作台）
-      label: '设备在线率（当前时点）',
+      label: '投放柜在线率（当前时点）',
       value: pct(d?.deviceOnlineRate)
     },
-    { label: '开门均时长', value: formatDoorDurationMs(d?.avgRecognizeMs) },
-    { label: '开门时长 P95', value: formatDoorDurationMs(d?.p95RecognizeMs) },
-    { label: '设备总数（当前）', value: String(d?.deviceTotal ?? 0) },
-    { label: '在线峰值（含当前）', value: String(d?.deviceOnlinePeak ?? 0) }
+    { label: '开门均时长（快照日）', value: formatDoorDurationMs(d?.avgRecognizeMs) },
+    { label: '开门时长 P95（快照日）', value: formatDoorDurationMs(d?.p95RecognizeMs) },
+    { label: '投放柜总数（当前）', value: reportCountText(d?.deviceTotal) },
+    {
+      label: '在线峰值（快照与当前取大）',
+      value: reportCountText(d?.deviceOnlinePeak)
+    }
   ];
 });
 

@@ -127,8 +127,8 @@
               }}</el-avatar>
               <div class="user-text">
                 <span class="user-name" :title="auth.displayName">{{ auth.displayName }}</span>
-                <span class="user-detail" :title="`${auth.phone || '暂无'} · ${auth.roleText}`"
-                  >{{ auth.phone || '暂无' }} · {{ auth.roleText }}</span
+                <span class="user-detail" :title="`${maskedPhone || '暂无'} · ${auth.roleText}`"
+                  >{{ maskedPhone || '暂无' }} · {{ auth.roleText }}</span
                 >
                 <span class="user-scope" :title="auth.dataScopeText">{{ auth.dataScopeText }}</span>
               </div>
@@ -302,6 +302,7 @@ import {
 } from '@/utils/table-scroll-fit';
 import { dismissPageOverlays } from '@/utils/dismiss-page-overlays';
 import { adminDevWarn } from '@/utils/admin-dev-log';
+import { maskPhoneDisplay } from '@/utils/phone-mask';
 import { useNetworkStatus } from '@aicabinet/shared-uni/use-network-status';
 import AppBreadcrumb from '@/components/AppBreadcrumb.vue';
 import GlobalSearch from '@/components/GlobalSearch.vue';
@@ -451,6 +452,8 @@ async function retryNav() {
 }
 const active = computed(() => (route.path.startsWith('/devices') ? '/devices' : route.path));
 const userInitial = computed(() => (auth.displayName || '运').slice(0, 1));
+/** 顶栏常驻展示（易被截图/旁观）：手机号脱敏，hover title 同样不得露原文 */
+const maskedPhone = computed(() => maskPhoneDisplay(auth.phone));
 const sidebarBg = computed(() => (settings.theme === 'dark' ? '#111827' : '#1e293b'));
 const sidebarText = computed(() => '#cbd5e1');
 

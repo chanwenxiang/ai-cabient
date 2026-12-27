@@ -1628,7 +1628,8 @@ public class DisputeService {
                 refundedAmountCents,
                 claimedAmountCents,
                 session != null ? session.getDeviceName() : null,
-                ticket.getAssignee(),
+                // 脱敏车道：存量 assignee 可能存了明文电话，DTO 出口再兜底脱敏
+                com.aicabinet.trade.support.AuditPiiMask.maskText(ticket.getAssignee()),
                 statusLabel,
                 consumerCopy.title(),
                 consumerCopy.detail(),
@@ -1802,7 +1803,7 @@ public class DisputeService {
                 refundedAmountCents,
                 claimedAmountCents,
                 session != null ? session.getDeviceName() : null,
-                ticket.getAssignee(),
+                com.aicabinet.trade.support.AuditPiiMask.maskText(ticket.getAssignee()),
                 statusLabel,
                 consumerCopy.title(),
                 consumerCopy.detail(),
@@ -1903,8 +1904,10 @@ public class DisputeService {
         Map<Long, String> names = userInfoRepository.findAllById(authorIds).stream()
                 .collect(Collectors.toMap(
                         com.aicabinet.trade.domain.UserInfo::getUserId,
+                        // 脱敏车道：作者无姓名时回落电话必须脱敏（消费者/商户/运营互看）
                         u -> u.getName() != null && !u.getName().isBlank()
-                                ? u.getName() : u.getPhoneNumber(),
+                                ? u.getName()
+                                : com.aicabinet.common.util.PhoneMask.mask(u.getPhoneNumber()),
                         (a, b) -> a, java.util.HashMap::new));
         return rows.stream()
                 .map(m -> new DisputeMessageDto(
@@ -1948,7 +1951,8 @@ public class DisputeService {
                         return u.getName().trim();
                     }
                     if (u.getPhoneNumber() != null && !u.getPhoneNumber().isBlank()) {
-                        return u.getPhoneNumber().trim();
+                        // 脱敏车道：assignee 落库展示名不得存明文电话
+                        return com.aicabinet.common.util.PhoneMask.mask(u.getPhoneNumber().trim());
                     }
                     return String.valueOf(actorId);
                 })

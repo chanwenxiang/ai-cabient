@@ -1,0 +1,33 @@
+package com.aicabinet.trade.service;
+
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 运维工具地址下发门禁：本机/内网地址只供服务端健康检查，不得下发浏览器
+ * （远程打开会指向访问者自己的电脑）；公网入口才可下发。
+ */
+class DevOpsHubServiceTest {
+
+    @Test
+    void localAndPrivateUrlsAreNonPublic() {
+        assertThat(DevOpsHubService.isNonPublicUrl("http://localhost:13000")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://127.0.0.1:9090")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://10.0.0.5:3000")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://192.168.1.10:3000")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://172.16.0.9:3000")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://172.31.255.1:3000")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("https://grafana.internal")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl(null)).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("not a url")).isTrue();
+    }
+
+    @Test
+    void publicUrlsArePublic() {
+        assertThat(DevOpsHubService.isNonPublicUrl("https://grafana.example.com")).isFalse();
+        assertThat(DevOpsHubService.isNonPublicUrl("https://github.com")).isFalse();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://172.32.0.1:3000")).isFalse();
+    }
+}

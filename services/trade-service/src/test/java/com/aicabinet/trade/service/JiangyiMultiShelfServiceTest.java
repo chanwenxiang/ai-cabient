@@ -288,6 +288,39 @@ class JiangyiMultiShelfServiceTest {
     }
 
     @Test
+    void nonPreviewFloorRejectedForCandidatesAndBatch() {
+        // 预览是整柜清单（无层维度）：第 2 层提交会整层误下架，候选与提交都拒绝
+        ResponseStatusException candidates = assertThrows(ResponseStatusException.class,
+                () -> service().candidates(8L, SKU, 2));
+        assertEquals(400, candidates.getStatusCode().value());
+        when(skuCatalogMapper.selectById(SKU)).thenReturn(sku());
+        ResponseStatusException batch = assertThrows(ResponseStatusException.class,
+                () -> service().startShelfBatch(8L, SKU, List.of("D-A"), 2, true, "k-floor"));
+        assertEquals(400, batch.getStatusCode().value());
+        verify(restockService, never()).submit(any(), anyString(), any());
+    }
+
+    @Test
+    void sameIdempotencyKeyReturnsSameJobAndSubmitsOnce() {
+        when(skuCatalogMapper.selectById(SKU)).thenReturn(sku());
+        when(deviceInfoMapper.findByDeviceIdIn(any())).thenReturn(List.of(info("D-A", "一号柜")));
+        when(restockService.preview("D-A")).thenReturn(previewWithTarget());
+        when(restockService.submit(eq(8L), eq("D-A"), any())).thenReturn(
+                new JiangyiRestockService.SubmitResult("H-A", progress(true, "APPLIED"), List.of()));
+        JiangyiMultiShelfService svc = service();
+
+        var first = svc.startShelfBatch(8L, SKU, List.of("D-A"), 1, true, "intent-1");
+        var retry = svc.startShelfBatch(8L, SKU, List.of("D-A"), 1, true, "intent-1");
+
+        assertEquals(first.jobId(), retry.jobId());
+        verify(restockService, times(1)).submit(eq(8L), eq("D-A"), any());
+        // 同键换柜集 = 键复用冲突
+        ResponseStatusException conflict = assertThrows(ResponseStatusException.class,
+                () -> svc.startShelfBatch(8L, SKU, List.of("D-B"), 1, true, "intent-1"));
+        assertEquals(409, conflict.getStatusCode().value());
+    }
+
+    @Test
     void startShelfBatch_returnsRunningSnapshotThenCompletesAndOnlyOwnerCanRead() {
         when(skuCatalogMapper.selectById(SKU)).thenReturn(sku());
         when(deviceInfoMapper.findByDeviceIdIn(any())).thenReturn(List.of(

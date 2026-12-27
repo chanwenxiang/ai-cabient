@@ -123,6 +123,7 @@ public class JwtService {
                 .id(UUID.randomUUID().toString().replace("-", ""))
                 .subject(String.valueOf(userId))
                 .claim(BOOT_CLAIM, serverBootMarker.epochMillis())
+                .claim(USER_EPOCH_CLAIM, sessionRevocationService.currentUserEpoch(userId))
                 .claim(SCOPE_CLAIM, SCOPE_TWO_FACTOR_CHALLENGE)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(TWO_FACTOR_CHALLENGE_SECONDS)))
@@ -138,7 +139,10 @@ public class JwtService {
         }
         assertBoot(claims);
         assertNotRevoked(claims);
-        return Long.parseLong(claims.getSubject());
+        long userId = Long.parseLong(claims.getSubject());
+        // 改密/重置 bump 纪元后，窗口内旧 challenge 不得再完成登录（与会话 token 同口径）
+        assertUserEpoch(claims, userId);
+        return userId;
     }
 
     /** 校验签名、过期、boot 与吊销名单，返回会话主体。 */

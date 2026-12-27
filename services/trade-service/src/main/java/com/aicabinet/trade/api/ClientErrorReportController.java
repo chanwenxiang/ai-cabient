@@ -2,6 +2,7 @@ package com.aicabinet.trade.api;
 
 import com.aicabinet.trade.service.ApiRateLimitService;
 import com.aicabinet.trade.service.ClientErrorReportService;
+import com.aicabinet.trade.util.ClientIpResolver;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -24,9 +25,10 @@ import org.springframework.web.server.ResponseStatusException;
  * （流式读、超限即 413，不把整包读进内存）、IP+app 分钟限流、service 层
  * 白名单/截断/二次脱敏/聚合落库。</p>
  *
- * <p>来源 IP 只取直连地址，不解析 X-Forwarded-For（可自填伪造绕限流）；
- * 经网关转发时直连地址为网关 IP，限流退化为全站共享配额——配额按正常量
- * （前端单批 10 条/15s）留足余量，网关层另有限流时可下调。</p>
+ * <p>来源 IP 走 {@link ClientIpResolver}：直连对端为可信私网反代时采信网关
+ * 覆写的 X-Real-IP（真实客户端），直连公网忽略伪造头（不解析可自填的
+ * X-Forwarded-For）。此前只取直连地址，经网关时恒为网关 IP，限流退化为
+ * 全站共享配额，单个来源刷满即可让全站异常上报被 429 打盲。</p>
  */
 @RestController
 public class ClientErrorReportController {
@@ -66,7 +68,7 @@ public class ClientErrorReportController {
             appKey = appKey.substring(0, 32);
         }
         rateLimitService.assertIpAllowed("client_error:" + appKey,
-                request.getRemoteAddr(), MAX_REPORTS_PER_MINUTE, "上报过于频繁");
+                ClientIpResolver.resolve(request), MAX_REPORTS_PER_MINUTE, "上报过于频繁");
         int accepted = service.ingest(payload, Instant.now());
         return ResponseEntity.ok(Map.of("accepted", accepted));
     }

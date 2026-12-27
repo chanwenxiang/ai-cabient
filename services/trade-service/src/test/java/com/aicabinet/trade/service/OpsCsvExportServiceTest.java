@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.domain.RiskEvent;
+import com.aicabinet.trade.domain.UserBlacklist;
 import com.aicabinet.trade.mapper.RiskEventMapper;
 import com.aicabinet.trade.mapper.UserBlacklistMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -104,6 +106,72 @@ class OpsCsvExportServiceTest {
         assertTrue(service.exportBlacklistCsv(OPERATOR).length > 0);
         verify(permissionService).requirePermission(OPERATOR, "ops:risk:export");
         verify(permissionService).requirePermission(OPERATOR, "ops:risk:blacklist");
+    }
+
+    @Test
+    @DisplayName("风控事件导出：中文表头/标签+处置列，未知码不裸显，自由文本脱敏且公式中和")
+    void exportRiskEventsCsv_chineseLabelsDispositionAndMasking() {
+        RiskEvent known = new RiskEvent();
+        known.setEventId(7L);
+        known.setUserId(42L);
+        known.setDeviceId("DEV-1");
+        known.setEventType("HIGH_FREQUENCY");
+        known.setSeverity("WARN");
+        known.setDetail("=cmd 联系 13900000001");
+        known.setCreatedAt(java.time.Instant.parse("2026-12-27T00:00:00Z"));
+        known.setDispositionStatus("ACKED");
+        known.setDispositionAt(java.time.Instant.parse("2026-12-27T01:00:00Z"));
+        known.setDispositionNote("已复核 zhangsan@example.com");
+        RiskEvent unknown = new RiskEvent();
+        unknown.setEventId(8L);
+        unknown.setEventType("SOME_NEW_TYPE");
+        unknown.setSeverity("SOME_NEW_SEVERITY");
+        unknown.setDispositionStatus("SOME_NEW_STATE");
+        unknown.setCreatedAt(java.time.Instant.parse("2026-12-27T02:00:00Z"));
+        when(merchantScopeService.pushdownDeviceIds(OPERATOR, null)).thenReturn(null);
+        when(riskEventRepository.findAllByOrderByCreatedAtDesc(any(), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(known, unknown)));
+
+        String csv = new String(service.exportRiskEventsCsv(OPERATOR),
+                java.nio.charset.StandardCharsets.UTF_8);
+
+        assertTrue(csv.contains(
+                "事件ID,用户ID,设备ID,类型,级别,详情,处置状态,处置备注,处置时间,处置操作人,创建时间"));
+        assertTrue(csv.contains("高频开门"));
+        assertTrue(csv.contains("警告"));
+        assertTrue(csv.contains("已确认"));
+        assertTrue(csv.contains("系统"));
+        assertTrue(csv.contains("未知"));
+        assertFalse(csv.contains("HIGH_FREQUENCY"));
+        assertFalse(csv.contains("SOME_NEW_TYPE"));
+        assertFalse(csv.contains("13900000001"));
+        assertTrue(csv.contains("139****0001"));
+        assertFalse(csv.contains("zhangsan@example.com"));
+        assertTrue(csv.contains("'=cmd"));
+    }
+
+    @Test
+    @DisplayName("黑名单导出：中文表头/来源标签，到期为空显永久，原因脱敏")
+    void exportBlacklistCsv_chineseLabelsPermanentAndMasking() {
+        UserBlacklist row = new UserBlacklist();
+        row.setUserId(42L);
+        row.setReason("证件 110101199001011234 多次异常");
+        row.setSource("AUTO");
+        row.setExpiresAt(null);
+        row.setCreatedAt(java.time.Instant.parse("2026-12-27T00:00:00Z"));
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<UserBlacklist> page =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, OpsCsvExportService.EXPORT_MAX_ROWS);
+        page.setRecords(List.of(row));
+        when(blacklistRepository.searchPage(0, OpsCsvExportService.EXPORT_QUERY_LIMIT)).thenReturn(page);
+
+        String csv = new String(service.exportBlacklistCsv(OPERATOR),
+                java.nio.charset.StandardCharsets.UTF_8);
+
+        assertTrue(csv.contains("用户ID,原因,来源,到期时间,加入时间"));
+        assertTrue(csv.contains("自动"));
+        assertTrue(csv.contains("永久"));
+        assertFalse(csv.contains("110101199001011234"));
+        assertTrue(csv.contains("110***********1234"));
     }
 
     // ── 仓域导出：范围判据必须与列表同源（OpsWarehouseAdminService），不得直读 WarehouseService ──

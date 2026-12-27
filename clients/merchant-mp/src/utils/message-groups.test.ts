@@ -3,6 +3,7 @@ import type { OpenApiNotificationDto } from '@aicabinet/shared-types';
 import {
   MAX_MESSAGE_BODIES,
   buildMessageDayGroups,
+  dedupeNotifications,
   messageDayKey,
   messageDayLabel
 } from './message-groups';
@@ -181,6 +182,49 @@ describe('buildMessageDayGroups · 按日聚合', () => {
       bodyOf: (m) => `【${String(m.body)}】`
     });
     expect(group.rows[0].bodies).toEqual(['【BL-abc123】']);
+  });
+
+  it('同一 id 重复出现只保留一条（列表不重复、未读不翻倍）', () => {
+    const dup = msg({ id: 95, createdAt: '2026-12-06T04:00:00.000Z' });
+    expect(dedupeNotifications([dup, { ...dup }, msg({ id: 96 })]).map((m) => m.id)).toEqual([
+      95, 96
+    ]);
+    const groups = buildMessageDayGroups([dup, { ...dup }], { now: NOW });
+    expect(groups[0].rows[0].items).toHaveLength(1);
+  });
+
+  it('无 bizId 的同名通知不合并（无法证明是同一业务对象）', () => {
+    const groups = buildMessageDayGroups(
+      [
+        msg({
+          id: 97,
+          bizId: '',
+          title: '系统通知',
+          body: '甲',
+          createdAt: '2026-12-06T04:00:00.000Z'
+        }),
+        msg({
+          id: 98,
+          bizId: undefined,
+          title: '系统通知',
+          body: '乙',
+          createdAt: '2026-12-06T04:00:01.000Z'
+        })
+      ],
+      { now: NOW }
+    );
+    expect(groups[0].rows.map((r) => r.lead.id)).toEqual([97, 98]);
+  });
+
+  it('未知日期即使排在接口前面也落到最后', () => {
+    const groups = buildMessageDayGroups(
+      [
+        msg({ id: 99, createdAt: undefined }),
+        msg({ id: 100, createdAt: '2026-12-06T04:00:00.000Z' })
+      ],
+      { now: NOW }
+    );
+    expect(groups.map((g) => g.dayLabel)).toEqual(['昨天', '']);
   });
 
   it('无法确定日期的消息排在最后，分组没有标签', () => {

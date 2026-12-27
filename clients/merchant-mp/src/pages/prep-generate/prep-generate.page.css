@@ -20,6 +20,12 @@
   color: var(--text-primary);
   box-sizing: border-box;
 }
+.basis-hint {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
 .group-head {
   /* MA-162：真机 343×38，只差高度；整行可点，横向相邻无其它可点 ⇒ 只纵向扩。 */
   position: relative;

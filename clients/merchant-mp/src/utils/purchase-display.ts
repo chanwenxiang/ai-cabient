@@ -10,7 +10,107 @@ export function satellitePurchaseStatusLabel(status: string): string {
   if (key === 'RECEIVED') return '已收货';
   if (key === 'REJECTED') return '已驳回';
   if (key === 'CANCELLED') return '已取消';
-  return '处理中';
+  // 未知状态不冒充「处理中」：原样露出便于现场报障时对后端状态。
+  return key ? `未知状态（${key}）` : '状态未知';
+}
+
+/** 审批进度文案：待审核单须说清卡在哪个节点、待谁处理（后台同口径，姓名截断）。 */
+export function satellitePurchaseApprovalText(order: {
+  status?: string;
+  approvalCurrentNodeName?: string | null;
+  approvalPendingForMe?: boolean | null;
+  approvalPendingAssigneeNames?: string[] | null;
+  approvalSelfSubmitted?: boolean | null;
+}): string {
+  if (String(order?.status || '').trim().toUpperCase() !== 'PENDING_APPROVAL') return '';
+  const parts = ['待审核'];
+  const node = String(order.approvalCurrentNodeName || '').trim();
+  if (node) parts.push(node);
+  const names = (order.approvalPendingAssigneeNames || [])
+    .map((n) => String(n || '').trim())
+    .filter(Boolean);
+  if (names.length) {
+    const shown = names.slice(0, 2).join('、');
+    parts.push(`待${shown}${names.length > 2 ? `等${names.length}人` : ''}处理`);
+  } else if (order.approvalPendingForMe === true) {
+    parts.push('待您处理');
+  } else {
+    // 后端未回填待办人时明说未同步，不让提交人误以为没人审/已通过。
+    parts.push('待处理人未同步，下拉刷新');
+  }
+  if (order.approvalSelfSubmitted === true) parts.push('您提交的单据');
+  return parts.join(' · ');
+}
+
+/** 驳回原因文案：已驳回必须给原因（后端必填驳回原因并回填）；缺失时明说未同步。 */
+export function satellitePurchaseRejectText(order: {
+  status?: string;
+  approvalRejectReason?: string | null;
+}): string {
+  if (String(order?.status || '').trim().toUpperCase() !== 'REJECTED') return '';
+  const reason = String(order.approvalRejectReason || '').trim();
+  return reason ? `驳回原因：${reason}` : '驳回原因未同步，请联系审批人确认后再重新提交';
+}
+
+export type SatellitePurchaseStatusFilter =
+  | 'ALL'
+  | 'PENDING_APPROVAL'
+  | 'RECEIVABLE'
+  | 'RECEIVED'
+  | 'REJECTED'
+  | 'CANCELLED';
+
+/** 单据列表本地筛选（后端只回最近 50 单）：状态分组 + 单号/供应商/仓库/参考号/商品关键词。 */
+export function matchesSatellitePurchaseFilter(
+  order: {
+    purchaseOrderId?: number;
+    supplierId?: string;
+    supplierName?: string;
+    warehouseId?: string;
+    warehouseName?: string;
+    status?: string;
+    refNo?: string;
+    notes?: string;
+    approvalCurrentNodeName?: string | null;
+    approvalPendingAssigneeNames?: string[] | null;
+    lines?: { skuId?: string; skuName?: string }[];
+  },
+  filter: SatellitePurchaseStatusFilter,
+  keyword: string
+): boolean {
+  const status = String(order?.status || '').trim().toUpperCase();
+  if (filter === 'RECEIVABLE' && status !== 'CREATED' && status !== 'PARTIAL_RECEIVED') {
+    return false;
+  }
+  if (filter !== 'ALL' && filter !== 'RECEIVABLE' && status !== filter) return false;
+  const kw = String(keyword || '').trim().toLowerCase();
+  if (!kw) return true;
+  const haystack = [
+    order.purchaseOrderId,
+    order.supplierName,
+    order.supplierId,
+    order.warehouseName,
+    order.warehouseId,
+    order.refNo,
+    order.notes,
+    order.approvalCurrentNodeName,
+    ...(order.approvalPendingAssigneeNames || []),
+    ...(order.lines || []).flatMap((l) => [l.skuName, l.skuId])
+  ]
+    .filter((v) => v != null && String(v).trim())
+    .join(' ')
+    .toLowerCase();
+  return haystack.includes(kw);
+}
+
+/** 申请页商品本地搜索：名称/编码（目录上限 80 种，靠搜索定位）。 */
+export function matchesPurchaseSkuKeyword(
+  line: { skuId?: string; skuName?: string },
+  keyword: string
+): boolean {
+  const kw = String(keyword || '').trim().toLowerCase();
+  if (!kw) return true;
+  return `${line?.skuName || ''} ${line?.skuId || ''}`.toLowerCase().includes(kw);
 }
 
 export function canSubmitSatellitePurchase(input: {
@@ -40,15 +140,66 @@ export function satellitePurchaseSubmitHint(input: {
   return missing.length ? `还需：${missing.join('、')}` : '';
 }
 
-/** 确认收货按钮禁用原因：指出缺批次/效期/实收数的行数；可确认时返回 ''。 */
+/** 收货行入参：receivedQty 是累计目标，alreadyReceived 是服务端已收（缺省按 0）。 */
+export interface SatelliteReceiveLineInput {
+  batchNo?: string;
+  expiryDate?: string;
+  receivedQty?: number;
+  alreadyReceived?: number;
+  /** 批次/效期被人工修正（无数量增量时也须提交修正，后端 P1-1）。 */
+  batchEdited?: boolean;
+}
+
+/**
+ * 本次真正提交的行：有数量增量，或批次/效期修正。
+ * 整行未到时把实收数保持在已收数（未收过即 0）即可排除该行——
+ * 此前下限钳到 1，整行缺货只能误收 1 件或靠改低别行触发部分模式绕过。
+ */
+export function satelliteReceiveSubmittedLines<T extends SatelliteReceiveLineInput>(
+  lines: T[]
+): T[] {
+  return (lines || []).filter((line) => {
+    const target = Number(line.receivedQty) || 0;
+    const already = Number(line.alreadyReceived) || 0;
+    return target > already || (line.batchEdited === true && target > 0);
+  });
+}
+
+function addDaysToDateKey(dateKey: string, days: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+/** 收货到期日下限：后端质检拒收临期 7 天内（expiry < 今天+7），前端先拦并说清。 */
+export function satelliteReceiveMinExpiryDate(now = new Date()): string {
+  return addDaysToDateKey(shanghaiDateKey(now), 7);
+}
+
+/** 确认收货按钮禁用原因：只查本次提交的行；可确认时返回 ''。 */
 export function satelliteReceiveHint(
-  lines: { batchNo?: string; expiryDate?: string; receivedQty?: number }[]
+  lines: SatelliteReceiveLineInput[],
+  todayKey: string = shanghaiDateKey(new Date())
 ): string {
   if (!lines.length) return '暂无可收货明细';
+  const submitted = satelliteReceiveSubmittedLines(lines);
+  if (!submitted.length) {
+    return '还需：至少一行把实收数调到已收数以上（整行未到的保持已收数，本次不入库）';
+  }
   const missing: string[] = [];
-  if (lines.some((l) => !String(l.batchNo || '').trim())) missing.push('补齐批次');
-  if (lines.some((l) => !String(l.expiryDate || '').trim())) missing.push('选择到期日');
-  if (lines.some((l) => !(Number(l.receivedQty) > 0))) missing.push('填写实收件数');
+  if (submitted.some((l) => !String(l.batchNo || '').trim())) missing.push('补齐批次');
+  if (submitted.some((l) => !String(l.expiryDate || '').trim())) missing.push('选择到期日');
+  const minExpiry = addDaysToDateKey(todayKey, 7);
+  if (
+    submitted.some(
+      (l) =>
+        (Number(l.receivedQty) || 0) > (Number(l.alreadyReceived) || 0) &&
+        String(l.expiryDate || '').trim() &&
+        String(l.expiryDate).trim() < minExpiry
+    )
+  ) {
+    missing.push(`到期日改到 ${minExpiry} 及以后（临期 7 天内会拒收）`);
+  }
   return missing.length ? `还需：${missing.join('、')}` : '';
 }
 
@@ -115,9 +266,15 @@ export interface PurchaseCatalogLine {
 
 function purchaseUnitLabel(line: PurchaseCatalogLine): string {
   const unit = String(line.unit || '').trim();
-  // 件装商品的计量单位应为罐/瓶等；目录 unit 缺失或误填「件」时按任务口径回落「罐」。
-  if (!unit || unit === '件') return '罐';
+  // 件装商品的计量单位应为罐/瓶等；目录 unit 缺失或误填「件」时，
+  // 有件装回落「罐」，无件装就是按件计（此前一律回落罐，单件商品售价标成 ¥X/罐）。
+  if (!unit || unit === '件') return normalizedPackQty(line.packQty) > 1 ? '罐' : '件';
   return unit;
+}
+
+/** 单据行计量单位文案（与申请页同口径，不再页面里写死「罐」）。 */
+export function purchaseOrderLineUnitLabel(line: { unit?: string; packQty?: number }): string {
+  return purchaseUnitLabel({ catalogUnitCostCents: 0, unit: line?.unit, packQty: line?.packQty });
 }
 
 function normalizedPackQty(packQty?: number): number {
@@ -209,19 +366,63 @@ export function purchaseLineTotalUnits(line: PurchaseOrderLineAmount): number {
   return qty > 0 ? qty * normalizedPackQty(line.packQty) : 0;
 }
 
-export function canConfirmSatelliteReceive(
-  lines: { batchNo?: string; expiryDate?: string; receivedQty?: number }[]
-): boolean {
-  // 审计 P2-19：门闩改 every——提交发全量行，用 some 时清空单行批次仍可整单提交（空批次照发）。
-  // 行字段由 hydrateReceiveLines 预填，正常整单全收恒通过；人工清掉某行批次/效期即应拦下。
-  // 空行数组保持不可提交（原 some() 对空数组为 false）。
-  return (
-    lines.length > 0 &&
-    lines.every(
-      (line) =>
-        String(line.batchNo || '').trim() &&
-        String(line.expiryDate || '').trim() &&
-        Number(line.receivedQty) > 0
-    )
+/** 单据行待收件数 = 采购 - 服务端已收（alreadyReceived 优先，原始接口行用 receivedQty）。 */
+export function purchaseLineRemainingQty(line: {
+  orderedQty: number;
+  receivedQty?: number;
+  alreadyReceived?: number;
+}): number {
+  const ordered = Math.trunc(Number(line?.orderedQty) || 0);
+  const received = Math.trunc(
+    Number(line?.alreadyReceived ?? line?.receivedQty) || 0
   );
+  return Math.max(0, ordered - Math.max(0, received));
+}
+
+/** 单据数量汇总（件）：种数/采购/已收/待收/已退，列表卡头一眼看清进度。 */
+export function purchaseOrderQtySummary(
+  lines?: {
+    orderedQty: number;
+    receivedQty?: number;
+    alreadyReceived?: number;
+    returnedQty?: number;
+  }[] | null
+): {
+  lineCount: number;
+  orderedCases: number;
+  receivedCases: number;
+  remainingCases: number;
+  returnedCases: number;
+} {
+  const rows = lines || [];
+  return {
+    lineCount: rows.length,
+    orderedCases: rows.reduce((sum, l) => sum + Math.max(0, Math.trunc(Number(l.orderedQty) || 0)), 0),
+    receivedCases: rows.reduce(
+      (sum, l) => sum + Math.max(0, Math.trunc(Number(l.alreadyReceived ?? l.receivedQty) || 0)),
+      0
+    ),
+    remainingCases: rows.reduce((sum, l) => sum + purchaseLineRemainingQty(l), 0),
+    returnedCases: rows.reduce(
+      (sum, l) => sum + Math.max(0, Math.trunc(Number(l.returnedQty) || 0)),
+      0
+    )
+  };
+}
+
+export function canConfirmSatelliteReceive(
+  lines: SatelliteReceiveLineInput[],
+  todayKey: string = shanghaiDateKey(new Date())
+): boolean {
+  // 只校验本次提交的行（有增量或批次修正）：整行未到/已收满的行不提交，
+  // 不应因其批次被清空或效期临期而拦下整单（与 satelliteReceiveHint 同口径）。
+  // 临期下限只查有增量的行：纯批次修正不触发后端质检拒收。
+  const submitted = satelliteReceiveSubmittedLines(lines || []);
+  if (!submitted.length) return false;
+  const minExpiry = addDaysToDateKey(todayKey, 7);
+  return submitted.every((line) => {
+    if (!String(line.batchNo || '').trim() || !String(line.expiryDate || '').trim()) return false;
+    const hasDelta = (Number(line.receivedQty) || 0) > (Number(line.alreadyReceived) || 0);
+    return !hasDelta || String(line.expiryDate).trim() >= minExpiry;
+  });
 }

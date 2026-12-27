@@ -118,21 +118,41 @@ public class SkuDelistReviewService {
         return sales;
     }
 
+    /** 库存聚合页大小：逐页游标读取全量，不再 findAllLimit(5000) 静默截断尾部柜机。 */
+    static final int STOCK_PAGE_SIZE = 1000;
+
     private Map<String, Long> loadStockBySku() {
         Map<String, Long> stock = new HashMap<>();
         Map<String, Boolean> ledgerByDevice = new HashMap<>();
         Map<String, Map<String, Integer>> sellableByDevice = new HashMap<>();
-        for (DeviceSkuInventory inv : inventoryRepository.findAllLimit(5000)) {
-            if (inv == null || inv.getSkuId() == null) {
-                continue;
+        String lastDeviceId = null;
+        String lastSkuId = null;
+        while (true) {
+            List<DeviceSkuInventory> page =
+                    inventoryRepository.findAllAfter(lastDeviceId, lastSkuId, STOCK_PAGE_SIZE);
+            if (page == null || page.isEmpty()) {
+                break;
             }
-            String deviceId = inv.getDeviceId();
-            boolean ledger = ledgerByDevice.computeIfAbsent(deviceId, inventoryLotService::deviceUsesLotLedger);
-            int qty = ledger
-                    ? sellableByDevice.computeIfAbsent(deviceId, inventoryLotService::sellableQtyBySku)
-                    .getOrDefault(inv.getSkuId(), 0)
-                    : inv.getQuantity();
-            stock.merge(inv.getSkuId(), (long) qty, Long::sum);
+            for (DeviceSkuInventory inv : page) {
+                if (inv == null || inv.getSkuId() == null || inv.getDeviceId() == null) {
+                    // 游标键缺失无法可靠续页：宁可整轮失败也不能静默漏算库存
+                    throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                            "库存数据不完整（deviceId/skuId 为空），选品诊断已中止");
+                }
+                String deviceId = inv.getDeviceId();
+                boolean ledger = ledgerByDevice.computeIfAbsent(deviceId, inventoryLotService::deviceUsesLotLedger);
+                int qty = ledger
+                        ? sellableByDevice.computeIfAbsent(deviceId, inventoryLotService::sellableQtyBySku)
+                        .getOrDefault(inv.getSkuId(), 0)
+                        : inv.getQuantity();
+                stock.merge(inv.getSkuId(), (long) qty, Long::sum);
+            }
+            if (page.size() < STOCK_PAGE_SIZE) {
+                break;
+            }
+            DeviceSkuInventory last = page.get(page.size() - 1);
+            lastDeviceId = last.getDeviceId();
+            lastSkuId = last.getSkuId();
         }
         return stock;
     }

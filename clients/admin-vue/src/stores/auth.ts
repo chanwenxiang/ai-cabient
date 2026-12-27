@@ -415,6 +415,7 @@ export const useAuthStore = defineStore('auth', () => {
     dataScopeText,
     login,
     completeTwoFactor,
+    cancelTwoFactor: clearTwoFactorChallenge,
     changeMyPassword,
     logout,
     loadPermissions,

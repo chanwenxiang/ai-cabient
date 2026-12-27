@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { centsToYuanDigits, yuanTextZero as yuan } from '@/utils/display';
+import { centsToYuanCsv, yuanText as yuan } from '@/utils/display';
+import { sumKnown } from '@/utils/report-metrics';
 import { computed, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { CircleCheck, CircleClose } from '@element-plus/icons-vue';
@@ -84,7 +85,7 @@ const csvOptions: CrudCsvOptions = {
     rows.map((row) => [
       displayBizNo(row.requestNo),
       row.userId ?? '',
-      centsToYuanDigits(row.amountCents),
+      centsToYuanCsv(row.amountCents),
       statusLabel(row.status),
       row.reason || '',
       row.reviewRemark || '',
@@ -234,7 +235,7 @@ async function batchReviewAll(approve: boolean) {
   const action = approve ? '通过并原路退款' : '驳回';
   // P1-34（2026-12-04）：这条批量动作会**扣减用户余额**，确认框必须给出合计金额。
   // 只报条数时运营无法核对「这次一共退多少」，而错退的代价是真实资金。
-  const totalCents = targets.reduce((sum, r) => sum + (r.amountCents || 0), 0);
+  const totalCents = sumKnown(targets.map((r) => r.amountCents)); // 任一缺失合计未知，不低估
   try {
     const { value } = await ElMessageBox.prompt(
       approve
@@ -291,7 +292,7 @@ async function batchReviewAll(approve: boolean) {
           <div class="page-card-head__title">
             <span class="title"
               >余额退款申请<HelpTip
-                content="用户在充值页提交 · 审核通过后按充值单原路退微信/支付宝。提交即冻结对应余额；只有「可原路退回的充值」部分能退微信/支付宝——运营赠送或已消费对应的部分不可原路退。审核通过后按充值单切片退款，部分成功会保留进度（PARTIAL），复审可续退剩余；驳回释放冻结。金额在 refund.auto_approve.max_cents 阈值内可自动审批（默认 0=全人工）。"
+                content="用户在充值页提交 · 审核通过后按充值单原路退微信/支付宝。提交即冻结对应余额；只有「可原路退回的充值」部分能退微信/支付宝——运营赠送或已消费对应的部分不可原路退。审核通过后按充值单切片退款，部分成功会保留进度，复审可续退剩余；驳回释放冻结。金额在自动审批阈值（系统参数）内可自动审批（默认 0=全人工）。"
                 aria-label="余额退款口径"
             /></span>
           </div>

@@ -1,8 +1,105 @@
-import { consumerApi } from '@/utils/consumer-api';
+import { consumerApi, getConsumerUserId } from '@/utils/consumer-api';
 import { getRuntimeApi } from '@aicabinet/shared-uni/runtime-api';
 import { showError, showSuccess } from '@/utils/notify';
 
 const PENDING_RECHARGE_KEY = 'pending_recharge_order_id';
+
+/**
+ * 充值幂等 attempt（与退余额 refundIdemKey 同口径，补齐充值侧）：
+ *
+ * <p>旧实现三处入口每次点击都生成新 key。预下单超时（服务端可能已建单）、收银台结果未知、
+ * 到账轮询超时后用户再点一次 = 新 key = 新单 + 再拉一次收银台 ⇒ 同一意图可能付两次。
+ * 现把「本次意图」落 storage：同渠道同金额、TTL 内重试复用同一 key，服务端按 key 重放同一单；
+ * 成功到账 / 用户取消 / 明确未发起 / 终态取消关闭时清 attempt（下一次点击是新意图，换新 key）；
+ * 结果未知（确认中/轮询超时/预下单网络失败）保留 attempt。改金额或渠道视为新意图。
+ * attempt 绑定发起用户 userId：切账号后同渠道同额不得复用旧账号的 key——服务端按
+ * key 查到他人订单整单 409（INVALID_REQUEST），旧实现 attempt 不清、TTL 30 分钟内
+ * 一直失败。无 userId 的存量 attempt 在当前用户已知时同样不复用（归属不可证）。
+ * TTL 对齐服务端待支付自动取消默认 30 分钟：过期后点击按新意图处理。
+ */
+const PENDING_ATTEMPT_KEY = 'pending_recharge_attempt';
+const RECHARGE_ATTEMPT_TTL_MS = 30 * 60 * 1000;
+
+type RechargeAttempt = {
+  key: string;
+  channel: string;
+  amountCents: number;
+  createdAt: number;
+  /** 发起用户（consumer_user_id）；存量 attempt 无此字段，当前用户已知时不复用。 */
+  userId?: string;
+  orderId?: string;
+};
+
+function readRechargeAttempt(): RechargeAttempt | null {
+  try {
+    const raw = uni.getStorageSync(PENDING_ATTEMPT_KEY);
+    if (!raw) return null;
+    const parsed = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Partial<RechargeAttempt>;
+    if (
+      typeof parsed?.key !== 'string' ||
+      !parsed.key ||
+      typeof parsed.channel !== 'string' ||
+      typeof parsed.amountCents !== 'number' ||
+      typeof parsed.createdAt !== 'number'
+    ) {
+      return null;
+    }
+    return parsed as RechargeAttempt;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveRechargeAttemptKey(
+  channel: 'WECHAT' | 'ALIPAY',
+  amountCents: number,
+  freshKey: string,
+  nowMs: number = Date.now(),
+  userId: string = getConsumerUserId()
+): string {
+  const stored = readRechargeAttempt();
+  if (
+    stored &&
+    // 归属必须同人：存量无 userId 且当前已知 ⇒ 不可证是本人，按新意图换 key；
+    // 两边都未知（旧会话/H5 cookie 未落 userId）维持旧口径复用，避免同人重试新建单。
+    (stored.userId ?? '') === userId &&
+    stored.channel === channel &&
+    stored.amountCents === amountCents &&
+    nowMs - stored.createdAt >= 0 &&
+    nowMs - stored.createdAt <= RECHARGE_ATTEMPT_TTL_MS
+  ) {
+    return stored.key;
+  }
+  const attempt: RechargeAttempt = {
+    key: freshKey,
+    channel,
+    amountCents,
+    createdAt: nowMs,
+    userId
+  };
+  uni.setStorageSync(PENDING_ATTEMPT_KEY, JSON.stringify(attempt));
+  return freshKey;
+}
+
+/** 只清属于本 attempt 的记录，避免误清用户随后发起的另一笔意图。 */
+export function clearRechargeAttempt(key: string): void {
+  if (readRechargeAttempt()?.key === key) uni.removeStorageSync(PENDING_ATTEMPT_KEY);
+}
+
+/** 预下单拿到 orderId 后绑定 attempt：进页恢复确认该单终态时可连 attempt 一起清。 */
+function bindRechargeAttemptOrder(key: string, orderId: string): void {
+  const stored = readRechargeAttempt();
+  if (stored?.key === key && orderId) {
+    uni.setStorageSync(PENDING_ATTEMPT_KEY, JSON.stringify({ ...stored, orderId }));
+  }
+}
+
+/** 终态错误：本意图已确定不会到账，清 attempt 让下一次点击换新 key 建新单。 */
+function isTerminalRechargeError(e: unknown): boolean {
+  return (
+    e instanceof Error && /已取消支付|取消|关闭|CANCELLED|REFUNDED|不存在|404|NOT_FOUND/i.test(e.message)
+  );
+}
 
 export function savePendingRechargeOrder(orderId: string) {
   uni.setStorageSync(PENDING_RECHARGE_KEY, orderId);
@@ -35,6 +132,9 @@ function forgetPendingRecharge(orderId: string): void {
   // pending 为空或就是本单时照常清；softKey 永远清本单自己的。
   const pending = peekPendingRechargeOrder();
   if (!pending || pending === orderId) clearPendingRechargeOrder();
+  // 该单已终态收口（到账/取消/不存在）：绑定的 attempt 一并清，
+  // 否则下一次同额充值会复用旧 key 命中 PAID 重放、假成功而不真正充值。
+  if (readRechargeAttempt()?.orderId === orderId) uni.removeStorageSync(PENDING_ATTEMPT_KEY);
   const softKey = `recharge_resume_soft_${orderId}`;
   if (uni.getStorageSync(softKey)) uni.removeStorageSync(softKey);
 }
@@ -254,12 +354,33 @@ export async function runWeChatRecharge(
   orderId: string;
   mode: 'mock' | 'live';
 }> {
-  const prepay = await consumerApi.createRechargePrepay('WECHAT', amountCents, idempotencyKey);
+  const key = resolveRechargeAttemptKey('WECHAT', amountCents, idempotencyKey);
+  let prepay: Awaited<ReturnType<typeof consumerApi.createRechargePrepay>>;
+  try {
+    prepay = await consumerApi.createRechargePrepay('WECHAT', amountCents, key);
+    bindRechargeAttemptOrder(key, prepay.orderId);
+  } catch (e) {
+    // 终态（同 key 单已取消/关闭）清 attempt；网络/超时等未知结果保留，同意图重试复用同 key
+    if (isTerminalRechargeError(e)) clearRechargeAttempt(key);
+    throw e;
+  }
+  // 服务端终态重放：同 key 单已 PAID ⇒ 已到账，不拉收银台、不调 mock 确认
+  if (String(prepay.debugInfo?.status || '').toUpperCase() === 'PAID') {
+    forgetPendingRecharge(prepay.orderId);
+    clearRechargeAttempt(key);
+    return { orderId: prepay.orderId, mode: 'live' };
+  }
   const rawMode = wxPayMode(prepay);
   // 审计 P2-16：mock 必须是后端显式声明（后端恒发 debugInfo.mode）。mode 缺失且无收银台签名、
   // 或声明 live 却缺签名时一律 fail-closed 报错——歧义落到 mock 确认接口在生产是事故面。
   if (rawMode === 'mock') {
-    await consumerApi.confirmMockRecharge(prepay.orderId);
+    try {
+      await consumerApi.confirmMockRecharge(prepay.orderId);
+    } catch (e) {
+      if (isTerminalRechargeError(e)) clearRechargeAttempt(key);
+      throw e;
+    }
+    clearRechargeAttempt(key);
     return { orderId: prepay.orderId, mode: 'mock' };
   }
   if (!prepay.wxPay) {
@@ -273,21 +394,37 @@ export async function runWeChatRecharge(
     // 不清则之后每次进首页/我的都要白等一轮 8×1.5s 恢复轮询）。
     if (e instanceof Error && /已取消支付/.test(e.message)) {
       forgetPendingRecharge(prepay.orderId);
+      clearRechargeAttempt(key);
       throw e;
     }
     // L-09：明确未发起（环境不支持/参数被驳回）不可能已扣款——清 pending
     // 并抛原始原因，不伪装「确认中」让用户白等恢复轮询。
     if (e instanceof Error && isWxPayDefinitelyNotInitiated(e.message)) {
       forgetPendingRecharge(prepay.orderId);
+      clearRechargeAttempt(key);
       throw e;
     }
     // R18-B：其余非取消 fail（弱网/客户端异常）结果未知——对齐支付宝 F-08
     // 先查单再决定，旧写法一律清 pending 判失败，可能已扣款却诱导重复充值。
-    await settleUnknownRechargeOutcome(prepay.orderId);
+    // 「确认中」时 attempt 必须保留：用户再点同意图复用同 key，不新建单重复扣款。
+    try {
+      await settleUnknownRechargeOutcome(prepay.orderId);
+    } catch (settleError) {
+      if (isTerminalRechargeError(settleError)) clearRechargeAttempt(key);
+      throw settleError;
+    }
+    clearRechargeAttempt(key);
     return { orderId: prepay.orderId, mode: 'live' };
   }
-  await pollRechargePaid(prepay.orderId, 20, 1500);
+  try {
+    await pollRechargePaid(prepay.orderId, 20, 1500);
+  } catch (e) {
+    // 轮询超时=结果未知，保留 attempt+pending；终态取消/关闭才清 attempt
+    if (isTerminalRechargeError(e)) clearRechargeAttempt(key);
+    throw e;
+  }
   forgetPendingRecharge(prepay.orderId);
+  clearRechargeAttempt(key);
   return { orderId: prepay.orderId, mode: 'live' };
 }
 
@@ -382,18 +519,33 @@ async function runAlipayMiniRecharge(
   amountCents: number,
   idempotencyKey: string
 ): Promise<AlipayRechargeResult> {
-  const prepay = await consumerApi.createRechargePrepay(
-    'ALIPAY',
-    amountCents,
-    idempotencyKey,
-    'MINI_APP'
-  );
+  const key = resolveRechargeAttemptKey('ALIPAY', amountCents, idempotencyKey);
+  let prepay: Awaited<ReturnType<typeof consumerApi.createRechargePrepay>>;
+  try {
+    prepay = await consumerApi.createRechargePrepay('ALIPAY', amountCents, key, 'MINI_APP');
+    bindRechargeAttemptOrder(key, prepay.orderId);
+  } catch (e) {
+    if (isTerminalRechargeError(e)) clearRechargeAttempt(key);
+    throw e;
+  }
+  // 服务端终态重放：同 key 单已 PAID ⇒ 已到账，不拉收银台、不调 mock 确认
+  if (String(prepay.debugInfo?.status || '').toUpperCase() === 'PAID') {
+    forgetPendingRecharge(prepay.orderId);
+    clearRechargeAttempt(key);
+    return { orderId: prepay.orderId, mode: 'live', settled: true };
+  }
   const rawMode = String(prepay.debugInfo?.mode || '').toLowerCase();
   if (rawMode !== 'live' && rawMode !== 'mock') {
     throw new Error('支付参数缺失：预下单未声明支付模式，请稍后重试');
   }
   if (rawMode === 'mock') {
-    await consumerApi.confirmMockRecharge(prepay.orderId);
+    try {
+      await consumerApi.confirmMockRecharge(prepay.orderId);
+    } catch (e) {
+      if (isTerminalRechargeError(e)) clearRechargeAttempt(key);
+      throw e;
+    }
+    clearRechargeAttempt(key);
     return { orderId: prepay.orderId, mode: 'mock', settled: true };
   }
   const tradeNo = prepay.alipayPay?.tradeNo;
@@ -408,11 +560,13 @@ async function runAlipayMiniRecharge(
     // L-09 同类：环境不支持（无 my.tradePay）明确未发起，清 pending 抛原始原因；
     // 此前裸抛把 pending 留下，进页恢复对一笔不可能到账的单白轮询。
     forgetPendingRecharge(prepay.orderId);
+    clearRechargeAttempt(key);
     throw e;
   }
   if (outcome === 'cancelled') {
     // 用户取消：这一笔不会自动到账，清 pending 避免每次进页白等一轮轮询
     forgetPendingRecharge(prepay.orderId);
+    clearRechargeAttempt(key);
     throw new Error('已取消支付');
   }
   if (outcome === 'failed') {
@@ -422,10 +576,12 @@ async function runAlipayMiniRecharge(
       const latest = await consumerApi.getRechargeOrder(prepay.orderId);
       if (latest?.status === 'PAID') {
         forgetPendingRecharge(prepay.orderId);
+        clearRechargeAttempt(key);
         return { orderId: prepay.orderId, mode: 'live', settled: true };
       }
       if (latest?.status === 'CANCELLED' || latest?.status === 'REFUNDED') {
         forgetPendingRecharge(prepay.orderId);
+        clearRechargeAttempt(key);
         throw new Error('充值订单已取消或关闭');
       }
     } catch (e) {
@@ -433,17 +589,24 @@ async function runAlipayMiniRecharge(
       // M-05 同类：订单不存在清脏 pending 原样抛；其它非瞬态（401/403）原样抛保留 pending
       if (isRechargeOrderNotFound(e)) {
         forgetPendingRecharge(prepay.orderId);
+        clearRechargeAttempt(key);
         throw e;
       }
       if (!isTransientRechargeQueryError(e)) throw e;
-      // 瞬态查单失败属于结果未知：保留 pending，交给进页恢复兜底
+      // 瞬态查单失败属于结果未知：保留 pending+attempt，交给进页恢复/同意图重试兜底
     }
     throw new Error('支付结果确认中，请稍后在「我的」页刷新余额');
   }
   // 🔴 2026-12-10 P2：paid 与 pending（8000/6002）都走轮询兜底；pending 时轮询超时
   // 会抛错且 **不清 pending**，下次进页由 resumePendingRechargeIfAny 接着确认。
-  await pollRechargePaid(prepay.orderId, 20, 1500);
+  try {
+    await pollRechargePaid(prepay.orderId, 20, 1500);
+  } catch (e) {
+    if (isTerminalRechargeError(e)) clearRechargeAttempt(key);
+    throw e;
+  }
   forgetPendingRecharge(prepay.orderId);
+  clearRechargeAttempt(key);
   // 到这一步已经轮询到 PAID ⇒ settled=true（见 AlipayRechargeResult 注释）
   return { orderId: prepay.orderId, mode: 'live', settled: true };
 }
@@ -458,4 +621,29 @@ export async function runAlipayRecharge(
   // #ifndef MP-ALIPAY
   throw new Error('支付宝充值仅支持支付宝小程序');
   // #endif
+}
+
+/**
+ * 体验（mock）充值统一入口：与 live 同 attempt 口径。
+ * confirm 超时后重试复用同 key 同单，服务端 PAID 重放直接回 status=PAID，
+ * 不再换新 key 新建一单重复发放体验余额。
+ */
+export async function runMockRecharge(
+  amountCents: number,
+  idempotencyKey: string,
+  channel: 'WECHAT' | 'ALIPAY' = 'WECHAT'
+): Promise<{ orderId: string }> {
+  const key = resolveRechargeAttemptKey(channel, amountCents, idempotencyKey);
+  try {
+    const prepay = await consumerApi.createMockRecharge(amountCents, key, channel);
+    bindRechargeAttemptOrder(key, prepay.orderId);
+    if (String(prepay.debugInfo?.status || '').toUpperCase() !== 'PAID') {
+      await consumerApi.confirmMockRecharge(prepay.orderId);
+    }
+    clearRechargeAttempt(key);
+    return { orderId: prepay.orderId };
+  } catch (e) {
+    if (isTerminalRechargeError(e)) clearRechargeAttempt(key);
+    throw e;
+  }
 }

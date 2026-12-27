@@ -62,11 +62,11 @@
               <div class="org-node__meta">
                 <strong>{{ data.merchantName || data.merchantId }}</strong>
                 <small
-                  >{{ data.merchantId }} · 设备 {{ data.deviceCount || 0 }} · 平台抽成
-                  {{ ((data.platformRateBps || 0) / 100).toFixed(1) }}%</small
+                  >{{ data.merchantId }} · 设备 {{ reportCountText(data.deviceCount) }} · 平台抽成
+                  {{ bpsText(data.platformRateBps, 1) }}</small
                 >
                 <small v-if="data.parentMerchantId" class="org-cascade"
-                  >上级 {{ data.parentMerchantId }} · 级联保留 {{ cascadeKeepPct(data) }}%</small
+                  >上级 {{ data.parentMerchantId }} · 级联保留 {{ cascadeKeepPct(data) }}</small
                 >
               </div>
               <div class="org-node__actions">
@@ -894,7 +894,8 @@
 </template>
 
 <script setup lang="ts">
-import { centsToYuanFixed } from '@/utils/display';
+import { bpsText, centsToYuanFixed } from '@/utils/display';
+import { reportCountText } from '@/utils/report-metrics';
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { CircleCheck, Refresh, RefreshRight, Upload, User } from '@element-plus/icons-vue';
@@ -1401,8 +1402,12 @@ const merchantTree = computed(() => {
 });
 
 /** 子商户相对平台：商户侧保留比例 = 100% - 本级平台抽成 */
-function cascadeKeepPct(node: { platformRateBps?: number }) {
-  return ((10000 - (node.platformRateBps || 0)) / 100).toFixed(1);
+function cascadeKeepPct(node: { platformRateBps?: number | null }) {
+  // 抽成缺失 ⇒ 保留比例未知，不按抽成 0 报 100.0%
+  if (node.platformRateBps == null || !Number.isFinite(Number(node.platformRateBps))) {
+    return '未统计';
+  }
+  return `${((10000 - Number(node.platformRateBps)) / 100).toFixed(1)}%`;
 }
 
 const parentOptions = computed(() => merchants.value);
@@ -1427,12 +1432,12 @@ const { onExport: exportMerchants } = useListCsv({
       .map((row) => [
         row.merchantId,
         row.merchantName,
-        `${(row.platformRateBps / 100).toFixed(1)}%`,
+        row.platformRateBps == null ? '' : `${(row.platformRateBps / 100).toFixed(1)}%`,
         row.packFieldEnabled === false ? '否' : '是',
         row.packBizEnabled === false ? '否' : '是',
         row.packTeamEnabled === false ? '否' : '是',
         row.allowMerchantPricingEdit ? '是' : '否',
-        row.deviceCount ?? 0
+        row.deviceCount ?? ''
       ]);
   },
   // 🔴 不传 scope 时「只导当前页」被静默当成全量（服务端还有更多页）

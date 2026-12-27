@@ -86,6 +86,17 @@ export function coverDays(quantity?: number | null, avgDailySales?: number | nul
   return qty / daily;
 }
 
+/**
+ * 有销量日均文案：avgDailySales 的分母是窗口内有销量天数（活跃天），不是自然日，
+ * 故不能标裸「日均」让商户拿 7日/14日总量除以 7/14 去核（必然对不上、稀疏销量时虚高）。
+ * 字段缺失/非法 ⇒ 未统计，不得 Number(null)=0 假装日均 0.0、Number(undefined)=NaN 直出。
+ */
+export function avgDailySalesText(avgDailySales?: number | null): string {
+  const daily = num(avgDailySales);
+  if (daily == null || daily < 0) return '未统计';
+  return `${daily.toFixed(1)} 件`;
+}
+
 export type CoverLevel = 'oos' | 'stagnant' | 'over-shelf' | 'high' | 'ok' | 'unknown';
 
 /**
@@ -101,7 +112,9 @@ export function coverLevel(input: {
   const qty = num(input.quantity) ?? 0;
   if (qty <= 0) return 'oos';
   const daily = num(input.avgDailySales);
-  if (daily == null || daily <= 0) return 'stagnant';
+  // 日均缺失=未统计（未知），不得判滞销；只有确知日均 0（近14天无销量）才是滞销
+  if (daily == null) return 'unknown';
+  if (daily <= 0) return 'stagnant';
   const cover = qty / daily;
   const shelf = num(input.shelfLifeDays);
   if (shelf != null && shelf > 0 && cover > shelf) return 'over-shelf';
@@ -116,13 +129,16 @@ export function coverText(input: {
 }): string {
   const level = coverLevel(input);
   if (level === 'oos') return '缺货';
+  if (level === 'unknown') return '覆盖 —（动销未统计）';
   if (level === 'stagnant') return '滞销 · 近14天无销量';
   const cover = coverDays(input.quantity, input.avgDailySales);
   if (cover == null) return '覆盖 —';
   const days = cover < 10 ? cover.toFixed(1) : String(Math.round(cover));
-  if (level === 'over-shelf') return `覆盖 ${days} 天 · 超保质期 ${input.shelfLifeDays} 天`;
-  if (level === 'high') return `覆盖 ${days} 天 · 偏高`;
-  return `覆盖 ${days} 天`;
+  // 覆盖分母是有销量日均（活跃天），非自然日均，页面须标注口径（见 coverDays 注释）
+  if (level === 'over-shelf')
+    return `覆盖 ${days} 天（按有销量日）· 超保质期 ${input.shelfLifeDays} 天`;
+  if (level === 'high') return `覆盖 ${days} 天（按有销量日）· 偏高`;
+  return `覆盖 ${days} 天（按有销量日）`;
 }
 
 // ── 榜单 / 柜间排序 ──────────────────────────────────────────────
@@ -343,6 +359,12 @@ export function buildOnboardingTasks(signals: OnboardingSignals): OnboardingTask
 export const ONBOARDING_PROGRESS_KEY = 'merchant-onboarding-progress-v1';
 export const ONBOARDING_DISMISSED_KEY = 'merchant-onboarding-dismissed-v1';
 export const ONBOARDING_SETTLEMENT_VISITED_KEY = 'merchant-onboard-settle-v1';
+
+/** 引导本地状态按账号隔离（2026-12-27 P2）：无账号返回 ''，调用方不读不写 */
+export function onboardingAccountKey(base: string, userId: number | string | null | undefined): string {
+  const uid = String(userId ?? '').trim();
+  return uid ? `${base}:${uid}` : '';
+}
 
 export function onboardingProgress(tasks: OnboardingTask[]): { done: number; total: number } {
   return { done: tasks.filter((t) => t.done).length, total: tasks.length };

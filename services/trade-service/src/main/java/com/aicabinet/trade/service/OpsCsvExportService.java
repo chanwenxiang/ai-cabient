@@ -67,15 +67,23 @@ public class OpsCsvExportService {
         java.util.Collection<String> deviceIds = merchantScopeService.pushdownDeviceIds(operatorId, null);
         var page = riskEventRepository.findAllByOrderByCreatedAtDesc(
                 deviceIds, PageRequest.of(0, EXPORT_QUERY_LIMIT));
-        StringBuilder sb = new StringBuilder("eventId,userId,deviceId,eventType,severity,detail,createdAt\n");
+        // 列集与前端选中导出同序（admin risk-admin-guards RISK_EVENT_EXPORT_HEADERS）；
+        // 此前英文表头+裸英文码且缺处置列，与页面/选中导出三套口径。
+        StringBuilder sb = new StringBuilder(
+                "事件ID,用户ID,设备ID,类型,级别,详情,处置状态,处置备注,处置时间,处置操作人,创建时间\n");
         for (RiskEvent e : page.getContent()) {
             sb.append(e.getEventId()).append(',')
                     .append(e.getUserId() == null ? "" : e.getUserId()).append(',')
                     .append(csv(e.getDeviceId())).append(',')
-                    .append(csv(e.getEventType())).append(',')
-                    .append(csv(e.getSeverity())).append(',')
-                    .append(csv(e.getDetail())).append(',')
-                    .append(csv(String.valueOf(e.getCreatedAt()))).append('\n');
+                    .append(csv(riskEventTypeLabel(e.getEventType()))).append(',')
+                    .append(csv(riskSeverityLabel(e.getSeverity()))).append(',')
+                    // 自由文本：detail 可能嵌手机号/openid/邮箱/税号，落盘前脱敏+转义
+                    .append(csvText(e.getDetail())).append(',')
+                    .append(csv(dispositionLabel(e.getDispositionStatus()))).append(',')
+                    .append(csvText(e.getDispositionNote())).append(',')
+                    .append(csv(instantText(e.getDispositionAt()))).append(',')
+                    .append(csv(dispositionOperatorText(e))).append(',')
+                    .append(csv(instantText(e.getCreatedAt()))).append('\n');
         }
         return bytes(sb);
     }
@@ -84,14 +92,18 @@ public class OpsCsvExportService {
     public byte[] exportBlacklistCsv(Long operatorId) {
         permissionService.requirePermission(operatorId, "ops:risk:export");
         permissionService.requirePermission(operatorId, "ops:risk:blacklist");
-        StringBuilder sb = new StringBuilder("userId,reason,source,expiresAt,createdAt\n");
+        // 列集与前端选中导出同序（RISK_BLACKLIST_EXPORT_HEADERS）
+        StringBuilder sb = new StringBuilder("用户ID,原因,来源,到期时间,加入时间\n");
         // 安全路2：原 findAll() 无上限全表拖取；改分页查询封顶，与风控事件导出同口径。
         for (UserBlacklist b : blacklistRepository.searchPage(0, EXPORT_QUERY_LIMIT).getRecords()) {
             sb.append(b.getUserId()).append(',')
-                    .append(csv(b.getReason())).append(',')
-                    .append(csv(b.getSource())).append(',')
-                    .append(csv(String.valueOf(b.getExpiresAt()))).append(',')
-                    .append(csv(String.valueOf(b.getCreatedAt()))).append('\n');
+                    // 自由文本：reason 同风控 detail，落盘前脱敏+转义
+                    .append(csvText(b.getReason())).append(',')
+                    .append(csv(blacklistSourceLabel(b.getSource()))).append(',')
+                    // 到期为空 = 永久（与列表口径一致），不导空值误判为数据缺失
+                    .append(csv(b.getExpiresAt() == null
+                            ? "永久" : instantText(b.getExpiresAt()))).append(',')
+                    .append(csv(instantText(b.getCreatedAt()))).append('\n');
         }
         return bytes(sb);
     }
@@ -104,7 +116,7 @@ public class OpsCsvExportService {
                 merchantScopeService.pushdownDeviceIds(operatorId, null)))) {
             int devices = r.tasks() == null ? 0 : r.tasks().size();
             sb.append(r.routeId()).append(',')
-                    .append(csv(r.routeName())).append(',')
+                    .append(csvText(r.routeName())).append(',')
                     .append(devices).append(',')
                     .append(csv(String.valueOf(r.plannedDate()))).append(',')
                     .append(csv(r.status())).append(',')
@@ -141,8 +153,8 @@ public class OpsCsvExportService {
         // 原先直读 warehouseService.listWarehouses() 不下推范围 ⇒ 域受限账号一次导出全平台仓档案。
         for (WarehouseDto w : cap(warehouseAdminService.listWarehouses(operatorId))) {
             sb.append(csv(w.warehouseId())).append(',')
-                    .append(csv(w.warehouseName())).append(',')
-                    .append(csv(w.address())).append(',')
+                    .append(csvText(w.warehouseName())).append(',')
+                    .append(csvText(w.address())).append(',')
                     .append(csv(w.status())).append(',')
                     .append(csv(String.valueOf(w.createdAt()))).append('\n');
         }
@@ -153,9 +165,10 @@ public class OpsCsvExportService {
         StringBuilder sb = new StringBuilder("supplierId,supplierName,contactName,contactPhone,status,createdAt\n");
         for (SupplierDto s : cap(procurementService.listSuppliers(operatorId))) {
             sb.append(csv(s.supplierId())).append(',')
-                    .append(csv(s.supplierName())).append(',')
-                    .append(csv(s.contactName())).append(',')
-                    .append(csv(s.contactPhone())).append(',')
+                    .append(csvText(s.supplierName())).append(',')
+                    // 脱敏车道：CSV 落盘不带联系人明文（列表 DTO 亦已后端脱敏，此处再兜底）
+                    .append(csv(com.aicabinet.common.util.SensitiveMask.name(s.contactName()))).append(',')
+                    .append(csv(com.aicabinet.common.util.PhoneMask.mask(s.contactPhone()))).append(',')
                     .append(csv(s.status())).append(',')
                     .append(csv(String.valueOf(s.createdAt()))).append('\n');
         }
@@ -272,5 +285,83 @@ public class OpsCsvExportService {
     private static String csv(String value) {
         // S3/审计 P1-7：统一走 CsvCells——补公式注入中和（含商户提现导出）
         return com.aicabinet.trade.support.CsvCells.escape(value);
+    }
+
+    // ── 风控导出中文标签：与 shared-dict risk_event_type / risk_severity 及前端
+    // dispositionLabel / blacklistSourceLabel 同口径；未知码显「未知」，不裸显英文码。
+    // 新增事件类型时三处同步（shared-dict、此处、RiskControlService 写入点）。
+
+    static String riskEventTypeLabel(String code) {
+        if (code == null || code.isBlank()) {
+            return "未知";
+        }
+        return switch (code) {
+            case "MULTI_DEVICE" -> "多设备异常";
+            case "HIGH_FREQUENCY" -> "高频开门";
+            case "DISPUTE_SPIKE" -> "争议激增";
+            case "PAYMENT_FAIL" -> "支付失败聚集";
+            case "BLACKLIST_HIT" -> "黑名单命中";
+            case "MALICIOUS_OPEN" -> "高频恶意开门";
+            case "DISPUTE_CREATED" -> "用户发起争议";
+            case "FREQUENT_DISPUTE" -> "频繁发起争议";
+            case "BLACKLIST_ADD" -> "人工加入黑名单";
+            case "BLACKLIST_AUTO" -> "自动加入黑名单";
+            case "FRAUD" -> "欺诈嫌疑";
+            case "ABNORMAL" -> "异常行为";
+            default -> "未知";
+        };
+    }
+
+    static String riskSeverityLabel(String code) {
+        if (code == null || code.isBlank()) {
+            return "暂无";
+        }
+        return switch (code) {
+            case "INFO" -> "提示";
+            case "WARN" -> "警告";
+            case "BLOCK" -> "已拦截";
+            case "HIGH" -> "高风险";
+            case "CRITICAL" -> "严重";
+            default -> "未知";
+        };
+    }
+
+    static String dispositionLabel(String code) {
+        if (code == null || code.isBlank()) {
+            return "待处置";
+        }
+        return switch (code) {
+            case "OPEN" -> "待处置";
+            case "AUTO_CLEARED" -> "自动结清";
+            case "ACKED" -> "已确认";
+            default -> "未知";
+        };
+    }
+
+    static String blacklistSourceLabel(String code) {
+        if (code == null || code.isBlank()) {
+            return "暂无";
+        }
+        return switch (code) {
+            case "MANUAL" -> "人工";
+            case "AUTO" -> "自动";
+            default -> "未知";
+        };
+    }
+
+    private static String dispositionOperatorText(RiskEvent e) {
+        if (e.getDispositionOperatorId() != null) {
+            return String.valueOf(e.getDispositionOperatorId());
+        }
+        return "ACKED".equals(e.getDispositionStatus()) ? "系统" : "";
+    }
+
+    private static String instantText(java.time.Instant value) {
+        return value == null ? "" : value.toString();
+    }
+
+    /** 自由文本列（名称/地址/原因/详情）：嵌入 PII 脱敏后再转义，见 CsvCells.escapeFreeText。 */
+    private static String csvText(String value) {
+        return com.aicabinet.trade.support.CsvCells.escapeFreeText(value);
     }
 }

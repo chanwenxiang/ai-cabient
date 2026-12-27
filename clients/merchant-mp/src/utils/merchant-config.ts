@@ -19,31 +19,43 @@ let inflight: Promise<Record<string, string>> | null = null;
  */
 const FAILURE_RETRY_MS = 30_000;
 let lastFailureAt = 0;
+/**
+ * 正缓存 TTL（对称 C 端 feature-flags 的 5 分钟）：此前成功后进程内永不失效，
+ * 运营改了客服电话/订阅模板/提现参数（分）后，工作台与「我的」下拉多少次都是旧值，
+ * 只能杀进程。过期后下一次读取重拉；重拉失败回旧值（见 loadMerchantFlags）。
+ */
+const CACHE_TTL_MS = 5 * 60_000;
+let fetchedAt = 0;
 
 function enabled(raw: unknown): boolean {
   return raw === true || raw === 'true' || raw === '1';
 }
 
-/** 拉取并缓存公开配置。失败时不入正缓存，仅 30s 负缓存窗口内免重试。 */
+/**
+ * 拉取并缓存公开配置。TTL 内命中正缓存；`refresh` 强制重拉（不先清缓存，
+ * 避免刷新窗口内开关闪关/提现参数闪空）。失败时不入正缓存、仅 30s 负缓存窗口
+ * 内免重试；已有旧值时回旧值，首拉失败仍回空表 fail-closed。
+ */
 export async function loadMerchantFlags(opts?: {
   refresh?: boolean;
 }): Promise<Record<string, string>> {
-  if (opts?.refresh) {
-    cache.value = null;
-    inflight = null;
+  if (!opts?.refresh && cache.value && Date.now() - fetchedAt < CACHE_TTL_MS) {
+    return cache.value;
   }
-  if (cache.value) return cache.value;
   if (inflight) return inflight;
-  if (lastFailureAt && Date.now() - lastFailureAt < FAILURE_RETRY_MS) return {};
+  if (!opts?.refresh && lastFailureAt && Date.now() - lastFailureAt < FAILURE_RETRY_MS) {
+    return cache.value ?? {};
+  }
   inflight = merchantApi
     .merchantPublicConfig()
     .then((cfg) => {
       cache.value = cfg || {};
+      fetchedAt = Date.now();
       return cache.value;
     })
     .catch(() => {
       lastFailureAt = Date.now();
-      return {} as Record<string, string>;
+      return cache.value ?? ({} as Record<string, string>);
     })
     .finally(() => {
       inflight = null;

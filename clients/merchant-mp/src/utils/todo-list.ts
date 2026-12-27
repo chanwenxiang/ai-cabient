@@ -375,3 +375,30 @@ export function sortTodoItems<T extends TodoListItem>(items: T[], now = Date.now
     return String(a.title || '').localeCompare(String(b.title || ''));
   });
 }
+
+/** 部分数据源失败时的明示文案（逐源点名），禁止静默少报成「待办变少了」。 */
+export function todoPartialFailureText(failedLabels: string[]): string {
+  const labels = [...new Set(failedLabels.map((s) => s.trim()).filter(Boolean))];
+  if (!labels.length) return '';
+  return `部分待办加载失败（${labels.join('、')}），列表可能不完整，请下拉重试`;
+}
+
+/**
+ * 角标口径：部分失败时算出的计数是下限，不得让角标因失败而下降；
+ * 全部成功时才以新计数为准（待办真处理完角标要能降）。
+ */
+export function todoBadgeAfterLoad(input: {
+  previousBadge: number;
+  computedBadge: number;
+  partialFailure: boolean;
+}): number {
+  return input.partialFailure
+    ? Math.max(input.previousBadge, input.computedBadge)
+    : input.computedBadge;
+}
+
+/** 异常待办单次上限截断明示：total 超过已取条数时必须说清只显示了前 N 条。 */
+export function todoExceptionsTruncationText(total: number, shown: number): string {
+  if (!Number.isFinite(total) || total <= shown) return '';
+  return `异常待办共 ${total} 条，此处只显示前 ${shown} 条，其余请处理后刷新查看`;
+}

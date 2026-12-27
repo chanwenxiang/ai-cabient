@@ -67,7 +67,7 @@
             <template #default="{ row }">{{ textOrNone(row.nickname) }}</template>
           </el-table-column>
           <el-table-column
-            label="手机号"
+            label="手机号（脱敏）"
             width="140"
             class-name="col-text"
             label-class-name="col-text"
@@ -105,8 +105,11 @@
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              <el-tag :type="row.verified ? 'success' : 'warning'" size="small">
-                {{ row.verified ? '已实名' : '未实名' }}
+              <el-tag
+                :type="row.verified == null ? 'info' : row.verified ? 'success' : 'warning'"
+                size="small"
+              >
+                {{ row.verified == null ? '未统计' : row.verified ? '已实名' : '未实名' }}
               </el-tag>
             </template>
           </el-table-column>
@@ -215,16 +218,17 @@ import { useCrudTable } from '@/composables/useCrudTable';
 import { useAuthStore } from '@/stores/auth';
 import type { PageResult } from '@aicabinet/shared-types';
 import { displayLabel } from '@aicabinet/shared-dict';
-import { textOrNone, yuanTextZero as yuan, yuanToCents, centsToYuanFixed } from '@/utils/display';
+import { textOrNone, yuanText as yuan, yuanToCents, centsToYuanFixed } from '@/utils/display'; // 余额缺失显未统计，不假 ¥0.00
 import { formatDateTime } from '@aicabinet/shared-uni/format';
+import { maskPhoneDisplay } from '@/utils/phone-mask';
 
 interface UserRow {
   userId: number;
   phoneNumber?: string;
   name?: string;
   nickname?: string;
-  verified: boolean;
-  balanceCents: number;
+  verified?: boolean | null;
+  balanceCents?: number | null;
   role?: string;
   memberLevel?: string;
   availablePoints?: number;
@@ -233,7 +237,9 @@ interface UserRow {
 }
 
 function memberLevelLabel(level?: string) {
-  return displayLabel('member_level', level, '普通');
+  // 等级缺失是未统计，不冒充「普通」会员
+  if (!level) return '未统计';
+  return displayLabel('member_level', level, '未知等级');
 }
 
 /** wx+数字 是微信登录建号的占位标识（非真实手机号）；明确标注，避免「手机号带字母」误解 */
@@ -241,7 +247,8 @@ function phoneText(row: UserRow) {
   const p = String(row.phoneNumber || '').trim();
   if (!p) return '暂无';
   if (/^wx\d+$/i.test(p)) return '微信登录·未绑手机';
-  return p;
+  // 展示/导出统一脱敏：接口回明文也不原样上屏或落 CSV（与用户分析页同口径）
+  return maskPhoneDisplay(p) || '暂无';
 }
 
 function userNameText(row: UserRow) {
@@ -269,12 +276,16 @@ const adjustRow = ref<UserRow | null>(null);
 const adjustForm = ref({ amount: 0, reason: '' });
 /** Fixed for this dialog open — avoids Date.now() double-submit creating duplicate adjusts. */
 const adjustIdempotencyKey = ref('');
+/** 已实际提交过的载荷指纹：同载荷重试复用幂等键，改金额/原因后必须换键 */
+const adjustAttemptFingerprint = ref('');
+const adjustSubmitting = ref(false);
+const verifyingUserIds = ref(new Set<number>());
 /** 调整后余额预览（元→分换算失败或未输入非零金额时为 null，不展示误导数值） */
 const adjustAfterCents = computed<number | null>(() => {
-  if (!adjustRow.value) return null;
+  if (!adjustRow.value || adjustRow.value.balanceCents == null) return null;
   const deltaCents = yuanToCents(adjustForm.value.amount);
   if (deltaCents == null || deltaCents === 0) return null;
-  return Number(adjustRow.value.balanceCents || 0) + deltaCents;
+  return Number(adjustRow.value.balanceCents) + deltaCents;
 });
 
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 多选 / 竞态 / 空态 / 刷新 全部内建
@@ -305,7 +316,7 @@ const crud = useCrudTable<UserRow>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '用户余额',
   exportPerm: 'ops:user:export',
-  headers: ['用户ID', '手机号', '姓名', '昵称', '角色', '实名', '余额', '注册时间'],
+  headers: ['用户ID', '手机号(脱敏)', '姓名', '昵称', '角色', '实名', '余额', '注册时间'],
   toRows: (rows) =>
     rows.map((row) => [
       row.userId,
@@ -313,7 +324,7 @@ const csvOptions: CrudCsvOptions = {
       userNameText(row),
       row.nickname ?? '',
       roleLabel(row.role),
-      row.verified ? '已实名' : '未实名',
+      row.verified == null ? '未统计' : row.verified ? '已实名' : '未实名',
       centsToYuanFixed(row.balanceCents),
       formatDateTime(row.createdAt)
     ])
@@ -324,7 +335,7 @@ function rowActions(row: UserRow): CrudRowAction[] {
   if (canAdjust.value) {
     acts.push({ key: 'adjust', label: '调整余额', icon: Wallet, type: 'primary' });
   }
-  if (canVerify.value && !row.verified) {
+  if (canVerify.value && row.verified === false) {
     acts.push({ key: 'verify', label: '核验实名', icon: CircleCheck, type: 'success' });
   }
   return acts;
@@ -341,6 +352,8 @@ function onAction({ key, row }: { key: string; row: UserRow }) {
 }
 
 async function verifyUser(row: UserRow) {
+  if (verifyingUserIds.value.has(row.userId)) return;
+  verifyingUserIds.value = new Set(verifyingUserIds.value).add(row.userId);
   try {
     const { value } = await ElMessageBox.prompt(
       '确认实名姓名（可留空）',
@@ -361,13 +374,21 @@ async function verifyUser(row: UserRow) {
   } catch (e) {
     if (e === 'cancel' || e === 'close') return;
     ElMessage.error(e instanceof Error ? e.message : '核验失败');
+  } finally {
+    const next = new Set(verifyingUserIds.value);
+    next.delete(row.userId);
+    verifyingUserIds.value = next;
   }
 }
 
+let clearingKeywordQuery = false;
 function syncRouteQuery() {
-  const query: Record<string, string> = {};
-  if (keyword.value.trim()) query.keyword = keyword.value.trim();
-  router.replace({ query });
+  // 关键词可能是手机号/姓名，禁止写入 URL（浏览器历史、截图、日志都会留明文）；
+  // 入站深链 keyword 仍可读，搜索后即从地址栏清掉。
+  if (route.query.keyword) {
+    clearingKeywordQuery = true;
+    void router.replace({ query: {} });
+  }
 }
 
 function applyRouteQuery() {
@@ -383,7 +404,8 @@ function applyRouteQuery() {
 function classifyKeyword(raw: string): { phone?: string; name?: string; userId?: string } {
   const t = raw.trim();
   if (!t) return {};
-  if (/^1\d{10}$/.test(t)) return { phone: t };
+  const digits = t.replace(/[\s-]/g, '').replace(/^\+?86(?=1\d{10}$)/, '');
+  if (/^1\d{10}$/.test(digits)) return { phone: digits };
   if (/^\d+$/.test(t)) return { userId: t };
   return { name: t };
 }
@@ -413,10 +435,21 @@ function openAdjust(row: UserRow) {
     typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID()
       : `admin-${row.userId}-${Math.random().toString(36).slice(2)}`;
+  adjustAttemptFingerprint.value = '';
   adjustVisible.value = true;
 }
 
 async function submitAdjust() {
+  if (!adjustRow.value || adjustSubmitting.value) return;
+  adjustSubmitting.value = true;
+  try {
+    await submitAdjustInner();
+  } finally {
+    adjustSubmitting.value = false;
+  }
+}
+
+async function submitAdjustInner() {
   if (!adjustRow.value) return;
   const deltaCents = yuanToCents(adjustForm.value.amount);
   if (deltaCents == null || deltaCents === 0) {
@@ -427,7 +460,11 @@ async function submitAdjust() {
     ElMessage.warning('请填写调整原因');
     return;
   }
-  const currentCents = Number(adjustRow.value.balanceCents || 0);
+  if (adjustRow.value.balanceCents == null) {
+    ElMessage.warning('当前余额未统计，请刷新列表后再调整');
+    return;
+  }
+  const currentCents = Number(adjustRow.value.balanceCents);
   const afterCents = currentCents + deltaCents;
   const operator = deltaCents > 0 ? '增加' : '扣减';
   try {
@@ -441,12 +478,21 @@ async function submitAdjust() {
   } catch {
     return;
   }
+  const reason = adjustForm.value.reason.trim();
+  const fingerprint = `${adjustRow.value.userId}|${deltaCents}|${reason}`;
+  if (adjustAttemptFingerprint.value && adjustAttemptFingerprint.value !== fingerprint) {
+    adjustIdempotencyKey.value =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `admin-${adjustRow.value.userId}-${Math.random().toString(36).slice(2)}`;
+  }
+  adjustAttemptFingerprint.value = fingerprint;
   adjustSaving.value = true;
   try {
     await api.request(AdminEndpoints.userBalance(adjustRow.value.userId), 'POST', {
       deltaCents,
-      reason: adjustForm.value.reason.trim(),
-      idempotencyKey: adjustIdempotencyKey.value || `admin-${adjustRow.value.userId}-${deltaCents}`
+      reason,
+      idempotencyKey: adjustIdempotencyKey.value
     });
     ElMessage.success('余额已调整');
     adjustVisible.value = false;
@@ -466,6 +512,7 @@ async function reloadFromRouteQuery() {
 watch(
   () => route.query.keyword,
   () => {
+    if (clearingKeywordQuery) { clearingKeywordQuery = false; return; }
     void reloadFromRouteQuery();
   }
 );

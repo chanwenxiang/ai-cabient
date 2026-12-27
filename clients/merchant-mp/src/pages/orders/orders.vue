@@ -87,10 +87,8 @@
               @click="resetFilters"
             />
           </view>
-          <!-- 口径说明（审计 M3）：后端导出仅支持柜机筛选；状态/时间/关键词只影响列表 -->
-          <text v-if="canExport" class="export-hint"
-            >导出范围为所选柜机的全部订单，不受状态、时间、关键词筛选影响</text
-          >
+          <!-- 口径说明（审计 M3 + P1）：导出按柜机/所选组织请求；状态/时间/关键词只影响列表 -->
+          <text v-if="canExport" class="export-hint">{{ exportScopeText }}</text>
         </view>
 
         <view v-if="loading" class="loading inline"><text>筛选中…</text></view>
@@ -200,19 +198,38 @@ import type { OpenApiOrderReadModelMerchant } from '@aicabinet/shared-types';
 import { cleanLineSummary, thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { clearFilterMemory, readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
+import {
+  ordersExportDeviceGate,
+  ordersExportScopeText,
+  reconcileDeviceFilter
+} from '@/utils/merchant-p1-guards';
 
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const canList = computed(() => hasPerm(me.value, 'merchant:orders:list'));
 const canExport = computed(() => hasPerm(me.value, 'merchant:reports:export'));
 const exporting = ref(false);
+/** 当前所选组织（导出与列表同口径）；onShow/loadDevices 时刷新，导出时再读最新值 */
+const exportOrgId = ref(getOrgFilter());
 
 async function exportOrders() {
   if (exporting.value) return;
   exporting.value = true;
   try {
-    // 与列表同口径传设备筛选（2026-10-23 审计 M3）。后端 exportOrdersCsv 目前只支持
-    // deviceId 一个筛选参数——状态/时间/关键词筛选不进导出，后端扩展前属已知口径差异。
-    const url = `${merchantApi.exportOrdersUrl(filterDeviceId.value || undefined)}`;
+    // 与列表同口径传柜机 + 所选组织（P1：原只传柜机，未选柜机时导出范围大于组织收窄后的列表）。
+    // 状态/时间/关键词仍不进导出，页面 export-hint 已明示。
+    exportOrgId.value = getOrgFilter();
+    const gate = ordersExportDeviceGate(
+      filterDeviceId.value,
+      deviceOptions.value.map((d) => d.value)
+    );
+    if (!gate.ok) {
+      showError(gate.message);
+      return;
+    }
+    const url = `${merchantApi.exportOrdersUrl(
+      filterDeviceId.value || undefined,
+      exportOrgId.value || undefined
+    )}`;
     const file = await downloadAuthedFile(url);
     // MA-579：导出文件名里的日期取东八区（与列表展示同源）
     await openExportedFile(
@@ -300,6 +317,13 @@ const deviceLabel = computed(() => {
   const hit = deviceOptions.value.find((d) => d.value === filterDeviceId.value);
   return hit ? hit.label : '全部柜机';
 });
+const exportScopeText = computed(() =>
+  ordersExportScopeText({
+    deviceId: filterDeviceId.value,
+    deviceLabel: deviceLabel.value,
+    merchantId: exportOrgId.value
+  })
+);
 
 function dateStr(offsetDays: number) {
   // MA-579：东八区日键（中国无夏令时，-N 天即 -N×24h），不再用本地 setDate 取日
@@ -342,6 +366,7 @@ async function loadDevices() {
   try {
     // 与订单同一组织口径：所选商户下才有资格进筛选下拉
     const orgScope = getOrgFilter() || '';
+    exportOrgId.value = orgScope;
     const devices = await merchantApi.devices();
     deviceOptions.value = [
       { label: '全部柜机', value: '' },
@@ -352,7 +377,19 @@ async function loadDevices() {
           : []
       )
     ];
+    // P1：记忆/深链柜机已不在当前组织柜机内（解绑/切组织）时清筛选并明示——
+    // 原实现标签回落「全部柜机」但列表仍按旧柜过滤，用户无从察觉。
+    const reconciled = reconcileDeviceFilter(
+      filterDeviceId.value,
+      deviceOptions.value.map((d) => d.value)
+    );
+    if (reconciled.cleared) {
+      filterDeviceId.value = reconciled.value;
+      persistOrdersFilter();
+      showError('原筛选柜机已不在当前柜机列表，已清除柜机筛选');
+    }
   } catch {
+    // 加载失败是「未知」不是「柜机已失效」：保留原筛选，只回落下拉选项，不误清深链/记忆
     deviceOptions.value = [{ label: '全部柜机', value: '' }];
   }
 }
@@ -421,8 +458,11 @@ onLoad((opts) => {
 });
 
 onShow(() => {
-  void loadDevices();
-  load();
+  // 先校验柜机筛选是否仍有效再拉列表，避免失效旧柜先查一遍、清筛选后列表仍是旧口径
+  void (async () => {
+    await loadDevices();
+    await load();
+  })();
 });
 onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
 

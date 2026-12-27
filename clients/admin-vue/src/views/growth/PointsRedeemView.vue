@@ -18,7 +18,7 @@
             :loading="batchLoading === 'enable'"
             @click="batchToggle('ACTIVE')"
           >
-            批量上架
+            批量上架 ({{ crud.selectedKeys.length }})
           </el-button>
           <el-button
             v-if="crud.hasSelection"
@@ -27,7 +27,7 @@
             :loading="batchLoading === 'disable'"
             @click="batchToggle('INACTIVE')"
           >
-            批量下架
+            批量下架 ({{ crud.selectedKeys.length }})
           </el-button>
           <el-button v-hasPermi="['ops:points:edit']" type="primary" @click="openCreate"
             >新建兑换项</el-button
@@ -128,6 +128,17 @@
                 : Math.max(0, Number(row.stockTotal || 0) - Number(row.redeemedCount || 0))
             }}</template>
           </el-table-column>
+          <el-table-column label="每人限兑" width="90" align="center" class-name="col-status">
+            <template #default="{ row }">
+              {{
+                row.perUserLimit == null
+                  ? '默认 3 次'
+                  : row.perUserLimit === 0
+                    ? '不限'
+                    : `${row.perUserLimit} 次`
+              }}
+            </template>
+          </el-table-column>
           <el-table-column
             prop="sortOrder"
             label="排序"
@@ -215,7 +226,30 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="库存总量" required>
-              <el-input-number v-model="form.stockTotal" :min="0" style="width: 100%" />
+              <!-- 下限=已兑数：改到已兑以下后端 400 拒绝，前端先拦并说明（如需停兑请下架） -->
+              <el-input-number
+                v-model="form.stockTotal"
+                :min="editingRedeemedCount"
+                style="width: 100%"
+              />
+              <div v-if="editing && editingRedeemedCount > 0" class="field-hint">
+                已兑换 {{ editingRedeemedCount }} 次，库存总量不能低于已兑数；如需停兑请下架。
+              </div>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="每人限兑(次)">
+              <el-input-number
+                v-model="form.perUserLimit"
+                :min="0"
+                :max="9999"
+                clearable
+                placeholder="留空 = 默认 3 次"
+                style="width: 100%"
+              />
+              <div class="field-hint">
+                历史累计兑换次数上限；留空保留「默认 3 次」（null），0 = 不限。编辑时清空不会变成不限。
+              </div>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -261,6 +295,7 @@ type RedeemItem = {
   couponName?: string;
   stockTotal: number;
   redeemedCount: number;
+  perUserLimit?: number | null;
   sortOrder: number;
   status: string;
   createdAt?: string;
@@ -278,6 +313,8 @@ const batchLoading = ref<'enable' | 'disable' | ''>('');
 const couponDefs = ref<CouponDef[]>([]);
 const dialogVisible = ref(false);
 const editing = ref(false);
+/** 编辑项已兑数（库存下限，不随表单提交）。 */
+const editingRedeemedCount = ref(0);
 const keyword = ref('');
 
 /** 关键词为纯前端过滤（接口无该参数）：过滤前移到取数处，与原 displayList 行为一致 */
@@ -301,6 +338,8 @@ function filterByKeyword(rows: RedeemItem[]): RedeemItem[] {
 // 列表状态机统一交给 CrudTable：分页 / 多选 / 竞态 / 空态 / 刷新 / 导出 全部内建
 const crud = useCrudTable<RedeemItem>({
   rowKey: (r) => r.itemId,
+  // 跨页保留勾选：批量上下架按 selectedRows 全量作用，不再只处理当前页
+  reserveSelection: true,
   fetchPage: async (params) => {
     // 接口无分页参数：整表拉取后前端过滤 + 前端切片
     const list = filterByKeyword(
@@ -314,7 +353,7 @@ const crud = useCrudTable<RedeemItem>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '积分兑换管理',
   exportPerm: 'ops:points:export',
-  headers: ['ID', '标题', '副标题', '所需积分', '兑换优惠券', '库存', '已兑', '排序', '状态'],
+  headers: ['ID', '标题', '副标题', '所需积分', '兑换优惠券', '库存', '已兑', '每人限兑', '排序', '状态'],
   toRows: (rows) =>
     rows.map((r) => [
       r.itemId,
@@ -324,6 +363,7 @@ const csvOptions: CrudCsvOptions = {
       r.couponName || '',
       r.stockTotal,
       r.redeemedCount,
+      r.perUserLimit == null ? '默认3次' : r.perUserLimit === 0 ? '不限' : r.perUserLimit,
       r.sortOrder,
       displayLabel('enable_status', r.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE')
     ])
@@ -337,6 +377,7 @@ const form = reactive({
   pointsCost: 100,
   couponDefId: undefined as number | undefined,
   stockTotal: 100,
+  perUserLimit: 3 as number | null,
   sortOrder: 0,
   status: 'ACTIVE'
 });
@@ -357,7 +398,9 @@ function reset() {
 
 function rowActions(row: RedeemItem): CrudRowAction[] {
   return [
-    { key: 'edit', label: '编辑', icon: EditPen, type: 'primary' },
+    // 编辑与上下架同为写操作（后端 PUT 要求 ops:points:edit）：此前编辑无 perm 门，
+    // 只读 list 角色能打开编辑弹窗、填完保存才 403。
+    { key: 'edit', label: '编辑', icon: EditPen, type: 'primary', perm: 'ops:points:edit' },
     {
       key: 'toggle',
       label: displayLabel('enable_status', row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'),
@@ -378,13 +421,17 @@ async function loadCouponDefs() {
     couponDefs.value =
       (await api.request<{ items: CouponDef[] }>(AdminEndpoints.couponDefinitionsCatalog, 'GET'))
         .items || [];
-  } catch {
+  } catch (e) {
     couponDefs.value = [];
+    ElMessage.error(
+      e instanceof Error ? `优惠券列表加载失败：${e.message}` : '优惠券列表加载失败，请刷新重试'
+    );
   }
 }
 
 function openCreate() {
   editing.value = false;
+  editingRedeemedCount.value = 0;
   Object.assign(form, {
     itemId: null,
     title: '',
@@ -393,6 +440,7 @@ function openCreate() {
     pointsCost: 100,
     couponDefId: undefined,
     stockTotal: 100,
+    perUserLimit: 3,
     sortOrder: 0,
     status: 'ACTIVE'
   });
@@ -401,6 +449,7 @@ function openCreate() {
 
 function openEdit(row: RedeemItem) {
   editing.value = true;
+  editingRedeemedCount.value = Number(row.redeemedCount || 0);
   Object.assign(form, {
     itemId: row.itemId,
     title: row.title,
@@ -409,6 +458,8 @@ function openEdit(row: RedeemItem) {
     pointsCost: row.pointsCost,
     couponDefId: row.couponDefId,
     stockTotal: row.stockTotal,
+    // null = 默认 3 次，必须原样保留；旧 ?? 0 把它改成 0=不限，保存即放开限兑
+    perUserLimit: row.perUserLimit ?? null,
     sortOrder: row.sortOrder,
     status: row.status
   });
@@ -418,6 +469,12 @@ function openEdit(row: RedeemItem) {
 async function save() {
   if (!form.title.trim() || !form.couponDefId || !form.pointsCost) {
     ElMessage.warning('请填写标题、优惠券与所需积分');
+    return;
+  }
+  if (editing.value && Number(form.stockTotal) < editingRedeemedCount.value) {
+    ElMessage.warning(
+      '库存总量不能低于已兑换数 ' + editingRedeemedCount.value + '；如需停兑请下架'
+    );
     return;
   }
   saving.value = true;
@@ -450,9 +507,11 @@ async function toggleStatus(row: RedeemItem) {
 }
 
 async function batchToggle(status: 'ACTIVE' | 'INACTIVE') {
-  const targets = crud
-    .pickSelected(crud.items)
-    .filter((r) => (status === 'ACTIVE' ? r.status !== 'ACTIVE' : r.status === 'ACTIVE'));
+  // selectedRows 含跨页勾选快照（reserveSelection）；旧 pickSelected(crud.items) 只作用当前页，
+  // 运营跨页勾选后批量上下架会静默漏掉别页。状态按快照过滤，服务端状态变更以接口结果为准。
+  const targets = crud.selectedRows.filter((r) =>
+    status === 'ACTIVE' ? r.status !== 'ACTIVE' : r.status === 'ACTIVE'
+  );
   if (!targets.length) {
     ElMessage.warning(status === 'ACTIVE' ? '请先勾选停用的兑换项' : '请先勾选启用的兑换项');
     return;
@@ -476,9 +535,12 @@ async function batchToggle(status: 'ACTIVE' | 'INACTIVE') {
   );
   batchLoading.value = '';
   const ok = results.filter((r) => r.status === 'fulfilled').length;
-  ElMessage.success(
-    `批量${status === 'ACTIVE' ? '上架' : '下架'}完成：成功 ${ok}，失败 ${targets.length - ok}`
-  );
+  const msg = `批量${status === 'ACTIVE' ? '上架' : '下架'}完成：成功 ${ok}，失败 ${targets.length - ok}`;
+  if (ok < targets.length) ElMessage.warning(msg);
+  else {
+    ElMessage.success(msg);
+    crud.clearSelection();
+  }
   await crud.load();
 }
 </script>

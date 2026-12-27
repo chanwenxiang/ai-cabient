@@ -474,6 +474,8 @@ import {
   buildOrderRefundRows,
   canRefundOnOrderDetail,
   refundConfirmContent,
+  refundIntentFingerprint,
+  resolveRefundClientId,
   type OrderRefundRow
 } from '@/utils/money-ui-contracts';
 import {
@@ -658,18 +660,37 @@ function trackPartialRefundKey(orderId: string) {
   writePartialRefundIndex(next);
 }
 
-function ensurePartialRefundId(orderId: string) {
+function ensurePartialRefundId(orderId: string, fingerprint: string) {
   const key = partialRefundStorageKey(orderId);
-  const saved = uni.getStorageSync(key);
-  if (typeof saved === 'string' && saved) {
+  const raw = uni.getStorageSync(key);
+  let saved: { fingerprint: string; clientRefundId: string } | null = null;
+  if (typeof raw === 'string' && raw) {
+    try {
+      const parsed = JSON.parse(raw) as { fingerprint?: unknown; clientRefundId?: unknown };
+      if (typeof parsed.fingerprint === 'string' && typeof parsed.clientRefundId === 'string') {
+        saved = { fingerprint: parsed.fingerprint, clientRefundId: parsed.clientRefundId };
+      }
+    } catch {
+      // 旧格式是无指纹的裸键：无法证明与当前意图相同，禁止跨意图复用、直接换新键
+      saved = null;
+    }
+  }
+  const resolved = resolveRefundClientId(
+    saved,
+    fingerprint,
+    () => `${orderId}-${Date.now()}-${++partialRefundSequence}`
+  );
+  if (resolved.reused) {
     // 命中也补索引：避免索引缺失时被后续清扫当孤儿删掉
     ensurePartialRefundIndexed(orderId);
-    return saved;
+    return resolved.clientRefundId;
   }
-  const created = `${orderId}-${Date.now()}-${++partialRefundSequence}`;
-  uni.setStorageSync(key, created);
+  uni.setStorageSync(
+    key,
+    JSON.stringify({ fingerprint, clientRefundId: resolved.clientRefundId })
+  );
   trackPartialRefundKey(orderId);
-  return created;
+  return resolved.clientRefundId;
 }
 
 function clearPartialRefundId(orderId: string) {
@@ -779,10 +800,21 @@ async function bootstrap(opt?: Record<string, string | undefined>) {
   const idChanged = nextId !== orderId.value;
   orderId.value = nextId;
   if (idChanged) {
+    // 换单清旧单快照/申诉态，防弱网下新单号配旧单内容、旧退款意图串单
+    order.value = null;
+    invoiceInfo.value = null;
+    invoiceDone.value = false;
+    invoiceLoadedFor = '';
     disputeFiled.value = false;
     refundDone.value = false;
     showDispute.value = false;
     showPayChannel.value = false;
+    disputeReason.value = '';
+    selectedChip.value = null;
+    evidence.value = [];
+    // refundLineRows/partialRefundEnabled 声明在本函数之后且 openRefund 时会 syncRefundLines 重建，
+    // 这里不引用，防 H5 onShow 同步触发时撞 TDZ。
+    partialClientRefundId.value = '';
   }
   bootstrapTarget = nextId;
   bootstrapPromise = (async () => {
@@ -923,8 +955,12 @@ function goOrders() {
 
 /** 2026-12-15 审查 P1-7：401 后的登录入口（登录页「返回」已改为回首页，不会再弹回本页）。 */
 function goLogin() {
+  const oid = String(orderId.value || order.value?.orderId || '').trim();
+  const target = oid
+    ? `/pages/order-detail/order-detail?orderId=${encodeURIComponent(oid)}`
+    : '/pages/order-detail/order-detail';
   uni.navigateTo({
-    url: '/pages/login/login?redirect=' + encodeURIComponent('/pages/order-detail/order-detail')
+    url: '/pages/login/login?redirect=' + encodeURIComponent(target)
   });
 }
 
@@ -1040,11 +1076,10 @@ function syncRefundLines() {
 
 function setRefundScope(partial: boolean) {
   partialRefundEnabled.value = partial;
-  if (!partial) {
-    partialClientRefundId.value = '';
-    return;
-  }
-  partialClientRefundId.value = ensurePartialRefundId(order.value?.orderId || 'order');
+  partialClientRefundId.value = '';
+  if (!partial) return;
+  // 幂等键不在选范围时预生成：那时行/数量/原因还没定，预生成的键会被不同意图复用。
+  // 提交时按意图指纹取键（同意图复用、异意图换新）。
   for (const row of refundLineRows.value) {
     if (row.qty <= 0) row.qty = row.maxQty;
   }
@@ -1216,6 +1251,7 @@ function closePayChannel() {
 }
 
 function closeDispute() {
+  if (refundLoading.value || disputeLoading.value) return;
   showDispute.value = false;
 }
 
@@ -1315,61 +1351,70 @@ function orderRefundConfirmContent(
 }
 
 async function submitRefund() {
-  const oid = order.value?.orderId;
-  const reason = disputeReason.value.trim();
-  if (!oid) {
-    showError('缺少订单编号');
-    return;
-  }
-  const formErr = validateAppealForm(reason, evidence.value, 'refund');
-  if (formErr) {
-    showError(formErr);
-    return;
-  }
-  const restoreInventory = inferRestoreInventory(reason, selectedChip.value);
-  const lines = partialRefundEnabled.value
-    ? buildOrderRefundLines({
-        rows: refundLineRows.value.map((r) => ({ skuId: r.skuId, qty: r.qty })),
-        restoreInventory
-      })
-    : [];
-  if (partialRefundEnabled.value && lines.length === 0) {
-    showError('请至少选择一件退款商品');
-    return;
-  }
-  const isPartial = lines.length > 0;
-  // MA-512：按行分支先取服务端预估金额（与写侧同口径）。失败不阻塞退款，只降级为不写金额。
-  let estimatedCents: number | null = null;
-  if (isPartial) {
-    try {
-      const estimate = await consumerApi.estimateRefund(oid, {
-        reason,
-        evidenceFileIds: evidenceFileIds(evidence.value),
-        restoreInventory,
-        lines
-      });
-      estimatedCents = estimate?.refundCents ?? null;
-    } catch (e) {
-      console.warn('按行退款预估失败，确认弹窗降级为不写金额', e);
-    }
-  }
-  const confirmed = await showConfirm({
-    title: isPartial ? '确认按行退款' : '确认退款',
-    content: orderRefundConfirmContent(isPartial, restoreInventory, lines.length, estimatedCents),
-    confirmText: '确认退款'
-  });
-  if (!confirmed) return;
+  // 入口第一行同步占门闩，覆盖预估/确认弹窗/请求全程：旧实现确认后才置位，
+  // 预估与弹窗期间连点可并发两条退款。
+  if (refundLoading.value) return;
   refundLoading.value = true;
   try {
-    const clientRefundId =
-      isPartial && partialClientRefundId.value
-        ? partialClientRefundId.value
-        : ensurePartialRefundId(oid);
+    const oid = order.value?.orderId;
+    const reason = disputeReason.value.trim();
+    if (!oid) {
+      showError('缺少订单编号');
+      return;
+    }
+    const formErr = validateAppealForm(reason, evidence.value, 'refund');
+    if (formErr) {
+      showError(formErr);
+      return;
+    }
+    const restoreInventory = inferRestoreInventory(reason, selectedChip.value);
+    const lines = partialRefundEnabled.value
+      ? buildOrderRefundLines({
+          rows: refundLineRows.value.map((r) => ({ skuId: r.skuId, qty: r.qty })),
+          restoreInventory
+        })
+      : [];
+    if (partialRefundEnabled.value && lines.length === 0) {
+      showError('请至少选择一件退款商品');
+      return;
+    }
+    const isPartial = lines.length > 0;
+    const evidenceIds = evidenceFileIds(evidence.value);
+    // MA-512：按行分支先取服务端预估金额（与写侧同口径）。失败不阻塞退款，只降级为不写金额。
+    let estimatedCents: number | null = null;
+    if (isPartial) {
+      try {
+        const estimate = await consumerApi.estimateRefund(oid, {
+          reason,
+          evidenceFileIds: evidenceIds,
+          restoreInventory,
+          lines
+        });
+        estimatedCents = estimate?.refundCents ?? null;
+      } catch (e) {
+        console.warn('按行退款预估失败，确认弹窗降级为不写金额', e);
+      }
+    }
+    const confirmed = await showConfirm({
+      title: isPartial ? '确认按行退款' : '确认退款',
+      content: orderRefundConfirmContent(isPartial, restoreInventory, lines.length, estimatedCents),
+      confirmText: '确认退款'
+    });
+    if (!confirmed) return;
+    const fingerprint = refundIntentFingerprint({
+      orderId: oid,
+      scope: isPartial ? 'PARTIAL' : 'FULL',
+      lines,
+      reason,
+      restoreInventory
+    });
+    const clientRefundId = ensurePartialRefundId(oid, fingerprint);
+    partialClientRefundId.value = clientRefundId;
     const result = await consumerApi.refundOrder(
       oid,
       buildOrderRefundBody({
         reason,
-        evidenceFileIds: evidenceFileIds(evidence.value),
+        evidenceFileIds: evidenceIds,
         restoreInventory,
         lines: isPartial ? lines : undefined,
         clientRefundId

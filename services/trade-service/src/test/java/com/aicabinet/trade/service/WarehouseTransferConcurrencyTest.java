@@ -32,6 +32,8 @@ class WarehouseTransferConcurrencyTest {
     @Mock private com.aicabinet.trade.mapper.WarehouseMovementMapper movementMapper;
     @Mock private com.aicabinet.trade.mapper.InventoryWriteOffMapper writeOffMapper;
     @Mock private com.aicabinet.trade.mapper.SkuCatalogMapper skuCatalogMapper;
+    @Mock private com.aicabinet.trade.mapper.WarehouseTransferInTransitMapper inTransitMapper;
+    @Mock private OpsExceptionService opsExceptionService;
 
     private WarehouseTransferService service;
 
@@ -137,5 +139,44 @@ class WarehouseTransferConcurrencyTest {
                 org.mockito.ArgumentMatchers.eq("TRANSFER"),
                 org.mockito.ArgumentMatchers.eq("TR-7"),
                 org.mockito.ArgumentMatchers.isNull());
+    }
+
+    /** 回归：超时扫描只定向 CAS 标记；已被收货结清（CAS=0）的行不计命中、不落卡、不全字段覆盖。 */
+    @Test
+    void scanOverdueInTransit_receivedConcurrently_casLosesAndNeverUpdateById() {
+        WarehouseTransferService svc = new WarehouseTransferService(orderMapper, lineMapper,
+                warehouseMapper, warehouseService, permissionService, auditService,
+                distributedLockService, movementMapper, writeOffMapper, skuCatalogMapper,
+                inTransitMapper, opsExceptionService, null);
+        var stillOverdue = new com.aicabinet.trade.domain.WarehouseTransferInTransit();
+        stillOverdue.setTransitId(11L);
+        stillOverdue.setTransferId(7L);
+        stillOverdue.setShippedQty(5);
+        var justReceived = new com.aicabinet.trade.domain.WarehouseTransferInTransit();
+        justReceived.setTransitId(12L);
+        justReceived.setTransferId(7L);
+        justReceived.setShippedQty(3);
+        when(inTransitMapper.findOverdue(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq(200)))
+                .thenReturn(java.util.List.of(stillOverdue, justReceived));
+        when(inTransitMapper.markOverdueAlertedIfStillInTransit(
+                org.mockito.ArgumentMatchers.eq(11L), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(1);
+        when(inTransitMapper.markOverdueAlertedIfStillInTransit(
+                org.mockito.ArgumentMatchers.eq(12L), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(0);
+
+        int hit = svc.scanOverdueInTransit();
+
+        assertEquals(1, hit, "CAS 抢输的行不得计命中");
+        verify(inTransitMapper, org.mockito.Mockito.never()).updateById(
+                org.mockito.ArgumentMatchers.any());
+        verify(opsExceptionService).report(
+                org.mockito.ArgumentMatchers.eq("TRANSFER_IN_TRANSIT_OVERDUE"),
+                org.mockito.ArgumentMatchers.eq("HIGH"),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq("transfer:7"),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.contains("明细行=1"));
     }
 }

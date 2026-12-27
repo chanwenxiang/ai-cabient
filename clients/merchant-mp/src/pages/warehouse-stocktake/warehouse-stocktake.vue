@@ -201,7 +201,11 @@
           <view class="card">
             <view class="list-head">
               <text class="section">盘点明细</text>
-              <text class="list-stat">{{ editRows.length }} 行</text>
+              <text class="list-stat"
+              >{{ editRows.length }} 行<template v-if="unenteredCount"
+                > · 未录入 {{ unenteredCount }} 行</template
+              ></text
+            >
             </view>
             <!-- B9：一键一致/只看差异仅明盘；盲盘给「只看未录入」，绝不泄露账面方向 -->
             <view
@@ -393,6 +397,11 @@ import { toQuery } from '@aicabinet/shared-uni/query';
 import {
   blindReasonOptions,
   buildUpdateLineBody,
+  changedStocktakeRows,
+  isValidCountedInput,
+  stocktakeRowDraftKey,
+  stocktakeSubmitGateForRows,
+  unenteredStocktakeCount,
   diffReasonLabel,
   diffReasonOptionsFor,
   isLineEditable,
@@ -499,7 +508,7 @@ let detailSeq = 0;
 let rowBaseline = new Map<number, string>();
 
 function rowDraftKey(row: EditRow): string {
-  return `${row.countedInput}|${row.notesInput}|${row.diffReason}`;
+  return stocktakeRowDraftKey(row);
 }
 
 /** 终态：已完成/已调整/已取消。盲盘遮蔽口径以此为准（列表与详情共用，防口径漂移）。 */
@@ -535,7 +544,11 @@ const showDock = computed(() => {
   return !!detail.value && !isDone.value;
 });
 
-const enteredCount = computed(() => editRows.value.filter((r) => !isRowBlank(r)).length);
+// 已录入只认合法实盘（整数>=0）：小数/负数不算录完，进度与提交门闩同口径
+const enteredCount = computed(
+  () => editRows.value.filter((r) => isValidCountedInput(r.countedInput)).length
+);
+const unenteredCount = computed(() => unenteredStocktakeCount(editRows.value));
 const diffRowCount = computed(() => editRows.value.filter((r) => hasDiff(r)).length);
 // R3-B-R3-1：盲盘进行中的头部统计不得读 hasDiff（方向即答案）—— 改「已录入」口径
 const diffChipLabel = computed(() =>
@@ -832,16 +845,19 @@ function showNotesEditor(row: EditRow): boolean {
  * 只 PUT 改动行（幂等），不回写他人并发保存的行。
  */
 async function persistUnsavedLines(): Promise<boolean> {
-  const changed = editRows.value.filter(
-    (r) => !isRowBlank(r) && rowBaseline.get(r.lineId) !== rowDraftKey(r)
-  );
+  // 清空已保存实盘（counted=null）、只改备注/原因都算改动，必须显式落库；
+  // 旧实现过滤空行 ⇒ 清空不落库，提交时按旧实盘过账（静默错账）。
+  const changed = changedStocktakeRows(editRows.value, rowBaseline);
   for (const row of changed) {
     const sentKey = rowDraftKey(row); // R6-F2：await 前快照
-    const counted = isRowBlank(row) ? null : Number(row.countedInput); // R3-B-R3-6
+    const countedInput = row.countedInput;
+    const notesInput = row.notesInput;
+    const diffReason = row.diffReason;
+    const counted = String(countedInput ?? '').trim() === '' ? null : Number(countedInput);
     const built = buildUpdateLineBody(
       counted,
-      row.notesInput,
-      submitDiffReason(rowDiff(row), row.diffReason)
+      notesInput,
+      submitDiffReason(lineDiff(countedInput, row.bookQty), diffReason)
     );
     if (!built.ok) {
       showError(built.error);
@@ -1016,16 +1032,24 @@ function confirmThen(
 }
 
 function doComplete() {
+  if (acting.value) return;
+  // 未录完/非法实盘禁止提交：分别计数，明盘也不得称「全部一致」（后端 complete 同拒 null 行）
+  const gate = stocktakeSubmitGateForRows(editRows.value);
+  if (!gate.ok) {
+    showError(gate.message);
+    return;
+  }
   // B9 确认弹窗差值带商品名（明盘）；盲盘只报录入进度，不泄露差异方向
   const diffLines = isBlindActive.value ? [] : editRows.value.filter((r) => hasDiff(r));
+  const progressText = `已录入 ${enteredCount.value}/${editRows.value.length} 行，未录入 ${gate.unentered} 行。`;
   const diffText = diffLines.length
-    ? `差异 ${diffLines.length} 行：${diffLines
+    ? `${progressText}差异 ${diffLines.length} 行：${diffLines
         .slice(0, 5)
         .map((r) => `${r.skuName} ${rowDiff(r)! > 0 ? '+' : ''}${rowDiff(r)}`)
         .join('、')}${diffLines.length > 5 ? ` 等 ${diffLines.length} 行` : ''}。`
     : isBlindActive.value
-      ? `已录入 ${enteredCount.value}/${editRows.value.length} 行。`
-      : '与账面全部一致。';
+      ? progressText
+      : `${progressText}与账面全部一致。`;
   confirmThen(
     async () => {
       acting.value = true;

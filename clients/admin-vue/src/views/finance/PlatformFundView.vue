@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >平台资金池<HelpTip
-                content="商户提现打款前会校验对应渠道账户备付余额；未登记账户为软启动（只告警不拦截）。充值=公司入金，归集=商户销售额转入，调整为差错更正（可正可负）。渠道账户备付台账。"
+                content="商户提现打款前会校验对应渠道账户备付余额；未登记账户为软启动（只告警不拦截）。充值=公司向渠道账户入金（备付增加）；归集=渠道账户资金转回公司对公账户（备付减少，填正数）；调整为差错更正（可正可负）。渠道账户备付台账。"
                 aria-label="平台资金池口径"
             /></span>
             <span class="hint">备付余额仅供当日参考，以渠道实盘为准</span>
@@ -128,6 +128,14 @@
             >调整支持负数（差错更正），下限为当前备付余额
             {{ yuan(amountTarget?.balanceCents) }}（不允许调成负数）</span
           >
+          <span v-else-if="amountKind === 'sweep'" class="form-hint"
+            >归集为出账：渠道账户 → 公司对公账户，备付余额减少；填正数，不超过当前备付
+            {{ yuan(amountTarget?.balanceCents) }}</span
+          >
+          <span v-else class="form-hint"
+            >充值为入金：公司 → 渠道账户，备付余额增加（当前备付
+            {{ yuan(amountTarget?.balanceCents) }}）</span
+          >
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="amountForm.remark" placeholder="资金来源 / 依据" />
@@ -177,8 +185,13 @@
           label-class-name="col-money"
         >
           <template #default="{ row }">
-            <span :class="row.amountCents >= 0 ? 'money-in' : 'money-out'">
-              {{ row.amountCents >= 0 ? '+' : '' }}{{ yuan(row.amountCents) }}
+            <span
+              :class="
+                row.amountCents == null ? '' : row.amountCents >= 0 ? 'money-in' : 'money-out'
+              "
+            >
+              {{ row.amountCents != null && row.amountCents >= 0 ? '+' : ''
+              }}{{ yuan(row.amountCents) }}
             </span>
           </template>
         </el-table-column>
@@ -219,12 +232,7 @@
 </template>
 
 <script setup lang="ts">
-import {
-  yuanTextZero as yuan,
-  centsToYuanNumber,
-  centsToYuanDigits,
-  yuanToCents
-} from '@/utils/display';
+import { yuanText as yuan, centsToYuanNumber, centsToYuanCsv, yuanToCents } from '@/utils/display';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { computed, onMounted, reactive, ref } from 'vue';
 import {
@@ -334,7 +342,7 @@ const accountCsvOptions: CrudCsvOptions = {
       r.accountId,
       r.channel,
       r.accountName || '',
-      centsToYuanDigits(r.balanceCents),
+      centsToYuanCsv(r.balanceCents),
       r.status === 'ACTIVE' ? '启用' : displayLabel('enable_status', r.status, '未知'),
       formatTime(r.updatedAt)
     ])
@@ -521,14 +529,23 @@ const AMOUNT_ACTION_LABEL: Record<AmountKind, string> = {
 
 async function confirmAmount(target: FundAccount, cents: number) {
   const balanceCents = Number(target.balanceCents) || 0;
-  const afterCents = balanceCents + cents;
+  // 🔴 方向：充值入金 +、归集出账 −（后端 sweep 取负）、调整带符号。
+  // 原先一律 balance + cents，归集确认框把变动后余额算反（显示增加、实际减少）。
+  const deltaCents = amountKind.value === 'sweep' ? -cents : cents;
+  const afterCents = balanceCents + deltaCents;
   const account = `${target.channel} 账户（${target.accountName || target.accountId}）`;
   // §12 #86：此前三种动作都是「提交即入账」，全文件没有任何二次确认。
   // 这是直接改备付台账的动作（且调整不可自动对账回归），必须让运营在点下去之前看到
   // 账户、变动金额与变动后余额——只报金额等于让运营自己心算。
+  const direction =
+    amountKind.value === 'sweep'
+      ? '出账（渠道账户 → 公司对公账户）'
+      : amountKind.value === 'recharge'
+        ? '入金（公司 → 渠道账户）'
+        : '差错更正';
   const lines = [
-    `确认${AMOUNT_ACTION_LABEL[amountKind.value]}：${account}`,
-    `本次变动 ${yuan(cents)}；当前备付 ${yuan(balanceCents)} → 变动后 ${yuan(afterCents)}`,
+    `确认${AMOUNT_ACTION_LABEL[amountKind.value]}：${account}｜${direction}`,
+    `本次变动 ${deltaCents >= 0 ? '+' : ''}${yuan(deltaCents)}；当前备付 ${yuan(balanceCents)} → 变动后 ${yuan(afterCents)}`,
     amountKind.value === 'adjust'
       ? '调整用于差错更正，会直接入账并留流水，请与原凭证核对后再提交。'
       : '登记后立即入账，将作为商户提现打款前的备付校验依据。'
@@ -562,6 +579,13 @@ async function submitAmount() {
   if (cents < 0 && cents + (Number(target.balanceCents) || 0) < 0) {
     ElMessage.warning(
       `调整后备付余额不能为负（当前 ${yuan(target.balanceCents)}，最多可调整 -${yuan(target.balanceCents)}）`
+    );
+    return;
+  }
+  // 归集出账不得超过当前备付（后端同口径兜底）；原先无上限可把台账归集成负数
+  if (amountKind.value === 'sweep' && cents > (Number(target.balanceCents) || 0)) {
+    ElMessage.warning(
+      `归集金额不能超过当前备付余额 ${yuan(target.balanceCents)}（归集为出账，登记后备付减少）`
     );
     return;
   }
@@ -615,8 +639,8 @@ const flowsCrud = useCrudTable<FundFlow>({
 });
 
 const FLOW_LABELS: Record<string, string> = {
-  RECHARGE: '充值',
-  SWEEP: '归集',
+  RECHARGE: '充值入账',
+  SWEEP: '归集出账',
   ADJUST: '调整',
   PAYOUT: '提现打款'
 };
@@ -627,7 +651,7 @@ function flowLabel(t: string) {
 
 function flowTagType(t: string) {
   if (t === 'PAYOUT') return 'danger';
-  if (t === 'ADJUST') return 'warning';
+  if (t === 'ADJUST' || t === 'SWEEP') return 'warning';
   return 'success';
 }
 

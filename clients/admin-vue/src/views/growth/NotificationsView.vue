@@ -311,6 +311,9 @@ function openEdit(row: NotificationRow) {
 }
 
 async function doSend() {
+  // 消息重复修复（lane D）：loading 态按钮仍可被连点/回车重入，无守卫会并发发多条；
+  // 后端另有 120 秒窗口去重兜底，前端先挡住同一次操作内的重复提交。
+  if (sending.value) return;
   if (!sendForm.title.trim() || !sendForm.body.trim()) {
     ElMessage.warning('请填写标题与内容');
     return;
@@ -345,6 +348,7 @@ async function doSend() {
 }
 
 async function doSaveEdit() {
+  if (saving.value) return;
   if (!editForm.title.trim() || !editForm.body.trim()) {
     ElMessage.warning('请填写标题与内容');
     return;

@@ -66,3 +66,28 @@ describe('business-display · M6b', () => {
     expect(rows[1]).toMatchObject({ dimLabel: '二号柜', orderCount: 0, revenueCents: 0 });
   });
 });
+
+describe('假 0 治理（lane A）', () => {
+  it('毛利率分母为 0/负/缺失显暂无', async () => {
+    const { marginRatePercent: mr, skuUnitPriceText, avgOrderMoneyText } = await import(
+      './business-display'
+    );
+    expect(mr(0, 0)).toBe('暂无');
+    expect(mr(-100, 50)).toBe('暂无');
+    expect(mr(undefined, 50)).toBe('暂无');
+    expect(mr(1000, undefined)).toBe('暂无');
+    expect(mr(1000, 250)).toBe('25.0%');
+    expect(skuUnitPriceText({ qtySold: 0, revenueCents: 0 })).toBe('未统计');
+    expect(skuUnitPriceText({ qtySold: 2, revenueCents: 500 })).toBe('¥2.50');
+    expect(avgOrderMoneyText(0, 0)).toBe('未统计');
+    expect(avgOrderMoneyText(500, 2)).toBe('¥5.00');
+  });
+
+  it('客单/销量标题缺失不假 0（2026-12-27 P1）', () => {
+    expect(avgOrderText(null, null, 2)).toContain('未统计');
+    expect(avgOrderText(null, null, 2)).not.toContain('¥0.00');
+    expect(avgOrderText(0, 0, 2)).toContain('¥0.00');
+    expect(skuTitleWithQty('纯牛奶', null)).toBe('纯牛奶 · 销量未统计');
+    expect(skuTitleWithQty('纯牛奶', 0)).toBe('纯牛奶 · 0件');
+  });
+});

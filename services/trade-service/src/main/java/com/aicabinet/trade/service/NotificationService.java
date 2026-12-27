@@ -9,6 +9,7 @@ import com.aicabinet.trade.domain.NotificationLog;
 import com.aicabinet.trade.domain.NotificationTemplate;
 import com.aicabinet.trade.mapper.NotificationLogMapper;
 import com.aicabinet.trade.mapper.NotificationTemplateMapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -120,9 +121,18 @@ public class NotificationService {
         if (userId == null || userId < com.aicabinet.common.constants.CabinetConstants.OPERATOR_USER_ID_START) {
             return;
         }
+        // 消息重复修复（lane D）：此前 clientMsgId=null 走普通 save，调度重试/多实例同轮
+        // 每次调用都新增一行 OPS 未读。改走 insertIgnore 唯一键（V521 部分索引）：键 =
+        // 不可变字段（userId/bizType/bizId/title/body）哈希 + 10 分钟时间桶——同桶内重放
+        // 只留一条，跨桶的同文案新事件（如次日同柜再离线）仍能再报，不永久吞消息。
+        // 长度："inapp:ops:" + 32 位哈希 + ":" + 桶号 ≤ 64（client_msg_id 列宽）。
+        long bucket = clock.instant().getEpochSecond() / 600;
+        String clientMsgId = "inapp:ops:" + sha256Hex16(userId + "|" + bizType + "|" + bizId
+                + "|" + title + "|" + body) + ":" + bucket;
         saveLog(new NotificationLogDraft("OPS_INBOX", IN_APP,
                 new NotificationLogDraft.NotificationTarget("OPS", userId, null),
-                new NotificationLogDraft.NotificationContent(title, body, bizType, bizId), null, null));
+                new NotificationLogDraft.NotificationContent(title, body, bizType, bizId),
+                clientMsgId, null));
     }
 
     /**
@@ -392,6 +402,16 @@ public class NotificationService {
                     orderRefund ? "REFUND" : "BALANCE_REFUND", orderOrRequestNo, true, clientMsgId);
         } catch (Exception e) {
             log.warn("refund notification failed userId={} ref={}", userId, orderOrRequestNo, e);
+        }
+    }
+
+    private static String sha256Hex16(String raw) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(raw.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest, 0, 16);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
         }
     }
 
@@ -708,6 +728,37 @@ public class NotificationService {
         } else {
             bizId = body.bizId().trim();
         }
+        // 消息重复修复（lane D）：手动发送此前无任何幂等——双击、前端超时重试、网关重投
+        // 都会再落一条一模一样的站内信。sendManual 已持收件人级锁串行化，这里在锁内做
+        // 120 秒窗口查重（同受众/收件人/标题/正文/biz）：命中直接回既有行，不重复落库、
+        // 不重复审计；窗口外同文案再发视为运营有意重发，放行。
+        var duplicateQuery = Wrappers.<NotificationLog>lambdaQuery()
+                .eq(NotificationLog::getTemplateCode, "OPS_MANUAL")
+                .eq(NotificationLog::getChannel, IN_APP)
+                .eq(NotificationLog::getAudience, audience)
+                .eq(NotificationLog::getTitle, title)
+                .eq(NotificationLog::getBody, content)
+                .eq(NotificationLog::getBizType, bizType)
+                .eq(NotificationLog::getBizId, bizId)
+                .ge(NotificationLog::getCreatedAt, clock.instant().minusSeconds(120))
+                .orderByDesc(NotificationLog::getCreatedAt)
+                .last("LIMIT 1");
+        if (userId != null) {
+            duplicateQuery.eq(NotificationLog::getUserId, userId);
+        } else {
+            duplicateQuery.isNull(NotificationLog::getUserId);
+        }
+        if (merchantId != null) {
+            duplicateQuery.eq(NotificationLog::getMerchantId, merchantId);
+        } else {
+            duplicateQuery.isNull(NotificationLog::getMerchantId);
+        }
+        List<NotificationLog> duplicates = logRepository.selectList(duplicateQuery);
+        if (duplicates != null && !duplicates.isEmpty()) {
+            log.info("manual notification deduped within 120s window audience={} userId={} merchantId={} existingId={}",
+                    audience, userId, merchantId, duplicates.get(0).getId());
+            return toDto(duplicates.get(0));
+        }
         NotificationLog logEntry = new NotificationLog();
         logEntry.setTemplateCode("OPS_MANUAL");
         logEntry.setChannel(IN_APP);
@@ -719,7 +770,7 @@ public class NotificationService {
         logEntry.setBizType(bizType);
         logEntry.setBizId(bizId);
         logEntry.setStatus("SENT");
-        logEntry.setCreatedAt(Instant.now());
+        logEntry.setCreatedAt(clock.instant());
         logRepository.save(logEntry);
         auditService.appendLog(operatorId, "NOTIFY_SEND", "NOTIFICATION_LOG",
                 String.valueOf(logEntry.getId()),

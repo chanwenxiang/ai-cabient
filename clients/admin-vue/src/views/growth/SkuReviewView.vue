@@ -6,10 +6,10 @@
           <div class="page-card-head__title">
             <span class="title"
               >选品诊断<HelpTip
-                content="动销诊断；下架会停售 SKU。替换 SKU 仅备注建议，不会改柜内在售商品；「原价营收」＝明细原价合计（未扣券/优惠），与财务实收口径不同。"
+                content="动销诊断快照：天数选择只在点「运行诊断」时生效，表格为上次诊断结果（改天数不自动重算）。销量/原价营收为诊断窗口内值，原价营收=明细原价合计（未扣券/优惠/退款），与财务实收不同。库存天数=当前库存/(窗口销量/窗口自然日数，含今日)，无销量有库存显无法估算。下架会停售 SKU，替换 SKU 仅备注。"
                 aria-label="选品诊断说明"
             /></span>
-            <span class="hint">下架会停售 SKU</span>
+            <span class="hint">上次诊断快照 · 下架会停售 SKU</span>
           </div>
         </div>
         <div class="page-card-head__actions">
@@ -36,7 +36,14 @@
             <el-option label="近 30 天" :value="30" />
             <el-option label="近 90 天" :value="90" />
           </el-select>
-          <el-button type="primary" :loading="running" @click="run">运行诊断</el-button>
+          <!-- 运行诊断整批写评审行，后端要求 ops:sku-review:edit；只读 list 不给必 403 的按钮 -->
+          <el-button
+            v-hasPermi="['ops:sku-review:edit']"
+            type="primary"
+            :loading="running"
+            @click="run"
+            >运行诊断</el-button
+          >
         </div>
       </div>
     </template>
@@ -100,14 +107,14 @@
           </el-table-column>
           <el-table-column
             prop="salesQty"
-            label="销量"
+            label="销量(诊断窗口)"
             width="80"
             align="center"
             class-name="col-status"
             label-class-name="col-status"
           />
           <el-table-column
-            label="原价营收(元)"
+            label="原价营收·窗口(元)"
             width="110"
             align="center"
             class-name="col-money"
@@ -117,13 +124,13 @@
           </el-table-column>
           <el-table-column
             prop="stockDays"
-            label="库存天数"
+            label="库存天数(库存/日均)"
             width="100"
             align="center"
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ row.stockDays ?? '暂无' }}</template>
+            <template #default="{ row }">{{ stockDaysText(row) }}</template>
           </el-table-column>
           <el-table-column
             label="评审状态"
@@ -169,6 +176,7 @@ type ReviewRow = {
   actionType?: string;
   reason?: string;
   replaceSkuId?: string;
+  updatedAt?: string | null;
 };
 
 const running = ref(false);
@@ -237,7 +245,8 @@ const csvOptions: CrudCsvOptions = {
     '评审状态',
     '建议',
     '原因',
-    '替换SKU'
+    '替换SKU',
+    '口径说明'
   ],
   toRows: (rows) =>
     rows.map((r) => [
@@ -249,9 +258,10 @@ const csvOptions: CrudCsvOptions = {
       centsToYuanFixed(r.revenueCents),
       r.stockDays ?? '',
       reviewLabel(r.reviewStatus),
-      r.actionType || '',
+      actionLabel(r.actionType),
       r.reason || '',
-      r.replaceSkuId || ''
+      r.replaceSkuId || '',
+      `诊断快照更新 ${r.updatedAt ? String(r.updatedAt).slice(0, 19).replace('T', ' ') : '未标注'}；销量/原价营收为诊断窗口值，库存天数=库存/(窗口销量/窗口自然日数)`
     ])
 };
 
@@ -381,6 +391,17 @@ async function batchDecide(action: 'DELIST' | 'KEEP') {
   }
 }
 
+/** 库存天数：null=有库存无销量无法估算（非暂无数据）；0=无库存且无销量。 */
+function stockDaysText(row: ReviewRow) {
+  if (row.stockDays == null) return '无法估算（无销量）';
+  return String(row.stockDays);
+}
+function actionLabel(action?: string) {
+  return (
+    { RECOMMEND_DELIST: '建议下架', DELIST: '已下架', KEEP: '保留' }[action || ''] ||
+    (action ? '未知建议' : '')
+  );
+}
 function perfLabel(level?: string) {
   return displayLabel('sku_perf_level', level, '暂无');
 }

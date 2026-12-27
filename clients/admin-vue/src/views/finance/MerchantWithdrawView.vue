@@ -42,9 +42,14 @@
       </div>
     </template>
 
-    <div v-if="payoutMode" class="payout-status">
-      <!-- 真实出款=常态（真实通道已接），用 info 不再用 error 红叉；记账打款才是需要警惕的异常态，保持 warning -->
-      <el-alert :type="payoutMode.mockEnabled ? 'warning' : 'info'" :closable="false" show-icon>
+    <div class="payout-status">
+      <!-- 真实出款=常态用 info；记账打款与模式未知都是需要警惕的异常态，保持 warning。
+           未知（未加载/读取失败/字段缺失）不得洗成真实出款。 -->
+      <el-alert
+        :type="payoutModeKind(payoutMode) === 'real' ? 'info' : 'warning'"
+        :closable="false"
+        show-icon
+      >
         <template #title>
           <span class="payout-note"
             >{{ payoutModeLabel
@@ -127,7 +132,9 @@
                 class-name="col-text"
                 label-class-name="col-text"
               >
-                <template #default="{ row }">{{ row.contactPhone || '暂无' }}</template>
+                <template #default="{ row }">{{
+                  maskPhoneDisplay(row.contactPhone) || '暂无'
+                }}</template>
               </el-table-column>
               <el-table-column
                 label="余额(元)"
@@ -698,7 +705,15 @@ import { createLoadSeq } from '@/composables/createLoadSeq';
 import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { useDictOptions } from '@/composables/useDictOptions';
-import { yuanTextZero as yuan, yuanToCents, bpsText } from '@/utils/display';
+import { yuanText as yuan, yuanToCents, bpsText } from '@/utils/display';
+import { maskPhoneDisplay } from '@/utils/phone-mask';
+import {
+  payoutModeConfirmText,
+  payoutModeKind,
+  payoutModeLabel as resolvePayoutModeLabel,
+  type PayoutModeInfo
+} from '@/utils/payout-mode';
+import { sumKnown } from '@/utils/report-metrics';
 import {
   buildMerchantWithdrawReviewBody,
   canCancelFailedMerchantWithdraw,
@@ -764,18 +779,14 @@ interface Withdraw {
 
 const auth = useAuthStore();
 const tab = ref('wallets');
-type PayoutMode = {
-  mockEnabled?: boolean;
-  note?: string;
-  channelReadiness?: Record<string, { ready?: boolean }>;
-};
+type PayoutMode = PayoutModeInfo;
 const PAYOUT_CHANNEL_LABELS: Record<string, string> = {
   WECHAT: '微信零钱',
   ALIPAY: '支付宝'
 };
 const PAYOUT_CHANNEL_ORDER = ['WECHAT', 'ALIPAY'];
 const payoutMode = ref<PayoutMode | null>(null);
-const payoutModeLabel = computed(() => (payoutMode.value?.mockEnabled ? '记账打款' : '真实出款'));
+const payoutModeLabel = computed(() => resolvePayoutModeLabel(payoutMode.value));
 const payoutModeHelp = computed(() => {
   const note = payoutMode.value?.note?.trim();
   const rule =
@@ -1189,8 +1200,8 @@ async function loadPayoutMode() {
   } catch {
     if (!loadSeq.isCurrent(seq, 'loadPayoutMode')) return;
     payoutMode.value = {
-      mockEnabled: true,
-      note: '无法读取打款模式；当前可能为记账打款（非真实转账）'
+      unknown: true,
+      note: '无法读取打款模式；无法确认审核通过后是真实转账还是仅记账，请刷新页面确认后再审核'
     };
   }
 }
@@ -1240,7 +1251,7 @@ async function writeOffArrears(row: WalletRow) {
   let reason = '';
   try {
     const { value } = await ElMessageBox.prompt(
-      `确认核销商户 ${row.merchantId} 的欠款 ${yuan(-(row.balanceCents ?? 0))}？该金额将记为平台损失并写入审计，不可撤销。`,
+      `确认核销商户 ${row.merchantId} 的欠款 ${yuan(row.balanceCents == null ? null : -row.balanceCents)}？该金额将记为平台损失并写入审计，不可撤销。`,
       '欠款核销（平台兜底）',
       {
         type: 'warning',
@@ -1406,9 +1417,9 @@ async function review(row: Withdraw, approve: boolean) {
       approve
         ? `确认通过商户「${who}」的提现申请并打款 ${yuan(row.amountCents)}${
             row.feeCents != null
-              ? `（扣手续费 ${yuan(row.feeCents)}，实付约 ${yuan((row.amountCents ?? 0) - row.feeCents)}）`
+              ? `（扣手续费 ${yuan(row.feeCents)}，实付约 ${yuan(row.amountCents == null ? null : row.amountCents - row.feeCents)}）`
               : ''
-          }？通过后将按所选渠道发起打款，操作不可撤销。`
+          }？${payoutModeConfirmText(payoutMode.value)}`
         : `确认驳回商户「${who}」的提现申请？驳回后该申请不再打款。`,
       approve ? '通过并打款' : '驳回申请',
       { type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' }
@@ -1451,7 +1462,7 @@ async function batchReviewWithdraws(approve: boolean) {
   try {
     await ElMessageBox.confirm(
       approve
-        ? `确认批量通过 ${targets.length} 条提现申请并打款？合计 ${yuan(totalCents)}。`
+        ? `确认批量通过 ${targets.length} 条提现申请并打款？合计 ${yuan(totalCents)}。${payoutModeConfirmText(payoutMode.value)}`
         : `确认批量驳回 ${targets.length} 条提现申请？合计 ${yuan(totalCents)}（驳回会解冻资金）。`,
       `批量${label}`,
       { type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' }
@@ -1493,7 +1504,7 @@ async function batchReviewWithdraws(approve: boolean) {
 async function payout(row: Withdraw) {
   try {
     await ElMessageBox.confirm(
-      `确认对该提现申请（${yuan(row.amountCents)}）重新打款？`,
+      `确认对该提现申请（${yuan(row.amountCents)}）重新打款？${payoutModeConfirmText(payoutMode.value)}`,
       '重试打款',
       {
         type: 'warning',

@@ -152,7 +152,7 @@
         <el-radio-group
           v-model="permCheckMode"
           size="small"
-          :disabled="permRole?.roleKey === 'admin'"
+          :disabled="permRole?.roleKey === 'admin' || permLoadState !== 'ready'"
         >
           <el-radio-button value="cascade">全选联动</el-radio-button>
           <el-radio-button value="strict">独立勾选</el-radio-button>
@@ -161,20 +161,37 @@
           <el-button
             link
             type="primary"
-            :disabled="!permRole || permRole.roleKey === 'admin'"
+            :disabled="!permRole || permRole.roleKey === 'admin' || permLoadState !== 'ready'"
             @click="selectAllPerms"
           >
             全选
           </el-button>
           <el-button
             link
-            :disabled="!permRole || permRole.roleKey === 'admin'"
+            :disabled="!permRole || permRole.roleKey === 'admin' || permLoadState !== 'ready'"
             @click="clearAllPerms"
           >
             清空
           </el-button>
         </div>
       </div>
+      <el-alert
+        v-if="permLoadState === 'failed'"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="`权限加载失败：${permLoadError || '请重试'}。为防误清空该角色权限，加载成功前不可保存。`"
+        style="margin-bottom: 12px"
+      >
+        <el-button
+          link
+          type="primary"
+          :disabled="!permRole"
+          @click="permRole && openPerms(permRole)"
+        >
+          重新加载
+        </el-button>
+      </el-alert>
       <div v-loading="loadingPerms" class="perm-tree-wrap">
         <el-tree
           v-if="permTree.length || loadingPerms"
@@ -186,13 +203,22 @@
           :check-strictly="permCheckMode === 'strict'"
           :props="{ label: 'label', children: 'children' }"
         />
-        <el-empty v-else description="暂无权限树" :image-size="64" />
+        <el-empty
+          v-else-if="permLoadState === 'ready'"
+          description="暂无权限树"
+          :image-size="64"
+        />
       </div>
       <template #footer>
         <el-button @click="permDlg = false">取消</el-button>
         <el-button
           type="primary"
-          :disabled="!permRole || permRole.roleKey === 'admin'"
+          :disabled="
+            !permRole ||
+            permRole.roleKey === 'admin' ||
+            permLoadState !== 'ready' ||
+            !permTree.length
+          "
           :loading="saving"
           @click="savePerms"
         >
@@ -214,6 +240,7 @@ import HelpTip from '@/components/HelpTip.vue';
 import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components/CrudTable.vue';
 import ResizableDrawer from '@/components/ResizableDrawer.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
+import { createLoadSeq } from '@/composables/createLoadSeq';
 import { useAuthStore } from '@/stores/auth';
 import { buildPermTree, type PermRow } from '@/utils/rbac-tree';
 import { sortByPrimaryKey } from '@/utils/sort-by-pk';
@@ -302,6 +329,14 @@ interface RoleRow {
 }
 
 const loadingPerms = ref(false);
+/**
+ * 分配权限四态：loading / ready / failed 必须分开。
+ * 此前只有 loadingPerms 布尔：加载中或加载失败时勾选为空、保存按钮仍可点，
+ * 一次保存即 PUT [] 把该角色权限整表清空（失败伪装成「无权限」）。
+ */
+const permLoadState = ref<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+const permLoadError = ref('');
+const permLoadSeq = createLoadSeq();
 const saving = ref(false);
 const keyword = ref('');
 const statusFilter = ref('');
@@ -431,6 +466,9 @@ function openEdit(row: RoleRow) {
 
 async function saveRole() {
   const f = form.value;
+  if (!auth.hasPerm(f.roleId ? 'ops:rbac:role:edit' : 'ops:rbac:role:add')) {
+    return ElMessage.warning('当前账号无保存角色的权限');
+  }
   if (!f.roleName.trim()) return ElMessage.warning('请填写角色名称');
   if (!f.roleId && !f.roleKey.trim()) return ElMessage.warning('请填写权限字符');
   saving.value = true;
@@ -494,38 +532,61 @@ function nonDirectoryCheckedIds(ids: number[]): number[] {
 }
 
 function selectAllPerms() {
+  if (permLoadState.value !== 'ready') return;
   treeApi()?.setCheckedKeys(collectPermIds(permTree.value), false);
 }
 
 function clearAllPerms() {
+  if (permLoadState.value !== 'ready') return;
   treeApi()?.setCheckedKeys([], false);
 }
 
 async function openPerms(row: RoleRow) {
+  const seq = permLoadSeq.begin('openPerms');
   permRole.value = row;
   permCheckMode.value = 'cascade';
   permDlg.value = true;
   loadingPerms.value = true;
+  permLoadState.value = 'loading';
+  permLoadError.value = '';
   await nextTick();
+  if (!permLoadSeq.isCurrent(seq, 'openPerms')) return;
   treeApi()?.setCheckedKeys([], false);
   try {
-    if (!permTree.value.length) await loadPermTree();
-    const data = await api.request<{ permissionIds: number[] }>(
-      AdminEndpoints.rbacRolePermissions(row.roleId),
-      'GET'
-    );
+    // 每次打开都现拉权限树 + 该角色已授权限：用旧缓存树保存会把缓存后新增、
+    // 且已被授予该角色的权限静默勾掉；任一请求失败都进 failed 态禁保存。
+    const [, data] = await Promise.all([
+      loadPermTree(),
+      api.request<{ permissionIds: number[] }>(
+        AdminEndpoints.rbacRolePermissions(row.roleId),
+        'GET'
+      )
+    ]);
+    if (!permLoadSeq.isCurrent(seq, 'openPerms')) return;
     await nextTick();
+    if (!permLoadSeq.isCurrent(seq, 'openPerms')) return;
     treeApi()?.setCheckedKeys(nonDirectoryCheckedIds(data.permissionIds || []), false);
+    permLoadState.value = 'ready';
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '加载权限失败');
+    if (!permLoadSeq.isCurrent(seq, 'openPerms')) return;
+    permLoadState.value = 'failed';
+    permLoadError.value = e instanceof Error ? e.message : '加载权限失败';
+    ElMessage.error(permLoadError.value);
     treeApi()?.setCheckedKeys([], false);
   } finally {
-    loadingPerms.value = false;
+    if (permLoadSeq.isCurrent(seq, 'openPerms')) loadingPerms.value = false;
   }
 }
 
 async function savePerms() {
   if (!permRole.value || permRole.value.roleKey === 'admin') return;
+  if (!auth.hasPerm('ops:rbac:role:perm')) {
+    return ElMessage.warning('当前账号无分配权限的权限');
+  }
+  // fail-closed：权限树/已授权限未加载成功前保存 = 把空勾选当全量覆盖写回
+  if (permLoadState.value !== 'ready' || loadingPerms.value) {
+    return ElMessage.warning('权限尚未加载完成或加载失败，请重新加载后再保存');
+  }
   const tree = treeApi();
   if (!tree) return ElMessage.warning('权限树未就绪');
   saving.value = true;

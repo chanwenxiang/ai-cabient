@@ -99,21 +99,23 @@ public class DevOpsHubService {
      */
     public DevOpsSonarScanDto triggerSonarScan(Long operatorId) {
         if (!enabled) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "DevOps hub disabled");
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "运维中心未启用，请联系运维确认");
         }
         if (githubToken == null || githubToken.isBlank()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "GitHub token not configured; set DEVOPS_GITHUB_TOKEN with actions:write");
+                    "代码质量扫描未配置，请联系运维开通后再试");
         }
         String workflow = blankToDefault(githubActionsWorkflow, "sonar.yml");
         String ref = blankToDefault(githubActionsRef, "dev");
         if (!distributedLockService.tryLock(SONAR_SCAN_LOCK, 90, 0)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Sonar scan already queued; retry later");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "代码质量扫描已在排队，请稍后再试");
         }
         try {
             String actionsUrl = resolveGithubActionsUrl();
             dispatchGithubWorkflow(workflow, ref);
-            String dashboard = trimSlash(sonarUrl) + "/dashboard?id=ai-cabinet-dev";
+            // 本机/内网地址不下发给浏览器：远程打开必指向访问者自己的电脑。
+            String dashboard = isNonPublicUrl(sonarUrl) ? null
+                    : trimSlash(sonarUrl) + "/dashboard?id=ai-cabinet-dev";
             log.info("DevOps Sonar scan queued via GitHub Actions operatorId={} workflow={} ref={} traceId=n/a",
                     operatorId, workflow, ref);
             return new DevOpsSonarScanDto(
@@ -122,15 +124,19 @@ public class DevOpsHubService {
                     actionsUrl,
                     actionsUrl,
                     dashboard,
-                    "Queued GitHub Actions workflow '" + workflow + "' on ref '" + ref
-                            + "'. Check Actions tab when finished.");
+                    "已提交代码质量扫描，完成后可在代码质量工具查看结果。");
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            log.warn("DevOps Sonar scan dispatch interrupted operatorId={}", operatorId);
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    "Failed to trigger GitHub Actions: " + safeMessage(ex), ex);
+                    "触发代码质量扫描失败，请稍后重试或联系运维", ex);
+        } catch (ResponseStatusException ex) {
+            throw ex;
         } catch (Exception ex) {
+            log.warn("DevOps Sonar scan dispatch failed operatorId={} cause={}", operatorId,
+                    safeMessage(ex));
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    "Failed to trigger GitHub Actions: " + safeMessage(ex), ex);
+                    "触发代码质量扫描失败，请稍后重试或联系运维", ex);
         } finally {
             distributedLockService.unlock(SONAR_SCAN_LOCK);
         }
@@ -152,17 +158,21 @@ public class DevOpsHubService {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
         int code = response.statusCode();
         if (code == 401 || code == 403) {
+            log.warn("DevOps Sonar scan dispatch auth failed httpStatus={}", code);
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    "GitHub auth failed; check DEVOPS_GITHUB_TOKEN (needs actions:write)");
+                    "代码质量扫描授权失效，请联系运维重新开通");
         }
         if (code == 404) {
+            log.warn("DevOps Sonar scan workflow not found workflow={} repo={}", workflow, repo);
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    "GitHub workflow not found: " + workflow + " in " + repo);
+                    "代码质量扫描任务未配置，请联系运维确认");
         }
         if (code != 204) {
             String hint = response.body() == null ? "" : response.body();
+            log.warn("DevOps Sonar scan dispatch failed httpStatus={} body={}", code,
+                    truncate(hint, 120));
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    "GitHub dispatch failed HTTP " + code + (hint.isBlank() ? "" : ": " + truncate(hint, 120)));
+                    "触发代码质量扫描失败，请稍后重试或联系运维");
         }
     }
 
@@ -184,15 +194,59 @@ public class DevOpsHubService {
             String healthBaseUrl,
             String healthPath) {
         boolean online = healthPath != null && ping(healthBaseUrl, healthPath);
+        // 本机/内网地址只供服务端健康检查，绝不下发浏览器：远程打开会指向访问者自己的电脑，
+        // 且暴露内部部署口径。未配置公网入口时明确标注仅内网，前端据此隐藏打开按钮。
+        boolean nonPublic = isNonPublicUrl(baseUrl);
+        String publicUrl = nonPublic ? "" : baseUrl.trim();
         String hint;
-        if (online) {
+        if (online && nonPublic) {
+            hint = "在线（仅内网）";
+        } else if (online) {
             hint = "在线";
         } else if (healthPath == null) {
             hint = "外部链接";
+        } else if (nonPublic) {
+            hint = "未配置远程入口";
         } else {
             hint = "未检测到服务";
         }
-        return new DevOpsToolDto(id, name, description, baseUrl, embedUrl, online, hint);
+        return new DevOpsToolDto(id, name, description, publicUrl, embedUrl, online, hint);
+    }
+
+    static boolean isNonPublicUrl(String url) {
+        if (url == null || url.isBlank()) {
+            return true;
+        }
+        String host;
+        try {
+            host = URI.create(url.trim()).getHost();
+        } catch (IllegalArgumentException ex) {
+            return true;
+        }
+        if (host == null || host.isBlank()) {
+            return true;
+        }
+        String h = host.toLowerCase();
+        if (h.equals("localhost") || h.equals("::1") || h.equals("0.0.0.0")
+                || h.endsWith(".local") || h.endsWith(".internal")) {
+            return true;
+        }
+        if (h.startsWith("127.") || h.startsWith("10.") || h.startsWith("192.168.")
+                || h.startsWith("169.254.")) {
+            return true;
+        }
+        if (h.startsWith("172.")) {
+            String[] parts = h.split("\\.");
+            if (parts.length == 4) {
+                try {
+                    int second = Integer.parseInt(parts[1]);
+                    return second >= 16 && second <= 31;
+                } catch (NumberFormatException ex) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private boolean ping(String baseUrl, String path) {

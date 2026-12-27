@@ -33,24 +33,20 @@
       </el-table-column>
       <el-table-column label="覆盖价（元）" min-width="150" class-name="col-money">
         <template #default="{ row }">
-          <!-- 🔴 输入按元（运营语言），写回走 yuanToCents 转分。
-               此前直接绑 overridePriceCents + precision=0，运营输 3.5 会被截成 3 分（¥0.03）。 -->
-          <el-input-number
+          <!-- 🔴 输入按元（运营语言）字符串草稿，写回走 yuanToCents 转分。
+               禁止数值型 model：浮点元值曾把 1 分回填成 0.009999999776482582 露在框里；
+               字符串回填走 centsToYuanInput 整数拆分（1 分恒为 0.01），限价在提交时按分校验。 -->
+          <el-input
             v-if="canEdit"
-            :model-value="
-              row.overridePriceCents == null ? undefined : centsToYuanNumber(row.overridePriceCents)
-            "
-            :min="centsToYuanNumber(row.minPriceCents)"
-            :max="centsToYuanNumber(row.maxPriceCents)"
-            :precision="2"
-            :step="0.5"
-            :controls="false"
+            :model-value="priceDraft[row.skuId] ?? centsToYuanInput(row.overridePriceCents)"
+            inputmode="decimal"
             size="small"
             class="price-input"
             :class="{ 'below-cost': isBelowCost(row) }"
             placeholder="跟随基准"
             :disabled="saving[row.skuId] === 'price'"
-            @change="(v: number | null) => savePrice(row, v == null ? null : yuanToCents(v))"
+            @update:model-value="(v: string) => (priceDraft[row.skuId] = v)"
+            @change="(v: string) => commitPrice(row, v)"
           />
           <span v-else>{{
             row.overridePriceCents != null ? yuan(row.overridePriceCents) : '—'
@@ -119,9 +115,10 @@
  * 单柜定价卡（V350，CB-037）：行内编辑覆盖价/启停/恢复基准，不走弹窗。
  * 低于进货成本仅黄色提示不阻断（拍板：清仓/引流打折放行，知情即可）。
  */
-import { toRef } from 'vue';
+import { ref, toRef } from 'vue';
+import { ElMessage } from 'element-plus';
 import HelpTip from '@/components/HelpTip.vue';
-import { yuanTextZero as yuan, yuanToCents, centsToYuanNumber } from '@/utils/display';
+import { yuanText as yuan, yuanToCents, centsToYuanInput } from '@/utils/display'; // 价格缺失显未统计，不假 ¥0.00（免费价误读）
 import { useDevicePricing, type DevicePricingRow } from '@/composables/device/useDevicePricing';
 
 const props = defineProps<{
@@ -154,6 +151,27 @@ function onActive(active: boolean) {
 }
 
 defineExpose({ onActive, reload: load });
+
+/** 覆盖价字符串草稿（skuId → 元文本）；无草稿时回填整数分拆分的元文本。 */
+const priceDraft = ref<Record<string, string>>({});
+
+/**
+ * 提交覆盖价：十进制字符串 → 整数分，限价按分比较（后端 SkuPriceBounds 仍是权威校验）。
+ * 清空/非法/越界不保存并清草稿回显服务端值——恢复基准走显式「恢复基准」按钮。
+ */
+async function commitPrice(row: DevicePricingRow, raw: string) {
+  const text = raw.trim();
+  const cents = text === '' ? null : yuanToCents(text);
+  if (cents == null || cents < row.minPriceCents || cents > row.maxPriceCents) {
+    if (text !== '') {
+      ElMessage.warning(`覆盖价须在 ${yuan(row.minPriceCents)} ~ ${yuan(row.maxPriceCents)} 之间`);
+    }
+    delete priceDraft.value[row.skuId];
+    return;
+  }
+  await savePrice(row, cents);
+  delete priceDraft.value[row.skuId];
+}
 
 function isBelowCost(row: DevicePricingRow): boolean {
   return (

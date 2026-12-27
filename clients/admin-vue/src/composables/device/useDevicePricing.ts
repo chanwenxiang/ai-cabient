@@ -12,7 +12,7 @@ import { ElMessage } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { errorMessage } from '@/utils/error-message';
-import { yuanTextZero as yuan } from '@/utils/display';
+import { yuanText as yuan } from '@/utils/display'; // 价格/成本缺失显未统计，不假 ¥0.00
 
 export type DevicePricingRow = {
   deviceId: string;

@@ -148,7 +148,8 @@ public class AdminGrowthController {
         return ApiResponse.ok(skuReviewService.listPage(page, size));
     }
 
-    @RequiresPermissions("ops:sku-review:list")
+    // 运行诊断会整批写评审行（且定时任务同入口），属写操作：只读 list 码不得触发
+    @RequiresPermissions("ops:sku-review:edit")
     @PostMapping("/sku-review/run")
     public ApiResponse<List<SkuDelistReviewDto>> runSkuReview(
             HttpServletRequest request,

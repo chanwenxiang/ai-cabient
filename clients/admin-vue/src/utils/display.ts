@@ -91,6 +91,29 @@ export function msText(v: unknown, empty = EMPTY_STAT): string {
   return `${(n / 1000).toFixed(2)} s`;
 }
 
+/**
+ * 时长（毫秒）紧凑展示：购物/识别时长列用。
+ * 缺失/负值/非有限数返回空串，由调用方显「暂无」——不钳成 0 假装秒完成。
+ * 进位先归一到总秒再拆分，避免旧实现 119.6s→「1m60s」、59.96s→「60.0s」；
+ * 迟到识别等大值用 h/d 呈现，不再出现「1608m33s」式裸分钟数。
+ */
+export function durationMsText(v: unknown): string {
+  if (v == null || v === '') return '';
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) return '';
+  if (n < 999.5) return `${Math.round(n)}ms`;
+  const sec = n / 1000;
+  if (sec < 59.95) return `${sec.toFixed(1)}s`;
+  const totalSec = Math.round(sec);
+  const d = Math.floor(totalSec / 86400);
+  const h = Math.floor((totalSec % 86400) / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (d > 0) return h > 0 ? `${d}d${h}h` : `${d}d`;
+  if (h > 0) return m > 0 ? `${h}h${m}m` : `${h}h`;
+  return `${m}m${s}s`;
+}
+
 /** 金额分 → 元（整数拆分，避免 cents/100 浮点除法展示漂移） */
 export function yuanText(cents: unknown, empty = EMPTY_STAT): string {
   if (cents == null || cents === '') return empty;
@@ -106,10 +129,22 @@ export function yuanText(cents: unknown, empty = EMPTY_STAT): string {
 
 /**
  * 金额分 → 元，空/非法值显示 ¥0.00。
- * 列表列空数据语义=「明确为 0 元」而非「未统计」；A6 整改：收敛 14 处自建 yuan()（审计批次 6）。
+ * ⚠️ 仅限「空确实等于 0 元」的已确认语义；财务/对账/报表等字段缺失=未知，
+ * 必须用 {@link yuanText}（缺失显「未统计」、真实 0 仍 ¥0.00），禁止再拿本函数兜底。
  */
 export function yuanTextZero(cents: unknown): string {
   return yuanText(cents, '¥0.00');
+}
+
+/**
+ * CSV 金额列（纯数字元）：缺失/非法 ⇒ 空串（未知），真实 0 ⇒ `0.00`。
+ * 禁止 `centsToYuanDigits(x)` 默认空值 `0.00` 或 `Number(x) || 0` 把未知导成假 0。
+ */
+export function centsToYuanCsv(cents: unknown): string {
+  if (cents == null || cents === '') return '';
+  const n = Number(cents);
+  if (!Number.isFinite(n)) return '';
+  return centsToYuanDigits(n, '');
 }
 
 /** 金额分 → 元，空/非法值显示「暂无」（大屏/报表类空态文案）。 */
@@ -136,8 +171,9 @@ export function bpsText(v: unknown, digits = 2, empty = EMPTY_STAT): string {
 }
 
 /**
- * 金额分 → 元（数值，表单回填用；空/非法按 0）。
- * 这是覆盖价等可编辑金额的**回填边界**：先四舍五入到整数分、再经单源
+ * 金额分 → 元（数值，图表/数值型表单回填用；空/非法按 0）。
+ * 行内改价输入框不要用它（浮点元值会露长尾），走 {@link centsToYuanInput} 字符串草稿。
+ * 先四舍五入到整数分、再经单源
  * {@link centsToYuanDigits} 整数拆分转数值，禁止 `cents / 100` 浮点除法——
  * 旧实现截断 + 除法会把上游浮点残留 `299.999999` 分回填成 2.99 元（少 1 分，
  * 失焦保存即把错价落库），且与写回的 `yuanToCents` 不互逆。
@@ -150,10 +186,28 @@ export function centsToYuanNumber(cents: unknown): number {
   return Number(centsToYuanDigits(Math.round(n)));
 }
 
-/** 金额分 → 元（无货币符号的两位小数，CSV 导出用）。 */
+/**
+ * 金额分 → 元**字符串**（可编辑金额输入框回填用；空/非法 → 空串）。
+ * 🔴 覆盖价等行内改价输入框禁止再用数值型 model（`centsToYuanNumber` +
+ * `el-input-number`）：元值一旦进二进制浮点，展示就取决于组件的格式化路径，
+ * 实测出现过 1 分回填成 `0.009999999776482582`（float32 的 0.01）露在输入框里。
+ * 字符串草稿与商户端定价页同口径：回填走整数拆分（1 分恒为 `0.01`），
+ * 写回走 {@link yuanToCents} 十进制字符串解析，端到端不经浮点元值。
+ * 先四舍五入到整数分再拆分，与 `centsToYuanNumber` 的归一口径一致。
+ */
+export function centsToYuanInput(cents: unknown): string {
+  if (cents == null || cents === '') return '';
+  const n = Number(cents);
+  if (!Number.isFinite(n)) return '';
+  warnFractionalCents('centsToYuanInput', n, '四舍五入到分回填');
+  return centsToYuanDigits(Math.round(n));
+}
+
+/** 金额分 → 元（无货币符号的两位小数，CSV 导出用）；缺失/非法 ⇒ 空串，不假 0，真实 0 ⇒ `0.00`。 */
 export function centsToYuanFixed(cents: unknown): string {
-  warnFractionalCents('centsToYuanFixed', Number(cents) || 0);
-  const n = Math.trunc(Number(cents) || 0);
+  if (cents == null || cents === '' || !Number.isFinite(Number(cents))) return '';
+  warnFractionalCents('centsToYuanFixed', Number(cents));
+  const n = Math.trunc(Number(cents));
   const sign = n < 0 ? '-' : '';
   const abs = Math.abs(n);
   return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}`;

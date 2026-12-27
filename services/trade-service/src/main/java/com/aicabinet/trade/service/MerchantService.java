@@ -269,7 +269,7 @@ public class MerchantService {
             sb.append(csv(s.getSplitId())).append(',')
                     .append(csv(s.getOrderId())).append(',')
                     .append(csv(s.getMerchantId())).append(',')
-                    .append(csv(merchantNames.get(s.getMerchantId()))).append(',')
+                    .append(csvText(merchantNames.get(s.getMerchantId()))).append(',')
                     .append(csv(s.getDeviceId())).append(',')
                     .append(s.getGrossCents()).append(',')
                     .append(s.getPlatformCents()).append(',')
@@ -402,7 +402,8 @@ public class MerchantService {
     private MerchantDto toDto(Merchant m, long deviceCount) {
         return new MerchantDto(
                 m.getMerchantId(), m.getMerchantName(), PhoneMask.mask(m.getContactPhone()),
-                m.getAlertContactName(), PhoneMask.mask(m.getAlertContactPhone()),
+                // 联系人姓名同法人脱敏：列表行可经前端 CSV 整表落盘，姓名明文此前漏掩
+                SensitiveMask.name(m.getAlertContactName()), PhoneMask.mask(m.getAlertContactPhone()),
                 m.getPlatformRateBps(), SensitiveMask.identifier(m.getWechatReceiverId()), m.getStatus(),
                 m.getRemark(), deviceCount,
                 m.isAllowMerchantPricingEdit(),
@@ -410,7 +411,7 @@ public class MerchantService {
                 m.getParentMerchantId(),
                 SensitiveMask.name(m.getLegalPerson()), SensitiveMask.url(m.getBusinessLicenseUrl()),
                 m.getCreatedAt(), m.getUpdatedAt(),
-                m.getContactName());
+                SensitiveMask.name(m.getContactName()));
     }
 
     /** 详情口径：全量字段，仅编辑权限 + 商户范围双过后返回。 */
@@ -493,6 +494,11 @@ public class MerchantService {
     private static String csv(String value) {
         // S3：统一走 CsvCells——补公式注入中和（=+-@ 前缀在 Excel 中可执行）
         return com.aicabinet.trade.support.CsvCells.escape(value);
+    }
+
+    /** 自由文本列（商户名）：嵌入 PII 脱敏后再转义。 */
+    private static String csvText(String value) {
+        return com.aicabinet.trade.support.CsvCells.escapeFreeText(value);
     }
 
     static String merchantLockKey(String merchantId) {

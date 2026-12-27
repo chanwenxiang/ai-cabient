@@ -28,9 +28,9 @@
             @click="goPath('/finance')"
             @keydown.enter="goPath('/finance')"
           >
-            <div class="stat-label">今日营收</div>
+            <div class="stat-label">今日营收（口径见财务毛利）</div>
             <div class="stat-value">
-              {{ kpiReady ? yuanTextZero(stats.revenueTodayCents) : kpiFallback }}
+              {{ kpiReady ? yuanText(stats.revenueTodayCents) : kpiFallback }}
             </div>
             <div class="stat-hint">
               <template v-if="!listHydrated">{{ UI_COPY.loading }}</template>
@@ -50,7 +50,7 @@
             @keydown.enter="goPath('/orders')"
           >
             <div class="stat-label">今日订单</div>
-            <div class="stat-value">{{ kpiReady ? stats.orderToday || 0 : kpiFallback }}</div>
+            <div class="stat-value">{{ kpiReady ? reportCountText(stats.orderToday) : kpiFallback }}</div>
             <div class="stat-hint">
               <template v-if="!listHydrated">{{ UI_COPY.loading }}</template>
               <template v-else>{{
@@ -130,7 +130,7 @@
     </div>
 
     <div class="chart-grid chart-grid--2">
-      <ChartPanel title="营收趋势" :hint="`${rangeLabel} · 元`">
+      <ChartPanel title="营收趋势" :hint="`${rangeLabel} · 元 · ${trendCoverage}`">
         <template #actions>
           <fieldset class="chart-type-switch" aria-label="图表类型">
             <button
@@ -162,7 +162,7 @@
             :option="revenueOption"
             :height="260"
             :loading="loading && !listHydrated"
-            :error="loadFailed ? '营收趋势加载失败' : ''"
+            :error="trendFailed ? '营收趋势加载失败' : ''"
             empty-text="暂无营收趋势"
             @retry="load"
           />
@@ -172,7 +172,7 @@
         </template>
       </ChartPanel>
 
-      <ChartPanel title="订单量" :hint="`${rangeLabel} · 单`">
+      <ChartPanel title="订单量" :hint="`${rangeLabel} · 单 · ${trendCoverage}`">
         <template #actions>
           <fieldset class="chart-type-switch" aria-label="图表类型">
             <button
@@ -204,7 +204,7 @@
             :option="orderOption"
             :height="260"
             :loading="loading && !listHydrated"
-            :error="loadFailed ? '订单趋势加载失败' : ''"
+            :error="trendFailed ? '订单趋势加载失败' : ''"
             empty-text="暂无订单趋势"
             @retry="load"
           />
@@ -216,42 +216,42 @@
     </div>
 
     <div class="chart-grid chart-grid--2">
-      <ChartPanel title="订单支付渠道" :hint="`${rangeLabel} · 按金额`" donut>
+      <ChartPanel title="订单支付渠道" :hint="`${rangeLabel} · 按金额 · 占比分母=正金额渠道合计`" donut>
         <div class="donut-layout">
           <EChart
             :option="orderChannelOption"
             :height="168"
             :width="168"
             :loading="loading && !listHydrated"
-            :error="loadFailed ? '订单支付数据加载失败' : ''"
+            :error="channelsFailed ? '订单支付数据加载失败' : ''"
             empty-text="暂无订单支付数据"
             @retry="load"
           />
           <ul v-if="orderChannelOption" class="donut-legend-list">
             <li v-for="p in orderChannelParts" :key="p.label">
               <i :style="{ background: p.color }" />
-              {{ p.label }} {{ yuanTextZero(p.value) }}
+              {{ p.label }} {{ yuanText(p.value) }} · {{ p.share }}
               <span class="muted">（{{ p.count }} 单）</span>
             </li>
           </ul>
         </div>
       </ChartPanel>
 
-      <ChartPanel title="充值渠道" :hint="`${rangeLabel} · 已到账`" donut>
+      <ChartPanel title="充值渠道" :hint="`${rangeLabel} · 已到账 · 占比分母=正金额渠道合计`" donut>
         <div class="donut-layout">
           <EChart
             :option="rechargeChannelOption"
             :height="168"
             :width="168"
             :loading="loading && !listHydrated"
-            :error="loadFailed ? '充值数据加载失败' : ''"
+            :error="channelsFailed ? '充值数据加载失败' : ''"
             empty-text="暂无充值数据"
             @retry="load"
           />
           <ul v-if="rechargeChannelOption" class="donut-legend-list">
             <li v-for="p in rechargeChannelParts" :key="p.label">
               <i :style="{ background: p.color }" />
-              {{ p.label }} {{ yuanTextZero(p.value) }}
+              {{ p.label }} {{ yuanText(p.value) }} · {{ p.share }}
               <span class="muted">（{{ p.count }} 笔）</span>
             </li>
           </ul>
@@ -283,7 +283,7 @@
             :option="opsOption"
             :height="260"
             :loading="loading && !listHydrated"
-            :error="loadFailed ? '识别质量数据加载失败' : ''"
+            :error="opsFailed ? '识别质量数据加载失败' : ''"
             empty-text="暂无识别质量数据"
             @retry="load"
           />
@@ -312,17 +312,17 @@
               :height="168"
               :width="168"
               :loading="loading && !listHydrated"
-              :error="loadFailed ? '设备数据加载失败' : ''"
+              :error="statsFailed ? '设备数据加载失败' : ''"
               empty-text="暂无设备数据"
               @retry="load"
             />
             <ul v-if="deviceOption" class="donut-legend-list">
               <li>
                 <i style="background: #2dd4bf" />在线
-                {{ kpiReady ? stats.deviceOnline || 0 : kpiFallback }}
+                {{ kpiReady ? reportCountText(stats.deviceOnline) : kpiFallback }}
               </li>
               <li>
-                <i style="background: #64748b" />离线 {{ kpiReady ? offlineDevices : kpiFallback }}
+                <i style="background: #64748b" />离线 {{ kpiReady ? reportCountText(offlineDevices) : kpiFallback }}
               </li>
             </ul>
           </div>
@@ -331,13 +331,13 @@
         <ChartPanel title="经营快照" compact>
           <el-descriptions :column="1" border size="small" class="snapshot-desc">
             <el-descriptions-item label="累计营收">
-              {{ kpiReady ? yuanTextZero(stats.revenueTotalCents) : kpiFallback }}
+              {{ kpiReady ? yuanText(stats.revenueTotalCents) : kpiFallback }}
             </el-descriptions-item>
             <el-descriptions-item label="累计订单">
-              {{ kpiReady ? stats.orderTotal || 0 : kpiFallback }}
+              {{ kpiReady ? reportCountText(stats.orderTotal) : kpiFallback }}
             </el-descriptions-item>
             <el-descriptions-item label="待审争议">
-              <template v-if="!listHydrated">暂无</template>
+              <template v-if="!kpiReady">{{ kpiFallback }}</template>
               <el-button
                 v-else-if="(stats.disputeOpen || 0) > 0 && canAccessPath('/disputes')"
                 link
@@ -346,7 +346,7 @@
               >
                 {{ stats.disputeOpen }} 条待审
               </el-button>
-              <span v-else class="muted">{{ stats.disputeOpen || 0 }}</span>
+              <span v-else class="muted">{{ reportCountText(stats.disputeOpen) }}</span>
             </el-descriptions-item>
             <el-descriptions-item label="24h 争议率">
               {{
@@ -358,16 +358,16 @@
               }}
             </el-descriptions-item>
             <el-descriptions-item label="今日毛利率">
-              <template v-if="!listHydrated">暂无</template>
+              <template v-if="!listHydrated">{{ kpiFallback }}</template>
               <el-button
                 v-else-if="canAccessPath('/finance')"
                 link
                 type="primary"
                 @click="goPath('/finance')"
               >
-                查看 {{ ((finance?.grossMarginRateToday || 0) * 100).toFixed(1) }}%
+                查看 {{ marginRateText }}
               </el-button>
-              <span v-else>{{ ((finance?.grossMarginRateToday || 0) * 100).toFixed(1) }}%</span>
+              <span v-else>{{ marginRateText }}</span>
             </el-descriptions-item>
           </el-descriptions>
         </ChartPanel>
@@ -377,7 +377,14 @@
 </template>
 
 <script setup lang="ts">
-import { yuanText, yuanTextZero, centsToYuanFixed, centsToYuanNumber } from '@/utils/display';
+import { yuanText, centsToYuanFixed, centsToYuanNumber } from '@/utils/display';
+import {
+  finiteOrNull,
+  positiveTotal,
+  reportCountText,
+  shareText,
+  trendCoverageText
+} from '@/utils/report-metrics';
 import { computed, onMounted, ref, watch } from 'vue';
 import { createLoadSeq } from '@/composables/createLoadSeq';
 import { useRoute } from 'vue-router';
@@ -455,10 +462,16 @@ const listHydrated = ref(false);
  * 🔴 KPI 就绪判据：`load()` 的 finally 无条件置 listHydrated，失败时 KPI 会渲染成 0 / ¥0.00，
  * 与「真实为 0」不可区分（DashboardView 已按同一判据修过）。
  */
-const kpiReady = computed(() => listHydrated.value && !loadFailed.value);
+const kpiReady = computed(() => listHydrated.value && !loadFailed.value && !statsFailed.value);
 const kpiFallback = computed(() => (loadFailed.value ? '加载失败' : '…'));
 /** 各块均失败时图表展示错误态 + 重试 */
 const loadFailed = ref(false);
+/** 分块失败标记：任一块失败只让该块显失败/未统计，不拖整页、也不假 0/假空 */
+const statsFailed = ref(false);
+const trendFailed = ref(false);
+const opsFailed = ref(false);
+const financeFailed = ref(false);
+const channelsFailed = ref(false);
 const days = ref(parseDays(route.query.days));
 const stats = ref<AdminStats>({});
 const trend = ref<DailyStat[]>([]);
@@ -485,18 +498,37 @@ function onDaysChange() {
   load({ resetSeries: true });
 }
 
-const offlineDevices = computed(() =>
-  Math.max((stats.value.deviceTotal || 0) - (stats.value.deviceOnline || 0), 0)
+const offlineDevices = computed<number | null>(() => {
+  const total = finiteOrNull(stats.value.deviceTotal);
+  const online = finiteOrNull(stats.value.deviceOnline);
+  // 总数/在线任一未知或在线>总数（口径不一致）⇒ 未统计，不钳 0 冒充全在线
+  if (total == null || online == null || online > total) return null;
+  return total - online;
+});
+const marginRateText = computed(() => {
+  const rate = financeFailed.value ? null : finiteOrNull(finance.value?.grossMarginRateToday);
+  return rate == null ? '未统计' : `${(rate * 100).toFixed(1)}%`;
+});
+const trendCoverage = computed(() =>
+  trendFailed.value
+    ? '趋势未统计'
+    : trendCoverageText(
+        trend.value.map((d) => d.date),
+        days.value
+      )
 );
 const labels = computed(() => trend.value.map((d) => shortDate(d.date)));
 
 function channelParts(statsList?: ChannelStat[]) {
-  return (statsList || []).map((s, i) => {
+  const list = statsList || [];
+  const total = positiveTotal(list.map((x) => x.amountCents));
+  return list.map((s, i) => {
     const code = String(s.channel || 'UNKNOWN').toUpperCase();
     return {
       label: displayLabel('pay_channel', code, CHANNEL_LABELS[code] || '未知'),
-      value: s.amountCents || 0,
-      count: s.count || 0,
+      value: finiteOrNull(s.amountCents),
+      share: shareText(s.amountCents, total),
+      count: reportCountText(s.count),
       color: CHANNEL_COLORS[code] || ['#2dd4bf', '#60a5fa', '#a78bfa', '#fbbf24', '#f472b6'][i % 5]
     };
   });
@@ -558,9 +590,9 @@ const opsOption = computed<EChartsOption | null>(() => {
 
 const orderChannelOption = computed<EChartsOption | null>(() => {
   const parts = orderChannelParts.value;
-  if (!parts.length || !parts.some((p) => p.value > 0)) return null;
+  if (!parts.length || !parts.some((p) => (p.value ?? 0) > 0)) return null;
   return donutOption({
-    parts: parts.map((p) => ({ label: p.label, value: p.value, color: p.color })),
+    parts: parts.filter((p) => (p.value ?? 0) > 0).map((p) => ({ label: p.label, value: p.value as number, color: p.color })),
     formatCenter: (cents) => centsToYuanFixed(cents),
     formatValue: (cents) => yuanText(cents),
     valueLabel: '金额'
@@ -569,9 +601,9 @@ const orderChannelOption = computed<EChartsOption | null>(() => {
 
 const rechargeChannelOption = computed<EChartsOption | null>(() => {
   const parts = rechargeChannelParts.value;
-  if (!parts.length || !parts.some((p) => p.value > 0)) return null;
+  if (!parts.length || !parts.some((p) => (p.value ?? 0) > 0)) return null;
   return donutOption({
-    parts: parts.map((p) => ({ label: p.label, value: p.value, color: p.color })),
+    parts: parts.filter((p) => (p.value ?? 0) > 0).map((p) => ({ label: p.label, value: p.value as number, color: p.color })),
     formatCenter: (cents) => centsToYuanFixed(cents),
     formatValue: (cents) => yuanText(cents),
     valueLabel: '金额'
@@ -579,6 +611,7 @@ const rechargeChannelOption = computed<EChartsOption | null>(() => {
 });
 
 const deviceOption = computed<EChartsOption | null>(() => {
+  if (statsFailed.value || offlineDevices.value == null) return null;
   const parts = [
     { label: '在线', value: stats.value.deviceOnline || 0, color: '#2dd4bf' },
     { label: '离线', value: offlineDevices.value, color: '#64748b' }
@@ -614,15 +647,21 @@ async function load(opts?: { resetSeries?: boolean }) {
         .request<{ last7Days: OpsDaily[]; truncated?: boolean }>(AdminEndpoints.trendOps(d), 'GET')
         .catch(() => null),
       api.request<FinanceStats>(AdminEndpoints.financeStats, 'GET').catch(() => null),
-      api.request<ChannelBreakdown>(AdminEndpoints.trendChannels(d), 'GET').catch(() => ({}))
+      api.request<ChannelBreakdown>(AdminEndpoints.trendChannels(d), 'GET').catch(() => null)
     ]);
     // 过时响应整体丢弃：不写图表、不判失败（新请求自会给出结论）
     if (!loadSeq.isCurrent(seq)) return;
-    if (!s && !t && !o && !f) {
+    if (!s && !t && !o && !f && !c) {
       loadFailed.value = true;
       ElMessage.error('经营分析数据加载失败，请重试');
       return;
     }
+    // 分块落位：失败块显失败/未统计，成功块照常（旧实现 stats 失败仍渲染 ¥0/0 单）
+    statsFailed.value = !s;
+    trendFailed.value = !t;
+    opsFailed.value = !o;
+    financeFailed.value = !f;
+    channelsFailed.value = !c;
     stats.value = s || {};
     trend.value = t?.last7Days || [];
     opsTrend.value = o?.last7Days || [];

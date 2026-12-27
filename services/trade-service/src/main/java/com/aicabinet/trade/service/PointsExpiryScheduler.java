@@ -226,9 +226,12 @@ public class PointsExpiryScheduler {
                 continue;
             }
             for (MemberPointsLot lot : e.getValue()) {
-                lot.setRemindedAt(now);
-                lot.setUpdatedAt(now);
-                lotRepository.save(lot);
+                // 定向 CAS 只写 reminded_at/updated_at：全字段 save 会把扫描快照的
+                // remaining_points 写回，恢复通知期间已被消费冲减的积分。
+                if (lotRepository.markExpiryRemindedIfRemaining(lot.getLotId(), now) == 1) {
+                    lot.setRemindedAt(now);
+                    lot.setUpdatedAt(now);
+                }
             }
             remindedUsers++;
             } catch (Exception ex) {

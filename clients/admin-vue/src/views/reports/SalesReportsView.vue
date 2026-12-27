@@ -65,9 +65,11 @@
       </el-form-item>
     </el-form>
 
-    <div v-if="reportMeta.asOf" class="kpi-hint">
-      净额对账口径 · 数据时点
-      {{ formatDateTimeMinute(reportMeta.asOf) }}（运营销售汇总导出为实付口径，差额先按口径解释）
+    <div v-if="kpiReady" class="kpi-hint">
+      {{ basisLabel(reportMeta.basis, '净额对账口径') }} · 数据时点
+      {{
+        reportMeta.asOf ? formatDateTimeMinute(reportMeta.asOf) : '未标注（后端未下发 asOf）'
+      }}（运营销售汇总导出为实付口径，差额先按口径解释）
     </div>
     <div class="kpi-grid">
       <div
@@ -151,14 +153,14 @@
           />
           <el-table-column
             prop="revenueCents"
-            label="营收"
+            label="营收（退款前）"
             width="110"
             align="center"
             sortable="custom"
             class-name="col-money"
             label-class-name="col-money"
           >
-            <template #default="{ row }">{{ yuan(row.revenueCents) }}</template>
+            <template #default="{ row }">{{ yuanText(row.revenueCents) }}</template>
           </el-table-column>
           <el-table-column
             prop="refundedCents"
@@ -171,7 +173,7 @@
           >
             <template #default="{ row }">
               <span :class="{ 'is-refund': Number(row.refundedCents || 0) > 0 }">{{
-                yuan(row.refundedCents)
+                yuanText(row.refundedCents)
               }}</span>
             </template>
           </el-table-column>
@@ -182,7 +184,7 @@
             class-name="col-money"
             label-class-name="col-money"
           >
-            <template #default="{ row }">{{ Number(row.refundOrderCount || 0) }}</template>
+            <template #default="{ row }">{{ reportCountText(row.refundOrderCount) }}</template>
           </el-table-column>
           <el-table-column
             label="退款率"
@@ -200,7 +202,7 @@
             class-name="col-money"
             label-class-name="col-money"
           >
-            <template #default="{ row }">{{ yuan(netRevenue(row)) }}</template>
+            <template #default="{ row }">{{ yuanText(netRevenue(row)) }}</template>
           </el-table-column>
           <el-table-column
             label="成本"
@@ -209,7 +211,7 @@
             class-name="col-money"
             label-class-name="col-money"
           >
-            <template #default="{ row }">{{ yuan(row.cogsCents) }}</template>
+            <template #default="{ row }">{{ yuanText(row.cogsCents) }}</template>
           </el-table-column>
           <el-table-column
             prop="marginCents"
@@ -220,7 +222,7 @@
             class-name="col-money"
             label-class-name="col-money"
           >
-            <template #default="{ row }">{{ yuan(row.marginCents) }}</template>
+            <template #default="{ row }">{{ yuanText(row.marginCents) }}</template>
           </el-table-column>
           <el-table-column
             label="毛利率"
@@ -231,14 +233,12 @@
           >
             <template #default="{ row }">
               {{
-                netRevenue(row) > 0
-                  ? `${((Number(row.marginCents || 0) / netRevenue(row)) * 100).toFixed(1)}%`
-                  : '暂无'
+                reportRateText(row.marginCents, netRevenue(row))
               }}
             </template>
           </el-table-column>
           <el-table-column
-            label="客单价"
+            label="客单价（营收/订单）"
             width="100"
             align="center"
             class-name="col-money"
@@ -246,14 +246,12 @@
           >
             <template #default="{ row }">
               {{
-                Number(row.orderCount) > 0
-                  ? yuan(Number(row.revenueCents || 0) / Number(row.orderCount))
-                  : '暂无'
+                yuanText(avgCents(row.revenueCents, row.orderCount))
               }}
             </template>
           </el-table-column>
           <el-table-column
-            label="件均价"
+            label="件均价（营收/销量）"
             width="100"
             align="center"
             class-name="col-money"
@@ -261,7 +259,7 @@
           >
             <template #default="{ row }">
               {{
-                Number(row.qty) > 0 ? yuan(Number(row.revenueCents || 0) / Number(row.qty)) : '暂无'
+                yuanText(avgCents(row.revenueCents, row.qty))
               }}
             </template>
           </el-table-column>
@@ -272,7 +270,15 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero as yuan, centsToYuanFixed } from '@/utils/display';
+import { yuanText, centsToYuanFixed } from '@/utils/display';
+import {
+  avgCents,
+  basisLabel,
+  finiteOrNull,
+  netRevenueCents,
+  reportCountText,
+  reportRateText
+} from '@/utils/report-metrics';
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import type { TableColumnCtx } from 'element-plus';
@@ -402,17 +408,14 @@ const tableDefaultSort = computed(() => {
   return undefined;
 });
 
-/** 净营收：优先用后端字段，否则营收 - 退款。 */
+/** 净营收：优先后端字段，否则营收−退款（不钳 0，跨期退款可为负）；字段缺失 ⇒ 未知。 */
 function netRevenue(row: SalesRow) {
-  if (row.netRevenueCents != null) return Number(row.netRevenueCents);
-  return Math.max(0, Number(row.revenueCents || 0) - Number(row.refundedCents || 0));
+  return netRevenueCents(row);
 }
 
 function refundRateText(row: SalesRow) {
-  const revenue = Number(row.revenueCents || 0);
-  const refunded = Number(row.refundedCents || 0);
-  if (revenue <= 0) return refunded > 0 ? '—' : '0.0%';
-  return `${((refunded / revenue) * 100).toFixed(1)}%`;
+  // 分母（营收）为 0/缺失时退款率不存在，显 — 而非假 0.0%
+  return reportRateText(row.refundedCents, row.revenueCents);
 }
 
 function canNavigateRow(row: SalesRow) {
@@ -470,41 +473,41 @@ const kpiFallback = computed(() => (crud.loadFailed ? '加载失败' : '…'));
 
 const kpiTiles = computed(() => {
   const s = summary.value;
-  const revenue = Number(s?.revenueCents || 0);
-  const refunded = Number(s?.refundedCents || 0);
-  const net = Number(s?.netRevenueCents || 0);
-  const margin = Number(s?.marginCents || 0);
-  const refundRate = revenue > 0 ? ((refunded / revenue) * 100).toFixed(1) + '%' : '未统计';
-  const marginRate = net > 0 ? ((margin / net) * 100).toFixed(1) + '%' : '未统计';
+  // summary 缺失/字段缺失 ⇒ 未统计，绝不回落 0（与真实为 0 区分）
+  const refunded = finiteOrNull(s?.refundedCents);
+  const net = s ? netRevenueCents(s) : null;
+  const refundRate = reportRateText(s?.refundedCents, s?.revenueCents);
+  const marginRate = reportRateText(s?.marginCents, net);
+  const ready = kpiReady.value;
   return [
     {
       label: '订单数',
-      value: String(s?.orderCount ?? 0),
-      hint: `共 ${s?.rowCount ?? 0} 行`,
+      value: reportCountText(s?.orderCount),
+      hint: ready ? `共 ${reportCountText(s?.rowCount)} 行` : '',
       accent: ''
     },
     {
-      label: '营收',
-      value: yuan(s?.revenueCents),
-      hint: `销量 ${s?.qty ?? 0}`,
+      label: '营收（退款前）',
+      value: yuanText(s?.revenueCents),
+      hint: ready ? `销量 ${reportCountText(s?.qty)}` : '',
       accent: ''
     },
     {
       label: '退款',
-      value: yuan(s?.refundedCents),
-      hint: `${s?.refundOrderCount ?? 0} 单 · ${refundRate}`,
-      accent: refunded > 0 ? 'warn' : ''
+      value: yuanText(s?.refundedCents),
+      hint: ready ? `${reportCountText(s?.refundOrderCount)} 单 · 退款率 ${refundRate}` : '',
+      accent: refunded != null && refunded > 0 ? 'warn' : ''
     },
     {
       label: '净营收',
-      value: yuan(s?.netRevenueCents ?? Math.max(0, revenue - refunded)),
+      value: yuanText(net),
       hint: '',
       accent: ''
     },
     {
       label: '毛利',
-      value: yuan(s?.marginCents),
-      hint: `毛利率 ${marginRate}`,
+      value: yuanText(s?.marginCents),
+      hint: ready ? `毛利率 ${marginRate}（毛利/净营收）` : '',
       accent: ''
     }
   ];
@@ -518,7 +521,7 @@ const { onExport: exportSelectedCsv } = useListCsv({
     '名称',
     '订单数',
     '销量',
-    '营收',
+    '营收（退款前）',
     '退款',
     '退款单',
     '退款率%',
@@ -526,32 +529,43 @@ const { onExport: exportSelectedCsv } = useListCsv({
     '成本',
     '毛利',
     '毛利率%',
-    '客单价',
-    '件均价'
+    '客单价（营收/订单）',
+    '件均价（营收/销量）',
+    '统计区间',
+    '口径',
+    '数据时点'
   ],
   toRows: () =>
     crud.pickSelected(crud.displayItems).map((r) => {
-      const revenue = Number(r.revenueCents || 0);
-      const margin = Number(r.marginCents || 0);
-      const refunded = Number(r.refundedCents || 0);
-      const orders = Number(r.orderCount || 0);
-      const qty = Number(r.qty || 0);
+      // CSV 同样不假 0：未知字段留空，分母为 0 的比率留空
       const net = netRevenue(r);
+      const money = (v?: number | null) => (finiteOrNull(v) == null ? '' : centsToYuanFixed(v));
+      const rate = (num?: number | null, den?: number | null) => {
+        const t = reportRateText(num, den);
+        return t === '—' ? '' : t.replace('%', '');
+      };
+      const avg = (total?: number | null, n?: number | null) => {
+        const v = avgCents(total, n);
+        return v == null ? '' : (v / 100).toFixed(2);
+      };
       return [
         r.dimKey || '',
         r.dimLabel || '',
-        orders,
-        qty,
-        centsToYuanFixed(revenue),
-        centsToYuanFixed(refunded),
-        Number(r.refundOrderCount || 0),
-        revenue > 0 ? ((refunded / revenue) * 100).toFixed(1) : '',
-        centsToYuanFixed(net),
-        centsToYuanFixed(r.cogsCents),
-        centsToYuanFixed(margin),
-        net > 0 ? ((margin / net) * 100).toFixed(1) : '',
-        orders > 0 ? (revenue / orders / 100).toFixed(2) : '',
-        qty > 0 ? (revenue / qty / 100).toFixed(2) : ''
+        finiteOrNull(r.orderCount) ?? '',
+        finiteOrNull(r.qty) ?? '',
+        money(r.revenueCents),
+        money(r.refundedCents),
+        finiteOrNull(r.refundOrderCount) ?? '',
+        rate(r.refundedCents, r.revenueCents),
+        money(net),
+        money(r.cogsCents),
+        money(r.marginCents),
+        rate(r.marginCents, net),
+        avg(r.revenueCents, r.orderCount),
+        avg(r.revenueCents, r.qty),
+        range.value ? `${range.value[0]}~${range.value[1]}` : '',
+        basisLabel(reportMeta.value.basis, '净额对账口径'),
+        reportMeta.value.asOf || ''
       ];
     })
 });

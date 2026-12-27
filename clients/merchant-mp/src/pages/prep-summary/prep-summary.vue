@@ -12,7 +12,7 @@
       <block v-else>
         <view class="card head-card">
           <text class="head-title">跨单按商品汇总</text>
-          <text class="meta">未撤销的备货单（含待锁定与已锁定）</text>
+          <text class="meta">组织：{{ orgName }} · 未撤销的备货单（含待锁定与已锁定）</text>
           <!-- 🔴 2026-12-15 审查 P2-1：汇总被 200 张窗口截断时合计是**少算的**，必须讲明白 -->
           <text v-if="summary?.truncated" class="meta meta-warn"
             >备货单超过单页 200 张，上面的合计与下方清单只统计了最近的部分（会比实际少）</text
@@ -62,13 +62,13 @@
             </view>
             <view class="line-qty">
               <view class="qty-main">
-                <text class="qty-val">{{ row.confirmQty }}</text>
+                <text class="qty-val">{{ row.confirmQty ?? '—' }}</text>
                 <text class="qty-unit">{{ row.unit }}</text>
               </view>
               <text
-                v-if="prepPackUnitsText(row.confirmQty, row.packQty, row.unit)"
+                v-if="row.confirmQty != null && prepPackUnitsText(row.confirmQty, row.packQty, row.unit)"
                 class="qty-pack"
-                >{{ prepPackUnitsText(row.confirmQty, row.packQty, row.unit) }}</text
+                >{{ prepPackUnitsText(row.confirmQty ?? 0, row.packQty, row.unit) }}</text
               >
             </view>
           </view>
@@ -96,7 +96,7 @@
  * 小程序无云打印，按台账结论用「生成备货清单图片（可保存/转发）」替代。
  */
 import { computed, ref } from 'vue';
-import { onLoad } from '@dcloudio/uni-app';
+import { onLoad, onShow } from '@dcloudio/uni-app';
 import { loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import AppButton from '@aicabinet/shared-uni/components/app-button.vue';
 import AppNavBar from '@aicabinet/shared-uni/components/app-nav-bar.vue';
@@ -106,7 +106,8 @@ import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 import { isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { prepPackUnitsText } from '@/utils/prep-pack';
-import { getOrgFilter } from '@/utils/org-filter';
+import { getOrgFilter, reconcileOrgFilter } from '@/utils/org-filter';
+import { useMerchantMe } from '@/composables/useMerchantMe';
 import { showLongError, showSuccess } from '@/utils/notify';
 import type { OpenApiMerchantPrepSummaryDto } from '@aicabinet/shared-types';
 
@@ -118,7 +119,7 @@ interface SummaryRow {
   unit: string;
   /** 件装数（CB-061）：1 件 = packQty 个单位 */
   packQty: number;
-  confirmQty: number;
+  confirmQty: number | null;
   deviceNames: string[];
 }
 
@@ -129,37 +130,89 @@ const summary = ref<OpenApiMerchantPrepSummaryDto | null>(null);
 const rows = computed<SummaryRow[]>(() =>
   (summary.value?.items || []).map((r) => ({
     skuId: String(r.skuId || ''),
-    skuName: String(r.skuName || r.skuId || ''),
+    skuName: String(r.skuName || '').trim() || '未知商品',
     imageUrl: String(r.imageUrl || ''),
     barcode: String(r.barcode || ''),
     unit: String(r.unit || '支'),
     packQty: Math.trunc(Number(r.packQty)) > 0 ? Math.trunc(Number(r.packQty)) : 1,
-    confirmQty: Number(r.confirmQty) || 0,
+    confirmQty: r.confirmQty == null || !Number.isFinite(Number(r.confirmQty)) ? null : Number(r.confirmQty),
     deviceNames: (r.deviceNames || []).map((d) => String(d))
   }))
 );
+
+const { me, refresh: refreshMe } = useMerchantMe();
+/** 当前汇总所属组织（'' = 全部组织）；与 getOrgFilter() 不一致即旧汇总作废 */
+const loadedOrgId = ref<string | null>(null);
+const orgName = computed(() => {
+  const org = loadedOrgId.value ?? getOrgFilter();
+  if (!org) return '全部组织';
+  const hit = (me.value?.merchants || []).find((m) => m.merchantId === org);
+  return hit?.merchantName || '所选组织';
+});
+// M-15：多页导出中途失败要能续传，避免重试重复保存已完成页。
+let exportResumeKey = '';
+let exportSavedPages = 0;
+
+let loadSeq = 0;
+let booted = false;
 
 onLoad(async () => {
   if (!isMerchantLoggedIn()) {
     uni.reLaunch({ url: '/pages/login/login' });
     return;
   }
+  booted = true;
   await load();
 });
 
+// 2026-12-27 P1：切组织/备货变更后回本页必须按当前组织重拉——
+// 只 onLoad 拉数时旧组织汇总会冒充当前组织，导出图也跟着错。
+onShow(() => {
+  if (!booted) return;
+  if (!isMerchantLoggedIn()) {
+    uni.reLaunch({ url: '/pages/login/login' });
+    return;
+  }
+  void load();
+});
+
 async function load() {
+  const seq = ++loadSeq;
+  // 先核组织可见性（me 拉不到时 reconcile 不清，保留原选择）
+  try {
+    await refreshMe();
+  } catch {
+    /* 弱网：组织名/可见性不可知，不阻断汇总 */
+  }
+  if (seq !== loadSeq) return;
+  const org = reconcileOrgFilter((me.value?.merchants || []).map((m) => m.merchantId));
+  if (loadedOrgId.value !== null && loadedOrgId.value !== org) {
+    // 组织变了：旧汇总与导出续传一律作废，绝不拿旧图续传新组织清单
+    summary.value = null;
+    exportResumeKey = '';
+    exportSavedPages = 0;
+  }
   loading.value = true;
   error.value = '';
   try {
     // 2026-12-15 审查 P2：汇总按所选组织收窄（服务端聚合，前端无法自行重算）
-    summary.value = await merchantApi.prepOrderSummary(getOrgFilter() || undefined);
+    const next = await merchantApi.prepOrderSummary(org || undefined);
+    if (seq !== loadSeq) return;
+    // 拉取期间组织又被切走：本份已过期，丢弃并按新组织重拉
+    if (getOrgFilter() !== org) {
+      void load();
+      return;
+    }
+    summary.value = next;
+    loadedOrgId.value = org;
   } catch {
+    if (seq !== loadSeq) return;
     // 页内 error-state 已给可见错误与重试入口；不再叠一层 toast/modal
-    // （叠上去会把「参数格式错误: prepOrderId」这类服务端内部串直给用户）。
     summary.value = null;
+    loadedOrgId.value = org;
     error.value = 'load-failed';
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -172,7 +225,7 @@ async function load() {
 const PAGE_ROWS = 16;
 const CANVAS_W = 320;
 const PAD = 20;
-const HEAD_H = 152;
+const HEAD_H = 196;
 const ROW_H = 56;
 const FOOT_H = 76;
 
@@ -244,31 +297,41 @@ function drawPage(ctx: any, pageRows: SummaryRow[], pageNo: number, pageTotal: n
   ctx.font = '11px sans-serif';
   const s = summary.value;
   const unitText = singleUnit.value ? singleUnit.value : multiUnit.value ? '多单位' : '';
+  // 2026-12-27 P1：导出图必须自带组织名与截断警告——图会被转发，
+  // 脱离页面后看似完整的少算清单比没有清单更危险。
+  ctx.fillText(truncate(ctx, `组织：${orgName.value}`, W - PAD * 2), W / 2, 52);
   ctx.fillText(
     `${s?.orderCount || 0} 张单 · ${s?.deviceCount || 0} 台柜 · ${s?.skuCount || 0} 种商品`,
     W / 2,
-    52
+    68
   );
-  ctx.fillText(`确认合计 ${s?.confirmUnits || 0}${unitText ? ` ${unitText}` : ''}`, W / 2, 68);
-  ctx.fillText(`生成时间 ${nowText()}`, W / 2, 84);
+  ctx.fillText(`确认合计 ${s?.confirmUnits || 0}${unitText ? ` ${unitText}` : ''}`, W / 2, 84);
+  ctx.fillText(`生成时间 ${nowText()}`, W / 2, 100);
+  if (s?.truncated) {
+    ctx.fillStyle = '#b45309';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText('⚠ 备货单超过 200 张，本图只统计最近部分，合计会比实际少', W / 2, 118);
+    ctx.fillStyle = '#64748b';
+    ctx.font = '11px sans-serif';
+  }
   ctx.textAlign = 'left';
 
-  dashedLine(ctx, 96, W);
+  dashedLine(ctx, 132, W);
 
   // 表头
   ctx.fillStyle = '#94a3b8';
   ctx.font = '11px sans-serif';
-  ctx.fillText('商品', PAD, 114);
+  ctx.fillText('商品', PAD, 150);
   ctx.textAlign = 'right';
-  ctx.fillText('数量', W - PAD, 114);
+  ctx.fillText('数量', W - PAD, 150);
   ctx.textAlign = 'left';
-  dashedLine(ctx, 122, W);
+  dashedLine(ctx, 158, W);
 
   let y = HEAD_H - 14;
   for (const row of pageRows) {
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 13px sans-serif';
-    const qtyText = `${row.confirmQty}${row.unit}`;
+    const qtyText = row.confirmQty == null ? '—' : `${row.confirmQty}${row.unit}`;
     ctx.fillText(truncate(ctx, row.skuName, W - PAD * 2 - 52), PAD, y + 18);
 
     ctx.fillStyle = '#64748b';
@@ -281,7 +344,7 @@ function drawPage(ctx: any, pageRows: SummaryRow[], pageNo: number, pageTotal: n
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 15px sans-serif';
     ctx.textAlign = 'right';
-    const conv = prepPackUnitsText(row.confirmQty, row.packQty, row.unit);
+    const conv = row.confirmQty == null ? '' : prepPackUnitsText(row.confirmQty, row.packQty, row.unit);
     ctx.fillText(qtyText, W - PAD, conv ? y + 20 : y + 24);
     if (conv) {
       ctx.fillStyle = '#94a3b8';
@@ -309,6 +372,13 @@ function drawPage(ctx: any, pageRows: SummaryRow[], pageNo: number, pageTotal: n
   }
   ctx.fillStyle = '#94a3b8';
   ctx.font = '10px sans-serif';
+  if (s?.truncated) {
+    ctx.fillStyle = '#b45309';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText('⚠ 清单不完整：只统计最近 200 张备货单', W / 2, H - 30);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '10px sans-serif';
+  }
   ctx.fillText(`第 ${pageNo} / ${pageTotal} 页`, W / 2, H - 16);
   ctx.textAlign = 'left';
 }
@@ -346,15 +416,21 @@ function saveToAlbum(filePath: string): Promise<void> {
   });
 }
 
-// M-15：多页导出中途失败要能续传，避免重试重复保存已完成页。
-let exportResumeKey = '';
-let exportSavedPages = 0;
-
 async function exportImages() {
   if (exporting.value || !rows.value.length) return;
   exporting.value = true;
   const total = Math.ceil(rows.value.length / PAGE_ROWS);
-  const resumeKey = `${rows.value.map((r) => `${r.skuId}:${r.confirmQty}`).join('|')}#${total}`;
+  // 续传键纳入组织/柜名/单位/条码/截断：任一变了都不是同一张清单，不得续传旧页
+  const resumeKey = [
+    loadedOrgId.value ?? '',
+    orgName.value,
+    summary.value?.truncated ? 'truncated' : 'full',
+    ...rows.value.map(
+      (r) =>
+        `${r.skuId}:${r.skuName}:${r.barcode}:${r.unit}:${r.packQty}:${r.confirmQty ?? '—'}:${r.deviceNames.join('、')}`
+    ),
+    `#${total}`
+  ].join('|');
   if (resumeKey !== exportResumeKey) {
     exportResumeKey = resumeKey;
     exportSavedPages = 0;

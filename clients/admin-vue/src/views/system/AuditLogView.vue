@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >审计日志<HelpTip
-                content="管理写操作留痕；ID 默认升序，点击表头可切换升降序。"
+                content="管理写操作留痕；默认最新在前（编号降序），可切换升降序；可按时间、操作人、动作、对象与关键词筛选。"
                 aria-label="审计日志说明"
             /></span>
           </div>
@@ -70,6 +70,37 @@
             :value="key"
           />
         </el-select>
+      </el-form-item>
+      <el-form-item label="操作人ID" class="filter-item-sm">
+        <el-input
+          v-model="operatorFilter"
+          clearable
+          :disabled="mineOnly"
+          placeholder="全部"
+          inputmode="numeric"
+          @keyup.enter="search"
+          @clear="search"
+        />
+      </el-form-item>
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="keywordFilter"
+          clearable
+          placeholder="详情 / 对象ID / 动作"
+          @keyup.enter="search"
+          @clear="search"
+        />
+      </el-form-item>
+      <el-form-item label="时间" class="filter-item-grow">
+        <el-date-picker
+          v-model="timeRange"
+          type="datetimerange"
+          range-separator="至"
+          start-placeholder="开始时间"
+          end-placeholder="结束时间"
+          class="audit-time-range"
+          @change="search"
+        />
       </el-form-item>
       <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
@@ -190,6 +221,9 @@ const summaryCrud = useCrudTable<{ action: string; total: number; lastAt: string
 const mineOnly = ref(false);
 const actionFilter = ref('');
 const targetFilter = ref('');
+const operatorFilter = ref('');
+const keywordFilter = ref('');
+const timeRange = ref<[Date, Date] | null>(null);
 
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 竞态 / 空态 / 刷新 全部内建。
 // 审计日志为只读流水：无行操作列；多选仅服务于 CSV「导出选中」。
@@ -201,15 +235,25 @@ const crud = useCrudTable<AuditRow>({
     const q = new URLSearchParams({
       page: String(params.page),
       size: String(params.size),
-      sortDir: params.sortDir ?? 'asc'
+      sortDir: params.sortDir ?? 'desc'
     });
     if (mineOnly.value) q.set('mine', 'true');
     if (actionFilter.value) q.set('action', actionFilter.value);
     if (targetFilter.value) q.set('target', targetFilter.value);
+    // 操作人只认纯数字 ID（非数字不传，避免后端 Long 绑定 400 整页报错）
+    const operatorId = operatorFilter.value.trim();
+    if (!mineOnly.value && /^\d+$/.test(operatorId)) q.set('operatorId', operatorId);
+    const keyword = keywordFilter.value.trim();
+    if (keyword) q.set('keyword', keyword);
+    if (timeRange.value?.[0] && timeRange.value?.[1]) {
+      q.set('from', timeRange.value[0].toISOString());
+      // 后端为 [from, to) 半开区间：结束时刻 +1 秒，含用户选中的那一秒
+      q.set('to', new Date(timeRange.value[1].getTime() + 1000).toISOString());
+    }
     return api.request<PageResult<AuditRow>>(AdminEndpoints.auditLogsList(q), 'GET');
   },
-  // 后端固定按 logId 排序、仅接收方向（默认升序）；方向由壳内「升/降序」按钮驱动重查
-  sort: { prop: 'logId', mode: 'server', defaultDir: 'asc' }
+  // 后端固定按 logId 排序、仅接收方向（默认降序=最新在前）；方向由壳内「升/降序」按钮驱动重查
+  sort: { prop: 'logId', mode: 'server', defaultDir: 'desc' }
 });
 
 // 导出移入 CrudTable 内建工具条；勾选行时仅导出选中（原 pickSelected 语义）
@@ -242,6 +286,12 @@ function syncRouteQuery() {
   if (mineOnly.value) query.mine = '1';
   if (actionFilter.value) query.action = actionFilter.value;
   if (targetFilter.value) query.target = targetFilter.value;
+  if (operatorFilter.value.trim()) query.operator = operatorFilter.value.trim();
+  if (keywordFilter.value.trim()) query.keyword = keywordFilter.value.trim();
+  if (timeRange.value?.[0] && timeRange.value?.[1]) {
+    query.from = timeRange.value[0].toISOString();
+    query.to = timeRange.value[1].toISOString();
+  }
   router.replace({ query });
 }
 
@@ -262,6 +312,31 @@ function applyRouteQuery() {
     targetFilter.value = qTarget;
     changed = true;
   }
+  const qOperator = typeof route.query.operator === 'string' ? route.query.operator : '';
+  if (qOperator !== operatorFilter.value) {
+    operatorFilter.value = qOperator;
+    changed = true;
+  }
+  const qKeyword = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+  if (qKeyword !== keywordFilter.value) {
+    keywordFilter.value = qKeyword;
+    changed = true;
+  }
+  const qFrom = typeof route.query.from === 'string' ? new Date(route.query.from) : null;
+  const qTo = typeof route.query.to === 'string' ? new Date(route.query.to) : null;
+  const nextRange: [Date, Date] | null =
+    qFrom && qTo && !Number.isNaN(qFrom.getTime()) && !Number.isNaN(qTo.getTime())
+      ? [qFrom, qTo]
+      : null;
+  const curFrom = timeRange.value?.[0]?.getTime();
+  const curTo = timeRange.value?.[1]?.getTime();
+  if (
+    (nextRange?.[0].getTime() ?? null) !== (curFrom ?? null) ||
+    (nextRange?.[1].getTime() ?? null) !== (curTo ?? null)
+  ) {
+    timeRange.value = nextRange;
+    changed = true;
+  }
   return changed;
 }
 
@@ -273,6 +348,9 @@ function search() {
 function reset() {
   actionFilter.value = '';
   targetFilter.value = '';
+  operatorFilter.value = '';
+  keywordFilter.value = '';
+  timeRange.value = null;
   mineOnly.value = false;
   syncRouteQuery();
   void crud.search();
@@ -288,7 +366,16 @@ async function reloadFromRouteQuery() {
 }
 
 watch(
-  () => [route.query.mine, route.query.action, route.query.target] as const,
+  () =>
+    [
+      route.query.mine,
+      route.query.action,
+      route.query.target,
+      route.query.operator,
+      route.query.keyword,
+      route.query.from,
+      route.query.to
+    ] as const,
   () => {
     void reloadFromRouteQuery();
   }
@@ -353,5 +440,9 @@ onActivated(() => {
 }
 .muted {
   color: var(--el-text-color-secondary);
+}
+.audit-time-range {
+  width: 100%;
+  max-width: 380px;
 }
 </style>

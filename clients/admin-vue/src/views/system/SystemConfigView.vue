@@ -279,7 +279,7 @@
         <el-input
           v-model="keyword"
           clearable
-          placeholder="配置键 / 值 / 说明（告警键、破窗也可搜）"
+          placeholder="配置键 / 值 / 说明（告警键、破窗、危险配置也可搜）"
           @keyup.enter="search"
           @clear="search"
         />
@@ -305,8 +305,15 @@
       <el-button link type="primary" @click="goAlertRules">去告警规则填写</el-button>
     </div>
     <div v-if="breakGlassSearchHint" class="reviewer-warning">
-      破窗（紧急）入口在上方「危险配置复核与破窗（紧急）」卡：保存危险配置生成待复核单后，
-      无可用复核人时超管申请人在单行内点「破窗（紧急）」（理由+TOTP，1 小时后生效）。
+      <template v-if="auth.isSuperAdmin || pendingChangeRequests.length">
+        破窗（紧急）入口在上方「危险配置复核与破窗（紧急）」卡：保存危险配置生成待复核单后，
+        无可用复核人时超管申请人在单行内点「破窗（紧急）」（理由+TOTP，1 小时后生效）。
+        <el-button link type="primary" @click="scrollToBreakGlassCard">定位到复核卡</el-button>
+      </template>
+      <template v-else>
+        危险配置复核与破窗（紧急）仅超级管理员可见：普通账号无待复核单时不展示复核卡，
+        也不能破窗；紧急变更请联系超级管理员处理（保存危险配置后由另一管理员复核批准）。
+      </template>
     </div>
 
     <div class="table-scroll">
@@ -468,7 +475,13 @@ import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import { registerUnsavedGuard } from '@/utils/unsaved-guard';
 import { validateImageFile } from '@/utils/upload-validate';
 import { parseMaxDisputes } from '@/utils/risk-admin-guards';
-import { isAlertOwnedConfigKey } from '@/utils/alert-config-keys';
+import {
+  alertSearchTargetKey,
+  isAlertKeySearchQuery,
+  isAlertOwnedConfigKey,
+  isBreakGlassSearchQuery,
+  matchesAlertKeySearch
+} from '@/utils/alert-config-keys';
 
 const BRAND_KEYS = {
   title: 'ops.brand.title',
@@ -602,36 +615,41 @@ const filtered = computed(() => {
 });
 
 /**
- * 关键词命中告警族键时指路：该族键只在告警规则页维护，本页搜到 0 条不等于键不存在
- * （如 ops.alert.super_admin_phone 超管回落手机号，V637 已种子、告警页「告警升级链」组可填）。
+ * 关键词命中告警族键时指路：该族键只在告警规则页维护，本页搜到 0 条不等于键不存在。
+ * 判据走 alert-config-keys 单源别名：键未种子入库、说明为空时搜 oncall_roster/
+ * 超管电话/值班同样指路（此前只认已入库行 + 超管/值班两个词，其余告警键 0 条空白）。
  */
+const alertSearchTarget = computed(() => alertSearchTargetKey(keyword.value));
 const alertKeySearchHint = computed(() => {
-  const q = keyword.value.trim().toLowerCase();
+  const q = keyword.value.trim();
   if (!q) return '';
+  if (alertSearchTarget.value) return `配置键 ${alertSearchTarget.value} `;
   const hit = items.value.find(
     (row) =>
       isAlertOwnedConfigKey(row.configKey) &&
-      [row.configKey, row.description].some((x) =>
-        String(x || '')
-          .toLowerCase()
-          .includes(q)
-      )
+      matchesAlertKeySearch(row.configKey, q, row.description || '')
   );
   if (hit) return `配置键 ${hit.configKey} `;
-  if ('ops.alert.super_admin_phone'.includes(q) || q.includes('超管') || q.includes('值班')) {
-    return '超管回落手机号 ops.alert.super_admin_phone ';
-  }
+  if (isAlertKeySearchQuery(q)) return '相关告警键 ';
   return '';
 });
 
-/** 搜「破窗/紧急/break-glass」时指路到上方复核卡（入口不在配置列表里）。 */
-const breakGlassSearchHint = computed(() => {
-  const q = keyword.value.trim().toLowerCase();
-  return q.includes('破窗') || q.includes('紧急') || q.includes('break');
-});
+/** 搜「破窗/危险配置/双人复核/break-glass」时指路到复核卡（入口不在配置列表里）。 */
+const breakGlassSearchHint = computed(() => isBreakGlassSearchQuery(keyword.value));
 
 function goAlertRules() {
-  void router.push({ name: 'alert-rules', query: { keyword: keyword.value.trim() } });
+  // 带目标键名定位（如超管电话 -> ops.alert.super_admin_phone）；泛词（值班/超管）带原词，
+  // 告警页按别名展示整组。把口语词原样带过去曾在告警页过滤成 0 条。
+  void router.push({
+    name: 'alert-rules',
+    query: { keyword: alertSearchTarget.value || keyword.value.trim() }
+  });
+}
+
+function scrollToBreakGlassCard() {
+  document
+    .getElementById('config-break-glass')
+    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function groupOf(key: string) {

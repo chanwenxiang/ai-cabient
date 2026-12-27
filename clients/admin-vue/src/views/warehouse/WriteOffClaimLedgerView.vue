@@ -15,6 +15,7 @@ import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { yuanText, centsToYuanDigits, bpsText } from '@/utils/display';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
+import { maskFreeTextDisplay } from '@/utils/phone-mask';
 
 interface ClaimRow {
   writeOffId: number;
@@ -64,6 +65,12 @@ const lossLoading = ref(false);
 const partyFilter = ref<string>('');
 const summary = ref<SummaryRow[]>([]);
 const summaryLoading = ref(false);
+const summaryLoaded = ref(false);
+const summaryFailed = ref(false);
+const lossLoaded = ref(false);
+const lossFailed = ref(false);
+const lossQueryLabel = ref('');
+let lossSeq = 0;
 
 const PARTY_LABELS: Record<string, string> = {
   SUPPLIER: '供应商',
@@ -85,6 +92,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 const crud = useCrudTable<ClaimRow>({
   rowKey: (r) => r.writeOffId,
+  autoLoad: false,
   fetchPage: async (params) => {
     const q = new URLSearchParams({
       page: String(params.page), // 0 起（useCrudTable 已换算）
@@ -97,6 +105,8 @@ const crud = useCrudTable<ClaimRow>({
     return { items: data.items || [], total: Number(data.total) || 0 };
   }
 });
+
+if (canView.value) void crud.load();
 
 // 待索赔台账导出：列序对齐界面；金额列为空时留空（不写 0.00，避免把未定金额写成零索赔）。
 const csvOptions: CrudCsvOptions = {
@@ -150,7 +160,10 @@ async function loadSummary() {
     summary.value = await api.request<SummaryRow[]>(
       AdminEndpoints.inventoryWriteOffClaimsSummary(new URLSearchParams())
     );
+    summaryLoaded.value = true;
+    summaryFailed.value = false;
   } catch (e) {
+    summaryFailed.value = true;
     ElMessage.error(e instanceof Error ? e.message : '加载汇总失败');
   } finally {
     summaryLoading.value = false;
@@ -159,15 +172,25 @@ async function loadSummary() {
 if (canView.value) void loadSummary();
 
 async function loadLossRate() {
+  const seq = ++lossSeq;
+  const reqMonth = lossMonth.value;
+  const reqGroupBy = lossGroupBy.value;
   lossLoading.value = true;
   try {
-    const q = new URLSearchParams({ groupBy: lossGroupBy.value });
-    if (lossMonth.value) q.set('month', lossMonth.value);
-    lossRows.value = await api.request<LossRateRow[]>(AdminEndpoints.inventoryLossRate(q));
+    const q = new URLSearchParams({ groupBy: reqGroupBy });
+    if (reqMonth) q.set('month', reqMonth);
+    const rows = await api.request<LossRateRow[]>(AdminEndpoints.inventoryLossRate(q));
+    if (seq !== lossSeq) return;
+    lossRows.value = rows;
+    lossLoaded.value = true;
+    lossFailed.value = false;
+    lossQueryLabel.value = `${reqMonth || '当月'} · ${reqGroupBy === 'OPERATOR' ? '按报损操作人' : '按柜机'}`;
   } catch (e) {
+    if (seq !== lossSeq) return;
+    lossFailed.value = true;
     ElMessage.error(e instanceof Error ? e.message : '加载货损率失败');
   } finally {
-    lossLoading.value = false;
+    if (seq === lossSeq) lossLoading.value = false;
   }
 }
 if (canView.value) void loadLossRate();
@@ -184,11 +207,11 @@ function onPartyFilter() {
 
 function partyLabel(p?: string | null) {
   if (!p) return '—';
-  return PARTY_LABELS[p] || p;
+  return PARTY_LABELS[p] || '未知责任方';
 }
 function categoryLabel(c?: string | null) {
   if (!c) return '未分类';
-  return CATEGORY_LABELS[c] || c;
+  return CATEGORY_LABELS[c] || '未知分类';
 }
 
 /** 位置：设备侧 or 仓库侧（V313 起两者皆可报损）。 */
@@ -217,7 +240,7 @@ function locationLabel(r: ClaimRow) {
       </div>
     </template>
 
-    <el-card shadow="never" style="margin-bottom: 12px">
+    <el-card v-if="canView" shadow="never" style="margin-bottom: 12px">
       <template #header>
         <div class="card-header">
           <span
@@ -253,7 +276,7 @@ function locationLabel(r: ClaimRow) {
           <b>{{ yuanText(row.claim_cents) }}</b>
         </el-descriptions-item>
         <el-descriptions-item v-if="!displayedSummary.length" label="待索赔">
-          <span class="muted">暂无待索赔记录</span>
+          <span class="muted">{{ summaryLoaded && !summaryFailed ? '暂无待索赔记录' : '汇总未加载（加载失败或无数据未知）' }}</span>
         </el-descriptions-item>
       </el-descriptions>
     </el-card>
@@ -287,9 +310,9 @@ function locationLabel(r: ClaimRow) {
       </template>
       <div class="hint" style="margin-bottom: 8px">
         按人维度分母为当月全柜出库成本（贡献率，非个人考核率）；报损成本为空的记录单独计数，不按 0
-        吞掉。
+        吞掉。{{ lossQueryLabel ? `当前表格为已查口径：${lossQueryLabel}，改月份/维度后需点查询。` : '' }}{{ lossFailed ? '最近一次查询失败，表格可能为旧数据。' : '' }}
       </div>
-      <el-table :data="lossRows" v-loading="lossLoading" data-testid="loss-rate-table">
+      <el-table :data="lossRows" v-loading="lossLoading" data-testid="loss-rate-table" :empty-text="lossLoaded && !lossFailed ? '该口径暂无货损数据' : '货损率未加载'">
         <el-table-column
           label="柜机 / 操作人"
           min-width="180"
@@ -326,7 +349,7 @@ function locationLabel(r: ClaimRow) {
       </el-table>
     </el-card>
 
-    <el-form :inline="true" :model="{}" class="filter-bar filter-bar--responsive" @submit.prevent>
+    <el-form v-if="canView" :inline="true" :model="{}" class="filter-bar filter-bar--responsive" @submit.prevent>
       <el-form-item label="责任方" class="filter-item-grow">
         <el-select
           v-model="partyFilter"
@@ -384,7 +407,7 @@ function locationLabel(r: ClaimRow) {
             {{ categoryLabel(row.reasonCategory) }}
           </el-tag>
           <!-- reason 原文后端一直下发，此前只显分类，追偿时看不到具体事由 -->
-          <div v-if="row.reason" class="hint" :title="row.reason">{{ row.reason }}</div>
+          <div v-if="row.reason" class="hint" :title="maskFreeTextDisplay(row.reason)">{{ maskFreeTextDisplay(row.reason) }}</div>
           <div v-else class="hint">未填报损原因</div>
         </template>
       </el-table-column>

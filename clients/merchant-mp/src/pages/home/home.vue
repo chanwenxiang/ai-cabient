@@ -163,11 +163,11 @@
         </view>
       </view>
 
+      <!-- 重复入口收敛（2026-12-27）：柜机/待办已在底部 Tab 常驻，快捷格不再重复；
+           本格只留非 Tab 的高频入口，权限仍与 merchant-nav 配置同源。 -->
       <view
         v-if="
           canReplenishment ||
-          canDevices ||
-          canAlerts ||
           canBusiness ||
           canStocktake ||
           canOrders ||
@@ -191,21 +191,6 @@
           />
           <text class="quick-label">补货任务</text>
           <text v-if="pendingTaskCount" class="quick-badge">{{ badgeText(pendingTaskCount) }}</text>
-        </view>
-        <view
-          v-if="canDevices"
-          class="quick-item"
-          role="button"
-          aria-label="柜机列表"
-          @click="goTab('/pages/devices/devices')"
-        >
-          <image
-            class="quick-icon"
-            :src="menuIcon('cabinet')"
-            mode="aspectFit"
-            aria-hidden="true"
-          />
-          <text class="quick-label">柜机列表</text>
         </view>
         <view
           v-if="showPrepList"
@@ -233,22 +218,6 @@
           />
           <text class="quick-label">柜机盘点</text>
         </view>
-        <view
-          v-if="canAlerts"
-          class="quick-item"
-          role="button"
-          aria-label="待办事项"
-          @click="goTab('/pages/alerts/alerts')"
-        >
-          <image
-            class="quick-icon"
-            :src="menuIcon('pending')"
-            mode="aspectFit"
-            aria-hidden="true"
-          />
-          <text class="quick-label">待办事项</text>
-          <text v-if="pendingCount" class="quick-badge">{{ badgeText(pendingCount) }}</text>
-        </view>
         <!-- 竞品惯例：经营/营收入口应在首屏可及，而非只藏在页尾「经营工具」网格里 -->
         <view
           v-if="canBusiness"
@@ -265,7 +234,7 @@
           />
           <text class="quick-label">经营分析</text>
         </view>
-        <!-- 第四轮 B15：订单/钱包/定价此前只藏在「我的」，首页首屏补入口（权限同导航配置） -->
+        <!-- 第四轮 B15 首页首屏入口；2026-12-27 起为唯一入口（「我的」不再重复，权限同导航配置） -->
         <view
           v-if="canOrders"
           class="quick-item"
@@ -425,12 +394,16 @@ import { UI_COPY, loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import { sanitizeNotifyTitle } from '@aicabinet/shared-uni/format';
 import { menuIcon } from '@/utils/menu-icon';
 import { writeAlertsKpiHandoff } from '@/utils/alerts-kpi-handoff';
-import { hasPerm, merchantApi } from '@/utils/merchant-api';
+import { getMerchantUserId, hasPerm, merchantApi } from '@/utils/merchant-api';
 import { useHomeWorkbench } from '@/composables/useHomeWorkbench';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
 import OfflineBar from '@/components/OfflineBar.vue';
 import { shanghaiParts } from '@aicabinet/shared-uni/format';
-import { ONBOARDING_DISMISSED_KEY, ONBOARDING_PROGRESS_KEY } from '@/utils/pricing-insight';
+import {
+  ONBOARDING_DISMISSED_KEY,
+  ONBOARDING_PROGRESS_KEY,
+  onboardingAccountKey
+} from '@/utils/pricing-insight';
 
 /** 营收日期口径：东八区自然日，与后端 revenueToday 同口径标注 */
 const todayLabel = computed(() => {
@@ -583,8 +556,10 @@ const showGuideEntry = computed(() => !guideDismissed.value && guideDone.value <
 const guideProgressText = computed(() => `${guideDone.value}/${guideTotal.value}`);
 function refreshGuideEntry() {
   try {
-    guideDismissed.value = uni.getStorageSync(ONBOARDING_DISMISSED_KEY) === '1';
-    const raw = uni.getStorageSync(ONBOARDING_PROGRESS_KEY);
+    const dismissedKey = onboardingAccountKey(ONBOARDING_DISMISSED_KEY, getMerchantUserId());
+    const progressKey = onboardingAccountKey(ONBOARDING_PROGRESS_KEY, getMerchantUserId());
+    guideDismissed.value = !!dismissedKey && uni.getStorageSync(dismissedKey) === '1';
+    const raw = progressKey ? uni.getStorageSync(progressKey) : '';
     if (raw) {
       const parsed = JSON.parse(String(raw)) as { done?: number; total?: number };
       guideDone.value = Number(parsed.done ?? 0);
@@ -600,7 +575,9 @@ function goGuide() {
 function dismissGuide() {
   guideDismissed.value = true;
   try {
-    uni.setStorageSync(ONBOARDING_DISMISSED_KEY, '1');
+    const key = onboardingAccountKey(ONBOARDING_DISMISSED_KEY, getMerchantUserId());
+    if (key) uni.setStorageSync(key, '1');
+    uni.removeStorageSync(ONBOARDING_DISMISSED_KEY);
   } catch {
     /* 本次隐藏即可 */
   }

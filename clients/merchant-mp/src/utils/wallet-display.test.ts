@@ -1,10 +1,56 @@
 import { describe, expect, it } from 'vitest';
 import {
   canWithdrawMerchantWithdraw,
+  isWithdrawNoArrivalStatus,
   walletLedgerRefText,
   walletLedgerRemark,
-  walletLedgerTitle
+  walletLedgerTitle,
+  withdrawExpectedNetCents,
+  withdrawNetCents
 } from './wallet-display';
+
+describe('withdrawNetCents 到账金额', () => {
+  it('手续费未知不按全额算到账', () => {
+    expect(withdrawNetCents('PAID', 10000, null)).toBeNull();
+    expect(withdrawNetCents('PAID', 10000, undefined)).toBeNull();
+    expect(withdrawNetCents('PAID', null, 10)).toBeNull();
+    expect(withdrawNetCents('PAID', 10000, '')).toBeNull();
+  });
+
+  it('FAILED/REJECTED/CANCELLED 不显到账', () => {
+    for (const s of ['FAILED', 'REJECTED', 'CANCELLED', 'failed']) {
+      expect(isWithdrawNoArrivalStatus(s)).toBe(true);
+      expect(withdrawNetCents(s, 10000, 10)).toBeNull();
+    }
+  });
+
+  it('正常单到账 = 金额 - 手续费（含免收 0）', () => {
+    expect(withdrawNetCents('PAID', 10000, 10)).toBe(9990);
+    expect(withdrawNetCents('PAID', 10000, 0)).toBe(10000);
+    expect(withdrawNetCents('paid', 10000, 10)).toBe(9990);
+  });
+
+  it('在途/未知状态不显已到账，在途只算预计到账', () => {
+    for (const s of ['PENDING_REVIEW', 'APPROVED', 'PAYING']) {
+      expect(withdrawNetCents(s, 10000, 10)).toBeNull();
+      expect(withdrawExpectedNetCents(s, 10000, 10)).toBe(9990);
+    }
+    for (const s of ['SOMETHING_NEW', '', null, undefined]) {
+      expect(withdrawNetCents(s, 10000, 10)).toBeNull();
+      expect(withdrawExpectedNetCents(s, 10000, 10)).toBeNull();
+    }
+    expect(withdrawExpectedNetCents('PAID', 10000, 10)).toBeNull();
+    expect(withdrawExpectedNetCents('FAILED', 10000, 10)).toBeNull();
+  });
+
+  it('手续费大于金额/负数是数据异常，不钳成 ¥0.00', () => {
+    expect(withdrawNetCents('PAID', 100, 200)).toBeNull();
+    expect(withdrawExpectedNetCents('PAYING', 100, 200)).toBeNull();
+    expect(withdrawNetCents('PAID', 10000, -1)).toBeNull();
+    expect(withdrawNetCents('PAID', -10000, 0)).toBeNull();
+    expect(withdrawNetCents('PAID', 100, 100)).toBe(0);
+  });
+});
 
 describe('walletLedgerTitle', () => {
   it('分账入账/冲正不再显示未知', () => {

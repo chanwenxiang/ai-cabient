@@ -112,11 +112,14 @@ public class SiteContractService {
         }
         SiteContract contract = contractRepository.findByDeviceIdForUpdate(id).orElseGet(SiteContract::new);
         boolean created = contract.getContractId() == null;
+        // 脱敏车道：列表 DTO 已后端脱敏，编辑表单回传掩码时保原值（同供应商口径），
+        // 运营改号须填完整新值；空串仍表示清空。
+        String landlordPhone = keepIfMasked(request.landlordPhone(), contract.getLandlordPhone());
         contract.setDeviceId(id);
         contract.setSiteName(request.siteName().trim());
         contract.setAddress(request.address());
         contract.setLandlordName(request.landlordName());
-        contract.setLandlordPhone(request.landlordPhone());
+        contract.setLandlordPhone(landlordPhone);
         contract.setStartDate(request.startDate());
         contract.setEndDate(request.endDate());
         contract.setMonthlyFeeCents(Math.max(0, request.monthlyFeeCents()));
@@ -136,7 +139,7 @@ public class SiteContractService {
                     .eq(SiteContract::getContractId, contract.getContractId())
                     .set(SiteContract::getAddress, request.address())
                     .set(SiteContract::getLandlordName, request.landlordName())
-                    .set(SiteContract::getLandlordPhone, request.landlordPhone())
+                    .set(SiteContract::getLandlordPhone, landlordPhone)
                     .set(SiteContract::getStartDate, request.startDate())
                     .set(SiteContract::getEndDate, request.endDate())
                     .set(SiteContract::getRemark, request.remark()));
@@ -191,7 +194,22 @@ public class SiteContractService {
         }
     }
 
+    /** 入参含掩码星号且存量非空 ⇒ 视为「未修改」保原值；无存量时拒绝掩码落库。 */
+    private static String keepIfMasked(String incoming, String existing) {
+        String trimmed = incoming == null ? null : incoming.trim();
+        if (trimmed != null && trimmed.contains("*")) {
+            if (existing != null && !existing.isBlank()) {
+                return existing;
+            }
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "脱敏值不能直接保存，请填写完整信息");
+        }
+        return incoming;
+    }
+
     private SiteContractDto toDto(SiteContract contract, String deviceName) {
+        // 房东电话后端脱敏：列表/分页/保存回执同口径，只读角色不再拿到明文；
+        // 编辑回传掩码由 keepIfMasked 保原值。
         return new SiteContractDto(
                 contract.getContractId(),
                 contract.getDeviceId(),
@@ -199,7 +217,7 @@ public class SiteContractService {
                 contract.getSiteName(),
                 contract.getAddress(),
                 contract.getLandlordName(),
-                contract.getLandlordPhone(),
+                com.aicabinet.common.util.PhoneMask.mask(contract.getLandlordPhone()),
                 contract.getStartDate(),
                 contract.getEndDate(),
                 contract.getMonthlyFeeCents(),

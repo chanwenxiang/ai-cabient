@@ -29,9 +29,42 @@ public interface UserFeedbackMapper extends BaseTradeMapper<UserFeedback> {
 
     /** page 为 0-based。 */
     default Page<UserFeedback> search(String status, int page, int size) {
+        return search(status, null, null, null, null, false, null, page, size);
+    }
+
+    /**
+     * 运营列表筛选（page 为 0-based）：状态 / 关键词（内容或回复）/ 类型 /
+     * 创建时间区间 [createdFrom, createdToExclusive) / 仅超期未处理。
+     * 超期口径：仍 PENDING 且 sla_due_at 已过（已处理/已撤回不算超期）；
+     * sla_due_at 为空的历史行不命中超期筛选。关键词不搜 contact_info，
+     * 避免运营用联系方式原文反查（列表也只下发脱敏值）。
+     */
+    default Page<UserFeedback> search(String status, String keyword, String feedbackType,
+                                      java.time.Instant createdFrom,
+                                      java.time.Instant createdToExclusive,
+                                      boolean overdueOnly, java.time.Instant now,
+                                      int page, int size) {
         var q = Wrappers.<UserFeedback>lambdaQuery().orderByDesc(UserFeedback::getCreatedAt);
         if (status != null && !status.isBlank()) {
             q.eq(UserFeedback::getStatus, status.trim().toUpperCase());
+        }
+        if (feedbackType != null && !feedbackType.isBlank()) {
+            q.eq(UserFeedback::getFeedbackType, feedbackType.trim().toUpperCase());
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim();
+            q.and(w -> w.like(UserFeedback::getContent, kw).or().like(UserFeedback::getReply, kw));
+        }
+        if (createdFrom != null) {
+            q.ge(UserFeedback::getCreatedAt, createdFrom);
+        }
+        if (createdToExclusive != null) {
+            q.lt(UserFeedback::getCreatedAt, createdToExclusive);
+        }
+        if (overdueOnly) {
+            q.eq(UserFeedback::getStatus, "PENDING")
+                    .isNotNull(UserFeedback::getSlaDueAt)
+                    .lt(UserFeedback::getSlaDueAt, now == null ? java.time.Instant.now() : now);
         }
         return selectPage(new Page<>(page + 1L, size), q);
     }

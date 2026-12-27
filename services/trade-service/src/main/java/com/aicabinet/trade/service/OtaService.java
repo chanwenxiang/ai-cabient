@@ -74,11 +74,10 @@ public class OtaService {
         if (body == null || body.appVersion() == null || body.appVersion().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "版本号不能为空");
         }
-        if (body.downloadUrl() == null || body.downloadUrl().isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "下载地址不能为空");
-        }
-        String checksum = body.checksumSha256() == null ? "" : body.checksumSha256().trim().toLowerCase();
-        if (!checksum.matches("[0-9a-f]{64}")) {
+        String downloadUrl = requireHttpsDownloadUrl(body.downloadUrl());
+        String checksum = body.checksumSha256() == null ? ""
+                : body.checksumSha256().trim().toLowerCase(java.util.Locale.ROOT);
+        if (!isValidChecksumSha256(checksum)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "checksumSha256 必填且须为 64 位十六进制（edge 端强制校验）");
         }
@@ -89,9 +88,9 @@ public class OtaService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "channel 仅支持 stable/beta");
         }
         OtaRelease release = new OtaRelease();
-        release.setAppVersion(body.appVersion());
+        release.setAppVersion(body.appVersion().trim());
         release.setChannel(channel);
-        release.setDownloadUrl(body.downloadUrl());
+        release.setDownloadUrl(downloadUrl);
         release.setObjectStorageUri(body.objectStorageUri());
         release.setChecksumSha256(checksum);
         release.setReleaseNotes(body.releaseNotes());
@@ -142,7 +141,7 @@ public class OtaService {
         releaseRepository.save(release);
         auditService.appendLog(operatorId, "OTA_UNPUBLISH", "OTA_RELEASE", String.valueOf(releaseId),
                 "version=" + release.getAppVersion() + ",channel=" + release.getChannel()
-                        + ",checksum=" + release.getChecksumSha256().substring(0, 12));
+                        + ",checksum=" + checksumPrefix(release.getChecksumSha256()));
         return toDto(release);
     }
 
@@ -161,12 +160,21 @@ public class OtaService {
         if (!otaCdnService.isInGrayRollout(deviceId, latest)) {
             return new OtaCheckResponse(false, null, null, null, false, null);
         }
+        // fail-closed：存量脏数据（发布校验上线前的空/非法校验和）不得下发给设备，
+        // 否则 edge 端无从校验包完整性。运营侧需下架该版本后以合法校验和重新发布。
+        String checksum = latest.getChecksumSha256() == null ? ""
+                : latest.getChecksumSha256().trim().toLowerCase(java.util.Locale.ROOT);
+        if (!isValidChecksumSha256(checksum)) {
+            log.warn("ota check blocked: release {} version {} has invalid checksumSha256",
+                    latest.getReleaseId(), latest.getAppVersion());
+            return new OtaCheckResponse(false, null, null, null, false, null);
+        }
         String signedUrl = otaCdnService.resolveDownloadUrl(latest);
         return new OtaCheckResponse(
                 true,
                 latest.getAppVersion(),
                 signedUrl,
-                latest.getChecksumSha256(),
+                checksum,
                 latest.isMandatory(),
                 latest.getReleaseNotes()
         );
@@ -287,6 +295,41 @@ public class OtaService {
                 ? reportRepository.findAllOrderByUpdatedAtDesc(limit)
                 : reportRepository.findByUpgradeStatusOrderByUpdatedAtDesc(normalizeProgressStatus(status));
         return rows.stream().map(OtaService::toProgressDto).toList();
+    }
+
+    /** SHA-256 校验和：恰好 64 位十六进制（调用方先 trim 并转小写）。 */
+    static boolean isValidChecksumSha256(String checksum) {
+        return checksum != null && checksum.matches("[0-9a-f]{64}");
+    }
+
+    /**
+     * 下载地址 fail-closed：必填、须为带 host 的 https URL，且不得内嵌 userinfo
+     * （账号口令会随地址下发到设备并进入日志）。http 明文包即使有校验和也不放行——
+     * 校验和与包同源下发时，明文通道可同时篡改两者。返回 trim 后的地址。
+     */
+    static String requireHttpsDownloadUrl(String raw) {
+        String url = raw == null ? "" : raw.trim();
+        java.net.URI uri;
+        try {
+            uri = java.net.URI.create(url);
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "下载地址不是合法 URL");
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                || uri.getUserInfo() != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "下载地址必填且须为 https:// 开头的公网地址（不得内嵌账号口令）");
+        }
+        return url;
+    }
+
+    /** 审计 detail 只留校验和前 12 位；存量空/短校验和不得让下架动作 NPE。 */
+    private static String checksumPrefix(String checksum) {
+        if (checksum == null || checksum.isBlank()) {
+            return "(empty)";
+        }
+        String trimmed = checksum.trim();
+        return trimmed.substring(0, Math.min(12, trimmed.length()));
     }
 
     private boolean progressEnabled() {

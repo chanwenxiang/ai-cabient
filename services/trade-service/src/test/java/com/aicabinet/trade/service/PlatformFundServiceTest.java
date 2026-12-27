@@ -419,6 +419,20 @@ class PlatformFundServiceTest {
     }
 
     @Test
+    void sweepAndNegativeAdjust_cannotDriveBalanceNegative() {
+        // 归集是出账、负调整是扣减：超过备付余额必须 400 且不落流水，
+        // 否则台账负余额会让 gatePayout 校验基准失效。
+        when(accountMapper.findById(1L)).thenReturn(Optional.of(wechatAccount(3_000L)));
+
+        assertThatThrownBy(() -> service.sweep(1L, 4_000L, 77L, "归集超额", "REQ-SWEEP-OVER"))
+                .hasMessageContaining("不能为负");
+        assertThatThrownBy(() -> service.adjust(1L, -4_000L, 77L, "差错扣减超额", "REQ-ADJ-OVER"))
+                .hasMessageContaining("不能为负");
+        verify(accountMapper, never()).adjustBalance(anyLong(), anyLong());
+        verify(flowMapper, never()).insert(any(PlatformFundFlow.class));
+    }
+
+    @Test
     void adjust_withoutReason_rejected() {
         assertThatThrownBy(() -> service.adjust(1L, 100L, 77L, " ", "REQ-ADJ"))
                 .hasMessageContaining("原因");

@@ -75,6 +75,9 @@
               <el-tag :type="row.enabled ? 'success' : 'info'" size="small">
                 {{ row.enabled ? '是' : '否' }}
               </el-tag>
+              <div v-if="row.pendingInstanceCount" class="cell-hint">
+                在途 {{ row.pendingInstanceCount }} 单
+              </div>
             </template>
           </el-table-column>
           <el-table-column
@@ -134,7 +137,7 @@
         </el-col>
         <el-col :span="12">
           <el-form-item label="名称" required>
-            <el-input v-model="metaForm.defName" placeholder="审批流名称" />
+            <el-input v-model="metaForm.defName" maxlength="64" placeholder="审批流名称" />
           </el-form-item>
         </el-col>
         <el-col :span="12">
@@ -256,11 +259,17 @@
           <el-input
             v-model="n.nodeName"
             class="flow-node__name"
+            maxlength="64"
             placeholder="节点名称"
             @click.stop
           />
           <div class="flow-node__fields" @click.stop>
-            <el-select v-model="n.assigneeType" placeholder="指派类型" style="width: 100%">
+            <el-select
+              v-model="n.assigneeType"
+              placeholder="指派类型"
+              style="width: 100%"
+              @change="onAssigneeTypeChange(n)"
+            >
               <el-option
                 v-for="opt in assigneeTypeOptions"
                 :key="opt.value"
@@ -274,6 +283,7 @@
               placeholder="选择部门"
               filterable
               style="width: 100%"
+              @change="previewHit(n)"
             >
               <el-option
                 v-for="d in departments"
@@ -285,14 +295,16 @@
             <el-input
               v-else
               v-model="n.assigneeValue"
+              maxlength="64"
               :placeholder="assigneeValuePlaceholder(n.assigneeType)"
+              @change="previewHit(n)"
             />
             <el-select v-model="n.passRule" style="width: 100%">
               <el-option value="ANY" label="通过规则：任一处理人同意" />
               <el-option value="ALL" label="通过规则：全部处理人同意" />
             </el-select>
           </div>
-          <div class="flow-node__footer">{{ assigneeBrief(n) }}</div>
+          <div class="flow-node__footer">{{ n._hitText || assigneeBrief(n) }}</div>
         </div>
 
         <button
@@ -346,7 +358,13 @@ interface ApprovalNode {
   assigneeType: string;
   assigneeValue: string;
   passRule: string;
+  /** 金额分级门槛（分）：只读展示并原样传回，保存不得丢；删节点重建会丢，删除时警告。 */
+  minAmountCents?: number | null;
+  maxAmountCents?: number | null;
+  assigneeHitCount?: number | null;
+  assigneeNames?: string[] | null;
   _key?: string;
+  _hitText?: string;
 }
 
 interface ApprovalDef {
@@ -357,6 +375,7 @@ interface ApprovalDef {
   noSelfApproval?: boolean;
   remark?: string;
   nodes: ApprovalNode[];
+  pendingInstanceCount?: number;
 }
 
 interface DeptRow {
@@ -402,14 +421,38 @@ const metaForm = reactive({
 const assigneeTypeOptions = computed(() => dictOptions('approval_assignee_type'));
 const bizTypeOptions = computed(() => dictOptions('approval_biz_type'));
 
-function rowActions(_row: ApprovalDef): CrudRowAction[] {
+// 资金/系统业务审批只能由业务页面校验单据/金额后自动发起，后台手动预造实例
+// 会绕过业务校验（后端 startManual 同名单 400 拒绝）；此处不给必失败的入口。
+// 名单须与后端 ApprovalWorkflowService.SYSTEM_BIZ_TYPES 同步。
+const MANUAL_START_FORBIDDEN_BIZ_TYPES = new Set([
+  'BALANCE_REFUND',
+  'MERCHANT_WITHDRAW',
+  'LINE_WITHDRAW',
+  'MERCHANT_WALLET_ADJUST',
+  'SETTLEMENT_BILL_ADJUSTMENT',
+  'MERCHANT_ONBOARD',
+  'PURCHASE_ORDER',
+  'INVENTORY_ADJUSTMENT',
+  'INVENTORY_LOSS_ADJUSTMENT',
+  'WAREHOUSE_INBOUND',
+  'WAREHOUSE_STOCKTAKE_DIFF',
+  'CS_MONEY_ACTION',
+  'PULL_OFF',
+  'BATCH_ORDER_REFUND',
+  'MERCHANT_REPLEN_REQUEST'
+]);
+
+function rowActions(row: ApprovalDef): CrudRowAction[] {
   // 批次1单入口：此前「编辑」与「编辑流程图」双入口各存一半字段，流程图保存不带
   // noSelfApproval 易被误读为重置。现只保留一个编辑入口，流程图从编辑弹窗内进入。
-  return [
-    { key: 'edit', label: '编辑', icon: EditPen, type: 'primary' },
-    { key: 'start', label: '发起实例', icon: Share, type: 'primary' },
-    { key: 'delete', label: '删除', icon: Delete, type: 'danger', overflow: true }
+  const actions: CrudRowAction[] = [
+    { key: 'edit', label: '编辑', icon: EditPen, type: 'primary' }
   ];
+  if (!MANUAL_START_FORBIDDEN_BIZ_TYPES.has(row.bizType) && !row.noSelfApproval) {
+    actions.push({ key: 'start', label: '发起实例', icon: Share, type: 'primary' });
+  }
+  actions.push({ key: 'delete', label: '删除', icon: Delete, type: 'danger', overflow: true });
+  return actions;
 }
 
 function onAction({ key, row }: { key: string; row: ApprovalDef }) {
@@ -469,10 +512,22 @@ function deptName(key?: string) {
 
 function assigneeBrief(n: ApprovalNode) {
   const typeLabel = dictLabel('approval_assignee_type', n.assigneeType || '') || n.assigneeType;
+  const names = (n.assigneeNames || []).filter(Boolean);
+  const who = names.length ? `（${names.slice(0, 3).join('、')}${names.length > 3 ? '等' : ''}）` : '';
+  const hit =
+    n.assigneeHitCount == null ? '' : n.assigneeHitCount > 0 ? ` · 命中${n.assigneeHitCount}人` : ' · 命中0人';
   if (n.assigneeType === 'DEPT') {
-    return `${typeLabel} · ${deptName(n.assigneeValue)}`;
+    return `${typeLabel} · ${deptName(n.assigneeValue)}${who}${hit}${thresholdText(n)}`;
   }
-  return `${typeLabel} · ${n.assigneeValue || '未指定'}`;
+  return `${typeLabel} · ${n.assigneeValue || '未指定'}${who}${hit}${thresholdText(n)}`;
+}
+
+/** 金额门槛文案（分→元展示，口径不变）：如「 · 金额≥¥500.01走本节点」。 */
+function thresholdText(n: ApprovalNode) {
+  const parts: string[] = [];
+  if (n.minAmountCents != null) parts.push(`金额≥¥${(n.minAmountCents / 100).toFixed(2)}`);
+  if (n.maxAmountCents != null) parts.push(`金额≤¥${(n.maxAmountCents / 100).toFixed(2)}`);
+  return parts.length ? ` · ${parts.join('且')}走本节点` : '';
 }
 
 function assigneeValuePlaceholder(type: string) {
@@ -485,6 +540,56 @@ function assigneeValuePlaceholder(type: string) {
       return '用户编号，如 100000001';
     default:
       return '指派值';
+  }
+}
+
+/** 切换指派类型清旧值：部门键留作权限码/角色键必然命中 0 人。 */
+function onAssigneeTypeChange(n: ApprovalNode) {
+  n.assigneeValue = n.assigneeType === 'DEPT' ? departments.value[0]?.deptKey || '' : '';
+  n.assigneeHitCount = null;
+  n.assigneeNames = null;
+  n._hitText = '';
+  if (n.assigneeValue) void previewHit(n);
+}
+
+/** 指派命中预览：改完即查人数/姓名；命中 0 人保存会被后端拦截，先在这里显形。 */
+async function previewHit(n: ApprovalNode) {
+  const value = String(n.assigneeValue || '').trim();
+  if (!value) {
+    n._hitText = '未指定处理人，命中 0 人';
+    return;
+  }
+  try {
+    const r = await api.request<{ hitCount: number; assigneeNames?: string[] }>(
+      AdminEndpoints.approvalsPreviewAssignees,
+      'POST',
+      { assigneeType: n.assigneeType, assigneeValue: value }
+    );
+    n.assigneeHitCount = r.hitCount;
+    n.assigneeNames = r.assigneeNames || [];
+    n._hitText =
+      r.hitCount > 0
+        ? `${assigneeBrief(n)}`
+        : `命中 0 人：${value} 无有效审批人，保存将被拦截，请改指派或先配置部门/角色/权限`;
+  } catch {
+    n._hitText = '';
+  }
+}
+
+/** 在途单警告：定义无版本冻结，在途实例按新节点推进；停用后新单不走本流。 */
+async function confirmInFlight(action: string): Promise<boolean> {
+  const pending = editingRow.value?.pendingInstanceCount || 0;
+  if (!pending) return true;
+  try {
+    await ElMessageBox.confirm(
+      `本审批流有 ${pending} 单在途。${action}后在途单按新配置继续推进（无版本冻结），` +
+        '停用则新提交不再走本流。确认继续？',
+      '在途单影响',
+      { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消' }
+    );
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -570,11 +675,15 @@ const hitPreview = computed(() => {
   return (
     `命中：${biz}的审批单走本流；${metaForm.enabled ? '已启用' : '已停用（新单不走本流）'}；` +
     `禁止提交人自审${metaForm.noSelfApproval ? '开（无有效审批人时拒绝提交）' : '关'}；` +
+    (editingRow.value?.pendingInstanceCount
+      ? `在途 ${editingRow.value.pendingInstanceCount} 单，改配置后按新配置推进；`
+      : '') +
     `节点：${nodes || '保存后在流程图里配置'}`
   );
 });
 
 function openFlowEdit(row: ApprovalDef) {
+  if (!editingRow.value || editingRow.value.defId !== row.defId) editingRow.value = row;
   editForm.defId = row.defId;
   editForm.bizType = row.bizType;
   editForm.defName = row.defName;
@@ -592,10 +701,11 @@ async function saveMeta() {
     ElMessage.warning('请填写名称');
     return;
   }
-  if (creating.value && !metaForm.bizType.trim()) {
-    ElMessage.warning('请填写业务类型');
+  if (creating.value && !/^[A-Za-z0-9_]{1,32}$/.test(metaForm.bizType.trim())) {
+    ElMessage.warning('业务类型须为 1-32 位字母/数字/下划线');
     return;
   }
+  if (!creating.value && !(await confirmInFlight(metaForm.enabled ? '保存' : '停用'))) return;
   metaSaving.value = true;
   try {
     if (creating.value) {
@@ -612,7 +722,7 @@ async function saveMeta() {
         defName: metaForm.defName.trim(),
         enabled: metaForm.enabled,
         noSelfApproval: metaForm.noSelfApproval,
-        remark: metaForm.remark.trim() ?? null
+        remark: metaForm.remark.trim()
       });
       ElMessage.success('已保存');
     }
@@ -628,7 +738,8 @@ async function saveMeta() {
 async function onDelete(row: ApprovalDef) {
   try {
     await ElMessageBox.confirm(
-      `确认删除审批流「${row.defName}」？已有审批实例时将无法删除。`,
+      `确认删除审批流「${row.defName}」？已有审批实例（含历史）时无法删除，只能停用；` +
+        (row.pendingInstanceCount ? `当前在途 ${row.pendingInstanceCount} 单。` : ''),
       '删除',
       { type: 'warning' }
     );
@@ -645,11 +756,13 @@ async function onDelete(row: ApprovalDef) {
 }
 
 function blankNode(seq: number): ApprovalNode {
+  // 无部门时不臆造 'HQ'（可能不存在/无人，保存才被拦）；默认权限指派与后端新建默认一致。
+  const dept = departments.value[0]?.deptKey;
   return {
     seq,
     nodeName: `节点${seq}`,
-    assigneeType: 'DEPT',
-    assigneeValue: departments.value[0]?.deptKey || 'HQ',
+    assigneeType: dept ? 'DEPT' : 'PERM',
+    assigneeValue: dept || 'ops:approval:list',
     passRule: 'ANY',
     _key: nextKey()
   };
@@ -661,10 +774,29 @@ function insertNode(at: number) {
   activeIdx.value = at;
 }
 
-function removeNode(idx: number) {
+async function confirmRemoveThresholdNode(node: ApprovalNode): Promise<boolean> {
+  try {
+    await ElMessageBox.confirm(
+      '节点「' + node.nodeName + '」带金额门槛' + thresholdText(node) +
+        '，删除后新建节点不带门槛，金额分级将改变。确认删除？',
+      '删除带门槛节点',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function removeNode(idx: number) {
   if (editForm.nodes.length <= 1) {
     ElMessage.warning('至少保留一个审批节点');
     return;
+  }
+  const node = editForm.nodes[idx];
+  if (node.minAmountCents != null || node.maxAmountCents != null) {
+    const ok = await confirmRemoveThresholdNode(node);
+    if (!ok) return;
   }
   editForm.nodes.splice(idx, 1);
   reseq();
@@ -683,6 +815,10 @@ function moveNode(idx: number, delta: number) {
 }
 
 async function save() {
+  if (!editForm.defName.trim()) {
+    ElMessage.warning('请填写名称');
+    return;
+  }
   if (!editForm.nodes.length) {
     ElMessage.warning('至少保留一个审批节点');
     return;
@@ -693,6 +829,11 @@ async function save() {
       return;
     }
   }
+  if (editForm.nodes.some(function (n) { return n.assigneeHitCount === 0; })) {
+    ElMessage.warning('有节点命中 0 人，请改指派后再保存');
+    return;
+  }
+  if (!(await confirmInFlight('保存流程图'))) return;
   saving.value = true;
   try {
     reseq();
@@ -708,7 +849,9 @@ async function save() {
         nodeName: n.nodeName.trim(),
         assigneeType: n.assigneeType,
         assigneeValue: String(n.assigneeValue).trim(),
-        passRule: n.passRule || 'ANY'
+        passRule: n.passRule || 'ANY',
+        minAmountCents: n.minAmountCents ?? null,
+        maxAmountCents: n.maxAmountCents ?? null
       }))
     });
     ElMessage.success('流程图已保存');

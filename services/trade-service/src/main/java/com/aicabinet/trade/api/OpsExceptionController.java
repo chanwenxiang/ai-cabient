@@ -45,12 +45,14 @@ public class OpsExceptionController {
     @GetMapping public ApiResponse<PageResult<DisplayEnrichedDtos.ExceptionEnriched>> list(HttpServletRequest request,
             @RequestParam(required=false) String status,
             @RequestParam(required=false) String severity,
+            @RequestParam(required=false) String type,
             @RequestParam(required=false) String overdue,
+            @RequestParam(required=false) String unresolved,
             @RequestParam(required=false) Boolean archived,
             @RequestParam(defaultValue="0") int page,
             @RequestParam(defaultValue="20") int size) {
         return ApiResponse.ok(display().enrichExceptions(service.list(operator(request), status, severity,
-                parseFlag(overdue), archived, page, size)));
+                type, parseFlag(overdue), parseFlag(unresolved), archived, page, size)));
     }
     /** 转派接收人候选：与转派动作同权限（ops:exception:handle），避免运营角色被 /rbac/operators 403 拦死。 */
     @RequiresPermissions("ops:exception:handle")

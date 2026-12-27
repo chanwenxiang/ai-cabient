@@ -75,6 +75,9 @@ public class MarketingRoiService {
         List<PlacementEffectRowDto> out = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             long exposure = asLong(r.get("exposure_count"));
+            // 人均分子必须与分母同为已归因：原用含未归因的 exposure_count 除以
+            // 已归因人数，人均被未归因量抬高，与「只按已归因行算」注释相反。
+            long attributedExposure = asLong(r.get("attributed_exposure_count"));
             long users = asLong(r.get("exposure_users"));
             out.add(new PlacementEffectRowDto(
                     String.valueOf(r.get("position")),
@@ -84,8 +87,8 @@ public class MarketingRoiService {
                     exposure,
                     users,
                     asLong(r.get("click_count")),
-                    users > 0 ? (double) exposure / users : 0.0,
-                    peaks.getOrDefault(peakKey(r), 0L),
+                    users > 0 ? (double) attributedExposure / users : null,
+                    peaks.get(peakKey(r)),
                     asLong(r.get("unattributed_count"))));
         }
         out.sort((a, b) -> Long.compare(b.exposureCount(), a.exposureCount()));
@@ -144,7 +147,8 @@ public class MarketingRoiService {
      *
      * <p>口径未变（逐项对齐旧实现）：领取数/核销数按「活动下全部券定义求和」；营收与券面额
      * 按窗口内 {@code created_at >= since}、**不筛订单状态**（含退款单的毛额，旧口径如此）；
-     * 核销率 = 已使用 / 已领取（领取 0 时为 0）。无券活动依旧入表（OBS-006）。
+     * 核销率 = 已使用 / 已领取（领取 0 时为 null 未统计）。无券活动依旧入表（OBS-006）。
+     * 注意同行窗口混排：领取/核销/预算为累计，订单/营收/优惠为窗口内——前端列名已标注。
      *
      * <p>🔴 T-01（2026-12-23 审查）：{@code usedCents}（「预算已用」）来自活动占用预算。
      * 优惠券**部分退款期间预算仍按核销时全额占用**（{@code CouponService.settleAfterPartialRefund}
@@ -207,7 +211,8 @@ public class MarketingRoiService {
                 used += agg[1];
             }
             long[] orderAggOfActivity = orderAgg.getOrDefault(activity.getActivityId(), new long[]{0, 0, 0});
-            double redeemRate = claimed > 0 ? (double) used / claimed : 0.0;
+            // 领取 0 时核销率不存在 ⇒ null 未统计，禁止假 0.0%
+            Double redeemRate = claimed > 0 ? (double) used / claimed : null;
             out.add(new MarketingRoiRowDto(
                     activity.getActivityId(),
                     activity.getActivityName(),

@@ -102,10 +102,10 @@
       <button
         type="button"
         class="kpi-tile"
-        :aria-label="kpiReady ? `涉及柜机 ${deviceCount}` : `涉及柜机 ${UI_COPY.loading}`"
+        :aria-label="kpiReady ? `涉及柜机 ${reportCountText(deviceCount)}` : `涉及柜机 ${UI_COPY.loading}`"
       >
         <div class="kpi-label">涉及柜机</div>
-        <div class="kpi-value">{{ kpiReady ? deviceCount : kpiFallback }}</div>
+        <div class="kpi-value">{{ kpiReady ? reportCountText(deviceCount) : kpiFallback }}</div>
         <div v-if="!kpiReady" class="kpi-hint">
           {{ crud.loadFailed ? '加载失败' : UI_COPY.loading }}
         </div>
@@ -164,7 +164,7 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ row.quantity }}</template>
+            <template #default="{ row }">{{ row.quantity ?? '未统计' }}</template>
           </el-table-column>
           <el-table-column
             label="容量"
@@ -173,7 +173,7 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ row.capacity }}</template>
+            <template #default="{ row }">{{ row.capacity ?? '未统计' }}</template>
           </el-table-column>
           <el-table-column
             label="阈值"
@@ -185,15 +185,13 @@
             <template #default="{ row }">{{ row.lowThreshold ?? '无' }}</template>
           </el-table-column>
           <el-table-column
-            label="缺货率"
+            label="缺货率（/容量）"
             width="88"
             align="center"
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }"
-              >{{ Number(row.stockoutRatePct || 0).toFixed(1) }}%</template
-            >
+            <template #default="{ row }">{{ stockoutRateText(row) }}</template>
           </el-table-column>
           <el-table-column
             label="断货天"
@@ -229,6 +227,7 @@ import { useNavAccess } from '@/composables/useNavAccess';
 import { useAuthStore } from '@/stores/auth';
 import { csvFileName } from '@/utils/csv';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { finiteOrNull, reportCountText } from '@/utils/report-metrics';
 
 interface StockHealthRow {
   dimension: string;
@@ -272,10 +271,10 @@ const deviceId = ref('');
 const merchantId = ref('');
 const routeCode = ref('');
 const lifecycleStatus = ref('DEPLOYED');
-const stockoutCount = ref(0);
-const lowCount = ref(0);
-const nearExpiryCount = ref(0);
-const deviceCount = ref(0);
+const stockoutCount = ref<number | null>(null);
+const lowCount = ref<number | null>(null);
+const nearExpiryCount = ref<number | null>(null);
+const deviceCount = ref<number | null>(null);
 const planDeviceIds = ref<string[]>([]);
 const { deviceOptions, loadDeviceOptions } = useDeviceOptions();
 
@@ -306,10 +305,11 @@ const crud = useCrudTable<StockHealthRow>({
       // 列表仍交给 useCrudTable 的 isCurrent 丢过期；旁路 ref 不写旧值
       return { items: data.items || [], total: Number(data.total) || 0 };
     }
-    stockoutCount.value = Number(data.stockoutCount) || 0;
-    lowCount.value = Number(data.lowCount) || 0;
-    nearExpiryCount.value = Number(data.nearExpiryCount) || 0;
-    deviceCount.value = Number(data.deviceCount) || 0;
+    // 旁路计数字段缺失 ⇒ 未统计，不假 0
+    stockoutCount.value = finiteOrNull(data.stockoutCount);
+    lowCount.value = finiteOrNull(data.lowCount);
+    nearExpiryCount.value = finiteOrNull(data.nearExpiryCount);
+    deviceCount.value = finiteOrNull(data.deviceCount);
     planDeviceIds.value = data.planDeviceIds || [];
     return { items: data.items || [], total: Number(data.total) || 0 };
   }
@@ -328,7 +328,7 @@ const { onExport: exportSelectedCsv } = useListCsv({
     '库存',
     '容量',
     '阈值',
-    '缺货率%',
+    '缺货率%（分母=容量）',
     '断货天',
     '到期日'
   ],
@@ -346,7 +346,7 @@ const { onExport: exportSelectedCsv } = useListCsv({
         r.quantity ?? '',
         r.capacity ?? '',
         r.lowThreshold ?? '',
-        Number(r.stockoutRatePct || 0).toFixed(1),
+        stockoutRateCsv(r),
         r.daysOutOfStock ?? '',
         r.expiryDate || ''
       ])
@@ -499,10 +499,22 @@ const kpiReady = computed(() => crud.hydrated && !crud.loadFailed);
 const kpiFallback = computed(() => (crud.loadFailed ? '加载失败' : '…'));
 
 function countBy(dim: string) {
-  if (dim === 'STOCKOUT') return stockoutCount.value;
-  if (dim === 'LOW') return lowCount.value;
-  if (dim === 'NEAR_EXPIRY') return nearExpiryCount.value;
-  return 0;
+  if (dim === 'STOCKOUT') return reportCountText(stockoutCount.value);
+  if (dim === 'LOW') return reportCountText(lowCount.value);
+  if (dim === 'NEAR_EXPIRY') return reportCountText(nearExpiryCount.value);
+  return '未统计';
+}
+
+/** 缺货率：后端未下发或容量为 0/缺失（分母不存在）⇒ 未统计，不显假 0.0%。 */
+function stockoutRateText(row: StockHealthRow) {
+  const rate = finiteOrNull(row.stockoutRatePct);
+  const capacity = finiteOrNull(row.capacity);
+  if (rate == null || capacity == null || capacity <= 0) return '未统计';
+  return `${rate.toFixed(1)}%`;
+}
+function stockoutRateCsv(row: StockHealthRow) {
+  const t = stockoutRateText(row);
+  return t === '未统计' ? '' : t.replace('%', '');
 }
 
 function dimLabel(dim?: string) {

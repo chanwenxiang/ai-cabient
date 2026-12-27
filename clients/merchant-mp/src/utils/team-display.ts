@@ -48,7 +48,21 @@ export function merchantRoleLabelFromPerms(
 }
 
 export function teamStatusLabel(status?: string | null): string {
-  return status === 'INACTIVE' ? '已停用' : '启用中';
+  if (status === 'INACTIVE') return '已停用';
+  if (status === 'ACTIVE') return '启用中';
+  return '状态未知';
+}
+
+/**
+ * 手机号脱敏展示：11 位手机号显 138****8001；其它长号码只留首尾，短号整段打码。
+ * 团队列表/管理弹层不铺明文手机号（旁人瞥屏/截图即泄露）。空值返回 ''。
+ */
+export function maskTeamPhone(phoneNumber?: string | null): string {
+  const phone = (phoneNumber || '').trim();
+  if (!phone) return '';
+  if (/^1\d{10}$/.test(phone)) return `${phone.slice(0, 3)}****${phone.slice(7)}`;
+  if (phone.length > 6) return `${phone.slice(0, 2)}****${phone.slice(-2)}`;
+  return '***';
 }
 
 export function teamMemberTitle(
@@ -58,7 +72,7 @@ export function teamMemberTitle(
 ): string {
   const name = (displayName || '').trim();
   if (name) return name;
-  const phone = (phoneNumber || '').trim();
+  const phone = maskTeamPhone(phoneNumber);
   if (phone) return phone;
   return userId != null ? `用户 ${userId}` : '成员';
 }

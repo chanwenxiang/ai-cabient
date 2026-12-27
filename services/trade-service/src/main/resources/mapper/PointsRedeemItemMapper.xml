@@ -3,6 +3,12 @@
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.aicabinet.trade.mapper.PointsRedeemItemMapper">
 
+  <select id="findByIdForUpdateRaw" resultType="com.aicabinet.trade.domain.PointsRedeemItem">
+    <![CDATA[
+    SELECT i.* FROM points_redeem_item i WHERE i.item_id = #{itemId} FOR UPDATE
+    ]]>
+  </select>
+
   <update id="tryClaimStock">
     <![CDATA[
     UPDATE points_redeem_item

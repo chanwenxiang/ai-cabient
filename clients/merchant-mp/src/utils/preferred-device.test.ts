@@ -6,12 +6,13 @@ import {
 } from './preferred-device';
 
 /** 与源码约定的存储键；写成字面量，防止改名后旧数据静默失效却没人发现 */
-const STORAGE_KEY = 'merchant_preferred_device_id';
+const STORAGE_KEY = 'merchant_preferred_device_id:42';
 
 const storage = new Map<string, unknown>();
 
 beforeEach(() => {
   storage.clear();
+  storage.set('merchant_user_id', '42');
   vi.stubGlobal('uni', {
     getStorageSync: (key: string) => (storage.has(key) ? storage.get(key) : ''),
     setStorageSync: (key: string, value: unknown) => {
@@ -64,5 +65,22 @@ describe('preferred-device', () => {
     clearPreferredDeviceId();
     expect(getPreferredDeviceId()).toBe('');
     expect(storage.has(STORAGE_KEY)).toBe(false);
+  });
+
+  it('换账号读不到上一账号常驻柜，旧无账号键作废', () => {
+    setPreferredDeviceId('DEV-9');
+    storage.set('merchant_user_id', '43');
+    expect(getPreferredDeviceId()).toBe('');
+    storage.set('merchant_preferred_device_id', 'DEV-LEGACY');
+    expect(getPreferredDeviceId()).toBe('');
+    expect(storage.has('merchant_preferred_device_id')).toBe(false);
+    storage.set('merchant_user_id', '42');
+    expect(getPreferredDeviceId()).toBe('DEV-9');
+  });
+
+  it('未登录不读不写', () => {
+    storage.delete('merchant_user_id');
+    setPreferredDeviceId('DEV-X');
+    expect(getPreferredDeviceId()).toBe('');
   });
 });

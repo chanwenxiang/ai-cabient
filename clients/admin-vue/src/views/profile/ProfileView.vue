@@ -22,8 +22,8 @@
       </el-avatar>
       <div class="name-cell">
         <strong class="display-name">{{ profileReady ? auth.displayName : '…' }}</strong>
-        <small>{{ profileReady ? auth.phone || '无' : '…' }}</small>
-        <small v-if="profileReady && auth.email">{{ auth.email }}</small>
+        <small>{{ profileReady ? maskPhoneDisplay(auth.phone) || '无' : '…' }}</small>
+        <small v-if="profileReady && auth.email">{{ maskEmailDisplay(auth.email) }}</small>
         <small class="cell-id">ID {{ profileReady ? auth.userId || '无' : '…' }}</small>
       </div>
     </div>
@@ -33,10 +33,10 @@
         profileReady ? auth.displayName : '…'
       }}</el-descriptions-item>
       <el-descriptions-item label="手机号">{{
-        profileReady ? auth.phone || '无' : '…'
+        profileReady ? maskPhoneDisplay(auth.phone) || '无' : '…'
       }}</el-descriptions-item>
       <el-descriptions-item label="邮箱">{{
-        profileReady ? auth.email || '未设置' : '…'
+        profileReady ? maskEmailDisplay(auth.email) || '未设置' : '…'
       }}</el-descriptions-item>
       <el-descriptions-item label="角色">{{
         profileReady ? auth.roleText : '…'
@@ -55,25 +55,44 @@
     <div class="twofa-card">
       <div class="perm-head">
         <h4>双因子认证（TOTP）</h4>
-        <el-tag size="small" :type="twoFactorEnabled ? 'success' : 'info'" effect="plain">
-          {{ twoFactorEnabled ? '已启用' : '未启用' }}
+        <el-tag
+          size="small"
+          :type="!twoFactorStatusKnown ? 'warning' : twoFactorEnabled ? 'success' : 'info'"
+          effect="plain"
+        >
+          {{ !twoFactorStatusKnown ? '状态未知' : twoFactorEnabled ? '已启用' : '未启用' }}
         </el-tag>
       </div>
       <p class="meta">登录时除密码外需输入身份验证器动态码，建议所有运营账号启用</p>
 
-      <template v-if="!twoFactorEnabled">
-        <el-button
-          v-if="!enrollData"
-          type="primary"
-          plain
-          :loading="twoFactorLoading"
-          @click="enroll"
-          >绑定身份验证器</el-button
-        >
+      <!-- 状态没拉到时不得按「未启用」展示绑定入口：已启用账号会误点绑定且看不到关闭入口 -->
+      <div v-if="!twoFactorStatusKnown" class="enroll-row">
+        <span class="meta">双因子状态加载失败，请重试</span>
+        <el-button plain :loading="twoFactorLoading" @click="loadTwoFactorStatus">重试</el-button>
+      </div>
+      <template v-else-if="!twoFactorEnabled">
+        <template v-if="!enrollData">
+          <!-- 绑定会下发 TOTP 密钥并作废旧后备码，须先验当前密码（与确认/关闭同口径） -->
+          <el-input
+            v-model="enrollPassword"
+            type="password"
+            show-password
+            placeholder="当前登录密码（二次确认）"
+            class="code-input step-up-input"
+            @keyup.enter="enroll"
+          />
+          <el-button
+            type="primary"
+            plain
+            :loading="twoFactorLoading"
+            @click="enroll"
+            >绑定身份验证器</el-button
+          >
+        </template>
         <div v-else class="enroll-box">
           <p class="meta">
             1. 打开身份验证器 App（Google Authenticator / Microsoft Authenticator
-            等），扫码或手动输入密钥：
+            等），选择手动输入密钥（本页不提供二维码）：
           </p>
           <el-input :model-value="enrollData.secret" readonly class="secret-input">
             <template #append>
@@ -104,10 +123,13 @@
             @keyup.enter="confirm"
           />
           <p class="meta warn">
-            请立即保存以下 8 个后备码（仅显示一次），丢失后只能联系管理员重置：
+            请在确认绑定前保存以下 8 个后备码（确认后不再显示；重新绑定会作废旧后备码），每个只能用一次：
           </p>
           <div class="recovery-codes">
             <el-tag v-for="c in enrollData.recoveryCodes" :key="c" size="small">{{ c }}</el-tag>
+            <el-button size="small" plain @click="copyText(enrollData.recoveryCodes.join('\n'))"
+              >复制全部后备码</el-button
+            >
           </div>
         </div>
       </template>
@@ -124,9 +146,10 @@
           >关闭双因子认证</el-button
         >
       </div>
-      <!-- §04#13：关闭 2FA 是攻击者最想要的一步，同样要验当前密码 -->
+      <!-- §04#13：关闭 2FA 是攻击者最想要的一步，同样要验当前密码。
+           此处曾误写 !twoFactorEnabled：已启用时密码框不渲染，disable() 永远报未输密码、关不掉 -->
       <el-input
-        v-if="!twoFactorEnabled"
+        v-if="twoFactorStatusKnown && twoFactorEnabled"
         v-model="disablePassword"
         type="password"
         show-password
@@ -220,7 +243,7 @@
             type="password"
             show-password
             autocomplete="new-password"
-            placeholder="6-64 位"
+            placeholder="6-64 位，须同时含字母和数字"
           />
         </el-form-item>
         <el-form-item label="确认新密码">
@@ -252,6 +275,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
 import type { TwoFactorEnroll, TwoFactorStatus } from '@aicabinet/shared-types';
 import { validateImageFile } from '@/utils/upload-validate';
+import { maskEmailDisplay, maskPhoneDisplay } from '@/utils/phone-mask';
 
 const auth = useAuthStore();
 const settings = useSettingsStore();
@@ -290,11 +314,14 @@ const pwdVisible = ref(false);
 const pwdSaving = ref(false);
 const pwdForm = ref({ oldPassword: '', newPassword: '', confirmPassword: '' });
 const twoFactorEnabled = ref(false);
+/** 状态接口成功返回前为 false：未知不得伪装成「未启用」 */
+const twoFactorStatusKnown = ref(false);
 const twoFactorLoading = ref(false);
 const enrollData = ref<TwoFactorEnroll | null>(null);
 const confirmCode = ref('');
 const disableCode = ref('');
-// §04#13：2FA 启用/关闭的当前密码 step-up
+// §04#13：2FA 绑定/启用/关闭的当前密码 step-up
+const enrollPassword = ref('');
 const confirmPassword = ref('');
 const disablePassword = ref('');
 
@@ -308,21 +335,34 @@ onUnmounted(() => {
 });
 
 async function loadTwoFactorStatus() {
+  twoFactorLoading.value = true;
   try {
     const s = await api.request<TwoFactorStatus>(AdminEndpoints.rbacMeTwoFactorStatus, 'GET');
     twoFactorEnabled.value = !!s?.enabled;
+    twoFactorStatusKnown.value = true;
   } catch {
-    // 软失败：保持默认未启用展示
+    // 失败保持「状态未知」，不伪装成未启用（已启用账号会失去关闭入口）
+    twoFactorStatusKnown.value = false;
+  } finally {
+    twoFactorLoading.value = false;
   }
 }
 
 async function enroll() {
+  const password = enrollPassword.value;
+  if (!password) {
+    ElMessage.error('请输入当前登录密码（二次确认）');
+    return;
+  }
   twoFactorLoading.value = true;
   try {
+    // POST + 密码 step-up：绑定会下发密钥并作废旧后备码，不再用无副作用语义的 GET
     enrollData.value = await api.request<TwoFactorEnroll>(
       AdminEndpoints.rbacMeTwoFactorEnroll,
-      'GET'
+      'POST',
+      { password }
     );
+    enrollPassword.value = '';
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '绑定失败');
   } finally {
@@ -331,7 +371,7 @@ async function enroll() {
 }
 
 async function confirm() {
-  const code = confirmCode.value.trim();
+  const code = confirmCode.value.replace(/\s/g, '');
   const password = confirmPassword.value;
   if (!password) {
     ElMessage.error('请输入当前登录密码（二次确认）');
@@ -345,10 +385,12 @@ async function confirm() {
   try {
     await api.request(AdminEndpoints.rbacMeTwoFactorConfirm, 'POST', { code, password });
     twoFactorEnabled.value = true;
+    twoFactorStatusKnown.value = true;
     enrollData.value = null;
     confirmCode.value = '';
     confirmPassword.value = '';
-    ElMessage.success('双因子认证已启用');
+    // 刚用过的动态码已被一次性消费，下次登录请等 App 刷新出新码
+    ElMessage.success('双因子认证已启用，下次登录请使用 App 刷新的新动态码');
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '启用失败');
   } finally {
@@ -357,7 +399,7 @@ async function confirm() {
 }
 
 async function disable() {
-  const code = disableCode.value.trim();
+  const code = disableCode.value.replace(/\s/g, '');
   const password = disablePassword.value;
   if (!password) {
     ElMessage.error('请输入当前登录密码（二次确认）');
@@ -371,6 +413,8 @@ async function disable() {
   try {
     await api.request(AdminEndpoints.rbacMeTwoFactorDisable, 'POST', { code, password });
     twoFactorEnabled.value = false;
+    twoFactorStatusKnown.value = true;
+    enrollData.value = null;
     disableCode.value = '';
     disablePassword.value = '';
     ElMessage.success('已关闭双因子认证');
@@ -521,8 +565,8 @@ async function submitPassword() {
     ElMessage.warning('请输入原密码');
     return;
   }
-  if (!f.newPassword || f.newPassword.length < 6 || f.newPassword.length > 64) {
-    ElMessage.warning('新密码长度需为 6-64 位');
+  if (!/^(?=.*[A-Za-z])(?=.*\d).{6,64}$/.test(f.newPassword || '')) {
+    ElMessage.warning('新密码须6-64位且同时包含字母和数字');
     return;
   }
   if (f.newPassword !== f.confirmPassword) {
@@ -546,6 +590,8 @@ async function submitPassword() {
 
 async function reload() {
   loading.value = true;
+  // 2FA 状态与资料同刷：keep-alive 回到本页/别处改过绑定时不展示 stale 状态
+  void loadTwoFactorStatus();
   try {
     await auth.loadProfile();
   } catch (e) {

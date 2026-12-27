@@ -129,6 +129,37 @@ class SiteContractServiceTest {
         verify(contractRepository).insert(any(SiteContract.class));
         verify(auditService).appendLog(eq(OPERATOR_ID), any(), any(), any(), any());
     }
+    @Test
+    void listPage_landlordPhoneMasked() {
+        SiteContract c = contract("CAB-001");
+        c.setLandlordPhone("13900000001");
+        when(contractRepository.searchPage(0, 10)).thenReturn(pageOf(c));
+        when(deviceRepository.findByDeviceIdIn(any())).thenReturn(java.util.List.of());
+
+        var result = service.listPage(OPERATOR_ID, 0, 10);
+
+        assertEquals("139****0001", result.items().get(0).landlordPhone());
+    }
+
+    @Test
+    void upsert_maskedLandlordPhoneEcho_keepsExisting() {
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("CAB-001");
+        device.setDeviceName("门店一号柜");
+        when(deviceRepository.findById("CAB-001")).thenReturn(Optional.of(device));
+        SiteContract existing = contract("CAB-001");
+        existing.setContractId(7L);
+        existing.setLandlordPhone("13900000001");
+        when(contractRepository.findByDeviceIdForUpdate("CAB-001")).thenReturn(Optional.of(existing));
+
+        SiteContractDto dto = service.upsert(OPERATOR_ID, "CAB-001",
+                new UpsertSiteContractRequest("科技园 A 座", "深圳", "张先生", "139****0001",
+                        LocalDate.now(), LocalDate.now().plusDays(60), 50000, null));
+
+        assertEquals("13900000001", existing.getLandlordPhone(), "掩码回传不得覆盖原号码");
+        assertEquals("139****0001", dto.landlordPhone());
+    }
+
     /**
      * MA-224：运营清空起租/到期时，updateById 会跳过 null 列 ⇒ DB 留旧日期而 status 已按
      * null 重算 ACTIVE（页面与状态分叉，MA-273 的出账判据也跟着错）。必须显式 set(col,null)。

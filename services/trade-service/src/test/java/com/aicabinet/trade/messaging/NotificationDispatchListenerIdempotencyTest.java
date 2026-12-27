@@ -235,4 +235,25 @@ class NotificationDispatchListenerIdempotencyTest {
                 eq(RScript.ReturnType.INTEGER), anyList(), any(Object[].class));
         assertTrue(lua.getAllValues().get(0).contains("|PROCESSING"));
     }
+
+    @Test
+    void onMessage_sameBizDifferentBody_usesSameSemanticDedupeKey() {
+        // 消息重复修复（lane D）：去重键是语义幂等键而非整包哈希——同一订单同一模板
+        // 正文渲染不同（金额/文案变化）仍是同一逻辑消息，第二次 claim=DONE 跳过不重发。
+        scriptReturns(1L, 1L, 0L);
+        String reRendered = "{\"templateCode\":\"order_paid\",\"userId\":100,"
+                + "\"title\":\"订单支付成功\",\"body\":\"已支付 12.00 元（重渲染）\","
+                + "\"bizType\":\"ORDER\",\"bizId\":\"O1\"}";
+
+        listener.onMessage(PAYLOAD);
+        listener.onMessage(reRendered);
+
+        verify(dispatcher, times(1)).dispatch(any(NotificationDispatchMessage.class));
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<java.util.List> keys = ArgumentCaptor.forClass(java.util.List.class);
+        verify(script, times(3)).eval(eq(RScript.Mode.READ_WRITE), anyString(),
+                eq(RScript.ReturnType.INTEGER), keys.capture(), any(Object[].class));
+        assertTrue(keys.getAllValues().get(0).equals(keys.getAllValues().get(2)),
+                "两次 claim 必须用同一语义去重键: " + keys.getAllValues());
+    }
 }

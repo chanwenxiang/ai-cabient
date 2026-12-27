@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -48,6 +49,7 @@ class AdCampaignServiceTest {
     @Mock private AdminAuditService auditService;
     @Mock private AdPlayEventMapper playEventRepository;
     @Mock private DistributedLockService distributedLockService;
+    @Mock private MerchantScopeService merchantScopeService;
 
     private AdCampaignService service;
 
@@ -57,11 +59,12 @@ class AdCampaignServiceTest {
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyLong(),
                 org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
+        // 存量用例按全局域运营跑；非全局域用例显式 stub isGlobalScope=false + 设备子集闸
+        org.mockito.Mockito.lenient().when(merchantScopeService.isGlobalScope(
+                org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
         service = new AdCampaignService(campaignRepository, itemRepository, deviceRepository,
                 assetRepository, auditService, playEventRepository, distributedLockService,
-                new AdPlayEventDeduplicator(),
-                // N-01 邻接：投放设备清单范围闸（void 方法，默认放行 = 范围内）
-                org.mockito.Mockito.mock(MerchantScopeService.class));
+                new AdPlayEventDeduplicator(), merchantScopeService);
     }
 
     private static AdCampaign campaign(Long id, String status, String scope) {
@@ -441,6 +444,157 @@ class AdCampaignServiceTest {
         service.recordPlacementEvent(7L, "POPUP_BEFORE_OPEN", 55L, null, 9L, "IMPRESSION");
         service.recordPlacementEvent(7L, "POPUP_AFTER_CLOSE", 55L, null, 9L, "IMPRESSION");
         verify(playEventRepository, times(2)).insert(any(AdPlayEvent.class));
+    }
+
+    @Test
+    void upsert_rejectsUnknownDeviceScope() {
+        // 拼写错误的 SPECIFIC 此前落库后按全设备下发；白名单外一律 400 且不落库
+        var request = new com.aicabinet.common.dto.UpsertAdCampaignRequest(
+                "x", "SPECIFC", "CABINET_SCREEN", null, null, null, List.of(100L), List.of("CAB-001"));
+
+        var e = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.upsert(1L, null, request));
+        assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, e.getStatusCode());
+        verify(campaignRepository, never()).insert(any(AdCampaign.class));
+    }
+
+    @Test
+    void screenContent_invalidStoredScope_failClosedNotAllDevices() {
+        AdCampaign campaign = campaign(11L, "RUNNING", "SPECIFC");
+        when(campaignRepository.findRunningInWindow(any())).thenReturn(List.of(campaign));
+
+        ScreenContentDto out = service.screenContent("CAB-001");
+
+        assertEquals(null, out.campaignId());
+        assertEquals(0, out.items().size());
+    }
+
+    @Test
+    void listMiniProgramBanners_invalidStoredScope_failClosed() {
+        AdCampaign campaign = campaign(12L, "RUNNING", "EVERYWHERE");
+        campaign.setChannel(AdCampaignService.CHANNEL_MINI_PROGRAM);
+        when(campaignRepository.findRunningInWindow(any())).thenReturn(List.of(campaign));
+
+        assertEquals(0, service.listMiniProgramBanners(5, "CAB-001").size());
+    }
+
+    @Test
+    void recordPlayEvent_invalidStoredScope_dropped() {
+        when(campaignRepository.findById(13L))
+                .thenReturn(Optional.of(campaign(13L, "RUNNING", "SPECIFC")));
+
+        service.recordPlayEvent("CAB-001", 13L, 100L, "IMPRESSION");
+
+        verify(playEventRepository, never()).insert(any(AdPlayEvent.class));
+    }
+
+    // ── P1 广告投放域绕过：ALL 空清单 / 既有 ALL 计划操作 ─────────────────────
+
+    private void stubNonGlobal(long operatorId) {
+        when(merchantScopeService.isGlobalScope(operatorId)).thenReturn(false);
+    }
+
+    @Test
+    void upsert_nonGlobalAllScopeEmptyDevices_rejected403BeforeInsert() {
+        stubNonGlobal(99L);
+        var request = new com.aicabinet.common.dto.UpsertAdCampaignRequest(
+                "x", "ALL", "CABINET_SCREEN", null, null, null, List.of(100L), List.of());
+
+        var e = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.upsert(99L, null, request));
+        assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, e.getStatusCode());
+        verify(campaignRepository, never()).insert(any(AdCampaign.class));
+    }
+
+    @Test
+    void upsert_nonGlobalSpecificInScope_succeeds() {
+        stubNonGlobal(99L);
+        when(assetRepository.findAllById(List.of(100L))).thenReturn(List.of(activeImage(100L)));
+        when(campaignRepository.insert(any(AdCampaign.class))).thenAnswer(inv -> {
+            inv.getArgument(0, AdCampaign.class).setCampaignId(21L);
+            return 1;
+        });
+        when(itemRepository.findByCampaignId(21L)).thenReturn(List.of());
+        when(deviceRepository.findByCampaignId(21L)).thenReturn(List.of(deviceOf("CAB-IN")));
+        var request = new com.aicabinet.common.dto.UpsertAdCampaignRequest(
+                "x", "SPECIFIC", "CABINET_SCREEN", null, null, null,
+                List.of(100L), List.of(" CAB-IN ", "CAB-IN"));
+
+        var dto = service.upsert(99L, null, request);
+
+        assertEquals(21L, dto.campaignId());
+        verify(merchantScopeService).requireDeviceAccess(99L, "CAB-IN");
+    }
+
+    @Test
+    void launchStopDelete_nonGlobalAllCampaign_rejected403() {
+        stubNonGlobal(99L);
+        when(campaignRepository.findByIdForUpdate(31L))
+                .thenReturn(Optional.of(campaign(31L, "DRAFT", "ALL")));
+        when(campaignRepository.findByIdForUpdate(32L))
+                .thenReturn(Optional.of(campaign(32L, "RUNNING", "ALL")));
+        when(campaignRepository.findByIdForUpdate(33L))
+                .thenReturn(Optional.of(campaign(33L, "STOPPED", "ALL")));
+
+        assertEquals(org.springframework.http.HttpStatus.FORBIDDEN,
+                assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.launch(99L, 31L)).getStatusCode());
+        assertEquals(org.springframework.http.HttpStatus.FORBIDDEN,
+                assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.stop(99L, 32L)).getStatusCode());
+        assertEquals(org.springframework.http.HttpStatus.FORBIDDEN,
+                assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.delete(99L, 33L)).getStatusCode());
+        verify(campaignRepository, never()).updateById(any(AdCampaign.class));
+        verify(campaignRepository, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void upsert_nonGlobalEditAllCampaignToSpecific_rejected403() {
+        stubNonGlobal(99L);
+        when(assetRepository.findAllById(List.of(100L))).thenReturn(List.of(activeImage(100L)));
+        when(campaignRepository.findByIdForUpdate(34L))
+                .thenReturn(Optional.of(campaign(34L, "DRAFT", "ALL")));
+        var request = new com.aicabinet.common.dto.UpsertAdCampaignRequest(
+                "x", "SPECIFIC", "CABINET_SCREEN", null, null, null,
+                List.of(100L), List.of("CAB-IN"));
+
+        var e = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.upsert(99L, 34L, request));
+        assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, e.getStatusCode());
+        verify(campaignRepository, never()).updateById(any(AdCampaign.class));
+    }
+
+    @Test
+    void stop_nonGlobalSpecificOutOfScopeDevice_rejected403() {
+        stubNonGlobal(99L);
+        when(campaignRepository.findByIdForUpdate(35L))
+                .thenReturn(Optional.of(campaign(35L, "RUNNING", "SPECIFIC")));
+        when(deviceRepository.findByCampaignId(35L)).thenReturn(List.of(deviceOf("CAB-OUT")));
+        doThrow(new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.FORBIDDEN, "无权"))
+                .when(merchantScopeService).requireDeviceAccess(99L, "CAB-OUT");
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.stop(99L, 35L));
+        verify(campaignRepository, never()).updateById(any(AdCampaign.class));
+    }
+
+    @Test
+    void launch_nonGlobalSpecificInScope_succeeds() {
+        stubNonGlobal(99L);
+        AdCampaign scoped = campaign(36L, "DRAFT", "SPECIFIC");
+        when(campaignRepository.findByIdForUpdate(36L)).thenReturn(Optional.of(scoped));
+        when(deviceRepository.findByCampaignId(36L)).thenReturn(List.of(deviceOf("CAB-IN")));
+        AdCampaignItem item = new AdCampaignItem();
+        item.setCampaignId(36L);
+        item.setAssetId(100L);
+        when(itemRepository.findByCampaignId(36L)).thenReturn(List.of(item));
+
+        var dto = service.launch(99L, 36L);
+
+        assertEquals("RUNNING", dto.status());
+        verify(merchantScopeService).requireDeviceAccess(99L, "CAB-IN");
     }
 
     @Test

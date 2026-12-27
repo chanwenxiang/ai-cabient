@@ -32,7 +32,7 @@
             }}</view>
             <view class="line-main">
               <view class="line-top">
-                <text class="line-name">{{ line.skuName || line.skuId || '商品' }}</text>
+                <text class="line-name">{{ line.skuName?.trim() || '未知商品' }}</text>
                 <text class="line-amt">{{ money(line.lineAmountCents) }}</text>
               </view>
               <text class="line-qty">{{ lineMeta(line) }}</text>
@@ -43,7 +43,7 @@
             </view>
           </view>
           <view v-if="!(order.lines || []).length" class="muted">{{ linesEmptyText }}</view>
-          <view v-if="chargedCents > 0" class="sum-row">
+          <view v-if="chargedCents != null && chargedCents > 0" class="sum-row">
             <text>已扣</text>
             <text class="sum-val">{{ money(chargedCents) }}</text>
           </view>
@@ -225,9 +225,9 @@ const refundCents = computed(() => {
   return Number.isFinite(n) && n > 0 ? n : 0;
 });
 
-const chargedCents = computed(() => {
+const chargedCents = computed<number | null>(() => {
   const o = order.value;
-  if (!o) return 0;
+  if (!o || o.totalAmountCents == null || !Number.isFinite(Number(o.totalAmountCents))) return null;
   // MA-128：**不能**用 originalAmountCents —— 部分退后它被后端重写成「剩余折后行合计」
   // （SettlementOrderSupport.applyProportionalRefundPayable），前端再减一次已退 ⇒
   // 半退单显示「实收 ¥0.00」（真实净收 ¥1.21），且与钱包/分账基数 paidAmountCents 同单不同数。
@@ -236,16 +236,16 @@ const chargedCents = computed(() => {
 });
 
 /** 商户实收 = 当前应付（后端已把退款扣减体现在 totalAmountCents 上）。 */
-const receivedCents = computed(() => {
+const receivedCents = computed<number | null>(() => {
   const o = order.value;
-  if (!o) return 0;
-  return Number(o.totalAmountCents || 0);
+  if (!o || o.totalAmountCents == null || !Number.isFinite(Number(o.totalAmountCents))) return null;
+  return Number(o.totalAmountCents);
 });
 
 /** 全额退展示退款额；其余展示实收。 */
-const heroAmountCents = computed(() => {
+const heroAmountCents = computed<number | null>(() => {
   const o = order.value;
-  if (!o) return 0;
+  if (!o) return null;
   const st = String(o.status || '').toUpperCase();
   if (st === 'REFUNDED' && refundCents.value > 0) {
     return refundCents.value;
@@ -254,7 +254,7 @@ const heroAmountCents = computed(() => {
 });
 
 const linesEmptyText = computed(() => {
-  if (receivedCents.value > 0 && refundCents.value > 0) {
+  if ((receivedCents.value ?? 0) > 0 && refundCents.value > 0) {
     return '剩余商品行缺失，实收以支付流水为准';
   }
   if (refundCents.value > 0) {
@@ -365,35 +365,25 @@ function refundPolicyText(policy?: string) {
   if (policy === 'AUTO_REFUND') return '自助退';
   if (policy === 'DISPUTE_ONLY') return '仅争议';
   if (!policy) return '默认规则';
-  if (/^[A-Z][A-Z0-9_]*$/.test(policy)) return '默认规则';
-  return policy;
+  // 未知策略显未知，不冒充默认规则、不裸露英文码
+  return displayLabel('refund_policy', policy, '未知策略');
 }
 
 function splitStatusText(status?: string) {
-  return (
-    (
-      {
-        PENDING: '待处理',
-        LEDGER_ONLY: '仅记账',
-        ACCRUED: '待分账',
-        WECHAT_SUBMITTED: '已提交',
-        WECHAT_FAILED: '失败',
-        SUBMITTED: '已提交',
-        SUCCESS: '成功',
-        FAILED: '失败',
-        SETTLED: '已完结',
-        VOIDED: '已冲正'
-      } as Record<string, string>
-    )[String(status || '').toUpperCase()] || String(status || '')
-  );
+  // 已知别名 SUBMITTED/FAILED 字典暂未收录，先本地认；其余（含未知）走字典，未知显未知状态
+  const alias: Record<string, string> = { SUBMITTED: '已提交', FAILED: '失败' };
+  return alias[String(status || '').toUpperCase()] || displayLabel('split_status', status, '未知状态');
 }
 
-function money(cents?: number) {
-  return fmtMoney(cents);
+function money(cents?: number | null) {
+  // 金额缺失显 —，不伪装 ¥0
+  return cents == null || !Number.isFinite(Number(cents)) ? '—' : fmtMoney(cents);
 }
 
 function lineMeta(line: OrderLine) {
-  const parts: string[] = [`x${line.quantity ?? 0}${line.unit ? ` ${line.unit}` : ''}`];
+  const parts: string[] = [
+    line.quantity == null ? '数量 —' : `x${line.quantity}${line.unit ? ` ${line.unit}` : ''}`
+  ];
   if (line.slotId) parts.push(`货道 ${line.slotId}`);
   return parts.join(' · ');
 }

@@ -71,6 +71,50 @@ class MemberLevelAdminConcurrencyTest {
     }
 
     @Test
+    void normalizeStatus_lowercaseAndBlank_neverPersistDeadValue() {
+        // 此前校验用 upper 值、落库用原串："active" 过校验却小写落库，读侧精确匹配 ⇒ 静默死档
+        assertEquals("ACTIVE", MemberLevelAdminService.normalizeStatus("active"));
+        assertEquals("INACTIVE", MemberLevelAdminService.normalizeStatus(" Inactive "));
+        assertEquals("ACTIVE", MemberLevelAdminService.normalizeStatus(null));
+        assertEquals("ACTIVE", MemberLevelAdminService.normalizeStatus("  "));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> MemberLevelAdminService.normalizeStatus("ENABLED"));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
+
+    @Test
+    void create_lowercaseStatus_persistsUppercase() {
+        when(distributedLockService.tryLock(
+                MemberLevelAdminService.levelCodeLockKey("GOLD"), 60L, 5L)).thenReturn(true);
+        when(levelRuleRepository.findByLevelCode("GOLD")).thenReturn(java.util.Optional.empty());
+        when(levelRuleRepository.findByLevelCodeForUpdate("GOLD")).thenReturn(java.util.Optional.empty());
+        when(levelRuleRepository.save(org.mockito.ArgumentMatchers.any(MemberLevelRule.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        MemberLevelRuleDto saved = service.create(9L, new MemberLevelRuleDto(
+                null, "GOLD", "黄金", null, null, 0,
+                BigDecimal.ONE, BigDecimal.ZERO, 1, "active"));
+
+        assertEquals("ACTIVE", saved.status());
+    }
+
+    @Test
+    void setStatus_unknownStatus_rejectedNotSilentlyInactive() {
+        when(distributedLockService.tryLock(
+                MemberLevelAdminService.levelIdLockKey(3L), 60L, 5L)).thenReturn(true);
+        MemberLevelRule rule = new MemberLevelRule();
+        rule.setId(3L);
+        rule.setStatus("ACTIVE");
+        when(levelRuleRepository.findByIdForUpdate(3L)).thenReturn(java.util.Optional.of(rule));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.setStatus(1L, 3L, "ENABLED"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertEquals("ACTIVE", rule.getStatus());
+    }
+
+    @Test
     void create_shouldAuditOperator() {
         when(distributedLockService.tryLock(
                 MemberLevelAdminService.levelCodeLockKey("GOLD"), 60L, 5L)).thenReturn(true);

@@ -137,17 +137,17 @@ public class OpsReportExportService {
             Object operator = rs.getObject("operator_id");
             return String.join(",",
                     csv(rs.getString("merchant_id")),
-                    csv(rs.getString("merchant_name")),
+                    csvText(rs.getString("merchant_name")),
                     csv(completedAt == null ? null
                             : DATE_TIME.format(completedAt.toInstant().atZone(ZONE))),
                     String.valueOf(rs.getLong("task_id")),
                     csv(rs.getString("device_id")),
-                    csv(rs.getString("device_name")),
+                    csvText(rs.getString("device_name")),
                     csv(rs.getString("slot_id")),
                     csv(rs.getString("sku_id")),
-                    csv(rs.getString("sku_name")),
-                    csv(rs.getString("brand")),
-                    csv(rs.getString("spec")),
+                    csvText(rs.getString("sku_name")),
+                    csvText(rs.getString("brand")),
+                    csvText(rs.getString("spec")),
                     priceCents == null ? "" : yuan(priceCents),
                     priceCents == null ? "" : String.valueOf(priceCents),
                     csv("RESTOCK".equals(rs.getString("line_type")) ? "上架" : "下架"),
@@ -158,7 +158,7 @@ public class OpsReportExportService {
                     csv(rs.getDate("expiry_date") == null ? null
                             : rs.getDate("expiry_date").toString()),
                     operator instanceof Number n ? String.valueOf(n.longValue()) : "",
-                    csv(rs.getString("operator_name")));
+                    csvText(rs.getString("operator_name")));  // 姓名列自由文本：嵌联系方式脱敏，姓名本身保留（补货员归属）
         }, args.toArray());
         rows.forEach(row -> sb.append(row).append('\n'));
         return bytes(sb);
@@ -262,15 +262,15 @@ public class OpsReportExportService {
             String category = rs.getString("category");
             return String.join(",",
                     csv(rs.getString("device_id")),
-                    csv(rs.getString("device_name")),
-                    csv(orgNameOrNone(rs.getString("org_name"))),
+                    csvText(rs.getString("device_name")),
+                    csvText(orgNameOrNone(rs.getString("org_name"))),
                     csv(rs.getString("merchant_id")),
-                    csv(rs.getString("merchant_name")),
+                    csvText(rs.getString("merchant_name")),
                     csv(rs.getString("sku_id")),
                     csv(rs.getString("barcode")),
-                    csv(rs.getString("sku_name")),
-                    csv(rs.getString("brand")),
-                    csv(category == null ? null : labels.getOrDefault(category, category)),
+                    csvText(rs.getString("sku_name")),
+                    csvText(rs.getString("brand")),
+                    csvText(category == null ? null : labels.getOrDefault(category, category)),
                     String.valueOf(rs.getLong("qty")),
                     String.valueOf(rs.getLong("order_count")),
                     yuan(revenue),
@@ -362,6 +362,11 @@ public class OpsReportExportService {
 
     private static String csv(String value) {
         return CsvCells.escape(value);
+    }
+
+    /** 自由文本列（商户/柜机/商品名等）：嵌入 PII 脱敏后再转义，见 CsvCells.escapeFreeText。 */
+    private static String csvText(String value) {
+        return CsvCells.escapeFreeText(value);
     }
 
     /** 所属组织未挂接时显「暂无」，勿留空让运营误以为导出丢列。 */

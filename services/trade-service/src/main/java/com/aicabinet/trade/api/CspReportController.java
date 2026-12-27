@@ -2,6 +2,7 @@ package com.aicabinet.trade.api;
 
 import com.aicabinet.trade.service.ApiRateLimitService;
 import com.aicabinet.trade.service.ClientErrorReportService;
+import com.aicabinet.trade.util.ClientIpResolver;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -28,8 +29,10 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>路径刻意不在 /api/v2/** 下（同 ClientErrorReportController）：AuthInterceptor
  * 只覆盖 v2，违规可能发生在登录前页面。防滥用靠网关 auth_ratelimit + 本层
- * 16KB body 硬上限 + IP 分钟限流。来源 IP 只取直连地址（经网关时为网关 IP，
- * 限流退化为全站共享配额，配额按正常违规量留足余量）。
+ * 16KB body 硬上限 + IP 分钟限流。来源 IP 走 {@link ClientIpResolver}：直连对端
+ * 为可信私网反代时采信网关覆写的 X-Real-IP（真实客户端），直连公网忽略伪造头
+ * ——此前只取直连地址，经网关时恒为网关 IP，限流退化为全站共享配额，单个
+ * 来源刷满即可让全站 CSP 上报被 429 打盲。
  */
 @RestController
 public class CspReportController {
@@ -56,7 +59,7 @@ public class CspReportController {
             consumes = {"application/csp-report", "application/reports+json",
                     "application/json"})
     public ResponseEntity<Void> report(HttpServletRequest request) {
-        rateLimitService.assertIpAllowed("csp_report", request.getRemoteAddr(),
+        rateLimitService.assertIpAllowed("csp_report", ClientIpResolver.resolve(request),
                 MAX_REPORTS_PER_MINUTE, "上报过于频繁");
         byte[] body = readBodyCapped(request);
         if (body != null && body.length > 0) {

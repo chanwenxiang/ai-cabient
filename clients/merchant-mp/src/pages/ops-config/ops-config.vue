@@ -247,7 +247,7 @@ async function save() {
         <view class="row">
           <view class="row-copy">
             <text class="row-title">按补后数量输入</text>
-            <text class="row-desc">开启后补货页按「补后总量」展示（关闭为补充数量）</text>
+            <text class="row-desc">开启后补货任务页按「补后总量」录入（关闭为本次补充量）；临时补货始终按本次补充量</text>
           </view>
           <switch
             :checked="cfg.replenishInputType === 'AFTER_QTY'"

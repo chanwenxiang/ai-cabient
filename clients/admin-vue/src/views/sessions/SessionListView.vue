@@ -146,10 +146,20 @@
             label-class-name="col-text"
           >
             <template #default="{ row }">
-              <div>{{ formatDurationMs(row.shoppingDurationMs) || '暂无' }}</div>
-              <!-- 识别时长=识别结束-关门（后端 recognitionDurationMs）；无结束时刻显暂无，不拿当前时间假算 -->
-              <div class="muted tiny">
-                识 {{ formatDurationMs(row.recognitionDurationMs) || '暂无' }}
+              <div>{{ durationMsText(row.shoppingDurationMs) || '暂无' }}</div>
+              <!-- 识别时长=关门→识别结果落库（后端 recognitionDurationMs）；无结果显暂无，不拿当前时间/updatedAt 假算。
+                   将邑模式一关门时刻为识别上报到达时合成，本值实为平台处理耗时，厂商识别等待含在购物时长内。
+                   补货/运维/盘点不走识别，显 — 与消费单「暂无（未识别完）」区分。 -->
+              <div
+                class="muted tiny"
+                title="识别时长：关门→识别结果落库；无识别结果显暂无。将邑柜关门时刻为识别上报到达时合成，此值为平台处理耗时"
+              >
+                识
+                {{
+                  row.sessionKind && row.sessionKind !== 'CONSUMER'
+                    ? '—'
+                    : durationMsText(row.recognitionDurationMs) || '暂无'
+                }}
               </div>
             </template>
           </el-table-column>
@@ -378,7 +388,7 @@
 </template>
 
 <script setup lang="ts">
-import { yuanText } from '@/utils/display';
+import { durationMsText, yuanText } from '@/utils/display';
 import { computed, nextTick, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { CircleClose, Clock, CopyDocument, VideoCamera, View } from '@element-plus/icons-vue';
@@ -647,16 +657,6 @@ function preauthStatusLabel(status?: string) {
       } as Record<string, string>
     )[s] || s
   );
-}
-
-function formatDurationMs(ms?: number | null) {
-  if (ms == null || !Number.isFinite(ms) || ms < 0) return '';
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  const sec = ms / 1000;
-  if (sec < 60) return `${sec.toFixed(1)}s`;
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
-  return `${m}m${s}s`;
 }
 
 function sessionDurationMs(row: SessionRow) {

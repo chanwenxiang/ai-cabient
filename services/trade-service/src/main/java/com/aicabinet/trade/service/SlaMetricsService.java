@@ -101,8 +101,9 @@ public class SlaMetricsService {
                     );
                 })
                 .orElseGet(() -> new SlaMetricsDto(
-                        // 无快照：日期/率/时长未知（null），只报当前投放与在线峰值实测
-                        null, 0, 0, null, null, null,
+                        // 无快照：日期/尝试/成功/率/时长未知（null），只报当前投放与在线峰值实测；
+                        // 尝试/成功回 0 会与「快照日确实 0 次」不可区分（假 0/0）
+                        null, null, null, null, null, null,
                         deviceTotal, currentOnline, realtime.deviceOnlineRateNow(), realtime,
                         com.aicabinet.common.dto.ReportBasis.DEPLOYED_POINT_IN_TIME_ONLINE,
                         Instant.now()
@@ -257,8 +258,13 @@ public class SlaMetricsService {
         // 投放柜时点在线率；无投放柜为 null（未统计），非 0% 可用
         Double onlineRate = totalDevices == 0 ? null : (double) online / totalDevices;
 
-        long disputeOpen = disputeRepository.countByStatus("OPEN");
-        long disputeOverdue = disputeSlaService.countOverdue();
+        // 争议开放/逾期与开门/在线同范围：商户范围操作员只看本域设备工单，
+        // 原全局计数会与同页范围指标混排误导。已解决/达标率暂无范围版查询，
+        // 仍为全站口径，前端标签已明示（待拍板是否补范围版 SQL）。
+        long disputeOpen = scopedDevices == null
+                ? disputeRepository.countByStatus("OPEN")
+                : disputeRepository.countOpenByDeviceIds(scopedDevices);
+        long disputeOverdue = disputeSlaService.countOverdue(scopedDevices);
         long disputeResolved24h = disputeRepository.countResolvedSince(since24h);
         Double disputeSlaCompliance = disputeSlaService.slaComplianceRate24h();
 

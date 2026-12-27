@@ -59,6 +59,17 @@ function collectPages(pj) {
 const failures = [];
 let declared = 0;
 
+/**
+ * tabBar 常驻页豁免表（2026-12-27 工作台刷新审查）：常驻页切 Tab 回来不重建，
+ * 必须靠 onShow 重拉 + 下拉刷新兜底，否则数据停在首次进入。唯一下拉豁免是
+ * consumer 首页：disableScroll + 商品 scroll-view 占满，页面级下拉无处触发，
+ * 改由 onShow 静默重拉目录（index.vue onAuthenticatedShow）。新增豁免必须写理由。
+ */
+const TAB_PULL_EXEMPT = {
+  'consumer-mp/pages/index/index': 'disableScroll 扫码落地页，onShow 静默重拉目录替代下拉'
+};
+let tabChecked = 0;
+
 for (const cmp of MINI_PROGRAMS) {
   const srcDir = path.join(ROOT, 'clients', cmp, 'src');
   const pagesJsonPath = path.join(srcDir, 'pages.json');
@@ -113,6 +124,43 @@ for (const cmp of MINI_PROGRAMS) {
       );
     }
   }
+
+  // tabBar 常驻页专项（2026-12-27）：商家「我的」曾是四 Tab 里唯一没声明下拉的，
+  // 上面「声明→handler」判据管不到「该声明却没声明」。常驻页必须同时有
+  // onShow 重拉与下拉刷新（或在 TAB_PULL_EXEMPT 写明替代刷新路径）。
+  const tabList = pj.tabBar?.list || [];
+  if (tabList.length === 0) {
+    failures.push(`${cmp}: 解析到 0 个 tabBar 页面，疑似结构漂移——拒绝按空集假绿`);
+  }
+  for (const tab of tabList) {
+    const tabPath = tab.pagePath;
+    tabChecked += 1;
+    const entry = entries.find((e) => e.path === tabPath);
+    if (!entry) {
+      failures.push(`${cmp}/${tabPath}: tabBar 页面不在 pages 声明里`);
+      continue;
+    }
+    const vuePath = path.join(srcDir, `${tabPath}.vue`);
+    if (!fs.existsSync(vuePath)) {
+      failures.push(`${cmp}/${tabPath}: tabBar 页面源文件不存在（${vuePath}）`);
+      continue;
+    }
+    const code = maskComments(fs.readFileSync(vuePath, 'utf8'));
+    if (!/onShow\s*[(:]/.test(code)) {
+      failures.push(
+        `${cmp}/${tabPath}: tabBar 常驻页没有注册 onShow（切 Tab 回来数据不重拉）`
+      );
+    }
+    const pullEnabled =
+      'enablePullDownRefresh' in entry.style
+        ? entry.style.enablePullDownRefresh === true
+        : globalPullDown;
+    if (!pullEnabled && !TAB_PULL_EXEMPT[`${cmp}/${tabPath}`]) {
+      failures.push(
+        `${cmp}/${tabPath}: tabBar 常驻页未声明 enablePullDownRefresh 且不在豁免表（下拉无反应、只能靠 onShow）`
+      );
+    }
+  }
 }
 
 if (failures.length) {
@@ -126,5 +174,6 @@ if (failures.length) {
 }
 
 console.log(
-  `[check-mp-pull-refresh] OK：${declared} 个声明下拉刷新的页面均有页面级 onPullDownRefresh`
+  `[check-mp-pull-refresh] OK：${declared} 个声明下拉刷新的页面均有页面级 onPullDownRefresh；` +
+    `${tabChecked} 个 tabBar 常驻页均有 onShow 且声明下拉或在豁免表`
 );

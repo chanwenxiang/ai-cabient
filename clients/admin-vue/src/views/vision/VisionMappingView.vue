@@ -42,7 +42,9 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item v-if="binding && binding.status !== 'RETIRED'">
+      <el-form-item
+        v-if="binding && (binding.status === 'BOUND' || binding.status === 'UNBOUND')"
+      >
         <el-button v-hasPermi="['ops:device:edit']" type="primary" @click="openCreate">
           新增映射
         </el-button>
@@ -50,7 +52,23 @@
     </el-form>
 
     <el-alert
-      v-if="deviceId && loaded && !binding"
+      v-if="deviceOptionsError"
+      type="error"
+      :closable="false"
+      show-icon
+      title="柜机列表加载失败"
+      :description="deviceOptionsError"
+    />
+    <el-alert
+      v-if="deviceId && loadError"
+      type="error"
+      :closable="false"
+      show-icon
+      title="该柜机映射加载失败（不是未接入）"
+      :description="loadError"
+    />
+    <el-alert
+      v-else-if="deviceId && loaded && !binding"
       type="warning"
       :closable="false"
       show-icon
@@ -62,8 +80,8 @@
       <div class="jy-device-bar">
         <div class="jy-device-item">
           <span class="jy-device-label">设备状态</span>
-          <el-tag size="small" :type="binding.status === 'BOUND' ? 'success' : 'info'">
-            {{ binding.status === 'BOUND' ? '已接入' : '未接入' }}
+          <el-tag size="small" :type="bindingStatusTagType(binding.status)">
+            {{ bindingStatusLabel(binding.status) }}
           </el-tag>
         </div>
         <div class="jy-device-item">
@@ -405,8 +423,8 @@
                   label-class-name="col-status"
                 >
                   <template #default="{ row }">
-                    <el-tag size="small" :type="row.status === 'ACTIVE' ? 'success' : 'info'">
-                      {{ row.status === 'ACTIVE' ? '已启用' : '已停用' }}
+                    <el-tag size="small" :type="mappingStatusTagType(row.status)">
+                      {{ mappingStatusLabel(row.status) }}
                     </el-tag>
                   </template>
                 </el-table-column>
@@ -425,7 +443,9 @@
                           ? '模型自动匹配'
                           : row.source === 'MODEL_SYNC'
                             ? '模型预生成'
-                            : '手工'
+                            : row.source === 'MANUAL'
+                              ? '手工'
+                              : `未知来源（${row.source || '空'}）`
                       }}
                     </el-tag>
                   </template>
@@ -583,8 +603,8 @@
               </el-table-column>
               <el-table-column label="状态" width="90" align="center" class-name="col-status">
                 <template #default="{ row }">
-                  <el-tag size="small" :type="row.status === 'ACTIVE' ? 'success' : 'info'">
-                    {{ row.status === 'ACTIVE' ? '启用' : '停用' }}
+                  <el-tag size="small" :type="mappingStatusTagType(row.status)">
+                    {{ mappingStatusLabel(row.status) }}
                   </el-tag>
                 </template>
               </el-table-column>
@@ -646,14 +666,21 @@
         <el-form-item required>
           <template #label
             >对应商品<HelpTip
-              content="下拉只列出在售商品；已停用的历史挂接仍保留原值。"
+              content="下拉只列出在售商品（状态未知不算在售）；已停用/未知状态的历史挂接仍保留原值并标注。"
               aria-label="对应商品范围"
           /></template>
+          <el-alert
+            v-if="skuOptionsError"
+            type="error"
+            :closable="false"
+            show-icon
+            :title="skuOptionsError"
+          />
           <el-select v-model="editForm.skuId" filterable style="width: 100%">
             <el-option
               v-for="s in skuSelectOptions"
               :key="s.skuId"
-              :label="`${s.skuName || '未命名商品'}（编号 ${s.skuId}）`"
+              :label="`${s.skuName || '未命名商品'}（编号 ${s.skuId}${s.status === 'ACTIVE' ? '' : `，状态${s.status || '未知'}`}）`"
               :value="s.skuId"
             />
           </el-select>
@@ -701,6 +728,37 @@ function visionCommandStatusLabel(status?: string | null): string {
     FAILED: '下发失败'
   };
   return labels[key] || '未知状态';
+}
+
+/** 映射状态：仅 ACTIVE/DISABLED 为已知，未知显未知且禁用启停（防一键启用参与结算）。 */
+function mappingStatusLabel(status?: string | null): string {
+  if (status === 'ACTIVE') return '已启用';
+  if (status === 'DISABLED') return '已停用';
+  return `未知状态（${status || '空'}）`;
+}
+function mappingStatusTagType(status?: string | null): 'success' | 'info' | 'danger' {
+  if (status === 'ACTIVE') return 'success';
+  if (status === 'DISABLED') return 'info';
+  return 'danger';
+}
+/** 绑定状态：BOUND/UNBOUND/RETIRED 分态，未知不伪装未接入。 */
+function bindingStatusLabel(status?: string | null): string {
+  if (status === 'BOUND') return '已接入';
+  if (status === 'UNBOUND') return '已登记未绑定';
+  if (status === 'RETIRED') return '已退役';
+  return `未知状态（${status || '空'}）`;
+}
+function bindingStatusTagType(status?: string | null): 'success' | 'warning' | 'info' | 'danger' {
+  if (status === 'BOUND') return 'success';
+  if (status === 'UNBOUND') return 'warning';
+  if (status === 'RETIRED') return 'info';
+  return 'danger';
+}
+function mappingSourceLabel(source?: string | null): string {
+  if (source === 'MODEL_AUTO_MATCH') return '模型自动匹配';
+  if (source === 'MODEL_SYNC') return '模型预生成';
+  if (source === 'MANUAL') return '手工';
+  return `未知来源（${source || '空'}）`;
 }
 
 interface JiangyiClassMappingRow {
@@ -818,6 +876,10 @@ const deviceId = ref('');
 const deviceOptions = ref<DeviceOption[]>([]);
 const binding = ref<JiangyiBindingInfo | null>(null);
 const loaded = ref(false);
+/** 主加载失败与「未绑定」分态：失败不显未接入。 */
+const loadError = ref('');
+const deviceOptionsError = ref('');
+const skuOptionsError = ref('');
 const mappingTab = ref('review');
 /** 已复核时收起表单（没新模型就不用填）；点了「展开表单」才显示。 */
 const reviewFormForceOpen = ref(false);
@@ -863,14 +925,18 @@ watch(mappingTab, (tab) => {
 });
 const reviewPlanning = ref(false);
 const reviewPlan = ref<RebuildPlan | null>(null);
+/** 复核计划归属柜 + 代次：切柜后旧计划不得应用到新柜。 */
+const reviewPlanDeviceId = ref('');
+let reviewPlanSeq = 0;
 const reviewVisible = ref(false);
 const reviewApplying = ref(false);
 const skuOptions = ref<SkuOption[]>([]);
 /** 只允许挂接在售商品；编辑既有停用挂接时保留当前项，避免下拉里看不到原值 */
 const skuSelectOptions = computed(() => {
-  const available = skuOptions.value.filter((s) => !s.status || s.status === 'ACTIVE');
+  // 状态缺失=未知，不视为在售；仅 ACTIVE 可新挂接
+  const available = skuOptions.value.filter((s) => s.status === 'ACTIVE');
   const current = skuOptions.value.find(
-    (s) => s.skuId === editForm.value.skuId && s.status && s.status !== 'ACTIVE'
+    (s) => s.skuId === editForm.value.skuId && s.status !== 'ACTIVE'
   );
   return current ? [...available, current] : available;
 });
@@ -899,7 +965,13 @@ const reviewCountsText = computed(() => {
 });
 const canApplyReview = computed(() => {
   const p = reviewPlan.value;
-  return !!p && !p.versionMismatch && p.counts.conflicts === 0;
+  return (
+    !!p &&
+    p.deviceId === deviceId.value &&
+    reviewPlanDeviceId.value === deviceId.value &&
+    !p.versionMismatch &&
+    p.counts.conflicts === 0
+  );
 });
 const reviewDescription = computed(() => {
   const s = reviewStatus.value;
@@ -959,22 +1031,27 @@ const crud = useCrudTable<JiangyiClassMappingRow>({
 });
 
 const csvOptions: CrudCsvOptions = {
-  filePrefix: '将邑识别映射',
+  filePrefix: '将邑识别映射（当前页或勾选行）',
   exportPerm: 'ops:device:export',
-  headers: ['classId', 'textName', 'SKU', '模型', '状态', '来源'],
+  headers: ['柜机编号', '识别编号', '识别名称', '商品编号', '商品名称', '模型', '状态', '来源', '导出范围'],
   toRows: (rows) =>
     rows.map((r) => [
+      r.deviceId || deviceId.value,
       r.classId,
       r.textName ?? '',
-      r.skuId ?? '',
+      r.skuId ?? '未挂接',
+      r.skuId ? skuNameFor(r.skuId) || '名称未知' : '未挂接',
       r.modelName ?? '',
-      r.status,
-      r.source
+      mappingStatusLabel(r.status),
+      mappingSourceLabel(r.source),
+      '当前页或勾选行（非全量）'
     ])
 };
 
 function rowActions(row: JiangyiClassMappingRow): CrudRowAction[] {
   const acts: CrudRowAction[] = [];
+  // 未知状态禁用全部动作：不得一键启用参与结算，也不得借挂接编辑改状态
+  if (row.status !== 'ACTIVE' && row.status !== 'DISABLED') return acts;
   if (row.status === 'ACTIVE') {
     acts.push({
       key: 'disable',
@@ -1014,8 +1091,10 @@ async function loadDevices() {
       'GET'
     );
     deviceOptions.value = list.items || [];
-  } catch {
+    deviceOptionsError.value = '';
+  } catch (e) {
     deviceOptions.value = [];
+    deviceOptionsError.value = errorMessage(e, '柜机列表加载失败，请刷新重试');
   }
 }
 
@@ -1025,19 +1104,44 @@ async function loadDevices() {
  *   （2026-11-21 用户复核 P3-3：原实现 load() 无差别清空，筛选栏回车也把表单清掉）。
  */
 async function load(resetForm = false) {
+  const requestedDeviceId = deviceId.value;
   loaded.value = false;
+  loadError.value = '';
   binding.value = null;
+  allMappings.value = [];
   modelsLoaded.value = false;
   modelsError.value = '';
   modelPreviews.value = [];
   selectedModel.value = '';
   deployments.value = [];
+  deploymentsForDeviceId = '';
+  vendorNameByText.value = {};
+  // 切柜/重拉全清复核态并递增代次：在途旧柜计划/状态/下发响应一律作废
+  reviewStatus.value = null;
+  reviewPlan.value = null;
+  reviewPlanDeviceId.value = '';
+  reviewVisible.value = false;
+  reviewFormForceOpen.value = false;
+  reviewModelPicked.value = '';
+  editVisible.value = false;
+  reviewPlanSeq += 1;
+  reviewLoadSeq += 1;
+  deploymentLoadSeq += 1;
+  vendorLoadSeq += 1;
   if (resetForm) {
-    reviewForm.value.modelName = '';
-    reviewForm.value.textUrl = '';
+    reviewForm.value = { modelName: '', textUrl: '', quantity: 1, classIdBase: 0 };
   }
   if (!deviceId.value) return;
   await crud.load({ resetPage: true });
+  if (requestedDeviceId !== deviceId.value) return;
+  if (crud.loadFailed) {
+    // 加载失败 ≠ 未接入：binding 保持 null 但走 loadError 分态，不拉后续附带数据
+    binding.value = null;
+    allMappings.value = [];
+    loadError.value = '映射数据加载失败，请检查网络或权限后重新选择柜机重试';
+    loaded.value = false;
+    return;
+  }
   loaded.value = true;
   // 复核表单默认带出柜机正在跑的模型名（2026-11-20）：
   // 厂商模型库（getModelFileByApi）为空时下拉无候选，而这串名字带训练时间戳
@@ -1270,7 +1374,7 @@ function onModelPicked() {
 }
 
 /** 只读拉差异；quantity 由调用方给，行数校验仍由后端判定（行数 ≠ quantity 即拒）。 */
-async function requestReviewPlan(quantity: number): Promise<RebuildPlan> {
+async function requestReviewPlan(quantity: number, requestedDeviceId: string): Promise<RebuildPlan> {
   const f = reviewForm.value;
   const q = new URLSearchParams({
     modelName: f.modelName.trim(),
@@ -1279,9 +1383,22 @@ async function requestReviewPlan(quantity: number): Promise<RebuildPlan> {
     classIdBase: String(f.classIdBase)
   });
   return api.request<RebuildPlan>(
-    `${AdminEndpoints.deviceJiangyiMappingRebuild(deviceId.value)}?${q.toString()}`,
+    `${AdminEndpoints.deviceJiangyiMappingRebuild(requestedDeviceId)}?${q.toString()}`,
     'GET'
   );
+}
+
+/** 计划落地守卫：代次/柜机/计划自带 deviceId 三者一致才展示，旧柜计划不串柜。 */
+function acceptReviewPlan(plan: RebuildPlan, seq: number, requestedDeviceId: string): boolean {
+  if (seq !== reviewPlanSeq || requestedDeviceId !== deviceId.value) return false;
+  if (plan.deviceId !== requestedDeviceId) {
+    ElMessage.error('复核计划与当前柜机不一致，已拒绝展示');
+    return false;
+  }
+  reviewPlan.value = plan;
+  reviewPlanDeviceId.value = requestedDeviceId;
+  reviewVisible.value = true;
+  return true;
 }
 
 async function loadReviewPlan() {
@@ -1294,11 +1411,14 @@ async function loadReviewPlan() {
     );
     return;
   }
+  const seq = ++reviewPlanSeq;
+  const requestedDeviceId = deviceId.value;
   reviewPlanning.value = true;
   try {
-    reviewPlan.value = await requestReviewPlan(f.quantity);
-    reviewVisible.value = true;
+    const plan = await requestReviewPlan(f.quantity, requestedDeviceId);
+    acceptReviewPlan(plan, seq, requestedDeviceId);
   } catch (e) {
+    if (seq !== reviewPlanSeq || requestedDeviceId !== deviceId.value) return;
     // 厂商模型档案的类目数常是脏数据（实测某柜声明 1 类、其 classes 文件却有 69 行），
     // 而进页兜底与「从模型带出」都按档案填 ⇒ 运营看到表单「都填好了」直接点，必然撞行数
     // 校验，且只有去数文件行数才知道该填几。后端已把真实行数算在报错里，据此校正后自动
@@ -1311,26 +1431,30 @@ async function loadReviewPlan() {
     if (actual > 0 && actual !== declared) {
       f.quantity = actual;
       try {
-        reviewPlan.value = await requestReviewPlan(actual);
-        reviewVisible.value = true;
-        ElMessage.warning(
-          `classes 文件实有 ${actual} 行，类目数已按文件校正（原填 ${declared}），请核对差异后再确认`
-        );
+        const plan = await requestReviewPlan(actual, requestedDeviceId);
+        if (acceptReviewPlan(plan, seq, requestedDeviceId)) {
+          ElMessage.warning(
+            `classes 文件实有 ${actual} 行，类目数已按文件校正（原填 ${declared}），请核对差异后再确认`
+          );
+        }
         return;
       } catch (retryError) {
-        ElMessage.error(errorMessage(retryError, '拉取差异失败'));
+        if (seq === reviewPlanSeq && requestedDeviceId === deviceId.value) {
+          ElMessage.error(errorMessage(retryError, '拉取差异失败'));
+        }
         return;
       }
     }
     ElMessage.error(msg);
   } finally {
-    reviewPlanning.value = false;
+    if (seq === reviewPlanSeq) reviewPlanning.value = false;
   }
 }
 
 async function applyReview() {
   const plan = reviewPlan.value;
-  if (!plan || !canApplyReview.value) return;
+  const requestedDeviceId = deviceId.value;
+  if (!plan || !canApplyReview.value || plan.deviceId !== requestedDeviceId) return;
   const c = plan.counts;
   try {
     await ElMessageBox.confirm(
@@ -1341,11 +1465,13 @@ async function applyReview() {
   } catch {
     return;
   }
+  // 确认期间切柜：计划已作废，绝不把 A 柜计划 POST 到 B 柜
+  if (deviceId.value !== requestedDeviceId || reviewPlan.value !== plan) return;
   reviewApplying.value = true;
   try {
     const f = reviewForm.value;
     const result = await api.request<{ classesVersion: string; adoptedVersion: boolean }>(
-      AdminEndpoints.deviceJiangyiMappingRebuild(deviceId.value),
+      AdminEndpoints.deviceJiangyiMappingRebuild(requestedDeviceId),
       'POST',
       {
         modelName: f.modelName.trim(),
@@ -1355,19 +1481,28 @@ async function applyReview() {
         expectedClassesVersion: plan.classesVersion
       }
     );
+    if (deviceId.value !== requestedDeviceId) return;
     ElMessage.success(`复核已生效（${result.classesVersion}）`);
     reviewVisible.value = false;
+    reviewPlan.value = null;
+    reviewPlanDeviceId.value = '';
     await loadReviewStatus();
     await crud.load();
   } catch (e) {
-    ElMessage.error(errorMessage(e, '应用复核失败'));
+    if (deviceId.value === requestedDeviceId) {
+      ElMessage.error(errorMessage(e, '应用复核失败'));
+    }
   } finally {
     reviewApplying.value = false;
   }
 }
 
 async function toggleStatus(row: JiangyiClassMappingRow) {
-  const next = row.status !== 'ACTIVE';
+  if (row.status !== 'ACTIVE' && row.status !== 'DISABLED') {
+    ElMessage.warning(`未知映射状态（${row.status || '空'}），已禁用启停，请先核对数据`);
+    return;
+  }
+  const next = row.status === 'DISABLED';
   try {
     await api.request(
       AdminEndpoints.deviceJiangyiMappingStatus(deviceId.value, row.classId),
@@ -1388,8 +1523,10 @@ async function loadSkus() {
       'GET'
     );
     skuOptions.value = Array.isArray(data) ? data : data.items || [];
-  } catch {
+    skuOptionsError.value = '';
+  } catch (e) {
     skuOptions.value = [];
+    skuOptionsError.value = errorMessage(e, '商品选项加载失败，暂不能挂接');
   }
 }
 

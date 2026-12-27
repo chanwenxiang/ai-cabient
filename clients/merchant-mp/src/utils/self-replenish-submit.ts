@@ -87,6 +87,24 @@ export function prepSubmitFingerprint(lines: { skuId: string; qty: number }[]): 
 }
 
 /**
+ * 自助补货提交指纹：柜号 + 明细 + 备注。
+ * 备货单按柜分键、指纹只比明细即可；自助补货是单槽键，传输未知保留键后换柜
+ * 若指纹不含柜号，同明细会误判同一意图、复用旧键打到新柜（后端回放校验会拒，
+ * 或旧任务被回放）。备注同理：改备注是新意图，不得被旧键回放吞掉。
+ */
+export function selfReplenishSubmitFingerprint(input: {
+  deviceId: string;
+  notes?: string | null;
+  lines: { skuId: string; qty: number }[];
+}): string {
+  return JSON.stringify([
+    String(input.deviceId || '').trim(),
+    String(input.notes ?? '').trim(),
+    prepSubmitFingerprint(input.lines)
+  ]);
+}
+
+/**
  * 后端补货任务的**终态**（任务已结束，改量重提是新意图）。
  *
  * 只认明确终态——`null` / 未知值一律按「还可能活着」处理，见 `shouldBlockPrepResubmit`。

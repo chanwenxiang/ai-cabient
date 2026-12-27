@@ -7,7 +7,7 @@
             <div class="page-card-head__title">
               <span class="title"
                 >异常中心<HelpTip
-                  content="交易履约异常；SLA 超时仅筛选展示，无 webhook 催办（争议工单才有 SLA 推送）。"
+                  content="交易履约异常；SLA 临期提醒、超时升级与周期催办经告警渠道推送（渠道未配置时只在站内可见，请到告警规则页配置并试发）。"
                   aria-label="异常中心与 SLA 口径"
               /></span>
             </div>
@@ -32,8 +32,31 @@
             />
           </el-select>
         </el-form-item>
+        <el-form-item label="类型" class="filter-item-sm">
+          <el-select
+            v-model="exceptionType"
+            clearable
+            filterable
+            allow-create
+            default-first-option
+            placeholder="全部"
+            @change="search"
+          >
+            <el-option
+              v-for="item in dictOptions('exception_type')"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="时限">
-          <el-checkbox v-model="overdueOnly" @change="onOverdueToggle">仅超时</el-checkbox>
+          <el-checkbox
+            v-model="overdueOnly"
+            :disabled="!overdueApplicable"
+            @change="onOverdueToggle"
+            >仅超时</el-checkbox
+          >
         </el-form-item>
         <el-form-item class="filter-item-actions">
           <el-button type="primary" @click="search">查询</el-button>
@@ -80,6 +103,7 @@
           :label="statusTabLabel(item.label, item.value)"
           :name="item.value"
         />
+        <el-tab-pane :label="unresolvedTabLabel" name="UNRESOLVED" />
         <el-tab-pane :label="archivedTabLabel" name="ARCHIVED" />
         <el-tab-pane label="全部" name="ALL" />
       </el-tabs>
@@ -562,7 +586,7 @@
                     <el-option
                       v-for="sku in skus"
                       :key="sku.skuId"
-                      :label="`${sku.skuName}（${yuanTextZero(sku.priceCents)}）`"
+                      :label="`${sku.skuName}（${yuanText(sku.priceCents)}）`"
                       :value="sku.skuId"
                     />
                   </el-select>
@@ -700,7 +724,7 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero } from '@/utils/display';
+import { yuanText } from '@/utils/display'; // SKU 价格缺失显未统计，不假 ¥0.00
 import {
   enrichedActorDisplay,
   enrichedNameDisplay,
@@ -809,8 +833,20 @@ let inlineVideoRevoke: (() => void) | null = null;
 const status = ref('OPEN');
 const statusTabOptions = useDictOptions('exception_status');
 const severity = ref('');
+const exceptionType = ref('');
 const overdueOnly = ref(false);
-const statusCounts = reactive({ OPEN: 0, PROCESSING: 0, RESOLVED: 0, CLOSED: 0, ARCHIVED: 0 });
+const statusCounts = reactive({
+  OPEN: 0,
+  PROCESSING: 0,
+  RESOLVED: 0,
+  CLOSED: 0,
+  ARCHIVED: 0,
+  UNRESOLVED: 0
+});
+/** 超时只对未关闭卡有意义（已解决/已关闭/已归档禁用，避免横幅与行状态矛盾） */
+const overdueApplicable = computed(() =>
+  ['OPEN', 'PROCESSING', 'UNRESOLVED', 'ALL'].includes(status.value)
+);
 const drawer = ref(false);
 const detailLoading = ref(false);
 const detail = ref<OpsDetail | null>(null);
@@ -849,11 +885,16 @@ const crud = useCrudTable<OpsException>({
   autoLoad: false,
   fetchPage: async (params) => {
     const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
-    const apiStatus = status.value === 'ALL' || status.value === 'ARCHIVED' ? '' : status.value;
+    const apiStatus =
+      status.value === 'ALL' || status.value === 'ARCHIVED' || status.value === 'UNRESOLVED'
+        ? ''
+        : status.value;
     if (status.value === 'ARCHIVED') q.set('archived', 'true');
+    if (status.value === 'UNRESOLVED') q.set('unresolved', '1');
     if (apiStatus) q.set('status', apiStatus);
     if (severity.value) q.set('severity', severity.value);
-    if (overdueOnly.value) q.set('overdue', '1');
+    if (exceptionType.value) q.set('type', exceptionType.value);
+    if (overdueOnly.value && overdueApplicable.value) q.set('overdue', '1');
     const data = await api.request<PageResult<OpsException>>(
       AdminEndpoints.exceptionsList(q),
       'GET'
@@ -963,9 +1004,9 @@ const csvOptions: CrudCsvOptions = {
       row.sessionId,
       row.orderId,
       row.userId ? enrichedUserDisplay(row).primary : '',
-      dictLabel('exception_status', row.status),
+      row.archived ? '已归档' : dictLabel('exception_status', row.status),
       formatDateTime(row.slaDueAt),
-      row.slaOverdue ? '是' : '否',
+      row.slaOverdue ? '是' : isSlaPastDue(row.slaDueAt) ? '时限已过' : '否',
       enrichedActorDisplay(row.assigneeName, row.assigneeUserId, '未领取').primary,
       formatDateTime(row.createdAt)
     ])
@@ -974,7 +1015,8 @@ const csvOptions: CrudCsvOptions = {
 const emptyHint = computed(() => {
   if (overdueOnly.value) return '当前筛选下无超时异常，可关闭「仅超时」或切换状态';
   if (status.value === 'ARCHIVED') return '暂无归档异常';
-  return status.value === 'OPEN' ? '当前无待处理异常，可切换「全部」查看历史' : '暂无异常';
+  if (status.value === 'UNRESOLVED') return '当前无未关闭异常，可切换「全部」查看历史';
+  return status.value === 'OPEN' ? '当前无待领取异常，可切换「未关闭」或「全部」查看' : '暂无异常';
 });
 
 function statusTabLabel(label: string, value: string) {
@@ -986,6 +1028,11 @@ function statusTabLabel(label: string, value: string) {
 const archivedTabLabel = computed(() => {
   if (!crud.hydrated) return '已归档 (…)';
   return `已归档 (${statusCounts.ARCHIVED || 0})`;
+});
+
+const unresolvedTabLabel = computed(() => {
+  if (!crud.hydrated) return '未关闭 (…)';
+  return `未关闭 (${statusCounts.UNRESOLVED || 0})`;
 });
 
 const DUE_SOON_MS = 2 * 60 * 60 * 1000;
@@ -1296,34 +1343,47 @@ function syncRouteQuery() {
   if (status.value === 'ARCHIVED') query.archived = '1';
   else if (status.value) query.status = status.value;
   if (severity.value) query.severity = severity.value;
-  if (overdueOnly.value) query.overdue = '1';
+  if (exceptionType.value) query.type = exceptionType.value;
+  if (overdueOnly.value && overdueApplicable.value) query.overdue = '1';
   router.replace({ query });
 }
 
+let statusCountsSeq = 0;
 async function refreshStatusCounts() {
+  // 页签计数与列表同筛选口径（级别+类型，含已归档）；序号防快速切换筛选时旧计数回写
+  const seq = ++statusCountsSeq;
+  const sev = severity.value;
+  const typ = exceptionType.value;
+  const applyFilters = (q: URLSearchParams) => {
+    if (sev) q.set('severity', sev);
+    if (typ) q.set('type', typ);
+    return q;
+  };
   const keys = ['OPEN', 'PROCESSING', 'RESOLVED', 'CLOSED'] as const;
   await Promise.all(
     keys.map(async (key) => {
       try {
-        const q = new URLSearchParams({ page: '0', size: '1', status: key });
-        if (severity.value) q.set('severity', severity.value);
+        const q = applyFilters(new URLSearchParams({ page: '0', size: '1', status: key }));
         const data = await api.request<PageResult<OpsException>>(
           AdminEndpoints.exceptionsList(q),
           'GET'
         );
-        statusCounts[key] = data.total || 0;
+        if (seq === statusCountsSeq) statusCounts[key] = data.total || 0;
       } catch {
         /* keep previous */
       }
     })
   );
+  if (seq === statusCountsSeq) {
+    statusCounts.UNRESOLVED = statusCounts.OPEN + statusCounts.PROCESSING;
+  }
   try {
-    const q = new URLSearchParams({ page: '0', size: '1', archived: 'true' });
+    const q = applyFilters(new URLSearchParams({ page: '0', size: '1', archived: 'true' }));
     const data = await api.request<PageResult<OpsException>>(
       AdminEndpoints.exceptionsList(q),
       'GET'
     );
-    statusCounts.ARCHIVED = data.total || 0;
+    if (seq === statusCountsSeq) statusCounts.ARCHIVED = data.total || 0;
   } catch {
     /* keep previous */
   }
@@ -1331,6 +1391,7 @@ async function refreshStatusCounts() {
 
 function onStatusTab(name: string | number) {
   status.value = String(name);
+  if (!overdueApplicable.value) overdueOnly.value = false;
   syncRouteQuery();
   crud.search();
 }
@@ -1346,6 +1407,7 @@ function onOverdueToggle() {
 function reset() {
   status.value = 'OPEN';
   severity.value = '';
+  exceptionType.value = '';
   overdueOnly.value = false;
   syncRouteQuery();
   crud.search();
@@ -1724,10 +1786,23 @@ function applyRouteQuery() {
   let changed = false;
   const qStatus = typeof route.query.status === 'string' ? route.query.status : '';
   const qSeverity = typeof route.query.severity === 'string' ? route.query.severity : '';
+  const qType = typeof route.query.type === 'string' ? route.query.type : '';
   const qOverdue = route.query.overdue === '1' || route.query.overdue === 'true';
   const qArchived = route.query.archived === '1' || route.query.archived === 'true';
   // 缺省 OPEN（侧栏首进）；显式 status=ALL 表示全部（勿把缺省当成 ALL）。
-  const nextStatus = qArchived ? 'ARCHIVED' : String(qStatus || 'OPEN').toUpperCase();
+  // 非法 status 回落 OPEN，避免无页签选中 + 服务端空列表的死页面。
+  const rawStatus = qArchived ? 'ARCHIVED' : String(qStatus || 'OPEN').toUpperCase();
+  const nextStatus = [
+    'OPEN',
+    'PROCESSING',
+    'RESOLVED',
+    'CLOSED',
+    'ARCHIVED',
+    'UNRESOLVED',
+    'ALL'
+  ].includes(rawStatus)
+    ? rawStatus
+    : 'OPEN';
   if (nextStatus !== status.value) {
     status.value = nextStatus;
     changed = true;
@@ -1736,8 +1811,13 @@ function applyRouteQuery() {
     severity.value = qSeverity;
     changed = true;
   }
-  if (qOverdue !== overdueOnly.value) {
-    overdueOnly.value = qOverdue;
+  if (qType !== exceptionType.value) {
+    exceptionType.value = qType;
+    changed = true;
+  }
+  const nextOverdue = qOverdue && overdueApplicable.value;
+  if (nextOverdue !== overdueOnly.value) {
+    overdueOnly.value = nextOverdue;
     changed = true;
   }
   return changed;
@@ -1750,7 +1830,13 @@ async function reloadFromRouteQuery() {
 
 watch(
   () =>
-    [route.query.status, route.query.severity, route.query.overdue, route.query.archived] as const,
+    [
+      route.query.status,
+      route.query.severity,
+      route.query.type,
+      route.query.overdue,
+      route.query.archived
+    ] as const,
   () => {
     void reloadFromRouteQuery();
   }

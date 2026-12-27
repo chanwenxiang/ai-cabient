@@ -42,7 +42,8 @@ public class TotpService {
     }
 
     public String otpauthUri(String secret, String account) {
-        String label = "AI开门柜运营:" + account;
+        // label 前缀须与 issuer 一致，部分验证器不一致时警告/拒绝；账号为空不拼 "null"
+        String label = "AI开门柜:" + (account == null || account.isBlank() ? "运营账号" : account.trim());
         return "otpauth://totp/" + percentEncode(label)
                 + "?secret=" + secret
                 + "&issuer=" + percentEncode("AI开门柜")
@@ -87,13 +88,15 @@ public class TotpService {
 
     /** 命中的 counter（-WINDOW..+WINDOW），不命中返回 null。抽出来是为了让「校验」与「消费」共用一次计算。 */
     Long matchCounter(String secret, String code) {
+        // 身份验证器常以「123 456」分组展示，粘贴带空格不得误判动态码不正确
+        String normalized = code == null ? null : code.replaceAll("\\s", "");
         if (secret == null || secret.isBlank()
-                || code == null || !code.matches("\\d{" + CODE_DIGITS + "}")) {
+                || normalized == null || !normalized.matches("\\d{" + CODE_DIGITS + "}")) {
             return null;
         }
         long counter = Instant.now().getEpochSecond() / STEP_SECONDS;
         for (long c = counter - WINDOW; c <= counter + WINDOW; c++) {
-            if (constantTimeEquals(code, generateCode(secret, c))) {
+            if (constantTimeEquals(normalized, generateCode(secret, c))) {
                 return c;
             }
         }

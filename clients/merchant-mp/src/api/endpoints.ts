@@ -23,6 +23,10 @@ export const API_PREFIX = '/api/v2' as const;
 /** 鉴权相关（与 MerchantEndpoints 并列）。 */
 export const AuthEndpoints = {
   merchantPasswordLogin: `${API_PREFIX}/auth/merchant-password-login`,
+  /** 双因子：动态码完成登录（challengeToken 由 merchant-password-login 返回） */
+  adminTwoFactorVerify: `${API_PREFIX}/auth/admin-2fa/verify`,
+  /** 双因子：后备码完成登录 */
+  adminTwoFactorRecovery: `${API_PREFIX}/auth/admin-2fa/recovery`,
   /** L2-2：图形验证码（连续登录失败后强制校验） */
   captcha: `${API_PREFIX}/auth/captcha`,
   /** 忘记密码：发送短信验证码（仅短信验证码，不要求图形验证码）。商户号是 operator 类型，复用运营自助重置链路。 */
@@ -207,8 +211,12 @@ export const MerchantEndpoints = {
   /** 导出（绝对 URL 由 merchant-api 拼 base） */
   settlementsExport: (from: string, to: string) =>
     `${API_PREFIX}/merchant/settlements/export?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-  ordersExport: (deviceId?: string) => {
-    const q = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : '';
+  ordersExport: (deviceId?: string, merchantId?: string) => {
+    const params: string[] = [];
+    if (deviceId) params.push(`deviceId=${encodeURIComponent(deviceId)}`);
+    // 与订单列表同名组织参数：未选柜机时按所选组织收窄导出（原只传柜机，组织范围大于列表）
+    if (merchantId) params.push(`merchantId=${encodeURIComponent(merchantId)}`);
+    const q = params.length ? `?${params.join('&')}` : '';
     return `${API_PREFIX}/merchant/orders/export${q}`;
   },
   deviceReportsExport: `${API_PREFIX}/merchant/device-reports/export`,

@@ -14,12 +14,13 @@
     <view
       v-if="profile || !loading"
       class="hero"
-      :class="'lv-' + (profile?.levelCode || 'NORMAL').toLowerCase()"
+      :class="'lv-' + (profile?.levelCode || 'unknown').toLowerCase()"
     >
       <view class="hero-top">
         <view>
           <text class="hero-kicker">会员俱乐部</text>
-          <text class="hero-level">{{ profile?.levelName || (profile ? '普通会员' : '—') }}</text>
+          <!-- 等级名缺失≠普通会员：未知显 —，不替后端编档位 -->
+          <text class="hero-level">{{ profile?.levelName || '—' }}</text>
         </view>
         <view class="spent-chip">
           <text class="spent-num">{{ spentText }}</text>
@@ -27,7 +28,7 @@
         </view>
       </view>
       <!-- 档位未配置时 nextLevelName 也是 null，若照常渲染会谎称「已达最高等级」 -->
-      <view v-if="levelsConfigured" class="progress-block">
+      <view v-if="levelsConfigured && progressKnown" class="progress-block">
         <view class="progress-track">
           <view class="progress-fill" :style="{ width: progressWidth }" />
         </view>
@@ -40,6 +41,9 @@
           <text v-else>已达最高等级</text>
         </text>
       </view>
+      <text v-if="levelsConfigured && !progressKnown" class="progress-text"
+        >升级进度未统计{{ profile?.nextLevelName ? ` · 下一等级 ${profile.nextLevelName}` : '' }}</text
+      >
       <view role="button" class="points-chip" @click="goPoints">
         <view class="points-left">
           <text class="points-label">可用积分</text>
@@ -63,39 +67,26 @@
         <text v-if="expireSoonCoupons > 0" class="hero-meta-item warn"
           >{{ expireSoonCoupons }} 张券即将过期</text
         >
+        <text v-else-if="expireSoonUnknown" class="hero-meta-item">即将过期券未统计</text>
       </view>
     </view>
 
+    <!-- 重复入口收敛（2026-12-27）：只留会员相关入口；消息/订单/购物在「我的」与底部 Tab 已有。 -->
     <view v-if="profile || !loading" class="quick-grid">
       <view role="button" class="quick" @click="goRedeem">
         <image class="quick-mark" :src="menuIcon('coupons')" mode="aspectFit" />
         <text class="quick-title">积分兑换</text>
         <text class="quick-desc">积分换券</text>
       </view>
-      <view role="button" class="quick" @click="goMessages">
-        <image class="quick-mark" :src="menuIcon('notice')" mode="aspectFit" />
-        <text class="quick-title">消息中心</text>
-        <text class="quick-desc">订单·售后</text>
-      </view>
       <view role="button" class="quick" @click="goCoupons">
         <image class="quick-mark" :src="menuIcon('coupons')" mode="aspectFit" />
         <text class="quick-title">我的券</text>
-        <text class="quick-desc">{{ couponCount ?? '—' }} 张可用</text>
+        <text class="quick-desc">{{ couponCount == null ? '—' : `${couponCount} 张可用` }}</text>
       </view>
       <view role="button" class="quick" @click="goMarketing">
         <image class="quick-mark" :src="menuIcon('hot')" mode="aspectFit" />
         <text class="quick-title">热门活动</text>
         <text class="quick-desc">本周上新</text>
-      </view>
-      <view role="button" class="quick" @click="goOrders">
-        <image class="quick-mark" :src="menuIcon('orders')" mode="aspectFit" />
-        <text class="quick-title">我的订单</text>
-        <text class="quick-desc">消费记录</text>
-      </view>
-      <view role="button" class="quick" @click="goShop">
-        <image class="quick-mark" :src="menuIcon('shopping')" mode="aspectFit" />
-        <text class="quick-title">去购物</text>
-        <text class="quick-desc">扫码开门</text>
       </view>
     </view>
 
@@ -123,7 +114,7 @@
         <view>
           <text class="level-name">{{ lv.levelName }}</text>
           <text class="level-range"
-            >累计消费 {{ formatYuan(Number(lv.minSpent || 0))
+            >累计消费 {{ formatYuan(lv.minSpent) }}
             }}{{ lv.maxSpent != null ? ' - ' + formatYuan(Number(lv.maxSpent)) : '+' }}</text
           >
           <text v-if="lv.pointsRate != null" class="level-rate"
@@ -157,8 +148,11 @@ const loading = ref(true);
 const loadError = ref('');
 const couponCount = ref<number | null>(null);
 const expireSoonCoupons = ref(0);
+const expireSoonUnknown = ref(false);
 
+const progressKnown = computed(() => profile.value?.progressPercent != null);
 const progressWidth = computed(() => {
+  if (!progressKnown.value) return '0%';
   const pct = Math.min(100, Math.max(0, profile.value?.progressPercent || 0));
   // 进度极小（如 5.5/1000 ≈ 0.55%）时按真实百分比渲染肉眼不可见；给约 2% 的最小可见宽度
   // 让用户知道进度条存在，数值本身仍由下方文案如实展示，不夸大进度。
@@ -201,12 +195,12 @@ const benefits = computed(() => {
 });
 
 function formatYuan(n?: number | null) {
-  // 2026-12-24 金额格式收敛：入参为元，转分后走全站 fmtMoney（千分位+两位小数）
-  const v = Number.isFinite(Number(n)) ? Number(n) : 0;
-  return fmtMoney(Math.round(v * 100));
+  // 入参为元；缺失/非法 ⇒ 未统计，不假 ¥0.00
+  if (n == null || !Number.isFinite(Number(n))) return '未统计';
+  return fmtMoney(Math.round(Number(n) * 100));
 }
 const spentText = computed(() =>
-  profile.value ? formatYuan(Number(profile.value.totalSpent || 0)) : '—'
+  profile.value ? formatYuan(profile.value.totalSpent) : '—'
 );
 
 onShow(async () => {
@@ -240,14 +234,26 @@ async function load() {
      * 残留：可用券很多时仍是「全部未使用券」一次拉回（接口无分页/无「即将到期数」口径），
      * 根治需后端补一个到期数接口 —— 见 docs/CONSUMER_MP_REVIEW_2026-12-10.md 台账。
      */
-    const [p, count] = await Promise.all([consumerApi.memberProfile(), consumerApi.couponCount()]);
+    // 独立落数：券数接口抖动不得拖死会员档案（原 Promise.all 全有全无）
+    const [pRes, countRes] = await Promise.allSettled([
+      consumerApi.memberProfile(),
+      consumerApi.couponCount()
+    ]);
     if (seq !== loadSeq) return;
+    if (pRes.status === 'rejected') throw pRes.reason;
+    const p = pRes.value;
+    const count = countRes.status === 'fulfilled' ? countRes.value : null;
     profile.value = p;
-    couponCount.value = Number(count) || 0;
+    // 券数缺失/非法保留 null（显 —），不按 0 张冒充无券；显式 0 才是 0 张
+    const countNum = count == null ? null : Number(count);
+    couponCount.value =
+      countNum != null && Number.isFinite(countNum) && countNum >= 0 ? countNum : null;
     expireSoonCoupons.value = 0;
+    expireSoonUnknown.value = couponCount.value == null;
     if ((couponCount.value ?? 0) > 0) {
-      const coupons = await softFallback(consumerApi.myCoupons('UNUSED'), [], '优惠券');
+      const coupons = await softFallback(consumerApi.myCoupons('UNUSED'), null, '优惠券');
       if (seq !== loadSeq) return;
+      expireSoonUnknown.value = coupons === null;
       const now = Date.now();
       const soon = 7 * 24 * 60 * 60 * 1000;
       expireSoonCoupons.value = (coupons || []).filter((c) => {
@@ -274,20 +280,11 @@ function goCoupons() {
 function goMarketing() {
   uni.navigateTo({ url: '/pages/marketing/index' });
 }
-function goOrders() {
-  uni.switchTab({ url: '/pages/orders/orders' });
-}
-function goShop() {
-  uni.switchTab({ url: '/pages/index/index' });
-}
 function goPoints() {
   uni.navigateTo({ url: '/pages/points/points' });
 }
 function goRedeem() {
   uni.navigateTo({ url: '/pages/points/redeem' });
-}
-function goMessages() {
-  uni.navigateTo({ url: '/pages/messages/messages' });
 }
 </script>
 

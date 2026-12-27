@@ -193,4 +193,23 @@ assert(evaluateBundle(bundle()).length === 0, '合格 release 包被误判');
 assert(evaluateStrayDirs(['mp-weixin']).length === 0, '干净目录被误判');
 assert(evaluateStrayDirs(['mp-weixin', 'mp-alipay']).length === 0, '两端产物共存被误判');
 
+// 15) demo 账号提示文案进 release 包 ⇒ 红（VITE_DEMO_* 误带指纹，2026-12-27 P1）
+{
+  const f = evaluateBundle(
+    bundle({
+      files: [{ rel: 'pages/login/login.js', src: 'hint="体验账号：13800000000 / 123456";' }]
+    })
+  );
+  assert(
+    f.some((x) => x.includes('VITE_DEMO')),
+    `demo 提示未判红：${f.join(' | ')}`
+  );
+}
+
+// 16) 无 demo 文案的正常包不误判
+assert(
+  evaluateBundle(bundle({ files: [{ rel: 'a.js', src: 'text="体验版功能说明";' }] })).length === 0,
+  '普通体验文案被误判'
+);
+
 console.log(`${TAG} OK：${checks} 项断言全过`);

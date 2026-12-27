@@ -108,4 +108,90 @@ class UserFeedbackConcurrencyTest {
         org.junit.jupiter.api.Assertions.assertNotNull(ann, "delete 端点丢了权限注解");
         org.junit.jupiter.api.Assertions.assertArrayEquals(new String[]{"ops:feedback:reply"}, ann.value());
     }
+
+    /** 已处理反馈有用户可见回复，物理删必须拒绝（此前各状态都可删）。 */
+    @Test
+    void delete_handledFeedback_rejectedAndNotDeleted() {
+        com.aicabinet.trade.domain.UserFeedback feedback = new com.aicabinet.trade.domain.UserFeedback();
+        feedback.setFeedbackId(11L);
+        feedback.setStatus("HANDLED");
+        feedback.setReply("已回复用户");
+        when(distributedLockService.tryLock(
+                UserFeedbackService.feedbackLockKey(11L), 60L, 5L)).thenReturn(true);
+        when(repository.findByIdForUpdate(11L)).thenReturn(java.util.Optional.of(feedback));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.delete(1L, 11L));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(repository, org.mockito.Mockito.never()).deleteById(11L);
+        verify(distributedLockService).unlock(UserFeedbackService.feedbackLockKey(11L));
+    }
+
+    /**
+     * 回复真相钉测：已处理可追加回复；运营视图 DTO 联系方式脱敏、sessionId 不下发
+     * （此前联系方式恒 null 致运营页恒显未留、sessionId 原文进回复弹窗）。
+     */
+    @Test
+    void reply_handledFeedback_appendsAndOpsDtoMasksContact() {
+        com.aicabinet.trade.domain.UserFeedback feedback = new com.aicabinet.trade.domain.UserFeedback();
+        feedback.setFeedbackId(12L);
+        feedback.setUserId(7L);
+        feedback.setStatus("HANDLED");
+        feedback.setReply("第一条回复");
+        feedback.setContactInfo("13800138000");
+        feedback.setSessionId("session-raw-id");
+        when(distributedLockService.tryLock(
+                UserFeedbackService.feedbackLockKey(12L), 60L, 5L)).thenReturn(true);
+        when(repository.findByIdForUpdate(12L)).thenReturn(java.util.Optional.of(feedback));
+        when(repository.save(org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        var dto = service.reply(1L, 12L, new ReplyFeedbackRequest("追加回复"));
+
+        assertEquals("追加回复", dto.reply());
+        assertEquals("HANDLED", dto.status());
+        assertEquals("138****8000", dto.contactInfo());
+        org.junit.jupiter.api.Assertions.assertNull(dto.sessionId());
+    }
+
+    @Test
+    void maskContactInfo_phoneEmailAccountAndScriptSample() {
+        assertEquals("138****8000", UserFeedbackService.maskContactInfo("13800138000"));
+        assertEquals("138****8000", UserFeedbackService.maskContactInfo("138****8000"));
+        // 自带星号的原文不得绕过脱敏整串下发运营视图
+        assertEquals("138****8000", UserFeedbackService.maskContactInfo("13800138000*"));
+        assertEquals("z****@example.com",
+                UserFeedbackService.maskContactInfo("zhangsan*@example.com"));
+        assertEquals("w****3", UserFeedbackService.maskContactInfo("wx_user_123*"));
+        assertEquals("z****@example.com",
+                UserFeedbackService.maskContactInfo("zhangsan@example.com"));
+        assertEquals("w****3", UserFeedbackService.maskContactInfo("wx_user_123"));
+        assertEquals("****", UserFeedbackService.maskContactInfo("abc"));
+        org.junit.jupiter.api.Assertions.assertNull(
+                UserFeedbackService.maskContactInfo("<script>alert(1)</script>"));
+        org.junit.jupiter.api.Assertions.assertNull(UserFeedbackService.maskContactInfo("  "));
+    }
+
+    @Test
+    void listPage_invalidFeedbackType_rejectedBeforeQuery() {
+        doNothing().when(permissionService).requireAnyPermission(org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.listPage(1L, null, null, "NOPE", null, null, false, 0, 20));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
+
+    @Test
+    void parseDateBound_dateOnlyUsesShanghaiDayAndEndIsExclusive() {
+        assertEquals(java.time.Instant.parse("2026-12-26T16:00:00Z"),
+                UserFeedbackService.parseDateBound("2026-12-27", false));
+        assertEquals(java.time.Instant.parse("2026-12-27T16:00:00Z"),
+                UserFeedbackService.parseDateBound("2026-12-27", true));
+        org.junit.jupiter.api.Assertions.assertNull(UserFeedbackService.parseDateBound(" ", false));
+        assertThrows(ResponseStatusException.class,
+                () -> UserFeedbackService.parseDateBound("2026/12/27", false));
+    }
 }

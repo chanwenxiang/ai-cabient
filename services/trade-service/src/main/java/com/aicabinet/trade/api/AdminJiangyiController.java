@@ -650,8 +650,9 @@ public class AdminJiangyiController {
     @GetMapping("/skus/{skuId}/jiangyi/shelf-candidates")
     public ApiResponse<JiangyiMultiShelfService.SkuShelfCandidates> shelfCandidates(
             HttpServletRequest request,
-            @PathVariable("skuId") String skuId) {
-        return ApiResponse.ok(jiangyiMultiShelfService.candidates(operatorId(request), skuId));
+            @PathVariable("skuId") String skuId,
+            @RequestParam(value = "floorNum", required = false) Integer floorNum) {
+        return ApiResponse.ok(jiangyiMultiShelfService.candidates(operatorId(request), skuId, floorNum));
     }
 
     /**
@@ -663,10 +664,14 @@ public class AdminJiangyiController {
     public ApiResponse<JiangyiMultiShelfService.BatchShelfJob> shelfBatch(
             HttpServletRequest request,
             @PathVariable("skuId") String skuId,
-            @RequestBody ShelfBatchRequest body) {
+            @RequestBody(required = false) ShelfBatchRequest body) {
+        if (body == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
         return ApiResponse.ok(jiangyiMultiShelfService.startShelfBatch(
                 operatorId(request), skuId, body.deviceIds(), body.floorNum(),
-                Boolean.TRUE.equals(body.confirmDelist())));
+                Boolean.TRUE.equals(body.confirmDelist()), body.idempotencyKey()));
     }
 
     /** 查询多柜同步任务快照（仅任务发起人可查，跨操作人/不存在统一 404）。 */
@@ -679,7 +684,8 @@ public class AdminJiangyiController {
         return ApiResponse.ok(jiangyiMultiShelfService.getShelfJob(operatorId(request), skuId, jobId));
     }
 
-    record ShelfBatchRequest(List<String> deviceIds, Integer floorNum, Boolean confirmDelist) {}
+    record ShelfBatchRequest(List<String> deviceIds, Integer floorNum, Boolean confirmDelist,
+                             String idempotencyKey) {}
 
     // ---------- 请求体 / 装配 ----------
 

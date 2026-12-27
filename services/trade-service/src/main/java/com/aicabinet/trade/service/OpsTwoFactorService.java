@@ -3,7 +3,6 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.LoginResponse;
 import com.aicabinet.common.dto.TwoFactorStatusDto;
 import com.aicabinet.common.dto.TwoFactorEnrollDto;
-import com.aicabinet.common.constants.CabinetConstants;
 import com.aicabinet.trade.auth.JwtService;
 import com.aicabinet.trade.auth.LoginThrottleService;
 import com.aicabinet.trade.auth.TotpService;
@@ -87,7 +86,9 @@ public class OpsTwoFactorService {
     }
 
     @Transactional
-    public TwoFactorEnrollDto enroll(Long operatorId) {
+    public TwoFactorEnrollDto enroll(Long operatorId, String password) {
+        // 绑定下发密钥并作废旧后备码，与 confirm/disable 同口径先验当前密码（锁外）
+        verifyStepUpPassword(operatorId, password);
         return runWithTwoFactorLock(operatorId, () -> doEnroll(operatorId));
     }
 
@@ -118,6 +119,8 @@ public class OpsTwoFactorService {
             recoveryRepository.insert(row);
             codes.add(code);
         }
+        // 绑定下发密钥/作废旧后备码同样留痕（不落 secret/后备码）
+        auditService.appendLog(operatorId, "OPS_2FA_ENROLL", "USER", String.valueOf(operatorId), null);
         return new TwoFactorEnrollDto(
                 plainSecret,
                 totpService.otpauthUri(plainSecret, user.getPhoneNumber()),
@@ -168,7 +171,8 @@ public class OpsTwoFactorService {
     private void doConfirm(Long operatorId, String code) {
         UserInfo user = requireOperatorUserForUpdate(operatorId);
         if (user.isTotpEnabled()) {
-            return;
+            // 不得假成功：已启用时任意动态码都报成功会误导用户以为换绑完成
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "双因子认证已启用，请先关闭后重新绑定");
         }
         if (user.getTotpSecret() == null
                 || !totpService.verifyAndConsume(plainTotpSecret(user), code, String.valueOf(operatorId))) {
@@ -194,8 +198,21 @@ public class OpsTwoFactorService {
      * 把锁包进事务正是 MA-313 记过的形态——没有 DB 写就不需要事务。</p>
      */
     public LoginResponse verifyChallenge(String challengeToken, String code) {
-        Long userId = jwtService.validateChallengeToken(challengeToken);
-        return runWithTwoFactorLock(userId, () -> doVerifyChallenge(userId, code));
+        Long userId = validateChallenge(challengeToken);
+        LoginResponse response = runWithTwoFactorLock(userId, () -> doVerifyChallenge(userId, code));
+        // challenge 一次性：成功后立即吊销，5 分钟窗口内不得凭下一周期码/后备码再登一次
+        jwtService.revokeTokenQuietly(challengeToken);
+        return response;
+    }
+
+    /** challenge 过期/签名坏/已吊销统一 401 可懂文案，不让 JWT 异常冒成 500。 */
+    private Long validateChallenge(String challengeToken) {
+        try {
+            return jwtService.validateChallengeToken(challengeToken);
+        } catch (RuntimeException e) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                    "登录状态已失效，请重新登录", e);
+        }
     }
 
     private LoginResponse doVerifyChallenge(Long userId, String code) {
@@ -205,9 +222,13 @@ public class OpsTwoFactorService {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
                     "登录失败次数过多，请稍后重新登录");
         }
+        if (!user.isTotpEnabled()) {
+            // challenge 发出后 2FA 被关闭等竞态：不是动态码错，不计失败预算
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "双因子认证未启用，请重新登录");
+        }
         // P2（2026-12-05）：一次性消费——同一码在 ±1 窗口内重复提交一律拒，堵「截获后重放」。
-        if (user.isTotpEnabled()
-                && totpService.verifyAndConsume(plainTotpSecret(user), code, String.valueOf(userId))) {
+        if (totpService.verifyAndConsume(plainTotpSecret(user), code, String.valueOf(userId))) {
             loginThrottleService.clearFailures(phone);
             return authService.finalizeTwoFactorLogin(userId);
         }
@@ -218,18 +239,25 @@ public class OpsTwoFactorService {
     /**
      * 后备码完成登录。
      *
-     * <p>MA-320 刻意**不**把后备码接进 {@code LoginThrottleService} 计数：后备码是 20 位
+     * <p>MA-320 刻意**不**把后备码接进 {@code LoginThrottleService} 计数：后备码是 15 位（另加 2 个连字符）
      * （{@link #RECOVERY_ALPHABET} 31 字符集）且**一次一密**（命中即置 used），穷举不可行；
      * 把它计入同一预算只会让连打错三次后备码的正常运营被锁在登录门外。</p>
      */
     @Transactional
     public LoginResponse verifyRecovery(String challengeToken, String recoveryCode) {
-        Long userId = jwtService.validateChallengeToken(challengeToken);
-        return runWithTwoFactorLock(userId, () -> doVerifyRecovery(userId, recoveryCode));
+        Long userId = validateChallenge(challengeToken);
+        LoginResponse response = runWithTwoFactorLock(userId, () -> doVerifyRecovery(userId, recoveryCode));
+        jwtService.revokeTokenQuietly(challengeToken);
+        return response;
     }
 
     private LoginResponse doVerifyRecovery(Long userId, String recoveryCode) {
-        requireOperatorUserForUpdate(userId);
+        UserInfo user = requireOperatorUserForUpdate(userId);
+        if (!user.isTotpEnabled()) {
+            // 未确认绑定时 enroll 已预生成后备码，未启用不得凭后备码完成登录
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "双因子认证未启用，请重新登录");
+        }
         String hash = hashRecoveryCode(userId, normalizeRecoveryCode(recoveryCode));
         OpsTwoFactorRecoveryCode row = recoveryRepository.findByUserId(userId).stream()
                 .filter(r -> !r.isUsed() && constantTimeEquals(r.getCodeHash(), hash))
@@ -238,6 +266,8 @@ public class OpsTwoFactorService {
                         HttpStatus.BAD_REQUEST, "后备码不正确或已使用"));
         row.setUsed(true);
         recoveryRepository.updateById(row);
+        // 后备码登录成功同样清失败预算，避免动态码连错后靠后备码进来、下次仍被锁
+        loginThrottleService.clearFailures(user.getPhoneNumber());
         return authService.finalizeTwoFactorLogin(userId);
     }
 
@@ -254,7 +284,7 @@ public class OpsTwoFactorService {
     private void doDisable(Long operatorId, String code) {
         UserInfo user = requireOperatorUserForUpdate(operatorId);
         if (!user.isTotpEnabled()) {
-            return;
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "双因子认证未启用");
         }
         if (!totpService.verifyAndConsume(plainTotpSecret(user), code, String.valueOf(operatorId))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "动态码不正确");
@@ -285,11 +315,22 @@ public class OpsTwoFactorService {
     }
 
     private void verifyStepUpPassword(Long operatorId, String password) {
-        String hash = userInfoRepository.findById(operatorId)
-                .map(UserInfo::getPasswordHash)
-                .orElse(null);
+        UserInfo user = userInfoRepository.findById(operatorId).orElse(null);
+        if (user == null || !OperatorAuth.isOperator(user)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅运营账号可使用双因子认证");
+        }
+        String phone = user.getPhoneNumber();
+        // 与登录同一失败预算：会话被劫持后不得无限猜当前密码去关/换 2FA
+        if (loginThrottleService.isLocked(phone)) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                    "失败次数过多，请稍后再试");
+        }
+        String hash = user.getPasswordHash();
         if (password == null || password.isBlank() || hash == null || hash.isBlank()
                 || !passwordEncoder.matches(password, hash)) {
+            if (password != null && !password.isBlank()) {
+                loginThrottleService.recordFailure(phone);
+            }
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前密码不正确");
         }
     }
@@ -300,7 +341,9 @@ public class OpsTwoFactorService {
         }
         UserInfo user = userInfoRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在"));
-        if (userId < CabinetConstants.OPERATOR_USER_ID_START) {
+        // 与登录 requireOperator 同判据（accountType 优先、号段回退）：只看号段会把
+        // accountType=OPERATOR 但 id 在号段外的账号锁在 2FA 门外、或放行号段内消费者
+        if (!OperatorAuth.isOperator(user)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅运营账号可使用双因子认证");
         }
         return user;
@@ -312,7 +355,7 @@ public class OpsTwoFactorService {
         }
         UserInfo user = userInfoRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在"));
-        if (userId < CabinetConstants.OPERATOR_USER_ID_START) {
+        if (!OperatorAuth.isOperator(user)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅运营账号可使用双因子认证");
         }
         return user;
