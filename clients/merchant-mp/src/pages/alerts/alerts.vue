@@ -578,7 +578,11 @@ async function load() {
           exceptionId?: string;
         }[]
       }),
-      src('异常待办', merchantApi.openExceptions(100), { items: [], total: 0 }),
+      src('异常待办', merchantApi.openExceptions(100), {
+        items: [],
+        total: 0,
+        partialFailure: false
+      }),
       src('临期提醒', merchantApi.expiryAlerts(), []),
       // F1-UX：柜名映射——待办卡与筛选 chips 显示柜机名称而非 12 位编码
       src('柜机信息', merchantApi.devices(), [])
@@ -671,9 +675,7 @@ function handleItem(item: {
     // 「无权限=看不见」：无争议权限时改走柜机详情（补货员可处理柜端）
     if (!canDisputes) {
       if (item.deviceId) {
-        navigateOnce(
-          `/pages/device-detail/device-detail?id=${encodeURIComponent(item.deviceId)}`
-        );
+        navigateOnce(`/pages/device-detail/device-detail?id=${encodeURIComponent(item.deviceId)}`);
       }
       return;
     }

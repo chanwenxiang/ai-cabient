@@ -317,7 +317,7 @@ export function useHomeWorkbench() {
     // M4：首页只摘要 3 条待办，每状态最多 1 页，避免 OPEN+PROCESSING 各串行最多 3 页
     return softErr(
       merchantApi.openExceptions(100, { maxPages: OPEN_EXCEPTIONS_HOME_MAX_PAGES }),
-      { items: [], total: 0 },
+      { items: [], total: 0, partialFailure: false },
       '异常加载失败',
       { silent }
     );

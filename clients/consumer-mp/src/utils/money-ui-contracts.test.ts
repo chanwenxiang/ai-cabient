@@ -367,9 +367,7 @@ describe('refundIntentFingerprint / resolveRefundClientId（幂等键绑意图�
   it('行顺序不影响指纹；数量/原因/范围/订单变化都换指纹', () => {
     const fp = refundIntentFingerprint(base);
     expect(refundIntentFingerprint({ ...base, lines: [...base.lines].reverse() })).toBe(fp);
-    expect(
-      refundIntentFingerprint({ ...base, lines: [{ skuId: 'A', quantity: 1 }] })
-    ).not.toBe(fp);
+    expect(refundIntentFingerprint({ ...base, lines: [{ skuId: 'A', quantity: 1 }] })).not.toBe(fp);
     expect(refundIntentFingerprint({ ...base, reason: '拿错了' })).not.toBe(fp);
     expect(refundIntentFingerprint({ ...base, scope: 'FULL', lines: [] })).not.toBe(fp);
     expect(refundIntentFingerprint({ ...base, orderId: 'O2' })).not.toBe(fp);

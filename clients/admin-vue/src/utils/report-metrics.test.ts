@@ -83,7 +83,7 @@ describe('假 0 治理：未知 ≠ 0', () => {
     expect(basisLabel('NET_RECONCILIATION', '净额对账口径')).toBe('净额对账口径');
     expect(basisLabel('GROSS_TREND', '净额对账口径')).toBe('毛额趋势口径');
     expect(basisLabel('DEPLOYED_POINT_IN_TIME_ONLINE', 'x')).toBe('投放柜时点在线率口径');
-    expect(basisLabel('SOMETHING_ELSE', 'x')).toBe('口径：SOMETHING_ELSE'); 
+    expect(basisLabel('SOMETHING_ELSE', 'x')).toBe('口径：SOMETHING_ELSE');
     expect(basisLabel(undefined, '净额对账口径')).toContain('后端未标注');
   });
 });

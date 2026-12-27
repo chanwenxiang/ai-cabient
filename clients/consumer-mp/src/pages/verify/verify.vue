@@ -204,9 +204,7 @@ const preauthCents = computed(() =>
   resolveClientPreauthCents({ configPreauthCents: configPreauthCents.value })
 );
 const needYuan = computed(() => preauthYuanLabel(preauthCents.value));
-const balanceYuan = computed(() =>
-  account.value ? fmtMoney(availableCents(account.value)) : '—'
-);
+const balanceYuan = computed(() => (account.value ? fmtMoney(availableCents(account.value)) : '—'));
 const frozenYuan = computed(() => fmtMoney(Math.max(0, account.value?.frozenCents || 0)));
 const payReady = computed(() => isPayReady(account.value, null, preauthCents.value));
 const wechatReady = computed(() => !!account.value?.payscoreEnabled);

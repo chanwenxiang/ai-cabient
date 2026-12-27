@@ -78,7 +78,7 @@ import type { AccountDto, BalanceTransactionDto } from '@aicabinet/shared-types'
 import { formatDateTimeMinute, fmtMoney, displayBizNo } from '@aicabinet/shared-uni/format';
 import OfflinePill from '@/components/offline-pill.vue';
 import { consumerApi, ensureConsumerAuth, isConsumerLoggedIn } from '@/utils/consumer-api';
-import { availableCents } from '@/utils/account';
+import { availableCents, hasKnownAccountBalance } from '@/utils/account';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
 const PAGE_SIZE = 20;
@@ -91,7 +91,7 @@ const totalCents = computed<number | null>(() => {
   const acc = account.value;
   // 可用与冻结任一未知 ⇒ 总余额未知，不把未知当 0 低估
   if (!acc || acc.frozenCents == null) return null;
-  if (acc.availableCents == null && acc.balanceCents == null) return null;
+  if (!hasKnownAccountBalance(acc)) return null;
   const frozen = Number(acc.frozenCents);
   if (!Number.isFinite(frozen)) return null;
   return availableCents(acc) + Math.max(0, frozen);
@@ -166,15 +166,15 @@ async function loadAccount() {
     const acc = await consumerApi.account();
     if (seq !== accountSeq) return;
     account.value = acc;
-    balanceYuan.value =
-      acc?.availableCents == null && acc?.balanceCents == null
-        ? '暂无'
-        : fmtMoney(availableCents(acc));
+    balanceYuan.value = !hasKnownAccountBalance(acc) ? '暂无' : fmtMoney(availableCents(acc));
     frozenYuan.value = fmtMoney(acc?.frozenCents); // 缺失显暂无，不假 ¥0.00
     accountLoadFailed.value = false;
   } catch {
     if (seq !== accountSeq) return;
-    if (account.value) { accountLoadFailed.value = true; return; }
+    if (account.value) {
+      accountLoadFailed.value = true;
+      return;
+    }
     balanceYuan.value = '—';
     frozenYuan.value = '暂无';
     // 2026-12-10 §21 P3：失败不再静默 —— 余额区给一行提示（不用 toast，避免 8s 轮询刷屏）

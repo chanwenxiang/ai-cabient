@@ -116,7 +116,9 @@ export function buildMessageDayGroups(
     // 无 bizId 的同名通知无法证明是同一业务对象（如多条系统通知/公告），
     // 按 mergeKey 合并会把独立事件吞成一行、未读与跳转只剩最新一条 ⇒ 每条独立成行。
     const hasBizId = String(m.bizId ?? '').trim() !== '';
-    const key = hasBizId ? `${dayKey}::${mergeKey(m)}` : `${dayKey}::solo:${rowSeq++}:${m.id ?? ''}`;
+    const key = hasBizId
+      ? `${dayKey}::${mergeKey(m)}`
+      : `${dayKey}::solo:${rowSeq++}:${m.id ?? ''}`;
     let row = rowByMerge.get(key);
     if (!row) {
       row = { key, items: [], lead: m, unread: false, bodies: [], hiddenBodies: 0 };

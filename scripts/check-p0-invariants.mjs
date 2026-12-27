@@ -298,7 +298,7 @@ function selfTest(inputs) {
       (i) => ({
         ...i,
         auth: i.auth.replace(
-          /if \(OperatorAuth\.isOperator\(user\)\) \{/,
+          /if \(OperatorAuth\.isOperator\(user\)\) \{/g,
           '// if (OperatorAuth.isOperator(user)) {'
         )
       }),

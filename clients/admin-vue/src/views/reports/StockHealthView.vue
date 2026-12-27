@@ -102,7 +102,9 @@
       <button
         type="button"
         class="kpi-tile"
-        :aria-label="kpiReady ? `涉及柜机 ${reportCountText(deviceCount)}` : `涉及柜机 ${UI_COPY.loading}`"
+        :aria-label="
+          kpiReady ? `涉及柜机 ${reportCountText(deviceCount)}` : `涉及柜机 ${UI_COPY.loading}`
+        "
       >
         <div class="kpi-label">涉及柜机</div>
         <div class="kpi-value">{{ kpiReady ? reportCountText(deviceCount) : kpiFallback }}</div>

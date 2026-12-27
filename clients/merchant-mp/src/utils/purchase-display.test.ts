@@ -75,7 +75,10 @@ describe('purchase-display', () => {
       )
     ).toBe(true);
     expect(
-      canConfirmSatelliteReceive([{ batchNo: '', expiryDate: '2026-12-31', receivedQty: 2 }], '2026-10-05')
+      canConfirmSatelliteReceive(
+        [{ batchNo: '', expiryDate: '2026-12-31', receivedQty: 2 }],
+        '2026-10-05'
+      )
     ).toBe(false);
   });
 
@@ -196,11 +199,14 @@ describe('purchase-display', () => {
         lines: [{ selected: true, qty: 1 }]
       })
     ).toBe('');
-    expect(satelliteReceiveHint([{ batchNo: '', expiryDate: '', receivedQty: 1 }], '2026-10-05')).toContain(
-      '补齐批次'
-    );
     expect(
-      satelliteReceiveHint([{ batchNo: 'B1', expiryDate: '2027-01-01', receivedQty: 1 }], '2026-10-05')
+      satelliteReceiveHint([{ batchNo: '', expiryDate: '', receivedQty: 1 }], '2026-10-05')
+    ).toContain('补齐批次');
+    expect(
+      satelliteReceiveHint(
+        [{ batchNo: 'B1', expiryDate: '2027-01-01', receivedQty: 1 }],
+        '2026-10-05'
+      )
     ).toBe('');
   });
 });

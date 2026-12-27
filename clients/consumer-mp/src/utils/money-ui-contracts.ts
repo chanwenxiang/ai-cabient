@@ -314,13 +314,19 @@ export function resolveRefundClientId(
 export function resultOrderHeader(
   status: string | null | undefined,
   totalAmountCents?: number | null
-): { tone: 'ok' | 'warn' | 'refund' | 'muted' | 'pending' | 'unknown'; icon: string; title: string } {
+): {
+  tone: 'ok' | 'warn' | 'refund' | 'muted' | 'pending' | 'unknown';
+  icon: string;
+  title: string;
+} {
   const s = String(status || '').toUpperCase();
   if (s === 'DISPUTED') return { tone: 'warn', icon: '!', title: '账单审核中' };
-  if (s === 'REFUNDED' || s === 'PARTIAL_REFUNDED') return { tone: 'refund', icon: '↩', title: '退款已处理' };
+  if (s === 'REFUNDED' || s === 'PARTIAL_REFUNDED')
+    return { tone: 'refund', icon: '↩', title: '退款已处理' };
   if (s === 'PENDING' || s === 'PROCESSING' || s === 'UNPAID')
     return { tone: 'pending', icon: '…', title: '待支付' };
-  if (s === 'FAILED' || s === 'CANCELLED') return { tone: 'muted', icon: '无', title: '本次未完成' };
+  if (s === 'FAILED' || s === 'CANCELLED')
+    return { tone: 'muted', icon: '无', title: '本次未完成' };
   if (s === 'PAID' || s === 'COMPLETED')
     return {
       tone: 'ok',

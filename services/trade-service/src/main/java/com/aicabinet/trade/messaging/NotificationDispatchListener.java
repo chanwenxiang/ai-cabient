@@ -89,13 +89,9 @@ public class NotificationDispatchListener {
         // （audience/userId/merchantId/template/bizType/bizId 不可变字段派生，
         // refund_success 用 clientMsgId），与 enqueue/DLT 查行口径一致。
         // payload 不可解析时回退整包哈希占槽，再按原语义抛错进 DLT（毒消息不静默吞）。
-        NotificationDispatchMessage parsed = null;
-        Exception parseFailure = null;
-        try {
-            parsed = objectMapper.readValue(payload, NotificationDispatchMessage.class);
-        } catch (Exception e) {
-            parseFailure = e;
-        }
+        ParsedPayload parsedPayload = parsePayload(payload);
+        NotificationDispatchMessage parsed = parsedPayload.message();
+        Exception parseFailure = parsedPayload.failure();
         String key = DEDUPE_KEY_PREFIX + (parsed != null
                 ? NotificationDispatchOutboxService.idempotencyKey(parsed)
                 : sha256Hex(payload));
@@ -151,6 +147,17 @@ public class NotificationDispatchListener {
             throw new IllegalStateException("notification dispatch failed", e);
         }
     }
+
+    /** 解析消息体：失败不在此抛出（需先按回退哈希占 Dedupe 槽再进 DLT），由 onMessage 统一重抛。 */
+    private ParsedPayload parsePayload(String payload) {
+        try {
+            return new ParsedPayload(objectMapper.readValue(payload, NotificationDispatchMessage.class), null);
+        } catch (Exception e) {
+            return new ParsedPayload(null, e);
+        }
+    }
+
+    private record ParsedPayload(NotificationDispatchMessage message, Exception failure) {}
 
     private Claim claim(String key, String owner) {
         Long result = eval(CLAIM_LUA, key, owner, String.valueOf(PROCESSING_TTL.toMillis()));

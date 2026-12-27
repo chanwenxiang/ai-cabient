@@ -1004,6 +1004,7 @@ const csvOptions: CrudCsvOptions = {
       row.sessionId,
       row.orderId,
       row.userId ? enrichedUserDisplay(row).primary : '',
+      // eslint-disable-next-line local/no-hardcoded-status-label -- 归档为布尔列 row.archived，非 exception_status 字典值
       row.archived ? '已归档' : dictLabel('exception_status', row.status),
       formatDateTime(row.slaDueAt),
       row.slaOverdue ? '是' : isSlaPastDue(row.slaDueAt) ? '时限已过' : '否',

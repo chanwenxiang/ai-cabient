@@ -26,9 +26,12 @@ export function feedbackFingerprint(d: {
   contactInfo: string;
   deviceId: string;
 }): string {
-  return [d.feedbackType, d.content.trim(), d.contactInfo.trim(), d.deviceId.trim().toUpperCase()].join(
-    '|'
-  );
+  return [
+    d.feedbackType,
+    d.content.trim(),
+    d.contactInfo.trim(),
+    d.deviceId.trim().toUpperCase()
+  ].join('|');
 }
 
 export function parseFeedbackDraft(raw: unknown): FeedbackDraft | null {

@@ -79,7 +79,9 @@
             </el-table-column>
             <el-table-column prop="payeeName" label="收款人（场地方）" width="130" />
             <el-table-column label="电话" width="130">
-              <template #default="{ row }">{{ maskPhoneDisplay(row.payeePhone) || '暂无' }}</template>
+              <template #default="{ row }">{{
+                maskPhoneDisplay(row.payeePhone) || '暂无'
+              }}</template>
             </el-table-column>
             <el-table-column label="付款凭证" min-width="140">
               <template #default="{ row }">{{ row.voucherNo || '—' }}</template>

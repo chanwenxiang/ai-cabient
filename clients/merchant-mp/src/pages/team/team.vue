@@ -79,7 +79,9 @@
             :value="form.password"
             @input="form.password = eventInput($event)"
           />
-          <text class="hint">请把临时密码转告本人；对方首次登录须修改密码后才能使用，不要与自己的密码相同。</text>
+          <text class="hint"
+            >请把临时密码转告本人；对方首次登录须修改密码后才能使用，不要与自己的密码相同。</text
+          >
           <input
             class="input"
             placeholder="显示名（选填）"

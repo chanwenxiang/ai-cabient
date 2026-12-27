@@ -56,34 +56,34 @@ export function escapeCsvCell(value: unknown): string {
  */
 export function maskCsvPiiCell(value: unknown): unknown {
   if (typeof value !== 'string') return value;
-  return value
-    .replace(
-      /(?<![0-9A-Za-z])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![0-9A-Za-z])/g,
-      (m) => `${m[0]}***${m.slice(m.indexOf('@'))}`
-    )
-    .replace(
-      /(?<!\d)\d{17}[\dXx](?![\dXx])/g,
-      (m) => `${m.slice(0, 3)}***********${m.slice(-4)}`
-    )
-    // 税号大小写一并判：自由文本手写小写税号此前整段漏检（与后端 CsvCells 同口径）
-    .replace(
-      /(?<![0-9A-Za-z])(?=[0-9A-HJ-NPQRTUWXYa-hj-npqrtuwxy]*[A-HJ-NPQRTUWXYa-hj-npqrtuwxy])[0-9][0-9A-HJ-NPQRTUWXYa-hj-npqrtuwxy]{17}(?![0-9A-Za-z])/g,
-      (m) => `${m.slice(0, 4)}****${m.slice(-4)}`
-    )
-    // 分组银行卡 4-4-4-4（空格/连字符）：纯数字长串不 blanket 掩（单号勾稽），分组形态才判
-    .replace(/(?<!\d)(?:\d{4}[ -]){3}\d{4}(?:[ -]\d{1,3})?(?!\d)/g, (m) => {
-      const digits = m.replace(/\D/g, '');
-      return `****${digits.slice(-4)}`;
-    })
-    // 座机：区号+分隔符+7/8 位，保留区号与尾 4
-    .replace(/(?<!\d)(0\d{2,3})[- ](\d{7,8})(?!\d)/g, (_m, area: string, num: string) =>
-      `${area}-****${num.slice(-4)}`
-    )
-    // 手机号变体：+86/86 前缀、空格/连字符分组此前整段漏检
-    .replace(/(?<!\d)(?:\+?86[ -]?)?1[3-9]\d(?:[ -]?\d{4}){2}(?!\d)/g, (m) => {
-      const digits = m.replace(/\D/g, '').replace(/^86(?=1\d{10}$)/, '');
-      return `${digits.slice(0, 3)}****${digits.slice(-4)}`;
-    });
+  return (
+    value
+      .replace(
+        /(?<![0-9A-Za-z])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![0-9A-Za-z])/g,
+        (m) => `${m[0]}***${m.slice(m.indexOf('@'))}`
+      )
+      .replace(/(?<!\d)\d{17}[\dXx](?![\dXx])/g, (m) => `${m.slice(0, 3)}***********${m.slice(-4)}`)
+      // 税号大小写一并判：自由文本手写小写税号此前整段漏检（与后端 CsvCells 同口径）
+      .replace(
+        /(?<![0-9A-Za-z])(?=[0-9A-HJ-NPQRTUWXYa-hj-npqrtuwxy]*[A-HJ-NPQRTUWXYa-hj-npqrtuwxy])[0-9][0-9A-HJ-NPQRTUWXYa-hj-npqrtuwxy]{17}(?![0-9A-Za-z])/g,
+        (m) => `${m.slice(0, 4)}****${m.slice(-4)}`
+      )
+      // 分组银行卡 4-4-4-4（空格/连字符）：纯数字长串不 blanket 掩（单号勾稽），分组形态才判
+      .replace(/(?<!\d)(?:\d{4}[ -]){3}\d{4}(?:[ -]\d{1,3})?(?!\d)/g, (m) => {
+        const digits = m.replace(/\D/g, '');
+        return `****${digits.slice(-4)}`;
+      })
+      // 座机：区号+分隔符+7/8 位，保留区号与尾 4
+      .replace(
+        /(?<!\d)(0\d{2,3})[- ](\d{7,8})(?!\d)/g,
+        (_m, area: string, num: string) => `${area}-****${num.slice(-4)}`
+      )
+      // 手机号变体：+86/86 前缀、空格/连字符分组此前整段漏检
+      .replace(/(?<!\d)(?:\+?86[ -]?)?1[3-9]\d(?:[ -]?\d{4}){2}(?!\d)/g, (m) => {
+        const digits = m.replace(/\D/g, '').replace(/^86(?=1\d{10}$)/, '');
+        return `${digits.slice(0, 3)}****${digits.slice(-4)}`;
+      })
+  );
 }
 
 export function toCsv(headers: string[], rows: Array<Array<unknown>>): string {

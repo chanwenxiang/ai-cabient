@@ -1,12 +1,11 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import source from './InvoiceListView.vue?raw';
+import endpoints from '../../api/endpoints.ts?raw';
 
 /**
  * 发票红冲入口回归钉：后端 POST /invoices/{id}/red-flush（ops:invoice:edit）
  * 此前前端无入口，RED_FLUSH_PENDING 行无任何操作、RED_FLUSHED 不可筛且显「未知状态」。
  */
-const source = readFileSync(new URL('./InvoiceListView.vue', import.meta.url), 'utf8');
-const endpoints = readFileSync(new URL('../../api/endpoints.ts', import.meta.url), 'utf8');
 
 describe('InvoiceListView · 红冲入口', () => {
   it('endpoints 定义 invoiceRedFlush 指向后端 red-flush', () => {

@@ -237,7 +237,7 @@
     :title="isAppendReply(current?.status) ? '追加回复（用户可见）' : '回复反馈（用户可见）'"
     destroy-on-close
   >
-    <el-alert
+    <InlineNotice
       type="warning"
       :closable="false"
       show-icon
@@ -274,6 +274,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ChatDotRound, Delete } from '@element-plus/icons-vue';

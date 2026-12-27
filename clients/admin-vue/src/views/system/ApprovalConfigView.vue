@@ -350,6 +350,7 @@ import { useCrudTable, type CrudPageParams } from '@/composables/useCrudTable';
 import { useAuthStore } from '@/stores/auth';
 import { softFallback } from '@/utils/soft-fallback';
 import { dictLabel, dictOptions, displayLabel } from '@aicabinet/shared-dict';
+import { yuanText } from '@/utils/display';
 
 interface ApprovalNode {
   nodeId?: number;
@@ -445,9 +446,7 @@ const MANUAL_START_FORBIDDEN_BIZ_TYPES = new Set([
 function rowActions(row: ApprovalDef): CrudRowAction[] {
   // 批次1单入口：此前「编辑」与「编辑流程图」双入口各存一半字段，流程图保存不带
   // noSelfApproval 易被误读为重置。现只保留一个编辑入口，流程图从编辑弹窗内进入。
-  const actions: CrudRowAction[] = [
-    { key: 'edit', label: '编辑', icon: EditPen, type: 'primary' }
-  ];
+  const actions: CrudRowAction[] = [{ key: 'edit', label: '编辑', icon: EditPen, type: 'primary' }];
   if (!MANUAL_START_FORBIDDEN_BIZ_TYPES.has(row.bizType) && !row.noSelfApproval) {
     actions.push({ key: 'start', label: '发起实例', icon: Share, type: 'primary' });
   }
@@ -513,9 +512,15 @@ function deptName(key?: string) {
 function assigneeBrief(n: ApprovalNode) {
   const typeLabel = dictLabel('approval_assignee_type', n.assigneeType || '') || n.assigneeType;
   const names = (n.assigneeNames || []).filter(Boolean);
-  const who = names.length ? `（${names.slice(0, 3).join('、')}${names.length > 3 ? '等' : ''}）` : '';
+  const who = names.length
+    ? `（${names.slice(0, 3).join('、')}${names.length > 3 ? '等' : ''}）`
+    : '';
   const hit =
-    n.assigneeHitCount == null ? '' : n.assigneeHitCount > 0 ? ` · 命中${n.assigneeHitCount}人` : ' · 命中0人';
+    n.assigneeHitCount == null
+      ? ''
+      : n.assigneeHitCount > 0
+        ? ` · 命中${n.assigneeHitCount}人`
+        : ' · 命中0人';
   if (n.assigneeType === 'DEPT') {
     return `${typeLabel} · ${deptName(n.assigneeValue)}${who}${hit}${thresholdText(n)}`;
   }
@@ -525,8 +530,8 @@ function assigneeBrief(n: ApprovalNode) {
 /** 金额门槛文案（分→元展示，口径不变）：如「 · 金额≥¥500.01走本节点」。 */
 function thresholdText(n: ApprovalNode) {
   const parts: string[] = [];
-  if (n.minAmountCents != null) parts.push(`金额≥¥${(n.minAmountCents / 100).toFixed(2)}`);
-  if (n.maxAmountCents != null) parts.push(`金额≤¥${(n.maxAmountCents / 100).toFixed(2)}`);
+  if (n.minAmountCents != null) parts.push(`金额≥${yuanText(n.minAmountCents)}`);
+  if (n.maxAmountCents != null) parts.push(`金额≤${yuanText(n.maxAmountCents)}`);
   return parts.length ? ` · ${parts.join('且')}走本节点` : '';
 }
 
@@ -705,6 +710,7 @@ async function saveMeta() {
     ElMessage.warning('业务类型须为 1-32 位字母/数字/下划线');
     return;
   }
+  // eslint-disable-next-line local/no-hardcoded-status-label -- button verb, not status label
   if (!creating.value && !(await confirmInFlight(metaForm.enabled ? '保存' : '停用'))) return;
   metaSaving.value = true;
   try {
@@ -777,7 +783,10 @@ function insertNode(at: number) {
 async function confirmRemoveThresholdNode(node: ApprovalNode): Promise<boolean> {
   try {
     await ElMessageBox.confirm(
-      '节点「' + node.nodeName + '」带金额门槛' + thresholdText(node) +
+      '节点「' +
+        node.nodeName +
+        '」带金额门槛' +
+        thresholdText(node) +
         '，删除后新建节点不带门槛，金额分级将改变。确认删除？',
       '删除带门槛节点',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
@@ -829,7 +838,11 @@ async function save() {
       return;
     }
   }
-  if (editForm.nodes.some(function (n) { return n.assigneeHitCount === 0; })) {
+  if (
+    editForm.nodes.some(function (n) {
+      return n.assigneeHitCount === 0;
+    })
+  ) {
     ElMessage.warning('有节点命中 0 人，请改指派后再保存');
     return;
   }

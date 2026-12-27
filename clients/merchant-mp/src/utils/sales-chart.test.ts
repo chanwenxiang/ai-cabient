@@ -121,7 +121,9 @@ describe('buildSalesChartOption', () => {
 
   it('指标缺失的行不进图（未知 ≠ 假 0 条），真实 0 保留', () => {
     expect(
-      seriesData(buildSalesChartOption([{}, { revenueCents: null }, { revenueCents: 0 }], 'revenue'))
+      seriesData(
+        buildSalesChartOption([{}, { revenueCents: null }, { revenueCents: 0 }], 'revenue')
+      )
     ).toEqual([0]);
   });
 

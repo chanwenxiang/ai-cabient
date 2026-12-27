@@ -5,23 +5,18 @@
     "reason": "非金额：图表 formatPct(v/100) 是百分比数值转比率（v 本身已是百分数），不是分→元"
   },
   {
-    "file": "clients/admin-vue/src/views/analytics/FootfallView.vue",
-    "count": 1,
-    "reason": "非金额：单价除法 revenueCents/qtySold/100（除完才是单价，helper 只接受金额总额）"
-  },
-  {
     "file": "clients/admin-vue/src/views/dashboard/BigScreenView.vue",
     "count": 1,
     "reason": "非金额：大屏轴标签 formatCenter 用 toFixed(0) 取整数元，现有 helper 只出两位小数"
   },
   {
     "file": "clients/admin-vue/src/views/finance/FinanceView.vue",
-    "count": 2,
+    "count": 1,
     "reason": "非金额：单价除法 revenueCents/qtySold/100 与 cogsCents/qtySold/100"
   },
   {
     "file": "clients/admin-vue/src/views/finance/LineManagerView.vue",
-    "count": 3,
+    "count": 2,
     "reason": "非金额：commissionRateBps→百分比（两处展示 + 一处表单回填），费率不是金额"
   },
   {
@@ -31,17 +26,17 @@
   },
   {
     "file": "clients/admin-vue/src/views/merchants/MerchantSplitsView.vue",
-    "count": 5,
+    "count": 4,
     "reason": "非金额：platformRateBps→百分比（展示/表单/导出五处），费率不是金额"
   },
   {
     "file": "clients/admin-vue/src/views/reports/SalesReportsView.vue",
-    "count": 2,
+    "count": 1,
     "reason": "非金额：单价除法 revenue/orders/100 与 revenue/qty/100（导出用）"
   },
   {
     "file": "clients/admin-vue/src/views/system/OrgSitesView.vue",
-    "count": 2,
+    "count": 1,
     "reason": "非金额：shareBps→百分比（列表展示 + 表单回填），费率不是金额"
   }
 ]

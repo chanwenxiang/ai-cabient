@@ -588,16 +588,18 @@
             <el-descriptions-item label="状态">
               {{ dictLabel('order_status', detail.status) }}
             </el-descriptions-item>
-            <el-descriptions-item label="金额"
-              >{{ money(detail.totalAmountCents) }}</el-descriptions-item
-            >
-            <el-descriptions-item v-if="Number(detail.refundedCents || 0) > 0" label="已退金额"
-              >{{ money(detail.refundedCents) }}</el-descriptions-item
-            >
-            <el-descriptions-item v-if="Number(detail.originalAmountCents || 0) > 0" label="原价"
-              >{{ money(detail.originalAmountCents) }}</el-descriptions-item
-            >
-            <el-descriptions-item v-if="Number(detail.couponDiscountCents || 0) > 0" label="券优惠"
+            <el-descriptions-item label="金额">{{
+              money(detail.totalAmountCents)
+            }}</el-descriptions-item>
+            <el-descriptions-item v-if="Number(detail.refundedCents || 0) > 0" label="已退金额">{{
+              money(detail.refundedCents)
+            }}</el-descriptions-item>
+            <el-descriptions-item v-if="Number(detail.originalAmountCents || 0) > 0" label="原价">{{
+              money(detail.originalAmountCents)
+            }}</el-descriptions-item>
+            <el-descriptions-item
+              v-if="Number(detail.couponDiscountCents || 0) > 0"
+              label="券优惠"
               >{{ negMoney(detail.couponDiscountCents) }}</el-descriptions-item
             >
             <el-descriptions-item
@@ -884,7 +886,7 @@
       destroy-on-close
       append-to-body
     >
-      <el-alert
+      <InlineNotice
         type="warning"
         :closable="false"
         show-icon
@@ -945,8 +947,12 @@
               {{ batchStatusLabel(batchResult.status) }}
             </el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="命中订单">{{ batchResult.totalOrders }} 单</el-descriptions-item>
-          <el-descriptions-item label="总金额">{{ money(batchResult.totalAmountCents) }}</el-descriptions-item>
+          <el-descriptions-item label="命中订单"
+            >{{ batchResult.totalOrders }} 单</el-descriptions-item
+          >
+          <el-descriptions-item label="总金额">{{
+            money(batchResult.totalAmountCents)
+          }}</el-descriptions-item>
           <el-descriptions-item v-if="batchResult.batchId" label="批次号">
             {{ batchResult.batchId }}
           </el-descriptions-item>
@@ -957,7 +963,7 @@
             {{ batchResult.successCount }} / {{ batchResult.failureCount }}
           </el-descriptions-item>
         </el-descriptions>
-        <el-alert
+        <InlineNotice
           v-if="batchResult.exceedsCap"
           type="error"
           :closable="false"
@@ -965,7 +971,7 @@
           class="batch-refund-alert"
           :title="`超出单批上限（最多 ${batchResult.maxOrders} 单 / ${money(batchResult.maxTotalCents)}），请缩小时间窗拆批，当前不可建批。`"
         />
-        <el-alert
+        <InlineNotice
           v-else-if="batchResult.status === 'PENDING_APPROVAL'"
           type="info"
           :closable="false"
@@ -982,13 +988,25 @@
           class="batch-refund-items"
         >
           <el-table-column prop="orderId" label="订单号" min-width="150" />
-          <el-table-column label="可退金额" width="110" align="center">
+          <el-table-column
+            label="可退金额"
+            width="110"
+            align="center"
+            class-name="col-money"
+            label-class-name="col-money"
+          >
             <template #default="{ row }">{{ money(row.amountCents) }}</template>
           </el-table-column>
-          <el-table-column label="已退" width="110" align="center">
+          <el-table-column
+            label="已退"
+            width="110"
+            align="center"
+            class-name="col-money"
+            label-class-name="col-money"
+          >
             <template #default="{ row }">{{ money(row.refundedCents) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100" align="center">
+          <el-table-column label="状态" width="100" align="center" class-name="col-status">
             <template #default="{ row }">{{ batchItemStatusLabel(row.status) }}</template>
           </el-table-column>
           <el-table-column prop="errorMessage" label="失败原因" min-width="160" />
@@ -1028,7 +1046,9 @@
           :disabled="!!batchBusy || batchResult.status === 'EXECUTING'"
           @click="executeBatchRefund"
         >
-          {{ batchResult.status === 'PENDING_APPROVAL' ? '执行（审批通过后）' : '执行 / 重试失败单' }}
+          {{
+            batchResult.status === 'PENDING_APPROVAL' ? '执行（审批通过后）' : '执行 / 重试失败单'
+          }}
         </el-button>
       </template>
     </el-dialog>
@@ -1039,6 +1059,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import {
@@ -1213,29 +1234,27 @@ const { onExport: exportSelectedCsv } = useListCsv({
     '创建时间'
   ],
   toRows: () =>
-    crud
-      .pickSelected(crud.items)
-      .map((row) => [
-        row.orderId,
-        row.sessionId,
-        enrichedUserDisplay(row).primary,
-        row.userPhone || '',
-        row.userId,
-        enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary,
-        enrichedNameDisplay(row.merchantDisplayName, row.merchantName, row.merchantId).primary,
-        displayBizNo(row.payTradeNo || row.paymentOperationId, ''),
-        displayLabel('order_status', row.status, '未知状态'),
-        paymentStatusLabel(row.status),
-        refundColumnLabel(row.status),
-        displayLabel('pay_channel', row.payChannel, '未知渠道'),
-        row.splitStatus ? displayLabel('split_status', row.splitStatus, '未知') : '',
-        row.inventoryDeducted ? '已扣' : '未扣',
-        row.lineSummary || '',
-        row.lineCount,
-        centsToYuanCsv(row.totalAmountCents), // CSV 缺失空串，不假 0.00
-        Number(row.refundedCents || 0) > 0 ? centsToYuanCsv(row.refundedCents) : '',
-        formatDateTime(row.createdAt)
-      ])
+    crud.pickSelected(crud.items).map((row) => [
+      row.orderId,
+      row.sessionId,
+      enrichedUserDisplay(row).primary,
+      row.userPhone || '',
+      row.userId,
+      enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary,
+      enrichedNameDisplay(row.merchantDisplayName, row.merchantName, row.merchantId).primary,
+      displayBizNo(row.payTradeNo || row.paymentOperationId, ''),
+      displayLabel('order_status', row.status, '未知状态'),
+      paymentStatusLabel(row.status),
+      refundColumnLabel(row.status),
+      displayLabel('pay_channel', row.payChannel, '未知渠道'),
+      row.splitStatus ? displayLabel('split_status', row.splitStatus, '未知') : '',
+      row.inventoryDeducted ? '已扣' : '未扣',
+      row.lineSummary || '',
+      row.lineCount,
+      centsToYuanCsv(row.totalAmountCents), // CSV 缺失空串，不假 0.00
+      Number(row.refundedCents || 0) > 0 ? centsToYuanCsv(row.refundedCents) : '',
+      formatDateTime(row.createdAt)
+    ])
 });
 
 /** 全额退款后 total=0；「已退款」须仍可见（lessons #204） */
@@ -1876,8 +1895,7 @@ function buildBatchRefundBody(confirm: boolean) {
     fromInclusive: new Date(fromMs).toISOString(),
     toExclusive: new Date(toMs).toISOString(),
     reason,
-    restoreInventory:
-      f.restoreInventory === 'auto' ? undefined : f.restoreInventory === 'true',
+    restoreInventory: f.restoreInventory === 'auto' ? undefined : f.restoreInventory === 'true',
     responsibilityParty: f.responsibilityParty,
     clientBatchId: batchClientBatchId.value || undefined,
     confirm
@@ -1959,8 +1977,7 @@ async function executeBatchRefund() {
   const current = batchResult.value;
   if (!current?.batchId) return;
   const confirmed = await confirmDanger({
-    action:
-      current.status === 'PENDING_APPROVAL' ? '执行批量退款（须已审批通过）' : '执行批量退款',
+    action: current.status === 'PENDING_APPROVAL' ? '执行批量退款（须已审批通过）' : '执行批量退款',
     target: `批次 ${current.batchId}（${current.totalOrders} 单）`,
     amountText: `${money(current.totalAmountCents)}（已退 ${money(current.refundedCents)}）`,
     consequence: '将逐单原路退款；已成功单自动跳过，失败单可同批重试，退款后不可撤销。'
@@ -1993,6 +2010,7 @@ function batchStatusLabel(status?: string) {
     PENDING_APPROVAL: '待审批',
     APPROVED: '已批准待执行',
     EXECUTING: '执行中',
+    // eslint-disable-next-line local/no-hardcoded-status-label -- 批量退款批状态无共享字典族（后端枚举 PREVIEW…FAILED）
     COMPLETED: '已完成',
     PARTIAL_FAILED: '部分失败（可重试）',
     FAILED: '失败（可重试）'

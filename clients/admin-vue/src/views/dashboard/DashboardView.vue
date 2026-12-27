@@ -130,7 +130,8 @@
               <template v-else-if="statsNoPerm">当前账号无统计权限</template>
               <template v-else-if="!listHydrated">{{ kpiPendingLabel }}</template>
               <template v-else>
-                {{ stats.deviceOnline ?? '未统计' }} / {{ stats.deviceTotal ?? '未统计' }} 台（投放柜）
+                {{ stats.deviceOnline ?? '未统计' }} /
+                {{ stats.deviceTotal ?? '未统计' }} 台（投放柜）
                 <template v-if="canAccessPath('/devices')">
                   · {{ (workbench?.offlineDevices || 0) > 0 ? '查看离线' : '查看设备' }}
                 </template>
@@ -646,7 +647,9 @@ const filteredActions = computed(() => {
 
 const queueEmptyText = computed(() => {
   if (filteredActions.value.length) return '暂无明细项';
-  return workbenchMissing.value ? '待办明细未统计（工作台接口加载失败）' : '运行正常，暂无待处理异常';
+  return workbenchMissing.value
+    ? '待办明细未统计（工作台接口加载失败）'
+    : '运行正常，暂无待处理异常';
 });
 
 /** 行主键：告警行无唯一 id，用业务字段拼装（本表无多选，仅保证行渲染稳定） */

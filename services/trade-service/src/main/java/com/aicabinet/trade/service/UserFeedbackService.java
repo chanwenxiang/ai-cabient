@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.common.dto.ReplyFeedbackRequest;
 import com.aicabinet.common.dto.SubmitFeedbackRequest;
+import org.springframework.dao.DuplicateKeyException;
 import com.aicabinet.common.dto.UserFeedbackDto;
 import com.aicabinet.trade.domain.UserFeedback;
 import com.aicabinet.trade.domain.UserFeedbackMessage;
@@ -67,6 +68,17 @@ public class UserFeedbackService {
         if (content.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "反馈内容不能为空");
         }
+        String idempotencyKey = body.idempotencyKey() == null ? null : body.idempotencyKey().trim();
+        if (idempotencyKey != null && idempotencyKey.isEmpty()) {
+            idempotencyKey = null;
+        }
+        if (idempotencyKey != null) {
+            UserFeedback existing = repository.findByUserIdAndIdempotencyKey(userId, idempotencyKey)
+                    .orElse(null);
+            if (existing != null) {
+                return toDto(existing, true);
+            }
+        }
         UserFeedback row = new UserFeedback();
         row.setUserId(userId);
         row.setFeedbackType(type);
@@ -74,6 +86,7 @@ public class UserFeedbackService {
         row.setContactInfo(sanitizeContactInfo(body.contactInfo()));
         row.setDeviceId(blankToNull(body.deviceId()));
         row.setSessionId(blankToNull(body.sessionId()));
+        row.setIdempotencyKey(idempotencyKey);
         row.setRating(body.rating());
         row.setStatus("PENDING");
         Instant now = Instant.now();
@@ -84,7 +97,16 @@ public class UserFeedbackService {
         String triage = CustomerServicePolicy.feedbackTriageCategory(type, content);
         row.setTriageCategory(triage);
         row.setRouteTo(CustomerServicePolicy.feedbackRouteTo(triage));
-        return toDto(repository.save(row), true);
+        try {
+            return toDto(repository.save(row), true);
+        } catch (DuplicateKeyException e) {
+            if (idempotencyKey == null) {
+                throw e;
+            }
+            UserFeedback existing = repository.findByUserIdAndIdempotencyKey(userId, idempotencyKey)
+                    .orElseThrow(() -> e);
+            return toDto(existing, true);
+        }
     }
 
     @Transactional(readOnly = true)

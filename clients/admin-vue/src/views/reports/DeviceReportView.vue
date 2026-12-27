@@ -216,7 +216,9 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ avgOrderText(row.avgOrderValueTotalCents, row.orderTotal) }}</template>
+            <template #default="{ row }">{{
+              avgOrderText(row.avgOrderValueTotalCents, row.orderTotal)
+            }}</template>
           </el-table-column>
           <el-table-column
             prop="orderToday"
@@ -242,7 +244,9 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ avgOrderText(row.avgOrderValueTodayCents, row.orderToday) }}</template>
+            <template #default="{ row }">{{
+              avgOrderText(row.avgOrderValueTodayCents, row.orderToday)
+            }}</template>
           </el-table-column>
           <el-table-column
             prop="sessionTotal"
@@ -658,7 +662,11 @@ onActivated(() => {
   margin-bottom: var(--space-2);
 }
 
-.trend-coverage { margin-top: var(--space-2); font-size: var(--admin-font-size-sm); color: var(--layout-muted); }
+.trend-coverage {
+  margin-top: var(--space-2);
+  font-size: var(--admin-font-size-sm);
+  color: var(--layout-muted);
+}
 .trend-title {
   font-weight: 600;
   font-size: 14px;

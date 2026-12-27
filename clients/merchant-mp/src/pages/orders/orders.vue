@@ -223,7 +223,7 @@ async function exportOrders() {
       deviceOptions.value.map((d) => d.value)
     );
     if (!gate.ok) {
-      showError(gate.message);
+      showLongError(gate.message, '导出失败');
       return;
     }
     const url = `${merchantApi.exportOrdersUrl(

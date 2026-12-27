@@ -837,8 +837,7 @@ const csvOptions: CrudCsvOptions = {
       }
       return '';
     };
-    const hasCol = (row: Record<string, string>, ...keys: string[]) =>
-      keys.some((k) => k in row);
+    const hasCol = (row: Record<string, string>, ...keys: string[]) => keys.some((k) => k in row);
     // 金额（元）：非负、最多两位小数；返回分，非法 null。空串由调用方按列语义处理。
     const parseYuanCents = (raw: string): number | null => {
       if (!/^\d+(\.\d{1,2})?$/.test(raw)) return null;
@@ -854,7 +853,8 @@ const csvOptions: CrudCsvOptions = {
     rows.forEach((row, idx) => {
       const lineNo = idx + 2; // 第 1 行是表头
       const name = cell(row, '名称', 'couponName');
-      const fail = (reason: string) => rejected.push(`第${lineNo}行${name ? `「${name}」` : ''}：${reason}`);
+      const fail = (reason: string) =>
+        rejected.push(`第${lineNo}行${name ? `「${name}」` : ''}：${reason}`);
       if (!name) {
         // 整行皆空（尾部空行）跳过；有数据却没名称必须报行号，不得静默丢弃
         if (Object.values(row).some((v) => String(v ?? '').trim())) fail('名称不能为空');
@@ -873,7 +873,8 @@ const csvOptions: CrudCsvOptions = {
         }
       } else {
         const v = denominationRaw ? parseYuanCents(denominationRaw) : null;
-        if (v == null || v <= 0) return fail(`面值(元)非法「${denominationRaw || '空'}」（须为大于 0、最多两位小数）`);
+        if (v == null || v <= 0)
+          return fail(`面值(元)非法「${denominationRaw || '空'}」（须为大于 0、最多两位小数）`);
         denominationCents = v;
       }
       const minSpendRaw = cell(row, '最低消费(元)', 'minSpendYuan');
@@ -884,23 +885,27 @@ const csvOptions: CrudCsvOptions = {
       let discountPercent: number | null = null;
       if (isPercent) {
         discountPercent = parseIntStrict(discountRaw, 1, 99);
-        if (discountPercent == null) return fail(`折扣百分比非法「${discountRaw || '空'}」（须为 1~99 整数）`);
+        if (discountPercent == null)
+          return fail(`折扣百分比非法「${discountRaw || '空'}」（须为 1~99 整数）`);
       } else if (discountRaw && discountRaw !== '0' && parseIntStrict(discountRaw, 1, 99) == null) {
         return fail(`折扣百分比非法「${discountRaw}」`);
       }
       const validityRaw = cell(row, '有效天数', 'validityDays');
       const validityDays = parseIntStrict(validityRaw, 1, 9999);
-      if (validityDays == null) return fail(`有效天数非法「${validityRaw || '空'}」（须为 1~9999 整数）`);
+      if (validityDays == null)
+        return fail(`有效天数非法「${validityRaw || '空'}」（须为 1~9999 整数）`);
       const maxIssueRaw = cell(row, '总量限制', 'maxIssueCount');
       const maxIssueCount = maxIssueRaw ? parseIntStrict(maxIssueRaw, 0, 2147483647) : 0;
-      if (maxIssueCount == null) return fail(`总量限制非法「${maxIssueRaw}」（须为非负整数，空=不限）`);
+      if (maxIssueCount == null)
+        return fail(`总量限制非法「${maxIssueRaw}」（须为非负整数，空=不限）`);
 
       const statusRaw = cell(row, '状态', 'status');
       const activeLabel = displayLabel('enable_status', 'ACTIVE');
       const inactiveLabel = displayLabel('enable_status', 'INACTIVE');
       let wantsActive: boolean;
       if (statusRaw.toUpperCase() === 'ACTIVE' || statusRaw === activeLabel) wantsActive = true;
-      else if (statusRaw.toUpperCase() === 'INACTIVE' || statusRaw === inactiveLabel) wantsActive = false;
+      else if (statusRaw.toUpperCase() === 'INACTIVE' || statusRaw === inactiveLabel)
+        wantsActive = false;
       else if (!statusRaw && !hasCol(row, '状态', 'status')) wantsActive = false;
       else return fail(`状态无法识别「${statusRaw || '空'}」`);
 
@@ -909,8 +914,10 @@ const csvOptions: CrudCsvOptions = {
       const bearerRaw = cell(row, '成本承担方', 'costBearer');
       let costBearer: 'PLATFORM' | 'MERCHANT';
       if (!hasCol(row, '成本承担方', 'costBearer')) costBearer = 'MERCHANT';
-      else if (bearerRaw === '平台承担' || bearerRaw.toUpperCase() === 'PLATFORM') costBearer = 'PLATFORM';
-      else if (bearerRaw === '商户承担' || bearerRaw.toUpperCase() === 'MERCHANT') costBearer = 'MERCHANT';
+      else if (bearerRaw === '平台承担' || bearerRaw.toUpperCase() === 'PLATFORM')
+        costBearer = 'PLATFORM';
+      else if (bearerRaw === '商户承担' || bearerRaw.toUpperCase() === 'MERCHANT')
+        costBearer = 'MERCHANT';
       else return fail(`成本承担方无法识别「${bearerRaw || '空'}」（须为 平台承担/商户承担）`);
 
       // 绑定活动ID 以字符串传输防雪花 ID 丢精度；空=不绑定，非空须正整数

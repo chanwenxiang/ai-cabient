@@ -144,12 +144,7 @@
                 style="width: 100%"
                 :disabled="creating || !!builtinGroupOf(form.configKey)"
               >
-                <el-option
-                  v-for="g in groupOptions"
-                  :key="g"
-                  :label="g"
-                  :value="g"
-                />
+                <el-option v-for="g in groupOptions" :key="g" :label="g" :value="g" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -542,7 +537,9 @@ function isBooleanKey(key: string) {
 }
 
 function isTrueValue(value: unknown) {
-  const v = String(value ?? '').trim().toLowerCase();
+  const v = String(value ?? '')
+    .trim()
+    .toLowerCase();
   return v === 'true' || v === '1';
 }
 
@@ -766,8 +763,11 @@ async function save() {
   // 🔴 自动处置类键保存即对线上订单与设备生效；关升级链/邮件/异常告警、清空已配渠道
   // 同样是「告警变哑」的高风险动作，一律二次确认（此前关开关/清渠道无确认且清不了）。
   const disablingAlert =
-    (['ops.alert.escalation_enabled', 'ops.alert.email.enabled', 'ops.exception.alert.enabled']
-      .includes(configKey) &&
+    ([
+      'ops.alert.escalation_enabled',
+      'ops.alert.email.enabled',
+      'ops.exception.alert.enabled'
+    ].includes(configKey) &&
       value === 'false') ||
     (!value && wasSet && clearable);
   const isAutoAction = /auto_/.test(configKey) || (isBooleanKey(configKey) && value === 'true');

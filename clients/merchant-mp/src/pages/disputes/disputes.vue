@@ -823,7 +823,10 @@ async function resolveFromDetail(type: MerchantDisputeResolutionType) {
   }
 }
 
-async function resolveFromDetailInner(type: MerchantDisputeResolutionType, handledTicketId: string) {
+async function resolveFromDetailInner(
+  type: MerchantDisputeResolutionType,
+  handledTicketId: string
+) {
   // MA-513：先判门闩再弹确认（按钮已禁用，这里挡深链/竞态；未勾选不该先问「确认结案」再报错）
   // M-3：CONFIRM 必须把识别参考清单与金额摆到确认面，并显式回传 items（后端不再兜底猜清单）。
   const suggested = (detail.value?.suggestedItems || []).filter(

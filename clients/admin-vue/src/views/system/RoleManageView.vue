@@ -175,7 +175,7 @@
           </el-button>
         </div>
       </div>
-      <el-alert
+      <InlineNotice
         v-if="permLoadState === 'failed'"
         type="error"
         :closable="false"
@@ -191,7 +191,7 @@
         >
           重新加载
         </el-button>
-      </el-alert>
+      </InlineNotice>
       <div v-loading="loadingPerms" class="perm-tree-wrap">
         <el-tree
           v-if="permTree.length || loadingPerms"
@@ -203,11 +203,7 @@
           :check-strictly="permCheckMode === 'strict'"
           :props="{ label: 'label', children: 'children' }"
         />
-        <el-empty
-          v-else-if="permLoadState === 'ready'"
-          description="暂无权限树"
-          :image-size="64"
-        />
+        <el-empty v-else-if="permLoadState === 'ready'" description="暂无权限树" :image-size="64" />
       </div>
       <template #footer>
         <el-button @click="permDlg = false">取消</el-button>
@@ -230,6 +226,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { nextTick, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { EditPen, Key, SwitchButton } from '@element-plus/icons-vue';

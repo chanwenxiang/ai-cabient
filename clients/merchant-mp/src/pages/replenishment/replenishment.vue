@@ -410,10 +410,11 @@
 
           <text
             v-if="showCheckSections && selected?.status !== 'COMPLETED'"
-            class="door-tip"
+            class="door-tip door-tip--action"
             role="button"
             @click="retryReplenishInputType"
-            >{{ replenishModeHintText }}{{ replenishInputType === 'UNKNOWN' && !detailIsPullOff ? '（点此重试）' : '' }}</text
+            >{{ replenishModeHintText
+            }}{{ replenishInputType === 'UNKNOWN' && !detailIsPullOff ? '（点此重试）' : '' }}</text
           >
           <ReplenishLinesSection
             v-if="showCheckSections"

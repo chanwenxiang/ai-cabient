@@ -35,9 +35,9 @@ describe('feedback-draft', () => {
       }),
       updatedAt: 1
     };
-    expect(
-      resolveFeedbackIdempotencyKey(draft, draft.attemptedFingerprint, () => 'fb-2')
-    ).toBe('fb-1');
+    expect(resolveFeedbackIdempotencyKey(draft, draft.attemptedFingerprint, () => 'fb-2')).toBe(
+      'fb-1'
+    );
     expect(resolveFeedbackIdempotencyKey(draft, 'changed', () => 'fb-2')).toBe('fb-2');
   });
 });

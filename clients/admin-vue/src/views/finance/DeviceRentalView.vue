@@ -232,9 +232,9 @@
 
     <!-- 登记押金 -->
     <el-dialog v-model="registerVisible" title="登记押金" width="420px">
-      <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 12px">
+      <InlineNotice type="warning" :closable="false" show-icon style="margin-bottom: 12px">
         登记即从该柜所属商户的余额真扣押金（线上收取），余额不足会挂欠款；这不是线下收据登记，线下已收的押金不要在此重复登记。
-      </el-alert>
+      </InlineNotice>
       <el-form label-width="90px">
         <el-form-item label="设备编号" required>
           <el-input v-model="registerForm.deviceId" placeholder="RENTAL 模式设备" />
@@ -350,6 +350,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { yuanText as yuan, centsToYuanCsv, yuanToCents } from '@/utils/display';
 import { computed, reactive, ref, watch } from 'vue';
 import { CircleCheck, CircleClose, Money, Refresh, Tickets } from '@element-plus/icons-vue';

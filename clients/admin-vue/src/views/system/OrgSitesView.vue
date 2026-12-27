@@ -691,9 +691,7 @@
         <el-form-item label="场地"
           >{{ rentPayTarget?.siteName }} · {{ rentPayTarget?.billMonth }}</el-form-item
         >
-        <el-form-item label="应付金额">{{
-          yuanText(rentPayTarget?.amountCents)
-        }}</el-form-item>
+        <el-form-item label="应付金额">{{ yuanText(rentPayTarget?.amountCents) }}</el-form-item>
         <SettlementPayeePicker
           :model-value="rentPaySelection"
           :categories="['SITE']"

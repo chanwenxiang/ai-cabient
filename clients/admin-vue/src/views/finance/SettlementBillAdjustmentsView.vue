@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
@@ -543,7 +544,9 @@ onMounted(() => {
           width="140"
           class-name="col-money"
           label-class-name="col-money"
-          ><template #default="{ row }">{{ yuanDigits(row.merchantDeltaCents) }}</template></el-table-column
+          ><template #default="{ row }">{{
+            yuanDigits(row.merchantDeltaCents)
+          }}</template></el-table-column
         >
         <el-table-column prop="reason" label="原因" min-width="180" />
         <el-table-column label="状态" width="90"
@@ -601,9 +604,9 @@ onMounted(() => {
     <el-empty v-else description="选择已确认月结单后查询调整单" />
 
     <el-dialog v-model="dialog" title="申请月结调整" width="560px">
-      <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 12px">
+      <InlineNotice type="warning" :closable="false" show-icon style="margin-bottom: 12px">
         {{ summaryIdentity() }}。请核对单号、商户与账期，调整将落到这张月结单。
-      </el-alert>
+      </InlineNotice>
       <el-form label-width="110px">
         <el-form-item label="来源类型">
           <el-select v-model="form.sourceType"

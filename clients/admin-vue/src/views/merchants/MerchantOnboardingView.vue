@@ -42,7 +42,9 @@
       :closable="false"
       show-icon
       class="mb"
-      :title="hintsFailed ? '支付模式加载失败，当前模式未知，请刷新重试' : hints?.hint || '加载支付模式…'"
+      :title="
+        hintsFailed ? '支付模式加载失败，当前模式未知，请刷新重试' : hints?.hint || '加载支付模式…'
+      "
     >
       <template #default>
         <span v-if="hintsFailed">微信 未知 · 支付宝 未知 · 支付分 未知</span>

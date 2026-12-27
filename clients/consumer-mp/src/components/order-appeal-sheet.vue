@@ -111,12 +111,7 @@
           >
         </view>
       </view>
-      <app-button
-        :loading="busy"
-        :disabled="busy"
-        :label="submitLabel"
-        @click="onSubmit"
-      />
+      <app-button :loading="busy" :disabled="busy" :label="submitLabel" @click="onSubmit" />
       <!--
         2026-12-17 按钮收敛：order-appeal-cancel 手写 <text>（text-subtle 2.6:1）→ app-button text。
         · text 变体用 brand 色，对比度优于原 text-subtle。

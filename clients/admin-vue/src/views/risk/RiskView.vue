@@ -250,7 +250,7 @@
 
     <el-dialog v-model="addDialog" title="加入黑名单" destroy-on-close>
       <!-- 手工加黑不传 expiresAt ⇒ 永久封禁（到期列显「永久」），此前弹窗零提示 -->
-      <el-alert
+      <InlineNotice
         type="warning"
         :closable="false"
         show-icon
@@ -281,6 +281,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { Delete, Check } from '@element-plus/icons-vue';
@@ -400,9 +401,7 @@ const blacklistCrud = useCrudTable<BlacklistRow>({
 
 const exportButtonLabel = computed(() =>
   riskExportButtonLabel(
-    tab.value === 'blacklist'
-      ? blacklistCrud.selectedKeys.length
-      : eventsCrud.selectedKeys.length
+    tab.value === 'blacklist' ? blacklistCrud.selectedKeys.length : eventsCrud.selectedKeys.length
   )
 );
 
@@ -449,9 +448,7 @@ async function onExport() {
       csvFileName(isBlacklist ? '黑名单' : '风险事件')
     );
     if (result.truncated) {
-      ElMessage.warning(
-        `已导出最新 ${result.rows ?? 5000} 条（已达 5000 条上限，其余未导出）`
-      );
+      ElMessage.warning(`已导出最新 ${result.rows ?? 5000} 条（已达 5000 条上限，其余未导出）`);
     } else if (result.rows != null) {
       ElMessage.success(`已导出全部 ${result.rows} 条`);
     } else {

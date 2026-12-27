@@ -447,7 +447,7 @@ interface Ticket {
   createdAt?: string;
   updatedAt?: string;
   closedAt?: string;
-  /** 仅完成流转响应有值：UNLOCKED/ALREADY_UNLOCKED/SKIPPED_*/NOT_REQUESTED */
+  /** 仅完成流转响应有值：UNLOCKED/ALREADY_UNLOCKED/SKIPPED_OTHER_OPEN_TICKETS/SKIPPED_DEVICE_NOT_FOUND/NOT_REQUESTED */
   unlockResult?: string;
   deviceUnlocked?: boolean;
 }
@@ -818,11 +818,15 @@ async function transition(row: Ticket, next: string) {
       if (otherRemark === null) return;
       remark = otherRemark;
     }
-    const result = await api.request<Ticket>(AdminEndpoints.repairTicketTransition(row.ticketId), 'POST', {
-      status: next,
-      remark,
-      unlockDevice: unlockDevice ? 'true' : 'false'
-    });
+    const result = await api.request<Ticket>(
+      AdminEndpoints.repairTicketTransition(row.ticketId),
+      'POST',
+      {
+        status: next,
+        remark,
+        unlockDevice: unlockDevice ? 'true' : 'false'
+      }
+    );
     // 完成 ≠ 已解锁：后端可能因同设备还有未完工单/设备不存在跳过解锁，
     // 必须按 unlockResult 提示，不得无条件报「已完成并解锁」。
     if (next === 'DONE' && unlockDevice) {

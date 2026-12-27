@@ -113,9 +113,7 @@
           <el-input
             v-model="form.phone"
             :placeholder="
-              editingId
-                ? `当前 ${editingMaskedPhone}，留空表示不修改`
-                : '填写完整手机号'
+              editingId ? `当前 ${editingMaskedPhone}，留空表示不修改` : '填写完整手机号'
             "
           />
         </el-form-item>

@@ -75,7 +75,9 @@
 
     <div class="split-grid">
       <el-card shadow="never" class="inner-card">
-        <template #header><span class="inner-title">复购用户 TOP10（累计≥2单，按累计毛消费）</span></template>
+        <template #header
+          ><span class="inner-title">复购用户 TOP10（累计≥2单，按累计毛消费）</span></template
+        >
         <el-table :data="s?.topRepeatBuyers || []" size="small" empty-text="暂无数据">
           <el-table-column
             prop="userId"
@@ -119,7 +121,9 @@
       <el-card shadow="never" class="inner-card">
         <template #header>
           <div class="inner-head">
-            <span class="inner-title">沉睡用户（末单30-90天前，名单最多1000人{{ dormantTruncText }}）</span>
+            <span class="inner-title"
+              >沉睡用户（末单30-90天前，名单最多1000人{{ dormantTruncText }}）</span
+            >
             <el-button
               v-if="canRecall"
               type="primary"
@@ -172,7 +176,7 @@
     </div>
 
     <el-dialog v-model="recallVisible" title="沉睡用户召回" destroy-on-close>
-      <el-alert
+      <InlineNotice
         v-if="couponDefsFailed"
         type="error"
         :closable="false"
@@ -180,8 +184,10 @@
         title="优惠券列表加载失败，无法选择召回券（不是没有可用券）"
         style="margin-bottom: 12px"
       >
-        <el-button size="small" :loading="couponDefsLoading" @click="loadCouponDefs">重试加载</el-button>
-      </el-alert>
+        <el-button size="small" :loading="couponDefsLoading" @click="loadCouponDefs"
+          >重试加载</el-button
+        >
+      </InlineNotice>
       <el-form label-width="auto">
         <el-form-item label="召回优惠券" required>
           <el-select
@@ -200,7 +206,12 @@
           </el-select>
         </el-form-item>
         <el-form-item label="目标人数">
-          <span>{{ s?.dormantUsers30d ?? '未统计' }} 人（末单30-90天前，最多发1000人；实际发放可能因对照组/冷却期少于目标人数）</span>
+          <span
+            >{{
+              s?.dormantUsers30d ?? '未统计'
+            }}
+            人（末单30-90天前，最多发1000人；实际发放可能因对照组/冷却期少于目标人数）</span
+          >
         </el-form-item>
       </el-form>
       <template #footer>
@@ -218,6 +229,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { yuanTextNone as yuan, centsToYuanFixed, yuanToCents } from '@/utils/display';
 import { computed, onMounted, ref } from 'vue';
 import { createLoadSeq } from '@/composables/createLoadSeq';

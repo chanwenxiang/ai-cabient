@@ -512,7 +512,10 @@ async function reloadFromRouteQuery() {
 watch(
   () => route.query.keyword,
   () => {
-    if (clearingKeywordQuery) { clearingKeywordQuery = false; return; }
+    if (clearingKeywordQuery) {
+      clearingKeywordQuery = false;
+      return;
+    }
     void reloadFromRouteQuery();
   }
 );

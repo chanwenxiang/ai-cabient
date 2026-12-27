@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
-import org.springframework.http.converter.json.MappingJackson2YamlHttpMessageConverter;
+import org.springframework.http.converter.yaml.MappingJackson2YamlHttpMessageConverter;
 
 /**
  * 钉住 WebConfig 只保留 JSON 内容协商（2026-12-27 未登录实测：springdoc 传递

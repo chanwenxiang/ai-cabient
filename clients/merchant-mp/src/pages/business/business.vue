@@ -52,7 +52,9 @@
         @retry="() => load()"
       />
       <template v-else>
-        <view v-if="partialNote" class="card"><text class="section-sub">{{ partialNote }}</text></view>
+        <view v-if="partialNote" class="card"
+          ><text class="section-sub">{{ partialNote }}</text></view
+        >
         <view class="card">
           <!--
             主数字是毛利（不是营收）：改前卡面只写「近30天」，商户看到 ¥9.50 无从判断口径，
@@ -62,15 +64,21 @@
           <view class="hero">
             <text class="hero-kicker">近{{ days }}天毛利</text>
             <text class="hero-range">{{ periodRangeLabel }}</text>
-            <text class="hero-amount">{{ analyticsKnown ? money(analytics.grossMarginCents) : '未统计' }}</text>
+            <text class="hero-amount">{{
+              analyticsKnown ? money(analytics.grossMarginCents) : '未统计'
+            }}</text>
             <view class="hero-metrics">
               <view class="hero-metric">
                 <text class="hero-metric-l">营收</text>
-                <text class="hero-metric-v">{{ analyticsKnown ? money(analytics.revenueCents) : '未统计' }}</text>
+                <text class="hero-metric-v">{{
+                  analyticsKnown ? money(analytics.revenueCents) : '未统计'
+                }}</text>
               </view>
               <view class="hero-metric">
                 <text class="hero-metric-l">成本</text>
-                <text class="hero-metric-v">{{ analyticsKnown ? money(analytics.cogsCents) : '未统计' }}</text>
+                <text class="hero-metric-v">{{
+                  analyticsKnown ? money(analytics.cogsCents) : '未统计'
+                }}</text>
               </view>
               <view class="hero-metric">
                 <view class="kpi-label-row">
@@ -81,16 +89,24 @@
               </view>
               <view class="hero-metric">
                 <text class="hero-metric-l">成交</text>
-                <text class="hero-metric-v"
-                  >{{ analyticsKnown ? `${analytics.orderCount ?? '未统计'} 单 · ${analytics.itemQtySold ?? '未统计'} 件` : '未统计' }}</text
-                >
+                <text class="hero-metric-v">{{
+                  analyticsKnown
+                    ? `${analytics.orderCount ?? '未统计'} 单 · ${analytics.itemQtySold ?? '未统计'} 件`
+                    : '未统计'
+                }}</text>
               </view>
             </view>
             <view class="hero-meta">
               <!-- MA-034：两个数的分子本来就不同（客单取实付合计、件均取行原价），
                    不标注会让商户拿「营收 ÷ 单数」去核客单而算不平。 -->
-              <text>客单(实付) {{ avgOrderMoneyText(analytics.avgOrderValueCents, analytics.orderCount) }}</text>
-              <text>件均(原价) {{ analytics.itemQtySold ? money(analytics.avgUnitPriceCents) : '未统计' }}</text>
+              <text
+                >客单(实付)
+                {{ avgOrderMoneyText(analytics.avgOrderValueCents, analytics.orderCount) }}</text
+              >
+              <text
+                >件均(原价)
+                {{ analytics.itemQtySold ? money(analytics.avgUnitPriceCents) : '未统计' }}</text
+              >
             </view>
             <view v-if="hasRevenueChange || hasMarginChange" class="hero-meta">
               <text v-if="hasRevenueChange" :class="changeClass(analytics.revenueChangePct)"
@@ -107,14 +123,18 @@
                 <text class="kpi-label">全店待结算</text>
                 <help-tip label="待结算说明" @tap="explainSettlement" />
               </view>
-              <text class="kpi-value warn">{{ settlementKnown ? money(settlement.pendingAmountCents) : '未统计' }}</text>
+              <text class="kpi-value warn">{{
+                settlementKnown ? money(settlement.pendingAmountCents) : '未统计'
+              }}</text>
             </view>
             <view class="kpi-cell">
               <view class="kpi-label-row">
                 <text class="kpi-label">全店本月已结</text>
                 <help-tip label="已结说明" @tap="explainSettlement" />
               </view>
-              <text class="kpi-value">{{ settlementKnown ? money(settlement.settledMonthCents) : '未统计' }}</text>
+              <text class="kpi-value">{{
+                settlementKnown ? money(settlement.settledMonthCents) : '未统计'
+              }}</text>
             </view>
           </view>
           <view v-if="(analytics.stockoutSkuCount || 0) > 0" class="warn-strip">

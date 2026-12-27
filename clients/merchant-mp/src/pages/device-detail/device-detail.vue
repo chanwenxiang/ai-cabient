@@ -344,7 +344,9 @@
               <!-- avgDailySales 分母是有销量天数（活跃天），非自然日：标裸「日均」会让商户
                    拿 14日总量/14 核对而对不上；缺失时也不得 Number(null)=0.0 假零 -->
               <text>有销量日均 {{ avgDailySalesText(v.avgDailySales) }}</text>
-              <text class="rop">补货点 {{ v.ropPoint == null ? '未统计' : `${v.ropPoint} 件` }}</text>
+              <text class="rop"
+                >补货点 {{ v.ropPoint == null ? '未统计' : `${v.ropPoint} 件` }}</text
+              >
             </view>
           </view>
         </view>
@@ -828,7 +830,9 @@ async function sendCmd(command: 'LOCK' | 'UNLOCK' | 'REBOOT') {
   cmdBusy.value = true;
   try {
     if (commandBlockedWhileBusy(command, cmdBusyReason.value)) {
-      showError(`当前${cmdBusyReason.value}，已禁止${command === 'LOCK' ? '停售' : '重启'}，待结束后再操作`);
+      showError(
+        `当前${cmdBusyReason.value}，已禁止${command === 'LOCK' ? '停售' : '重启'}，待结束后再操作`
+      );
       return;
     }
     // 会话态可能已过期：确认前先刷新，停售/重启刷新失败则禁止（不知是否购物中）
@@ -838,7 +842,9 @@ async function sendCmd(command: 'LOCK' | 'UNLOCK' | 'REBOOT') {
       return;
     }
     if (commandBlockedWhileBusy(command, cmdBusyReason.value)) {
-      showError(`当前${cmdBusyReason.value}，已禁止${command === 'LOCK' ? '停售' : '重启'}，待结束后再操作`);
+      showError(
+        `当前${cmdBusyReason.value}，已禁止${command === 'LOCK' ? '停售' : '重启'}，待结束后再操作`
+      );
       return;
     }
     const busyNote = cmdBusyReason.value ? `当前${cmdBusyReason.value}。` : '';

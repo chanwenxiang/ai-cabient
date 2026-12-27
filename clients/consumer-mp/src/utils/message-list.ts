@@ -29,14 +29,7 @@ export function dedupeNotifications(
 }
 
 export type ConsumerMsgFilter =
-  | 'all'
-  | 'unread'
-  | 'ORDER'
-  | 'DISPUTE'
-  | 'COUPON'
-  | 'POINTS'
-  | 'RECHARGE'
-  | 'OTHER';
+  'all' | 'unread' | 'ORDER' | 'DISPUTE' | 'COUPON' | 'POINTS' | 'RECHARGE' | 'OTHER';
 
 /**
  * 深链参数 → 筛选档位。

@@ -175,7 +175,9 @@
               @click="canDevice && goDevice(row.deviceId)"
             >
               <span class="bs-cell-name">{{ row.name }}</span>
-              <span class="bs-cell-num">{{ row.revenue == null ? '未统计' : yuanShort(row.revenue) }}</span>
+              <span class="bs-cell-num">{{
+                row.revenue == null ? '未统计' : yuanShort(row.revenue)
+              }}</span>
               <span class="bs-cell-num">{{ row.orders ?? '未统计' }}</span>
               <span class="bs-cell-status" :class="row.online ? 'is-ok' : 'is-bad'">
                 <i />{{ row.online ? onlineLabel('ONLINE') : onlineLabel('OFFLINE') }}

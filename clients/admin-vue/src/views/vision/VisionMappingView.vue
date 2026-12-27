@@ -42,9 +42,7 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item
-        v-if="binding && (binding.status === 'BOUND' || binding.status === 'UNBOUND')"
-      >
+      <el-form-item v-if="binding && (binding.status === 'BOUND' || binding.status === 'UNBOUND')">
         <el-button v-hasPermi="['ops:device:edit']" type="primary" @click="openCreate">
           新增映射
         </el-button>
@@ -59,7 +57,7 @@
       title="柜机列表加载失败"
       :description="deviceOptionsError"
     />
-    <el-alert
+    <InlineNotice
       v-if="deviceId && loadError"
       type="error"
       :closable="false"
@@ -67,7 +65,7 @@
       title="该柜机映射加载失败（不是未接入）"
       :description="loadError"
     />
-    <el-alert
+    <InlineNotice
       v-else-if="deviceId && loaded && !binding"
       type="warning"
       :closable="false"
@@ -699,6 +697,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -1033,7 +1032,17 @@ const crud = useCrudTable<JiangyiClassMappingRow>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '将邑识别映射（当前页或勾选行）',
   exportPerm: 'ops:device:export',
-  headers: ['柜机编号', '识别编号', '识别名称', '商品编号', '商品名称', '模型', '状态', '来源', '导出范围'],
+  headers: [
+    '柜机编号',
+    '识别编号',
+    '识别名称',
+    '商品编号',
+    '商品名称',
+    '模型',
+    '状态',
+    '来源',
+    '导出范围'
+  ],
   toRows: (rows) =>
     rows.map((r) => [
       r.deviceId || deviceId.value,
@@ -1374,7 +1383,10 @@ function onModelPicked() {
 }
 
 /** 只读拉差异；quantity 由调用方给，行数校验仍由后端判定（行数 ≠ quantity 即拒）。 */
-async function requestReviewPlan(quantity: number, requestedDeviceId: string): Promise<RebuildPlan> {
+async function requestReviewPlan(
+  quantity: number,
+  requestedDeviceId: string
+): Promise<RebuildPlan> {
   const f = reviewForm.value;
   const q = new URLSearchParams({
     modelName: f.modelName.trim(),

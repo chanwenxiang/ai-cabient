@@ -69,9 +69,9 @@ describe('告警键搜索别名与破窗词', () => {
   });
 
   it('告警页过滤别名命中：超管电话/值班命中回落号，值班命中值班名单', () => {
-    expect(
-      matchesAlertKeySearch('ops.alert.super_admin_phone', '超管电话', '超管回落手机号')
-    ).toBe(true);
+    expect(matchesAlertKeySearch('ops.alert.super_admin_phone', '超管电话', '超管回落手机号')).toBe(
+      true
+    );
     expect(matchesAlertKeySearch('ops.alert.super_admin_phone', '值班', '超管回落手机号')).toBe(
       true
     );
@@ -82,7 +82,15 @@ describe('告警键搜索别名与破窗词', () => {
   });
 
   it('破窗词全覆盖：破窗/危险配置/双人复核/break-glass/break glass', () => {
-    for (const q of ['破窗', '危险配置', '双人复核', '复核', 'break-glass', 'break glass', 'break']) {
+    for (const q of [
+      '破窗',
+      '危险配置',
+      '双人复核',
+      '复核',
+      'break-glass',
+      'break glass',
+      'break'
+    ]) {
       expect(isBreakGlassSearchQuery(q), q).toBe(true);
     }
     expect(isBreakGlassSearchQuery('品牌')).toBe(false);

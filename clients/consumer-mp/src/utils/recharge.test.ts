@@ -418,7 +418,9 @@ describe('recharge attempt 幂等键生命周期', () => {
     H.confirmMockRecharge.mockResolvedValue({ status: 'PAID' });
 
     await expect(mod.runAlipayRecharge(2000, 'fresh-1')).rejects.toThrow('请求超时');
-    await expect(mod.runAlipayRecharge(2000, 'fresh-2')).resolves.toMatchObject({ orderId: 'R-A1' });
+    await expect(mod.runAlipayRecharge(2000, 'fresh-2')).resolves.toMatchObject({
+      orderId: 'R-A1'
+    });
     // 第二次调用必须仍用 fresh-1（同意图），第三次（成功后新意图）才用 fresh-3
     expect(H.createRechargePrepay.mock.calls[1][2]).toBe('fresh-1');
     await mod.runAlipayRecharge(2000, 'fresh-3');

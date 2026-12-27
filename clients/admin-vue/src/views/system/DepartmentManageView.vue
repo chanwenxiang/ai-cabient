@@ -112,7 +112,7 @@
   </el-card>
 
   <el-dialog v-model="deptDlg" :title="deptForm.deptId ? '编辑部门' : '新增部门'" destroy-on-close>
-    <el-alert
+    <InlineNotice
       v-if="crud.loading || crud.loadFailed"
       type="warning"
       :closable="false"
@@ -180,7 +180,7 @@
     <div class="cell-hint" style="margin-bottom: 12px">
       左侧勾选运营账号，点中间箭头加入右侧部门成员（可多选）
     </div>
-    <el-alert
+    <InlineNotice
       v-if="memberLoadState === 'failed'"
       type="error"
       :closable="false"
@@ -196,7 +196,7 @@
       >
         重新加载
       </el-button>
-    </el-alert>
+    </InlineNotice>
     <div v-loading="memberLoadState === 'loading'" class="member-transfer-wrap">
       <el-transfer
         v-model="memberUserIds"
@@ -223,6 +223,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { computed, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Delete, Edit, User } from '@element-plus/icons-vue';

@@ -46,7 +46,7 @@
     <div class="payout-status">
       <!-- 真实出款=常态用 info；记账打款与模式未知都是需要警惕的异常态，保持 warning。
            未知（未加载/读取失败/字段缺失）不得洗成真实出款。 -->
-      <el-alert
+      <InlineNotice
         :type="payoutModeKind(payoutMode) === 'real' ? 'info' : 'warning'"
         :closable="false"
         show-icon
@@ -57,7 +57,7 @@
             }}<HelpTip :content="payoutModeHelp" aria-label="打款模式与提现口径"
           /></span>
         </template>
-      </el-alert>
+      </InlineNotice>
       <div v-if="readinessItems.length" class="payout-readiness">
         <span class="payout-readiness__label">通道就绪</span>
         <span
@@ -994,6 +994,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { computed, onMounted, reactive, ref } from 'vue';
 import PagePager from '@/components/PagePager.vue';
 import ResizableDrawer from '@/components/ResizableDrawer.vue';

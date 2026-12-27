@@ -97,7 +97,8 @@ function bindRechargeAttemptOrder(key: string, orderId: string): void {
 /** 终态错误：本意图已确定不会到账，清 attempt 让下一次点击换新 key 建新单。 */
 function isTerminalRechargeError(e: unknown): boolean {
   return (
-    e instanceof Error && /已取消支付|取消|关闭|CANCELLED|REFUNDED|不存在|404|NOT_FOUND/i.test(e.message)
+    e instanceof Error &&
+    /已取消支付|取消|关闭|CANCELLED|REFUNDED|不存在|404|NOT_FOUND/i.test(e.message)
   );
 }
 

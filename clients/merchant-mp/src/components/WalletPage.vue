@@ -174,7 +174,9 @@
             >
             <text v-if="w.paidAt || w.createdAt" class="row-sub"
               >{{ w.status === 'PAID' && w.paidAt ? '到账于' : '申请于' }}
-              {{ formatTime(w.status === 'PAID' && w.paidAt ? w.paidAt : w.createdAt || w.paidAt) }}</text
+              {{
+                formatTime(w.status === 'PAID' && w.paidAt ? w.paidAt : w.createdAt || w.paidAt)
+              }}</text
             >
             <!-- MA-407 确认收款模式：渠道已锁资金、等用户在微信点确认。不给入口钱会吊在渠道，
                  24h 后微信自动退回（定时查单才落 FAILED 并解冻）——所以这里必须有按钮。

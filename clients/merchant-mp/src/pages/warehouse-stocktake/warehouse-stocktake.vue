@@ -202,10 +202,10 @@
             <view class="list-head">
               <text class="section">盘点明细</text>
               <text class="list-stat"
-              >{{ editRows.length }} 行<template v-if="unenteredCount"
-                > · 未录入 {{ unenteredCount }} 行</template
-              ></text
-            >
+                >{{ editRows.length }} 行<template v-if="unenteredCount">
+                  · 未录入 {{ unenteredCount }} 行</template
+                ></text
+              >
             </view>
             <!-- B9：一键一致/只看差异仅明盘；盲盘给「只看未录入」，绝不泄露账面方向 -->
             <view
@@ -1036,7 +1036,7 @@ function doComplete() {
   // 未录完/非法实盘禁止提交：分别计数，明盘也不得称「全部一致」（后端 complete 同拒 null 行）
   const gate = stocktakeSubmitGateForRows(editRows.value);
   if (!gate.ok) {
-    showError(gate.message);
+    showLongError(gate.message, '提交失败');
     return;
   }
   // B9 确认弹窗差值带商品名（明盘）；盲盘只报录入进度，不泄露差异方向

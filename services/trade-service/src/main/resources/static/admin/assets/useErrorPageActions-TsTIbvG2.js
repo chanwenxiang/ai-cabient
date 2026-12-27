@@ -1,0 +1,1 @@
+import{j as s}from"./ui-vendor-BTfaTAP-.js";import{g as a,H as c}from"./index-_MWndjxt.js";function k(){const o=s(),n=a();function t(){return c(n)}function r(){o.replace(t())}function u(){var e;if(((e=window.history.state)==null?void 0:e.back)!=null){o.back();return}r()}return{resolveHome:t,goHome:r,goBack:u}}export{k as u};

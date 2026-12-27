@@ -81,11 +81,7 @@
             class="code-input step-up-input"
             @keyup.enter="enroll"
           />
-          <el-button
-            type="primary"
-            plain
-            :loading="twoFactorLoading"
-            @click="enroll"
+          <el-button type="primary" plain :loading="twoFactorLoading" @click="enroll"
             >绑定身份验证器</el-button
           >
         </template>
@@ -123,7 +119,8 @@
             @keyup.enter="confirm"
           />
           <p class="meta warn">
-            请在确认绑定前保存以下 8 个后备码（确认后不再显示；重新绑定会作废旧后备码），每个只能用一次：
+            请在确认绑定前保存以下 8
+            个后备码（确认后不再显示；重新绑定会作废旧后备码），每个只能用一次：
           </p>
           <div class="recovery-codes">
             <el-tag v-for="c in enrollData.recoveryCodes" :key="c" size="small">{{ c }}</el-tag>

@@ -2127,6 +2127,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/announcements/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["importBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/warehouse/transfers": {
         parameters: {
             query?: never;
@@ -3295,6 +3311,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["resendTempPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/rbac/me/two-factor/enroll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["enrollTwoFactor"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6058,6 +6090,22 @@ export interface paths {
         get: operations["definitions"];
         put?: never;
         post: operations["createDefinition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/approvals/definitions/preview-assignees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["previewAssignees"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9626,22 +9674,6 @@ export interface paths {
             cookie?: never;
         };
         get: operations["twoFactorStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/ops/admin/rbac/me/two-factor/enroll": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["enrollTwoFactor"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14030,7 +14062,7 @@ export interface components {
         };
         UpdateStocktakeLineRequest: {
             /** Format: int32 */
-            countedQty: number;
+            countedQty?: number;
             notes?: string;
             diffReason?: string;
         };
@@ -15264,6 +15296,13 @@ export interface components {
             assigneeType?: string;
             assigneeValue?: string;
             passRule?: string;
+            /** Format: int64 */
+            minAmountCents?: number;
+            /** Format: int64 */
+            maxAmountCents?: number;
+            /** Format: int32 */
+            assigneeHitCount?: number;
+            assigneeNames?: string[];
         };
         UpsertApprovalDefinitionRequest: {
             defName?: string;
@@ -15287,6 +15326,8 @@ export interface components {
             noSelfApproval?: boolean;
             remark?: string;
             nodes?: components["schemas"]["ApprovalNodeDto"][];
+            /** Format: int64 */
+            pendingInstanceCount?: number;
         };
         UpsertAdCampaignRequest: {
             name: string;
@@ -16446,6 +16487,24 @@ export interface components {
             ok?: boolean;
             message?: string;
         };
+        ImportItem: {
+            /** Format: int32 */
+            rowNo?: number;
+            title?: string;
+            content?: string;
+            targetScope?: string;
+            priority?: string;
+            status?: string;
+        };
+        ImportRequest: {
+            rows?: components["schemas"]["ImportItem"][];
+        };
+        ApiResponseListAnnouncement: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["Announcement"][];
+        };
         CreateWarehouseTransferRequest: {
             fromWarehouseId: string;
             toWarehouseId: string;
@@ -17006,6 +17065,7 @@ export interface components {
             /** Format: int32 */
             floorNum?: number;
             confirmDelist?: boolean;
+            idempotencyKey?: string;
         };
         ApiResponseBatchShelfJob: {
             /** Format: int32 */
@@ -17462,6 +17522,8 @@ export interface components {
             updatedAt?: string;
             /** Format: date-time */
             closedAt?: string;
+            unlockResult?: string;
+            deviceUnlocked?: boolean;
         };
         ApiResponsePaymentReconciliationDto: {
             /** Format: int32 */
@@ -17570,6 +17632,20 @@ export interface components {
             operator?: components["schemas"]["OpsOperatorDto"];
             tempPassword?: string;
             smsDispatched?: boolean;
+        };
+        TwoFactorEnrollRequest: {
+            password: string;
+        };
+        ApiResponseTwoFactorEnrollDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["TwoFactorEnrollDto"];
+        };
+        TwoFactorEnrollDto: {
+            secret?: string;
+            otpauthUri?: string;
+            recoveryCodes?: string[];
         };
         TwoFactorCodeRequest: {
             code: string;
@@ -19577,6 +19653,9 @@ export interface components {
             latitude?: number;
             /** Format: double */
             longitude?: number;
+            deviceId?: string;
+            clientRequestNo?: string;
+            responsibleParty?: string;
         };
         StocktakeLine: {
             skuId: string;
@@ -19686,6 +19765,7 @@ export interface components {
             sessionId?: string;
             /** Format: int32 */
             rating?: number;
+            idempotencyKey?: string;
         };
         ApiResponseUserFeedbackDto: {
             /** Format: int32 */
@@ -21118,6 +21198,8 @@ export interface components {
             skuId?: string;
             skuName?: string;
             barCode?: string;
+            /** Format: int32 */
+            floorNum?: number;
             devices?: components["schemas"]["DeviceCandidate"][];
         };
         ApiResponseListJiangyiSkuJiangyiLink: {
@@ -21741,17 +21823,6 @@ export interface components {
         };
         TwoFactorStatusDto: {
             enabled?: boolean;
-        };
-        ApiResponseTwoFactorEnrollDto: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["TwoFactorEnrollDto"];
-        };
-        TwoFactorEnrollDto: {
-            secret?: string;
-            otpauthUri?: string;
-            recoveryCodes?: string[];
         };
         ApiResponseSetString: {
             /** Format: int32 */
@@ -31383,6 +31454,38 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    importBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListAnnouncement"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     list_4: {
         parameters: {
             query?: {
@@ -32625,7 +32728,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": components["schemas"]["ShelfBatchRequest"];
             };
@@ -34082,6 +34185,38 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseCreateOperatorResult"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    enrollTwoFactor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TwoFactorEnrollRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseTwoFactorEnrollDto"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -40559,6 +40694,40 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    previewAssignees: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMapStringObject"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     batchReview: {
         parameters: {
             query?: never;
@@ -45743,6 +45912,11 @@ export interface operations {
         parameters: {
             query?: {
                 status?: string;
+                keyword?: string;
+                feedbackType?: string;
+                createdFrom?: string;
+                createdTo?: string;
+                overdueOnly?: boolean;
                 page?: number;
                 size?: number;
             };
@@ -46916,7 +47090,9 @@ export interface operations {
     };
     shelfCandidates: {
         parameters: {
-            query?: never;
+            query?: {
+                floorNum?: number;
+            };
             header?: never;
             path: {
                 skuId: string;
@@ -47986,34 +48162,6 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseTwoFactorStatusDto"];
-                };
-            };
-            400: components["responses"]["ApiError400"];
-            401: components["responses"]["ApiError401"];
-            403: components["responses"]["ApiError403"];
-            404: components["responses"]["ApiError404"];
-            409: components["responses"]["ApiError409"];
-            429: components["responses"]["ApiError429"];
-            500: components["responses"]["ApiError500"];
-            503: components["responses"]["ApiError503"];
-        };
-    };
-    enrollTwoFactor: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": components["schemas"]["ApiResponseTwoFactorEnrollDto"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -50563,7 +50711,9 @@ export interface operations {
             query?: {
                 status?: string;
                 severity?: string;
+                type?: string;
                 overdue?: string;
+                unresolved?: string;
                 archived?: boolean;
                 page?: number;
                 size?: number;
@@ -51967,6 +52117,10 @@ export interface operations {
                 action?: string;
                 target?: string;
                 mine?: boolean;
+                operatorId?: number;
+                keyword?: string;
+                from?: string;
+                to?: string;
             };
             header?: never;
             path?: never;

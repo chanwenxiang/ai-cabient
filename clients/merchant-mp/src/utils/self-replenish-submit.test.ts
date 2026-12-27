@@ -185,7 +185,11 @@ describe('self-replenish-submit', () => {
     expect(selfReplenishSubmitFingerprint({ deviceId: 'D2', notes: '', lines })).not.toBe(base);
     expect(selfReplenishSubmitFingerprint({ deviceId: 'D1', notes: '加急', lines })).not.toBe(base);
     expect(
-      selfReplenishSubmitFingerprint({ deviceId: 'D1', notes: '', lines: [{ skuId: 'S1', qty: 4 }] })
+      selfReplenishSubmitFingerprint({
+        deviceId: 'D1',
+        notes: '',
+        lines: [{ skuId: 'S1', qty: 4 }]
+      })
     ).not.toBe(base);
   });
 

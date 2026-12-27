@@ -941,7 +941,8 @@ async function loadMore() {
     pageIndex.value = nextPage;
     const total = knownPageTotal(page);
     if (total != null) ordersTotal.value = total;
-    hasMore.value = hasMoreAfterPage(total, orders.value.length, items.length) && items.length >= PAGE_SIZE;
+    hasMore.value =
+      hasMoreAfterPage(total, orders.value.length, items.length) && items.length >= PAGE_SIZE;
   } catch (e) {
     if (seq !== loadSeq) return;
     showLongError(e, '加载失败');

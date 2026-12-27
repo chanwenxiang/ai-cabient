@@ -21,7 +21,7 @@ describe('素材上传不绕过表单', () => {
 
 describe('选品诊断写权限', () => {
   it('运行诊断按钮带 edit 门', () => {
-    expect(skuReview).toContain("v-hasPermi=\"['ops:sku-review:edit']\"");
+    expect(skuReview).toContain('v-hasPermi="[\'ops:sku-review:edit\']"');
     expect(skuReview).toContain('运行诊断');
   });
 });

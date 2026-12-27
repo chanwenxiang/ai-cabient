@@ -415,11 +415,7 @@ export function merchantLogin(
 }
 
 /** 双因子完成登录：动态码或后备码换正式会话（challenge 一次性，成功后服务端吊销）。 */
-export function completeMerchantTwoFactor(
-  challengeToken: string,
-  code: string,
-  recovery: boolean
-) {
+export function completeMerchantTwoFactor(challengeToken: string, code: string, recovery: boolean) {
   return request<LoginResponse>(
     recovery ? AuthEndpoints.adminTwoFactorRecovery : AuthEndpoints.adminTwoFactorVerify,
     'POST',

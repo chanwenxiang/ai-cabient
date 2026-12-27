@@ -103,10 +103,7 @@ export function trendCoverageText(
  * 与「当日确实 0 次尝试」不可区分时宁可未统计）；真实 0/0 仅当调用方
  * 明确有快照语境时才应直显，不要用本函数掩盖。
  */
-export function countPairText(
-  success?: number | null,
-  attempts?: number | null
-): string {
+export function countPairText(success?: number | null, attempts?: number | null): string {
   const s = finiteOrNull(success);
   const a = finiteOrNull(attempts);
   if (s == null || a == null) return '未统计';
@@ -127,7 +124,7 @@ export function sampleRateText(
   const den = finiteOrNull(denominator);
   if (r == null || den == null || den <= 0) return '—';
   if (r < 0 || r > 1) return '数据异常';
-  return `${(r * 100).toFixed(digits)}%`; 
+  return `${(r * 100).toFixed(digits)}%`;
 }
 
 /**
@@ -140,8 +137,7 @@ export function basisLabel(basis: string | null | undefined, fallback: string): 
   const upper = b.toUpperCase();
   if (upper.includes('NET')) return '净额对账口径';
   if (upper.includes('GROSS')) return '毛额趋势口径';
-  if (upper.includes('DEPLOYED') && upper.includes('POINT_IN_TIME'))
-    return '投放柜时点在线率口径';
+  if (upper.includes('DEPLOYED') && upper.includes('POINT_IN_TIME')) return '投放柜时点在线率口径';
   if (upper.includes('POINT_IN_TIME')) return '时点口径（非时长加权）';
   return `口径：${b}`;
 }

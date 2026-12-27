@@ -4,9 +4,7 @@
        不得宣称「操作已暂停」——只提示恢复网络后再操作。 -->
   <view v-if="offline" class="offline-bar" role="alert">
     <text class="offline-dot" />
-    <text class="offline-text"
-      >当前离线，数据可能不是最新；请恢复网络后再进行开门/确认等操作</text
-    >
+    <text class="offline-text">当前离线，数据可能不是最新；请恢复网络后再进行开门/确认等操作</text>
   </view>
 </template>
 

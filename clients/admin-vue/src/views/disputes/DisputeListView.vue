@@ -802,9 +802,7 @@
                       }}</template>
                     </el-table-column>
                     <el-table-column label="金额" width="100" align="center" class-name="col-money">
-                      <template #default="{ row }">{{
-                        yuanText(row.amountCents)
-                      }}</template>
+                      <template #default="{ row }">{{ yuanText(row.amountCents) }}</template>
                     </el-table-column>
                     <el-table-column
                       label="创建时间"

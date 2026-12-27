@@ -45,8 +45,8 @@ assert(
 
 // ③ 回填了但不重跑（把校正的责任又推回给运营）
 const noRetry = view.replace(
-  'reviewPlan.value = await requestReviewPlan(actual);',
-  'reviewPlan.value = reviewPlan.value;'
+  'const plan = await requestReviewPlan(actual, requestedDeviceId);',
+  'const plan = reviewPlan.value;'
 );
 assert(noRetry !== view, '注入锚点「校正后重跑」找不到');
 assert(

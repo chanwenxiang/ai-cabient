@@ -274,9 +274,7 @@ export function validate(sources, extras = {}) {
       problems.push(`${name}: 缺 \`real_ip_header X-Forwarded-For\` —— 真实 IP 不还原`);
     }
     if (!/real_ip_recursive\s+on\s*;/.test(effective)) {
-      problems.push(
-        `${name}: 缺 \`real_ip_recursive on\` —— XFF 伪造段不剥离，真实 IP 可被自填`
-      );
+      problems.push(`${name}: 缺 \`real_ip_recursive on\` —— XFF 伪造段不剥离，真实 IP 可被自填`);
     }
     for (const h of SECURITY_HEADERS) {
       // 只认 server 级：location 内出现不算（location 的 add_header 会整组覆盖继承）
@@ -325,7 +323,9 @@ export function validate(sources, extras = {}) {
     // ⑭ assets 缓存按状态分流：404/5xx 不得强缓存
     const text = lines.map((l) => l.text).join('\n');
     if (!/map\s+\$status\s+\$admin_assets_cache_control\s*\{/.test(text)) {
-      problems.push(`${name}: 缺 map $status $admin_assets_cache_control —— assets 错误响应缓存无分流`);
+      problems.push(
+        `${name}: 缺 map $status $admin_assets_cache_control —— assets 错误响应缓存无分流`
+      );
     }
     if (!/default\s+"no-store"\s*;/.test(text)) {
       problems.push(`${name}: assets 缓存 map 缺 default no-store —— 404 会被强缓存`);
@@ -374,7 +374,11 @@ export function validate(sources, extras = {}) {
         `${name}: 缺 location ^~ /api/ 兜底 404 JSON —— /api/* 未匹配（尾斜杠等）会落根路径 302 /admin/`
       );
     }
-    if (!/location\s+~\s+"\^\/\(\?!api\(\/\|\$\)\|actuator\(\/\|\$\)\)\(\?i:api\|actuator\)/.test(text)) {
+    if (
+      !/location\s+~\s+"\^\/\(\?!api\(\/\|\$\)\|actuator\(\/\|\$\)\)\(\?i:api\|actuator\)/.test(
+        text
+      )
+    ) {
       problems.push(
         `${name}: 缺大小写变体（/API/、/Actuator/）404 JSON 正则 location —— 大小写路由口径不一致`
       );
@@ -506,7 +510,7 @@ export function validate(sources, extras = {}) {
       !minimalEnforced.includes("object-src 'none'")
     ) {
       problems.push(
-        'host-nginx conf: 缺全站最小强制 CSP（frame-ancestors \'self\'; object-src \'none\'）—— /admin/ 外只有 Report-Only'
+        "host-nginx conf: 缺全站最小强制 CSP（frame-ancestors 'self'; object-src 'none'）—— /admin/ 外只有 Report-Only"
       );
     }
     // ⑱ 宿主接线：WS 日志脱敏 / body 上限同口径 / 安全头去重 / 长超时收口
@@ -710,7 +714,7 @@ const HOST_OK =
   '    location /websocket/device/ {\n        proxy_pass http://x;\n' +
   '        proxy_read_timeout 3600s;\n    }\n' +
   `    add_header Content-Security-Policy-Report-Only "${HOST_CSP}" always;\n` +
-  '    add_header Content-Security-Policy "frame-ancestors \'self\'; object-src \'none\'; base-uri \'self\'" always;\n' +
+  "    add_header Content-Security-Policy \"frame-ancestors 'self'; object-src 'none'; base-uri 'self'\" always;\n" +
   '    location = /actuator/info {\n        default_type application/json;\n' +
   '        return 403 \'{"code":403,"message":"forbidden"}\';\n    }\n' +
   '    location /admin/ {\n        proxy_pass http://x;\n' +
@@ -797,7 +801,7 @@ function selfTest() {
       desc: '某份 actuator/info 改成 proxy → 红',
       srcs: [
         BASE.replace(
-          "location = /actuator/info {\n        default_type application/json;\n        return 403 '{\"code\":403,\"message\":\"forbidden\"}';",
+          'location = /actuator/info {\n        default_type application/json;\n        return 403 \'{"code":403,"message":"forbidden"}\';',
           'location = /actuator/info {\n        proxy_pass http://x;'
         ),
         BASE,
@@ -809,7 +813,7 @@ function selfTest() {
       desc: '某份缺 ^~ /actuator/ 403 → 红（其余端点外泄）',
       srcs: [
         BASE.replace(
-          "    location ^~ /actuator/ {\n        default_type application/json;\n        return 403 '{\"code\":403,\"message\":\"forbidden\"}';\n    }\n",
+          '    location ^~ /actuator/ {\n        default_type application/json;\n        return 403 \'{"code":403,"message":"forbidden"}\';\n    }\n',
           ''
         ),
         BASE,
@@ -970,7 +974,7 @@ function selfTest() {
       desc: 'actuator 封堵回退裸 return 403（HTML 错误页）→ 红',
       srcs: [
         BASE.replace(
-          "location = /actuator/info {\n        default_type application/json;\n        return 403 '{\"code\":403,\"message\":\"forbidden\"}';",
+          'location = /actuator/info {\n        default_type application/json;\n        return 403 \'{"code":403,"message":"forbidden"}\';',
           'location = /actuator/info {\n        return 403;'
         ),
         BASE,
@@ -984,7 +988,8 @@ function selfTest() {
         BASE.replace(
           '    location /websocket/device/ {',
           '    location /admin/ {\n        try_files $uri $uri/ /admin/index.html;\n    }\n' +
-            '    location /websocket/device/' + ' {'
+            '    location /websocket/device/' +
+            ' {'
         ),
         BASE,
         BASE
@@ -998,7 +1003,8 @@ function selfTest() {
           '    location /websocket/device/ {',
           '    location ~* ^/admin/.*\\.(json|ico|txt)$ {\n        try_files $uri =404;\n    }\n' +
             '    location /admin/ {\n        try_files $uri $uri/ /admin/index.html;\n    }\n' +
-            '    location /websocket/device/' + ' {'
+            '    location /websocket/device/' +
+            ' {'
         ),
         BASE,
         BASE

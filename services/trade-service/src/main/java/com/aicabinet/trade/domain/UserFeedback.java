@@ -21,6 +21,8 @@ public class UserFeedback {
     private String contactInfo;
     private String deviceId;
     private String sessionId;
+    /** V653：提交幂等键（同用户同键唯一；重复提交返回既有记录）。 */
+    private String idempotencyKey;
     private String images;
     private Integer rating;
     private String status = "PENDING";

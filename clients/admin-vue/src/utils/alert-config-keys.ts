@@ -154,17 +154,25 @@ export function matchesAlertKeySearch(
  *   即使该键尚未种子入库也要指路，而不是 0 条空白。
  */
 export function alertSearchTargetKey(query: string | null | undefined): string | null {
-  const raw = String(query ?? '').trim().toLowerCase();
+  const raw = String(query ?? '')
+    .trim()
+    .toLowerCase();
   const q = normalizeConfigSearchQuery(query);
   if (!q) return null;
   // 泛片段（alert/webhook/escalation…）命中整族键，不能冒充某一个键定位
-  const genericFragment = ['alert', 'webhook', 'escalation', 'phone', 'enabled', 'offline'].includes(
-    q
-  );
+  const genericFragment = [
+    'alert',
+    'webhook',
+    'escalation',
+    'phone',
+    'enabled',
+    'offline'
+  ].includes(q);
   for (const key of ALERT_BUILTIN_KEYS) {
     const aliases = ALERT_KEY_SEARCH_ALIASES[key] ?? [];
     if (aliases.some((a) => normalizeConfigSearchQuery(a) === q)) return key;
-    if (!genericFragment && q.length >= 8 && normalizeConfigSearchQuery(key).includes(q)) return key;
+    if (!genericFragment && q.length >= 8 && normalizeConfigSearchQuery(key).includes(q))
+      return key;
   }
   if (isAlertOwnedConfigKey(raw)) return raw;
   return null;

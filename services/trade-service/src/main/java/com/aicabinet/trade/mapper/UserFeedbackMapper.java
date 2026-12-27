@@ -17,6 +17,12 @@ public interface UserFeedbackMapper extends BaseTradeMapper<UserFeedback> {
         return Optional.ofNullable(findByIdForUpdateRaw(feedbackId));
     }
 
+    default Optional<UserFeedback> findByUserIdAndIdempotencyKey(Long userId, String idempotencyKey) {
+        return Optional.ofNullable(selectOne(Wrappers.<UserFeedback>lambdaQuery()
+                .eq(UserFeedback::getUserId, userId)
+                .eq(UserFeedback::getIdempotencyKey, idempotencyKey)));
+    }
+
     default List<UserFeedback> findAllOrderByCreatedAtDesc() {
         return selectList(Wrappers.<UserFeedback>lambdaQuery().orderByDesc(UserFeedback::getCreatedAt));
     }

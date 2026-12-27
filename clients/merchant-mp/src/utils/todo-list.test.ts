@@ -591,9 +591,15 @@ describe('部分失败/截断/角标（不静默少报）', () => {
   });
 
   it('部分失败时角标不下降，全成功时以新计数为准', () => {
-    expect(todoBadgeAfterLoad({ previousBadge: 12, computedBadge: 5, partialFailure: true })).toBe(12);
-    expect(todoBadgeAfterLoad({ previousBadge: 12, computedBadge: 15, partialFailure: true })).toBe(15);
-    expect(todoBadgeAfterLoad({ previousBadge: 12, computedBadge: 5, partialFailure: false })).toBe(5);
+    expect(todoBadgeAfterLoad({ previousBadge: 12, computedBadge: 5, partialFailure: true })).toBe(
+      12
+    );
+    expect(todoBadgeAfterLoad({ previousBadge: 12, computedBadge: 15, partialFailure: true })).toBe(
+      15
+    );
+    expect(todoBadgeAfterLoad({ previousBadge: 12, computedBadge: 5, partialFailure: false })).toBe(
+      5
+    );
   });
 
   it('100 条截断明示，未截断不提示', () => {

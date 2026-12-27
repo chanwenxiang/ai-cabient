@@ -59,7 +59,10 @@ export function maskFeedbackContact(value?: string | null): string {
  * 类型标签：字典命中用字典文案；未知码显「未知类型」而不是统一洗成「反馈」
  * （洗掉后运营分不清是真反馈还是新类型未登记字典）；空值显「未分类」。
  */
-export function feedbackTypeLabel(dictText: string | null | undefined, raw?: string | null): string {
+export function feedbackTypeLabel(
+  dictText: string | null | undefined,
+  raw?: string | null
+): string {
   const label = String(dictText ?? '').trim();
   if (label) return label;
   return String(raw ?? '').trim() ? '未知类型' : '未分类';

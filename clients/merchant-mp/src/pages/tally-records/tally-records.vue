@@ -160,7 +160,8 @@ function toRestockRows(res: OpenApiPageResultTallyRecordRowDto): RestockRow[] {
     taskId: Number(r.taskId ?? 0),
     lineType: String(r.lineType || ''),
     skuName: String(r.skuName || '').trim() || '未知商品',
-    quantity: r.quantity == null || !Number.isFinite(Number(r.quantity)) ? null : Number(r.quantity),
+    quantity:
+      r.quantity == null || !Number.isFinite(Number(r.quantity)) ? null : Number(r.quantity),
     slotId: r.slotId == null ? null : String(r.slotId),
     operatorName: r.operatorName == null ? null : String(r.operatorName),
     taskStatus: String(r.taskStatus || ''),

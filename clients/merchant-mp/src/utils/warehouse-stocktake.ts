@@ -164,7 +164,10 @@ export function buildUpdateLineBody(
   notes: string | undefined,
   diffReason: string | null | undefined
 ): { ok: true; body: UpdateLineBody } | { ok: false; error: string } {
-  if (countedQty === undefined || (countedQty !== null && (!Number.isInteger(countedQty) || countedQty < 0))) {
+  if (
+    countedQty === undefined ||
+    (countedQty !== null && (!Number.isInteger(countedQty) || countedQty < 0))
+  ) {
     return { ok: false, error: '实盘数必须是不小于 0 的整数' };
   }
   const trimmedNotes = (notes ?? '').trim();
@@ -206,9 +209,7 @@ export function changedStocktakeRows<T extends StocktakeDraftRow>(
   return rows.filter((r) => baseline.get(r.lineId) !== stocktakeRowDraftKey(r));
 }
 
-export function unenteredStocktakeCount(
-  rows: Pick<StocktakeDraftRow, 'countedInput'>[]
-): number {
+export function unenteredStocktakeCount(rows: Pick<StocktakeDraftRow, 'countedInput'>[]): number {
   return rows.filter((r) => String(r.countedInput ?? '').trim() === '').length;
 }
 
@@ -216,7 +217,10 @@ export function unenteredStocktakeCount(
  * 提交待复核门闩：未录完禁止提交（后端 complete 同样拒绝 null 行）。
  * 明盘也不得在有未录入行时宣称「全部一致」。
  */
-export function stocktakeSubmitGate(total: number, entered: number): {
+export function stocktakeSubmitGate(
+  total: number,
+  entered: number
+): {
   ok: boolean;
   unentered: number;
   message: string;
@@ -242,9 +246,12 @@ export function isValidCountedInput(countedInput: string | number | null | undef
  * 非法行（小数/负数）此前被 enteredCount 按「非空」算已录入、lineDiff 又归 null，
  * 明盘确认文案会误称「与账面全部一致」，点确认后才在落库时报错。
  */
-export function stocktakeSubmitGateForRows(
-  rows: Pick<StocktakeDraftRow, 'countedInput'>[]
-): { ok: boolean; unentered: number; invalid: number; message: string } {
+export function stocktakeSubmitGateForRows(rows: Pick<StocktakeDraftRow, 'countedInput'>[]): {
+  ok: boolean;
+  unentered: number;
+  invalid: number;
+  message: string;
+} {
   const unentered = unenteredStocktakeCount(rows);
   const invalid = rows.filter(
     (r) => String(r.countedInput ?? '').trim() !== '' && !isValidCountedInput(r.countedInput)

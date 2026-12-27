@@ -11,7 +11,9 @@
       <view class="card">
         <text class="section-title">多柜收入 / 毛利 / 订单 / 动销 / 覆盖对比</text>
         <text class="section-sub"
-          >近{{ dataDays }}天 · {{ periodRangeLabel }} · 无成交的柜也列出（记 0）{{ days !== dataDays ? '（所选周期加载失败，仍显示上次周期数据）' : '' }}</text
+          >近{{ dataDays }}天 · {{ periodRangeLabel }} · 无成交的柜也列出（记 0）{{
+            days !== dataDays ? '（所选周期加载失败，仍显示上次周期数据）' : ''
+          }}</text
         >
         <view class="sort-row">
           <text
@@ -192,8 +194,7 @@ function fromDeviceCompare(list: MerchantDeviceCompareRow[]): CompareViewRow[] {
     qty: r.itemQty ?? null,
     revenueCents: r.revenueCents ?? null,
     marginCents: r.grossMarginCents ?? null,
-    avgOrderCents:
-      r.avgOrderCents ?? (r.revenueCents != null && r.orderCount ? rowAov(r) : null),
+    avgOrderCents: r.avgOrderCents ?? (r.revenueCents != null && r.orderCount ? rowAov(r) : null),
     sellThroughRate: r.sellThroughRate ?? null,
     soldSkuCount: r.soldSkuCount ?? null,
     onShelfSkuCount: r.onShelfSkuCount ?? null,
@@ -282,7 +283,10 @@ async function load() {
 }
 onLoad((opts) => {
   const d = Number(opts?.days);
-  if (periods.includes(d)) { days.value = d; dataDays.value = d; }
+  if (periods.includes(d)) {
+    days.value = d;
+    dataDays.value = d;
+  }
   void load();
 });
 onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));

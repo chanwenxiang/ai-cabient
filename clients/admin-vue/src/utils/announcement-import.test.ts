@@ -2,9 +2,35 @@ import { describe, expect, it } from 'vitest';
 import { announcementKnownLabel, parseAnnouncementImportRows } from './announcement-import';
 
 const maps = {
-  scopeByLabel: { 全部用户: 'ALL', 全部: 'ALL', 商户: 'MERCHANT', 消费者: 'CONSUMER', ALL: 'ALL', MERCHANT: 'MERCHANT', CONSUMER: 'CONSUMER' },
-  priorityByLabel: { 低: 'LOW', 普通: 'NORMAL', 高: 'HIGH', 紧急: 'URGENT', LOW: 'LOW', NORMAL: 'NORMAL', HIGH: 'HIGH', URGENT: 'URGENT' },
-  statusByLabel: { 草稿: 'DRAFT', 已发布: 'PUBLISHED', 已归档: 'ARCHIVED', 已删除: 'DELETED', DRAFT: 'DRAFT', PUBLISHED: 'PUBLISHED', ARCHIVED: 'ARCHIVED', DELETED: 'DELETED' }
+  scopeByLabel: {
+    全部用户: 'ALL',
+    全部: 'ALL',
+    商户: 'MERCHANT',
+    消费者: 'CONSUMER',
+    ALL: 'ALL',
+    MERCHANT: 'MERCHANT',
+    CONSUMER: 'CONSUMER'
+  },
+  priorityByLabel: {
+    低: 'LOW',
+    普通: 'NORMAL',
+    高: 'HIGH',
+    紧急: 'URGENT',
+    LOW: 'LOW',
+    NORMAL: 'NORMAL',
+    HIGH: 'HIGH',
+    URGENT: 'URGENT'
+  },
+  statusByLabel: {
+    草稿: 'DRAFT',
+    已发布: 'PUBLISHED',
+    已归档: 'ARCHIVED',
+    已删除: 'DELETED',
+    DRAFT: 'DRAFT',
+    PUBLISHED: 'PUBLISHED',
+    ARCHIVED: 'ARCHIVED',
+    DELETED: 'DELETED'
+  }
 };
 
 const row = (over: Record<string, string> = {}) => ({
@@ -24,15 +50,29 @@ describe('parseAnnouncementImportRows', () => {
       { canPublish: true }
     );
     expect(r.errors).toEqual([]);
-    expect(r.valid[0]).toMatchObject({ rowNo: 2, targetScope: 'MERCHANT', priority: 'HIGH', status: 'DRAFT' });
-    expect(r.valid[1]).toMatchObject({ targetScope: 'CONSUMER', priority: 'URGENT', status: 'PUBLISHED' });
+    expect(r.valid[0]).toMatchObject({
+      rowNo: 2,
+      targetScope: 'MERCHANT',
+      priority: 'HIGH',
+      status: 'DRAFT'
+    });
+    expect(r.valid[1]).toMatchObject({
+      targetScope: 'CONSUMER',
+      priority: 'URGENT',
+      status: 'PUBLISHED'
+    });
     expect(r.draftCount).toBe(1);
     expect(r.publishCount).toBe(1);
   });
 
   it('未知目标/优先级/状态整行报错跳过，不回落 ALL/NORMAL/草稿', () => {
     const r = parseAnnouncementImportRows(
-      [row({ 目标: '商戶' }), row({ 优先级: '很高' }), row({ 状态: '已上架' }), row({ 标题: '好行' })],
+      [
+        row({ 目标: '商戶' }),
+        row({ 优先级: '很高' }),
+        row({ 状态: '已上架' }),
+        row({ 标题: '好行' })
+      ],
       maps,
       { canPublish: true }
     );
@@ -56,7 +96,12 @@ describe('parseAnnouncementImportRows', () => {
 
   it('标题/内容为空、标题超长、归档/删除状态均跳过并报行号', () => {
     const r = parseAnnouncementImportRows(
-      [row({ 标题: ' ' }), row({ 内容: '' }), row({ 标题: 'x'.repeat(257) }), row({ 状态: '已归档' })],
+      [
+        row({ 标题: ' ' }),
+        row({ 内容: '' }),
+        row({ 标题: 'x'.repeat(257) }),
+        row({ 状态: '已归档' })
+      ],
       maps,
       { canPublish: true }
     );

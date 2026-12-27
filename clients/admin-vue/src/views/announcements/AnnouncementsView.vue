@@ -131,7 +131,7 @@
     </div>
 
     <el-dialog v-model="showForm" :title="editingId ? '编辑公告' : '新建公告'" destroy-on-close>
-      <el-alert
+      <InlineNotice
         v-if="editingId && editingStatus === 'PUBLISHED'"
         type="warning"
         :closable="false"
@@ -226,6 +226,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -239,10 +240,7 @@ import {
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { dictOptions } from '@aicabinet/shared-dict';
 import { useAuthStore } from '@/stores/auth';
-import {
-  announcementKnownLabel,
-  parseAnnouncementImportRows
-} from '@/utils/announcement-import';
+import { announcementKnownLabel, parseAnnouncementImportRows } from '@/utils/announcement-import';
 import type { OpenApiAnnouncement, OpenApiPageResultAnnouncement } from '@aicabinet/shared-types';
 import { get, post, put } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -353,7 +351,7 @@ const csvOptions: CrudCsvOptions = {
   importPerm: 'ops:announcement:import',
   headers: ['标题', '内容', '目标', '优先级', '状态', '发布时间'],
   // 示例行用草稿：此前示例是已发布，原样导入模板就会把示例公告发出去
-  templateSample: ['示例公告', '公告正文', '全部用户', '普通', '草稿', ''],
+  templateSample: ['示例公告', '公告正文', '全部用户', '普通', statusMap.DRAFT, ''],
   toRows: (rows) =>
     rows.map((row) => [
       row.title,
@@ -380,7 +378,9 @@ const csvOptions: CrudCsvOptions = {
     // 2) 导入前预览确认：可导入/跳过/默认值/警告一次说清，取消则零写入
     const previewLines = [
       `共 ${rows.length} 行，可导入 ${parsed.valid.length} 行（草稿 ${parsed.draftCount}、已发布 ${parsed.publishCount}）`,
-      parsed.errors.length ? `跳过 ${parsed.errors.length} 行：\n${parsed.errors.slice(0, 5).join('\n')}` : '',
+      parsed.errors.length
+        ? `跳过 ${parsed.errors.length} 行：\n${parsed.errors.slice(0, 5).join('\n')}`
+        : '',
       parsed.defaultedRowCount
         ? `${parsed.defaultedRowCount} 行目标/优先级/状态为空，将按全部用户/普通/草稿导入`
         : '',
@@ -419,7 +419,9 @@ const csvOptions: CrudCsvOptions = {
     await crud.load();
     const errors = [...parsed.errors];
     if (createdCount !== parsed.valid.length) {
-      errors.push(`后端返回创建 ${createdCount} 条，与可导入 ${parsed.valid.length} 行不一致，请核对列表`);
+      errors.push(
+        `后端返回创建 ${createdCount} 条，与可导入 ${parsed.valid.length} 行不一致，请核对列表`
+      );
     }
     return { ok: createdCount, failed: errors.length, errors };
   }

@@ -60,11 +60,10 @@
 
       <div class="trend-toolbar">
         <div>
-          <span class="trend-title">趋势与商品</span>
-          <span class="header-hint"
-            >近 {{ days }} 天 · {{ basisLabel(reportBasis, '净额对账口径') }} ·
-            {{ trendCoverage }}</span
-          >
+          <span class="trend-title"
+            >趋势与商品<HelpTip :content="`趋势覆盖：${trendCoverage}`" aria-label="趋势覆盖说明"
+          /></span>
+          <span class="header-hint">近 {{ days }} 天 · {{ financeBasisLabel }}</span>
           <span class="header-asof"
             >· 数据时点
             {{ reportAsOf ? formatDateTimeMinute(reportAsOf) : '未标注（后端未下发 asOf）' }}</span
@@ -141,7 +140,11 @@
         </ChartPanel>
       </div>
 
-      <ChartPanel :title="`商品毛利排行 Top20 · 近 ${days} 天（净额对账，仅前 20 条）`" compact class="sku-panel">
+      <ChartPanel
+        :title="`商品毛利排行 Top20 · 近 ${days} 天（净额对账，仅前 20 条）`"
+        compact
+        class="sku-panel"
+      >
         <template #actions>
           <el-button v-if="canAccessPath('/skus')" link type="primary" @click="goPath('/skus')"
             >商品管理</el-button
@@ -214,9 +217,7 @@
                 label-class-name="col-money"
               >
                 <template #default="{ row }">
-                  {{
-                    avgYuanText(row.revenueCents, row.qtySold)
-                  }}
+                  {{ avgYuanText(row.revenueCents, row.qtySold) }}
                 </template>
               </el-table-column>
               <el-table-column
@@ -227,9 +228,7 @@
                 label-class-name="col-money"
               >
                 <template #default="{ row }">
-                  {{
-                    avgYuanText(row.cogsCents, row.qtySold)
-                  }}
+                  {{ avgYuanText(row.cogsCents, row.qtySold) }}
                 </template>
               </el-table-column>
             </CrudTable>
@@ -410,6 +409,8 @@ function avgYuanText(totalCents?: number | null, qty?: number | null) {
   return v == null ? '未统计' : `¥${(v / 100).toFixed(2)}`;
 }
 
+const financeBasisLabel = computed(() => basisLabel(reportBasis.value, '净额对账口径'));
+
 const trendCoverage = computed(() =>
   trendCoverageText(
     daily.value.map((d) => d.date),
@@ -538,7 +539,9 @@ const snapshotTiles = computed(() => {
     },
     {
       label: '今日报废件数',
-      value: ready ? reportCountText(summaryKnown.value ? stats.value.writeOffTodayQty : null) : '…',
+      value: ready
+        ? reportCountText(summaryKnown.value ? stats.value.writeOffTodayQty : null)
+        : '…',
       accent: 'accent-warn'
     }
   ];

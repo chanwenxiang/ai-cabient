@@ -415,9 +415,7 @@ function summarizeDays(days: MerchantDailySettlement[]) {
     failedCents: money(failedCents),
     // 客单：订单为 0/缺失或营收缺失 ⇒ 未统计，不假 ¥0.00
     avgOrder:
-      orders != null && orders > 0 && gross != null
-        ? money(Math.round(gross / orders))
-        : '未统计',
+      orders != null && orders > 0 && gross != null ? money(Math.round(gross / orders)) : '未统计',
     failedOrders: failed == null ? '未统计' : String(failed)
   };
 }

@@ -69,6 +69,13 @@
   color: var(--text-muted);
   line-height: 1.5;
 }
+.refund-hint--action {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 88rpx;
+  box-sizing: border-box;
+}
 .refund-row {
   display: flex;
   align-items: center;

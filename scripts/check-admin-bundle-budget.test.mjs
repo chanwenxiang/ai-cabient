@@ -22,8 +22,8 @@ const BUDGETS = {
   leafletKb: 220,
   echartsVendorKb: 600,
   routeKb: 150,
-  // 与门禁默认额度同步（2026-12-27 第十一次校准：3760 → 3800，见门禁内归因注释）
-  totalJsKb: 3800
+  // 与门禁默认额度同步（2026-12-27 第十二次校准：3800 → 3900，见门禁内归因注释）
+  totalJsKb: 3900
 };
 const entry = (name, kb) => ({ name, kb });
 
@@ -53,7 +53,7 @@ const entry = (name, kb) => ({ name, kb });
   const routes = Array.from({ length: 20 }, (_, i) => entry(`Route${i}-a.js`, 149.9));
   const { violations } = evaluateBundles([entry('ui-vendor-a.js', 1200), ...routes], BUDGETS);
   assert(
-    violations.some((v) => v.startsWith('total JS') && v.includes('> 3800KB')),
+    violations.some((v) => v.startsWith('total JS') && v.includes('> 3900KB')),
     `总量超限应判红：${violations.join('|')}`
   );
   assert(
@@ -102,6 +102,23 @@ const entry = (name, kb) => ({ name, kb });
   assert(
     !violations.some((v) => v.startsWith('total JS')),
     `3761.2KB 在 3800KB 额度内不应判总量超限：${violations.join('|')}`
+  );
+}
+
+// 7) 第十二次校准（3800 → 3900）：实测 3856.3KB 在 3900KB 额度内不触发总量超限
+{
+  const chunks = [
+    entry('ui-vendor-a.js', 1051.6),
+    entry('index-a.js', 124.5),
+    ...Array.from({ length: 18 }, (_, i) => entry(`Route${i}-a.js`, 140)),
+    entry('TailView-a.js', 160.2)
+  ];
+  const total = chunks.reduce((s, f) => s + f.kb, 0);
+  assert(Math.abs(total - 3856.3) < 0.01, `夹具总大小应为 3856.3KB（实际 ${total}）`);
+  const { violations } = evaluateBundles(chunks, BUDGETS);
+  assert(
+    !violations.some((v) => v.startsWith('total JS')),
+    `3856.3KB 在 3900KB 额度内不应判总量超限：${violations.join('|')}`
   );
 }
 

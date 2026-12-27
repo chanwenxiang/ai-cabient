@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, type UploadRequestOptions } from 'element-plus';
@@ -456,7 +457,7 @@ onMounted(async () => {
             /></el-form-item>
             <el-form-item label="品牌"><el-input v-model="createForm.brandName" /></el-form-item>
             <el-form-item label="类目">
-              <el-alert
+              <InlineNotice
                 v-if="categoriesError"
                 type="error"
                 :closable="false"
@@ -516,7 +517,7 @@ onMounted(async () => {
           <div v-if="policy" class="rules-hint">
             手机采集需 {{ policy.shotCount }} 张：{{ policy.shotHints.join('、') }}
           </div>
-          <el-alert
+          <InlineNotice
             v-else-if="policyError"
             type="warning"
             :closable="false"

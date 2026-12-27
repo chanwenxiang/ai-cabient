@@ -39,7 +39,8 @@
              不说明就是静默截断——商户会把「最近 200 条」当成全部费用。 -->
         <!-- 2026-12-09 复审 #29：两个 tab 都以「后端 total > 已返回条数」判定截断，文案带总数 -->
         <text v-if="truncated" class="meta"
-          >共 {{ totalCount }} 条，仅显示最近 {{ rows.length }} 条（按时间倒序）；更早记录请在运营后台导出</text
+          >共 {{ totalCount }} 条，仅显示最近
+          {{ rows.length }} 条（按时间倒序）；更早记录请在运营后台导出</text
         >
         <!-- 费用明细 -->
         <template v-if="tab === 'fee'">
@@ -235,7 +236,10 @@ onLoad((query) => {
 });
 onShow(() => {
   // 首次 onShow 与 onLoad 同拍不重复拉；从其它页返回时刷新状态
-  if (!shownOnce) { shownOnce = true; return; }
+  if (!shownOnce) {
+    shownOnce = true;
+    return;
+  }
   void load();
 });
 onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));

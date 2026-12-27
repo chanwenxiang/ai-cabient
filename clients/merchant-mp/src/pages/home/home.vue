@@ -167,12 +167,7 @@
            本格只留非 Tab 的高频入口，权限仍与 merchant-nav 配置同源。 -->
       <view
         v-if="
-          canReplenishment ||
-          canBusiness ||
-          canStocktake ||
-          canOrders ||
-          canWallet ||
-          canPricing
+          canReplenishment || canBusiness || canStocktake || canOrders || canWallet || canPricing
         "
         class="quick-row"
       >

@@ -108,7 +108,8 @@ onShow(async () => {
   // 回到本页（可能刚从微信授权页返回）：后端无状态查询接口，无法确认是否已开通，
   // 只如实提示待确认，不把 pending 洗成成功、也不假装查过。
   if (authState.value === 'pending') {
-    message.value = '已发起授权，请在微信中完成确认；确认结果以微信/后端通知为准，如已开通无需重复操作';
+    message.value =
+      '已发起授权，请在微信中完成确认；确认结果以微信/后端通知为准，如已开通无需重复操作';
   }
   if (!(await ensureConsumerAuth())) {
     uni.navigateTo({

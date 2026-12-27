@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { csvRowsToObjects, decodeCsvBytes, escapeCsvCell, maskCsvPiiCell, parseCsv, toCsv } from '@/utils/csv';
+import {
+  csvRowsToObjects,
+  decodeCsvBytes,
+  escapeCsvCell,
+  maskCsvPiiCell,
+  parseCsv,
+  toCsv
+} from '@/utils/csv';
 
 describe('maskCsvPiiCell', () => {
   it('masks whole-cell phone/email/id-card, keeps barcodes and order numbers', () => {

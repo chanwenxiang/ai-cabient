@@ -14,7 +14,11 @@ describe('jiangyi-capture 状态归属守卫', () => {
 
   it('当前条码已查且待采集/驳回才放行，空白差异不误杀', () => {
     expect(
-      canCaptureForBarCode({ stateForBarCode: ' 690A ', barCode: '690A', jiangyiState: 'NEED_PHONE' })
+      canCaptureForBarCode({
+        stateForBarCode: ' 690A ',
+        barCode: '690A',
+        jiangyiState: 'NEED_PHONE'
+      })
     ).toBe(true);
     expect(
       canCaptureForBarCode({ stateForBarCode: '690A', barCode: '690A', jiangyiState: 'REJECTED' })
@@ -27,11 +31,11 @@ describe('jiangyi-capture 状态归属守卫', () => {
         canCaptureForBarCode({ stateForBarCode: '690A', barCode: '690A', jiangyiState: s })
       ).toBe(false);
     }
-    expect(canCaptureForBarCode({ stateForBarCode: '', barCode: '690A', jiangyiState: 'NEED_PHONE' })).toBe(
-      false
-    );
-    expect(canCaptureForBarCode({ stateForBarCode: '690A', barCode: '', jiangyiState: 'NEED_PHONE' })).toBe(
-      false
-    );
+    expect(
+      canCaptureForBarCode({ stateForBarCode: '', barCode: '690A', jiangyiState: 'NEED_PHONE' })
+    ).toBe(false);
+    expect(
+      canCaptureForBarCode({ stateForBarCode: '690A', barCode: '', jiangyiState: 'NEED_PHONE' })
+    ).toBe(false);
   });
 });

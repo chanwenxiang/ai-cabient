@@ -214,7 +214,7 @@
     "check:mp-deeplink-params": "node scripts/check-mp-deeplink-params.test.mjs && node scripts/check-mp-deeplink-params.mjs",
     "check:mp-dead-emits": "node scripts/check-mp-dead-emits.test.mjs && node scripts/check-mp-dead-emits.mjs",
     "check:consumer-balance-display": "node scripts/check-consumer-balance-display.test.mjs && node scripts/check-consumer-balance-display.mjs",
-    "check:mp-pull-refresh": "node scripts/check-mp-pull-refresh.mjs",
+    "check:mp-pull-refresh": "node scripts/check-mp-pull-refresh.test.mjs && node scripts/check-mp-pull-refresh.mjs",
     "check:seq-success-path-guard": "node scripts/check-seq-success-path-guard.mjs",
     "check:notification-template-seeded": "node scripts/check-notification-template-seeded.mjs",
     "check:ledger-evidence": "node scripts/check-ledger-evidence.mjs",

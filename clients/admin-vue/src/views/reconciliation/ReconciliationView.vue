@@ -456,8 +456,7 @@ const mismatchBatchCount = computed(
 );
 // 匹配数只数已确认为 0 未匹配且非差异的行；笔数缺失的行两边都不算，不假报匹配。
 const matchedBatchCount = computed(
-  () =>
-    crud.items.filter((row) => row.unmatchedCount === 0 && row.status !== 'MISMATCH').length
+  () => crud.items.filter((row) => row.unmatchedCount === 0 && row.status !== 'MISMATCH').length
 );
 
 const visibleDetailLines = computed(() => {

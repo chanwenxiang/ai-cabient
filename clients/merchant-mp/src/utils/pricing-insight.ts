@@ -361,7 +361,10 @@ export const ONBOARDING_DISMISSED_KEY = 'merchant-onboarding-dismissed-v1';
 export const ONBOARDING_SETTLEMENT_VISITED_KEY = 'merchant-onboard-settle-v1';
 
 /** 引导本地状态按账号隔离（2026-12-27 P2）：无账号返回 ''，调用方不读不写 */
-export function onboardingAccountKey(base: string, userId: number | string | null | undefined): string {
+export function onboardingAccountKey(
+  base: string,
+  userId: number | string | null | undefined
+): string {
   const uid = String(userId ?? '').trim();
   return uid ? `${base}:${uid}` : '';
 }

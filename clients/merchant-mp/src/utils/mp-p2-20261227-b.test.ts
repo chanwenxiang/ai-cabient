@@ -16,7 +16,7 @@ describe('备货汇总', () => {
   it('onShow 按当前组织重拉，组织变作废旧汇总与续传', () => {
     expect(prep).toContain('onShow(() => {');
     expect(prep).toContain('reconcileOrgFilter');
-    expect(prep).toContain('exportResumeKey = \'\';');
+    expect(prep).toContain("exportResumeKey = '';");
   });
   it('导出图带组织名与截断警告，续传键纳入组织/柜名/单位/条码/截断', () => {
     expect(prep).toContain('组织：${orgName.value}');
@@ -31,7 +31,7 @@ describe('柜机/订单/理货假零与未知', () => {
   it('今日收入失败显 — + 提示，不伪装 ¥0', () => {
     expect(devices).toContain("revenueState.value = 'failed'");
     expect(devices).toContain('收入暂不可用');
-    expect(devices).not.toContain('revenueCentsByDevice[d.deviceId ?? \'\'] || 0');
+    expect(devices).not.toContain("revenueCentsByDevice[d.deviceId ?? ''] || 0");
   });
   it('订单金额缺失 —、未知分账/策略走字典、数量缺失 —、商品名不裸 skuId', () => {
     expect(order).toContain("displayLabel('split_status'");

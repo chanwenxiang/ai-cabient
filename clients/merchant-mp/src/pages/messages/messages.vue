@@ -23,11 +23,7 @@
         hint="补货、结算到账会出现在这里。争议和库存请去「待办」。"
       >
         <!-- 筛选档位为空不等于没消息（且档位会被记忆）：给一键回全部，避免误判空列表 -->
-        <app-button
-          v-if="filter !== 'all'"
-          label="查看全部消息"
-          @click="onFilterChange('all')"
-        />
+        <app-button v-if="filter !== 'all'" label="查看全部消息" @click="onFilterChange('all')" />
       </empty-state>
       <view v-else class="msg-days">
         <!-- 按日聚合（MA-511 ③）：每天一张卡，日期在卡头；同一天指向同一业务对象的同名通知并成一行（正文逐条保留） -->

@@ -262,8 +262,7 @@ export function parseExportHeaders(headers: {
   get(name: string): string | null;
 }): ExportDownloadResult {
   const rawRows = headers.get('X-Export-Rows');
-  const rows =
-    rawRows != null && /^\d+$/.test(rawRows.trim()) ? Number(rawRows.trim()) : null;
+  const rows = rawRows != null && /^\d+$/.test(rawRows.trim()) ? Number(rawRows.trim()) : null;
   return { rows, truncated: headers.get('X-Export-Truncated') === 'true' };
 }
 

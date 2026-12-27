@@ -60,10 +60,7 @@ export function skuUnitPriceText(sku: {
 }
 
 /** 客单文案：订单为 0/缺失 ⇒ 未统计。 */
-export function avgOrderMoneyText(
-  avgCents?: number | null,
-  orderCount?: number | null
-): string {
+export function avgOrderMoneyText(avgCents?: number | null, orderCount?: number | null): string {
   if (avgCents == null || orderCount == null || Number(orderCount) <= 0) return '未统计';
   return fmtMoney(avgCents);
 }

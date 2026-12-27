@@ -147,9 +147,7 @@ for (const cmp of MINI_PROGRAMS) {
     }
     const code = maskComments(fs.readFileSync(vuePath, 'utf8'));
     if (!/onShow\s*[(:]/.test(code)) {
-      failures.push(
-        `${cmp}/${tabPath}: tabBar 常驻页没有注册 onShow（切 Tab 回来数据不重拉）`
-      );
+      failures.push(`${cmp}/${tabPath}: tabBar 常驻页没有注册 onShow（切 Tab 回来数据不重拉）`);
     }
     const pullEnabled =
       'enablePullDownRefresh' in entry.style

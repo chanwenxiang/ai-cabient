@@ -39,7 +39,9 @@
             {{ splitSettleMeta(s, formatTime) }}
           </text>
           <text v-if="s.wechatOutOrderNo" class="meta">外部单 {{ s.wechatOutOrderNo }}</text>
-          <text v-if="s.failureReason" class="fail">失败原因：{{ splitFailureReasonLabel(s.failureReason) }}</text>
+          <text v-if="s.failureReason" class="fail"
+            >失败原因：{{ splitFailureReasonLabel(s.failureReason) }}</text
+          >
         </view>
         <view v-if="hasMore && !focusOrderId" class="load-more" role="button" @click="loadMore">{{
           loadingMore ? UI_COPY.loading : loadMoreLabel

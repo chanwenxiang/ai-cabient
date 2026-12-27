@@ -248,7 +248,8 @@
                 style="width: 100%"
               />
               <div class="field-hint">
-                历史累计兑换次数上限；留空保留「默认 3 次」（null），0 = 不限。编辑时清空不会变成不限。
+                历史累计兑换次数上限；留空保留「默认 3 次」（null），0 =
+                不限。编辑时清空不会变成不限。
               </div>
             </el-form-item>
           </el-col>
@@ -353,7 +354,18 @@ const crud = useCrudTable<RedeemItem>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '积分兑换管理',
   exportPerm: 'ops:points:export',
-  headers: ['ID', '标题', '副标题', '所需积分', '兑换优惠券', '库存', '已兑', '每人限兑', '排序', '状态'],
+  headers: [
+    'ID',
+    '标题',
+    '副标题',
+    '所需积分',
+    '兑换优惠券',
+    '库存',
+    '已兑',
+    '每人限兑',
+    '排序',
+    '状态'
+  ],
   toRows: (rows) =>
     rows.map((r) => [
       r.itemId,

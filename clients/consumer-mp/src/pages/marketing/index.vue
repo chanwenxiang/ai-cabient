@@ -96,9 +96,11 @@
               </view>
               <text
                 class="campaign-cta app-link-chevron"
-                :class="{ muted: c.claimed || !c.claimable || isClaimLocked(claimingIds, c.id) }"
+                :class="{
+                  muted: c.claimed || !c.claimable || isClaimLocked(claimingIds, c.id ?? 0)
+                }"
               >
-                {{ isClaimLocked(claimingIds, c.id) ? '领取中…' : displayCta(c) }}
+                {{ isClaimLocked(claimingIds, c.id ?? 0) ? '领取中…' : displayCta(c) }}
               </text>
             </view>
           </view>
@@ -110,11 +112,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
-import {
-  isClaimLocked,
-  releaseClaimLock,
-  tryAcquireClaimLock
-} from '@/utils/campaign-claim-lock';
+import { isClaimLocked, releaseClaimLock, tryAcquireClaimLock } from '@/utils/campaign-claim-lock';
 
 /**
  * 支付宝端撑满：page 高度不参与百分比链，scoped acss 的

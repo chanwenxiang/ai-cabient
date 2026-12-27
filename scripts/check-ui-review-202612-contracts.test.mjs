@@ -427,10 +427,11 @@ const negativeCases = [
         '<scroll-view scroll-x class="filter-aux">'
       )
   ],
+  ['MA-510', 'merchantOrders', (s) => s.replace('{{ exportScopeText }}', '导出全部订单')],
   [
     'MA-510',
-    'merchantOrders',
-    (s) => s.replace('导出范围为所选柜机的全部订单，不受状态、时间、关键词筛选影响', '导出全部订单')
+    'merchantOrderExportScope',
+    (s) => s.replace('不受状态、时间、关键词筛选影响', '不受任何筛选影响')
   ],
   ['MA-510', 'merchantDeviceDetail', (s) => s.replace('今日订单量(单)', '今日订单量')],
   ['MA-510', 'merchantDeviceDetail', (s) => s.replaceAll(": '暂无'", ": '无'")],

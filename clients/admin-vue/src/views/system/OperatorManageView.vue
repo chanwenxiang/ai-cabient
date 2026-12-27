@@ -180,7 +180,7 @@
       class="dialog-wide"
       destroy-on-close
     >
-      <el-alert
+      <InlineNotice
         v-if="(!form.userId && rolesLoadState !== 'ready') || deptsLoadState !== 'ready'"
         :type="rolesLoadState === 'failed' || deptsLoadState === 'failed' ? 'error' : 'warning'"
         :closable="false"
@@ -198,7 +198,7 @@
         <el-button v-if="deptsLoadState === 'failed'" link type="primary" @click="loadDepartments">
           重新加载部门
         </el-button>
-      </el-alert>
+      </InlineNotice>
       <el-form label-width="auto" class="account-form" autocomplete="off">
         <div class="form-group-title">基本信息</div>
         <el-row :gutter="16">
@@ -357,7 +357,7 @@
         title="请勿误绑超级管理员"
         description="超级管理员仅在下方单独列出。平台补货员与商户补货员共用小程序现场补货；保存角色后若涉及补货，请立即配置「商户范围」。"
       />
-      <el-alert
+      <InlineNotice
         v-if="rolesLoadState !== 'ready'"
         :type="rolesLoadState === 'failed' ? 'error' : 'warning'"
         :closable="false"
@@ -372,7 +372,7 @@
         <el-button v-if="rolesLoadState === 'failed'" link type="primary" @click="loadRoles">
           重新加载
         </el-button>
-      </el-alert>
+      </InlineNotice>
       <el-row :gutter="16" class="role-cols">
         <el-col :span="12">
           <div class="role-group-title">平台角色</div>
@@ -382,7 +382,7 @@
               :key="r.roleId"
               :value="r.roleId"
               :title="r.roleKey"
-              style="display: block; margin: var(--space-2) 0"
+              class="assign-admin-role"
             >
               {{ r.roleName }}
             </el-checkbox>
@@ -396,7 +396,7 @@
               :key="r.roleId"
               :value="r.roleId"
               :title="r.roleKey"
-              style="display: block; margin: 8px 0"
+              class="role-checkbox"
             >
               {{ r.roleName }}
             </el-checkbox>
@@ -419,7 +419,7 @@
           :key="r.roleId"
           :value="r.roleId"
           :title="r.roleKey"
-          style="display: block; margin: var(--space-2) 0"
+          class="assign-admin-role"
         >
           {{ r.roleName }}
         </el-checkbox>
@@ -450,7 +450,7 @@
             aria-label="数据范围说明"
           />
         </div>
-        <el-alert
+        <InlineNotice
           v-if="merchantScopeState === 'failed'"
           type="error"
           :closable="false"
@@ -466,7 +466,7 @@
           >
             重新加载
           </el-button>
-        </el-alert>
+        </InlineNotice>
         <!-- G2-11 ⑪：商户目录超 100 家后服务端截断曾静默少列；改为服务端关键字搜索 + total 提示 -->
         <div class="merchant-search-bar">
           <el-input
@@ -537,7 +537,7 @@
             aria-label="人员货柜范围"
           />
         </div>
-        <el-alert
+        <InlineNotice
           v-if="deviceScopeState === 'failed'"
           type="error"
           :closable="false"
@@ -553,7 +553,7 @@
           >
             重新加载
           </el-button>
-        </el-alert>
+        </InlineNotice>
         <el-radio-group
           v-model="deviceScopeMode"
           :disabled="deviceScopeState !== 'ready'"
@@ -610,6 +610,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -1246,18 +1247,14 @@ async function saveForm() {
         operator: { userId: number };
         tempPassword: string;
         smsDispatched?: boolean | null;
-      }>(
-        AdminEndpoints.rbacOperators,
-        'POST',
-        {
-          name: f.name.trim(),
-          phoneNumber: f.phoneNumber.trim(),
-          status: f.status,
-          roleIds: f.roleIds,
-          deptIds: f.deptIds,
-          primaryDeptId: f.primaryDeptId
-        }
-      );
+      }>(AdminEndpoints.rbacOperators, 'POST', {
+        name: f.name.trim(),
+        phoneNumber: f.phoneNumber.trim(),
+        status: f.status,
+        roleIds: f.roleIds,
+        deptIds: f.deptIds,
+        primaryDeptId: f.primaryDeptId
+      });
       formDlg.value = false;
       await crud.load();
       const newUserId = created?.operator?.userId;
@@ -1712,5 +1709,10 @@ onActivated(() => {
   font-size: var(--admin-font-size-table);
   font-weight: 600;
   color: var(--el-text-color-regular);
+}
+.assign-admin-role,
+.role-checkbox {
+  display: block;
+  margin: var(--space-2) 0;
 }
 </style>

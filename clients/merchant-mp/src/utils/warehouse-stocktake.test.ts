@@ -245,7 +245,9 @@ describe('changedStocktakeRows / stocktakeSubmitGate（清空与未录完）', (
   });
 
   it('未录入单独计数，未录完禁止提交', () => {
-    expect(unenteredStocktakeCount([{ countedInput: '' }, { countedInput: '0' }, { countedInput: ' ' }])).toBe(2);
+    expect(
+      unenteredStocktakeCount([{ countedInput: '' }, { countedInput: '0' }, { countedInput: ' ' }])
+    ).toBe(2);
     expect(stocktakeSubmitGate(3, 2)).toMatchObject({ ok: false, unentered: 1 });
     expect(stocktakeSubmitGate(3, 3)).toMatchObject({ ok: true, unentered: 0 });
   });

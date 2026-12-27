@@ -198,14 +198,19 @@ onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
   margin-bottom: var(--gap-sm);
   padding: 12rpx var(--gap-sm);
   border-radius: var(--radius-tag);
-  background: var(--warning-soft, #fff7ed);
-  color: var(--color-warning, #b45309);
+  background: var(--warning-soft);
+  color: var(--color-warning);
   font-size: 24rpx;
 }
 .refresh-retry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   font-weight: 600;
   min-width: 88rpx;
+  min-height: 88rpx;
   text-align: right;
+  box-sizing: border-box;
 }
 .invoice-card {
   min-height: 88rpx;

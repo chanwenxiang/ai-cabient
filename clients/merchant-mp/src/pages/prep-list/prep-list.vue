@@ -822,7 +822,9 @@ function batchLockPicked() {
   const ids = targets.map((o) => Number(o.prepOrderId));
   const names = targets.map((o) => o.deviceName || o.deviceId || String(o.prepOrderId));
   const nameText =
-    names.length > 10 ? `${names.slice(0, 10).join('、')} 等 ${names.length} 台柜` : names.join('、');
+    names.length > 10
+      ? `${names.slice(0, 10).join('、')} 等 ${names.length} 台柜`
+      : names.join('、');
   batchLocking.value = true; // 同步占门闩覆盖确认框，防连点开多个弹窗
   uni.showModal({
     title: '批量锁定备货单',

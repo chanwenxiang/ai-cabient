@@ -150,15 +150,20 @@
                 :class="marginClass(previewPriceCents(p), p)"
                 >{{ previewText(p) }}</text
               >
-              <text v-if="canEdit" class="price-hint" :class="{ 'margin-loss': isDraftConflict(p) }">{{
-                savingKeys.has(draftKey(p))
-                  ? '保存中…'
-                  : isDraftConflict(p)
-                    ? '他人已改价，草稿未提交'
-                    : p.overridePriceCents != null
-                      ? '已覆盖 · 清空恢复基准'
-                      : '输入新价后离开保存'
-              }}</text>
+              <text
+                v-if="canEdit"
+                class="price-hint"
+                :class="{ 'margin-loss': isDraftConflict(p) }"
+                >{{
+                  savingKeys.has(draftKey(p))
+                    ? '保存中…'
+                    : isDraftConflict(p)
+                      ? '他人已改价，草稿未提交'
+                      : p.overridePriceCents != null
+                        ? '已覆盖 · 清空恢复基准'
+                        : '输入新价后离开保存'
+                }}</text
+              >
               <text
                 v-if="canEdit && isDraftConflict(p)"
                 role="button"
@@ -185,11 +190,7 @@
         >
           <view class="dialog-head">
             <text class="dialog-title">调价历史</text>
-            <text
-              class="dialog-close"
-              role="button"
-              aria-label="关闭"
-              @click="closeHistory"
+            <text class="dialog-close" role="button" aria-label="关闭" @click="closeHistory"
               >×</text
             >
           </view>
@@ -861,10 +862,7 @@ async function saveBatch() {
     // 未回结果的行按失败计：计数缺失/结果截断不得假报全成功
     const returned = (result.results || []).length;
     const successCount = (result.results || []).filter((i) => i.success && i.pricing).length;
-    const failureCount = Math.max(
-      Number(result.failureCount) || 0,
-      targets.length - successCount
-    );
+    const failureCount = Math.max(Number(result.failureCount) || 0, targets.length - successCount);
     if (failureCount > 0) {
       showLongError(
         `成功 ${successCount} 条，失败 ${failureCount} 条：${firstFailure || (returned < targets.length ? '部分行未返回结果，请刷新核对' : '部分保存失败')}（失败行已保留勾选）`,

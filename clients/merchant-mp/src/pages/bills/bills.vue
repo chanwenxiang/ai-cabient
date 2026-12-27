@@ -251,10 +251,7 @@ async function loadDevices() {
   }
   // 刷新后按 deviceId 校验：选中柜已不在列表（被移除/解绑）才回落全部设备并重拉，
   // 顺序变化只影响派生下标，不串柜。
-  if (
-    selectedDeviceId.value &&
-    !devices.value.some((d) => d.deviceId === selectedDeviceId.value)
-  ) {
+  if (selectedDeviceId.value && !devices.value.some((d) => d.deviceId === selectedDeviceId.value)) {
     selectedDeviceId.value = '';
     bill.value = null;
     void load();

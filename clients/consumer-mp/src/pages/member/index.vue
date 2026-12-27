@@ -42,7 +42,9 @@
         </text>
       </view>
       <text v-if="levelsConfigured && !progressKnown" class="progress-text"
-        >升级进度未统计{{ profile?.nextLevelName ? ` · 下一等级 ${profile.nextLevelName}` : '' }}</text
+        >升级进度未统计{{
+          profile?.nextLevelName ? ` · 下一等级 ${profile.nextLevelName}` : ''
+        }}</text
       >
       <view role="button" class="points-chip" @click="goPoints">
         <view class="points-left">
@@ -114,8 +116,9 @@
         <view>
           <text class="level-name">{{ lv.levelName }}</text>
           <text class="level-range"
-            >累计消费 {{ formatYuan(lv.minSpent) }}
-            }}{{ lv.maxSpent != null ? ' - ' + formatYuan(Number(lv.maxSpent)) : '+' }}</text
+            >累计消费 {{ formatYuan(lv.minSpent) }} }}{{
+              lv.maxSpent != null ? ' - ' + formatYuan(Number(lv.maxSpent)) : '+'
+            }}</text
           >
           <text v-if="lv.pointsRate != null" class="level-rate"
             >积分倍率 ¥1 = {{ lv.pointsRate }} 分</text
@@ -199,9 +202,7 @@ function formatYuan(n?: number | null) {
   if (n == null || !Number.isFinite(Number(n))) return '未统计';
   return fmtMoney(Math.round(Number(n) * 100));
 }
-const spentText = computed(() =>
-  profile.value ? formatYuan(profile.value.totalSpent) : '—'
-);
+const spentText = computed(() => (profile.value ? formatYuan(profile.value.totalSpent) : '—'));
 
 onShow(async () => {
   if (!(await ensureConsumerAuth())) {

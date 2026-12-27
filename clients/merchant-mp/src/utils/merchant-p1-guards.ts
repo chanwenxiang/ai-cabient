@@ -47,9 +47,7 @@ export function assessBatchPricing(
     confirmTitle = '确认批量恢复基准价';
     parts.push(
       `已选 ${total} 条，统一价为空将取消覆盖价、恢复基准价：其中 ${clearOverrideCount} 条当前有覆盖价会被取消` +
-        (total > clearOverrideCount
-          ? `，其余 ${total - clearOverrideCount} 条本就是基准价`
-          : '') +
+        (total > clearOverrideCount ? `，其余 ${total - clearOverrideCount} 条本就是基准价` : '') +
         '。恢复后消费者将按基准价购买，确认执行？'
     );
   }

@@ -63,7 +63,9 @@
 
       <h4 class="section-title">
         柜机坪效排行（营收/开门/转化）
-        <span class="section-hint">开门=统计窗内会话；有单无开门时转化显示「—」；订单可关联更早会话，转化率可能超过100%</span>
+        <span class="section-hint"
+          >开门=统计窗内会话；有单无开门时转化显示「—」；订单可关联更早会话，转化率可能超过100%</span
+        >
       </h4>
       <!-- 不要再套带白底/边框的 table-scroll：边框就是 el-table 自己的 border，不会和内容脱节 -->
       <div class="footfall-table-wrap">

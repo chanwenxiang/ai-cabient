@@ -717,7 +717,7 @@ async function onLogout() {
   padding: 2rpx 10rpx;
   border-radius: 999rpx;
   background: var(--color-danger);
-  color: #fff;
+  color: var(--white);
   font-size: var(--font-size-xs);
   line-height: 1.4;
   text-align: center;

@@ -25,7 +25,7 @@
 
     <VisionFlowSteps :active="1" />
 
-    <el-alert
+    <InlineNotice
       type="info"
       :closable="false"
       show-icon
@@ -68,6 +68,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { useNavAccess } from '@/composables/useNavAccess';
 import VisionFlowSteps from '@/components/vision/VisionFlowSteps.vue';
 import HelpTip from '@/components/HelpTip.vue';
@@ -85,7 +86,7 @@ interface StepView {
   title: string;
   desc: string;
   points: string[];
-  action?:  { label: string; path?: string; hint?: string; primary?: boolean };
+  action?: { label: string; path?: string; hint?: string; primary?: boolean };
 }
 
 const steps: StepView[] = [

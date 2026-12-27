@@ -19,9 +19,7 @@ describe('rbac load gating', () => {
     // 真空只在 ready 时展示，失败不得伪装成暂无权限树
     expect(roleSource).toContain('v-else-if="permLoadState === \'ready\'"');
     // 保存处理器本身也要守卫，不能只靠按钮 disabled
-    expect(roleSource).toContain(
-      "if (permLoadState.value !== 'ready' || loadingPerms.value)"
-    );
+    expect(roleSource).toContain("if (permLoadState.value !== 'ready' || loadingPerms.value)");
     expect(roleSource).toContain("auth.hasPerm('ops:rbac:role:perm')");
     // 打开时现拉权限树且有竞态守卫，旧响应不得盖新角色
     expect(roleSource).toContain("permLoadSeq.begin('openPerms')");
@@ -50,7 +48,7 @@ describe('rbac load gating', () => {
     expect(operatorSource).toContain('角色列表加载失败');
     expect(operatorSource).toContain('部门列表加载失败');
     // 真空角色只在 ready 时展示
-    expect(operatorSource).toContain('rolesLoadState === \'ready\' && !activeRoles.length');
+    expect(operatorSource).toContain("rolesLoadState === 'ready' && !activeRoles.length");
     expect(operatorSource).toContain('暂无可分配角色');
     // 新建等角色就绪、改部门等部门就绪；分配角色保存处理器守卫
     expect(operatorSource).toContain('formSaveBlocked');

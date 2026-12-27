@@ -50,7 +50,9 @@
             @keydown.enter="goPath('/orders')"
           >
             <div class="stat-label">今日订单</div>
-            <div class="stat-value">{{ kpiReady ? reportCountText(stats.orderToday) : kpiFallback }}</div>
+            <div class="stat-value">
+              {{ kpiReady ? reportCountText(stats.orderToday) : kpiFallback }}
+            </div>
             <div class="stat-hint">
               <template v-if="!listHydrated">{{ UI_COPY.loading }}</template>
               <template v-else>{{
@@ -216,7 +218,11 @@
     </div>
 
     <div class="chart-grid chart-grid--2">
-      <ChartPanel title="订单支付渠道" :hint="`${rangeLabel} · 按金额 · 占比分母=正金额渠道合计`" donut>
+      <ChartPanel
+        title="订单支付渠道"
+        :hint="`${rangeLabel} · 按金额 · 占比分母=正金额渠道合计`"
+        donut
+      >
         <div class="donut-layout">
           <EChart
             :option="orderChannelOption"
@@ -298,7 +304,7 @@
         <ChartPanel title="设备在线" fill donut>
           <template #actions>
             <el-button
-              v-if="listHydrated && offlineDevices > 0 && canAccessPath('/devices')"
+              v-if="listHydrated && (offlineDevices ?? 0) > 0 && canAccessPath('/devices')"
               link
               type="primary"
               @click="goPath('/devices', { online: 'OFFLINE' })"
@@ -322,7 +328,8 @@
                 {{ kpiReady ? reportCountText(stats.deviceOnline) : kpiFallback }}
               </li>
               <li>
-                <i style="background: #64748b" />离线 {{ kpiReady ? reportCountText(offlineDevices) : kpiFallback }}
+                <i style="background: #64748b" />离线
+                {{ kpiReady ? reportCountText(offlineDevices) : kpiFallback }}
               </li>
             </ul>
           </div>
@@ -592,7 +599,9 @@ const orderChannelOption = computed<EChartsOption | null>(() => {
   const parts = orderChannelParts.value;
   if (!parts.length || !parts.some((p) => (p.value ?? 0) > 0)) return null;
   return donutOption({
-    parts: parts.filter((p) => (p.value ?? 0) > 0).map((p) => ({ label: p.label, value: p.value as number, color: p.color })),
+    parts: parts
+      .filter((p) => (p.value ?? 0) > 0)
+      .map((p) => ({ label: p.label, value: p.value as number, color: p.color })),
     formatCenter: (cents) => centsToYuanFixed(cents),
     formatValue: (cents) => yuanText(cents),
     valueLabel: '金额'
@@ -603,7 +612,9 @@ const rechargeChannelOption = computed<EChartsOption | null>(() => {
   const parts = rechargeChannelParts.value;
   if (!parts.length || !parts.some((p) => (p.value ?? 0) > 0)) return null;
   return donutOption({
-    parts: parts.filter((p) => (p.value ?? 0) > 0).map((p) => ({ label: p.label, value: p.value as number, color: p.color })),
+    parts: parts
+      .filter((p) => (p.value ?? 0) > 0)
+      .map((p) => ({ label: p.label, value: p.value as number, color: p.color })),
     formatCenter: (cents) => centsToYuanFixed(cents),
     formatValue: (cents) => yuanText(cents),
     valueLabel: '金额'

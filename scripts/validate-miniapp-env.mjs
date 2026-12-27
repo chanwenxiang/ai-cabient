@@ -42,7 +42,11 @@ const local = readEnvFile(join(packageDir, '.env.production.local'));
   // 任意 VITE_DEMO_* 前缀（未来新增 demo 变量）同样拦
   for (const [label, values] of sources) {
     for (const key of Object.keys(values)) {
-      if (key.startsWith('VITE_DEMO_') && !demoKeys.includes(key) && String(values[key] || '').trim()) {
+      if (
+        key.startsWith('VITE_DEMO_') &&
+        !demoKeys.includes(key) &&
+        String(values[key] || '').trim()
+      ) {
         offenders.push(`${key} (${label})`);
       }
     }

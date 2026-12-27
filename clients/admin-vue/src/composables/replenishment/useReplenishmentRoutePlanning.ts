@@ -185,8 +185,12 @@ export function useReplenishmentRoutePlanning(deps: UseReplenishmentRoutePlannin
       let outbounds: AdminDynamicRow[] | null = null;
       try {
         outbounds =
-          (await api.request<{ items: AdminDynamicRow[] }>(AdminEndpoints.warehouseOutboundsAll, 'GET'))
-            .items || [];
+          (
+            await api.request<{ items: AdminDynamicRow[] }>(
+              AdminEndpoints.warehouseOutboundsAll,
+              'GET'
+            )
+          ).items || [];
       } catch {
         outbounds = null;
       }

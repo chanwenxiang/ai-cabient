@@ -276,7 +276,11 @@ function locationLabel(r: ClaimRow) {
           <b>{{ yuanText(row.claim_cents) }}</b>
         </el-descriptions-item>
         <el-descriptions-item v-if="!displayedSummary.length" label="待索赔">
-          <span class="muted">{{ summaryLoaded && !summaryFailed ? '暂无待索赔记录' : '汇总未加载（加载失败或无数据未知）' }}</span>
+          <span class="muted">{{
+            summaryLoaded && !summaryFailed
+              ? '暂无待索赔记录'
+              : '汇总未加载（加载失败或无数据未知）'
+          }}</span>
         </el-descriptions-item>
       </el-descriptions>
     </el-card>
@@ -310,9 +314,16 @@ function locationLabel(r: ClaimRow) {
       </template>
       <div class="hint" style="margin-bottom: 8px">
         按人维度分母为当月全柜出库成本（贡献率，非个人考核率）；报损成本为空的记录单独计数，不按 0
-        吞掉。{{ lossQueryLabel ? `当前表格为已查口径：${lossQueryLabel}，改月份/维度后需点查询。` : '' }}{{ lossFailed ? '最近一次查询失败，表格可能为旧数据。' : '' }}
+        吞掉。{{
+          lossQueryLabel ? `当前表格为已查口径：${lossQueryLabel}，改月份/维度后需点查询。` : ''
+        }}{{ lossFailed ? '最近一次查询失败，表格可能为旧数据。' : '' }}
       </div>
-      <el-table :data="lossRows" v-loading="lossLoading" data-testid="loss-rate-table" :empty-text="lossLoaded && !lossFailed ? '该口径暂无货损数据' : '货损率未加载'">
+      <el-table
+        :data="lossRows"
+        v-loading="lossLoading"
+        data-testid="loss-rate-table"
+        :empty-text="lossLoaded && !lossFailed ? '该口径暂无货损数据' : '货损率未加载'"
+      >
         <el-table-column
           label="柜机 / 操作人"
           min-width="180"
@@ -349,7 +360,13 @@ function locationLabel(r: ClaimRow) {
       </el-table>
     </el-card>
 
-    <el-form v-if="canView" :inline="true" :model="{}" class="filter-bar filter-bar--responsive" @submit.prevent>
+    <el-form
+      v-if="canView"
+      :inline="true"
+      :model="{}"
+      class="filter-bar filter-bar--responsive"
+      @submit.prevent
+    >
       <el-form-item label="责任方" class="filter-item-grow">
         <el-select
           v-model="partyFilter"
@@ -407,7 +424,9 @@ function locationLabel(r: ClaimRow) {
             {{ categoryLabel(row.reasonCategory) }}
           </el-tag>
           <!-- reason 原文后端一直下发，此前只显分类，追偿时看不到具体事由 -->
-          <div v-if="row.reason" class="hint" :title="maskFreeTextDisplay(row.reason)">{{ maskFreeTextDisplay(row.reason) }}</div>
+          <div v-if="row.reason" class="hint" :title="maskFreeTextDisplay(row.reason)">
+            {{ maskFreeTextDisplay(row.reason) }}
+          </div>
           <div v-else class="hint">未填报损原因</div>
         </template>
       </el-table-column>

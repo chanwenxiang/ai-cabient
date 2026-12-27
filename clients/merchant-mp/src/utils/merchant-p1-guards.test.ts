@@ -67,9 +67,9 @@ describe('P1 定价草稿基线版本', () => {
   });
 
   it('无基线记录时回落旧行版本；非保留草稿基线为当前版本且无冲突', () => {
-    expect(
-      resolveDraftBaseline({ preserved: true, previousVersion: 5, currentVersion: 7 })
-    ).toBe(5);
+    expect(resolveDraftBaseline({ preserved: true, previousVersion: 5, currentVersion: 7 })).toBe(
+      5
+    );
     expect(
       resolveDraftBaseline({ preserved: false, previousBaseVersion: 3, currentVersion: 7 })
     ).toBe(7);
@@ -119,16 +119,16 @@ describe('P1 订单柜机筛选与导出口径', () => {
   });
 
   it('导出口径明示柜机/组织/全部且不受状态时间关键词影响', () => {
-    expect(ordersExportScopeText({ deviceId: 'd1', deviceLabel: '1号柜', merchantId: 'm1' })).toContain(
-      '所选柜机「1号柜」'
-    );
+    expect(
+      ordersExportScopeText({ deviceId: 'd1', deviceLabel: '1号柜', merchantId: 'm1' })
+    ).toContain('所选柜机「1号柜」');
     expect(ordersExportScopeText({ merchantId: 'm1' })).toContain('当前所选组织的全部柜机');
     expect(ordersExportScopeText({})).toContain('全部柜机');
     expect(ordersExportScopeText({ merchantId: 'm1' })).toContain('不受状态、时间、关键词筛选影响');
     // 柜机+组织同时生效时口径必须同时说清，不得只报柜机
-    expect(ordersExportScopeText({ deviceId: 'd1', deviceLabel: '1号柜', merchantId: 'm1' })).toContain(
-      '限当前所选组织'
-    );
+    expect(
+      ordersExportScopeText({ deviceId: 'd1', deviceLabel: '1号柜', merchantId: 'm1' })
+    ).toContain('限当前所选组织');
   });
 
   it('导出门闩：残留旧柜不在当前组织下拉时拦下，未加载下拉不误拦', () => {

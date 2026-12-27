@@ -349,13 +349,10 @@ async function enrichTask(task: ApprovalTask): Promise<string[]> {
       'GET'
     );
     if (!rows?.length) throw new Error('库存调整明细为空');
-    const deltaKnown = rows.every(
-      (r) => r.delta != null && Number.isFinite(Number(r.delta))
-    );
+    const deltaKnown = rows.every((r) => r.delta != null && Number.isFinite(Number(r.delta)));
     const delta = deltaKnown ? rows.reduce((sum, r) => sum + Number(r.delta), 0) : null;
     const costKnown =
-      deltaKnown &&
-      rows.every((r) => r.costCents != null && Number.isFinite(Number(r.costCents)));
+      deltaKnown && rows.every((r) => r.costCents != null && Number.isFinite(Number(r.costCents)));
     const totalCostCents = costKnown
       ? rows.reduce((sum, r) => sum + Math.abs(Number(r.delta)) * Number(r.costCents), 0)
       : null;

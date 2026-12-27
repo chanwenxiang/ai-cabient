@@ -76,9 +76,9 @@ export function canSaveTaxProfile(input: {
 }): boolean {
   return Boolean(
     input.merchantId &&
-      input.loadedMerchantId === input.merchantId &&
-      !input.loading &&
-      !input.saving &&
-      !input.loadFailed
+    input.loadedMerchantId === input.merchantId &&
+    !input.loading &&
+    !input.saving &&
+    !input.loadFailed
   );
 }

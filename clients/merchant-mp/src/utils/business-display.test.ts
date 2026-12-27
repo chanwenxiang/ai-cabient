@@ -69,9 +69,11 @@ describe('business-display · M6b', () => {
 
 describe('假 0 治理（lane A）', () => {
   it('毛利率分母为 0/负/缺失显暂无', async () => {
-    const { marginRatePercent: mr, skuUnitPriceText, avgOrderMoneyText } = await import(
-      './business-display'
-    );
+    const {
+      marginRatePercent: mr,
+      skuUnitPriceText,
+      avgOrderMoneyText
+    } = await import('./business-display');
     expect(mr(0, 0)).toBe('暂无');
     expect(mr(-100, 50)).toBe('暂无');
     expect(mr(undefined, 50)).toBe('暂无');

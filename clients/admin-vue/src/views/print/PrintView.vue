@@ -3,12 +3,7 @@
     <div class="no-print toolbar">
       <span class="toolbar-title">{{ pageTitle }}</span>
       <span class="toolbar-actions">
-        <button
-          type="button"
-          class="toolbar-btn primary"
-          :disabled="!canPrint"
-          @click="doPrint"
-        >
+        <button type="button" class="toolbar-btn primary" :disabled="!canPrint" @click="doPrint">
           打印
         </button>
         <button type="button" class="toolbar-btn" @click="closeWindow">关闭</button>
@@ -424,10 +419,10 @@ onMounted(load);
   margin: var(--space-4) auto 0;
   max-width: 720px;
   padding: var(--space-3) var(--space-4);
-  border: 1px solid #f5c518;
+  border: 1px solid var(--color-warning);
   border-radius: 6px;
-  background: #fff8e1;
-  color: #7a5b00;
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
 }
 .loading,
 .empty-tip {

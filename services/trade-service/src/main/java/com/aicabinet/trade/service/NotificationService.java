@@ -127,8 +127,7 @@ public class NotificationService {
         // 只留一条，跨桶的同文案新事件（如次日同柜再离线）仍能再报，不永久吞消息。
         // 长度："inapp:ops:" + 32 位哈希 + ":" + 桶号 ≤ 64（client_msg_id 列宽）。
         long bucket = clock.instant().getEpochSecond() / 600;
-        String clientMsgId = "inapp:ops:" + sha256Hex16(userId + "|" + bizType + "|" + bizId
-                + "|" + title + "|" + body) + ":" + bucket;
+        String clientMsgId = inAppOpsClientMsgId(userId, bizType, bizId, title, body, bucket);
         saveLog(new NotificationLogDraft("OPS_INBOX", IN_APP,
                 new NotificationLogDraft.NotificationTarget("OPS", userId, null),
                 new NotificationLogDraft.NotificationContent(title, body, bizType, bizId),
@@ -403,6 +402,13 @@ public class NotificationService {
         } catch (Exception e) {
             log.warn("refund notification failed userId={} ref={}", userId, orderOrRequestNo, e);
         }
+    }
+
+    /** 运营站内信幂等键：定长（10 前缀 + 32 hex + 冒号 + 分钟桶 ≤ 53 < 64），走 sha256Hex16 截断防 MA-616。 */
+    private static String inAppOpsClientMsgId(Long userId, String bizType, String bizId,
+                                              String title, String body, long bucket) {
+        return "inapp:ops:" + sha256Hex16(userId + "|" + bizType + "|" + bizId
+                + "|" + title + "|" + body) + ":" + bucket;
     }
 
     private static String sha256Hex16(String raw) {

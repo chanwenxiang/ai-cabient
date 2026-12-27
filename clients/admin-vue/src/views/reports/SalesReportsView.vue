@@ -232,9 +232,7 @@
             label-class-name="col-money"
           >
             <template #default="{ row }">
-              {{
-                reportRateText(row.marginCents, netRevenue(row))
-              }}
+              {{ reportRateText(row.marginCents, netRevenue(row)) }}
             </template>
           </el-table-column>
           <el-table-column
@@ -245,9 +243,7 @@
             label-class-name="col-money"
           >
             <template #default="{ row }">
-              {{
-                yuanText(avgCents(row.revenueCents, row.orderCount))
-              }}
+              {{ yuanText(avgCents(row.revenueCents, row.orderCount)) }}
             </template>
           </el-table-column>
           <el-table-column
@@ -258,9 +254,7 @@
             label-class-name="col-money"
           >
             <template #default="{ row }">
-              {{
-                yuanText(avgCents(row.revenueCents, row.qty))
-              }}
+              {{ yuanText(avgCents(row.revenueCents, row.qty)) }}
             </template>
           </el-table-column>
         </CrudTable>

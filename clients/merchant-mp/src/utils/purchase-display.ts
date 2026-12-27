@@ -22,7 +22,12 @@ export function satellitePurchaseApprovalText(order: {
   approvalPendingAssigneeNames?: string[] | null;
   approvalSelfSubmitted?: boolean | null;
 }): string {
-  if (String(order?.status || '').trim().toUpperCase() !== 'PENDING_APPROVAL') return '';
+  if (
+    String(order?.status || '')
+      .trim()
+      .toUpperCase() !== 'PENDING_APPROVAL'
+  )
+    return '';
   const parts = ['待审核'];
   const node = String(order.approvalCurrentNodeName || '').trim();
   if (node) parts.push(node);
@@ -47,18 +52,18 @@ export function satellitePurchaseRejectText(order: {
   status?: string;
   approvalRejectReason?: string | null;
 }): string {
-  if (String(order?.status || '').trim().toUpperCase() !== 'REJECTED') return '';
+  if (
+    String(order?.status || '')
+      .trim()
+      .toUpperCase() !== 'REJECTED'
+  )
+    return '';
   const reason = String(order.approvalRejectReason || '').trim();
   return reason ? `驳回原因：${reason}` : '驳回原因未同步，请联系审批人确认后再重新提交';
 }
 
 export type SatellitePurchaseStatusFilter =
-  | 'ALL'
-  | 'PENDING_APPROVAL'
-  | 'RECEIVABLE'
-  | 'RECEIVED'
-  | 'REJECTED'
-  | 'CANCELLED';
+  'ALL' | 'PENDING_APPROVAL' | 'RECEIVABLE' | 'RECEIVED' | 'REJECTED' | 'CANCELLED';
 
 /** 单据列表本地筛选（后端只回最近 50 单）：状态分组 + 单号/供应商/仓库/参考号/商品关键词。 */
 export function matchesSatellitePurchaseFilter(
@@ -78,12 +83,16 @@ export function matchesSatellitePurchaseFilter(
   filter: SatellitePurchaseStatusFilter,
   keyword: string
 ): boolean {
-  const status = String(order?.status || '').trim().toUpperCase();
+  const status = String(order?.status || '')
+    .trim()
+    .toUpperCase();
   if (filter === 'RECEIVABLE' && status !== 'CREATED' && status !== 'PARTIAL_RECEIVED') {
     return false;
   }
   if (filter !== 'ALL' && filter !== 'RECEIVABLE' && status !== filter) return false;
-  const kw = String(keyword || '').trim().toLowerCase();
+  const kw = String(keyword || '')
+    .trim()
+    .toLowerCase();
   if (!kw) return true;
   const haystack = [
     order.purchaseOrderId,
@@ -108,7 +117,9 @@ export function matchesPurchaseSkuKeyword(
   line: { skuId?: string; skuName?: string },
   keyword: string
 ): boolean {
-  const kw = String(keyword || '').trim().toLowerCase();
+  const kw = String(keyword || '')
+    .trim()
+    .toLowerCase();
   if (!kw) return true;
   return `${line?.skuName || ''} ${line?.skuId || ''}`.toLowerCase().includes(kw);
 }
@@ -373,20 +384,20 @@ export function purchaseLineRemainingQty(line: {
   alreadyReceived?: number;
 }): number {
   const ordered = Math.trunc(Number(line?.orderedQty) || 0);
-  const received = Math.trunc(
-    Number(line?.alreadyReceived ?? line?.receivedQty) || 0
-  );
+  const received = Math.trunc(Number(line?.alreadyReceived ?? line?.receivedQty) || 0);
   return Math.max(0, ordered - Math.max(0, received));
 }
 
 /** 单据数量汇总（件）：种数/采购/已收/待收/已退，列表卡头一眼看清进度。 */
 export function purchaseOrderQtySummary(
-  lines?: {
-    orderedQty: number;
-    receivedQty?: number;
-    alreadyReceived?: number;
-    returnedQty?: number;
-  }[] | null
+  lines?:
+    | {
+        orderedQty: number;
+        receivedQty?: number;
+        alreadyReceived?: number;
+        returnedQty?: number;
+      }[]
+    | null
 ): {
   lineCount: number;
   orderedCases: number;
@@ -397,7 +408,10 @@ export function purchaseOrderQtySummary(
   const rows = lines || [];
   return {
     lineCount: rows.length,
-    orderedCases: rows.reduce((sum, l) => sum + Math.max(0, Math.trunc(Number(l.orderedQty) || 0)), 0),
+    orderedCases: rows.reduce(
+      (sum, l) => sum + Math.max(0, Math.trunc(Number(l.orderedQty) || 0)),
+      0
+    ),
     receivedCases: rows.reduce(
       (sum, l) => sum + Math.max(0, Math.trunc(Number(l.alreadyReceived ?? l.receivedQty) || 0)),
       0

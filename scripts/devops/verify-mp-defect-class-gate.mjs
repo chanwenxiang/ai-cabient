@@ -90,7 +90,7 @@ const INJECT = {
   },
   C: {
     file: 'clients/merchant-mp/src/pages/tax/tax.vue',
-    from: '  taxForm.value = emptyTaxProfileForm();\n  captureTaxBaseline();',
+    from: "  taxForm.value = emptyTaxProfileForm();\n  captureTaxBaseline();\n  taxLoadedMerchantId.value = '';\n  taxLoadFailed.value = false;",
     to: '  captureTaxBaseline();',
     expect: 'tax.vue'
   },

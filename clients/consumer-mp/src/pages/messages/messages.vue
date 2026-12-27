@@ -288,9 +288,7 @@ function filterCountSuffix(key: MsgFilter) {
 }
 
 function applyEntryQuery(opts?: Record<string, string | undefined>) {
-  const hit = resolveConsumerMsgFilter(
-    String(opts?.filter || opts?.bizType || opts?.type || '')
-  );
+  const hit = resolveConsumerMsgFilter(String(opts?.filter || opts?.bizType || opts?.type || ''));
   if (hit) {
     filter.value = hit;
     return;
@@ -336,13 +334,14 @@ async function load() {
    * `/member/notifications/official-account/status`，而本页是 `Promise.all` ——
    * 这一个请求失败会把整页消息中心拉成加载失败。声明一次 + 条件编译内赋值（vue-tsc 会因双声明报 TS2451）。
    */
-  let officialPromise: ReturnType<typeof consumerApi.wechatOfficialStatus> | Promise<null> =
-    Promise.resolve(null);
+  let officialPromise: Promise<Awaited<
+    ReturnType<typeof consumerApi.wechatOfficialStatus>
+  > | null> = Promise.resolve(null);
   // #ifdef MP-WEIXIN
   // 服务号状态只是页头卡片：失败软回退，绝不能把消息列表一起拉成空/错误态
-  officialPromise = softFallback<
-    Awaited<ReturnType<typeof consumerApi.wechatOfficialStatus>> | null
-  >(consumerApi.wechatOfficialStatus(), null, '服务号状态');
+  officialPromise = softFallback<Awaited<
+    ReturnType<typeof consumerApi.wechatOfficialStatus>
+  > | null>(consumerApi.wechatOfficialStatus(), null, '服务号状态');
   // #endif
   try {
     const [rows, prefList, cfg, pending, official] = await Promise.all([

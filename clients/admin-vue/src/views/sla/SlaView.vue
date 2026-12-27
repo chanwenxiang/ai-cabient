@@ -7,7 +7,9 @@
             <span class="title">服务时限监控</span>
             <span class="hint"
               >上方卡片为最近快照日（开门）+ 当前时点（在线）混排，标签已逐项标注；下方为近 24h
-              实时。开门成功=会话完成/争议（不含进行中/失败）；在线率为投放柜时点在线率（非时长加权可用率）；无样本显未统计{{ basisAsOfText }}</span
+              实时。开门成功=会话完成/争议（不含进行中/失败）；在线率为投放柜时点在线率（非时长加权可用率）；无样本显未统计{{
+                basisAsOfText
+              }}</span
             >
           </div>
         </div>
@@ -53,7 +55,9 @@
           {{ formatDoorDurationMs(data.realtime.avgRecognizeMs24h) }}
         </el-descriptions-item>
         <el-descriptions-item label="24h 争议时限达标率（全站，分母=24h 已解决）">
-          {{ sampleRateText(data.realtime.disputeSlaCompliance24h, data.realtime.disputeResolved24h) }}
+          {{
+            sampleRateText(data.realtime.disputeSlaCompliance24h, data.realtime.disputeResolved24h)
+          }}
           （已解决 {{ reportCountText(data.realtime.disputeResolved24h) }}）
         </el-descriptions-item>
         <el-descriptions-item label="开放争议（当前范围）">

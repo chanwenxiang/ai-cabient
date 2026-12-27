@@ -399,7 +399,11 @@ async function doSubmit() {
       }
     );
     // POST 在途关弹窗换 SKU 重开：旧响应只代表旧商品任务，不得串到新弹窗
-    if (gen !== dialogGeneration || job.skuId !== requestedSkuId || skuId.value !== requestedSkuId) {
+    if (
+      gen !== dialogGeneration ||
+      job.skuId !== requestedSkuId ||
+      skuId.value !== requestedSkuId
+    ) {
       return;
     }
     submitIdempotencyKey = '';

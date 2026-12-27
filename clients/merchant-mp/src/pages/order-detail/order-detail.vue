@@ -372,7 +372,9 @@ function refundPolicyText(policy?: string) {
 function splitStatusText(status?: string) {
   // 已知别名 SUBMITTED/FAILED 字典暂未收录，先本地认；其余（含未知）走字典，未知显未知状态
   const alias: Record<string, string> = { SUBMITTED: '已提交', FAILED: '失败' };
-  return alias[String(status || '').toUpperCase()] || displayLabel('split_status', status, '未知状态');
+  return (
+    alias[String(status || '').toUpperCase()] || displayLabel('split_status', status, '未知状态')
+  );
 }
 
 function money(cents?: number | null) {

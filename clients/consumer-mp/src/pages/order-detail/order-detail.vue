@@ -685,10 +685,7 @@ function ensurePartialRefundId(orderId: string, fingerprint: string) {
     ensurePartialRefundIndexed(orderId);
     return resolved.clientRefundId;
   }
-  uni.setStorageSync(
-    key,
-    JSON.stringify({ fingerprint, clientRefundId: resolved.clientRefundId })
-  );
+  uni.setStorageSync(key, JSON.stringify({ fingerprint, clientRefundId: resolved.clientRefundId }));
   trackPartialRefundKey(orderId);
   return resolved.clientRefundId;
 }

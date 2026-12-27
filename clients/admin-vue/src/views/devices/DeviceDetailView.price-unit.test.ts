@@ -10,16 +10,14 @@ import pricingCardSource from '../../components/device/DevicePricingCard.vue?raw
  */
 describe('DeviceDetailView price input unit contract', () => {
   it('shows stored cents as yuan text in the editable price field', () => {
-    expect(source).toContain(
-      'centsToYuanInput(pricingRowFor(card.skuId)?.overridePriceCents)'
-    );
+    expect(source).toContain('centsToYuanInput(pricingRowFor(card.skuId)?.overridePriceCents)');
     expect(source).toContain('placeholder="覆盖价（元）"');
     expect(source).toContain('<span class="sku-price-unit">元</span>');
     expect(source).toContain('cardPriceDraft[card.skuId]');
   });
 
   it('converts yuan text back to cents before saving, bounds checked in cents', () => {
-    expect(source).toContain('const cents = text === \'\' ? null : yuanToCents(text);');
+    expect(source).toContain("const cents = text === '' ? null : yuanToCents(text);");
     expect(source).toContain('cents < row.minPriceCents');
     expect(source).toContain('cents > row.maxPriceCents');
     expect(source).toContain('await savePricingRow(row, cents);');

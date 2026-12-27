@@ -14,7 +14,7 @@ describe('登录 demo 门控与短信绑号', () => {
   it('VITE_DEMO_* 只在 isDevBuild 下读取', () => {
     expect(login).toContain('isDevBuild ? String(import.meta.env.VITE_DEMO_PHONE');
     expect(login).toContain('isDevBuild ? String(import.meta.env.VITE_DEMO_PASSWORD');
-    expect(login).not.toContain("const demoPhone = String(import.meta.env.VITE_DEMO_PHONE");
+    expect(login).not.toContain('const demoPhone = String(import.meta.env.VITE_DEMO_PHONE');
   });
   it('改号清码重置冷却', () => {
     expect(login).toContain('codePhone');

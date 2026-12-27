@@ -89,7 +89,9 @@ export function parseAnnouncementImportRows(
       const code = lookupCode(maps.statusByLabel, statusRaw);
       if (!code) return fail(`状态「${statusRaw}」无法识别，已跳过（未按草稿处理）`);
       if (code !== 'DRAFT' && code !== 'PUBLISHED') {
-        return fail(`状态「${statusRaw}」不支持导入，已跳过（仅支持草稿/已发布，归档/删除请导入草稿后手动处理）`);
+        return fail(
+          `状态「${statusRaw}」不支持导入，已跳过（仅支持草稿/已发布，归档/删除请导入草稿后手动处理）`
+        );
       }
       status = code;
     }
@@ -102,9 +104,7 @@ export function parseAnnouncementImportRows(
   });
 
   if (publishAtIgnored > 0) {
-    warnings.push(
-      `${publishAtIgnored} 行带「发布时间」：该列不导入，已发布行以导入时刻为发布时间`
-    );
+    warnings.push(`${publishAtIgnored} 行带「发布时间」：该列不导入，已发布行以导入时刻为发布时间`);
   }
   return {
     valid,

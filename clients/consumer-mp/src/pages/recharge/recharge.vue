@@ -285,7 +285,7 @@
         <text
           v-if="refundLoadFailed"
           role="button"
-          class="refund-hint"
+          class="refund-hint refund-hint--action"
           @click="loadRefundRequests()"
         >
           退余额申请加载失败，暂无法确认申请记录，点击重试

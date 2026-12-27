@@ -22,12 +22,7 @@
             <text class="label label--inline">供应商</text>
             <text class="ctx-val">暂无可用供应商，请联系后台维护</text>
           </view>
-          <picker
-            v-else
-            :range="supplierLabels"
-            :value="supplierIndex"
-            @change="onSupplierPick"
-          >
+          <picker v-else :range="supplierLabels" :value="supplierIndex" @change="onSupplierPick">
             <view class="ctx-row ctx-row--pick">
               <text class="label label--inline">供应商</text>
               <view class="ctx-pick">
@@ -114,9 +109,7 @@
             >目录较多，仅显示前 80 种可采购商品；搜不到的请联系后台确认采购价是否已维护</text
           >
           <view v-if="selectedTotalCents > 0" class="total-row">
-            <text class="total-label"
-              >合计（{{ selectedCount }} 种 · {{ selectedCases }} 件）</text
-            >
+            <text class="total-label">合计（{{ selectedCount }} 种 · {{ selectedCases }} 件）</text>
             <text class="total-amount">{{ money(selectedTotalCents) }}</text>
           </view>
         </view>
@@ -175,11 +168,7 @@
           <empty-state title="无符合条件的采购单" hint="换个状态或关键词试试" />
           <app-button block label="清除筛选" @click="clearListFilter" />
         </view>
-        <view
-          v-for="order in filteredOrders"
-          :key="order.purchaseOrderId"
-          class="card req-card"
-        >
+        <view v-for="order in filteredOrders" :key="order.purchaseOrderId" class="card req-card">
           <view class="req-head">
             <text class="req-id">采购单 {{ order.purchaseOrderId }}</text>
             <text class="status" :class="statusClass(order.status)">{{
@@ -190,8 +179,7 @@
             >供应商 {{ order.supplierName || supplierName(order.supplierId)
             }}<text v-if="order.warehouseName || order.warehouseId">
               · 收货仓 {{ order.warehouseName || order.warehouseId }}</text
-            ><text v-if="order.createdAt">
-              · 提交 {{ formatDateTimeMinute(order.createdAt) }}</text
+            ><text v-if="order.createdAt"> · 提交 {{ formatDateTimeMinute(order.createdAt) }}</text
             ><text v-if="order.receivedAt">
               · 收货 {{ formatDateTimeMinute(order.receivedAt) }}</text
             ></text
@@ -536,18 +524,17 @@ const filteredSkuLines = computed(() =>
 const filteredOrders = computed(() =>
   orders.value.filter((o) => matchesSatellitePurchaseFilter(o, listFilter.value, listKeyword.value))
 );
-const listFilterTabs = computed(() => {
-  const count = (f: SatellitePurchaseStatusFilter) =>
-    orders.value.filter((o) => matchesSatellitePurchaseFilter(o, f, '')).length;
-  return [
-    { key: 'ALL', label: `全部 ${count('ALL')}` },
-    { key: 'PENDING_APPROVAL', label: `待审核 ${count('PENDING_APPROVAL')}` },
-    { key: 'RECEIVABLE', label: `待收货 ${count('RECEIVABLE')}` },
-    { key: 'RECEIVED', label: `已收货 ${count('RECEIVED')}` },
-    { key: 'REJECTED', label: `已驳回 ${count('REJECTED')}` },
-    { key: 'CANCELLED', label: `已取消 ${count('CANCELLED')}` }
-  ];
-});
+function countListFilter(f: SatellitePurchaseStatusFilter) {
+  return orders.value.filter((o) => matchesSatellitePurchaseFilter(o, f, '')).length;
+}
+const listFilterTabs = computed(() => [
+  { key: 'ALL', label: `全部 ${countListFilter('ALL')}` },
+  { key: 'PENDING_APPROVAL', label: `待审核 ${countListFilter('PENDING_APPROVAL')}` },
+  { key: 'RECEIVABLE', label: `待收货 ${countListFilter('RECEIVABLE')}` },
+  { key: 'RECEIVED', label: `已收货 ${countListFilter('RECEIVED')}` },
+  { key: 'REJECTED', label: `已驳回 ${countListFilter('REJECTED')}` },
+  { key: 'CANCELLED', label: `已取消 ${countListFilter('CANCELLED')}` }
+]);
 
 function onListFilterTab(value: string) {
   listFilter.value = value as SatellitePurchaseStatusFilter;

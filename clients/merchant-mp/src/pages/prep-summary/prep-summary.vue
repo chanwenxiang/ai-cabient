@@ -66,7 +66,9 @@
                 <text class="qty-unit">{{ row.unit }}</text>
               </view>
               <text
-                v-if="row.confirmQty != null && prepPackUnitsText(row.confirmQty, row.packQty, row.unit)"
+                v-if="
+                  row.confirmQty != null && prepPackUnitsText(row.confirmQty, row.packQty, row.unit)
+                "
                 class="qty-pack"
                 >{{ prepPackUnitsText(row.confirmQty ?? 0, row.packQty, row.unit) }}</text
               >
@@ -135,7 +137,8 @@ const rows = computed<SummaryRow[]>(() =>
     barcode: String(r.barcode || ''),
     unit: String(r.unit || '支'),
     packQty: Math.trunc(Number(r.packQty)) > 0 ? Math.trunc(Number(r.packQty)) : 1,
-    confirmQty: r.confirmQty == null || !Number.isFinite(Number(r.confirmQty)) ? null : Number(r.confirmQty),
+    confirmQty:
+      r.confirmQty == null || !Number.isFinite(Number(r.confirmQty)) ? null : Number(r.confirmQty),
     deviceNames: (r.deviceNames || []).map((d) => String(d))
   }))
 );
@@ -344,7 +347,8 @@ function drawPage(ctx: any, pageRows: SummaryRow[], pageNo: number, pageTotal: n
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 15px sans-serif';
     ctx.textAlign = 'right';
-    const conv = row.confirmQty == null ? '' : prepPackUnitsText(row.confirmQty, row.packQty, row.unit);
+    const conv =
+      row.confirmQty == null ? '' : prepPackUnitsText(row.confirmQty, row.packQty, row.unit);
     ctx.fillText(qtyText, W - PAD, conv ? y + 20 : y + 24);
     if (conv) {
       ctx.fillStyle = '#94a3b8';
