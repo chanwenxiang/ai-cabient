@@ -6889,6 +6889,38 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "e468e9f8",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 4,
+      "items": [
+        {
+          "id": "CI红灯-恢复DeviceReportController MA-498 recentOpen只读关联与常量",
+          "files": [
+            "services/jiangyi-gateway/src/main/java/com/aicabinet/jiangyi/api/DeviceReportController.java"
+          ]
+        },
+        {
+          "id": "CI红灯-InventoryLotServiceBusinessDateTest 同日 before==after 改逐项 equals 避免 Set.of 重复元素",
+          "files": [
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/InventoryLotServiceBusinessDateTest.java"
+          ]
+        },
+        {
+          "id": "CI红灯-ProviderModeAndReconcileTest U-B3 分账未提交保留 PENDING 断言对齐",
+          "files": [
+            "services/trade-service/src/test/java/com/aicabinet/trade/service/ProviderModeAndReconcileTest.java"
+          ]
+        },
+        {
+          "id": "CI红灯-MqttEventListenerDoorTest h55 handleAck 改 4 参 recordAck 校验",
+          "files": [
+            "services/device-service/src/test/java/com/aicabinet/device/mqtt/MqttEventListenerDoorTest.java"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
