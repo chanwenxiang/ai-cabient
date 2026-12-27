@@ -161,8 +161,11 @@ public class WeChatPayScoreClient {
     }
 
     /**
-     * 服务商模式下单重载：带子商户号 sub_mchid，用户付款进商户子商户号。
-     * 开关关时调用方传空，走原直连口径。真实服务商参数待凭据联调核对。
+     * 服务商模式下单重载（U-B1）：带子商户号 sub_mchid，用户付款进商户子商户号。
+     * 仅服务商开关关时调用方才可传空（走原直连口径）；开关开时调用方
+     * （PayScoreService.openServiceOrderForShopping）解析不到 sub_mchid 必须
+     * fail-closed 拒绝下单，不得传空回落平台号收款（二清）。
+     * 完结/取消/查询的服务商参数（是否需 sub_mchid）待凭据联调核对。
      */
     public JsonNode createServiceOrder(String outOrderNo, String openid, String serviceIntroduction,
                                        int riskAmountCents, Instant startTime, String notifyUrl,

@@ -66,7 +66,7 @@ const emit = defineEmits<{
           label-class-name="col-status"
         >
           <template #default="{ row }">
-            {{ deviceName(row.deviceId, row.deviceName) }}
+            {{ deviceName(row.deviceId, row.deviceDisplayName || row.deviceName) }}
           </template>
         </el-table-column>
         <el-table-column
@@ -76,7 +76,7 @@ const emit = defineEmits<{
           label-class-name="col-text"
         >
           <template #default="{ row }">
-            {{ skuName(row.skuId) }}
+            {{ row.skuName || skuName(row.skuId) }}
           </template>
         </el-table-column>
         <el-table-column

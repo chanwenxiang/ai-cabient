@@ -139,7 +139,31 @@ public class InventoryOpsService {
         // 仓库侧同理：warehouseId 在 body，须过仓库数据范围闸（2026-12-25 审查补齐，
         // 此前仅靠控制器权限码，范围账号可报损全平台任意仓）。
         merchantScopeService.requireWarehouseAccess(operatorId, request.warehouseId());
-        return doWarehouseWriteOff(operatorId, request);
+        return runWithWarehouseWriteOffLock(request.warehouseId(), request.skuId(),
+                () -> doWarehouseWriteOff(operatorId, request));
+    }
+
+    /**
+     * 仓库×SKU 报损临界区：靠本锁把「查待审批单 → 落单/即时扣减」串行化，
+     * 锁带心跳且延后到事务完成才释放，下一笔查到的必是已提交的待审批单，
+     * 并发提交拿到友好的冲突提示。V648 表达式唯一索引
+     * uk_inventory_adjustment_pending_location_sku 另作 DB 兜底
+     * （此前 (device_id, sku_id) 索引对 device_id=NULL 的仓库单不去重）。
+     */
+    private WriteOffDto runWithWarehouseWriteOffLock(String warehouseId, String skuId,
+                                                     Supplier<WriteOffDto> action) {
+        String lockKey = "inventory:warehouse-loss:" + warehouseId.trim() + ":"
+                + (skuId == null ? "" : skuId.trim());
+        if (!distributedLockService.tryLock(lockKey, 60, 5)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "仓库报损处理中，请稍后重试");
+        }
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                distributedLockService.startHeartbeat(lockKey, 60);
+        try {
+            return action.get();
+        } finally {
+            distributedLockService.unlockAfterTransaction(lockKey, heartbeat);
+        }
     }
 
     /**
@@ -150,6 +174,13 @@ public class InventoryOpsService {
      * 自己再写一套只会引入第二份「扣减但不校验」的逻辑。
      */
     private WriteOffDto doWarehouseWriteOff(Long operatorId, WriteOffRequest request) {
+        // 与设备盘亏同一把日累计锁（带心跳）：此前仓库侧只读累计不持锁，
+        // 并发拆单双双读旧累计绕单日阈值。
+        return inventoryAdjustmentService.withDailyLossLock(operatorId,
+                () -> doWarehouseWriteOffLocked(operatorId, request));
+    }
+
+    private WriteOffDto doWarehouseWriteOffLocked(Long operatorId, WriteOffRequest request) {
         String warehouseId = request.warehouseId().trim();
         String skuId = request.skuId().trim();
         skuCatalogRepository.findById(skuId)
@@ -163,6 +194,18 @@ public class InventoryOpsService {
         }
         if (request.claimAmountCents() != null && request.claimAmountCents() < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "claimAmountCents must be >= 0");
+        }
+        // 待审批去重（与设备侧同口径）：同仓同 SKU 已有待审批报损单时，
+        // 即时扣减与再落待审批单都拒绝——仓库×SKU 锁内显式查给友好提示
+        // （runWithWarehouseWriteOffLock），V648 表达式唯一索引作 DB 兜底。
+        if (adjustmentRepository != null) {
+            adjustmentRepository.findPendingByWarehouseIdAndSkuId(warehouseId, skuId)
+                    .ifPresent(existing -> {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                "仓库 " + warehouseId + " 商品 " + skuId
+                                        + " 已有待审批的报损单（单号 " + existing.getDocNo()
+                                        + "），请先完成审批");
+                    });
         }
         // 第10轮批次3：批次实际成本优先（仓库批次剩余/入库总成本精确分摊，目录
         // 采购价估算兜底）；皆无=null 未知走严档必审批，禁止回退售价/记 0。

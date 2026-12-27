@@ -22,6 +22,17 @@ public interface UserConsentLogMapper extends BaseTradeMapper<UserConsentLog> {
                              @Param("consentType") String consentType,
                              @Param("policyVersion") String policyVersion);
 
+    /** 第19轮A面：删某用户某类型某版本行（重新同意时清撤回行；同意行本身不删，保举证）。 */
+    default int deleteByUserTypeVersion(Long userId, String consentType, String policyVersion) {
+        if (userId == null || consentType == null || policyVersion == null) {
+            return 0;
+        }
+        return delete(Wrappers.<UserConsentLog>lambdaQuery()
+                .eq(UserConsentLog::getUserId, userId)
+                .eq(UserConsentLog::getConsentType, consentType)
+                .eq(UserConsentLog::getPolicyVersion, policyVersion));
+    }
+
     /** V611：查某用户某类型某版本的同意行（录像单独同意门禁/举证用，含 consented_at）。 */
     default Optional<UserConsentLog> findByUserTypeVersion(Long userId, String consentType,
                                                            String policyVersion) {

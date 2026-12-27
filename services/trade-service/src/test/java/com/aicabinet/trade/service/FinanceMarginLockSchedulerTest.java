@@ -55,4 +55,27 @@ class FinanceMarginLockSchedulerTest {
         verify(tasks).finish(eq("finance-margin"), eq("FAILED"), org.mockito.ArgumentMatchers.anyString(), anyLong());
         verify(tasks, never()).finish(eq("finance-margin"), eq("SUCCESS"), anyString(), anyLong());
     }
+
+    @Test
+    void backfillUsesBatchQueryNotPerDaySelectById() {
+        when(tasks.tryBegin("finance-margin", 1800)).thenReturn(true);
+        var mapper = mock(com.aicabinet.trade.mapper.FinanceMarginDailyLockMapper.class);
+        scheduler.setMarginLockMapper(mapper);
+        LocalDate yesterday = LocalDate.now(ScheduleZones.ZONE).minusDays(1);
+        var locked = new com.aicabinet.trade.domain.FinanceMarginDailyLock();
+        locked.setBizDate(yesterday);
+        // 只有昨天已固化，其余候选日都未固化 ⇒ 走批量查询并只补未固化日
+        when(mapper.selectBatchIds(org.mockito.ArgumentMatchers.anyCollection()))
+                .thenReturn(java.util.List.of(locked));
+        FinanceMarginLockDto dto = mock(FinanceMarginLockDto.class);
+        when(dto.orderCount()).thenReturn(1L);
+        when(fundBills.solidifyMargin(isNull(), org.mockito.ArgumentMatchers.any())).thenReturn(dto);
+
+        scheduler.solidifyYesterday();
+
+        verify(mapper, org.mockito.Mockito.times(1))
+                .selectBatchIds(org.mockito.ArgumentMatchers.anyCollection());
+        verify(mapper, never()).selectById(org.mockito.ArgumentMatchers.any());
+        verify(fundBills, never()).solidifyMargin(isNull(), eq(yesterday));
+    }
 }

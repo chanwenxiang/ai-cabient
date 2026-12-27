@@ -97,13 +97,28 @@ curl -X POST "http://localhost:8080/api/v2/marketing/campaigns/{campaignId}/join
 - 示例: 100 = 1元
 
 ### 分页格式
+
+> **分页基数约定（第18轮审查登记）**：主流端点 `page` **从 0 开始（0-based）**、
+> 默认 `page=0`（如 `GET /api/v2/orders?page=0&size=20`），响应 `page` 回显请求页码。
+> 仅以下 4 处历史端点 `page` **从 1 开始（1-based）**、默认 `page=1`，传 `page<=0`
+> 按第 1 页；这是存量契约，**标注而非改语义**，调用方勿按主流口径传参：
+>
+> | 端点 | 证据 |
+> |------|------|
+> | `GET /api/v2/ops/admin/site-rent-bills` | SiteRentBillController `defaultValue = "1"` + FeeBillMonthResolver.clampPage 下限 1 |
+> | `GET /api/v2/ops/admin/device-data-fee-bills` | DeviceDataFeeBillController `defaultValue = "1"` + 同上 |
+> | `GET /api/v2/ops/admin/finance/cabinet-monthly-pnl` | CabinetMonthlyPnlController `defaultValue = "1"` + PagingSupport.offsetOneBased |
+> | `GET /api/v2/ops/admin/device-rental/bills` | OpsDeviceRentalController `defaultValue = "1"` + FeeBillMonthResolver.clampPage 下限 1（L-01 补登记） |
+>
+> 新增分页端点一律 0-based；确需 1-based 必须先登记本表与
+> `services/common/common-core/.../dto/PageResult.java` 类注释，并在端点注释明示。
+
 `json
 {
   "items": [],
   "total": 100,
   "page": 0,
-  "size": 20,
-  "hasMore": true
+  "size": 20
 }
 `
 

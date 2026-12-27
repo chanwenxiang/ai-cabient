@@ -297,7 +297,8 @@ const needYuan = computed(() => preauthYuanLabel(preauthCents.value));
  */
 const quickRechargeCents = computed(() => {
   const shortfall = rechargeShortfallCents(preauthCents.value, availableCents(account.value));
-  return shortfall > 0 ? shortfall : preauthCents.value;
+  // U-F6 后差额可空（门槛未知）：未知/0 均回落门槛全额，避免 null 传入充值接口
+  return shortfall != null && shortfall > 0 ? shortfall : preauthCents.value;
 });
 const quickRechargeYuan = computed(() => preauthYuanLabel(quickRechargeCents.value));
 /** 与后端开门预授权门槛对齐；免密未开通且可用余额不足时不可完成开门准备 */

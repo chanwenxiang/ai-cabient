@@ -553,6 +553,9 @@ function assertRowsNotEmpty(): boolean {
 const autoSaving = ref(false);
 const autoSaveState = ref<'idle' | 'pending' | 'saved' | 'failed'>('idle');
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+/** U-F5：编辑代次——保存途中再编辑则代次前进，旧保存完成不得报已保存，须排队再存最新 rows */
+let autoSaveEditGen = 0;
+let autoSaveQueued = false;
 const autoSaveTip = computed(() => {
   if (autoSaving.value || autoSaveState.value === 'pending') return '正在自动保存…';
   if (autoSaveState.value === 'saved') return '已自动保存';
@@ -561,6 +564,7 @@ const autoSaveTip = computed(() => {
 });
 function scheduleAutoSave() {
   if (!detail.value || detail.value.status !== 'DRAFT' || !rows.value.length) return;
+  autoSaveEditGen += 1;
   autoSaveState.value = 'pending';
   if (autoSaveTimer) clearTimeout(autoSaveTimer);
   autoSaveTimer = setTimeout(() => {
@@ -570,13 +574,23 @@ function scheduleAutoSave() {
 }
 
 async function save(silent = false) {
-  if (!detail.value || saving.value || autoSaving.value) return;
+  if (!detail.value) return;
+  if (saving.value || autoSaving.value) {
+    // U-F5：保存途中触发的自动保存排队，不再直接丢弃后由旧请求报已保存
+    if (silent) {
+      autoSaveQueued = true;
+      autoSaveState.value = 'pending';
+    }
+    return;
+  }
   if (!rows.value.length) {
     if (!silent) assertRowsNotEmpty();
     return;
   }
   if (silent) autoSaving.value = true;
   else saving.value = true;
+  const genAtStart = autoSaveEditGen;
+  let saveSucceeded = false;
   try {
     const saved = await merchantApi.savePrepOrderItems(prepOrderId, {
       items: rows.value.map((r) => ({
@@ -586,16 +600,35 @@ async function save(silent = false) {
       }))
     });
     detail.value = saved;
+    saveSucceeded = true;
     // 自动保存不重建 rows：重建会打断正在输入的下一行；手动/锁定路径才重建
     if (!silent) rows.value = toRows(saved);
-    autoSaveState.value = 'saved';
-    if (!silent) showSuccess('已保存');
+    if (autoSaveEditGen !== genAtStart) {
+      // U-F5：保存途中又有编辑，本次落库的是旧快照——状态保持待保存并排队再存
+      autoSaveQueued = true;
+      autoSaveState.value = 'pending';
+    } else {
+      autoSaveState.value = 'saved';
+      if (!silent) showSuccess('已保存');
+    }
   } catch (e) {
     autoSaveState.value = 'failed';
     showLongError(e, '保存失败');
   } finally {
     saving.value = false;
     autoSaving.value = false;
+    if (autoSaveQueued) {
+      autoSaveQueued = false;
+      if (saveSucceeded && detail.value?.status === 'DRAFT' && rows.value.length) {
+        if (autoSaveTimer) {
+          clearTimeout(autoSaveTimer);
+          autoSaveTimer = null;
+        }
+        void save(true);
+      } else if (!saveSucceeded) {
+        autoSaveState.value = 'failed';
+      }
+    }
   }
 }
 

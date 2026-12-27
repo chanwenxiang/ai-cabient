@@ -20,8 +20,11 @@ spring:
         size: ${SPRING_TASK_SCHEDULING_POOL_SIZE:8}
   servlet:
     multipart:
-      max-file-size: 10MB
-      max-request-size: 12MB
+      # 第19轮C面：广告素材服务/前端均宣称 ≤50MB，此前全局 10MB 先于服务层
+      # 拒绝，10–50MB 视频永远传不上且报错与页面提示不一致。各业务入口仍有
+      # 自身更严上限（图片 5MB、导入解析行列封顶），此处只对齐素材上限。
+      max-file-size: 50MB
+      max-request-size: 52MB
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:15433/aicabinet}
     username: ${SPRING_DATASOURCE_USERNAME:aicabinet}

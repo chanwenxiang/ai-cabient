@@ -746,6 +746,14 @@
       "unit": "天"
     },
     {
+      "key": "ops.log_retention.sms_code_days",
+      "group": "日志留存",
+      "type": "NUMBER",
+      "default": "30",
+      "description": "短信验证码日志保留天数（删超期行，0=不清理；GrowthLogArchiveScheduler 读取）",
+      "unit": "天"
+    },
+    {
       "key": "ops.log_retention.points_months",
       "group": "日志留存",
       "type": "NUMBER",

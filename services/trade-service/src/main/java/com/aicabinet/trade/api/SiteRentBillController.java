@@ -24,6 +24,12 @@ public class SiteRentBillController {
         this.billService = billService;
     }
 
+    /**
+     * 租金账单列表。⚠️ 分页基数例外：{@code page} <b>从 1 开始（1-based）</b>，
+     * 与全仓主流 0-based 不同；{@code page<=0} 经 FeeBillMonthResolver.clampPage
+     * 按第 1 页。前端 OrgSitesView 的 billPage 同为 1 起。勿改语义（存量契约），
+     * 例外清单见 PageResult 类注释。
+     */
     @RequiresPermissions("ops:org:list")
     @GetMapping("/site-rent-bills")
     public ApiResponse<PageResult<SiteRentBillDto>> list(

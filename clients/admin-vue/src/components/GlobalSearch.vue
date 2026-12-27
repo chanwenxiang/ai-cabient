@@ -251,8 +251,7 @@ function goRecord(hit: RecordHit) {
   else router.push(hit.path);
 }
 
-async function searchRecords(q: string) {
-  const seq = ++searchSeq;
+async function searchRecords(q: string, seq: number) {
   /** 按通道分桶：命中此前按各路完成先后 push ⇒ 同一关键词多次搜索顺序可能不同 */
   const channelHits: RecordHit[][] = [];
   const SEARCH_TIMEOUT_MS = 8_000;
@@ -388,9 +387,12 @@ watch(keyword, (k) => {
     return;
   }
   recordSearching.value = true;
+  // U-F10：序号在输入时即递增（防抖窗口内旧请求完成也不得熄灭新搜索的 loading），
+  // finally 按 seq 收口：只有最新一次搜索能关 loading。
+  const seq = ++searchSeq;
   searchTimer = setTimeout(() => {
-    void searchRecords(q).finally(() => {
-      recordSearching.value = false;
+    void searchRecords(q, seq).finally(() => {
+      if (seq === searchSeq) recordSearching.value = false;
     });
   }, 250);
 });

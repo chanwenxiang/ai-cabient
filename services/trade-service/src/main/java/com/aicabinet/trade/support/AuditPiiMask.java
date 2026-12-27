@@ -37,7 +37,12 @@ public final class AuditPiiMask {
     /** 姓名类列：只留首字（法人/联系人/户名是自然人 PII；商户名/仓库名等业务名不在此列）。 */
     private static final Set<String> NAME_COLUMNS = Set.of(
             "legal_person", "contact_name", "alert_contact_name", "account_name",
-            "payee_name", "real_name", "holder_name");
+            "payee_name", "real_name", "holder_name",
+            // 第19轮A面：user_info.name/nickname 此前不在列名判据内，整行审计时明文进 detail
+            "name", "nickname");
+
+    /** 第19轮A面：整值抹掉的直连标识列（反馈联系方式自由文本、头像 URL 可含标识）。 */
+    private static final Set<String> WIPE_COLUMNS = Set.of("contact_info", "avatar_url");
 
     private static final Pattern DB_KEY_VALUE =
             Pattern.compile("Key \\(([^)]*)\\)=\\(([^)]*)\\)");
@@ -46,7 +51,8 @@ public final class AuditPiiMask {
     private static final Pattern SENSITIVE_ASSIGNMENT = Pattern.compile(
             "(?i)(?<![A-Za-z0-9_])(phone_number|contact_phone|alert_contact_phone|phone|mobile|"
                     + "open_id|wx_open_id|wx_merchant_open_id|wx_official_open_id|union_id|"
-                    + "account_no|bank_account|tax_no|id_card|email|contact_email|"
+                    + "account_no|bank_account|tax_no|id_card|email|contact_email|alert_contact_email|"
+                    + "contact_info|nickname|avatar_url|"
                     + "password|secret|token|code)\\s*=\\s*(?!\\()([^\\s,;\\]]+)");
     private static final Pattern PHONE = Pattern.compile("(?<!\\d)1[3-9]\\d{9}(?!\\d)");
     private static final Pattern ID_CARD = Pattern.compile("(?<!\\d)\\d{17}[\\dXx](?![\\dXx])");
@@ -67,7 +73,9 @@ public final class AuditPiiMask {
                 || c.contains("phone") || c.contains("mobile")
                 || c.contains("account_no") || c.contains("bank_account")
                 || c.contains("tax_no") || c.contains("id_card")
-                || c.equals("email") || c.equals("contact_email")
+                || WIPE_COLUMNS.contains(c)
+                // 第19轮A面：alert_contact_email 等 *_email 此前漏判（只认 email/contact_email 精确名）
+                || c.equals("email") || c.endsWith("_email")
                 || c.equals("address") || c.equals("contact_address")
                 || c.equals("business_license_url");
     }
@@ -95,7 +103,10 @@ public final class AuditPiiMask {
         if (c.contains("account_no") || c.contains("bank_account") || c.contains("tax_no")) {
             return SensitiveMask.bankCard(s);
         }
-        if (c.equals("email") || c.equals("contact_email")) {
+        if (WIPE_COLUMNS.contains(c)) {
+            return "***";
+        }
+        if (c.equals("email") || c.endsWith("_email")) {
             return maskEmail(s);
         }
         if (NAME_COLUMNS.contains(c)) {

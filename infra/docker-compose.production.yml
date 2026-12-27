@@ -315,7 +315,7 @@ services:
     # 2026-10-13 生产首启实证：本文件单独叠加（不叠 xxljob.yml）时这两服务既无 image 又挂
     # apps profile ⇒ compose 结构非法。补 image + 收进 xxljob profile（未叠加 xxljob.yml
     # 时不激活，结构合法；叠加时与 xxljob.yml 同镜像合并）。
-    image: mysql:8.0
+    image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b # 钉 digest（同 docker-compose.full.yml/xxljob.yml 已验证值）
     profiles: ["xxljob"]
     stop_grace_period: 60s
     environment:

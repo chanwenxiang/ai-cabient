@@ -39,6 +39,37 @@ function forgetPendingRecharge(orderId: string): void {
   if (uni.getStorageSync(softKey)) uni.removeStorageSync(softKey);
 }
 
+/** 查单错误的结构化字段（MpApiError：status=HTTP/业务码，code=传输/鉴权语义码）。 */
+type RechargeQueryError = Error & { status?: number; code?: string };
+
+/** 订单不存在（脏 pending 的终态）：404 / NOT_FOUND / 文案「不存在」。 */
+function isRechargeOrderNotFound(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  const err = e as RechargeQueryError;
+  return (
+    err.status === 404 ||
+    String(err.code || '').toUpperCase() === 'NOT_FOUND' ||
+    /不存在|404|NOT_FOUND/i.test(err.message)
+  );
+}
+
+/**
+ * 查单失败是否只是瞬态（值得下一拍重试）：传输层超时/断网、408/429、5xx。
+ * 其余（404 订单不存在、401/403 登录失效、其它 4xx 业务驳回）都是终态——
+ * 再轮询多少拍结果都一样，只会白等并把脏 pending 一直留着。
+ */
+function isTransientRechargeQueryError(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  const err = e as RechargeQueryError;
+  const code = String(err.code || '').toUpperCase();
+  if (code === 'MP_TRANSPORT_TIMEOUT' || code === 'MP_TRANSPORT_NETWORK') return true;
+  if (typeof err.status === 'number') {
+    return err.status === 408 || err.status === 429 || err.status >= 500;
+  }
+  // 无结构化状态码的旧路径错误：只认明确的网络/超时文案，其余按终态抛。
+  return /超时|timeout|无法连接|网络|request:fail/i.test(err.message);
+}
+
 export async function pollRechargePaid(orderId: string, attempts = 30, intervalMs = 2000) {
   for (let i = 0; i < attempts; i++) {
     try {
@@ -50,9 +81,11 @@ export async function pollRechargePaid(orderId: string, attempts = 30, intervalM
     } catch (e) {
       // R18-B：弱网下单次查单失败（超时/断网）不得打死整个到账轮询——
       // 旧写法第一次网络抖动即 abort，用户被告知失败而钱可能已到账，
-      // 易诱发重复充值。终态（取消/关闭）立即抛，其余瞬态继续下一拍；
-      // 次数耗尽仍抛确认超时，pending 保留由进页恢复兜底。
-      if (e instanceof Error && /取消|关闭/.test(e.message)) throw e;
+      // 易诱发重复充值。次数耗尽仍抛确认超时，pending 保留由进页恢复兜底。
+      // 🔴 M-05：但只容忍瞬态错误；404/401/403 等终态原样抛出——旧写法把它们
+      // 一并吞掉继续轮询，脏 pending 永不清、每次进「我的」白等 8×1.5s，
+      // 且 doResumePendingRecharge 的 404 清理分支永远命中不了。
+      if (!isTransientRechargeQueryError(e)) throw e;
     }
     if (i < attempts - 1) await delay(intervalMs);
   }
@@ -78,7 +111,14 @@ export async function settleUnknownRechargeOutcome(orderId: string): Promise<'pa
     }
   } catch (e) {
     if (e instanceof Error && /取消|关闭/.test(e.message)) throw e;
-    // 查单失败 = 结果仍未知：保留 pending
+    // M-05：订单不存在是终态——清脏 pending 并原样抛，不再伪装「确认中」；
+    // 401/403 等非瞬态同样原样抛（pending 保留，重新登录后进页恢复接着确认）。
+    if (isRechargeOrderNotFound(e)) {
+      forgetPendingRecharge(orderId);
+      throw e;
+    }
+    if (!isTransientRechargeQueryError(e)) throw e;
+    // 瞬态查单失败 = 结果仍未知：保留 pending
   }
   throw new Error('支付结果确认中，请稍后在「我的」页刷新余额');
 }
@@ -123,9 +163,15 @@ async function doResumePendingRecharge(): Promise<boolean> {
       forgetPendingRecharge(orderId);
       return false;
     }
-    // 订单不存在等：清掉脏 pending
+    // 订单不存在等：清掉脏 pending（M-05 后 poll 原样抛 404，本分支才真正可达）
     if (/不存在|404|NOT_FOUND/i.test(msg)) {
       forgetPendingRecharge(orderId);
+      return false;
+    }
+    // 登录失效：pending 保留（重新登录后进页恢复接着确认），不弹干扰 toast
+    const status = e instanceof Error ? (e as RechargeQueryError).status : undefined;
+    const code = e instanceof Error ? String((e as RechargeQueryError).code || '') : '';
+    if (status === 401 || status === 403 || /UNAUTHORIZED|FORBIDDEN/i.test(code)) {
       return false;
     }
     // 开发阶段：避免反复弹错误；仅保留一次轻提示并可手动清理
@@ -151,6 +197,18 @@ type WxPayLike = {
 
 function wxPayMode(prepay: { debugInfo?: Record<string, string>; wxPay?: WxPayLike }) {
   return String(prepay.debugInfo?.mode || prepay.wxPay?.debugInfo?.mode || '').toLowerCase();
+}
+
+/**
+ * 微信收银台 fail 是否**明确未发起**（L-09）：环境不支持、参数/签名被收银台
+ * 在扣款前驳回——这类失败不可能已扣款，保留 pending 只会让进页恢复白轮询
+ * 并把真实原因吞成「确认中」。其余（system error/网络/未知文案）一律按
+ * 结果未知处理，绝不凭文案猜测未扣款。
+ */
+export function isWxPayDefinitelyNotInitiated(message: string): boolean {
+  return /仅支持微信小程序|当前环境不支持|not supported|unsupported|参数(错误|缺失|无效)|parameter|missing parameter|invalid (total_fee|parameter|sign|appid|mch|nonce|package|timestamp)|签名(错误|无效)|sign error|access denied|permission denied|未开通/i.test(
+    message
+  );
 }
 
 /** 调起微信收银台（仅小程序 live 可用） */
@@ -217,7 +275,13 @@ export async function runWeChatRecharge(
       forgetPendingRecharge(prepay.orderId);
       throw e;
     }
-    // R18-B：非取消的 fail（弱网/客户端异常）结果未知——对齐支付宝 F-08
+    // L-09：明确未发起（环境不支持/参数被驳回）不可能已扣款——清 pending
+    // 并抛原始原因，不伪装「确认中」让用户白等恢复轮询。
+    if (e instanceof Error && isWxPayDefinitelyNotInitiated(e.message)) {
+      forgetPendingRecharge(prepay.orderId);
+      throw e;
+    }
+    // R18-B：其余非取消 fail（弱网/客户端异常）结果未知——对齐支付宝 F-08
     // 先查单再决定，旧写法一律清 pending 判失败，可能已扣款却诱导重复充值。
     await settleUnknownRechargeOutcome(prepay.orderId);
     return { orderId: prepay.orderId, mode: 'live' };
@@ -337,7 +401,15 @@ async function runAlipayMiniRecharge(
     throw new Error('未获取到支付宝交易号，请稍后重试');
   }
   savePendingRechargeOrder(prepay.orderId);
-  const outcome = await invokeAlipayTradePay(tradeNo);
+  let outcome: AlipayTradePayOutcome;
+  try {
+    outcome = await invokeAlipayTradePay(tradeNo);
+  } catch (e) {
+    // L-09 同类：环境不支持（无 my.tradePay）明确未发起，清 pending 抛原始原因；
+    // 此前裸抛把 pending 留下，进页恢复对一笔不可能到账的单白轮询。
+    forgetPendingRecharge(prepay.orderId);
+    throw e;
+  }
   if (outcome === 'cancelled') {
     // 用户取消：这一笔不会自动到账，清 pending 避免每次进页白等一轮轮询
     forgetPendingRecharge(prepay.orderId);
@@ -357,8 +429,14 @@ async function runAlipayMiniRecharge(
         throw new Error('充值订单已取消或关闭');
       }
     } catch (e) {
-      // 查单本身失败也属于结果未知：保留 pending，交给进页恢复兜底
       if (e instanceof Error && /取消|关闭/.test(e.message)) throw e;
+      // M-05 同类：订单不存在清脏 pending 原样抛；其它非瞬态（401/403）原样抛保留 pending
+      if (isRechargeOrderNotFound(e)) {
+        forgetPendingRecharge(prepay.orderId);
+        throw e;
+      }
+      if (!isTransientRechargeQueryError(e)) throw e;
+      // 瞬态查单失败属于结果未知：保留 pending，交给进页恢复兜底
     }
     throw new Error('支付结果确认中，请稍后在「我的」页刷新余额');
   }

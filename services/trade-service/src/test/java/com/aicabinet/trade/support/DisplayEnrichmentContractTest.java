@@ -251,7 +251,10 @@ class DisplayEnrichmentContractTest {
         assertEquals("中心仓", outbound.warehouseName());
         assertEquals("补货员", outbound.assigneeName());
         assertEquals(5, outbound.totalQuantity());
-        assertEquals(2400L, outbound.totalAmountCents());
+        // L-02：含主数据缺失 SKU 行 ⇒ 行金额与总金额为 null（未统计），不是假 0/部分汇总
+        assertEquals(2400L, outbound.lines().get(0).lineAmountCents());
+        assertEquals(null, outbound.lines().get(1).lineAmountCents());
+        assertEquals(null, outbound.totalAmountCents());
         assertFalse(outbound.lines().get(0).skuName().isBlank());
         // 主数据缺失的 SKU：名称回落 skuId，仍非空
         assertEquals("SKU-X", outbound.lines().get(1).skuName());
@@ -296,6 +299,21 @@ class DisplayEnrichmentContractTest {
                         Instant.now(), null, null)));
         assertTrue(rechargeJson.contains("\"orderId\":\"R1\""), rechargeJson);
         assertTrue(rechargeJson.contains("\"userName\":\"李四\""), rechargeJson);
+    }
+
+    /** L-02：SKU 主数据缺失时库存/效期金额为 null（前端「未统计」），不得假 ¥0.00。 */
+    @Test
+    void warehouseInventoryExpiry_unknownSku_amountNullNotZero() {
+        when(warehouseMapper.selectBatchIds(anyCollection())).thenReturn(List.of());
+        when(skuMapper.selectBatchIds(anyCollection())).thenReturn(List.of());
+        var inv = display.enrichWarehouseInventory(new PageResult<>(List.of(
+                new WarehouseInventoryDto(1L, "WH-1", "SKU-GONE", "B1",
+                        LocalDate.now(), LocalDate.now().plusDays(10), 3)), 0, 20, 1)).items().get(0);
+        assertEquals(null, inv.stockAmountCents());
+        var expiry = display.enrichWarehouseExpiry(new PageResult<>(List.of(
+                new WarehouseExpiryAlertDto(1L, "WH-1", "SKU-GONE", "B1",
+                        LocalDate.now().plusDays(3), 2, 3, false, "URGENT")), 0, 20, 1)).items().get(0);
+        assertEquals(null, expiry.stockAmountCents());
     }
 
     @Test

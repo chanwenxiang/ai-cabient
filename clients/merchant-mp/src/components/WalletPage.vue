@@ -163,8 +163,15 @@
                  2026-12-17 按钮收敛：整块手写实心 .confirm-row → app-button primary（block 通栏）。
                  · 说明文字从「品牌底上的白字」挪到按钮下方（底色没了，白字不可读）⇒ 改 muted。
                  · 原「正在打开微信…」文案换成组件 loading（转圈 + 自动禁用），防连点语义不变。 -->
-            <!-- 批次2 提现撤回：仅商户钱包待审核，撤回释放冻结；线长钱包无此端点 -->
-            <view v-if="canWithdrawMerchantWithdraw(props.role, w.status)" class="confirm-row">
+            <!-- 批次2 提现撤回：仅商户钱包待审核，撤回释放冻结；线长钱包无此端点。
+                 权限显隐与 handler 同码：无 merchant:wallet:apply 不展示（me 未就绪时暂隐，load 后刷新） -->
+            <view
+              v-if="
+                canWithdrawMerchantWithdraw(props.role, w.status) &&
+                hasPerm(me, 'merchant:wallet:apply')
+              "
+              class="confirm-row"
+            >
               <app-button
                 :loading="withdrawingId === Number(w.requestId)"
                 aria-label="撤回提现申请"

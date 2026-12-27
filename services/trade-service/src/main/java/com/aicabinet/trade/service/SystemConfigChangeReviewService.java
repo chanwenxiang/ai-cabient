@@ -290,7 +290,9 @@ public class SystemConfigChangeReviewService {
             return false;
         }
         if (SystemConfigService.isChangeRequestExpired(req, now)) {
-            repository.expireBreakGlassPending(requestId, now);
+            if (repository.expireBreakGlassPending(requestId, now) == 0) {
+                return false;
+            }
             auditService.appendLog(req.getRequesterId(), "CONFIG_BREAK_GLASS_EXPIRED",
                     SystemConfigService.CONFIG_AUDIT_TARGET_TYPE, req.getConfigKey(),
                     "破窗单超期未生效已过期 requestId=" + requestId);

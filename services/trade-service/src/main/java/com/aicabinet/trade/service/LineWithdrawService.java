@@ -227,6 +227,13 @@ public class LineWithdrawService {
                 operatorId, BIZ_LINE_WITHDRAW, String.valueOf(request.getRequestId()), trim(remark));
         if (!approvalWorkflowService.isInstanceApproved(
                 BIZ_LINE_WITHDRAW, String.valueOf(request.getRequestId()))) {
+            String instanceStatus = approvalWorkflowService.instanceStatus(
+                    BIZ_LINE_WITHDRAW, String.valueOf(request.getRequestId())).orElse(null);
+            if (!"PENDING".equals(instanceStatus)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "审批实例未批准（当前状态 " + instanceStatus + "），提现单不可批准");
+            }
+            withdrawMapper.updateById(request);
             auditService.appendLog(operatorId, LINE_WITHDRAW_REVIEW, BIZ_LINE_WITHDRAW,
                     String.valueOf(request.getRequestId()), "初审通过；金额(分)=" + request.getAmountCents());
             return PayoutGate.done(toDto(request));

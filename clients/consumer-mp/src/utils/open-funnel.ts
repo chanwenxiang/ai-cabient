@@ -38,16 +38,20 @@ export function payableOrderIds(
   return ids;
 }
 
-/** 差额（分）= 门槛 − 可用余额，下限 0；非法输入按 0 处理，绝不产出负数/小数分。 */
+/**
+ * 差额（分）= 门槛 − 可用余额，下限 0；绝不产出负数/小数分。
+ * U-F6：门槛未知/非法或可用余额未知 ⇒ null（未知），不得按 0 处理——
+ * 0 会被充值页误读为「已达门槛」并给出直接开门。
+ */
 export function rechargeShortfallCents(
   thresholdCents: number | null | undefined,
   availableCents: number | null | undefined
-): number {
+): number | null {
   const threshold = Number(thresholdCents);
   const available = Number(availableCents);
-  if (!Number.isSafeInteger(threshold) || threshold <= 0) return 0;
-  const avail = Number.isFinite(available) ? Math.floor(available) : 0;
-  return Math.max(0, threshold - avail);
+  if (!Number.isSafeInteger(threshold) || threshold <= 0) return null;
+  if (availableCents == null || !Number.isFinite(available)) return null;
+  return Math.max(0, threshold - Math.floor(available));
 }
 
 export interface DefaultRechargeAmount {

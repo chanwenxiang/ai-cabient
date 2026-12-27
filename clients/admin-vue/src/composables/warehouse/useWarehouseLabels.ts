@@ -27,6 +27,9 @@ export function useWarehouseLabels(deps: UseWarehouseLabelsDeps) {
     const code = (status || 'COMPLETED').toUpperCase();
     if (code === 'COMPLETED') return displayLabel('order_status', 'COMPLETED');
     if (code === 'CANCELLED') return displayLabel('order_status', 'CANCELLED');
+    // L-08：采购退货作废写入 VOIDED，order_status 族无此码（那是消费者订单族），
+    // 此前回落裸码「VOIDED」；退货状态全集即 COMPLETED/CANCELLED/VOIDED。
+    if (code === 'VOIDED') return '已作废';
     return status || displayLabel('order_status', 'COMPLETED');
   }
 
@@ -40,12 +43,9 @@ export function useWarehouseLabels(deps: UseWarehouseLabelsDeps) {
 
   function transferStatusLabel(status?: string) {
     if (!status) return '';
-    const code = String(status).toUpperCase();
-    if (code === 'DRAFT') return displayLabel('stocktake_status', 'DRAFT');
-    if (code === 'SHIPPED') return displayLabel('warehouse_outbound_status', 'SHIPPED');
-    if (code === 'RECEIVED') return displayLabel('purchase_order_status', 'RECEIVED');
-    if (code === 'CANCELLED') return displayLabel('order_status', 'CANCELLED');
-    return status;
+    // H-03（V647）：专用族 warehouse_transfer_status，含 PARTIALLY_RECEIVED 部分收货；
+    // 此前借别族标签且部分收货显示裸码。
+    return displayLabel('warehouse_transfer_status', String(status).toUpperCase(), status);
   }
 
   function deviceName(id?: string, snapshot?: string | null) {

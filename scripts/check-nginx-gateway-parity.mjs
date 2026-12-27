@@ -37,6 +37,9 @@
  *      auth_ratelimit + `client_max_body_size 64k`（同 csp-report 不在 /api/v2/
  *      前缀下、网关无通用 /api/，缺 location 上报落根路径 302 全丢；64k 与
  *      ClientErrorReportController 的 body 硬上限同口径）
+ *   ⑬ 凡含 `location /devops/grafana/` 或 `/devops/prometheus/`，块内必须有
+ *      auth_basic + auth_basic_user_file（Grafana 匿名 Viewer 开着、Prometheus
+ *      无鉴权，入口只靠网关 Basic；删掉即公网裸奔，2026-12-26 审查补钉）
  *
  * 用法：
  *   node scripts/check-nginx-gateway-parity.mjs             # 检查真实文件
@@ -214,6 +217,16 @@ export function validate(sources, extras = {}) {
       }
       if (!lf) {
         problems.push(`${name}: 有 location /websocket/ 但未定义 log_format ws_noargs`);
+      }
+    }
+
+    // ⑬ devops 监控入口必须带网关 Basic（见文件头）
+    for (const key of ['/devops/grafana/', '/devops/prometheus/']) {
+      const body = locationBlock(lines, key);
+      if (body !== null && !(/auth_basic\s/.test(body) && /auth_basic_user_file\s/.test(body))) {
+        problems.push(
+          `${name}: location ${key} 缺 auth_basic/auth_basic_user_file —— Grafana 匿名 Viewer/Prometheus 无鉴权，监控面公网裸奔`
+        );
       }
     }
 
@@ -540,6 +553,18 @@ function selfTest() {
         ),
         tradeYmlSrc: YML_OK
       },
+      expect: false
+    },
+    {
+      desc: 'devops grafana location 缺 auth_basic → 红（监控面裸奔）',
+      srcs: [
+        BASE.replace(
+          '    location /websocket/ {',
+          '    location /devops/grafana/ {\n        proxy_pass http://x;\n    }\n    location /websocket/ {'
+        ),
+        BASE,
+        BASE
+      ],
       expect: false
     },
     {

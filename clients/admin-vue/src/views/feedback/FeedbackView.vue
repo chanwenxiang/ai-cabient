@@ -83,14 +83,18 @@
               <template v-if="row.reply">
                 <span class="cell-ellipsis" :title="row.reply">{{ row.reply }}</span>
                 <div v-if="row.handledAt || row.handlerId" class="muted">
-                  {{ row.handlerId ? `处理人 ${row.handlerId}` : '' }}
+                  {{
+                    row.handlerId
+                      ? `处理人 ${enrichedActorDisplay(row.handlerName, row.handlerId).primary}`
+                      : ''
+                  }}
                   {{ row.handledAt ? formatDateTime(row.handledAt) : '' }}
                 </div>
               </template>
               <span v-else class="muted">未回复</span>
             </template>
           </el-table-column>
-          <el-table-column label="用户" width="100" class-name="col-text">
+          <el-table-column label="用户" min-width="130" class-name="col-text">
             <template #default="{ row }">
               <button
                 v-if="row.userId"
@@ -98,9 +102,12 @@
                 class="link-cell"
                 @click="goPath('/users', { keyword: String(row.userId) })"
               >
-                {{ row.userId }}
+                {{ enrichedUserDisplay(row).primary }}
               </button>
-              <span v-else class="muted">无</span>
+              <span v-else class="muted">{{ enrichedUserDisplay(row).primary }}</span>
+              <div v-if="enrichedUserDisplay(row).secondary" class="muted">
+                {{ enrichedUserDisplay(row).secondary }}
+              </div>
             </template>
           </el-table-column>
           <el-table-column label="设备" min-width="120" class-name="col-text">
@@ -111,9 +118,15 @@
                 class="link-cell"
                 @click="goPath(`/devices/${encodeURIComponent(row.deviceId)}`)"
               >
-                {{ row.deviceId }}
+                {{ enrichedNameDisplay(row.deviceName, null, row.deviceId).primary }}
               </button>
-              <span v-else class="muted">无</span>
+              <div
+                v-if="enrichedNameDisplay(row.deviceName, null, row.deviceId).secondary"
+                class="muted"
+              >
+                {{ enrichedNameDisplay(row.deviceName, null, row.deviceId).secondary }}
+              </div>
+              <span v-if="!row.deviceId" class="muted">无</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -221,9 +234,19 @@ import { dictLabel, dictOptions, dictTagType } from '@aicabinet/shared-dict';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import type { UserFeedbackDto } from '@aicabinet/shared-types';
 import { feedbackCategoryLabel, slaState } from '@/utils/dispute-support';
+import {
+  enrichedActorDisplay,
+  enrichedNameDisplay,
+  enrichedUserDisplay
+} from '@/utils/display-enrichment';
 
 /** 第六轮后端新增字段（部署窗口容错：旧响应缺失时分类退 feedbackType、SLA 显示 —） */
 type Row = UserFeedbackDto & {
+  /** 后端 FeedbackEnriched 展示字段 */
+  userName?: string;
+  userPhone?: string;
+  handlerName?: string;
+  deviceName?: string;
   category?: string;
   feedbackCategory?: string;
   slaDueAt?: string;
@@ -296,10 +319,10 @@ const csvOptions: CrudCsvOptions = {
       row.content,
       row.contactInfo || '',
       row.reply || '',
-      row.handlerId ?? '',
+      enrichedActorDisplay(row.handlerName, row.handlerId, '').primary,
       row.handledAt ? formatDateTime(row.handledAt) : '',
-      row.userId,
-      row.deviceId,
+      enrichedUserDisplay(row).primary,
+      enrichedNameDisplay(row.deviceName, null, row.deviceId).primary,
       row.rating,
       dictLabel('feedback_status', row.status),
       formatDateTime(row.createdAt)

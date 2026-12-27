@@ -561,7 +561,10 @@ public class DisputeService {
         }
         // V605：渠道退款前落责任方戳记（消费者强制 MERCHANT）；finalize/续跑重读订单行。
         String responsibilityParty = stampRefundResponsibility(order, request.responsibilityParty(), operator);
-        var outcome = settlementService.partialRefund(order, request.lines(), defaultRestore, reason,
+        // H-02：必须传归一化行——结算层行级 restoreInventory 显式值优先于 defaultRestore，
+        // 传原始 request.lines() 会让行级 true 压过 DAMAGED/EXPIRED 等强制不回库；
+        // 续跑上下文也由结算层按传入行落库，同理只能存归一化结果。
+        var outcome = settlementService.partialRefund(order, normalizedLines, defaultRestore, reason,
                 clientRefundId);
         ShoppingSession session = sessionRepository.findById(order.getSessionId()).orElse(null);
         if (session != null && CabinetConstants.ORDER_STATUS_REFUNDED.equals(outcome.status())) {
@@ -574,7 +577,7 @@ public class DisputeService {
                         + "; restore=" + outcome.anyInventoryRestored()
                         + "; responsibility=" + responsibilityParty + "; reason=" + reason); 
         notifyOrderRefundFinalized(order.getUserId(), order.getOrderId(), outcome.refundedCents(),
-                RefundResumeService.partialToken(order.getOrderId(), request.lines(), clientRefundId));
+                RefundResumeService.partialToken(order.getOrderId(), normalizedLines, clientRefundId));
         String hint = outcome.anyInventoryRestored() ? "（含回库行）" : "（未回库/仅退款）";
         String message = (outcome.status().equals(CabinetConstants.ORDER_STATUS_REFUNDED) ? "退款成功" : "部分退款成功")
                 + "，已退回 ¥" + String.format("%.2f", outcome.refundedCents() / 100.0)
@@ -1009,13 +1012,23 @@ public class DisputeService {
                     RefundResponsibility.normalize(body.responsibilityParty()),
                     "resolutionType=" + resolutionType));
         }
-        // V605：prepare 事务内落责任方（工单+订单戳记），execute 的渠道退款/finalize 重读订单行。
-        String responsibilityParty = stampRefundResponsibility(order, body.responsibilityParty(), true);
-        ticket.setResponsibilityParty(responsibilityParty);
-        disputeRepository.save(ticket);
-        return new DisputeResolvePlan(operatorId, ticketId, session.getSessionId(), session.getDeviceId(),
-                order == null ? null : order.getOrderId(), session.getUserId(), resolutionType, body,
-                ticket.getReason(), false, moneyPermit);
+        try {
+            // V605：prepare 事务内落责任方（工单+订单戳记），execute 的渠道退款/finalize 重读订单行。
+            String responsibilityParty = stampRefundResponsibility(order, body.responsibilityParty(), true);
+            ticket.setResponsibilityParty(responsibilityParty);
+            disputeRepository.save(ticket);
+            return new DisputeResolvePlan(operatorId, ticketId, session.getSessionId(), session.getDeviceId(),
+                    order == null ? null : order.getOrderId(), session.getUserId(), resolutionType, body,
+                    ticket.getReason(), false, moneyPermit);
+        } catch (RuntimeException e) {
+            // U-B5：reserve 已以 REQUIRES_NEW 独立提交 RESERVED 台账，prepare 后续
+            // 失败时 plan 尚未返回、调用方拿不到 permit 释放，额度会被永久占用。
+            // 此处释放（release 同样 REQUIRES_NEW，不随 prepare 回滚）再上抛。
+            if (csMoneyGuardService != null) {
+                csMoneyGuardService.release(moneyPermit);
+            }
+            throw e;
+        }
     }
 
     @Transactional

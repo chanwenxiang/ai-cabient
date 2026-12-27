@@ -11,11 +11,15 @@ import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { errorMessage } from '@/utils/error-message';
 import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
+import { enrichedUserDisplay } from '@/utils/display-enrichment';
 
 interface InvoiceRow {
   invoiceId: number;
   orderId: string;
   userId: number;
+  /** 后端 UserEnriched 展示字段 */
+  userName?: string;
+  userPhone?: string;
   title: string;
   taxNo?: string;
   email?: string;
@@ -57,6 +61,10 @@ function filterByKeyword(rows: InvoiceRow[], kwRaw: string): InvoiceRow[] {
         .includes(kw) ||
       displayBizNo(row.orderId).toLowerCase().includes(kw) ||
       String(row.userId ?? '').includes(kw) ||
+      String(row.userName || '')
+        .toLowerCase()
+        .includes(kw) ||
+      String(row.userPhone || '').includes(kw) ||
       String(row.title || '')
         .toLowerCase()
         .includes(kw) ||
@@ -429,11 +437,16 @@ function onStatusChange() {
           </el-table-column>
           <el-table-column
             label="用户"
-            width="90"
+            min-width="130"
             class-name="col-text"
             label-class-name="col-text"
           >
-            <template #default="{ row }">{{ row.userId ?? '暂无' }}</template>
+            <template #default="{ row }">
+              <div>{{ enrichedUserDisplay(row).primary }}</div>
+              <div v-if="enrichedUserDisplay(row).secondary" class="muted">
+                {{ enrichedUserDisplay(row).secondary }}
+              </div>
+            </template>
           </el-table-column>
           <el-table-column label="抬头" min-width="140" class-name="col-text">
             <template #default="{ row }">

@@ -42,7 +42,8 @@ public class VideoRetentionScheduler {
         this.recognitionImageService = recognitionImageService;
     }
 
-    @Scheduled(cron = "${aicabinet.video.retention-cron:0 40 3 * * *}", zone = "Asia/Shanghai")
+    @Scheduled(cron = "${aicabinet.video.retention-cron:0 40 3 * * *}",
+            zone = "${aicabinet.schedule.zone:Asia/Shanghai}")
     public void purge() {
         long start = System.nanoTime();
         if (!taskService.tryBegin(TASK_KEY, 1800)) {
@@ -51,11 +52,14 @@ public class VideoRetentionScheduler {
         try {
             Instant now = Instant.now();
             VideoRetentionService.PurgeResult result = retentionService.purgeExpired(now);
-            String summary = "录像保留期清理：" + result.summary()
-                    + runCompanionJobs(now);
+            CompanionOutcome companion = runCompanionJobs(now);
+            String summary = "录像保留期清理：" + result.summary() + companion.summary();
             log.info(summary);
+            // R19-B：伴随任务（快照/识别图清理）失败同样记 FAILED——此前只进 summary，
+            // 识别图删不掉时台账恒绿，隐私保留承诺的缺口无人看得见。
             taskService.finish(TASK_KEY,
-                    result.failed() > 0 ? ScheduledTaskService.RESULT_FAILED
+                    result.failed() > 0 || companion.failed()
+                            ? ScheduledTaskService.RESULT_FAILED
                             : ScheduledTaskService.RESULT_SUCCESS,
                     summary, start);
         } catch (Exception e) {
@@ -64,9 +68,12 @@ public class VideoRetentionScheduler {
         }
     }
 
-    /** 快照/识别图清理失败只记日志与摘要，不把录像清理本身判失败（各自异常卡另行可见）。 */
-    private String runCompanionJobs(Instant now) {
+    private record CompanionOutcome(String summary, boolean failed) {}
+
+    /** 快照/识别图清理失败隔离执行，但失败冒泡到任务结果（R19-B）。 */
+    private CompanionOutcome runCompanionJobs(Instant now) {
         StringBuilder extra = new StringBuilder();
+        boolean failed = false;
         if (snapshotService != null) {
             try {
                 VideoStorageSnapshotService.SnapshotResult snap =
@@ -74,6 +81,7 @@ public class VideoRetentionScheduler {
                 extra.append("；存储快照 MinIO ").append(snap.minioBytes())
                         .append(" 字节").append(snap.alerted() ? "（增速/满盘已告警）" : "");
             } catch (Exception e) {
+                failed = true;
                 log.error("video storage snapshot failed", e);
                 extra.append("；存储快照失败：").append(e.getMessage());
             }
@@ -85,12 +93,16 @@ public class VideoRetentionScheduler {
                 if (img.enabled()) {
                     extra.append("；识别图删 ").append(img.deleted())
                             .append(" 失败 ").append(img.failed());
+                    if (img.failed() > 0) {
+                        failed = true;
+                    }
                 }
             } catch (Exception e) {
+                failed = true;
                 log.error("recognition image purge failed", e);
                 extra.append("；识别图清理失败：").append(e.getMessage());
             }
         }
-        return extra.toString();
+        return new CompanionOutcome(extra.toString(), failed);
     }
 }

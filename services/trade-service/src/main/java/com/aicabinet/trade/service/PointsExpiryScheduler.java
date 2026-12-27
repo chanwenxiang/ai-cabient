@@ -88,7 +88,8 @@ public class PointsExpiryScheduler {
      * {@code finish(SUCCESS)} 以 REQUIRES_NEW 先提交 ⇒ 外层提交再抛 UnexpectedRollbackException：
      * 整批提醒标记与积分过期结转一次性回滚，运营台却记 SUCCESS，每 6 小时重演。
      * 现在 scan/remind 都不开事务：每条通知落库自成短事务，单条失败只影响单条。
-     * {@link #expire()} 仍保留自己的事务（{@code findByIdForUpdate} 行锁不能丢）。
+     * R19-B：{@link #expire()} 也不再整批开事务——逐会员经 {@link #expireOneMember}
+     * 独立事务（{@code findByIdForUpdate} 行锁保留），单会员毒丸不再整批回滚堵死全员过期。
      */
     @Scheduled(cron = "0 5 0,6,12,18 * * *", zone = "${aicabinet.schedule.zone:Asia/Shanghai}")
     public void scan() {
@@ -97,61 +98,74 @@ public class PointsExpiryScheduler {
             return;
         }
         boolean failed = false;
+        boolean finished = false;
         String summary = "本次无积分提醒或过期";
         try {
-            int reminded = self.remind(7);
-            int expired = self.expire();
+            int[] remindOutcome = self.remindWithOutcome(7);
+            int[] expireOutcome = self.expireWithOutcome();
+            int reminded = remindOutcome[0];
+            int expired = expireOutcome[0];
             // V607 搭车扫描（各自短事务、单条失败不影响积分过期主流程，下一轮重试）：
             // ① 兑换券已过期未退分 ⇒ 退回积分；② 会员权益冻结到期 ⇒ 复核降档/解冻
-            int couponPointsRefunded = refundExpiredCouponPointsQuietly();
-            int benefitReviewed = reviewDueBenefitFreezesQuietly();
+            int[] couponOutcome = refundExpiredCouponPointsQuietly();
+            int[] benefitOutcome = reviewDueBenefitFreezesQuietly();
+            int failures = remindOutcome[1] + expireOutcome[1] + couponOutcome[1] + benefitOutcome[1];
             summary = "提醒 " + reminded + " 人，过期结转 " + expired + " 人"
-                    + "，兑换券过期退分 " + couponPointsRefunded + " 张"
-                    + "，权益冻结复核 " + benefitReviewed + " 人";
+                    + "，兑换券过期退分 " + couponOutcome[0] + " 张"
+                    + "，权益冻结复核 " + benefitOutcome[0] + " 人"
+                    + (failures > 0 ? "，失败 " + failures + " 项" : "");
+            // R19-B：逐条失败隔离执行但冒泡记 FAILED（此前吞成 0/只打日志，台账恒 SUCCESS）。
+            failed = failures > 0;
             if (reminded > 0 || expired > 0) {
                 log.info("points expiry scan reminded={} expired={}", reminded, expired);
             }
         } catch (Exception e) {
             failed = true;
+            finished = true;
             taskService.finish(POINTS_EXPIRY, "FAILED", e.getMessage(), start);
             throw e;
         } finally {
-            if (!failed) {
-                taskService.finish(POINTS_EXPIRY, "SUCCESS", summary, start);
+            if (!finished) {
+                taskService.finish(POINTS_EXPIRY, failed ? "FAILED" : "SUCCESS", summary, start);
             }
         }
     }
 
-    private int refundExpiredCouponPointsQuietly() {
+    /** @return [退分数, 失败数] */
+    private int[] refundExpiredCouponPointsQuietly() {
         if (pointsCouponRefundService == null) {
-            return 0;
+            return new int[]{0, 0};
         }
         try {
-            return pointsCouponRefundService.refundExpiredCouponPoints(200);
+            return new int[]{pointsCouponRefundService.refundExpiredCouponPoints(200), 0};
         } catch (Exception e) {
             log.error("expired coupon points refund scan failed", e);
-            return 0;
+            return new int[]{0, 1};
         }
     }
 
-    private int reviewDueBenefitFreezesQuietly() {
+    /** @return [复核数, 失败数] */
+    private int[] reviewDueBenefitFreezesQuietly() {
         if (memberService == null) {
-            return 0;
+            return new int[]{0, 0};
         }
         int reviewed = 0;
+        int failures = 0;
         try {
             for (Member member : memberRepository.findBenefitFreezeDue(Instant.now(), 200)) {
                 try {
                     memberService.reviewBenefitFreeze(member.getUserId());
                     reviewed++;
                 } catch (Exception e) {
+                    failures++;
                     log.error("benefit freeze review failed userId={}", member.getUserId(), e);
                 }
             }
         } catch (Exception e) {
+            failures++;
             log.error("benefit freeze review scan failed", e);
         }
-        return reviewed;
+        return new int[]{reviewed, failures};
     }
 
     /**
@@ -162,6 +176,11 @@ public class PointsExpiryScheduler {
      * 不开事务时每条通知落库、每行 remindedAt 各自提交，单条失败只影响单条。
      */
     public int remind(int remindDays) {
+        return remindWithOutcome(remindDays)[0];
+    }
+
+    /** @return [提醒人数, 失败人数] */
+    public int[] remindWithOutcome(int remindDays) {
         Instant now = Instant.now();
         Instant end = now.plus(remindDays, ChronoUnit.DAYS);
         // V618（C12）：按批次提醒——金额 = 临期批次剩余之和（已花掉的部分不在剩余里，
@@ -173,8 +192,11 @@ public class PointsExpiryScheduler {
             byMember.computeIfAbsent(lot.getMemberId(), k -> new ArrayList<>()).add(lot);
         }
         int remindedUsers = 0;
+        int failures = 0;
         for (Map.Entry<Long, List<MemberPointsLot>> e : byMember.entrySet()) {
             Long memberId = e.getKey();
+            // R19-B：逐会员隔离——会员查询/标记保存抛错此前在通知 try 之外，毒丸堵整批提醒。
+            try {
             Member member = memberRepository.findById(memberId).orElse(null);
             if (member == null || member.getUserId() == null) {
                 continue;
@@ -199,6 +221,7 @@ public class PointsExpiryScheduler {
                         "expire-" + memberId);
             } catch (Exception ex) {
                 // 发送失败不标记、不计数，下一轮扫描重试（旧实现失败也标记，提醒永久丢失）
+                failures++;
                 log.warn("points expiry remind failed member={}", memberId, ex);
                 continue;
             }
@@ -208,8 +231,12 @@ public class PointsExpiryScheduler {
                 lotRepository.save(lot);
             }
             remindedUsers++;
+            } catch (Exception ex) {
+                failures++;
+                log.warn("points expiry remind member failed member={}", memberId, ex);
+            }
         }
-        return remindedUsers;
+        return new int[]{remindedUsers, failures};
     }
 
     /**
@@ -218,23 +245,45 @@ public class PointsExpiryScheduler {
      * 到期日会把新积分扣掉（多扣清零）。现在消费已按 FIFO 冲减批次剩余，
      * 到期批次剩余多少就过期多少，其余批次与余额不受影响。
      */
-    @Transactional
     public int expire() {
+        return expireWithOutcome()[0];
+    }
+
+    /**
+     * R19-B：整批不再包一个事务——此前单会员毒丸（对账/保存抛错）整批回滚，
+     * 其余会员积分永不过期且每 6 小时重演。逐会员独立事务 + 隔离，失败计数冒泡。
+     *
+     * @return [过期结转人数, 失败人数]
+     */
+    public int[] expireWithOutcome() {
         Instant now = Instant.now();
         if (lotRepository == null) {
-            return 0;
+            return new int[]{0, 0};
         }
         Map<Long, List<MemberPointsLot>> byMember = new LinkedHashMap<>();
         for (MemberPointsLot lot : lotRepository.findDueLots(now, 2000)) {
             byMember.computeIfAbsent(lot.getMemberId(), k -> new ArrayList<>()).add(lot);
         }
+        PointsExpiryScheduler proxy = self != null ? self : this;
         int affected = 0;
+        int failures = 0;
         for (Long memberId : byMember.keySet()) {
-            if (expireMemberLots(memberId, now)) {
-                affected++;
+            try {
+                if (proxy.expireOneMember(memberId, now)) {
+                    affected++;
+                }
+            } catch (Exception e) {
+                failures++;
+                log.error("points expire failed member={}", memberId, e);
             }
         }
-        return affected;
+        return new int[]{affected, failures};
+    }
+
+    /** 单会员过期结转独立事务（行锁 findByIdForUpdate 在此事务内）。 */
+    @Transactional
+    public boolean expireOneMember(Long memberId, Instant now) {
+        return expireMemberLots(memberId, now);
     }
 
     private boolean expireMemberLots(Long memberId, Instant now) {

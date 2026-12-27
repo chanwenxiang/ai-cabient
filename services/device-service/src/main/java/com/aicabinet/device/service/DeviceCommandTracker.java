@@ -88,13 +88,17 @@ public class DeviceCommandTracker {
               redis.call('ZREM', KEYS[2], commandId)
               return nextStatus
             end
-            local nextStatus = 'DUPLICATE_ACK'
             if status == 'TIMEOUT' then
-              nextStatus = success == '1' and 'LATE_ACK' or 'LATE_FAILED_ACK'
+              local nextStatus = success == '1' and 'LATE_ACK' or 'LATE_FAILED_ACK'
+              redis.call('HSET', KEYS[1], 'status', nextStatus, 'success', success, 'updatedAtMs', now)
+              redis.call('ZREM', KEYS[2], commandId)
+              return nextStatus
             end
-            redis.call('HSET', KEYS[1], 'status', nextStatus, 'success', success, 'updatedAtMs', now)
+            -- U-D7 终态吸收：ACKED/FAILED/LATE_* 等终态不被重复/迟到 ACK 覆写
+            -- （此前覆写成 DUPLICATE_ACK 丢失原始结论与 success）；只回 DUPLICATE_ACK
+            -- 信号供调用方记日志，hash 原样保留。
             redis.call('ZREM', KEYS[2], commandId)
-            return nextStatus
+            return 'DUPLICATE_ACK'
             """, String.class);
 
     private static final RedisScript<String> TIMEOUT_STATE_SCRIPT = new DefaultRedisScript<>("""
@@ -220,9 +224,15 @@ public class DeviceCommandTracker {
     }
 
     /** 开门 session claim 结果：claimed=true 本次抢到可下发；false 且 commandId 非空
-     *  = 同 session 已下发/下发中，返回既有 commandId 不再双发；commandId 空 = 同
-     *  session 已绑其它设备，冲突。 */
-    public record OpenDoorClaim(boolean claimed, String commandId) {}
+     *  = 同 session 已有 claim；commandId 空 = 同 session 已绑其它设备，冲突。
+     *  U-D11：publishStarted=false 表示既有 claim 尚未成功发布（首次发布抛错未封），
+     *  重试须以同一 commandId 补发；true（PUBLISHING/PUBLISHED）只回既有 commandId。 */
+    public record OpenDoorClaim(boolean claimed, String commandId, boolean publishStarted) {
+        /** 存量构造形态：默认已发布（不补发），与旧语义一致。 */
+        public OpenDoorClaim(boolean claimed, String commandId) {
+            this(claimed, commandId, true);
+        }
+    }
 
     private static final RedisScript<String> CLAIM_OPEN_DOOR_SCRIPT = new DefaultRedisScript<>("""
             local existing = redis.call('GET', KEYS[1])
@@ -239,13 +249,21 @@ public class DeviceCommandTracker {
                     if not existing then return 0 end
                     local prefix = ARGV[1] .. '|'
                     if string.sub(existing, 1, #prefix) ~= prefix then return 0 end
+                    local state = string.match(existing, '|([^|]*)$')
                     if ARGV[2] == 'RELEASE' then
-                      if string.sub(existing, -7) ~= 'CLAIMED' then return 0 end
+                      if state ~= 'CLAIMED' then return 0 end
                       return redis.call('DEL', KEYS[1])
                     end
+                    -- U-D11 三态：CLAIMED --BEGIN--> PUBLISHING --PUBLISHED--> PUBLISHED
+                    -- PUBLISHING --REVERT（发布抛错）--> CLAIMED，重试可同 commandId 补发
+                    local nextState = nil
+                    if ARGV[2] == 'BEGIN' and state == 'CLAIMED' then nextState = 'PUBLISHING' end
+                    if ARGV[2] == 'REVERT' and state == 'PUBLISHING' then nextState = 'CLAIMED' end
+                    if ARGV[2] == 'PUBLISHED' and state ~= 'PUBLISHED' then nextState = 'PUBLISHED' end
+                    if not nextState then return 0 end
                     local ttl = redis.call('PTTL', KEYS[1])
                     local deviceId = string.match(existing, '^[^|]*|([^|]*)|')
-                    local value = ARGV[1] .. '|' .. (deviceId or '') .. '|PUBLISHED'
+                    local value = ARGV[1] .. '|' .. (deviceId or '') .. '|' .. nextState
                     if ttl and ttl > 0 then
                       redis.call('SET', KEYS[1], value, 'PX', ttl)
                     else
@@ -293,12 +311,12 @@ public class DeviceCommandTracker {
         while (true) {
             String existing = localOpenDoorClaims.putIfAbsent(key, value);
             if (existing == null) {
-                return new OpenDoorClaim(true, commandId);
+                return new OpenDoorClaim(true, commandId, false);
             }
             String[] parts = existing.split("\\|", -1);
             long expireAt = parts.length > 3 ? parseLongOrZero(parts[3]) : 0L;
             if (expireAt <= now && localOpenDoorClaims.replace(key, existing, value)) {
-                return new OpenDoorClaim(true, commandId);
+                return new OpenDoorClaim(true, commandId, false);
             }
             if (expireAt > now) {
                 return parseOpenDoorClaim("EXISTING|" + existing, deviceId, commandId);
@@ -311,13 +329,15 @@ public class DeviceCommandTracker {
             throw new IllegalStateException("redis open-door claim returned empty");
         }
         if (result.startsWith("CLAIMED|")) {
-            return new OpenDoorClaim(true, commandId);
+            return new OpenDoorClaim(true, commandId, false);
         }
         // EXISTING|commandId|deviceId|state[|expireAtMs]
         String[] parts = result.split("\\|", -1);
         if (parts.length >= 3 && nz(deviceId).equals(parts[2])) {
-            log.info("open-door duplicate suppressed session claim existing commandId={}", parts[1]);
-            return new OpenDoorClaim(false, parts[1]);
+            boolean publishStarted = parts.length < 4 || !"CLAIMED".equals(parts[3]);
+            log.info("open-door duplicate session claim existing commandId={} publishStarted={}",
+                    parts[1], publishStarted);
+            return new OpenDoorClaim(false, parts[1], publishStarted);
         }
         log.warn("open-door session claim conflict existingDevice={} callerDevice={}",
                 parts.length >= 3 ? parts[2] : null, deviceId);
@@ -332,9 +352,19 @@ public class DeviceCommandTracker {
         }
     }
 
-    /** 发布已尝试（成功或抛错均调用）：claim 转 PUBLISHED，后续重试只回既有 commandId。 */
+    /** U-D11：发布成功才封 PUBLISHED，后续重试只回既有 commandId。 */
     public void markOpenDoorPublished(String sessionId, String commandId) {
         transitionOpenDoorClaim(sessionId, commandId, "PUBLISHED");
+    }
+
+    /** U-D11：CLAIMED→PUBLISHING 原子抢发布权；false=已有发布在途/已发布，不得补发。 */
+    public boolean tryBeginOpenDoorPublish(String sessionId, String commandId) {
+        return transitionOpenDoorClaim(sessionId, commandId, "BEGIN");
+    }
+
+    /** U-D11：发布抛错 PUBLISHING→CLAIMED 解封，重试以同一 commandId 补发。 */
+    public void revertOpenDoorPublish(String sessionId, String commandId) {
+        transitionOpenDoorClaim(sessionId, commandId, "REVERT");
     }
 
     /** 发布前失败（登记失败）释放 claim，允许 trade 重试真正下发。仅 CLAIMED 可释放。 */
@@ -342,35 +372,43 @@ public class DeviceCommandTracker {
         transitionOpenDoorClaim(sessionId, commandId, "RELEASE");
     }
 
-    private void transitionOpenDoorClaim(String sessionId, String commandId, String action) {
+    private boolean transitionOpenDoorClaim(String sessionId, String commandId, String action) {
         if (sessionId == null || sessionId.isBlank() || commandId == null) {
-            return;
+            return false;
         }
         String key = openDoorClaimKey(sessionId);
         if (redis != null) {
             try {
-                redis.execute(OPEN_DOOR_CLAIM_TRANSITION_SCRIPT, List.of(key), commandId, action,
+                Long result = redis.execute(OPEN_DOOR_CLAIM_TRANSITION_SCRIPT, List.of(key),
+                        commandId, action,
                         String.valueOf(OPEN_DOOR_CLAIM_TTL_SECONDS * 1000L));
-                return;
+                return result != null && result > 0;
             } catch (Exception e) {
                 if (!localFallbackAllowed) {
                     // claim 仍在 Redis 且 TTL 有界：转态失败至多让重试回既有 commandId
                     // 或等 TTL，不双发；只告警不掩盖发布结果。
                     log.warn("open-door claim transition failed action={}: {}", action, e.toString());
-                    return;
+                    return false;
                 }
                 log.warn("redis open-door claim transition failed, fallback local: {}", e.toString());
             }
         }
+        boolean[] transitioned = {false};
         localOpenDoorClaims.computeIfPresent(key, (k, existing) -> {
             if (!existing.startsWith(commandId + "|")) {
                 return existing;
             }
-            if ("RELEASE".equals(action)) {
-                return existing.contains("|CLAIMED|") ? null : existing;
-            }
-            return existing.replace("|CLAIMED|", "|PUBLISHED|");
+            String next = switch (action) {
+                case "RELEASE" -> existing.contains("|CLAIMED|") ? null : existing;
+                case "BEGIN" -> existing.replace("|CLAIMED|", "|PUBLISHING|");
+                case "REVERT" -> existing.replace("|PUBLISHING|", "|CLAIMED|");
+                default -> existing.replace("|CLAIMED|", "|PUBLISHED|")
+                        .replace("|PUBLISHING|", "|PUBLISHED|");
+            };
+            transitioned[0] = next == null || !next.equals(existing);
+            return next;
         });
+        return transitioned[0];
     }
 
     public void recordPublished(String commandId, String deviceId, String sessionId) {
@@ -406,6 +444,12 @@ public class DeviceCommandTracker {
      * 与命令登记的 deviceId 不一致时 warn + 忽略（返回 false），命令保持 PENDING。
      */
     public boolean recordAck(String commandId, boolean success, String expectedDeviceId) {
+        return recordAck(commandId, success, expectedDeviceId, null);
+    }
+
+    /** U-D4：ackSessionId 为 ACK 报文自带 sessionId（可空）；迟到 ACK 通知前须与登记一致。 */
+    public boolean recordAck(String commandId, boolean success, String expectedDeviceId,
+                             String ackSessionId) {
         // commandId 是设备可控串，会被原样拼进 Redis key；未知 commandId 的 ACK 也会 HSET+EXPIRE
         // （见 ACK_STATE_SCRIPT 的 `if not status` 分支）⇒ 不合白名单的 ACK 一律不落 Redis。
         if (!SafeKeyParts.isSafe(commandId)) {
@@ -418,7 +462,7 @@ public class DeviceCommandTracker {
         }
         if (redis != null) {
             try {
-                return recordAckRedis(commandId, success, expectedDeviceId);
+                return recordAckRedis(commandId, success, expectedDeviceId, ackSessionId);
             } catch (Exception e) {
                 if (!localFallbackAllowed) {
                     throw new IllegalStateException("redis command ack unavailable", e);
@@ -426,10 +470,11 @@ public class DeviceCommandTracker {
                 log.warn("redis command ack failed, fallback local: {}", e.toString());
             }
         }
-        return recordAckLocal(commandId, success, expectedDeviceId);
+        return recordAckLocal(commandId, success, expectedDeviceId, ackSessionId);
     }
 
-    private boolean recordAckLocal(String commandId, boolean success, String expectedDeviceId) {
+    private boolean recordAckLocal(String commandId, boolean success, String expectedDeviceId,
+                                   String ackSessionId) {
         PendingCommand command = pending.remove(commandId);
         if (command != null) {
             if (deviceMismatch(command.deviceId(), expectedDeviceId)) {
@@ -447,7 +492,7 @@ public class DeviceCommandTracker {
                     commandId, existing.deviceId(), expectedDeviceId);
             return false;
         }
-        return handleMissingPendingAck(commandId, success);
+        return handleMissingPendingAck(commandId, success, ackSessionId);
     }
 
     /** H55：expectedDeviceId 无法解析（null/blank/unknown）时不做校验；两者都非空才比对。 */
@@ -459,10 +504,10 @@ public class DeviceCommandTracker {
                 && !registeredDeviceId.equals(expectedDeviceId);
     }
 
-    private boolean handleMissingPendingAck(String commandId, boolean success) {
+    private boolean handleMissingPendingAck(String commandId, boolean success, String ackSessionId) {
         CommandStatus existing = recent.get(commandId);
         if (existing != null && isTerminal(existing.status())) {
-            recordRepeatedAck(commandId, existing, success);
+            recordRepeatedAck(commandId, existing, success, ackSessionId);
             return true;
         }
         // 批次B：未知 commandId 只计数告警，不落 recent（与 Redis 路径不建 hash 对齐，防洪泛放大）
@@ -471,23 +516,24 @@ public class DeviceCommandTracker {
         return false;
     }
 
-    private void recordRepeatedAck(String commandId, CommandStatus existing, boolean success) {
-        String status = resolveRepeatedAckStatus(existing.status(), success);
-        recent.put(commandId, new CommandStatus(commandId, existing.deviceId(), existing.sessionId(),
-                status, success, existing.publishedAtMs(), Instant.now().toEpochMilli()));
-        trimRecent();
+    private void recordRepeatedAck(String commandId, CommandStatus existing, boolean success,
+                                   String ackSessionId) {
         log.info("received repeated ACK commandId={} previousStatus={} success={}",
                 commandId, existing.status(), success);
+        // U-D7 终态吸收：仅 TIMEOUT 可被迟到 ACK 推进为 LATE_*（迟到信号本身有处置
+        // 语义）；ACKED/FAILED/LATE_* 等终态原样保留，不被重复 ACK 覆写结论。
+        if (!TIMEOUT.equals(existing.status())) {
+            return;
+        }
+        String status = success ? LATE_ACK : LATE_FAILED_ACK;
+        CommandStatus updated = new CommandStatus(commandId, existing.deviceId(),
+                existing.sessionId(), status, success, existing.publishedAtMs(),
+                Instant.now().toEpochMilli());
+        recent.put(commandId, updated);
+        trimRecent();
         if (LATE_ACK.equals(status)) {
-            notifyLateAckAsync(commandId, existing);
+            notifyLateAckAsync(commandId, updated, ackSessionId);
         }
-    }
-
-    private static String resolveRepeatedAckStatus(String previousStatus, boolean success) {
-        if (TIMEOUT.equals(previousStatus)) {
-            return success ? LATE_ACK : LATE_FAILED_ACK;
-        }
-        return DUPLICATE_ACK;
     }
 
     private void recordPendingAck(String commandId, PendingCommand command, boolean success) {
@@ -583,17 +629,53 @@ public class DeviceCommandTracker {
         notifyOpenDoorFailedAsync(sessionId, OPEN_DOOR_ACK_TIMEOUT_REASON);
     }
 
+    /** U-D5：通知重试次数（命令已摘除 pending，无重试则 trade 抖动即丢通知）。 */
+    private static final int NOTIFY_MAX_ATTEMPTS = 4;
+
     private void notifyOpenDoorFailedAsync(String sessionId, String reason) {
         if (tradeServiceClient == null || sessionId == null || sessionId.isBlank()) {
             return;
         }
         notifier.execute(() -> {
+            // U-D5：显式 ACK 失败/超时通知退避重试；耗尽回落运营告警，信号不静默丢。
+            Exception last = null;
+            for (int attempt = 1; attempt <= NOTIFY_MAX_ATTEMPTS; attempt++) {
+                try {
+                    tradeServiceClient.openDoorFailed(sessionId, reason);
+                    return;
+                } catch (Exception e) {
+                    last = e;
+                    log.warn("notify open-door failed attempt={}/{} session={} reason={}: {}",
+                            attempt, NOTIFY_MAX_ATTEMPTS, sessionId, reason, e.toString());
+                    if (!sleepBeforeRetry(attempt)) {
+                        break;
+                    }
+                }
+            }
+            log.error("notify open-door failed exhausted session={} reason={}", sessionId, reason, last);
             try {
-                tradeServiceClient.openDoorFailed(sessionId, reason);
-            } catch (Exception e) {
-                log.warn("notify open-door failed session={} reason={}: {}", sessionId, reason, e.toString());
+                tradeServiceClient.notifyOpsAlert("DEVICE_OPEN_DOOR_FAILED_NOTIFY_EXHAUSTED",
+                        "开门失败通知 trade 重试耗尽需人工对账 sessionId=" + sessionId
+                                + " reason=" + reason, "");
+            } catch (Exception alertError) {
+                log.warn("notify open-door-failed alert failed session={}: {}",
+                        sessionId, alertError.toString());
             }
         });
+    }
+
+    /** 退避 200/400/800ms；被中断返回 false 停止重试。 */
+    private static boolean sleepBeforeRetry(int attempt) {
+        if (attempt >= NOTIFY_MAX_ATTEMPTS) {
+            return false;
+        }
+        try {
+            Thread.sleep(200L << (attempt - 1));
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     /**
@@ -601,18 +683,39 @@ public class DeviceCommandTracker {
      * 设备却迟到回成功——门可能已物理打开。转 trade 争议单人工处置（不自动复活/补扣）；
      * 转争议调用失败时回落运营告警，信号不丢。
      */
-    private void notifyLateAckAsync(String commandId, CommandStatus existing) {
+    private void notifyLateAckAsync(String commandId, CommandStatus existing, String ackSessionId) {
+        // U-D4：仅登记 session 非空、且 ACK 自带 sessionId（若有）与登记一致才通知。
+        // 无 session 命令（调温/运维）迟到 ACK 此前以 null session 调 trade 转争议，
+        // 必然失败再回落运营告警 = 虚假告警；session 不符同理不通知。
+        if (existing.sessionId() == null || existing.sessionId().isBlank()
+                || (ackSessionId != null && !ackSessionId.isBlank()
+                        && !ackSessionId.equals(existing.sessionId()))) {
+            log.info("late ACK without matching session, no dispute notify commandId={} device={} session={} ackSession={}",
+                    commandId, existing.deviceId(), existing.sessionId(), ackSessionId);
+            return;
+        }
         log.warn("late ACK success after timeout commandId={} device={} session={} — needs manual reconciliation",
                 commandId, existing.deviceId(), existing.sessionId());
         if (tradeServiceClient == null) {
             return;
         }
         notifier.execute(() -> {
-            try {
-                tradeServiceClient.lateAck(existing.sessionId(), commandId, existing.deviceId());
-            } catch (Exception e) {
+            Exception last = null;
+            for (int attempt = 1; attempt <= NOTIFY_MAX_ATTEMPTS; attempt++) {
+                try {
+                    tradeServiceClient.lateAck(existing.sessionId(), commandId, existing.deviceId());
+                    return;
+                } catch (Exception e) {
+                    last = e;
+                    if (!sleepBeforeRetry(attempt)) {
+                        break;
+                    }
+                }
+            }
+            {
+                Exception e = last;
                 log.warn("notify late-ack dispute failed commandId={}: {}, fallback ops alert",
-                        commandId, e.toString());
+                        commandId, String.valueOf(e));
                 try {
                     tradeServiceClient.notifyOpsAlert("DEVICE_LATE_ACK",
                             "开门指令超时判死后收到迟到成功ACK，转争议失败需人工对账 commandId=" + commandId
@@ -678,7 +781,8 @@ public class DeviceCommandTracker {
                 || LATE_FAILED_ACK.equals(status);
     }
 
-    private boolean recordAckRedis(String commandId, boolean success, String expectedDeviceId) {
+    private boolean recordAckRedis(String commandId, boolean success, String expectedDeviceId,
+                                   String ackSessionId) {
         long now = Instant.now().toEpochMilli();
         String nextStatus = redis.execute(ACK_STATE_SCRIPT,
                 List.of(KEY_PREFIX + commandId, PENDING_ZSET),
@@ -712,7 +816,7 @@ public class DeviceCommandTracker {
             notifyOpenDoorFailedAsync(current.sessionId(), OPEN_DOOR_ACK_FAILED_REASON);
         }
         if (LATE_ACK.equals(nextStatus)) {
-            notifyLateAckAsync(commandId, current);
+            notifyLateAckAsync(commandId, current, ackSessionId);
         }
         if (isTerminal(nextStatus) && !ACKED.equals(nextStatus)
                 && !CabinetConstants.ORDER_STATUS_FAILED.equals(nextStatus)) {

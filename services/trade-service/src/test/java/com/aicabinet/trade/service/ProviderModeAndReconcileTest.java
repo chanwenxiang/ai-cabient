@@ -121,7 +121,9 @@ class ProviderModeAndReconcileTest {
         // V630：退款返还必须带 refundEventId 幂等键，否则 fail-closed 不累加
         var after = svc.markRefundReturn("ORD-1", "REFUND-EVT-1", 5000).orElseThrow();
         assertEquals(500, after.getRefundReturnCents());
-        assertEquals("RETURN_PENDING", after.getStatus());
+        // 分账尚未提交（PENDING）时先累加回退额并保留原状态，提交成功后链式触发回退；
+        // 直接置 RETURN_PENDING 会让 submitIfPossible 的 CAS（PENDING/FAILED）永不命中。
+        assertEquals("PENDING", after.getStatus());
         var capped = svc.markRefundReturn("ORD-1", "REFUND-EVT-2", 100000).orElseThrow();
         assertEquals(1000, capped.getRefundReturnCents());
     }

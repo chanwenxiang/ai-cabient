@@ -752,6 +752,13 @@ function startInlinePrice(row: SkuCatalog) {
 /** 行内调价：只改 priceCents（整数分），其余字段原样回写（toUpsertBody），状态不变。 */
 async function commitInlinePrice(row: SkuCatalog, event: FocusEvent) {
   const raw = String((event.target as HTMLInputElement)?.value ?? '').trim();
+  // U-F1：另一行保存中时先判 saving 再删草稿——此前先删草稿再 return，
+  // 本行调价被静默丢弃且无任何提示。保留草稿并明示，保存完成后重新失焦/回车即提交。
+  if (inlinePriceSavingId.value && inlinePriceSavingId.value !== row.skuId) {
+    if (raw) inlinePriceDraft.value[row.skuId] = raw;
+    ElMessage.warning('上一行售价保存中，本行调价已保留草稿，请稍后再次失焦或回车保存');
+    return;
+  }
   delete inlinePriceDraft.value[row.skuId];
   if (!raw || inlinePriceSavingId.value) return;
   const priceCents = yuanToCents(raw);

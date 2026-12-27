@@ -20,8 +20,10 @@
           7. MIN_LF_MANAGED 抬到 999999              → 「失去判别力」（锚点守卫）
   反向    8. 受管文件加一行注释（保持 LF）            → **必须仍绿**（不绑「文件没被动过」）
           9. **非受管**路径（.java）改 CRLF          → **必须仍绿**（不许越界管辖）
-  —— 注意第 9 例不是凑数：本机 `core.autocrlf=true`，`services/**` 的 .java 在磁盘上
-  **本来就是 CRLF**，若门禁按「磁盘是 CRLF 就红」判，会在几百个正常文件上恒红。
+  —— 注意第 9 例不是凑数：2026-12-24 起 `.gitattributes` 头部 `* text=auto eol=lf`
+  把全仓文本都纳入受管，仓内已无 attr 为空的 .java；用例通过 `.git/info/attributes`
+  （优先级高于 `.gitattributes`）给一条 .java 打 `-eol` 摘除受管后注入 CRLF，证明
+  门禁按生效属性判、不越界管辖未声明 `eol=lf` 的路径。
         11. 新建**未跟踪**文件即 CRLF                  → **必须红**（`??` 不是 ` M`，最容易漏）
  10. 全部还原后                                      → 必须回绿（防「永久红」被当有效）
 
@@ -53,7 +55,7 @@ MANAGED_A = ROOT / "clients" / "consumer-mp" / "README.md"
 MANAGED_B = ROOT / "packages" / "shared-dict" / "tsconfig.json"
 MANAGED_C = ROOT / "clients" / "admin-vue" / "src" / "config" / "feature-flags.ts"
 
-# 非受管路径：attr 为空，磁盘本来就是 CRLF（autocrlf=true 的常态）
+# 非受管路径：靠 .git/info/attributes 临时 `-eol` 摘除受管后 attr 为空（见第 9 例）
 UNMANAGED = (
     ROOT
     / "services"
@@ -121,15 +123,47 @@ def inject_crlf_on_disk(*paths: Path):
         for p, data in saved.items():
             p.write_bytes(data)
 
+    # 先全量校验再写：多文件注入时若第二个文件断言失败、第一个已写坏且 restore
+    # 闭包还没返回，工作树会被污染（2026-12-26 接线审查）。
     for p, data in saved.items():
         assert b"\r\n" not in data, f"{p} 本来就是 CRLF，本例前提不成立"
+    for p, data in saved.items():
         p.write_bytes(data.replace(b"\n", b"\r\n"))
     return restore
 
 
+def inject_unmanaged_java_crlf():
+    """非受管 .java 改 CRLF：用 `.git/info/attributes`（优先级高于 `.gitattributes`）
+    给该路径打 `-eol` 摘除受管，再注入 CRLF（门禁按生效属性判，必须仍绿）。"""
+    info = ROOT / ".git" / "info" / "attributes"
+    existed = info.exists()
+    saved_attr = info.read_bytes() if existed else None
+    saved_java = UNMANAGED.read_bytes()
+    assert b"\r\n" not in saved_java, f"{UNMANAGED} 本来就是 CRLF，本例前提不成立"
+    rel = UNMANAGED.relative_to(ROOT).as_posix()
+
+    info.parent.mkdir(parents=True, exist_ok=True)
+    prefix = saved_attr or b""
+    if prefix and not prefix.endswith(b"\n"):
+        prefix += b"\n"
+    info.write_bytes(prefix + f"{rel} -eol\n".encode())
+    UNMANAGED.write_bytes(saved_java.replace(b"\n", b"\r\n"))
+
+    def restore() -> None:
+        if existed:
+            info.write_bytes(saved_attr)
+        else:
+            info.write_bytes(b"")
+        UNMANAGED.write_bytes(saved_java)
+
+    return restore
+
+
 def inject_crlf_in_index(path: Path):
-    orig = git("ls-files", "-s", "--", str(path.relative_to(ROOT))).split()[1]
+    # git pathspec 恒用正斜杠：Windows 下 relative_to 给反斜杠，ls-files 会匹配不到
+    # （接线后本夹具要在 Windows preflight 真跑，不能只在 Linux CI 成立）
     rel = str(path.relative_to(ROOT)).replace("\\", "/")
+    orig = git("ls-files", "-s", "--", rel).split()[1]
     crlf_blob = subprocess.run(
         ["git", "hash-object", "-w", "--stdin", "--no-filters"],
         cwd=str(ROOT),
@@ -150,8 +184,11 @@ def inject_gitattributes_without_eol():
     def restore() -> None:
         GITATTRIBUTES.write_bytes(saved)
 
-    assert b"text=auto eol=lf" in saved
-    GITATTRIBUTES.write_bytes(saved.replace(b"text=auto eol=lf", b"text=auto"))
+    # 去掉全部 eol=lf 规则（含 *.sh / 迁移 / .github 的 text eol=lf 行）：只删
+    # `text=auto eol=lf` 时迁移目录仍留 647 个 eol=lf 文件（> MIN_LF_MANAGED 100），
+    # 门禁照常绿 → 「失去判别力」分支永远测不到（2026-12-27 CI 实测）。
+    assert b"eol=lf" in saved
+    GITATTRIBUTES.write_bytes(saved.replace(b" eol=lf", b""))
     return restore
 
 
@@ -268,10 +305,10 @@ CASES = [
         lambda: inject_extra_lf_line(MANAGED_A),
     ),
     Case(
-        "9 非受管 .java 改 CRLF（不许越界管辖）",
+        "9 非受管 .java 改 CRLF（info/attributes -eol，不许越界管辖）",
         False,
         "",
-        lambda: inject_crlf_on_disk(UNMANAGED),
+        inject_unmanaged_java_crlf,
     ),
     Case(
         "11 新建未跟踪文件即 CRLF（git status 只显示 ??）",

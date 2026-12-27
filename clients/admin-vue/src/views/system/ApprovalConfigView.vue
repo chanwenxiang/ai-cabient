@@ -544,8 +544,21 @@ function openMetaEdit(row: ApprovalDef) {
 
 function openFlowFromMeta() {
   if (!editingRow.value) return;
+  if (!metaForm.defName.trim()) {
+    ElMessage.warning('请填写名称');
+    return;
+  }
   metaDlg.value = false;
-  openFlowEdit(editingRow.value);
+  // M-11：把元数据弹窗里未保存的修改并入流程图表单——旧写法用打开弹窗时的
+  // editingRow 旧快照初始化，改过的名称/启用/禁自审/备注被静默丢弃，
+  // 保存流程图时还会把旧 noSelfApproval 写回后端。节点仍取 editingRow 的。
+  openFlowEdit({
+    ...editingRow.value,
+    defName: metaForm.defName,
+    enabled: metaForm.enabled,
+    noSelfApproval: metaForm.noSelfApproval,
+    remark: metaForm.remark
+  });
 }
 
 /** 命中预览：保存前摊开这条定义实际命中的业务与禁自审口径，防改错流/误关禁自审。 */

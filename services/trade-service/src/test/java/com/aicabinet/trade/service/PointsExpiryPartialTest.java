@@ -158,9 +158,9 @@ class PointsExpiryPartialTest {
         assertNotNull(second.getRemindedAt(), "另一成员必须照常标记已提醒");
     }
 
-    /** scan 层：单条通知失败后任务仍正常收尾（不是整批回滚后的假 SUCCESS）。 */
+    /** scan 层：单条通知失败不整批回滚，其余照常；任务结果记 FAILED（R19-B 部分失败诚实化）。 */
     @Test
-    void scan_singleNotificationFailure_finishesWithoutWholeBatchRollback() {
+    void scan_singleNotificationFailure_othersProcessedAndFinishesFailed() {
         org.springframework.test.util.ReflectionTestUtils.setField(scheduler, "self", scheduler);
         when(taskService.tryBegin(org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
@@ -185,12 +185,32 @@ class PointsExpiryPartialTest {
         assertNotNull(second.getRemindedAt(), "另一成员必须照常标记已提醒");
         org.mockito.Mockito.verify(taskService).finish(
                 org.mockito.ArgumentMatchers.eq("points-expiry"),
-                org.mockito.ArgumentMatchers.eq("SUCCESS"),
+                org.mockito.ArgumentMatchers.eq("FAILED"),
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyLong());
     }
 
-    /** scan/remind 不得再带事务（否则单条失败即整批 rollback-only）；expire 必须保留（行锁）。 */
+    /** R19-B：单会员毒丸只失败自己，其余会员照常过期，失败计数冒泡。 */
+    @Test
+    void expire_poisonMemberDoesNotBlockOthers() {
+        Instant past = Instant.now().minus(1, ChronoUnit.DAYS);
+        MemberPointsLot bad = lot(1L, 1L, 100, 100, past);
+        MemberPointsLot good = lot(2L, 2L, 50, 50, past);
+        Member goodMember = member(2L, 10002L, 50);
+        when(lotRepository.findDueLots(any(), anyInt())).thenReturn(List.of(bad, good));
+        when(memberRepository.findByIdForUpdate(1L))
+                .thenThrow(new IllegalStateException("毒丸会员"));
+        when(memberRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(goodMember));
+        when(lotRepository.findRemainingByMemberId(2L)).thenReturn(List.of(good));
+
+        int[] outcome = scheduler.expireWithOutcome();
+
+        assertEquals(1, outcome[0], "好会员必须照常过期");
+        assertEquals(1, outcome[1], "毒丸会员计入失败");
+        assertEquals(0, goodMember.getAvailablePoints());
+    }
+
+    /** scan/remind/expire 整批不得带事务（单条失败即整批回滚）；单会员 expireOneMember 必须带（行锁）。 */
     @Test
     void scanAndRemind_mustNotCarryTransactionalAnnotation() throws Exception {
         assertNull(PointsExpiryScheduler.class.getMethod("scan")
@@ -199,8 +219,11 @@ class PointsExpiryPartialTest {
         assertNull(PointsExpiryScheduler.class.getMethod("remind", int.class)
                         .getAnnotation(org.springframework.transaction.annotation.Transactional.class),
                 "remind 又带上了 @Transactional —— 单条通知失败会把整批标 rollback-only");
-        assertNotNull(PointsExpiryScheduler.class.getMethod("expire")
+        assertNull(PointsExpiryScheduler.class.getMethod("expire")
                         .getAnnotation(org.springframework.transaction.annotation.Transactional.class),
-                "expire 必须保留事务：findByIdForUpdate 行锁不能丢");
+                "expire 整批带事务 —— 单会员毒丸整批回滚、全员积分永不过期（R19-B）");
+        assertNotNull(PointsExpiryScheduler.class.getMethod("expireOneMember", Long.class, Instant.class)
+                        .getAnnotation(org.springframework.transaction.annotation.Transactional.class),
+                "expireOneMember 必须保留事务：findByIdForUpdate 行锁不能丢");
     }
 }

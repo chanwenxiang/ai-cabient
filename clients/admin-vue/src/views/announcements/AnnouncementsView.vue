@@ -578,9 +578,20 @@ function onPreview(row: OpenApiAnnouncement) {
   previewVisible.value = true;
 }
 
+/** announceId 缺失时不得拼假 ID 0 打后端（/announcements/0/...），直接提示刷新。 */
+function requireAnnounceId(row: OpenApiAnnouncement): number | null {
+  if (row.announceId == null) {
+    ElMessage.warning('公告编号缺失，请刷新列表后重试');
+    return null;
+  }
+  return row.announceId;
+}
+
 async function onPublish(row: OpenApiAnnouncement) {
+  const announceId = requireAnnounceId(row);
+  if (announceId == null) return;
   try {
-    await post(AdminEndpoints.announcementPublish(row.announceId ?? 0));
+    await post(AdminEndpoints.announcementPublish(announceId));
     ElMessage.success('发布成功');
     void crud.load();
   } catch (e: unknown) {
@@ -589,13 +600,15 @@ async function onPublish(row: OpenApiAnnouncement) {
 }
 
 async function onDelete(row: OpenApiAnnouncement) {
+  const announceId = requireAnnounceId(row);
+  if (announceId == null) return;
   try {
     await ElMessageBox.confirm(
       `确认删除公告「${row.title}」？删除为软删（状态置已删除），之后可恢复为草稿。`,
       '删除公告',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     );
-    await post(AdminEndpoints.announcementDelete(row.announceId ?? 0));
+    await post(AdminEndpoints.announcementDelete(announceId));
     ElMessage.success('已删除，可在已删除状态下恢复');
     await crud.load();
   } catch (e: unknown) {
@@ -605,12 +618,14 @@ async function onDelete(row: OpenApiAnnouncement) {
 }
 
 async function onRestore(row: OpenApiAnnouncement) {
+  const announceId = requireAnnounceId(row);
+  if (announceId == null) return;
   try {
     await ElMessageBox.confirm(
       `确认将公告「${row.title}」恢复为草稿？恢复后可编辑，再手动发布。`,
       '恢复公告'
     );
-    await post(AdminEndpoints.announcementRestore(row.announceId ?? 0));
+    await post(AdminEndpoints.announcementRestore(announceId));
     ElMessage.success('已恢复为草稿');
     await crud.load();
   } catch (e: unknown) {
@@ -620,9 +635,11 @@ async function onRestore(row: OpenApiAnnouncement) {
 }
 
 async function onArchive(row: OpenApiAnnouncement) {
+  const announceId = requireAnnounceId(row);
+  if (announceId == null) return;
   try {
     await ElMessageBox.confirm(`确认归档公告「${row.title}」？`, '归档公告');
-    await post(AdminEndpoints.announcementArchive(row.announceId ?? 0));
+    await post(AdminEndpoints.announcementArchive(announceId));
     ElMessage.success('归档成功');
     await crud.load();
   } catch (e: unknown) {

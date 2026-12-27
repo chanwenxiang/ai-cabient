@@ -83,36 +83,48 @@ public class ApprovalTimeoutScheduler {
             return;
         }
         boolean failed = false;
+        boolean finished = false;
         String summary = "本次无审批超时";
         try {
             int[] result = scanOnce(Instant.now());
             summary = "审批超时提醒 " + result[0] + " 个节点，自动关闭已处理卡 " + result[1]
                     + " 张，失效指派补发 " + lastRepairedCount + " 条，48h升级通知超管 "
-                    + lastEscalatedCount + " 条";
+                    + lastEscalatedCount + " 条"
+                    + (result[2] > 0 ? "，失败 " + result[2] + " 项" : "");
+            // R19-B：逐项失败隔离执行但冒泡记 FAILED。
+            failed = result[2] > 0;
             if (result[0] > 0) {
                 log.warn("approval timeout scan: {}", summary);
             }
         } catch (Exception e) {
             failed = true;
+            finished = true;
             taskService.finish(TASK_KEY, "FAILED", e.getMessage(), start);
             log.error("approval timeout scan failed", e);
         } finally {
-            if (!failed) {
-                taskService.finish(TASK_KEY, "SUCCESS", summary, start);
+            if (!finished) {
+                taskService.finish(TASK_KEY, failed ? "FAILED" : "SUCCESS", summary, start);
             }
         }
     }
 
     /**
-     * 单轮扫描（可测入口）：返回 [超时节点数, 自动关闭卡数]。
+     * 单轮扫描（可测入口）：返回 [超时节点数, 自动关闭卡数, 失败数]。
      * 幂等：同一节点重复扫描只命中同一张卡（同级不刷屏、升级就地更新）。
      */
     int[] scanOnce(Instant now) {
         lastRepairedCount = 0;
         lastEscalatedCount = 0;
+        int failures = 0;
         if (approvalWorkflowService != null) {
             // 先补发失效指派：新处理人拿到待办后，超时卡处理人名单才准确。
-            lastRepairedCount = approvalWorkflowService.repairInvalidPendingAssignees();
+            // R19-B：子步骤隔离——补发抛错此前阻断超时卡/关卡/升级全部后续。
+            try {
+                lastRepairedCount = approvalWorkflowService.repairInvalidPendingAssignees();
+            } catch (Exception e) {
+                failures++;
+                log.error("approval assignee repair failed", e);
+            }
         }
         Instant cutoff = now.minus(Duration.ofHours(SLA_HOURS));
         List<ApprovalTask> overdue = taskRepository.findPendingCreatedBefore(cutoff, SCAN_BATCH);
@@ -124,6 +136,8 @@ public class ApprovalTimeoutScheduler {
         }
         int reported = 0;
         for (Map.Entry<String, List<ApprovalTask>> entry : byNode.entrySet()) {
+            // R19-B：逐节点隔离，一张毒丸卡不得堵住其余节点/关卡/升级。
+            try {
             List<ApprovalTask> tasks = entry.getValue();
             ApprovalTask first = tasks.get(0);
             long waitedHours = Math.max(SLA_HOURS,
@@ -150,18 +164,37 @@ public class ApprovalTimeoutScheduler {
                     "审批超时 " + waitedHours + " 小时待处理",
                     detail);
             reported++;
+            } catch (Exception e) {
+                failures++;
+                log.error("approval timeout report failed node={}", entry.getKey(), e);
+            }
         }
-        int resolved = resolveHandledCards();
+        int[] resolvedOutcome;
+        try {
+            resolvedOutcome = resolveHandledCards();
+        } catch (Exception e) {
+            failures++;
+            log.error("approval timeout resolve handled cards failed", e);
+            resolvedOutcome = new int[]{0, 0};
+        }
+        failures += resolvedOutcome[1];
         if (approvalWorkflowService != null) {
-            lastEscalatedCount = approvalWorkflowService.escalateOverdueToSuperAdmins(now);
+            try {
+                lastEscalatedCount = approvalWorkflowService.escalateOverdueToSuperAdmins(now);
+            } catch (Exception e) {
+                failures++;
+                log.error("approval overdue escalation failed", e);
+            }
         }
-        return new int[]{reported, resolved};
+        return new int[]{reported, resolvedOutcome[0], failures};
     }
 
-    /** 关闭节点已处理完（无 PENDING 任务）的超时卡，避免运营台滞留假待办。 */
-    private int resolveHandledCards() {
+    /** 关闭节点已处理完（无 PENDING 任务）的超时卡。@return [关闭数, 失败数] */
+    private int[] resolveHandledCards() {
         int resolved = 0;
+        int failures = 0;
         for (OpsException card : exceptionRepository.findOpenByExceptionType(EXCEPTION_TYPE, SCAN_BATCH)) {
+            try {
             String dedupKey = card.getDedupKey();
             if (dedupKey == null || !dedupKey.startsWith(EXCEPTION_TYPE + ":")) {
                 continue;
@@ -186,8 +219,12 @@ public class ApprovalTimeoutScheduler {
                         "审批节点已处理，超时提醒自动关闭");
                 resolved++;
             }
+            } catch (Exception e) {
+                failures++;
+                log.error("approval timeout card resolve failed cardId={}", card.getExceptionId(), e);
+            }
         }
-        return resolved;
+        return new int[]{resolved, failures};
     }
 
     /** 升级阶梯：24–48h MEDIUM、48–72h HIGH、≥72h CRITICAL。 */

@@ -155,9 +155,15 @@
                   :title="row.deviceId"
                   @click="goDevice(row.deviceId)"
                 >
-                  {{ row.deviceId }}
+                  {{ enrichedNameDisplay(row.deviceName, null, row.deviceId).primary }}
                 </button>
-                <span v-else class="muted">无</span>
+                <div
+                  v-if="enrichedNameDisplay(row.deviceName, null, row.deviceId).secondary"
+                  class="muted"
+                >
+                  {{ enrichedNameDisplay(row.deviceName, null, row.deviceId).secondary }}
+                </div>
+                <span v-if="!row.deviceId" class="muted">无</span>
               </template>
             </el-table-column>
             <el-table-column label="会话" min-width="130" class-name="col-text">
@@ -194,12 +200,17 @@
             </el-table-column>
             <el-table-column
               label="用户"
-              width="88"
+              min-width="130"
               class-name="col-text"
               label-class-name="col-text"
             >
               <template #default="{ row }">
-                <span v-if="row.userId">{{ row.userId }}</span>
+                <template v-if="row.userId">
+                  <div>{{ enrichedUserDisplay(row).primary }}</div>
+                  <div v-if="enrichedUserDisplay(row).secondary" class="muted">
+                    {{ enrichedUserDisplay(row).secondary }}
+                  </div>
+                </template>
                 <span v-else class="muted" :title="emptyRefHint(row)">{{
                   emptyRefLabel(row)
                 }}</span>
@@ -254,11 +265,25 @@
             </el-table-column>
             <el-table-column
               label="负责人"
-              width="88"
+              min-width="110"
               class-name="col-text"
               label-class-name="col-text"
             >
-              <template #default="{ row }">{{ row.assigneeUserId || '未领取' }}</template>
+              <template #default="{ row }">
+                <div>
+                  {{ enrichedActorDisplay(row.assigneeName, row.assigneeUserId, '未领取').primary }}
+                </div>
+                <div
+                  v-if="
+                    enrichedActorDisplay(row.assigneeName, row.assigneeUserId, '未领取').secondary
+                  "
+                  class="muted"
+                >
+                  {{
+                    enrichedActorDisplay(row.assigneeName, row.assigneeUserId, '未领取').secondary
+                  }}
+                </div>
+              </template>
             </el-table-column>
             <el-table-column
               label="创建时间"
@@ -430,9 +455,33 @@
                       class="link-cell"
                       @click="goDevice(detail.exception.deviceId)"
                     >
-                      {{ detail.exception.deviceId }}
+                      {{
+                        enrichedNameDisplay(
+                          detail.exception.deviceName,
+                          null,
+                          detail.exception.deviceId
+                        ).primary
+                      }}
                     </button>
                     <span v-else class="muted">暂无</span>
+                  </el-descriptions-item>
+                  <el-descriptions-item label="关联用户">
+                    <template v-if="detail.exception.userId">
+                      {{ enrichedUserDisplay(detail.exception).primary }}
+                      <span v-if="enrichedUserDisplay(detail.exception).secondary" class="muted">
+                        （{{ enrichedUserDisplay(detail.exception).secondary }}）
+                      </span>
+                    </template>
+                    <span v-else class="muted">暂无</span>
+                  </el-descriptions-item>
+                  <el-descriptions-item label="负责人">
+                    {{
+                      enrichedActorDisplay(
+                        detail.exception.assigneeName,
+                        detail.exception.assigneeUserId,
+                        '未领取'
+                      ).primary
+                    }}
                   </el-descriptions-item>
                   <el-descriptions-item label="关联会话">
                     <button
@@ -652,6 +701,11 @@
 
 <script setup lang="ts">
 import { yuanTextZero } from '@/utils/display';
+import {
+  enrichedActorDisplay,
+  enrichedNameDisplay,
+  enrichedUserDisplay
+} from '@/utils/display-enrichment';
 import { computed, onActivated, onDeactivated, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -718,6 +772,11 @@ interface OpsException {
   orderId?: string;
   userId?: number;
   assigneeUserId?: number;
+  /** 后端 ExceptionEnriched 展示字段（列表下发；详情接口未回填时回落 id） */
+  userName?: string;
+  userPhone?: string;
+  assigneeName?: string;
+  deviceName?: string;
   archived?: boolean;
   archivedAt?: string;
   createdAt?: string;
@@ -900,14 +959,14 @@ const csvOptions: CrudCsvOptions = {
       dictLabel('exception_severity', row.severity),
       dictLabel('exception_type', row.exceptionType),
       row.title,
-      row.deviceId,
+      enrichedNameDisplay(row.deviceName, null, row.deviceId).primary,
       row.sessionId,
       row.orderId,
-      row.userId,
+      row.userId ? enrichedUserDisplay(row).primary : '',
       dictLabel('exception_status', row.status),
       formatDateTime(row.slaDueAt),
       row.slaOverdue ? '是' : '否',
-      row.assigneeUserId || '未领取',
+      enrichedActorDisplay(row.assigneeName, row.assigneeUserId, '未领取').primary,
       formatDateTime(row.createdAt)
     ])
 };

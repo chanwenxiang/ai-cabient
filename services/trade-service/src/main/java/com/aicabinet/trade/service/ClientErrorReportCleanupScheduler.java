@@ -27,7 +27,8 @@ public class ClientErrorReportCleanupScheduler {
         this.taskService = taskService;
     }
 
-    @Scheduled(cron = "${aicabinet.client-error.cleanup-cron:0 30 4 * * *}", zone = "Asia/Shanghai")
+    @Scheduled(cron = "${aicabinet.client-error.cleanup-cron:0 30 4 * * *}",
+            zone = "${aicabinet.schedule.zone:Asia/Shanghai}")
     public void cleanup() {
         long start = System.nanoTime();
         if (!taskService.tryBegin(TASK_KEY, 300)) {

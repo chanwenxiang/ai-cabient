@@ -69,12 +69,33 @@ public class PayScoreService {
         this.cabinetOrderLineMapper = cabinetOrderLineMapper;
     }
 
+    /** 自引用代理（setter 可选注入）：签约拆段后 prepare 段须经代理才有事务；手工构造夹具为 null 时直调。 */
+    private PayScoreService self;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSelf(@org.springframework.context.annotation.Lazy PayScoreService self) {
+        this.self = self;
+    }
+
     /** 查单对账（setter 可选注入，手工构造夹具零改动；完结未知时落 UNKNOWN）。 */
     private PayScoreReconcileService payScoreReconcileService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setPayScoreReconcileService(PayScoreReconcileService payScoreReconcileService) {
         this.payScoreReconcileService = payScoreReconcileService;
+    }
+
+    /** 服务商模式子商户号解析（setter 可选注入，手工构造夹具为 null 时按开关关处理）。 */
+    private ProviderProfitSharingService providerProfitSharingService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setProviderProfitSharingService(
+            ProviderProfitSharingService providerProfitSharingService) {
+        this.providerProfitSharingService = providerProfitSharingService;
+    }
+
+    private boolean providerModeEnabled() {
+        return providerProfitSharingService != null && providerProfitSharingService.isEnabled();
     }
 
     public static boolean isActiveAlipayAgreementId(String agreementId) {
@@ -345,10 +366,21 @@ public class PayScoreService {
         if (hasOpenWechatOrderForSession(session.getSessionId())) {
             return;
         }
+        // U-B1：服务商模式下单必须带 sub_mchid（钱进商户子商户号再分账抽平台费）；
+        // 解析不到（设备无商户/进件未 ACTIVE）fail-closed 拒绝开门，绝不回落
+        // 平台号收款形成二清。开关关时 subMchId=null 走原直连口径。
+        String subMchId = null;
+        if (providerModeEnabled()) {
+            subMchId = providerProfitSharingService
+                    .resolveSubMchIdForDevice(session.getDeviceId())
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.PRECONDITION_FAILED,
+                            "商户收款账户未就绪，请改用余额支付或联系商户处理"));
+        }
         try {
             var resp = weChatPayScoreClient.createServiceOrder(session.getSessionId(), openid,
                     "开门购物", riskAmountCents, java.time.Instant.now(),
-                    payScoreProperties.permissionNotifyUrl());
+                    payScoreProperties.permissionNotifyUrl(), subMchId);
             var po = new com.aicabinet.trade.domain.PayScoreOrder();
             po.setOutOrderNo(session.getSessionId());
             po.setUserId(session.getUserId());
@@ -469,13 +501,30 @@ public class PayScoreService {
      *   <li>mock：即时写入真实协议号并 active</li>
      *   <li>已配置 OpenAPI：写入 PENDING:externalNo，返回签约表单，待异步通知激活</li>
      * </ul>
+     * <p>M-12 拆段：签约表单生成（SDK pageExecute 本地签名，仍属渠道面调用）移出
+     * {@code @Transactional} + 行锁/分布式锁。先短事务落 PENDING 标记并提交，
+     * 再事务外生成表单返回；表单生成失败时 PENDING 残留，下次签约生成新 externalNo
+     * 覆盖即可自愈（表单未交付 ⇒ 不会有对应异步通知）。旧形态为门禁豁免登记项。
      */
-    @Transactional
     public AlipaySignResult signAlipayAgreement(Long userId) {
-        return runWithPayScoreUserLock(userId, () -> doSignAlipayAgreement(userId));
+        AlipaySignResult prepared = self != null
+                ? self.prepareSignAlipayAgreement(userId)
+                : prepareSignAlipayAgreement(userId);
+        if (!prepared.pending()) {
+            return prepared;
+        }
+        String form = alipayPayClient.createAgreementSignForm(prepared.contractId());
+        log.info("alipay agreement pending user={} external={}", userId, prepared.contractId());
+        return new AlipaySignResult(false, prepared.contractId(), form, true);
     }
 
-    private AlipaySignResult doSignAlipayAgreement(Long userId) {
+    /** 签约落库段：短事务 + 用户锁 + 行锁；live 只落 PENDING 标记，表单由调用方事务外生成。 */
+    @Transactional
+    public AlipaySignResult prepareSignAlipayAgreement(Long userId) {
+        return runWithPayScoreUserLock(userId, () -> doPrepareSignAlipayAgreement(userId));
+    }
+
+    private AlipaySignResult doPrepareSignAlipayAgreement(Long userId) {
         UserInfo user = userInfoRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new IllegalArgumentException(USER_NOT_FOUND));
         if (isActiveAlipayAgreementId(user.getAlipayAgreementId())) {
@@ -489,9 +538,8 @@ public class PayScoreService {
                     + UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase();
             user.setAlipayAgreementId(ALIPAY_PENDING_PREFIX + externalNo);
             userInfoRepository.save(user);
-            String form = alipayPayClient.createAgreementSignForm(externalNo);
-            log.info("alipay agreement pending user={} external={}", userId, externalNo);
-            return new AlipaySignResult(false, externalNo, form, true);
+            // 表单不在事务内生成（M-12）：pending=true 通知调用方事务外补表单
+            return new AlipaySignResult(false, externalNo, null, true);
         }
         // mock：即时开通
         String agreementId = "ALI-AG-" + userId + "-"
@@ -805,6 +853,13 @@ public class PayScoreService {
 
     private ChargeResult chargeWeChatPayScore(UserInfo user, String orderId, int amountCents, String description) {
         if (weChatPayProperties.isConfigured() && payScoreProperties.enabled() && payScoreProperties.liveChargeEnabled()) {
+            // U-B1：agreement 代扣网关契约无 sub_mchid 字段，服务商模式下经此扣款
+            // 钱进平台号（二清）。网关契约补 sub_mchid 并联调前 fail-closed；
+            // 支付分创单路径已传 sub_mchid，不受此限。
+            if (providerModeEnabled()) {
+                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
+                        "服务商模式下免密代扣未接子商户号，请改用余额支付");
+            }
             String tradeNo = agreementChargeClient.charge(new AgreementChargeClient.ChargeRequest(
                     PayChannels.WECHAT,
                     user.getUserId(),
@@ -829,6 +884,14 @@ public class PayScoreService {
     }
 
     private ChargeResult chargeAlipayAgreement(UserInfo user, String orderId, int amountCents, String description) {
+        // U-B1：服务商进件仅微信子商户号，支付宝免密收款进平台号同样构成二清；
+        // 支付宝服务商/直付通接线拍板前，服务商模式下 live 支付宝代扣 fail-closed
+        // （mock 分支在下方，不受影响）。
+        if (providerModeEnabled() && payScoreProperties.liveChargeEnabled()
+                && (alipayPayClient.isConfigured() || agreementChargeClient.isConfigured())) {
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
+                    "服务商模式下支付宝免密未接商户收款账户，请改用余额支付");
+        }
         if (alipayPayClient.isConfigured() && payScoreProperties.liveChargeEnabled()) {
             try {
                 String tradeNo = alipayPayClient.payWithAgreement(

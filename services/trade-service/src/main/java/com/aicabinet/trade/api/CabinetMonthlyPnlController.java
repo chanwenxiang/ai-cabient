@@ -28,7 +28,13 @@ public class CabinetMonthlyPnlController {
         this.pnlService = pnlService;
     }
 
-    /** 列表：P&amp;L 升序（最差在前），page 为 1-based，size 上限 200。 */
+    /**
+     * 列表：P&amp;L 升序（最差在前），size 上限 200。
+     *
+     * <p>⚠️ 分页基数例外：{@code page} <b>从 1 开始（1-based）</b>，与全仓主流
+     * 0-based 不同；{@code page<=0} 按第 1 页。勿按主流口径传 0 期望第一页
+     * 之外的语义，也勿改语义（存量契约）。例外清单见 PageResult 类注释。
+     */
     @RequiresPermissions("ops:finance:view")
     @GetMapping
     public ApiResponse<PageResult<CabinetMonthlyPnlDto>> list(

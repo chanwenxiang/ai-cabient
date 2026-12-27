@@ -277,3 +277,114 @@ describe('pollRechargePaid / settleUnknownRechargeOutcome · R18-B 弱网', () =
     expect(storage['pending_recharge_order_id']).toBe('R-14');
   });
 });
+
+/**
+ * M-05：轮询只容忍瞬态错误。404/401/403 是终态——旧写法一并吞掉继续轮询，
+ * 脏 pending 永不清、每次进「我的」白等 8×1.5s，且 404 清理分支不可达。
+ */
+describe('pollRechargePaid / settleUnknownRechargeOutcome · M-05 终态错误', () => {
+  let storage: StorageMap;
+  const apiError = (message: string, status: number, code?: string) =>
+    Object.assign(new Error(message), { status, code });
+  beforeEach(() => {
+    vi.resetModules();
+    storage = installUniMock({});
+    H.getRechargeOrder.mockReset();
+    H.showSuccess.mockReset();
+    H.showError.mockReset();
+  });
+
+  it('轮询遇 404 ⇒ 立即原样抛，不再白轮询剩余拍数', async () => {
+    const mod = await importModule();
+    H.getRechargeOrder.mockRejectedValue(apiError('充值订单不存在', 404));
+    await expect(mod.pollRechargePaid('R-404', 8, 1)).rejects.toThrow('充值订单不存在');
+    expect(H.getRechargeOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('轮询遇 401 ⇒ 立即原样抛（登录失效轮询无意义）', async () => {
+    const mod = await importModule();
+    H.getRechargeOrder.mockRejectedValue(apiError('登录已失效', 401, 'UNAUTHORIZED'));
+    await expect(mod.pollRechargePaid('R-401', 8, 1)).rejects.toThrow('登录已失效');
+    expect(H.getRechargeOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('轮询遇 5xx ⇒ 瞬态容忍，下一拍 PAID 正常到账', async () => {
+    const mod = await importModule();
+    H.getRechargeOrder
+      .mockRejectedValueOnce(apiError('服务异常', 502))
+      .mockResolvedValueOnce({ status: 'PAID' });
+    const order = await mod.pollRechargePaid('R-502', 5, 1);
+    expect(order.status).toBe('PAID');
+    expect(H.getRechargeOrder).toHaveBeenCalledTimes(2);
+  });
+
+  it('进页恢复遇 404 ⇒ 清脏 pending 且只查一次（不再白等 12s）', async () => {
+    const mod = await importModule();
+    storage['pending_recharge_order_id'] = 'R-DIRTY';
+    H.getRechargeOrder.mockRejectedValue(apiError('充值订单不存在', 404));
+    await expect(mod.resumePendingRechargeIfAny()).resolves.toBe(false);
+    expect(H.getRechargeOrder).toHaveBeenCalledTimes(1);
+    expect(storage['pending_recharge_order_id']).toBeUndefined();
+  });
+
+  it('进页恢复遇 401 ⇒ 保留 pending（重登后接着确认）且不弹 toast', async () => {
+    const mod = await importModule();
+    storage['pending_recharge_order_id'] = 'R-AUTH';
+    H.getRechargeOrder.mockRejectedValue(apiError('登录已失效', 401, 'UNAUTHORIZED'));
+    await expect(mod.resumePendingRechargeIfAny()).resolves.toBe(false);
+    expect(H.getRechargeOrder).toHaveBeenCalledTimes(1);
+    expect(storage['pending_recharge_order_id']).toBe('R-AUTH');
+    expect(H.showError).not.toHaveBeenCalled();
+  });
+
+  it('结果未知且查单 404 ⇒ 清 pending 原样抛，不伪装「确认中」', async () => {
+    const mod = await importModule();
+    storage['pending_recharge_order_id'] = 'R-GONE';
+    H.getRechargeOrder.mockRejectedValueOnce(apiError('充值订单不存在', 404));
+    await expect(mod.settleUnknownRechargeOutcome('R-GONE')).rejects.toThrow('充值订单不存在');
+    expect(storage['pending_recharge_order_id']).toBeUndefined();
+  });
+});
+
+/**
+ * L-09：微信非取消 fail 分两类——明确未发起（环境/参数）清 pending 抛原始原因，
+ * 可能已扣款（system error/网络/未知）仍走结果未知收口保留 pending。
+ */
+describe('isWxPayDefinitelyNotInitiated · L-09', () => {
+  it('环境不支持与参数/签名驳回 ⇒ 明确未发起', async () => {
+    const mod = await importModule();
+    expect(mod.isWxPayDefinitelyNotInitiated('真实微信支付仅支持微信小程序')).toBe(true);
+    expect(mod.isWxPayDefinitelyNotInitiated('requestPayment:fail invalid total_fee')).toBe(true);
+    expect(mod.isWxPayDefinitelyNotInitiated('requestPayment:fail parameter error')).toBe(true);
+    expect(mod.isWxPayDefinitelyNotInitiated('requestPayment:fail access denied')).toBe(true);
+  });
+
+  it('system error/网络/未知文案 ⇒ 结果未知，不得判未发起', async () => {
+    const mod = await importModule();
+    expect(mod.isWxPayDefinitelyNotInitiated('requestPayment:fail system error')).toBe(false);
+    expect(mod.isWxPayDefinitelyNotInitiated('requestPayment:fail network error')).toBe(false);
+    expect(mod.isWxPayDefinitelyNotInitiated('requestPayment:fail')).toBe(false);
+    expect(mod.isWxPayDefinitelyNotInitiated('微信支付失败')).toBe(false);
+  });
+
+  it('支付宝环境不支持（无 tradePay）⇒ 清 pending 抛原始原因', async () => {
+    const storage = installUniMock({});
+    const mod = await importModule();
+    H.createRechargePrepay.mockReset();
+    H.createRechargePrepay.mockResolvedValueOnce({
+      orderId: 'R-ENV',
+      debugInfo: { mode: 'live' },
+      alipayPay: { tradeNo: 'T-ENV' }
+    });
+    const original = H.tradePay;
+    (H as Record<string, unknown>).tradePay = undefined;
+    try {
+      await expect(mod.runAlipayRecharge(2000, 'key-env')).rejects.toThrow(
+        '当前环境不支持支付宝支付'
+      );
+    } finally {
+      (H as Record<string, unknown>).tradePay = original;
+    }
+    expect(storage['pending_recharge_order_id']).toBeUndefined();
+  });
+});

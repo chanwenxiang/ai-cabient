@@ -360,6 +360,83 @@ class DeviceReportControllerTest {
         verify(trade).deviceDoorState(DEVICE_ID, "close", "close");
     }
 
+    /** U-D1：门 OPEN 转发失败（非 4xx）入持久队列重投，仍回 200。 */
+    @Test
+    void doorOpenForwardFailureEnqueuesRetry() {
+        com.aicabinet.jiangyi.outbox.DeviceEventOutboxClient outbox =
+                Mockito.mock(com.aicabinet.jiangyi.outbox.DeviceEventOutboxClient.class);
+        DeviceReportController withOutbox = new DeviceReportController(trade,
+                new RecognitionNormalizer(trade), commandTracker, new ObjectMapper(), outbox);
+        Mockito.doThrow(new IllegalStateException("trade down"))
+                .when(trade).doorEvent(any());
+
+        Map<String, Object> resp = withOutbox.uploadDoorState(authedRequest(),
+                new DeviceReportController.DoorStateRequest(SESSION_ID, "success"));
+
+        assertEquals(200, resp.get("status"));
+        verify(outbox).enqueueDoorEvent(eq(SESSION_ID), eq(DEVICE_ID),
+                eq(com.aicabinet.common.enums.DoorState.OPEN), Mockito.anyLong());
+    }
+
+    /** U-D2：uploadOrderError 转发失败入队重投，不吞。 */
+    @Test
+    void orderErrorForwardFailureEnqueuesRetry() {
+        com.aicabinet.jiangyi.outbox.DeviceEventOutboxClient outbox =
+                Mockito.mock(com.aicabinet.jiangyi.outbox.DeviceEventOutboxClient.class);
+        DeviceReportController withOutbox = new DeviceReportController(trade,
+                new RecognitionNormalizer(trade), commandTracker, new ObjectMapper(), outbox);
+        Mockito.doThrow(new IllegalStateException("trade down"))
+                .when(trade).recognizeTimeout(anyString(), anyString(), anyString(), any());
+
+        Map<String, Object> resp = withOutbox.uploadOrderError(authedRequest(),
+                new DeviceReportController.OrderErrorRequest(SESSION_ID, "人工复核", null, null, null));
+
+        assertEquals(200, resp.get("status"));
+        verify(outbox).enqueueRecognizeTimeout(SESSION_ID, DEVICE_ID,
+                TradeInternalClient.CAUSE_DEVICE_ERROR_ORDER, "人工复核");
+    }
+
+    /**
+     * MA-498（2026-11-30 真机 P1）：双门占用/维护态报文空 orderNo 时，反查 15 秒内该设备最近
+     * OPEN 会话并 postOpenFailed(pullFailed=true)，成功后 evict；trade 侧只回收未物理开门的
+     * 消费者会话。第 20 轮 U-D9 曾改成「空 orderNo 只审计」导致回归，本用例钉住 MA-498 契约。
+     */
+    @Test
+    void doubleDoorBlankOrderNoFailsRecentOpenSessionWithPullFailed() {
+        when(commandTracker.recentOpen(DEVICE_ID, 15_000L))
+                .thenReturn(Optional.of(new CommandTracker.RecentOpen(SESSION_ID, 1L)));
+
+        Map<String, Object> resp = controller.openDoubleDoorError(authedRequest(),
+                new DeviceReportController.DoubleDoorRequest("", "left"));
+
+        assertEquals(200, resp.get("status"));
+        verify(trade).postOpenFailed(eq(SESSION_ID), anyString(), eq(DEVICE_ID), eq(true));
+        verify(commandTracker).evict(CommandTracker.Kind.OPEN, SESSION_ID, DEVICE_ID);
+    }
+
+    /** U-D8：识别留档/原始入队走异步执行器，不占请求线程同步 RPC。 */
+    @Test
+    void recognitionArchiveSubmittedAsync() {
+        com.aicabinet.jiangyi.outbox.DeviceEventOutboxClient outbox =
+                Mockito.mock(com.aicabinet.jiangyi.outbox.DeviceEventOutboxClient.class);
+        java.util.List<Runnable> queued = new java.util.ArrayList<>();
+        DeviceReportController asyncController = new DeviceReportController(trade,
+                new RecognitionNormalizer(trade), commandTracker, new ObjectMapper(),
+                outbox, null, queued::add);
+        when(trade.edgeResults(any())).thenReturn(new VisionResultIngestResponseDto(
+                true, VisionIngestOutcome.PROCESSED, "ok", SESSION_ID, null, "COMPLETED"));
+
+        asyncController.addRecognitionGoods(authedRequest(),
+                new DeviceReportController.RecognitionRequest(SESSION_ID, null, null, List.of()));
+
+        // 请求返回时留档尚未同步执行（已提交队列），跑队列后才落档/入队
+        verify(trade, never()).postRecognitionReport(any());
+        assertTrue(queued.size() >= 2, "raw 入队 + 留档均应异步提交: " + queued.size());
+        queued.forEach(Runnable::run);
+        verify(trade).postRecognitionReport(any());
+        verify(outbox).enqueueRecognitionRaw(eq(SESSION_ID), eq(DEVICE_ID), anyString());
+    }
+
     private void verifyNoInteractionsWithTradeAndTracker() {
         Mockito.verifyNoInteractions(trade);
         Mockito.verifyNoInteractions(commandTracker);

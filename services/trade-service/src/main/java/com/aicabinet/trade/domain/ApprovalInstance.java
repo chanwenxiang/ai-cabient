@@ -23,7 +23,7 @@ public class ApprovalInstance {
     private String remark;
     /** 本单金额（整数分）；调用方未登记时为 null（分级走最严、提现类禁止单人自批）。 */
     private Long amountCents;
-    /** 分级判定金额（分）：提现/退款为当日同提交人同类型累计+本单（防拆单），其余=本单金额。 */
+    /** 分级判定金额（分）：提现/退款/柜机下架为当日同提交人同类型累计+本单（防拆单/拆行），其余=本单金额。 */
     private Long effectiveAmountCents;
     /** 报表标记：曾发生单人模式自批（SELF_APPROVED_SINGLE_MODE）。 */
     private Boolean selfApprovedSingleMode = false;

@@ -128,6 +128,8 @@ export const ConsumerEndpoints = {
   publicPolicies: `${API_PREFIX}/public/policies`,
   /** V611 首次开门录像单独同意（GET 查状态 / POST 记录勾选） */
   videoRecordingConsent: `${API_PREFIX}/consents/video-recording`,
+  /** 录像同意撤回（POST 无 body，只撤登录态本人；撤回后开门门禁判未同意） */
+  videoRecordingConsentWithdraw: `${API_PREFIX}/consents/video-recording/withdraw`,
   /** 反馈 */
   feedback: `${API_PREFIX}/feedback`,
   feedbackMine: `${API_PREFIX}/feedback/mine`,

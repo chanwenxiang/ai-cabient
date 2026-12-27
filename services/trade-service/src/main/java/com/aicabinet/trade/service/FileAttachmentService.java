@@ -1094,7 +1094,15 @@ public class FileAttachmentService {
         if (slash >= 0) {
             name = name.substring(slash + 1);
         }
-        name = name.trim();
+        // 第19轮C面：去控制字符（含 CR/LF），防文件名进日志/响应头时注入
+        StringBuilder sb = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c >= 0x20 && c != 0x7F) {
+                sb.append(c);
+            }
+        }
+        name = sb.toString().trim();
         return name.isEmpty() ? fallback : name.substring(0, Math.min(name.length(), 200));
     }
 }

@@ -72,7 +72,9 @@ class InventoryAdjustmentServiceTest {
         lenient().when(adjustmentRepository.sumPendingLossCostCents(any(), any(), any()))
                 .thenReturn(0L);
         lenient().when(approvalWorkflowService.instanceStatus(any(), any()))
-                .thenReturn(java.util.Optional.of("REJECTED"));
+                .thenReturn(java.util.Optional.of("PENDING"));
+        lenient().when(inventoryLotService.batchQuantity(anyString(), anyString(), anyString()))
+                .thenReturn(10_000);
         lenient().when(inventoryLotService.withDeviceLotLock(anyString(), any())).thenAnswer(inv -> {
             Supplier<?> supplier = inv.getArgument(1);
             return supplier.get();
@@ -368,6 +370,8 @@ class InventoryAdjustmentServiceTest {
         when(adjustmentRepository.markReviewed(eq(11L), eq(InventoryAdjustmentService.STATUS_REJECTED),
                 eq(88L), eq("自审驳回"), org.mockito.ArgumentMatchers.isNull(), any()))
                 .thenReturn(1);
+        when(approvalWorkflowService.instanceStatus(InventoryAdjustmentService.BIZ_TYPE, DOC))
+                .thenReturn(java.util.Optional.of("REJECTED"));
         service.review(88L, DOC, false, "自审驳回", true);
 
         verify(approvalWorkflowService).completeRejected(
@@ -378,6 +382,8 @@ class InventoryAdjustmentServiceTest {
     void review_reject_marksRejectedWithoutStockChange() {
         InventoryAdjustment row = pendingRow();
         when(adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(DOC)).thenReturn(List.of(row));
+        when(approvalWorkflowService.instanceStatus(InventoryAdjustmentService.BIZ_TYPE, DOC))
+                .thenReturn(java.util.Optional.of("REJECTED"));
 
         var result = service.review(9L, DOC, false, "不予通过");
 
@@ -514,6 +520,17 @@ class InventoryAdjustmentServiceTest {
         assertEquals(false, result.pendingApproval());
         assertEquals(20_000L, result.totalCostCents());
         verify(approvalWorkflowService, never()).startRequired(anyString(), anyString(), any(), anyString(), any());
+        // H-06：阈值内即时落账也落调整单台账（insert + 条件占位 APPROVED），
+        // docNo 可用 getByDocNo 查到；日累计锁带心跳、延后到事务完成释放
+        verify(adjustmentRepository).insert(any(InventoryAdjustment.class));
+        verify(adjustmentRepository).markReviewed(eq(11L),
+                eq(InventoryAdjustmentService.STATUS_APPROVED), eq(88L), contains("即时落账"),
+                org.mockito.ArgumentMatchers.isNull(), any());
+        assertEquals(InventoryAdjustmentService.STATUS_APPROVED, result.lines().get(0).status());
+        assertEquals(88L, result.lines().get(0).approverId());
+        verify(distributedLockService).startHeartbeat(contains("inventory:loss:daily:88:"), eq(60L));
+        verify(distributedLockService).unlockAfterTransaction(
+                contains("inventory:loss:daily:88:"), any());
         verify(inventoryLotService).stocktakeAdjust(DEV, SKU, 0, 88L, result.docNo(), 100);
         var captor = ArgumentCaptor.forClass(com.aicabinet.trade.domain.InventoryWriteOff.class);
         verify(writeOffRepository).save(captor.capture());
@@ -628,6 +645,11 @@ class InventoryAdjustmentServiceTest {
 
         assertEquals(false, result.pendingApproval());
         verify(writeOffRepository).save(any());
+        // 指定批次只扣该批次，不走 FEFO stocktakeAdjust
+        verify(inventoryLotService).stocktakeAdjustBatch(DEV, SKU, "B-EXPIRED-1", 1, 0, 88L,
+                result.docNo(), 1);
+        verify(inventoryLotService, never()).stocktakeAdjust(anyString(), anyString(),
+                org.mockito.ArgumentMatchers.anyInt(), any(), anyString(), any());
     }
 
     @Test
@@ -674,6 +696,9 @@ class InventoryAdjustmentServiceTest {
         var result = service.review(9L, DOC, true, "同意仓库报损");
 
         assertEquals(InventoryAdjustmentService.STATUS_APPROVED, result.get(0).status());
+        // 仓库单 deviceId 为空：必须查仓库范围，不得无闸审批
+        verify(merchantScopeService).requireWarehouseAccess(9L, "WH-1");
+        verify(merchantScopeService, never()).requireDeviceAccess(any(), any());
         verify(warehouseService).binStockChange(any(WarehouseService.BinStockChangeCommand.class));
         var captor = ArgumentCaptor.forClass(com.aicabinet.trade.domain.InventoryWriteOff.class);
         verify(writeOffRepository).save(captor.capture());
@@ -718,5 +743,95 @@ class InventoryAdjustmentServiceTest {
         verify(writeOffRepository, never()).save(any());
         verify(inventoryLotService, never()).stocktakeAdjust(anyString(), anyString(),
                 org.mockito.ArgumentMatchers.anyInt(), any(), anyString(), any());
+    }
+
+    @Test
+    void review_reject_instanceNotRejected_conflictsWithoutMarkingRow() {
+        // completeRejected 无 PENDING 实例时静默 no-op（实例已 APPROVED）：
+        // 调整单不得先行标 REJECTED 与批准实例分叉
+        InventoryAdjustment row = pendingRow();
+        when(adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(DOC)).thenReturn(List.of(row));
+        when(approvalWorkflowService.instanceStatus(InventoryAdjustmentService.BIZ_TYPE, DOC))
+                .thenReturn(java.util.Optional.of("APPROVED"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.review(9L, DOC, false, "不予通过"));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(adjustmentRepository, never()).markReviewed(anyLong(), anyString(), anyLong(),
+                any(), any(), any());
+        assertEquals(InventoryAdjustmentService.STATUS_PENDING, row.getStatus());
+    }
+
+    @Test
+    void getByDocNo_warehouseRow_checksWarehouseScope() {
+        InventoryAdjustment row = pendingLossRow();
+        row.setDeviceId(null);
+        row.setWarehouseId("WH-1");
+        when(adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(DOC)).thenReturn(List.of(row));
+
+        var result = service.getByDocNo(9L, DOC);
+
+        verify(merchantScopeService).requireWarehouseAccess(9L, "WH-1");
+        verify(merchantScopeService, never()).requireDeviceAccess(any(), any());
+        assertEquals(1, result.size());
+    }
+
+    @Test
+    void warehouseLossNeedsApproval_unknownReasonCode_strictTier() {
+        // 未知/拼错原因码默认严档（单笔 ¥200）：30000 分须审批；
+        // DAMAGED 破损为已知放宽档（单笔 ¥500）同金额不须审批
+        assertTrue(service.warehouseLossNeedsApproval(30_000L, 0L, "BOGUS_CODE", null, "B-1"));
+        assertEquals(false,
+                service.warehouseLossNeedsApproval(30_000L, 0L, "DAMAGED", null, "B-1"));
+    }
+
+    @Test
+    void requestLoss_specifiedBatchInsufficient_rejectsBeforeInsert() {
+        when(adjustmentRepository.findPendingByDeviceIdAndSkuId(DEV, SKU))
+                .thenReturn(Optional.empty());
+        when(inventoryLotService.inspectStocktake(DEV, SKU, 0, 10))
+                .thenReturn(new InventoryLotService.StocktakeDelta(10, -10));
+        when(inventoryLotService.batchQuantity(DEV, SKU, "B-SMALL")).thenReturn(3);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () ->
+                service.requestLoss(DEV, InventoryAdjustmentService.SOURCE_DEVICE_WRITE_OFF, 88L,
+                        "设备报损 EXPIRED ×10", null, null, "NONE", null, null, null, "EXPIRED",
+                        List.of(new InventoryAdjustmentService.LossLine(SKU, 0, 10, "B-SMALL"))));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(adjustmentRepository, never()).insert(any());
+        verify(writeOffRepository, never()).save(any());
+        verify(inventoryLotService, never()).stocktakeAdjustBatch(anyString(), anyString(),
+                anyString(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.anyInt(), any(), anyString(), any());
+    }
+
+    /** L-03：submitterId 为 null 时日累计锁键退化共享 null、累计恒 0——各提交入口一律 400 不落单。 */
+    @Test
+    void nullSubmitter_rejectedAtEverySubmitEntry() {
+        ResponseStatusException gain = assertThrows(ResponseStatusException.class, () ->
+                service.requestGains(DEV, InventoryAdjustmentService.SOURCE_OPS_STOCKTAKE, null,
+                        "盘盈", null, null,
+                        List.of(new InventoryAdjustmentService.GainLine(SKU, 12, 10))));
+        assertEquals(HttpStatus.BAD_REQUEST, gain.getStatusCode());
+
+        ResponseStatusException loss = assertThrows(ResponseStatusException.class, () ->
+                service.requestLoss(DEV, InventoryAdjustmentService.SOURCE_DEVICE_WRITE_OFF, null,
+                        "盘亏", null, null, "NONE", null, null, null, "OTHER",
+                        List.of(new InventoryAdjustmentService.LossLine(SKU, 7, 10, null))));
+        assertEquals(HttpStatus.BAD_REQUEST, loss.getStatusCode());
+
+        ResponseStatusException qty = assertThrows(ResponseStatusException.class, () ->
+                service.requestLossQuantity(DEV, SKU, 1, null, null, "破损", "NONE",
+                        null, null, null, null));
+        assertEquals(HttpStatus.BAD_REQUEST, qty.getStatusCode());
+
+        ResponseStatusException dailyLock = assertThrows(ResponseStatusException.class, () ->
+                service.withDailyLossLock(null, () -> "unreachable"));
+        assertEquals(HttpStatus.BAD_REQUEST, dailyLock.getStatusCode());
+
+        verify(adjustmentRepository, never()).insert(any());
+        verify(distributedLockService, never()).tryLock(anyString(), anyLong(), anyLong());
     }
 }

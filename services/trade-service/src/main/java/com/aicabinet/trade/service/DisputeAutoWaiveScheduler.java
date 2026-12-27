@@ -81,42 +81,51 @@ public class DisputeAutoWaiveScheduler {
             return;
         }
         boolean failed = false;
+        boolean finished = false;
         String summary = "争议自动免单未启用";
         try {
             if (!waiveEnabled()) {
                 summary = properties.enabled()
-                        ? "争议自动免单已由参数配置关闭（任务照常扫描，一律不免单）"
+                        ? "争议自动免单已由参数配置关闭（本轮不扫描、不免单）"
                         : "争议自动免单未启用（env 兜底关闭）";
                 return;
             }
-            summary = runOnce();
+            RunOutcome outcome = runOnce();
+            summary = outcome.summary();
+            // R19-B：逐单失败此前只进 summary 文案、任务仍记 SUCCESS，XXL 重试与失败告警全不触发。
+            failed = outcome.failures() > 0;
         } catch (Exception e) {
             failed = true;
+            finished = true;
             taskService.finish(TASK_KEY, "FAILED", e.getMessage(), start);
             throw e;
         } finally {
-            if (!failed) {
-                taskService.finish(TASK_KEY, "SUCCESS", summary, start);
+            if (!finished) {
+                taskService.finish(TASK_KEY, failed ? "FAILED" : "SUCCESS", summary, start);
             }
         }
     }
 
-    /** 单轮扫描：返回可读 summary（供 scheduled_task.last_run_at 与飞书告警）。 */
-    private String runOnce() {
-        // P3-4 调参后台可调（系统配置页，即时生效）；properties 仅作兜底默认
-        int hours = systemConfigService.getInt(
+    private record RunOutcome(String summary, int failures) {}
+
+    /** 单轮扫描：summary 供台账/告警，failures 决定任务结果是否记 FAILED。 */
+    private RunOutcome runOnce() {
+        // P3-4 调参后台可调（系统配置页，即时生效）；properties 仅作兜底默认。
+        // R19-B：hours/窗口是上限型资金闸，读侧走 getPositiveLimit——存量脏值 0/负数
+        // 此前经 getInt 直达 cutoff，hours=0 等于全部候选立即免单。
+        int hours = systemConfigService.getPositiveLimit(
                 SystemConfigService.DISPUTE_AUTO_WAIVE_HOURS, properties.hours());
         int maxPerRound = Math.min(systemConfigService.getInt(
                 SystemConfigService.DISPUTE_AUTO_WAIVE_MAX_PER_ROUND, properties.maxPerRound()), SCAN_BATCH);
         int perUserMax = systemConfigService.getInt(
                 SystemConfigService.DISPUTE_AUTO_WAIVE_PER_USER_MAX, properties.perUserMax());
-        int perUserWindowDays = systemConfigService.getInt(
+        int perUserWindowDays = systemConfigService.getPositiveLimit(
                 SystemConfigService.DISPUTE_AUTO_WAIVE_PER_USER_WINDOW_DAYS, properties.perUserWindowDays());
         Instant cutoff = Instant.now().minus(hours, ChronoUnit.HOURS);
         List<DisputeTicket> candidates =
                 disputeRepository.findOpenTimeoutUnclaimedCreatedBefore(cutoff, SCAN_BATCH);
         if (candidates.isEmpty()) {
-            return "候选 0 张";
+            return new RunOutcome("候选 0 张", 0);
         }
         int waived = 0;
         int skippedAbuse = 0;
@@ -126,13 +135,14 @@ public class DisputeAutoWaiveScheduler {
             if (waived >= maxPerRound) {
                 break;
             }
-            Long userId = resolveUserId(ticket);
-            if (userId != null && autoWaiveCountInWindow(userId, perUserWindowDays)
-                    + perUserThisRound.getOrDefault(userId, 0) >= perUserMax) {
-                skippedAbuse++;
-                continue;
-            }
+            // R19-B：resolve/防薅查询也在逐单隔离内，毒丸工单不得堵住整批候选。
             try {
+                Long userId = resolveUserId(ticket);
+                if (userId != null && autoWaiveCountInWindow(userId, perUserWindowDays)
+                        + perUserThisRound.getOrDefault(userId, 0) >= perUserMax) {
+                    skippedAbuse++;
+                    continue;
+                }
                 ResolveDisputeResultDto result = disputeService.autoWaiveTicket(ticket.getTicketId());
                 if (result != null) {
                     waived++;
@@ -154,7 +164,7 @@ public class DisputeAutoWaiveScheduler {
                 log.error("争议自动免单告警发送失败", e);
             }
         }
-        return summary;
+        return new RunOutcome(summary, failures);
     }
 
     private Long resolveUserId(DisputeTicket ticket) {

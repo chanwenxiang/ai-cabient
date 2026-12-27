@@ -22,12 +22,20 @@
       "reason": "支付分取消是**释放**资金授权，失败留 CANCEL_FAILED 痕迹供对账；与扣款方向相反，回滚不会造成多扣。排期同 F3b 拆段。"
     },
     {
-      "key": "services/trade-service/src/main/java/com/aicabinet/trade/service/AccountService.java#verifyIdentity",
-      "reason": "实名二要素核验结果是本地 verified 落库前提（先外部事实后落库），必须同步返回；mock/真实核验均为只读查询不改资金，排期拆到事务外（先核验再短事务落库）"
+      "key": "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceTempPlanService.java#upsert",
+      "reason": "存量（2026-11-23 MA-403 引入），M-12 收紧零参能力探测豁免后暴露：doUpsert 内 deviceClient.usesMqttChannel 是只读协议探测（该柜是否 MQTT 通道），不写外部状态、失败只回滚本地无资金副作用；排期把探测前移到事务外"
     },
     {
-      "key": "services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreService.java#signAlipayAgreement",
-      "reason": "支付宝协议签约为同步返回签约表单（form 字符串），结果即接口返回值无法 afterCommit 延迟；写入仅 PENDING 标记，签约终态由异步通知激活，排期拆事务外"
+      "key": "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceTempPlanService.java#applyNow",
+      "reason": "存量（同上），M-12 收紧后暴露：doApplyNow 事务内先 usesMqttChannel 只读探测再落目标温度并下发；探测为只读能力判断，排期把探测与下发拆到 afterCommit"
+    },
+    {
+      "key": "services/trade-service/src/main/java/com/aicabinet/trade/sms/SmsCodeService.java#sendCode",
+      "reason": "存量，M-12 收紧后暴露：assertSendAllowed 读/写 Redis 冷却与小时计数（redisson.getBucket/getAtomicLong），Redis 状态不随 DB 事务回滚但无资金动作，属既有发码限频策略；排期迁到事务外"
+    },
+    {
+      "key": "services/trade-service/src/main/java/com/aicabinet/trade/sms/SmsCodeService.java#verifyCode",
+      "reason": "存量，M-12 收紧后暴露：clearVerifyFailures/recordVerifyFailure 写 Redis 失败计数（redisson.getAtomicLong），仅用于风控限频无资金动作；排期迁到事务外"
     }
   ]
 }

@@ -70,12 +70,25 @@ public class SessionService {
     private final DisplaySnapshotHelper displaySnapshotHelper;
     private final ApiRateLimitService apiRateLimitService;
     private final PayScoreOrderMapper payScoreOrderMapper;
-    /** 第五轮路A 全局停售闸（dev 测试入口同族对齐，防绕过）；setter 注入免改构造器。 */
+    /**
+     * 第五轮路A 全局停售闸（dev 测试入口同族对齐，防绕过；L-13 强注入）：setter 免改
+     * 构造器（单测直构多），但 {@code @Autowired} 必填 + 启动断言 + 调用期
+     * fail-closed——此前 {@code required=false} + null 跳过是 fail-open，bean 缺失时
+     * dev 入口可绕过停售。无循环依赖：GlobalSalesStopService 不回指本类。
+     */
     private GlobalSalesStopService globalSalesStopService;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     void setGlobalSalesStopService(GlobalSalesStopService globalSalesStopService) {
         this.globalSalesStopService = globalSalesStopService;
+    }
+
+    @jakarta.annotation.PostConstruct
+    void assertGlobalSalesStopWired() {
+        if (globalSalesStopService == null) {
+            throw new IllegalStateException(
+                    "GlobalSalesStopService 未注入：全局停售闸缺失，拒绝启动（fail-closed）");
+        }
     }
 
     public SessionService(ShoppingSessionMapper repository,
@@ -211,9 +224,12 @@ public class SessionService {
 
     @Transactional
     public SessionDto doCreateSessionForDevTest(Long userId, CreateSessionRequest request) {
-        if (globalSalesStopService != null) {
-            globalSalesStopService.assertSalesAllowed();
+        if (globalSalesStopService == null) {
+            // 直构未注入（绕过 Spring）时同样 fail-closed，dev 入口不得绕过停售闸。
+            throw new IllegalStateException(
+                    "GlobalSalesStopService 未注入：全局停售闸缺失，拒绝开门（fail-closed）");
         }
+        globalSalesStopService.assertSalesAllowed();
         String entryChannel = resolveEntryChannel(request.entryChannel());
         userValidationService.validateCanOpenDoor(userId, request.deviceId(), entryChannel);
         deviceValidationService.requireDevice(request.deviceId());

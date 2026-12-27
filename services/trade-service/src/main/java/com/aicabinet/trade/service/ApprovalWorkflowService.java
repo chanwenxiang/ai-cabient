@@ -89,7 +89,11 @@ public class ApprovalWorkflowService {
             // V636：仓库盘点差异大额经理审批同属资产核销类 maker-checker，禁止自审
             "WAREHOUSE_STOCKTAKE_DIFF",
             // V625 第六轮：客服动钱（免单/退款/改单/发券）超额度审批，禁止自审
-            "CS_MONEY_ACTION");
+            "CS_MONEY_ACTION",
+            // 接缝审查：柜机下架（资产核销/退仓）与批量退款（整批动钱）同属
+            // maker-checker——此前只靠定义列 no_self_approval，定义重建漏勾即自审。
+            "PULL_OFF",
+            "BATCH_ORDER_REFUND");
 
     private final ApprovalDefinitionMapper definitionRepository;
     private final ApprovalNodeMapper nodeRepository;
@@ -110,9 +114,23 @@ public class ApprovalWorkflowService {
     static final int DEFAULT_SELF_APPROVE_MAX_CENTS = 500_000;
     /** 金额分级小额阈值（分）：≤500_00=¥500 单节点（财务），大额双节点（节点 min_amount_cents=50001）。 */
     static final long TIER_SMALL_MAX_CENTS = 50_000L;
-    /** 提现/余额退款：金额分级 + 日累计防拆单 + 单人自批上限适用类型。 */
+    /** 提现/余额退款：单人自批上限适用类型（金额未知禁自批、自批金额封顶）。 */
     private static final Set<String> TIERED_MONEY_BIZ_TYPES = Set.of(
-            "MERCHANT_WITHDRAW", "LINE_WITHDRAW", "BALANCE_REFUND");
+            "MERCHANT_WITHDRAW", "LINE_WITHDRAW", "BALANCE_REFUND", "BATCH_ORDER_REFUND");
+    /**
+     * 日累计防拆单适用类型：分级判定金额 = 当日（上海业务日）同提交人同类型
+     * 已提交累计 + 本单，拆多行/多单每笔压在节点门槛下也按累计走严档节点。
+     * PULL_OFF（柜机下架，V644 节点 min=20001 分）在此列：单行 ≤¥200 小额自过，
+     * 当日累计 >¥200 即经理审批；按提交人累计而非按柜机，跨柜拆行同样计入。
+     * 🔴 PULL_OFF 刻意不进 {@link #TIERED_MONEY_BIZ_TYPES}：那组还绑单人自批
+     * 上限/金额未知禁自批，下架成本未知走严档经理审批但单人模式（无人可批+
+     * 超管+二次确认+理由+审计）口径不变，不因防拆行被卡死。
+     */
+    private static final Set<String> DAILY_CUMULATIVE_BIZ_TYPES = Set.of(
+            "MERCHANT_WITHDRAW", "LINE_WITHDRAW", "BALANCE_REFUND", "PULL_OFF",
+            "BATCH_ORDER_REFUND",
+            // 仓库盘点差异 ≤¥500 小额自过：不纳日累计则拆多张盘点单逐张自过绕经理审批
+            "WAREHOUSE_STOCKTAKE_DIFF");
     /** 业务日时区（日累计防拆单按上海自然日，与项目业务日口径一致）。 */
     private static final ZoneId BIZ_ZONE = ZoneId.of("Asia/Shanghai");
 
@@ -166,9 +184,10 @@ public class ApprovalWorkflowService {
 
     /**
      * 带金额（整数分）发起：金额驱动节点分级（approval_node.min/max_amount_cents）、
-     * 提现/退款日累计防拆单与单人自批上限校验。amountCents 为 null 时全部节点适用
-     * （fail-safe 走最严双节点），存量调用方不传金额行为不变；新调用方（提现/退款/
-     * 盘点差异）应传真实金额分。
+     * 日累计防拆单/拆行（提现/退款/柜机下架，见 DAILY_CUMULATIVE_BIZ_TYPES）与
+     * 提现/退款单人自批上限校验。amountCents 为 null 时全部节点适用
+     * （fail-safe 走最严节点），存量调用方不传金额行为不变；新调用方（提现/退款/
+     * 盘点差异/下架）应传真实金额分。
      *
      * <p>全部节点均因金额低于其 min 而不适用时（如仓库盘点差异 ≤¥500 只配大额节点），
      * 实例直接 APPROVED 自过并记审计，不建待办——调用方以 isInstanceApproved 放行落账。</p>
@@ -209,6 +228,10 @@ public class ApprovalWorkflowService {
             locked.setTitle(resolvedTitle);
             locked.setStatus(STATUS_PENDING);
             locked.setSubmitterId(submitterId);
+            // 重提即新一次提交：发起时刻刷新到重提日，日累计按重提日计入
+            // （否则昨日驳回今日重提的金额不占今日额度，可借重提拆行绕累计），
+            // 待批超时计时亦自重提重新起算。
+            locked.setCreatedAt(Instant.now());
             locked.setAmountCents(amountCents);
             locked.setEffectiveAmountCents(effectiveAmountCents);
             locked.setSelfApprovedSingleMode(false);
@@ -281,18 +304,29 @@ public class ApprovalWorkflowService {
     }
 
     /**
-     * 分级判定金额：提现/余额退款按「当日同提交人同类型累计 + 本单」计，防拆单
-     * 绕大额双节点（单笔 ≤¥500 但当日累计 >¥500 即按大额走双节点）。累计只算
-     * 未驳回/未取消且已登记金额的实例；提交人为空时无法归户，按本单金额计
-     * （调用方应传申请人 userId 才能防拆单）。其余类型按本单金额计。
+     * 分级判定金额：{@link #DAILY_CUMULATIVE_BIZ_TYPES} 按「当日同提交人同类型
+     * 累计 + 本单」计，防拆单/拆行绕节点门槛（提现单笔 ≤¥500 但当日累计 >¥500
+     * 走大额双节点；下架单行 ≤¥200 但当日累计 >¥200 走经理审批）。累计只算
+     * 当日发起、未驳回/未取消（PENDING 待批与 APPROVED 已批/小额自过均计入，
+     * 驳回/作废不计）且已登记金额的实例，排除本单自身（重提不重复计）；
+     * 金额未知（null）不进累计、判定金额亦为 null 走最严节点（严档不变）。
+     * 提交人为空时无法归户，按本单金额计（调用方应传申请人 userId 才能防拆）。
+     * 其余类型按本单金额计。
+     *
+     * <p>并发：先取同类型+同提交人 advisory xact 锁再读累计，锁随调用方事务
+     * 提交释放（PULL_OFF 走 startRequiredNewTx 独立事务，实例提交后下一行/
+     * 下一任务才读累计）；两笔并发完成不同任务也不能双双读到旧累计自过。
+     * 残留：同一事务内以相反顺序发起两种日累计类型理论可死锁（现无此调用方）；
+     * 跨日待批/已批未落账实例按发起日计，次日落账不占次日额度。
      */
     private Long effectiveAmountCents(String bizType, String bizId, Long submitterId, Long amountCents) {
         if (amountCents == null) {
             return null;
         }
-        if (!TIERED_MONEY_BIZ_TYPES.contains(bizType) || submitterId == null) {
+        if (!DAILY_CUMULATIVE_BIZ_TYPES.contains(bizType) || submitterId == null) {
             return amountCents;
         }
+        instanceRepository.lockDailyCumulative(bizType, submitterId);
         Instant dayStart = LocalDate.now(BIZ_ZONE).atStartOfDay(BIZ_ZONE).toInstant();
         long todaySum = instanceRepository.sumAmountCentsBySubmitterSince(
                 bizType, submitterId, dayStart, bizId);
@@ -485,7 +519,11 @@ public class ApprovalWorkflowService {
             }
         }
 
-        boolean allApproved = currentTasks.stream().allMatch(t -> STATUS_APPROVED.equals(t.getStatus()));
+        // 接缝审查：同节点任务含历史轮次 SKIPPED/REJECTED（驳回重提、失效补发去重）
+        // 时 allMatch(APPROVED) 永假，ALL 会签整单卡死。会签完成判据是本轮无
+        // PENDING 待办（历史终态行不阻断，口径同历史 FAILED 不挡闭合）。
+        boolean allApproved = currentTasks.stream()
+                .noneMatch(t -> STATUS_PENDING.equals(t.getStatus()));
         if ("ALL".equals(passRule) && !allApproved) {
             // 会签节点：还有其他处理人未通过，保留其待办、不推进流程
             log.info("approval node waits for remaining assignees bizType={} bizId={} node={} rule=ALL",

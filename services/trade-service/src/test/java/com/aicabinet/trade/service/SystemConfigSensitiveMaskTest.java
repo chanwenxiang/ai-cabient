@@ -170,6 +170,40 @@ class SystemConfigSensitiveMaskTest {
     }
 
     @Test
+    void upsertMaskedPlaceholderKeepsOriginalSuperAdminPhone() {
+        // H-05：前端曾把超管回落手机号当密钥回填 ******，保存覆盖落库致值班回落失效；
+        // 掩码占位对 phone 键同样表示不修改，脱敏号原样回传亦然，部分编辑星号拒绝。
+        seed(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE, "13812341234");
+        SystemConfigService service = service(false);
+
+        SystemConfigDto saved = service.upsert(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE,
+                SystemConfigService.MASKED_VALUE, "改说明不改号码");
+        assertThat(db.get(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE).getConfigValue())
+                .isEqualTo("13812341234");
+        assertThat(saved.configValue()).isEqualTo("138****1234");
+        assertThat(saved.valueSet()).isTrue();
+
+        service.upsert(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE, "138****1234", "脱敏号回传");
+        assertThat(db.get(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE).getConfigValue())
+                .isEqualTo("13812341234");
+
+        assertThatThrownBy(() -> service.upsert(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE,
+                "139****1234", "部分编辑脱敏号"))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode())
+                        .isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThat(db.get(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE).getConfigValue())
+                .isEqualTo("13812341234");
+
+        // 填完整新号才覆盖，回包仍只给脱敏号
+        SystemConfigDto replaced = service.upsert(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE,
+                "13912345678", "换号");
+        assertThat(db.get(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE).getConfigValue())
+                .isEqualTo("13912345678");
+        assertThat(replaced.configValue()).isEqualTo("139****5678");
+    }
+
+    @Test
     void demoBannerCannotBeTurnedOffWhileMockEnabled() {
         seed(SystemConfigService.OPS_DEMO_DATA_BANNER, "true");
         SystemConfigService mockService = service(true);

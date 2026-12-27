@@ -31,6 +31,12 @@
         </div>
       </template>
 
+      <!-- U-F9：固定拉取上限 100 条做内存分页；全量 >100 时必须明示截断，
+           且分页 total 只报已加载条数，避免翻到尾页空表无提示。 -->
+      <div v-if="inboxTruncated" class="review-self-hint">
+        待办共 {{ inboxPendingTotal }} 条，本页仅加载最近 {{ INBOX_FETCH_LIMIT }}
+        条，超出部分暂未显示；处理完当前批次后刷新即可继续。
+      </div>
       <CrudTable :table="crud" row-key="taskId" selectable empty-text="暂无待审批事项">
         <el-table-column label="审批事项" min-width="260">
           <template #default="{ row }">
@@ -87,6 +93,8 @@
               size="small"
               type="warning"
               plain
+              :loading="withdrawingTaskId === row.taskId"
+              :disabled="withdrawingTaskId != null"
               @click="withdrawInventoryAdjustment(row)"
             >
               撤回调整单
@@ -142,6 +150,8 @@
               v-hasPermi="['ops:replenishment:edit', 'ops:approval:list']"
               type="warning"
               plain
+              :loading="withdrawingTaskId === detailTask.taskId"
+              :disabled="withdrawingTaskId != null"
               @click="withdrawInventoryAdjustment(detailTask)"
               >撤回调整单</el-button
             >
@@ -162,6 +172,8 @@
       <p>
         共 {{ reviewItems.length }} 单<template v-if="reviewMoneyCents > 0">
           ，涉钱合计 <strong>{{ yuanText(reviewMoneyCents) }}</strong></template
+        ><template v-if="reviewItems.length > BATCH_REVIEW_MAX">
+          ；超过单批上限 {{ BATCH_REVIEW_MAX }} 单，将自动分批提交</template
         >。
       </p>
       <!-- 即时行动提示：用行内警告块替代常驻 el-alert（横幅棘轮只降不升，2026-12-25） -->
@@ -275,6 +287,16 @@ const SUPPORTED = new Set([
 ]);
 const isSupported = (row: ApprovalTask) => SUPPORTED.has(row.bizType) && !!row.bizId;
 const bizLabel = (bizType?: string) => displayLabel('approval_biz_type', bizType, '审批事项');
+
+/** U-F9：待办一次拉取上限（内存分页）；全量超出时明示截断，不假装全量。 */
+const INBOX_FETCH_LIMIT = 100;
+/** U-F2：后端批量审批单批上限 50；前端勾选可达 100，提交时按此分批，避免整批 400。 */
+const BATCH_REVIEW_MAX = 50;
+const inboxPendingTotal = ref(0);
+const inboxFetchedCount = ref(0);
+const inboxTruncated = computed(
+  () => inboxPendingTotal.value > inboxFetchedCount.value && inboxFetchedCount.value > 0
+);
 
 /** 拉一单明细并回填金额/关键字段；失败抛错（盲批闭合：金额未知不许批量通过涉钱单） */
 async function enrichTask(task: ApprovalTask): Promise<string[]> {
@@ -395,8 +417,13 @@ const crud = useCrudTable<ApprovalTask>({
   reserveSelection: true,
   errorMessage: '加载审批待办失败',
   fetchPage: async (params) => {
-    const data = await api.request<AdminDynamicRow>(AdminEndpoints.approvalsInbox(100), 'GET');
+    const data = await api.request<AdminDynamicRow>(
+      AdminEndpoints.approvalsInbox(INBOX_FETCH_LIMIT),
+      'GET'
+    );
     const all: ApprovalTask[] = data?.pendingTasks ?? [];
+    inboxFetchedCount.value = all.length;
+    inboxPendingTotal.value = Number(data?.pendingTaskCount ?? all.length);
     const start = params.page * params.size;
     const items = all.slice(start, start + params.size);
     // 当前页金额/关键字段并发回填（失败不挡列表，批量通过时再拦截盲批）
@@ -407,7 +434,8 @@ const crud = useCrudTable<ApprovalTask>({
         })
       )
     );
-    return { items, total: Number(data?.pendingTaskCount ?? all.length) };
+    // U-F9：分页 total 只报已加载条数（全量见上方截断提示），尾页不再是无提示空表
+    return { items, total: all.length };
   }
 });
 
@@ -534,19 +562,36 @@ async function submitReview() {
     }
   }
   reviewing.value = true;
+  // U-F2：后端单批上限 50，前端勾选可达 100——按 50 分批顺序提交并汇总，
+  // 不再整批撞 400。中途整批请求失败时，已提交批次不重提，弹窗只留未提交部分供重试。
+  const selfReviewConfirmed = reviewSelfItems.value.length > 0;
+  let succeeded = 0;
+  let failed = 0;
+  let firstFailureMessage = '';
   try {
-    const result = await api.request<AdminDynamicRow>(AdminEndpoints.approvalsBatchReview, 'POST', {
-      approve: reviewApprove.value,
-      remark: remark || undefined,
-      ...(reviewSelfItems.value.length ? { selfReviewConfirmed: true, selfReviewReason } : {}),
-      items: reviewItems.value.map((r) => ({ bizType: r.bizType, bizId: r.bizId }))
-    });
-    const succeeded = Number(result?.succeeded ?? 0);
-    const failed = Number(result?.failed ?? 0);
+    while (reviewItems.value.length) {
+      const chunk = reviewItems.value.slice(0, BATCH_REVIEW_MAX);
+      const result = await api.request<AdminDynamicRow>(
+        AdminEndpoints.approvalsBatchReview,
+        'POST',
+        {
+          approve: reviewApprove.value,
+          remark: remark || undefined,
+          ...(selfReviewConfirmed ? { selfReviewConfirmed: true, selfReviewReason } : {}),
+          items: chunk.map((r) => ({ bizType: r.bizType, bizId: r.bizId }))
+        }
+      );
+      succeeded += Number(result?.succeeded ?? 0);
+      failed += Number(result?.failed ?? 0);
+      if (!firstFailureMessage) {
+        const firstFailure = (result?.results || []).find((r: AdminDynamicRow) => !r.ok);
+        if (firstFailure?.message) firstFailureMessage = String(firstFailure.message);
+      }
+      reviewItems.value = reviewItems.value.slice(chunk.length);
+    }
     if (failed > 0) {
-      const firstFailure = (result?.results || []).find((r: AdminDynamicRow) => !r.ok);
       ElMessage.warning(
-        `已处理 ${succeeded} 单，失败 ${failed} 单${firstFailure?.message ? `：${firstFailure.message}` : ''}`
+        `已处理 ${succeeded} 单，失败 ${failed} 单${firstFailureMessage ? `：${firstFailureMessage}` : ''}`
       );
     } else {
       ElMessage.success(reviewApprove.value ? `已通过 ${succeeded} 单` : `已驳回 ${succeeded} 单`);
@@ -555,30 +600,46 @@ async function submitReview() {
     crud.clearSelection();
     await crud.load();
   } catch (e) {
-    ElMessage.error(errorMessage(e, '审批失败'));
+    if (succeeded > 0 || failed > 0) {
+      ElMessage.warning(
+        `已处理 ${succeeded} 单、失败 ${failed} 单后中断：${errorMessage(e, '审批失败')}；弹窗中剩余 ${reviewItems.value.length} 单未提交，可重试`
+      );
+      await crud.load();
+    } else {
+      ElMessage.error(errorMessage(e, '审批失败'));
+    }
   } finally {
     reviewing.value = false;
   }
 }
 
+/** L-10：撤回防重（与 withdrawingRefundId 同模式）——确认框期间即占闩，防连点叠框/重复 POST。 */
+const withdrawingTaskId = ref<number | null>(null);
+
 async function withdrawInventoryAdjustment(row: ApprovalTask) {
+  if (withdrawingTaskId.value != null) return;
+  withdrawingTaskId.value = row.taskId;
   try {
-    await ElMessageBox.confirm(
-      `确认撤回库存调整单 ${row.bizId}？仅待审批（全行 PENDING）可撤回，撤回后审批待办同步取消，库存不变。`,
-      '撤回库存调整单',
-      { type: 'warning', confirmButtonText: '确认撤回', cancelButtonText: '取消' }
-    );
-  } catch {
-    return;
-  }
-  try {
-    await api.request(AdminEndpoints.inventoryAdjustmentWithdraw(row.bizId), 'POST');
-    ElMessage.success('库存调整单已撤回');
-    detailVisible.value = false;
-    crud.clearSelection();
-    await crud.load();
-  } catch (e) {
-    ElMessage.error(errorMessage(e, '撤回失败'));
+    try {
+      await ElMessageBox.confirm(
+        `确认撤回库存调整单 ${row.bizId}？仅待审批（全行 PENDING）可撤回，撤回后审批待办同步取消，库存不变。`,
+        '撤回库存调整单',
+        { type: 'warning', confirmButtonText: '确认撤回', cancelButtonText: '取消' }
+      );
+    } catch {
+      return;
+    }
+    try {
+      await api.request(AdminEndpoints.inventoryAdjustmentWithdraw(row.bizId), 'POST');
+      ElMessage.success('库存调整单已撤回');
+      detailVisible.value = false;
+      crud.clearSelection();
+      await crud.load();
+    } catch (e) {
+      ElMessage.error(errorMessage(e, '撤回失败'));
+    }
+  } finally {
+    withdrawingTaskId.value = null;
   }
 }
 

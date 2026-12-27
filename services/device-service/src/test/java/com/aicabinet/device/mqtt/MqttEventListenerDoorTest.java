@@ -283,7 +283,8 @@ class MqttEventListenerDoorTest {
 
         listener.messageArrived("cabinet/CAB-007/evt", mqtt(payload));
 
-        verify(commandTracker).recordAck("cmd-9", true, "CAB-007");
+        // U-D4：handleAck 固定走 4 参重载（ackSessionId 报文未带为 null）
+        verify(commandTracker).recordAck("cmd-9", true, "CAB-007", null);
     }
 
     /** H62a：edge 告警事件转发到 trade 运营告警通道，成功后 ACK。 */

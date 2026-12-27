@@ -232,6 +232,54 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "ACTIVE", "在册")));
         map.put("warehouse_inbound_status", t("入库单状态", m(
                 "COMPLETED", "已完成")));
+        // H-03/H-04（V647）：调拨单 / 危险配置复核单状态此前无字典族，前端借别族标签、
+        // PARTIALLY_RECEIVED / BREAK_GLASS_PENDING 显示裸码；且两列 VARCHAR(16) 写不进长值。
+        // 扩列宽 + CHECK 后纳入 status-enum-parity 三方对齐，防再漂移。
+        map.put("warehouse_transfer_status", t("调拨单状态", m(
+                CabinetConstants.PROMOTION_STATUS_DRAFT, "草稿", "SHIPPED", "已发运",
+                "PARTIALLY_RECEIVED", "部分收货", RECEIVED, "已收货", STATUS_CANCELLED, "已取消")));
+        map.put("system_config_change_status", t("配置复核单状态", m(
+                STATUS_PENDING, "待复核", "APPROVED", "已批准", "REJECTED", "已驳回",
+                "EXPIRED", "已过期", "WITHDRAWN", "已撤回", "BREAK_GLASS_PENDING", "破窗待生效")));
+        // L-15（V649）：月结调整单（V640 CHECK 未登记）/ 调拨在途账（V617 无状态 CHECK）
+        // 此前无字典族，纳入 status-enum-parity 三方对齐防再漂移。
+        map.put("settlement_bill_adjustment_status", t("月结调整单状态", m(
+                STATUS_PENDING, "待审批", "APPROVED", "已通过", "REJECTED", "已驳回",
+                STATUS_CANCELLED, "已取消")));
+        map.put("warehouse_transfer_in_transit_status", t("调拨在途账状态", m(
+                "IN_TRANSIT", "在途", "PARTIALLY_RECEIVED", "部分收货",
+                RECEIVED, "已收货", "CLOSED", "已结清")));
+        // R20 P3-1 第 19 批（CI 红灯）：10 份存量迁移的 13 个状态列 CHECK 最后定义未登记，
+        // 三方对齐全盲；V651 同值域 NOT VALID 前向重建后纳入，文案取自各迁移 COMMENT。
+        map.put("notification_dispatch_outbox_status", t("通知下发队列状态", m(
+                STATUS_PENDING, "待投递", "FAILED", "失败退避", "SENT", "已投递", "DEAD", "重试超限")));
+        map.put("settlement_payee_status", t("收款方状态", m(
+                "ACTIVE", "启用", "DISABLED", "停用")));
+        map.put("settlement_payee_account_status", t("收款方账户状态", m(
+                "ACTIVE", "启用", "DISABLED", "停用")));
+        map.put("device_settlement_credential_status", t("设备结算凭据状态", m(
+                "ACTIVE", "生效", "REVOKED", "已吊销")));
+        map.put("device_event_outbox_status", t("设备事件队列状态", m(
+                STATUS_PENDING, "待投递", "FAILED", "失败退避", "SENT", "已投递", "DEAD", "重试超限")));
+        map.put("merchant_wallet_adjust_hold_status", t("商户调账冻结单状态", m(
+                "HELD", "冻结待审", "RELEASED", "已解冻", "REVERSED", "已冲正")));
+        map.put("merchant_qualification_status", t("商户资质审核状态", m(
+                STATUS_PENDING, "待审核", "APPROVED", "已通过", "REJECTED", "已驳回")));
+        map.put("merchant_exit_status", t("商户退出状态", m(
+                "NONE", "未退出", "EXIT_FROZEN", "退出冻结", "EXIT_OBSERVING", "退出观察期",
+                "EXIT_SETTLED", "已清算", "EXIT_COMPLETED", "已退出")));
+        map.put("merchant_debt_recovery_status", t("商户欠款追偿状态", m(
+                "OPEN", "待追偿", "RECOVERED", "已追回", "WRITTEN_OFF", "已核销")));
+        map.put("provider_profit_sharing_instruction_status", t("服务商分账指令状态", m(
+                STATUS_PENDING, "待提交", "SUBMITTED", "已提交", "RETURN_PENDING", "回退待处理",
+                "RETURNED", "已回退", "FAILED", "失败")));
+        map.put("recall_target_status", t("召回目标状态", m(
+                "ISSUED", "已发券", "CONTROL_HELD", "对照组", "SKIPPED_COOLDOWN", "冷却跳过")));
+        map.put("cs_money_action_status", t("客服动钱动作状态", m(
+                "RESERVED", "已预留", "PENDING_APPROVAL", "待审批", "APPROVED", "已批准",
+                "REJECTED", "已驳回", "EXECUTED", "已执行", "RELEASED", "已释放")));
+        map.put("merchant_incident_alert_status", t("商户事件告警状态", m(
+                STATUS_PENDING, "待通知", "SENT", "已通知", "ACKED", "已确认", "RESOLVED", "已解决")));
         // R20 P3-1 第 16 批：杂项尾批 7 族。pull_off_task 零运行时写点（恒 DDL 默认 OPEN）单值族；
         // preauth 域与 V141:13 DDL COMMENT 同口径；user_realname_auth.auth_status 设计性恒 0 行（WithdrawEligibilityService:24）排除不入族。
         map.put("invoice_request_status", t("开票申请状态", m(

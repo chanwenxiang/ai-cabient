@@ -31,7 +31,7 @@ public class SupplierCredentialAlertScheduler {
         this(credentialService, null);
     }
 
-    @Scheduled(cron = "0 30 8 * * *", zone = "Asia/Shanghai")
+    @Scheduled(cron = "0 30 8 * * *", zone = "${aicabinet.schedule.zone:Asia/Shanghai}") 
     public void scanDaily() {
         long start = System.nanoTime();
         if (taskService != null && !taskService.tryBegin(TASK_KEY, 600)) {

@@ -183,21 +183,26 @@ export function evaluateFixtureCoverage({
       problems.push(`登记冲突：${gate} 同时在 fixtureMap 与 exempt`);
     }
   }
-  // fixtureMap 覆盖 ≠ 夹具会被执行：5 个 verify-*-drift.py 只登记在 fixtureMap、
-  // package.json/CI/preflight 全无引用，锚点漂移也无人发现（metric-names 夹具实证）。
-  // 存量走 fixtureMapUnwiredDebt 显式登记（只减不增，max 等值锁定）；新登记的
-  // fixtureMap 目标必须有可执行接线，已接线的债务条目必须移出。
+  // fixtureMap 覆盖 ≠ 夹具会被执行：第18轮实证 5 个 verify-*-drift.py 只登记在
+  // fixtureMap、package.json/CI/preflight 全无引用，锚点漂移无人发现。2026-12-26
+  // 已全部接线销账（债务 5→0，max 锁 0）；判据保留：新登记的 fixtureMap 目标必须
+  // 有可执行接线，已接线的债务条目必须移出。接线只认**全相对路径**引用
+  // （scripts/devops/verify-…），光提 basename（如 echo 一句）不算会跑。
   if (typeof executableSources === 'string') {
     const debt = new Set(registry.fixtureMapUnwiredDebt || []);
     const debtMax = registry.fixtureMapUnwiredDebtMax;
-    if (typeof debtMax === 'number' && debt.size !== debtMax) {
+    if (typeof debtMax !== 'number') {
+      problems.push(
+        'fixtureMap 未接线债务棘轮缺失：fixtureMapUnwiredDebtMax 必须是数字（删掉 max 等于拆棘轮，fail-closed）'
+      );
+    } else if (debt.size !== debtMax) {
       problems.push(
         `fixtureMap 未接线债务棘轮：debt ${debt.size} ≠ fixtureMapUnwiredDebtMax ${debtMax}（接线销账须同批下调 max，不得新增债务）`
       );
     }
     const targets = new Set(Object.values(fixtureMap));
     for (const target of targets) {
-      const wired = executableSources.includes(target.split(/[\\/]/).pop());
+      const wired = executableSources.includes(target);
       if (!wired && !debt.has(target)) {
         problems.push(
           `fixtureMap 假覆盖：${target} 未被 package script/CI/preflight 可执行引用（登记不等于会跑）；接线它，或显式入 fixtureMapUnwiredDebt 并说明`
@@ -217,7 +222,15 @@ export function evaluateFixtureCoverage({
       }
     }
   }
-  return { problems, stats: { exempt: exempt.size, maxExempt } };
+  return {
+    problems,
+    stats: {
+      exempt: exempt.size,
+      maxExempt,
+      fixtureMapDebt: (registry.fixtureMapUnwiredDebt || []).length,
+      fixtureMapDebtMax: registry.fixtureMapUnwiredDebtMax
+    }
+  };
 }
 
 /**
@@ -491,7 +504,8 @@ function main() {
       `CI 引用的脚本文件均存在，${checkScriptNames.length} 个 check:* 脚本中 ${reached.size} 个可达` +
       `${LOCAL_ONLY.size ? `，另 ${LOCAL_ONLY.size} 个豁免本地专用（${[...LOCAL_ONLY.keys()].join(', ')}，CI 锚点均已存在）` : ''}` +
       `；夹具覆盖（S8④）：非测试门禁 ${fixtureCovered}/${nonTestGateNames.length} 带可执行夹具，` +
-      `豁免 ${coverage.stats.exempt}/${coverage.stats.maxExempt}（只减不增）`
+      `豁免 ${coverage.stats.exempt}/${coverage.stats.maxExempt}（只减不增），` +
+      `fixtureMap 未接线债务 ${coverage.stats.fixtureMapDebt}/${coverage.stats.fixtureMapDebtMax}`
   );
 }
 

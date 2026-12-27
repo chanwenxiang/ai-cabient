@@ -260,6 +260,22 @@
         </view>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
+      <!-- 录像单独同意撤回：状态只认服务端查询，未登录无可撤回同意故不展示 -->
+      <view
+        v-if="videoConsentVisible"
+        role="button"
+        class="menu-cell"
+        data-testid="video-consent-withdraw-entry"
+        aria-label="开门录像同意"
+        @click="onVideoConsentEntry"
+      >
+        <image class="menu-icon" :src="menuIcon('privacy')" mode="aspectFit" />
+        <view class="menu-text">
+          <text class="menu-title">开门录像同意</text>
+          <text class="menu-desc">{{ videoConsentDesc }}</text>
+        </view>
+        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
+      </view>
       <view role="button" class="menu-cell" @click="goPolicy('refund')">
         <image class="menu-icon" :src="menuIcon('refund')" mode="aspectFit" />
         <view class="menu-text">
@@ -489,6 +505,14 @@ import {
   mineWechatRechargeConfirm
 } from '@/utils/mine-recharge-copy';
 import {
+  canWithdrawVideoConsent,
+  isVideoConsentWithdrawn,
+  videoConsentEntryVisible,
+  videoConsentStatusDesc,
+  videoConsentWithdrawConfirm,
+  type VideoConsentStatusView
+} from '@/utils/video-consent-withdraw';
+import {
   resolveMockEnabled,
   resolveSandboxRecharge,
   resolveWechatRechargeVisible,
@@ -513,6 +537,100 @@ const wechatRechargeEnabled = ref(false);
 const wechatPayLive = ref(false);
 const alipayPayLive = ref(false);
 const configLoaded = ref(false);
+// 开门录像同意：状态只认服务端查询（前端无本地同意缓存，开门链每次查服务端）
+const videoConsentStatus = ref<VideoConsentStatusView | null>(null);
+const videoConsentLoading = ref(false);
+const videoConsentBusy = ref(false);
+const videoConsentLoadFailed = ref(false);
+let videoConsentSeq = 0;
+const videoConsentVisible = computed(() => videoConsentEntryVisible(authed.value));
+const videoConsentDesc = computed(() =>
+  videoConsentStatusDesc({
+    busy: videoConsentBusy.value,
+    loading: videoConsentLoading.value,
+    loadFailed: videoConsentLoadFailed.value,
+    status: videoConsentStatus.value
+  })
+);
+
+function resetVideoConsentState() {
+  videoConsentSeq += 1;
+  videoConsentStatus.value = null;
+  videoConsentLoading.value = false;
+  videoConsentBusy.value = false;
+  videoConsentLoadFailed.value = false;
+}
+
+/** 查服务端同意状态；失败只标 loadFailed，不假报状态。并发/退出后的旧响应按 seq 丢弃。 */
+async function refreshVideoConsentStatus(): Promise<boolean> {
+  if (!authed.value) return false;
+  const seq = ++videoConsentSeq;
+  videoConsentLoading.value = true;
+  try {
+    const status = await consumerApi.videoRecordingConsentStatus();
+    if (seq !== videoConsentSeq) return false;
+    videoConsentStatus.value = status;
+    videoConsentLoadFailed.value = false;
+    return true;
+  } catch {
+    if (seq !== videoConsentSeq) return false;
+    videoConsentLoadFailed.value = true;
+    return false;
+  } finally {
+    if (seq === videoConsentSeq) videoConsentLoading.value = false;
+  }
+}
+
+/**
+ * 撤回入口：状态未知/上次查询失败先重查；未同意只提示不调撤回；
+ * 已同意经二次确认后调撤回接口，只认回包 consented=false 报成功。
+ * 无本地同意缓存可清——下次开门查服务端判未同意，自然弹勾选窗重新同意。
+ */
+async function onVideoConsentEntry() {
+  if (!authed.value || videoConsentBusy.value || videoConsentLoading.value) return;
+  if (!videoConsentStatus.value || videoConsentLoadFailed.value) {
+    const ok = await refreshVideoConsentStatus();
+    if (!ok) {
+      showError('同意状态确认失败，请重试');
+      return;
+    }
+  }
+  if (!videoConsentStatus.value?.consented) {
+    showError('当前未同意，无需撤回');
+    return;
+  }
+  if (
+    !canWithdrawVideoConsent({
+      authed: authed.value,
+      busy: videoConsentBusy.value,
+      loading: videoConsentLoading.value,
+      status: videoConsentStatus.value
+    })
+  ) {
+    return;
+  }
+  const confirmed = await showConfirm(videoConsentWithdrawConfirm());
+  if (!confirmed) return;
+  videoConsentBusy.value = true;
+  try {
+    const result = await consumerApi.withdrawVideoRecordingConsent();
+    // 作废可能在途的状态查询，避免旧的已同意响应覆盖撤回结果
+    videoConsentSeq += 1;
+    videoConsentLoading.value = false;
+    videoConsentStatus.value = result;
+    videoConsentLoadFailed.value = false;
+    if (!isVideoConsentWithdrawn(result)) {
+      showLongError('撤回未生效，请稍后重试', '撤回失败，请稍后重试');
+      return;
+    }
+    showSuccess('录像同意已撤回');
+  } catch (e) {
+    // 失败保留原已同意状态，不假报已撤回
+    showLongError(e, '撤回失败，请稍后重试');
+  } finally {
+    videoConsentBusy.value = false;
+  }
+}
 let isMpAlipay = false;
 // #ifdef MP-ALIPAY
 isMpAlipay = true;
@@ -727,6 +845,9 @@ async function loadMine() {
     await ensureConsumerAuth();
     if (seq !== showSeq) return;
     authed.value = isConsumerLoggedIn();
+    // 录像同意状态并行查（不阻塞账户加载）；未登录清掉上一账号状态防串号展示
+    if (authed.value) void refreshVideoConsentStatus();
+    else resetVideoConsentState();
     // tabBar「我的」未读角标：登录态下同步消息未读数（0/未登录清除）
     void refreshMineTabBadge().then((n) => {
       if (seq === showSeq) unreadCount.value = n;
@@ -1106,6 +1227,7 @@ async function onLogout() {
   authed.value = false;
   account.value = null;
   balanceYuan.value = '--';
+  resetVideoConsentState();
   // 2026-12-10 §22 轻微：退出后消息中心行的未读数也要清（原先留到下次 onShow 才刷新）
   unreadCount.value = 0;
   showSuccess('已退出');
@@ -1128,6 +1250,7 @@ async function onDeleteAccount() {
     authed.value = false;
     account.value = null;
     balanceYuan.value = '--';
+    resetVideoConsentState();
     showSuccess('账户已注销');
   } catch (e) {
     // 409 守卫文案（余额未清/协议未解除/退款进行中）由服务端 message 直出

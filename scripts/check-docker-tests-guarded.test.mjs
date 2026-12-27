@@ -27,8 +27,9 @@ assert(body.length > 100, 'GUARDED 清单提取失败（结构变了要先同步
 
 // 逐条：[ '路径', { job: '…', why: '…' } ]
 const entries = [...body.matchAll(/\[\s*'([^']+\.java)'\s*,\s*\{([\s\S]*?)\}\s*\]/g)];
-// 2026-12-01 合并批新增 5 条 *IT.java 登记（60 条）：下限随真实登记收紧，防止提取器失效时静默少读
-assert(entries.length >= 60, `GUARDED 条目数异常（读到 ${entries.length}，提取器可能失效）`);
+// 2026-12-01 合并批新增 5 条 *IT.java 登记（60 条）；
+// 2026-12-27 补 V647/V648 迁移 SqlIT 两条后真实登记 70 条，下限随真实登记收紧，防止提取器失效时静默少读
+assert(entries.length >= 70, `GUARDED 条目数异常（读到 ${entries.length}，提取器可能失效）`);
 
 const JOBS = new Set(['integration', 'build']);
 let badJob = 0;
@@ -332,6 +333,36 @@ assert(
 assert(
   /FROZEN/.test(preauthBackfill[2]) && /V642/.test(preauthBackfill[2]),
   'why 必须点名 V642 与 FROZEN 快照过滤口径'
+);
+
+// 2026-12-27：H-03/H-04 状态列宽（V647）与待审批唯一索引（V648）两份迁移 SqlIT 登记（CI 红灯补登记同批补 S8③ 正向钉住）
+const statusWidth = entries.find(([, rel]) => rel.endsWith('StatusColumnWidthMigrationSqlIT.java'));
+assert(
+  !!statusWidth,
+  'StatusColumnWidthMigrationSqlIT 必须在 GUARDED 登记（真 PG 跑 V647 状态列宽与 CHECK 实测）'
+);
+assert(
+  /job:\s*'integration'/.test(statusWidth[2]),
+  'StatusColumnWidthMigrationSqlIT 属 *IT.java ⇒ job 必须是 integration（failsafe）'
+);
+assert(
+  /V647/.test(statusWidth[2]) && /PARTIALLY_RECEIVED/.test(statusWidth[2]),
+  'why 必须点名 V647 与 PARTIALLY_RECEIVED 这条静态门禁抓不到的列宽判据'
+);
+const pendingIdx = entries.find(([, rel]) =>
+  rel.endsWith('InventoryAdjustmentPendingUniqueIndexMigrationSqlIT.java')
+);
+assert(
+  !!pendingIdx,
+  'InventoryAdjustmentPendingUniqueIndexMigrationSqlIT 必须在 GUARDED 登记（真 PG 跑 V648 部分唯一索引）'
+);
+assert(
+  /job:\s*'integration'/.test(pendingIdx[2]),
+  'InventoryAdjustmentPendingUniqueIndexMigrationSqlIT 属 *IT.java ⇒ job 必须是 integration（failsafe）'
+);
+assert(
+  /V648/.test(pendingIdx[2]) && /COALESCE/.test(pendingIdx[2]),
+  'why 必须点名 V648 与 COALESCE 去重口径'
 );
 
 console.log(`${TAG} OK：${checks} 项断言全过（GUARDED ${entries.length} 条逐条验真）`);

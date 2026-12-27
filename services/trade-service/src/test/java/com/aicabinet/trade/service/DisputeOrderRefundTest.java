@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.server.ResponseStatusException;
@@ -28,6 +29,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -242,6 +244,60 @@ class DisputeOrderRefundTest {
         assertEquals(SessionState.COMPLETED, session.getState());
         verify(sessionService).transition(session, SessionState.COMPLETED);
         verify(settlementService, never()).waiveAndRefund(any(), anyBoolean());
+    }
+
+    /**
+     * H-02 回归：请求级 DAMAGED 强制不回库须压过行级 restoreInventory=true 与行级
+     * NOT_TAKEN，行级 EXPIRED 同理；传给结算层的必须是归一化行而非原始 request.lines()
+     * （结算层行级显式值优先于 defaultRestore，传原始行会把破损/过期货回库）。
+     */
+    @Test
+    void refundByOperator_partialDamaged_normalizedLinesForceNoRestore() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-PART-2");
+        order.setSessionId("S-PART-2");
+        order.setUserId(90001L);
+        order.setDeviceId("CAB-001");
+        order.setStatus("PAID");
+        order.setTotalAmountCents(400);
+        order.setPayChannel("BALANCE");
+
+        ShoppingSession session = new ShoppingSession();
+        session.setSessionId("S-PART-2");
+        session.setDeviceId("CAB-001");
+        session.setState(SessionState.COMPLETED);
+
+        when(orderRepository.findByIdForUpdate("O-PART-2")).thenReturn(Optional.of(order));
+        when(sessionRepository.findById("S-PART-2")).thenReturn(Optional.of(session));
+        when(settlementService.partialRefund(eq(order), anyList(), eq(false), eq("商品破损退款"),
+                eq("refund-request-2")))
+                .thenReturn(new SettlementService.PartialRefundResult(400, "PARTIAL_REFUNDED", false));
+
+        var result = service.refundByOperator(10001L, "O-PART-2",
+                new OrderRefundRequest(
+                        "商品破损退款",
+                        null,
+                        true,
+                        List.of(
+                                new OrderRefundRequest.PartialRefundLine(
+                                        "SKU-A", 1, true, "EXPIRED"),
+                                new OrderRefundRequest.PartialRefundLine(
+                                        "SKU-B", 1, true, "NOT_TAKEN")),
+                        "refund-request-2",
+                        null,
+                        "DAMAGED"));
+
+        assertFalse(result.inventoryRestored());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<OrderRefundRequest.PartialRefundLine>> linesCaptor =
+                ArgumentCaptor.forClass(List.class);
+        verify(settlementService).partialRefund(eq(order), linesCaptor.capture(), eq(false),
+                eq("商品破损退款"), eq("refund-request-2"));
+        assertEquals(2, linesCaptor.getValue().size());
+        for (OrderRefundRequest.PartialRefundLine line : linesCaptor.getValue()) {
+            assertEquals(Boolean.FALSE, line.restoreInventory(),
+                    "归一化行必须强制不回库: " + line.skuId());
+        }
     }
 
     @Test

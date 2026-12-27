@@ -66,7 +66,8 @@ public class ProfitSharingRetryScheduler {
                 summary = "分账接口未就绪";
                 return;
             }
-            int batch = Math.min(profitSharingProperties.retryBatchSize(), 20);
+            // R19-B：下限夹取——配置 0 此前静默不重试仍记 SUCCESS，负数 subList(0,-1) 每轮抛错。
+            int batch = Math.max(1, Math.min(profitSharingProperties.retryBatchSize(), 20));
             List<OrderRevenueSplit> failedSplits =
                     splitRepository.findTop20ByStatusOrderByCreatedAtAsc("WECHAT_FAILED");
             if (failedSplits.size() > batch) {

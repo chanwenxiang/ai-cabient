@@ -263,7 +263,7 @@ class RefundRetrySchedulerTest {
     }
 
     @Test
-    void runRetry_singleTraceFailure_doesNotBlockOthers() {
+    void runRetry_singleTraceFailure_doesNotBlockOthersButFinishesFailed() {
         PaymentOperation bad = trace("O-SC-4A");
         PaymentOperation good = trace("O-SC-4B");
         when(taskService.tryBegin(RefundRetryScheduler.REFUND_RETRY, 600)).thenReturn(true);
@@ -275,7 +275,8 @@ class RefundRetrySchedulerTest {
 
         verify(orderPaymentService).retryFromInitiatedTrace(bad);
         verify(orderPaymentService).retryFromInitiatedTrace(good);
-        verify(taskService).finish(eq(RefundRetryScheduler.REFUND_RETRY), eq("SUCCESS"), anyString(), anyLong());
+        // R19-B：部分失败记 FAILED（此前恒 SUCCESS 假绿）
+        verify(taskService).finish(eq(RefundRetryScheduler.REFUND_RETRY), eq("FAILED"), anyString(), anyLong());
     }
 
     @Test

@@ -62,7 +62,8 @@ public class RefundRetryScheduler {
         run(REFUND_QUERY, () -> {
             int advanced = weChatRefundReconciler.advanceProcessingRefunds();
             int resumed = refundResumeService == null ? 0 : refundResumeService.resumePendingCompletedRefunds(20);
-            return new Counts(0, advanced, resumed, 0, alertStaleInitiated());
+            int[] alert = alertStaleInitiated();
+            return new Counts(0, advanced, resumed, 0, alert[0], alert[1]);
         });
     }
 
@@ -72,37 +73,46 @@ public class RefundRetryScheduler {
         if (!taskService.tryBegin(REFUND_RETRY, 600)) {
             return;
         }
-        run(REFUND_RETRY, () -> new Counts(closeStaleInitiated(), 0, 0, exhaustOverdue(), 0));
+        run(REFUND_RETRY, () -> {
+            int[] closed = closeStaleInitiated();
+            int[] exhausted = exhaustOverdue();
+            return new Counts(closed[0], 0, 0, exhausted[0], 0, closed[1] + exhausted[1]);
+        });
     }
 
     private void run(String taskKey, Supplier<Counts> action) {
         long start = System.nanoTime();
         boolean failed = false;
+        boolean finished = false;
         String summary = "无待闭环退款";
         try {
             Counts counts = action.get();
-            if (counts.closed() <= 0 && counts.advanced() <= 0
+            // R19-B：逐笔失败此前只打日志、任务恒 SUCCESS——20 笔全失败时 summary 甚至是
+            // 「无待闭环退款」。失败计数进 summary 并记 FAILED。
+            failed = counts.failed() > 0;
+            if (!failed && counts.closed() <= 0 && counts.advanced() <= 0
                     && counts.resumed() <= 0 && counts.exhausted() <= 0 && counts.alerted() <= 0) {
                 return;
             }
             summary = "退款闭环 重发 " + counts.closed() + " 笔，查单推进 " + counts.advanced()
                     + " 笔，下游补跑 " + counts.resumed() + " 笔，耗尽转人工 " + counts.exhausted()
-                    + " 笔，超时未收口告警 " + counts.alerted() + " 笔";
+                    + " 笔，超时未收口告警 " + counts.alerted() + " 笔，失败 " + counts.failed() + " 笔";
             log.info("refund task={} closed={} advanced={} resumed={} exhausted={}", taskKey,
                     counts.closed(), counts.advanced(), counts.resumed(), counts.exhausted());
         } catch (Exception e) {
             failed = true;
+            finished = true;
             taskService.finish(taskKey, "FAILED", e.getMessage(), start);
             throw e;
         } finally {
-            if (!failed) {
-                taskService.finish(taskKey, "SUCCESS", summary, start);
+            if (!finished) {
+                taskService.finish(taskKey, failed ? "FAILED" : "SUCCESS", summary, start);
             }
         }
     }
 
-    /** 扫超时 REFUND_INITIATED → 查单/重发闭环；单笔失败不阻断。 */
-    private int closeStaleInitiated() {
+    /** 扫超时 REFUND_INITIATED → 查单/重发闭环；单笔失败不阻断。@return [闭环数, 失败数] */
+    private int[] closeStaleInitiated() {
         Instant quietBefore = Instant.now().minusSeconds(QUIET_MINUTES * 60);
         List<PaymentOperation> stale = paymentOperationMapper.selectList(
                 Wrappers.<PaymentOperation>lambdaQuery()
@@ -112,6 +122,7 @@ public class RefundRetryScheduler {
                         .orderByAsc(PaymentOperation::getUpdatedAt)
                         .last("LIMIT 20"));
         int closed = 0;
+        int failures = 0;
         for (PaymentOperation trace : stale) {
             try {
                 if (orderPaymentService.retryFromInitiatedTrace(trace)) {
@@ -122,15 +133,17 @@ public class RefundRetryScheduler {
             } catch (Exception e) {
                 // 2026-12-15 审查 P2：异常也要推后（updated_at 排序下的队头），
                 // 否则这笔每轮都占窗口前排，把后面的痕迹永久饿死。
+                failures++;
                 touch(trace);
                 log.warn("refund retry failed orderId={}: {}", trace.getOrderId(), e.getMessage());
             }
         }
-        return closed;
+        return new int[]{closed, failures};
     }
 
     /** 痕迹创建超 30 分钟仍无终态 ⇒ REFUND_FAILED + 告警转人工（按 created_at：touch 推后的 updated_at 不影响耗尽判定）。 */
-    private int exhaustOverdue() {
+    /** @return [耗尽数, 失败数] */
+    private int[] exhaustOverdue() {
         Instant deadline = Instant.now().minusSeconds(EXHAUST_AFTER_MINUTES * 60);
         List<PaymentOperation> overdue = paymentOperationMapper.selectList(
                 Wrappers.<PaymentOperation>lambdaQuery()
@@ -139,6 +152,7 @@ public class RefundRetryScheduler {
                         .orderByAsc(PaymentOperation::getUpdatedAt)
                         .last("LIMIT 20"));
         int exhausted = 0;
+        int failures = 0;
         for (PaymentOperation trace : overdue) {
             try {
                 // BR4：先查渠道再置失败。SUCCESS ⇒ 走闭环而不是转人工；UNKNOWN ⇒ 本轮跳过，
@@ -160,11 +174,12 @@ public class RefundRetryScheduler {
                 orderPaymentService.markRefundFailed(trace, "超 " + EXHAUST_AFTER_MINUTES + " 分钟无终态");
                 exhausted++;
             } catch (Exception e) {
+                failures++;
                 touch(trace);
                 log.warn("refund exhaust failed orderId={}: {}", trace.getOrderId(), e.getMessage());
             }
         }
-        return exhausted;
+        return new int[]{exhausted, failures};
     }
 
     /** 处理过仍无终态的痕迹推后（updated_at 静默期重新计时；耗尽判定按 created_at 不受影响）。 */
@@ -196,11 +211,13 @@ public class RefundRetryScheduler {
      * 占满窗口，第 51 条起永不告警。改为按 operation_id 轮转分页：触顶留断点、队尾回绕，
      * 单轮最多扫 {@link #ALERT_MAX_ROWS} 条，保证每条痕迹都能报到。
      */
-    private int alertStaleInitiated() {
+    /** @return [告警数, 失败数] */
+    private int[] alertStaleInitiated() {
         Instant deadline = Instant.now().minusSeconds(EXHAUST_AFTER_MINUTES * 60);
         String cursor = alertRotationCursor.get();
         boolean wrapped = false;
         int alerted = 0;
+        int failures = 0;
         int scanned = 0;
         while (true) {
             String after = cursor;
@@ -224,6 +241,7 @@ public class RefundRetryScheduler {
             for (PaymentOperation trace : page) {
                 try {
                     if (opsExceptionService == null) {
+                        failures++;
                         log.error("refund initiated trace unresolved opId={} orderId={} channel={}",
                                 trace.getOperationId(), trace.getOrderId(), trace.getChannel());
                         continue;
@@ -238,6 +256,7 @@ public class RefundRetryScheduler {
                                     + "；refund-retry 任务默认停用（DC-29），该退款既未重发也未转人工，请人工核对渠道结果");
                     alerted++;
                 } catch (Exception e) {
+                    failures++;
                     log.warn("refund initiated alert failed opId={}: {}", trace.getOperationId(), e.toString());
                 }
             }
@@ -255,8 +274,8 @@ public class RefundRetryScheduler {
             }
         }
         alertRotationCursor.set(cursor);
-        return alerted;
+        return new int[]{alerted, failures};
     }
 
-    private record Counts(int closed, int advanced, int resumed, int exhausted, int alerted) {}
+    private record Counts(int closed, int advanced, int resumed, int exhausted, int alerted, int failed) {}
 }

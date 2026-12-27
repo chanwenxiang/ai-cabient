@@ -59,6 +59,26 @@ class PayScoreAlipayAgreementTest {
         assertFalse(payScoreService.isPasswordFreeReady(u));
     }
 
+    /** M-12 拆段：live 签约先落 PENDING、再生成表单，返回 pending + form。 */
+    @Test
+    void signAlipayAgreement_live_persistsPendingThenBuildsForm() {
+        UserInfo u = new UserInfo();
+        u.setUserId(10002L);
+        when(userInfoRepository.findByIdForUpdate(10002L)).thenReturn(Optional.of(u));
+        when(userInfoRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(alipayPayClient.isConfigured()).thenReturn(true);
+        when(securityProperties.mockEnabled()).thenReturn(false);
+        when(alipayPayClient.createAgreementSignForm(anyString())).thenReturn("<form>sign</form>");
+
+        var result = payScoreService.signAlipayAgreement(10002L);
+
+        assertTrue(result.pending());
+        assertFalse(result.active());
+        assertEquals("<form>sign</form>", result.signFormHtml());
+        assertEquals("PENDING:" + result.contractId(), u.getAlipayAgreementId());
+        verify(alipayPayClient).createAgreementSignForm(result.contractId());
+    }
+
     @Test
     void bindFromNotify_activatesAgreement() {
         UserInfo u = new UserInfo();

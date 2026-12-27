@@ -150,7 +150,7 @@ public class ExternalChannelImportService {
         ExternalImportBatch batch = new ExternalImportBatch();
         batch.setChannelCode(template.getChannelCode());
         batch.setPeriodLabel(period);
-        batch.setFileName(fileName == null ? "upload" : fileName);
+        batch.setFileName(safeFileName(fileName));
         batch.setPersonOverride(manualPerson ? personOverride.trim() : null);
         batch.setStatus(ExternalImportBatch.STATUS_PARSED);
         batch.setRowsTotal(parsed.rows().size());
@@ -602,7 +602,12 @@ public class ExternalChannelImportService {
                         row.happenedAt(), row.happenedAt(), 1, row.person()));
                 skuNameByKey.put(row.extKey(), row.extName());
             } else {
-                aggs.put(key, new Agg(warehouseId, skuId, a.qty() + row.qty(),
+                long mergedQty = (long) a.qty() + row.qty();
+                if (mergedQty > Integer.MAX_VALUE) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "聚合数量超出可解析范围，请核对文件数量列");
+                }
+                aggs.put(key, new Agg(warehouseId, skuId, (int) mergedQty,
                         priceConflict ? null : (row.unitPriceCents() != null ? row.unitPriceCents() : a.price()),
                         minDate(a.min(), row.happenedAt()), maxDate(a.max(), row.happenedAt()),
                         a.lines() + 1, a.person()));
@@ -911,6 +916,27 @@ public class ExternalChannelImportService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "外部商品不存在");
         }
         return p;
+    }
+
+    /** 上传文件名净化（第19轮C面）：去路径段/控制字符、封顶 200 字，防超长落库 500 与审计日志注入。 */
+    static String safeFileName(String fileName) {
+        if (fileName == null || fileName.isBlank()) {
+            return "upload";
+        }
+        String name = fileName.replace('\\', '/');
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        StringBuilder sb = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c >= 0x20 && c != 0x7F) {
+                sb.append(c);
+            }
+        }
+        String cleaned = sb.toString().trim();
+        return cleaned.isEmpty() ? "upload" : cleaned.substring(0, Math.min(cleaned.length(), 200));
     }
 
     /** 账期标签=结束月（yyyyMM）；容错 yyyy-MM。26~25 账期口径由月结侧解释。 */

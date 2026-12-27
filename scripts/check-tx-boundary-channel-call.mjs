@@ -203,9 +203,15 @@ export function channelCalls(body, clientFields = []) {
     const re = new RegExp('\\b(?:' + clientFields.join('|') + ')\\s*\\.\\s*\\w+\\s*\\(', 'g');
     hits.push(
       ...[...body.matchAll(re)]
-        // isXxx/hasXxx/getXxx 是本地能力探测（如 alipayPayClient.isConfigured()），
-        // 不发外部资金动作，判红它们会把门禁变成「不可关的噪音」。
-        .filter((m) => !/\.\s*(?:is|has|get|resolve|uses)[A-Z]\w*\s*\(/.test(m[0]))
+        // 本地能力探测豁免（M-12 收紧）：仅**零参**的 is/has/get/resolve/uses 谓词
+        // （如 alipayPayClient.isConfigured()）不发外部动作；带参的 getXxx(id)/
+        // resolveXxx(x)/usesXxx(x) 完全可能是远程取数/渠道动作，旧过滤按前缀一律
+        // 放行会漏报。与 check-tx-remote-call 的零参探测口径对齐。
+        .filter((m) => {
+          if (!/\.\s*(?:is|has|get|resolve|uses)[A-Z]\w*\s*\(/.test(m[0])) return true;
+          const afterParen = body.slice(m.index + m[0].length);
+          return !/^\s*\)/.test(afterParen);
+        })
         .map((m) => m[0].trim())
     );
   }
@@ -495,6 +501,18 @@ export function selfTest() {
   assert(
     channelCalls('client.isConfigured(); client.fetchX();', ['client']).length === 1,
     '能力探测被当成渠道调用'
+  );
+  // M-12：带参的 get/resolve/uses 不是零参能力探测，必须计入渠道调用
+  assert(
+    channelCalls('client.getOrder(id); client.resolveChannel(x); client.usesGateway(y);', [
+      'client'
+    ]).length === 3,
+    '带参 get/resolve/uses 被前缀过滤漏报'
+  );
+  assert(
+    channelCalls('client.isConfigured(); client.hasSession(); client.usesMock();', ['client'])
+      .length === 0,
+    '零参能力探测被误报'
   );
   assert(channelCalls('client.fetchX();', ['client'])[0].includes('fetchX'), '字段调用未识别');
   assert(selfCalls('self.run(); this.go();').join(',') === 'run,go', 'self 调用解析错误');

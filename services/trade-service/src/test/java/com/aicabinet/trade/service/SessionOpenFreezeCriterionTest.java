@@ -16,6 +16,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -46,6 +47,8 @@ class SessionOpenFreezeCriterionTest {
                 consumerPreauthService, displaySnapshotHelper, sessionService,
                 distributedLockService, opsAlertDispatcher, payScoreService);
         org.springframework.test.util.ReflectionTestUtils.setField(svc, "sessionService", sessionService);
+        // L-13：停售闸强注入 + fail-closed，直构单测须显式注入 mock（默认不停售）。
+        svc.setGlobalSalesStopService(mock(GlobalSalesStopService.class));
         return svc;
     }
 

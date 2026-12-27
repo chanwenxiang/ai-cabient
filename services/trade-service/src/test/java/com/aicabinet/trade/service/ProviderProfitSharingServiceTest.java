@@ -8,6 +8,9 @@ import com.aicabinet.trade.mapper.MerchantPaymentOnboardingMapper;
 import com.aicabinet.trade.mapper.ProviderProfitSharingInstructionMapper;
 import com.aicabinet.trade.mapper.ProviderProfitSharingRefundEventMapper;
 import com.aicabinet.trade.payment.ProviderChannelClient;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -17,6 +20,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -30,6 +34,13 @@ import static org.mockito.Mockito.when;
 
 /** 高危1：渠道调用移出事务、退款事件幂等、feeBps 夹取。金额整数分。 */
 class ProviderProfitSharingServiceTest {
+
+    static {
+        // 纯 Mockito 环境无 SqlSession ⇒ LambdaWrapper 解析列名需要 TableInfo 缓存
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                ProviderProfitSharingInstruction.class);
+    }
 
     private final MerchantPaymentOnboardingMapper onboarding =
             mock(MerchantPaymentOnboardingMapper.class);
@@ -180,6 +191,123 @@ class ProviderProfitSharingServiceTest {
         assertEquals(500, ins.getRefundReturnCents());
         assertEquals("RETURNED", ins.getStatus());
         verify(channel, times(2)).submitReturn(any(), eq(500));
+    }
+
+    @Test
+    void refundReturn_appliedZero_doesNotRegressReturnedOrResubmit() {
+        // U-B3：已全额回退（RETURNED，累计=平台费）后再来一笔退款事件，
+        // applied=0（封顶）只落台账，状态不得倒退 RETURN_PENDING、不重复提交。
+        ProviderProfitSharingInstruction ins = submittedInstruction();
+        ins.setStatus("RETURNED");
+        ins.setRefundReturnCents(1_000);
+        when(refundEvents.insertIfAbsent(anyString(), eq("R-2"), anyString(),
+                anyInt(), eq(0), any())).thenReturn(1);
+
+        service(1000).markRefundReturn("O-1", "R-2", 5_000);
+
+        assertEquals("RETURNED", ins.getStatus());
+        assertEquals(1_000, ins.getRefundReturnCents());
+        verify(instructions, never()).update(any(), any());
+        verify(channel, never()).submitReturn(any(), anyInt());
+    }
+
+    @Test
+    void refundReturn_dustAppliedZero_keepsSubmittedState() {
+        // U-B3 尘埃：退 1 分、平台费比例取整为 0，状态保持 SUBMITTED 不提交渠道。
+        ProviderProfitSharingInstruction ins = submittedInstruction();
+        when(refundEvents.insertIfAbsent(anyString(), eq("R-DUST"), anyString(),
+                anyInt(), eq(0), any())).thenReturn(1);
+
+        service(1000).markRefundReturn("O-1", "R-DUST", 1);
+
+        assertEquals("SUBMITTED", ins.getStatus());
+        assertEquals(0, ins.getRefundReturnCents());
+        verify(channel, never()).submitReturn(any(), anyInt());
+    }
+
+    @Test
+    void refundReturn_beforeSharingSubmitted_accumulatesKeepsPendingNoSubmit() {
+        // 退款先于分账提交：累加回退额但保留 PENDING（提交成功后链式回退），
+        // 不得覆盖成 RETURN_PENDING 把分账提交 CAS 堵死。
+        ProviderProfitSharingInstruction ins = submittedInstruction();
+        ins.setStatus("PENDING");
+        when(refundEvents.insertIfAbsent(anyString(), eq("R-1"), anyString(),
+                anyInt(), eq(500), any())).thenReturn(1);
+
+        service(1000).markRefundReturn("O-1", "R-1", 5_000);
+
+        assertEquals("PENDING", ins.getStatus());
+        assertEquals(500, ins.getRefundReturnCents());
+        verify(channel, never()).submitReturn(any(), anyInt());
+    }
+
+    @Test
+    void refundReturn_leaseBill_skippedWithoutStateChange() {
+        ProviderProfitSharingInstruction ins = submittedInstruction();
+        ins.setMode("LEASE_BILL");
+        ins.setStatus("PENDING");
+
+        service(4000).markRefundReturn("O-1", "R-1", 5_000);
+
+        assertEquals("PENDING", ins.getStatus());
+        assertEquals(0, ins.getRefundReturnCents());
+        verify(refundEvents, never()).insertIfAbsent(anyString(), anyString(),
+                anyString(), anyInt(), anyInt(), any());
+        verify(channel, never()).submitReturn(any(), anyInt());
+    }
+
+    @Test
+    void startupGuard_enabledButChannelNotConfigured_refuses() {
+        when(channel.isConfigured()).thenReturn(false);
+        assertThrows(IllegalStateException.class,
+                () -> service(1000).validateProviderModeWiring());
+    }
+
+    @Test
+    void startupGuard_feeBpsAboveCap_refusesLeaseBill() {
+        when(channel.isConfigured()).thenReturn(true);
+        assertThrows(IllegalStateException.class,
+                () -> service(3001).validateProviderModeWiring());
+        // 恰 3000bps（30% 上限内）且渠道已配置时放行
+        service(3000).validateProviderModeWiring();
+    }
+
+    @Test
+    void resolveSubMchIdForDevice_viaDeviceMerchant() {
+        ProviderProfitSharingService svc = service(1000);
+        com.aicabinet.trade.mapper.DeviceInfoMapper devices =
+                mock(com.aicabinet.trade.mapper.DeviceInfoMapper.class);
+        com.aicabinet.trade.domain.DeviceInfo device =
+                mock(com.aicabinet.trade.domain.DeviceInfo.class);
+        when(device.getMerchantId()).thenReturn("M-1");
+        when(devices.findById("D-1")).thenReturn(Optional.of(device));
+        when(devices.findById("D-404")).thenReturn(Optional.empty());
+        svc.setDeviceInfoMapper(devices);
+        MerchantPaymentOnboarding row = new MerchantPaymentOnboarding();
+        row.setStatus("ACTIVE");
+        row.setExternalMchId("SUB-1");
+        when(onboarding.findByMerchantAndChannel("M-1", "WECHAT"))
+                .thenReturn(Optional.of(row));
+
+        assertEquals(Optional.of("SUB-1"), svc.resolveSubMchIdForDevice("D-1"));
+        assertTrue(svc.resolveSubMchIdForDevice("D-404").isEmpty());
+        assertTrue(svc.resolveSubMchIdForDevice(null).isEmpty());
+    }
+
+    @Test
+    void partialRefundEventId_fitsColumnAndDistinguishesRounds() {
+        // U-B2：128 位 clientRefundId 直接作键不超 VARCHAR(128)；无键时 prior 区分轮次。
+        String clientId = "c".repeat(128);
+        var withClient = new SettlementPartialRefundService.PartialRefundPrep(
+                null, 500, 0, false, false, "PARTIAL:O-1:C:" + clientId);
+        assertEquals(clientId,
+                SettlementPartialRefundService.providerRefundEventId("O-1", withClient));
+        var first = new SettlementPartialRefundService.PartialRefundPrep(
+                null, 500, 0, false, false, null);
+        var second = new SettlementPartialRefundService.PartialRefundPrep(
+                null, 500, 500, false, false, null);
+        assertTrue(!SettlementPartialRefundService.providerRefundEventId("O-1", first)
+                .equals(SettlementPartialRefundService.providerRefundEventId("O-1", second)));
     }
 
     @Test

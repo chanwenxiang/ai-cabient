@@ -40,7 +40,10 @@ class DeviceCommandServiceTest {
         org.mockito.Mockito.lenient()
                 .when(commandTracker.claimOpenDoor(anyString(), anyString(), anyString()))
                 .thenAnswer(inv -> new DeviceCommandTracker.OpenDoorClaim(
-                        true, inv.getArgument(2)));
+                        true, inv.getArgument(2), false));
+        org.mockito.Mockito.lenient()
+                .when(commandTracker.tryBeginOpenDoorPublish(anyString(), anyString()))
+                .thenReturn(true);
     }
 
     @Test
@@ -135,5 +138,38 @@ class DeviceCommandServiceTest {
         assertThrows(IllegalStateException.class, () -> service.sendOpsCommand("CAB-001", "REBOOT"));
 
         verify(mqttPublisher, never()).publishOpsCommand(anyString(), anyString(), anyString());
+    }
+
+    /** U-D11：首次发布抛错不封 PUBLISHED，解封供重试补发。 */
+    @Test
+    void openDoor_publishFailure_revertsClaimNotPublished() {
+        when(tradeServiceClient.deviceExists("CAB-001")).thenReturn(true);
+        doThrow(new IllegalStateException("broker down"))
+                .when(mqttPublisher).publishOpenDoor(anyString(), anyString(), anyString(),
+                        anyLong(), anyBoolean());
+
+        assertThrows(IllegalStateException.class,
+                () -> service.openDoor("CAB-001", "S-1", 7L, false));
+
+        verify(commandTracker).revertOpenDoorPublish(eq("S-1"), anyString());
+        verify(commandTracker, never()).markOpenDoorPublished(anyString(), anyString());
+    }
+
+    /** U-D11：重试命中未发布 claim → 同 commandId 补发并封存。 */
+    @Test
+    void openDoor_retryUnpublishedClaim_republishesSameCommand() {
+        when(tradeServiceClient.deviceExists("CAB-001")).thenReturn(true);
+        when(commandTracker.claimOpenDoor(eq("S-1"), eq("CAB-001"), anyString()))
+                .thenReturn(new DeviceCommandTracker.OpenDoorClaim(false, "cmd-first", false));
+        when(commandTracker.getStatus("cmd-first")).thenReturn(
+                new DeviceCommandTracker.CommandStatus(
+                        "cmd-first", "CAB-001", "S-1", "PENDING", null, 1L, null));
+
+        String commandId = service.openDoor("CAB-001", "S-1", 7L, false);
+
+        assertEquals("cmd-first", commandId);
+        verify(mqttPublisher).publishOpenDoor("cmd-first", "CAB-001", "S-1", 7L, false);
+        verify(commandTracker).markOpenDoorPublished("S-1", "cmd-first");
+        verify(commandTracker, never()).recordPublished(anyString(), anyString(), anyString());
     }
 }

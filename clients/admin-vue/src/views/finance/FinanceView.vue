@@ -62,7 +62,9 @@
         <div>
           <span class="trend-title">趋势与商品</span>
           <span class="header-hint">近 {{ days }} 天 · 净额对账口径</span>
-          <span v-if="stats.asOf" class="header-asof">· 数据时点 {{ stats.asOf }}</span>
+          <span v-if="stats.asOf" class="header-asof"
+            >· 数据时点 {{ formatDateTimeMinute(stats.asOf) }}</span
+          >
         </div>
         <el-radio-group v-model="days" size="default" @change="onDaysChange">
           <el-radio-button :value="1">今天</el-radio-button>
@@ -255,6 +257,7 @@ import { useNavAccess } from '@/composables/useNavAccess';
 import { DONUT_PALETTE, seriesOption, type ChartKind, type EChartsOption } from '@/utils/echarts';
 import { formatYuan, shortDate } from '@/utils/charts';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 
 interface FinanceStats {
   revenueTodayCents?: number;

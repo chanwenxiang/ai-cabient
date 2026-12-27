@@ -146,13 +146,15 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
       expiryDate: '',
       orderedQty: 1,
       receivedQty: 0,
-      unitCostYuan: null as number | null
+      unitCostYuan: null as number | null,
+      // U-F3：单价所属 SKU 标记（仅前端用，提交时按显式字段组装不外发）；换 SKU 据此判旧价失效
+      unitCostSkuId: ''
     };
   }
 
   /**
    * B8 上次采购价带出：同供应商优先、否则任意供应商最近一张含该 SKU 的采购单行价。
-   * 只在单价为空时填（不覆盖运营已手填价）；金额全程整数分，展示才换元。
+   * 同 SKU 不覆盖运营已手填价；换 SKU 时旧价失效后带入新 SKU 上次价。金额全程整数分。
    */
   function lastPurchaseUnitCostCents(skuId: string): number | null {
     if (!skuId) return null;
@@ -172,8 +174,14 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
 
   function applyLastPurchasePrice(index: number) {
     const line = purchaseForm.lines[index];
-    if (!line || line.unitCostYuan != null) return;
-    const cents = lastPurchaseUnitCostCents(String(line.skuId || ''));
+    if (!line) return;
+    const skuId = String(line.skuId || '');
+    // U-F3：单价属于其 SKU，换 SKU 后旧价失效（同 SKU 重触发保留手填价）
+    if (line.unitCostYuan != null && skuId && String(line.unitCostSkuId || '') === skuId) return;
+    line.unitCostYuan = null;
+    line.unitCostSkuId = skuId;
+    if (!skuId) return;
+    const cents = lastPurchaseUnitCostCents(skuId);
     if (cents != null) line.unitCostYuan = centsToYuanNumber(cents);
   }
 

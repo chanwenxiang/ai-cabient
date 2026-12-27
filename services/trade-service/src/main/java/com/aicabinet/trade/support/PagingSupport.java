@@ -10,6 +10,11 @@ package com.aicabinet.trade.support;
  *
  * <p>本类只管 offset 的长整型安全计算；page/size 本身的钳制口径（0-based / 1-based、
  * size 上限）仍由各端点既有契约决定，不在此统一，避免静默改变存量客户端语义。
+ * 基数约定与 1-based 例外清单（site-rent-bills / device-data-fee-bills /
+ * finance/cabinet-monthly-pnl / device-rental/bills 共 4 处，其余主流 0-based）见
+ * {@code com.aicabinet.common.dto.PageResult} 类注释——新增 1-based 端点须先登记。
+ * {@link #offsetOneBased} 供 cabinet-monthly-pnl 这类内存分页用；另三处走
+ * FeeBillMonthResolver.clampPage + mapper 分页，不经本类。
  */
 public final class PagingSupport {
 

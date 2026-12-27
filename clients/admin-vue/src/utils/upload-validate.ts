@@ -58,6 +58,10 @@ export function validateAdAssetFile(
   }
   const mime = (file.type || '').toLowerCase().trim();
   const ext = fileExt(file.name);
+  if (!mime && !ext) {
+    // 第19轮C面：此前无 MIME 无扩展名直接放行，与 validateImageFile 口径不一致
+    return { ok: false, message: '无法识别文件类型' };
+  }
   if (assetType === 'IMAGE') {
     if ((mime && !IMAGE_MIME.has(mime)) || (!mime && ext && !IMAGE_EXT.has(ext))) {
       return { ok: false, message: '图片素材仅支持 JPG / PNG / WEBP / GIF' };

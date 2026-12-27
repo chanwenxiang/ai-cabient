@@ -138,6 +138,22 @@ run('migration-immutable', node, [resolve(root, 'scripts/check-migration-immutab
 // 的库下次启动即 Validate failed。同为基线 diff 门禁，故也只在这里 + CI 独立步骤。
 run('migration-number-order', node, [resolve(root, 'scripts/check-migration-number-order.mjs')]);
 run('openapi-regen', node, [resolve(root, 'scripts/check-openapi-regen-required.mjs')]);
+// CI build job 直调、既不在聚合链也不在 package.json 的 8 道门禁（2026-12-26 审查：
+// 此前 preflight 全绿仍可能被它们在 CI 拦红，V643 未登记 status-enum 即此形态）。
+// 与 ci.yml 同序同参（含 --self-test），纯 node 静态检查、本机可跑。
+for (const gate of [
+  'check-p3-window-and-dict-parity',
+  'check-split-return-leg-conservation',
+  'check-mqtt-callback-no-blocking-rpc',
+  'check-payment-callback-silent-trace',
+  'check-system-config-cache',
+  'check-no-commonpool-blocking',
+  'check-oss-thumb-param',
+  'check-status-enum-parity'
+]) {
+  run(gate, node, [resolve(root, `scripts/${gate}.mjs`)]);
+  run(`${gate}:self-test`, node, [resolve(root, `scripts/${gate}.mjs`), '--self-test']);
+}
 // MA-392 判据自测随预检同跑：判定函数的负向夹具（fire×2/none×3/warn×2）每次推送前必过
 run('openapi-surface:test', node, [resolve(root, 'scripts/lib/openapi-surface.test.mjs')]);
 

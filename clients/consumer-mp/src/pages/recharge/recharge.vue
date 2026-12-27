@@ -11,16 +11,18 @@
 
       <!-- A3 回流意图：从开门链来，差额已预选，充值成功自动续开原柜不重扫 -->
       <view v-if="rechargeIntent" class="intent-hint">
-        <text v-if="intentShortfallCents > 0 && configLoaded && !rechargeAvailable">
-          开门还差 {{ fmtMoney(intentShortfallCents) }}。{{ RECHARGE_UNAVAILABLE_HINT }}
+        <text v-if="(intentShortfallCents ?? 0) > 0 && configLoaded && !rechargeAvailable">
+          开门还差 {{ fmtMoney(intentShortfallCents ?? 0) }}。{{ RECHARGE_UNAVAILABLE_HINT }}
         </text>
-        <text v-else-if="intentShortfallCents > 0">
+        <text v-else-if="(intentShortfallCents ?? 0) > 0">
           开门还差
-          {{ fmtMoney(intentShortfallCents) }}，已为你选好充值金额；充值成功后自动继续开门。
+          {{ fmtMoney(intentShortfallCents ?? 0) }}，已为你选好充值金额；充值成功后自动继续开门。
         </text>
-        <text v-else>可用余额已达到开门门槛，可直接继续开门。</text>
+        <!-- U-F6：门槛未知（null）不报已达、不给直接开门；只有确知差额为 0 才报已达 -->
+        <text v-else-if="intentShortfallCents === 0">可用余额已达到开门门槛，可直接继续开门。</text>
+        <text v-else>开门门槛暂未确认，充值成功后将自动继续开门。</text>
         <app-button
-          v-if="intentShortfallCents <= 0"
+          v-if="intentShortfallCents === 0"
           variant="ghost"
           label="直接继续开门"
           @click="continueOpenAfterRecharge"
@@ -366,7 +368,8 @@ const DEFAULT_RECHARGE_CENTS = 2000;
 const selectedAmountCents = ref(DEFAULT_RECHARGE_CENTS);
 /** A3 回流意图（开门链带入）：充值成功自动续开原柜 */
 const rechargeIntent = ref<RechargeIntent | null>(null);
-const intentShortfallCents = ref(0);
+/** U-F6：null = 门槛/差额未知（未加载或查不到），不得当 0 报已达门槛 */
+const intentShortfallCents = ref<number | null>(null);
 let intentDefaultApplied = false;
 let amountTouchedByUser = false;
 
@@ -700,7 +703,8 @@ async function applyIntentDefaultAmount(available: number) {
   intentShortfallCents.value = rechargeShortfallCents(threshold, available);
   const presetCents = amounts.map((a) => a.value);
   const chosen = defaultRechargeAmountCents({
-    shortfallCents: intentShortfallCents.value,
+    // 门槛未知时默认金额保持现有规则（fallback），但差额状态仍为未知不报已达
+    shortfallCents: intentShortfallCents.value ?? 0,
     presetCents,
     fallbackCents: DEFAULT_RECHARGE_CENTS,
     maxCents: rechargeMaxCents.value

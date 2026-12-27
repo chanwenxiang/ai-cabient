@@ -3,7 +3,7 @@
     "count": 1,
     "reason": "逐券 set reminded_at 后整实体 save；应 update set reminded_at where coupon_id=? and reminded_at is null"
   },
-  "services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java#remind": {
+  "services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java#remindWithOutcome": {
     "count": 1,
     "reason": "逐积分日志 set reminded_at 后整实体 save；同上，应列级条件更新避免覆盖并发字段"
   },

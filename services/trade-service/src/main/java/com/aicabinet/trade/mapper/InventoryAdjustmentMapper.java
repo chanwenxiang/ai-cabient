@@ -30,6 +30,25 @@ public interface InventoryAdjustmentMapper extends BaseTradeMapper<InventoryAdju
                 .findFirst();
     }
 
+    /**
+     * 仓库侧待审批报损去重：V648 前唯一索引建在 (device_id, sku_id) 上，仓库单
+     * device_id 为 NULL 不被去重；V648 已换表达式唯一索引
+     * uk_inventory_adjustment_pending_location_sku（COALESCE 归一 NULL）作 DB 兜底。
+     * 提交前仍按 (warehouse_id, sku_id) 显式查待审批单（与仓库×SKU 锁同临界区，
+     * 见 InventoryOpsService），给并发提交友好的冲突提示而非裸唯一键冲突。
+     */
+    default Optional<InventoryAdjustment> findPendingByWarehouseIdAndSkuId(
+            String warehouseId, String skuId) {
+        return selectList(Wrappers.<InventoryAdjustment>lambdaQuery()
+                .eq(InventoryAdjustment::getWarehouseId, warehouseId)
+                .eq(InventoryAdjustment::getSkuId, skuId)
+                .eq(InventoryAdjustment::getStatus, "PENDING")
+                .orderByDesc(InventoryAdjustment::getAdjustmentId)
+                .last("LIMIT 1"))
+                .stream()
+                .findFirst();
+    }
+
     /** E-02：某柜全部待审批盘盈行（按 SKU 挂到设备详情库存行，供商户端展示待审批单号/状态）。 */
     default List<InventoryAdjustment> findPendingByDeviceId(String deviceId) {
         return selectList(Wrappers.<InventoryAdjustment>lambdaQuery()
@@ -65,7 +84,9 @@ public interface InventoryAdjustmentMapper extends BaseTradeMapper<InventoryAdju
             return 0L;
         }
         var rows = selectMaps(Wrappers.<InventoryAdjustment>query()
-                .select("COALESCE(SUM(COALESCE(total_cost_cents, cost_cents * (-delta))), 0) AS total_cents")
+                .select("COALESCE(SUM(COALESCE(total_cost_cents, cost_cents * (-delta))), 0) AS total_cents, "
+                        + "COALESCE(SUM(CASE WHEN total_cost_cents IS NULL AND cost_cents IS NULL "
+                        + "THEN 1 ELSE 0 END), 0) AS unknown_rows")
                 .eq("submitter_id", submitterId)
                 .eq("status", "PENDING")
                 .lt("delta", 0)
@@ -73,6 +94,12 @@ public interface InventoryAdjustmentMapper extends BaseTradeMapper<InventoryAdju
                 .lt("created_at", end));
         if (rows == null || rows.isEmpty()) {
             return 0L;
+        }
+        // 接缝审查：成本未知待审批行此前被 SUM 忽略按 0 计，后续已知小额盘亏
+        // 可绕单日累计即时落账。未知价值不可估 ⇒ 返回严档哨兵迫使后续走审批。
+        Object unknown = rows.get(0).get("unknown_rows");
+        if (unknown instanceof Number u && u.longValue() > 0) {
+            return 10_000_000L;
         }
         Object v = rows.get(0).get("total_cents");
         return v instanceof Number n ? n.longValue() : 0L;
@@ -91,8 +118,10 @@ public interface InventoryAdjustmentMapper extends BaseTradeMapper<InventoryAdju
                 .eq("submitter_id", submitterId)
                 .eq("status", "APPROVED")
                 .gt("delta", 0)
-                .ge("created_at", start)
-                .lt("created_at", end));
+                // 按批准落账日计：昨日提交今日批准的盘盈占今日免审额度，
+                // 此前按 created_at 计可借跨日待批绕单日免审上限。
+                .ge("finished_at", start)
+                .lt("finished_at", end));
         if (rows == null || rows.isEmpty()) {
             return 0L;
         }

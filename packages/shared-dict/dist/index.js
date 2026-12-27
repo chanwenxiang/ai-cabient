@@ -381,6 +381,109 @@ export const DICT = {
     warehouse_inbound_status: {
         COMPLETED: '已完成'
     },
+    /** H-03/H-04（V647）：调拨单 / 危险配置复核单状态族，与 SysDictBootstrap 同步新增；
+     *  PARTIALLY_RECEIVED / BREAK_GLASS_PENDING 此前无标签且超 VARCHAR(16) 写不进库。 */
+    warehouse_transfer_status: {
+        DRAFT: '草稿',
+        SHIPPED: '已发运',
+        PARTIALLY_RECEIVED: '部分收货',
+        RECEIVED: '已收货',
+        CANCELLED: '已取消'
+    },
+    system_config_change_status: {
+        PENDING: '待复核',
+        APPROVED: '已批准',
+        REJECTED: '已驳回',
+        EXPIRED: '已过期',
+        WITHDRAWN: '已撤回',
+        BREAK_GLASS_PENDING: '破窗待生效'
+    },
+    /** L-15（V649）：月结调整单 / 调拨在途账状态族，与 SysDictBootstrap 同步新增。 */
+    settlement_bill_adjustment_status: {
+        PENDING: '待审批',
+        APPROVED: '已通过',
+        REJECTED: '已驳回',
+        CANCELLED: '已取消'
+    },
+    warehouse_transfer_in_transit_status: {
+        IN_TRANSIT: '在途',
+        PARTIALLY_RECEIVED: '部分收货',
+        RECEIVED: '已收货',
+        CLOSED: '已结清'
+    },
+    /** R20 P3-1 第 19 批（CI 红灯 V651）：10 份存量迁移 13 个状态列纳入三方对齐，与 SysDictBootstrap 同步。 */
+    notification_dispatch_outbox_status: {
+        PENDING: '待投递',
+        FAILED: '失败退避',
+        SENT: '已投递',
+        DEAD: '重试超限'
+    },
+    settlement_payee_status: {
+        ACTIVE: '启用',
+        DISABLED: '停用'
+    },
+    settlement_payee_account_status: {
+        ACTIVE: '启用',
+        DISABLED: '停用'
+    },
+    device_settlement_credential_status: {
+        ACTIVE: '生效',
+        REVOKED: '已吊销'
+    },
+    device_event_outbox_status: {
+        PENDING: '待投递',
+        FAILED: '失败退避',
+        SENT: '已投递',
+        DEAD: '重试超限'
+    },
+    merchant_wallet_adjust_hold_status: {
+        HELD: '冻结待审',
+        RELEASED: '已解冻',
+        REVERSED: '已冲正'
+    },
+    merchant_qualification_status: {
+        PENDING: '待审核',
+        APPROVED: '已通过',
+        REJECTED: '已驳回'
+    },
+    merchant_exit_status: {
+        NONE: '未退出',
+        EXIT_FROZEN: '退出冻结',
+        EXIT_OBSERVING: '退出观察期',
+        EXIT_SETTLED: '已清算',
+        EXIT_COMPLETED: '已退出'
+    },
+    merchant_debt_recovery_status: {
+        OPEN: '待追偿',
+        RECOVERED: '已追回',
+        WRITTEN_OFF: '已核销'
+    },
+    provider_profit_sharing_instruction_status: {
+        PENDING: '待提交',
+        SUBMITTED: '已提交',
+        RETURN_PENDING: '回退待处理',
+        RETURNED: '已回退',
+        FAILED: '失败'
+    },
+    recall_target_status: {
+        ISSUED: '已发券',
+        CONTROL_HELD: '对照组',
+        SKIPPED_COOLDOWN: '冷却跳过'
+    },
+    cs_money_action_status: {
+        RESERVED: '已预留',
+        PENDING_APPROVAL: '待审批',
+        APPROVED: '已批准',
+        REJECTED: '已驳回',
+        EXECUTED: '已执行',
+        RELEASED: '已释放'
+    },
+    merchant_incident_alert_status: {
+        PENDING: '待通知',
+        SENT: '已通知',
+        ACKED: '已确认',
+        RESOLVED: '已解决'
+    },
     /** R20 P3-1 第 16 批：杂项尾批 7 族。pull_off_task 零运行时写点（恒 DDL 默认 OPEN）单值族；
      *  preauth 域与 V141:13 DDL COMMENT 同口径；user_realname_auth.auth_status 设计性恒 0 行排除不入族。 */
     invoice_request_status: {
@@ -616,7 +719,11 @@ export const DICT = {
         LINE_WITHDRAW: '线长提现',
         BALANCE_REFUND: '余额退款',
         MERCHANT_WALLET_ADJUST: '商户调账',
-        MERCHANT_ONBOARD: '商户进件'
+        MERCHANT_ONBOARD: '商户进件',
+        INVENTORY_LOSS_ADJUSTMENT: '盘亏/仓库报损',
+        WAREHOUSE_STOCKTAKE_DIFF: '仓库盘点差异',
+        PULL_OFF: '柜机下架',
+        SETTLEMENT_BILL_ADJUSTMENT: '月结调整单'
     },
     replenishment_route_status: {
         PLANNED: '待执行',

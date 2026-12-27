@@ -19,7 +19,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 
 @Service
 public class LineCommissionJob {
@@ -85,6 +84,7 @@ public class LineCommissionJob {
             return;
         }
         boolean failed = false;
+        boolean finished = false;
         String summary = "本次无线长佣金入账";
         try {
             LocalDate today = LocalDate.now(ScheduleZones.ZONE);
@@ -95,44 +95,68 @@ public class LineCommissionJob {
             }
             List<LineDevice> bindings = deviceMapper.findByStatus(LineManagerService.STATUS_ACTIVE);
             int posted = 0;
+            int failures = 0;
             for (LineDevice binding : bindings) {
                 taskService.ensureLeaseHeld();
-                LineManager manager = managerMapper.findById(binding.getManagerId()).orElse(null);
-                if (manager == null || !LineManagerService.STATUS_ACTIVE.equalsIgnoreCase(manager.getStatus())) {
-                    continue;
-                }
-                for (LocalDate bizDate : bizDates) {
-                    // 无锁预查重，避免已入账设备-日反复抢锁
-                    if (commissionDailyMapper.findByManagerIdAndBizDateAndDeviceId(
-                            manager.getManagerId(), bizDate, binding.getDeviceId()).isPresent()) {
+                // R19-B：逐绑定隔离——manager 查询/预查重抛错此前在逐日 try 之外，
+                // 一条毒丸绑定堵住其余全部线长与补货员佣金，且每轮重演。
+                try {
+                    LineManager manager = managerMapper.findById(binding.getManagerId()).orElse(null);
+                    if (manager == null || !LineManagerService.STATUS_ACTIVE.equalsIgnoreCase(manager.getStatus())) {
                         continue;
                     }
-                    if (tryPostCommissionForBinding(manager, binding, bizDate)) {
-                        posted++;
+                    for (LocalDate bizDate : bizDates) {
+                        // 无锁预查重，避免已入账设备-日反复抢锁
+                        if (commissionDailyMapper.findByManagerIdAndBizDateAndDeviceId(
+                                manager.getManagerId(), bizDate, binding.getDeviceId()).isPresent()) {
+                            continue;
+                        }
+                        int outcome = tryPostCommissionForBinding(manager, binding, bizDate);
+                        if (outcome > 0) {
+                            posted++;
+                        } else if (outcome < 0) {
+                            failures++;
+                        }
                     }
+                } catch (Exception e) {
+                    failures++;
+                    log.warn("line commission binding failed device={}", binding.getDeviceId(), e);
                 }
             }
-            int staffPosted = postStaffRestockCommissions(bizDates);
+            int[] staffOutcome = postStaffRestockCommissions(bizDates);
+            int staffPosted = staffOutcome[0];
+            failures += staffOutcome[1];
             // CB-040 佣金随退款冲正：发佣后重算 90 天窗内已发佣行的退款差额（复用本任务锁，
             // 免新增调度任务；单行失败不阻断，次日重算自愈）
-            int clawbacks = clawbackService.reverseRecentRefunds();
-            summary = posted <= 0
-                    ? "本次无线长佣金入账（含回扫 " + BACKFILL_DAYS + " 天）"
-                    : "入账线长佣金 " + posted + " 条（含回扫 " + BACKFILL_DAYS + " 天）";
+            int clawbacks = 0;
+            try {
+                clawbacks = clawbackService.reverseRecentRefunds();
+            } catch (Exception e) {
+                failures++;
+                log.warn("line commission clawback sweep failed", e);
+            }
+            summary = "入账线长佣金 " + posted + " 条，补货员佣金 " + staffPosted
+                    + " 条（含回扫 " + BACKFILL_DAYS + " 天）";
             if (clawbacks > 0) {
                 summary += "，冲回退款佣金 " + clawbacks + " 笔";
             }
+            if (failures > 0) {
+                summary += "，失败 " + failures + " 项（下轮回扫重试）";
+            }
+            // R19-B：部分失败记 FAILED（此前逐日失败只打日志、任务恒 SUCCESS 假绿）。
+            failed = failures > 0;
             if (posted > 0) {
                 log.info("Line commission posted for {} device-day rows (backfill window={}d)",
                         posted, BACKFILL_DAYS);
             }
         } catch (Exception e) {
             failed = true;
+            finished = true;
             taskService.finish(LINE_COMMISSION, "FAILED", e.getMessage(), taskStart);
             throw e;
         } finally {
-            if (!failed) {
-                taskService.finish(LINE_COMMISSION, "SUCCESS", summary, taskStart);
+            if (!finished) {
+                taskService.finish(LINE_COMMISSION, failed ? "FAILED" : "SUCCESS", summary, taskStart);
             }
         }
     }
@@ -141,7 +165,8 @@ public class LineCommissionJob {
         return "line-commission:daily:" + managerId + ":" + deviceId + ":" + bizDate;
     }
 
-    private boolean tryPostCommissionForBinding(LineManager manager, LineDevice binding, LocalDate bizDate) {
+    /** @return 1=已入账，0=无可入账/锁忙跳过，-1=失败（计入任务 FAILED 判据） */
+    private int tryPostCommissionForBinding(LineManager manager, LineDevice binding, LocalDate bizDate) {
         Instant start = bizDate.atStartOfDay(ScheduleZones.ZONE).toInstant();
         Instant end = bizDate.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
         String lockKey = lineCommissionDailyLockKey(
@@ -149,7 +174,7 @@ public class LineCommissionJob {
         if (!distributedLockService.tryLock(lockKey, 60, 5)) {
             log.warn("line commission lock busy manager={} device={} date={}",
                     manager.getManagerId(), binding.getDeviceId(), bizDate);
-            return false;
+            return 0;
         }
         try {
             // 审计批次4：事务在**锁内、按设备-日独立开启**——原类级 @Transactional 会让整个
@@ -157,11 +182,11 @@ public class LineCommissionJob {
             // 连接。拆为每设备-日一个短事务：单条失败仅该日跳过（下次回扫自愈）。
             Boolean posted = transactionTemplate.execute(tx ->
                     doPostCommissionTx(manager, binding, bizDate, start, end));
-            return Boolean.TRUE.equals(posted);
+            return Boolean.TRUE.equals(posted) ? 1 : 0;
         } catch (Exception e) {
             log.warn("line commission device-day failed manager={} device={} date={}",
                     manager.getManagerId(), binding.getDeviceId(), bizDate, e);
-            return false;
+            return -1;
         } finally {
             distributedLockService.unlock(lockKey);
         }
@@ -214,15 +239,19 @@ public class LineCommissionJob {
      * 一台柜多人补货天然支持（按 assignee 归属到当天实际补货人）；线长与补货员同一人时
      * 两条账并行不叠加：线长销售提成走 line_commission_daily（钱包），补货佣金走本表（台账）。
      */
-    int postStaffRestockCommissions(LinkedHashSet<LocalDate> bizDates) {
+    /** @return [入账条数, 失败人数]（R19-B：逐人隔离，失败冒泡到任务结果） */
+    int[] postStaffRestockCommissions(LinkedHashSet<LocalDate> bizDates) {
         List<com.aicabinet.trade.domain.LineRouteMember> staffs = lineRouteMemberMapper.selectList(
                 com.baomidou.mybatisplus.core.toolkit.Wrappers
                         .<com.aicabinet.trade.domain.LineRouteMember>lambdaQuery()
                         .eq(com.aicabinet.trade.domain.LineRouteMember::getRole, "STAFF")
                         .eq(com.aicabinet.trade.domain.LineRouteMember::getStatus, "ACTIVE"));
         int posted = 0;
+        int failures = 0;
         for (com.aicabinet.trade.domain.LineRouteMember staff : staffs) {
             taskService.ensureLeaseHeld();
+            // R19-B：逐人隔离——此前任一补货员数据毒丸抛错即整批中断，后排补货员与冲正全跳过。
+            try {
             for (LocalDate bizDate : bizDates) {
                 List<com.aicabinet.trade.domain.ReplenishmentTask> tasks = replenishmentTaskMapper.selectList(
                         com.baomidou.mybatisplus.core.toolkit.Wrappers
@@ -326,7 +355,11 @@ public class LineCommissionJob {
                     }
                 }
             }
+            } catch (Exception e) {
+                failures++;
+                log.warn("staff restock commission failed staffUserId={}", staff.getUserId(), e);
+            }
         }
-        return posted;
+        return new int[]{posted, failures};
     }
 }

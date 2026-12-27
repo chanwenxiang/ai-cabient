@@ -109,9 +109,12 @@ function parseDepList(text) {
 function runMvnDepList() {
   mkdirSync(join(root, 'target'), { recursive: true });
   // 相对路径 outputFile：每个模块写到自己的 target/，避免单文件被后执行模块覆盖
+  // M-09：jiangyi-gateway 是独立部署的设备面网关（自带 JJWT/aliyun SDK 等依赖），
+  // 此前不在扫描面内 ⇒ 其依赖漏洞全盲（JJWT 停在 0.12.5 即由此漏掉）。
   const moduleLists = [
     join(root, 'services', 'trade-service', 'target', 'dep-list-runtime.txt'),
-    join(root, 'services', 'device-service', 'target', 'dep-list-runtime.txt')
+    join(root, 'services', 'device-service', 'target', 'dep-list-runtime.txt'),
+    join(root, 'services', 'jiangyi-gateway', 'target', 'dep-list-runtime.txt')
   ];
   for (const f of moduleLists) {
     if (existsSync(f)) writeFileSync(f, '', 'utf8');
@@ -122,7 +125,7 @@ function runMvnDepList() {
     [
       '-ntp',
       '-pl',
-      ':trade-service,:device-service',
+      ':trade-service,:device-service,:jiangyi-gateway',
       '-am',
       'package',
       'dependency:list',
@@ -135,7 +138,9 @@ function runMvnDepList() {
   );
   if (r.status !== 0) {
     console.error(r.stderr?.slice(-1200) || r.stdout?.slice(-1200));
-    throw new Error('mvn package dependency:list failed for :trade-service,:device-service');
+    throw new Error(
+      'mvn package dependency:list failed for :trade-service,:device-service,:jiangyi-gateway'
+    );
   }
   const chunks = [];
   for (const f of moduleLists) {
@@ -398,13 +403,32 @@ const WAIVED = new Set([
   // GHSA-j78m-9g88-c867 / CVE-2026-142242：JJWT JWE 无界解压内存耗尽（jjwt-impl）。
   // 2026-12-24 CI OSV 新命中，无修复版（≤0.13.0 全受影响）。
   // ① 不可利用依据 + 缓解已落码：本项目 JWT 只用 HMAC 签名 JWS（JwtService signWith/parseSignedClaims），
-  //    从不用 JWE/压缩；已升 jjwt 0.12.5→0.12.7 并在 parser 处 zip().clear() 禁用解压，
+  //    从不用 JWE/压缩；trade 与 jiangyi-gateway 均已升 jjwt 0.12.5→0.12.7 并在 parser 处
+  //    zip().clear() 禁用解压（M-09：网关此前漏扫+漏升，现已纳入本扫描面），
   //    带 zip 头的 token 在解压前即被拒。
   // ② 是否临时：是。待 JJWT 发布修复版后升版并删除本豁免（zip().clear() 保留无害）。
   // ③ 跟进：引入 JWE/压缩 token 前必须先确认修复版已升；JJWT 出修复版时升版撤豁免复验。
   //    2026-12-24 风险接受（缓解已落码）。
   'GHSA-j78m-9g88-c867',
-  'CVE-2026-142242'
+  'CVE-2026-142242',
+
+  // GHSA-jr6h-r7vg-f9mc / CVE-2022-41404：ini4j BasicProfile.fetch() 解析恶意 INI 触发 DoS
+  // （ini4j 0.5.4，last_affected=0.5.4，无修复版）。2026-12-27 CI OSV 新命中。
+  // 依赖链：jiangyi-gateway ← com.aliyun:aliyun-java-sdk-core:4.5.17 ← org.ini4j:ini4j:0.5.4。
+  // ① 不可利用依据（结构性）：
+  //    · aliyun-java-sdk-core jar 内仅 ProfileCredentialsProvider 引用 ini4j（解包 grep 实证唯一命中），
+  //      该 Provider 用于读取本机 ~/.aliyun/config 凭据文件（ini 格式），解析对象是本地可信文件；
+  //    · 仓内全量 grep 无 ProfileCredentialsProvider / ini4j / BasicProfile 引用；OssStsService 只用
+  //      DefaultProfile.getProfile(region, ak, sk) 显式传入 RAM 子账号密钥 + DefaultAcsClient，
+  //      不经 ProfileCredentialsProvider 的 ini 读取路径；
+  //    · 攻击面要求攻击者能控制传入 BasicProfile.fetch() 的 INI 内容，本服务无任何用户输入流入 ini4j。
+  // ② 是否临时：是。ini4j 0.5.4 为最后一版（项目已停更，上游无修复版）；aliyun-java-sdk-core 4.5.17
+  //    为当前使用的 v1 主线。可通过 maven exclusion 摘除，但 SDK 若在内部走 ProfileCredentialsProvider
+  //    会 NoClassDefFoundError，故暂不摘除，待升级 SDK 或替换 STS 调用方式。
+  // ③ 跟进：升级 aliyun-java-sdk-core 或改用无 ini4j 的 SDK v2/STS 实现后删除本豁免复验；若任何入口
+  //    接入本地 ini 配置加载（ProfileCredentialsProvider），先复核再放行。2026-12-27 风险接受。
+  'GHSA-jr6h-r7vg-f9mc',
+  'CVE-2022-41404'
 ]);
 for (let i = 0; i < packages.length; i++) {
   const vulns = data.results?.[i]?.vulns || [];

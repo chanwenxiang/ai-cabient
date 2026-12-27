@@ -25,20 +25,26 @@
 ### 1. PostgreSQL
 
 ```bash
-# 取最新一份（本地或从 OSS 拉回），先校验可解析
-pg_restore --list /data/backups/aicabinet-<TS>.dump | head
+# 容器名与 scripts/backup-postgres.sh 同口径：PG_CONTAINER 可覆盖，默认 ai-cabinet-postgres-1
+PG_CONTAINER="${PG_CONTAINER:-ai-cabinet-postgres-1}"
+# 取最新一份（本地或从 OSS 拉回），先校验可解析。
+# L-14：校验在 PG 容器内跑（与 backup-postgres.sh 的完整性校验同形态），
+# 宿主机未必装 pg_restore，且宿主版本与容器 PG 大版本不一致时 --list 可能误判；
+# 仅 DB_URL 直连（托管 PG）模式才用宿主 pg_restore（脚本同口径）。
+docker exec -i "$PG_CONTAINER" pg_restore --list \
+  < /data/backups/aicabinet-<TS>.dump | head
 # 恢复到临时库
-docker exec ai-cabinet-postgres-1 psql -U aicabinet -d postgres \
+docker exec "$PG_CONTAINER" psql -U aicabinet -d postgres \
   -c "CREATE DATABASE restore_drill;"
-docker exec -i ai-cabinet-postgres-1 pg_restore -U aicabinet \
+docker exec -i "$PG_CONTAINER" pg_restore -U aicabinet \
   -d restore_drill --no-owner < /data/backups/aicabinet-<TS>.dump
 # 校验：表数、Flyway 版本、关键表行数与生产同口径抽样比对
-docker exec ai-cabinet-postgres-1 psql -U aicabinet -d restore_drill -c \
+docker exec "$PG_CONTAINER" psql -U aicabinet -d restore_drill -c \
   "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';"
-docker exec ai-cabinet-postgres-1 psql -U aicabinet -d restore_drill -c \
+docker exec "$PG_CONTAINER" psql -U aicabinet -d restore_drill -c \
   "SELECT version FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1;"
 # 清理临时库
-docker exec ai-cabinet-postgres-1 psql -U aicabinet -d postgres \
+docker exec "$PG_CONTAINER" psql -U aicabinet -d postgres \
   -c "DROP DATABASE restore_drill;"
 ```
 
