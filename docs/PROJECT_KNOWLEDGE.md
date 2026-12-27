@@ -727,6 +727,12 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-27（CI 红灯收口：MA-498 语义恢复 / 状态枚举第 19 批登记 / 修复批登记）
+- **将邑 openDoubleDoorError 空 orderNo**：第 20 轮审查项 U-D9（c1a74420）改为「空 orderNo 只审计」并新增单测断言不调 `recentOpen`，与真机验证的 P1 修复 MA-498（DeviceAuthIT 两条用例）直接冲突；用户 2026-12-27 拍板恢复 MA-498——空 orderNo 反查 15s 最近 OPEN 会话并 `postOpenFailed(...,pullFailed=true)`，成功 `evict`、失败 `markPullFailed`；U-D9 单测改写为钉 MA-498 契约（`doubleDoorBlankOrderNoFailsRecentOpenSessionWithPullFailed`）。
+- **check-status-enum-parity 第 19 批**：V531/V534/V595/V596/V605/V608/V611/V621/V625/V626 的 13 个状态列 CHECK 最后定义落在未登记迁移（门禁 R9 红）；新增 `V651__status_enum_parity_register_batch19.sql` 同值域 NOT VALID 前向重建，登记 MIGRATIONS + `status-check-inventory.json`（81 列，maxPendingColumns 87−81=6）+ SysDictBootstrap/shared-dict 13 族（dist 重建）。
+- **check:fix-batch-coverage**：`e468e9f8`（fix(backend)）未在 `scripts/fix-batch-registry.json` 登记，补登 4 条「条目→文件」批次。
+- 验证：`mvn -o -B verify -pl services/jiangyi-gateway -am` failsafe IT 30/30（含 DeviceAuthIT 17）、gateway 单测 299；trade `*Dict*Test` 9；`check-status-enum-parity`（含 --self-test 59 断言）、`check-operational-p0-p1-contracts`、`check-fix-batch-coverage`、`check-shared-dist-fresh`、`check-line-endings` 均绿。
+
 ### 2026-12-24（CI OSV 真红因处置：kafka/jjwt 公告）
 - **kafka-clients 3.9.2** `GHSA-7xcv-9qfj-9q57`/`GHSA-ppj6-m59w-vr92`（Broker 侧协议解析 OOM DoS，修复仅 4.2.2/4.3.2）：本项目只以客户端身份用 spring-kafka 生产/消费、不运行 Broker，结构性不可达，按 WAIVED 三段注释豁免，待 Boot/BOM 抬版消除。
 - **jjwt-impl** `GHSA-j78m-9g88-c867`（JWE 无界解压内存耗尽，无修复版）：本项目只用 HMAC 签名 JWS、不用 JWE/压缩；升 jjwt 0.12.5→0.12.7 并在 `JwtService` parser 处 `zip().clear()` 禁用解压（带 zip 头 token 解压前即拒），缓解落码后豁免，待 JJWT 修复版升版撤豁免。
