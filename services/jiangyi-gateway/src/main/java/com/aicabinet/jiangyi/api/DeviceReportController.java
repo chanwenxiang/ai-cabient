@@ -47,6 +47,7 @@ public class DeviceReportController {
     private static final String OUTCOME_EMPTY_FORMS = "EMPTY_FORMS";
     private static final String OUTCOME_BLANK_ORDERNO = "BLANK_ORDERNO";
     private static final String OUTCOME_FORWARD_FAILED = "FORWARD_FAILED";
+    private static final long OPEN_REJECT_LOOKBACK_MS = 15_000L;
 
     private final TradeInternalClient tradeInternalClient;
     private final RecognitionNormalizer recognitionNormalizer;
@@ -697,6 +698,14 @@ public class DeviceReportController {
         }
         log.warn("jiangyi double-door busy deviceId={} orderNo={} sessionId={} doorPosition={}",
                 deviceId, body.orderNo(), sessionId, body.doorPosition());
+        // MA-498：先按设备反查最近 OPEN 会话（短时窗口）确认维护态关联，再通知拉门失败；
+        // U-D9 已在上方对空 orderNo 早退，不回退任意最近会话，避免同柜并发/迟到上报串单。
+        CommandTracker.RecentOpen recentOpen =
+                commandTracker.recentOpen(deviceId, OPEN_REJECT_LOOKBACK_MS).orElse(null);
+        if (recentOpen != null && !sessionId.equals(recentOpen.sessionId())) {
+            log.warn("jiangyi double-door busy orderNo differs from recent OPEN deviceId={} orderNo={} recent={}",
+                    deviceId, sessionId, recentOpen.sessionId());
+        }
         if (!isBlank(sessionId)
                 && notifyOpenFailed(sessionId, deviceId,
                 "将邑设备上报正在使用中/维护态，拒绝开门", true)) {

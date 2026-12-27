@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.time.LocalDate;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -37,8 +36,9 @@ class InventoryLotServiceBusinessDateTest {
         ArgumentCaptor<LocalDate> nearTo = ArgumentCaptor.forClass(LocalDate.class);
         verify(lotRepository).countNearExpiry(nearFrom.capture(), nearTo.capture());
 
-        assertTrue(Set.of(before, after).contains(expiredDate.getValue()));
-        assertTrue(Set.of(before, after).contains(nearFrom.getValue()));
+        // 同一天内 before == after，不能用 Set.of（重复元素直接抛 IllegalArgumentException）
+        assertTrue(expiredDate.getValue().equals(before) || expiredDate.getValue().equals(after));
+        assertTrue(nearFrom.getValue().equals(before) || nearFrom.getValue().equals(after));
         assertEquals(nearFrom.getValue().plusDays(7), nearTo.getValue());
     }
 }
