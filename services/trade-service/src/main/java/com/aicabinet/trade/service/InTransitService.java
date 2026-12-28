@@ -197,12 +197,20 @@ public class InTransitService {
     @Transactional(readOnly = true)
     public PageResult<com.aicabinet.common.dto.WarehouseInTransitDto> listInTransitPage(
             java.util.Collection<String> deviceIds, boolean overdueOnly, int page, int size) {
+        return listInTransitPage(deviceIds, overdueOnly, null, page, size);
+    }
+
+    /** outboundId 下钻版：与 overdueOnly 可叠加，设备范围语义不变。 */
+    @Transactional(readOnly = true)
+    public PageResult<com.aicabinet.common.dto.WarehouseInTransitDto> listInTransitPage(
+            java.util.Collection<String> deviceIds, boolean overdueOnly, Long outboundId,
+            int page, int size) {
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
         java.time.Instant createdBefore =
                 overdueOnly ? java.time.Instant.now().minus(TRANSIT_OVERDUE_HOURS, java.time.temporal.ChronoUnit.HOURS)
                         : null;
-        var result = transitRepository.searchPage(deviceIds, STATUS_IN_TRANSIT, createdBefore, p, s);
+        var result = transitRepository.searchPage(deviceIds, STATUS_IN_TRANSIT, createdBefore, outboundId, p, s);
         List<com.aicabinet.common.dto.WarehouseInTransitDto> items = result.getRecords().stream()
                 .map(this::toDto)
                 .toList();

@@ -76,7 +76,13 @@ public class SupplierPayableService {
     public List<SupplierPayableDto> listPayables(Long operatorId, String supplierId,
                                                  String status, boolean overdueOnly) {
         permissionService.requirePermission(operatorId, PERM_OPS_PROCUREMENT_LIST);
-        return self.listPayablesPage(operatorId, supplierId, status, overdueOnly, 0, 500).items();
+        // 单页上限 100，size=500 会静默截断；聚合全页供导出/汇总类调用方。
+        List<SupplierPayableDto> all = new ArrayList<>();
+        for (int page = 0; ; page++) {
+            var result = self.listPayablesPage(operatorId, supplierId, status, overdueOnly, page, 100);
+            all.addAll(result.items());
+            if (all.size() >= result.total() || result.items().isEmpty()) return all;
+        }
     }
 
     @Transactional(readOnly = true)
@@ -266,6 +272,10 @@ public class SupplierPayableService {
         refreshStatus(payable);
         payable.setUpdatedAt(Instant.now());
         payableRepository.save(payable);
+        // 已结清/已关闭单再收货重开：updateById 忽略 null，须显式清旧 paid_at。
+        if (!"PAID".equals(payable.getStatus())) {
+            clearPaidAt(payable.getPayableId());
+        }
         // V326 流水：与主表更新同事务。entry 记「主表实际增量」= receivedValueCents，
         // 保证「Σ(RECEIVE+OPENING)−Σ(RETURN)−Σ付款 ≡ 主表余额」恒成立（对账交叉验证的根基）。
         // payableId 必须在 save 之后取（新建时 id 由 BIGSERIAL 回填）。
@@ -297,7 +307,9 @@ public class SupplierPayableService {
         SupplierPayable payable = payableRepository.findByPurchaseOrderIdForUpdate(order.getPurchaseOrderId())
                 .orElse(null);
         if (payable == null) {
-            return;
+            // 有退货价值却无应付单=收货应付台账缺失；静默放行会扣库存不冲应付、对账脱节。
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该采购单无供应商应付记录，禁止退货冲减，请先核对收货应付台账");
         }
         if (payable.getPaidAmountCents() > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -337,7 +349,8 @@ public class SupplierPayableService {
             SupplierPayable payable = payableRepository.findByPurchaseOrderIdForUpdate(order.getPurchaseOrderId())
                     .orElse(null);
             if (payable == null) {
-                return;
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该采购单无供应商应付记录，禁止作废退货恢复应付，请先核对台账");
             }
             if (payable.getPaidAmountCents() > 0) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -460,7 +473,7 @@ public class SupplierPayableService {
 
     private int termsDays(String supplierId) {
         return supplierRepository.findById(supplierId)
-                .map(s -> s.getPaymentTermsDays() > 0 ? s.getPaymentTermsDays() : DEFAULT_TERMS_DAYS)
+                .map(s -> s.getPaymentTermsDays() >= 0 ? s.getPaymentTermsDays() : DEFAULT_TERMS_DAYS)
                 .orElse(DEFAULT_TERMS_DAYS);
     }
 

@@ -87,6 +87,7 @@ import { computed, ref, watch } from 'vue';
 import OfflineBar from '@/components/OfflineBar.vue';
 import { readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
 import { setMessagesTabBadge } from '@/utils/todo-badge';
+import { writeAlertsClearHandoff } from '@/utils/alerts-kpi-handoff';
 import { showError, showLongError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { merchantApi, hasPerm } from '@/utils/merchant-api';
@@ -182,13 +183,13 @@ type DailyFigures = { sales: string; orders: string; net: string };
 function parseDaily(m: OpenApiNotificationDto): DailyFigures | null {
   if (String(m.bizType || '').toUpperCase() !== 'DAILY_INCOME') return null;
   const text = String(m.body || '');
-  const sales = /销售额\s*([\d.,]+)\s*元/.exec(text)?.[1];
+  const sales = /销售额\s*(-?[\d.,]+)\s*元/.exec(text)?.[1];
   if (!sales) return null;
   return {
     sales: `¥${sales}`,
     orders: /(\d+)\s*笔订单/.exec(text)?.[1] ?? '',
     net: (() => {
-      const n = /净入账\s*([\d.,]+)\s*元/.exec(text)?.[1];
+      const n = /净入账\s*(-?[\d.,]+)\s*元/.exec(text)?.[1];
       return n ? `¥${n}` : '';
     })()
   };
@@ -231,7 +232,8 @@ watch(unreadCount, (n) => setMessagesTabBadge(n));
 
 // 2026-10-23 审计 L5：接口只有 limit 无游标分页，满页=可能有更早消息被截，
 // 显式提示防「列表没有=没收到」误判（与销售报表 Top 截断提示同口径）。
-const listTruncated = computed(() => list.value.length >= 100);
+const rawListCount = ref(0);
+const listTruncated = computed(() => rawListCount.value >= 100);
 const unreadBadge = computed(() => (unreadCount.value > 99 ? '99+' : String(unreadCount.value)));
 const filterTabs = computed(() =>
   filters.map((f) => ({
@@ -320,9 +322,13 @@ async function load() {
       merchantApi.notificationUnreadCount().catch(() => null)
     ]);
     if (seq !== listSeq) return;
+    rawListCount.value = rows.length;
     list.value = dedupeNotifications(rows);
-    serverUnreadCount.value =
-      unread && Number.isFinite(Number(unread.count)) ? Math.max(0, Number(unread.count)) : null;
+    // 计数接口单点失败时保留上次服务端总数，不得回退列表计数让角标假性下降
+    // （未读超 100 时列表计数必然少报）；从未拉到过才回退列表计数。
+    if (unread && Number.isFinite(Number(unread.count))) {
+      serverUnreadCount.value = Math.max(0, Number(unread.count));
+    }
     // 显式校准角标（含未读为 0 清残留，watch 变化触发覆盖不到这一情形）
     setMessagesTabBadge(unreadCount.value);
   } catch (e) {
@@ -367,30 +373,39 @@ async function markNotificationReadIfNeeded(m: OpenApiNotificationDto): Promise<
 function navigateReplenishment(id: string) {
   uni.navigateTo({
     url: id
-      ? `/pages/replenishment/replenishment?taskId=${id}`
+      ? `/pages/replenishment/replenishment?taskId=${encodeURIComponent(id)}`
       : '/pages/replenishment/replenishment'
   });
 }
 
 function navigateDispute(id: string) {
   uni.navigateTo({
-    url: id ? `/pages/disputes/disputes?ticketId=${id}` : '/pages/disputes/disputes'
+    url: id
+      ? `/pages/disputes/disputes?ticketId=${encodeURIComponent(id)}`
+      : '/pages/disputes/disputes'
   });
 }
 
 function navigateOrder(id: string) {
   uni.navigateTo({
-    url: id ? `/pages/order-detail/order-detail?orderId=${id}` : '/pages/orders/orders'
+    url: id
+      ? `/pages/order-detail/order-detail?orderId=${encodeURIComponent(id)}`
+      : '/pages/orders/orders'
   });
 }
 
 function navigateSettlement(id: string) {
+  // 不预设 status=FAILED：结算通知也可能是到账成功，带失败筛选会把目标行藏空；
+  // 按 orderId 定位即可，状态以分账页实际数据为准。
   uni.navigateTo({
-    url: id ? `/pages/splits/splits?status=FAILED&orderId=${id}` : '/pages/settlements/settlements'
+    url: id
+      ? `/pages/splits/splits?orderId=${encodeURIComponent(id)}`
+      : '/pages/settlements/settlements'
   });
 }
 
-async function navigateWallet(_id: string) {
+/** 钱包跳转前置判据：无权限/不可知时返回 false，调用方不得先标已读再让用户吃闭门羹。 */
+async function ensureWalletAccess(): Promise<boolean> {
   // 「无权限=看不见」：无 wallet:view 时入口不渲染，此守卫兜底消息深链直跳。
   // R11-M-N9（B-新3 点击时点收口）：me 尚未从服务端拉到（消息深链冷启动直跳）
   // 不可把「不可知」报成「无权限」——先重试拉一次 me，仍不可知按弱网提示。
@@ -402,14 +417,18 @@ async function navigateWallet(_id: string) {
     }
     if (!isMerchantMeFromServer()) {
       showError('网络异常，暂时无法确认权限，请重试');
-      return;
+      return false;
     }
   }
   if (!hasPerm(me.value, 'merchant:wallet:view')) {
     showError('当前账号无钱包查看权限');
-    return;
+    return false;
   }
-  uni.navigateTo({ url: '/pages/wallet/wallet' });
+  return true;
+}
+
+async function navigateWallet(_id: string) {
+  if (await ensureWalletAccess()) uni.navigateTo({ url: '/pages/wallet/wallet' });
 }
 
 /**
@@ -426,12 +445,16 @@ function navigateDailyIncome(id: string) {
 }
 
 function navigateAlerts(_id: string) {
+  // bizId 语义未核实（不猜是柜机号）：至少清掉待办页旧类别/柜机筛选，不让告警被藏空
+  writeAlertsClearHandoff();
   uni.switchTab({ url: '/pages/alerts/alerts' });
 }
 
 function navigateAnnouncement(id: string) {
   uni.navigateTo({
-    url: id ? `/pages/announcements/detail?id=${id}` : '/pages/announcements/announcements'
+    url: id
+      ? `/pages/announcements/detail?id=${encodeURIComponent(id)}`
+      : '/pages/announcements/announcements'
   });
 }
 
@@ -465,14 +488,29 @@ async function onOpenRow(row: MessageRow) {
   if (!lead) return;
   openingRow = true;
   try {
+    const type = String(lead.bizType || '').toUpperCase();
+    // 钱包类先判权限：无权限/不可知时保留未读，不得标已读后只弹一句无权限
+    if (['FEE_REMINDER', 'WALLET', 'WITHDRAW'].includes(type)) {
+      if (!(await ensureWalletAccess())) return;
+    }
     // 聚合行里的每一条都标记已读（否则未读圆点会一直挂着）；跳转按最新一条
     const marked = await Promise.all(row.items.map((m) => markNotificationReadIfNeeded(m)));
     const markedCount = marked.filter(Boolean).length;
     if (markedCount > 0 && serverUnreadCount.value != null) {
       serverUnreadCount.value = Math.max(0, serverUnreadCount.value - markedCount);
     }
-    const id = lead.bizId ? encodeURIComponent(lead.bizId) : '';
-    navigateForNotification(String(lead.bizType || '').toUpperCase(), id);
+    if (!NOTIFICATION_NAVIGATORS[type]) {
+      // 未知类型没有跳转目标：弹全文详情，不得点开无反应却已标已读（正文被截断时无处看全）
+      uni.showModal({
+        title: sanitizeNotifyTitle(lead.title) || '消息详情',
+        content: row.bodies.join('\n') || '暂无详情',
+        showCancel: false,
+        confirmText: '知道了'
+      });
+      return;
+    }
+    // bizId 传原始值：各 navigator 内部已 encodeURIComponent，这里再编会双重编码
+    navigateForNotification(type, lead.bizId ? String(lead.bizId) : '');
   } finally {
     openingRow = false;
   }

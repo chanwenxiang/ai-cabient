@@ -22,7 +22,8 @@ import {
   reachable,
   controllerEndpoints,
   deriveFailurePathClasses,
-  hasBusinessAuditCall
+  hasBusinessAuditCall,
+  MANUAL_ATTRIBUTED
 } from './check-write-endpoint-attribution.mjs';
 
 const TAG = '[check-write-endpoint-attribution.test]';
@@ -456,6 +457,18 @@ assert(
     degraded.some((p) => p.includes('归因退化')),
     `归因退化必须判红：${degraded.join(' | ')}`
   );
+
+  // E) 人工归因登记：流量费逐台/批量生成端点必须带 appendLog 证据链说明
+  for (const key of [
+    'DeviceDataFeeBillController.generateOne',
+    'DeviceDataFeeBillController.generateAll'
+  ]) {
+    const why = MANUAL_ATTRIBUTED.get(key);
+    assert(
+      typeof why === 'string' && why.includes('appendLog DEVICE_DATA_FEE_GEN'),
+      `${key} 必须带 appendLog DEVICE_DATA_FEE_GEN 证据链的人工归因`
+    );
+  }
 }
 
 console.log(`${TAG} OK：${checks} 项断言全过`);

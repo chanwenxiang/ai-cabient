@@ -66,6 +66,8 @@ class WarehouseStocktakeNoTest {
                 distributedLockService, null);
         ReflectionTestUtils.setField(service, "self", service);
         lenient().when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(true);
+        org.mockito.Mockito.lenient().when(warehouseService.pushdownWarehouseIds(org.mockito.ArgumentMatchers.any())).thenReturn(null);
+        org.mockito.Mockito.lenient().when(warehouseService.pushdownWarehouseIds(org.mockito.ArgumentMatchers.any())).thenReturn(null);
         lenient().when(warehouseRepository.findById("WH-001")).thenReturn(Optional.of(warehouse()));
         lenient().when(inventoryRepository.findByWarehouseIdOrderByExpiryDateAsc("WH-001"))
                 .thenReturn(List.of());

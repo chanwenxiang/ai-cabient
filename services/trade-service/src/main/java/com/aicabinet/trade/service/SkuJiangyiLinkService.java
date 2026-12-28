@@ -330,61 +330,105 @@ public class SkuJiangyiLinkService {
      */
     public JiangyiSkuJiangyiLink bind(Long operatorId, String skuId, long jiangyiProductId,
                                       String jiangyiName, String barCode) {
-        requireSku(skuId);
-        linkMapper.byProduct(String.valueOf(jiangyiProductId)).ifPresent(existing -> {
-            if (!"RETIRED".equals(existing.getSyncStatus())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "该将邑商品已挂接到其他 SKU（jiangyiProductId=" + jiangyiProductId + "）");
-            }
-        });
-        SkuCatalog sku = requireSku(skuId);
-        if (barCode != null && !barCode.isBlank()
-                && sku.getBarcode() != null && !sku.getBarcode().isBlank()
-                && !sku.getBarcode().equals(barCode)) {
-            log.info("jiangyi sku link barCode differs — bind proceeds by operator choice skuId={} skuBarCode={} jiangyiBarCode={}",
-                    skuId, sku.getBarcode(), barCode);
+        if (jiangyiProductId <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "将邑商品 ID 必须为正整数");
         }
+        String name = trimToNull(jiangyiName);
+        String code = trimToNull(barCode);
+        SkuCatalog sku = requireSku(skuId);
+        if (code != null && sku.getBarcode() != null && !sku.getBarcode().isBlank()
+                && !sku.getBarcode().trim().equals(code)) {
+            log.info("jiangyi sku link barCode differs — bind proceeds by operator choice skuId={} skuBarCode={} jiangyiBarCode={}",
+                    skuId, sku.getBarcode(), code);
+        }
+        // 与 createInJiangyi 同锁序（SKU 锁 → product 锁）：防并发 bind 同 product 挂两个 SKU、
+        // 或同 SKU 并发叠两条 BOUND 穿透下方检查后撞唯一键 500。
+        String skuLockKey = "jiangyi:sku-link:create:" + skuId;
+        if (!distributedLockService.tryLock(skuLockKey, 60, 5)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该 SKU 正在处理挂接，请稍后重试");
+        }
+        try {
+            String productLockKey = "jiangyi:sku-link:product:" + jiangyiProductId;
+            if (!distributedLockService.tryLock(productLockKey, 30, 5)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该将邑商品正在被其他挂接请求处理，请稍后重试");
+            }
+            try {
+                return bindLocked(operatorId, skuId, jiangyiProductId, name, code);
+            } finally {
+                distributedLockService.unlock(productLockKey);
+            }
+        } finally {
+            distributedLockService.unlock(skuLockKey);
+        }
+    }
+
+    private JiangyiSkuJiangyiLink bindLocked(Long operatorId, String skuId, long jiangyiProductId,
+                                             String name, String code) {
+        JiangyiSkuJiangyiLink existing =
+                linkMapper.byProduct(String.valueOf(jiangyiProductId)).orElse(null);
         Instant now = Instant.now();
-        JiangyiSkuJiangyiLink link = linkMapper.byProduct(String.valueOf(jiangyiProductId))
-                .orElseGet(JiangyiSkuJiangyiLink::new);
-        link.setSkuId(skuId);
-        link.setJiangyiProductId(String.valueOf(jiangyiProductId));
-        link.setJiangyiName(jiangyiName);
-        link.setBarCode(barCode);
-        link.setSyncStatus("BOUND");
-        link.setSyncedAt(now);
-        link.setUpdatedAt(now);
-        // 同一 SKU + 同一条码只允许一条有效挂接：本方法是「新增」语义（按 jiangyiProductId 查重），
-        // 换 thirdPid 时旧行不会自动失效，多条 BOUND 并存会让其他商品按本条映射结算。
-        // 2026-11-09 真机实证：雪碧同时挂着 1018（听装，名称匹配得来）与 664（设备实际上报），
-        // 拿听装会被扣成瓶装价。→ 换产品时把同条码旧行置 RETIRED（保留审计痕迹，不物理删）。
-        //
-        // R2-E4：这段退役循环原先只写在 insert 分支里 —— 「解绑（RETIRED 留痕）→ 重绑」走的是
-        // updateById 复活既有行（byProduct 不过滤 status，RETIRED 行能被查到），兄弟不被退役，
-        // 于是 22f9ff5a 修掉的「同条码两条 BOUND 并存」原样回归。循环提到分支之外，两条路径统一生效。
-        if (barCode != null && !barCode.isBlank()) {
+        if (existing != null && !"RETIRED".equals(existing.getSyncStatus())) {
+            if (skuId.equals(existing.getSkuId())) {
+                // 同 SKU 同商品重复挂接幂等返回，不再误报「已挂接到其他 SKU」
+                if (name != null) {
+                    existing.setJiangyiName(name);
+                }
+                if (code != null) {
+                    existing.setBarCode(code);
+                }
+                existing.setUpdatedAt(now);
+                linkMapper.updateById(existing);
+                return existing;
+            }
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该将邑商品已挂接到其他 SKU（" + existing.getSkuId()
+                            + "，jiangyiProductId=" + jiangyiProductId + "），请先核对/解挂");
+        }
+        // 同一 SKU 同一条码只允许一条有效挂接：换 product 时退役同条码旧行
+        // （2026-11-09 真机实证多条 BOUND 会按错价结算）。不同条码并存是
+        // 2026-10-21 拍板口径（同款不同包装），不在此阻断。
+        if (code != null) {
             for (JiangyiSkuJiangyiLink sibling : linkMapper.listBySku(skuId)) {
-                if (barCode.equals(sibling.getBarCode())
+                if (code.equals(trimToNull(sibling.getBarCode()))
                         && !String.valueOf(jiangyiProductId).equals(sibling.getJiangyiProductId())) {
                     sibling.setSyncStatus("RETIRED");
                     sibling.setUpdatedAt(now);
                     linkMapper.updateById(sibling);
                     log.info("jiangyi sku link retired same-barcode sibling skuId={} barCode={} oldProductId={} newProductId={}",
-                            skuId, barCode, sibling.getJiangyiProductId(), jiangyiProductId);
+                            skuId, code, sibling.getJiangyiProductId(), jiangyiProductId);
                 }
             }
         }
-        if (link.getId() == null) {
+        JiangyiSkuJiangyiLink link = existing != null ? existing : new JiangyiSkuJiangyiLink();
+        boolean resurrecting = link.getId() != null;
+        link.setSkuId(skuId);
+        link.setJiangyiProductId(String.valueOf(jiangyiProductId));
+        link.setJiangyiName(name);
+        link.setBarCode(code);
+        link.setSyncStatus("BOUND");
+        link.setSyncedAt(now);
+        link.setUpdatedAt(now);
+        if (resurrecting) {
+            // 复活 RETIRED 行：旧状态/识别名快照属于上一轮挂接，清掉防假状态；
+            // name/barCode 传空时 updateById 跳 null，旧值若属其他 SKU 同样误导——
+            // 前端挂接恒传两者，传空则保留旧快照仅作排障（不参与结算）。
+            link.setJiangyiState(null);
+            link.setNextAction(null);
+            link.setRejectCause(null);
+            link.setJiangyiTextName(null);
+            link.setStateCheckedAt(null);
+            linkMapper.updateById(link);
+            linkMapper.clearStateSnapshot(link.getId());
+        } else {
             link.setCreatedAt(now);
             linkMapper.insert(link);
-        } else {
-            linkMapper.updateById(link);
         }
         log.info("jiangyi sku link bound skuId={} jiangyiProductId={}", skuId, jiangyiProductId);
         auditService.appendLog(operatorId, "JIANGYI_SKU_LINK_BIND", "JIANGYI_SKU_LINK",
                 link.getId() == null ? skuId : String.valueOf(link.getId()),
                 "skuId=" + skuId + ",jiangyiProductId=" + jiangyiProductId
-                        + ",jiangyiName=" + jiangyiName + ",barCode=" + barCode);
+                        + ",jiangyiName=" + name + ",barCode=" + code);
         return link;
     }
 
@@ -405,6 +449,18 @@ public class SkuJiangyiLinkService {
         requireSku(skuId);
         if (spec.barCode() == null || spec.barCode().isBlank()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "条码为必填（§7.6）");
+        }
+        if (spec.catId() <= 0 || spec.catId() > Integer.MAX_VALUE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "将邑类目 ID 非法");
+        }
+        if (spec.color() != null && (spec.color() < 0 || spec.color() > 10)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "color 枚举仅支持 0-10");
+        }
+        if (spec.category() != null && !spec.category().isBlank()
+                && !java.util.Set.of("bottle", "box", "bag", "bowl", "egg")
+                        .contains(spec.category().trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "category 仅支持 bottle/box/bag/bowl/egg");
         }
         // 同一 SKU 建档串行化：防并发请求都通过「无生效挂接」检查后插入多条生效挂接；
         // 外部建档成功后还需按 productId 二次加锁，防不同 SKU 同条码并发复活同一 RETIRED 行互相覆盖 sku_id。
@@ -435,8 +491,15 @@ public class SkuJiangyiLinkService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "售价/进价格式错误（单位元）：" + e.getMessage());
             }
+            if (salePriceCents <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "售价必须大于 0（空售价不得以 0 元建档）");
+            }
+            if (purchasePriceCents != null && purchasePriceCents < 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "进价不能为负");
+            }
             ProductState state = jiangyiRestockClient.create(new ProductCreateCommand(
-                    spec.barCode(), salePriceCents, purchasePriceCents, spec.name(), spec.brandName(),
+                    spec.barCode().trim(), salePriceCents, purchasePriceCents, spec.name(), spec.brandName(),
                     spec.specs(), spec.category(), (int) spec.catId(),
                     spec.color() == null ? 0 : spec.color(), mainImg));
             if (state == null || state.productId() == null) {
@@ -461,7 +524,7 @@ public class SkuJiangyiLinkService {
                 link.setSkuId(skuId);
                 link.setJiangyiProductId(String.valueOf(productId));
                 link.setJiangyiName(spec.name());
-                link.setBarCode(spec.barCode());
+                link.setBarCode(spec.barCode().trim());
                 link.setSyncStatus("CREATED");
                 link.setSyncedAt(now);
                 link.setUpdatedAt(now);
@@ -482,6 +545,9 @@ public class SkuJiangyiLinkService {
                     // 复活 RETIRED 行时 updateById 跳过 null，旧驳回原因需显式清掉
                     if (state.rejectCause() == null) {
                         linkMapper.clearRejectCause(link.getId());
+                    }
+                    if (state.nextAction() == null) {
+                        linkMapper.clearNextAction(link.getId());
                     }
                 }
                 log.info("jiangyi sku link created-in-jiangyi skuId={} productId={}", skuId, productId);
@@ -512,8 +578,15 @@ public class SkuJiangyiLinkService {
                     "只有「我方新增」的挂接能从将邑删除（当前是 " + link.getSyncStatus()
                             + "）；标准库既有商品属共享条目，请改用解挂");
         }
+        long productId;
         try {
-            jiangyiGatherClient.productDelete(Long.parseLong(link.getJiangyiProductId()));
+            productId = Long.parseLong(link.getJiangyiProductId());
+        } catch (NumberFormatException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "挂接行的厂商商品 ID 非法：" + link.getJiangyiProductId());
+        }
+        try {
+            jiangyiGatherClient.productDelete(productId);
         } catch (IllegalStateException e) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                     "将邑删除商品失败：" + e.getMessage());
@@ -620,6 +693,10 @@ public class SkuJiangyiLinkService {
             linkMapper.updateById(link);
             updated++;
         }
+        if (updated == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该 SKU 没有生效挂接，识别名无处回填；请先挂接将邑商品");
+        }
         auditService.appendLog(operatorId, "JIANGYI_SKU_LINK_PULL_TEXT", "JIANGYI_SKU_LINK",
                 skuId, "textName=" + textName + ",rows=" + updated);
         return updated;
@@ -628,6 +705,9 @@ public class SkuJiangyiLinkService {
     /** 解挂（RETIRED 留痕，不物理删）。 */
     public void unbind(Long operatorId, String skuId, long linkId) {
         JiangyiSkuJiangyiLink link = requireLink(skuId, linkId);
+        if ("RETIRED".equals(link.getSyncStatus())) {
+            return; // 幂等：重复解挂不重复审计
+        }
         link.setSyncStatus("RETIRED");
         link.setUpdatedAt(Instant.now());
         linkMapper.updateById(link);

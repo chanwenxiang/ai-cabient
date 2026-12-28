@@ -36,7 +36,8 @@ public interface AnnouncementMapper extends BaseTradeMapper<Announcement> {
             q.eq(Announcement::getPriority, priority.trim());
         }
         if (keyword != null && !keyword.isBlank()) {
-            String kw = keyword.trim();
+            // LIKE 元字符转义：关键词 %/_ 此前把筛选放大成全表命中（同审计 Mapper 口径）
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
             q.and(w -> w.like(Announcement::getTitle, kw).or().like(Announcement::getContent, kw));
         }
         return selectPage(new Page<>(page + 1L, size), q);

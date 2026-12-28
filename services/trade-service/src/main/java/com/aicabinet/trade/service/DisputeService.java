@@ -575,7 +575,7 @@ public class DisputeService {
                 "ORDER", order.getOrderId(),
                 "refund=" + outcome.refundedCents() + "; status=" + outcome.status()
                         + "; restore=" + outcome.anyInventoryRestored()
-                        + "; responsibility=" + responsibilityParty + "; reason=" + reason); 
+                        + "; responsibility=" + responsibilityParty + "; reason=" + reason);
         notifyOrderRefundFinalized(order.getUserId(), order.getOrderId(), outcome.refundedCents(),
                 RefundResumeService.partialToken(order.getOrderId(), normalizedLines, clientRefundId));
         String hint = outcome.anyInventoryRestored() ? "（含回库行）" : "（未回库/仅退款）";
@@ -620,7 +620,7 @@ public class DisputeService {
         String responsibilityParty = stampRefundResponsibility(order,
                 request != null ? request.responsibilityParty() : null, operator);
         ticket.setResponsibilityParty(responsibilityParty);
-        int refunded = settlementService.waiveAndRefund(session, restoreInventory); 
+        int refunded = settlementService.waiveAndRefund(session, restoreInventory);
         finalizeFullRefundTicket(ticket, operator, reason, restoreInventory);
         disputeRepository.save(ticket);
         sessionService.transition(session, SessionState.COMPLETED);
@@ -628,7 +628,7 @@ public class DisputeService {
                 "ORDER", order.getOrderId(),
                 "ticket=" + ticket.getTicketId() + "; refund=" + refunded
                         + "; restoreInventory=" + restoreInventory
-                        + "; responsibility=" + responsibilityParty + "; reason=" + reason); 
+                        + "; responsibility=" + responsibilityParty + "; reason=" + reason);
         notifyOrderRefundFinalized(order.getUserId(), order.getOrderId(), refunded,
                 RefundResumeService.fullToken(order.getOrderId()));
         String inventoryHint = restoreInventory ? "，库存已回库" : "，库存未回库（货已离柜/仅退款）";
@@ -814,8 +814,16 @@ public class DisputeService {
     @Transactional(readOnly = true)
     public PageResult<DisputeTicketDto> listTickets(Long operatorId, DisputeTicketListQuery query) {
         permissionService.requirePermission(operatorId, PERM_OPS_DISPUTE);
-        Pageable pageable = PageRequest.of(query.page(), Math.min(query.size(), 100));
-        Collection<String> deviceScope = merchantScopeService.intersectDeviceFilter(operatorId, query.deviceId());
+        // page<0 / size<=0 此前 PageRequest 直接抛 IllegalArgumentException 变 500；钳到合法区间
+        Pageable pageable = PageRequest.of(Math.max(0, query.page()),
+                Math.min(Math.max(1, query.size()), 100));
+        // 全局账号无 deviceId 时 pushdown 返回 null ⇒ 走无范围 search，与工作台计数
+        // countByStatus("OPEN") 同源：会话已删/设备不在 device_info 的孤儿工单也计得进、
+        // 列得出。旧 intersectDeviceFilter 把「不限」物化为全表设备集合，孤儿工单被
+        // searchByDeviceIds 的会话联表滤掉（有计数无明细）。域受限账号语义不变：
+        // 传 deviceId 先过 requireDeviceAccess，不传则限定在 allowedDeviceIds 内。
+        // 全局账号传非法 deviceId 时 pushdown 返回单值集合，列表为空而非 400/403。
+        Collection<String> deviceScope = merchantScopeService.pushdownDeviceIds(operatorId, query.deviceId());
         Page<DisputeTicket> result;
         if (deviceScope != null && deviceScope.isEmpty()) {
             result = Page.empty(pageable);
@@ -1041,6 +1049,11 @@ public class DisputeService {
         } else {
             merchantScopeService.requireDeviceAccess(plan.operatorId(), session.getDeviceId());
         }
+        // prepare→execute→finalize 跨事务：锁过期/异常中心同步结案竞态下工单可能已非 OPEN。
+        // 不复检会重复落 RESOLVED、重复计识别真值与消费者通知；宁可抛错走 finalize 失败上报。
+        if (!DisputeTicketTransitions.canActWhileOpen(ticket.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.TICKET_ALREADY_RESOLVED);
+        }
         ticket.setStatus(STATUS_RESOLVED);
         ticket.setResolutionItems(resolutionItems(ticket, plan));
         ticket.setResolvedAt(Instant.now());
@@ -1243,17 +1256,22 @@ public class DisputeService {
     @Transactional
     public DisputeTicketDto closeTicket(Long operatorId, String ticketId, CloseDisputeRequest request) {
         permissionService.requirePermission(operatorId, PERM_OPS_DISPUTE_RESOLVE);
-        DisputeTicket ticket = disputeRepository.findById(ticketId)
+        // 行锁与 claim/resolve/reopen 串行化，避免 close 与 reopen 并发互相覆盖状态
+        DisputeTicket ticket = disputeRepository.findByIdForUpdate(ticketId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.TICKET_NOT_FOUND));
         ShoppingSession session = sessionRepository.findById(ticket.getSessionId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND));
         merchantScopeService.requireDeviceAccess(operatorId, session.getDeviceId());
         if (!DisputeTicketTransitions.canClose(ticket.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only resolved disputes can be closed");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "仅已解决的争议可关闭归档");
         }
         ticket.setStatus(STATUS_CLOSED);
         ticket.setClosedAt(Instant.now());
-        ticket.setOperatorNote(trimToNull(request != null ? request.note() : null));
+        // 未带 note（单条空体/批量归档）不得抹掉既有 operatorNote（如 AUTO_WAIVE 标记）
+        String closeNote = trimToNull(request == null ? null : request.note());
+        if (closeNote != null) {
+            ticket.setOperatorNote(closeNote);
+        }
         disputeRepository.save(ticket);
         // R16-MA-175 家族：operatorNote 清空后 updateById 跳 null ⇒ 旧值残留。补 wrapper。
         if (ticket.getOperatorNote() == null) {
@@ -1269,7 +1287,7 @@ public class DisputeService {
     @Transactional
     public DisputeTicketDto reopenTicket(Long operatorId, String ticketId, ReopenDisputeRequest request) {
         permissionService.requirePermission(operatorId, PERM_OPS_DISPUTE_RESOLVE);
-        DisputeTicket ticket = disputeRepository.findById(ticketId)
+        DisputeTicket ticket = disputeRepository.findByIdForUpdate(ticketId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.TICKET_NOT_FOUND));
         ShoppingSession session = sessionRepository.findById(ticket.getSessionId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND));
@@ -1288,8 +1306,13 @@ public class DisputeService {
         });
         ticket.setStatus(DisputeTicketTransitions.OPEN);
         ticket.setPriority(normalizePriority(request != null ? request.priority() : ticket.getPriority()));
-        ticket.setOperatorNote(trimToNull(request != null ? request.note() : null));
+        String reopenNote = trimToNull(request == null ? null : request.note());
+        if (reopenNote != null) {
+            ticket.setOperatorNote(reopenNote);
+        }
         ticket.setClosedAt(null);
+        // 重开后仍带旧 resolvedAt 会让列表/详情/SLA 报表把 OPEN 单当已结案（wrapper 注释称置 NULL 却传旧值）
+        ticket.setResolvedAt(null);
         ticket.setReopenedAt(Instant.now());
         if (ticket.getSlaDueAt() == null || !ticket.getSlaDueAt().isAfter(Instant.now())) {
             ticket.setSlaDueAt(CustomerServicePolicy.slaDueAt(ticket.getPriority(), Instant.now()));
@@ -1318,7 +1341,7 @@ public class DisputeService {
                 .set(DisputeTicket::getPriority, ticket.getPriority())
                 .set(DisputeTicket::getOperatorNote, ticket.getOperatorNote())
                 .set(DisputeTicket::getClosedAt, null)
-                .set(DisputeTicket::getResolvedAt, ticket.getResolvedAt())
+                .set(DisputeTicket::getResolvedAt, null)
                 .set(DisputeTicket::getReopenedAt, ticket.getReopenedAt())
                 .set(DisputeTicket::getSlaDueAt, ticket.getSlaDueAt());
     }

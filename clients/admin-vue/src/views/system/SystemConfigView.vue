@@ -138,11 +138,14 @@
             v-model="riskRuntimeConfig.maxDisputesPer7Days"
             :min="1"
             :precision="0"
-            :disabled="!canEditRiskConfig || riskRuntimeConfigSaving"
+            :disabled="!canEditRiskConfig || riskRuntimeConfigSaving || riskConfigLoadFailed"
             controls-position="right"
           />
           <span class="runtime-config-unit">次 / 7 天</span>
-          <span class="runtime-config-source">
+          <span v-if="riskConfigLoadFailed" class="runtime-config-source">
+            当前阈值加载失败（上方数字不是现行值），请刷新页面重试，加载成功前不可保存
+          </span>
+          <span v-else class="runtime-config-source">
             {{ riskRuntimeConfig.source === 'DATABASE' ? '后台配置' : '启动配置' }} · 默认
             {{ riskRuntimeConfig.defaultMaxDisputesPer7Days }} 次
           </span>
@@ -151,6 +154,7 @@
           <el-button
             v-if="canEditRiskConfig"
             type="primary"
+            :disabled="riskConfigLoadFailed"
             :loading="riskRuntimeConfigSaving"
             @click="saveRiskRuntimeConfig"
             >保存并运行期生效</el-button
@@ -163,7 +167,7 @@
          超管常驻可见本卡（无待复核单也展示破窗步骤），避免紧急时找不到破窗入口；
          破窗按钮仍只在「本人申请 + 超管 + 无可用复核人」时出现在待复核单行内（后端同口径校验）。 -->
     <el-card
-      v-if="pendingChangeRequests.length || auth.isSuperAdmin"
+      v-if="pendingChangeRequests.length || auth.isSuperAdmin || pendingLoadFailed"
       id="config-break-glass"
       class="brand-card"
       shadow="never"
@@ -185,8 +189,14 @@
         </div>
       </template>
       <!-- 即时提示：行内警告块替代常驻 el-alert（横幅棘轮只降不升，2026-12-25） -->
+      <div v-if="pendingLoadFailed" class="reviewer-warning">
+        待复核单加载失败：当前列表不是完整状态（不代表无待复核单），请点右上角刷新重试。
+      </div>
+      <div v-if="reviewerAvailabilityUnknown" class="reviewer-warning">
+        复核人可用状态查询失败：是否有可用复核人未知，破窗是否开放以提交时后端校验为准。
+      </div>
       <div v-if="reviewerWarning" class="reviewer-warning">{{ reviewerWarning }}</div>
-      <div v-if="!pendingChangeRequests.length" class="reviewer-warning">
+      <div v-if="!pendingChangeRequests.length && !pendingLoadFailed" class="reviewer-warning">
         当前无待复核单。破窗入口在此：先在下方保存危险配置生成待复核单；若当时无可用复核人，
         超级管理员（申请人本人）会在该单行内看到「破窗」按钮，填写理由并通过 TOTP 二次确认后 1
         小时延迟生效，窗口内可撤回。有可用复核人时破窗不开放，请走双人复核批准。
@@ -230,8 +240,14 @@
           fixed="right"
         >
           <template #default="{ row }">
+            <el-tag
+              v-if="row.status === 'PENDING' && String(row.requesterId) === auth.userId"
+              size="small"
+              type="info"
+              >本人申请，待他人复核</el-tag
+            >
             <el-button
-              v-if="row.status === 'PENDING'"
+              v-if="row.status === 'PENDING' && String(row.requesterId) !== auth.userId"
               v-hasPermi="['ops:config:edit']"
               link
               type="primary"
@@ -240,7 +256,7 @@
               >批准</el-button
             >
             <el-button
-              v-if="row.status === 'PENDING'"
+              v-if="row.status === 'PENDING' && String(row.requesterId) !== auth.userId"
               v-hasPermi="['ops:config:edit']"
               link
               type="danger"
@@ -261,7 +277,7 @@
                 row.status === 'PENDING' &&
                 String(row.requesterId) === auth.userId &&
                 auth.isSuperAdmin &&
-                reviewerWarning
+                (reviewerWarning || reviewerAvailabilityUnknown)
               "
               link
               type="danger"
@@ -399,7 +415,12 @@
               v-hasPermi="['ops:config:edit']"
               link
               type="primary"
-              :disabled="row.oldValue === null"
+              :disabled="row.oldValue === null || String(row.oldValue).includes('****')"
+              :title="
+                String(row.oldValue ?? '').includes('****')
+                  ? '旧值已脱敏存储，不可直接回滚，请手工重新配置'
+                  : ''
+              "
               :loading="rollingBackId === row.historyId"
               @click="onRollback(row)"
               >回滚</el-button
@@ -409,7 +430,7 @@
       </el-table>
       <el-empty
         v-if="!historyLoading && !historyRows.length"
-        description="暂无变更记录；需先开启「系统配置变更审计」并发生过改动"
+        :description="historyLoadFailed ? '变更历史加载失败，请关闭后重试' : '暂无变更记录'"
       />
     </el-drawer>
 
@@ -441,8 +462,17 @@
           </el-select>
           <el-input v-else v-model="form.configValue" type="textarea" :rows="3" />
         </el-form-item>
+        <el-form-item v-if="flagByKey[form.configKey.trim()]" label="取值提示">
+          <span class="hint">
+            类型 {{ flagByKey[form.configKey.trim()].type }}
+            <template v-if="flagByKey[form.configKey.trim()].unit">
+              · 单位 {{ flagByKey[form.configKey.trim()].unit }}</template
+            >
+            · 默认 {{ flagByKey[form.configKey.trim()].default || '空' }}
+          </span>
+        </el-form-item>
         <el-form-item label="说明">
-          <el-input v-model="form.description" />
+          <el-input v-model="form.description" placeholder="留空保留原说明" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -698,7 +728,10 @@ const csvOptions: CrudCsvOptions = {
     for (const row of rows) {
       const configKey = (row['配置键'] || row.configKey || '').trim();
       const configValue = (row['配置值'] || row.configValue || '').trim();
-      if (!configKey) continue;
+      if (!configKey) {
+        failures.push('(空键)：配置键为空，已跳过');
+        continue;
+      }
       if (isAlertOwnedConfigKey(configKey)) {
         failures.push(configKey + '：告警族键请在告警规则页维护，参数页导入已拒绝');
         continue;
@@ -762,6 +795,7 @@ interface SystemConfigHistoryRow {
 
 const historyVisible = ref(false);
 const historyLoading = ref(false);
+const historyLoadFailed = ref(false);
 const historyKey = ref('');
 const historyRows = ref<SystemConfigHistoryRow[]>([]);
 const rollingBackId = ref<number | null>(null);
@@ -770,6 +804,7 @@ async function openHistory(row: SystemConfigRow) {
   historyKey.value = row.configKey;
   historyVisible.value = true;
   historyLoading.value = true;
+  historyLoadFailed.value = false;
   historyRows.value = [];
   try {
     historyRows.value = await api.request<SystemConfigHistoryRow[]>(
@@ -777,6 +812,7 @@ async function openHistory(row: SystemConfigRow) {
       'GET'
     );
   } catch (e: unknown) {
+    historyLoadFailed.value = true;
     ElMessage.error(errorMessage(e, '加载变更历史失败'));
   } finally {
     historyLoading.value = false;
@@ -884,6 +920,8 @@ function valueOfKey(key: string, fallback = '') {
 }
 
 function syncBrandFormFromItems() {
+  // 列表分页/搜索/刷新都会重拉全量：未保存的品牌编辑不得被回填覆盖（守卫基线也不能被重置）
+  if (brandDirty.value) return;
   brandForm.title = valueOfKey(BRAND_KEYS.title, 'AI开门柜') || 'AI开门柜';
   brandForm.subtitle = valueOfKey(BRAND_KEYS.subtitle, '运营管理系统') || '运营管理系统';
   brandForm.sidebarTitle = valueOfKey(BRAND_KEYS.sidebarTitle, 'AI开门柜运营') || 'AI开门柜运营';
@@ -899,11 +937,17 @@ function syncBrandFormFromItems() {
 const jiangyiForm = reactive({ domain: '', socketUrl: '' });
 const jiangyiSaving = ref(false);
 const jiangyiPushedAt = ref('');
+const jiangyiBaseline = ref('');
+const jiangyiDirty = computed(
+  () => jiangyiBaseline.value !== '' && JSON.stringify(jiangyiForm) !== jiangyiBaseline.value
+);
 
 function syncJiangyiFormFromItems() {
+  jiangyiPushedAt.value = valueOfKey('jiangyi.tenant.pushedAt', '');
+  if (jiangyiDirty.value) return;
   jiangyiForm.domain = valueOfKey('jiangyi.tenant.domain', '');
   jiangyiForm.socketUrl = valueOfKey('jiangyi.tenant.socketUrl', '');
-  jiangyiPushedAt.value = valueOfKey('jiangyi.tenant.pushedAt', '');
+  jiangyiBaseline.value = JSON.stringify(jiangyiForm);
 }
 
 async function saveJiangyiDomain() {
@@ -936,6 +980,7 @@ async function saveJiangyiDomain() {
     jiangyiForm.domain = result.domain;
     jiangyiForm.socketUrl = result.socketUrl;
     jiangyiPushedAt.value = result.pushedAt;
+    jiangyiBaseline.value = JSON.stringify(jiangyiForm);
     ElMessage.success('已下发到将邑云（租户级，覆盖全部柜子；设备将随下次开机切换）');
   } catch (e) {
     // R4-A26：此处**不再 rethrow**——上面已弹一次 toast，抛出去会被 PageErrorBoundary 的
@@ -958,13 +1003,16 @@ const riskRuntimeConfig = reactive<RiskRuntimeConfig>({
   source: 'STARTUP'
 });
 const riskRuntimeConfigSaving = ref(false);
+const riskConfigLoadFailed = ref(false);
 const canEditRiskConfig = computed(() => auth.hasPerm('ops:config:edit'));
 
 async function loadRiskRuntimeConfig() {
   try {
     const result = await api.request<RiskRuntimeConfig>(AdminEndpoints.riskRuntimeConfig, 'GET');
     Object.assign(riskRuntimeConfig, result);
+    riskConfigLoadFailed.value = false;
   } catch (e) {
+    riskConfigLoadFailed.value = true;
     ElMessage.error(errorMessage(e, '风控运行配置加载失败'));
   }
 }
@@ -1082,6 +1130,7 @@ function search() {
 
 function reset() {
   keyword.value = '';
+  groupFilter.value = '';
   syncRouteQuery();
   void crud.search();
 }
@@ -1159,6 +1208,23 @@ async function save() {
   if (FUND_SENSITIVE_KEYS.includes(form.configKey.trim()) && !(await confirmFundKeyChange())) {
     return;
   }
+  const existingRow = items.value.find((r) => r.configKey === form.configKey.trim());
+  if (
+    (creating.value && existingRow) ||
+    (existingRow && existingRow.configValue && !form.configValue.trim())
+  ) {
+    try {
+      await ElMessageBox.confirm(
+        creating.value && existingRow
+          ? `配置键「${form.configKey.trim()}」已存在，保存将覆盖现值，确认继续？`
+          : `即将清空「${form.configKey.trim()}」的现值（清空后按代码默认/停用处理），确认保存？`,
+        '确认覆盖参数',
+        { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消' }
+      );
+    } catch {
+      return;
+    }
+  }
   saving.value = true;
   try {
     await api.request(AdminEndpoints.systemConfigs, 'PUT', {
@@ -1193,6 +1259,8 @@ const pendingChangeRequests = ref<ConfigChangeRequestRow[]>([]);
 const pendingChangeLoading = ref(false);
 /** 无可用复核人预警文案（提交时预警；为空表示有复核人或查询失败不误报）。 */
 const reviewerWarning = ref('');
+const pendingLoadFailed = ref(false);
+const reviewerAvailabilityUnknown = ref(false);
 const reviewingId = ref<number | null>(null);
 
 async function loadPendingChangeRequests() {
@@ -1202,18 +1270,21 @@ async function loadPendingChangeRequests() {
       AdminEndpoints.systemConfigChangeRequestsPending,
       'GET'
     );
+    pendingLoadFailed.value = false;
     try {
       const availability = await api.request<{ warning?: string | null }>(
         changeRequestEndpoint('reviewer-availability'),
         'GET'
       );
       reviewerWarning.value = availability.warning || '';
+      reviewerAvailabilityUnknown.value = false;
     } catch {
       reviewerWarning.value = '';
+      reviewerAvailabilityUnknown.value = true;
     }
   } catch {
-    // 无 ops:config:list 权限时静默不展示待复核区，不阻断参数配置主流程
-    pendingChangeRequests.value = [];
+    // 加载失败不得假报无待复核单；保留旧列表并显式提示（无权限时同样提示，不阻断主流程）
+    pendingLoadFailed.value = true;
   } finally {
     pendingChangeLoading.value = false;
   }
@@ -1351,6 +1422,7 @@ watch(
 
 onActivated(() => {
   void reloadFromRouteQuery();
+  void loadPendingChangeRequests();
 });
 </script>
 

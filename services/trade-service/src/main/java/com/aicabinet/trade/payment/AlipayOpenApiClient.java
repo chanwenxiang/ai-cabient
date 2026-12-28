@@ -138,6 +138,13 @@ public class AlipayOpenApiClient {
         request.setGrantType("authorization_code");
         request.setCode(authCode);
         AlipaySystemOauthTokenResponse response = execute(cachedClient(appId, privateKey), request);
+        // 成功响应 code 应为 10000（个别口径缺省不拦，见单测）；明确非 10000 是渠道拒绝
+        // （authCode 已用/过期/app 不匹配），不得再靠「token 为空」含糊报错掩盖 subCode。
+        if (response.getCode() != null && !response.getCode().isBlank()
+                && !"10000".equals(response.getCode().trim())) {
+            throw new IllegalStateException("alipay oauth error: code=" + response.getCode()
+                    + ", subCode=" + response.getSubCode());
+        }
         if ((response.getAccessToken() == null || response.getAccessToken().isBlank())
                 && (response.getUserId() == null || response.getUserId().isBlank())) {
             throw new IllegalStateException("alipay oauth empty token");
@@ -145,12 +152,42 @@ public class AlipayOpenApiClient {
         return alipayMapper.valueToTree(response);
     }
 
+    /** 账单下载上限：与 AlipayBillCsvParser 单条目上限同量级，防异常响应撑爆内存。 */
+    private static final int MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
+
     public byte[] download(String url) {
-        byte[] data = restClient.get()
-                .uri(url)
-                .retrieve()
-                .body(byte[].class);
-        return data != null ? data : new byte[0];
+        // 下载地址来自渠道响应，但仍只允许 https 且不带 userinfo，避免配置/响应被
+        // 篡改时把服务端变成内网请求跳板；正文限长读取，不整包无界载入。
+        java.net.URI uri;
+        try {
+            uri = java.net.URI.create(url == null ? "" : url.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("alipay bill download url invalid", e);
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                || uri.getUserInfo() != null) {
+            throw new IllegalStateException("alipay bill download url must be https without userinfo");
+        }
+        return restClient.get()
+                .uri(uri)
+                .exchange((request, response) -> {
+                    if (!response.getStatusCode().is2xxSuccessful()) {
+                        throw new IllegalStateException(
+                                "alipay bill download http " + response.getStatusCode().value());
+                    }
+                    try (java.io.InputStream in = response.getBody()) {
+                        if (in == null) {
+                            return new byte[0];
+                        }
+                        byte[] data = in.readNBytes(MAX_DOWNLOAD_BYTES + 1);
+                        if (data.length > MAX_DOWNLOAD_BYTES) {
+                            throw new IllegalStateException("alipay bill download exceeds size limit");
+                        }
+                        return data;
+                    } catch (java.io.IOException e) {
+                        throw new IllegalStateException("alipay bill download read failed", e);
+                    }
+                });
     }
 
     public String buildPagePayFormHtml(String method, Map<String, Object> bizContent, String returnUrl) {

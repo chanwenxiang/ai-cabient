@@ -68,7 +68,20 @@ public class SupplierReconciliationService {
     @Transactional(readOnly = true)
     public SupplierReconciliationDto monthlyReconciliation(Long operatorId, String supplierId, String month) {
         permissionService.requirePermission(operatorId, PERM_OPS_PROCUREMENT_LIST);
+        if (supplierId == null || supplierId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "supplierId is required");
+        }
+        String sid = supplierId.trim();
+        // 不存在的供应商此前回全 0 且 ledgerConsistent=true，可导出一张假对账单外发。
+        Supplier supplier = supplierMapper.selectById(sid);
+        if (supplier == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "供应商不存在");
+        }
         YearMonth ym = parseMonth(month);
+        if (ym.isAfter(YearMonth.now(ScheduleZones.ZONE))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "对账月份不能是未来月份");
+        }
+        supplierId = sid;
         // A9：账期月界与全仓（月结/资金报表/调度）统一按 Asia/Shanghai 自然月，不再写死 UTC
         // （否则上海 12-01 00:00–08:00 的流水会被算进 11 月，与结算账单按月错位）。
         Instant monthStart = ym.atDay(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
@@ -94,7 +107,7 @@ public class SupplierReconciliationService {
 
         return new SupplierReconciliationDto(
                 supplierId,
-                supplierName(supplierId),
+                supplier.getSupplierName(),
                 ym.toString(),
                 opening,
                 received,
@@ -151,11 +164,6 @@ public class SupplierReconciliationService {
             return n.longValue();
         }
         return v == null ? 0L : Long.parseLong(v.toString());
-    }
-
-    private String supplierName(String supplierId) {
-        Supplier supplier = supplierMapper.selectById(supplierId);
-        return supplier == null ? supplierId : supplier.getSupplierName();
     }
 
     /** 行业公式（CB-016）：期末余额 = 期初余额 + 本期新增应付 − 本期退货冲减 − 本期付款。纯函数便于测试。 */

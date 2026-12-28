@@ -174,7 +174,8 @@ class PointsRedeemServiceTest {
         def.setCouponDefId(2L);
         def.setCouponName("满 20 减 5 券");
         when(redeemItemRepository.findAllOrdered()).thenReturn(List.of(item));
-        when(couponDefinitionRepository.findById(2L)).thenReturn(Optional.of(def));
+        when(couponDefinitionRepository.selectBatchIds(
+                org.mockito.ArgumentMatchers.anyCollection())).thenReturn(List.of(def));
 
         List<PointsRedeemItemDto> rows = service.adminList();
 
@@ -300,6 +301,39 @@ class PointsRedeemServiceTest {
     void adminUpsert_inactiveCouponDef_rejected400() {
         stubCouponDef(2L, "DRAFT");
         assertRedeemRejected("不能挂成在架兑换项", redeemDto("券", 100, 2L, 10, 1, "ACTIVE"));
+    }
+
+    /** 目标 INACTIVE 时券模板停用也可保存（改标题/保持停用），不必被迫换在架券。 */
+    @Test
+    void adminUpsert_inactiveItemWithInactiveCouponDef_allowed() {
+        stubCouponDef(2L, "INACTIVE");
+        when(redeemItemRepository.save(org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        PointsRedeemItemDto saved = service.adminUpsert(42L,
+                redeemDto("券", 100, 2L, 10, 1, "INACTIVE"));
+
+        assertEquals("INACTIVE", saved.status());
+    }
+
+    /** 当前档已停用：摘要倍率走实际权益倍率、下一档按停用档权重定位，不假报 1 倍/最低档。 */
+    @Test
+    void summary_inactiveCurrentLevel_usesBenefitRateAndSortOrder() {
+        Member member = member(320, 680, 160);
+        member.setMemberLevel("GOLD");
+        MemberLevelRuleDto platinum = new MemberLevelRuleDto(
+                4L, "PLATINUM", "白金会员", new BigDecimal("10000"), null,
+                1000, new BigDecimal("2.00"), BigDecimal.ZERO, 4, "ACTIVE");
+        when(memberService.getMemberByUserId(100L)).thenReturn(Optional.of(member));
+        when(memberService.levelRulesActive()).thenReturn(List.of(platinum));
+        when(memberService.sortOrderOf("GOLD")).thenReturn(3);
+        when(memberService.benefitPointsRate(member)).thenReturn(new BigDecimal("1.50"));
+
+        MemberPointsSummaryDto summary = service.summary(100L);
+
+        assertEquals(new BigDecimal("1.50"), summary.pointsRate());
+        assertEquals(320, summary.nextLevelPointsGap());
+        assertEquals("黄金会员", summary.levelName());
     }
 
     /** 切 ACTIVE 与 adminUpsert 同闸：券模板停用/不存在不得上架；切 INACTIVE 不受模板状态影响。 */

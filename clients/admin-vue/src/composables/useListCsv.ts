@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { csvFileName, csvRowsToObjects, decodeCsvBytes, downloadCsv, parseCsv } from '@/utils/csv';
+import { csvFileName, decodeCsvBytes, downloadCsv, parseCsvObjects } from '@/utils/csv';
 
 /** 第19轮C面：导入封顶——此前任意大小文件全量读入并逐行发请求，超大文件挂浏览器/打爆接口。 */
 const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
@@ -30,7 +30,11 @@ export function useListCsv(opts: {
   filePrefix: string;
   headers: string[];
   toRows: () => Array<Array<unknown>>;
-  onImportRows?: (rows: Record<string, string>[]) => Promise<number | CsvImportResult>;
+  /** lineNos 与 rows 对齐，为 CSV 物理行号；报错定位用它，不要按下标推算 */
+  onImportRows?: (
+    rows: Record<string, string>[],
+    lineNos: number[]
+  ) => Promise<number | CsvImportResult>;
   scope?: () => CsvExportScope;
 }) {
   const importing = ref(false);
@@ -94,7 +98,7 @@ export function useListCsv(opts: {
         return;
       }
       const text = decodeCsvBytes(await file.arrayBuffer());
-      const objects = csvRowsToObjects(parseCsv(text));
+      const { rows: objects, lineNos } = parseCsvObjects(text);
       if (objects.length > IMPORT_MAX_ROWS) {
         ElMessage.warning(`CSV 数据行超过 ${IMPORT_MAX_ROWS} 行上限，请拆分后导入`);
         return;
@@ -103,7 +107,7 @@ export function useListCsv(opts: {
         ElMessage.warning('CSV 无有效数据行');
         return;
       }
-      const result = await opts.onImportRows(objects);
+      const result = await opts.onImportRows(objects, lineNos);
       if (typeof result === 'number') {
         ElMessage.success(`导入成功 ${result} 条`);
       } else if (result.failed > 0) {

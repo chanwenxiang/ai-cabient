@@ -295,4 +295,23 @@ class AlipayBillCsvParserTest {
         assertEquals("ORD-ALIPAY-OK", lines.get(0).merchantOrderNo());
         assertEquals(350, lines.get(0).amountCents());
     }
+
+    @Test
+    void parseCsv_blankPlatformTradeNo_fallsBackToMerchantOrderNo() {
+        String[] row = new String[25];
+        Arrays.fill(row, "");
+        row[0] = "";
+        row[1] = "ORD-ALIPAY-BLANK";
+        row[2] = "交易";
+        row[5] = "2024-01-15 10:00:01";
+        row[11] = "3.50";
+        row[12] = "3.50";
+        String csv = OFFICIAL_HEADER + "\n" + String.join(",", row) + "\n";
+
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseCsv(csv, LocalDate.of(2024, 1, 15));
+
+        assertEquals(1, lines.size());
+        assertEquals("ORD-ALIPAY-BLANK", lines.get(0).platformTradeNo(),
+                "平台交易号为空时回退商户单号，空串会在下游唯一键碰撞");
+    }
 }

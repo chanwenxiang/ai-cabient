@@ -161,9 +161,10 @@ function onFilterChange() {
 function onDaysChange() {
   const n = Number(daysAhead.value);
   if (!Number.isFinite(n) || n < 1) {
-    ElMessage.warning('提前天数须至少为 1');
+    ElMessage.warning('提前天数须至少为 1，已恢复为 30');
     daysAhead.value = 30;
-    return;
+  } else if (n > 365) {
+    daysAhead.value = 365;
   }
   void crud.search();
 }

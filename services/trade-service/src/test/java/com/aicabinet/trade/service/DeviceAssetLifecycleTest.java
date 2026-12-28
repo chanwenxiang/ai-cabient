@@ -20,6 +20,8 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -127,6 +129,44 @@ class DeviceAssetLifecycleTest {
         assertEquals("IDLE", result.getLifecycleStatus());
         assertNull(result.getMerchantId());
         verify(incidentNotifyService).clearAllIncidentAlerts("DEV-1");
+    }
+
+    /** 已被欠费锁住的柜机撤柜：不得把锁因改写成 LIFECYCLE（否则重投放会误解欠费锁）。 */
+    @Test
+    void undeploy_whenFeeLocked_keepsOriginalLockReason() {
+        DeviceInfo device = device("DEV-1", "DEPLOYED", "MCH-A");
+        device.setSalesLocked(true);
+        device.setSalesLockReason("费用欠缴锁柜：欠费 100.00 元");
+        when(deviceInfoMapper.findByIdForUpdate("DEV-1")).thenReturn(Optional.of(device));
+
+        DeviceInfo result = service.applyLifecycle(1L, "DEV-1",
+                new DeviceLifecycleRequest("UNDEPLOY", null, null));
+
+        assertEquals("IDLE", result.getLifecycleStatus());
+        assertTrue(result.salesLockedEnabled());
+        assertEquals("费用欠缴锁柜：欠费 100.00 元", result.getSalesLockReason());
+        assertNull(result.getSalesLockReasonCode());
+    }
+
+    /** 生命周期锁重投放解锁：清锁因落库 + 写解锁时刻（离线宽限判据读它）。 */
+    @Test
+    void deploy_whenLifecycleLocked_unlocksAndClearsLockMeta() {
+        DeviceInfo device = device("DEV-1", "IDLE", "MCH-A");
+        device.setSalesLocked(true);
+        device.setSalesLockReasonCode("LIFECYCLE");
+        device.setSalesLockReason("设备已撤柜（UNDEPLOY），暂停营业");
+        when(deviceInfoMapper.findByIdForUpdate("DEV-1")).thenReturn(Optional.of(device));
+
+        DeviceInfo result = service.applyLifecycle(1L, "DEV-1",
+                new DeviceLifecycleRequest("DEPLOY", null, null));
+
+        assertEquals("DEPLOYED", result.getLifecycleStatus());
+        assertFalse(result.salesLockedEnabled());
+        assertNull(result.getSalesLockReason());
+        assertNull(result.getSalesLockReasonCode());
+        assertNotNull(result.getSalesUnlockedAt());
+        verify(deviceInfoMapper).clearSalesLockReason("DEV-1");
+        verify(deviceInfoMapper).clearSalesLockMeta("DEV-1");
     }
 
     private static DeviceInfo device(String id, String lifecycle, String merchantId) {

@@ -64,7 +64,9 @@ public class OtaService {
 
     @Transactional(readOnly = true)
     public List<OtaReleaseDto> listReleases(Long operatorId) {
-        return releaseRepository.findByStatusOrderByPublishedAtDesc(STATUS_PUBLISHED).stream()
+        // 管理列表须含已下架历史（此前只回 PUBLISHED，下架后版本从页面消失、无从核对）
+        return releaseRepository.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers.<OtaRelease>lambdaQuery()
+                        .orderByDesc(OtaRelease::getPublishedAt)).stream()
                 .map(this::toDto)
                 .toList();
     }
@@ -95,7 +97,7 @@ public class OtaService {
         release.setChecksumSha256(checksum);
         release.setReleaseNotes(body.releaseNotes());
         release.setMandatory(body.mandatory());
-        release.setMinVersion(body.minVersion());
+        release.setMinVersion(trimToNull(body.minVersion()));
         // MA-125：grayPercent 钳 0-100（未传仍按 100 全量）；presignTtlSeconds 设上界（防配出一年有效预签名）
         release.setGrayPercent(body.grayPercent() > 0 ? Math.min(100, body.grayPercent()) : 100);
         release.setPresignTtlSeconds(body.presignTtlSeconds() > 0
@@ -106,10 +108,17 @@ public class OtaService {
                     "该版本在 " + channel + " 渠道已存在，请换版本号或走更新");
         }
         if (body.deviceAllowlist() != null && !body.deviceAllowlist().isEmpty()) {
+            // 白名单是排他范围：含空项/序列化失败时静默丢弃会把定向发布变成灰度/全量，必须 fail-closed
+            List<String> allowlist = body.deviceAllowlist().stream()
+                    .map(v -> v == null ? "" : v.trim()).distinct().toList();
+            if (allowlist.stream().anyMatch(String::isBlank)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "定向设备白名单不得含空设备编号");
+            }
             try {
-                release.setDeviceAllowlist(objectMapper.writeValueAsString(body.deviceAllowlist()));
+                release.setDeviceAllowlist(objectMapper.writeValueAsString(allowlist));
             } catch (Exception e) {
-                log.warn("OTA allowlist serialize failed", e);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                        "定向设备白名单保存失败，发布已中止", e);
             }
         }
         release.setStatus(STATUS_PUBLISHED);
@@ -134,6 +143,9 @@ public class OtaService {
     private OtaReleaseDto doUnpublishRelease(Long operatorId, Long releaseId) {
         OtaRelease release = releaseRepository.findByIdForUpdate(releaseId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "发布版本不存在"));
+        if ("UNPUBLISHED".equalsIgnoreCase(release.getStatus())) {
+            return toDto(release); // 重复下架幂等（批量重试/超时重发不报假失败）
+        }
         if (!STATUS_PUBLISHED.equalsIgnoreCase(release.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "仅已发布版本可下架");
         }
@@ -147,7 +159,8 @@ public class OtaService {
 
     @Transactional(readOnly = true)
     public OtaCheckResponse checkUpdate(String deviceId, String currentVersion, String channel) {
-        String ch = channel != null ? channel : "stable";
+        String ch = channel == null || channel.isBlank() ? "stable"
+                : channel.trim().toLowerCase(java.util.Locale.ROOT);
         OtaRelease latest = releaseRepository
                 .findFirstByChannelAndStatusOrderByPublishedAtDesc(ch, STATUS_PUBLISHED)
                 .orElse(null);
@@ -155,6 +168,12 @@ public class OtaService {
             return new OtaCheckResponse(false, null, null, null, false, null);
         }
         if (currentVersion != null && compareVersion(latest.getAppVersion(), currentVersion) <= 0) {
+            return new OtaCheckResponse(false, null, null, null, false, null);
+        }
+        // minVersion 此前只落库不判定：前端明示「低于该版本的柜机不推送」却照推
+        String minVersion = trimToNull(latest.getMinVersion());
+        if (minVersion != null && (currentVersion == null || currentVersion.isBlank()
+                || compareVersion(currentVersion.trim(), minVersion) < 0)) {
             return new OtaCheckResponse(false, null, null, null, false, null);
         }
         if (!otaCdnService.isInGrayRollout(deviceId, latest)) {
@@ -234,9 +253,18 @@ public class OtaService {
                     deviceId, status, targetVersion, existing.getTargetVersion());
             return toProgressDto(existing);
         }
+        // 当前版本此前从不写入（运营台恒显「—」）：SUCCESS=目标版本，其余取设备档案现值
+        var deviceRow = deviceRepository.selectById(deviceId);
+        String currentVersion = PROGRESS_SUCCESS.equals(status) && targetVersion != null
+                ? targetVersion
+                : deviceRow == null ? null : deviceRow.getAppVersion();
+        if (currentVersion == null && existing != null) {
+            currentVersion = existing.getAppVersion();
+        }
         if (existing == null) {
             OtaDeviceReport row = new OtaDeviceReport();
             row.setDeviceId(deviceId);
+            row.setAppVersion(currentVersion);
             row.setReportedAt(now);
             row.setUpdatedAt(now);
             row.setUpgradeStatus(status);
@@ -247,7 +275,8 @@ public class OtaService {
             existing = row;
         } else {
             // 进度列里有「必须能写 null」的字段 ⇒ 走显式 set（updateById 会跳过 null，清不掉列）
-            reportRepository.updateProgress(deviceId, targetVersion, status, progressPercent, errorMessage, now);
+            reportRepository.updateProgress(deviceId, currentVersion, targetVersion, status, progressPercent, errorMessage, now);
+            existing.setAppVersion(currentVersion); // reportedAt 保留首次上报语义，不改写
             existing.setTargetVersion(targetVersion);
             existing.setUpgradeStatus(status);
             existing.setProgressPercent(progressPercent);
@@ -293,7 +322,7 @@ public class OtaService {
     public List<OtaUpgradeProgressDto> listProgress(String status, int limit) {
         List<OtaDeviceReport> rows = (status == null || status.isBlank())
                 ? reportRepository.findAllOrderByUpdatedAtDesc(limit)
-                : reportRepository.findByUpgradeStatusOrderByUpdatedAtDesc(normalizeProgressStatus(status));
+                : reportRepository.findByUpgradeStatusOrderByUpdatedAtDesc(normalizeProgressStatus(status), limit); // 此前筛选分支无上限全表返回
         return rows.stream().map(OtaService::toProgressDto).toList();
     }
 

@@ -152,11 +152,14 @@ public interface SkuCatalogMapper extends BaseTradeMapper<SkuCatalog> {
         }
         if (q != null && !q.isBlank()) {
             String kw = q.trim();
+            // LIKE 通配符转义：关键词含 %/_ 时此前会匹配全部/任意字符，搜索定位失真
+            String like = "%" + kw.replace("\\", "\\\\")
+                    .replace("%", "\\%").replace("_", "\\_") + "%";
             query.and(w -> {
-                w.like(SkuCatalog::getSkuId, kw)
-                        .or().like(SkuCatalog::getSkuName, kw)
-                        .or().like(SkuCatalog::getBarcode, kw)
-                        .or().like(SkuCatalog::getBrand, kw);
+                w.apply("sku_id LIKE {0} ESCAPE '\\'", like)
+                        .or().apply("sku_name LIKE {0} ESCAPE '\\'", like)
+                        .or().apply("barcode LIKE {0} ESCAPE '\\'", like)
+                        .or().apply("brand LIKE {0} ESCAPE '\\'", like);
                 try {
                     long code = Long.parseLong(kw);
                     w.or().eq(SkuCatalog::getSkuCode, code);

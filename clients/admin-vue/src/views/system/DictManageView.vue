@@ -46,12 +46,18 @@
                 <template #empty>
                   <el-empty
                     v-if="typesHydrated && !loadingTypes"
-                    description="暂无字典类型"
+                    :description="
+                      typesLoadFailed ? '字典类型加载失败，请点刷新重试' : '暂无字典类型'
+                    "
                     :image-size="64"
                   />
                 </template>
-                <el-table-column label="类型" min-width="120" class-name="col-text">
-                  <template #default="{ row }">{{ row.dictName || '无' }}</template>
+                <el-table-column label="类型" min-width="150" class-name="col-text">
+                  <template #default="{ row }">
+                    <div>{{ row.dictName || '无' }}</div>
+                    <div class="cell-id">{{ row.dictType }}</div>
+                    <el-tag v-if="row.status !== 'ACTIVE'" size="small" type="info">已停用</el-tag>
+                  </template>
                 </el-table-column>
                 <el-table-column
                   prop="itemCount"
@@ -108,6 +114,14 @@
               </div>
             </div>
           </template>
+          <div v-if="searchNoMatch" class="dict-search-hint">
+            左侧搜索无匹配类型；右侧仍显示原选中类型「{{ selected?.dictName }}」（{{
+              selected?.dictType
+            }}），请清空搜索或换词。
+          </div>
+          <div v-if="selected && selected.status !== 'ACTIVE'" class="dict-search-hint">
+            该字典类型已停用：其下字典项不再下发到各端下拉/标签运行时，历史数据标签仍保留。
+          </div>
           <div class="table-scroll dict-item-scroll">
             <div class="table-scroll-inner">
               <CrudTable
@@ -161,6 +175,9 @@
                       {{ displayLabel('enable_status', row.status) }}
                     </el-tag>
                   </template>
+                </el-table-column>
+                <el-table-column label="备注" min-width="120" class-name="col-text">
+                  <template #default="{ row }">{{ row.remark || '—' }}</template>
                 </el-table-column>
               </CrudTable>
             </div>
@@ -320,6 +337,7 @@ const {
 
 const loadingTypes = ref(false);
 const typesHydrated = ref(false);
+const typesLoadFailed = ref(false);
 const saving = ref(false);
 const types = ref<DictTypeRow[]>([]);
 const selected = ref<DictTypeRow | null>(null);
@@ -359,6 +377,14 @@ const filteredTypes = computed(() => {
     : types.value;
   return sortTypesById(list);
 });
+
+const searchNoMatch = computed(
+  () =>
+    typesHydrated.value &&
+    !!typeQuery.value.trim() &&
+    filteredTypes.value.length === 0 &&
+    !!selected.value
+);
 
 /** OBS-009：左侧搜索后若当前选中不在结果中，自动切到首项 */
 watch(filteredTypes, async (list) => {
@@ -422,16 +448,30 @@ const csvOptions: CrudCsvOptions = {
     for (const row of rows) {
       const dictValue = (row['值'] || row.dictValue || '').trim();
       const dictLabel = (row['标签'] || row.dictLabel || '').trim();
-      if (!dictValue || !dictLabel) continue;
+      if (!dictValue || !dictLabel) {
+        failures.push(`${dictValue || '(空值)'}：值或标签为空，已跳过`);
+        continue;
+      }
       const sortRaw = (row['排序'] || row.sortOrder || '0').trim();
+      const sortOrder = Number(sortRaw);
+      const statusRaw = (row['状态'] || row.status || '').trim();
+      if (!Number.isInteger(sortOrder) || sortOrder < 0) {
+        failures.push(`${dictValue}：排序须为非负整数（当前 ${sortRaw}）`);
+        continue;
+      }
+      if (statusRaw && !statusByLabel[statusRaw]) {
+        failures.push(`${dictValue}：状态只能是启用/停用（当前 ${statusRaw}）`);
+        continue;
+      }
       // 🔴 逐行隔离：原实现中途失败就整批抛错 ⇒ 已写字典项不报、列表也不刷新
       try {
         await api.request(AdminEndpoints.dictItems(t), 'POST', {
           dictValue,
           dictLabel,
-          sortOrder: Number(sortRaw) || 0,
-          status: statusByLabel[row['状态'] || row.status] || 'ACTIVE',
-          remark: ''
+          sortOrder,
+          // 状态留空时不传：存量项保持原状态（已停用不被导入悄悄启用），新建后端默认启用
+          ...(statusRaw ? { status: statusByLabel[statusRaw] } : {})
+          // remark 不传：导入文件无备注列，不得清掉存量备注
         });
         ok++;
       } catch (e) {
@@ -469,6 +509,7 @@ async function loadTypes() {
   suppressTypeClear = true;
   try {
     types.value = await api.request<DictTypeRow[]>(AdminEndpoints.dicts, 'GET');
+    typesLoadFailed.value = false;
     if (keepType) {
       const hit = types.value.find((t) => t.dictType === keepType) || null;
       selected.value = hit;
@@ -476,6 +517,7 @@ async function loadTypes() {
       if (hit) typeTableRef.value?.setCurrentRow?.(hit);
     }
   } catch (e) {
+    typesLoadFailed.value = true;
     ElMessage.error(e instanceof Error ? e.message : '加载失败');
   } finally {
     typesHydrated.value = true;
@@ -493,7 +535,8 @@ async function refreshAll() {
     selected.value ? crud.load() : Promise.resolve(),
     loadRuntimeDict()
   ]);
-  ElMessage.success('已刷新字典');
+  if (!typesLoadFailed.value) ElMessage.success('已刷新字典');
+  else ElMessage.warning('刷新未完成：字典类型加载失败，页面仍是旧数据');
 }
 
 function syncRouteQuery() {
@@ -633,7 +676,10 @@ async function saveItem(continueAdd = false) {
 
 async function removeItem(row: DictItemRow) {
   try {
-    await ElMessageBox.confirm(`确认删除字典项「${row.dictLabel}」？`, '删除确认');
+    await ElMessageBox.confirm(
+      `确认删除字典项「${row.dictLabel}」（${row.dictValue}）？代码内置项不可删除（请改停用）；自定义项删除后历史数据将失去该标签。`,
+      '删除确认'
+    );
     await api.request(AdminEndpoints.dictItemById(row.dictDataId), 'DELETE');
     ElMessage.success('已删除');
     await Promise.all([crud.load(), loadTypes(), loadRuntimeDict()]);
@@ -720,6 +766,16 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 固定双栏：不依赖 el-col md 断点，窗口缩小仍并排，避免右侧被挤到下方 */
 /* 双栏独立滚动：左右各自纵向滚动，表头随栏固定（非吸顶），白底完整 */
+.dict-search-hint {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
 .dict-page {
   display: flex;
   flex-direction: column;

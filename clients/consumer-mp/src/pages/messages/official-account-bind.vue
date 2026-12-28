@@ -1,8 +1,16 @@
 <template>
   <view class="page-root">
-    <web-view v-if="url" :src="url" @load="onWebviewLoad" />
+    <web-view
+      v-if="url && !loadFailed"
+      :src="url"
+      @load="onWebviewLoad"
+      @error="loadFailed = true"
+    />
     <!-- 地址无效：走共享 error-state，与其它页的错误态同一形态（返回靠本页原生导航栏，不另加按钮）。
          本页是 web-view 页，必须保留原生导航栏（web-view 会铺满整页并盖住自绘顶栏）。 -->
+    <view v-if="loadFailed" class="empty">
+      <error-state title="绑定页面加载失败" hint="请返回消息中心重新发起绑定" :show-retry="false" />
+    </view>
     <view v-else class="empty">
       <error-state title="绑定地址无效" hint="请返回消息中心重新发起绑定" :show-retry="false" />
     </view>
@@ -24,6 +32,7 @@ import { consumerApi } from '@/utils/consumer-api';
 // 2026-12-09：与商户端同——回调成功后 web-view 回退会重载一次性票据的 bridge 页
 // 看到「链接失效」。加载回调页时查权威状态，已绑定则自动返回。
 let autoReturned = false;
+let statusChecking = false;
 /**
  * 2026-12-10 §18 观察 / §19 修复：自动返回的定时器必须随页面卸载清掉 ——
  * 否则 500ms 内用户手动返回后，定时器仍会再 `navigateBack()` 一次（多弹一页）。
@@ -31,7 +40,8 @@ let autoReturned = false;
 let backTimer: ReturnType<typeof setTimeout> | null = null;
 function onWebviewLoad(e: { detail?: { src?: string } }) {
   const src = String(e?.detail?.src || '');
-  if (autoReturned || !isOfficialBindCallbackUrl(src)) return;
+  if (autoReturned || statusChecking || !isOfficialBindCallbackUrl(src)) return;
+  statusChecking = true;
   // #ifdef MP-WEIXIN
   void consumerApi
     .wechatOfficialStatus()
@@ -47,6 +57,9 @@ function onWebviewLoad(e: { detail?: { src?: string } }) {
     })
     .catch(() => {
       /* 状态查询失败不打扰 */
+    })
+    .finally(() => {
+      statusChecking = false;
     });
   // #endif
 }
@@ -59,6 +72,7 @@ onUnload(() => {
 });
 
 const url = ref('');
+const loadFailed = ref(false);
 
 onLoad((opts) => {
   try {

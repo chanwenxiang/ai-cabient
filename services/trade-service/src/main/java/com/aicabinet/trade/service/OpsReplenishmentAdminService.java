@@ -128,7 +128,8 @@ public class OpsReplenishmentAdminService {
 
     public ReplenishmentOpsSummaryDto replenishmentSummary(Long operatorId) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_LIST);
-        return replenishmentService.opsSummary();
+        // KPI pendingTaskCount 与履约列表 chip 同设备范围下推（全局 null 不限）。
+        return replenishmentService.opsSummary(merchantScopeService.pushdownDeviceIds(operatorId, null));
     }
 
     public ReplenishmentRouteDto planRoute(Long operatorId, PlanRouteRequest body) {
@@ -159,18 +160,21 @@ public class OpsReplenishmentAdminService {
 
     public ReplenishmentTaskDto cancelEmptyTask(Long operatorId, Long taskId) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
-        return replenishmentService.cancelEmptyTask(operatorId, taskId);
+        return replenishmentService.cancelEmptyTask(operatorId, taskId,
+                merchantScopeService.pushdownDeviceIds(operatorId, null));
     }
 
     /** S-03：批量清理上线前遗留的「无出库单且未上架」开放任务（逐任务校验，部分失败不阻断）。 */
     public CancelReplenishmentTasksResult cancelNoOutboundTasks(Long operatorId, List<Long> taskIds) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
-        return replenishmentService.cancelNoOutboundEmptyTasks(operatorId, taskIds);
+        return replenishmentService.cancelNoOutboundEmptyTasks(operatorId, taskIds,
+                merchantScopeService.pushdownDeviceIds(operatorId, null));
     }
 
     public ReplenishmentRouteDto cancelEmptyRoute(Long operatorId, Long routeId) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
-        return replenishmentService.cancelEmptyRoute(operatorId, routeId);
+        return replenishmentService.cancelEmptyRoute(operatorId, routeId,
+                merchantScopeService.pushdownDeviceIds(operatorId, null));
     }
 
     public List<ReplenishmentTaskLineDto> submitTaskLines(Long operatorId, Long taskId,
@@ -209,7 +213,8 @@ public class OpsReplenishmentAdminService {
     public ReplenishmentRouteDto createTaskFromExpiry(Long operatorId, Long pullOffTaskId,
                                                      CreateFromExpiryRequest body) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
-        return replenishmentService.createTaskFromPullOff(operatorId, pullOffTaskId, body);
+        return replenishmentService.createTaskFromPullOff(operatorId, pullOffTaskId, body,
+                merchantScopeService.pushdownDeviceIds(operatorId, null));
     }
 
     /**

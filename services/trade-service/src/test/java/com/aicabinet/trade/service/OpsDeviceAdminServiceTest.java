@@ -31,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -280,6 +281,45 @@ class OpsDeviceAdminServiceTest {
                 (org.mockito.ArgumentCaptor<?>) org.mockito.ArgumentCaptor.forClass(java.util.Collection.class);
         verify(orderRepository).selectRevenueDailyByDeviceSince(idsCaptor.capture(), any());
         assertEquals(List.of("D-1"), idsCaptor.getValue());
+    }
+
+    /**
+     * 2026-12-28 审查：进行中报真实条数（非 0/1）、客单四舍五入、服务端降序、
+     * 在线率窗为 [今天-7, 今天-1] 上海自然日。
+     */
+    @Test
+    void deviceReports_activeCountAvgRoundingSortDescAndOnlineWindow() {
+        DeviceInfo a = new DeviceInfo();
+        a.setDeviceId("CAB-001");
+        a.setDeviceName("柜A");
+        DeviceInfo b = new DeviceInfo();
+        b.setDeviceId("CAB-002");
+        b.setDeviceName("柜B");
+        when(merchantScopeService.allowedDevices(10001L)).thenReturn(List.of(a, b));
+        when(merchantRepository.findAll()).thenReturn(List.of());
+        var fromCaptor = org.mockito.ArgumentCaptor.forClass(java.time.LocalDate.class);
+        var toCaptor = org.mockito.ArgumentCaptor.forClass(java.time.LocalDate.class);
+        when(onlineRateRepository.avgRateByDeviceBetween(fromCaptor.capture(), toCaptor.capture()))
+                .thenReturn(java.util.Map.of("CAB-001", 0.5));
+        java.util.Map<String, Object> active = new java.util.LinkedHashMap<>();
+        active.put("device_id", "CAB-001");
+        active.put("active_count", 3L);
+        when(sessionRepository.countActiveGroupByDevice(any())).thenReturn(List.of(active));
+        when(orderRepository.countByDeviceId("CAB-001")).thenReturn(3L);
+        when(orderRepository.sumAmountByDeviceId("CAB-001")).thenReturn(1000L);
+        when(orderRepository.countByDeviceIdAndCreatedAtAfter(eq("CAB-001"), any())).thenReturn(3L);
+        when(orderRepository.sumAmountByDeviceIdSince(eq("CAB-001"), any())).thenReturn(1000L);
+        when(sessionRepository.countByDeviceId(anyString())).thenReturn(9L);
+
+        var page = service.deviceReports(10001L, 0, 20, null, null, null, "desc");
+
+        assertEquals("CAB-002", page.items().get(0).deviceId(), "降序须服务端全量排序");
+        var rowA = page.items().get(1);
+        assertEquals(3L, rowA.sessionActive(), "进行中是条数不是存在标记");
+        assertEquals(333L, rowA.avgOrderValueTotalCents(), "1000/3 四舍五入到分");
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        assertEquals(today.minusDays(7), fromCaptor.getValue());
+        assertEquals(today.minusDays(1), toCaptor.getValue());
     }
 
     // ===== 柜级告警联系人（运营 PATCH） =====

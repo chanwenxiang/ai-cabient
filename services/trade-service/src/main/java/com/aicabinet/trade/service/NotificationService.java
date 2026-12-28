@@ -554,7 +554,8 @@ public class NotificationService {
     private void doMarkConsumerRead(Long userId, Long id) {
         NotificationLog logEntry = logRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
-        if (logEntry.getUserId() == null || !logEntry.getUserId().equals(userId)) {
+        if (logEntry.getUserId() == null || !logEntry.getUserId().equals(userId)
+                || !CONSUMER.equals(logEntry.getAudience()) || !IN_APP.equals(logEntry.getChannel())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作该消息");
         }
         if (logEntry.getReadAt() == null) {
@@ -602,7 +603,8 @@ public class NotificationService {
     private void doMarkMerchantRead(String merchantId, Long id) {
         NotificationLog logEntry = logRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
-        if (logEntry.getMerchantId() == null || !logEntry.getMerchantId().equals(merchantId)) {
+        if (logEntry.getMerchantId() == null || !logEntry.getMerchantId().equals(merchantId)
+                || !MERCHANT.equals(logEntry.getAudience())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作该消息");
         }
         if (logEntry.getReadAt() == null) {
@@ -618,9 +620,20 @@ public class NotificationService {
 
     @Transactional(readOnly = true)
     public PageResult<NotificationDto> adminPage(int page, int size) {
+        return adminPage(page, size, null, null, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<NotificationDto> adminPage(int page, int size, String q, String audience,
+                                                 String channel, String status) {
+        if (audience != null && !audience.isBlank()
+                && !CONSUMER.equalsIgnoreCase(audience.trim())
+                && !MERCHANT.equalsIgnoreCase(audience.trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "受众仅支持 CONSUMER / MERCHANT");
+        }
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        Page<NotificationLog> result = logRepository.searchRecent(p, s);
+        Page<NotificationLog> result = logRepository.searchRecent(p, s, q, audience, channel, status);
         return new PageResult<>(enrichRecipients(result.getRecords()), p, s, result.getTotal());
     }
 
@@ -630,23 +643,36 @@ public class NotificationService {
         if (body == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
         }
-        String audience = body.audience().trim().toUpperCase();
+        String audience = body.audience() == null ? "" : body.audience().trim().toUpperCase();
         if (!CONSUMER.equals(audience) && !MERCHANT.equals(audience)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "受众仅支持 CONSUMER / MERCHANT");
         }
-        String title = body.title().trim();
-        String content = body.body().trim();
+        String title = body.title() == null ? "" : body.title().trim();
+        String content = body.body() == null ? "" : body.body().trim();
         if (title.isEmpty() || content.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "标题与内容不能为空");
         }
-        Long userId = body.userId();
-        String merchantId = body.merchantId() == null || body.merchantId().isBlank()
-                ? null : body.merchantId().trim();
-        if (CONSUMER.equals(audience) && userId == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "发给消费者需填写用户ID");
+        if (title.length() > 80 || content.length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "标题不能超过 80 字、正文不能超过 500 字");
         }
-        if (MERCHANT.equals(audience) && merchantId == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "发给商户需填写商户ID");
+        // 交叉字段清零：消费者行此前可同时带 merchantId（反之亦然），收件人回填与查重口径错乱
+        Long userId = CONSUMER.equals(audience) ? body.userId() : null;
+        String merchantId = MERCHANT.equals(audience) && body.merchantId() != null
+                && !body.merchantId().isBlank() ? body.merchantId().trim() : null;
+        if (CONSUMER.equals(audience) && (userId == null || userId <= 0
+                || userId >= com.aicabinet.common.constants.CabinetConstants.OPERATOR_USER_ID_START)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "发给消费者需填写有效用户ID");
+        }
+        if (MERCHANT.equals(audience) && (merchantId == null || merchantId.length() > 64)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "发给商户需填写有效商户ID");
+        }
+        if (body.bizType() != null && !body.bizType().isBlank()
+                && !"OPS_MANUAL".equals(body.bizType().trim())) {
+            // 手动信不得伪造 REFUND/ORDER 等系统业务类型冒充系统通知
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "手动站内信 bizType 仅支持 OPS_MANUAL");
+        }
+        if (body.bizId() != null && body.bizId().trim().length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "bizId 不能超过 64 字");
         }
         if (CONSUMER.equals(audience)) {
             return runWithConsumerNotificationLock(userId, () -> doSendManual(operatorId, body, audience,
@@ -670,14 +696,21 @@ public class NotificationService {
         if (title.isEmpty() || content.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "标题与内容不能为空");
         }
+        if (title.length() > 80 || content.length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "标题不能超过 80 字、正文不能超过 500 字");
+        }
         return runWithNotificationLogLock(id, () -> {
             NotificationLog logEntry = logRepository.findByIdForUpdate(id)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
+            requireEditableManual(logEntry);
+            String oldTitle = logEntry.getTitle();
             logEntry.setTitle(title);
             logEntry.setBody(content);
-            logRepository.updateById(logEntry);
+            if (logRepository.updateById(logEntry) == 0) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL);
+            }
             auditService.appendLog(operatorId, "NOTIFY_UPDATE", "NOTIFICATION_LOG",
-                    String.valueOf(id), "title=" + title);
+                    String.valueOf(id), "oldTitle=" + oldTitle + ",title=" + title);
             log.info("manual notification updated by={} id={}", operatorId, id);
             return toDto(logEntry);
         });
@@ -692,7 +725,10 @@ public class NotificationService {
         runWithNotificationLogLock(id, () -> {
             NotificationLog logEntry = logRepository.findByIdForUpdate(id)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
-            logRepository.deleteById(logEntry.getId());
+            requireEditableManual(logEntry);
+            if (logRepository.deleteById(logEntry.getId()) == 0) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL);
+            }
             auditService.appendLog(operatorId, "NOTIFY_DELETE", "NOTIFICATION_LOG",
                     String.valueOf(id), "audience=" + logEntry.getAudience()
                             + ",userId=" + logEntry.getUserId() + ",merchantId=" + logEntry.getMerchantId());
@@ -707,8 +743,11 @@ public class NotificationService {
         if (ids == null || ids.isEmpty()) {
             return 0;
         }
+        if (ids.size() > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "批量删除一次不能超过 100 条");
+        }
         int deleted = 0;
-        for (Long id : ids) {
+        for (Long id : new LinkedHashSet<>(ids)) {
             if (id == null || id <= 0) {
                 continue;
             }
@@ -716,12 +755,30 @@ public class NotificationService {
                 deleteManual(operatorId, id);
                 deleted++;
             } catch (ResponseStatusException e) {
-                if (e.getStatusCode() != HttpStatus.NOT_FOUND) {
+                // 不存在/系统消息/已读不可删：跳过并由 deleted 计数如实反映，不整批回滚
+                if (e.getStatusCode() != HttpStatus.NOT_FOUND
+                        && e.getStatusCode() != HttpStatus.CONFLICT) {
                     throw e;
                 }
             }
         }
         return deleted;
+    }
+
+    /**
+     * 仅未读的手动站内信可修正/撤回。此前任意消息（退款等系统通知、外部渠道行、
+     * 已读消息）都能改标题正文或硬删，收件人看到的内容与发送记录可被事后篡改。
+     */
+    private static void requireEditableManual(NotificationLog logEntry) {
+        boolean manual = "OPS_MANUAL".equals(logEntry.getTemplateCode())
+                && IN_APP.equals(logEntry.getChannel())
+                && (CONSUMER.equals(logEntry.getAudience()) || MERCHANT.equals(logEntry.getAudience()));
+        if (!manual) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "仅手动站内信可编辑/删除，系统消息不可改删");
+        }
+        if (logEntry.getReadAt() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "消息已被收件人读过，不可再编辑/删除");
+        }
     }
 
     private NotificationDto doSendManual(Long operatorId, AdminManualNotificationRequest body, String audience,
@@ -841,7 +898,8 @@ public class NotificationService {
                 n.getCreatedAt(),
                 n.getUserId(),
                 n.getMerchantId(),
-                null
+                null,
+                n.getStatus()
         );
     }
 
@@ -866,7 +924,7 @@ public class NotificationService {
             return new NotificationDto(base.id(), base.title(), base.body(),
                     base.templateCode(), base.channel(), base.audience(), base.bizType(),
                     base.bizId(), base.read(), base.readAt(), base.createdAt(),
-                    base.recipientUserId(), base.recipientMerchantId(), name);
+                    base.recipientUserId(), base.recipientMerchantId(), name, base.status());
         }).toList();
     }
 

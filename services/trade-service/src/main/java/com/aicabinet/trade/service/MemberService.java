@@ -309,7 +309,8 @@ public class MemberService {
 
     /** 等级权重：按 member_level_rule.sortorder（V283：NORMAL=1<SILVER=2<GOLD=3<PLATINUM=4）；
      *  规则缺失时回退按同一内置顺序，兜底与真实 sortorder 对齐。 */
-    private int sortOrderOf(String levelCode) {
+    /** 包内可见：积分摘要算「下一档」时，当前档已停用（不在 ACTIVE 列表）也要按其权重定位。 */
+    int sortOrderOf(String levelCode) {
         if (levelCode == null) {
             return 0;
         }
@@ -721,6 +722,17 @@ public class MemberService {
 
     private static int nz(Integer v) {
         return v == null ? 0 : v;
+    }
+
+    /**
+     * 实际返分倍率（与 earnPoints 同口径）：按权益等级查规则行，不限 status——
+     * 存量会员所在档被停用后 earnPoints 仍按该行倍率发分，摘要展示必须与实际一致，
+     * 不能只在 ACTIVE 列表里找、找不到就假报 1 倍。
+     */
+    public BigDecimal benefitPointsRate(Member member) {
+        MemberLevelRule rule = levelRuleRepository.findByLevelCode(effectiveBenefitLevel(member))
+                .orElse(null);
+        return rule != null && rule.getPointsRate() != null ? rule.getPointsRate() : BigDecimal.ONE;
     }
 
     public List<MemberLevelRuleDto> levelRulesActive() {

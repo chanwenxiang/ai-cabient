@@ -65,8 +65,17 @@ onLoad((opts) => {
     uni.reLaunch({ url: '/pages/login/login' });
     return;
   }
-  deviceId.value = opts?.deviceId ? decodeURIComponent(String(opts.deviceId)) : '';
-  deviceName.value = opts?.name ? decodeURIComponent(String(opts.name)) : '';
+  // uni 已解码 query：柜名含 %（如「50%折扣柜」）二次 decode 会抛 URIError 令页面空白
+  const safeDecode = (v: unknown) => {
+    const s = v ? String(v) : '';
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+  deviceId.value = safeDecode(opts?.deviceId);
+  deviceName.value = safeDecode(opts?.name);
   void load();
 });
 
@@ -86,17 +95,20 @@ async function load() {
       const res = await merchantApi.deviceTallyRecords(deviceId.value, 0, PAGE_SIZE, 30);
       if (seq !== loadMoreSeq) return;
       restockRows.value = toRestockRows(res);
-      restockTotal.value = Number(res.total ?? 0);
+      restockTotal.value = Number(res.total ?? restockRows.value.length);
       restockPage.value = 0;
-      restockHasMore.value = restockRows.value.length < restockTotal.value;
+      restockHasMore.value =
+        restockRows.value.length >= PAGE_SIZE && restockRows.value.length < restockTotal.value;
       restockLoaded.value = true;
     } else {
       const res = await merchantApi.deviceStocktakeEvents(deviceId.value, 0, PAGE_SIZE);
       if (seq !== loadMoreSeq) return;
       stocktakeRows.value = toStocktakeRows(res);
-      stocktakeTotal.value = Number(res.total ?? 0);
+      stocktakeTotal.value = Number(res.total ?? stocktakeRows.value.length);
       stocktakePage.value = 0;
-      stocktakeHasMore.value = stocktakeRows.value.length < stocktakeTotal.value;
+      stocktakeHasMore.value =
+        stocktakeRows.value.length >= PAGE_SIZE &&
+        stocktakeRows.value.length < stocktakeTotal.value;
       stocktakeLoaded.value = true;
     }
   } catch (e) {
@@ -127,11 +139,14 @@ async function loadMore() {
       if (seq !== loadMoreSeq) return;
       const rows = toRestockRows(res);
       // 翻页去重：台账在翻页间新增会让页边界重叠，同 lineId 只留一份
-      const seen = new Set(restockRows.value.map((r) => r.lineId));
-      restockRows.value = restockRows.value.concat(rows.filter((r) => !seen.has(r.lineId)));
+      const seen = new Set(restockRows.value.map((r) => r.lineId).filter((id) => id > 0));
+      restockRows.value = restockRows.value.concat(
+        rows.filter((r) => !(r.lineId > 0 && seen.has(r.lineId)))
+      );
       restockTotal.value = Number(res.total ?? restockTotal.value);
       restockPage.value += 1;
-      restockHasMore.value = restockRows.value.length < restockTotal.value;
+      restockHasMore.value =
+        rows.length >= PAGE_SIZE && restockRows.value.length < restockTotal.value;
     } else {
       const res = await merchantApi.deviceStocktakeEvents(
         deviceId.value,
@@ -140,11 +155,14 @@ async function loadMore() {
       );
       if (seq !== loadMoreSeq) return;
       const rows = toStocktakeRows(res);
-      const seen = new Set(stocktakeRows.value.map((r) => r.eventId));
-      stocktakeRows.value = stocktakeRows.value.concat(rows.filter((r) => !seen.has(r.eventId)));
+      const seen = new Set(stocktakeRows.value.map((r) => r.eventId).filter((id) => id > 0));
+      stocktakeRows.value = stocktakeRows.value.concat(
+        rows.filter((r) => !(r.eventId > 0 && seen.has(r.eventId)))
+      );
       stocktakeTotal.value = Number(res.total ?? stocktakeTotal.value);
       stocktakePage.value += 1;
-      stocktakeHasMore.value = stocktakeRows.value.length < stocktakeTotal.value;
+      stocktakeHasMore.value =
+        rows.length >= PAGE_SIZE && stocktakeRows.value.length < stocktakeTotal.value;
     }
   } catch (e) {
     if (seq !== loadMoreSeq) return;
@@ -179,6 +197,7 @@ function toStocktakeRows(res: OpenApiPageResultDeviceOpsEventDto): StocktakeRow[
 }
 
 function switchMode(m: 'restock' | 'stocktake') {
+  if (mode.value === m) return;
   mode.value = m;
   void load();
 }
@@ -267,14 +286,24 @@ function goBack() {
         <template v-else-if="mode === 'restock'">
           <!-- 行身份用 lineId：开门柜 slot_id 恒 null，用 taskId-skuName-slotId 拼会让
                同任务同 SKU 的两行撞 key，「加载更多」增量渲染时错行。 -->
-          <view v-for="r in restockRows" :key="r.lineId" class="card record-card">
+          <view
+            v-for="(r, idx) in restockRows"
+            :key="r.lineId > 0 ? r.lineId : `r-${idx}`"
+            class="card record-card"
+          >
             <view class="record-head">
               <text class="record-tag" :class="isPullOff(r.lineType) ? 'off' : 'on'">
                 {{ lineTypeLabel(r.lineType) }}
               </text>
               <text class="record-title">{{ r.skuName }}</text>
               <text class="record-qty" :class="isPullOff(r.lineType) ? 'off' : 'on'">
-                {{ r.quantity == null ? '—' : `${isPullOff(r.lineType) ? '-' : '+'}${r.quantity}` }}
+                {{
+                  r.quantity == null
+                    ? '—'
+                    : r.quantity === 0
+                      ? '0'
+                      : `${isPullOff(r.lineType) ? '-' : '+'}${Math.abs(r.quantity)}`
+                }}
               </text>
             </view>
             <text class="meta">
@@ -297,10 +326,14 @@ function goBack() {
           </text>
         </template>
         <template v-else>
-          <view v-for="e in stocktakeRows" :key="e.eventId" class="card record-card">
+          <view
+            v-for="(e, idx) in stocktakeRows"
+            :key="e.eventId > 0 ? e.eventId : `e-${idx}`"
+            class="card record-card"
+          >
             <view class="record-head">
               <text class="record-tag st">盘点</text>
-              <text class="record-title">{{ e.title?.trim() || '未知商品' }}</text>
+              <text class="record-title">{{ e.title?.trim() || '盘点记录' }}</text>
             </view>
             <text v-if="e.detail" class="meta">{{ e.detail }}</text>
             <text v-if="recordTime('stocktake', e.createdAt)" class="meta">

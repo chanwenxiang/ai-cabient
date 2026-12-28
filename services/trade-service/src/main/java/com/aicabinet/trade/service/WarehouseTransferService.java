@@ -54,7 +54,7 @@ public class WarehouseTransferService {
     private final WarehouseTransferService self;
 
     /** 在途超时时限：发运后 72h 未结清落异常卡。 */
-    static final java.time.Duration IN_TRANSIT_DUE = java.time.Duration.ofHours(72); 
+    static final java.time.Duration IN_TRANSIT_DUE = java.time.Duration.ofHours(72);
 
     @org.springframework.beans.factory.annotation.Autowired
     public WarehouseTransferService(WarehouseTransferOrderMapper orderMapper,
@@ -137,6 +137,12 @@ public class WarehouseTransferService {
         warehouseMapper.findById(to).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "调入仓不存在"));
         if (req.lines() == null || req.lines().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调拨单无明细");
+        }
+        if (req.lines().size() > 200) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调拨单明细最多 200 行");
+        }
+        if (req.notes() != null && req.notes().length() > 200) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "备注过长（上限 200 字）");
         }
         // 第10轮批次1：数量与效期在建单前校验——负数量发货会给源仓造库存；
         // 效期以源批次真值为准，客户端传值不一致即拒绝（禁止效期洗白）。
@@ -281,7 +287,15 @@ public class WarehouseTransferService {
         if (!"SHIPPED".equals(order.getStatus()) && !"PARTIALLY_RECEIVED".equals(order.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "仅已发运/部分收货可收货");
         }
-        // 运营登记的实收/ 损耗：key = lineId → 值。缺省的行按「全部到齐」处理。
+        // 同一 lineId 重复登记必须拒绝：toMap 合并保留第一条会让第二条实收/损耗静默消失
+        if (command != null && command.lines() != null) {
+            long distinct = command.lines().stream().map(ReceiveLine::lineId).distinct().count();
+            if (distinct != command.lines().size()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "收货登记包含重复行，请合并后重新提交");
+            }
+        }
+        // 运营登记的实收/损耗：key = lineId → 值。必须逐行确认，缺行在下方拒绝。
         var reported = command == null || command.lines() == null
                 ? java.util.Map.<Long, ReceiveLine>of()
                 : command.lines().stream().collect(java.util.stream.Collectors.toMap(ReceiveLine::lineId, l -> l, (a, b) -> a, java.util.HashMap::new));

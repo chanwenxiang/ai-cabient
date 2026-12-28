@@ -161,6 +161,42 @@ class PlatformFundServiceTest {
         assertThat(service.gatePayout("WECHAT", 1_500L, 9L)).isEmpty();
     }
 
+    /** 2026-12-28 子集A：已登记但停用必须 fail-closed 拦截，不能与未登记合并软放行。 */
+    @Test
+    void gatePayout_inactiveAccount_blocksAndAlerts() {
+        PlatformFundAccount account = wechatAccount(10_000L);
+        account.setStatus("INACTIVE");
+        when(accountMapper.findByChannel("WECHAT")).thenReturn(Optional.of(account));
+
+        Optional<String> reason = service.gatePayout("WECHAT", 1_000L, 9L);
+
+        assertThat(reason).isPresent();
+        assertThat(reason.get()).contains("已停用");
+        verify(alertDispatcher).trySend(eq(PlatformFundService.ALERT_SHORT),
+                contains("账户停用"), contains("已停用"), any());
+    }
+
+    /** 2026-12-28 子集A：入参为中文渠道名时在途也要按规范值查，否则在途算 0 虚高放行。 */
+    @Test
+    void gatePayout_chineseChannelInput_queriesCanonicalPending() {
+        PlatformFundAccount account = wechatAccount(3_000L);
+        account.setChannel("微信");
+        when(accountMapper.findByChannel("微信")).thenReturn(Optional.of(account));
+        when(withdrawMapper.sumNetPendingByChannel("WECHAT", 9L)).thenReturn(2_000L);
+
+        assertThat(service.gatePayout("微信", 1_500L, 9L)).isPresent();
+        verify(withdrawMapper).sumNetPendingByChannel("WECHAT", 9L);
+    }
+
+    /** 2026-12-28 子集A：建账初始余额与充值同上限，天文数字不能让备付门禁恒放行。 */
+    @Test
+    void createAccount_initialBalanceOverLimit_rejectedBeforeInsert() {
+        assertThatThrownBy(() -> service.createAccount("WECHAT", "微信运营账户",
+                com.aicabinet.trade.support.MoneyLimits.MAX_PLATFORM_FLOW_CENTS + 1, 77L, null))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        verify(accountMapper, never()).insert(any(PlatformFundAccount.class));
+    }
+
     // ── recordPayoutQuietly ───────────────────────────────────────────────
 
     @Test
@@ -192,7 +228,7 @@ class PlatformFundServiceTest {
     @Test
     void recordPayout_duplicateRefDoesNotAdjustBalanceTwice() {
         when(accountMapper.findByChannel("WECHAT")).thenReturn(Optional.of(wechatAccount(10_000L)));
-        when(flowMapper.countByFlowTypeAndRefId(PlatformFundFlow.TYPE_PAYOUT, "42")).thenReturn(1L);
+        when(flowMapper.countByRefTypeAndRefId("MERCHANT_WITHDRAW", "42")).thenReturn(1L);
 
         service.recordPayoutQuietly("WECHAT", 5_000L, 42L);
 

@@ -2,7 +2,13 @@
   <view role="button" aria-label="关闭" class="drawer-mask" @click="onCancel">
     <view class="drawer-panel" role="dialog" aria-label="开通引导" @click.stop>
       <view class="drawer-handle" />
+      <!-- 支付宝免密暂未开通，标题不得以「开通」为开门前提（与下方 drawer-sub 同口径） -->
+      <!-- #ifdef MP-ALIPAY -->
+      <text class="drawer-title">余额预授权开门</text>
+      <!-- #endif -->
+      <!-- #ifndef MP-ALIPAY -->
       <text class="drawer-title">开通后即可开门</text>
+      <!-- #endif -->
       <!--
         V326（CB-014）：**已去掉消费者实名一步**。
         竞品口径：友宝/美智微/哈哈零兽/小麦便利/丰e足食 五家消费者流程都是
@@ -302,7 +308,7 @@ const quickRechargeCents = computed(() => {
 });
 const quickRechargeYuan = computed(() => preauthYuanLabel(quickRechargeCents.value));
 /** 与后端开门预授权门槛对齐；免密未开通且可用余额不足时不可完成开门准备 */
-const balanceYuan = computed(() => fmtMoney(availableCents(account.value)));
+const balanceYuan = computed(() => (account.value ? fmtMoney(availableCents(account.value)) : '—'));
 const frozenYuan = computed(() => fmtMoney(Math.max(0, account.value?.frozenCents || 0)));
 const payReady = computed(() => isPayReady(account.value, entryChannel.value, preauthCents.value));
 const payReadyHintText = computed(() =>
@@ -341,7 +347,10 @@ const payDesc = computed(() => {
   const c = entryChannel.value;
   // 🔴 微信支付分品牌规范（CB-067 /《微信支付分合作品牌线上应用规范》）：微信侧文案不得出现
   // 「免确认」「无需每次确认」等表述（易被判定为对授权机制的误导）；统一走「先享后付」系口径。
-  if (c === 'WECHAT') return '推荐开通微信支付分：先享后付，关门后自动按实际取货金额扣款。';
+  if (c === 'WECHAT')
+    return payScoreSignEnabled.value
+      ? '推荐开通微信支付分：先享后付，关门后自动按实际取货金额扣款。'
+      : '微信支付分开通暂未开放；当前使用账户余额预授权开门，关门后按实际取货金额扣款。';
   if (c === 'ALIPAY' && !isMpWeixin) {
     // 支付宝端签约入口已收窄（§22 P3 / §15）：不再「推荐开通」，如实说明
     if (!isMpAlipay) {
@@ -447,7 +456,11 @@ async function onSignPayScore() {
       const wxApi = globalThis as unknown as {
         wx?: { openBusinessView: (options: Record<string, unknown>) => void };
       };
-      wxApi.wx?.openBusinessView({
+      if (!wxApi.wx?.openBusinessView) {
+        err.value = '微信支付分授权暂不可用，请稍后重试或使用余额开门';
+        return;
+      }
+      wxApi.wx.openBusinessView({
         businessType: 'wxpayScoreEnable',
         extraData: {
           apply_permissions_token: res.signFormHtml
@@ -524,15 +537,35 @@ async function onSignAlipay() {
   }
 }
 
+// 同一充值意图（渠道+金额）复用幂等键：响应丢失后重试不得二次真实扣款；成功后才换键
+const rechargeKeys = new Map<string, string>();
+function rechargeKey(channel: string, cents: number): string {
+  const slot = `${channel}:${cents}`;
+  let key = rechargeKeys.get(slot);
+  if (!key) {
+    key = `prep-${channel}-${Date.now()}-${secureRandomToken(6)}`;
+    rechargeKeys.set(slot, key);
+  }
+  return key;
+}
+async function refreshAccountAfterRecharge(successLabel: string) {
+  try {
+    account.value = await consumerApi.account();
+    showSuccess(successLabel);
+  } catch {
+    err.value = '充值已提交，余额刷新失败，请稍后查看余额，勿重复充值';
+  }
+}
+
 async function onWeChatRecharge() {
   if (busy.value) return;
   busy.value = true;
   err.value = '';
   try {
-    const key = `prep-wechat-${Date.now()}-${secureRandomToken(6)}`;
-    await runWeChatRecharge(quickRechargeCents.value, key);
-    account.value = await consumerApi.account();
-    showSuccess('充值成功');
+    const cents = quickRechargeCents.value;
+    await runWeChatRecharge(cents, rechargeKey('wechat', cents));
+    rechargeKeys.delete(`wechat:${cents}`);
+    await refreshAccountAfterRecharge('充值成功');
   } catch (error) {
     err.value = error instanceof Error ? error.message : '充值失败';
   } finally {
@@ -545,8 +578,8 @@ async function onAlipayRecharge() {
   busy.value = true;
   err.value = '';
   try {
-    const key = `prep-alipay-${Date.now()}-${secureRandomToken(6)}`;
-    const { mode, settled } = await runAlipayRecharge(quickRechargeCents.value, key);
+    const cents = quickRechargeCents.value;
+    const { mode, settled } = await runAlipayRecharge(cents, rechargeKey('alipay', cents));
     if (!settled) {
       // 仅跳转外部收银台（到账靠异步通知）时走这里：MP-ALIPAY 当前不会命中
       showSuccess('已跳转支付宝，完成支付后自动到账');
@@ -554,8 +587,8 @@ async function onAlipayRecharge() {
     }
     // 🔴 2026-12-10 F4：MP 内 live 已经 tradePay + 轮询到 PAID ⇒ 必须刷新账户，
     // 否则抽屉余额不变、payReady 仍 false，用户会以为没充上而**重复充值**。
-    account.value = await consumerApi.account();
-    showSuccess(mode === 'live' ? '充值成功' : '余额已到账');
+    rechargeKeys.delete(`alipay:${cents}`);
+    await refreshAccountAfterRecharge(mode === 'live' ? '充值成功' : '余额已到账');
   } catch (error) {
     err.value = error instanceof Error ? error.message : '充值失败';
   } finally {
@@ -574,10 +607,10 @@ async function onMockRecharge() {
   busy.value = true;
   err.value = '';
   try {
-    const key = `prep-recharge-${Date.now()}-${secureRandomToken(6)}`;
-    await runMockRecharge(quickRechargeCents.value, key);
-    account.value = await consumerApi.account();
-    showSuccess('余额已到账');
+    const cents = quickRechargeCents.value;
+    await runMockRecharge(cents, rechargeKey('mock', cents));
+    rechargeKeys.delete(`mock:${cents}`);
+    await refreshAccountAfterRecharge('余额已到账');
   } catch (error) {
     err.value = error instanceof Error ? error.message : '余额发放失败';
   } finally {
@@ -595,6 +628,8 @@ async function contactOps() {
 }
 
 function onCancel() {
+  // 充值/签约在途时取消会让父级结束开门流程、后台却继续扣款/到账，须等其有结论
+  if (busy.value) return;
   emit('cancel');
 }
 </script>

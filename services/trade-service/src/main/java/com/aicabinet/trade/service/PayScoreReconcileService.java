@@ -77,10 +77,13 @@ public class PayScoreReconcileService {
                 reconcileOne(po, now);
                 handled++;
             } catch (Exception e) {
+                // reconcileOne 只在成功喂回状态机后记一次尝试；失败在此记一次，
+                // 不得两处都记（旧实现查单无 state/notify 抛错时一轮 +2，告警提前且计数失真）。
                 recordAttempt(po, now);
+                int attempts = (po.getReconcileAttempts() == null ? 0 : po.getReconcileAttempts()) + 1;
                 log.warn("payscore reconcile failed outOrderNo={} attempts={} err={}",
-                        po.getOutOrderNo(), po.getReconcileAttempts(), e.getMessage());
-                if (po.getReconcileAttempts() + 1 >= MAX_ATTEMPTS_BEFORE_ALERT) {
+                        po.getOutOrderNo(), attempts, e.getMessage());
+                if (attempts >= MAX_ATTEMPTS_BEFORE_ALERT) {
                     alertStuck(po);
                 }
             }
@@ -94,7 +97,6 @@ public class PayScoreReconcileService {
         if (state.isBlank()) {
             state = resp == null ? "" : resp.path("collection").path("state").asText("");
         }
-        recordAttempt(po, now);
         if (state.isBlank()) {
             throw new IllegalStateException("payscore query without state: " + po.getOutOrderNo());
         }
@@ -109,6 +111,7 @@ public class PayScoreReconcileService {
             event.put("transaction_id", tradeNo);
         }
         notifyService.handleOrderNotify(event);
+        recordAttempt(po, now);
         log.info("payscore reconciled outOrderNo={} channelState={} effective={}",
                 po.getOutOrderNo(), state, effective);
     }
@@ -116,8 +119,8 @@ public class PayScoreReconcileService {
     private void recordAttempt(PayScoreOrder po, Instant now) {
         payScoreOrderMapper.update(null, new LambdaUpdateWrapper<PayScoreOrder>()
                 .eq(PayScoreOrder::getPayscoreOrderId, po.getPayscoreOrderId())
-                .set(PayScoreOrder::getReconcileAttempts,
-                        (po.getReconcileAttempts() == null ? 0 : po.getReconcileAttempts()) + 1)
+                // SQL 原子自增：旧实现按扫描快照回写，并发两轮会互相覆盖少记。
+                .setSql("reconcile_attempts = COALESCE(reconcile_attempts, 0) + 1")
                 .set(PayScoreOrder::getLastReconcileAt, now)
                 .set(PayScoreOrder::getUpdatedAt, now));
     }

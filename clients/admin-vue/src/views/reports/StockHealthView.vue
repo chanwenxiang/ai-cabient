@@ -28,6 +28,7 @@
       <el-form-item label="维度">
         <el-radio-group v-model="dimension" @change="search">
           <el-radio-button value="ALL">全部</el-radio-button>
+          <el-radio-button value="SHORTAGE">缺货/低库存</el-radio-button>
           <el-radio-button value="STOCKOUT">断货</el-radio-button>
           <el-radio-button value="LOW">低库存</el-radio-button>
           <el-radio-button value="NEAR_EXPIRY">临期</el-radio-button>
@@ -65,11 +66,26 @@
       </el-form-item>
     </el-form>
 
+    <InlineNotice
+      v-if="focusSkuId"
+      type="info"
+      show-icon
+      style="margin-bottom: 12px"
+      data-testid="stock-health-sku-focus"
+      :title="`定位 SKU ${focusSkuId}：已按该 SKU 筛选并高亮，点右侧关闭恢复全部行`"
+    >
+      <el-button link type="primary" @click="clearFocusSku">恢复全部</el-button>
+    </InlineNotice>
+
     <div class="kpi-row">
       <button
         type="button"
         class="kpi-tile warn"
         :aria-label="kpiReady ? `断货行 ${countBy('STOCKOUT')}` : `断货行 ${UI_COPY.loading}`"
+        @click="
+          dimension = 'STOCKOUT';
+          search();
+        "
       >
         <div class="kpi-label">断货行</div>
         <div class="kpi-value">{{ kpiReady ? countBy('STOCKOUT') : kpiFallback }}</div>
@@ -81,6 +97,10 @@
         type="button"
         class="kpi-tile"
         :aria-label="kpiReady ? `低库存行 ${countBy('LOW')}` : `低库存行 ${UI_COPY.loading}`"
+        @click="
+          dimension = 'LOW';
+          search();
+        "
       >
         <div class="kpi-label">低库存行</div>
         <div class="kpi-value">{{ kpiReady ? countBy('LOW') : kpiFallback }}</div>
@@ -92,6 +112,10 @@
         type="button"
         class="kpi-tile warn"
         :aria-label="kpiReady ? `临期行 ${countBy('NEAR_EXPIRY')}` : `临期行 ${UI_COPY.loading}`"
+        @click="
+          dimension = 'NEAR_EXPIRY';
+          search();
+        "
       >
         <div class="kpi-label">临期行</div>
         <div class="kpi-value">{{ kpiReady ? countBy('NEAR_EXPIRY') : kpiFallback }}</div>
@@ -156,7 +180,14 @@
           </el-table-column>
           <el-table-column label="SKU ID" min-width="120" class-name="col-text">
             <template #default="{ row }">
-              <span class="cell-id">{{ row.skuId || '无' }}</span>
+              <el-tag
+                v-if="focusSkuId && row.skuId === focusSkuId"
+                type="warning"
+                size="small"
+                data-testid="stock-health-sku-focus-row"
+                >{{ row.skuId }}</el-tag
+              >
+              <span v-else class="cell-id">{{ row.skuId || '无' }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -205,7 +236,10 @@
             <template #default="{ row }">{{ row.daysOutOfStock ?? '无' }}</template>
           </el-table-column>
           <el-table-column label="到期日" width="120" class-name="col-text">
-            <template #default="{ row }">{{ row.expiryDate || '未填' }}</template>
+            <template #default="{ row }">
+              {{ row.expiryDate || '未填' }}
+              <el-tag v-if="isExpired(row.expiryDate)" type="danger" size="small">已过期</el-tag>
+            </template>
           </el-table-column>
         </CrudTable>
       </div>
@@ -231,6 +265,7 @@ import { csvFileName } from '@/utils/csv';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { finiteOrNull, reportCountText } from '@/utils/report-metrics';
 
+import InlineNotice from '@/components/InlineNotice.vue';
 interface StockHealthRow {
   dimension: string;
   deviceId: string;
@@ -273,6 +308,8 @@ const deviceId = ref('');
 const merchantId = ref('');
 const routeCode = ref('');
 const lifecycleStatus = ref('DEPLOYED');
+/** 工作台低库存告警深链定位的 SKU（dimension=SHORTAGE&deviceId&skuId）；提示条可清除 */
+const focusSkuId = ref('');
 const stockoutCount = ref<number | null>(null);
 const lowCount = ref<number | null>(null);
 const nearExpiryCount = ref<number | null>(null);
@@ -296,16 +333,25 @@ const crud = useCrudTable<StockHealthRow>({
         deviceId.value,
         merchantId.value,
         routeCode.value,
-        lifecycleStatus.value
+        lifecycleStatus.value,
+        focusSkuId.value
       ].join('|');
     const requested = filterSnapshot();
     const data = await api.request<StockHealthPage>(
       AdminEndpoints.reportsStockHealthList(queryString(true, params.page, params.size)),
       'GET'
     );
+    // skuId 已透传接口（queryString）；后端未按 skuId 过滤时前端再按当前页结果过滤兜底，
+    // 不把未过滤全量假装定位成功。后端已过滤时此过滤为幂等。
+    const allItems = data.items || [];
+    const items = focusSkuId.value
+      ? allItems.filter((r) => r.skuId === focusSkuId.value)
+      : allItems;
+    // 前端过滤掉了行 ⇒ total 只能报过滤后条数，否则分页器撒谎
+    const total = items.length < allItems.length ? items.length : Number(data.total) || 0;
     if (requested !== filterSnapshot()) {
       // 列表仍交给 useCrudTable 的 isCurrent 丢过期；旁路 ref 不写旧值
-      return { items: data.items || [], total: Number(data.total) || 0 };
+      return { items, total };
     }
     // 旁路计数字段缺失 ⇒ 未统计，不假 0
     stockoutCount.value = finiteOrNull(data.stockoutCount);
@@ -313,7 +359,7 @@ const crud = useCrudTable<StockHealthRow>({
     nearExpiryCount.value = finiteOrNull(data.nearExpiryCount);
     deviceCount.value = finiteOrNull(data.deviceCount);
     planDeviceIds.value = data.planDeviceIds || [];
-    return { items: data.items || [], total: Number(data.total) || 0 };
+    return { items, total };
   }
 });
 
@@ -361,6 +407,7 @@ function rowActions(row: StockHealthRow): CrudRowAction[] {
   }
   if (
     canAccessPath('/replenishment') &&
+    auth.hasPerm('ops:replenishment:edit') &&
     (row.dimension === 'STOCKOUT' || row.dimension === 'LOW')
   ) {
     actions.push({ key: 'plan', label: '补货', icon: Box });
@@ -399,11 +446,23 @@ function onAction({ key, row }: { key: string; row: StockHealthRow }) {
   }
 }
 
+const pullOffInFlight = ref(false);
 async function createPullOff(row: StockHealthRow) {
   if (!row.lotId) {
     ElMessage.warning('缺少批次信息');
     return;
   }
+  if (pullOffInFlight.value) return;
+  try {
+    await ElMessageBox.confirm(
+      `确认生成临期下架任务？${row.deviceName || row.deviceId} · ${row.skuName || row.skuId} × ${row.quantity ?? '—'}（到期 ${row.expiryDate || '未填'}）`,
+      '临期下架',
+      { type: 'warning', confirmButtonText: '生成任务', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  pullOffInFlight.value = true;
   try {
     const task = await api.request<{ taskId: number }>(AdminEndpoints.expiryAlertsEnsure, 'POST', {
       lotId: row.lotId
@@ -415,6 +474,8 @@ async function createPullOff(row: StockHealthRow) {
     goPath('/replenishment', { tab: 'expiry', deviceId: row.deviceId });
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '创建下架任务失败');
+  } finally {
+    pullOffInFlight.value = false;
   }
 }
 
@@ -519,13 +580,23 @@ function stockoutRateCsv(row: StockHealthRow) {
   return t === '未统计' ? '' : t.replace('%', '');
 }
 
+/** 临期维度含已过期批次（daysLeft<0）：必须与真临期区分，否则过期品按临期节奏处理。 */
+function isExpired(expiryDate?: string | null) {
+  if (!expiryDate) return false;
+  const today = new Date();
+  const todayText = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  return String(expiryDate).slice(0, 10) < todayText;
+}
+
 function dimLabel(dim?: string) {
+  // SHORTAGE 是工作台下钻的组合维度（断货+低库存），行维度仍为 STOCKOUT/LOW
+  if (dim === 'SHORTAGE') return '缺货/低库存';
   return displayLabel('stock_health_dim', dim, '未知');
 }
 
 function dimTag(dim?: string): 'danger' | 'warning' | 'info' {
-  if (dim === 'STOCKOUT') return 'danger';
-  if (dim === 'NEAR_EXPIRY') return 'warning';
+  if (dim === 'STOCKOUT' || dim === 'SHORTAGE') return 'danger';
+  if (dim === 'LOW' || dim === 'NEAR_EXPIRY') return 'warning';
   return 'info';
 }
 
@@ -535,6 +606,7 @@ function queryString(includePage = false, pageNo?: number, sizeNo?: number) {
   if ((deviceId.value ?? '').trim()) q.set('deviceId', (deviceId.value ?? '').trim());
   if (merchantId.value.trim()) q.set('merchantId', merchantId.value.trim());
   if (routeCode.value.trim()) q.set('routeCode', routeCode.value.trim());
+  if (focusSkuId.value.trim()) q.set('skuId', focusSkuId.value.trim());
   if (lifecycleStatus.value && lifecycleStatus.value !== 'ALL') {
     q.set('lifecycleStatus', lifecycleStatus.value);
   } else if (lifecycleStatus.value === 'ALL') {
@@ -567,7 +639,7 @@ async function onExport() {
   }
 }
 
-const VALID_DIMS = new Set(['ALL', 'STOCKOUT', 'LOW', 'NEAR_EXPIRY']);
+const VALID_DIMS = new Set(['ALL', 'SHORTAGE', 'STOCKOUT', 'LOW', 'NEAR_EXPIRY']);
 
 function syncStockHealthQueryField(
   key: 'deviceId' | 'merchantId' | 'routeCode',
@@ -598,13 +670,56 @@ function syncStockHealthDimension(changed: boolean): boolean {
   return true;
 }
 
-/** 看板快捷入口带 query 时覆盖本地筛选；无对应 query 则保留用户上次选择 */
+function clearFocusSku() {
+  focusSkuId.value = '';
+  void crud.search();
+}
+
+/**
+ * 工作台深链带 dimension 进入（如 dimension=SHORTAGE&lifecycleStatus=DEPLOYED、
+ * 告警行再带 deviceId&skuId）：本次链接没带上的 deviceId/merchantId/routeCode/skuId
+ * 必须清零，否则上次残留筛选会把下钻结果滤空/滤偏；lifecycleStatus 缺席回默认投放。
+ * 无 dimension（菜单直达）则保留用户上次选择，仅同步链接里显式带的参数。
+ */
 function applyRouteQuery() {
   let changed = false;
+  const dimRaw =
+    typeof route.query.dimension === 'string' ? route.query.dimension.trim().toUpperCase() : '';
+  const hasDimension = VALID_DIMS.has(dimRaw);
   changed = syncStockHealthDimension(changed);
-  changed = syncStockHealthQueryField('deviceId', deviceId, changed);
-  changed = syncStockHealthQueryField('merchantId', merchantId, changed);
-  changed = syncStockHealthQueryField('routeCode', routeCode, changed);
+  if (hasDimension) {
+    for (const [key, refValue] of [
+      ['deviceId', deviceId],
+      ['merchantId', merchantId],
+      ['routeCode', routeCode]
+    ] as const) {
+      const next = typeof route.query[key] === 'string' ? route.query[key] : '';
+      if (next !== refValue.value) {
+        refValue.value = next;
+        changed = true;
+      }
+    }
+    const nextSku = typeof route.query.skuId === 'string' ? route.query.skuId.trim() : '';
+    if (nextSku !== focusSkuId.value) {
+      focusSkuId.value = nextSku;
+      changed = true;
+    }
+    if (!('lifecycleStatus' in route.query) && lifecycleStatus.value !== 'DEPLOYED') {
+      lifecycleStatus.value = 'DEPLOYED';
+      changed = true;
+    }
+  } else {
+    changed = syncStockHealthQueryField('deviceId', deviceId, changed);
+    changed = syncStockHealthQueryField('merchantId', merchantId, changed);
+    changed = syncStockHealthQueryField('routeCode', routeCode, changed);
+    if ('skuId' in route.query) {
+      const nextSku = typeof route.query.skuId === 'string' ? route.query.skuId.trim() : '';
+      if (nextSku !== focusSkuId.value) {
+        focusSkuId.value = nextSku;
+        changed = true;
+      }
+    }
+  }
   changed = syncStockHealthLifecycle(changed);
   return changed;
 }
@@ -629,7 +744,8 @@ watch(
       route.query.deviceId,
       route.query.merchantId,
       route.query.routeCode,
-      route.query.lifecycleStatus
+      route.query.lifecycleStatus,
+      route.query.skuId
     ] as const,
   () => {
     if (applyRouteQuery()) {
@@ -694,6 +810,9 @@ watch(
   bottom: 0;
   width: 3px;
   background: #2dd4bf;
+}
+.kpi-tile:not(:last-child) {
+  cursor: pointer;
 }
 .kpi-tile.warn::before {
   background: var(--el-color-warning, #e6a23c);

@@ -2,8 +2,9 @@
   <view>
     <app-nav-bar title="柜机详情" home-url="/pages/home/home" />
     <view class="page-body">
-      <view v-if="!canView" class="card"><text class="err">当前账号无柜机详情权限</text></view>
-      <view v-else-if="loading && !deviceName" class="card">{{ UI_COPY.loading }}</view>
+      <!-- 冷启动 me 未回时 canView=false 是「不知道」不是「无权限」，先显示加载不闪无权限 -->
+      <view v-if="loading && !deviceName" class="card">{{ UI_COPY.loading }}</view>
+      <view v-else-if="!canView" class="card"><text class="err">当前账号无柜机详情权限</text></view>
       <error-state
         v-else-if="error && !deviceName"
         :title="error"
@@ -324,7 +325,9 @@
                 >
               </view>
             </view>
-            <text v-if="!ledgerGoods.length" class="meta">暂无在架商品</text>
+            <text v-if="!ledgerGoods.length" class="meta">{{
+              ledgerLoaded ? '暂无在架商品' : '在架商品读取失败，下拉或重新进入重试'
+            }}</text>
           </view>
         </view>
 
@@ -456,6 +459,9 @@ const formName = ref('');
 const formRemark = ref('');
 const formAlertContactName = ref('');
 const formAlertContactPhone = ref('');
+/** 上次服务端表单快照：onShow 静默刷新时，未保存编辑（与快照不同）不许被刷新冲掉。 */
+let formSnapshot: string[] | null = null;
+let forceFormApply = false;
 const saving = ref(false);
 const velocity = ref<MerchantSkuVelocity[]>([]);
 /** velocity 是否成功取到（区分「真零销量空表」与「接口失败空表」，防误判滞销） */
@@ -533,6 +539,8 @@ type LedgerGood = {
   shelfLifeDays?: number | null;
 };
 const ledgerGoods = ref<LedgerGood[]>([]);
+/** 台账接口是否成功取到：失败时空表是「未知」不是「暂无在架商品」。 */
+const ledgerLoaded = ref(false);
 /**
  * 缺货/低库存两档（CB-076，与后台 SkuStockLevel.of 同一条判据）：
  * 缺货 = 可售 ≤ 0；低库存 = 0 < 可售 ≤ 该商品低库存阈值。
@@ -563,7 +571,7 @@ function coverLevelOf(g: LedgerGood) {
 function coverLineText(g: LedgerGood) {
   if (!velocityLoaded.value && (g.quantity ?? 0) > 0) return '覆盖 —（动销数据未取到）';
   const v = velocity.value.find((row) => row.skuId === g.skuId);
-  const sold = v ? ` · 近7天卖 ${v.soldQty7d} 件` : '';
+  const sold = v && v.soldQty7d != null ? ` · 近7天卖 ${v.soldQty7d} 件` : '';
   return `${coverText(coverInputOf(g))}${sold}`;
 }
 function coverClass(g: LedgerGood) {
@@ -632,7 +640,7 @@ const lastOfflineText = computed(() =>
 const SIGNAL_LABELS = ['无信号', '很弱', '一般', '好', '很好'];
 const signalText = computed(() => {
   const v = signalStrength.value;
-  if (v == null || v < 0 || v > 4) return '';
+  if (v == null || !Number.isInteger(v) || v < 0 || v > 4) return '';
   return SIGNAL_LABELS[v];
 });
 /** 列头已写「(元)」，所以这里要的是无符号数字位，不是 fmtMoney */
@@ -713,10 +721,25 @@ function applyDeviceSettings(settings: OpenApiMerchantDeviceSettingsDto) {
       : Number(settings.currentTempC);
   latitude.value = ext.latitude;
   longitude.value = ext.longitude;
-  formName.value = settings.deviceName || '';
-  formRemark.value = settings.opsRemark || '';
-  formAlertContactName.value = settings.alertContactName || '';
-  formAlertContactPhone.value = settings.alertContactPhone || '';
+  const serverForm = [
+    settings.deviceName || '',
+    settings.opsRemark || '',
+    settings.alertContactName || '',
+    settings.alertContactPhone || ''
+  ];
+  const currentForm = [
+    formName.value,
+    formRemark.value,
+    formAlertContactName.value,
+    formAlertContactPhone.value
+  ];
+  const formDirty = formSnapshot != null && currentForm.some((v, i) => v !== formSnapshot![i]);
+  if (!formDirty || forceFormApply) {
+    [formName.value, formRemark.value, formAlertContactName.value, formAlertContactPhone.value] =
+      serverForm;
+    formSnapshot = serverForm;
+  }
+  forceFormApply = false;
 }
 
 function syncPreferredFlag() {
@@ -778,6 +801,7 @@ async function loadDeviceExtras(seq: number) {
   velocityLoaded.value = vel.ok;
   faults.value = faultRows;
   jiangyiBound.value = !!gather.bound;
+  ledgerLoaded.value = detail != null;
   const inventoryRows = (
     detail as {
       skuInventory?: LedgerGood[];
@@ -962,7 +986,8 @@ async function loadDetail() {
     if (seq !== loadSeq) return;
     error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
-    loading.value = false;
+    // 旧一轮先结束不许关掉新一轮的 loading
+    if (seq === loadSeq) loading.value = false;
     detailLoadedOnce = true;
   }
 }
@@ -1015,7 +1040,11 @@ async function saveSettings() {
   try {
     await merchantApi.updateDeviceSettings(deviceId.value, body);
     showSuccess('已保存');
+    forceFormApply = true;
     await loadDetail();
+    // loadDetail 失败未走到 applyDeviceSettings 时 forceFormApply 会残留，
+    // 下次 onShow 静默刷新将无条件冲掉用户新编辑——用完即清
+    forceFormApply = false;
     // MA-529：同 sendCmd —— 刷新失败被静默吞掉时提示，避免误以为未保存而重复提交。
     if (error.value) showError('已保存，但页面状态未刷新，请稍后重试');
   } catch (e) {

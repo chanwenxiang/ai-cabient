@@ -117,6 +117,8 @@ class MerchantOnboardingChangeNumberTest {
     void submitted_changeNumber_rejected() {
         MerchantPaymentOnboarding row = row("SUBMITTED", "OLD-1");
         stubExisting(row);
+        when(approvalWorkflowService.instanceStatus("MERCHANT_ONBOARD", "7"))
+                .thenReturn(Optional.of("PENDING"));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.upsert(1L, 7L, req("SUBMITTED", "NEW-1")));
@@ -189,5 +191,123 @@ class MerchantOnboardingChangeNumberTest {
                 () -> service.upsert(1L, 7L, req("SUBMITTED", "NEW-1")));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    }
+
+    @Test
+    void create_duplicateMerchantChannel_rejected() {
+        MerchantPaymentOnboarding existing = row("DRAFT", "OLD-1");
+        when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
+        Merchant merchant = new Merchant();
+        merchant.setMerchantId("M-1");
+        merchant.setMerchantName("测试商户");
+        when(merchantMapper.findById("M-1")).thenReturn(Optional.of(merchant));
+        when(onboardingMapper.findByMerchantAndChannelForUpdate("M-1", "WECHAT"))
+                .thenReturn(Optional.of(existing));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.upsert(1L, null, req("DRAFT", "NEW-1")));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("OLD-1", existing.getExternalMchId());
+    }
+
+    @Test
+    void draft_directRejectedStatus_rejected() {
+        MerchantPaymentOnboarding row = row("DRAFT", "OLD-1");
+        stubExisting(row);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.upsert(1L, 7L, req("REJECTED", "OLD-1")));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("DRAFT", row.getStatus());
+    }
+
+    @Test
+    void submit_approvalDisabled_rejected() {
+        MerchantPaymentOnboarding row = row("DRAFT", "OLD-1");
+        stubExisting(row);
+        when(approvalWorkflowService.isDefinitionEnabled("MERCHANT_ONBOARD")).thenReturn(false);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.upsert(1L, 7L, req("SUBMITTED", "OLD-1")));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("DRAFT", row.getStatus());
+    }
+
+    @Test
+    void submittedOrphan_resubmitStartsRequiredApproval() {
+        MerchantPaymentOnboarding row = row("SUBMITTED", "OLD-1");
+        stubExisting(row);
+        when(approvalWorkflowService.instanceStatus("MERCHANT_ONBOARD", "7"))
+                .thenReturn(Optional.empty(), Optional.empty(), Optional.of("PENDING"));
+
+        MerchantPaymentOnboardingDto dto = service.upsert(1L, 7L, req("SUBMITTED", "NEW-1"));
+
+        assertEquals("SUBMITTED", dto.status());
+        assertEquals("NEW-1", dto.externalMchId());
+        verify(approvalWorkflowService).startRequired(
+                eq("MERCHANT_ONBOARD"), eq("7"), eq(1L), anyString());
+    }
+
+    @Test
+    void review_approvedInstance_rejectRejected() {
+        MerchantPaymentOnboarding row = row("SUBMITTED", "OLD-1");
+        stubReview(row, "APPROVED");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.review(2L, 7L, false, "不通过"));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("SUBMITTED", row.getStatus());
+    }
+
+    @Test
+    void review_approvedInstance_approveSyncsActive() {
+        MerchantPaymentOnboarding row = row("SUBMITTED", "OLD-1");
+        stubReview(row, "APPROVED");
+
+        MerchantPaymentOnboardingDto dto = service.review(2L, 7L, true, "同步");
+
+        assertEquals("ACTIVE", dto.status());
+        assertEquals(null, dto.lastSyncedAt());
+    }
+
+    @Test
+    void review_rejectedInstance_approveRejected() {
+        MerchantPaymentOnboarding row = row("SUBMITTED", "OLD-1");
+        stubReview(row, "REJECTED");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.review(2L, 7L, true, "通过"));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("SUBMITTED", row.getStatus());
+    }
+
+    @Test
+    void review_pending_blankRejectReason_rejected() {
+        MerchantPaymentOnboarding row = row("SUBMITTED", "OLD-1");
+        stubReview(row, "PENDING");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.review(2L, 7L, false, "  "));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertEquals("SUBMITTED", row.getStatus());
+    }
+
+    private void stubReview(MerchantPaymentOnboarding row, String instanceStatus) {
+        when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
+        when(onboardingMapper.findById(7L)).thenReturn(Optional.of(row));
+        when(onboardingMapper.findByIdForUpdate(7L)).thenReturn(Optional.of(row));
+        Merchant merchant = new Merchant();
+        merchant.setMerchantId("M-1");
+        merchant.setMerchantName("测试商户");
+        org.mockito.Mockito.lenient().when(merchantMapper.findById("M-1"))
+                .thenReturn(Optional.of(merchant));
+        when(approvalWorkflowService.instanceStatus("MERCHANT_ONBOARD", "7"))
+                .thenReturn(Optional.of(instanceStatus));
     }
 }

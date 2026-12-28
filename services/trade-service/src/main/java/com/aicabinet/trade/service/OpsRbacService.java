@@ -159,6 +159,12 @@ public class OpsRbacService {
         if (ADMIN.equalsIgnoreCase(roleKey)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不允许创建 admin 角色");
         }
+        // 角色标识是代码/种子引用的稳定键：只允许小写分段字符，避免「Finance / finance」
+        // 大小写双胞胎、含空格标识在各处按 roleKey 精确匹配时静默失配。
+        if (!roleKey.matches("[a-z][a-z0-9_-]*")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "角色标识须以小写字母开头，仅含小写字母、数字、下划线或连字符");
+        }
         OpsRole role = new OpsRole();
         role.setRoleKey(roleKey);
         role.setRoleName(request.roleName().trim());
@@ -185,12 +191,32 @@ public class OpsRbacService {
                 && !CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(request.status().trim())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不能停用超级管理员角色");
         }
+        // 目标保护与账号侧对齐：非超管不得改名/停用超级管理员角色（改名会让前端按
+        // 角色名判超管的入口、审计口径一起漂移；停用虽已单独挡，改名此前无守卫）。
+        if (ADMIN.equals(role.getRoleKey()) && !userHasRoleKey(operatorId, ADMIN)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权修改超级管理员角色");
+        }
+        // 停用自己持有的角色 = 当场回收自己的权限（含恢复入口），非超管禁止自锁；
+        // 确需停用请由超级管理员或其他管理员操作。
+        if (request.status() != null && INACTIVE.equalsIgnoreCase(request.status().trim())
+                && !userHasRoleKey(operatorId, ADMIN)
+                && userRoleRepository.findByIdUserId(operatorId).stream()
+                        .anyMatch(ur -> roleId.equals(ur.getId().getRoleId()))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "不能停用自己持有的角色，请由超级管理员或其他管理员操作");
+        }
         role.setRoleName(request.roleName().trim());
-        role.setRemark(request.remark());
+        role.setRemark(blankToNull(request.remark()));
         if (request.status() != null && !request.status().isBlank()) {
             role.setStatus(normalizeRoleStatus(request.status()));
         }
         roleRepository.save(role);
+        if (role.getRemark() == null) {
+            // updateById 跳 null：备注清空须显式清列，否则保存成功但旧备注永留（假成功）
+            roleRepository.update(null, Wrappers.<OpsRole>lambdaUpdate()
+                    .eq(OpsRole::getRoleId, roleId)
+                    .set(OpsRole::getRemark, null));
+        }
         auditService.appendLog(operatorId, "OPS_ROLE_UPDATE", "ROLE", String.valueOf(roleId),
                 "roleKey=" + role.getRoleKey() + ",status=" + role.getStatus());
         int permCount = rolePermissionRepository.findPermissionIdsByRoleId(roleId).size();
@@ -226,17 +252,21 @@ public class OpsRbacService {
         return runWithPermissionCodeLock(permCode, () -> doCreatePermission(operatorId, request, permCode));
     }
 
-    /** H65：运行时新建权限码必须是具体 ops 分段码，禁止通配（PermissionService 对 xxx:* 显式放行）。 */
+    /**
+     * H65：运行时新建权限码必须是具体分段码，禁止通配（PermissionService 对 xxx:* 显式放行）。
+     * 菜单管理页有「商户权限」页签且新增时预填 merchant: 前缀，后端却只放行 ops:，
+     * 商户码新增必吃 400（入口无后端）——故两域都放行，商户码不自动挂超管（见下）。
+     */
     private static final java.util.regex.Pattern OPS_PERM_CODE_PATTERN =
-            java.util.regex.Pattern.compile("^ops:[a-z0-9-]+(:[a-z0-9-]+)*$");
+            java.util.regex.Pattern.compile("^(ops|merchant):[a-z0-9-]+(:[a-z0-9-]+)*$");
 
     private OpsPermissionDto doCreatePermission(Long operatorId, CreateOpsPermissionRequest request, String permCode) {
         String permType = normalizePermType(request.permType());
         if (permCode == null || permCode.contains("*") || !OPS_PERM_CODE_PATTERN.matcher(permCode).matches()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "权限标识须为 ops:xxx 分段格式（小写字母数字与连字符），不允许通配符");
+                    "权限标识须为 ops:xxx 或 merchant:xxx 分段格式（小写字母数字与连字符），不允许通配符");
         }
-        if ("ops:admin".equals(permCode)) {
+        if ("ops:admin".equals(permCode) || "merchant:admin".equals(permCode)) {
             // ops:admin 仅由数据库初始化脚本（V 系列迁移）创建，运行时一律拒绝
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "系统内置权限不可创建");
         }
@@ -254,9 +284,12 @@ public class OpsRbacService {
         p.setSortOrder(request.sortOrder() == null ? 0 : request.sortOrder());
         p.setStatus(normalizeStatus(request.status()));
         permissionRepository.save(p);
-        // 新建默认挂到超级管理员（复合主键实体用 insert，避免 save→selectById）
-        roleRepository.findByRoleKey(ADMIN).ifPresent(admin ->
-                rolePermissionRepository.insert(new OpsRolePermission(admin.getRoleId(), p.getPermissionId())));
+        // 新建 ops 码默认挂到超级管理员（复合主键实体用 insert，避免 save→selectById）；
+        // merchant 码是商户域授权，挂到运营超管既无意义又污染其权限清单，故不挂。
+        if (permCode.startsWith("ops:")) {
+            roleRepository.findByRoleKey(ADMIN).ifPresent(admin ->
+                    rolePermissionRepository.insert(new OpsRolePermission(admin.getRoleId(), p.getPermissionId())));
+        }
         auditService.appendLog(operatorId, "OPS_PERM_CREATE", "PERMISSION", String.valueOf(p.getPermissionId()),
                 "permCode=" + permCode + ",type=" + permType);
         return toPermissionDto(p);
@@ -275,10 +308,15 @@ public class OpsRbacService {
         if (parentId.equals(permissionId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "父级不能是自身");
         }
-        ensureParentExists(parentId);
+        ensureParentValid(permissionId, parentId);
+        String nextType = normalizePermType(request.permType());
+        if ("F".equals(nextType) && !"F".equals(p.getPermType())
+                && permissionRepository.countByParentIdAndStatus(permissionId, CabinetConstants.PROMOTION_STATUS_ACTIVE) > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该菜单下还有子菜单，不能改成按钮类型，请先移走子菜单");
+        }
         p.setParentId(parentId);
         p.setPermName(request.permName().trim());
-        p.setPermType(normalizePermType(request.permType()));
+        p.setPermType(nextType);
         p.setPath(blankToNull(request.path()));
         if (request.sortOrder() != null) {
             p.setSortOrder(request.sortOrder());
@@ -289,6 +327,12 @@ public class OpsRbacService {
             // 于是「编辑菜单」就能把内置权限停用 ⇒ 超管通配旁路失效、未显式授给 admin 角色的码全部 403。
             if (isBuiltInPermission(p.getPermCode()) && INACTIVE.equals(nextStatus)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "系统内置权限不可停用");
+            }
+            // 与 doDeletePermission 对齐：编辑里选「停用」此前绕过子菜单检查，
+            // 父级停用后子按钮码仍 ACTIVE 可用、侧栏却整棵隐藏，状态与实际不一致。
+            if (INACTIVE.equals(nextStatus) && !INACTIVE.equals(p.getStatus())
+                    && permissionRepository.countByParentIdAndStatus(permissionId, CabinetConstants.PROMOTION_STATUS_ACTIVE) > 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "请先停用子菜单再停用上级菜单");
             }
             p.setStatus(nextStatus);
         }
@@ -338,11 +382,31 @@ public class OpsRbacService {
     }
 
     private void ensureParentExists(Long parentId) {
+        ensureParentValid(null, parentId);
+    }
+
+    /**
+     * 父级校验：存在、不是按钮(F)、且不形成环。此前只查存在与自指，
+     * A→B→A 两步即可成环，环上节点在前端 buildPermTree 里整棵消失、
+     * 菜单管理页再也找不到也改不回来，只能改库；挂到按钮下同理不可见。
+     */
+    private void ensureParentValid(Long permissionId, Long parentId) {
         if (parentId == null || parentId == 0L) {
             return;
         }
-        if (!permissionRepository.existsById(parentId)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "父级菜单不存在");
+        OpsPermission parent = permissionRepository.findById(parentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "父级菜单不存在"));
+        if ("F".equals(parent.getPermType())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "按钮权限不能作为上级菜单");
+        }
+        Long cursor = parentId;
+        int guard = 0;
+        while (cursor != null && cursor != 0L && guard++ < 64) {
+            if (permissionId != null && cursor.equals(permissionId)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不能将上级设为自己的下级");
+            }
+            OpsPermission node = permissionRepository.findById(cursor).orElse(null);
+            cursor = node == null ? null : node.getParentId();
         }
     }
 
@@ -366,7 +430,7 @@ public class OpsRbacService {
         // 2026-12-25 太严放宽：RBAC/菜单管理入口恒可达——停用 ops:rbac:role/menu/assign
         // 会让权限码从 findPermCodesByUserId 消失（status=ACTIVE 过滤），连恢复入口一起没了，
         // 只能改库。故与 ops:admin 同级保护：不可停用、不可删除（存量已停用行由 V639 恢复）。
-        return "ops:admin".equals(permCode) || "ops".equals(permCode)
+        return "ops:admin".equals(permCode) || "ops".equals(permCode) || "merchant".equals(permCode)
                 || "ops:rbac:role".equals(permCode)
                 || "ops:rbac:menu".equals(permCode)
                 || "ops:rbac:assign".equals(permCode);
@@ -411,6 +475,9 @@ public class OpsRbacService {
         if (ADMIN.equals(role.getRoleKey())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.CANNOT_MODIFY_ADMIN_ROLE);
         }
+        java.util.Set<Long> beforePermIds = new java.util.HashSet<>(rolePermissionRepository.findPermissionIdsByRoleId(roleId));
+        boolean actorIsAdmin = userHasRoleKey(operatorId, ADMIN);
+        java.util.Set<String> actorCodes = actorIsAdmin ? java.util.Collections.emptySet() : permissionRepository.findPermCodesByUserId(operatorId);
         rolePermissionRepository.deleteByIdRoleId(roleId);
         java.util.List<String> assignedCodes = new java.util.ArrayList<>();
         if (permissionIds != null) {
@@ -424,6 +491,9 @@ public class OpsRbacService {
                 if (!ADMIN.equals(role.getRoleKey()) && isReservedPermissionCode(code)) {
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "保留权限不可分配给自定义角色");
                 }
+                if (!actorIsAdmin && !beforePermIds.contains(permissionId) && code != null && code.startsWith("ops:") && !actorHoldsCode(actorCodes, code)) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "不能转授自己未持有的运营权限：" + code);
+                }
                 rolePermissionRepository.insert(new OpsRolePermission(roleId, permissionId));
                 assignedCodes.add(code);
             }
@@ -431,6 +501,20 @@ public class OpsRbacService {
         auditService.appendLog(operatorId, "OPS_ROLE_PERM_ASSIGN", "ROLE", String.valueOf(roleId),
                 "roleKey=" + role.getRoleKey() + ",perms=" + String.join(",", assignedCodes));
         return self.getRolePermissions(operatorId, roleId);
+    }
+
+    /** 操作者是否持有该码（精确命中或 xxx:* 通配覆盖），口径与 PermissionService 一致。 */
+    static boolean actorHoldsCode(java.util.Set<String> actorCodes, String code) {
+        if (actorCodes == null || code == null) return false;
+        if (actorCodes.contains(code) || actorCodes.contains("ops:admin")) return true;
+        String[] seg = code.split(":");
+        StringBuilder prefix = new StringBuilder();
+        for (int i = 0; i < seg.length - 1; i++) {
+            if (i > 0) prefix.append(':');
+            prefix.append(seg[i]);
+            if (actorCodes.contains(prefix + ":*")) return true;
+        }
+        return false;
     }
 
     /** C15：ops:admin 与 xxx:* 通配码为保留权限，仅超级管理员角色可持有。 */
@@ -444,7 +528,8 @@ public class OpsRbacService {
     @Transactional(readOnly = true)
     public PageResult<OpsOperatorDto> listOperators(Long operatorId, int page, int size, String phone) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_RBAC_ASSIGN, "ops:replenishment:edit");
-        var pageable = PageRequest.of(page, Math.min(size, 100));
+        // page<0 / size<=0 此前 PageRequest 直接抛 IllegalArgument 变 500；钳制到合法区间
+        var pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100));
         Page<UserInfo> users = userInfoRepository.findOperatorsOrderByUserIdDesc(
                 CabinetConstants.ACCOUNT_TYPE_OPERATOR,
                 CabinetConstants.OPERATOR_USER_ID_START,
@@ -508,6 +593,11 @@ public class OpsRbacService {
 
     private OpsOperatorDto doUpdateOperator(Long operatorId, Long userId, UpdateOpsOperatorRequest request) {
         ensureOperatorAccount(userId);
+        // 目标保护补齐：此前只挡停用超管，非超管持 assign:edit 仍可改超管姓名/部门，
+        // 甚至把超管手机号换绑到自己控制的号码（验证码发往新号、自己能收）再走找回密码接管。
+        if (userHasRoleKey(userId, ADMIN) && !userHasRoleKey(operatorId, ADMIN)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权修改超级管理员账号");
+        }
         UserInfo user = userInfoRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
         // 手机号留空=保持原号（编辑弹窗里列表给的是脱敏号，不能回传）；要换绑才填新号并验证短信
@@ -536,6 +626,7 @@ public class OpsRbacService {
                     throw new ResponseStatusException(HttpStatus.FORBIDDEN, "不允许禁用/重置超级管理员账号");
                 }
             }
+            if (INACTIVE.equals(status)) bumpUserEpochQuietly(userId);
             user.setStatus(status);
         }
         userInfoRepository.save(user);
@@ -570,6 +661,7 @@ public class OpsRbacService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
         user.setStatus(INACTIVE);
         userInfoRepository.save(user);
+        bumpUserEpochQuietly(userId);
         auditService.appendLog(operatorId, "OPS_OPERATOR_DISABLE", "USER", String.valueOf(userId), null);
     }
 
@@ -914,14 +1006,14 @@ public class OpsRbacService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_REQUEST);
         }
         String id = merchantId.trim();
-        Merchant merchant = merchantRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        ApiMessages.INVALID_REQUEST + "：merchantId=" + id));
+        // 先判范围再查存在性：范围外商户无论是否存在一律 403，不作存在性探针。
         Set<String> allowed = merchantScopeService.allowedMerchantIds(operatorId);
         if (allowed != null && !allowed.contains(id)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.PERMISSION_DENIED);
         }
-        return merchant;
+        return merchantRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        ApiMessages.INVALID_REQUEST + "：merchantId=" + id));
     }
 
     /** 审计 detail 单侧字符上限：两侧 + 前缀须稳落在 {@link AdminAuditService} 的 512 截断兜底之内。 */
@@ -1174,8 +1266,11 @@ public class OpsRbacService {
         if (userId == null || userId < CabinetConstants.OPERATOR_USER_ID_START) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.NOT_OPERATOR_ACCOUNT);
         }
-        if (!userInfoRepository.existsById(userId)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND);
+        UserInfo target = userInfoRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
+        String type = target.getAccountType();
+        if (type != null && !type.isBlank() && !CabinetConstants.ACCOUNT_TYPE_OPERATOR.equalsIgnoreCase(type.trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.NOT_OPERATOR_ACCOUNT);
         }
     }
 

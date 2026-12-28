@@ -35,6 +35,7 @@ public class Supplier {
     private LocalDate credentialGraceUntil;
 
     public void setPaymentTermsDays(int paymentTermsDays) {
-        this.paymentTermsDays = paymentTermsDays > 0 ? paymentTermsDays : 30;
+        // 0=货到付款；仅负数（脏数据）回落默认 30。
+        this.paymentTermsDays = paymentTermsDays >= 0 ? paymentTermsDays : 30;
     }
 }

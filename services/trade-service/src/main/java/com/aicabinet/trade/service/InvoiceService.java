@@ -267,7 +267,11 @@ public class InvoiceService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "仅待处理申请可驳回");
             }
             row.setStatus("REJECTED");
-            row.setRejectReason(reason == null || reason.isBlank() ? "不符合开票条件" : reason.trim());
+            // reject_reason VARCHAR(256)：超长原因此前直达 DB 抛 value too long 变 500，
+            // 且申请仍停 PENDING；入口先截断保驳回动作可完成（与审计 detail 同口径）。
+            String rejectReason = reason == null || reason.isBlank() ? "不符合开票条件" : reason.trim();
+            row.setRejectReason(rejectReason.length() > 256
+                    ? rejectReason.substring(0, 256) : rejectReason);
             row.setUpdatedAt(Instant.now());
             invoiceRepository.updateById(row);
             auditService.appendLog(operatorId, "INVOICE_REJECT", "INVOICE_REQUEST",
@@ -439,6 +443,7 @@ public class InvoiceService {
             case STATUS_RED_FLUSH_PENDING -> "订单已退款，发票待红冲";
             case STATUS_RED_FLUSHED -> "已红冲，可按剩余金额重新申请开票";
             case "REJECTED" -> "已驳回";
+            case "WITHDRAWN" -> "已撤回";
             default -> status;
         };
     }

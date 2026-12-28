@@ -93,9 +93,11 @@ public class SkuDelistReviewService {
         Map<String, SkuCatalog> skus = skuCatalogRepository.findAllByOrderBySkuIdAsc().stream()
                 .collect(LinkedHashMap::new, (m, s) -> m.put(s.getSkuId(), s), LinkedHashMap::putAll);
         for (SkuCatalog sku : skus.values()) {
-            // 已下架（INACTIVE）SKU 不再进诊断：停售商品继续出「无销量」建议是噪音（2026-10-21 用户拍板）
+            // 已下架（INACTIVE）/禁售（DISABLED）SKU 不再进诊断：停售商品继续出「无销量」
+            // 建议是噪音（2026-10-21 用户拍板下架口径，禁售同理且更强）
             if (sku == null || sku.getSkuId() == null || sku.getSkuId().isBlank()
-                    || SkuOnShelf.isDelisted(sku)) {
+                    || SkuOnShelf.isDelisted(sku)
+                    || "DISABLED".equalsIgnoreCase(sku.getStatus())) {
                 continue;
             }
             upsertSkuReview(sku, sales, stock, window);
@@ -106,7 +108,11 @@ public class SkuDelistReviewService {
 
     private Map<String, long[]> loadSalesBySku(Instant since) {
         Map<String, long[]> sales = new HashMap<>();
-        for (Object[] row : lineRepository.skuBreakdownSince(since)) {
+        // 销量/原价营收只计可结算状态（PAID/COMPLETED/PARTIAL_REFUNDED，与结算同源）：
+        // 旧 skuBreakdownSince 无状态过滤，未支付/取消/全额退款单也算销量，
+        // 滞销商品会被假销量抬成「正常」、库存天数随之失真。
+        for (Object[] row : lineRepository.skuBreakdownSinceCountable(
+                since, CommissionBaseCalc.COUNTABLE_STATUSES)) {
             if (row == null || row.length < 4 || row[0] == null) {
                 continue;
             }
@@ -145,6 +151,12 @@ public class SkuDelistReviewService {
                         ? sellableByDevice.computeIfAbsent(deviceId, inventoryLotService::sellableQtyBySku)
                         .getOrDefault(inv.getSkuId(), 0)
                         : inv.getQuantity();
+                // 账面负数是库存异常，不是「负库存天数」：钳到 0 并留痕，异常本身走库存对账面
+                if (qty < 0) {
+                    log.warn("sku review stock negative device={} sku={} qty={}",
+                            deviceId, inv.getSkuId(), qty);
+                    qty = 0;
+                }
                 stock.merge(inv.getSkuId(), (long) qty, Long::sum);
             }
             if (page.size() < STOCK_PAGE_SIZE) {
@@ -183,10 +195,32 @@ public class SkuDelistReviewService {
         if (review.getReviewStatus() == null || review.getReviewStatus().isBlank()) {
             review.setReviewStatus("PENDING");
         }
+        // 商品已重新上架（本方法只处理在售 SKU）但评审还停在 DELISTED：新一轮诊断
+        // 必须重置为待评审并清旧决策，否则该行永远 409、采购建议永远排除它。
+        boolean resetDelisted = "DELISTED".equalsIgnoreCase(review.getReviewStatus());
+        if (resetDelisted) {
+            review.setReviewStatus("PENDING");
+            review.setActionType(null);
+            review.setReason(null);
+            review.setReplaceSkuId(null);
+            review.setReviewedBy(null);
+            review.setReviewedAt(null);
+        }
         if (review.getId() == null) {
             reviewRepository.insert(review);
         } else {
             reviewRepository.updateById(review);
+            if (resetDelisted) {
+                // updateById 跳 null，旧决策字段须显式清列才真落库
+                reviewRepository.update(null,
+                        com.baomidou.mybatisplus.core.toolkit.Wrappers.<SkuDelistReview>lambdaUpdate()
+                                .eq(SkuDelistReview::getId, review.getId())
+                                .set(SkuDelistReview::getActionType, null)
+                                .set(SkuDelistReview::getReason, null)
+                                .set(SkuDelistReview::getReplaceSkuId, null)
+                                .set(SkuDelistReview::getReviewedBy, null)
+                                .set(SkuDelistReview::getReviewedAt, null));
+            }
         }
     }
 
@@ -206,10 +240,13 @@ public class SkuDelistReviewService {
         Map<String, SkuCatalog> skus = skuCatalogRepository.findAllByOrderBySkuIdAsc().stream()
                 .collect(LinkedHashMap::new, (m, s) -> m.put(s.getSkuId(), s), LinkedHashMap::putAll);
         return reviewRepository.findAll().stream()
-                // 已下架 SKU 不出现在诊断列表（与 searchPage 的 notExists 口径一致）
+                // 已下架/禁售 SKU 不出现在诊断列表（与 searchPage 口径一致）；
+                // 商品已删（孤儿评审行）同样不出现——此前 sku==null 被放行，
+                // 列表里会出现查不到商品、点了必 404 的行。
                 .filter(r -> {
                     SkuCatalog sku = skus.get(r.getSkuId());
-                    return sku == null || !SkuOnShelf.isDelisted(sku);
+                    return sku != null && !SkuOnShelf.isDelisted(sku)
+                            && !"DISABLED".equalsIgnoreCase(sku.getStatus());
                 })
                 .map(r -> toDto(r, skus.get(r.getSkuId()), skus))
                 .toList();
@@ -237,37 +274,92 @@ public class SkuDelistReviewService {
     }
 
     private SkuDelistReviewDto doDecide(String skuId, String action, String reason, String replaceSkuId, Long operatorId) {
-        SkuDelistReview review = reviewRepository.findBySkuIdForUpdate(skuId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "该商品暂无诊断记录"));
         String act = action == null ? "" : action.trim().toUpperCase();
         if (!List.of("RECOMMEND_DELIST", "DELIST", "KEEP").contains(act)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的评审动作");
         }
+        if (operatorId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "评审动作需要登录操作人");
+        }
+        SkuDelistReview review = reviewRepository.findBySkuIdForUpdate(skuId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "该商品暂无诊断记录"));
+        SkuCatalog sku = skuCatalogRepository.findById(skuId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "商品不存在"));
+        boolean stopped = SkuOnShelf.isDelisted(sku)
+                || "DISABLED".equalsIgnoreCase(sku.getStatus());
+        // 状态机守卫：已下架评审行不能再被「保留/建议」改写——商品并不会因此重新上架，
+        // 只会留下一条与档案态矛盾的 KEPT 记录并继续影响采购建议排除口径。
+        // 要恢复销售先在商品管理重新上架，再运行诊断生成新一轮评审。
+        if ("DELISTED".equalsIgnoreCase(review.getReviewStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该商品已确认下架；如需恢复销售，请先在商品管理重新上架后重新运行诊断");
+        }
+        if (stopped && !"DELIST".equals(act)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该商品已停售，不能做保留/建议下架评审");
+        }
+        String trimmedReason = reason == null ? null : reason.trim();
+        if (trimmedReason != null && trimmedReason.length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "评审原因不能超过 500 字");
+        }
+        String trimmedReplace = replaceSkuId == null || replaceSkuId.isBlank()
+                ? null : replaceSkuId.trim();
+        if (!"DELIST".equals(act)) {
+            // 替换 SKU 只在确认下架时有意义，其余动作不留残值误导采购/运营
+            trimmedReplace = null;
+        } else if (trimmedReplace != null) {
+            final String replaceId = trimmedReplace;
+            if (replaceId.equals(skuId)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "替换 SKU 不能是商品本身");
+            }
+            SkuCatalog replaceSku = skuCatalogRepository.findById(replaceId)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST, "替换 SKU 不存在：" + replaceId));
+            if (!SkuOnShelf.isOnShelf(replaceSku)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "替换 SKU 不是在售商品：" + trimmedReplace);
+            }
+        }
         review.setActionType(act);
-        review.setReason(reason);
-        review.setReplaceSkuId(replaceSkuId);
+        review.setReason(trimmedReason == null || trimmedReason.isEmpty() ? null : trimmedReason);
+        review.setReplaceSkuId(trimmedReplace);
         review.setReviewedBy(operatorId);
         review.setReviewedAt(Instant.now());
         review.setUpdatedAt(Instant.now());
         if ("DELIST".equals(act)) {
             review.setReviewStatus("DELISTED");
-            SkuCatalog sku = skuCatalogRepository.findById(skuId)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "商品不存在"));
-            sku.setStatus("INACTIVE");
-            // 同 OpsCatalogAdminService.applySkuRequest：评审下架也只改档案，账面留着（货仍在柜里）。
-            skuCatalogRepository.save(sku);
+            // 禁售（DISABLED）强于下架：确认下架不得把禁售降级成普通下架，
+            // 否则后续批量上架会把本应禁售的商品恢复销售。
+            if (!"DISABLED".equalsIgnoreCase(sku.getStatus())) {
+                sku.setStatus("INACTIVE");
+                // 同 OpsCatalogAdminService.applySkuRequest：评审下架也只改档案，账面留着（货仍在柜里）。
+                skuCatalogRepository.save(sku);
+            }
         } else if ("KEEP".equals(act)) {
             review.setReviewStatus("KEPT");
         } else {
             review.setReviewStatus("RECOMMEND_DELIST");
         }
         reviewRepository.save(review);
+        if (review.getReason() == null || review.getReplaceSkuId() == null) {
+            // save=updateById 跳 null：本次决策没带原因/替换 SKU 时，旧值必须显式清列，
+            // 否则列表/导出还会显示上一轮决策的原因与替换建议。
+            var clear = com.baomidou.mybatisplus.core.toolkit.Wrappers.<SkuDelistReview>lambdaUpdate()
+                    .eq(SkuDelistReview::getId, review.getId());
+            if (review.getReason() == null) {
+                clear.set(SkuDelistReview::getReason, null);
+            }
+            if (review.getReplaceSkuId() == null) {
+                clear.set(SkuDelistReview::getReplaceSkuId, null);
+            }
+            reviewRepository.update(null, clear);
+        }
 
         Map<String, SkuCatalog> skus = skuCatalogRepository.findAllByOrderBySkuIdAsc().stream()
                 .collect(LinkedHashMap::new, (m, s) -> m.put(s.getSkuId(), s), LinkedHashMap::putAll);
         auditService.appendLog(operatorId, "SKU_DELIST_DECIDE", "SKU", skuId,
                 "action=" + act + ",status=" + review.getReviewStatus()
-                        + ",replaceSkuId=" + replaceSkuId + ",reason=" + reason);
+                        + ",replaceSkuId=" + trimmedReplace + ",reason=" + trimmedReason);
         return toDto(review, skus.get(skuId), skus);
     }
 

@@ -974,6 +974,7 @@ export interface RechargeOrderDto {
   amountCents: number;
   channel: string;
   status: 'PENDING' | 'PAID' | 'CANCELLED' | 'REFUNDED';
+  refundedCents?: number;
   createdAt?: string;
   paidAt?: string;
 }
@@ -1041,7 +1042,8 @@ export interface OpsWorkbench {
   lowStockItems?: number;
   pendingReplenishments?: number;
   staleSessions?: number;
-  reconciliationMismatches?: number;
+  /** null = 设备域受限未统计（对账无设备归属），勿当 0 */
+  reconciliationMismatches?: number | null;
   splitExceptions?: number;
   inTransitOverdue?: number;
   devicesOnSale?: number;
@@ -1057,6 +1059,10 @@ export interface OpsWorkbench {
     ticketId?: string;
     skuId?: string;
     taskId?: number | string;
+    orderId?: number | string;
+    reconDate?: string;
+    channel?: string;
+    outboundId?: number | string;
     createdAt?: string;
     dueAt?: string;
   }>;
@@ -1165,6 +1171,12 @@ export interface UserFeedbackDto {
   reply?: string;
   handledAt?: string;
   createdAt?: string;
+  category?: string;
+  slaDueAt?: string;
+  overdue?: boolean;
+  messages?: import('./generated/openapi').components['schemas']['FeedbackMessageDto'][];
+  satisfactionRating?: number;
+  satisfactionComment?: string;
 }
 
 /** @deprecated 使用 OpenApiAnnouncement（springdoc Announcement） */

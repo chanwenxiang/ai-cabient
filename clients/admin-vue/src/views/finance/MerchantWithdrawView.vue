@@ -233,6 +233,15 @@
       </el-tab-pane>
 
       <el-tab-pane label="提现审核" name="withdraws">
+        <InlineNotice
+          v-if="focusWithdrawId"
+          type="info"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+          data-testid="merchant-withdraw-focus"
+          :title="`定位提现单 ${focusWithdrawId}：已切到提现审核（单号列核对；不在当前页时请翻页/按状态筛选，后端暂无按单号过滤）`"
+        />
         <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="wdCrud.search()">
           <el-form-item label="状态" class="filter-item-sm">
             <el-select v-model="wdStatus" clearable placeholder="全部" @change="wdCrud.search()">
@@ -681,7 +690,8 @@
 
 <script setup lang="ts">
 import InlineNotice from '@/components/InlineNotice.vue';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onActivated, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import ResizableDrawer from '@/components/ResizableDrawer.vue';
 import {
   CircleCheck,
@@ -778,7 +788,18 @@ interface Withdraw {
 }
 
 const auth = useAuthStore();
-const tab = ref('wallets');
+const route = useRoute();
+const router = useRouter();
+// 审批待办深链 ?tab=withdraws&requestId=：此前不读 query，落商户钱包 tab 找不到提现单。
+const WITHDRAW_TABS = ['wallets', 'adjust', 'withdraws', 'fee'] as const;
+function tabFromRoute(): string {
+  const q = typeof route.query.tab === 'string' ? route.query.tab : '';
+  return (WITHDRAW_TABS as readonly string[]).includes(q) ? q : 'wallets';
+}
+const tab = ref(tabFromRoute());
+const focusWithdrawId = ref(
+  typeof route.query.requestId === 'string' ? route.query.requestId.trim() : ''
+);
 type PayoutMode = PayoutModeInfo;
 const PAYOUT_CHANNEL_LABELS: Record<string, string> = {
   WECHAT: '微信零钱',
@@ -1086,8 +1107,30 @@ async function reviewAdjust(row: AdjustTaskRow, approve: boolean) {
 }
 
 function onTab() {
+  const query: Record<string, string> = {};
+  if (tab.value !== 'wallets') query.tab = tab.value;
+  if (focusWithdrawId.value) query.requestId = focusWithdrawId.value;
+  void router.replace({ query });
   reload();
 }
+
+function applyRouteTab() {
+  const next = tabFromRoute();
+  const nextFocus = typeof route.query.requestId === 'string' ? route.query.requestId.trim() : '';
+  const changed = next !== tab.value || nextFocus !== focusWithdrawId.value;
+  tab.value = next;
+  focusWithdrawId.value = nextFocus;
+  return changed;
+}
+watch(
+  () => [route.query.tab, route.query.requestId] as const,
+  () => {
+    if (applyRouteTab()) reload();
+  }
+);
+onActivated(() => {
+  if (applyRouteTab()) reload();
+});
 
 function reload() {
   void loadPayoutMode();
@@ -1353,6 +1396,10 @@ async function showLedgers(row: WalletRow) {
 function openWithdraw(row: WalletRow) {
   withdrawTarget.value = row;
   withdrawForm.value = { amount: 0 };
+  // 每次打开清幂等键：键只绑金额不绑商户，上次提交超时（结果未知）后换商户同金额
+  // 再提会复用旧键，撞后端全局 requestNo 回放/409（误报已受理或无故失败）。
+  withdrawRequestNo = '';
+  withdrawRequestNoAmount = 0;
   withdrawVisible.value = true;
 }
 
@@ -1432,12 +1479,19 @@ async function review(row: Withdraw, approve: boolean) {
   }
   wdRowBusyId.value = row.requestId;
   try {
-    await api.request(
+    const result = await api.request<{ status?: string; payoutMessage?: string | null }>(
       AdminEndpoints.merchantWithdrawReview(row.requestId),
       'POST',
       buildMerchantWithdrawReviewBody(approve)
     );
-    ElMessage.success(approve ? '已通过' : '已驳回');
+    // 通过≠已打款：备付拦截停在 APPROVED、渠道失败落 FAILED，此前一律报「已通过」误导运营。
+    if (approve && result?.status === 'FAILED') {
+      ElMessage.warning(`已通过但打款失败：${result.payoutMessage || '请查看提现单详情'}`);
+    } else if (approve && result?.status === 'APPROVED') {
+      ElMessage.warning(`已通过，暂未打款：${result.payoutMessage || '等待备付/重试'}`);
+    } else {
+      ElMessage.success(approve ? '已通过' : '已驳回');
+    }
     await wdCrud.load();
   } catch (e: unknown) {
     ElMessage.error(errorMessage(e, '审核失败'));
@@ -1513,8 +1567,18 @@ async function payout(row: Withdraw) {
       }
     );
     wdRowBusyId.value = row.requestId;
-    await api.request(AdminEndpoints.merchantWithdrawPayout(row.requestId), 'POST', {});
-    ElMessage.success('已重试打款');
+    const result = await api.request<{ status?: string; payoutMessage?: string | null }>(
+      AdminEndpoints.merchantWithdrawPayout(row.requestId),
+      'POST',
+      {}
+    );
+    if (result?.status === 'FAILED') {
+      ElMessage.warning(`打款仍失败：${result.payoutMessage || '请查看提现单详情'}`);
+    } else if (result?.status === 'APPROVED') {
+      ElMessage.warning(`暂未打款：${result.payoutMessage || '等待备付/重试'}`);
+    } else {
+      ElMessage.success('已重试打款');
+    }
     await wdCrud.load();
   } catch (e: unknown) {
     if (!isUserDismiss(e)) {

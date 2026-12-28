@@ -697,6 +697,15 @@ CASES = [
             ),
         ),
     ),
+    Case(
+        "内部键豁免收窄：rule_groups_json 改名后未在 V562 seed 必须红",
+        True,
+        "未在 V562 系统配置默认值迁移里 seed",
+        replace_tokens(
+            CONFIG_SERVICE,
+            [(b'"ops.alert.rule_groups_json"', b'"ops.alert.rule_groups_json_probe"')],
+        ),
+    ),
     Case("全部还原后回绿", False, "", lambda: None),
 ]
 
@@ -715,6 +724,7 @@ TARGETS = [
     GF_CONTACT_POINTS,
     GF_POLICIES,
     PROM_ALERT_RULES,
+    CONFIG_SERVICE,
 ]
 
 

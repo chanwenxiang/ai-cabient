@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
@@ -48,6 +49,17 @@ public class ClientErrorReportService {
     private static final Pattern URL_QUERY =
             Pattern.compile("(https?://[^\\s\"']+?)\\?[^\\s\"']*");
 
+    private static final Pattern COOKIE_KV = Pattern.compile(
+            "\\b(cookie|set-cookie|openid|unionid|session[_-]?id)\\b\\s*[:=]\\s*[^\\s,;\"']+",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern BASIC_AUTH = Pattern.compile(
+            "\\bBasic\\s+[A-Za-z0-9+/=]{8,}", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ID_CARD = Pattern.compile("\\b[1-9]\\d{16}[0-9Xx]\\b");
+    private static final Pattern BANK_CARD = Pattern.compile("\\b\\d{16,19}\\b");
+    private static final Pattern VERIFY_CODE = Pattern.compile(
+            "(验证码|校验码|otp|verify[_-]?code)\\s*[:：]?\\s*\\d{4,8}",
+            Pattern.CASE_INSENSITIVE);
+
     private final ClientErrorReportMapper mapper;
 
     public ClientErrorReportService(ClientErrorReportMapper mapper) {
@@ -59,6 +71,7 @@ public class ClientErrorReportService {
      * 结构不合法（schemaVersion/app/events）抛 400；单条事件不合法只跳过该条，
      * 不让一条脏数据毒化整批（前端有限重试后丢弃，整批拒绝等于全丢）。
      */
+    @Transactional
     public int ingest(JsonNode payload, Instant receivedAt) {
         if (payload == null || !payload.isObject()
                 || payload.path("schemaVersion").asInt(-1) != 1) {
@@ -115,8 +128,10 @@ public class ClientErrorReportService {
             count = MAX_COUNT_PER_EVENT;
         }
         Instant occurredAt = parseInstant(text(event, "occurredAt", 40));
-        // 客户端时钟不可信：未来时间钳到接收时刻，过期样本仍按接收时刻计 last_seen
+        // 客户端时钟不可信：未来时间钳到接收时刻；早于保留窗的旧样本也钳到接收时刻，
+        // 否则刚落库就被 90 天清理删掉、或旧事件重放把 first_seen 拉回远古。
         Instant seenAt = occurredAt != null && occurredAt.isBefore(receivedAt)
+                && occurredAt.isAfter(receivedAt.minus(RETENTION))
                 ? occurredAt : receivedAt;
         ClientErrorReport row = new ClientErrorReport();
         row.setApp(app);
@@ -169,6 +184,11 @@ public class ClientErrorReportService {
         s = PHONE.matcher(s).replaceAll("[redacted-phone]");
         s = EMAIL.matcher(s).replaceAll("[redacted-email]");
         s = URL_QUERY.matcher(s).replaceAll("$1?[redacted]");
+        s = COOKIE_KV.matcher(s).replaceAll("$1=[redacted]");
+        s = BASIC_AUTH.matcher(s).replaceAll("Basic [redacted]");
+        s = ID_CARD.matcher(s).replaceAll("[redacted-id]");
+        s = BANK_CARD.matcher(s).replaceAll("[redacted-card]");
+        s = VERIFY_CODE.matcher(s).replaceAll("$1 [redacted]");
         return s.length() > maxLen ? s.substring(0, maxLen) : s;
     }
 

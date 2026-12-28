@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   isInternalRoleKey,
+  isTeamInviteReconciledSuccess,
   maskTeamPhone,
   merchantRoleLabelFromPerms,
   teamMemberTitle,
@@ -32,6 +33,7 @@ describe('team-display', () => {
 
   it('手机号脱敏：11 位留首3尾4，其它长号留首尾，短号整段打码', () => {
     expect(maskTeamPhone('13800138001')).toBe('138****8001');
+    expect(maskTeamPhone('138****8001')).toBe('138****8001');
     expect(maskTeamPhone('075512345678')).toBe('07****78');
     expect(maskTeamPhone('12345')).toBe('***');
     expect(maskTeamPhone('')).toBe('');
@@ -49,5 +51,73 @@ describe('team-display', () => {
     expect(merchantRoleLabelFromPerms(has('merchant:pricing:view'), true)).toBe('店长');
     expect(merchantRoleLabelFromPerms(has('merchant:replenishment:view'), true)).toBe('补货员');
     expect(merchantRoleLabelFromPerms(has(), false)).toBe('');
+  });
+
+  it('客服角色有中文名，不回落成员', () => {
+    expect(teamRoleLabel('merchant_service')).toBe('客服');
+  });
+
+  it('邀请对账：明确驳回不误报，未知结果按脱敏号计数增加才算已建', () => {
+    // 后端列表对他人只下发脱敏号；显示名空白时后端默认「商户成员」
+    const created = {
+      phoneNumber: '138****8001',
+      displayName: '商户成员',
+      roleKey: 'merchant_staff',
+      status: 'ACTIVE'
+    };
+    const base = {
+      phoneNumber: '13800138001',
+      roleKey: 'merchant_staff',
+      before: [] as (typeof created)[],
+      after: [created]
+    };
+    // 409 已注册等明确驳回：成员已在列表也绝不算本次邀请成功（临时密码未设置）
+    expect(isTeamInviteReconciledSuccess({ ...base, outcomeUnknown: false })).toBe(false);
+    // 超时/5xx 结果未知且新成员出现：真建号，临时密码已生效
+    expect(isTeamInviteReconciledSuccess({ ...base, outcomeUnknown: true })).toBe(true);
+    // 邀请前已有同判据成员、邀请后没增加：存量成员不冒充本次建号
+    expect(
+      isTeamInviteReconciledSuccess({ ...base, outcomeUnknown: true, before: [created] })
+    ).toBe(false);
+    // 同脱敏号存量成员在场、本次真建号后计数 1→2：仍能识别
+    expect(
+      isTeamInviteReconciledSuccess({
+        ...base,
+        outcomeUnknown: true,
+        before: [created],
+        after: [created, created]
+      })
+    ).toBe(true);
+    // 角色/显示名/状态任一不符：不是本次邀请建的号
+    expect(
+      isTeamInviteReconciledSuccess({
+        ...base,
+        outcomeUnknown: true,
+        after: [{ ...created, roleKey: 'merchant_finance' }]
+      })
+    ).toBe(false);
+    expect(
+      isTeamInviteReconciledSuccess({
+        ...base,
+        outcomeUnknown: true,
+        displayName: '小王',
+        after: [created]
+      })
+    ).toBe(false);
+    expect(
+      isTeamInviteReconciledSuccess({
+        ...base,
+        outcomeUnknown: true,
+        after: [{ ...created, status: 'INACTIVE' }]
+      })
+    ).toBe(false);
+    // 本人明文号在列表里（self 不脱敏）也能归一比对
+    expect(
+      isTeamInviteReconciledSuccess({
+        ...base,
+        outcomeUnknown: true,
+        after: [{ ...created, phoneNumber: '13800138001' }]
+      })
+    ).toBe(true);
   });
 });

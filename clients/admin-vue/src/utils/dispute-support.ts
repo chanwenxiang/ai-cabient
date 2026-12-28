@@ -71,6 +71,7 @@ function durationLabel(ms: number): string {
 export function slaState(
   row:
     | {
+        status?: unknown;
         overdue?: unknown;
         slaOverdue?: unknown;
         slaDueAt?: unknown;
@@ -80,6 +81,12 @@ export function slaState(
     | undefined,
   now: number = Date.now()
 ): SlaState {
+  // 已结案/已关闭不再计 SLA：后端 slaOverdue 只对 OPEN 为真，但 slaDueAt 仍在过去，
+  // 前端按 dueAt 直算会把历史单全标「已超时」（假状态）。
+  const status = asText(row?.status).toUpperCase();
+  if (status === 'RESOLVED' || status === 'CLOSED') {
+    return { overdue: false, label: '', urgent: false, dueAt: asText(row?.slaDueAt) };
+  }
   const dueAt = asText(row?.slaDueAt);
   const dueMs = dueAt ? Date.parse(dueAt) : Number.NaN;
   const flaggedOverdue = row?.overdue === true || row?.slaOverdue === true;
@@ -235,6 +242,7 @@ const MESSAGE_ROLE_LABELS: Record<string, string> = {
   USER: '消费者',
   CUSTOMER: '消费者',
   ADMIN: '平台客服',
+  PLATFORM: '平台客服',
   OPERATOR: '平台客服',
   SYSTEM: '系统'
 };
@@ -307,32 +315,58 @@ function normalizeImages(raw: unknown, defaultKind: string): EvidenceImage[] {
     .filter((i) => i.url);
 }
 
-/** GET .../evidence 归一：字段缺失/形态漂移一律退空集，不抛错拖垮详情。 */
+const TIMELINE_EVENT_LABELS: Record<string, string> = {
+  SESSION_CREATED: '会话创建',
+  DOOR_OPENED: '开门',
+  DOOR_CLOSED: '关门',
+  ORDER_CREATED: '订单创建',
+  DISPUTE_CREATED: '争议创建',
+  DISPUTE_RESOLVED: '争议结案',
+  DISPUTE_CLOSED: '争议关闭',
+  DISPUTE_REOPENED: '争议重开'
+};
+
+/** GET .../evidence 归一：字段缺失/形态漂移一律退空集，不抛错拖垮详情。
+ * 后端 EvidenceView 真实字段：evidenceImages / videoPreviewUrls[] /
+ * timeline[{event,at}] / paymentOperations[{operationType,amountCents,channel,status,createdAt}]。
+ * 此前只认 videoUrl/payments ⇒ 证据录像与支付流水恒空（假空态）。 */
 export function normalizeEvidence(raw: unknown): DisputeEvidence {
   const rec = asRecord(asRecord(raw).data ?? raw);
+  const videoUrls = asArray(rec.videoPreviewUrls).map(asText).filter(Boolean);
   return {
     images: normalizeImages(rec.images ?? rec.evidenceImages ?? rec.photos, 'EVIDENCE'),
     recognitionImages: normalizeImages(
       rec.recognitionImages ?? rec.recognition ?? rec.aiImages,
       'RECOGNITION'
     ),
-    videoUrl: asText(rec.videoUrl) || asText(rec.videoUri) || asText(rec.videoPreviewUrl),
+    videoUrl:
+      asText(rec.videoUrl) ||
+      asText(rec.videoUri) ||
+      asText(rec.videoPreviewUrl) ||
+      videoUrls[0] ||
+      '',
     timeline: asArray(rec.timeline ?? rec.events)
       .map((item) => {
         const r = asRecord(item);
+        const event = asText(r.event).toUpperCase();
         return {
           at: asText(r.at) || asText(r.time) || asText(r.createdAt),
-          label: asText(r.label) || asText(r.title) || asText(r.event) || asText(r.description)
+          label:
+            asText(r.label) ||
+            asText(r.title) ||
+            TIMELINE_EVENT_LABELS[event] ||
+            asText(r.description) ||
+            (event ? '事件' : '')
         };
       })
       .filter((t) => t.label || t.at),
-    payments: asArray(rec.payments ?? rec.paymentFlows ?? rec.flows)
+    payments: asArray(rec.payments ?? rec.paymentOperations ?? rec.paymentFlows ?? rec.flows)
       .map((item) => {
         const r = asRecord(item);
         const cents = Number(r.amountCents ?? r.cents);
         return {
           at: asText(r.at) || asText(r.time) || asText(r.createdAt),
-          type: asText(r.type) || asText(r.channel) || asText(r.kind),
+          type: asText(r.type) || asText(r.operationType) || asText(r.channel) || asText(r.kind),
           amountCents: Number.isFinite(cents) ? Math.trunc(cents) : null,
           status: asText(r.status)
         };
@@ -367,7 +401,12 @@ function normalizeRelatedItems(raw: unknown): RelatedItem[] {
     const r = asRecord(item);
     const cents = Number(r.amountCents ?? r.billedAmountCents ?? r.claimedAmountCents);
     return {
-      id: asText(r.ticketId) || asText(r.id) || asText(r.disputeId) || asText(r.orderId),
+      id:
+        asText(r.ticketId) ||
+        asText(r.ticket_id) ||
+        asText(r.id) ||
+        asText(r.disputeId) ||
+        asText(r.orderId),
       title:
         asText(r.title) ||
         asText(r.reason) ||
@@ -375,31 +414,41 @@ function normalizeRelatedItems(raw: unknown): RelatedItem[] {
         asText(r.category) ||
         '历史工单',
       status: asText(r.status),
-      createdAt: asText(r.createdAt) || asText(r.at),
+      createdAt: asText(r.createdAt) || asText(r.created_at) || asText(r.at),
       amountCents: Number.isFinite(cents) ? Math.trunc(cents) : null
     };
   });
 }
 
-/** GET .../related 归一：counts 缺失时以列表长度兜底。 */
+/** GET .../related 归一：counts 缺失时以列表长度兜底。
+ * 后端 RelatedView 真实字段：disputesByUser/Device/Sku + same*DisputeCount30d，
+ * 行内 snake_case（ticket_id/created_at）。此前只认 sameUser/counts ⇒ 历史聚合恒 0（假状态）。 */
 export function normalizeRelated(raw: unknown): DisputeRelated {
   const rec = asRecord(asRecord(raw).data ?? raw);
-  const sameUser = normalizeRelatedItems(rec.sameUser);
-  const sameDevice = normalizeRelatedItems(rec.sameDevice ?? rec.sameCabinet);
-  const sameSku = normalizeRelatedItems(rec.sameSku);
+  const sameUser = normalizeRelatedItems(rec.sameUser ?? rec.disputesByUser);
+  const sameDevice = normalizeRelatedItems(
+    rec.sameDevice ?? rec.sameCabinet ?? rec.disputesByDevice
+  );
+  const sameSku = normalizeRelatedItems(rec.sameSku ?? rec.disputesBySku);
   const counts = asRecord(rec.counts);
   const countOf = (v: unknown, fallback: number) => {
     const n = Number(v);
-    return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : fallback;
+    return v != null && Number.isFinite(n) && n >= 0 ? Math.trunc(n) : fallback;
   };
   return {
     sameUser,
     sameDevice,
     sameSku,
     counts: {
-      sameUser: countOf(counts.sameUser ?? counts.user, sameUser.length),
-      sameDevice: countOf(counts.sameDevice ?? counts.device ?? counts.cabinet, sameDevice.length),
-      sameSku: countOf(counts.sameSku ?? counts.sku, sameSku.length)
+      sameUser: countOf(
+        counts.sameUser ?? counts.user ?? rec.sameUserDisputeCount30d,
+        sameUser.length
+      ),
+      sameDevice: countOf(
+        counts.sameDevice ?? counts.device ?? counts.cabinet ?? rec.sameDeviceDisputeCount30d,
+        sameDevice.length
+      ),
+      sameSku: countOf(counts.sameSku ?? counts.sku ?? rec.sameSkuDisputeCount30d, sameSku.length)
     },
     badCabinetSuspect: rec.badCabinetSuspect === true || rec.badCabinet === true
   };
@@ -438,13 +487,26 @@ export const DISPUTE_REPLY_TEMPLATES: ReadonlyArray<{ label: string; content: st
   }
 ];
 
+/** 回复消费者字数上限：与后端 CustomerServiceOpsService.replyToConsumer 同源（1024）。 */
+export const DISPUTE_REPLY_MAX_LENGTH = 1024;
+
+/**
+ * 回复消费者请求体：后端 AdminCustomerServiceController.ReplyRequest 字段是 `body`。
+ * 此前前端发 `{ content }`，后端 body 恒 null ⇒ 话术预填后点发送必报「回复内容不能为空」。
+ * 统一经此构建，禁止在视图里手拼字段名。
+ */
+export function buildDisputeReplyPayload(text: string): { body: string } {
+  return { body: text.trim() };
+}
+
 /** 驳回/拒绝裁决（维持原账单）理由必填校验：前端先拦空，不发请求。 */
 export function validateRejectReason(
   resolutionType: string,
   reason: string
 ): { ok: boolean; message: string } {
-  if (resolutionType === 'KEEP' && !reason.trim()) {
-    return { ok: false, message: '驳回/拒绝裁决必须填写理由，请填写裁决理由后再提交' };
+  // 与后端 CustomerServicePolicy.isValidRejectReason 同口径：至少 4 字（此前前端只拦空，1-3 字必被后端 400）
+  if (resolutionType === 'KEEP' && reason.trim().length < 4) {
+    return { ok: false, message: '驳回/拒绝裁决必须填写具体理由（至少 4 字），请填写后再提交' };
   }
   return { ok: true, message: '' };
 }

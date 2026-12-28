@@ -35,6 +35,9 @@ public class AlipayPlatformBillProvider implements PlatformBillProvider {
 
     @Override
     public List<PlatformBillLine> fetchDailyBill(LocalDate date) {
+        if (date == null) {
+            throw new IllegalArgumentException("alipay bill date is required");
+        }
         if (!alipayProperties.isConfigured()) {
             throw new IllegalStateException(
                     "Alipay platform bill unavailable: configure ALIPAY_* or set RECON_MOCK_ENABLED=true. "

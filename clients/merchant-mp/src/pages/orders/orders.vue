@@ -315,7 +315,10 @@ const deviceIndex = computed(() => {
 });
 const deviceLabel = computed(() => {
   const hit = deviceOptions.value.find((d) => d.value === filterDeviceId.value);
-  return hit ? hit.label : '全部柜机';
+  if (hit) return hit.label;
+  // 柜机下拉加载失败时保留原筛选（见 loadDevices catch），标签不得回落「全部柜机」
+  // 冒充未筛选——列表仍按旧柜过滤，须把筛选柜机号明示出来。
+  return filterDeviceId.value ? `柜机 ${filterDeviceId.value}` : '全部柜机';
 });
 const exportScopeText = computed(() =>
   ordersExportScopeText({
@@ -451,10 +454,22 @@ function lineSummaryText(item: OpenApiOrderReadModelMerchant) {
 // CB-050：柜机详情「货柜订单」入口带 deviceId 预置筛选
 onLoad((opts) => {
   const id = opts?.deviceId ? String(opts.deviceId) : '';
-  if (id) filterDeviceId.value = decodeURIComponent(id);
   // 2026-12-14：工作台「退款单」深链带 status（口径与后端 refundOrders=REFUNDED 一致）
   const st = opts?.status ? String(opts.status) : '';
-  if (st && statusOptions.some((s) => s.value === st)) status.value = st;
+  const validStatus = st && statusOptions.some((s) => s.value === st) ? st : '';
+  if (!id && !validStatus) return;
+  // 深链定位优先于筛选记忆：旧关键词/时间/零额/状态会把目标柜机或退款单藏空
+  keyword.value = '';
+  timeRange.value = 'all';
+  showZeroOrders.value = false;
+  status.value = validStatus;
+  // uni 已解码 query：二次 decode 对含 % 的柜机号会抛 URIError 令 onLoad 中断，失败回落原值
+  try {
+    filterDeviceId.value = id ? decodeURIComponent(id) : '';
+  } catch {
+    filterDeviceId.value = id;
+  }
+  persistOrdersFilter();
 });
 
 onShow(() => {
@@ -550,10 +565,14 @@ async function load() {
     await fetchOrdersPage(seq);
   } catch (e) {
     if (seq !== loadSeq) return;
-    list.value = [];
-    listTotal.value = 0;
-    hasMore.value = false;
-    error.value = e instanceof Error ? e.message : '加载失败';
+    if (list.value.length) {
+      // 刷新失败保留已有列表并明示是旧数据，不得清空成「暂无订单」假状态
+      showLongError(e, '刷新失败，当前显示的是上次数据');
+    } else {
+      listTotal.value = 0;
+      hasMore.value = false;
+      error.value = e instanceof Error ? e.message : '加载失败';
+    }
   } finally {
     if (seq === loadSeq) {
       loading.value = false;

@@ -36,6 +36,7 @@ import static org.mockito.Mockito.when;
 class LineRouteMemberCommissionGuardTest {
 
     @Mock private LineRouteMemberMapper memberMapper;
+    @Mock private com.aicabinet.trade.mapper.LineRouteMapper routeMapper;
     @Mock private LineManagerMapper lineManagerMapper;
     @Mock private UserInfoMapper userInfoMapper;
     @Mock private AdminAuditService auditService;
@@ -44,9 +45,12 @@ class LineRouteMemberCommissionGuardTest {
 
     @BeforeEach
     void setUp() {
-        service = new LineRouteAdminService(null, memberMapper, null, null, null, null,
+        service = new LineRouteAdminService(routeMapper, memberMapper, null, null, null, null,
                 lineManagerMapper, userInfoMapper, auditService);
         when(userInfoMapper.selectById(7L)).thenReturn(mock(UserInfo.class));
+        com.aicabinet.trade.domain.LineRoute route = new com.aicabinet.trade.domain.LineRoute();
+        route.setStatus("ACTIVE");
+        when(routeMapper.selectById(2L)).thenReturn(route);
     }
 
     private LineRouteMember member(int bps, long perUnit, String role, String basis) {
@@ -95,10 +99,10 @@ class LineRouteMemberCommissionGuardTest {
     @Test
     void upsertMember_valid_leavesAuditTrailWithParams() {
         when(memberMapper.selectOne(any())).thenReturn(null);
-        LineRouteMember created = service.upsertMember(9001L, 2L, member(200, 30L, "manager", "gmv"));
+        LineRouteMember created = service.upsertMember(9001L, 2L, member(200, 30L, "staff", "gmv"));
 
-        // 小写入参归一成大写词表值（原来大小写敏感，"active" 类垃圾就这么进过库）
-        assertEquals("MANAGER", created.getRole());
+        // 小写入参归一成大写词表值（原来大小写敏感，"active" 类垃圾就这么进过库）；MANAGER 角色刻意清零提成参数
+        assertEquals("STAFF", created.getRole());
         assertEquals("GMV", created.getCommissionBasis());
         ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
         verify(auditService).appendLog(eq(9001L), eq("LINE_ROUTE_MEMBER_CREATE"),

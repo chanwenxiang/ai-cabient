@@ -26,11 +26,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -208,5 +210,98 @@ class CompetitiveGapSalesReportTest {
         org.junit.jupiter.api.Assertions.assertTrue(statusCaptor.getValue().contains("REFUNDED"));
         org.junit.jupiter.api.Assertions.assertFalse(statusCaptor.getValue().contains("PENDING"));
         org.junit.jupiter.api.Assertions.assertFalse(statusCaptor.getValue().contains("CANCELLED"));
+    }
+
+    /** 日期窗校验：非法日期/倒置/超366天是 400 而非 500/静默空表/全量内存聚合。 */
+    @Test
+    void salesReport_invalidRangeRejected() {
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.salesReport(1L, "PRODUCT", "2026-13-01", "2026-12-01"));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.salesReport(1L, "PRODUCT", "2026-12-02", "2026-12-01"));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.salesReport(1L, "PRODUCT", "2025-01-01", "2026-12-31"));
+    }
+
+    /** 退款>营收时净额/毛利不钳 0：行、合计、CSV 三处勾稽（毛利=净营收−成本）。 */
+    @Test
+    void salesReport_refundExceedsRevenue_netAndMarginNegative() {
+        when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
+        when(lineMapper.skuBreakdownBetween(any(), any(), any(), any())).thenReturn(
+                java.util.Collections.singletonList(
+                        skuRow("SKU-A", "可乐", 1, 100, 60, 1, 250, 1)));
+
+        SalesReportRowDto row = service.salesReport(1L, "PRODUCT", "2026-09-01", "2026-09-07").get(0);
+        assertEquals(-150, row.netRevenueCents());
+        assertEquals(-210, row.marginCents());
+
+        var summary = com.aicabinet.common.dto.SalesReportSummaryDto.from(List.of(row));
+        assertEquals(-150, summary.netRevenueCents());
+        assertEquals(summary.netRevenueCents() - summary.cogsCents(), summary.marginCents());
+    }
+
+    /** 导出 CSV：带 BOM（中文 Excel 不乱码），合计订单数用去重值而非行求和。 */
+    @Test
+    void salesReportCsv_bomAndDistinctOrderTotals() {
+        SalesReportRowDto a = new SalesReportRowDto("SKU-A", "可乐", 3, 3, 900, 600, 300, 0, 2);
+        SalesReportRowDto b = new SalesReportRowDto("SKU-B", "薯片", 3, 3, 600, 400, 200, 0, 2);
+        String csv = service.salesReportCsv(List.of(a, b), 4L, 3L);
+        assertTrue(csv.startsWith("\uFEFF编号,名称,订单数"));
+        // 合计行订单数=去重 4（行求和会是 6），退款订单数=去重 3（行求和会是 4）
+        assertTrue(csv.contains("合计,,4,6,"));
+        assertTrue(csv.contains(",3,"));
+    }
+
+    /** 商户维只查有销售柜机的归属，不再全表 LIMIT 2000 静默截断落入「(未绑定)」。 */
+    @Test
+    void salesReport_merchantDim_onlyLooksUpSoldDevices() {
+        when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
+        when(lineMapper.deviceBreakdownBetween(any(), any(), any(), any(), any()))
+                .thenReturn(List.<Object[]>of(new Object[]{"CAB-9", 2L, 1000L, 600L, 2L, 0L, 0L}));
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("CAB-9");
+        device.setMerchantId("M-9");
+        when(deviceInfoMapper.findByDeviceIdIn(anySet())).thenReturn(List.of(device));
+        when(merchantMapper.findAllById(anySet())).thenReturn(List.of());
+
+        List<SalesReportRowDto> rows =
+                service.salesReport(1L, "MERCHANT", "2026-09-01", "2026-09-07");
+
+        assertEquals(1, rows.size());
+        assertEquals("M-9", rows.get(0).dimKey());
+        verify(deviceInfoMapper).findByDeviceIdIn(java.util.Set.of("CAB-9"));
+        verify(deviceInfoMapper, never()).selectList(any());
+    }
+
+    /** 导出行与页面同排序：sortBy=marginCents asc 时低毛利在前（原导出丢排序参数）。 */
+    @Test
+    void salesReportExportRows_honorsSort() {
+        when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
+        when(lineMapper.skuBreakdownBetween(any(), any(), any(), any())).thenReturn(List.of(
+                skuRow("SKU-A", "可乐", 1, 900, 100, 1, 0, 0),
+                skuRow("SKU-B", "薯片", 1, 500, 400, 1, 0, 0)));
+
+        List<SalesReportRowDto> rows = service.salesReportExportRows(
+                1L, "PRODUCT", "2026-09-01", "2026-09-07", null, "marginCents", "asc");
+
+        assertEquals("SKU-B", rows.get(0).dimKey());
+        assertEquals("SKU-A", rows.get(1).dimKey());
+    }
+
+    /** 分页合计订单数走去重查询：两行各 3 单（多商品单重复）合计应为去重 4 单。 */
+    @Test
+    void salesReportPage_summaryOrderCountDistinct() {
+        when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
+        when(lineMapper.skuBreakdownBetween(any(), any(), any(), any())).thenReturn(List.of(
+                skuRow("SKU-A", "可乐", 3, 900, 600, 3, 0, 2),
+                skuRow("SKU-B", "薯片", 3, 600, 400, 3, 0, 2)));
+        when(lineMapper.salesReportOrderCounts(any(), any(), any(), any()))
+                .thenReturn(new long[]{4L, 3L});
+
+        var page = service.salesReportPage(1L, "PRODUCT", "2026-09-01", "2026-09-07", null, 0, 20);
+
+        assertEquals(4, page.summary().orderCount());
+        assertEquals(3, page.summary().refundOrderCount());
+        assertEquals(1500, page.summary().revenueCents());
     }
 }

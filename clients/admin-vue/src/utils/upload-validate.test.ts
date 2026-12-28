@@ -47,6 +47,12 @@ describe('validateAdAssetFile', () => {
     expect(validateAdAssetFile(fakeFile('a.png', 'video/mp4', 1024), 'VIDEO').ok).toBe(false);
   });
 
+  it('rejects same-family rename (png bytes named .jpg)', () => {
+    expect(validateAdAssetFile(fakeFile('a.jpg', 'image/png', 1024), 'IMAGE').ok).toBe(false);
+    expect(validateImageFile(fakeFile('a.mp4', 'image/png', 1024)).ok).toBe(false);
+    expect(validateImageFile(fakeFile('a.jpeg', 'image/jpg', 1024))).toEqual({ ok: true });
+  });
+
   it('rejects over 50MB', () => {
     const r = validateAdAssetFile(fakeFile('a.mp4', 'video/mp4', AD_ASSET_MAX_BYTES + 1), 'VIDEO');
     expect(r.ok).toBe(false);

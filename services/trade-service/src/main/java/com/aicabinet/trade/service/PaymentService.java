@@ -147,7 +147,7 @@ public class PaymentService {
      */
     public RechargePrepayResponse createRechargePrepay(Long userId, String requestedChannel,
                                                        int amountCents, String requestedIdempotencyKey) {
-        // 旧签名（无 payScene）默认按 H5/浏览器口径：支付宝走 wap。
+        // 旧签名（无 payScene）：微信可用；支付宝无小程序场景会被前置校验拒绝（网页已下线）。
         return createRechargePrepay(userId, requestedChannel, amountCents, requestedIdempotencyKey, null);
     }
 
@@ -159,7 +159,21 @@ public class PaymentService {
     public RechargePrepayResponse createRechargePrepay(Long userId, String requestedChannel,
                                                        int amountCents, String requestedIdempotencyKey,
                                                        String payScene) {
+        if (userId == null || amountCents <= 0
+                || requestedIdempotencyKey == null || requestedIdempotencyKey.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_REQUEST);
+        }
         String channel = PayChannels.normalize(requestedChannel);
+        // 渠道/场景校验必须在落 PENDING 单之前：旧实现先 insert 再在 switch/
+        // createAlipayPrepay 抛错，非法渠道与支付宝非小程序场景都会留一张
+        // 占着幂等键的孤儿 PENDING 单，同 key 修正重试还撞渠道不一致冲突。
+        if (!PayChannels.WECHAT.equals(channel) && !PayChannels.ALIPAY.equals(channel)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.UNSUPPORTED_CHANNEL);
+        }
+        if (PayChannels.ALIPAY.equals(channel) && !isMiniAppPayScene(payScene)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "支付宝网页充值已下线，请在支付宝小程序内充值");
+        }
         String idempotencyKey = requestedIdempotencyKey.trim();
         if (!distributedLockService.tryLock(rechargeIdempotencyLockKey(idempotencyKey), 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "充值请求处理中，请稍后重试");
@@ -619,8 +633,28 @@ public class PaymentService {
             String external = firstNonBlank(verified.get("external_agreement_no"), verified.get("external_sign_no"));
             String agreementNo = verified.get("agreement_no");
             String status = firstNonBlank(verified.get("status"), verified.get("agreement_status"));
-            boolean ok = payScoreService.bindAlipayAgreementFromNotify(external, agreementNo, status);
+            // H68(b) buyer 校验此前是死代码：3 参重载把 alipay_user_id 丢了。
+            String alipayUserId = firstNonBlank(verified.get("alipay_user_id"),
+                    firstNonBlank(verified.get("buyer_id"), verified.get("user_id")));
+            boolean ok = payScoreService.bindAlipayAgreementFromNotify(external, agreementNo, status,
+                    alipayUserId);
             log.info("alipay agreement notify handled ok={} external={} agreement={}", ok, external, agreementNo);
+            if (!ok) {
+                // 绑定失败仍回 success 止重投（重投同一报文结果不变），但必须留痕：
+                // 用户已在支付宝签约、本地未激活，客服/运营要能定位 external 单号。
+                alertSilentCallback("ALIPAY_AGREEMENT_NOTIFY_UNBOUND", "支付宝协议通知未绑定",
+                        "external=" + external + " agreement=" + agreementNo + " status=" + status
+                                + " 本地未激活免密，需人工核对");
+            }
+            return;
+        }
+        // 退款通知与支付通知共用 notify_url（trade.refund 显式带了同一地址）：
+        // 带 refund_fee/gmt_refund 的报文绝不能走充值入账——部分退款后订单已
+        // REFUNDED 结案时入账闸抛 409，渠道会按非 2xx 反复重投；商户后台手工
+        // 退款更不会同步扣余额（幽灵余额），必须显形转人工。系统内发起的退款
+        // 以 out_request_no 命中既有流水为准，确认即 ack，不重复处置。
+        if (isAlipayRefundNotify(verified)) {
+            handleAlipayRefundNotify(verified);
             return;
         }
         String tradeStatus = verified.get(TRADE_STATUS);
@@ -630,7 +664,12 @@ public class PaymentService {
         }
         String outTradeNo = verified.get(OUT_TRADE_NO);
         if (outTradeNo == null || outTradeNo.isBlank()) {
-            throw new IllegalArgumentException(ApiMessages.MISSING_OUT_TRADE_NO);
+            // 验签已过但无单号：重投同一报文永远无单号，抛错只换无限重投；告警后 ack。
+            alertSilentCallback("ALIPAY_RECHARGE_NOTIFY_MISSING_OUT_TRADE_NO",
+                    "支付宝充值回调缺 out_trade_no",
+                    "tradeNo=" + verified.get(TRADE_NO) + " total_amount=" + verified.get("total_amount")
+                            + " 未入账，需人工核对");
+            return;
         }
         // P3-4：与微信回调同族——无主／渠道不符／金额异常一律留痕，响应仍为 200。
         RechargeOrder order = rechargeOrderRepository.findById(outTradeNo).orElse(null);
@@ -644,7 +683,14 @@ public class PaymentService {
                     "outTradeNo=" + outTradeNo + " channel=" + order.getChannel() + " 未入账，需人工核对");
             return;
         }
-        int notifyCents = parseAlipayAmountCents(verified.get("total_amount"));
+        int notifyCents;
+        try {
+            notifyCents = parseAlipayAmountCents(verified.get("total_amount"));
+        } catch (IllegalArgumentException e) {
+            // 金额不可解析与金额为 0 同口径：告警后 ack。旧写法抛 500，渠道按失败
+            // 重投同一报文一整天，且不走 alertSilentCallback 留痕。
+            notifyCents = 0;
+        }
         if (notifyCents <= 0) {
             alertSilentCallback("ALIPAY_RECHARGE_NOTIFY_AMOUNT_INVALID", "支付宝充值回调金额异常",
                     "outTradeNo=" + outTradeNo + " total_amount=" + verified.get("total_amount")
@@ -657,6 +703,51 @@ public class PaymentService {
             log.error("alipay notify amount mismatch orderId={} expected={} notify={}",
                     order.getOrderId(), order.getAmountCents(), notifyCents);
             throw new ResponseStatusException(HttpStatus.CONFLICT, "充值金额与订单不一致");
+        }
+        String notifyTradeNo = verified.get(TRADE_NO);
+        String persistedTradeNo = order.getAlipayTradeNo();
+        if (persistedTradeNo != null && !persistedTradeNo.isBlank()
+                && !persistedTradeNo.startsWith("mock_")
+                && notifyTradeNo != null && !notifyTradeNo.isBlank()
+                && !persistedTradeNo.trim().equals(notifyTradeNo.trim())) {
+            alertSilentCallback("ALIPAY_RECHARGE_NOTIFY_TRADE_NO_MISMATCH",
+                    "支付宝充值回调交易号不符",
+                    "outTradeNo=" + outTradeNo + " persistedTradeNo=" + persistedTradeNo
+                            + " notifyTradeNo=" + notifyTradeNo + " 未入账，需人工核对");
+            return;
+        }
+        // buyer 校验按标识形态配对比较：已存 2088 user_id 比 buyer_id，已存 open_id
+        // 比 buyer_open_id。旧写法只比 2088 形态，open_id 登录用户的付款人不符永不拦截；
+        // 两种形态互比则会把同一人的 user_id/open_id 误判不符、误杀正常通知。
+        UserInfo orderUser = userInfoRepository.findById(order.getUserId()).orElse(null);
+        String savedBuyer = orderUser == null ? null : orderUser.getAlipayUserId();
+        if (savedBuyer != null && !savedBuyer.isBlank()) {
+            String notifyBuyer = savedBuyer.trim().matches("2088\\d+")
+                    ? verified.get("buyer_id")
+                    : verified.get("buyer_open_id");
+            if (notifyBuyer != null && !notifyBuyer.isBlank()
+                    && !savedBuyer.trim().equals(notifyBuyer.trim())) {
+                alertSilentCallback("ALIPAY_RECHARGE_NOTIFY_BUYER_MISMATCH",
+                        "支付宝充值回调付款人不符",
+                        "outTradeNo=" + outTradeNo + " 未入账，需人工核对");
+                return;
+            }
+        }
+        if ("PAID".equals(order.getStatus())) {
+            // 已入账单的重复通知（同 notify_id 重投/TRADE_FINISHED 后到）直接 ack：
+            // 旧路径先占 notify_id 再入账，重投撞 REPLAY 抛 500，渠道按失败
+            // 重试一整天。金额/交易号/付款人已在上方校验，ack 不掩盖异常单。
+            log.info("alipay notify duplicate for paid recharge orderId={}", order.getOrderId());
+            return;
+        }
+        if (!STATUS_PENDING.equals(order.getStatus()) && !STATUS_CANCELLED.equals(order.getStatus())) {
+            // REFUNDED 等终态单收到迟到 TRADE_FINISHED：入账闸必抛 409，渠道重投
+            // 一整天且无告警。终态不自动复活（是否重复支付需人工判断），告警后 ack。
+            alertSilentCallback("ALIPAY_RECHARGE_NOTIFY_TERMINAL_ORDER",
+                    "支付宝充值回调命中终态订单",
+                    "outTradeNo=" + outTradeNo + " status=" + order.getStatus()
+                            + " 未入账，需人工核对是否重复支付");
+            return;
         }
         // 同一 notify_id 只入账一次（占位在金额校验之后、入账之前）
         String notifyId = verified.get("notify_id");
@@ -692,6 +783,50 @@ public class PaymentService {
             return true;
         }
         return (outTradeNo == null || outTradeNo.isBlank()) && (tradeStatus == null || tradeStatus.isBlank());
+    }
+
+    /** 退款通知判据：退款专属字段任一非空（支付成功通知不带这些字段）。 */
+    private static boolean isAlipayRefundNotify(Map<String, String> params) {
+        return firstNonBlank(params.get("refund_fee"),
+                firstNonBlank(params.get("gmt_refund"), params.get("refund_status"))) != null;
+    }
+
+    private void handleAlipayRefundNotify(Map<String, String> verified) {
+        String outTradeNo = verified.get(OUT_TRADE_NO);
+        String outRequestNo = firstNonBlank(verified.get("out_request_no"),
+                verified.get("out_refund_no"));
+        String refundStatus = verified.get("refund_status");
+        boolean refundFailed = refundStatus != null && !refundStatus.isBlank()
+                && !"REFUND_SUCCESS".equalsIgnoreCase(refundStatus.trim())
+                && !"SUCCESS".equalsIgnoreCase(refundStatus.trim());
+        if (!refundFailed && outRequestNo != null && isKnownSystemAlipayRefundNo(outRequestNo.trim())) {
+            log.info("alipay refund notify skipped (system-initiated) outTradeNo={} outRequestNo={}",
+                    outTradeNo, outRequestNo);
+            return;
+        }
+        if (refundFailed) {
+            // 系统内退款已按成功记账（扣余额/记已退），渠道却通知退款未成功：
+            // 静默跳过会让用户余额被扣、钱没退回且无人知。告警转人工并 ack。
+            alertSilentCallback("ALIPAY_REFUND_NOTIFY_NOT_SUCCESS", "支付宝退款通知状态非成功",
+                    "outTradeNo=" + outTradeNo + " outRequestNo=" + outRequestNo
+                            + " refund_status=" + refundStatus + " refund_fee=" + verified.get("refund_fee")
+                            + " 本地可能已按退款成功记账，需人工核对");
+            return;
+        }
+        // 非系统内发起（商户后台手工退款等）：本地余额/已退额没有同步扣减，
+        // 自动扣减涉及充值赠送/购物单两套口径，不在此猜测；告警转人工并 ack 止重投。
+        alertSilentCallback("ALIPAY_REFUND_NOTIFY_MANUAL_REVIEW", "支付宝退款通知需人工核对",
+                "outTradeNo=" + outTradeNo + " tradeNo=" + verified.get(TRADE_NO)
+                        + " outRequestNo=" + outRequestNo + " refund_fee=" + verified.get("refund_fee")
+                        + " trade_status=" + verified.get(TRADE_STATUS)
+                        + " 本地未同步扣减余额/已退额，需人工核对");
+    }
+
+    /** 渠道退款单号是否出自系统内发起（充值退款流水 gateway_trade_no 存 out_request_no）。 */
+    private boolean isKnownSystemAlipayRefundNo(String outRequestNo) {
+        return paymentOperationRepository.selectCount(Wrappers.<PaymentOperation>lambdaQuery()
+                .eq(PaymentOperation::getGatewayTradeNo, outRequestNo)
+                .eq(PaymentOperation::getChannel, PayChannels.ALIPAY)) > 0;
     }
 
     private static String firstNonBlank(String a, String b) {
@@ -925,7 +1060,7 @@ public class PaymentService {
             return;
         }
         try {
-            alipayPayClient.closeOrder(order.getOrderId());
+            alipayPayClient.closeOrder(order.getOrderId(), alipayPayClient.isMiniConfigured());
         } catch (Exception e) {
             log.warn("alipay close order failed orderId={}, trying query sync", order.getOrderId(), e);
             syncPendingFromAlipay(order);
@@ -1294,8 +1429,16 @@ public class PaymentService {
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                         "缺少支付宝交易号，无法原路退款");
             }
-            alipayPayClient.refund(order.getOrderId(), refundNo, refundCents, reason);
-            recordRechargeRefundOperation(order, refundCents, PayChannels.ALIPAY, idemKey, refundNo, reason,
+            // 与微信同口径：渠道调用前先落 PROCESSING 痕迹。旧实现渠道成功后才记
+            // COMPLETED，超时/崩溃窗口内渠道已退而本地无流水、无已退额，退款通知
+            // 也认不出是系统内发起。重试同 out_request_no 渠道幂等，痕迹可续推。
+            recordRechargeRefundOperation(order, refundCents, PayChannels.ALIPAY, idemKey, refundNo,
+                    reasonOrDefault(reason) + " [refund:PENDING]", "REFUND_PROCESSING",
+                    RefundResumeService.rechargeContextJson(context));
+            alipayPayClient.refund(order.getOrderId(), refundNo, refundCents, reason,
+                    alipayPayClient.isMiniConfigured());
+            recordRechargeRefundOperation(order, refundCents, PayChannels.ALIPAY, idemKey, refundNo,
+                    reasonOrDefault(reason) + " [refund:SUCCESS]",
                     "COMPLETED", RefundResumeService.rechargeContextJson(context));
             return "SUCCESS";
         } else if (securityProperties.mockEnabled()) {
@@ -1447,7 +1590,8 @@ public class PaymentService {
             return;
         }
         try {
-            JsonNode remote = alipayPayClient.queryByOutTradeNo(order.getOrderId());
+            JsonNode remote = alipayPayClient.queryByOutTradeNo(order.getOrderId(),
+                    alipayPayClient.isMiniConfigured());
             String tradeStatus = remote.path(TRADE_STATUS).asText("");
             if (TRADE_SUCCESS.equals(tradeStatus) || TRADE_FINISHED.equals(tradeStatus)) {
                 persistAlipayTradeNo(order, remote.path(TRADE_NO).asText(null));
@@ -1848,7 +1992,8 @@ public class PaymentService {
         }
         try {
             // Alipay query shape varies by SDK wrapper; reuse existing client
-            var remote = alipayPayClient.queryByOutTradeNo(order.getOrderId());
+            var remote = alipayPayClient.queryByOutTradeNo(order.getOrderId(),
+                    alipayPayClient.isMiniConfigured());
             String tradeStatus = remote.path(TRADE_STATUS).asText("");
             if (TRADE_SUCCESS.equals(tradeStatus) || TRADE_FINISHED.equals(tradeStatus)) {
                 String tradeNo = remote.path(TRADE_NO).asText(null);
@@ -1862,6 +2007,16 @@ public class PaymentService {
                             order.getOrderId());
                     sendOpsAlert("RECHARGE_QUERY_AMOUNT_ZERO", "充值查单金额异常",
                             "支付宝查单成功但金额为 0，已跳过入账（订单保持 PENDING）", order);
+                    return;
+                }
+                if (cents != order.getAmountCents()) {
+                    // 查单已实收但金额与订单不符：不入账且必须显形，旧实现靠
+                    // doCredit 抛冲突被外层 catch 记 debug，钱到账无人知。
+                    log.error("alipay query amount mismatch orderId={} expected={} actual={}",
+                            order.getOrderId(), order.getAmountCents(), cents);
+                    sendOpsAlert("ALIPAY_RECHARGE_QUERY_AMOUNT_MISMATCH", "支付宝充值查单金额不符",
+                            "渠道已实收 " + cents + " 分，订单金额 " + order.getAmountCents()
+                                    + " 分，未入账，需人工核对", order);
                     return;
                 }
                 creditRecharge(order.getOrderId(), cents, null, tradeNo);
@@ -1887,7 +2042,8 @@ public class PaymentService {
                 order.getAlipayTradeNo(),
                 order.getCreatedAt(),
                 order.getPaidAt(),
-                order.getRefundedAt()
+                order.getRefundedAt(),
+                Math.max(0, order.getRefundedCents())
         );
     }
 
@@ -2140,7 +2296,9 @@ public class PaymentService {
             return 0;
         }
         try {
-            return (int) YuanFen.toCents(new java.math.BigDecimal(yuanText.trim()));
+            long cents = YuanFen.toCents(new java.math.BigDecimal(yuanText.trim()));
+            // 超 int 范围直接按金额异常处理（调用方告警不入账），禁止强转回绕成小额。
+            return cents < 0 || cents > Integer.MAX_VALUE ? 0 : (int) cents;
         } catch (Exception e) {
             throw new IllegalArgumentException("非法支付宝金额: " + yuanText, e);
         }

@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >活动效果分析<HelpTip
-                content="同行窗口混排已在列名标注：预算/发券/核销/核销率为累计，订单优惠/带动订单/带动营收为所选窗口内。核销率=累计核销/累计发券，发券0显—。「预算已用」为活动占用预算，「订单优惠」为订单实扣优惠；部分退款期间预算仍按核销时全额占用（仅整单全退才释放），按「预算已用/核销数」评估成本会高于订单净优惠；窗口营收为毛额（含退款单），不筛订单状态，与财务净营收不可直接对账。"
+                content="同行窗口混排已在列名标注：预算/发券/核销/核销率为累计，订单优惠/带动订单/带动营收为所选窗口内。核销率=累计核销/累计发券，发券0显—。「预算已用」为活动占用预算，「订单优惠」为订单实扣优惠；部分退款期间预算仍按核销时全额占用（仅整单全退才释放），按「预算已用/核销数」评估成本会高于订单净优惠；窗口营收为已支付类订单毛额（部分退款不减、整单全退券解绑后退出，未支付/取消不计），发券含已撤销，与财务净营收不可直接对账。"
                 aria-label="活动效果分析说明"
             /></span>
           </div>
@@ -70,7 +70,7 @@
       >
         <template #default="{ row }">
           <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'">{{
-            displayLabel('enable_status', row.status, '未知')
+            statusLabel(row.status)
           }}</el-tag>
         </template>
       </el-table-column>
@@ -83,7 +83,7 @@
       >
         <!-- R20-13：折扣类活动不吃预算（预算只服务券），显示 — 而不是让运营误以为有封顶 -->
         <template #default="{ row }">{{
-          isPricedType(row) ? '—' : yuan(row.budgetCents)
+          isPricedType(row) ? '—' : row.budgetCents === 0 ? '不限' : yuan(row.budgetCents)
         }}</template>
       </el-table-column>
       <el-table-column
@@ -224,6 +224,15 @@
         label-class-name="col-status"
       />
       <el-table-column
+        label="点击率(点击/曝光)"
+        width="110"
+        align="center"
+        class-name="col-status"
+        label-class-name="col-status"
+      >
+        <template #default="{ row }">{{ clickRateText(row) }}</template>
+      </el-table-column>
+      <el-table-column
         prop="unattributedCount"
         label="未归因行(曝光+点击)"
         width="100"
@@ -238,6 +247,7 @@
 <script setup lang="ts">
 import { centsToYuanFixed, yuanTextNone as yuan } from '@/utils/display';
 import { ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -280,8 +290,18 @@ type PlacementRow = {
   unattributedCount: number;
 };
 
-const days = ref(30);
-const keyword = ref('');
+const route = useRoute();
+const router = useRouter();
+// 深链：?days=1/7/30&keyword= 可直达对应筛选，非法天数回落 30
+const queryDays = Number(route.query.days);
+const days = ref([1, 7, 30].includes(queryDays) ? queryDays : 30);
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
+/**
+ * 已生效筛选快照：翻页/导出只认它。原 fetchPage 直读输入框，改了关键词没点查询
+ * 就翻页会静默套用新词、导出备注按新窗口写旧数据；search/reset 才更新快照。
+ */
+const appliedDays = ref(days.value);
+const appliedKeyword = ref(keyword.value);
 
 /**
  * 活动位效果与主表同一个窗口，状态机同样交给 CrudTable（直接写裸表格标签会被
@@ -292,7 +312,7 @@ const placementsCrud = useCrudTable<PlacementRow>({
   rowKey: (r) => `${r.position}|${r.subjectKind}|${r.subjectId ?? 'no-subject'}`,
   fetchPage: async (params) => {
     const list = await api.request<PlacementRow[]>(
-      AdminEndpoints.growthMarketingRoiPlacements(days.value)
+      AdminEndpoints.growthMarketingRoiPlacements(appliedDays.value)
     );
     const start = params.page * params.size;
     return { items: list.slice(start, start + params.size), total: list.length };
@@ -309,6 +329,12 @@ function positionLabel(p: string) {
 function subjectText(row: PlacementRow) {
   if (row.subjectName) return row.subjectName;
   return row.subjectId == null ? '未知主体' : `#${row.subjectId}`;
+}
+
+/** 点击率分母=曝光次数（含未归因，与点击同总体）；曝光 0 显 — 不假 0%。 */
+function clickRateText(row: PlacementRow) {
+  if (!row.exposureCount || row.exposureCount <= 0) return '—';
+  return `${((row.clickCount / row.exposureCount) * 100).toFixed(1)}%`;
 }
 
 function perUserText(row: PlacementRow) {
@@ -336,6 +362,7 @@ const placementsCsvOptions: CrudCsvOptions = {
     '人均曝光',
     '单用户峰值',
     '点击次数',
+    '点击率',
     '未归因行',
     '口径说明'
   ],
@@ -348,14 +375,15 @@ const placementsCsvOptions: CrudCsvOptions = {
       perUserText(r),
       r.maxExposurePerUser ?? '',
       r.clickCount,
+      clickRateText(r),
       r.unattributedCount,
-      `窗口近${days.value}天；曝光含未归因，人均=已归因曝光/已归因人数，未归因行=曝光+点击`
+      `窗口近${appliedDays.value}天；曝光含未归因，人均=已归因曝光/已归因人数，点击率=点击/曝光，未归因行=曝光+点击`
     ])
 };
 
 /** 关键词为纯前端过滤（接口无该参数）：原 displayList 计算属性前移到取数处，切片前先过滤保证分页计数一致 */
 function filterByKeyword(rows: RoiRow[]): RoiRow[] {
-  const kw = keyword.value.trim().toLowerCase();
+  const kw = appliedKeyword.value.trim().toLowerCase();
   if (!kw) return rows;
   return rows.filter((row) => (row.activityName || '').toLowerCase().includes(kw));
 }
@@ -365,7 +393,7 @@ const crud = useCrudTable<RoiRow>({
   rowKey: (r) => r.activityId,
   fetchPage: async (params) => {
     const list = filterByKeyword(
-      await api.request<RoiRow[]>(AdminEndpoints.growthMarketingRoi(days.value))
+      await api.request<RoiRow[]>(AdminEndpoints.growthMarketingRoi(appliedDays.value))
     );
     const start = params.page * params.size;
     return { items: list.slice(start, start + params.size), total: list.length };
@@ -393,9 +421,9 @@ const csvOptions: CrudCsvOptions = {
     rows.map((r) => [
       r.activityName,
       typeLabel(r.activityType),
-      displayLabel('enable_status', r.status, '未知'),
+      statusLabel(r.status),
       // 与界面一致：定价类活动预算不适用，导出留空不报假预算
-      isPricedType(r) ? '' : centsToYuanFixed(r.budgetCents),
+      isPricedType(r) ? '' : r.budgetCents === 0 ? '不限' : centsToYuanFixed(r.budgetCents),
       isPricedType(r) ? '' : centsToYuanFixed(r.usedCents),
       r.claimedCount,
       r.usedCount,
@@ -403,18 +431,36 @@ const csvOptions: CrudCsvOptions = {
       centsToYuanFixed(r.discountCents),
       r.orderCount,
       centsToYuanFixed(r.orderRevenueCents),
-      `预算/发券/核销/核销率为累计；订单优惠/带动订单/带动营收为近${days.value}天窗口毛额(含退款单)`
+      `预算/发券(含撤销)/核销/核销率为累计；订单优惠/带动订单/带动营收为近${appliedDays.value}天已支付类订单毛额(部分退款不减、整单全退退出)`
     ])
 };
 
 function search() {
+  appliedDays.value = days.value;
+  appliedKeyword.value = keyword.value;
+  void router.replace({
+    query: {
+      ...route.query,
+      days: String(appliedDays.value),
+      ...(appliedKeyword.value.trim()
+        ? { keyword: appliedKeyword.value.trim() }
+        : { keyword: undefined })
+    }
+  });
   void crud.search();
   void placementsCrud.search();
 }
 function reset() {
+  days.value = 30;
   keyword.value = '';
-  void crud.search();
-  void placementsCrud.search();
+  search();
+}
+
+function statusLabel(status?: string) {
+  if (status === 'DRAFT') return displayLabel('enable_status', 'DRAFT');
+  if (status === 'STOPPED') return '已停用';
+  if (status === 'ENDED') return '已结束';
+  return displayLabel('enable_status', status, '未知');
 }
 
 function typeLabel(t: string) {

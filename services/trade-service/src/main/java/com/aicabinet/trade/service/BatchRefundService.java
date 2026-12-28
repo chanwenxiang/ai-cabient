@@ -315,8 +315,10 @@ public class BatchRefundService {
                 || request.fromInclusive() == null || request.toExclusive() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "deviceId 与时间窗必填");
         }
+        // toDays() 截断会放行 31 天 23 小时，与前端 31*24h 上限分叉；按 Duration 精确比较
         if (!request.toExclusive().isAfter(request.fromInclusive())
-                || Duration.between(request.fromInclusive(), request.toExclusive()).toDays() > 31) {
+                || Duration.between(request.fromInclusive(), request.toExclusive())
+                        .compareTo(Duration.ofDays(31)) > 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "时间窗须为正且不超过 31 天");
         }
         String reason = request.reason() == null ? "" : request.reason().trim();
@@ -342,8 +344,12 @@ public class BatchRefundService {
         if (rows != null) {
             for (Map<String, Object> row : rows) {
                 Object amount = row.get("amount_cents");
-                out.add(new Candidate(String.valueOf(row.get("order_id")),
-                        amount instanceof Number n ? n.longValue() : 0L));
+                Object orderId = row.get("order_id");
+                // 脏行跳过：此前金额假 0、单号变字符串 null 入批，预览正常执行才逐单失败
+                if (orderId == null || !(amount instanceof Number) || ((Number) amount).longValue() <= 0) {
+                    continue;
+                }
+                out.add(new Candidate(String.valueOf(orderId), ((Number) amount).longValue()));
             }
         }
         return out;

@@ -95,13 +95,14 @@ public class PlatformFundBillReconciler {
         flow.setAccountId(accountId);
         flow.setFlowType(PlatformFundFlow.TYPE_ADJUST);
         flow.setAmountCents(diff);
+        // 回落值须是当前余额+diff：localEnding 是账期末余额，含 postDate 流水时与当前余额差一截。
         flow.setBalanceAfterCents(accountMapper.findById(accountId)
-                .map(PlatformFundAccount::getBalanceCents).orElse(localEndingBalance + diff));
+                .map(PlatformFundAccount::getBalanceCents).orElse(account.getBalanceCents() + diff));
         flow.setRefType(REF_TYPE);
         flow.setRefId(refId);
         flow.setOperatorId(0L);
         flow.setRemark("微信运营账户资金账单自动调整");
-        flow.setCreatedAt(Instant.now());
+        flow.setCreatedAt(clock.instant());
         flowMapper.insert(flow);
         alertDispatcher.trySend(PlatformFundService.ALERT_RECON, "运营账户资金账单差异已调整",
                 "date=" + date + " billEndingCents=" + billEndingBalanceCents

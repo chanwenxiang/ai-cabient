@@ -108,7 +108,7 @@
           <text v-if="skuLines.length >= 80" class="hint"
             >目录较多，仅显示前 80 种可采购商品；搜不到的请联系后台确认采购价是否已维护</text
           >
-          <view v-if="selectedTotalCents > 0" class="total-row">
+          <view v-if="selectedCount > 0" class="total-row">
             <text class="total-label">合计（{{ selectedCount }} 种 · {{ selectedCases }} 件）</text>
             <text class="total-amount">{{ money(selectedTotalCents) }}</text>
           </view>
@@ -343,6 +343,7 @@ import OfflineBar from '@/components/OfflineBar.vue';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { fmtMoney, formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 import { requestActionErrorMessage } from '@/utils/self-replenish-submit';
+import { secureRandomToken } from '@/utils/secure-id';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 import {
   canConfirmSatelliteReceive,
@@ -437,8 +438,8 @@ const submitRequestNo = ref('');
 
 /** 可读且不撞车的键：MP-<时间戳>-<随机 6 位>，同时充当采购单「参考号」 */
 function newSubmitRequestNo(): string {
-  const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
-  return `MP-${Date.now()}-${rand}`;
+  // 与提现同口径走 CSPRNG（secure-id），不用 Math.random 生成幂等键
+  return `MP-${Date.now()}-${secureRandomToken(3).toUpperCase()}`;
 }
 
 type SupplierRow = { supplierId: string; supplierName: string };
@@ -482,6 +483,8 @@ type OrderLine = {
   alreadyReceived?: number;
   batchNo?: string;
   expiryDate?: string;
+  /** 收货草稿所属采购单：同 SKU 出现在多张单时，批次/实收草稿不得串单 */
+  receiveOrderId?: number;
 };
 
 type PurchaseOrderRow = {
@@ -506,7 +509,7 @@ const orders = ref<PurchaseOrderRow[]>([]);
 const listKeyword = ref('');
 const listFilter = ref<SatellitePurchaseStatusFilter>('ALL');
 /** 收货到期日下限（后端临期 7 天拒收），picker 与校验同口径 */
-const minExpiryDate = satelliteReceiveMinExpiryDate();
+const minExpiryDate = ref(satelliteReceiveMinExpiryDate());
 const listLoading = ref(false);
 const listError = ref('');
 const receivingId = ref<number | null>(null);
@@ -634,7 +637,7 @@ function onExpiryPick(line: OrderLine, e: { detail?: { value?: string } }) {
 const receiveLineOriginals = new Map<string, { batchNo: string; expiryDate: string }>();
 
 function receiveLineKey(line: OrderLine): string {
-  return String(line.lineId ?? line.skuId);
+  return `${line.receiveOrderId ?? 'order'}:${line.lineId ?? line.skuId}`;
 }
 
 function isReceiveLineBatchEdited(line: OrderLine): boolean {
@@ -647,13 +650,15 @@ function isReceiveLineBatchEdited(line: OrderLine): boolean {
 
 function hydrateReceiveLines(
   rows: OrderLine[] | undefined,
-  prevByKey?: Map<string, OrderLine>
+  prevByKey?: Map<string, OrderLine>,
+  receiveOrderId?: number
 ): OrderLine[] {
   const batch = defaultSatelliteReceiveBatch();
   const expiry = defaultSatelliteReceiveExpiry();
   return (rows || []).map((line) => {
     const hydrated: OrderLine = {
       ...line,
+      receiveOrderId,
       batchNo: line.batchNo || batch,
       expiryDate: line.expiryDate || expiry,
       // 修复 2026-10-14：后端把提交值当「累计已收目标」（≤已收静默无操作）。
@@ -707,7 +712,7 @@ function hydrateReceiveLines(
 async function loadCreate() {
   if (!isMerchantLoggedIn()) return;
   const seq = ++createSeq;
-  if (!(await ensurePurchaseAccess())) return;
+  if (!(await ensurePurchaseAccess()) || seq !== createSeq) return;
   createLoading.value = true;
   pageError.value = '';
   try {
@@ -720,8 +725,14 @@ async function loadCreate() {
     warehouseId.value = wh.warehouseId || '';
     warehouseName.value = wh.warehouseName || wh.warehouseId || '';
     warehouseAddress.value = wh.address || '';
+    // 刷新后供应商列表可能重排：按 supplierId 保住已选，不能只保下标串到另一家
+    const prevSupplierId = suppliers.value[supplierIndex.value]?.supplierId;
     suppliers.value = sup || [];
-    if (supplierIndex.value >= suppliers.value.length) supplierIndex.value = -1;
+    supplierIndex.value = prevSupplierId
+      ? suppliers.value.findIndex((s) => s.supplierId === prevSupplierId)
+      : supplierIndex.value >= suppliers.value.length
+        ? -1
+        : supplierIndex.value;
     // MA-550：刷新保留用户已选/已填数量（否则下拉/切页签即丢失，合计归零）
     const prev = new Map(skuLines.value.map((l) => [l.skuId, l]));
     skuLines.value = (skus || []).map((sku) => {
@@ -749,7 +760,8 @@ async function loadCreate() {
 async function loadOrders() {
   if (!isMerchantLoggedIn()) return;
   const seq = ++listSeq;
-  if (!(await ensurePurchaseAccess())) return;
+  minExpiryDate.value = satelliteReceiveMinExpiryDate();
+  if (!(await ensurePurchaseAccess()) || seq !== listSeq) return;
   listLoading.value = true;
   listError.value = '';
   try {
@@ -769,7 +781,7 @@ async function loadOrders() {
     }
     orders.value = rows.map((row) => ({
       ...row,
-      lines: hydrateReceiveLines(row.lines, prevByKey)
+      lines: hydrateReceiveLines(row.lines, prevByKey, row.purchaseOrderId)
     }));
   } catch (e) {
     if (seq !== listSeq) return;

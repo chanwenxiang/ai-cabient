@@ -181,6 +181,7 @@ public class FundBillService {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_FUND_LIST, PERM_OPS_FINANCE_VIEW);
         LocalDate from = parseDate(fromDate, LocalDate.now(ZONE).minusDays(30));
         LocalDate to = parseDate(toDate, LocalDate.now(ZONE));
+        requireValidRange(from, to);
         Instant start = from.atStartOfDay(ZONE).toInstant();
         Instant end = to.plusDays(1).atStartOfDay(ZONE).toInstant();
 
@@ -248,13 +249,18 @@ public class FundBillService {
         // 微信桶可分摊前提：当日有有效分账载体（gross > 0）。仅其它渠道有实结 ⇒ 微信行
         // 整日回落 bps 估算（SOURCE_ESTIMATED），不再把别渠道的费用摊进来。
         Map<String, Long> dailyActualFee = new HashMap<>();
-        dailyActualFeeByChannel.forEach((d, byChannel) -> {
-            Long wechatFee = byChannel.get(CabinetConstants.PAY_CHANNEL_WECHAT);
-            Long dayGross = dailyGross.get(d);
-            if (wechatFee != null && dayGross != null && dayGross > 0) {
-                dailyActualFee.put(d, wechatFee);
-            }
-        });
+        // 实结费是全渠道日总额，分摊分母 dailyGross 却只含当前操作员范围内的分账：
+        // 受限范围若也走实结分摊，等于把全平台通道费摊到他那几台柜的商户行上（虚高）。
+        // 故仅全局范围（deviceIds == null）用实结，受限范围回落 bps 估算并如实标 ESTIMATED。
+        if (deviceIds == null) {
+            dailyActualFeeByChannel.forEach((d, byChannel) -> {
+                Long wechatFee = byChannel.get(CabinetConstants.PAY_CHANNEL_WECHAT);
+                Long dayGross = dailyGross.get(d);
+                if (wechatFee != null && dayGross != null && dayGross > 0) {
+                    dailyActualFee.put(d, wechatFee);
+                }
+            });
+        }
 
         List<FundDailyBillDto> out = new ArrayList<>();
         for (Map.Entry<Key, Agg> e : aggs.entrySet()) {
@@ -282,7 +288,8 @@ public class FundBillService {
                     a.credited,
                     a.pending,
                     a.orderCount,
-                    locked.contains(biz) || biz.isBefore(LocalDate.now(ZONE))
+                    // 只认真实固化行：历史日无锁行时标「已固化」是假状态（毛利锁可能从未跑过）
+                    locked.contains(biz)
             ));
         }
         distributeActualFeeRemainder(out, dailyActualFee);
@@ -386,6 +393,7 @@ public class FundBillService {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_FUND_LIST, PERM_OPS_FINANCE_VIEW);
         LocalDate from = parseDate(fromDate, LocalDate.now(ZONE).minusDays(7));
         LocalDate to = parseDate(toDate, LocalDate.now(ZONE));
+        requireValidRange(from, to);
         Instant start = from.atStartOfDay(ZONE).toInstant();
         Instant end = to.plusDays(1).atStartOfDay(ZONE).toInstant();
         Set<String> deviceIds = merchantScopeService.allowedDeviceIds(operatorId);
@@ -396,7 +404,8 @@ public class FundBillService {
                 .orderByDesc(OrderRevenueSplit::getCreatedAt);
         if (deviceIds != null) {
             if (deviceIds.isEmpty()) {
-                return new PageResult<>(List.of(), page, size, 0);
+                return new PageResult<>(List.of(), Math.max(page, 0),
+                        Math.min(Math.max(size, 1), 100), 0);
             }
             q.in(OrderRevenueSplit::getDeviceId, deviceIds);
         }
@@ -407,6 +416,12 @@ public class FundBillService {
 
         List<FundLedgerEntryDto> rows = new ArrayList<>();
         for (OrderRevenueSplit s : splits) {
+            // 与日账单同口径排除作废/冲正分账：明细此前照单展开，同一笔钱日账单没有、
+            // 明细却有 ORDER_PAYMENT/MERCHANT_CREDIT，两张表对不上。
+            String status = s.getStatus() == null ? "" : s.getStatus().trim().toUpperCase();
+            if ("VOIDED".equals(status) || "REVERSED".equals(status)) {
+                continue;
+            }
             rows.add(entry(s, "ORDER_PAYMENT", "IN", s.getGrossCents(), merchantNames));
             if (s.getPlatformCents() > 0) {
                 rows.add(entry(s, "PLATFORM_FEE", "OUT", s.getPlatformCents(), merchantNames));
@@ -446,7 +461,7 @@ public class FundBillService {
         permissionService.requirePermission(operatorId, "ops:fund:export");
         permissionService.requirePermission(operatorId, PERM_OPS_FUND_LIST);
         StringBuilder sb = new StringBuilder(
-                "bizDate,merchantId,merchantName,orderPaidCents,platformFeeCents,channelFeeCents,creditedCents,pendingCents,orderCount,solidified\n");
+                "bizDate,merchantId,merchantName,orderPaidCents,platformFeeCents,channelFeeCents,creditedCents,pendingCents,orderCount,solidified,channelFeeSource\n");
         for (FundDailyBillDto d : self.listDailyBills(operatorId, fromDate, toDate)) {
             sb.append(d.bizDate()).append(',')
                     .append(csv(d.merchantId())).append(',')
@@ -457,7 +472,9 @@ public class FundBillService {
                     .append(d.creditedCents()).append(',')
                     .append(d.pendingCents()).append(',')
                     .append(d.orderCount()).append(',')
-                    .append(d.solidified()).append('\n');
+                    .append(d.solidified()).append(',')
+                    // 通道费口径必须随导出走：实结与估算混在一列无标记，导出后无法区分
+                    .append(csv(d.channelFeeSource())).append('\n');
         }
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
@@ -539,17 +556,25 @@ public class FundBillService {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_FINANCE_VIEW, PERM_OPS_FUND_LIST);
         LocalDate from = parseDate(fromDate, LocalDate.now(ZONE).minusDays(30));
         LocalDate to = parseDate(toDate, LocalDate.now(ZONE));
-        Map<LocalDate, FinanceMarginDailyLock> locked = marginLockMapper.findByBizDateBetween(from, to).stream()
-                .collect(Collectors.toMap(FinanceMarginDailyLock::getBizDate, x -> x, (a, b) -> a, java.util.HashMap::new));
+        requireValidRange(from, to);
+        // 日毛利锁是全平台一份的全局键：受限范围读历史锁行 = 越权读其他商户营收/成本
+        // （marginForDay 已堵，本列表是同族漏网入口）。受限范围逐日按自身设备范围实时算，
+        // 与「今天」的口径一致；全局范围保持读固化快照。
+        boolean global = merchantScopeService.isGlobalScope(operatorId);
+        Map<LocalDate, FinanceMarginDailyLock> locked = global
+                ? marginLockMapper.findByBizDateBetween(from, to).stream()
+                        .collect(Collectors.toMap(FinanceMarginDailyLock::getBizDate, x -> x, (a, b) -> a,
+                                java.util.HashMap::new))
+                : Map.of();
         List<FinanceMarginLockDto> out = new ArrayList<>();
         for (LocalDate d = to; !d.isBefore(from); d = d.minusDays(1)) {
             FinanceMarginDailyLock lock = locked.get(d);
             if (lock != null) {
                 out.add(toLockDto(lock, true));
-            } else if (d.equals(LocalDate.now(ZONE))) {
-                out.add(liveMarginForToday(operatorId, d));
             } else {
-                out.add(new FinanceMarginLockDto(d.toString(), 0, 0, 0, 0, 0, null, null, false));
+                // 未固化日按范围实时算（locked=false 区分快照）：原全局范围历史未固化日回全 0，
+                // 与「当日真实零销售」不可区分，趋势/列表把未固化读成没生意（假 0）。
+                out.add(liveMarginForToday(operatorId, d));
             }
         }
         return out;
@@ -643,7 +668,25 @@ public class FundBillService {
         if (raw == null || raw.isBlank()) {
             return fallback;
         }
-        return LocalDate.parse(raw.trim());
+        try {
+            return LocalDate.parse(raw.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "日期格式应为 yyyy-MM-dd");
+        }
+    }
+
+    /**
+     * 账期区间校验：起止倒置此前静默返回空表（运营误以为无数据）；无上限区间会把
+     * 全量分账拉进内存展开（listDailyBills/listLedger 都是内存聚合）。上限 366 天
+     * 覆盖跨年对账，前端另有 90 天更严提示。
+     */
+    static void requireValidRange(LocalDate from, LocalDate to) {
+        if (from.isAfter(to)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "开始日期不能晚于结束日期");
+        }
+        if (java.time.temporal.ChronoUnit.DAYS.between(from, to) > 365) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "账期跨度不能超过 366 天");
+        }
     }
 
     private static String csv(String v) {

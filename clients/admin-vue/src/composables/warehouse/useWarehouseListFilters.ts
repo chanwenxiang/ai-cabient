@@ -14,6 +14,7 @@ export type UseWarehouseListFiltersDeps = {
   filterOutboundStatus: Ref<string>;
   overdueOnly: Ref<boolean>;
   focusDeviceId: Ref<string>;
+  focusOutboundId: Ref<string>;
   suppliers: Ref<WarehouseFilterRow[]>;
   warehouses: Ref<WarehouseFilterRow[]>;
   purchaseOrders: Ref<WarehouseFilterRow[]>;
@@ -191,6 +192,9 @@ export function useWarehouseListFilters(deps: UseWarehouseListFiltersDeps) {
     if (deps.focusDeviceId.value && row.deviceId === deps.focusDeviceId.value) {
       classes.push('is-focus');
     }
+    if (deps.focusOutboundId.value && String(row.outboundId ?? '') === deps.focusOutboundId.value) {
+      classes.push('is-focus');
+    }
     return classes.join(' ');
   }
 
@@ -198,6 +202,10 @@ export function useWarehouseListFilters(deps: UseWarehouseListFiltersDeps) {
     let list = [...deps.inTransit.value];
     if (deps.focusDeviceId.value) {
       list = list.filter((r) => r.deviceId === deps.focusDeviceId.value);
+    }
+    // outboundId 已透传服务端；前端再过滤兜底，后端未过滤时也不落未过滤全量
+    if (deps.focusOutboundId.value) {
+      list = list.filter((r) => String(r.outboundId ?? '') === deps.focusOutboundId.value);
     }
     if (deps.overdueOnly.value) {
       list = list.filter((r) => isTransitOverdue(r));
@@ -224,6 +232,9 @@ export function useWarehouseListFilters(deps: UseWarehouseListFiltersDeps) {
   });
 
   const transitEmptyHint = computed(() => {
+    if (deps.focusOutboundId.value) {
+      return `出库单 ${deps.focusOutboundId.value} 暂无未上柜行（已确认上柜，或还没领货）`;
+    }
     if (deps.overdueOnly.value) {
       return deps.focusDeviceId.value
         ? `设备 ${deps.focusDeviceId.value} 无超过 ${TRANSIT_OVERDUE_HOURS} 小时的到柜超时`
@@ -246,6 +257,13 @@ export function useWarehouseListFilters(deps: UseWarehouseListFiltersDeps) {
     deps.focusDeviceId.value = '';
     deps.page.value = 1;
     deps.syncRouteQuery();
+  }
+
+  function clearFocusOutbound() {
+    deps.focusOutboundId.value = '';
+    deps.page.value = 1;
+    deps.syncRouteQuery();
+    // 列表重拉由 WarehouseView watch(focusOutboundId) 触发
   }
 
   const pagedOutbounds = computed(() => filteredOutbounds.value);
@@ -315,6 +333,7 @@ export function useWarehouseListFilters(deps: UseWarehouseListFiltersDeps) {
     transitEmptyHint,
     onOverdueToggle,
     clearFocusDevice,
+    clearFocusOutbound,
     pagedOutbounds,
     pagedInTransit,
     onWarehouseFilter,

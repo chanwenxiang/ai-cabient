@@ -220,8 +220,8 @@ public class OpsAlertDispatcher {
     /** 邮件渠道尝试：enabled 且四项配置齐全才发；失败记日志不抛（不拖累其他渠道）。 */
     private EmailOutcome tryEmail(String type, String title, String message,
                                   Map<String, Object> extra) {
-        if (!"true".equalsIgnoreCase(systemConfigService.getValue(
-                SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "false"))) {
+        // 与页面开关/getBoolean 同口径：true 与 1 都算开（此前只认 true，页面显开邮件却不发）
+        if (!systemConfigService.getBoolean(SystemConfigService.OPS_ALERT_EMAIL_ENABLED, false)) {
             return new EmailOutcome(false, false);
         }
         String host = systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_SMTP_HOST, "");
@@ -584,8 +584,7 @@ public class OpsAlertDispatcher {
 
     /** 邮件渠道没有 URL：判据 = enabled 且主机/账号/密码/收件人/端口齐全合法（与 tryEmail 同口径）。 */
     private boolean emailConfigured() {
-        if (!"true".equalsIgnoreCase(systemConfigService.getValue(
-                SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "false"))) {
+        if (!systemConfigService.getBoolean(SystemConfigService.OPS_ALERT_EMAIL_ENABLED, false)) {
             return false;
         }
         String host = systemConfigService.getValue(
@@ -628,8 +627,7 @@ public class OpsAlertDispatcher {
             probes.add(new ChannelProbe(channel.name(), delivery.delivered(), delivery.detail()));
         }
         // 邮件渠道没有 URL，不在 CHANNELS 里；测试发送必须也覆盖它，否则「已配置邮箱却返回空」会被误读成没配上。
-        if ("true".equalsIgnoreCase(systemConfigService.getValue(
-                SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "false"))) {
+        if (systemConfigService.getBoolean(SystemConfigService.OPS_ALERT_EMAIL_ENABLED, false)) {
             if (!emailConfigured()) {
                 probes.add(new ChannelProbe("EMAIL", false,
                         "邮件告警已开启但配置不完整/不合法（SMTP 主机/端口/账号/密码/收件人）"));

@@ -57,4 +57,30 @@ public interface DeviceDailyOnlineRateMapper extends BaseTradeMapper<DeviceDaily
         }
         return out;
     }
+
+    /**
+     * 闭区间 [fromDate, toDate] 按设备在线率均值。「近 7 日」应传 [今天-7, 今天-1]：
+     * 只给下界会把今天的半成品快照（若任务改时点写入）也算进来变成 8 天。
+     */
+    default Map<String, Double> avgRateByDeviceBetween(LocalDate fromDate, LocalDate toDate) {
+        List<DeviceDailyOnlineRate> rows = selectList(Wrappers.<DeviceDailyOnlineRate>lambdaQuery()
+                .ge(DeviceDailyOnlineRate::getKpiDate, fromDate)
+                .le(DeviceDailyOnlineRate::getKpiDate, toDate));
+        Map<String, double[]> acc = new HashMap<>();
+        for (DeviceDailyOnlineRate r : rows) {
+            if (r.getDeviceId() == null || r.getRate() == null) {
+                continue;
+            }
+            double[] a = acc.computeIfAbsent(r.getDeviceId(), k -> new double[2]);
+            a[0] += r.getRate();
+            a[1] += 1;
+        }
+        Map<String, Double> out = new HashMap<>();
+        for (Map.Entry<String, double[]> e : acc.entrySet()) {
+            if (e.getValue()[1] > 0) {
+                out.put(e.getKey(), e.getValue()[0] / e.getValue()[1]);
+            }
+        }
+        return out;
+    }
 }

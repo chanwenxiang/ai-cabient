@@ -7104,6 +7104,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/feedback/{feedbackId}/rating": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rating"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/disputes": {
         parameters: {
             query?: never;
@@ -14505,7 +14521,7 @@ export interface components {
             remark?: string;
         };
         ToggleScheduledTaskRequest: {
-            enabled?: boolean;
+            enabled: boolean;
         };
         RiskRuntimeConfigRequest: {
             /** Format: int32 */
@@ -14810,6 +14826,7 @@ export interface components {
             updatedAt?: string;
             payLiveHint?: boolean;
             approvalStatus?: string;
+            rejectReason?: string;
         };
         MachinePositionConfig: {
             deviceId?: string;
@@ -15037,6 +15054,7 @@ export interface components {
             recipientUserId?: number;
             recipientMerchantId?: string;
             recipientName?: string;
+            status?: string;
         };
         MemberLevelRuleDto: {
             /** Format: int64 */
@@ -15990,6 +16008,8 @@ export interface components {
             paidAt?: string;
             /** Format: date-time */
             refundedAt?: string;
+            /** Format: int32 */
+            refundedCents?: number;
         };
         RechargePrepayRequest: {
             channel: string;
@@ -16221,10 +16241,26 @@ export interface components {
             handledAt?: string;
             /** Format: date-time */
             createdAt?: string;
+            category?: string;
+            /** Format: date-time */
+            slaDueAt?: string;
+            overdue?: boolean;
+            messages?: components["schemas"]["FeedbackMessageDto"][];
+            /** Format: int32 */
+            satisfactionRating?: number;
+            satisfactionComment?: string;
             userName?: string;
             userPhone?: string;
             handlerName?: string;
             deviceName?: string;
+        };
+        FeedbackMessageDto: {
+            /** Format: int64 */
+            messageId?: number;
+            authorType?: string;
+            body?: string;
+            /** Format: date-time */
+            createdAt?: string;
         };
         UserFeedbackDto: {
             /** Format: int64 */
@@ -16246,6 +16282,14 @@ export interface components {
             handledAt?: string;
             /** Format: date-time */
             createdAt?: string;
+            category?: string;
+            /** Format: date-time */
+            slaDueAt?: string;
+            overdue?: boolean;
+            messages?: components["schemas"]["FeedbackMessageDto"][];
+            /** Format: int32 */
+            satisfactionRating?: number;
+            satisfactionComment?: string;
         };
         ManualLineItem: {
             skuId: string;
@@ -17591,6 +17635,8 @@ export interface components {
             paidAt?: string;
             /** Format: date-time */
             refundedAt?: string;
+            /** Format: int32 */
+            refundedCents?: number;
             userName?: string;
             userPhone?: string;
         };
@@ -18827,6 +18873,7 @@ export interface components {
         };
         ReplyRequest: {
             body?: string;
+            content?: string;
         };
         ApiResponseReplyView: {
             /** Format: int32 */
@@ -19773,6 +19820,11 @@ export interface components {
             message?: string;
             data?: components["schemas"]["UserFeedbackDto"];
         };
+        RateFeedbackRequest: {
+            /** Format: int32 */
+            rating: number;
+            comment?: string;
+        };
         FileDisputeRequest: {
             sessionId: string;
             reason: string;
@@ -19795,9 +19847,9 @@ export interface components {
         };
         IssueCouponRequest: {
             /** Format: int64 */
-            couponDefId?: number;
+            couponDefId: number;
             /** Format: int64 */
-            userId?: number;
+            userId: number;
         };
         CreateCouponRequest: {
             couponName?: string;
@@ -20397,6 +20449,11 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             dueAt?: string;
+            orderId?: string;
+            reconDate?: string;
+            channel?: string;
+            /** Format: int64 */
+            outboundId?: number;
         };
         OpsWorkbenchDto: {
             /** Format: int64 */
@@ -21387,11 +21444,20 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        ApiResponseListUserBlacklistDto: {
+        ApiResponsePageResultUserBlacklistDto: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["UserBlacklistDto"][];
+            data?: components["schemas"]["PageResultUserBlacklistDto"];
+        };
+        PageResultUserBlacklistDto: {
+            items?: components["schemas"]["UserBlacklistDto"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
         };
         UserBlacklistDto: {
             /** Format: int64 */
@@ -21890,6 +21956,10 @@ export interface components {
             /** Format: int32 */
             availableQty?: number;
             bins?: components["schemas"]["BinOption"][];
+            /** Format: int32 */
+            packQty?: number;
+            /** Format: date */
+            expiryDate?: string;
         };
         ApiResponsePageResultPurchaseSuggestionDto: {
             /** Format: int32 */
@@ -22162,12 +22232,6 @@ export interface components {
             code?: number;
             message?: string;
             data?: components["schemas"]["MerchantRoleTemplateDto"][];
-        };
-        ApiResponseListMerchantPaymentOnboardingDto: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["MerchantPaymentOnboardingDto"][];
         };
         ApiResponseListMerchantFeeLedger: {
             /** Format: int32 */
@@ -33469,7 +33533,10 @@ export interface operations {
     };
     blacklist: {
         parameters: {
-            query?: never;
+            query?: {
+                page?: number;
+                size?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -33482,7 +33549,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseListUserBlacklistDto"];
+                    "*/*": components["schemas"]["ApiResponsePageResultUserBlacklistDto"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -35881,6 +35948,9 @@ export interface operations {
                 merchantId?: string;
                 channel?: string;
                 status?: string;
+                onboardingId?: number;
+                page?: number;
+                size?: number;
             };
             header?: never;
             path?: never;
@@ -35894,7 +35964,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseListMerchantPaymentOnboardingDto"];
+                    "*/*": components["schemas"]["ApiResponseObject"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -37250,7 +37320,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": {
                     [key: string]: unknown;
@@ -37286,7 +37356,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": {
                     [key: string]: string;
@@ -40892,6 +40962,9 @@ export interface operations {
             query?: {
                 page?: number;
                 size?: number;
+                q?: string;
+                status?: string;
+                assetType?: string;
             };
             header?: never;
             path?: never;
@@ -42925,6 +42998,40 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseUserFeedbackDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    rating: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedbackId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RateFeedbackRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -46387,6 +46494,7 @@ export interface operations {
             query?: {
                 deviceId?: string;
                 overdueOnly?: boolean;
+                outboundId?: number;
                 page?: number;
                 size?: number;
             };
@@ -47463,6 +47571,8 @@ export interface operations {
                 fromDate?: string;
                 toDate?: string;
                 deviceId?: string;
+                sortBy?: string;
+                sortDir?: string;
             };
             header?: never;
             path?: never;
@@ -47584,6 +47694,7 @@ export interface operations {
                 routeCode?: string;
                 lifecycleStatus?: string;
                 deviceId?: string;
+                skuId?: string;
                 page?: number;
                 size?: number;
             };
@@ -47619,6 +47730,8 @@ export interface operations {
                 merchantId?: string;
                 routeCode?: string;
                 lifecycleStatus?: string;
+                deviceId?: string;
+                skuId?: string;
             };
             header?: never;
             path?: never;
@@ -47653,6 +47766,7 @@ export interface operations {
                 keyword?: string;
                 online?: string;
                 deviceId?: string;
+                sortDir?: string;
             };
             header?: never;
             path?: never;
@@ -48533,6 +48647,7 @@ export interface operations {
                 to?: string;
                 q?: string;
                 excludeZero?: boolean;
+                overdue?: boolean;
             };
             header?: never;
             path?: never;
@@ -48594,8 +48709,11 @@ export interface operations {
             query?: {
                 page?: number;
                 size?: number;
+                merchantKeyword?: string;
                 merchantId?: string;
                 status?: string;
+                deviceId?: string;
+                keyword?: string;
             };
             header?: never;
             path?: never;
@@ -48625,8 +48743,11 @@ export interface operations {
     exportRevenueSplits: {
         parameters: {
             query?: {
+                merchantKeyword?: string;
                 merchantId?: string;
                 status?: string;
+                deviceId?: string;
+                keyword?: string;
             };
             header?: never;
             path?: never;
@@ -49655,6 +49776,7 @@ export interface operations {
                 party?: string;
                 from?: string;
                 to?: string;
+                writeOffId?: number;
                 page?: number;
                 size?: number;
             };
@@ -49900,6 +50022,10 @@ export interface operations {
             query?: {
                 page?: number;
                 size?: number;
+                q?: string;
+                audience?: string;
+                channel?: string;
+                status?: string;
             };
             header?: never;
             path?: never;

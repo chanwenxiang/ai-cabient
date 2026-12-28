@@ -443,17 +443,42 @@ public class ConsumerPreauthService {
     }
 
     private void clearSessionPreauth(ShoppingSession session) {
-        session.setPreauthCents(0);
-        session.setPreauthStatus(STATUS_NONE);
-        sessionRepository.save(session);
-        holdRepository.findById(session.getSessionId()).ifPresent(h -> {
+        // 先处理 hold：旧实现只把 hold 标 RELEASED/0，不动账户 frozenCents，
+        // 会话先冻结、后以 skipFreeze/补货/配置关闭重进本方法时冻结额永久泄漏
+        // （可用余额被虚扣且无任何释放路径）。释放口径与 doReleaseIfFrozen 一致。
+        holdRepository.findByIdForUpdate(session.getSessionId()).ifPresent(h -> {
             if (STATUS_FROZEN.equalsIgnoreCase(blankToNone(h.getStatus()))) {
+                int amount = Math.max(0, h.getHoldCents());
+                Long holdUserId = h.getUserId() != null ? h.getUserId() : session.getUserId();
+                if (amount > 0 && holdUserId != null) {
+                    accountRepository.findByIdForUpdate(holdUserId).ifPresent(account -> {
+                        int frozen = Math.max(0, account.getFrozenCents());
+                        int release = Math.min(frozen, amount);
+                        if (release < amount) {
+                            log.warn("preauth clear clamp session={} hold={} frozen={}",
+                                    session.getSessionId(), amount, frozen);
+                        }
+                        account.setFrozenCents(frozen - release);
+                        accountRepository.save(account);
+                        if (release > 0) {
+                            balanceLedgerService.recordFreezeOnly(holdUserId,
+                                    new BalanceLedgerService.BalanceFreezeCommand(
+                                            release, "PREAUTH_RELEASE", session.getSessionId(),
+                                            "PREAUTH_RELEASE:" + session.getSessionId(),
+                                            "开门预授权释放", account.getBalanceCents(),
+                                            account.getBalanceCents(), null));
+                        }
+                    });
+                }
                 h.setStatus(STATUS_RELEASED);
                 h.setHoldCents(0);
                 h.setUpdatedAt(Instant.now());
                 holdRepository.save(h);
             }
         });
+        session.setPreauthCents(0);
+        session.setPreauthStatus(STATUS_NONE);
+        sessionRepository.save(session);
     }
 
     private static boolean isOpsRemote(ShoppingSession session) {

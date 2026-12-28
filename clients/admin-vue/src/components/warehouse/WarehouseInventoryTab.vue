@@ -103,28 +103,31 @@ const emit = defineEmits<{
           </template>
         </el-table-column>
         <el-table-column
-          prop="batchNo"
           label="批次"
           min-width="150"
           class-name="col-text"
           label-class-name="col-text"
-        />
+        >
+          <template #default="{ row }">{{ row.batchNo || '未登记批次' }}</template>
+        </el-table-column>
         <el-table-column
-          prop="productionDate"
           label="生产日期"
           min-width="120"
           align="center"
           class-name="col-status"
           label-class-name="col-status"
-        />
+        >
+          <template #default="{ row }">{{ row.productionDate || '未登记' }}</template>
+        </el-table-column>
         <el-table-column
-          prop="expiryDate"
           label="到期日期"
           min-width="120"
           align="center"
           class-name="col-status"
           label-class-name="col-status"
-        />
+        >
+          <template #default="{ row }">{{ row.expiryDate || '未登记' }}</template>
+        </el-table-column>
         <el-table-column
           prop="quantity"
           label="库存"

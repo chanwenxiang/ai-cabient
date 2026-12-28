@@ -9,7 +9,7 @@
     },
     {
       "file": "clients/admin-vue/src/views/analytics/AnalyticsView.vue",
-      "count": 8
+      "count": 6
     },
     {
       "file": "clients/admin-vue/src/views/dashboard/BigScreenView.vue",
@@ -29,7 +29,8 @@
     },
     {
       "file": "clients/admin-vue/src/views/growth/MarketingRoiView.vue",
-      "count": 1
+      "count": 2,
+      "why": "两处 * 100 均为百分比（点击率 click/exposure*100、核销率 redeemRate*100），非元→分"
     },
     {
       "file": "clients/admin-vue/src/views/growth/ReplenishmentStaffView.vue",
@@ -45,8 +46,8 @@
     },
     {
       "file": "clients/admin-vue/src/views/reports/DeviceReportView.vue",
-      "count": 2,
-      "why": "百分比换算：onlineRate7d * 100 输出设备在线率百分比（表格与 CSV 各 1 处），非元→分"
+      "count": 1,
+      "why": "百分比换算：row.onlineRate7d * 100 输出设备在线率百分比，非元→分"
     },
     {
       "file": "clients/admin-vue/src/views/sla/SlaView.vue",
@@ -95,6 +96,11 @@
       "file": "clients/merchant-mp/src/utils/pricing-insight.ts",
       "count": 2,
       "why": "百分比换算：rate * 100 输出展示百分比（2 处），非元→分"
+    },
+    {
+      "file": "clients/admin-vue/src/views/reports/device-report-footfall-20261228.test.ts",
+      "count": 1,
+      "why": "测试字符串断言引用 DeviceReportView 的 onlineRate7d * 100 在线率百分比表达式，非元→分"
     }
   ],
   "javaEntries": [
@@ -133,7 +139,8 @@
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/FootfallAnalyticsService.java",
-      "count": 3
+      "count": 4,
+      "why": "4 处 * 100 均为比率转百分比或 round2 两位小数舍入（Math.round(v*100.0)/100.0），非金额元→分"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiModelSyncService.java",

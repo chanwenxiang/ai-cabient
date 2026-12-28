@@ -75,6 +75,7 @@ class OpsRbacAdminMerchantBindingGuardTest {
         userMerchantRepository = mock(OpsUserMerchantMapper.class);
         merchantRepository = mock(MerchantMapper.class);
         userInfoRepository = mock(UserInfoMapper.class);
+        org.mockito.Mockito.lenient().when(userInfoRepository.findById(org.mockito.ArgumentMatchers.anyLong())).thenAnswer(inv -> java.util.Optional.of(new com.aicabinet.trade.domain.UserInfo()));
         merchantScopeService = mock(MerchantScopeService.class);
         permissionService = mock(PermissionService.class);
         service = new OpsRbacService(

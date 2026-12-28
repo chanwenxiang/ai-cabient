@@ -76,7 +76,14 @@
           :csv="csvOptions"
           @action="onAction"
         >
-          <el-table-column prop="skuId" label="SKU" width="110" class-name="col-text" />
+          <el-table-column prop="skuId" label="SKU" width="110" class-name="col-text">
+            <template #default="{ row }">
+              <el-button v-if="canViewSku" link type="primary" @click="goSku(row)">
+                {{ row.skuId }}
+              </el-button>
+              <span v-else>{{ row.skuId }}</span>
+            </template>
+          </el-table-column>
           <el-table-column
             prop="skuName"
             label="商品"
@@ -85,13 +92,14 @@
             label-class-name="col-text"
           />
           <el-table-column
-            prop="category"
             label="分类"
             width="100"
             align="center"
             class-name="col-status"
             label-class-name="col-status"
-          />
+          >
+            <template #default="{ row }">{{ categoryLabel(row.category) }}</template>
+          </el-table-column>
           <el-table-column
             label="动销表现"
             width="110"
@@ -153,7 +161,8 @@
 
 <script setup lang="ts">
 import { centsToYuanFixed } from '@/utils/display';
-import { ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { CircleCheck, CircleClose, Warning } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
@@ -162,6 +171,7 @@ import HelpTip from '@/components/HelpTip.vue';
 import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { displayLabel } from '@aicabinet/shared-dict';
+import { useAuthStore } from '@/stores/auth';
 
 type ReviewRow = {
   id: number;
@@ -179,10 +189,25 @@ type ReviewRow = {
   updatedAt?: string | null;
 };
 
+const route = useRoute();
+const router = useRouter();
+const auth = useAuthStore();
+const canViewSku = computed(() => auth.hasPerm('ops:sku:list'));
 const running = ref(false);
 const batchLoading = ref<'delist' | 'keep' | ''>('');
 const days = ref(30);
-const keyword = ref('');
+// 商品管理「选品诊断」行动作深链 ?keyword=SKU：首查前生效，定位到该 SKU 的诊断行
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
+
+/** 跳商品管理定位该 SKU：带 sale=ALL，否则已下架/禁售商品在默认「在售」页签里找不到 */
+function goSku(row: ReviewRow) {
+  void router.push({ path: '/skus', query: { keyword: row.skuId, sale: 'ALL' } });
+}
+
+function categoryLabel(code?: string | null) {
+  if (!code) return '暂无';
+  return displayLabel('category_code', code, code);
+}
 
 /** 关键词为纯前端过滤（接口无该参数）：过滤前移到取数处，与原 displayList 行为一致 */
 function filterByKeyword(rows: ReviewRow[]): ReviewRow[] {
@@ -204,16 +229,25 @@ function filterByKeyword(rows: ReviewRow[]): ReviewRow[] {
 
 /** 拉全量诊断行（后端无 q 参数）：按页循环到取满 total，带安全上限防死循环。 */
 async function fetchAllReviewPages(): Promise<ReviewRow[]> {
-  const size = 200;
+  // 后端 listPage 把 size 钳到 100：这里按 100 请求，页数上限与之对齐；
+  // 超上限必须明示失败，不能静默截断后拿不全的数据过滤/导出冒充全量。
+  const size = 100;
+  const maxPages = 100;
   const all: ReviewRow[] = [];
-  for (let page = 0; page < 50; page += 1) {
+  for (let page = 0; page < maxPages; page += 1) {
     const q = new URLSearchParams({ page: String(page), size: String(size) });
     const data = await api.request<{ items: ReviewRow[]; total: number }>(
       AdminEndpoints.growthSkuReviewList(q)
     );
     const items = data.items || [];
     all.push(...items);
-    if (!items.length || all.length >= (Number(data.total) || 0)) break;
+    const total = Number(data.total) || 0;
+    if (!items.length || all.length >= total) return all;
+    if (page === maxPages - 1) {
+      throw new Error(
+        `诊断行共 ${total} 条，超过前端全量拉取上限 ${size * maxPages} 条，请联系管理员缩小诊断范围`
+      );
+    }
   }
   return all;
 }
@@ -231,9 +265,20 @@ const crud = useCrudTable<ReviewRow>({
   }
 });
 
+watch(
+  () => route.query.keyword,
+  (kw) => {
+    const next = typeof kw === 'string' ? kw : '';
+    if (next !== keyword.value) {
+      keyword.value = next;
+      void crud.search();
+    }
+  }
+);
+
 const csvOptions: CrudCsvOptions = {
   filePrefix: '选品诊断',
-  exportPerm: 'ops:sku:export',
+  exportPerm: 'ops:sku-review:list',
   headers: [
     'SKU',
     '商品',
@@ -252,11 +297,11 @@ const csvOptions: CrudCsvOptions = {
     rows.map((r) => [
       r.skuId,
       r.skuName,
-      r.category || '',
+      categoryLabel(r.category) === '暂无' ? '' : categoryLabel(r.category),
       perfLabel(r.performanceLevel),
       r.salesQty,
       centsToYuanFixed(r.revenueCents),
-      r.stockDays ?? '',
+      r.stockDays ?? '无法估算（无销量）',
       reviewLabel(r.reviewStatus),
       actionLabel(r.actionType),
       r.reason || '',
@@ -296,7 +341,7 @@ async function run() {
   try {
     await api.request<ReviewRow[]>(AdminEndpoints.growthSkuReviewRun(days.value), 'POST');
     await crud.search();
-    ElMessage.success('诊断完成');
+    ElMessage.success(`诊断完成（近 ${days.value} 天窗口）`);
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '诊断失败');
   } finally {
@@ -305,6 +350,18 @@ async function run() {
 }
 
 async function decide(row: ReviewRow, action: string) {
+  if (action === 'RECOMMEND_DELIST') {
+    // 建议下架会让采购建议排除该商品，不是无副作用的标记，须确认
+    try {
+      await ElMessageBox.confirm(
+        `将「${row.skuName}」标为建议下架？采购建议将排除该商品，商品本身暂不停售。`,
+        '建议下架',
+        { type: 'warning', confirmButtonText: '确认建议下架' }
+      );
+    } catch {
+      return;
+    }
+  }
   try {
     await api.request<ReviewRow>(AdminEndpoints.growthSkuReviewDecide(row.skuId), 'POST', {
       action
@@ -382,10 +439,25 @@ async function batchDecide(action: 'DELIST' | 'KEEP') {
     );
     const ok = results.filter((r) => r.status === 'fulfilled').length;
     const fail = results.length - ok;
-    if (fail === 0) ElMessage.success(`已批量${label} ${ok} 个`);
-    else ElMessage.warning(`批量${label}完成：成功 ${ok}，失败 ${fail}`);
-    crud.clearSelection();
+    const failedIds = targets
+      .filter((_, idx) => results[idx].status === 'rejected')
+      .map((r) => r.skuId);
+    if (fail === 0) {
+      ElMessage.success(`已批量${label} ${ok} 个`);
+      crud.clearSelection();
+    } else {
+      const firstError = results.find((r) => r.status === 'rejected') as
+        PromiseRejectedResult | undefined;
+      const reasonText =
+        firstError?.reason instanceof Error ? firstError.reason.message : '未知错误';
+      // 失败时保留勾选供重试（成功行重跑会被后端状态机拒绝并计入失败明细）
+      ElMessage.warning(
+        `批量${label}完成：成功 ${ok}，失败 ${fail}（首个失败：${reasonText}）。勾选已保留，可重试`
+      );
+    }
     await crud.load();
+    // load 会清选：把失败行勾选恢复回来供重试（成功行不再勾）
+    if (failedIds.length) crud.selectedKeys = failedIds;
   } finally {
     batchLoading.value = '';
   }
@@ -429,3 +501,20 @@ function reviewTag(status: string) {
   );
 }
 </script>
+
+<style scoped>
+.link-cell {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 650;
+}
+.link-cell:hover {
+  text-decoration: underline;
+}
+</style>

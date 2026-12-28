@@ -124,6 +124,24 @@ public class AlipayNotifyService {
         if (expected == null || expected.isBlank()) {
             return;
         }
+        // 协议签约/解约通知不带 seller_id（也无 trade_status/out_trade_no）：
+        // 对它套交易通知的 seller 闸会把合法签约通知全拒，免密永远绑不上。
+        // 判据与 PaymentService.isAlipayAgreementNotify 同口径：有 agreement_no
+        // 且无交易字段才跳过；交易通知缺 seller_id 仍 fail-closed。
+        String agreementNo = params.get("agreement_no");
+        String notifyType = params.get("notify_type");
+        // 与 PaymentService.isAlipayAgreementNotify 同判据：notify_type 明示协议通知，
+        // 或带 agreement_no 且无 trade_status（external 在场时可带 out_trade_no）。
+        // 旧判据更窄，handler 认得的合法签约通知会先被这里的 seller 闸拒掉、永不绑定。
+        boolean agreementNotify = (notifyType != null
+                && notifyType.toLowerCase(java.util.Locale.ROOT).contains("agreement"))
+                || (agreementNo != null && !agreementNo.isBlank()
+                && isBlank(params.get("trade_status"))
+                && (isBlank(params.get("out_trade_no"))
+                || !isBlank(params.get("external_agreement_no"))));
+        if (agreementNotify) {
+            return;
+        }
         String sellerId = params.get("seller_id");
         if (sellerId == null || sellerId.isBlank()) {
             // 部分通知不含 seller_id：有配置时拒绝，防漏检
@@ -136,4 +154,7 @@ public class AlipayNotifyService {
         }
     }
 
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
 }

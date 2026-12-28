@@ -341,7 +341,7 @@
           :key="item.type"
           class="todo-row"
           hover-class="todo-row-hover"
-          @click.stop="goTab('/pages/alerts/alerts')"
+          @click.stop="goTodoItem(item)"
         >
           <text class="todo-dot" />
           <view class="todo-copy">
@@ -389,6 +389,7 @@ import { UI_COPY, loadingLabel } from '@aicabinet/shared-uni/ui-copy';
 import { sanitizeNotifyTitle } from '@aicabinet/shared-uni/format';
 import { menuIcon } from '@/utils/menu-icon';
 import { writeAlertsKpiHandoff } from '@/utils/alerts-kpi-handoff';
+import { matchTodoKpiCategory, type TodoKpiKey } from '@/utils/todo-list';
 import { getMerchantUserId, hasPerm, merchantApi } from '@/utils/merchant-api';
 import { useHomeWorkbench } from '@/composables/useHomeWorkbench';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
@@ -515,17 +516,35 @@ function onDisputeTap() {
     goDisputes();
     return;
   }
+  if (!canDevices.value) {
+    uni.showToast({ title: '当前账号无争议/柜机查看权限', icon: 'none' });
+    return;
+  }
   uni.switchTab({ url: '/pages/devices/devices' });
 }
 
 /** 退款单：带状态深链到订单列表（后端 refundOrders 口径就是 status=REFUNDED） */
 function goRefundOrders() {
+  // 四卡可见性只要求 alerts 权限，无订单权限时点进去会被订单页守卫弹回——先明示不跳转。
+  if (!canOrders.value) {
+    uni.showToast({ title: '当前账号无订单查看权限', icon: 'none' });
+    return;
+  }
   uni.navigateTo({ url: '/pages/orders/orders?status=REFUNDED' });
 }
 
 /** 库存偏低 / 临期提醒：切「待办」Tab 并预选类别（switchTab 不能带参 ⇒ storage 一次性交接） */
 function goAlertsKpi(kpi: 'stock' | 'expiry') {
   writeAlertsKpiHandoff(kpi);
+  goTab('/pages/alerts/alerts');
+}
+
+/** 优先待办行：按该行类型预选类别、单柜时预选柜机，避免被待办页旧筛选藏空 */
+function goTodoItem(item: { type: string; deviceId?: string }) {
+  const kpi = (['dispute', 'offline', 'stock', 'expiry'] as TodoKpiKey[]).find((k) =>
+    matchTodoKpiCategory(item.type, k)
+  );
+  if (kpi) writeAlertsKpiHandoff(kpi, item.deviceId || '');
   goTab('/pages/alerts/alerts');
 }
 
@@ -550,6 +569,11 @@ const guideTotal = ref(5);
 const showGuideEntry = computed(() => !guideDismissed.value && guideDone.value < guideTotal.value);
 const guideProgressText = computed(() => `${guideDone.value}/${guideTotal.value}`);
 function refreshGuideEntry() {
+  // 先复位再读本账号缓存：工作台是 Tab 常驻页，换号后无缓存时旧账号进度会残留，
+  // 新账号首屏直接显示别人的「4/5」甚至因已完成而看不到新手入口。
+  guideDismissed.value = false;
+  guideDone.value = 0;
+  guideTotal.value = 5;
   try {
     const dismissedKey = onboardingAccountKey(ONBOARDING_DISMISSED_KEY, getMerchantUserId());
     const progressKey = onboardingAccountKey(ONBOARDING_PROGRESS_KEY, getMerchantUserId());
@@ -557,8 +581,12 @@ function refreshGuideEntry() {
     const raw = progressKey ? uni.getStorageSync(progressKey) : '';
     if (raw) {
       const parsed = JSON.parse(String(raw)) as { done?: number; total?: number };
-      guideDone.value = Number(parsed.done ?? 0);
-      guideTotal.value = Number(parsed.total ?? 5) || 5;
+      const total = Number(parsed.total ?? 5);
+      guideTotal.value = Number.isFinite(total) && total > 0 ? Math.floor(total) : 5;
+      const done = Number(parsed.done ?? 0);
+      guideDone.value = Number.isFinite(done)
+        ? Math.min(guideTotal.value, Math.max(0, Math.floor(done)))
+        : 0;
     }
   } catch {
     /* 缓存损坏按首次处理，入口照常显示 */

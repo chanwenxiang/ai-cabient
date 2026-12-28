@@ -387,7 +387,11 @@ export interface CrudCsvOptions {
   filePrefix: string;
   headers: string[];
   toRows: (rows: any[]) => Array<Array<unknown>>;
-  onImportRows?: (rows: Record<string, string>[]) => Promise<number | CsvImportResult>;
+  /** lineNos 与 rows 对齐，为 CSV 物理行号；报错定位用它，不要按下标推算 */
+  onImportRows?: (
+    rows: Record<string, string>[],
+    lineNos: number[]
+  ) => Promise<number | CsvImportResult>;
   /** 内置导出按钮的权限码；缺省不拦截 */
   exportPerm?: string | string[];
   /** 内置导入按钮的权限码；缺省不拦截 */

@@ -114,6 +114,7 @@
           <view v-for="t in alertTypeOptions" :key="t.value" class="notify-type">
             <switch
               :checked="enabledTypes.includes(t.value)"
+              :disabled="notifyBusy"
               color="var(--brand)"
               :aria-label="t.label"
               @change="(e) => onToggleType(t.value, switchEnabled(e))"
@@ -197,7 +198,14 @@ function subscribeTmplIds(): string[] {
   return id ? [id] : [];
 }
 
+/** 后端回的未知/已下线类型不回填：保存时原样带回可能被后端整单拒绝，开关也无处展示。 */
+function knownTypes(types?: string[] | null): string[] {
+  const allowed = new Set<string>(alertTypeOptions.map((t) => t.value));
+  return [...new Set((types || []).filter((t) => allowed.has(t)))];
+}
+
 function onToggleType(type: string, on: boolean) {
+  if (notifyBusy.value) return;
   const set = new Set(enabledTypes.value);
   if (on) set.add(type);
   else set.delete(type);
@@ -231,7 +239,9 @@ async function onBindWx() {
     const code = await wxLoginCode();
     const prefs = await merchantApi.notifyWxBind(code);
     wxBound.value = !!prefs.wxBound;
-    enabledTypes.value = [...(prefs.enabledAlertTypes || [])];
+    // 未保存的开关编辑不被绑定回包覆盖；无脏编辑才同步服务端偏好
+    if (!prefsDirty.value) enabledTypes.value = knownTypes(prefs.enabledAlertTypes);
+    prefsLoaded.value = true;
     if (subscribe.status === 'ok') showSubscribeFeedback(subscribe, '微信提醒已绑定');
     else showSubscribeFeedbackWithGuide(subscribe, '微信提醒已绑定');
   } catch (e) {
@@ -256,7 +266,9 @@ async function onUnbindWx() {
   try {
     const prefs = await merchantApi.notifyWxUnbind();
     wxBound.value = !!prefs.wxBound;
-    enabledTypes.value = [...(prefs.enabledAlertTypes || [])];
+    enabledTypes.value = knownTypes(prefs.enabledAlertTypes);
+    prefsDirty.value = false;
+    prefsLoaded.value = true;
     showSuccess('已解除小程序绑定');
   } catch (e) {
     showLongError(e, '解绑失败');
@@ -322,16 +334,22 @@ async function onSaveSubscribe() {
   }
   notifyBusy.value = true;
   let subscribe: SubscribeRequestResult | null = null;
+  const typesToSave = knownTypes(enabledTypes.value);
   try {
-    if (isMpWeixin) {
+    // 全部关闭时不请求订阅授权（弹了也无提醒可发），文案也不得报「已开启」
+    if (isMpWeixin && typesToSave.length) {
       subscribe = await requestMerchantSubscribe(subscribeTmplIds());
     }
-    const prefs = await merchantApi.notifySubscribe(enabledTypes.value);
-    enabledTypes.value = [...(prefs.enabledAlertTypes || [])];
+    const prefs = await merchantApi.notifySubscribe(typesToSave);
+    enabledTypes.value = knownTypes(prefs.enabledAlertTypes);
     prefsDirty.value = false;
     prefsLoaded.value = true;
-    if (!isMpWeixin) {
+    if (!typesToSave.length) {
+      showSuccess('偏好已保存，提醒已全部关闭');
+    } else if (!isMpWeixin) {
       showSuccess('偏好已保存（推送请在微信小程序开启）');
+    } else if (wxBound.value !== true) {
+      showSuccess('偏好已保存，请先绑定微信后才能收到提醒');
     } else if (subscribe?.status === 'ok') {
       showSubscribeFeedback(subscribe, '提醒已开启，偏好已保存');
     } else if (subscribe) {
@@ -376,7 +394,7 @@ async function loadNotifyStatus() {
     ]);
     if (prefsRes.status === 'fulfilled') {
       wxBound.value = !!prefsRes.value.wxBound;
-      if (!prefsDirty.value) enabledTypes.value = [...(prefsRes.value.enabledAlertTypes || [])];
+      if (!prefsDirty.value) enabledTypes.value = knownTypes(prefsRes.value.enabledAlertTypes);
       prefsLoaded.value = true;
     } else {
       // 失败保持未知态（null），不回落「未绑定」；已确认过的值也不被一次抖动抹掉。

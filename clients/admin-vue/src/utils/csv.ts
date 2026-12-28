@@ -33,8 +33,10 @@ function unknownToDisplayString(value: unknown): string {
  *
  * R2-A15：负数金额（如 `-500.00`）不是公式，前缀 `'` 会让 Excel 把它当文本、无法求和。
  * 纯十进制数（可选负号、两位小数或整数）豁免；`-1+2`、`-cmd|...` 这类仍按公式处理。
+ * 带正号的金额（`+500.00`，流水/增减列常见）同理豁免；但 `+8613800000000`
+ * 这类无小数点的正号长整数仍中和（手机号形态，不得被 Excel 当数值吞掉 +86）。
  */
-const PLAIN_DECIMAL_RE = /^-?\d+(\.\d+)?$/;
+const PLAIN_DECIMAL_RE = /^(?:-?\d+(?:\.\d+)?|\+\d+\.\d+)$/;
 
 export function escapeCsvCell(value: unknown): string {
   let s = unknownToDisplayString(value);
@@ -53,7 +55,25 @@ export function escapeCsvCell(value: unknown): string {
  * 里嵌了联系方式就整表落盘。此前只认整格形态，自由文本嵌入 PII 原样导出。
  * 两侧须非数字/字母数字，条码/订单号等更长编码串不误伤；与后端
  * CsvCells.escapeFreeText 同口径（税号前4后4、身份证前3后4、手机前3后4）。
+ *
+ * 例外：前端对所有单元格无差别脱敏（后端标识列走不脱敏的 escape 通道），
+ * 恰好 18 位的纯数字单号（日期+流水/雪花号）此前被身份证规则整段掩掉、
+ * 导出无法勾稽。纯数字 18 位须出生日期段（第 7-14 位）为真实日期才按
+ * 身份证掩；带 X 校验位的形态单号不会出现，无条件掩。
  */
+function isPlausibleIdCard(m: string): boolean {
+  if (/[Xx]$/.test(m)) return true;
+  const year = Number(m.slice(6, 10));
+  const month = Number(m.slice(10, 12));
+  const day = Number(m.slice(12, 14));
+  if (year < 1900 || year > new Date().getFullYear() || month < 1 || month > 12 || day < 1) {
+    return false;
+  }
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return day <= daysInMonth;
+}
+
 export function maskCsvPiiCell(value: unknown): unknown {
   if (typeof value !== 'string') return value;
   return (
@@ -62,7 +82,9 @@ export function maskCsvPiiCell(value: unknown): unknown {
         /(?<![0-9A-Za-z])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![0-9A-Za-z])/g,
         (m) => `${m[0]}***${m.slice(m.indexOf('@'))}`
       )
-      .replace(/(?<!\d)\d{17}[\dXx](?![\dXx])/g, (m) => `${m.slice(0, 3)}***********${m.slice(-4)}`)
+      .replace(/(?<!\d)\d{17}[\dXx](?![\dXx])/g, (m) =>
+        isPlausibleIdCard(m) ? `${m.slice(0, 3)}***********${m.slice(-4)}` : m
+      )
       // 税号大小写一并判：自由文本手写小写税号此前整段漏检（与后端 CsvCells 同口径）
       .replace(
         /(?<![0-9A-Za-z])(?=[0-9A-HJ-NPQRTUWXYa-hj-npqrtuwxy]*[A-HJ-NPQRTUWXYa-hj-npqrtuwxy])[0-9][0-9A-HJ-NPQRTUWXYa-hj-npqrtuwxy]{17}(?![0-9A-Za-z])/g,
@@ -104,12 +126,22 @@ export function downloadCsv(filename: string, headers: string[], rows: Array<Arr
   URL.revokeObjectURL(url);
 }
 
+/** 一行 CSV 及其在原文件中的物理行号（1 起，行首所在行）。 */
+export type CsvParsedRow = {
+  cells: string[];
+  lineNo: number;
+};
+
 type CsvParseState = {
-  rows: string[][];
+  rows: CsvParsedRow[];
   row: string[];
   cell: string;
   inQuotes: boolean;
   cellStarted: boolean;
+  /** 当前物理行号（1 起）；引号内换行与行尾换行都推进 */
+  lineNo: number;
+  /** 当前逻辑行行首的物理行号 */
+  rowStartLineNo: number;
 };
 
 function handleQuotedChar(state: CsvParseState, raw: string, i: number): number {
@@ -122,6 +154,7 @@ function handleQuotedChar(state: CsvParseState, raw: string, i: number): number 
     state.inQuotes = false;
     return i;
   }
+  if (ch === '\n') state.lineNo += 1;
   state.cell += ch;
   return i;
 }
@@ -130,8 +163,9 @@ function flushRow(state: CsvParseState) {
   state.row.push(state.cell);
   state.cell = '';
   state.cellStarted = false;
+  // 全空行仍丢弃（不导入），但物理行号已推进，后续行报错行号与原文件一致
   if (state.row.some((c) => c.trim() !== '')) {
-    state.rows.push(state.row);
+    state.rows.push({ cells: state.row, lineNo: state.rowStartLineNo });
   }
   state.row = [];
 }
@@ -153,19 +187,33 @@ function handleUnquotedChar(state: CsvParseState, ch: string) {
   }
   if (ch === '\n') {
     flushRow(state);
+    state.lineNo += 1;
+    state.rowStartLineNo = state.lineNo;
     return;
   }
   state.cell += ch;
   state.cellStarted = true;
 }
 
-/** Minimal CSV parser: supports quoted fields and commas. */
-export function parseCsv(text: string): string[][] {
+/**
+ * Minimal CSV parser: supports quoted fields and commas.
+ * 每行带物理行号：全空行被丢弃、引号内可含换行，按数据下标推算行号
+ * （idx + 2）会与原文件错位，导入报错必须用这里的 lineNo 定位。
+ */
+export function parseCsvWithLineNumbers(text: string): CsvParsedRow[] {
   const raw = text
     .replace(/^\uFEFF/, '')
     .replaceAll('\r\n', '\n')
     .replaceAll('\r', '\n');
-  const state: CsvParseState = { rows: [], row: [], cell: '', inQuotes: false, cellStarted: false };
+  const state: CsvParseState = {
+    rows: [],
+    row: [],
+    cell: '',
+    inQuotes: false,
+    cellStarted: false,
+    lineNo: 1,
+    rowStartLineNo: 1
+  };
   let i = 0;
   while (i < raw.length) {
     const ch = raw[i];
@@ -180,11 +228,24 @@ export function parseCsv(text: string): string[][] {
     throw new Error('CSV 引号未闭合，文件可能损坏或截断');
   }
   state.row.push(state.cell);
-  if (state.row.some((c) => c.trim() !== '')) state.rows.push(state.row);
+  if (state.row.some((c) => c.trim() !== '')) {
+    state.rows.push({ cells: state.row, lineNo: state.rowStartLineNo });
+  }
   return state.rows;
 }
 
-export function csvRowsToObjects(rows: string[][]): Record<string, string>[] {
+export function parseCsv(text: string): string[][] {
+  return parseCsvWithLineNumbers(text).map((r) => r.cells);
+}
+
+/**
+ * 表头行 + 数据行转对象。lineNos 与 rows 一一对应（含表头行，来自
+ * parseCsvWithLineNumbers）；不传时按无空行/无引号内换行推算（旧口径）。
+ */
+export function csvRowsToObjects(
+  rows: string[][],
+  lineNos?: readonly number[]
+): Record<string, string>[] {
   if (rows.length < 2) return [];
   const headers = rows[0].map((h) => h.trim());
   // 第19轮C面：重复表头此前后列静默覆盖前列、多余列静默丢弃，导入预览与落库不一致
@@ -195,7 +256,9 @@ export function csvRowsToObjects(rows: string[][]): Record<string, string>[] {
   }
   return rows.slice(1).map((cols, rowIdx) => {
     if (cols.length > headers.length && cols.slice(headers.length).some((c) => c.trim() !== '')) {
-      throw new Error(`CSV 第 ${rowIdx + 2} 行列数多于表头，请核对文件列结构`);
+      throw new Error(
+        `CSV 第 ${lineNos?.[rowIdx + 1] ?? rowIdx + 2} 行列数多于表头，请核对文件列结构`
+      );
     }
     const obj: Record<string, string> = {};
     headers.forEach((h, i) => {
@@ -203,6 +266,25 @@ export function csvRowsToObjects(rows: string[][]): Record<string, string>[] {
     });
     return obj;
   });
+}
+
+/**
+ * 导入入口：文本 → 数据行对象 + 与之对齐的物理行号（不含表头）。
+ * 导入方报错/回传后端 rowNo 必须用 lineNos，不要按下标 idx + 2 推算。
+ */
+export function parseCsvObjects(text: string): {
+  rows: Record<string, string>[];
+  lineNos: number[];
+} {
+  const parsed = parseCsvWithLineNumbers(text);
+  const lineNos = parsed.map((r) => r.lineNo);
+  return {
+    rows: csvRowsToObjects(
+      parsed.map((r) => r.cells),
+      lineNos
+    ),
+    lineNos: lineNos.slice(1)
+  };
 }
 
 /**

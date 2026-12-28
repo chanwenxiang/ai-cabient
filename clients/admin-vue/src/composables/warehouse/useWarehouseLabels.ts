@@ -118,21 +118,39 @@ export function useWarehouseLabels(deps: UseWarehouseLabelsDeps) {
     globalThis.open(url, '_blank', 'noopener,noreferrer');
   }
 
-  function expiryDays(value: string) {
-    return Math.ceil((new Date(value).getTime() - Date.now()) / 86400000);
+  /** 剩余天数按 Asia/Shanghai 自然日（与后端效期口径一致）；未登记/非法日期返回 null，不假装安全。 */
+  function expiryDays(value?: string | null): number | null {
+    if (!value) return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value).trim());
+    if (!m) return null;
+    const expiryUtc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const todayParts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(new Date());
+    const part = (t: string) => Number(todayParts.find((p) => p.type === t)?.value);
+    const todayUtc = Date.UTC(part('year'), part('month') - 1, part('day'));
+    if (!Number.isFinite(expiryUtc) || !Number.isFinite(todayUtc)) return null;
+    return Math.round((expiryUtc - todayUtc) / 86400000);
   }
 
-  function expiryText(value: string) {
+  function expiryText(value?: string | null) {
     const days = expiryDays(value);
+    if (days == null) return '未登记到期日';
     if (days < 0) return '已过期';
+    if (days === 0) return '今日到期';
     if (days <= 7) return '临期';
     return `${days} 天`;
   }
 
-  function expiryType(value: string) {
+  function expiryType(value?: string | null) {
     const days = expiryDays(value);
+    if (days == null) return 'info';
     if (days < 0) return 'danger';
     if (days <= 7) return 'warning';
+    if (days <= 30) return 'primary';
     return 'success';
   }
 

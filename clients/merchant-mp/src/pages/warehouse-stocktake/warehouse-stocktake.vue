@@ -72,13 +72,13 @@
               <template v-else>
                 <text class="chip">实盘 {{ st.countedQty ?? '—' }}</text>
                 <text class="chip" :class="(st.diffQty ?? 0) === 0 ? 'chip-ok' : 'chip-warn'">
-                  差异 {{ st.diffQty ?? 0 }}
+                  差异 {{ st.diffQty ?? '—' }}
                 </text>
               </template>
             </view>
             <view class="st-foot">
               <text class="st-time">{{ fmtTime(st.createdAt) }}</text>
-              <text v-if="(st.diffLineCount ?? 0) > 0" class="st-diff-lines"
+              <text v-if="!listBookMasked(st) && (st.diffLineCount ?? 0) > 0" class="st-diff-lines"
                 >{{ st.diffLineCount }} 行有差异</text
               >
             </view>
@@ -301,7 +301,7 @@
           <view class="card">
             <view class="list-head">
               <text class="section">现场照片</text>
-              <text class="list-stat">{{ photos.length }}/5</text>
+              <text class="list-stat">{{ photoTotal }}/5</text>
             </view>
             <view class="photo-grid">
               <image
@@ -315,7 +315,7 @@
                 @click="previewPhoto(p)"
               />
               <view
-                v-if="!isDone && photos.length < 5"
+                v-if="!isDone && photoTotal < 5"
                 role="button"
                 class="photo-add"
                 :class="{ 'is-busy': uploadingPhoto }"
@@ -477,6 +477,8 @@ const detailId = ref(0);
 const detailError = ref('');
 const editRows = ref<EditRow[]>([]);
 const photos = ref<PhotoView[]>([]);
+/** 服务端照片总数（含下载失败的）：计数与 5 张上限按它算，不能按成功下载数 */
+const photoTotal = ref(0);
 const acting = ref(false);
 /** B9 只看差异（明盘）/只看未录入（盲盘） */
 const diffOnly = ref(false);
@@ -682,10 +684,12 @@ async function loadMoreStocktakes() {
     const page = await merchantApi.warehouseStocktakes(q);
     if (seq !== listSeq) return;
     const items = page?.items || [];
-    stocktakes.value = stocktakes.value.concat(items);
+    const seen = new Set(stocktakes.value.map((x) => x.stocktakeId));
+    stocktakes.value = stocktakes.value.concat(items.filter((x) => !seen.has(x.stocktakeId)));
     listTotal.value = page?.total ?? listTotal.value;
     listPage.value += 1;
-    listHasMore.value = stocktakes.value.length < listTotal.value;
+    // hasMore 按原始页大小判：去重后长度可能永远 < total，空页也会一直给「加载更多」
+    listHasMore.value = items.length >= 20 && stocktakes.value.length < listTotal.value;
   } catch (e) {
     if (seq !== listSeq) return;
     showLongError(e, '加载更多失败');
@@ -696,6 +700,10 @@ async function loadMoreStocktakes() {
 
 async function submitCreate() {
   if (creating.value) return;
+  if (!canRequest.value || !warehouseGate.value.enabled) {
+    showError(!canRequest.value ? '当前账号无盘点权限' : '未绑定分仓，暂时无法盘点');
+    return;
+  }
   creating.value = true;
   try {
     const st = await merchantApi.warehouseStocktakeCreate({
@@ -733,6 +741,7 @@ async function loadDetail() {
   detail.value = null;
   editRows.value = [];
   photos.value = [];
+  photoTotal.value = 0;
   try {
     const st = await merchantApi.warehouseStocktake(detailId.value);
     if (seq !== detailSeq) return;
@@ -772,7 +781,9 @@ async function reloadDetailPreservingDrafts() {
 
 // ── 行编辑 ──
 function rowEditable(row: EditRow): boolean {
-  return canRequest.value && isLineEditable(detail.value?.status, row.status);
+  // acting（提交待复核/取消确认与落库全程）期间锁行编辑：persistUnsavedLines 已快照改动行，
+  // 期间再改已落库行不会被 complete 带上，等于静默按旧实盘过账
+  return canRequest.value && !acting.value && isLineEditable(detail.value?.status, row.status);
 }
 
 /** 复读共享判据：空输入 = 未录入（null），不是「实盘 0」 */
@@ -844,7 +855,7 @@ function showNotesEditor(row: EditRow): boolean {
  * R3-B-R3-5：过账前把「与底稿不同」的实盘先落库 —— 否则按上次保存值调库存（静默错账）。
  * 只 PUT 改动行（幂等），不回写他人并发保存的行。
  */
-async function persistUnsavedLines(): Promise<boolean> {
+async function persistUnsavedLines(targetDetailId = detailId.value): Promise<boolean> {
   // 清空已保存实盘（counted=null）、只改备注/原因都算改动，必须显式落库；
   // 旧实现过滤空行 ⇒ 清空不落库，提交时按旧实盘过账（静默错账）。
   const changed = changedStocktakeRows(editRows.value, rowBaseline);
@@ -865,12 +876,14 @@ async function persistUnsavedLines(): Promise<boolean> {
     }
     try {
       const updated = await merchantApi.warehouseStocktakeUpdateLine(
-        detailId.value,
+        targetDetailId,
         row.lineId,
         built.body
       );
-      row.status = updated.status || 'PENDING';
-      rowBaseline.set(row.lineId, sentKey);
+      if (targetDetailId === detailId.value) {
+        row.status = updated.status || 'PENDING';
+        rowBaseline.set(row.lineId, sentKey);
+      }
     } catch (e) {
       // R5-B6：点名到行，否则多行场景无从定位
       // MA-580：行名 + 服务端消息可能 50 字级（toast 只留 19 字），走 showLongError 全文展示
@@ -927,13 +940,15 @@ async function saveLine(row: EditRow) {
     return;
   }
   row.saving = true;
+  const targetDetailId = detailId.value;
   const sentKey = rowDraftKey(row); // R6-F2：await 前快照（保存期间的在途编辑不得标「已存」）
   try {
     const updated = await merchantApi.warehouseStocktakeUpdateLine(
-      detailId.value,
+      targetDetailId,
       row.lineId,
       built.body
     );
+    if (targetDetailId !== detailId.value) return;
     row.status = updated.status || 'PENDING';
     // 修复 2026-10-14：不再 loadDetail 重建整表——那会把其它行未保存的
     // 实盘数/备注/原因冲掉（现场盘点数据丢失）。就地只更新本行状态。
@@ -951,6 +966,7 @@ async function loadPhotos(seq = detailSeq) {
   try {
     const list = await merchantApi.warehouseStocktakeEvidenceList(detailId.value);
     if (seq !== detailSeq) return;
+    photoTotal.value = (list || []).length;
     const views: PhotoView[] = [];
     let failed = 0;
     for (const att of list || []) {
@@ -974,6 +990,7 @@ async function loadPhotos(seq = detailSeq) {
   } catch {
     if (seq !== detailSeq) return;
     photos.value = [];
+    photoTotal.value = 0;
   }
 }
 
@@ -984,6 +1001,7 @@ function previewPhoto(p: PhotoView) {
 
 async function choosePhoto() {
   if (uploadingPhoto.value) return;
+  const targetDetailId = detailId.value;
   // 选图与上传是一个异步周期，busy 必须在系统弹窗打开前就置位。
   uploadingPhoto.value = true;
   try {
@@ -994,20 +1012,20 @@ async function choosePhoto() {
       showError(chooseImageErrorMessage(chosen, '拍照'));
       return;
     }
-    await uploadPhoto(path);
+    await uploadPhoto(path, targetDetailId);
   } finally {
     uploadingPhoto.value = false;
   }
 }
 
-async function uploadPhoto(path: string) {
+async function uploadPhoto(path: string, targetDetailId: number) {
   try {
     // R15-L4：与 device-stocktake / replenishment / dispute 同族对齐——上传前本地先卡
     // 尺寸上限（超限抛错走 showError），不给用户「传了半天被后端 5MB 门拒」的体验。
     await assertLocalImageSize(path);
-    await merchantApi.uploadStocktakeEvidence(detailId.value, path);
+    await merchantApi.uploadStocktakeEvidence(targetDetailId, path);
     showSuccess('照片已上传');
-    await loadPhotos();
+    if (targetDetailId === detailId.value) await loadPhotos();
   } catch (e) {
     showLongError(e, '照片上传失败');
   }
@@ -1020,6 +1038,8 @@ function confirmThen(
   content: string,
   confirmText: string
 ) {
+  if (acting.value) return;
+  acting.value = true;
   uni.showModal({
     title,
     content,
@@ -1027,12 +1047,20 @@ function confirmThen(
     cancelText: '取消',
     success: (res) => {
       if (res.confirm) void action();
+      else acting.value = false;
+    },
+    fail: () => {
+      acting.value = false;
     }
   });
 }
 
 function doComplete() {
   if (acting.value) return;
+  if (!editRows.value.length) {
+    showError('该仓暂无有货批次，无需提交盘点');
+    return;
+  }
   // 未录完/非法实盘禁止提交：分别计数，明盘也不得称「全部一致」（后端 complete 同拒 null 行）
   const gate = stocktakeSubmitGateForRows(editRows.value);
   if (!gate.ok) {
@@ -1052,12 +1080,15 @@ function doComplete() {
       : `${progressText}与账面全部一致。`;
   confirmThen(
     async () => {
-      acting.value = true;
+      const targetDetailId = detailId.value;
       try {
-        if (!(await persistUnsavedLines())) return;
-        detail.value = await merchantApi.warehouseStocktakeComplete(detailId.value);
+        if (!(await persistUnsavedLines(targetDetailId))) return;
+        const done = await merchantApi.warehouseStocktakeComplete(targetDetailId);
         showSuccess('盘点已完成');
-        await loadDetail();
+        if (targetDetailId === detailId.value) {
+          detail.value = done;
+          await loadDetail();
+        }
       } catch (e) {
         showLongError(e, '完成失败');
       } finally {
@@ -1071,13 +1102,17 @@ function doComplete() {
 }
 
 function doCancel() {
+  if (acting.value) return;
   confirmThen(
     async () => {
-      acting.value = true;
+      const targetDetailId = detailId.value;
       try {
-        detail.value = await merchantApi.warehouseStocktakeCancel(detailId.value);
+        const cancelled = await merchantApi.warehouseStocktakeCancel(targetDetailId);
         showSuccess('已取消');
-        await loadDetail();
+        if (targetDetailId === detailId.value) {
+          detail.value = cancelled;
+          await loadDetail();
+        }
       } catch (e) {
         showLongError(e, '取消失败');
       } finally {

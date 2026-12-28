@@ -63,6 +63,8 @@ class WarehouseStocktakeServiceTest {
                 warehouseService, approvalWorkflowService, distributedLockService, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         lenient().when(distributedLockService.tryLock(any(), eq(60L), eq(5L))).thenReturn(true);
+        org.mockito.Mockito.lenient().when(warehouseService.pushdownWarehouseIds(org.mockito.ArgumentMatchers.any())).thenReturn(null);
+        org.mockito.Mockito.lenient().when(warehouseService.pushdownWarehouseIds(org.mockito.ArgumentMatchers.any())).thenReturn(null);
         // V636：默认差异小额自过（单位成本 ¥10），大额用例在用例内改桩。
         lenient().when(skuCatalogRepository.selectBatchIds(any()))
                 .thenAnswer(a -> {
@@ -406,6 +408,18 @@ class WarehouseStocktakeServiceTest {
         when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
 
         assertThrows(ResponseStatusException.class, () -> service.cancel(1L, 1L));
+    }
+
+    @Test
+    void cancel_shouldAllowInProgress() {
+        WarehouseStocktake st = stocktake("IN_PROGRESS");
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+        lenient().when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of());
+
+        var dto = service.cancel(1L, 1L);
+
+        assertEquals("CANCELLED", dto.status());
     }
 
     // ── V349 分仓负责人通道：商户小程序盘点复用整仓流程 ──

@@ -37,7 +37,9 @@ export function canRefundOnResultPage(input: {
   refundPolicy?: string | null;
 }): boolean {
   if (!input.orderId || input.refundDone || input.disputeFiled) return false;
-  if (Number(input.totalAmountCents ?? 0) <= 0) return false;
+  // NaN/非法金额不得放行退款入口（Number(NaN) <= 0 为 false 会漏过）
+  if (!Number.isFinite(Number(input.totalAmountCents)) || Number(input.totalAmountCents) <= 0)
+    return false;
   if (input.refundPolicy === 'DISPUTE_ONLY') return false;
   return isRefundableOrderStatus(input.status, 'result-page');
 }
@@ -255,7 +257,12 @@ export function validatePositiveCents(input: {
   amountCents: number | null | undefined;
   maxCents?: number;
 }): MoneyAmountValidationError | null {
-  if (input.amountCents == null || !Number.isFinite(input.amountCents) || input.amountCents <= 0) {
+  // 金额契约是整数分：小数分（如元误传 10.5）必须拦下，不得放行到写请求。
+  if (
+    input.amountCents == null ||
+    !Number.isSafeInteger(input.amountCents) ||
+    input.amountCents <= 0
+  ) {
     return 'INVALID_AMOUNT';
   }
   if (

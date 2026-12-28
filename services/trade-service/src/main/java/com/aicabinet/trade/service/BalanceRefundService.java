@@ -112,7 +112,9 @@ public class BalanceRefundService {
 
     @Transactional(readOnly = true)
     public List<BalanceRefundRequestDto> listMine(Long userId) {
-        return requestMapper.findByUserIdOrderByCreatedAtDesc(userId, 20).stream()
+        // 与消费者端 REFUND_LIST_CAP=50 对齐：此前只回 20 条，前端「仅显示最近 50 条」
+        // 截断提示永不触发，用户以为看到全部申请。
+        return requestMapper.findByUserIdOrderByCreatedAtDesc(userId, 50).stream()
                 .map(this::toDto)
                 .toList();
     }
@@ -200,8 +202,13 @@ public class BalanceRefundService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "单次申请不超过 ¥" + String.format("%.2f", maxCents / 100.0));
         }
-        if (requestMapper.countByUserIdAndStatus(userId, STATUS_PENDING) > 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "已有待审核的退款申请，请等待处理完成");
+        // PROCESSING/PARTIAL 同样占用原路退容量：其切片尚未全部落 refunded_cents，
+        // 只拦 PENDING 时第二单可按同一批充值单容量再冻结一笔，审批时才发现可退不足、
+        // 冻结被无谓占用到人工驳回；续退补扣也会与第二单冻结互抢可用余额。
+        if (requestMapper.countByUserIdAndStatus(userId, STATUS_PENDING) > 0
+                || requestMapper.countByUserIdAndStatus(userId, STATUS_PROCESSING) > 0
+                || requestMapper.countByUserIdAndStatus(userId, STATUS_PARTIAL) > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已有待审核或处理中的退款申请，请等待处理完成");
         }
         UserAccount account = accountMapper.findByIdForUpdate(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ACCOUNT_NOT_FOUND));
@@ -373,8 +380,11 @@ public class BalanceRefundService {
                 operatorId, BIZ_BALANCE_REFUND, String.valueOf(req.getRequestId()), trim(remark));
         boolean fullyApproved = approvalWorkflowService.isInstanceApproved(
                 BIZ_BALANCE_REFUND, String.valueOf(req.getRequestId()));
+        // 审批人/备注/时间必须落库：此前仅 !fullyApproved 时 updateById，终审通过后
+        // debitAndMarkProcessing 行锁重查拿到 reviewer=null，列表操作人显「—」、
+        // markRefundSuccess 审计也回落系统账号 0，终审人留痕丢失。
+        requestMapper.updateById(req);
         if (!fullyApproved) {
-            requestMapper.updateById(req);
             auditService.appendLog(operatorId, "BALANCE_REFUND_APPROVE", BIZ_BALANCE_REFUND,
                     String.valueOf(req.getRequestId()), "初审通过 " + req.getRequestNo());
         }
@@ -686,7 +696,8 @@ public class BalanceRefundService {
         boolean anyProcessing = current.stream().anyMatch(a -> SLICE_PROCESSING.equals(a.getStatus()));
         boolean anySucceeded = current.stream().anyMatch(a -> SLICE_SUCCEEDED.equals(a.getStatus()));
         String nextStatus = anyProcessing ? STATUS_PROCESSING : (anySucceeded ? STATUS_PARTIAL : STATUS_FAILED);
-        String failReason = cause == null || cause.isBlank() ? "渠道退款异常" : cause;
+        String failReason = truncateFailReason(
+                cause == null || cause.isBlank() ? "渠道退款异常" : cause);
         Instant updatedAt = Instant.now();
         if (requestMapper.failIfProcessing(req.getRequestId(), nextStatus, failReason, updatedAt) == 0) {
             throw new IllegalStateException("退款申请已离开 PROCESSING，拒绝覆盖渠道切片结果 request="
@@ -900,7 +911,8 @@ public class BalanceRefundService {
         }
         req.setStatus(!processing.isEmpty() ? STATUS_PROCESSING
                 : (succeededCents > 0 ? STATUS_PARTIAL : STATUS_FAILED));
-        req.setFailReason(cause.getMessage() == null ? "渠道退款失败" : cause.getMessage());
+        req.setFailReason(truncateFailReason(
+                cause.getMessage() == null ? "渠道退款失败" : cause.getMessage()));
         req.setUpdatedAt(Instant.now());
         requestMapper.updateById(req);
         log.error("balance refund failed request={} reversed={} succeeded={} processing={}",
@@ -1087,6 +1099,11 @@ public class BalanceRefundService {
             }
         }
         return reviewerId == null ? null : "操作人" + reviewerId;
+    }
+
+    /** fail_reason VARCHAR(512)：渠道异常消息超长时截断，避免失败收口事务因列宽回滚、切片悬空 PROCESSING。 */
+    private static String truncateFailReason(String value) {
+        return value == null || value.length() <= 512 ? value : value.substring(0, 512);
     }
 
     private static String trim(String value) {

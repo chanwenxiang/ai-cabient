@@ -119,6 +119,31 @@ describe('parseAnnouncementImportRows', () => {
     expect(r.errors[0]).toContain('无发布权限');
   });
 
+  it('内容超过 10000 字整行跳过并报行号', () => {
+    const r = parseAnnouncementImportRows([row({ 内容: 'x'.repeat(10001) })], maps, {
+      canPublish: true
+    });
+    expect(r.valid).toEqual([]);
+    expect(r.errors[0]).toContain('第 2 行');
+    expect(r.errors[0]).toContain('10000');
+  });
+
+  it('物理行号优先于下标推算：空行/引号内换行后报错与 rowNo 都对齐原文件', () => {
+    // 模拟原文件：第4行好行、第7行坏行（中间空行与多行内容已被 CSV 层折叠）
+    const r = parseAnnouncementImportRows([row(), row({ 目标: '商戶' })], maps, {
+      canPublish: true,
+      lineNos: [4, 7]
+    });
+    expect(r.valid[0].rowNo).toBe(4);
+    expect(r.errors[0]).toContain('第 7 行');
+    // lineNos 缺失/非法时回落 idx + 2，不报 NaN/第 0 行
+    const fallback = parseAnnouncementImportRows([row({ 标题: '' })], maps, {
+      canPublish: true,
+      lineNos: [0]
+    });
+    expect(fallback.errors[0]).toContain('第 2 行');
+  });
+
   it('发布时间列不导入时给出警告', () => {
     const r = parseAnnouncementImportRows([row({ 发布时间: '2026-01-01 10:00' })], maps, {
       canPublish: true

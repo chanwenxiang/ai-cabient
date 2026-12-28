@@ -5,6 +5,8 @@ import {
   escapeCsvCell,
   maskCsvPiiCell,
   parseCsv,
+  parseCsvObjects,
+  parseCsvWithLineNumbers,
   toCsv
 } from '@/utils/csv';
 
@@ -14,6 +16,12 @@ describe('maskCsvPiiCell', () => {
     expect(maskCsvPiiCell('zhangsan@example.com')).toBe('z***@example.com');
     expect(maskCsvPiiCell('110101199001011234')).toBe('110***********1234');
     expect(maskCsvPiiCell('6901234567890')).toBe('6901234567890');
+    // 恰好 18 位的纯数字单号（日期+流水/雪花号）出生日期段不成立，不按身份证误掩
+    expect(maskCsvPiiCell('202612280001234567')).toBe('202612280001234567');
+    expect(maskCsvPiiCell('179050832171028013')).toBe('179050832171028013');
+    expect(maskCsvPiiCell('单号 202612280001234567')).toBe('单号 202612280001234567');
+    // 出生日期段成立的 18 位仍按身份证掩（含 X 校验位形态）
+    expect(maskCsvPiiCell('11010119900101123X')).toBe('110***********123X');
     expect(maskCsvPiiCell(13900000001)).toBe(13900000001);
     expect(toCsv(['电话'], [['13900000001']])).toContain('139****0001');
     expect(toCsv(['电话'], [['13900000001']])).not.toContain('13900000001');
@@ -55,6 +63,12 @@ describe('escapeCsvCell', () => {
     expect(escapeCsvCell('-500.00')).toBe('-500.00');
     expect(escapeCsvCell('-1+2')).toBe("'-1+2");
   });
+
+  it('keeps signed positive amount numeric, still neutralizes +phone and formulas', () => {
+    expect(escapeCsvCell('+500.00')).toBe('+500.00');
+    expect(escapeCsvCell('+1+2')).toBe("'+1+2");
+    expect(escapeCsvCell('+8613800000000')).toBe("'+8613800000000");
+  });
 });
 
 describe('parseCsv', () => {
@@ -75,6 +89,38 @@ describe('parseCsv', () => {
       ['名称', '备注'],
       ['冰,红茶', 'say "hi"']
     ]);
+  });
+});
+
+describe('parseCsvWithLineNumbers / parseCsvObjects', () => {
+  it('keeps physical line numbers across blank and all-empty rows', () => {
+    // 第1-2行空、第3行表头、第4行数据、第5行空、第6行全空逗号、第7行数据
+    const text = '\n\n名称,数量\n冰红茶,3\n\n,,\n矿泉水,5\n';
+    expect(parseCsvWithLineNumbers(text).map((r) => r.lineNo)).toEqual([3, 4, 7]);
+    const { rows, lineNos } = parseCsvObjects(text);
+    expect(rows).toEqual([
+      { 名称: '冰红茶', 数量: '3' },
+      { 名称: '矿泉水', 数量: '5' }
+    ]);
+    expect(lineNos).toEqual([4, 7]);
+    // parseCsv 兼容口径不变：仍丢全空行、只回单元格
+    expect(parseCsv(text)).toEqual([
+      ['名称', '数量'],
+      ['冰红茶', '3'],
+      ['矿泉水', '5']
+    ]);
+  });
+
+  it('counts newlines inside quoted cells and CRLF as physical lines', () => {
+    // 第2-3行是同一条公告（内容含换行），下一条在第5行（第4行空）
+    const text = '标题,内容\r\n公告一,"第一行\r\n第二行"\r\n\r\n公告二,正文';
+    const { rows, lineNos } = parseCsvObjects(text);
+    expect(rows[0]['内容']).toBe('第一行\n第二行');
+    expect(lineNos).toEqual([2, 5]);
+  });
+
+  it('reports extra-column errors at the physical line', () => {
+    expect(() => parseCsvObjects('名称\n\n\na,多余')).toThrow('第 4 行列数多于表头');
   });
 });
 

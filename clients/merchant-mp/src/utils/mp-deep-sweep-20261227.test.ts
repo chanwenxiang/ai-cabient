@@ -35,7 +35,7 @@ describe('团队/通知/税号', () => {
   });
   it('密码首尾空格明示拒绝，邀请失败对账', () => {
     expect(team).toContain('临时密码不能以空格开头或结尾');
-    expect(team).toContain('u.phoneNumber === phone');
+    expect(team).toContain('isTeamInviteReconciledSuccess({');
   });
   it('通知未保存偏好不被覆盖且可重试加载', () => {
     expect(notify).toContain('prefsDirty');

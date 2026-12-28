@@ -453,7 +453,7 @@
                 >异常中心</el-button
               >
               <el-button
-                v-if="selected.orderId || selected.deviceId"
+                v-if="selected.orderId && canAccessPath('/orders')"
                 size="small"
                 @click="goOrders(selected.deviceId, selected.orderId)"
                 >关联订单</el-button
@@ -821,7 +821,12 @@
             </el-tab-pane>
 
             <el-tab-pane label="回复消费者" name="reply">
-              <div v-if="auth.hasPerm('ops:dispute:resolve')">
+              <!-- 后端 reply 端点要 ops:dispute:reply（非 resolve）：此前按 resolve 显入口，
+                   只有 resolve 无 reply 的账号点发送必 403，有 reply 无 resolve 的反被挡在门外 -->
+              <div v-if="selected.status !== 'OPEN'" class="muted">
+                工单已结案/关闭，不能再回复消费者；如需继续沟通请先重开工单。
+              </div>
+              <div v-else-if="auth.hasPerm('ops:dispute:reply')">
                 <div class="items-title">话术模板（点击预填，可编辑，不会直接发送）</div>
                 <div class="reply-templates">
                   <el-button
@@ -837,13 +842,13 @@
                   v-model="replyText"
                   type="textarea"
                   :rows="5"
-                  maxlength="2000"
+                  :maxlength="DISPUTE_REPLY_MAX_LENGTH"
                   show-word-limit
                   placeholder="回复消费者内容（发送前可编辑）"
                 />
                 <div class="reply-actions">
                   <el-button
-                    v-hasPermi="['ops:dispute:resolve']"
+                    v-hasPermi="['ops:dispute:reply']"
                     type="primary"
                     :loading="replySending"
                     :disabled="!replyText.trim()"
@@ -852,7 +857,7 @@
                   >
                 </div>
               </div>
-              <span v-else class="muted">无回复权限（需 ops:dispute:resolve）</span>
+              <span v-else class="muted">无回复权限（需 ops:dispute:reply）</span>
             </el-tab-pane>
           </el-tabs>
         </section>
@@ -964,8 +969,8 @@
                   : '认领工单（当前未认领）'
               }}</el-button
             >
+            <!-- 无已扣账单也须可驳回结案（后端 KEEP 零金额合法），否则只能被迫免单/改单动钱 -->
             <el-button
-              v-if="hasPriorBill"
               v-hasPermi="['ops:dispute:resolve']"
               type="primary"
               :loading="resolving"
@@ -1029,6 +1034,8 @@ import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import { api, postJsonKeepErrorData } from '@/api/client';
 import {
+  buildDisputeReplyPayload,
+  DISPUTE_REPLY_MAX_LENGTH,
   DISPUTE_REPLY_TEMPLATES,
   extractApproval,
   normalizeEvidence,
@@ -1157,6 +1164,11 @@ function paymentStatusLabel(status?: string): string {
 async function loadEvidence(force = false) {
   const ticketId = selected.value?.ticketId;
   if (!ticketId || evidenceLoading.value || (evidence.value && !force)) return;
+  // 后端证据端点要 ops:dispute:evidence：无此权限不发必 403 的请求，直接说明（留言仍可看）
+  if (!auth.hasPerm('ops:dispute:evidence')) {
+    evidenceError.value = '无证据查看权限（需 ops:dispute:evidence），商户/消费者留言见上方';
+    return;
+  }
   const seq = detailSeq;
   evidenceLoading.value = true;
   evidenceError.value = '';
@@ -1195,8 +1207,19 @@ function onDetailTab(name: string | number) {
   if (name === 'related') void loadRelated();
 }
 
-/** 话术模板只预填（可编辑），绝不直接发送。 */
-function applyReplyTemplate(content: string) {
+/** 话术模板只预填（可编辑），绝不直接发送；已有编辑内容时先确认，避免误点模板覆盖草稿。 */
+async function applyReplyTemplate(content: string) {
+  if (replyText.value.trim() && replyText.value.trim() !== content.trim()) {
+    try {
+      await ElMessageBox.confirm('当前回复草稿将被话术模板覆盖，确认替换？', '替换回复草稿', {
+        type: 'warning',
+        confirmButtonText: '替换',
+        cancelButtonText: '保留草稿'
+      });
+    } catch {
+      return;
+    }
+  }
   replyText.value = content;
 }
 
@@ -1210,9 +1233,24 @@ async function submitReply() {
   }
   replySending.value = true;
   try {
-    await api.request(AdminEndpoints.disputeReply(ticketId), 'POST', { content });
+    // 后端 ReplyRequest 字段是 body（发 content 会恒空报「回复内容不能为空」）
+    await api.request(
+      AdminEndpoints.disputeReply(ticketId),
+      'POST',
+      buildDisputeReplyPayload(content)
+    );
     ElMessage.success('回复已发送给消费者');
     replyText.value = '';
+    // 发送后刷新详情消息（此前只弹成功，留言区看不到刚发的回复，易重复发送）
+    const seq = detailSeq;
+    try {
+      const detail = await api.request<DisputeRow>(AdminEndpoints.dispute(ticketId), 'GET');
+      if (seq === detailSeq && selected.value?.ticketId === ticketId) {
+        selected.value = { ...selected.value, ...detail };
+      }
+    } catch {
+      // 刷新失败不否定已发送结果
+    }
   } catch (e) {
     ElMessage.error(errorMessage(e, '回复发送失败'));
   } finally {
@@ -1296,7 +1334,8 @@ const csvOptions: CrudCsvOptions = {
     rows.map((row) => [
       row.ticketId,
       enrichedUserDisplay(row).primary,
-      row.userPhone || '',
+      // 导出文件脱敏：明文手机号不落 CSV（页面展示口径不变）
+      (row.userPhone || '').replace(/(\d{3})\d{4}(\d{4})/, '$1****$2'),
       `${enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary}（${
         row.deviceId || ''
       }）`,
@@ -1342,8 +1381,8 @@ async function batchAct(action: 'claim' | 'close') {
       'POST',
       { ticketIds: ids }
     );
-    const ok = results.filter((r) => r.ok).length;
-    const failed = results.filter((r) => !r.ok);
+    const ok = (results || []).filter((r) => r.ok).length;
+    const failed = (results || []).filter((r) => !r.ok);
     if (!failed.length) {
       ElMessage.success(`已${action === 'claim' ? '领取' : '归档'} ${ok} 张`);
     } else {
@@ -1363,15 +1402,20 @@ async function batchAct(action: 'claim' | 'close') {
   }
 }
 
+let queueCursor = 0;
 function openNextInQueue() {
   const currentId = selected.value?.ticketId;
   const items = crud.items;
   const idx = items.findIndex((r) => r.ticketId === currentId);
-  const next = idx >= 0 ? items[idx + 1] : items[0];
+  // 结案后当前单已从 OPEN 列表移除（patchResolvedListItem），idx=-1 时旧实现跳回 items[0]
+  // 从头重审。记住打开时的位置，移除后该位置即下一条；且只进 OPEN 单。
+  const start = idx >= 0 ? idx + 1 : queueCursor;
+  const next = items.slice(start).find((r) => r.status === 'OPEN');
   if (!next) {
-    ElMessage.success('本页已处理完，可翻页继续或关闭队列模式');
+    ElMessage.success('本页待处理已处理完，可翻页继续或关闭队列模式');
     return;
   }
+  queueCursor = items.findIndex((r) => r.ticketId === next.ticketId);
   openDetail(next);
 }
 
@@ -1382,7 +1426,6 @@ const emptyHint = computed(() => {
   return status.value === 'OPEN' ? '当前无待审核工单，可切换「已结案」查看历史' : '暂无数据';
 });
 
-const hasPriorBill = computed(() => (selected.value?.billedAmountCents || 0) > 0);
 const selectedAmountDiffNote = computed(() => disputeAmountDiffNote(selected.value));
 
 const draftConfirmItems = computed(() =>
@@ -1625,7 +1668,7 @@ function rowActions(row: DisputeTicketDto): CrudRowAction[] {
   if (row.deviceId && canAccessPath('/exceptions')) {
     actions.push({ key: 'exception', label: '异常', icon: Warning, overflow: true });
   }
-  if (row.orderId || row.deviceId) {
+  if (row.orderId && canAccessPath('/orders')) {
     actions.push({ key: 'order', label: '订单', icon: Link, overflow: true });
   }
   appendDisputeStatusActions(actions, row);
@@ -1685,6 +1728,8 @@ function goVisionMapping(row?: DisputeTicketDto | null) {
   const query: Record<string, string> = {};
   const cls = row?.detectedClasses?.[0];
   if (cls) query.keyword = cls;
+  // 识别映射页按柜机查映射：不带 deviceId 跳过去是未选柜空态，keyword 也无人消费
+  if (row?.deviceId) query.deviceId = row.deviceId;
   goPath('/vision-mappings', query);
 }
 
@@ -1724,12 +1769,20 @@ function goDevice(id: string) {
   router.push(`/devices/${encodeURIComponent(id)}`);
 }
 function goSessions(device?: string, sessionId?: string) {
+  if (!canAccessPath('/sessions')) {
+    ElMessage.warning('无会话查看权限');
+    return;
+  }
   const query: Record<string, string> = {};
   if (device) query.deviceId = device;
   if (sessionId) query.sessionId = sessionId;
   goPath('/sessions', query);
 }
 function goOrders(device?: string, orderId?: string) {
+  if (!canAccessPath('/orders')) {
+    ElMessage.warning('无订单查看权限');
+    return;
+  }
   const query: Record<string, string> = {};
   if (orderId) query.orderId = orderId;
   if (device) query.deviceId = device;
@@ -1744,6 +1797,8 @@ function goExceptions() {
 }
 
 function openDetail(row: DisputeTicketDto) {
+  const queueIdx = crud.items.findIndex((r) => r.ticketId === row.ticketId);
+  if (queueIdx >= 0) queueCursor = queueIdx;
   detailSeq++;
   evidence.value = null;
   related.value = null;

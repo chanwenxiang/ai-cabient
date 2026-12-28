@@ -12,6 +12,14 @@
       />
     </el-steps>
     <el-alert
+      v-if="loadError"
+      class="flow-error"
+      type="error"
+      :closable="false"
+      show-icon
+      :title="`流程数字加载失败：${loadError}`"
+    />
+    <el-alert
       v-if="summary?.vendorError"
       class="flow-error"
       type="warning"
@@ -29,6 +37,7 @@ import { ElMessage } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { errorMessage } from '@/utils/error-message';
+import { useNavAccess } from '@/composables/useNavAccess';
 
 /**
  * 识别链路四步导航条（V16 商品特征识别）：
@@ -52,8 +61,10 @@ interface FlowSummary {
 const props = defineProps<{ active: number; deviceId?: string }>();
 
 const router = useRouter();
+const { canAccessPath } = useNavAccess();
 const summary = ref<FlowSummary | null>(null);
 const loading = ref(false);
+const loadError = ref('');
 
 const steps = [
   { title: '挂接/建档', route: '/skus' },
@@ -66,7 +77,7 @@ const descriptions = computed(() => {
   const s = summary.value;
   const q = (v: number | null | undefined) => (v === null || v === undefined ? '？' : String(v));
   return [
-    s ? `已挂接 ${q(s.linkedSkus)} 个 SKU` : '',
+    s ? `全站已挂接 ${q(s.linkedSkus)} 个 SKU` : loadError.value ? '数字加载失败' : '',
     s ? `待拍/驳回 ${q(s.needPhoneCapture)} · 审核中 ${q(s.phoneReviewing)}` : '',
     s ? `可补货 ${q(s.readyToRestock)} 个 · 提交后等参数下发` : '',
     s ? `待柜内采集 ${q(s.cabinetPending)} 个（可选增强）` : ''
@@ -74,29 +85,34 @@ const descriptions = computed(() => {
 });
 
 /**
- * 步骤圆点状态按真实数据来（进行中=蓝，达成=绿对号），
- * 不按「当前页位置」打勾——位置打勾会让卡住的步骤也显示成功。
+ * 数字是全站汇总，不能据此给某一步打绿勾（单个商品/柜机可能仍卡住）：
+ * 只用 process 表示「全站还有待办」，当前页步骤同样 process，其余 wait。
  */
 function stepStatus(i: number) {
+  if (i === props.active) return 'process';
   const s = summary.value;
-  if (!s) return i === props.active ? 'process' : 'wait';
+  if (!s) return 'wait';
   switch (i) {
-    case 0:
-      return s.linkedSkus > 0 ? 'finish' : 'wait';
     case 1:
-      if (s.needPhoneCapture + s.phoneReviewing > 0) return 'process';
-      return s.linkedSkus > 0 ? 'finish' : 'wait';
+      return s.needPhoneCapture + s.phoneReviewing > 0 ? 'process' : 'wait';
     case 2:
       return s.readyToRestock > 0 ? 'process' : 'wait';
-    default:
+    case 3:
       return s.cabinetPending > 0 ? 'process' : 'wait';
+    default:
+      return 'wait';
   }
 }
 
 function go(i: number) {
   // 补货上架/柜内采集都是「per 柜」动作：已选柜机时直达该柜详情（将邑卡），
   // 否则才回设备管理列表挑柜，避免点「上架」却落在无关的设备列表。
-  const route = i >= 2 && props.deviceId ? `/devices/${props.deviceId}` : steps[i].route;
+  const route =
+    i >= 2 && props.deviceId ? `/devices/${encodeURIComponent(props.deviceId)}` : steps[i].route;
+  if (!canAccessPath(steps[i].route)) {
+    ElMessage.info('当前账号无该页面访问权限');
+    return;
+  }
   void router.push(route);
 }
 
@@ -105,7 +121,8 @@ async function load() {
   try {
     summary.value = await api.request<FlowSummary>(AdminEndpoints.jiangyiFlowSummary, 'GET');
   } catch (e) {
-    ElMessage.error(errorMessage(e, '读取流程数字失败'));
+    summary.value = null;
+    loadError.value = errorMessage(e, '读取流程数字失败');
   } finally {
     loading.value = false;
   }

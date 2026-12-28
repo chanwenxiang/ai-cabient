@@ -38,9 +38,9 @@ public interface DeviceRentalDepositMapper extends BaseTradeMapper<DeviceRentalD
         return selectList(q);
     }
 
-    /** 原子推进押金余额（deltaCents 负=流出）；影响行数=0 说明余额不足或押金不存在。 */
+    /** 原子推进押金余额（deltaCents 负=流出）；仅 HELD 可推进，影响行数=0 说明余额不足/已终态/不存在。 */
     @Update("UPDATE device_rental_deposit SET balance_cents = balance_cents + #{deltaCents}, "
-            + "updated_at = now() WHERE deposit_id = #{depositId} AND balance_cents + #{deltaCents} >= 0")
+            + "updated_at = now() WHERE deposit_id = #{depositId} AND status = 'HELD' AND balance_cents + #{deltaCents} >= 0")
     int adjustBalance(Long depositId, long deltaCents);
 
     /** V604 退出净额结算：该商户 HELD 押金剩余可退合计（分），无押金为 0。 */

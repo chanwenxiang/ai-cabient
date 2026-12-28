@@ -696,13 +696,15 @@
       </el-tab-pane>
 
       <el-tab-pane label="远程运维" name="ops">
+        <!-- 锁机停售/解锁营业按钮与营业锁机开关同一字段 sales_locked：策略已加载时
+             两者同读 policy.salesLocked 同步跳变；策略未加载/加载失败才回退 metrics -->
         <DeviceRemoteOpsCard
           :device-id="deviceId"
           :can-edit-device="canEditDevice"
           :can-access-replenishment="canAccessPath('/replenishment')"
           :can-access-repair-tickets="canAccessPath('/repair-tickets')"
           :cmd-loading="cmdLoading"
-          :sales-locked="!!metrics?.salesLocked"
+          :sales-locked="policy ? policy.salesLocked : !!metrics?.salesLocked"
           :oos-sku-count="metrics?.oosSkuCount || 0"
           :refund-policy-draft="refundPolicyDraft"
           :refund-policy-saving="refundPolicySaving"
@@ -714,6 +716,7 @@
           v-model:policy="policy"
           :policy-load-failed="policyLoadFailed"
           :policy-loading="policyLoading"
+          :policy-saving="policySaving"
           :repair-tickets="repairTickets"
           :repair-hydrated="repairHydrated"
           :policy-label="policyLabel"
@@ -1047,6 +1050,7 @@ const {
   policy,
   policyLoadFailed,
   policyLoading,
+  policySaving,
   reloadPolicy,
   refundPolicyDraft,
   refundPolicySaving,
@@ -1633,6 +1637,9 @@ async function loadDetail() {
   }
   // R2-A8：loadPolicy 原先在 Promise.all 内 —— 资产/生命周期任一失败就整体 reject，
   // 策略区既不加载也不置失败标记（整块空白无重试）。策略独立加载。
+  // 过期 loadDetail（allSettled 期间已有更新一轮）不再触发策略拉取，避免旧轮次
+  // 的 GET 与新一轮保存/指令竞态（loadPolicy 自身另有 seq 守卫兜底）。
+  if (!loadSeq.isCurrent(seq)) return;
   await loadPolicy(!!detail.metrics?.salesLocked);
 }
 

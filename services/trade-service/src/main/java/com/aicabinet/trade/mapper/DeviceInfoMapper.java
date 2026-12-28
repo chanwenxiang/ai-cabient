@@ -257,11 +257,23 @@ public interface DeviceInfoMapper extends BaseTradeMapper<DeviceInfo> {
     }
 
     /**
-     * 运营端「设备离线」待办：在设备范围之上再叠「投放柜」口径。
-     *
-     * <p>🔴 lifecycle 判据不能直接写 {@code = 'DEPLOYED'}：{@code DeviceAssetService#normalizeLifecycle}
-     * 把 null/非法值都归一成 DEPLOYED，历史行为 null —— 等值比较会把它们全漏掉。
-     * 「投放柜」这一维也必须下推，否则窗口会被 INBOUND/退役柜占满，只下推设备范围等于没修。
+     * 投放柜离线谓词单源：计数、告警明细与设备列表下钻逐字同义。
+     * 离线只认 {@code UPPER(online_status)='OFFLINE'}（旧 {@code <>'ONLINE'} 会把
+     * NULL/未知态也算离线，与列表对不上）；投放柜按
+     * {@code DeviceAssetService.normalizeLifecycle} 归一：lifecycle 为 NULL/空白/未知/
+     * 小写 deployed 都归 DEPLOYED，即不在 {INBOUND, IDLE, RETURNING, RETIRED} 内。
+     * 改这里必须同步列表口径，反之亦然。
+     */
+    String DEPLOYED_OFFLINE_PREDICATE =
+            "UPPER(online_status) = 'OFFLINE'"
+                    + " AND (lifecycle_status IS NULL"
+                    + " OR UPPER(TRIM(lifecycle_status)) NOT IN"
+                    + " ('INBOUND', 'IDLE', 'RETURNING', 'RETIRED'))";
+
+    /**
+     * 运营端「设备离线」待办：在设备范围之上再叠「投放柜」口径（谓词见
+     * {@link #DEPLOYED_OFFLINE_PREDICATE}）。{@code onlineStatus} 参数保留签名兼容，
+     * 谓词已固定为 OFFLINE，不再按入参取反。
      */
     default List<DeviceInfo> findDeployedByDeviceIdInAndOnlineStatusNotOrderByUpdatedAtAsc(
             Collection<String> deviceIds, String onlineStatus, int limit) {
@@ -270,9 +282,7 @@ public interface DeviceInfoMapper extends BaseTradeMapper<DeviceInfo> {
             return List.of();
         }
         var query = Wrappers.<DeviceInfo>lambdaQuery()
-                .ne(DeviceInfo::getOnlineStatus, onlineStatus)
-                .and(w -> w.isNull(DeviceInfo::getLifecycleStatus)
-                        .or().eq(DeviceInfo::getLifecycleStatus, "DEPLOYED"))
+                .apply(DEPLOYED_OFFLINE_PREDICATE)
                 .orderByAsc(DeviceInfo::getUpdatedAt)
                 .last("LIMIT " + lim);
         if (deviceIds != null) {
@@ -281,12 +291,10 @@ public interface DeviceInfoMapper extends BaseTradeMapper<DeviceInfo> {
         return selectList(query);
     }
 
-    /** 运营端离线计数（全量口径）：与 {@link #findDeployedByDeviceIdInAndOnlineStatusNotOrderByUpdatedAtAsc} 同一谓词。 */
+    /** 运营端离线计数（全量口径）：与告警明细同一谓词 {@link #DEPLOYED_OFFLINE_PREDICATE}。 */
     default long countDeployedByOnlineStatusNot(String onlineStatus) {
         Long c = selectCount(Wrappers.<DeviceInfo>lambdaQuery()
-                .ne(DeviceInfo::getOnlineStatus, onlineStatus)
-                .and(w -> w.isNull(DeviceInfo::getLifecycleStatus)
-                        .or().eq(DeviceInfo::getLifecycleStatus, "DEPLOYED")));
+                .apply(DEPLOYED_OFFLINE_PREDICATE));
         return c == null ? 0 : c;
     }
 
@@ -300,9 +308,7 @@ public interface DeviceInfoMapper extends BaseTradeMapper<DeviceInfo> {
         }
         Long c = selectCount(Wrappers.<DeviceInfo>lambdaQuery()
                 .in(DeviceInfo::getDeviceId, deviceIds)
-                .ne(DeviceInfo::getOnlineStatus, onlineStatus)
-                .and(w -> w.isNull(DeviceInfo::getLifecycleStatus)
-                        .or().eq(DeviceInfo::getLifecycleStatus, "DEPLOYED")));
+                .apply(DEPLOYED_OFFLINE_PREDICATE));
         return c == null ? 0 : c;
     }
 

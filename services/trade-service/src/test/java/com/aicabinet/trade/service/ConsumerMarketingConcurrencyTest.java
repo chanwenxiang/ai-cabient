@@ -64,7 +64,7 @@ class ConsumerMarketingConcurrencyTest {
     void claimCampaign_whenCallerAlreadyAtLimit_rejectsAndIssuesNothing() {
         when(distributedLockService.tryLock(
                 ConsumerMarketingService.campaignClaimLockKey(500L, 42L), 60L, 5L)).thenReturn(true);
-        when(activityRepository.findByIdForUpdate(42L)).thenReturn(java.util.Optional.of(activeActivity()));
+        when(activityRepository.findById(42L)).thenReturn(java.util.Optional.of(activeActivity()));
         when(couponDefinitionRepository.findByActivityId(42L)).thenReturn(java.util.List.of(activeDef(777L)));
         when(userCouponRepository.countByUserIdAndCouponDefId(500L, 777L)).thenReturn(1L);
 
@@ -73,7 +73,8 @@ class ConsumerMarketingConcurrencyTest {
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode(), "已达本人限领数必须拒");
         org.mockito.Mockito.verify(couponService, org.mockito.Mockito.never())
-                .issueToUser(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+                .issueToUser(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -81,13 +82,13 @@ class ConsumerMarketingConcurrencyTest {
         // 正向对照：换一个人（501）额度是干净的 ⇒ 能领，且发给他自己而不是上一个领过的人
         when(distributedLockService.tryLock(
                 ConsumerMarketingService.campaignClaimLockKey(501L, 42L), 60L, 5L)).thenReturn(true);
-        when(activityRepository.findByIdForUpdate(42L)).thenReturn(java.util.Optional.of(activeActivity()));
+        when(activityRepository.findById(42L)).thenReturn(java.util.Optional.of(activeActivity()));
         when(couponDefinitionRepository.findByActivityId(42L)).thenReturn(java.util.List.of(activeDef(777L)));
         when(userCouponRepository.countByUserIdAndCouponDefId(501L, 777L)).thenReturn(0L);
 
         service.claimCampaign(501L, 42L);
 
-        org.mockito.Mockito.verify(couponService).issueToUser(501L, 777L);
+        org.mockito.Mockito.verify(couponService).issueToUser(null, 501L, 777L, "CAMPAIGN:42:501");
     }
 
     private static PromotionActivity activeActivity() {

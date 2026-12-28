@@ -37,9 +37,16 @@
           title="暂无余额流水"
           hint="购物扣款、退款与充值会出现在这里"
         >
-          <app-button label="去充值" @click="goRecharge" />
+          <app-button
+            :label="rechargeUnavailable ? '充值暂未开通' : '去充值'"
+            @click="goRecharge"
+          />
         </empty-state>
         <view v-else class="log-list">
+          <view v-if="loadError" class="refresh-banner">
+            <text>流水刷新失败，当前显示的是上次数据</text>
+            <text role="button" class="refresh-retry" @click="loadTransactions(true)">重试</text>
+          </view>
           <view v-for="item in transactions" :key="item.transactionId" class="log-row">
             <view class="log-main">
               <text class="log-title">{{ transactionLabel(item.businessType) }}</text>
@@ -93,8 +100,8 @@ const totalCents = computed<number | null>(() => {
   if (!acc || acc.frozenCents == null) return null;
   if (!hasKnownAccountBalance(acc)) return null;
   const frozen = Number(acc.frozenCents);
-  if (!Number.isFinite(frozen)) return null;
-  return availableCents(acc) + Math.max(0, frozen);
+  if (!Number.isFinite(frozen) || frozen < 0) return null;
+  return availableCents(acc) + frozen;
 });
 const transactions = ref<BalanceTransactionDto[]>([]);
 const loadError = ref('');
@@ -364,6 +371,26 @@ function goRecharge() {
 }
 .card-head {
   margin-bottom: var(--gap-xs);
+}
+.refresh-banner {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  margin-bottom: var(--gap-sm);
+  padding: 12rpx var(--gap-sm);
+  border-radius: var(--radius-tag);
+  background: var(--warning-soft);
+  color: var(--color-warning);
+  font-size: 24rpx;
+}
+.refresh-retry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-weight: 600;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .card-title {
   font-size: var(--font-size-lg);

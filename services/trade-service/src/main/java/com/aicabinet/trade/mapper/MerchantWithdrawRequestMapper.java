@@ -109,7 +109,8 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
                 .set(MerchantWithdrawRequest::getPayoutMessage, payoutMessage)
                 .set(MerchantWithdrawRequest::getNextPayoutRetryAt, nextRetryAt)
                 .set(MerchantWithdrawRequest::getLastPayoutBlockReason, blockReason)
-                .setSql(blockReason != null, "payout_retry_count = payout_retry_count + 1")
+                .setSql(blockReason != null,
+                        "payout_retry_count = COALESCE(payout_retry_count, 0) + 1")
                 .eq(MerchantWithdrawRequest::getRequestId, requestId)
                 .eq(MerchantWithdrawRequest::getStatus, "PAYING"));
     }
@@ -278,7 +279,9 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
         return update(null, Wrappers.<MerchantWithdrawRequest>lambdaUpdate()
                 .set(MerchantWithdrawRequest::getLastPayoutBlockReason, reason)
                 .set(MerchantWithdrawRequest::getNextPayoutRetryAt, nextRetryAt)
-                .setSql("payout_retry_count = payout_retry_count + 1")
+                // COALESCE：历史行 payout_retry_count 为 NULL 时 NULL+1 仍为 NULL，
+                // 重试扫描的 lt/ge 比较永远不命中，单据既不重试也不收尾。
+                .setSql("payout_retry_count = COALESCE(payout_retry_count, 0) + 1")
                 .set(MerchantWithdrawRequest::getUpdatedAt, now)
                 .eq(MerchantWithdrawRequest::getRequestId, requestId)
                 .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED"));

@@ -272,7 +272,9 @@ const metaText = computed(() => {
 
 async function loadRemotePolicies() {
   try {
-    const list = await consumerApi.consumerPublicPolicies();
+    // 远端协议按渠道分版：支付宝端必须传 alipay，否则默认微信版（含微信/OpenID/财付通）
+    // 会覆盖本页内置支付宝稿（consumer-api 注释同口径，此前本页漏传）。
+    const list = await consumerApi.consumerPublicPolicies(isMpAlipay ? 'alipay' : 'wechat');
     const map = new Map();
     for (const p of list || []) {
       if (p?.type && Array.isArray(p.sections) && p.sections.length) {
@@ -291,7 +293,11 @@ async function loadRemotePolicies() {
 }
 
 onLoad((query) => {
-  routeType.value = String(query?.type || 'agreement');
+  // 大小写归一+白名单：?type=Privacy 原先静默落到用户协议，定位错协议
+  const t = String(query?.type || 'agreement')
+    .trim()
+    .toLowerCase();
+  routeType.value = ['agreement', 'privacy', 'refund', 'billing'].includes(t) ? t : 'agreement';
   void loadRemotePolicies();
 });
 </script>

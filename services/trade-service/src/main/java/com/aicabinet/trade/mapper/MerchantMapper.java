@@ -30,8 +30,11 @@ public interface MerchantMapper extends BaseTradeMapper<Merchant> {
             q.in(Merchant::getMerchantId, merchantIds);
         }
         if (keyword != null && !keyword.isBlank()) {
-            String kw = keyword.trim();
-            q.and(w -> w.like(Merchant::getMerchantId, kw).or().like(Merchant::getMerchantName, kw));
+            // %/_ 转义后 ILIKE：keyword=% 不得匹配全部商户。
+            String like = "%" + keyword.trim()
+                    .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            q.and(w -> w.apply("merchant_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("merchant_name ILIKE {0} ESCAPE '\\'", like));
         }
         return selectPage(new Page<>(page + 1L, size), q);
     }

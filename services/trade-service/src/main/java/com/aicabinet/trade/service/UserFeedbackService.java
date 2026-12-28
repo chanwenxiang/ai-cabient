@@ -3,7 +3,6 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.common.dto.ReplyFeedbackRequest;
 import com.aicabinet.common.dto.SubmitFeedbackRequest;
-import org.springframework.dao.DuplicateKeyException;
 import com.aicabinet.common.dto.UserFeedbackDto;
 import com.aicabinet.trade.domain.UserFeedback;
 import com.aicabinet.trade.domain.UserFeedbackMessage;
@@ -14,6 +13,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
@@ -76,7 +77,7 @@ public class UserFeedbackService {
             UserFeedback existing = repository.findByUserIdAndIdempotencyKey(userId, idempotencyKey)
                     .orElse(null);
             if (existing != null) {
-                return toDto(existing, true);
+                return toDtoWithMessages(existing, true);
             }
         }
         UserFeedback row = new UserFeedback();
@@ -97,16 +98,20 @@ public class UserFeedbackService {
         String triage = CustomerServicePolicy.feedbackTriageCategory(type, content);
         row.setTriageCategory(triage);
         row.setRouteTo(CustomerServicePolicy.feedbackRouteTo(triage));
-        try {
+        if (idempotencyKey == null) {
             return toDto(repository.save(row), true);
-        } catch (DuplicateKeyException e) {
-            if (idempotencyKey == null) {
-                throw e;
-            }
-            UserFeedback existing = repository.findByUserIdAndIdempotencyKey(userId, idempotencyKey)
-                    .orElseThrow(() -> e);
-            return toDto(existing, true);
         }
+        // 带键并发冲突走 ON CONFLICT DO NOTHING（见 mapper）：普通 insert 抛
+        // DuplicateKey 后在同一 PostgreSQL 事务内回读必撞 25P02（事务已中止），
+        // 幂等重放反而 500。冲突返回 null 后回读既有记录，事务未被毒化。
+        Long insertedId = repository.insertIgnoreReturningId(row);
+        if (insertedId != null) {
+            row.setFeedbackId(insertedId);
+            return toDto(row, true);
+        }
+        UserFeedback existing = repository.findByUserIdAndIdempotencyKey(userId, idempotencyKey)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "反馈提交冲突，请稍后重试"));
+        return toDtoWithMessages(existing, true);
     }
 
     @Transactional(readOnly = true)
@@ -114,8 +119,10 @@ public class UserFeedbackService {
         if (userId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
         }
-        return repository.findByUserIdOrderByCreatedAtDesc(userId).stream()
-                .map(f -> toDto(f, true))
+        List<UserFeedback> rows = repository.findByUserIdOrderByCreatedAtDesc(userId);
+        var messages = messagesByFeedbackId(rows);
+        return rows.stream()
+                .map(f -> toDto(f, true, messages.getOrDefault(f.getFeedbackId(), List.of())))
                 .toList();
     }
 
@@ -126,7 +133,10 @@ public class UserFeedbackService {
                 ? repository.findAllOrderByCreatedAtDesc()
                 : repository.findByStatusOrderByCreatedAtDesc(status.trim().toUpperCase());
         // 运营侧 contactInfo 只下发脱敏值、sessionId 不下发（见 toDto）
-        return rows.stream().map(f -> toDto(f, false)).toList();
+        var messages = messagesByFeedbackId(rows);
+        return rows.stream()
+                .map(f -> toDto(f, false, messages.getOrDefault(f.getFeedbackId(), List.of())))
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -153,6 +163,10 @@ public class UserFeedbackService {
         if (typeFilter != null && !FEEDBACK_TYPES.contains(typeFilter)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "反馈类型无效");
         }
+        if (statusFilter != null && !Set.of("PENDING", "HANDLED", "REPLIED", "CLOSED", "WITHDRAWN")
+                .contains(statusFilter)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "反馈状态无效");
+        }
         String keywordFilter = keyword == null || keyword.isBlank() ? null : keyword.trim();
         Instant from = parseDateBound(createdFrom, false);
         Instant toExclusive = parseDateBound(createdTo, true);
@@ -161,7 +175,10 @@ public class UserFeedbackService {
         }
         Page<UserFeedback> result = repository.search(statusFilter, keywordFilter, typeFilter,
                 from, toExclusive, overdueOnly, Instant.now(), p, s);
-        List<UserFeedbackDto> items = result.getRecords().stream().map(f -> toDto(f, false)).toList();
+        var messages = messagesByFeedbackId(result.getRecords());
+        List<UserFeedbackDto> items = result.getRecords().stream()
+                .map(f -> toDto(f, false, messages.getOrDefault(f.getFeedbackId(), List.of())))
+                .toList();
         return new PageResult<>(items, p, s, result.getTotal());
     }
 
@@ -205,13 +222,29 @@ public class UserFeedbackService {
         }
         UserFeedback item = repository.findByIdForUpdate(feedbackId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "反馈不存在"));
-        // 批次2：已撤回反馈不可再回复（此前 reply 无状态守卫，撤回后仍会被处理）
-        if ("WITHDRAWN".equals(item.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "该反馈已由用户撤回，不可回复");
+        // 仅待处理可首次回复、已处理（含历史 REPLIED 别名）可追加；已撤回/已关闭/未知状态
+        // 一律拒绝（此前只拒 WITHDRAWN，未知状态会被回复直接洗成 HANDLED）。
+        if (!"PENDING".equals(item.getStatus()) && !"HANDLED".equals(item.getStatus())
+                && !"REPLIED".equals(item.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "WITHDRAWN".equals(item.getStatus())
+                            ? "该反馈已由用户撤回，不可回复"
+                            : "该反馈当前状态不可回复（当前 " + item.getStatus() + "）");
         }
         // V625 追加式消息：每条回复落一行不覆盖历史；reply 列保留最新一条兼容既有展示。
         Long messageId = null;
         if (feedbackMessageRepository != null) {
+            // 历史反馈只有 reply 列、无消息行：追加前先把旧回复回填成消息行，
+            // 否则新消息串非空后消费者/运营页只看消息串，旧回复直接消失。
+            if (item.getReply() != null && !item.getReply().isBlank()
+                    && feedbackMessageRepository.findByFeedbackIdOrderByCreatedAtAsc(feedbackId).isEmpty()) {
+                UserFeedbackMessage legacy = new UserFeedbackMessage();
+                legacy.setFeedbackId(feedbackId);
+                legacy.setAuthorType("PLATFORM");
+                legacy.setAuthorId(item.getHandlerId());
+                legacy.setBody(item.getReply());
+                feedbackMessageRepository.save(legacy);
+            }
             UserFeedbackMessage message = new UserFeedbackMessage();
             message.setFeedbackId(feedbackId);
             message.setAuthorType("PLATFORM");
@@ -225,18 +258,38 @@ public class UserFeedbackService {
         item.setStatus("HANDLED");
         item.setHandledAt(Instant.now());
         UserFeedback saved = repository.save(item);
+        UserFeedbackDto dto = toDtoWithMessages(saved, false);
         if (notificationService != null && saved.getUserId() != null) {
-            try {
-                notificationService.notifyConsumerDirectInApp(saved.getUserId(),
-                        "feedback_reply", "反馈回复", reply, "FEEDBACK",
-                        String.valueOf(feedbackId),
-                        "feedback-reply:" + feedbackId + ":"
-                                + (messageId == null ? saved.getHandledAt() : messageId));
-            } catch (RuntimeException ignored) {
-                // 通知失败不阻断回复落库（消息已追加，站内可查）
+            // 通知必须在回复事务提交后发：notifyConsumerDirectInApp 是 REQUIRED
+            // 加入本事务，此前在本事务内调用并吞异常，通知写失败会毒化 PostgreSQL
+            // 事务（25P02），随后回读/提交整单回滚，「通知失败不阻断」并不成立。
+            // afterCommit 时回复已落库，通知在自己的事务里失败只丢通知不丢回复；
+            // 无事务同步（单测直调）时直接发并吞异常，口径不变。
+            Long notifyUserId = saved.getUserId();
+            String notifyKey = "feedback-reply:" + feedbackId + ":"
+                    + (messageId == null ? saved.getHandledAt() : messageId);
+            Runnable notify = () -> {
+                try {
+                    notificationService.notifyConsumerDirectInApp(notifyUserId,
+                            "feedback_reply", "反馈回复", reply, "FEEDBACK",
+                            String.valueOf(feedbackId), notifyKey);
+                } catch (RuntimeException ignored) {
+                    // 通知失败不阻断回复落库（消息已追加，站内可查）
+                }
+            };
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(
+                        new TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                notify.run();
+                            }
+                        });
+            } else {
+                notify.run();
             }
         }
-        return toDto(saved, false);
+        return dto;
     }
 
     /**
@@ -293,7 +346,7 @@ public class UserFeedbackService {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权撤回他人的反馈");
             }
             if ("WITHDRAWN".equals(item.getStatus())) {
-                return toDto(item, true);
+                return toDtoWithMessages(item, true);
             }
             if (!"PENDING".equals(item.getStatus())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -303,7 +356,57 @@ public class UserFeedbackService {
             UserFeedback saved = repository.save(item);
             auditService.appendLog(userId, "USER_FEEDBACK_WITHDRAW", "USER_FEEDBACK",
                     String.valueOf(feedbackId), "type=" + item.getFeedbackType());
-            return toDto(saved, true);
+            return toDtoWithMessages(saved, true);
+        });
+    }
+
+    /**
+     * 消费者处理满意度评价（V625 satisfaction_* 列此前只有实体字段、无端点，
+     * 小程序评价入口恒 404）：仅本人、仅已回复（HANDLED/REPLIED）、只评一次；
+     * 同分同评重放幂等返回，改分拒绝（与小程序「一次提交后只读」同口径）。
+     */
+    @Transactional
+    public UserFeedbackDto rateMine(Long userId, Long feedbackId, Integer rating, String comment) {
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
+        }
+        if (feedbackId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "feedbackId required");
+        }
+        if (rating == null || rating < 1 || rating > 5) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "满意度评分须为 1-5");
+        }
+        String text = comment == null ? null : comment.trim();
+        if (text != null && text.isEmpty()) {
+            text = null;
+        }
+        if (text != null && text.length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "评价内容不能超过 500 字");
+        }
+        final String finalText = text;
+        return runWithFeedbackLock(feedbackId, () -> {
+            UserFeedback item = repository.findByIdForUpdate(feedbackId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "反馈不存在"));
+            if (!userId.equals(item.getUserId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权评价他人的反馈");
+            }
+            if (!"HANDLED".equals(item.getStatus()) && !"REPLIED".equals(item.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "反馈尚未回复，暂不能评价");
+            }
+            if (item.getSatisfactionRating() != null) {
+                if (item.getSatisfactionRating().equals(rating)
+                        && java.util.Objects.equals(item.getSatisfactionComment(), finalText)) {
+                    return toDtoWithMessages(item, true);
+                }
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "该反馈已评价，不能修改");
+            }
+            item.setSatisfactionRating(rating);
+            item.setSatisfactionComment(finalText);
+            item.setSatisfactionRatedAt(Instant.now());
+            UserFeedback saved = repository.save(item);
+            auditService.appendLog(userId, "USER_FEEDBACK_RATING", "USER_FEEDBACK",
+                    String.valueOf(feedbackId), "satisfactionRating=" + rating);
+            return toDtoWithMessages(saved, true);
         });
     }
 
@@ -330,6 +433,13 @@ public class UserFeedbackService {
      * sessionId 原始会话标识运营页无展示必要，不下发。
      */
     private UserFeedbackDto toDto(UserFeedback f, boolean includeContact) {
+        return toDto(f, includeContact, List.of());
+    }
+
+    private UserFeedbackDto toDto(UserFeedback f, boolean includeContact,
+                                  List<UserFeedbackDto.FeedbackMessageDto> messages) {
+        boolean overdue = "PENDING".equals(f.getStatus()) && f.getSlaDueAt() != null
+                && Instant.now().isAfter(f.getSlaDueAt());
         return new UserFeedbackDto(
                 f.getFeedbackId(),
                 f.getUserId(),
@@ -344,8 +454,40 @@ public class UserFeedbackService {
                 f.getHandlerId(),
                 f.getReply(),
                 f.getHandledAt(),
-                f.getCreatedAt()
+                f.getCreatedAt(),
+                f.getTriageCategory(),
+                f.getSlaDueAt(),
+                overdue,
+                messages == null ? List.of() : messages,
+                f.getSatisfactionRating(),
+                f.getSatisfactionComment()
         );
+    }
+
+    /** 单条视图带消息串（回复/撤回/评价回包、幂等重放）。 */
+    private UserFeedbackDto toDtoWithMessages(UserFeedback f, boolean includeContact) {
+        return toDto(f, includeContact,
+                messagesByFeedbackId(List.of(f)).getOrDefault(f.getFeedbackId(), List.of()));
+    }
+
+    /** 批量取追加式消息串并按反馈分组；消息仓未注入（手工构造单测）时回空串不炸。 */
+    private java.util.Map<Long, List<UserFeedbackDto.FeedbackMessageDto>> messagesByFeedbackId(
+            List<UserFeedback> rows) {
+        if (feedbackMessageRepository == null || rows == null || rows.isEmpty()) {
+            return java.util.Map.of();
+        }
+        List<Long> ids = rows.stream().map(UserFeedback::getFeedbackId)
+                .filter(java.util.Objects::nonNull).toList();
+        if (ids.isEmpty()) {
+            return java.util.Map.of();
+        }
+        var grouped = new java.util.HashMap<Long, List<UserFeedbackDto.FeedbackMessageDto>>();
+        for (UserFeedbackMessage m : feedbackMessageRepository.findByFeedbackIdsOrderByCreatedAtAsc(ids)) {
+            grouped.computeIfAbsent(m.getFeedbackId(), k -> new java.util.ArrayList<>())
+                    .add(new UserFeedbackDto.FeedbackMessageDto(
+                            m.getMessageId(), m.getAuthorType(), m.getBody(), m.getCreatedAt()));
+        }
+        return grouped;
     }
 
     private static String blankToNull(String value) {

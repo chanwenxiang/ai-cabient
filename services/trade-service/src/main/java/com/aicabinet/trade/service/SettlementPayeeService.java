@@ -64,6 +64,8 @@ public class SettlementPayeeService {
     public List<SettlementPayeeDto> list(Long operatorId, String category, String status, String keyword,
                                          String supplierId, Long siteContractId, String deviceId) {
         permissionService.requirePermission(operatorId, "ops:settlement:view");
+        if (category != null && !category.isBlank()) requireOne(category, CATEGORIES, "category");
+        if (status != null && !status.isBlank()) requireOne(status, STATUSES, "status");
         merchantScopeService.requireDeviceFilter(operatorId, deviceId);
         Set<String> allowedDeviceIds = merchantScopeService.allowedDeviceIds(operatorId);
         List<SettlementPayee> payees = payeeMapper.search(normalize(category), normalize(status), keyword);
@@ -76,7 +78,8 @@ public class SettlementPayeeService {
                 : siteContractMapper.selectBatchIds(contractIds).stream()
                         .collect(java.util.stream.Collectors.toMap(com.aicabinet.trade.domain.SiteContract::getContractId, com.aicabinet.trade.domain.SiteContract::getDeviceId, (a, b) -> a, java.util.HashMap::new));
         return payees.stream()
-                .filter(p -> supplierId == null || supplierId.equals(p.getSupplierId()))
+                .filter(p -> supplierId == null || supplierId.isBlank()
+                        || supplierId.trim().equals(p.getSupplierId()))
                 .filter(p -> siteContractId == null || siteContractId.equals(p.getSiteContractId()))
                 .filter(p -> deviceId == null || deviceId.isBlank()
                         || deviceId.equals(boundDeviceId(p, contractDevices)))
@@ -115,8 +118,8 @@ public class SettlementPayeeService {
         if (request.status() == null || request.status().isBlank()) {
             payee.setStatus(previousStatus);
         }
-        boolean bindingChanged = !previousType.equals(payee.getPayeeType())
-                || !previousCategory.equals(payee.getCategory())
+        boolean bindingChanged = !java.util.Objects.equals(previousType, payee.getPayeeType())
+                || !java.util.Objects.equals(previousCategory, payee.getCategory())
                 || !java.util.Objects.equals(previousSupplierId, payee.getSupplierId())
                 || !java.util.Objects.equals(previousSiteContractId, payee.getSiteContractId())
                 || !java.util.Objects.equals(previousDeviceId, payee.getDeviceId());
@@ -163,11 +166,11 @@ public class SettlementPayeeService {
         account.setAccountName(validated.accountName());
         account.setAccountNoCipher(cipher.encrypt(validated.accountNo()));
         account.setAccountNoMask(cipher.mask(validated.accountNo()));
-        account.setBankName(trimToNull(request.bankName()));
-        account.setBankProvince(trimToNull(request.bankProvince()));
-        account.setBankCity(trimToNull(request.bankCity()));
-        account.setBankBranch(trimToNull(request.bankBranch()));
-        account.setBankCode(trimToNull(request.bankCode()));
+        account.setBankName(optional(request.bankName(), "bankName", 128));
+        account.setBankProvince(optional(request.bankProvince(), "bankProvince", 64));
+        account.setBankCity(optional(request.bankCity(), "bankCity", 64));
+        account.setBankBranch(optional(request.bankBranch(), "bankBranch", 128));
+        account.setBankCode(optional(request.bankCode(), "bankCode", 32));
         account.setStatus("ACTIVE");
         account.setIsDefault(false);
         account.setCreatedBy(operatorId);
@@ -230,6 +233,16 @@ public class SettlementPayeeService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "账户不属于该收款方");
         }
         if ("DISABLED".equals(account.getStatus())) {
+            // 存量脏数据：已停用却仍挂默认标记会误导列表/选择器，幂等调用顺手清掉。
+            if (Boolean.TRUE.equals(account.getIsDefault())) {
+                account.setIsDefault(false);
+                account.setUpdatedBy(operatorId);
+                account.setUpdatedAt(Instant.now());
+                accountMapper.updateById(account);
+                auditService.appendLog(operatorId, "SETTLEMENT_PAYEE_ACCOUNT_DISABLE",
+                        "SETTLEMENT_PAYEE_ACCOUNT", String.valueOf(accountId),
+                        "payeeId=" + payeeId + ",clearedStaleDefault=true");
+            }
             return;
         }
         account.setStatus("DISABLED");
@@ -244,6 +257,8 @@ public class SettlementPayeeService {
     @Transactional(readOnly = true)
     public OfflinePayeeSnapshot resolveForOffline(Long payeeId, Long accountId,
                                                    String supplierId, Long siteContractId, String deviceId) {
+        supplierId = trimToNull(supplierId);
+        deviceId = trimToNull(deviceId);
         SettlementPayee payee = payeeMapper.findById(payeeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款方不存在"));
         SettlementPayeeAccount account = accountMapper.findById(accountId)
@@ -254,7 +269,7 @@ public class SettlementPayeeService {
         if (!payee.getPayeeId().equals(account.getPayeeId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "收款账户不属于所选收款方");
         }
-        if (!payee.getPayeeType().equals(account.getAccountType())) {
+        if (!java.util.Objects.equals(payee.getPayeeType(), account.getAccountType())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "收款方类型与账户类型不一致");
         }
         // 审计 §10#66：同一收款方可并存多张 ACTIVE 卡，付款时由操作人任选 ⇒ 可把钱打到

@@ -35,7 +35,9 @@ describe('反馈/积分/发票/授权/公告', () => {
   });
   it('发票旧列表刷新失败横幅，撤回未知先对账', () => {
     expect(invoices).toContain('刷新失败，当前显示的是上次数据');
-    expect(invoices).toContain('canWithdrawInvoice(fresh.status)');
+    expect(invoices).toMatch(
+      /String\(fresh\.status \|\| ''\)\s*\.trim\(\)\s*\.toUpperCase\(\) === 'WITHDRAWN'/
+    );
   });
   it('授权已开通禁用，待确认不洗成功', () => {
     expect(auth).toContain("authState.value === 'authorized'");

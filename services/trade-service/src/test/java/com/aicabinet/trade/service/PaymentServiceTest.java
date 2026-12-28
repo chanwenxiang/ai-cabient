@@ -890,12 +890,12 @@ class PaymentServiceTest {
         ObjectNode remote = new ObjectMapper().createObjectNode();
         remote.put("trade_status", "TRADE_SUCCESS");
         remote.put("trade_no", "ALI-RECHARGE-TXN");
-        when(alipayPayClient.queryByOutTradeNo("R-ALI-BF")).thenReturn(remote);
+        when(alipayPayClient.queryByOutTradeNo(org.mockito.ArgumentMatchers.eq("R-ALI-BF"), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(remote);
 
         paymentService.refundRechargeChannelPartial("R-ALI-BF", 200, "test", "RF-TEST-ALI-BF");
 
         assertEquals("ALI-RECHARGE-TXN", order.getAlipayTradeNo());
-        verify(alipayPayClient).refund(eq("R-ALI-BF"), anyString(), eq(200), eq("test"));
+        verify(alipayPayClient).refund(eq("R-ALI-BF"), anyString(), eq(200), eq("test"), org.mockito.ArgumentMatchers.anyBoolean());
     }
 
     @Test

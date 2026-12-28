@@ -410,7 +410,8 @@ async function load() {
     if (seq !== loadSeq) return;
     error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
-    loading.value = false;
+    // 旧一轮先结束不许关掉新一轮的 loading（否则空态/旧列表闪现）
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -422,7 +423,18 @@ function goDetail(id?: string) {
 
 /** 有经纬度才给「导航」入口：缺坐标时底行整块不渲染，避免右侧留白 */
 function hasGeo(d: { latitude?: number | null; longitude?: number | null }): boolean {
-  return d.latitude != null && d.longitude != null;
+  const lat = Number(d.latitude);
+  const lng = Number(d.longitude);
+  // 0,0 与越界坐标是未录入/脏数据，给导航入口会把人导到海里或报错
+  return (
+    d.latitude != null &&
+    d.longitude != null &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180 &&
+    !(lat === 0 && lng === 0)
+  );
 }
 
 function openNav(d: MerchantDeviceInfo) {
@@ -484,7 +496,10 @@ function lifecycleText(status?: string) {
  */
 function cardMetricList(d: { fillRatePct?: number | null }): string[] {
   const parts: string[] = [];
-  if (d.fillRatePct != null) parts.push(`填充率 ${d.fillRatePct}%`);
+  const pct = Number(d.fillRatePct);
+  if (d.fillRatePct != null && Number.isFinite(pct)) {
+    parts.push(`填充率 ${Math.min(100, Math.max(0, Math.round(pct)))}%`);
+  }
   return parts;
 }
 
@@ -497,6 +512,8 @@ function cardTimeMeta(d: { lastCheckAt?: string | null; lastRestockAt?: string |
 }
 
 function stockSummary(d: { oosSkuCount?: number | null; lowStockSkuCount?: number | null }) {
+  // 两项都缺失=库存状态未知，不许与「无缺货」同貌（不显示 chip 会被读成健康）
+  if (d.oosSkuCount == null && d.lowStockSkuCount == null) return '库存未知';
   const oos = Number(d.oosSkuCount || 0);
   const low = Number(d.lowStockSkuCount || 0);
   if (oos > 0 && low > 0) return `缺货 ${oos} · 低库存 ${low}`;

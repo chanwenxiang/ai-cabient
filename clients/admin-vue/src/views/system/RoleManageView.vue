@@ -201,7 +201,7 @@
           show-checkbox
           default-expand-all
           :check-strictly="permCheckMode === 'strict'"
-          :props="{ label: 'label', children: 'children' }"
+          :props="{ label: 'label', children: 'children', disabled: 'disabled' }"
         />
         <el-empty v-else-if="permLoadState === 'ready'" description="暂无权限树" :image-size="64" />
       </div>
@@ -414,7 +414,15 @@ const csvOptions: CrudCsvOptions = {
     for (const row of rows) {
       const roleKey = (row['权限字符'] || row.roleKey || '').trim();
       const roleName = (row['角色名称'] || row.roleName || '').trim();
-      if (!roleKey || !roleName) continue;
+      if (!roleKey || !roleName) {
+        failures.push('缺少权限字符或角色名称的行已跳过');
+        continue;
+      }
+      const statusRaw = row['状态'] || row.status;
+      if (statusRaw && !statusByLabel[statusRaw]) {
+        failures.push(`${roleKey}：未知状态「${statusRaw}」，已跳过该行`);
+        continue;
+      }
       // 🔴 逐行隔离：原实现第 3 行失败就整批抛错 ⇒ 前 2 行已写库却不报、列表也不刷新
       try {
         await api.request(AdminEndpoints.rbacRoles, 'POST', {
@@ -441,7 +449,8 @@ const csvOptions: CrudCsvOptions = {
 };
 
 async function loadPermTree() {
-  const flat = await api.request<PermRow[]>(AdminEndpoints.rbacPermissions, 'GET');
+  // 含停用：只拉 ACTIVE 时已授的停用权限不在树上，保存 PUT 会把它们静默回收
+  const flat = await api.request<PermRow[]>(AdminEndpoints.rbacPermissionsIncludeInactive, 'GET');
   permTree.value = buildPermTree(flat);
 }
 

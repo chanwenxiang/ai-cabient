@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isSafeCampaignPath } from './campaign-path';
+import { isSafeCampaignPath, tabPageIntents } from './campaign-path';
 
 describe('isSafeCampaignPath', () => {
   it('放行本小程序页面路径（含 query）', () => {
@@ -27,5 +27,25 @@ describe('isSafeCampaignPath', () => {
 
   it('两侧空白 trim 后仍可判定', () => {
     expect(isSafeCampaignPath('  /pages/coupons/coupons  ')).toBe(true);
+  });
+});
+
+describe('tabPageIntents', () => {
+  it('orders filter/orderId 翻译为一次性 storage 意图（大小写归一）', () => {
+    expect(tabPageIntents('/pages/orders/orders?filter=PENDING')).toEqual([
+      { key: 'orders_pending_filter', value: 'pending' }
+    ]);
+    expect(tabPageIntents('/pages/orders/orders?orderId=abc%201')).toEqual([
+      { key: 'orders_locate_order_id', value: 'abc 1' }
+    ]);
+  });
+
+  it('index deviceId 翻译为 browse 意图，未知键不落盘', () => {
+    expect(tabPageIntents('/pages/index/index?deviceId=EG1&foo=bar')).toEqual([
+      { key: 'browse_device_id', value: 'EG1' }
+    ]);
+    expect(tabPageIntents('/pages/mine/mine?section=wallet')).toEqual([]);
+    expect(tabPageIntents('/pages/orders/orders')).toEqual([]);
+    expect(tabPageIntents(undefined)).toEqual([]);
   });
 });

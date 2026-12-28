@@ -132,6 +132,8 @@ class InvoiceServiceAcceptanceTest {
         assertTrue(InvoiceService.statusLabel("ISSUED").contains("交付处理中"));
         assertEquals("已交付", InvoiceService.statusLabel("DELIVERED"));
         assertTrue(InvoiceService.statusLabel("RED_FLUSH_PENDING").contains("待红冲"));
+        // 撤回终态不得把英文枚举码原样展示给消费者
+        assertEquals("已撤回", InvoiceService.statusLabel("WITHDRAWN"));
     }
 
     @Test

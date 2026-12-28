@@ -76,7 +76,8 @@ public class OpsMemberFinanceAdminService {
     public PageResult<AdminUserDto> listUsers(Long operatorId, int page, int size, Long userId,
                                               String phone, String name, String role, Boolean verified) {
         permissionService.requirePermission(operatorId, "ops:user:list");
-        Pageable pageable = PageRequest.of(page, Math.min(size, 100));
+        // 负页/0 尺寸原先 PageRequest.of 直接抛 IllegalArgument 变 500（同 listRecharges 口径钳制）
+        Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100));
         Long minUserId = null;
         Long maxUserId = null;
         if (role != null && !role.isBlank()) {
@@ -84,12 +85,16 @@ public class OpsMemberFinanceAdminService {
                 minUserId = CabinetConstants.OPERATOR_USER_ID_START;
             } else if ("CONSUMER".equalsIgnoreCase(role.trim())) {
                 maxUserId = CabinetConstants.OPERATOR_USER_ID_START - 1;
+            } else {
+                // 未知 role 原先静默忽略返回全量，筛选口径撒谎
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "角色筛选不合法");
             }
         }
         Page<UserInfo> result = userInfoRepository.searchForAdmin(
                 userId,
-                trimToNull(phone),
-                trimToNull(name),
+                // LIKE 通配符不进查询：phone=%/name=% 原先可枚举全量
+                stripLikeWildcards(trimToNull(phone)),
+                stripLikeWildcards(trimToNull(name)),
                 verified,
                 minUserId,
                 maxUserId,
@@ -113,6 +118,15 @@ public class OpsMemberFinanceAdminService {
         );
     }
 
+    private static String stripLikeWildcards(String value) {
+        if (value == null) {
+            return null;
+        }
+        String stripped = value.replaceAll("[%_\\\\]", "");
+        // 全是通配符时返回不可能命中的哨兵，绝不能回落成无筛选全量
+        return stripped.isEmpty() ? "\u0000" : stripped;
+    }
+
     private static String trimToNull(String value) {
         if (value == null) {
             return null;
@@ -124,20 +138,27 @@ public class OpsMemberFinanceAdminService {
     @Transactional
     public AdminUserDto adjustBalance(Long operatorId, Long userId, AdjustBalanceRequest request) {
         permissionService.requirePermission(operatorId, "ops:user:balance");
-        if (userId >= CabinetConstants.OPERATOR_USER_ID_START) {
+        if (userId == null || userId <= 0 || userId >= CabinetConstants.OPERATOR_USER_ID_START) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.CANNOT_ADJUST_OPERATOR_BALANCE);
+        }
+        if (request.reason() == null || request.reason().trim().isEmpty()
+                || request.reason().trim().length() > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调整原因必填且不能超过 100 个字符");
         }
         return runWithUserBalanceLock(userId, () -> {
             UserInfo user = userInfoRepository.findById(userId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
             // H67：幂等键绑定 userId 与金额，同键不同用户/金额互不冲突；同键同参重放仍被去重跳过
-            var ledger = balanceLedgerService.change(userId, request.deltaCents(), "ADMIN_ADJUST",
+            var tracked = balanceLedgerService.changeTracked(userId, request.deltaCents(), "ADMIN_ADJUST",
                     "ADMIN-" + userId,
                     "ADMIN:" + request.idempotencyKey().trim() + ":" + userId + ":" + request.deltaCents(),
-                    request.reason());
-            auditService.appendLog(operatorId, "BALANCE_ADJUST", "USER", String.valueOf(userId),
-                    "delta=" + request.deltaCents() + " balance=" + ledger.getBalanceAfterCents()
-                            + " reason=" + request.reason().trim());
+                    request.reason().trim());
+            // 幂等重放未真正调账：不得再写一条 BALANCE_ADJUST 审计冒充第二次调整
+            if (tracked.applied()) {
+                auditService.appendLog(operatorId, "BALANCE_ADJUST", "USER", String.valueOf(userId),
+                        "delta=" + request.deltaCents() + " balance=" + tracked.operation().getBalanceAfterCents()
+                                + " reason=" + request.reason().trim());
+            }
             return toUserDto(user);
         });
     }
@@ -164,13 +185,14 @@ public class OpsMemberFinanceAdminService {
     @Transactional
     public AdminUserDto setUserVerified(Long operatorId, Long userId, VerifyUserRequest request) {
         permissionService.requirePermission(operatorId, "ops:user:verify");
-        if (userId >= CabinetConstants.OPERATOR_USER_ID_START) {
+        if (userId == null || userId <= 0 || userId >= CabinetConstants.OPERATOR_USER_ID_START) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_REQUEST);
         }
         UserInfo user = userInfoRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
         user.setVerified(request.verified());
-        if (request.realName() != null && !request.realName().isBlank()) {
+        // 仅核验通过时才落姓名；取消实名带 realName 不得顺手改名
+        if (request.verified() && request.realName() != null && !request.realName().isBlank()) {
             user.setName(request.realName().trim());
         }
         userInfoRepository.save(user);
@@ -183,9 +205,11 @@ public class OpsMemberFinanceAdminService {
     public PageResult<RechargeOrderDto> listRecharges(Long operatorId, int page, int size,
                                                       String status, Long userId) {
         permissionService.requirePermission(operatorId, "ops:recharge:list");
-        Pageable pageable = PageRequest.of(page, Math.min(size, 100),
+        // page/size 未钳制时 PageRequest.of 对负页/0 尺寸抛 IllegalArgument 变 500
+        // （余额退款/开票列表均已钳制，本处对齐）。
+        Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100),
                 Sort.by(Sort.Direction.DESC, CREATEDAT));
-        String st = (status == null || status.isBlank()) ? null : status.trim();
+        String st = (status == null || status.isBlank()) ? null : status.trim().toUpperCase();
         Page<RechargeOrder> result = rechargeOrderRepository.search(st, userId, pageable);
         return new PageResult<>(
                 result.getContent().stream().map(this::toRechargeDto).toList(),
@@ -195,12 +219,18 @@ public class OpsMemberFinanceAdminService {
         );
     }
 
-    @Transactional
+    // 禁止 @Transactional 包裹：PaymentService.refundRecharge 是三段式（短事务扣款提交
+    // → 事务外渠道 HTTP → 短事务结案），外层事务会让扣款与渠道同事务、审计失败整单回滚
+    // 而渠道钱已退。审计 appendLog 自带事务，渠道成功后独立落痕。
     public RechargeOrderDto refundRecharge(Long operatorId, String orderId, String reason) {
         permissionService.requirePermission(operatorId, "ops:recharge:edit");
+        if (reason != null && reason.trim().length() > 200) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "退款原因不超过 200 字");
+        }
         RechargeOrderDto result = paymentService.refundRecharge(orderId, reason);
         auditService.appendLog(operatorId, "RECHARGE_REFUND", "RECHARGE", orderId,
-                "userId=" + result.userId() + " amount=" + result.amountCents());
+                "userId=" + result.userId() + " amount=" + result.amountCents()
+                        + " refundedCents=" + result.refundedCents());
         return result;
     }
 
@@ -216,7 +246,8 @@ public class OpsMemberFinanceAdminService {
                 order.getAlipayTradeNo(),
                 order.getCreatedAt(),
                 order.getPaidAt(),
-                order.getRefundedAt()
+                order.getRefundedAt(),
+                Math.max(0, order.getRefundedCents())
         );
     }
 
@@ -233,7 +264,8 @@ public class OpsMemberFinanceAdminService {
         return new AdminUserDto(
                 u.getUserId(), PhoneMask.mask(u.getPhoneNumber()), resolveUserDisplayName(u), u.getNickname(), u.isVerified(),
                 balance, role, u.getCreatedAt(),
-                member != null ? member.getMemberLevel() : "NORMAL",
+                // 无会员记录回 null 由前端显「未统计」，不冒充普通会员
+                member != null ? member.getMemberLevel() : null,
                 member != null && member.getAvailablePoints() != null ? member.getAvailablePoints() : 0,
                 blacklisted
         );

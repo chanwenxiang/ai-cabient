@@ -115,6 +115,11 @@ const form = reactive({
 const maxAdjustYuan = Math.floor(Number.MAX_SAFE_INTEGER / 1e2);
 let requestKey = '';
 
+const sourceText: Record<string, string> = {
+  MANUAL: '人工调整',
+  REFUND: '退款冲正',
+  SUPPLEMENT: '补差'
+};
 const statusText: Record<string, string> = {
   PENDING: '待审批',
   APPROVED: '已通过',
@@ -136,7 +141,7 @@ const csvOptions: CrudCsvOptions = {
   toRows: (rows) =>
     rows.map((r) => [
       r.adjustmentNo,
-      r.sourceType,
+      sourceText[r.sourceType] || r.sourceType,
       r.sourceId,
       centsToYuanCsv(r.merchantDeltaCents),
       r.reason || '',
@@ -275,7 +280,15 @@ async function save() {
     ElMessage.success('调整单已创建，等待审批');
     await load();
   } catch (error) {
-    ElMessage.error(errorMessage(error, '调整单创建失败'));
+    const message = errorMessage(error, '调整单创建失败');
+    // 同键内容不一致（改过金额重提）：旧键已被原单占用，换新键后可直接重提，
+    // 否则只能关弹窗重填。网络类失败不换键，保留同键重试的幂等保护。
+    if (message.includes('同一幂等键')) {
+      requestKey = `sba-${crypto.randomUUID()}`;
+      ElMessage.error(`${message}；已换新幂等键，核对金额后可直接再次提交`);
+    } else {
+      ElMessage.error(message);
+    }
   } finally {
     saving.value = false;
   }
@@ -537,7 +550,11 @@ onMounted(() => {
         empty-text="暂无调整单"
       >
         <el-table-column prop="adjustmentNo" label="调整单号" min-width="210" />
-        <el-table-column prop="sourceType" label="来源" width="110" />
+        <el-table-column label="来源" width="110"
+          ><template #default="{ row }">{{
+            sourceText[row.sourceType] || row.sourceType
+          }}</template></el-table-column
+        >
         <el-table-column prop="sourceId" label="来源单号" min-width="150" />
         <el-table-column
           label="商户调整（元）"

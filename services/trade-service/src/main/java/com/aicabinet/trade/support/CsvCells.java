@@ -11,12 +11,14 @@ import java.util.regex.Pattern;
  * FF、VT、NBSP、BOM）再判公式，原实现只看首字符且 {@code matches(".*")}
  * 不跨行，{@code " =cmd"}、{@code "=\ncmd"} 均可绕过；改为剥前导空白后判定。
  * 纯十进制负数（如 {@code -500.00} 元列）不是公式，与前端 csv.ts 同口径豁免，
- * 否则金额列被当文本无法求和。
+ * 否则金额列被当文本无法求和。带正号的金额（{@code +500.00}）同理豁免；
+ * 无小数点的正号长整数（{@code +8613800000000} 手机号形态）仍中和。
  */
 public final class CsvCells {
     private CsvCells() {}
 
-    private static final Pattern PLAIN_DECIMAL = Pattern.compile("^-?\\d+(\\.\\d+)?$");
+    private static final Pattern PLAIN_DECIMAL =
+            Pattern.compile("^(?:-?\\d+(?:\\.\\d+)?|\\+\\d+\\.\\d+)$");
 
     /** 统一社会信用代码/税号形态：18 位、首位数字、含字母（纯数字 18 位已按身份证脱敏）。
      *  字符集排除 I/O/S/V/Z（GB 32100）；两侧须非字母数字，避免误伤更长的编码串。

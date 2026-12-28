@@ -92,21 +92,24 @@ public interface PromotionActivityMapper extends BaseTradeMapper<PromotionActivi
     return selectList(Wrappers.<PromotionActivity>lambdaQuery().eq(PromotionActivity::getActivityType, activityType));
     }
 
-    /** page 为 0-based；status=ACTIVE/INACTIVE（INACTIVE 表示非 ACTIVE）。 */
+    /** page 为 0-based；status 支持 ACTIVE/INACTIVE（非 ACTIVE）及 DRAFT/STOPPED/ENDED 精确筛选。 */
     default Page<PromotionActivity> searchPage(String q, String status, int page, int size) {
         var query = Wrappers.<PromotionActivity>lambdaQuery().orderByDesc(PromotionActivity::getActivityId);
         if (status != null && !status.isBlank()) {
-            if ("ACTIVE".equalsIgnoreCase(status.trim())) {
-                query.eq(PromotionActivity::getStatus, "ACTIVE");
-            } else if ("INACTIVE".equalsIgnoreCase(status.trim())) {
+            String st = status.trim().toUpperCase(java.util.Locale.ROOT);
+            if ("INACTIVE".equals(st)) {
                 query.ne(PromotionActivity::getStatus, "ACTIVE");
+            } else if (java.util.Set.of("ACTIVE", "DRAFT", "STOPPED", "ENDED").contains(st)) {
+                query.eq(PromotionActivity::getStatus, st);
             }
         }
         if (q != null && !q.isBlank()) {
             String kw = q.trim();
+            // LIKE 元字符转义：关键词 %/_ 此前把筛选放大成全表命中
+            String likeKw = kw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
             query.and(w -> {
-                w.like(PromotionActivity::getActivityName, kw)
-                        .or().like(PromotionActivity::getActivityType, kw);
+                w.like(PromotionActivity::getActivityName, likeKw)
+                        .or().like(PromotionActivity::getActivityType, likeKw);
                 try {
                     long id = Long.parseLong(kw);
                     w.or().eq(PromotionActivity::getActivityId, id);

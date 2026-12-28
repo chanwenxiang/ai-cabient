@@ -60,6 +60,8 @@ public interface MemberPointsLotMapper extends BaseTradeMapper<MemberPointsLot> 
                 .ge(MemberPointsLot::getExpireAt, from)
                 .lt(MemberPointsLot::getExpireAt, to)
                 .orderByAsc(MemberPointsLot::getExpireAt)
-                .orderByAsc(MemberPointsLot::getLotId));
+                .orderByAsc(MemberPointsLot::getLotId)
+                // 有界扫描（与 findDueLots 同口径）：已提醒的标记后退出候选，下一轮继续推进
+                .last("LIMIT 2000"));
     }
 }

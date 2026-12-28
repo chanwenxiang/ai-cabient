@@ -343,6 +343,7 @@ function onRowAction({ key, row }: { key: string; row: ScheduledTaskRow }) {
 }
 
 async function batchToggle(enabled: boolean) {
+  if (batchLoading.value) return;
   const targets = crud.pickSelected(crud.displayItems);
   if (!targets.length) {
     ElMessage.warning('请先勾选任务');
@@ -385,10 +386,16 @@ async function batchToggle(enabled: boolean) {
 }
 
 async function batchRun() {
-  const targets = crud.pickSelected(crud.displayItems).filter((r) => r.registryBound);
+  if (batchLoading.value) return;
+  const selected = crud.pickSelected(crud.displayItems);
+  const targets = selected.filter((r) => r.registryBound && r.enabled);
+  const skippedCount = selected.length - targets.length;
   if (!targets.length) {
-    ElMessage.warning('请先勾选已绑定 runner 的任务');
+    ElMessage.warning('请先勾选已启用且已绑定 runner 的任务');
     return;
+  }
+  if (skippedCount > 0) {
+    ElMessage.warning(`已跳过 ${skippedCount} 个已停用或未绑定 runner 的任务`);
   }
   try {
     await ElMessageBox.confirm(`确认立即执行选中的 ${targets.length} 个任务？`, '批量执行', {
@@ -398,16 +405,31 @@ async function batchRun() {
     return;
   }
   batchLoading.value = 'run';
-  const results = await Promise.allSettled(
-    targets.map((row) => api.request(AdminEndpoints.scheduledTaskRun(row.taskKey), 'POST'))
-  );
+  const results: PromiseSettledResult<{ result: string; message: string }>[] = [];
+  for (const row of targets) {
+    try {
+      const value = await api.request<{ result: string; message: string }>(
+        AdminEndpoints.scheduledTaskRun(row.taskKey),
+        'POST'
+      );
+      results.push({ status: 'fulfilled', value });
+    } catch (reason) {
+      results.push({ status: 'rejected', reason });
+    }
+  }
   batchLoading.value = '';
   // 🔴 部分失败此前只报条数、原因全丢
-  const failures = results.flatMap((r, i) =>
-    r.status === 'rejected'
-      ? [`${targets[i].taskName}：${r.reason instanceof Error ? r.reason.message : '执行失败'}`]
-      : []
-  );
+  const failures = results.flatMap((r, i) => {
+    if (r.status === 'rejected') {
+      return [
+        targets[i].taskName + '：' + (r.reason instanceof Error ? r.reason.message : '执行失败')
+      ];
+    }
+    if (r.value?.result === 'FAILED' || r.value?.result === 'SKIPPED') {
+      return [targets[i].taskName + '：' + (r.value.message || r.value.result)];
+    }
+    return [];
+  });
   const ok = results.length - failures.length;
   if (failures.length) {
     ElMessage.warning(
@@ -449,6 +471,7 @@ async function onToggle(row: ScheduledTaskRow, enabled: boolean) {
     row.enabled = enabled;
     ElMessage.success(enabled ? `已启用「${row.taskName}」` : `已停用「${row.taskName}」`);
   } catch (e: unknown) {
+    switchEpoch.value += 1;
     ElMessage.error(e instanceof Error ? e.message : '操作失败');
   } finally {
     togglingKey.value = '';
@@ -471,7 +494,9 @@ async function onRun(row: ScheduledTaskRow) {
       lastMessage?: string;
       lastDurationMs?: number;
     }>(AdminEndpoints.scheduledTaskRun(row.taskKey), 'POST');
-    if (res?.result === 'SKIPPED') {
+    if (res?.result === 'FAILED') {
+      ElMessage.error(res.message || '任务执行失败');
+    } else if (res?.result === 'SKIPPED') {
       ElMessage.warning(res.message || '任务已跳过');
     } else {
       ElMessage.success(res?.message || '已执行，请看「最近执行 / 最近结果说明」列');
@@ -531,8 +556,8 @@ async function saveEdit() {
       await api.request(AdminEndpoints.scheduledTask(editForm.taskKey), 'PUT', {
         taskName: editForm.taskName.trim(),
         taskGroup: editForm.taskGroup.trim(),
-        scheduleDesc: editForm.scheduleDesc.trim() ?? null,
-        remark: editForm.remark.trim() ?? null
+        scheduleDesc: editForm.scheduleDesc.trim() || null,
+        remark: editForm.remark.trim() || null
       });
       ElMessage.success('已保存');
     }

@@ -119,6 +119,28 @@ class DevicePowerServiceTest {
         assertTrue(device.salesLockedEnabled());
     }
 
+    /** 断供中人工解锁后，后续心跳重复上报断供不得立刻重锁；市电恢复再断供是新边沿，重新锁。 */
+    @Test
+    void manualUnlockDuringOutage_notRelockedOnRepeatReport() {
+        DeviceInfo device = device();
+        DevicePowerService svc = service(device, mock(DeviceInfoMapper.class));
+        svc.reportPower("CAB-POWER", false, null, NOW);
+        assertTrue(device.salesLockedEnabled());
+        // 运营人工解锁（模拟 DeviceSalesLockService 解锁后的库态）
+        device.setSalesLocked(false);
+        device.setSalesLockReason(null);
+        device.setSalesLockReasonCode(null);
+        assertEquals(DevicePowerService.ReportOutcome.RECORDED,
+                svc.reportPower("CAB-POWER", false, null, NOW.plusSeconds(300)));
+        assertFalse(device.salesLockedEnabled());
+        // 市电恢复（未锁，RECORDED）后再断供：新边沿重新自动停售
+        svc.reportPower("CAB-POWER", true, null, NOW.plusSeconds(600));
+        assertEquals(DevicePowerService.ReportOutcome.OUTAGE_LOCKED,
+                svc.reportPower("CAB-POWER", false, null, NOW.plusSeconds(900)));
+        assertTrue(device.salesLockedEnabled());
+        assertEquals("POWER", device.getSalesLockReasonCode());
+    }
+
     @Test
     void batteryCritical_afterTwentyMinutesOutage_blocksOpenDoor() {
         DeviceInfo device = device();

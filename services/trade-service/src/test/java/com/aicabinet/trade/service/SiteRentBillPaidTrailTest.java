@@ -156,7 +156,7 @@ class SiteRentBillPaidTrailTest {
         b.setPaidRemark("原始备注");
         stubBill(b);
 
-        service.markPaid(99L, 9L, 41L, 42L, null, PAID_AT, null);
+        service.markPaid(99L, 9L, 41L, 42L, "原始凭证V1", PAID_AT, "原始备注");
 
         assertEquals("原始凭证V1", b.getPaidVoucherNo());
         assertEquals("原始备注", b.getPaidRemark());

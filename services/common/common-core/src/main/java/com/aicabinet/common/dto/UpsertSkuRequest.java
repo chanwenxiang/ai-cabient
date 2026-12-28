@@ -2,6 +2,7 @@ package com.aicabinet.common.dto;
 
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -11,7 +12,7 @@ public record UpsertSkuRequest(
         String skuId,
         @NotBlank String skuName,
         @Min(1) int priceCents,
-        Integer weightGrams,
+        @Min(0) Integer weightGrams,
         Boolean visionEnabled,
         String imageUrl,
         String description,
@@ -24,15 +25,15 @@ public record UpsertSkuRequest(
          * 该前端校验不具传递性（后端不重复校验），二者口径差异见 docs/uat/rounds/R11-barcode-gs1-consistency.md。
          */
         String barcode,
-        @Pattern(regexp = "ACTIVE|INACTIVE", message = "status must be ACTIVE or INACTIVE")
+        @Pattern(regexp = "ACTIVE|INACTIVE|DISABLED", message = "status must be ACTIVE, INACTIVE or DISABLED")
         String status,
-        Integer shelfLifeDays,
-        Integer nearExpiryDays,
-        Integer blockSaleDaysBeforeExpiry,
-        @Pattern(regexp = "AMBIENT|CHILLED|FROZEN", message = "storageType must be AMBIENT, CHILLED or FROZEN")
+        @Min(0) Integer shelfLifeDays,
+        @Min(0) @Max(365) Integer nearExpiryDays,
+        @Min(0) @Max(365) Integer blockSaleDaysBeforeExpiry,
+        @Pattern(regexp = "AMBIENT|CHILLED|FROZEN|", message = "storageType must be AMBIENT, CHILLED or FROZEN")
         String storageType,
-        Integer purchaseCostCents,
-        Integer nearExpiryPriceCents,
+        @Min(0) Integer purchaseCostCents,
+        @Min(0) Integer nearExpiryPriceCents,
         @DecimalMin(value = "0.5", message = "minChargeConfidence must be >= 0.5")
         @DecimalMax(value = "1.0", message = "minChargeConfidence must be <= 1.0")
         Float minChargeConfidence,
@@ -49,14 +50,14 @@ public record UpsertSkuRequest(
         String spec,
         String unit,
         /** 件装数（CB-061）：每件的支数，用于采购按件、库存/销售按支的换算；默认 1 表示无箱规。 */
-        int packQty,
+        @Max(9999) int packQty,
         /** 经营归属（V349 字典 sku_operation_scope）；空=未分类，取值校验见 @Pattern */
-        @Pattern(regexp = "DIRECT|NON_DIRECT", message = "operationScope must be DIRECT or NON_DIRECT")
+        @Pattern(regexp = "DIRECT|NON_DIRECT|", message = "operationScope must be DIRECT or NON_DIRECT")
         String operationScope,
-        /** 最高限价（V350，CB-037）：null=默认基准价 2 倍 */
-        Integer maxPriceCents,
-        /** 最低限价（V350，CB-037）：null=不限（仅要求 >0）；用户否决"不低于成本"硬线，支持打折/清仓 */
-        Integer minPriceCents,
+        /** 最高限价（V350，CB-037）：null=不改存量，0=清除（回落默认基准价 2 倍） */
+        @Min(0) Integer maxPriceCents,
+        /** 最低限价（V350，CB-037）：null=不改存量，0=清除为不限；用户否决"不低于成本"硬线，支持打折/清仓 */
+        @Min(0) Integer minPriceCents,
         /**
          * 商品×场景上架限额（CB-049 扩展）：整单替换；商品必须至少配一个场景。
          * 同一场景重复出现判 400；上限 1..9999。
@@ -70,29 +71,12 @@ public record UpsertSkuRequest(
         String originPlace
 ) {
     public UpsertSkuRequest {
-        if (visionEnabled == null) {
-            visionEnabled = true;
-        }
-        if (status == null || status.isBlank()) {
-            status = "ACTIVE";
-        }
-        if (nearExpiryDays == null) {
-            nearExpiryDays = 7;
-        }
-        if (blockSaleDaysBeforeExpiry == null) {
-            blockSaleDaysBeforeExpiry = 0;
-        }
-        if (storageType == null || storageType.isBlank()) {
-            storageType = "AMBIENT";
-        }
-        if (unit == null || unit.isBlank()) {
-            unit = "件";
-        }
+        // 部分更新语义：null/缺省 = 不改存量（新建时由 SkuCatalog 字段默认值兜底）。
+        // 此前这里把缺省 status 归 ACTIVE、visionEnabled 归 true、nearExpiryDays 归 7 等，
+        // 局部 PUT（CSV 导入/行内调价等）会静默把已下架商品重新上架、把自定义效期重置。
+        // operationScope 空串必须保留：它是「清回未分类」的显式信号，归 null 会让清列判据不可达。
         if (packQty <= 0) {
             packQty = 1;
-        }
-        if (operationScope != null && operationScope.isBlank()) {
-            operationScope = null;
         }
     }
 

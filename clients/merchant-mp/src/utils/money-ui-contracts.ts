@@ -14,13 +14,23 @@ export function validateWalletWithdrawAmount(input: {
   /** 后端公开配置下发的单笔下限；未取到时不做客户端预检，交给后端裁决。 */
   minAmountCents?: number;
 }): WalletWithdrawValidationError | null {
-  if (input.amountCents == null || !Number.isFinite(input.amountCents) || input.amountCents <= 0) {
+  // 金额恒整数分：非整数/非安全整数不得靠后端兜底；可用余额未知（NaN）时
+  // amount > NaN 恒 false 会假放行，必须 fail-closed 按超可用拦截。
+  if (
+    input.amountCents == null ||
+    !Number.isSafeInteger(input.amountCents) ||
+    input.amountCents <= 0
+  ) {
     return 'INVALID_AMOUNT';
   }
-  if (input.minAmountCents != null && input.amountCents < input.minAmountCents) {
+  if (
+    input.minAmountCents != null &&
+    Number.isFinite(input.minAmountCents) &&
+    input.amountCents < input.minAmountCents
+  ) {
     return 'BELOW_MIN_AMOUNT';
   }
-  if (input.amountCents > input.availableCents) {
+  if (!Number.isFinite(input.availableCents) || input.amountCents > input.availableCents) {
     return 'EXCEEDS_AVAILABLE';
   }
   return null;

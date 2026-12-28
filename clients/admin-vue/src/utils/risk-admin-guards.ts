@@ -1,4 +1,5 @@
 import type { OpenApiRiskEventDto, OpenApiUserBlacklistDto } from '@aicabinet/shared-types';
+import { maskFreeTextDisplay } from './phone-mask';
 
 export function canDisposeRiskEvent(
   row: Pick<OpenApiRiskEventDto, 'dispositionStatus' | 'severity'>
@@ -88,7 +89,7 @@ export function riskEventExportRow(
     fmt.severityLabel(row.severity),
     fmt.detailText(row.detail),
     dispositionLabel(row.dispositionStatus),
-    row.dispositionNote ?? '',
+    maskFreeTextDisplay(row.dispositionNote),
     row.dispositionAt ? fmt.formatDateTime(row.dispositionAt) : '',
     row.dispositionOperatorId ?? (row.dispositionStatus === 'ACKED' ? '系统' : ''),
     fmt.formatDateTime(row.createdAt)
@@ -101,10 +102,14 @@ export function riskBlacklistExportRow(
 ): Array<unknown> {
   return [
     row.userId ?? '',
-    row.reason ?? '',
+    maskFreeTextDisplay(row.reason),
     blacklistSourceLabel(row.source),
-    // 到期为空 = 永久（与列表口径一致），不导空值让运营误判为数据缺失
-    row.expiresAt ? formatDateTime(row.expiresAt) : '永久',
+    // 到期为空 = 永久（与列表口径一致）；已到期明示，不与生效中混淆
+    row.expiresAt
+      ? Date.parse(row.expiresAt) <= Date.now()
+        ? `已到期 ${formatDateTime(row.expiresAt)}`
+        : formatDateTime(row.expiresAt)
+      : '永久',
     formatDateTime(row.createdAt)
   ];
 }

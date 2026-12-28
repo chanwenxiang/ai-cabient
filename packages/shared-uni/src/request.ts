@@ -27,6 +27,8 @@ export function createMpApiError(message: string, status?: number, code?: string
 export function isMpAuthFailure(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const e = err as MpApiError;
+  // H5 隐私门禁借 403 表达「未同意」，不是登录失效：不得触发清会话/跳登录。
+  if (String(e.code || '').toUpperCase() === 'PRIVACY_CONSENT_REQUIRED') return false;
   if (e.status === 401 || e.status === 403) return true;
   const code = String(e.code || '').toUpperCase();
   return code === 'UNAUTHORIZED' || code === 'FORBIDDEN';

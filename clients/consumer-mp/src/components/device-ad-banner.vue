@@ -30,7 +30,7 @@
           :src="mediaSrc(item)"
           :alt="item.title || '推广内容'"
           role="button"
-          :aria-label="item.title || '查看详情'"
+          :aria-label="item.title || '推广内容'"
           @click="onClick(item)"
         />
         <video
@@ -44,7 +44,7 @@
           object-fit="cover"
           @click="onClick(item)"
         />
-        <view v-else role="button" aria-label="查看详情" class="ad-fallback" @click="onClick(item)">
+        <view v-else role="button" aria-label="推广内容" class="ad-fallback" @click="onClick(item)">
           <text class="ad-fallback-title">{{ item.title || '推广内容' }}</text>
         </view>
       </swiper-item>

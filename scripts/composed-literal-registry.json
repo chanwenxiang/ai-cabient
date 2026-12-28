@@ -239,9 +239,9 @@
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DevOpsHubService.java",
       "sep": "\\\\.",
       "kind": "reader",
-      "count": 1,
+      "count": 2,
       "classification": "external",
-      "why": "Host 头 IPv4 点分格式（172.16-31 私网判定，外部协议格式，仓内只读）"
+      "why": "Host 头 IPv4 点分格式解析（100.64/10 CGNAT 段与 172.16-31 私网段两处 split，均读外部协议格式）"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannelFileParser.java",
@@ -327,9 +327,9 @@
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/LineRouteAdminService.java",
       "sep": "/",
       "kind": "writer",
-      "count": 1,
+      "count": 2,
       "classification": "external",
-      "why": "外部格式分隔符（CSV/行分隔/路径/协议），写侧不在仓内——解析须配对 csv-escape 等已有门禁"
+      "why": "角色/计佣白名单校验失败提示文案中用 / 连接允许值（String.join(\"/\", allowed)），仅人读展示，无机器解析回读方"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyReportNotifier.java",
@@ -570,6 +570,14 @@
       "count": 1,
       "classification": "external",
       "why": "2026-12-02 服务号绑定桥接修复（bridgeUrl 从 redirectUri 同路径推导桥地址）：redirectUri 由运营在 env 配置（WeChatOfficialAccountProperties.resolveRedirectUri 纯透传），写侧不在仓内——路径/协议类外部格式，故 external"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java",
+      "sep": ":",
+      "kind": "reader",
+      "count": 1,
+      "classification": "external",
+      "why": "actorHoldsCode 解析权限码冒号分层（ops:xxx:yyy）构造 xxx:* 通配前缀，与权限码常量命名空间及 PermissionService 通配口径同源"
     }
   ]
 }

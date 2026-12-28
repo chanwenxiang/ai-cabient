@@ -2,6 +2,7 @@ import { computed, ref, type ComputedRef, type Ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
+import { createLoadSeq } from '@/composables/createLoadSeq';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import { softFallback } from '@/utils/soft-fallback';
 import { displayLabel } from '@aicabinet/shared-dict';
@@ -56,6 +57,13 @@ export function useDeviceRemoteOps(deps: UseDeviceRemoteOpsDeps) {
   const policyLoading = ref(false);
   /** 策略保存在途锁（R2-A9：防并发 PUT 后到覆盖先到） */
   const policySaving = ref(false);
+  /**
+   * 策略拉取过期守卫：刷新/重试的 GET 与保存、锁机指令并发时，慢的旧 GET
+   * 不得覆盖已保存的新策略——策略是整份 PUT，旧基线落回本地后拨任一开关
+   * 都会把已解除的营业锁机/禁售静默写回服务端。保存与 LOCK/UNLOCK 都会
+   * begin() 使在途 GET 失效。
+   */
+  const policyLoadSeq = createLoadSeq();
   const refundPolicyDraft = ref('INHERIT');
   const refundPolicySaving = ref(false);
   const globalRefundPolicy = ref('AUTO_REFUND');
@@ -120,20 +128,26 @@ export function useDeviceRemoteOps(deps: UseDeviceRemoteOpsDeps) {
    * 它来自 metrics 的另一条请求，本身也可能失败，拿它当策略值属于二次猜测。
    */
   async function loadPolicy(_fallbackSalesLocked: boolean) {
+    const seq = policyLoadSeq.begin();
     policyLoading.value = true;
     policyLoadFailed.value = false;
     try {
-      policy.value = await api.request<DeviceRemoteOpsPolicy>(
+      const loaded = await api.request<DeviceRemoteOpsPolicy>(
         AdminEndpoints.devicePolicy(deps.deviceId),
         'GET'
       );
+      if (!policyLoadSeq.isCurrent(seq)) return; // 已被更新的拉取/保存/锁机指令取代
+      policy.value = loaded;
     } catch (e) {
+      if (!policyLoadSeq.isCurrent(seq)) return;
       // 不兜底、不伪造：宁可不显示开关，也不能让运营在错误基线上改真实锁状态
       policy.value = null;
       policyLoadFailed.value = true;
       ElMessage.error(errorMessage(e, '柜机策略加载失败，请重试后再修改'));
     } finally {
-      policyLoading.value = false;
+      if (policyLoadSeq.isCurrent(seq)) {
+        policyLoading.value = false;
+      }
     }
   }
 
@@ -219,15 +233,29 @@ export function useDeviceRemoteOps(deps: UseDeviceRemoteOpsDeps) {
       return;
     }
     if (policySaving.value) return; // R2-A9：无在途锁时可并发 PUT，后到覆盖先到
+    // 锁机/解锁指令在途时整份 PUT 会把指令刚改的锁态写回去（反之亦然），二者互斥
+    if (deps.cmdLoading.value === 'LOCK' || deps.cmdLoading.value === 'UNLOCK') {
+      ElMessage.warning('锁机指令处理中，请稍后再修改策略');
+      return;
+    }
     policySaving.value = true;
+    policyLoadSeq.begin(); // 使保存前发出的策略 GET 失效，旧基线不得盖回
     try {
-      policy.value = await api.request(
+      const saved = await api.request<DeviceRemoteOpsPolicy>(
         AdminEndpoints.devicePolicy(deps.deviceId),
         'PUT',
         policy.value
       );
+      policyLoadSeq.begin(); // 保存期间发出的 GET 可能读到保存前状态，同样失效
+      policy.value = saved;
       ElMessage.success('策略已更新');
-      await deps.loadDetail();
+      try {
+        await deps.loadDetail();
+      } catch {
+        // PUT 已成功：刷新失败不能误报「保存失败」，否则运营会重复拨开关
+        policyLoading.value = false;
+        ElMessage.warning('策略已保存，但页面刷新失败，请手动刷新确认');
+      }
     } catch (e) {
       ElMessage.error(errorMessage(e, '策略保存失败'));
       // R2-A9：保存失败必须回滚服务端基线 —— 否则开关停在「看上去已拨」的位置，
@@ -245,6 +273,11 @@ export function useDeviceRemoteOps(deps: UseDeviceRemoteOpsDeps) {
       UNLOCK: '解锁营业',
       REBOOT: '重启设备'
     };
+    // 策略整份 PUT 在途时下发 LOCK/UNLOCK，PUT 后到会把锁态写回指令前状态
+    if ((command === 'LOCK' || command === 'UNLOCK') && policySaving.value) {
+      ElMessage.warning('策略保存中，请稍后再下发锁机指令');
+      return;
+    }
     try {
       const hint =
         command === 'OPEN_DOOR'
@@ -265,7 +298,24 @@ export function useDeviceRemoteOps(deps: UseDeviceRemoteOpsDeps) {
         { command, reason: reason }
       );
       ElMessage.success(result.message || '指令已下发');
-      await deps.loadDetail();
+      if (command === 'LOCK' || command === 'UNLOCK') {
+        // 与营业锁机开关同一字段（sales_locked）：先失效在途策略 GET 并本地同步，
+        // 刷新失败时开关/按钮也不停留在指令前状态。UNLOCK 后端同时清禁售标记。
+        policyLoadSeq.begin();
+        if (policy.value) {
+          policy.value.salesLocked = result.salesLocked ?? command === 'LOCK';
+          if (command === 'UNLOCK') {
+            policy.value.saleForbidden = false;
+          }
+        }
+      }
+      try {
+        await deps.loadDetail();
+      } catch {
+        // 指令已成功：刷新失败不能误报「指令失败」，否则运营会重复下发
+        policyLoading.value = false;
+        ElMessage.warning('指令已下发，但页面刷新失败，请手动刷新确认');
+      }
     } catch (e: unknown) {
       if (!isUserDismiss(e)) {
         ElMessage.error(errorMessage(e, '指令失败'));
@@ -284,6 +334,7 @@ export function useDeviceRemoteOps(deps: UseDeviceRemoteOpsDeps) {
     policy,
     policyLoadFailed,
     policyLoading,
+    policySaving,
     reloadPolicy,
     refundPolicyDraft,
     refundPolicySaving,

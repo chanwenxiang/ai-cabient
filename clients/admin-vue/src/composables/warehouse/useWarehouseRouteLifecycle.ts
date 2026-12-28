@@ -17,6 +17,7 @@ export type UseWarehouseRouteLifecycleDeps = {
   page: Ref<number>;
   overdueOnly: Ref<boolean>;
   focusDeviceId: Ref<string>;
+  focusOutboundId: Ref<string>;
   loadedTabs: Ref<Set<string>>;
   serverPaginatedTabs: Set<string>;
   syncTabGroupFromTab: (name?: string) => void;
@@ -38,18 +39,20 @@ export function useWarehouseRouteLifecycle(deps: UseWarehouseRouteLifecycleDeps)
       ...Object.fromEntries(
         Object.entries(deps.route.query)
           .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-          .filter(([k]) => !['tab', 'overdue', 'deviceId'].includes(k))
+          .filter(([k]) => !['tab', 'overdue', 'deviceId', 'outboundId'].includes(k))
       )
     };
     if (nextTab && nextTab !== 'warehouses') query.tab = nextTab;
     if (nextTab === 'transit') {
       if (deps.overdueOnly.value) query.overdue = '1';
       if (deps.focusDeviceId.value) query.deviceId = deps.focusDeviceId.value;
+      if (deps.focusOutboundId.value) query.outboundId = deps.focusOutboundId.value;
     }
     const same =
       String(deps.route.query.tab || '') === String(query.tab || '') &&
       String(deps.route.query.overdue || '') === String(query.overdue || '') &&
-      String(deps.route.query.deviceId || '') === String(query.deviceId || '');
+      String(deps.route.query.deviceId || '') === String(query.deviceId || '') &&
+      String(deps.route.query.outboundId || '') === String(query.outboundId || '');
     if (!same) {
       void deps.router.replace({ query });
     }
@@ -63,6 +66,11 @@ export function useWarehouseRouteLifecycle(deps: UseWarehouseRouteLifecycleDeps)
     const qDevice = typeof deps.route.query.deviceId === 'string' ? deps.route.query.deviceId : '';
     if (qDevice !== deps.focusDeviceId.value) {
       deps.focusDeviceId.value = qDevice;
+    }
+    const qOutbound =
+      typeof deps.route.query.outboundId === 'string' ? deps.route.query.outboundId.trim() : '';
+    if (qOutbound !== deps.focusOutboundId.value) {
+      deps.focusOutboundId.value = qOutbound;
     }
   }
 
@@ -88,8 +96,8 @@ export function useWarehouseRouteLifecycle(deps: UseWarehouseRouteLifecycleDeps)
     ];
     if (allowed.includes(qTab) && deps.isTabAllowed(qTab) && deps.tab.value !== qTab) {
       deps.tab.value = qTab;
-    } else if (!qTab && qDevice) {
-      // deviceId deep-link without tab → in-transit (replenishment / dashboard)
+    } else if (!qTab && (qDevice || deps.route.query.outboundId)) {
+      // deviceId/outboundId deep-link without tab → in-transit (replenishment / dashboard)
       if (deps.tab.value !== 'transit' && deps.isTabAllowed('transit')) deps.tab.value = 'transit';
     } else if (!qTab && deps.tab.value !== 'warehouses' && !qDevice) {
       // keep current tab when user switched locally; only reset when query fully cleared
@@ -105,6 +113,7 @@ export function useWarehouseRouteLifecycle(deps: UseWarehouseRouteLifecycleDeps)
     } else {
       deps.overdueOnly.value = false;
       deps.focusDeviceId.value = '';
+      deps.focusOutboundId.value = '';
     }
   }
 
@@ -128,6 +137,7 @@ export function useWarehouseRouteLifecycle(deps: UseWarehouseRouteLifecycleDeps)
     if (next !== 'transit') {
       deps.overdueOnly.value = false;
       deps.focusDeviceId.value = '';
+      deps.focusOutboundId.value = '';
     }
     syncRouteQuery(next);
     void deps.loadTab(next);
@@ -173,7 +183,13 @@ export function useWarehouseRouteLifecycle(deps: UseWarehouseRouteLifecycleDeps)
   });
 
   watch(
-    () => [deps.route.query.tab, deps.route.query.overdue, deps.route.query.deviceId] as const,
+    () =>
+      [
+        deps.route.query.tab,
+        deps.route.query.overdue,
+        deps.route.query.deviceId,
+        deps.route.query.outboundId
+      ] as const,
     () => {
       applyTabFromQuery();
       void loadCurrentIfAllowed();

@@ -27,11 +27,12 @@ public interface MemberLevelRuleMapper extends BaseTradeMapper<MemberLevelRule> 
     }
 
     default List<MemberLevelRule> findByStatus(String status) {
-    return selectList(Wrappers.<MemberLevelRule>lambdaQuery().eq(MemberLevelRule::getStatus, status));
+    // 存量小写 status 不得静默死档（写侧已归一，此处与读侧判定同口径）
+    return selectList(Wrappers.<MemberLevelRule>lambdaQuery().apply("UPPER(status) = {0}", status));
     }
 
     default List<MemberLevelRule> findByStatusOrderBySortorderAsc(String status) {
-    return selectList(Wrappers.<MemberLevelRule>lambdaQuery().eq(MemberLevelRule::getStatus, status).orderByAsc(MemberLevelRule::getSortorder));
+    return selectList(Wrappers.<MemberLevelRule>lambdaQuery().apply("UPPER(status) = {0}", status).orderByAsc(MemberLevelRule::getSortorder).orderByAsc(MemberLevelRule::getId));
     }
 
 }

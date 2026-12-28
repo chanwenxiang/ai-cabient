@@ -147,6 +147,15 @@ public class DevicePowerService {
                     device.getDeviceId(), device.getSalesLockReasonCode());
             return ReportOutcome.OUTAGE_LOCKED;
         }
+        if (!firstOutageReport) {
+            // 边沿触发：同一轮断供内已自动停售过、现处于未锁 = 运营在断供中人工解锁
+            // （ensureBatteryNotCritical 注释预设的情形）。后续心跳重复上报断供若再锁，
+            // 人工解锁会被下一次上报立刻推翻、且无从解释；故只记录状态不重锁，
+            // 待市电恢复后再次断供（新边沿）才重新自动停售。电池将尽仍由开门闸拦截。
+            log.info("power outage repeat report on manually-unlocked device={}, keep unlocked",
+                    device.getDeviceId());
+            return ReportOutcome.RECORDED;
+        }
         device.setSalesLocked(true);
         device.setSalesLockReason(POWER_LOCK_REASON);
         device.setSalesLockReasonCode(POWER_LOCK_REASON_CODE);

@@ -22,10 +22,14 @@
           <el-button v-hasPermi="['ops:coupon:create']" type="primary" @click="openCreate"
             >新建优惠券</el-button
           >
-          <el-button v-hasPermi="['ops:coupon:create']" @click="showIssue = true"
+          <el-button
+            v-hasPermi="['ops:coupon:create', 'ops:coupon:issue']"
+            @click="showIssue = true"
             >手动发券</el-button
           >
-          <el-button v-hasPermi="['ops:coupon:create']" @click="openBatchIssue">批量发券</el-button>
+          <el-button v-hasPermi="['ops:coupon:create', 'ops:coupon:issue']" @click="openBatchIssue"
+            >批量发券</el-button
+          >
           <!-- 批次2 已发券撤销：运营端无已发券列表面，按券编号撤销（仅 UNUSED，理由必填） -->
           <el-button v-hasPermi="['ops:coupon:create', 'ops:coupon:issue']" @click="openRevoke"
             >撤销已发券</el-button
@@ -186,7 +190,11 @@
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="名称" required>
-              <el-input v-model="createForm.couponName" placeholder="如 新人首单立减 3 元" />
+              <el-input
+                v-model="createForm.couponName"
+                maxlength="128"
+                placeholder="如 新人首单立减 3 元"
+              />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -245,7 +253,7 @@
               <el-input-number
                 v-model="createForm.validityDays"
                 :min="1"
-                :max="365"
+                :max="3650"
                 controls-position="right"
                 style="width: 100%"
               />
@@ -266,6 +274,7 @@
               <el-input
                 v-model="createForm.description"
                 type="textarea"
+                maxlength="500"
                 :rows="2"
                 placeholder="券的使用说明，展示给顾客"
               />
@@ -342,7 +351,7 @@
             </el-form-item>
           </el-col>
           <el-col v-if="createForm.scopeType === 'DEVICE'" :span="24">
-            <el-form-item label="适用设备">
+            <el-form-item label="适用设备" required>
               <el-select
                 v-model="createForm.scopeDeviceIds"
                 multiple
@@ -350,7 +359,7 @@
                 allow-create
                 default-first-option
                 :loading="deviceOptionsLoading"
-                placeholder="留空 = 所有设备可用；可搜索选择或手动输入编号"
+                placeholder="至少选择一台柜机（留空将被拒绝）；可搜索选择或手动输入编号"
                 style="width: 100%"
               >
                 <el-option
@@ -543,12 +552,14 @@ async function loadActiveCoupons() {
           'GET'
         )
       ).items || [];
-  } catch {
+  } catch (e) {
     activeCoupons.value = [];
+    ElMessage.warning(errorMessage(e, '在售优惠券加载失败，发券下拉可能为空'));
   }
 }
 
 async function loadActivityOptions() {
+  if (!auth.hasPerm('ops:promotion:list')) return; // 无活动列表权限不请求，绑定活动回显为编号
   try {
     activityOptions.value =
       (
@@ -557,8 +568,9 @@ async function loadActivityOptions() {
           'GET'
         )
       ).items || [];
-  } catch {
+  } catch (e) {
     activityOptions.value = [];
+    ElMessage.warning(errorMessage(e, '活动选项加载失败，绑定活动可能只显示编号'));
   }
 }
 
@@ -682,8 +694,9 @@ async function loadLineManagers() {
     lineManagerOptions.value =
       (await api.request<LineManagerOption[]>(AdminEndpoints.couponLineManagerOptions(), 'GET')) ||
       [];
-  } catch {
+  } catch (e) {
     lineManagerOptions.value = [];
+    ElMessage.warning(errorMessage(e, '线长选项加载失败'));
   }
 }
 const issueForm = ref<{ couponDefId: number | null; userId: number | null }>({
@@ -731,7 +744,9 @@ const scopeCodeByLabel: Record<string, string> = Object.fromEntries(
   )
 );
 function scopeLabelOf(code?: string | null) {
-  return SCOPE_TYPE_OPTIONS.find((o) => o.value === (code || 'ALL'))?.label ?? '全平台通用';
+  if (!code) return '全平台通用';
+  // 未知范围码不得显示/导出为全平台（导出再导入会把受限券放宽）
+  return SCOPE_TYPE_OPTIONS.find((o) => o.value === code)?.label ?? `范围未知（${code}）`;
 }
 
 /**
@@ -757,11 +772,19 @@ function parseScopeFromCsv(row: Record<string, string>): {
     .map((s) => s.trim())
     .filter(Boolean);
   if (!raw) {
+    // 老模板无范围列但填了范围明细：拒绝而非静默丢弃明细变全平台
+    if (merchantId || deviceIds.length || managerIds.length) return null;
     return { scopeType: 'ALL', scopeMerchantId: null, scopeDeviceIds: [], scopeManagerIds: [] };
   }
   const code = scopeCodeByLabel[raw] ?? scopeCodeByLabel[raw.toUpperCase()];
   if (!code) return null;
   if (code === 'MERCHANT' && !merchantId) return null;
+  if (code === 'DEVICE' && !deviceIds.length) return null;
+  // 与所选范围无关的明细列填了值：拒绝整行，避免静默丢弃造成范围误解
+  if (code === 'ALL' && (merchantId || deviceIds.length || managerIds.length)) return null;
+  if (code === 'MERCHANT' && (deviceIds.length || managerIds.length)) return null;
+  if (code === 'DEVICE' && (merchantId || managerIds.length)) return null;
+  if (code === 'LINE_MANAGER' && (merchantId || deviceIds.length)) return null;
   if (code === 'LINE_MANAGER') {
     if (!managerIds.length || managerIds.some((id) => !/^[1-9]\d*$/.test(id))) {
       return null;
@@ -808,7 +831,7 @@ const csvOptions: CrudCsvOptions = {
     '满减券',
     '5',
     '0',
-    '90',
+    '',
     '30',
     '100',
     '示例描述',
@@ -855,6 +878,8 @@ const csvOptions: CrudCsvOptions = {
       const name = cell(row, '名称', 'couponName');
       const fail = (reason: string) =>
         rejected.push(`第${lineNo}行${name ? `「${name}」` : ''}：${reason}`);
+      if (name.length > 128) return fail('名称不能超过 128 字');
+      if (cell(row, '描述', 'description').length > 500) return fail('描述不能超过 500 字');
       if (!name) {
         // 整行皆空（尾部空行）跳过；有数据却没名称必须报行号，不得静默丢弃
         if (Object.values(row).some((v) => String(v ?? '').trim())) fail('名称不能为空');
@@ -887,13 +912,13 @@ const csvOptions: CrudCsvOptions = {
         discountPercent = parseIntStrict(discountRaw, 1, 99);
         if (discountPercent == null)
           return fail(`折扣百分比非法「${discountRaw || '空'}」（须为 1~99 整数）`);
-      } else if (discountRaw && discountRaw !== '0' && parseIntStrict(discountRaw, 1, 99) == null) {
-        return fail(`折扣百分比非法「${discountRaw}」`);
+      } else if (discountRaw && discountRaw !== '0') {
+        return fail('非折扣券折扣百分比须为空或 0');
       }
       const validityRaw = cell(row, '有效天数', 'validityDays');
-      const validityDays = parseIntStrict(validityRaw, 1, 9999);
+      const validityDays = parseIntStrict(validityRaw, 1, 3650);
       if (validityDays == null)
-        return fail(`有效天数非法「${validityRaw || '空'}」（须为 1~9999 整数）`);
+        return fail(`有效天数非法「${validityRaw || '空'}」（须为 1~3650 整数）`);
       const maxIssueRaw = cell(row, '总量限制', 'maxIssueCount');
       const maxIssueCount = maxIssueRaw ? parseIntStrict(maxIssueRaw, 0, 2147483647) : 0;
       if (maxIssueCount == null)
@@ -928,7 +953,7 @@ const csvOptions: CrudCsvOptions = {
 
       const scope = parseScopeFromCsv(row);
       if (!scope) {
-        return fail('可用范围无法识别，或选了「指定商户/线长」却没填对应内容');
+        return fail('可用范围无法识别，或所选范围缺少对应明细/填了无关明细列');
       }
       payloads.push({
         lineNo,
@@ -972,7 +997,13 @@ const csvOptions: CrudCsvOptions = {
           'POST',
           item.body
         );
-        if (!item.wantsActive && created?.couponDefId) {
+        if (!created?.couponDefId) {
+          failures.push(
+            `第${item.lineNo}行「${item.name}」创建响应缺少券编号，状态未知，请到列表核对`
+          );
+          continue;
+        }
+        if (!item.wantsActive) {
           try {
             await api.request(
               AdminEndpoints.couponDefinitionStatus(created.couponDefId, 'INACTIVE'),
@@ -1008,7 +1039,10 @@ function rowActions(row: OpenApiCouponDefinitionDto): CrudRowAction[] {
   if (auth.hasPerm('ops:coupon:edit')) {
     acts.push({ key: 'edit', label: '编辑', icon: EditPen, type: 'primary' });
   }
-  if (auth.hasPerm('ops:coupon:create') && row.status === 'ACTIVE') {
+  if (
+    (auth.hasPerm('ops:coupon:create') || auth.hasPerm('ops:coupon:issue')) &&
+    row.status === 'ACTIVE'
+  ) {
     acts.push({ key: 'issue', label: '发券', icon: Ticket, type: 'primary' });
   }
   if (auth.hasPerm('ops:coupon:edit')) {
@@ -1063,10 +1097,10 @@ function openEdit(row: OpenApiCouponDefinitionDto) {
   createForm.value = {
     couponName: row.couponName || '',
     couponType: row.couponType || 'AMOUNT_OFF',
-    denominationYuan: Number(centsToYuanFixed(row.denominationCents)) || 1,
+    denominationYuan: Number(centsToYuanFixed(row.denominationCents)) || 0,
     minSpendYuan: Number(centsToYuanFixed(row.minSpendCents)),
     discountPercent: row.discountPercent ?? null,
-    validityDays: row.validityDays || 30,
+    validityDays: row.validityDays || 0,
     maxIssueCount: row.maxIssueCount || 0,
     description: row.description || '',
     activityId: row.activityId ?? null,
@@ -1134,6 +1168,9 @@ async function onCreateSubmit() {
   if (form.scopeType === 'MERCHANT' && !(form.scopeMerchantId || '').trim()) {
     return ElMessage.warning('范围选了「指定商户」，请填写商户 ID');
   }
+  if (form.scopeType === 'DEVICE' && !form.scopeDeviceIds.length) {
+    return ElMessage.warning('范围选了「指定柜机」，请至少选择一台柜机');
+  }
   if (form.scopeType === 'LINE_MANAGER' && !form.scopeManagerIds.length) {
     return ElMessage.warning('范围选了「指定线长」，请至少选择一位线长');
   }
@@ -1197,6 +1234,7 @@ async function onIssueSubmit() {
       issued?.couponId ? `发券成功，券编号 ${issued.couponId}（撤销时凭此编号）` : '发券成功'
     );
     showIssue.value = false;
+    await crud.load();
   } catch (e) {
     ElMessage.error(errorMessage(e, '发券失败'));
   } finally {
@@ -1247,6 +1285,10 @@ async function onBatchIssueSubmit() {
     ElMessage.warning('请至少填写一个有效的用户ID');
     return;
   }
+  if (userIds.length > 1000) {
+    ElMessage.warning(`单次批量发券最多 1000 人，当前 ${userIds.length} 人，请分批`);
+    return;
+  }
   try {
     await ElMessageBox.confirm(
       `确认向 ${userIds.length} 个用户批量发放优惠券 ${batchForm.value.couponDefId}？` +
@@ -1267,6 +1309,7 @@ async function onBatchIssueSubmit() {
     });
     ElMessage.success(`已向 ${Array.isArray(issued) ? issued.length : userIds.length} 个用户发券`);
     batchVisible.value = false;
+    await crud.load();
   } catch (e) {
     ElMessage.error(errorMessage(e, '发券失败'));
   } finally {
@@ -1344,12 +1387,18 @@ function resetFilters() {
 
 function applyRouteQuery() {
   let changed = false;
-  const qKeyword = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+  // 一致性巡检深链 ?defId=<券定义编号>：后端 q 为纯数字时精确匹配 couponDefId，
+  // 故落到关键词筛选首查即定位该券；此前不读 defId，跳进来是未过滤全量列表。
+  const qDefId = typeof route.query.defId === 'string' ? route.query.defId.trim() : '';
+  const qKeyword = qDefId || (typeof route.query.keyword === 'string' ? route.query.keyword : '');
   if (qKeyword !== keyword.value) {
     keyword.value = qKeyword;
     changed = true;
   }
-  const qStatus = typeof route.query.status === 'string' ? route.query.status : '';
+  const rawStatus = typeof route.query.status === 'string' ? route.query.status : '';
+  const qStatus = ['ACTIVE', 'INACTIVE'].includes(rawStatus.toUpperCase())
+    ? rawStatus.toUpperCase()
+    : '';
   if (qStatus !== statusFilter.value) {
     statusFilter.value = qStatus;
     changed = true;
@@ -1363,7 +1412,7 @@ async function reloadFromRouteQuery() {
 }
 
 watch(
-  () => [route.query.keyword, route.query.status] as const,
+  () => [route.query.keyword, route.query.status, route.query.defId] as const,
   () => {
     void reloadFromRouteQuery();
   }

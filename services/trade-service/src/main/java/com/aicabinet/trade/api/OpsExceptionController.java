@@ -109,6 +109,17 @@ public class OpsExceptionController {
             @PathVariable String id, @Valid @RequestBody OpsExceptionDangerActionRequest body) {
         Long operatorId = operator(request);
         OpsExceptionDetailDto detail = service.detail(operatorId, id);
+        // 副作用（强取消会话）前先守状态：此前已解决/已关闭异常也能强取消其会话，
+        // resolveByAction 的幂等回包还把这次误操作报成成功。同幂等键重放直接回现有结果。
+        if (alreadyProcessed(detail, body.idempotencyKey())) {
+            return ApiResponse.ok(display().enrichException(detail.exception()));
+        }
+        String status = detail.exception().status();
+        if (!"OPEN".equals(status) && !"PROCESSING".equals(status)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT,
+                    "该异常已解决/已关闭或状态未知，不可取消会话（当前 " + status + "）");
+        }
         String sessionId = detail.exception().sessionId();
         if (sessionId == null || sessionId.isBlank()) {
             throw new org.springframework.web.server.ResponseStatusException(

@@ -30,6 +30,19 @@ public class SiteRentSplitService {
     private final DistributedLockService distributedLockService;
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final SiteRentSplitService self;
+    /** 数据范围（setter 注入，存量构造器不变；Spring 必注入）。 */
+    private MerchantScopeService merchantScopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMerchantScopeService(MerchantScopeService merchantScopeService) {
+        this.merchantScopeService = merchantScopeService;
+    }
+
+    private void requireContractScope(Long operatorId, SiteContract contract) {
+        if (merchantScopeService != null) {
+            merchantScopeService.requireDeviceAccess(operatorId, contract.getDeviceId());
+        }
+    }
 
     public SiteRentSplitService(SiteRentSplitRuleMapper ruleMapper,
                                 SiteContractMapper contractMapper,
@@ -47,7 +60,7 @@ public class SiteRentSplitService {
     @Transactional(readOnly = true)
     public List<SiteRentSplitRuleDto> listByContract(Long operatorId, Long contractId) {
         permissionService.requirePermission(operatorId, "ops:org:list");
-        requireContract(contractId);
+        requireContractScope(operatorId, requireContract(contractId));
         return ruleMapper.findByContractId(contractId).stream().map(this::toDto).toList();
     }
 
@@ -60,9 +73,12 @@ public class SiteRentSplitService {
     private List<SiteRentSplitRuleDto> doReplaceRules(Long operatorId, Long contractId,
                                                       UpsertSiteRentSplitRulesRequest request) {
         permissionService.requirePermission(operatorId, "ops:org:edit");
-        contractMapper.findByIdForUpdate(contractId)
+        SiteContract contract = contractMapper.findByIdForUpdate(contractId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "场地合同不存在"));
+        requireContractScope(operatorId, contract);
         int sumBps = 0;
+        long sumFixedActive = 0;
+        java.util.Set<String> seenParties = new java.util.HashSet<>();
         List<String> auditParts = new ArrayList<>(request.rules().size());
         for (UpsertSiteRentSplitRulesRequest.Rule r : request.rules()) {
             String party = r.partyType().trim().toUpperCase();
@@ -77,8 +93,23 @@ public class SiteRentSplitService {
             String status = r.status() == null || r.status().isBlank()
                     ? "ACTIVE"
                     : r.status().trim().toUpperCase();
+            if (!"ACTIVE".equals(status) && !"INACTIVE".equals(status)) {
+                // 任意状态串旧版直接落库，出账时既不算 ACTIVE 也不报错，份额凭空消失
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非法 status：" + status);
+            }
+            if (r.effectiveFrom() != null && r.effectiveTo() != null
+                    && r.effectiveTo().isBefore(r.effectiveFrom())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "分账规则生效止不能早于生效起");
+            }
+            String partyKey = party + "|" + (r.partyId() == null ? "" : r.partyId().trim())
+                    + "|" + r.effectiveFrom() + "|" + r.effectiveTo() + "|" + status;
+            if (!seenParties.add(partyKey)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "分账规则重复（同一方同生效期出现两次）：" + party);
+            }
             if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(status)) {
                 sumBps += r.shareBps();
+                sumFixedActive += Math.max(0, r.fixedCents());
             }
             if (r.fixedCents() < 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "fixedCents 非法（须 ≥ 0）");
@@ -88,6 +119,12 @@ public class SiteRentSplitService {
         if (sumBps != CabinetConstants.SHARE_BPS_FULL) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "租金分账份额合计须为 " + CabinetConstants.SHARE_BPS_FULL + "bps（100%）");
+        }
+        if (sumFixedActive > Math.max(0, contract.getMonthlyFeeCents())) {
+            // 保存时就拦 Σfixed>月费，别等出账那天才整批失败（allocate 的 400 是最后防线）
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "固定金额合计 " + sumFixedActive + " 分超过场地月费 "
+                            + Math.max(0, contract.getMonthlyFeeCents()) + " 分");
         }
         ruleMapper.deleteByContractId(contractId);
         Instant now = Instant.now();
@@ -109,7 +146,9 @@ public class SiteRentSplitService {
         // 事后要能回答「当时谁分多少」，与 AdminDataManageService 的 before/after 审计同一原则
         auditService.appendLog(operatorId, "SITE_RENT_SPLIT", "CONTRACT", String.valueOf(contractId),
                 "rules=" + String.join(";", auditParts));
-        return self.listByContract(operatorId, contractId);
+        // 直接回读落库行：旧版经 listByContract 会再要 ops:org:list，
+        // 只授 edit 的角色保存到一半被自己回读拦下并整笔回滚
+        return ruleMapper.findByContractId(contractId).stream().map(this::toDto).toList();
     }
 
     private SiteContract requireContract(Long contractId) {

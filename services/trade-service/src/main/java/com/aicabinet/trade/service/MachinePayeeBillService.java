@@ -169,7 +169,12 @@ public class MachinePayeeBillService {
         existing.setStatus("PENDING");
         // ⚠️ updateById 跳过 null：remark/settledAt 不能靠 setNull 清空，这里改写成因文案
         existing.setRemark("作废后按当前点位配置重算重新出账");
-        billMapper.updateById(existing);
+        // CAS 限定仍 VOID：并发复活后已被结清时，整行 updateById 会把 SETTLED 写回 PENDING
+        if (billMapper.update(existing, Wrappers.<MachinePayeeBill>lambdaUpdate()
+                .eq(MachinePayeeBill::getBillId, existing.getBillId())
+                .eq(MachinePayeeBill::getStatus, "VOID")) == 0) {
+            return 0;
+        }
         log.info("machine payee bill revived from VOID deviceId={} month={} type={} amountCents={}",
                 deviceId, billMonth, feeType, amountCents);
         return 1;
@@ -212,6 +217,17 @@ public class MachinePayeeBillService {
      * {@link MerchantScopeService#allowedDeviceIds} 的 null = 全部设备、空集 = 无权限。
      */
     public java.util.List<MachinePayeeBill> listBills(Long operatorId, String billMonth, String status) {
+        if (status != null && !status.isBlank()
+                && !Set.of("PENDING", "SETTLED", "VOID").contains(status.trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status 不在机器账单状态词表内");
+        }
+        if (billMonth != null && !billMonth.isBlank()) {
+            try {
+                YearMonth.parse(billMonth.trim());
+            } catch (RuntimeException e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "billMonth 须为 YYYY-MM");
+            }
+        }
         Set<String> allowed = merchantScopeService.allowedDeviceIds(operatorId);
         if (allowed != null && allowed.isEmpty()) {
             return List.of();
@@ -223,7 +239,9 @@ public class MachinePayeeBillService {
         if (allowed != null) {
             query.in(MachinePayeeBill::getDeviceId, allowed);
         }
-        return billMapper.selectList(query);
+        // 列表面电话脱敏（配置编辑面另走 config()）；明文只在出账快照列里供线下联系核对时经配置查看
+        return billMapper.selectList(query).stream().peek(b ->
+                b.setPayeePhone(com.aicabinet.common.util.PhoneMask.mask(b.getPayeePhone()))).toList();
     }
 
     /**
@@ -253,6 +271,11 @@ public class MachinePayeeBillService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "账单已按其他收款方或凭证登记付款");
             }
             return; // 幂等：已结清不重复落审计（R16-MA-175）
+        }
+        // 只有 PENDING 可结清：VOID/未知状态原实现会直接落 SETTLED（作废账单被付款登记复活）
+        if (!"PENDING".equals(bill.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "账单当前状态不可结清（" + bill.getStatus() + "）");
         }
         if (request.paidAt() == null || request.paidAt().isAfter(Instant.now().plusSeconds(300))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "paidAt 不能为空且不能晚于当前时间");
@@ -303,6 +326,10 @@ public class MachinePayeeBillService {
         if ("VOID".equals(bill.getStatus())) {
             return; // 幂等
         }
+        if (!"PENDING".equals(bill.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "账单当前状态不可作废（" + bill.getStatus() + "）");
+        }
         String trimmed = reason == null ? null : reason.trim();
         if (trimmed == null || trimmed.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "作废必须填写原因");
@@ -338,6 +365,9 @@ public class MachinePayeeBillService {
         // R19-3：本接口决定下期出账金额（shareBps × GMV），此前只校验 ops:device:edit、
         // 不收 operatorId、无数据范围 ⇒ 绑定商户 A 的运营可把**他人柜机**的分成改成 0。
         merchantScopeService.requireDeviceAccess(operatorId, deviceId);
+        if (cfg == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
         // R16-MA-175：行锁串行化「查无→insert / 有→update」的读后写竞态——双运营并发保存
         // 同一新柜时双 insert 撞 deviceId 主键（一边 500），并发更新则丢失更新。
         // 配置喂 generateMonthly 出账金额（shareBps），丢失更新会改后续账期账单。
@@ -353,7 +383,11 @@ public class MachinePayeeBillService {
                         "electricAmountCents 须在 0.." + ELECTRIC_AMOUNT_MAX_CENTS + " 分/月");
             }
         }
-        if (cfg.getElectricType() != null && !cfg.getElectricType().isBlank()) {
+        if (cfg.getElectricType() != null && cfg.getElectricType().isBlank()) {
+            // 空串会整列覆盖成 ''，出账面从此静默不出电费（与省略字段=保持原值不同）
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "electricType 只能是 NONE/FIXED");
+        }
+        if (cfg.getElectricType() != null) {
             String type = cfg.getElectricType().trim().toUpperCase(java.util.Locale.ROOT);
             if (!ELECTRIC_TYPES.contains(type)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "electricType 只能是 NONE/FIXED");

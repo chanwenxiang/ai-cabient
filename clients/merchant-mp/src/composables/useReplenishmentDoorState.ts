@@ -25,10 +25,15 @@ export function parseDoorCache(raw: unknown): { sessionId: string } | null {
 export function useReplenishmentDoorState() {
   const doorOpened = ref(false);
   const openSessionId = ref('');
+  /** 当前 sheet 任务：迟到的服务端同步只许写回它自己的任务，不许污染已切换的任务。 */
+  let currentTaskId: number | null = null;
 
   function clearDoorState(taskId?: number) {
-    doorOpened.value = false;
-    openSessionId.value = '';
+    // 指定任务且已切到别的任务：只删该任务缓存，不得清当前 sheet 的门态
+    if (taskId == null || currentTaskId == null || taskId === currentTaskId) {
+      doorOpened.value = false;
+      openSessionId.value = '';
+    }
     if (taskId == null) return;
     try {
       uni.removeStorageSync(doorCacheKey(taskId));
@@ -38,6 +43,7 @@ export function useReplenishmentDoorState() {
   }
 
   function restoreDoorState(taskId: number) {
+    currentTaskId = taskId;
     try {
       const raw = uni.getStorageSync(doorCacheKey(taskId));
       if (!raw) {
@@ -60,6 +66,7 @@ export function useReplenishmentDoorState() {
   async function syncDoorStateFromServer(taskId: number) {
     try {
       const info = await merchantApi.replenishmentDoorSession(taskId);
+      if (currentTaskId !== taskId) return;
       // 服务端只要该任务有历史会话就回 doorOpened=true（旧口径），必须叠加会话状态判：
       // 只有 OPENING/SHOPPING 才是「门现在开着」，否则会残留「再次开门」误以为门开着（2026-11-10 真机反馈）。
       const active =

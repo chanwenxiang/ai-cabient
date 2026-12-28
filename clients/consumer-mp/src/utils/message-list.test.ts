@@ -43,6 +43,7 @@ describe('resolveConsumerMsgFilter', () => {
     expect(resolveConsumerMsgFilter('coupon')).toBe('COUPON');
     expect(resolveConsumerMsgFilter('ANNOUNCEMENT')).toBe('OTHER');
     expect(resolveConsumerMsgFilter('CAMPAIGN')).toBe('OTHER');
+    expect(resolveConsumerMsgFilter('FEEDBACK')).toBe('OTHER');
   });
 
   it('空值与未知值返回 null（由调用方回退记忆档位）', () => {

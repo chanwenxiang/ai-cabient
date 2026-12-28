@@ -32,7 +32,8 @@ import org.springframework.web.server.ResponseStatusException;
 public class MarketingLineScopeService {
 
     public static final String ACTIVE = "ACTIVE";
-    private static final int OPTION_LIMIT = 100;
+    // 与 admin 目录查询上限对齐，避免线长超过 100 人后下拉静默截断、已选回显成裸 ID
+    private static final int OPTION_LIMIT = 500;
     private static final Logger log = LoggerFactory.getLogger(MarketingLineScopeService.class);
 
     private final LineManagerMapper managerMapper;

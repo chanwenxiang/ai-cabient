@@ -76,9 +76,15 @@ export function useWarehouseBins(deps: UseWarehouseBinsDeps) {
     }
     return [...map.values()];
   });
+  // 移库按单个批次：最大值只算该批次，不汇总同 SKU 全部批次（此前高估可移量）
   const sourceBinMaxQty = computed(() =>
     deps.binStock.value
-      .filter((r) => r.binId === binMoveForm.fromBinId && r.skuId === binMoveForm.skuId)
+      .filter(
+        (r) =>
+          r.binId === binMoveForm.fromBinId &&
+          r.skuId === binMoveForm.skuId &&
+          (!binMoveForm.batchNo || r.batchNo === String(binMoveForm.batchNo).trim())
+      )
       .reduce((s, r) => s + (Number(r.quantity) || 0), 0)
   );
 
@@ -87,7 +93,10 @@ export function useWarehouseBins(deps: UseWarehouseBinsDeps) {
   }
 
   function binLabel(b: WarehouseBinRow) {
-    return b.binName ? `${b.binCode} · ${b.binName}` : b.binCode;
+    const base = b.binName ? `${b.binCode} · ${b.binName}` : b.binCode;
+    const wh = b.warehouseName || b.warehouseId;
+    const status = b.status && b.status !== 'ACTIVE' ? '（停用）' : '';
+    return `${wh ? `${wh} / ` : ''}${base}${status}`;
   }
 
   function openBinDialog(row?: WarehouseBinRow) {
@@ -147,7 +156,8 @@ export function useWarehouseBins(deps: UseWarehouseBinsDeps) {
     } catch {
       /* 保留旧值 */
     }
-    onBinInboundWarehouse();
+    // 用户已选货位时不被异步加载覆盖
+    if (!binInboundForm.binCode) onBinInboundWarehouse();
   }
 
   async function saveBinInbound() {
@@ -166,6 +176,19 @@ export function useWarehouseBins(deps: UseWarehouseBinsDeps) {
       Number(binInboundForm.quantity) <= 0
     ) {
       return ElMessage.warning('入库数量必须为正整数');
+    }
+    const today = localDate();
+    if (String(binInboundForm.expiryDate) < today) {
+      return ElMessage.warning('到期日已过期，已过期批次不能入库到货位');
+    }
+    if (binInboundForm.productionDate && String(binInboundForm.productionDate) > today) {
+      return ElMessage.warning('生产日期不能晚于今天');
+    }
+    if (
+      binInboundForm.productionDate &&
+      String(binInboundForm.productionDate) > String(binInboundForm.expiryDate)
+    ) {
+      return ElMessage.warning('生产日期不能晚于到期日');
     }
     deps.saving.value = true;
     try {
@@ -204,13 +227,28 @@ export function useWarehouseBins(deps: UseWarehouseBinsDeps) {
   function onBinMoveSource() {
     const first = sourceBinSkus.value[0];
     binMoveForm.skuId = first?.skuId || '';
-    binMoveForm.batchNo = '';
+    const firstBatch = deps.binStock.value.find(
+      (r) => r.binId === binMoveForm.fromBinId && r.skuId === binMoveForm.skuId
+    );
+    binMoveForm.batchNo = firstBatch?.batchNo || '';
     binMoveForm.quantity = 1;
+    // 目标默认同仓启用货位（跨仓/停用目标后端必拒，不让用户选完才报错）
+    const from = deps.bins.value.find((b) => b.binId === binMoveForm.fromBinId);
+    const target = deps.bins.value.find(
+      (b) =>
+        b.binId !== binMoveForm.fromBinId &&
+        b.warehouseId === from?.warehouseId &&
+        b.status === 'ACTIVE'
+    );
+    binMoveForm.toBinId = target?.binId ?? null;
   }
 
   async function openBinMove() {
+    const firstWithStock = deps.bins.value.find((b) =>
+      deps.binStock.value.some((r) => r.binId === b.binId)
+    );
     Object.assign(binMoveForm, {
-      fromBinId: allBins.value[0]?.binId ?? null,
+      fromBinId: firstWithStock?.binId ?? allBins.value[0]?.binId ?? null,
       toBinId: null,
       skuId: '',
       batchNo: '',
@@ -235,6 +273,20 @@ export function useWarehouseBins(deps: UseWarehouseBinsDeps) {
     }
     if (binMoveForm.fromBinId === binMoveForm.toBinId) {
       return ElMessage.warning('源货位与目标货位不能相同');
+    }
+    const from = deps.bins.value.find((b) => b.binId === binMoveForm.fromBinId);
+    const to = deps.bins.value.find((b) => b.binId === binMoveForm.toBinId);
+    if (from && to && from.warehouseId !== to.warehouseId) {
+      return ElMessage.warning('目标货位必须与源货位在同一仓库');
+    }
+    if (to && to.status !== 'ACTIVE') {
+      return ElMessage.warning('目标货位已停用，不能移入');
+    }
+    if (sourceBinMaxQty.value <= 0) {
+      return ElMessage.warning('源货位没有该商品该批次的库存，请核对批次');
+    }
+    if (Number(binMoveForm.quantity) > sourceBinMaxQty.value) {
+      return ElMessage.warning(`移库数量不能超过该批次库存 ${sourceBinMaxQty.value}`);
     }
     deps.saving.value = true;
     try {

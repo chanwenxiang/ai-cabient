@@ -151,12 +151,19 @@ public class MerchantSettlementBillAdjustmentService {
         long gross = request.grossDeltaCents();
         long platform = request.platformDeltaCents();
         long merchant = request.merchantDeltaCents();
-        if ((gross == 0 && platform == 0 && merchant == 0)
-                || Math.addExact(platform, merchant) != gross) {
+        boolean balanced;
+        try {
+            balanced = Math.addExact(platform, merchant) == gross;
+        } catch (ArithmeticException overflow) {
+            balanced = false;
+        }
+        // merchant=Long.MIN_VALUE 时 Math.abs 仍为负，审批金额会登记成负数，必须拒。
+        if ((gross == 0 && platform == 0 && merchant == 0) || !balanced
+                || merchant == Long.MIN_VALUE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "调整金额必须非零，且毛额调整=平台调整+商户调整（分）");
         }
-        String sourceType = request.sourceType().trim().toUpperCase();
+        String sourceType = request.sourceType().trim().toUpperCase(java.util.Locale.ROOT);
         if (!List.of("MANUAL", "REFUND", "SUPPLEMENT").contains(sourceType)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sourceType 仅支持 MANUAL/REFUND/SUPPLEMENT");
         }
@@ -276,7 +283,7 @@ public class MerchantSettlementBillAdjustmentService {
         }
         if (!"PENDING".equals(row.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "调整单已" + ("APPROVED".equals(row.getStatus()) ? "通过" : "驳回") + "（终态），不能取消");
+                    "调整单状态为 " + row.getStatus() + "（非待审批），不能取消");
         }
         if (!"MANUAL".equals(row.getSourceType())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -308,20 +315,25 @@ public class MerchantSettlementBillAdjustmentService {
         long platform = 0;
         long merchant = 0;
         long pending = 0;
-        for (var item : items) {
-            if ("APPROVED".equals(item.status())) {
-                gross = Math.addExact(gross, item.grossDeltaCents());
-                platform = Math.addExact(platform, item.platformDeltaCents());
-                merchant = Math.addExact(merchant, item.merchantDeltaCents());
-            } else if ("PENDING".equals(item.status())) {
-                pending++;
+        try {
+            for (var item : items) {
+                if ("APPROVED".equals(item.status())) {
+                    gross = Math.addExact(gross, item.grossDeltaCents());
+                    platform = Math.addExact(platform, item.platformDeltaCents());
+                    merchant = Math.addExact(merchant, item.merchantDeltaCents());
+                } else if ("PENDING".equals(item.status())) {
+                    pending++;
+                }
             }
+            return new SettlementBillAdjustmentDtos.Summary(bill.getBillNo(), bill.getMerchantId(),
+                    bill.getPeriodMonth(), bill.getStatus(), bill.getGrossCents(), bill.getPlatformCents(),
+                    bill.getMerchantCents(), gross, platform, merchant,
+                    Math.addExact(bill.getGrossCents(), gross),
+                    Math.addExact(bill.getPlatformCents(), platform),
+                    Math.addExact(bill.getMerchantCents(), merchant), pending, items);
+        } catch (ArithmeticException overflow) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "调整金额汇总溢出，请核查已审批调整单");
         }
-        return new SettlementBillAdjustmentDtos.Summary(bill.getBillNo(), bill.getMerchantId(),
-                bill.getPeriodMonth(), bill.getStatus(), bill.getGrossCents(), bill.getPlatformCents(),
-                bill.getMerchantCents(), gross, platform, merchant,
-                Math.addExact(bill.getGrossCents(), gross), Math.addExact(bill.getPlatformCents(), platform),
-                Math.addExact(bill.getMerchantCents(), merchant), pending, items);
     }
 
     private MerchantSettlementBill requireConfirmedBill(String billNo) {

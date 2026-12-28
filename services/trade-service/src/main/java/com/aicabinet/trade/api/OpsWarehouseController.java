@@ -442,10 +442,11 @@ public class OpsWarehouseController {
             HttpServletRequest request,
             @RequestParam(name = "deviceId", required = false) String deviceId,
             @RequestParam(name = "overdueOnly", required = false) Boolean overdueOnly,
+            @RequestParam(name = "outboundId", required = false) Long outboundId,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         return ApiResponse.ok(display().enrichInTransit(warehouseAdminService.listInTransitPage(
-                operatorId(request), deviceId, Boolean.TRUE.equals(overdueOnly), page, size)));
+                operatorId(request), deviceId, Boolean.TRUE.equals(overdueOnly), outboundId, page, size)));
     }
     private static Long operatorId(HttpServletRequest request) {
         return (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);

@@ -135,4 +135,92 @@ describe('privacy-consent mp 门禁（官方 getPrivacySetting）', () => {
     await expect(acceptPrivacyConsent()).resolves.toBe(true);
     expect(setStorageSync).toHaveBeenCalledWith('aicabinet_privacy_consent_v1', '1');
   });
+
+  /**
+   * 2026-12-28 mp-alipay 差异面审查：挂起事件排队 + 拒绝 resolve + 旧本地键不自动同意。
+   * 旧实现只存单个事件（第二个覆盖第一个、被覆盖调用挂死），拒绝不 resolve（挂死），
+   * 且凭本地旧同意键自动 agree（政策更新后替用户同意没看过的新版）。
+   * 模块级状态（监听已装/队列）需 resetModules 拿干净实例。
+   */
+  async function freshPrivacyModule() {
+    vi.resetModules();
+    return await import('@aicabinet/shared-uni/privacy-consent');
+  }
+
+  it('两个挂起事件排队，拒绝时全部 resolve disagree（不挂死、不被覆盖）', async () => {
+    const mod = await freshPrivacyModule();
+    let listener:
+      | ((event: { resolve: (value: { event: string; buttonId?: string }) => void }) => void)
+      | undefined;
+    // 本地已有旧同意键：监听触发说明平台 needAuthorization，仍不得自动 agree
+    g.uni = { getStorageSync: () => '1', setStorageSync: vi.fn() };
+    g.my = {
+      getPrivacySetting: (o: { success?: (res: { needAuthorization: boolean }) => void }) =>
+        o.success?.({ needAuthorization: true }),
+      onNeedPrivacyAuthorization: (cb: typeof listener) => {
+        listener = cb;
+        return { off: vi.fn() };
+      }
+    };
+    expect(mod.installAlipayPrivacyListener()).toBe(true);
+    const resolved: string[] = [];
+    listener?.({ resolve: (v) => resolved.push(`a:${v.event}`) });
+    listener?.({ resolve: (v) => resolved.push(`b:${v.event}`) });
+    expect(resolved).toEqual([]);
+    mod.declinePrivacyConsent();
+    expect(resolved).toEqual(['a:disagree', 'b:disagree']);
+  });
+
+  it('同意时队列里全部挂起事件 resolve agree 且带 buttonId', async () => {
+    const mod = await freshPrivacyModule();
+    let listener:
+      | ((event: { resolve: (value: { event: string; buttonId?: string }) => void }) => void)
+      | undefined;
+    g.uni = { getStorageSync: () => '', setStorageSync: vi.fn() };
+    g.my = {
+      getPrivacySetting: (o: { success?: (res: { needAuthorization: boolean }) => void }) =>
+        o.success?.({ needAuthorization: true }),
+      onNeedPrivacyAuthorization: (cb: typeof listener) => {
+        listener = cb;
+        return { off: vi.fn() };
+      },
+      requirePrivacyAuthorize: (o: { success?: () => void }) => o.success?.()
+    };
+    expect(mod.installAlipayPrivacyListener()).toBe(true);
+    const resolved: string[] = [];
+    listener?.({ resolve: (v) => resolved.push(`a:${v.event}:${v.buttonId}`) });
+    listener?.({ resolve: (v) => resolved.push(`b:${v.event}:${v.buttonId}`) });
+    await expect(mod.acceptPrivacyConsent()).resolves.toBe(true);
+    expect(resolved).toEqual(['a:agree:privacy-accept', 'b:agree:privacy-accept']);
+  });
+
+  it('拒绝后新触发的隐私事件立即 disagree，不排队挂死', async () => {
+    const mod = await freshPrivacyModule();
+    let listener:
+      | ((event: { resolve: (value: { event: string; buttonId?: string }) => void }) => void)
+      | undefined;
+    g.uni = { getStorageSync: () => '', setStorageSync: vi.fn() };
+    g.my = {
+      onNeedPrivacyAuthorization: (cb: typeof listener) => {
+        listener = cb;
+        return { off: vi.fn() };
+      }
+    };
+    expect(mod.installAlipayPrivacyListener()).toBe(true);
+    mod.declinePrivacyConsent();
+    const resolved: string[] = [];
+    listener?.({ resolve: (v) => resolved.push(v.event) });
+    expect(resolved).toEqual(['disagree']);
+  });
+
+  it('老基础库无 getPrivacySetting 时按本地同意键弹首屏窗', async () => {
+    const mod = await freshPrivacyModule();
+    g.window = undefined;
+    g.uni = { getStorageSync: () => '', setStorageSync: vi.fn() };
+    g.my = { requirePrivacyAuthorize: () => {}, onNeedPrivacyAuthorization: () => ({}) };
+    expect(mod.isAlipayMpRuntime()).toBe(true);
+    await expect(mod.shouldShowMpPrivacyConsent()).resolves.toBe(true);
+    g.uni = { getStorageSync: () => '1', setStorageSync: vi.fn() };
+    await expect(mod.shouldShowMpPrivacyConsent()).resolves.toBe(false);
+  });
 });

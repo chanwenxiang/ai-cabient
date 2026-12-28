@@ -221,6 +221,20 @@
               />
             </el-form-item>
           </el-col>
+          <el-col v-if="form.userId && form.phoneNumber" :span="12">
+            <el-form-item label="换绑验证码" required>
+              <div style="display: flex; gap: var(--space-2); width: 100%">
+                <el-input
+                  v-model="form.phoneSmsCode"
+                  maxlength="6"
+                  placeholder="新手机号收到的验证码"
+                />
+                <el-button :loading="phoneSmsSending" @click="sendPhoneSmsCode"
+                  >发送验证码</el-button
+                >
+              </div>
+            </el-form-item>
+          </el-col>
           <el-col v-if="!form.userId" :span="12">
             <el-form-item label="密码">
               <p class="form-tip">
@@ -773,8 +787,10 @@ const form = ref({
   status: 'ACTIVE',
   roleIds: [] as number[],
   deptIds: [] as number[],
-  primaryDeptId: null as number | null
+  primaryDeptId: null as number | null,
+  phoneSmsCode: ''
 });
+const phoneSmsSending = ref(false);
 
 const activeRoles = computed(() => roles.value.filter((r) => (r.status || 'ACTIVE') === 'ACTIVE'));
 const isMerchantRole = (r: RoleRow) => (r.roleKey || '').startsWith('merchant');
@@ -784,9 +800,7 @@ const createOpsRoles = computed(() =>
   activeRoles.value.filter((r) => !isAdminRole(r) && !isMerchantRole(r))
 );
 const createMerchantRoles = computed(() => activeRoles.value.filter((r) => isMerchantRole(r)));
-const canAssignAdminRole = computed(() =>
-  (auth.profile?.roleNames || []).some((n) => /超级管理员/i.test(String(n || '')))
-);
+const canAssignAdminRole = computed(() => auth.hasPerm('ops:admin'));
 const assignOpsRoles = computed(() =>
   activeRoles.value.filter((r) => !isAdminRole(r) && !isMerchantRole(r))
 );
@@ -865,7 +879,15 @@ const csvOptions: CrudCsvOptions = {
       const name = (row['姓名'] || row.name || '').trim();
       const phoneNumber = (row['手机号'] || row.phoneNumber || '').trim();
       // 建号由服务端生成随机临时密码（旧 CSV 的密码列会被忽略）；批量导入不回显明文，只统计短信派发
-      if (!name || !/^1\d{10}$/.test(phoneNumber)) continue;
+      if (!name || !/^1\d{10}$/.test(phoneNumber)) {
+        failures.push('缺少姓名或手机号不合法的行已跳过');
+        continue;
+      }
+      const statusRaw = row['状态'] || row.status;
+      if (statusRaw && !statusByLabel[statusRaw]) {
+        failures.push(`${phoneNumber}：未知状态「${statusRaw}」，已跳过该行`);
+        continue;
+      }
       const roleLabel = (row['角色'] || row.roleNames || '').trim();
       const roleNames = roleLabel
         ? roleLabel
@@ -969,6 +991,16 @@ function rowActions(row: OperatorRow): CrudRowAction[] {
       perm: 'ops:rbac:assign:disable'
     });
   }
+  if (row.status !== 'ACTIVE') {
+    acts.push({
+      key: 'enable',
+      label: displayLabel('enable_status', 'ACTIVE'),
+      icon: Unlock,
+      type: 'success',
+      overflow: true,
+      perm: 'ops:rbac:assign:edit'
+    });
+  }
   return acts;
 }
 
@@ -979,6 +1011,7 @@ function onAction({ key, row }: { key: string; row: OperatorRow }) {
   else if (key === 'devices') openDevices(row);
   else if (key === 'reset-password') openResetPassword(row);
   else if (key === 'disable') void onDisable(row);
+  else if (key === 'enable') void onEnable(row);
 }
 
 async function loadDepartments() {
@@ -1095,7 +1128,8 @@ function openCreate() {
     status: 'ACTIVE',
     roleIds: [],
     deptIds: [],
-    primaryDeptId: null
+    primaryDeptId: null,
+    phoneSmsCode: ''
   };
   formDlg.value = true;
 }
@@ -1115,7 +1149,8 @@ function openEdit(row: OperatorRow) {
     status: row.status || 'ACTIVE',
     roleIds: [],
     deptIds: [...(row.deptIds || [])],
-    primaryDeptId: row.primaryDeptId ?? null
+    primaryDeptId: row.primaryDeptId ?? null,
+    phoneSmsCode: ''
   };
   formDlg.value = true;
 }
@@ -1197,6 +1232,20 @@ async function submitResetPassword() {
   }
 }
 
+async function sendPhoneSmsCode() {
+  const phone = form.value.phoneNumber.trim();
+  if (!/^1\d{10}$/.test(phone)) return ElMessage.warning('请先填写正确的新手机号');
+  phoneSmsSending.value = true;
+  try {
+    await api.request(AdminEndpoints.rbacMePhoneSmsCode(phone), 'POST');
+    ElMessage.success('验证码已发送到新手机号');
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '发送验证码失败'));
+  } finally {
+    phoneSmsSending.value = false;
+  }
+}
+
 async function saveForm() {
   const f = form.value;
   if (!auth.hasPerm(f.userId ? 'ops:rbac:assign:edit' : 'ops:rbac:assign:add')) {
@@ -1212,6 +1261,8 @@ async function saveForm() {
     return ElMessage.warning('请填写正确手机号，或留空保持原号');
   }
   if (!f.userId && !phoneTrimmed) return ElMessage.warning('请填写正确手机号');
+  if (f.userId && phoneTrimmed && !f.phoneSmsCode.trim())
+    return ElMessage.warning('换绑手机号须填写新手机号收到的验证码');
   if (f.primaryDeptId != null && !f.deptIds.includes(f.primaryDeptId)) {
     return ElMessage.warning('主部门必须包含在所属部门中');
   }
@@ -1234,7 +1285,7 @@ async function saveForm() {
     if (f.userId) {
       await api.request(AdminEndpoints.rbacOperator(f.userId), 'PUT', {
         name: f.name.trim(),
-        ...(phoneTrimmed ? { phoneNumber: phoneTrimmed } : {}),
+        ...(phoneTrimmed ? { phoneNumber: phoneTrimmed, phoneSmsCode: f.phoneSmsCode.trim() } : {}),
         status: f.status,
         deptIds: f.deptIds,
         primaryDeptId: f.primaryDeptId
@@ -1288,6 +1339,24 @@ async function onDisable(row: OperatorRow) {
     await crud.load();
   } catch (e: unknown) {
     if (!isUserDismiss(e)) ElMessage.error(errorMessage(e, '停用失败'));
+  }
+}
+
+async function onEnable(row: OperatorRow) {
+  try {
+    await ElMessageBox.confirm(`确认启用账号「${row.name || row.phoneNumber}」？`, '启用账号', {
+      type: 'info'
+    });
+    await api.request(AdminEndpoints.rbacOperator(row.userId), 'PUT', {
+      name: row.name || '未命名',
+      status: 'ACTIVE',
+      deptIds: row.deptIds || [],
+      primaryDeptId: row.primaryDeptId ?? null
+    });
+    ElMessage.success('已启用');
+    await crud.load();
+  } catch (e: unknown) {
+    if (!isUserDismiss(e)) ElMessage.error(errorMessage(e, '启用失败'));
   }
 }
 

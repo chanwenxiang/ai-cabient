@@ -1,4 +1,7 @@
 package com.aicabinet.trade.service;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 
 import com.aicabinet.trade.domain.PurchaseOrder;
 import com.aicabinet.trade.domain.SupplierPayable;
@@ -35,6 +38,10 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class SupplierPayableEntryLedgerTest {
+
+    static {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), com.aicabinet.trade.domain.SupplierPayable.class);
+    }
 
     @Mock private PermissionService permissionService;
     @Mock private SupplierPayableMapper payableRepository;
@@ -154,7 +161,8 @@ class SupplierPayableEntryLedgerTest {
     void entryNeverWritten_whenPayableMissing() {
         when(payableRepository.findByPurchaseOrderIdForUpdate(any())).thenReturn(Optional.empty());
 
-        service.recordReturn(1L, order(), 1000L);
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.recordReturn(1L, order(), 1000L));
 
         verify(entryRepository, org.mockito.Mockito.never()).insert(any());
         verify(payableRepository, org.mockito.Mockito.never()).save(any());

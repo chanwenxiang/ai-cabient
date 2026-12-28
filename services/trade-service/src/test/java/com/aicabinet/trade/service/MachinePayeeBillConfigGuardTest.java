@@ -266,6 +266,22 @@ class MachinePayeeBillConfigGuardTest {
         verify(configMapper, never()).selectList(any());
     }
 
+    /** VOID 账单不可结清：原实现只拦 SETTLED，作废单可被付款登记直接复活成 SETTLED。 */
+    @Test
+    void settle_voidBill_rejected() {
+        MachinePayeeBill voided = new MachinePayeeBill();
+        voided.setBillId(10L);
+        voided.setDeviceId("DEV-1");
+        voided.setStatus("VOID");
+        when(billMapper.findByIdForUpdateRaw(10L)).thenReturn(voided);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.settle(9L, 10L, offlineRequest()));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(billMapper, never()).updateById(any());
+    }
+
     /** 审计 §10#71：作废前置条件——已结清的账单不可作废（钱已付出）。 */
     @Test
     void voidBill_settledBill_rejected() {
@@ -304,11 +320,13 @@ class MachinePayeeBillConfigGuardTest {
         when(orderMapper.findByDeviceIdAndCreatedAtBetween(any(), any(), any()))
                 .thenReturn(java.util.List.of(paid));
 
+        when(billMapper.update(any(), any())).thenReturn(1);
         int created = service.generateMonthly(java.time.YearMonth.of(2026, 10));
 
         assertEquals(1, created);
         verify(billMapper, never()).insert(any(MachinePayeeBill.class));
-        verify(billMapper).updateById(voided);
+        // 复活走 CAS（限定仍 VOID），防并发结清后被整行写回 PENDING
+        verify(billMapper).update(any(), any());
         assertEquals("PENDING", voided.getStatus());
         assertEquals(1_000L, voided.getAmountCents());
         assertEquals(10_000L, voided.getGmvCents());

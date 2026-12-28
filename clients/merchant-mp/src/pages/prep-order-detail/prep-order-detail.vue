@@ -4,7 +4,11 @@
     <view class="page-body">
       <view v-if="loading" class="empty-inline">{{ loadingLabel('备货单') }}</view>
       <view v-else-if="!detail" class="card">
-        <empty-state title="备货单不存在" hint="可能已被撤销或不在你的数据范围内" />
+        <empty-state
+          :title="loadError ? '备货单加载失败' : '备货单不存在'"
+          :hint="loadError || '可能已被撤销或不在你的数据范围内'"
+        />
+        <app-button v-if="loadError" block label="重试" @click="load" />
       </view>
       <block v-else>
         <view class="card head-card">
@@ -79,7 +83,7 @@
               <text class="sku-name">{{ row.skuName }}</text>
               <text v-if="row.barcode" class="sku-meta">条形码 {{ row.barcode }}</text>
               <text class="sku-meta"
-                >当前库存 {{ row.currentQty }}{{ row.unit
+                >当前库存 {{ row.currentQty ?? '—' }}{{ row.currentQty == null ? '' : row.unit
                 }}<text v-if="row.lastRestockQty != null">
                   · 上次配货后 {{ row.lastRestockQty }}{{ row.unit }}</text
                 >
@@ -104,7 +108,7 @@
               <!-- 数量输入（2026-12-15 用户「把移除去掉」：行内移除按钮取消，移除统一走顶部「批量移除」） -->
               <view v-if="editable" class="qty-input-wrap">
                 <input
-                  :key="`${row.skuId}-${row.confirmQty}`"
+                  :key="`${row.skuId}-${row.confirmQty}-${qtyResetNonce}`"
                   class="qty-input"
                   type="number"
                   :value="String(row.confirmQty)"
@@ -307,7 +311,7 @@ interface PrepRow {
   unit: string;
   /** 件装数（CB-061）：1 件 = packQty 个单位 */
   packQty: number;
-  currentQty: number;
+  currentQty: number | null;
   lastRestockQty: number | null;
   capacity: number;
   suggestQty: number;
@@ -323,7 +327,8 @@ function toRows(d: OpenApiMerchantPrepOrderDetailDto | null): PrepRow[] {
     barcode: String(r.barcode || ''),
     unit: String(r.unit || '件'),
     packQty: Math.trunc(Number(r.packQty)) > 0 ? Math.trunc(Number(r.packQty)) : 1,
-    currentQty: Number(r.currentQty) || 0,
+    currentQty:
+      r.currentQty == null || !Number.isFinite(Number(r.currentQty)) ? null : Number(r.currentQty),
     lastRestockQty: r.lastRestockQty ?? null,
     capacity: Number(r.capacity) || 0,
     suggestQty: Number(r.suggestQty) || 0,
@@ -337,6 +342,8 @@ const saving = ref(false);
 const locking = ref(false);
 const cancelling = ref(false);
 const detail = ref<OpenApiMerchantPrepOrderDetailDto | null>(null);
+const loadError = ref('');
+const qtyResetNonce = ref(0);
 const rows = ref<PrepRow[]>([]);
 let prepOrderId = '';
 
@@ -366,18 +373,27 @@ const addCandidates = computed(() => {
  * 候选来自定价接口（本柜已配过且在架的 SKU），失败必须显式提示——
  * 静默吞掉会让「加载失败」和「本柜没有其他可加的商品」长得一模一样。
  */
+let addSeq = 0;
 async function openAdd(force = false) {
+  if (!detail.value?.deviceId) {
+    showError('货柜信息缺失，无法添加商品');
+    return;
+  }
   showAdd.value = true;
   if (addPool.value.length && !force) return;
+  const seq = ++addSeq;
   addLoading.value = true;
   addError.value = '';
   try {
-    addPool.value = (await merchantApi.pricing(detail.value?.deviceId || undefined)) || [];
+    const rows = (await merchantApi.pricing(detail.value.deviceId)) || [];
+    if (seq !== addSeq) return;
+    addPool.value = rows;
   } catch {
+    if (seq !== addSeq) return;
     addPool.value = [];
     addError.value = '商品加载失败，请重试';
   } finally {
-    addLoading.value = false;
+    if (seq === addSeq) addLoading.value = false;
   }
 }
 
@@ -391,7 +407,7 @@ function addRow(s: MerchantSkuPricing) {
     unit: '件',
     // 新增行先按无箱规展示；保存后后端按目录回填 unit/packQty（toRows 重建）
     packQty: 1,
-    currentQty: 0,
+    currentQty: null,
     lastRestockQty: null,
     capacity: 0,
     suggestQty: 0,
@@ -433,6 +449,10 @@ function togglePickAll() {
 
 function removePicked() {
   if (!batchPicked.value.length) return;
+  if (batchPicked.value.length >= rows.value.length) {
+    showError('至少保留一种商品；这张单不备了请点「撤销备货单」');
+    return;
+  }
   const picked = new Set(batchPicked.value);
   rows.value = rows.value.filter((r) => !picked.has(r.skuId));
   batchPicked.value = [];
@@ -451,7 +471,8 @@ const editable = computed(
     detail.value.status === 'DRAFT' &&
     canRequest.value &&
     !saving.value &&
-    !locking.value
+    !locking.value &&
+    !cancelling.value
 );
 const confirmTotal = computed(() =>
   rows.value.reduce((s, r) => s + (Number(r.confirmQty) || 0), 0)
@@ -461,7 +482,8 @@ const statusLabel = computed(() => {
   if (s === 'COMPLETED') return '已备货';
   if (s === 'LOCKED') return '已锁定';
   if (s === 'CANCELLED') return '已撤销';
-  return '待锁定';
+  if (s === 'DRAFT') return '待锁定';
+  return '未知状态';
 });
 const statusClass = computed(() => {
   const s = detail.value?.status;
@@ -487,6 +509,7 @@ onLoad(async (query) => {
 
 async function load() {
   loading.value = true;
+  loadError.value = '';
   try {
     if (!prepOrderId) {
       detail.value = null;
@@ -496,6 +519,7 @@ async function load() {
     rows.value = toRows(detail.value);
   } catch (e) {
     detail.value = null;
+    loadError.value = e instanceof Error ? e.message : '加载失败，请重试';
     showLongError(e, '备货单加载失败');
   } finally {
     loading.value = false;
@@ -521,14 +545,17 @@ function rowMaxQty(row: PrepRow): number {
 
 /** 直接输入：失焦/回车时取整并钳到上限，超限给「放不进柜」的明确提示 */
 function onQtyInput(row: PrepRow, e: any) {
-  const raw = Number(e?.detail?.value);
-  if (!Number.isFinite(raw)) {
-    row.confirmQty = Math.max(0, row.confirmQty);
+  const text = String(e?.detail?.value ?? '').trim();
+  const raw = Number(text);
+  if (text === '' || !Number.isFinite(raw)) {
+    qtyResetNonce.value += 1;
+    showError(`数量无效，已恢复为 ${row.confirmQty}${row.unit}`);
     return;
   }
   const max = rowMaxQty(row);
   const next = Math.max(0, Math.min(max, Math.round(raw)));
   if (raw > max) showError(`最多 ${max}${row.unit}（放不进柜）`);
+  else if (next !== raw) showError(`数量已调整为 ${next}${row.unit}`);
   row.confirmQty = next;
   scheduleAutoSave();
 }
@@ -575,6 +602,8 @@ function scheduleAutoSave() {
 
 async function save(silent = false) {
   if (!detail.value) return;
+  // 已锁定/已撤销后定时器迟到触发不得再保存（后端必拒，还会弹「保存失败」误导）
+  if (detail.value.status !== 'DRAFT') return;
   if (saving.value || autoSaving.value) {
     // U-F5：保存途中触发的自动保存排队，不再直接丢弃后由旧请求报已保存
     if (silent) {
@@ -601,8 +630,9 @@ async function save(silent = false) {
     });
     detail.value = saved;
     saveSucceeded = true;
-    // 自动保存不重建 rows：重建会打断正在输入的下一行；手动/锁定路径才重建
-    if (!silent) rows.value = toRows(saved);
+    // 无在途编辑时按服务端回包重建 rows（后端钳制/回填单位要如实显示）；
+    // 保存途中又有编辑才保留本地 rows，避免打断输入
+    if (!silent || autoSaveEditGen === genAtStart) rows.value = toRows(saved);
     if (autoSaveEditGen !== genAtStart) {
       // U-F5：保存途中又有编辑，本次落库的是旧快照——状态保持待保存并排队再存
       autoSaveQueued = true;
@@ -633,13 +663,39 @@ async function save(silent = false) {
 }
 
 async function lock() {
-  if (!detail.value || locking.value) return;
+  if (!detail.value || locking.value || cancelling.value) return;
+  if (!canRequest.value || detail.value.status !== 'DRAFT') return;
   if (!assertRowsNotEmpty()) return;
+  if (confirmTotal.value <= 0) {
+    showError('确认合计为 0，不能锁定；不备了请撤销备货单');
+    return;
+  }
+  if (autoSaving.value) {
+    showError('正在自动保存，请稍后再锁定');
+    return;
+  }
   if (autoSaveTimer) {
     clearTimeout(autoSaveTimer);
     autoSaveTimer = null;
   }
   locking.value = true;
+  const unchecked = rows.value.filter((r) => !r.checked).length;
+  const confirmed = await new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: '锁定备货单',
+      content: `锁定后生成补货任务与出库，数量不能再改。确认合计 ${confirmTotal.value}${unchecked ? `，还有 ${unchecked} 种未核对` : ''}。确认锁定？`,
+      confirmText: '确认锁定',
+      cancelText: '再核对',
+      success: (res) => resolve(res.confirm === true),
+      fail: () => resolve(false)
+    });
+  });
+  if (!confirmed) {
+    locking.value = false;
+    // 弹窗前清掉的自动保存定时器须恢复：否则 pending 编辑永不落库、状态卡在「正在自动保存」
+    if (autoSaveState.value === 'pending') scheduleAutoSave();
+    return;
+  }
   try {
     // 先保存再锁：锁定后后端不再接受改量，避免「改了没存」被丢
     detail.value = await merchantApi.savePrepOrderItems(prepOrderId, {
@@ -667,7 +723,13 @@ function goTask() {
 }
 
 function cancelOrder() {
-  if (!detail.value || cancelling.value) return;
+  if (!detail.value || cancelling.value || locking.value || autoSaving.value) return;
+  // 撤销确认期间自动保存不得落库（撤销后更不得保存已作废单）；取消弹窗时恢复
+  if (autoSaveTimer) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
+  cancelling.value = true;
   uni.showModal({
     title: '撤销备货单',
     content:
@@ -675,8 +737,11 @@ function cancelOrder() {
         ? '撤销后这张备货单作废；已开始的补货任务不能撤销。'
         : '撤销后这张备货单作废，不能再恢复。',
     success: async (res) => {
-      if (!res.confirm) return;
-      cancelling.value = true;
+      if (!res.confirm) {
+        cancelling.value = false;
+        if (autoSaveState.value === 'pending') scheduleAutoSave();
+        return;
+      }
       try {
         detail.value = await merchantApi.cancelPrepOrder(prepOrderId);
         rows.value = toRows(detail.value);
@@ -686,6 +751,10 @@ function cancelOrder() {
       } finally {
         cancelling.value = false;
       }
+    },
+    fail: () => {
+      cancelling.value = false;
+      if (autoSaveState.value === 'pending') scheduleAutoSave();
     }
   });
 }

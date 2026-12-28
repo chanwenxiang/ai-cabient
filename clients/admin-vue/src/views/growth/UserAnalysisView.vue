@@ -22,11 +22,13 @@
                只持查看权不得批量导出沉睡名单（上限 1000 人）；姓名/手机后端已脱敏、前端再兜底。 -->
           <el-button
             v-hasPermi.all="['ops:user-analysis:view', 'ops:report:export']"
+            :disabled="loading || !s"
             @click="onExportDormant"
             >导出沉睡名单</el-button
           >
           <el-button
             v-hasPermi.all="['ops:user-analysis:view', 'ops:report:export']"
+            :disabled="loading || !s"
             @click="onExportRepeat"
             >导出复购榜</el-button
           >
@@ -35,6 +37,14 @@
       </div>
     </template>
 
+    <InlineNotice
+      v-if="loadFailed && s"
+      type="warning"
+      :closable="false"
+      show-icon
+      :title="`刷新失败，当前显示的是上次成功加载的数据（近${loadedDays}天窗口），不是最新值`"
+      style="margin-bottom: 12px"
+    />
     <div v-loading="loading" class="kpi-grid">
       <div class="kpi-card">
         <text class="kpi-label">活跃用户（近7天有单）</text>
@@ -62,12 +72,12 @@
         <text class="kpi-sub">非注册用户总数</text>
       </div>
       <div class="kpi-card">
-        <text class="kpi-label">近{{ days }}天订单 / 毛营收</text>
+        <text class="kpi-label">近{{ loadedDays }}天订单 / 毛营收</text>
         <text class="kpi-value">{{ s?.totalOrders ?? '暂无' }}</text>
         <text class="kpi-sub">{{ yuan(s?.totalRevenueCents) }}（不减退款）</text>
       </div>
       <div class="kpi-card">
-        <text class="kpi-label">客单价（近{{ days }}天）</text>
+        <text class="kpi-label">客单价（近{{ loadedDays }}天）</text>
         <text class="kpi-value">{{ yuan(s?.avgOrderValueCents) }}</text>
         <text class="kpi-sub">毛营收/订单，0单显暂无</text>
       </div>
@@ -134,7 +144,7 @@
             >
           </div>
         </template>
-        <el-table :data="s?.dormantUsers || []" size="small" empty-text="暂无数据">
+        <el-table :data="dormantPageRows" size="small" empty-text="暂无数据">
           <el-table-column
             prop="userId"
             label="用户ID"
@@ -172,6 +182,15 @@
             <template #default="{ row }">{{ yuan(spentCents(row)) }}</template>
           </el-table-column>
         </el-table>
+        <el-pagination
+          v-if="(s?.dormantUsers?.length || 0) > dormantPageSize"
+          v-model:current-page="dormantPage"
+          :page-size="dormantPageSize"
+          :total="s?.dormantUsers?.length || 0"
+          layout="total, prev, pager, next"
+          small
+          style="margin-top: 8px; justify-content: flex-end"
+        />
       </el-card>
     </div>
 
@@ -188,6 +207,14 @@
           >重试加载</el-button
         >
       </InlineNotice>
+      <InlineNotice
+        v-if="couponDefsTruncated"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="可用券超过 500 张，下拉只列前 500 张，可能选不到目标券"
+        style="margin-bottom: 12px"
+      />
       <el-form label-width="auto">
         <el-form-item label="召回优惠券" required>
           <el-select
@@ -240,6 +267,7 @@ import { AdminEndpoints } from '@/api/endpoints';
 import HelpTip from '@/components/HelpTip.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useListCsv } from '@/composables/useListCsv';
+import { useRoute, useRouter } from 'vue-router';
 import { maskNameDisplay, maskPhoneDisplay } from '@/utils/phone-mask';
 
 type Row = {
@@ -269,13 +297,23 @@ type Summary = {
 };
 
 const loading = ref(false);
-const days = ref(30);
+const route = useRoute();
+const router = useRouter();
+// 深链：?days=7/30/90 可直达对应窗口，非法值回落 30 不冒充
+const queryDays = Number(route.query.days);
+const days = ref([7, 30, 90].includes(queryDays) ? queryDays : 30);
+/** 屏幕上数据实际对应的窗口：切换/失败时旧数据不得顶着新窗口标签 */
+const loadedDays = ref(days.value);
+const loadFailed = ref(false);
+const dormantPage = ref(1);
+const dormantPageSize = 20;
 const s = ref<Summary | null>(null);
 const couponDefs = ref<CouponDef[]>([]);
 const recallVisible = ref(false);
 const recalling = ref(false);
 const recallCouponDefId = ref<number | undefined>(undefined);
 const couponDefsFailed = ref(false);
+const couponDefsTruncated = ref(false);
 const couponDefsLoading = ref(false);
 /** 本次召回幂等键：后端 requestId 10 分钟去重；换券即换键，避免失败后改券被旧键拦截 */
 const recallRequestId = ref('');
@@ -295,7 +333,8 @@ const canExport = computed(
 );
 /** 姓名/手机展示：后端已脱敏（幂等），旧后端回明文时前端兜底不原样上屏。 */
 function displayNamePhone(row: Row) {
-  return maskNameDisplay(row.name) || maskPhoneDisplay(row.phone) || '暂无';
+  const parts = [maskNameDisplay(row.name), maskPhoneDisplay(row.phone)].filter(Boolean);
+  return parts.length ? parts.join(' / ') : '暂无';
 }
 
 const { onExport: exportDormantCsv } = useListCsv({
@@ -325,15 +364,37 @@ const { onExport: exportRepeatCsv } = useListCsv({
     ])
 });
 
-function onExportDormant() {
+async function onExportDormant() {
   if (!canExport.value) {
     ElMessage.warning('无导出权限（需报表导出权限）');
     return;
+  }
+  if (loading.value || !s.value) {
+    ElMessage.warning('数据加载中，请稍后再导出');
+    return;
+  }
+  // 名单上限 1000 而 KPI 是全量：截断导出必须先明示，不静默少导
+  const total = s.value.dormantUsers30d;
+  const shown = s.value.dormantUsers?.length || 0;
+  if (total > shown) {
+    try {
+      await ElMessageBox.confirm(
+        `沉睡用户共 ${total} 人，名单与导出最多 ${shown} 人，本次只导出这 ${shown} 人。`,
+        '导出范围确认',
+        { confirmButtonText: '仅导出名单内', cancelButtonText: '取消', type: 'warning' }
+      );
+    } catch {
+      return;
+    }
   }
   void exportDormantCsv();
 }
 
 function onExportRepeat() {
+  if (loading.value || !s.value) {
+    ElMessage.warning('数据加载中，请稍后再导出');
+    return;
+  }
   if (!canExport.value) {
     ElMessage.warning('无导出权限（需报表导出权限）');
     return;
@@ -342,7 +403,7 @@ function onExportRepeat() {
 }
 
 onMounted(async () => {
-  await Promise.all([load(), loadCouponDefs()]);
+  await Promise.all([load(), canRecall.value ? loadCouponDefs() : Promise.resolve()]);
 });
 
 type CouponDef = {
@@ -356,13 +417,19 @@ const loadSeq = createLoadSeq();
 
 async function load() {
   const seq = loadSeq.begin();
+  const reqDays = days.value;
   loading.value = true;
   try {
-    const fresh = await api.request<Summary>(AdminEndpoints.growthUserAnalysis(days.value));
+    const fresh = await api.request<Summary>(AdminEndpoints.growthUserAnalysis(reqDays));
     if (!loadSeq.isCurrent(seq)) return;
     s.value = fresh;
+    loadedDays.value = reqDays;
+    loadFailed.value = false;
+    dormantPage.value = 1;
+    void router.replace({ query: { ...route.query, days: String(reqDays) } });
   } catch (e) {
     if (!loadSeq.isCurrent(seq)) return;
+    loadFailed.value = true;
     ElMessage.error(e instanceof Error ? e.message : '加载失败');
   } finally {
     if (loadSeq.isCurrent(seq)) loading.value = false;
@@ -373,9 +440,13 @@ async function loadCouponDefs() {
   if (couponDefsLoading.value) return;
   couponDefsLoading.value = true;
   try {
-    couponDefs.value =
-      (await api.request<{ items: CouponDef[] }>(AdminEndpoints.couponDefinitionsCatalog, 'GET'))
-        .items || [];
+    // 只列 ACTIVE 券：原目录含停用券，选了提交才被后端拒；total>items 时明示截断
+    const page = await api.request<{ items: CouponDef[]; total?: number }>(
+      AdminEndpoints.couponDefinitionsActive,
+      'GET'
+    );
+    couponDefs.value = page.items || [];
+    couponDefsTruncated.value = (page.total ?? couponDefs.value.length) > couponDefs.value.length;
     couponDefsFailed.value = false;
   } catch {
     couponDefs.value = [];
@@ -441,6 +512,11 @@ const dormantTruncText = computed(() => {
   const total = s.value?.dormantUsers30d;
   const shown = s.value?.dormantUsers?.length ?? 0;
   return total != null && total > shown ? `，当前仅列 ${shown}/${total}` : '';
+});
+const dormantPageRows = computed(() => {
+  const rows = s.value?.dormantUsers || [];
+  const start = (dormantPage.value - 1) * dormantPageSize;
+  return rows.slice(start, start + dormantPageSize);
 });
 function avgTicket(row: Row) {
   const n = Number(row.orderCount || 0);

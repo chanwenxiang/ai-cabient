@@ -58,6 +58,8 @@ public interface CouponDefinitionMapper extends BaseTradeMapper<CouponDefinition
     @Select("""
             SELECT coupon_def_id FROM coupon_definition
              WHERE system_code = #{systemCode} AND status = 'ACTIVE'
+             ORDER BY coupon_def_id
+             LIMIT 1
             """)
     Long findActiveIdBySystemCode(@Param("systemCode") String systemCode);
 
@@ -70,7 +72,10 @@ public interface CouponDefinitionMapper extends BaseTradeMapper<CouponDefinition
     }
 
     default List<CouponDefinition> findByActivityId(Long activityId) {
-    return selectList(Wrappers.<CouponDefinition>lambdaQuery().eq(CouponDefinition::getActivityId, activityId));
+    // 确定性排序：活动挂多张券时领取/展示取同一张，不随 DB 返回顺序漂移
+    return selectList(Wrappers.<CouponDefinition>lambdaQuery()
+            .eq(CouponDefinition::getActivityId, activityId)
+            .orderByAsc(CouponDefinition::getCouponDefId));
     }
 
     /**
@@ -106,9 +111,11 @@ public interface CouponDefinitionMapper extends BaseTradeMapper<CouponDefinition
         }
         if (q != null && !q.isBlank()) {
             String kw = q.trim();
+            // LIKE 元字符转义：关键词 %/_ 此前把筛选放大成全表命中
+            String likeKw = kw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
             query.and(w -> {
-                w.like(CouponDefinition::getCouponName, kw)
-                        .or().like(CouponDefinition::getCouponType, kw);
+                w.like(CouponDefinition::getCouponName, likeKw)
+                        .or().like(CouponDefinition::getCouponType, likeKw);
                 try {
                     long id = Long.parseLong(kw);
                     w.or().eq(CouponDefinition::getCouponDefId, id);

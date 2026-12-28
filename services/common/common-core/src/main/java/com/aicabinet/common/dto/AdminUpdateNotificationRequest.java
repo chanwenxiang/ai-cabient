@@ -1,11 +1,12 @@
 package com.aicabinet.common.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 /**
- * 运营后台修正已发送站内信的标题/正文。
+ * 运营后台修正未读手动站内信的标题/正文（长度与后台表单 maxlength 对齐）。
  */
 public record AdminUpdateNotificationRequest(
-        @NotBlank String title,
-        @NotBlank String body
+        @NotBlank @Size(max = 80) String title,
+        @NotBlank @Size(max = 500) String body
 ) {}

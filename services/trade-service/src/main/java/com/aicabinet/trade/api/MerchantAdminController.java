@@ -98,9 +98,16 @@ public class MerchantAdminController {
             HttpServletRequest request,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size,
+            @RequestParam(name = "merchantKeyword", required = false) String merchantKeyword,
             @RequestParam(name = "merchantId", required = false) String merchantId,
-            @RequestParam(name = "status", required = false) String status) {
-        return ApiResponse.ok(merchantService.listSplits(operatorId(request), page, size, merchantId, status));
+            @RequestParam(name = "status", required = false) String status,
+            @RequestParam(name = "deviceId", required = false) String deviceId,
+            @RequestParam(name = "keyword", required = false) String keyword) {
+        // merchantKeyword 支持商户名称/编号；merchantId 为旧深链兼容别名
+        String merchantFilter = merchantKeyword != null && !merchantKeyword.isBlank()
+                ? merchantKeyword : merchantId;
+        return ApiResponse.ok(merchantService.listSplits(
+                operatorId(request), page, size, merchantFilter, status, deviceId, keyword));
     }
 
     @RequiresPermissions(value = {"ops:merchant:export", "ops:merchant:split"},
@@ -108,9 +115,15 @@ public class MerchantAdminController {
     @GetMapping(value = "/revenue-splits/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportRevenueSplits(
             HttpServletRequest request,
+            @RequestParam(name = "merchantKeyword", required = false) String merchantKeyword,
             @RequestParam(name = "merchantId", required = false) String merchantId,
-            @RequestParam(name = "status", required = false) String status) {
-        byte[] csv = merchantService.exportSplitsCsv(operatorId(request), merchantId, status);
+            @RequestParam(name = "status", required = false) String status,
+            @RequestParam(name = "deviceId", required = false) String deviceId,
+            @RequestParam(name = "keyword", required = false) String keyword) {
+        String merchantFilter = merchantKeyword != null && !merchantKeyword.isBlank()
+                ? merchantKeyword : merchantId;
+        byte[] csv = merchantService.exportSplitsCsv(
+                operatorId(request), merchantFilter, status, deviceId, keyword);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"revenue-splits.csv\"")
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
@@ -122,7 +135,7 @@ public class MerchantAdminController {
     public ApiResponse<RevenueSplitDto> submitWeChatProfitSharing(
             HttpServletRequest request,
             @PathVariable String splitId,
-            @RequestBody(required = false) SubmitProfitSharingRequest body) {
+            @Valid @RequestBody(required = false) SubmitProfitSharingRequest body) {
         return ApiResponse.ok(merchantService.submitWeChatProfitSharing(operatorId(request), splitId, body));
     }
 

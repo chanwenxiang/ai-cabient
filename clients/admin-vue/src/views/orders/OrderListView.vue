@@ -20,7 +20,12 @@
             @click="openBatchRefund"
             >批量退款</el-button
           >
-          <el-dropdown v-hasPermi="['ops:order:export']" trigger="click" @command="onExportMode">
+          <!-- 服务端导出是 export+list 双码 AND，按钮须 .all 对齐，只持 export 点了必 403 -->
+          <el-dropdown
+            v-hasPermi.all="['ops:order:export', 'ops:order:list']"
+            trigger="click"
+            @command="onExportMode"
+          >
             <el-button>{{ crud.exportButtonLabel }}<span class="export-caret"> ▾</span></el-button>
             <template #dropdown>
               <el-dropdown-menu>
@@ -37,9 +42,14 @@
       <el-tab-pane label="全部" name="ALL" />
       <el-tab-pane :label="dictLabel('order_status', 'PENDING')" name="PENDING" />
       <el-tab-pane :label="dictLabel('order_status', 'PAID')" name="PAID" />
+      <!-- 后端 status 是精确单值筛选：缺 COMPLETED/PARTIAL_REFUNDED/FAILED 三个 Tab 时，
+           这三类单只能在「全部」里靠翻页找，已支付/已退款 Tab 看着像全集其实漏单 -->
+      <el-tab-pane :label="dictLabel('order_status', 'COMPLETED')" name="COMPLETED" />
       <el-tab-pane :label="dictLabel('order_status', 'DISPUTED')" name="DISPUTED" />
+      <el-tab-pane :label="dictLabel('order_status', 'PARTIAL_REFUNDED')" name="PARTIAL_REFUNDED" />
       <el-tab-pane :label="dictLabel('order_status', 'REFUNDED')" name="REFUNDED" />
       <el-tab-pane :label="dictLabel('order_status', 'CANCELLED')" name="CANCELLED" />
+      <el-tab-pane :label="dictLabel('order_status', 'FAILED')" name="FAILED" />
     </el-tabs>
 
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
@@ -48,7 +58,8 @@
           v-model="keyword"
           clearable
           data-testid="order-keyword"
-          placeholder="订单号 / 设备 / 会话 / 用户 / 流水…"
+          placeholder="订单号 / 设备 / 会话 / 用户ID / 流水…"
+          maxlength="128"
           @keyup.enter="search"
         />
       </el-form-item>
@@ -178,8 +189,10 @@
                     <span class="goods-name">{{ g.title }}</span>
                     <span v-if="g.qty" class="goods-qty">×{{ g.qty }}</span>
                   </div>
+                  <!-- 后端摘要后缀「等N件商品」的 N 是订单行总数（不是多出的种数），
+                       此前转述成「等 N 种」会把 3 行单说成预览外还有 3 种 -->
                   <div v-if="disp.extraKinds != null" class="goods-meta">
-                    等 {{ disp.extraKinds }} 种 · 共 {{ disp.total }} 件商品
+                    共 {{ disp.extraKinds }} 行 · 共 {{ disp.total }} 件商品
                   </div>
                   <div v-else-if="disp.total > 1 || disp.lines.length > 1" class="goods-meta">
                     共 {{ disp.total }} 件商品
@@ -218,9 +231,9 @@
               <div class="amount-cell">
                 <span>{{ money(row.totalAmountCents) }}</span>
                 <small
-                  v-if="Number(row.originalAmountCents || 0) > Number(row.totalAmountCents || 0)"
+                  v-if="originalDisplayCents(row) > Number(row.totalAmountCents || 0)"
                   class="muted"
-                  >原 {{ money(row.originalAmountCents) }}</small
+                  >原 {{ money(originalDisplayCents(row)) }}</small
                 >
                 <small v-if="Number(row.refundedCents || 0) > 0" class="muted refund-amt"
                   >已退 {{ money(row.refundedCents) }}</small
@@ -586,7 +599,7 @@
               </span>
             </el-descriptions-item>
             <el-descriptions-item label="状态">
-              {{ dictLabel('order_status', detail.status) }}
+              {{ displayLabel('order_status', detail.status, '未知状态') }}
             </el-descriptions-item>
             <el-descriptions-item label="金额">{{
               money(detail.totalAmountCents)
@@ -594,8 +607,8 @@
             <el-descriptions-item v-if="Number(detail.refundedCents || 0) > 0" label="已退金额">{{
               money(detail.refundedCents)
             }}</el-descriptions-item>
-            <el-descriptions-item v-if="Number(detail.originalAmountCents || 0) > 0" label="原价">{{
-              money(detail.originalAmountCents)
+            <el-descriptions-item v-if="originalDisplayCents(detail) > 0" label="原价">{{
+              money(originalDisplayCents(detail))
             }}</el-descriptions-item>
             <el-descriptions-item
               v-if="Number(detail.couponDiscountCents || 0) > 0"
@@ -785,9 +798,17 @@
             <el-timeline-item :timestamp="formatDateTime(detail.createdAt)" type="primary"
               >下单</el-timeline-item
             >
+            <!-- paidAt 缺失显暂无：此前拿 updatedAt/createdAt 冒充扣款完成时刻，
+                 运营对账时会把下单时刻读成到账时刻 -->
             <el-timeline-item
-              v-if="detail.paidAt || detail.status === 'PAID' || detail.status === 'COMPLETED'"
-              :timestamp="formatDateTime(detail.paidAt || detail.updatedAt || detail.createdAt)"
+              v-if="
+                detail.paidAt ||
+                detail.status === 'PAID' ||
+                detail.status === 'COMPLETED' ||
+                detail.status === 'PARTIAL_REFUNDED' ||
+                detail.status === 'REFUNDED'
+              "
+              :timestamp="detail.paidAt ? formatDateTime(detail.paidAt) : '暂无'"
               type="success"
               >扣款完成</el-timeline-item
             >
@@ -947,9 +968,19 @@
               {{ batchStatusLabel(batchResult.status) }}
             </el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="命中订单"
-            >{{ batchResult.totalOrders }} 单</el-descriptions-item
-          >
+          <el-descriptions-item label="命中订单">
+            <!-- 预览只多取上限+1 行探超限：超单数上限时 totalOrders 是截断值不是真总数 -->
+            <template
+              v-if="
+                !batchResult.batchId &&
+                batchResult.maxOrders != null &&
+                Number(batchResult.totalOrders || 0) > batchResult.maxOrders
+              "
+            >
+              超过 {{ batchResult.maxOrders }} 单（预览已截断，总金额为截断口径）
+            </template>
+            <template v-else>{{ batchResult.totalOrders }} 单</template>
+          </el-descriptions-item>
           <el-descriptions-item label="总金额">{{
             money(batchResult.totalAmountCents)
           }}</el-descriptions-item>
@@ -1014,6 +1045,9 @@
       </div>
       <template #footer>
         <el-button @click="batchRefundOpen = false">关闭</el-button>
+        <el-button v-if="batchResult?.batchId" :disabled="!!batchBusy" @click="startNewBatchRefund">
+          新建批次
+        </el-button>
         <el-button
           v-if="!batchResult?.batchId"
           :loading="batchBusy === 'preview'"
@@ -1107,6 +1141,8 @@ type OrderEnrichedFields = {
   userPhone?: string;
   deviceDisplayName?: string;
   merchantDisplayName?: string;
+  /** 全部优惠前毛额（分）：后端读模型已下发，本地类型未收录时在此补齐 */
+  grossAmountCents?: number;
 };
 type OrderRow = OrderSummary & OrderEnrichedFields;
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
@@ -1197,16 +1233,11 @@ const crud = useCrudTable<OrderRow>({
     );
     const rows = (data.items || []) as unknown as OrderRow[];
     await maybeOpenFocusedOrder(rows);
-    let list = rows;
-    if (statusTab.value === 'PENDING' && overdueOnly.value) {
-      // overdueOnly: backend already scans; keep filter as safety net for mixed pages
-      list = list.filter((row) => isUnpaidOverdue(row));
-    }
-    // 创建时间新→旧（去掉订单号主键排序）
-    list = [...list].sort((a, b) => createdAtMs(b.createdAt) - createdAtMs(a.createdAt));
+    // 不再客户端二次过滤/排序：后端已按 createdAt desc + orderId desc 分页且 overdue
+    // 条件已下推，客户端再滤一遍只会让本页条数与服务端 total 对不上（边界时刻/时钟差）。
     hiddenZeroCount.value =
       (data.total || 0) === 0 && shouldApplyExcludeZero() ? await probeHiddenZeroOrders(q) : 0;
-    return { items: list, total: data.total || 0 };
+    return { items: rows, total: data.total || 0 };
   }
 });
 
@@ -1303,17 +1334,15 @@ async function onExportMode(mode: string) {
     ElMessage.warning('按商品行导出暂不支持只导勾选，本次导出当前筛选全量');
   }
   try {
-    // 🔴 导出接口没有 overdue 参数：勾了「仅超时未付」时导出的是全部待支付订单
-    if (overdueOnly.value) {
-      await ElMessageBox.confirm(
-        '导出接口暂不支持「仅超时未付」：本次导出的是当前筛选下的全部待支付订单（含未超时的）。确认继续？',
-        '导出口径提示',
-        { type: 'warning', confirmButtonText: '仍然导出', cancelButtonText: '取消' }
-      );
-    }
     const q = new URLSearchParams();
     appendOrderFilters(q);
-    if (status.value) q.set('status', status.value);
+    if (overdueOnly.value && statusTab.value === 'PENDING') {
+      // 与列表同口径：导出接口已支持 overdue，不再导出全部待支付冒充超时未付
+      q.set('status', 'PENDING');
+      q.set('overdue', '1');
+    } else if (status.value) {
+      q.set('status', status.value);
+    }
     q.set('mode', mode === 'lines' ? 'lines' : 'orders');
     const qs = q.toString();
     await downloadAuthFile(
@@ -1322,7 +1351,9 @@ async function onExportMode(mode: string) {
     );
     ElMessage.success('已导出');
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '导出失败');
+    if (e !== 'cancel' && e !== 'close') {
+      ElMessage.error(e instanceof Error ? e.message : '导出失败');
+    }
   }
 }
 
@@ -1333,6 +1364,19 @@ function money(cents?: number | null) {
 /** 优惠负额：缺失显未统计，不显 -¥0.00。 */
 function negMoney(cents?: number | null) {
   return cents == null || !Number.isFinite(Number(cents)) ? '未统计' : `-${yuanText(cents)}`;
+}
+
+/**
+ * 原价展示值：优先 grossAmountCents（全部优惠前毛额，不随部分退款缩减）；
+ * originalAmountCents 是剩余应付+剩余优惠，部分退后会变小，拿它当原价会越退越便宜。
+ * gross 为 0 是历史单未回填，回落 original。
+ */
+function originalDisplayCents(row: {
+  grossAmountCents?: number | null;
+  originalAmountCents?: number | null;
+}): number {
+  const gross = Number(row.grossAmountCents || 0);
+  return gross > 0 ? gross : Number(row.originalAmountCents || 0);
 }
 
 function orderDiscountCents(row: {
@@ -1386,24 +1430,26 @@ function refundTagType(s?: string) {
 }
 
 function paymentStatusLabel(s?: string) {
-  return s ? displayLabel('order_status', s, '未知状态') : '暂无';
+  if (!s) return '暂无';
+  // 支付状态 ≠ 订单状态：已退款/部分退款的单是付过款的，此前直接复述订单状态，
+  // 三列（订单/支付/退款）同值，运营看不出钱到底扣没扣。
+  if (s === 'PAID' || s === 'COMPLETED' || s === 'PARTIAL_REFUNDED' || s === 'REFUNDED') {
+    return dictLabel('order_status', 'PAID');
+  }
+  return displayLabel('order_status', s, '未知状态');
 }
 
 function paymentStatusType(s?: string) {
-  if (s === 'PAID' || s === 'COMPLETED') return 'success';
+  if (s === 'PAID' || s === 'COMPLETED' || s === 'REFUNDED' || s === 'PARTIAL_REFUNDED') {
+    return 'success';
+  }
   if (s === 'PENDING' || s === 'DISPUTED') return 'warning';
-  if (s === 'REFUNDED' || s === 'PARTIAL_REFUNDED') return 'info';
+  if (s === 'FAILED') return 'danger';
   return 'info';
 }
 
 function canRefund(s?: string) {
   return canRefundOrderStatus(s);
-}
-
-function createdAtMs(createdAt?: string) {
-  if (!createdAt) return 0;
-  const t = new Date(createdAt).getTime();
-  return Number.isFinite(t) ? t : 0;
 }
 
 function orderAgeMs(createdAt?: string) {
@@ -1535,21 +1581,28 @@ function goSessions(device?: string, sessionId?: string) {
   goPath('/sessions', query);
 }
 
+/** 详情请求序号：连点两单时旧响应后到不得覆盖新单详情（退款按钮会对着错单出款） */
+let detailRequestSeq = 0;
+
 async function openDetail(row: OrderSummary) {
+  const seq = ++detailRequestSeq;
   detailOpen.value = true;
   detailLoading.value = true;
   // 切换订单才清空，避免同单软刷新（退款后重拉）闪空白抽屉
   if (detail.value?.orderId !== row.orderId) detail.value = null;
   try {
-    detail.value = (await api.request<OpenApiOrderReadModelAdmin>(
+    const loaded = (await api.request<OpenApiOrderReadModelAdmin>(
       AdminEndpoints.order(row.orderId),
       'GET'
     )) as OrderReadModel;
+    if (seq !== detailRequestSeq) return;
+    detail.value = loaded;
   } catch (e) {
+    if (seq !== detailRequestSeq) return;
     ElMessage.error(e instanceof Error ? e.message : '详情加载失败');
     detailOpen.value = false;
   } finally {
-    detailLoading.value = false;
+    if (seq === detailRequestSeq) detailLoading.value = false;
   }
 }
 
@@ -1557,10 +1610,13 @@ function refundableCents(row: {
   totalAmountCents?: number | null;
   refundedCents?: number | null;
 }): number | null {
-  // 部分退款过的单还能全额退「剩余可退」，故不能直接拿 totalAmountCents 报数；
-  // 订单额/已退任一缺失 ⇒ 可退未知（确认框显未统计），不假 ¥0.00
-  if (row.totalAmountCents == null || row.refundedCents == null) return null;
-  return Math.max(0, Number(row.totalAmountCents) - Number(row.refundedCents));
+  // 🔴 totalAmountCents 本身就是「剩余应付」：部分退款写侧把订单行改写为剩余行、
+  // total 同步缩减（SettlementPartialRefundService），详情读模型又以支付流水
+  // charged-refunded 覆盖 total（OrderPaymentLedger）。再减 refundedCents 是双减——
+  // 付 ¥100 已退 ¥30 的单确认框只报 ¥40，实际全额退走 ¥70，运营按错金额确认出款。
+  // total 缺失 ⇒ 可退未知（确认框显未统计），不假 ¥0.00。
+  if (row.totalAmountCents == null || !Number.isFinite(Number(row.totalAmountCents))) return null;
+  return Math.max(0, Number(row.totalAmountCents));
 }
 
 /**
@@ -1578,9 +1634,7 @@ async function promptRefundReason(row: {
   const refundable = refundableCents(row);
   const amountText = money(refundable);
   const detailText =
-    refunded > 0
-      ? `本次退 ${amountText}（订单 ${money(row.totalAmountCents)}，已退 ${money(refunded)}）`
-      : `全额 ${amountText}`;
+    refunded > 0 ? `本次退剩余 ${amountText}（此前已退 ${money(refunded)}）` : `全额 ${amountText}`;
   const { value } = await ElMessageBox.prompt(
     `将原路退回订单 ${displayBizNo(orderId)} 的${detailText}。\n` +
       '本步只填原因、尚未出款；下一步确认库存处理后才真正退款，退款后不可撤销。',
@@ -1694,14 +1748,16 @@ type PartialRow = {
   maxQty: number;
   qty: number;
   restore: boolean;
-  /** 行单价（分）：用于确认面报「预估退款额」（§12 #87 —— 原确认框只报件数不报金额） */
-  unitCents: number;
+  /** 行单价（分）：用于确认面报「预估退款额」（§12 #87）；单价与行小计都缺失时 null=未知，不假 0 */
+  unitCents: number | null;
 };
 const partialRows = ref<PartialRow[]>([]);
-/** 按行退款预估额（分）：确认面前先让运营看到「这一单选了多少钱」 */
-const partialEstimatedCents = computed(() =>
-  partialRows.value.filter((r) => r.qty > 0).reduce((s, r) => s + r.unitCents * r.qty, 0)
-);
+/** 按行退款预估额（分）：确认面前先让运营看到「这一单选了多少钱」；任一选中行单价未知 ⇒ null 显未统计 */
+const partialEstimatedCents = computed<number | null>(() => {
+  const selected = partialRows.value.filter((r) => r.qty > 0);
+  if (selected.some((r) => r.unitCents == null)) return null;
+  return selected.reduce((s, r) => s + (r.unitCents as number) * r.qty, 0);
+});
 
 type PartialLineSource = Partial<OrderLineDto> & {
   sku_id?: string;
@@ -1724,17 +1780,21 @@ function openPartialRefund(row: OrderSummary) {
     .filter((l) => l && (l.skuId || l.sku_id) && Number(l.quantity || l.qty || 0) > 0)
     .map((l) => {
       const maxQty = Number(l.quantity || l.qty || 0);
-      // 单价优先取行单价；缺失时用行小计/数量摊回，只做金额展示的估算，不参与请求体
-      const unitCents = Number(
-        l.unitPriceCents || Math.round(Number(l.lineAmountCents || 0) / Math.max(1, maxQty))
-      );
+      // 单价优先取行单价（真 0 是免费行，不回落）；缺失时用行小计/数量摊回，
+      // 只做金额展示的估算，不参与请求体；两者都缺失 ⇒ null 未知，预估显未统计不假 ¥0.00
+      const unitCents =
+        l.unitPriceCents != null && Number.isFinite(Number(l.unitPriceCents))
+          ? Number(l.unitPriceCents)
+          : l.lineAmountCents != null && Number.isFinite(Number(l.lineAmountCents)) && maxQty > 0
+            ? Math.round(Number(l.lineAmountCents) / maxQty)
+            : null;
       return {
         skuId: String(l.skuId || l.sku_id),
         skuName: String(l.skuName || l.sku_name || l.title || l.skuId || l.sku_id || ''),
         maxQty,
         qty: 0,
         restore: false,
-        unitCents: Number.isFinite(unitCents) ? unitCents : 0
+        unitCents
       };
     });
   if (!partialRows.value.length) {
@@ -1805,6 +1865,12 @@ type BatchRefundItem = {
 type BatchRefundResult = {
   batchId?: string;
   status?: string;
+  deviceId?: string;
+  fromInclusive?: string;
+  toExclusive?: string;
+  reason?: string;
+  restoreInventory?: boolean | null;
+  responsibilityParty?: string;
   totalOrders?: number;
   totalAmountCents?: number;
   refundedCents?: number;
@@ -1860,7 +1926,29 @@ function invalidateBatchPreview() {
   batchClientBatchId.value = '';
 }
 
-function openBatchRefund() {
+/**
+ * 最近批次号落 sessionStorage：建批后关弹窗/刷新页面此前直接丢 batchId，
+ * 待审批/部分失败批次再也找不到入口执行或重试（只能靠服务端查库）。
+ */
+const BATCH_REFUND_LAST_ID_KEY = 'order_batch_refund_last_batch_id';
+
+function rememberBatchId(result: BatchRefundResult | null) {
+  try {
+    if (result?.batchId) sessionStorage.setItem(BATCH_REFUND_LAST_ID_KEY, result.batchId);
+  } catch {
+    /* ignore */
+  }
+}
+
+function readRememberedBatchId(): string {
+  try {
+    return sessionStorage.getItem(BATCH_REFUND_LAST_ID_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function resetBatchForm() {
   const selected = crud.pickSelected(crud.items);
   const selectedDevices = [...new Set(selected.map((r) => r.deviceId).filter(Boolean))];
   const routeDevice = typeof route.query.deviceId === 'string' ? route.query.deviceId : '';
@@ -1874,7 +1962,29 @@ function openBatchRefund() {
   batchResult.value = null;
   batchPreviewKey.value = '';
   batchClientBatchId.value = '';
+}
+
+function openBatchRefund() {
+  if (batchBusy.value) {
+    ElMessage.warning('批量退款处理中，请等当前操作完成后再打开');
+    return;
+  }
+  resetBatchForm();
   batchRefundOpen.value = true;
+  const remembered = readRememberedBatchId();
+  if (remembered) {
+    batchResult.value = { batchId: remembered };
+    void refreshBatchRefund();
+  }
+}
+
+function startNewBatchRefund() {
+  try {
+    sessionStorage.removeItem(BATCH_REFUND_LAST_ID_KEY);
+  } catch {
+    /* ignore */
+  }
+  resetBatchForm();
 }
 
 function buildBatchRefundBody(confirm: boolean) {
@@ -1944,6 +2054,7 @@ async function createBatchRefund() {
       'POST',
       buildBatchRefundBody(true)
     );
+    rememberBatchId(batchResult.value);
     ElMessage.success(
       batchResult.value.status === 'PENDING_APPROVAL'
         ? '批次已创建，待审批通过后执行'
@@ -1966,7 +2077,26 @@ async function refreshBatchRefund() {
       AdminEndpoints.batchRefund(batchId),
       'GET'
     );
+    rememberBatchId(batchResult.value);
+    // 恢复批次时表单回填批次真实条件（表单已禁用，只作核对展示，不拿预填值冒充批次范围）
+    const r = batchResult.value;
+    if (r.deviceId) batchForm.value.deviceId = r.deviceId;
+    if (r.fromInclusive && r.toExclusive) {
+      batchForm.value.range = [
+        String(new Date(r.fromInclusive).getTime()),
+        String(new Date(r.toExclusive).getTime())
+      ];
+    }
+    if (r.reason) batchForm.value.reason = r.reason;
+    batchForm.value.restoreInventory =
+      r.restoreInventory == null ? 'auto' : r.restoreInventory ? 'true' : 'false';
+    if (r.responsibilityParty) batchForm.value.responsibilityParty = r.responsibilityParty;
   } catch (e) {
+    // 记住的批次已不存在/无权查看时清掉，避免每次打开都先报错；网络/超时等瞬时失败保留待重试
+    const status = (e as { status?: number } | null)?.status;
+    if ((status === 403 || status === 404) && readRememberedBatchId() === batchId) {
+      startNewBatchRefund();
+    }
     ElMessage.error(e instanceof Error ? e.message : '批次状态刷新失败');
   } finally {
     batchBusy.value = '';
@@ -1989,6 +2119,7 @@ async function executeBatchRefund() {
       AdminEndpoints.batchRefundExecute(current.batchId),
       'POST'
     );
+    rememberBatchId(batchResult.value);
     const r = batchResult.value;
     if (r.status === 'COMPLETED') ElMessage.success('批量退款已完成');
     else
@@ -2289,24 +2420,37 @@ function applyRouteQuery() {
 async function maybeOpenFocusedOrder(rows: OrderSummary[]) {
   const oid = focusOrderId.value.trim();
   if (!oid) return;
-  // 审查：深链 focus 一次性消费——原实现不清 focusOrderId，导致 fetchPage 里每次
-  // 翻页/搜索/刷新都会再次命中并自动重开详情抽屉。读取后即清空，只在首查打开一次。
+  // 深链 focus 一次性消费：清内存值还不够——URL 里 orderId 还在，onActivated/
+  // watch 重新 applyRouteQuery 会把它灌回来，切回本页就自动重开详情抽屉。
+  // 消费时同步把 orderId 从 URL 摘掉，下一次深链带新 orderId 仍可定位。
   focusOrderId.value = '';
+  if (typeof route.query.orderId === 'string') {
+    const query = { ...route.query };
+    delete query.orderId;
+    void router.replace({ query });
+  }
   const hit = rows.find((r) => r.orderId === oid);
   if (hit) {
     await openDetail(hit);
     return;
   }
+  const seq = ++detailRequestSeq;
   try {
     detailOpen.value = true;
     detailLoading.value = true;
     if (detail.value?.orderId !== oid) detail.value = null;
-    detail.value = await api.request(AdminEndpoints.order(oid), 'GET');
+    const loaded = (await api.request<OpenApiOrderReadModelAdmin>(
+      AdminEndpoints.order(oid),
+      'GET'
+    )) as OrderReadModel;
+    if (seq !== detailRequestSeq) return;
+    detail.value = loaded;
   } catch (e) {
+    if (seq !== detailRequestSeq) return;
     ElMessage.error(e instanceof Error ? e.message : '订单详情加载失败');
     detailOpen.value = false;
   } finally {
-    detailLoading.value = false;
+    if (seq === detailRequestSeq) detailLoading.value = false;
   }
 }
 
@@ -2327,10 +2471,15 @@ watch(
       route.query.keyword,
       route.query.q,
       route.query.deviceId,
+      route.query.qOrderId,
+      route.query.qSessionId,
+      route.query.userId,
+      route.query.payTradeNo,
       route.query.status,
       route.query.overdue,
       route.query.excludeZero,
-      route.query.orderId
+      route.query.orderId,
+      route.query.payChannel
     ] as const,
   () => {
     void reloadFromRouteQuery();

@@ -18,9 +18,15 @@ public interface OtaDeviceReportMapper extends BaseTradeMapper<OtaDeviceReport> 
     }
 
     default List<OtaDeviceReport> findByUpgradeStatusOrderByUpdatedAtDesc(String upgradeStatus) {
+        return findByUpgradeStatusOrderByUpdatedAtDesc(upgradeStatus, 200);
+    }
+
+    default List<OtaDeviceReport> findByUpgradeStatusOrderByUpdatedAtDesc(String upgradeStatus, int limit) {
+        int lim = Math.max(1, Math.min(limit, 500));
         return selectList(Wrappers.<OtaDeviceReport>lambdaQuery()
                 .eq(OtaDeviceReport::getUpgradeStatus, upgradeStatus)
-                .orderByDesc(OtaDeviceReport::getUpdatedAt));
+                .orderByDesc(OtaDeviceReport::getUpdatedAt)
+                .last("LIMIT " + lim));
     }
 
     default List<OtaDeviceReport> findAllOrderByUpdatedAtDesc(int limit) {
@@ -40,6 +46,7 @@ public interface OtaDeviceReportMapper extends BaseTradeMapper<OtaDeviceReport> 
      * 见 {@code DeviceInfoMapper.clearSalesLockReason}）。
      */
     default int updateProgress(String deviceId,
+                               String appVersion,
                                String targetVersion,
                                String upgradeStatus,
                                int progressPercent,
@@ -47,6 +54,7 @@ public interface OtaDeviceReportMapper extends BaseTradeMapper<OtaDeviceReport> 
                                Instant updatedAt) {
         return update(null, Wrappers.<OtaDeviceReport>lambdaUpdate()
                 .eq(OtaDeviceReport::getDeviceId, deviceId)
+                .set(OtaDeviceReport::getAppVersion, appVersion)
                 .set(OtaDeviceReport::getTargetVersion, targetVersion)
                 .set(OtaDeviceReport::getUpgradeStatus, upgradeStatus)
                 .set(OtaDeviceReport::getProgressPercent, progressPercent)

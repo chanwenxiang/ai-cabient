@@ -107,14 +107,24 @@ export function evaluateBundle(input) {
         : '缺少 project.config.json'
     );
   } else {
-    const appid = String(input.config.appid || '').trim();
+    // 支付宝 mini.project.json 的 appid 字段有 appid / app_id 两种写法
+    // （inject-alipay-mp-env 两者都写，IDE 迁移后可能只剩 app_id），都认。
+    const appid = String(input.config.appid || input.config.app_id || '').trim();
     if (!appid || appid === 'touristappid') {
       failures.push(`appid 无效：${appid || '(空)'}`);
     }
-    if (platform === 'weixin' && input.config.setting?.urlCheck !== true) {
+    if (platform === 'alipay' && input.appJson?.usePrivacyCheck !== true) {
+      failures.push(
+        'app.json usePrivacyCheck 不为 true：支付宝隐私功能不启用，隐私弹窗链路真机不生效',
+        '跑 build:mp-alipay 时 inject-alipay-mp-env 会把产物 app.json 改成 true'
+      );
+    }
+    if (input.config.setting?.urlCheck !== true) {
       failures.push(
         `urlCheck=${input.config.setting?.urlCheck}，发布包必须为 true（合法域名校验开启）`,
-        '跑 build:mp-weixin 时 --mode release 会把产物改成 true'
+        platform === 'alipay'
+          ? '跑 build:mp-alipay 时 inject-alipay-mp-env --mode release 会把产物改成 true'
+          : '跑 build:mp-weixin 时 --mode release 会把产物改成 true'
       );
     }
   }
@@ -185,9 +195,23 @@ export function collectBundle(distDir) {
   }
   walk(distDir);
 
-  const wxConfigFile = join(distDir, 'project.config.json');
-  const aliConfigFile = join(distDir, 'mini.project.json');
-  const configFile = existsSync(wxConfigFile) ? wxConfigFile : aliConfigFile;
+  // 平台按产物目录名判定，不按配置文件存在性：支付宝目录里混入 project.config.json
+  // （旧包残留/误拷贝）时旧判据会按微信口径验 appid/urlCheck，mini.project.json
+  // 与 usePrivacyCheck 全被跳过，假绿。
+  const platform = basename(distDir) === 'mp-alipay' ? 'alipay' : 'weixin';
+  const configFile =
+    platform === 'alipay'
+      ? join(distDir, 'mini.project.json')
+      : join(distDir, 'project.config.json');
+  let appJson = null;
+  const appJsonFile = join(distDir, 'app.json');
+  if (existsSync(appJsonFile)) {
+    try {
+      appJson = JSON.parse(readFileSync(appJsonFile, 'utf8'));
+    } catch {
+      appJson = null;
+    }
+  }
   let config = null;
   if (existsSync(configFile)) {
     try {
@@ -202,7 +226,8 @@ export function collectBundle(distDir) {
     marker,
     files,
     config,
-    platform: configFile === aliConfigFile ? 'alipay' : 'weixin'
+    appJson,
+    platform
   };
 }
 
@@ -248,7 +273,9 @@ function main() {
       process.exit(1);
     }
 
-    console.log(`${TAG} OK：release 包（appid=${bundle.config.appid} urlCheck=true 无回环基址）`);
+    console.log(
+      `${TAG} OK：release 包（appid=${bundle.config.appid || bundle.config.app_id} urlCheck=true 无回环基址）`
+    );
     return;
   }
 

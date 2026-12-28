@@ -79,7 +79,13 @@
             @click="onUnsignPayContract"
             >关闭免密支付</text
           >
+          <!-- 支付宝免密（芝麻先享）暂未开通，本端关闭后无法重新开通，不得承诺「可随时重新开通」 -->
+          <!-- #ifdef MP-ALIPAY -->
+          <text class="pay-pref-unsign-hint">关闭后购物将改用余额预授权</text>
+          <!-- #endif -->
+          <!-- #ifndef MP-ALIPAY -->
           <text class="pay-pref-unsign-hint">关闭后可随时重新开通</text>
+          <!-- #endif -->
         </view>
       </view>
     </view>
@@ -399,7 +405,9 @@
             maxlength="6"
             placeholder="旧手机号验证码"
           />
-          <text role="button" class="rebind-send" @click="sendRebindCode('OLD')">获取验证码</text>
+          <text role="button" class="rebind-send" @click="sendRebindCode('OLD')">{{
+            rebindOldCooldown > 0 ? rebindOldCooldown + 's' : '获取验证码'
+          }}</text>
         </view>
         <input
           v-model="rebindNewPhone"
@@ -416,7 +424,9 @@
             maxlength="6"
             placeholder="新手机号验证码"
           />
-          <text role="button" class="rebind-send" @click="sendRebindCode('NEW')">获取验证码</text>
+          <text role="button" class="rebind-send" @click="sendRebindCode('NEW')">{{
+            rebindNewCooldown > 0 ? rebindNewCooldown + 's' : '获取验证码'
+          }}</text>
         </view>
         <view class="rebind-actions">
           <text role="button" class="rebind-cancel" @click="showPhoneRebind = false">取消</text>
@@ -475,6 +485,7 @@ import { isRechargeAvailable } from '@/utils/recharge-availability';
 import {
   availableCents,
   canUsePayoutAuthorization as canAccessPayoutAuthorization,
+  hasKnownAccountBalance,
   isPayReady,
   parsePreauthCents,
   payReadyHint,
@@ -646,8 +657,22 @@ const configPreauthCents = ref<number | null>(null);
 const preauthCents = computed(() =>
   resolveClientPreauthCents({ configPreauthCents: configPreauthCents.value })
 );
-const frozenYuan = computed(() => fmtMoney(Math.max(0, account.value?.frozenCents || 0)));
-const payReady = computed(() => isPayReady(account.value, null, preauthCents.value));
+// 冻结额缺失/非法是未知，不按 ¥0.00 隐藏（与余额页同口径，显「冻结 暂无」）
+const frozenYuan = computed(() => {
+  const frozen = account.value?.frozenCents;
+  if (frozen == null || !Number.isFinite(Number(frozen)) || Number(frozen) < 0) return '暂无';
+  return fmtMoney(Number(frozen));
+});
+// 按本端渠道判就绪（与 verify.vue 同口径）：passwordFreeReady 是跨渠道口径，
+// 仅开通微信支付分的用户在支付宝端不得显「可开门」（芝麻先享未开通，本端只能余额预授权）。
+let platformChannel: 'WECHAT' | 'ALIPAY' | null = null;
+// #ifdef MP-WEIXIN
+platformChannel = 'WECHAT';
+// #endif
+// #ifdef MP-ALIPAY
+platformChannel = 'ALIPAY';
+// #endif
+const payReady = computed(() => isPayReady(account.value, platformChannel, preauthCents.value));
 /**
  * 🔴 2026-11-20：消费者端实名入口整体撤除（实名采集归位商户端）。
  * 2026-10-20 已去掉 !verified 条件；这次连标签也删掉——普通顾客不该看到「待实名」，
@@ -682,18 +707,20 @@ const maskedPhone = computed(() => {
  * 改为条件编译赋值：支付宝产物里连字面量都不存在。
  * 用「赋值」而不是「两个 return」——后者会给 vue-tsc 造出不可达代码告警。
  */
-let wechatUserSub = '已登录 · 可扫码开门';
+let wechatUserSub = '已登录';
 // #ifndef MP-ALIPAY
-wechatUserSub = '微信登录 · 可扫码开门';
+wechatUserSub = '微信登录';
 // #endif
 
 const profileSub = computed(() => {
   if (!authed.value) return '登录后可查看订单与余额';
   if (accountLoading.value) return '登录确认中…';
   if (!account.value) return '账户暂不可用';
-  if (maskedPhone.value) return maskedPhone.value;
-  if (account.value.wechatUser) return wechatUserSub;
-  return '已登录';
+  // 「可扫码开门」只在支付条件确已就绪时才说，未就绪由下方横幅引导开通，不假报可开门
+  const readySuffix = payReady.value ? ' · 可扫码开门' : '';
+  if (maskedPhone.value) return maskedPhone.value + readySuffix;
+  if (account.value.wechatUser) return wechatUserSub + readySuffix;
+  return '已登录' + readySuffix;
 });
 const nicknameBusy = ref(false);
 /** 昵称自助编辑（L2-身份展示）：弹窗输入，保存后整份刷新账户。 */
@@ -756,7 +783,12 @@ async function onEditNickname() {
   confirmed = res.confirm;
   nickname = String(res.content || '').trim();
   // #endif
-  if (!confirmed || !nickname) return;
+  if (!confirmed) return;
+  // 预填 untouched-confirm 原生弹窗可能回空：不再静默无操作，明示需填写（不清原昵称）
+  if (!nickname) {
+    showError('昵称不能为空');
+    return;
+  }
   // 2026-12-10 §22 轻微：长度与后端 AccountService.updateNickname 同判据（1-20），超长直接拦
   if (nickname.length > 20) {
     showError('昵称需为 1-20 个字符');
@@ -765,7 +797,7 @@ async function onEditNickname() {
   nicknameBusy.value = true;
   try {
     await consumerApi.updateNickname(nickname);
-    account.value = await consumerApi.account();
+    await refreshAccountBestEffort();
     showSuccess('昵称已更新');
   } catch (e) {
     showLongError(e, '昵称保存失败');
@@ -786,7 +818,8 @@ const passwordFreeReady = computed(() => !!account.value?.passwordFreeReady);
 const canUsePayoutAuthorization = computed(() => canAccessPayoutAuthorization(account.value));
 // 🔴 2026-11-20：实名入口归位商户端，消费者端只保留支付开通提示。
 // 横幅只在 !payReady 时出现（needsSetup 已同步收窄），提示语统一走 payReadyHint。
-const setupHint = computed(() => payReadyHint(account.value, null, preauthCents.value));
+// 传本端渠道：传 null 会走中性兜底「请开通免密支付，或充值…」，支付宝端两样都暂不可用，属误导。
+const setupHint = computed(() => payReadyHint(account.value, platformChannel, preauthCents.value));
 
 /**
  * G9：用户主动解约（关闭免密代扣）。
@@ -798,7 +831,10 @@ async function onUnsignPayContract() {
   if (!authed.value || payBusy.value) return;
   const confirmed = await showConfirm({
     title: '关闭免密支付',
-    content: '关闭后购物将改用余额或当场付款，可随时重新开通。',
+    // 支付宝端芝麻先享暂未开通，关闭后本端无法重新开通，确认文案不得承诺可随时重开。
+    content: isMpAlipay
+      ? '关闭后购物将改用余额预授权。支付宝免密暂未开通，关闭后暂无法在本端重新开通。'
+      : '关闭后购物将改用余额或当场付款，可随时重新开通。',
     confirmText: '确认关闭'
   });
   if (!confirmed) return;
@@ -821,7 +857,8 @@ async function onUnsignPayContract() {
 }
 
 function syncBalanceDisplay(acc: AccountDto | null) {
-  if (!acc) {
+  // 余额字段缺失/非法是未知：availableCents() 会回落 0，页面不得把未知显成 ¥0.00
+  if (!acc || !hasKnownAccountBalance(acc)) {
     balanceYuan.value = '--';
     return;
   }
@@ -910,6 +947,15 @@ async function refreshAccount() {
   syncBalanceDisplay(account.value);
 }
 
+/** 主操作已成功后的账户刷新：刷新失败不得把已成功的操作报成失败（诱发重复充值/重复绑号）。 */
+async function refreshAccountBestEffort() {
+  try {
+    await refreshAccount();
+  } catch {
+    /* 保留旧快照，下次 onShow/下拉再刷新 */
+  }
+}
+
 async function onWeChatRecharge() {
   if (rechargeLoading.value) return;
   const confirmed = await showConfirm(mineWechatRechargeConfirm(wechatPayLive.value));
@@ -918,7 +964,7 @@ async function onWeChatRecharge() {
   try {
     const key = mineRechargeIdempotencyKey('wechat');
     await runWeChatRecharge(MINE_DEV_RECHARGE_CENTS, key);
-    await refreshAccount();
+    await refreshAccountBestEffort();
     showSuccess('充值成功');
   } catch (error) {
     showLongError(error, '充值失败');
@@ -942,7 +988,7 @@ async function onAlipayRecharge() {
       return;
     }
     // 🔴 2026-12-10 F4：MP 内 live 已轮询到 PAID ⇒ 必须刷新余额（旧实现直接 return，余额不更新）
-    await refreshAccount();
+    await refreshAccountBestEffort();
     showSuccess(mode === 'live' ? '充值成功' : '余额已到账');
   } catch (error) {
     showLongError(error, '充值失败');
@@ -959,7 +1005,7 @@ async function onMockRecharge() {
   try {
     const key = mineRechargeIdempotencyKey('mock');
     await runMockRecharge(MINE_DEV_RECHARGE_CENTS, key);
-    await refreshAccount();
+    await refreshAccountBestEffort();
     showSuccess('余额已到账');
   } catch (error) {
     showLongError(error, '充值失败');
@@ -978,7 +1024,8 @@ function goLogin() {
 }
 
 function goCoupons() {
-  uni.navigateTo({ url: '/pages/coupons/coupons' });
+  // 入口语义是看可用券：带 tab，避免落在上次记忆的已使用/已过期档
+  uni.navigateTo({ url: '/pages/coupons/coupons?tab=UNUSED' });
 }
 
 function goMember() {
@@ -1103,7 +1150,7 @@ async function sendBindCode() {
 async function finishPhoneBind() {
   showPhoneBind.value = false;
   showSuccess('手机号已绑定');
-  await refreshAccount();
+  await refreshAccountBestEffort();
 }
 
 async function submitPhoneBind() {
@@ -1153,6 +1200,31 @@ const rebindBusy = ref(false);
 const rebindOldCode = ref('');
 const rebindNewPhone = ref('');
 const rebindNewCode = ref('');
+// 换绑双短信与绑号同口径防连发：发送中占位 + 60s 冷却（旧实现连点可连发多条短信）
+const rebindSending = ref<'OLD' | 'NEW' | null>(null);
+const rebindOldCooldown = ref(0);
+const rebindNewCooldown = ref(0);
+let rebindCodeTimer: ReturnType<typeof setInterval> | null = null;
+function startRebindCooldown(target: 'OLD' | 'NEW') {
+  if (target === 'OLD') rebindOldCooldown.value = 60;
+  else rebindNewCooldown.value = 60;
+  if (rebindCodeTimer) return;
+  rebindCodeTimer = setInterval(() => {
+    if (rebindOldCooldown.value > 0) rebindOldCooldown.value -= 1;
+    if (rebindNewCooldown.value > 0) rebindNewCooldown.value -= 1;
+    if (rebindOldCooldown.value <= 0 && rebindNewCooldown.value <= 0 && rebindCodeTimer) {
+      clearInterval(rebindCodeTimer);
+      rebindCodeTimer = null;
+    }
+  }, 1000);
+}
+
+onUnload(() => {
+  if (rebindCodeTimer) {
+    clearInterval(rebindCodeTimer);
+    rebindCodeTimer = null;
+  }
+});
 
 function openPhoneRebind() {
   rebindOldCode.value = '';
@@ -1162,16 +1234,23 @@ function openPhoneRebind() {
 }
 
 async function sendRebindCode(target: 'OLD' | 'NEW') {
+  if (rebindSending.value) return;
+  if (target === 'OLD' && rebindOldCooldown.value > 0) return;
+  if (target === 'NEW' && rebindNewCooldown.value > 0) return;
   const newPhone = rebindNewPhone.value.trim();
   if (target === 'NEW' && !/^1\d{10}$/.test(newPhone)) {
     showError('请先填写正确的新手机号');
     return;
   }
+  rebindSending.value = target;
   try {
     await consumerApi.sendPhoneRebindCode(target === 'NEW' ? { target, newPhone } : { target });
     showSuccess('验证码已发送');
+    startRebindCooldown(target);
   } catch (e) {
     showLongError(e, '验证码发送失败');
+  } finally {
+    rebindSending.value = null;
   }
 }
 
@@ -1195,7 +1274,7 @@ async function submitPhoneRebind() {
     });
     showPhoneRebind.value = false;
     showSuccess('手机号已换绑，旧设备会话已失效');
-    await refreshAccount();
+    await refreshAccountBestEffort();
   } catch (e) {
     showLongError(e, '换绑失败，请稍后重试');
   } finally {
@@ -1203,7 +1282,17 @@ async function submitPhoneRebind() {
   }
 }
 
+let sessionBusy = false;
 async function onLogout() {
+  if (sessionBusy) return;
+  sessionBusy = true;
+  try {
+    await onLogoutInner();
+  } finally {
+    sessionBusy = false;
+  }
+}
+async function onLogoutInner() {
   const confirmed = await showConfirm({
     title: '退出登录',
     content: '确定退出当前账户吗？',
@@ -1225,6 +1314,15 @@ async function onLogout() {
  * 服务端 409（余额未清/协议未解除/退款进行中）由 showError 呈现后留在本页。
  */
 async function onDeleteAccount() {
+  if (sessionBusy) return;
+  sessionBusy = true;
+  try {
+    await onDeleteAccountInner();
+  } finally {
+    sessionBusy = false;
+  }
+}
+async function onDeleteAccountInner() {
   const confirmed = await showConfirm({
     title: '注销账户',
     content:
@@ -1237,6 +1335,7 @@ async function onDeleteAccount() {
     authed.value = false;
     account.value = null;
     balanceYuan.value = '--';
+    unreadCount.value = 0;
     resetVideoConsentState();
     showSuccess('账户已注销');
   } catch (e) {

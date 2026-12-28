@@ -97,8 +97,12 @@
             <el-option label="银行" value="银行" />
           </el-select>
         </el-form-item>
-        <el-form-item label="账户名称">
-          <el-input v-model="createForm.accountName" placeholder="如 微信运营账户" />
+        <el-form-item label="账户名称" required>
+          <el-input
+            v-model="createForm.accountName"
+            placeholder="如 微信运营账户"
+            maxlength="128"
+          />
         </el-form-item>
         <el-form-item label="期初余额">
           <el-input-number v-model="createForm.initialYuan" :min="0" :precision="2" :step="100" />
@@ -456,6 +460,10 @@ function openCreate() {
 async function submitCreate() {
   if (!createForm.channel.trim()) {
     ElMessage.warning('请填写渠道');
+    return;
+  }
+  if (!createForm.accountName.trim()) {
+    ElMessage.warning('请填写账户名称');
     return;
   }
   submitting.value = true;

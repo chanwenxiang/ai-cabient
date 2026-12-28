@@ -139,8 +139,13 @@
         </el-select>
       </el-form-item>
       <el-form-item label="目标货位" required>
-        <el-select v-model="binMoveForm.toBinId" filterable style="width: 100%">
-          <el-option v-for="b in allBins" :key="b.binId" :label="binLabel(b)" :value="b.binId" />
+        <el-select
+          v-model="binMoveForm.toBinId"
+          filterable
+          style="width: 100%"
+          placeholder="同仓启用货位"
+        >
+          <el-option v-for="b in targetBins" :key="b.binId" :label="binLabel(b)" :value="b.binId" />
         </el-select>
       </el-form-item>
       <el-form-item label="商品" required>
@@ -174,9 +179,10 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import type { WarehouseBinRow } from '@/composables/warehouse/useWarehouseBins';
 
-defineProps<{
+const props = defineProps<{
   binDialog: boolean;
   binInboundDialog: boolean;
   binMoveDialog: boolean;
@@ -193,6 +199,14 @@ defineProps<{
 const binForm = defineModel<WarehouseBinRow>('binForm', { required: true });
 const binInboundForm = defineModel<WarehouseBinRow>('binInboundForm', { required: true });
 const binMoveForm = defineModel<WarehouseBinRow>('binMoveForm', { required: true });
+/** 目标只能同仓启用货位且不等于源（跨仓/停用后端必拒）。 */
+const targetBins = computed(() => {
+  const from = props.allBins.find((b) => b.binId === binMoveForm.value.fromBinId);
+  if (!from) return [];
+  return props.allBins.filter(
+    (b) => b.binId !== from.binId && b.warehouseId === from.warehouseId && b.status === 'ACTIVE'
+  );
+});
 const emit = defineEmits<{
   'update:binDialog': [value: boolean];
   'update:binInboundDialog': [value: boolean];

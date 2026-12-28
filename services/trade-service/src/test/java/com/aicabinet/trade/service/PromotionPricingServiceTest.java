@@ -57,6 +57,7 @@ class PromotionPricingServiceTest {
         PromotionActivity a = new PromotionActivity();
         a.setActivityId(id);
         a.setActivityType(type);
+        a.setStatus("ACTIVE");
         a.setReduceCents(reduce);
         a.setDiscountBps(bps);
         a.setFixedPriceCents(fixed);

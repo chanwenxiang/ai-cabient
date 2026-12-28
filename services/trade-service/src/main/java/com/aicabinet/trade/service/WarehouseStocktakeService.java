@@ -120,9 +120,19 @@ public class WarehouseStocktakeService {
     public StocktakeDto createLocked(Long operatorId, CreateStocktakeRequest request, LocalDate day) {
         String wh = required(request.warehouseId(), "warehouseId").trim();
         authorize(operatorId, PERM_OPS_WAREHOUSE_EDIT, wh);
-        warehouseRepository.findById(wh).orElseThrow(() -> notFound("warehouse"));
-
-        boolean blind = request.mode() != null && "BLIND".equalsIgnoreCase(request.mode().trim());
+        var warehouse = warehouseRepository.findById(wh).orElseThrow(() -> notFound("warehouse"));
+        if (!"ACTIVE".equalsIgnoreCase(warehouse.getStatus())) {
+            throw conflict("warehouse is not active, cannot start stocktake: " + wh);
+        }
+        if (stocktakeRepository.existsActiveByWarehouseId(wh)) {
+            throw conflict("该仓库已有未完盘点单，请先完成或取消后再新建");
+        }
+        String mode = request.mode() == null || request.mode().isBlank()
+                ? "OPEN" : request.mode().trim().toUpperCase();
+        if (!"OPEN".equals(mode) && !"BLIND".equals(mode)) {
+            throw badRequest("mode must be OPEN or BLIND");
+        }
+        boolean blind = "BLIND".equals(mode);
         WarehouseStocktake st = new WarehouseStocktake();
         st.setStocktakeNo(nextStocktakeNo(day));
         st.setWarehouseId(wh);
@@ -195,7 +205,10 @@ public class WarehouseStocktakeService {
                 warehouseId == null || warehouseId.isBlank() ? null : warehouseId.trim());
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        var result = stocktakeRepository.searchPage(status, warehouseId, p, s);
+        // 空白仓 = 范围内全部仓下推；指名仓已在 authorize 过范围。
+        java.util.Collection<String> scope = warehouseId == null || warehouseId.isBlank()
+                ? warehouseService.pushdownWarehouseIds(operatorId) : null;
+        var result = stocktakeRepository.searchPage(status, warehouseId, scope, p, s);
         List<StocktakeDto> items = result.getRecords().stream().map(this::toDto).toList();
         return new PageResult<>(items, p, s, result.getTotal());
     }
@@ -453,8 +466,10 @@ public class WarehouseStocktakeService {
     private StocktakeDto doCancel(Long operatorId, Long stocktakeId) {
         WarehouseStocktake st = requireStocktakeForUpdate(stocktakeId);
         authorize(operatorId, PERM_OPS_WAREHOUSE_EDIT, st.getWarehouseId());
-        if (!CabinetConstants.PROMOTION_STATUS_DRAFT.equals(st.getStatus())) {
-            throw conflict("only draft stocktake can be cancelled");
+        // 未过账前不改库存：录入一行变 IN_PROGRESS 后误建单也应能取消，否则卡死且挡新建。
+        if (!CabinetConstants.PROMOTION_STATUS_DRAFT.equals(st.getStatus())
+                && !STATUS_IN_PROGRESS.equals(st.getStatus())) {
+            throw conflict("only draft/in-progress stocktake can be cancelled");
         }
         st.setStatus("CANCELLED");
         stocktakeRepository.save(st);
@@ -478,6 +493,15 @@ public class WarehouseStocktakeService {
             return;
         }
         permissionService.requirePermission(operatorId, permission);
+        // 范围账号持 ops 码也不能跨仓：指名仓须在 pushdown 范围内（null=全局不限）。
+        // 此前只判权限码，域受限账号可跨仓读/录/过账任意仓盘点。
+        if (warehouseId != null && !warehouseId.isBlank()) {
+            java.util.Collection<String> scope = warehouseService.pushdownWarehouseIds(operatorId);
+            if (scope != null && !scope.contains(warehouseId.trim())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "warehouse out of scope: " + warehouseId.trim());
+            }
+        }
     }
 
     /**

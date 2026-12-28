@@ -181,7 +181,14 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     line.unitCostYuan = null;
     line.unitCostSkuId = skuId;
     if (!skuId) return;
-    const cents = lastPurchaseUnitCostCents(skuId);
+    // 后端建单以 SKU 目录采购价（每件）为权威快照、客户端单价不采信：优先带目录价，
+    // 否则带上次价会让弹窗合计/审批预期与落库应付静默不一致。目录无价才回落上次价提示补录。
+    const sku = deps.skus.value.find((s) => String(s.skuId) === skuId);
+    const catalogCents = Number(sku?.purchaseCostCents);
+    const cents =
+      Number.isInteger(catalogCents) && catalogCents > 0
+        ? catalogCents
+        : lastPurchaseUnitCostCents(skuId);
     if (cents != null) line.unitCostYuan = centsToYuanNumber(cents);
   }
 
@@ -218,6 +225,13 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
       if (!line.skuId) {
         err.skuId = true;
         ok = false;
+      } else {
+        // 件装数取不到时 packQtyOf 兜底 1 会把整件当 1 支收货；目录未加载/商品不在目录须阻断。
+        const sku = deps.skus.value.find((s) => String(s.skuId) === String(line.skuId));
+        if (!sku || !(Number(sku.packQty) > 0)) {
+          err.skuId = true;
+          ok = false;
+        }
       }
       // P1-1：批次/效期下单选填（预估可填），收货时必填；空批次提交时传 null（后端拒空白串）
       // B8：单价必填且折算后至少 1 分（整数分），不再默认 1 元蒙混
@@ -516,6 +530,15 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
       ElMessage.warning('本次新增收货的行须录入批次与到期日');
       return;
     }
+    // 只提交本次有新增的行：整表提交时未收行累计 0 会被后端按「0 不代全收」拒绝，
+    // 多行单无法只收其中一行；已收满行重复提交也只是假成功。
+    const increasedLines = (receiveForm.lines || []).filter(
+      (l: WarehousePurchaseRow) => Number(l.receivedQty || 0) > Number(l.minReceived || 0)
+    );
+    if (!increasedLines.length) {
+      ElMessage.warning('本次没有新增收货数量，请先调大累计收货');
+      return;
+    }
     deps.saving.value = true;
     try {
       await ElMessageBox.confirm('确认按累计收货数量入库？', '采购收货', {
@@ -523,7 +546,7 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
         appendTo: document.body
       });
       await api.request(AdminEndpoints.purchaseOrderReceive(receiveForm.purchaseOrderId), 'POST', {
-        lines: receiveForm.lines,
+        lines: increasedLines,
         notes: receiveForm.notes,
         receiveWarehouseId: receiveForm.receiveWarehouseId || undefined
       });
@@ -589,17 +612,28 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
       returnSources.value = Array.isArray(rows)
         ? rows
         : (rows as { items?: WarehousePurchaseRow[] }).items || [];
-      returnForm.lines = returnSources.value.map((source: WarehousePurchaseRow) => ({
-        purchaseLineId: source.purchaseLineId,
-        sourceAllocationId: source.allocationId,
-        sourceBinId: null,
-        skuId: source.skuId,
-        batchNo: source.batchNo,
-        warehouseId: source.warehouseId,
-        availableQty: source.availableQty,
-        bins: source.bins || [],
-        quantity: source.availableQty > 0 ? 1 : 0
-      }));
+      // 来源 availableQty/receivedQty/returnedQty 是最小单位（支），退货 quantity 是「件」：
+      // 按采购行快照 packQty 换算成件展示/限额，货位可用仍是支（弹窗内乘 packQty 比较）。
+      // 默认退货量 0：此前每行预填 1 件，运营只想退一行也会被要求给每行选货位或误退多行。
+      returnForm.lines = returnSources.value.map((source: WarehousePurchaseRow) => {
+        const packQty = Math.max(1, Math.trunc(Number(source.packQty) || 1));
+        return {
+          purchaseLineId: source.purchaseLineId,
+          sourceAllocationId: source.allocationId,
+          sourceBinId: null,
+          skuId: source.skuId,
+          batchNo: source.batchNo,
+          expiryDate: source.expiryDate || null,
+          warehouseId: source.warehouseId,
+          packQty,
+          receivedQty: Math.floor(Number(source.receivedQty || 0) / packQty),
+          returnedQty: Math.floor(Number(source.returnedQty || 0) / packQty),
+          availableQty: Math.floor(Number(source.availableQty || 0) / packQty),
+          availablePieces: Number(source.availableQty || 0),
+          bins: source.bins || [],
+          quantity: 0
+        };
+      });
     } catch (e) {
       if (seq !== returnSourceSeq) return;
       ElMessage.error(errorMessage(e, '退货来源加载失败'));

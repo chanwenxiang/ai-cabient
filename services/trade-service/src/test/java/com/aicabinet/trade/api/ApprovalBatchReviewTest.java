@@ -49,9 +49,10 @@ class ApprovalBatchReviewTest {
                         Map.of("bizType", "INVENTORY_ADJUSTMENT", "bizId", "IA-1"),
                         Map.of("bizType", "MERCHANT_WITHDRAW", "bizId", "9"))));
 
-        assertEquals(3, response.data().get("total"));
+        // total 须与提交条数一致：重复条目逐项回失败，不静默丢弃
+        assertEquals(4, response.data().get("total"));
         assertEquals(2, response.data().get("succeeded"));
-        assertEquals(1, response.data().get("failed"));
+        assertEquals(2, response.data().get("failed"));
         verify(procurement, times(1)).reviewPurchaseOrder(7L, 11L, true, "批量通过", false);
         verify(inventoryAdjustment, times(1)).review(7L, "IA-1", true, "批量通过", false);
     }

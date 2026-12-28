@@ -1,12 +1,13 @@
 <template>
   <div
-    v-if="title || description || $slots.default"
+    v-if="title || $slots.title || description || $slots.default"
     class="inline-notice"
     :class="`inline-notice--${type}`"
     role="alert"
   >
-    <div v-if="title" class="inline-notice__title">
-      <span v-if="showIcon" class="inline-notice__icon" aria-hidden="true">!</span>{{ title }}
+    <div v-if="title || $slots.title" class="inline-notice__title">
+      <span v-if="showIcon" class="inline-notice__icon" aria-hidden="true">!</span>
+      <slot name="title">{{ title }}</slot>
     </div>
     <div v-if="description" class="inline-notice__desc">{{ description }}</div>
     <div v-if="$slots.default" class="inline-notice__actions"><slot /></div>

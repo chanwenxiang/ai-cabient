@@ -30,7 +30,8 @@ async function onAuthorize() {
   // #ifdef MP-WEIXIN
   try {
     const res = await consumerApi.requestWechatPayoutAuthorization();
-    if (/AUTHORIZED|ACTIVE|ENABLED/i.test(String(res.state || ''))) {
+    // 状态须整词命中：子串匹配会把 UNAUTHORIZED / INACTIVE 误判为已开通。
+    if (/^(AUTHORIZED|ACTIVE|ENABLED)$/i.test(String(res.state || '').trim())) {
       authState.value = 'authorized';
       success.value = true;
       message.value = '免密收款已开通，无需重复授权';
@@ -123,7 +124,13 @@ onShow(async () => {
 
 <template>
   <view class="page-root">
+    <!-- 免密收款为微信专属授权，支付宝端标题不得承诺开通（正文已是「无需额外授权」） -->
+    <!-- #ifdef MP-ALIPAY -->
+    <app-nav-bar title="提现授权说明" />
+    <!-- #endif -->
+    <!-- #ifndef MP-ALIPAY -->
     <app-nav-bar title="开通免密收款" />
+    <!-- #endif -->
     <view class="page-body">
       <!-- #ifdef MP-ALIPAY -->
       <view class="intro-card">

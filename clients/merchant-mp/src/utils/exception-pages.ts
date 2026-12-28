@@ -12,8 +12,8 @@ export function exceptionPageCount(input: {
   pageSize: number;
   maxPages: number;
 }): number {
-  const size = Math.max(1, input.pageSize);
-  const maxPages = Math.max(1, input.maxPages);
+  const size = Number.isFinite(input.pageSize) ? Math.max(1, Math.floor(input.pageSize)) : 100;
+  const maxPages = Number.isFinite(input.maxPages) ? Math.max(1, Math.floor(input.maxPages)) : 1;
   if (!Number.isFinite(input.total) || input.total <= 0) return 1;
   return Math.min(Math.ceil(input.total / size), maxPages);
 }
@@ -22,11 +22,19 @@ export function mergeExceptionRowsById<T extends { exceptionId?: string | null }
   ...lists: T[][]
 ): T[] {
   const byId = new Map<string, T>();
+  const out: T[] = [];
   for (const list of lists) {
     for (const row of list) {
       const id = row?.exceptionId;
-      if (id) byId.set(id, row);
+      // 无 exceptionId 的行无法判重，必须保留——此前整行丢弃，待办静默少报。
+      if (!id) {
+        out.push(row);
+        continue;
+      }
+      if (!byId.has(id)) out.push(row);
+      byId.set(id, row);
     }
   }
-  return [...byId.values()];
+  // 同 id 后到行（PROCESSING）覆盖先到行（OPEN），位置保持首次出现序
+  return out.map((row) => (row?.exceptionId ? byId.get(row.exceptionId)! : row));
 }

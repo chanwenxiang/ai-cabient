@@ -121,7 +121,12 @@ export function mergeTodoItems(input: {
     .map((e) => ({
       type: 'EXPIRY',
       typeLabel: merchantSafeTodoText(alertTypeLabel('EXPIRY')),
-      title: `${e.skuId || '商品'} · 临期/过期 ${e.quantity || 0} 件`,
+      // quantity 缺失/非法不得显示假 0 件
+      title: `${e.skuId || '商品'} · 临期/过期 ${
+        e.quantity != null && Number.isFinite(Number(e.quantity)) && Number(e.quantity) >= 0
+          ? `${Number(e.quantity)} 件`
+          : '数量未知'
+      }`,
       detail: [e.deviceId, e.batchNo, expiryReasonLabel(e.reason), '待平台安排下架']
         .filter(Boolean)
         .join(' · '),
@@ -154,7 +159,11 @@ export function mergeTodoItems(input: {
   const merged: TodoListItem[] = [...exceptionItems, ...workbenchFiltered, ...expiryItems];
   const seen = new Set<string>();
   return merged.filter((a) => {
-    const key = `${typeKey(a.type)}|${deviceKey(a.deviceId)}|${a.ticketId || a.exceptionId || a.title}`;
+    // 无单号的行（临期批次/workbench 汇总）标题可能完全相同但明细不同
+    // （如同柜同 SKU 同件数、不同批次的临期行），只按标题去重会静默吞掉批次；
+    // 无 id 时把 detail 一并入键，完全相同的重复行仍能去重。
+    const identity = a.ticketId || a.exceptionId || `${a.title}|${a.detail}`;
+    const key = `${typeKey(a.type)}|${deviceKey(a.deviceId)}|${identity}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -369,8 +378,11 @@ export function sortTodoItems<T extends TodoListItem>(items: T[], now = Date.now
     const sevA = TODO_SEVERITY_RANK[String(a.severity || '').toUpperCase()] ?? 4;
     const sevB = TODO_SEVERITY_RANK[String(b.severity || '').toUpperCase()] ?? 4;
     if (sevA !== sevB) return sevA - sevB;
-    const updA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
-    const updB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+    // 非法 updatedAt 按 0 处理，NaN 进比较器会让排序结果不稳定
+    const updRawA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+    const updRawB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+    const updA = Number.isFinite(updRawA) ? updRawA : 0;
+    const updB = Number.isFinite(updRawB) ? updRawB : 0;
     if (updA !== updB) return updB - updA;
     return String(a.title || '').localeCompare(String(b.title || ''));
   });

@@ -147,4 +147,38 @@ class ApprovalManualStartGuardTest {
         verify(instanceRepository).save(org.mockito.ArgumentMatchers.any());
         verify(taskRepository).save(org.mockito.ArgumentMatchers.any());
     }
+
+    /**
+     * startBusinessRequired 护栏与 startManual 同口径：小写 bizType 归一大写后
+     * 查定义（此前小写误报「定义不存在」）；bizId/title 超列宽先 400，
+     * 不直达 DB 500 连带回滚调用方业务单据。
+     */
+    @Test
+    void startBusinessRequired_lowercaseTypeNormalizedBeforeDefinitionLookup() {
+        when(definitionRepository.findByBizType("SETTLEMENT_BILL_ADJUSTMENT"))
+                .thenReturn(Optional.empty());
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.startBusinessRequired(" settlement_bill_adjustment ", "1", 1L, "月结调整", 900L));
+        assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
+        assertTrue(e.getReason() != null && e.getReason().contains("审批定义不存在"));
+        verify(definitionRepository).findByBizType("SETTLEMENT_BILL_ADJUSTMENT");
+    }
+
+    @Test
+    void startBusinessRequired_overlongBizIdOrTitle_rejectedBeforeDefinitionLookup() {
+        ResponseStatusException idEx = assertThrows(ResponseStatusException.class,
+                () -> service.startBusinessRequired("SETTLEMENT_BILL_ADJUSTMENT",
+                        "1".repeat(65), 1L, "月结调整", 900L));
+        assertEquals(HttpStatus.BAD_REQUEST, idEx.getStatusCode());
+        assertTrue(idEx.getReason() != null && idEx.getReason().contains("业务单号上限 64 字"));
+
+        ResponseStatusException titleEx = assertThrows(ResponseStatusException.class,
+                () -> service.startBusinessRequired("SETTLEMENT_BILL_ADJUSTMENT",
+                        "1", 1L, "题".repeat(161), 900L));
+        assertEquals(HttpStatus.BAD_REQUEST, titleEx.getStatusCode());
+        assertTrue(titleEx.getReason() != null && titleEx.getReason().contains("审批标题上限 160 字"));
+
+        verify(definitionRepository, never()).findByBizType(org.mockito.ArgumentMatchers.anyString());
+        verify(instanceRepository, never()).save(org.mockito.ArgumentMatchers.any());
+    }
 }

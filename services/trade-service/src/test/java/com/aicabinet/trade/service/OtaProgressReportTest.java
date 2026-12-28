@@ -156,7 +156,7 @@ class OtaProgressReportTest {
         assertEquals("9.9.9", dto.targetVersion());
         verify(reportRepository).insert(any(OtaDeviceReport.class));
         verify(reportRepository, never()).updateProgress(
-                any(), any(), any(), anyInt(), any(), any());
+                any(), any(), any(), any(), anyInt(), any(), any());
     }
 
     @Test
@@ -175,7 +175,7 @@ class OtaProgressReportTest {
         assertEquals("INSTALLING", dto.upgradeStatus());
         // 必须走显式 set 的整行 UPDATE（updateById 会跳过 null，清不掉 target_version/error_message）
         verify(reportRepository).updateProgress(
-                eq(DEV), eq("9.9.9"), eq("INSTALLING"), eq(80), isNull(), any(Instant.class));
+                eq(DEV), isNull(), eq("9.9.9"), eq("INSTALLING"), eq(80), isNull(), any(Instant.class));
         verify(reportRepository, never()).insert(any(OtaDeviceReport.class));
         assertEquals(Instant.parse("2026-09-01T00:00:00Z"), dto.reportedAt(), "首次上报时间不应被改写");
     }
@@ -193,7 +193,7 @@ class OtaProgressReportTest {
 
         // 非 FAILED ⇒ 失败原因必须清空，否则运营台会看到「下载中 + 有失败原因」的自相矛盾
         verify(reportRepository).updateProgress(
-                eq(DEV), eq("9.9.9"), eq("DOWNLOADING"), eq(10), isNull(), any(Instant.class));
+                eq(DEV), isNull(), eq("9.9.9"), eq("DOWNLOADING"), eq(10), isNull(), any(Instant.class));
     }
 
     @Test
@@ -235,7 +235,8 @@ class OtaProgressReportTest {
 
         service.reportProgress(DEV, null, "SUCCESS", 100, null);
 
-        verifyNoInteractions(deviceRepository);
+        verify(deviceRepository, org.mockito.Mockito.never()).findByIdForUpdate(org.mockito.ArgumentMatchers.anyString());
+        verify(deviceRepository, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
     }
 
     // ── O5：SUCCESS 终态守卫，迟到/重传进度不回退 ─────────────────────────────
@@ -256,7 +257,7 @@ class OtaProgressReportTest {
 
         assertEquals("SUCCESS", dto.upgradeStatus());
         assertEquals(100, dto.progressPercent());
-        verify(reportRepository, never()).updateProgress(any(), any(), any(), anyInt(), any(), any());
+        verify(reportRepository, never()).updateProgress(any(), any(), any(), any(), anyInt(), any(), any());
         verifyNoInteractions(deviceRepository);
     }
 
@@ -276,7 +277,7 @@ class OtaProgressReportTest {
 
         assertEquals("SUCCESS", dto.upgradeStatus());
         assertNull(dto.errorMessage());
-        verify(reportRepository, never()).updateProgress(any(), any(), any(), anyInt(), any(), any());
+        verify(reportRepository, never()).updateProgress(any(), any(), any(), any(), anyInt(), any(), any());
     }
 
     @Test
@@ -294,7 +295,7 @@ class OtaProgressReportTest {
 
         assertEquals("DOWNLOADING", dto.upgradeStatus());
         verify(reportRepository).updateProgress(
-                eq(DEV), eq("10.0.0"), eq("DOWNLOADING"), eq(10), isNull(), any(Instant.class));
+                eq(DEV), isNull(), eq("10.0.0"), eq("DOWNLOADING"), eq(10), isNull(), any(Instant.class));
     }
 
     @Test
@@ -311,7 +312,7 @@ class OtaProgressReportTest {
                 .orElseThrow();
 
         assertEquals("10.0.0", dto.targetVersion());
-        verify(reportRepository, never()).updateProgress(any(), any(), any(), anyInt(), any(), any());
+        verify(reportRepository, never()).updateProgress(any(), any(), any(), any(), anyInt(), any(), any());
         verifyNoInteractions(deviceRepository);
     }
 
@@ -323,7 +324,8 @@ class OtaProgressReportTest {
 
         service.reportProgress(DEV, "9.9.9", "DOWNLOADING", 99, null);
 
-        verifyNoInteractions(deviceRepository);
+        // 只读设备档案现值填「当前版本」展示，不得改写 device_info.app_version
+        verify(deviceRepository, never()).save(any());
     }
 
     // ── 读侧：关闭开关也不隐藏历史进度 ──────────────────────────────────────
@@ -346,10 +348,10 @@ class OtaProgressReportTest {
 
     @Test
     void listProgress_withStatus_normalizesAndFilters() {
-        when(reportRepository.findByUpgradeStatusOrderByUpdatedAtDesc("FAILED")).thenReturn(List.of());
+        when(reportRepository.findByUpgradeStatusOrderByUpdatedAtDesc("FAILED", 200)).thenReturn(List.of());
 
         assertTrue(service.listProgress(" failed ", 200).isEmpty());
-        verify(reportRepository).findByUpgradeStatusOrderByUpdatedAtDesc("FAILED");
+        verify(reportRepository).findByUpgradeStatusOrderByUpdatedAtDesc("FAILED", 200);
     }
 
     @Test

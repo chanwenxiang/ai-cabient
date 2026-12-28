@@ -28,9 +28,7 @@ export function useHomeCatalog(products: Ref<DeviceProduct[]>) {
       if (cat && String(p.category || '').trim() !== cat) return false;
       if (
         kw &&
-        !String(p.skuName || '')
-          .toLowerCase()
-          .includes(kw)
+        !`${p.skuName || ''} ${p.spec || ''} ${p.category || ''}`.toLowerCase().includes(kw)
       )
         return false;
       return true;

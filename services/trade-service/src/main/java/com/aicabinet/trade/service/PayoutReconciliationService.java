@@ -81,10 +81,14 @@ public class PayoutReconciliationService {
         Instant start = date.atStartOfDay(ZONE).toInstant();
         Instant end = date.plusDays(1).atStartOfDay(ZONE).toInstant();
 
+        // 只查一次并复用：旧实现计数与求和各查一遍，READ COMMITTED 下两条语句
+        // 快照不同，paidCount 与金额合计可来自不同批单，报告自相矛盾。
         List<MerchantWithdrawRequest> paid =
                 withdrawMapper.findByStatusAndPaidAtBetween(STATUS_PAID, start, end);
-        int linePaidCount = lineWithdrawMapper
-                .findByStatusAndPaidAtBetween(STATUS_PAID, start, end).size();
+        List<LineWithdrawRequest> linePaid =
+                lineWithdrawMapper.findByStatusAndPaidAtBetween(STATUS_PAID, start, end);
+        int linePaidCount = linePaid.size();
+        int invalidCount = 0;
 
         // 提现单侧：毛额 / 手续费 / 净额，并按通道分组
         long grossFromRequests = 0L;
@@ -93,11 +97,17 @@ public class PayoutReconciliationService {
         Map<String, long[]> byChannel = new TreeMap<>();
         // 🔴 V308：商户侧与线长侧<b>都要纳入</b> —— 平台的出款总额是两者之和，
         // 只对一侧就是「少算一半」，差异会永远显示为不平。
-        for (MerchantWithdrawRequest r : withdrawMapper.findByStatusAndPaidAtBetween(STATUS_PAID, start, end)) {
+        for (MerchantWithdrawRequest r : paid) {
+            if (isInvalidPayout(r.getAmountCents(), r.getFeeCents())) {
+                invalidCount++;
+            }
             accumulate(byChannel, r.getPayChannel(), value(r.getAmountCents()),
                     Math.max(0L, value(r.getFeeCents())));
         }
-        for (LineWithdrawRequest r : lineWithdrawMapper.findByStatusAndPaidAtBetween(STATUS_PAID, start, end)) {
+        for (LineWithdrawRequest r : linePaid) {
+            if (isInvalidPayout(r.getAmountCents(), r.getFeeCents())) {
+                invalidCount++;
+            }
             accumulate(byChannel, r.getPayChannel(), value(r.getAmountCents()),
                     Math.max(0L, value(r.getFeeCents())));
         }
@@ -117,6 +127,10 @@ public class PayoutReconciliationService {
         long feeDiff = feeFromRequests - feeFromLedger;
 
         List<String> issues = new ArrayList<>();
+        if (invalidCount > 0) {
+            // 金额缺失/为负/手续费超过毛额被 accumulate 钳制后恒等式可能假平，异常行必须显形。
+            issues.add("存在 " + invalidCount + " 笔金额异常的已付提现单（金额缺失/为负或手续费超过毛额），请人工核对");
+        }
         if (netDiff != 0L) {
             issues.add("出款净额不平：提现单 " + netFromRequests + " 分 vs 钱包流水 "
                     + netFromLedger + " 分，差 " + netDiff + " 分");
@@ -188,10 +202,16 @@ public class PayoutReconciliationService {
         return v == null ? 0L : v;
     }
 
+    private static boolean isInvalidPayout(Long amountCents, Long feeCents) {
+        return amountCents == null || amountCents < 0
+                || value(feeCents) < 0 || value(feeCents) > value(amountCents);
+    }
+
     /** 累加一笔提现单到「按通道」分组（[0]=毛额[1]=手续费[2]=净额）。 */
     private static void accumulate(Map<String, long[]> byChannel, String channel, long gross, long fee) {
         long net = Math.max(0L, gross - fee);
-        String key = channel == null ? "UNKNOWN" : channel;
+        String key = channel == null || channel.isBlank()
+                ? "UNKNOWN" : channel.trim().toUpperCase(java.util.Locale.ROOT);
         long[] acc = byChannel.computeIfAbsent(key, k -> new long[3]);
         acc[0] += gross;
         acc[1] += fee;

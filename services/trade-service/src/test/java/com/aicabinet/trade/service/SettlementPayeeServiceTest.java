@@ -340,6 +340,37 @@ class SettlementPayeeServiceTest {
         verify(accountMapper, never()).clearDefault(any());
     }
 
+    @Test
+    void list_invalidCategory_isBadRequest() {
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.list(1L, "BAD", null, null, null, null, null));
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verify(payeeMapper, never()).search(any(), any(), any());
+    }
+
+    @Test
+    void resolveForOffline_blankSupplierDoesNotCountAsSubject() {
+        SettlementPayee payee = payee(1L, "COMPANY", "OPERATOR", "ACTIVE");
+        payee.setDeviceId("CAB-1");
+        when(payeeMapper.findById(1L)).thenReturn(Optional.of(payee));
+        when(accountMapper.findById(42L)).thenReturn(Optional.of(account(42L, 1L, "ACTIVE")));
+        var snap = service.resolveForOffline(1L, 42L, "  ", null, "CAB-1");
+        assertEquals(1L, snap.payeeId());
+    }
+
+    @Test
+    void disableAccount_alreadyDisabledWithStaleDefault_clearsDefault() {
+        SettlementPayee payee = payee(1L, "COMPANY", "SUPPLIER", "ACTIVE");
+        payee.setSupplierId("SUP-A");
+        when(payeeMapper.findByIdForUpdate(1L)).thenReturn(Optional.of(payee));
+        SettlementPayeeAccount stale = account(42L, 1L, "DISABLED");
+        stale.setIsDefault(true);
+        when(accountMapper.findByIdForUpdate(42L)).thenReturn(Optional.of(stale));
+        service.disableAccount(1L, 1L, 42L);
+        assertFalse(stale.getIsDefault());
+        verify(accountMapper).updateById(stale);
+    }
+
     private static SettlementPayeeAccountUpsertRequest accountRequest(String accountNo) {
         return new SettlementPayeeAccountUpsertRequest(1L, "BANK", "COMPANY", "测试收款方",
                 accountNo, "招商银行", "广东省", "深圳市", "科技园支行", "123456789012", true);

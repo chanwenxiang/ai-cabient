@@ -20,6 +20,15 @@ public interface JiangyiSkuJiangyiLinkMapper extends BaseTradeMapper<JiangyiSkuJ
     @Update("UPDATE sku_jiangyi_link SET reject_cause = NULL WHERE id = #{id}")
     int clearRejectCause(@Param("id") Long id);
 
+    /** 同理清 next_action：状态前进后厂商不再返回下一步，旧指引残留会误导运营重复采集。 */
+    @Update("UPDATE sku_jiangyi_link SET next_action = NULL WHERE id = #{id}")
+    int clearNextAction(@Param("id") Long id);
+
+    /** 复活 RETIRED 行前清旧快照：状态/下一步/驳回/识别名都是上一轮挂接的，残留即假状态。 */
+    @Update("UPDATE sku_jiangyi_link SET jiangyi_state = NULL, next_action = NULL, "
+            + "reject_cause = NULL, jiangyi_text_name = NULL, state_checked_at = NULL WHERE id = #{id}")
+    int clearStateSnapshot(@Param("id") Long id);
+
     default Optional<JiangyiSkuJiangyiLink> byProduct(String jiangyiProductId) {
         return Optional.ofNullable(selectOne(Wrappers.<JiangyiSkuJiangyiLink>lambdaQuery()
                 .eq(JiangyiSkuJiangyiLink::getJiangyiProductId, jiangyiProductId)));
@@ -42,8 +51,12 @@ public interface JiangyiSkuJiangyiLinkMapper extends BaseTradeMapper<JiangyiSkuJ
         return selectList(Wrappers.<JiangyiSkuJiangyiLink>lambdaQuery()
                 .in(JiangyiSkuJiangyiLink::getJiangyiState, "REVIEWING", "CABINET_REVIEWING")
                 .ne(JiangyiSkuJiangyiLink::getSyncStatus, "RETIRED")
-                .orderByAsc(JiangyiSkuJiangyiLink::getStateCheckedAt)
-                .last("LIMIT " + Math.max(1, Math.min(limit, 100))));
+                .isNotNull(JiangyiSkuJiangyiLink::getBarCode)
+                .ne(JiangyiSkuJiangyiLink::getBarCode, "")
+                // 从未查过的行优先：PG 默认 ASC 把 NULL 排最后，会让新审核行长期饿死。
+                // LambdaQueryWrapper.orderBy 只收 SFunction；含 NULLS FIRST 的原生排序放进唯一一次 last()（多次 last 会互相覆盖）。
+                .last("ORDER BY state_checked_at ASC NULLS FIRST LIMIT "
+                        + Math.max(1, Math.min(limit, 100))));
     }
 
     default List<JiangyiSkuJiangyiLink> listBySku(String skuId) {

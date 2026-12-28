@@ -209,6 +209,8 @@ const warehouseStockFailed = ref(false);
 const draftDeviceId = ref('');
 const notes = ref('');
 const submitting = ref(false);
+/** 提交全程门闩（含改量裁决的等待期）：submitting 只在真正发请求时置位，裁决期双击会双提。 */
+let submitInFlight = false;
 // V401 幂等键：同一提交意图一次一键；传输类错误保留键重放，成功/业务失败清空。
 let clientRequestNo = '';
 // 2026-12-15 审查 P1-6：该键对应的明细指纹。超时保留键后若用户改了量再提，后端只校验设备
@@ -221,7 +223,13 @@ const selectedCount = computed(
   () => draftLines.value.filter((l) => l.selected && l.qty > 0).length
 );
 const canSubmit = computed(
-  () => canRequest.value && !!selectedDeviceId.value && selectedCount.value > 0
+  () =>
+    canRequest.value &&
+    !!selectedDeviceId.value &&
+    selectedCount.value > 0 &&
+    // 换柜后新草稿未加载完/加载失败时，旧柜草稿仍在屏上——不许拿旧明细提交到新柜
+    !draftLoading.value &&
+    draftDeviceId.value === selectedDeviceId.value
 );
 
 onLoad((opts) => {
@@ -229,7 +237,14 @@ onLoad((opts) => {
     uni.reLaunch({ url: '/pages/login/login' });
     return;
   }
-  const deviceId = typeof opts?.deviceId === 'string' ? decodeURIComponent(opts.deviceId) : '';
+  let deviceId = '';
+  if (typeof opts?.deviceId === 'string') {
+    try {
+      deviceId = decodeURIComponent(opts.deviceId);
+    } catch {
+      deviceId = opts.deviceId;
+    }
+  }
   void bootstrap(deviceId);
 });
 
@@ -239,6 +254,7 @@ onPullDownRefresh(() => {
 
 let draftWatchSuppressed = false;
 watch(selectedDeviceId, (id, prev) => {
+  if (id && prev && id !== prev) notes.value = '';
   if (draftWatchSuppressed) return;
   if (id && id !== prev) void loadDraft();
 });
@@ -270,6 +286,20 @@ async function bootstrap(preferDeviceId?: string) {
     // MA-552：列表失败保留旧 devices——清空会让 loadDraft 落到「该柜机暂无在架商品」假空态并丢草稿
   }
   const prefer = preferDeviceId || keepDeviceId || preferredId.value;
+  // 深链指定柜不在可见列表（解绑/切组织/无权限）：pickDefault 会静默回落缺货最多柜，
+  // 不明示就会对着错柜填草稿提交——先警告，草稿柜名以页面选择器为准
+  if (
+    preferDeviceId &&
+    devices.value.length &&
+    !devices.value.some(
+      (d) =>
+        String(d.deviceId || '')
+          .trim()
+          .toUpperCase() === preferDeviceId.trim().toUpperCase()
+    )
+  ) {
+    showError('指定柜机不在当前柜机列表，已切换到其他柜机，请确认后再提交');
+  }
   // R-17：赋值 deviceIndex 会触发 watch 里的 loadDraft，这里抑制 watch 后统一只加载一次。
   draftWatchSuppressed = true;
   deviceIndex.value = pickDefaultDeviceIndex(devices.value, prefer);
@@ -400,6 +430,16 @@ function onQtyBlur(line: DraftLine) {
 }
 
 async function submit() {
+  if (submitInFlight) return;
+  submitInFlight = true;
+  try {
+    await submitOnce();
+  } finally {
+    submitInFlight = false;
+  }
+}
+
+async function submitOnce() {
   const lines = selectedReplenishLines(draftLines.value);
   const gate = canStartSelfReplenish({
     canSubmit: canSubmit.value,
@@ -465,9 +505,12 @@ async function submit() {
     );
     outcome = 'success';
     showSuccess(`已生成补货任务 ${task.taskId}`);
-    notes.value = '';
-    // 修复 2026-10-14：清空勾选与数量，防止从任务页返回后一键重复下单（该接口直接生效）。
-    draftLines.value = draftLines.value.map((line) => ({ ...line, selected: false, qty: 0 }));
+    // 提交期间 picker 未禁用：已切柜时屏上是新柜草稿，旧柜成功不得清掉新柜勾选/备注
+    if (selectedDeviceId.value === deviceId) {
+      notes.value = '';
+      // 修复 2026-10-14：清空勾选与数量，防止从任务页返回后一键重复下单（该接口直接生效）。
+      draftLines.value = draftLines.value.map((line) => ({ ...line, selected: false, qty: 0 }));
+    }
     uni.navigateTo({ url: `/pages/replenishment/replenishment?taskId=${task.taskId}` });
   } catch (e) {
     // 接口层审计（2026-10-20）H2：超时=结果未知（服务端可能已生成出库+任务）；

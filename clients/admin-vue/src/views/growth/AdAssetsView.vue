@@ -80,10 +80,34 @@
         <el-input
           v-model="keyword"
           clearable
-          placeholder="标题 / 类型"
+          placeholder="标题 / 类型 / 状态"
           @keyup.enter="search"
           @clear="search"
         />
+      </el-form-item>
+      <el-form-item label="类型">
+        <el-select
+          v-model="assetTypeFilter"
+          clearable
+          placeholder="全部"
+          style="width: 110px"
+          @change="search"
+        >
+          <el-option label="图片" value="IMAGE" />
+          <el-option label="视频" value="VIDEO" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="状态">
+        <el-select
+          v-model="statusFilter"
+          clearable
+          placeholder="全部"
+          style="width: 110px"
+          @change="search"
+        >
+          <el-option label="在用" value="ACTIVE" />
+          <el-option label="停用" value="INACTIVE" />
+        </el-select>
       </el-form-item>
       <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
@@ -131,24 +155,40 @@
           >
             <template #default="{ row }">
               <el-image
-                v-if="row.assetType === 'IMAGE' && row.previewUrl"
+                v-if="row.assetType === 'IMAGE' && row.previewUrl && row.status === 'ACTIVE'"
                 :src="row.previewUrl"
                 fit="cover"
                 class="asset-thumb"
                 :preview-src-list="[row.previewUrl]"
                 preview-teleported
               />
-              <el-tag v-else-if="row.assetType === 'VIDEO'" size="small">视频</el-tag>
+              <video
+                v-else-if="row.assetType === 'VIDEO' && row.previewUrl && row.status === 'ACTIVE'"
+                :src="row.previewUrl"
+                controls
+                preload="metadata"
+                class="asset-thumb"
+              />
+              <span v-else-if="row.status !== 'ACTIVE'">停用不可预览</span>
               <span v-else>暂无</span>
             </template>
           </el-table-column>
           <el-table-column
             label="时长(秒)"
-            prop="durationSeconds"
             width="90"
             class-name="col-text"
             label-class-name="col-text"
-          />
+          >
+            <template #default="{ row }">
+              {{
+                row.durationSeconds > 0
+                  ? row.durationSeconds
+                  : row.assetType === 'VIDEO'
+                    ? '原始时长'
+                    : '未设置'
+              }}
+            </template>
+          </el-table-column>
           <el-table-column
             label="状态"
             width="90"
@@ -216,51 +256,29 @@ const uploading = ref(false);
 const saving = ref(false);
 const batchLoading = ref<'delete' | 'deactivate' | ''>('');
 const keyword = ref('');
+const assetTypeFilter = ref('');
+const statusFilter = ref('');
 
-/** 关键词为纯前端过滤（接口无该参数）：原 displayRows 过滤前移到取数处，total 仍取服务端总数 */
-function filterByKeyword(rows: MediaAssetDto[]): MediaAssetDto[] {
-  const kw = keyword.value.trim().toLowerCase();
-  if (!kw) return rows;
-  return rows.filter((row) => {
-    return (
-      String(row.title || '')
-        .toLowerCase()
-        .includes(kw) ||
-      String(row.assetType || '')
-        .toLowerCase()
-        .includes(kw) ||
-      typeLabel(row.assetType).toLowerCase().includes(kw)
-    );
-  });
-}
-
-/** 拉全量素材（后端无 q 参数）：按页循环到取满 total，带安全上限防死循环。 */
-async function fetchAllAssetPages(): Promise<MediaAssetDto[]> {
-  const size = 200;
-  const all: MediaAssetDto[] = [];
-  for (let page = 0; page < 50; page += 1) {
-    const q = new URLSearchParams({ page: String(page), size: String(size) });
+// 关键词/类型/状态由后端 SQL 过滤（此前拉全量封顶 50 页再过滤，超量静默截断）
+const crud = useCrudTable<MediaAssetDto>({
+  rowKey: (r) => r.assetId,
+  fetchPage: async (params) => {
+    const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
+    const kw = keyword.value.trim();
+    // 中文类型/状态标签翻成值走精确筛选，避免 q 匹配不到中文
+    const typeByLabel = kw === '图片' ? 'IMAGE' : kw === '视频' ? 'VIDEO' : '';
+    const statusByLabel =
+      kw === '在用' ? 'ACTIVE' : kw === displayLabel('enable_status', 'INACTIVE') ? 'INACTIVE' : '';
+    if (kw && !typeByLabel && !statusByLabel) q.set('q', kw);
+    const assetType = assetTypeFilter.value || typeByLabel;
+    const status = statusFilter.value || statusByLabel;
+    if (assetType) q.set('assetType', assetType);
+    if (status) q.set('status', status);
     const data = await api.request<{ items: MediaAssetDto[]; total: number }>(
       AdminEndpoints.adAssetsList(q),
       'GET'
     );
-    const items = data.items || [];
-    all.push(...items);
-    if (!items.length || all.length >= (Number(data.total) || 0)) break;
-  }
-  return all;
-}
-
-// 列表状态机统一交给 CrudTable：分页 / ID 本地排序（原 useIdColumnSort，默认升序）/ 多选 / 竞态 / 空态 全部内建
-const crud = useCrudTable<MediaAssetDto>({
-  rowKey: (r) => r.assetId,
-  fetchPage: async (params) => {
-    // 🔴 后端 /ad/assets 无 q 参数：原实现只过滤当前页 ⇒ 跨页素材搜不到、total 仍取服务端值。
-    // 改为拉全量 → 过滤 → 按页切片。
-    const all = await fetchAllAssetPages();
-    const filtered = filterByKeyword(all);
-    const start = params.page * params.size;
-    return { items: filtered.slice(start, start + params.size), total: filtered.length };
+    return { items: data.items || [], total: Number(data.total) || 0 };
   },
   sort: { prop: 'assetId', mode: 'local' }
 });
@@ -274,7 +292,7 @@ const csvOptions: CrudCsvOptions = {
       r.assetId,
       r.title,
       typeLabel(r.assetType),
-      r.durationSeconds ?? '',
+      r.durationSeconds > 0 ? r.durationSeconds : '',
       displayLabel('enable_status', r.status),
       formatDateTime(r.createdAt)
     ])
@@ -293,6 +311,8 @@ function search() {
 
 function reset() {
   keyword.value = '';
+  assetTypeFilter.value = '';
+  statusFilter.value = '';
   void crud.search();
 }
 
@@ -327,12 +347,17 @@ function onPickFile() {
   const file = fileInput.value?.files?.[0];
   if (!file) return;
   selectedFile.value = file;
+  // 按文件自动切类型/时长，避免选了视频却以 IMAGE+10s 提交被校验打回
+  const isVideo = /\.(mp4|webm)$/i.test(file.name) || file.type.startsWith('video/');
+  uploadForm.value.assetType = isVideo ? 'VIDEO' : 'IMAGE';
+  uploadForm.value.durationSeconds = isVideo ? 0 : 10;
   if (!uploadForm.value.title.trim()) {
     uploadForm.value.title = file.name.replace(/\.[^.]+$/, '');
   }
 }
 
 function doUpload() {
+  if (uploading.value) return;
   if (!uploadForm.value.title.trim()) {
     ElMessage.warning('请填写素材标题');
     return;

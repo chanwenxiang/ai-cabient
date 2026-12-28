@@ -35,7 +35,10 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
     stocktakeDialog.value = true;
     try {
       await deps.loadWarehousesSoft();
-      stocktakeForm.warehouseId = deps.activeWarehouses.value[0]?.warehouseId || '';
+      // 用户已快速选仓时不覆盖其选择
+      if (!stocktakeForm.warehouseId) {
+        stocktakeForm.warehouseId = deps.activeWarehouses.value[0]?.warehouseId || '';
+      }
     } catch {
       /* 保留空值由用户选择 */
     }
@@ -63,8 +66,11 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
 
   /** R4-A24：打开弹窗时的行底稿 —— persist 只回写与底稿不同的行，不覆盖他人并发保存值 */
   let stocktakeBaseline = new Map<number, string>();
-  const lineBaselineKey = (l: { countedQty?: number | null; notes?: string | null }) =>
-    `${l.countedQty ?? ''}|${l.notes ?? ''}`;
+  const lineBaselineKey = (l: {
+    countedQty?: number | null;
+    notes?: string | null;
+    diffReason?: string | null;
+  }) => `${l.countedQty ?? ''}|${l.notes ?? ''}|${l.diffReason ?? ''}`;
 
   async function openStocktakeDetail(row: WarehouseStocktakeRow) {
     try {
@@ -78,6 +84,7 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
             lineId: number;
             countedQty?: number | null;
             notes?: string | null;
+            diffReason?: string | null;
           }[]
         ).map((l) => [l.lineId, lineBaselineKey(l)])
       );
@@ -100,6 +107,7 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
           lineId: number;
           countedQty?: number | null;
           notes?: string | null;
+          diffReason?: string | null;
         }[]
       ).map((l) => [l.lineId, lineBaselineKey(l)])
     );
@@ -116,25 +124,33 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
   async function persistStocktakeLines(): Promise<boolean> {
     const id = stocktakeDetail.value.stocktakeId;
     const lines: WarehouseStocktakeRow[] = stocktakeDetail.value.lines || [];
-    // R4-A24：只回写「与打开弹窗时的底稿不同」的行
-    const pending = lines.filter(
-      (l) => l.countedQty != null && stocktakeBaseline.get(l.lineId) !== lineBaselineKey(l)
-    );
+    // R4-A24：只回写「与打开弹窗时的底稿不同」的行。清空实盘（null）与只改备注/原因
+    // 同样是变更——此前 countedQty!=null 把它们滤掉却提示已保存（假成功）。
+    const pending = lines.filter((l) => stocktakeBaseline.get(l.lineId) !== lineBaselineKey(l));
     if (!pending.length) return true;
-    try {
-      await Promise.all(
-        pending.map((l) =>
-          api.request(AdminEndpoints.warehouseStocktakeLine(id, l.lineId), 'PUT', {
-            countedQty: l.countedQty,
-            notes: l.notes
-          })
-        )
-      );
-      return true;
-    } catch (e) {
-      ElMessage.error(errorMessage(e, '实盘数量保存失败，请检查后再完成盘点'));
+    const results = await Promise.allSettled(
+      pending.map((l) =>
+        api.request(AdminEndpoints.warehouseStocktakeLine(id, l.lineId), 'PUT', {
+          countedQty: l.countedQty ?? null,
+          notes: l.notes ?? null,
+          diffReason: l.countedQty == null ? null : (l.diffReason ?? null)
+        })
+      )
+    );
+    let firstError: unknown = null;
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled') {
+        // 已落库行更新底稿，重试只重发失败行
+        stocktakeBaseline.set(pending[i].lineId, lineBaselineKey(pending[i]));
+      } else if (firstError == null) {
+        firstError = r.reason;
+      }
+    });
+    if (firstError != null) {
+      ElMessage.error(errorMessage(firstError, '实盘数量保存失败，请检查后再完成盘点'));
       return false;
     }
+    return true;
   }
 
   /** 完成类动作的前置闸：缺行实盘数量时给出中文提示（后端此处的 400 文案是英文）。 */
@@ -207,7 +223,7 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
       deps.saving.value = false;
     }
     // P1-29：完成 ≠ 过账。差异落库存必须换人，提示里说清楚下一步找谁做。
-    ElMessage.success('盘点已完成，待另一位运营「复盘调整」过账');
+    ElMessage.success('盘点已完成，可「复盘调整」过账（大额差异需先审批）');
     await reloadStocktakeDetailSafely();
   }
 
@@ -216,26 +232,20 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
     const diffLines = Number(stocktakeDetail.value.diffLineCount ?? 0);
     if (
       !(await confirmStocktakeWrite(
-        `确认复盘调整？将按实盘差异调整入库${
+        `确认复盘调整？将按实盘差异调整库存${
           diffLines > 0 ? `（当前 ${diffLines} 行差异）` : ''
-        }。P1-29：过账必须是第二人，录入人自己点会被拒。`,
+        }。大额差异会先转审批，批准后再点一次复盘调整过账。`,
         '复盘调整'
       ))
     )
       return;
     deps.saving.value = true;
     try {
-      const result = await api.request<{
-        pendingApproval?: boolean;
-        pendingApprovalDocNo?: string;
-        docNo?: string;
-      }>(AdminEndpoints.warehouseStocktakeAdjust(id), 'POST', { responsibleParty });
-      const docNo = result?.pendingApprovalDocNo || result?.docNo;
-      if (result?.pendingApproval) {
-        ElMessage.success(`已转审批，待审批通过后生效${docNo ? `（单号 ${docNo}）` : ''}`);
-        await reloadStocktakeDetailSafely();
-        return;
-      }
+      // 后端契约：大额差异未批准时 409 并说明已发起审批（错误提示即转审批告知），
+      // 成功返回 StocktakeDto；此前期待 pendingApproval 字段永远拿不到。
+      await api.request(AdminEndpoints.warehouseStocktakeAdjust(id), 'POST', {
+        responsibleParty
+      });
     } catch (e) {
       ElMessage.error(errorMessage(e, '调整失败'));
       return;

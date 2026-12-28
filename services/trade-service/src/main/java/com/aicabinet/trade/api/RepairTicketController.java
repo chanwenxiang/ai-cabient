@@ -104,8 +104,11 @@ public class RepairTicketController {
     public ApiResponse<Integer> batchAssign(
             HttpServletRequest request,
             @RequestBody Map<String, Object> body) {
+        if (body == null || !(body.get("ticketIds") instanceof List<?> rawList)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ticketIds 必须是数组");
+        }
         @SuppressWarnings("unchecked")
-        List<Object> rawIds = (List<Object>) body.getOrDefault("ticketIds", List.of());
+        List<Object> rawIds = (List<Object>) rawList;
         List<Long> ids;
         try {
             ids = rawIds.stream()

@@ -116,6 +116,13 @@ public class ApprovalController {
         Long operatorId = operatorId(request);
         List<Long> taskIds = body == null ? List.of() : body.getOrDefault("taskIds", List.of());
         List<Long> messageIds = body == null ? List.of() : body.getOrDefault("messageIds", List.of());
+        if ((taskIds != null && taskIds.size() > 200)
+                || (messageIds != null && messageIds.size() > 200)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "单次批量标已读上限 200 条");
+        }
+        taskIds = taskIds == null ? List.of() : taskIds;
+        messageIds = messageIds == null ? List.of() : messageIds;
         int tasksMarked = approvalWorkflowService.markTasksRead(operatorId, taskIds);
         int messagesMarked = notificationService.markOpsReadBatch(operatorId, messageIds);
         return ApiResponse.ok(Map.of("tasksMarked", tasksMarked, "messagesMarked", messagesMarked));
@@ -178,9 +185,20 @@ public class ApprovalController {
         List<Map<String, Object>> results = new ArrayList<>();
         for (Object raw : items) {
             if (raw instanceof Map<?, ?> item) {
-                String bizType = item.get("bizType") == null ? "" : String.valueOf(item.get("bizType"));
-                String bizId = item.get("bizId") == null ? "" : String.valueOf(item.get("bizId"));
-                deduped.putIfAbsent(bizType + "|" + bizId, item);
+                String bizType = item.get("bizType") == null ? ""
+                        : String.valueOf(item.get("bizType")).trim();
+                String bizId = item.get("bizId") == null ? ""
+                        : String.valueOf(item.get("bizId")).trim();
+                if (deduped.putIfAbsent(bizType + "|" + bizId, item) != null) {
+                    // 重复条目只审一次，但必须逐项回失败：静默丢弃会让 total/succeeded
+                    // 与提交数对不上，调用方误判「全部处理完」（同非对象条目口径）。
+                    Map<String, Object> duplicate = new LinkedHashMap<>();
+                    duplicate.put("bizType", bizType);
+                    duplicate.put("bizId", bizId);
+                    duplicate.put("ok", false);
+                    duplicate.put("message", "重复条目，已去重（同一单只审一次）");
+                    results.add(duplicate);
+                }
             } else {
                 // 第18轮：非对象条目此前被静默丢弃，total/succeeded 与提交数对不上，
                 // 调用方会误判「全部处理完」。逐项回失败，total 含这类条目。
@@ -194,8 +212,10 @@ public class ApprovalController {
         }
         int succeeded = 0;
         for (Map<?, ?> item : deduped.values()) {
-            String bizType = item.get("bizType") == null ? "" : String.valueOf(item.get("bizType"));
-            String bizId = item.get("bizId") == null ? "" : String.valueOf(item.get("bizId"));
+            String bizType = item.get("bizType") == null ? ""
+                    : String.valueOf(item.get("bizType")).trim();
+            String bizId = item.get("bizId") == null ? ""
+                    : String.valueOf(item.get("bizId")).trim();
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("bizType", bizType);
             result.put("bizId", bizId);

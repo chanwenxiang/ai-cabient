@@ -105,6 +105,25 @@ class MediaAssetUploadSecurityTest {
     }
 
     @Test
+    void upload_rejectsHeicBrandAsMp4AndMatroskaAsWebmAndExtMismatch() {
+        byte[] heic = new byte[16];
+        System.arraycopy("ftypheic".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, heic, 4, 8);
+        assertThrows(ResponseStatusException.class, () -> service.upload(1L,
+                new MockMultipartFile("file", "ad.mp4", "video/mp4", heic), "视频", 0, "VIDEO"));
+
+        byte[] mkv = new byte[64];
+        mkv[0] = 0x1A; mkv[1] = 0x45; mkv[2] = (byte) 0xDF; mkv[3] = (byte) 0xA3;
+        System.arraycopy("matroska".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, mkv, 16, 8);
+        assertThrows(ResponseStatusException.class, () -> service.upload(1L,
+                new MockMultipartFile("file", "ad.webm", "video/webm", mkv), "视频", 0, "VIDEO"));
+
+        // PNG 声明改名 .mp4：扩展名与 MIME 不配对直接拒
+        assertThrows(ResponseStatusException.class, () -> service.upload(1L,
+                new MockMultipartFile("file", "ad.mp4", "image/png", new byte[16]), "图", 5, "IMAGE"));
+        verify(minioVideoService, never()).putObject(anyString(), any(byte[].class), anyString());
+    }
+
+    @Test
     void streamPreview_rejectsInactive() {
         MediaAsset asset = new MediaAsset();
         asset.setAssetId(9L);

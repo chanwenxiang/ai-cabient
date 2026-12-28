@@ -1125,7 +1125,8 @@ export const AdminEndpoints = {
   consistencyRun: `${ops}/consistency/run`,
   consistencyFix: (failureId: string | number) =>
     `${ops}/consistency/${encodeURIComponent(String(failureId))}/fix`,
-  analyticsFootfall: (days: number) => `${ops}/analytics/footfall?days=${days}`,
+  analyticsFootfall: (days: number, deviceLimit = 50, skuLimit = 20) =>
+    `${ops}/analytics/footfall?days=${days}&deviceLimit=${deviceLimit}&skuLimit=${skuLimit}`,
   /**
    * 地址 → 坐标。
    * 🔴 `city` / `district` 必须带上：不给定时高德全国模糊匹配，实测会把

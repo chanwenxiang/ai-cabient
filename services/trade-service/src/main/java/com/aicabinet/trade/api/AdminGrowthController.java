@@ -134,8 +134,9 @@ public class AdminGrowthController {
             HttpServletRequest request,
             @PathVariable Long itemId,
             @RequestBody Map<String, String> body) {
+        // status 缺失不得默认 INACTIVE 静默下架：传 null 由服务层 400 明示
         return ApiResponse.ok(pointsRedeemService.adminSetStatus(
-                operatorId(request), itemId, body.getOrDefault("status", "INACTIVE")));
+                operatorId(request), itemId, body == null ? null : body.get("status")));
     }
 
     // ---------- 选品诊断 ----------
@@ -162,13 +163,15 @@ public class AdminGrowthController {
     public ApiResponse<SkuDelistReviewDto> decideSku(
             HttpServletRequest request,
             @PathVariable String skuId,
-            @RequestBody Map<String, String> body) {
+            @RequestBody(required = false) Map<String, String> body) {
         Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        // body 可空（无请求体）：此前直接 body.get 抛 NPE 变 500，应走服务层动作校验回 400
+        Map<String, String> safeBody = body == null ? Map.of() : body;
         return ApiResponse.ok(skuReviewService.decide(
                 skuId,
-                body.get("action"),
-                body.get("reason"),
-                body.get("replaceSkuId"),
+                safeBody.get("action"),
+                safeBody.get("reason"),
+                safeBody.get("replaceSkuId"),
                 operatorId));
     }
 
@@ -184,7 +187,10 @@ public class AdminGrowthController {
     @RequiresPermissions(value = {"ops:user-analysis:view", "ops:coupon:create"}, logical = RequiresPermissions.Logical.AND)
     @PostMapping("/user-recall")
     public ApiResponse<UserRecallResult> userRecall(HttpServletRequest request,
-                                                     @RequestBody Map<String, Object> body) {
+                                                     @RequestBody(required = false) Map<String, Object> body) {
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
         Long couponDefId;
         Integer days;
         List<Long> userIds;
@@ -195,6 +201,10 @@ public class AdminGrowthController {
             days = body.get("days") == null
                     ? null
                     : Integer.valueOf(String.valueOf(body.get("days")));
+            // userIds 传了却不是数组时绝不能回落成「全部沉睡用户」全量发券
+            if (body.get("userIds") != null && !(body.get("userIds") instanceof List<?>)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "userIds 必须是数组");
+            }
             userIds = body.get("userIds") instanceof List<?> list
                     ? list.stream().map(String::valueOf).map(Long::valueOf).toList()
                     : null;
@@ -261,8 +271,12 @@ public class AdminGrowthController {
     @GetMapping("/notifications")
     public ApiResponse<PageResult<NotificationDto>> notifications(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(notificationService.adminPage(page, size));
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String audience,
+            @RequestParam(required = false) String channel,
+            @RequestParam(required = false) String status) {
+        return ApiResponse.ok(notificationService.adminPage(page, size, q, audience, channel, status));
     }
 
     @RequiresPermissions("ops:notify:send")
@@ -331,8 +345,9 @@ public class AdminGrowthController {
             HttpServletRequest request,
             @PathVariable Long id,
             @RequestBody Map<String, String> body) {
+        // status 缺失不得默认 INACTIVE 静默停用等级：传 null 由服务层 400 明示
         return ApiResponse.ok(memberLevelAdminService.setStatus(
-                operatorId(request), id, body.getOrDefault("status", "INACTIVE")));
+                operatorId(request), id, body == null ? null : body.get("status")));
     }
 
     // ---------- V621 路C：积分负债 / 增长台账 / 漏斗 / 召回对照 ----------

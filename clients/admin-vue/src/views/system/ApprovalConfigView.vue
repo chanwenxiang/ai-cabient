@@ -203,13 +203,18 @@
     <div class="flow-meta">
       <el-form inline label-width="auto" class="flow-meta__form">
         <el-form-item label="名称">
-          <el-input v-model="editForm.defName" style="width: 200px" />
+          <el-input v-model="editForm.defName" maxlength="64" style="width: 200px" />
         </el-form-item>
         <el-form-item :label="displayLabel('enable_status', 'ACTIVE')">
           <el-switch v-model="editForm.enabled" />
         </el-form-item>
         <el-form-item label="备注">
-          <el-input v-model="editForm.remark" style="width: 260px" placeholder="可选" />
+          <el-input
+            v-model="editForm.remark"
+            maxlength="256"
+            style="width: 260px"
+            placeholder="可选"
+          />
         </el-form-item>
       </el-form>
     </div>
@@ -366,6 +371,7 @@ interface ApprovalNode {
   assigneeNames?: string[] | null;
   _key?: string;
   _hitText?: string;
+  _hitSeq?: number;
 }
 
 interface ApprovalDef {
@@ -447,7 +453,7 @@ function rowActions(row: ApprovalDef): CrudRowAction[] {
   // 批次1单入口：此前「编辑」与「编辑流程图」双入口各存一半字段，流程图保存不带
   // noSelfApproval 易被误读为重置。现只保留一个编辑入口，流程图从编辑弹窗内进入。
   const actions: CrudRowAction[] = [{ key: 'edit', label: '编辑', icon: EditPen, type: 'primary' }];
-  if (!MANUAL_START_FORBIDDEN_BIZ_TYPES.has(row.bizType) && !row.noSelfApproval) {
+  if (row.enabled && !MANUAL_START_FORBIDDEN_BIZ_TYPES.has(row.bizType) && !row.noSelfApproval) {
     actions.push({ key: 'start', label: '发起实例', icon: Share, type: 'primary' });
   }
   actions.push({ key: 'delete', label: '删除', icon: Delete, type: 'danger', overflow: true });
@@ -560,7 +566,11 @@ function onAssigneeTypeChange(n: ApprovalNode) {
 /** 指派命中预览：改完即查人数/姓名；命中 0 人保存会被后端拦截，先在这里显形。 */
 async function previewHit(n: ApprovalNode) {
   const value = String(n.assigneeValue || '').trim();
+  const seq = (n._hitSeq || 0) + 1;
+  n._hitSeq = seq;
   if (!value) {
+    n.assigneeHitCount = 0;
+    n.assigneeNames = [];
     n._hitText = '未指定处理人，命中 0 人';
     return;
   }
@@ -570,14 +580,18 @@ async function previewHit(n: ApprovalNode) {
       'POST',
       { assigneeType: n.assigneeType, assigneeValue: value }
     );
+    if (seq !== n._hitSeq) return;
     n.assigneeHitCount = r.hitCount;
     n.assigneeNames = r.assigneeNames || [];
     n._hitText =
       r.hitCount > 0
-        ? `${assigneeBrief(n)}`
-        : `命中 0 人：${value} 无有效审批人，保存将被拦截，请改指派或先配置部门/角色/权限`;
+        ? assigneeBrief(n)
+        : '命中 0 人：' + value + ' 无有效审批人，保存将被拦截，请改指派或先配置部门/角色/权限';
   } catch {
-    n._hitText = '';
+    if (seq !== n._hitSeq) return;
+    n.assigneeHitCount = null;
+    n.assigneeNames = null;
+    n._hitText = '命中预览失败，保存时后端将复核命中人数';
   }
 }
 

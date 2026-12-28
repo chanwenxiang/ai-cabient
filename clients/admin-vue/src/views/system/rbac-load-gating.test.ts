@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import roleSource from './RoleManageView.vue?raw';
 import deptSource from './DepartmentManageView.vue?raw';
 import operatorSource from './OperatorManageView.vue?raw';
+import menuSource from './MenuManageView.vue?raw';
 
 /**
  * 角色/部门加载门控（2026-12-27）：分配类弹窗此前只有 loading 布尔，
@@ -75,5 +76,13 @@ describe('rbac load gating', () => {
     // 范围弹窗竞态守卫：旧账号响应不得盖新账号
     expect(operatorSource).toContain("loadSeq.isCurrent(seq, 'openMerchants')");
     expect(operatorSource).toContain("loadSeq.isCurrent(seq, 'openDevices')");
+  });
+
+  it('system manage subset A wiring guards', () => {
+    expect(roleSource).toContain('rbacPermissionsIncludeInactive');
+    expect(menuSource).toContain('ops:rbac:assign');
+    expect(operatorSource).toContain('phoneSmsCode');
+    expect(operatorSource).toContain("auth.hasPerm('ops:admin')");
+    expect(deptSource).toContain('rbacOperatorsPage(p, 100)');
   });
 });

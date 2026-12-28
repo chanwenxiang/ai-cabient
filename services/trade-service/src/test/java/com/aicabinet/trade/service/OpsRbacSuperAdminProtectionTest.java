@@ -257,4 +257,12 @@ class OpsRbacSuperAdminProtectionTest {
         verify(userRoleRepository).deleteByIdUserId(TARGET_NORMAL);
         verify(userRoleRepository, never()).insert(any());
     }
+
+    @Test
+    void actorHoldsCode_exactWildcardAndAdmin() {
+        assertTrue(OpsRbacService.actorHoldsCode(java.util.Set.of("ops:rbac:role"), "ops:rbac:role"));
+        assertTrue(OpsRbacService.actorHoldsCode(java.util.Set.of("ops:rbac:*"), "ops:rbac:assign"));
+        assertTrue(OpsRbacService.actorHoldsCode(java.util.Set.of("ops:admin"), "ops:device:list"));
+        org.junit.jupiter.api.Assertions.assertFalse(OpsRbacService.actorHoldsCode(java.util.Set.of("ops:rbac:role:perm"), "ops:rbac:assign"));
+    }
 }

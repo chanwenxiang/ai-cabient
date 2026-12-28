@@ -68,15 +68,39 @@ public class JiangyiOnboardingService {
 
     /** 登记设备（幂等：按 deviceSn 判存；deviceId 冲突视为配置错误直接报错）。 */
     public JiangyiDevice register(String deviceId, String deviceSn, String modelName) {
-        Objects.requireNonNull(deviceId, "deviceId");
-        Objects.requireNonNull(deviceSn, "deviceSn");
+        if (deviceId == null || deviceId.isBlank()) {
+            throw new IllegalArgumentException("deviceId 不能为空");
+        }
+        if (deviceSn == null || deviceSn.isBlank()) {
+            throw new IllegalArgumentException("设备 SN 不能为空");
+        }
+        deviceId = deviceId.trim();
+        deviceSn = deviceSn.trim();
         JiangyiDevice existing = jiangyiDeviceMapper.findByDeviceSn(deviceSn);
         if (existing != null) {
             if (!existing.getDeviceId().equals(deviceId)) {
                 throw new IllegalStateException("设备 SN 已登记为其他柜机 deviceSn=" + deviceSn
                         + " existingDeviceId=" + existing.getDeviceId());
             }
+            if ("RETIRED".equals(existing.getStatus())) {
+                // 已退役行不能当「登记成功」返回：前端会提示继续绑定，绑定又必失败
+                throw new IllegalStateException(
+                        "该设备已退役，不能重新登记接入；如需复用请联系平台管理员处理退役档案：deviceId="
+                                + deviceId);
+            }
+            if (modelName != null && !modelName.isBlank()
+                    && !modelName.trim().equals(existing.getModelName())) {
+                existing.setModelName(modelName.trim());
+                existing.setUpdatedAt(Instant.now());
+                jiangyiDeviceMapper.updateById(existing);
+                jiangyiDeviceDirectory.evict(deviceId);
+            }
             return existing;
+        }
+        JiangyiDevice byId = jiangyiDeviceMapper.selectById(deviceId);
+        if (byId != null) {
+            throw new IllegalStateException("该柜机已登记其他 SN（" + byId.getDeviceSn()
+                    + "），请先核对铭牌或在未绑定态修改 SN：deviceId=" + deviceId);
         }
         Instant now = Instant.now();
         JiangyiDevice device = new JiangyiDevice();
@@ -112,14 +136,15 @@ public class JiangyiOnboardingService {
         // status=503「socketUrl不能为空」），而 UI 一直宣传「默认自动生成」但后端从未
         // 实现（原样透传 null）——此处补齐：为空时按 V16 §4.2.2 惯例从 domain 推导
         // https://host → wss://host/websocket
+        String d = normalizeDomain(domain);
         String effectiveSocketUrl = socketUrl == null || socketUrl.isBlank()
-                ? deriveSocketUrl(domain)
-                : socketUrl.trim();
+                ? deriveSocketUrl(d)
+                : requireSocketUrl(socketUrl);
         log.info("jiangyi setDomain socketUrl resolved domain={} provided={} effective={}",
-                domain, socketUrl == null ? "null" : "blank→derived", effectiveSocketUrl);
+                d, socketUrl == null ? "null" : "blank→derived", effectiveSocketUrl);
         // ① setDomain（将邑侧把设备指向我方）；返回 identifier 存疑（文档笔误），有则采纳
         String identifier = jiangyiMerchantClient
-                .setDomain(tenantId, secret, domain.trim(), effectiveSocketUrl)
+                .setDomain(tenantId, secret, d, effectiveSocketUrl)
                 // ② 兜底：getIdentifier（SN → 将邑签发编码，如 CQYB11253）
                 .or(() -> jiangyiMerchantClient.getIdentifier(deviceSn))
                 .orElseThrow(() -> new IllegalStateException(
@@ -167,18 +192,10 @@ public class JiangyiOnboardingService {
         if (tenantId <= 0 || secret == null || secret.isBlank()) {
             throw new IllegalStateException("将邑租户凭据未配置（JIANGYI_TENANT_ID/JIANGYI_SECRET）");
         }
-        String d = domain == null ? "" : domain.trim();
-        while (d.endsWith("/")) {
-            d = d.substring(0, d.length() - 1);
-        }
-        // 我方 nginx 只把 /jiangyi/* 路由到网关：domain 必须带尾段，否则设备过来全 404
-        // （DEPLOYMENT_CHECKLIST §3 口径；厂商自己的 domain 尾段是 /device，同理）。
-        if (!d.endsWith("/jiangyi/api")) {
-            throw new IllegalArgumentException("domain 必须含 /jiangyi/api 尾段，如 https://host/jiangyi/api");
-        }
+        String d = normalizeDomain(domain);
         String effectiveSocketUrl = socketUrl == null || socketUrl.isBlank()
                 ? deriveSocketUrl(d)
-                : socketUrl.trim();
+                : requireSocketUrl(socketUrl);
         log.info("jiangyi tenant setDomain domain={} providedSocketUrl={} effectiveSocketUrl={}",
                 d, socketUrl == null ? "null" : "blank→derived", effectiveSocketUrl);
         // data 形态不定（实测 200 时 data:null）——identifier 语义属单设备绑定，这里不采纳
@@ -207,6 +224,29 @@ public class JiangyiOnboardingService {
      * device-log.txt 10-08 15:02:00 明文），若 path 带进 wss 前缀会拼出
      * {@code wss://host/device/websocket/device/} 非法路径。现网我方 domain 无 path，此修幂等。
      */
+    /**
+     * domain 统一校验（租户级与单设备 bind 共用同一厂商接口，口径必须一致）：
+     * 我方 nginx 只把 /jiangyi/* 路由到网关，domain 必须带尾段，否则设备过来全 404。
+     */
+    private static String normalizeDomain(String domain) {
+        String d = domain == null ? "" : domain.trim();
+        while (d.endsWith("/")) {
+            d = d.substring(0, d.length() - 1);
+        }
+        if (!d.endsWith("/jiangyi/api")) {
+            throw new IllegalArgumentException("domain 必须含 /jiangyi/api 尾段，如 https://host/jiangyi/api");
+        }
+        return d;
+    }
+
+    private static String requireSocketUrl(String socketUrl) {
+        String url = socketUrl.trim();
+        if (!url.startsWith("wss://") && !url.startsWith("ws://")) {
+            throw new IllegalArgumentException("socketUrl 必须以 wss:// 或 ws:// 开头");
+        }
+        return url;
+    }
+
     private static String deriveSocketUrl(String domain) {
         String d = domain.trim();
         URI uri = URI.create(d.contains("://") ? d : "https://" + d);
@@ -226,10 +266,21 @@ public class JiangyiOnboardingService {
         if (device == null) {
             throw new IllegalStateException("将邑设备不存在：deviceId=" + deviceId);
         }
+        boolean alreadyRetired = "RETIRED".equals(device.getStatus());
+        Instant now = Instant.now();
         device.setStatus("RETIRED");
-        device.setUpdatedAt(Instant.now());
+        device.setUpdatedAt(now);
         jiangyiDeviceMapper.updateById(device);
+        // 纵深防御：退役同时关 token 签发并 bump 版本，已发 token 即刻失效，
+        // 不只靠 gateway 的 status=BOUND 校验（存量已退役但仍激活的行也一并收口）
+        device.setAuthEnabled(false);
+        jiangyiDeviceMapper.setAuthEnabled(deviceId, false, now);
+        jiangyiDeviceMapper.bumpTokenVersion(deviceId, now);
         jiangyiDeviceDirectory.evict(deviceId);
+        if (alreadyRetired) {
+            log.info("jiangyi device retire idempotent deviceId={}", deviceId);
+            return jiangyiDeviceMapper.selectById(deviceId);
+        }
         // MA-117：退役=拒绝一切后续路由与上报（gateway 校验 status），不可逆；operatorId 为 null
         // 表示内部通道（JiangyiInternalController）触发，如实记为 system 归因。
         auditService.appendLog(operatorId, "JIANGYI_DEVICE_RETIRE", "JIANGYI_DEVICE", deviceId,
@@ -283,8 +334,21 @@ public class JiangyiOnboardingService {
         return register(deviceId, deviceSn, modelName);
     }
 
-    /** 后台绑定：deviceId → 已登记 SN → setDomain（将邑租户凭据 env-only）。 */
-    public JiangyiDevice bindForDevice(String deviceId, String domain, String socketUrl) {
+    /**
+     * 后台绑定：deviceId → 已登记 SN → setDomain（将邑租户凭据 env-only）。
+     *
+     * <p>🔴 与 {@link #setTenantDomain} 同一厂商接口、同一租户级作用域：一次调用切走
+     * 全平台柜机的上报/WS 目标。MA-315 只给租户级入口加了全局账号闸，单设备 bind
+     * 若只靠 ops:device:edit + 单设备数据范围，域受限运营借自己一台柜即可绕过——
+     * 故此处同口径要求平台全局账号。</p>
+     */
+    public JiangyiDevice bindForDevice(Long operatorId, String deviceId, String domain,
+                                       String socketUrl) {
+        if (operatorId == null || !merchantScopeService.isGlobalScope(operatorId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "接入绑定调用的是租户级 setDomain，会切走全部将邑柜的上报与 WS 目标，"
+                            + "仅平台全局账号可操作；域受限运营请联系平台管理员完成首次接入");
+        }
         JiangyiDevice device = findByDeviceId(deviceId);
         if (device == null) {
             throw new IllegalStateException("设备未登记，请先登记将邑 SN：deviceId=" + deviceId);

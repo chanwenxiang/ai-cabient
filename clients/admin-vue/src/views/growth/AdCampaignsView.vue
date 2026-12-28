@@ -97,7 +97,7 @@
               </el-tag>
               {{
                 row.deviceScope === 'SPECIFIC'
-                  ? `${row.deviceIds.length} 台定向`
+                  ? `${(row.deviceIds || []).length} 台定向`
                   : row.channel === 'MINI_PROGRAM'
                     ? '全部场景'
                     : '全部设备'
@@ -111,7 +111,7 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ row.assetIds.length }} 个</template>
+            <template #default="{ row }">{{ (row.assetIds || []).length }} 个</template>
           </el-table-column>
           <el-table-column
             label="曝光"
@@ -309,11 +309,13 @@ const crud = useCrudTable<AdCampaignDto>({
     // 状态是中文标签时（如「投放中」）翻成值再作为 status 参数，保持原有「按标签搜」的可用性。
     const kw = keyword.value.trim();
     if (kw) {
-      qs.set('q', kw);
       const byLabel = dictOptions('ad_campaign_status').find(
         (o) => o.label === kw || o.label.includes(kw)
       );
+      // 状态标签只传 status：此前 q=投放中 与 status=RUNNING 同时传、后端 AND，
+      // 名称不含「投放中」就一条都搜不到
       if (byLabel) qs.set('status', byLabel.value);
+      else qs.set('q', kw);
     }
     const data = await api.request<{ items: AdCampaignDto[]; total: number }>(
       AdminEndpoints.adCampaignsList(qs),
@@ -328,14 +330,19 @@ const crud = useCrudTable<AdCampaignDto>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '投放计划',
   exportPerm: 'ops:ad:export',
-  headers: ['ID', '名称', '状态', '范围', '素材数', '曝光', '完播', '时间窗'],
+  headers: ['ID', '名称', '状态', '投放端', '范围', '素材数', '曝光', '完播', '时间窗'],
   toRows: (rows) =>
     rows.map((r: AdCampaignDto) => [
       r.campaignId,
       r.name,
       statusLabel(r.status),
-      r.deviceScope === 'SPECIFIC' ? `${r.deviceIds.length} 台定向` : '全部设备',
-      r.assetIds.length,
+      r.channel === 'MINI_PROGRAM' ? '小程序' : '柜机屏',
+      r.deviceScope === 'SPECIFIC'
+        ? `${(r.deviceIds || []).length} 台定向`
+        : r.channel === 'MINI_PROGRAM'
+          ? '全部场景'
+          : '全部设备',
+      (r.assetIds || []).length,
       r.impressionCount ?? '',
       r.completeCount ?? '',
       formatRange(r)
@@ -423,14 +430,22 @@ function onAction({ key, row }: { key: string; row: AdCampaignDto }) {
 
 async function loadAssets() {
   try {
-    const q = new URLSearchParams({ page: '0', size: '500' });
-    const data = await api.request<{ items: MediaAssetDto[] }>(
-      AdminEndpoints.adAssetsList(q),
-      'GET'
-    );
-    assets.value = data.items || [];
-  } catch {
+    // 只列在用素材且分页拉全：此前 size=500 静默截断、停用素材也能选进计划
+    const all: MediaAssetDto[] = [];
+    for (let page = 0; page < 100; page += 1) {
+      const q = new URLSearchParams({ page: String(page), size: '500', status: 'ACTIVE' });
+      const data = await api.request<{ items: MediaAssetDto[]; total: number }>(
+        AdminEndpoints.adAssetsList(q),
+        'GET'
+      );
+      const items = data.items || [];
+      all.push(...items);
+      if (!items.length || all.length >= (Number(data.total) || 0)) break;
+    }
+    assets.value = all;
+  } catch (e) {
     assets.value = [];
+    ElMessage.warning(e instanceof Error ? `素材选项加载失败：${e.message}` : '素材选项加载失败');
   }
 }
 
@@ -441,8 +456,9 @@ async function loadDevices() {
         AdminEndpoints.devicesRef,
         'GET'
       )) || [];
-  } catch {
+  } catch (e) {
     deviceOptions.value = [];
+    ElMessage.warning(e instanceof Error ? `设备选项加载失败：${e.message}` : '设备选项加载失败');
   }
 }
 
@@ -467,14 +483,15 @@ function openEdit(row: AdCampaignDto) {
     deviceScope: row.deviceScope,
     channel: row.channel || 'CABINET_SCREEN',
     linkUrl: row.linkUrl || '',
-    deviceIds: [...row.deviceIds],
-    assetIds: [...row.assetIds],
+    deviceIds: [...(row.deviceIds || [])],
+    assetIds: [...(row.assetIds || [])],
     window: row.startAt && row.endAt ? [new Date(row.startAt), new Date(row.endAt)] : null
   };
   dialogVisible.value = true;
 }
 
 async function save() {
+  if (saving.value) return;
   if (!form.value.name.trim()) {
     ElMessage.warning('请填写名称');
     return;
@@ -487,13 +504,21 @@ async function save() {
     ElMessage.warning('定向投放请选择设备');
     return;
   }
+  if (
+    form.value.channel === 'MINI_PROGRAM' &&
+    form.value.linkUrl.trim() &&
+    !form.value.linkUrl.trim().startsWith('/pages/')
+  ) {
+    ElMessage.warning('跳转链接仅支持小程序内页面路径（/pages/...）');
+    return;
+  }
   saving.value = true;
   try {
     const body = {
       name: form.value.name.trim(),
       deviceScope: form.value.deviceScope,
       channel: form.value.channel,
-      linkUrl: form.value.channel === 'MINI_PROGRAM' ? (form.value.linkUrl.trim() ?? null) : null,
+      linkUrl: form.value.channel === 'MINI_PROGRAM' ? form.value.linkUrl.trim() || null : null,
       startAt: form.value.window?.[0]?.toISOString() ?? null,
       endAt: form.value.window?.[1]?.toISOString() ?? null,
       assetIds: form.value.assetIds,
@@ -553,7 +578,9 @@ async function batchStop() {
   );
   batchLoading.value = '';
   const ok = results.filter((r) => r.status === 'fulfilled').length;
-  ElMessage.success(`批量停止完成：成功 ${ok}，失败 ${targets.length - ok}`);
+  if (ok < targets.length)
+    ElMessage.warning(`批量停止完成：成功 ${ok}，失败 ${targets.length - ok}`);
+  else ElMessage.success(`批量停止完成：成功 ${ok}，失败 0`);
   await crud.load();
 }
 

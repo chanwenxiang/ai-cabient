@@ -77,9 +77,7 @@
             />
           </view>
         </view>
-        <text v-if="!mockMode" class="sheet-live-hint"
-          >取完请直接关门，以关门识别结果为准结算；此处数量仅供参考</text
-        >
+        <text v-if="!mockMode" class="sheet-live-hint">取完请直接关门，按识别结果扣款</text>
       </view>
       <!-- R4-C3：mock 空车零元结案出口（sheet-foot 只在有商品时渲染，空车此前无任何出口） -->
       <view v-if="mockMode && !items.length" class="sheet-actions">
@@ -142,14 +140,27 @@ const emptyHint = computed(() =>
 function lineUnit(line: LiveCartSheetLine) {
   return (line.unit || '').trim() || '件';
 }
-const totalQty = computed(() => props.items.reduce((sum, line) => sum + line.quantity, 0));
+const totalQty = computed(() =>
+  props.items.reduce(
+    (sum, line) =>
+      sum + (Number.isSafeInteger(line.quantity) && line.quantity > 0 ? line.quantity : 0),
+    0
+  )
+);
 /** 合计单位：全是同单位商品用该单位（罐），混单位退回「件商品」 */
 const totalUnit = computed(() => {
   const units = new Set(props.items.map((line) => lineUnit(line)));
   return units.size === 1 ? ([...units][0] ?? '件') : '件商品';
 });
 const totalAmountCents = computed(() =>
-  props.items.reduce((sum, line) => sum + line.lineAmountCents, 0)
+  props.items.reduce(
+    (sum, line) =>
+      sum +
+      (Number.isSafeInteger(line.lineAmountCents) && line.lineAmountCents >= 0
+        ? line.lineAmountCents
+        : 0),
+    0
+  )
 );
 </script>
 

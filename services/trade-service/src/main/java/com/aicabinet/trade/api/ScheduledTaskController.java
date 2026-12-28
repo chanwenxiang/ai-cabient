@@ -89,7 +89,10 @@ public class ScheduledTaskController {
     @PutMapping("/{taskKey}/enabled")
     public ApiResponse<ScheduledTaskDto> setEnabled(HttpServletRequest request,
                                                     @PathVariable String taskKey,
-                                                    @RequestBody ToggleScheduledTaskRequest body) {
+                                                    @Valid @RequestBody ToggleScheduledTaskRequest body) {
+        if (body == null || body.enabled() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "enabled 不能为空");
+        }
         return ApiResponse.ok(taskService.setEnabled(operatorId(request), taskKey, body.enabled()));
     }
 
@@ -97,7 +100,10 @@ public class ScheduledTaskController {
     @PutMapping("/{taskKey}/remark")
     public ApiResponse<ScheduledTaskDto> updateRemark(HttpServletRequest request,
                                                       @PathVariable String taskKey,
-                                                      @RequestBody UpdateScheduledTaskRemarkRequest body) {
+                                                      @Valid @RequestBody UpdateScheduledTaskRemarkRequest body) {
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
         return ApiResponse.ok(taskService.setRemark(operatorId(request), taskKey, body.remark()));
     }
 
@@ -107,6 +113,10 @@ public class ScheduledTaskController {
                                                       @PathVariable String taskKey) {
         ScheduledTaskRegistry.TaskDescriptor descriptor = registry.get(taskKey)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "任务不存在: " + taskKey));
+        // 手动触发是敏感操作：执行前独立事务留痕，任务失败/跳过/抛异常也留得下
+        // 「谁在何时点过立即执行」；审计写失败则不执行（fail-closed）。
+        auditService.appendLogIndependent(operatorId(request), "SCHEDULED_TASK_RUN",
+                "SCHEDULED_TASK", taskKey, descriptor.name());
         if (!taskService.isEnabled(taskKey)) {
             return ApiResponse.ok(new ScheduledTaskRunResultDto(
                     taskKey, STATUS_SKIPPED, "任务已停用，请先在列表中启用"));
@@ -119,8 +129,6 @@ public class ScheduledTaskController {
             Instant beforeRun = taskService.get(taskKey).lastRunAt();
             // XXL 托管任务：运营「立即执行」仍走本进程，经 runAllowingBuiltin 绕过内置让位
             taskService.runAllowingBuiltin(descriptor.action());
-            auditService.appendLog(operatorId(request), "SCHEDULED_TASK_RUN",
-                    "SCHEDULED_TASK", taskKey, descriptor.name());
             ScheduledTaskDto after = taskService.get(taskKey);
             if (after.lastRunAt() == null
                     || (beforeRun != null && !after.lastRunAt().isAfter(beforeRun))) {
@@ -133,9 +141,15 @@ public class ScheduledTaskController {
                     ? "已执行"
                     : after.lastMessage();
             String duration = after.lastDurationMs() == null ? "—" : after.lastDurationMs() + " ms";
+            // 任务体自吞异常只写 finish(FAILED) 时不得报 TRIGGERED 假成功：
+            // 结果码透传 lastResult，前端据此弹错误而非成功。
+            String result = ScheduledTaskService.RESULT_FAILED.equalsIgnoreCase(after.lastResult())
+                    ? ScheduledTaskService.RESULT_FAILED
+                    : STATUS_SKIPPED.equalsIgnoreCase(after.lastResult())
+                            ? STATUS_SKIPPED : "TRIGGERED";
             return ApiResponse.ok(new ScheduledTaskRunResultDto(
                     taskKey,
-                    "TRIGGERED",
+                    result,
                     detail + "（耗时 " + duration + "）",
                     after.lastMessage(),
                     after.lastDurationMs()));

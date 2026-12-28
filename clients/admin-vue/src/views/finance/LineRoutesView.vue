@@ -33,7 +33,7 @@
                   c
                 }}</el-tag>
               </span>
-              <el-button type="primary" @click="openChiefEditor">编辑总负责人</el-button>
+              <el-button @click="openChiefEditor">总负责人配置说明</el-button>
               <el-button v-hasPermi="['ops:replenishment:edit']" type="primary" @click="openCreate"
                 >新建线路</el-button
               >
@@ -47,7 +47,7 @@
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
                 <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small">
-                  {{ row.status === 'ACTIVE' ? '启用' : '已归档' }}
+                  {{ routeStatusText(row.status) }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -73,7 +73,7 @@
               />
               <el-button type="primary" @click="loadSummary">查询</el-button>
             </template>
-            <el-table-column prop="managerId" label="线长 userId" width="140" />
+            <el-table-column prop="managerId" label="线长编号" width="140" />
             <el-table-column prop="orderCount" label="订单数" width="100" />
             <el-table-column
               label="销售额（元）"
@@ -153,8 +153,14 @@
         <el-form-item label="线路名称" required>
           <el-input v-model="routeForm.routeName" placeholder="如：A 线路（可随时改）" />
         </el-form-item>
-        <el-form-item label="线长 userId" required>
-          <el-input-number v-model="routeForm.managerId" :min="1" controls-position="right" />
+        <el-form-item label="线长编号" required>
+          <el-input-number
+            v-model="routeForm.managerId"
+            :min="1"
+            :precision="0"
+            placeholder="已建线长的编号"
+            controls-position="right"
+          />
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="routeForm.remark" />
@@ -162,7 +168,7 @@
       </el-form>
       <template #footer>
         <el-button @click="routeDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="saveRoute">保存</el-button>
+        <el-button type="primary" :loading="writeBusy" @click="saveRoute">保存</el-button>
       </template>
     </el-dialog>
 
@@ -185,7 +191,7 @@
         <el-table-column label="角色" width="100">
           <template #default="{ row }">
             <el-tag size="small" :type="row.role === 'MANAGER' ? 'danger' : 'primary'">
-              {{ row.role === 'MANAGER' ? '线长' : '补货员' }}
+              {{ memberRoleText(row.role) }}
             </el-tag>
           </template>
         </el-table-column>
@@ -204,8 +210,14 @@
       </CrudTable>
       <el-divider>添加/更新成员（同一人可既是线长又是补货员，两行并行）</el-divider>
       <el-form inline>
-        <el-form-item label="成员编号">
-          <el-input-number v-model="memberForm.userId" :min="1" controls-position="right" />
+        <el-form-item label="成员编号" required>
+          <el-input-number
+            v-model="memberForm.userId"
+            :min="1"
+            :precision="0"
+            placeholder="用户编号"
+            controls-position="right"
+          />
         </el-form-item>
         <el-form-item label="角色">
           <el-select v-model="memberForm.role" style="width: 110px">
@@ -228,19 +240,29 @@
           </el-form-item>
         </template>
         <el-form-item>
-          <el-button v-hasPermi="['ops:replenishment:edit']" type="primary" @click="saveMember"
+          <el-button
+            v-hasPermi="['ops:replenishment:edit']"
+            type="primary"
+            :loading="writeBusy"
+            @click="saveMember"
             >保存成员</el-button
           >
         </el-form-item>
       </el-form>
     </el-dialog>
 
-    <!-- 总负责人编辑 -->
-    <el-dialog v-model="chiefDialogVisible" title="总线路负责人（多个，逗号分隔）" width="420px">
-      <el-input v-model="chiefDraft" placeholder="如：1001,1002（0=未指定）" />
+    <!-- 总负责人只读说明：配置存 sys_config，本页无保存接口，不做假保存 -->
+    <el-dialog v-model="chiefDialogVisible" title="总线路负责人" width="420px">
+      <InlineNotice
+        type="info"
+        :closable="false"
+        show-icon
+        title="总负责人在系统设置中维护（line_route.chief_manager_ids，多个编号逗号分隔，0=未指定）。本页仅展示当前值，修改后刷新本页生效。"
+        style="margin-bottom: 12px"
+      />
+      <el-input v-model="chiefDraft" disabled placeholder="0=未指定" />
       <template #footer>
-        <el-button @click="chiefDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="saveChief">保存</el-button>
+        <el-button type="primary" @click="chiefDialogVisible = false">知道了</el-button>
       </template>
     </el-dialog>
 
@@ -267,6 +289,7 @@
         <el-form-item label="备注">
           <el-input
             v-model="payoutRemark"
+            maxlength="200"
             placeholder="如：支付宝代发回执号"
             :disabled="payoutSubmitting"
           />
@@ -329,6 +352,7 @@ import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { reportSoftFail } from '@/utils/soft-fallback';
 
+import InlineNotice from '@/components/InlineNotice.vue';
 interface LineRoute {
   id: number;
   routeName: string;
@@ -411,12 +435,20 @@ function managerName(managerId?: number | string): string {
 }
 
 const routeDialogVisible = ref(false);
-const routeForm = ref({ id: 0, routeName: '', managerId: 1, remark: '' });
+// 线长/成员编号不预填 1：预填会让「没改直接保存」把线路/提成挂到 1 号人身上
+const routeForm = ref<{ id: number; routeName: string; managerId: number | null; remark: string }>({
+  id: 0,
+  routeName: '',
+  managerId: null,
+  remark: ''
+});
+/** 写动作在途守卫（建/改/归档/成员保存/移除共用，防双击重复建线路） */
+const writeBusy = ref(false);
 
 const membersDialogVisible = ref(false);
 const activeRoute = ref<LineRoute | null>(null);
 const memberForm = ref({
-  userId: 1,
+  userId: null as number | null,
   role: 'STAFF',
   commissionBasis: 'GMV',
   commissionRateBps: 0
@@ -455,7 +487,21 @@ const payoutMaxYuan = computed(() =>
 );
 
 function basisText(basis: string): string {
-  return basis === 'RESTOCK_QTY' ? '按补货数量' : '按销售额';
+  if (basis === 'RESTOCK_QTY') return '按补货数量';
+  if (basis === 'GMV') return '按销售额';
+  return basis ? `未知基数（${basis}）` : '未配置';
+}
+
+function routeStatusText(status: string): string {
+  if (status === 'ACTIVE') return '启用';
+  if (status === 'ARCHIVED') return '已归档';
+  return status ? `未知状态（${status}）` : '未知状态';
+}
+
+function memberRoleText(role: string): string {
+  if (role === 'MANAGER') return '线长';
+  if (role === 'STAFF') return '补货员';
+  return role ? `未知角色（${role}）` : '未知角色';
 }
 
 // 列表状态机统一交给 CrudTable（防回潮门禁：views 禁裸 el-table）。
@@ -559,7 +605,7 @@ function loadSummary(): void {
 }
 
 function openCreate(): void {
-  routeForm.value = { id: 0, routeName: '', managerId: 1, remark: '' };
+  routeForm.value = { id: 0, routeName: '', managerId: null, remark: '' };
   routeDialogVisible.value = true;
 }
 
@@ -588,11 +634,21 @@ async function confirmWrite(content: string, title: string): Promise<boolean> {
 }
 
 async function saveRoute(): Promise<void> {
+  if (writeBusy.value) return;
+  if (!routeForm.value.routeName.trim()) {
+    ElMessage.warning('请填写线路名称');
+    return;
+  }
+  if (!routeForm.value.managerId || routeForm.value.managerId <= 0) {
+    ElMessage.warning('请填写已建线长的编号');
+    return;
+  }
   const body = {
     routeName: routeForm.value.routeName,
     managerId: routeForm.value.managerId,
     remark: routeForm.value.remark
   };
+  writeBusy.value = true;
   try {
     if (routeForm.value.id) {
       await api.request(AdminEndpoints.lineRouteUpdate(routeForm.value.id), 'PUT', body);
@@ -605,16 +661,21 @@ async function saveRoute(): Promise<void> {
     void loadManagerNames();
   } catch (e) {
     ElMessage.error(errorMessage(e, '保存失败，请重试'));
+  } finally {
+    writeBusy.value = false;
   }
 }
 
 async function archiveRoute(row: LineRoute): Promise<void> {
+  if (writeBusy.value) return;
+  writeBusy.value = true;
   if (
     !(await confirmWrite(
       `确认归档线路「${row.routeName}」？归档后不再派单，历史数据保留（可增减，不物理删除）。`,
       '确认归档'
     ))
   ) {
+    writeBusy.value = false;
     return;
   }
   try {
@@ -623,6 +684,8 @@ async function archiveRoute(row: LineRoute): Promise<void> {
     await routesCrud.load();
   } catch (e) {
     ElMessage.error(errorMessage(e, '归档失败'));
+  } finally {
+    writeBusy.value = false;
   }
 }
 
@@ -656,7 +719,11 @@ async function openMembers(row: LineRoute): Promise<void> {
 }
 
 async function saveMember(): Promise<void> {
-  if (!activeRoute.value) return;
+  if (!activeRoute.value || writeBusy.value) return;
+  if (!memberForm.value.userId || memberForm.value.userId <= 0) {
+    ElMessage.warning('请填写成员编号');
+    return;
+  }
   // 按件提成才用得上「每件佣金」；其它基数下传 0，避免上一轮的残留值带进新配置
   const perUnitCents =
     memberForm.value.commissionBasis === 'RESTOCK_QTY' ? yuanToCents(memberPerUnitYuan.value) : 0;
@@ -664,18 +731,23 @@ async function saveMember(): Promise<void> {
     ElMessage.warning('每件佣金格式不正确');
     return;
   }
+  // 线长行界面不展示提成字段，残留的基数/比例不得带进库（否则计佣口径不明）
+  const isManager = memberForm.value.role === 'MANAGER';
+  writeBusy.value = true;
   try {
     await api.request(AdminEndpoints.lineRouteMembers(activeRoute.value.id), 'PUT', {
       userId: memberForm.value.userId,
       role: memberForm.value.role,
-      commissionBasis: memberForm.value.commissionBasis,
-      commissionRateBps: memberForm.value.commissionRateBps,
-      commissionPerUnitCents: perUnitCents
+      commissionBasis: isManager ? 'GMV' : memberForm.value.commissionBasis,
+      commissionRateBps: isManager ? 0 : memberForm.value.commissionRateBps,
+      commissionPerUnitCents: isManager ? 0 : perUnitCents
     });
     ElMessage.success('成员已保存（费用项/比例随时可改）');
     await membersCrud.load();
   } catch (e) {
     ElMessage.error(errorMessage(e, '成员保存失败，请重试'));
+  } finally {
+    writeBusy.value = false;
   }
 }
 
@@ -686,13 +758,15 @@ function memberActions(): CrudRowAction[] {
 }
 
 async function onMemberAction(payload: { key: string; row: RouteMember }): Promise<void> {
-  if (payload.key !== 'remove' || !activeRoute.value) return;
+  if (payload.key !== 'remove' || !activeRoute.value || writeBusy.value) return;
+  writeBusy.value = true;
   if (
     !(await confirmWrite(
       `确认把成员（userId=${payload.row.userId}）从「${activeRoute.value.routeName}」移除？移除后该成员不再计提成。`,
       '确认移除'
     ))
   ) {
+    writeBusy.value = false;
     return;
   }
   try {
@@ -704,19 +778,14 @@ async function onMemberAction(payload: { key: string; row: RouteMember }): Promi
     await membersCrud.load();
   } catch (e) {
     ElMessage.error(errorMessage(e, '移除失败'));
+  } finally {
+    writeBusy.value = false;
   }
 }
 
 function openChiefEditor(): void {
   chiefDraft.value = chiefRaw.value ?? '0';
   chiefDialogVisible.value = true;
-}
-
-async function saveChief(): Promise<void> {
-  // 总负责人存于 sys_config（line_route.chief_manager_ids），走系统设置接口由运营台统一改；
-  // 此处仅提示入口，避免越权直改配置
-  ElMessage.info(`请在系统设置中修改 line_route.chief_manager_ids = ${chiefDraft.value}`);
-  chiefDialogVisible.value = false;
 }
 
 function walletActions(row: Wallet): CrudRowAction[] {
@@ -785,12 +854,17 @@ async function submitPayout(): Promise<void> {
   payoutSubmitting.value = true;
   payoutBusyId.value = wallet.staffUserId;
   try {
-    await api.request(AdminEndpoints.staffWalletPayout(wallet.staffUserId), 'POST', {
-      amountCents: cents,
-      remark: payoutRemark.value,
-      requestNo: payoutRequestNo.value
-    });
-    ElMessage.success('已标记出账');
+    const applied = await api.request<boolean>(
+      AdminEndpoints.staffWalletPayout(wallet.staffUserId),
+      'POST',
+      {
+        amountCents: cents,
+        remark: payoutRemark.value,
+        requestNo: payoutRequestNo.value
+      }
+    );
+    // applied=false 是幂等命中（同一 requestNo 已出过账），不能报成新出账
+    ElMessage.success(applied ? '已标记出账' : '该笔已标记过，未重复出账');
     payoutDialogVisible.value = false;
     await walletsCrud.load();
   } catch (e) {

@@ -50,6 +50,8 @@ import java.util.stream.Collectors;
 public class OpsDeviceAdminService {
 
     private static final String PERM_OPS_DEVICE_LIST = "ops:device:list";
+    /** 报表自然日统一 Asia/Shanghai，不随服务器默认时区漂移（容器常为 UTC）。 */
+    private static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Shanghai");
     private static final String DEPLOYED = "DEPLOYED";
     private static final String INBOUND = "INBOUND";
     private static final List<SessionState> ACTIVE_STATES = List.of(
@@ -258,11 +260,28 @@ public class OpsDeviceAdminService {
             String keyword,
             String online,
             String deviceId) {
+        return deviceReports(operatorId, page, size, keyword, online, deviceId, "asc");
+    }
+
+    public PageResult<AdminDeviceReportDto> deviceReports(
+            Long operatorId,
+            int page,
+            int size,
+            String keyword,
+            String online,
+            String deviceId,
+            String sortDir) {
         permissionService.requirePermission(operatorId, "ops:report:device");
-        Instant todayStart = LocalDate.now(ZoneId.systemDefault())
-                .atStartOfDay(ZoneId.systemDefault()).toInstant();
-        Map<String, ShoppingSession> activeByDevice = sessionRepository.findByStateIn(ACTIVE_STATES, 2000).stream()
-                .collect(Collectors.toMap(ShoppingSession::getDeviceId, s -> s, (a, b) -> a, java.util.HashMap::new));
+        Instant todayStart = LocalDate.now(REPORT_ZONE)
+                .atStartOfDay(REPORT_ZONE).toInstant();
+        // 进行中会话真实条数（分组计数）；旧版拉列表 LIMIT 2000 判存在，同柜多会话报 1、超限假 0
+        Map<String, Long> activeByDevice = new java.util.HashMap<>();
+        for (Map<String, Object> row : sessionRepository.countActiveGroupByDevice(
+                ACTIVE_STATES.stream().map(SessionState::name).toList())) {
+            if (row.get("device_id") != null && row.get("active_count") instanceof Number n) {
+                activeByDevice.put(String.valueOf(row.get("device_id")), n.longValue());
+            }
+        }
 
         String kw = keyword == null ? "" : keyword.trim().toLowerCase();
         String onlineNorm = online == null || online.isBlank() ? null : online.trim().toUpperCase();
@@ -277,14 +296,18 @@ public class OpsDeviceAdminService {
         // CB-018 ②：近 7 日在线率一次批量取（device_daily_online_rate，快照日=每日 01:10 落昨日），
         // 避免逐设备查询；无样本的设备 onlineRate7d=null（前端显示 —）
         Map<String, Double> onlineRate7d = java.util.Optional.ofNullable(
-                        onlineRateRepository.avgRateByDeviceSince(
-                                LocalDate.now(ZoneId.systemDefault()).minusDays(7)))
+                        onlineRateRepository.avgRateByDeviceBetween(
+                                LocalDate.now(REPORT_ZONE).minusDays(7),
+                                LocalDate.now(REPORT_ZONE).minusDays(1)))
                 .orElse(Map.of());
 
+        // 服务端全量排序后再分页；前端本地排序只排当前页，跨页顺序是假的
+        Comparator<AdminDeviceReportDto> byDeviceId = Comparator.comparing(
+                AdminDeviceReportDto::deviceId, Comparator.nullsLast(String::compareTo));
         List<AdminDeviceReportDto> filtered = merchantScopeService.allowedDevices(operatorId).stream()
                 .filter(d -> matchesDeviceReportFilter(d, deviceFilter, onlineNorm, kw))
                 .map(d -> toDeviceReportDto(d, todayStart, activeByDevice, merchantNames, onlineRate7d))
-                .sorted(Comparator.comparing(AdminDeviceReportDto::deviceId, Comparator.nullsLast(String::compareTo)))
+                .sorted("desc".equalsIgnoreCase(sortDir) ? byDeviceId.reversed() : byDeviceId)
                 .toList();
 
         int p = Math.max(page, 0);
@@ -314,7 +337,7 @@ public class OpsDeviceAdminService {
     private AdminDeviceReportDto toDeviceReportDto(
             DeviceInfo d,
             Instant todayStart,
-            Map<String, ShoppingSession> activeByDevice,
+            Map<String, Long> activeByDevice,
             Map<String, String> merchantNames,
             Map<String, Double> onlineRate7d) {
         String id = d.getDeviceId();
@@ -336,7 +359,7 @@ public class OpsDeviceAdminService {
                 orderToday,
                 revenueToday,
                 sessionRepository.countByDeviceId(id),
-                activeByDevice.containsKey(id) ? 1 : 0,
+                activeByDevice.getOrDefault(id, 0L),
                 merchantId,
                 merchantName,
                 d.getRouteCode(),
@@ -345,8 +368,9 @@ public class OpsDeviceAdminService {
                 d.getSalesLockReason(),
                 d.getCurrentTempC(),
                 d.getFirmwareVersion(),
-                orderToday > 0 ? revenueToday / orderToday : 0,
-                orderTotal > 0 ? revenueTotal / orderTotal : 0,
+                // 客单四舍五入到分（与客流页 Math.round 同口径）；整数除法截断会系统性报低
+                orderToday > 0 ? Math.round(revenueToday / (double) orderToday) : 0,
+                orderTotal > 0 ? Math.round(revenueTotal / (double) orderTotal) : 0,
                 onlineRate7d.get(id)
         );
     }
@@ -363,7 +387,7 @@ public class OpsDeviceAdminService {
     public List<AdminDeviceDailyRevenueDto> deviceDailyRevenue(Long operatorId, String deviceId, int days) {
         permissionService.requirePermission(operatorId, "ops:report:device");
         int window = OpsAnalyticsQueryService.normalizeTrendDays(days);
-        ZoneId zone = ZoneId.systemDefault();
+        ZoneId zone = REPORT_ZONE;
         Instant since = LocalDate.now(zone).minusDays(window - 1L).atStartOfDay(zone).toInstant();
 
         Set<String> scoped = merchantScopeService.allowedDeviceIds(operatorId);
@@ -378,8 +402,11 @@ public class OpsDeviceAdminService {
         List<java.util.LinkedHashMap<String, Object>> rows =
                 orderRepository.selectRevenueDailyByDeviceSince(filter, since);
         return rows.stream()
+                // 日期/营收/订单数缺失的行不落假 0 也不拼 "null" 日期，直接丢弃由覆盖标注暴露缺日
+                .filter(r -> r.get("c1") != null && r.get("c2") instanceof Number
+                        && r.get("c3") instanceof Number)
                 .map(r -> new AdminDeviceDailyRevenueDto(
-                        String.valueOf(r.get("c0")),
+                        r.get("c0") == null ? "" : String.valueOf(r.get("c0")),
                         String.valueOf(r.get("c1")),
                         toLong(r.get("c2")),
                         toLong(r.get("c3"))))
@@ -396,7 +423,9 @@ public class OpsDeviceAdminService {
 
     @Transactional
     public AdminDeviceDto createDevice(Long operatorId, UpsertDeviceRequest request) {
-        permissionService.requirePermission(operatorId, "ops:device:edit");
+        // 与控制器注解（create OR edit）及档案页按钮（ops:device:create）对齐：
+        // 此前服务层只认 edit，只有 create 权限的人能打开表单、提交必 403
+        permissionService.requireAnyPermission(operatorId, "ops:device:create", "ops:device:edit");
         String sceneType = trimToNull(request.sceneType());
         if (sceneType == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择投放场景");
@@ -410,7 +439,8 @@ public class OpsDeviceAdminService {
         String deviceId = deviceIdService.resolveForCreate(request.deviceId());
         DeviceInfo device = new DeviceInfo();
         device.setDeviceId(deviceId);
-        device.setDeviceName(request.deviceName() != null ? request.deviceName().trim() : deviceId);
+        device.setDeviceName(request.deviceName() != null && !request.deviceName().isBlank()
+                ? request.deviceName().trim() : deviceId);
         device.setDeviceType(request.deviceType() != null && !request.deviceType().isBlank()
                 ? request.deviceType().trim() : "AI_CABINET_V1");
         device.setSceneType(sceneType);
@@ -660,11 +690,14 @@ public class OpsDeviceAdminService {
         if (request.lifecycleRemark() != null) {
             device.setLifecycleRemark(trimToNull(request.lifecycleRemark()));
         }
-        if (request.latitude() != null) {
-            device.setLatitude(request.latitude());
-        }
-        if (request.longitude() != null) {
-            device.setLongitude(request.longitude());
+        if (request.latitude() != null || request.longitude() != null) {
+            // 坐标更新此前零校验：越界/半截坐标直接落库，地图静默丢点、签到围栏失效。
+            // 按更新后的成对坐标校验（只改一轴时另一轴取现值）。
+            Double nextLat = request.latitude() != null ? request.latitude() : device.getLatitude();
+            Double nextLng = request.longitude() != null ? request.longitude() : device.getLongitude();
+            requireDeviceLocation(nextLat, nextLng);
+            device.setLatitude(nextLat);
+            device.setLongitude(nextLng);
         }
         if (request.address() != null) {
             device.setAddress(trimToNull(request.address()));
@@ -822,7 +855,10 @@ public class OpsDeviceAdminService {
         if (latitude == null || longitude == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.DEVICE_LOCATION_REQUIRED);
         }
-        if (latitude < -90d || latitude > 90d || longitude < -180d || longitude > 180d) {
+        // NaN 与任何数比较都为 false，只查范围会放行 NaN；0,0 是无效点位（地图/围栏都不可用）
+        if (!Double.isFinite(latitude) || !Double.isFinite(longitude)
+                || latitude < -90d || latitude > 90d || longitude < -180d || longitude > 180d
+                || (latitude == 0d && longitude == 0d)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.DEVICE_LOCATION_INVALID);
         }
     }

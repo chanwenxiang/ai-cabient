@@ -122,6 +122,18 @@ public class DeviceStableOnlineAutoUnlockService {
      * 3) 无未结算购物会话。
      */
     private boolean safeToUnlock(DeviceInfo device) {
+        // 锁因归属（与 DevicePresenceService.autoUnlockStableOnlineDevices 同口径，
+        // 正向白名单 fail-closed）：只解离线自动锁。原先只看「有未决离线类故障」，
+        // 人工/商户/欠费/维修锁只要恰好挂着一条未结案的 DEVICE_OFFLINE 待办，
+        // 稳定在线就会被误解，且 applySalesLock 解锁还会顺手清掉平台禁售标记。
+        if (!DevicePresenceService.isOfflineAutoLock(device)
+                || Boolean.TRUE.equals(device.getSaleForbidden())
+                || !isDeployedLifecycle(device.getLifecycleStatus())) {
+            log.info("skip auto unlock device={} reason=not-offline-lock reasonCode={} saleForbidden={} lifecycle={}",
+                    device.getDeviceId(), device.getSalesLockReasonCode(),
+                    device.getSaleForbidden(), device.getLifecycleStatus());
+            return false;
+        }
         // 电源锁只认市电恢复信号（DevicePowerService），稳定在线不得误解——
         // 电池供电期间柜机本就在线，稳定在线与市电恢复是两回事。
         if (DevicePowerService.isPowerLock(device)) {
@@ -157,6 +169,12 @@ public class DeviceStableOnlineAutoUnlockService {
             return false;
         }
         return true;
+    }
+
+    /** 投放态判据：null 为历史行按 DEPLOYED 处理（与 DevicePresenceService 同口径）。 */
+    private static boolean isDeployedLifecycle(String lifecycleStatus) {
+        return lifecycleStatus == null || lifecycleStatus.isBlank()
+                || "DEPLOYED".equalsIgnoreCase(lifecycleStatus.trim());
     }
 
     private void unlock(DeviceInfo device) {

@@ -37,8 +37,11 @@ public class ReplenishmentReportController {
     @RequiresPermissions("ops:replenishment:list")
     @GetMapping("/staff")
     public ApiResponse<List<ReplenishmentStaffRowDto>> staffReport(
+            HttpServletRequest request,
             @RequestParam(defaultValue = "30") int days) {
-        return ApiResponse.ok(reportService.report(days));
+        Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(reportService.report(days,
+                merchantScopeService.pushdownDeviceIds(operatorId, null)));
     }
 
     /**

@@ -137,7 +137,12 @@ public class LineWithdrawService {
         int s = Math.min(Math.max(size, 1), 100);
         LambdaQueryWrapper<LineWithdrawRequest> q = new LambdaQueryWrapper<>();
         if (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)) {
-            q.eq(LineWithdrawRequest::getStatus, status.trim().toUpperCase(Locale.ROOT));
+            String normalized = status.trim().toUpperCase(Locale.ROOT);
+            if (!Set.of("PENDING_REVIEW", STATUS_APPROVED, "PAYING", "PAID", "FAILED",
+                    "REJECTED", "CANCELLED").contains(normalized)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status 不在提现状态词表内");
+            }
+            q.eq(LineWithdrawRequest::getStatus, normalized);
         }
         if (managerId != null) {
             q.eq(LineWithdrawRequest::getManagerId, managerId);
@@ -157,6 +162,10 @@ public class LineWithdrawService {
 
     public LineWithdrawRequestDto apply(Long operatorId, long managerId, long amountCents, String requestNo) {
         LineManager manager = lineManagerService.requireManager(managerId);
+        // 代提现与自助提现同闸：停用线长不得由运营代发起（merchantApply 已有此闸，apply 此前漏）
+        if (!LineManagerService.STATUS_ACTIVE.equalsIgnoreCase(manager.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "线长账号不可用，不能代提现");
+        }
         // 🔴 V321 线长实名门禁。必须在 createWithdraw 之前 ——
         //    createWithdraw 会开钱包锁并可能直接打款。
         //    校验依据是 manager.user_id（线长绑定的用户），不是 managerId 本身。
@@ -868,7 +877,12 @@ public class LineWithdrawService {
 
     private static String normalizeRequestNo(String requestNo) {
         if (requestNo != null && !requestNo.isBlank()) {
-            return requestNo.trim();
+            String no = requestNo.trim();
+            if (no.length() > 64) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "requestNo 过长（最多 64 字符）");
+            }
+            return no;
         }
         return BizIds.nextNumeric();
     }

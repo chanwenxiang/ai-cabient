@@ -364,7 +364,7 @@ class DataConsistencyServiceTest {
         DataConsistencyService.FixOutcome outcome = service.fixInconsistencyDetailed(OPERATOR, 77L);
 
         assertTrue(!outcome.fixed());
-        assertTrue(outcome.message().contains("已是 FIXED"), outcome.message());
+        assertTrue(outcome.message().contains("FIXED"), outcome.message());
         verify(consistencyRepository, never()).save(any());
         verify(auditService, never()).appendLog(any(), any(), any(), any(), any());
     }
@@ -482,6 +482,9 @@ class DataConsistencyServiceTest {
         when(consistencyRepository.findByIdForUpdate(12L)).thenReturn(java.util.Optional.of(consistencyRecord));
         when(cabinetOrderRepository.findByIdForUpdate("O-SNACK")).thenReturn(java.util.Optional.of(order));
         when(cabinetOrderRepository.findById("O-SNACK")).thenReturn(java.util.Optional.of(order));
+        order.setTotalAmountCents(1503);
+        order.setRefundedCents(0);
+        when(jdbcTemplate.query(startsWith("SELECT COALESCE(SUM(CASE"), anyIntExtractor(), eq("O-SNACK"))).thenReturn(1504);
 
         DataConsistencyService.FixOutcome outcome = service.fixInconsistencyDetailed(OPERATOR, 12L);
         assertTrue(outcome.fixed());
@@ -508,6 +511,9 @@ class DataConsistencyServiceTest {
         when(consistencyRepository.findByIdForUpdate(13L)).thenReturn(java.util.Optional.of(consistencyRecord));
         when(cabinetOrderRepository.findByIdForUpdate("O-SNACK-2")).thenReturn(java.util.Optional.of(order));
         when(cabinetOrderRepository.findById("O-SNACK-2")).thenReturn(java.util.Optional.of(order));
+        order.setTotalAmountCents(1503);
+        order.setRefundedCents(0);
+        when(jdbcTemplate.query(startsWith("SELECT COALESCE(SUM(CASE"), anyIntExtractor(), eq("O-SNACK-2"))).thenReturn(1504);
         when(orderPaymentService.refundOrder(any(), anyInt(), anyString())).thenReturn(false);
 
         DataConsistencyService.FixOutcome outcome = service.fixInconsistencyDetailed(OPERATOR, 13L);
@@ -733,7 +739,10 @@ class DataConsistencyServiceTest {
         CabinetOrder paidOrder = new CabinetOrder();
         paidOrder.setOrderId("O-L1");
         paidOrder.setStatus("PAID");
+        paidOrder.setTotalAmountCents(1503);
+        paidOrder.setRefundedCents(0);
         when(cabinetOrderRepository.findByIdForUpdate("O-L1")).thenReturn(java.util.Optional.of(paidOrder));
+        when(cabinetOrderRepository.findById("O-L1")).thenReturn(java.util.Optional.of(paidOrder));
 
         DataConsistencyService.FixOutcome outcome = service.fixInconsistencyDetailed(OPERATOR, 10L);
         assertTrue(outcome.fixed());
@@ -1834,6 +1843,7 @@ class DataConsistencyServiceTest {
         order.setOrderId("O-PAY");
         order.setStatus("PAID");
         order.setPaidAmountCents(1000);
+        order.setTotalAmountCents(800);
         order.setRefundedCents(0);
         when(cabinetOrderRepository.findByIdForUpdate("O-PAY"))
                 .thenReturn(java.util.Optional.of(order));

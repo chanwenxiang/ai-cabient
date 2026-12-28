@@ -53,36 +53,81 @@ public class UserBehaviorAnalyticsService {
      */
     @Transactional(readOnly = true)
     public UserBehaviorSummaryDto summary(int days) {
-        int window = Math.min(Math.max(days, 7), 90);
-        Instant sinceWin = LocalDate.now(ZONE).minusDays(window - 1L).atStartOfDay(ZONE).toInstant();
-        Instant since7 = LocalDate.now(ZONE).minusDays(6).atStartOfDay(ZONE).toInstant();
-        Instant since30 = LocalDate.now(ZONE).minusDays(29).atStartOfDay(ZONE).toInstant();
-        Instant dormantCutoff = LocalDate.now(ZONE).minusDays(30).atStartOfDay(ZONE).toInstant();
-        Instant dormantFloor = LocalDate.now(ZONE).minusDays(90).atStartOfDay(ZONE).toInstant();
+        // 静默钳制会让调用方按所选窗口标注、实际却拿到另一窗口的数据：越界明示 400
+        if (days < 7 || days > 90) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "days 只能是 7~90");
+        }
+        int window = days;
+        LocalDate today = LocalDate.now(ZONE);
+        Instant sinceWin = today.minusDays(window - 1L).atStartOfDay(ZONE).toInstant();
+        Instant since7 = today.minusDays(6).atStartOfDay(ZONE).toInstant();
+        Instant since30 = today.minusDays(29).atStartOfDay(ZONE).toInstant();
+        // 沉睡=末单日期距今 30~90 个日历日（含两端，与活跃的整日窗口同口径）：
+        // 末单在 [today-90, today-30] 日期内。原 cutoff=today-30 零点 + isBefore
+        // 把恰好 30 天前整天排除，实际口径是 31~90 天，与页面标注差一天。
+        Instant dormantCutoff = today.minusDays(29).atStartOfDay(ZONE).toInstant();
+        Instant dormantFloor = today.minusDays(90).atStartOfDay(ZONE).toInstant();
+        // 窗口上界=明日零点：未来时刻订单（时钟漂移/脏数据）不进任何窗口指标
+        Instant until = today.plusDays(1).atStartOfDay(ZONE).toInstant();
 
         // 取三个窗口的并集起点（days>30 时 sinceWin 更早；days<30 时 since30 更早）
         Instant fetchSince = sinceWin.isBefore(since30) ? sinceWin : since30;
         List<CabinetOrder> windowOrders = paid(orderRepository.findByCreatedAtAfter(fetchSince));
         // S-P2-3：按用户 SQL 聚合，禁止 findAll 拉全表订单实体
         Map<Long, UserAgg> agg = loadUserAggFromDb();
-        WindowMetrics windowMetrics = computeWindowMetrics(windowOrders, agg, sinceWin, since7, since30);
-        List<UserBehaviorRowDto> dormant = findDormantUsers(agg, dormantCutoff, dormantFloor);
-        int dormantTotal = dormant.size();
-        dormant.sort(Comparator.comparing(UserBehaviorRowDto::lastOrderAt).reversed());
-        if (dormant.size() > MAX_DORMANT_RETURNED) {
-            dormant = dormant.subList(0, MAX_DORMANT_RETURNED);
-        }
+        WindowMetrics windowMetrics =
+                computeWindowMetrics(windowOrders, agg, sinceWin, since7, since30, until);
+        // 先排序截断再组装行：原实现对全部沉睡用户逐个查 user_info（N+1）后才截 1000，
+        // 沉睡量大时一次请求上万次查询，且为最终丢弃的行也拉了姓名/手机。
+        // 同末单时刻以 userId 升序兜底，截断边界稳定可复现（计数与名单/导出对得上）。
+        List<Map.Entry<Long, UserAgg>> dormantEntries = agg.entrySet().stream()
+                .filter(e -> e.getValue().lastOrderAt != null
+                        && e.getValue().lastOrderAt.isBefore(dormantCutoff)
+                        && !e.getValue().lastOrderAt.isBefore(dormantFloor))
+                .sorted(Comparator
+                        .comparing((Map.Entry<Long, UserAgg> e) -> e.getValue().lastOrderAt)
+                        .reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .toList();
+        int dormantTotal = dormantEntries.size();
+        List<Map.Entry<Long, UserAgg>> dormantShown = dormantEntries.size() > MAX_DORMANT_RETURNED
+                ? dormantEntries.subList(0, MAX_DORMANT_RETURNED) : dormantEntries;
 
-        List<UserBehaviorRowDto> topRepeat = agg.entrySet().stream()
+        // 累计消费并列时以 userId 升序兜底，TOP10 边界稳定（原 HashMap 迭代序随机进出）
+        List<Map.Entry<Long, UserAgg>> topEntries = agg.entrySet().stream()
                 .filter(e -> e.getValue().totalOrders >= 2)
-                .sorted((a, b) -> Long.compare(b.getValue().totalRevenue, a.getValue().totalRevenue))
+                .sorted(Comparator
+                        .comparingLong((Map.Entry<Long, UserAgg> e) -> e.getValue().totalRevenue)
+                        .reversed()
+                        .thenComparing(Map.Entry::getKey))
                 .limit(10)
-                .map(e -> row(e.getKey(), e.getValue()))
+                .toList();
+
+        // 姓名/手机一次批量取回（最多 1010 人一条 IN），禁止逐行 findById
+        java.util.Set<Long> shownIds = new java.util.LinkedHashSet<>();
+        topEntries.forEach(e -> shownIds.add(e.getKey()));
+        dormantShown.forEach(e -> shownIds.add(e.getKey()));
+        Map<Long, UserInfo> infos = new HashMap<>();
+        if (!shownIds.isEmpty()) {
+            for (UserInfo info : userInfoRepository.findAllById(shownIds)) {
+                if (info.getUserId() != null) {
+                    infos.put(info.getUserId(), info);
+                }
+            }
+        }
+        List<UserBehaviorRowDto> topRepeat = topEntries.stream()
+                .map(e -> row(e.getKey(), e.getValue(), infos.get(e.getKey())))
+                .toList();
+        List<UserBehaviorRowDto> dormant = dormantShown.stream()
+                .map(e -> row(e.getKey(), e.getValue(), infos.get(e.getKey())))
                 .toList();
 
         // 无样本（窗口 0 单 / 近 7 天 0 活跃）⇒ null 未统计，禁止假 ¥0 / 假 0.0%
+        // 客单价四舍五入到整数分：原小数分进前端 yuanText 被截断，系统性少报近 1 分
         Double avgOrder = windowMetrics.orders() > 0
-                ? (double) windowMetrics.revenue() / windowMetrics.orders() : null;
+                ? (double) Math.round((double) windowMetrics.revenue() / windowMetrics.orders())
+                : null;
         Double repeatRate7 = windowMetrics.active7() > 0
                 ? (double) windowMetrics.repeat7() / windowMetrics.active7() : null;
 
@@ -121,7 +166,8 @@ public class UserBehaviorAnalyticsService {
     }
 
     private static WindowMetrics computeWindowMetrics(List<CabinetOrder> orders, Map<Long, UserAgg> agg,
-                                                      Instant sinceWin, Instant since7, Instant since30) {
+                                                      Instant sinceWin, Instant since7, Instant since30,
+                                                      Instant until) {
         // 三个固定/窗口各自独立计数；orders 已是并集（fetchSince = min(sinceWin, since30)）
         Map<Long, Integer> count7 = new HashMap<>();
         Map<Long, Integer> count30 = new HashMap<>();
@@ -132,7 +178,10 @@ public class UserBehaviorAnalyticsService {
                 continue;
             }
             Instant at = o.getCreatedAt();
-            if (at != null && !at.isBefore(sinceWin)) {
+            if (at == null || !at.isBefore(until)) {
+                continue;
+            }
+            if (!at.isBefore(sinceWin)) {
                 windowOrdersCount++;
                 windowRevenue += o.getTotalAmountCents();
             }
@@ -168,25 +217,10 @@ public class UserBehaviorAnalyticsService {
         return new WindowMetrics(active7, active30, new7, new30, repeat7, windowOrdersCount, windowRevenue);
     }
 
-    private List<UserBehaviorRowDto> findDormantUsers(Map<Long, UserAgg> agg, Instant dormantCutoff,
-                                                      Instant dormantFloor) {
-        List<UserBehaviorRowDto> dormant = new ArrayList<>();
-        for (Map.Entry<Long, UserAgg> e : agg.entrySet()) {
-            UserAgg u = e.getValue();
-            if (u.lastOrderAt != null
-                    && u.lastOrderAt.isBefore(dormantCutoff)
-                    && u.lastOrderAt.isAfter(dormantFloor)) {
-                dormant.add(row(e.getKey(), u));
-            }
-        }
-        return dormant;
-    }
-
     private record WindowMetrics(int active7, int active30, int new7, int new30, int repeat7,
                                  long orders, long revenue) {}
 
-    private UserBehaviorRowDto row(Long userId, UserAgg u) {
-        UserInfo info = userInfoRepository.findById(userId).orElse(null);
+    private UserBehaviorRowDto row(Long userId, UserAgg u, UserInfo info) {
         // 出口脱敏（勿只靠前端遮）：本 DTO 同时喂页面两表与前端 CSV 导出，沉睡名单上限 1000 人，
         // 明文下发等于有查看权即可批量导出手机号/姓名。召回走 userId 系统侧发券，不需要明文。
         String phone = info != null ? PhoneMask.mask(info.getPhoneNumber()) : null;

@@ -30,8 +30,9 @@ describe('messages.vue · §22 修复', () => {
     expect(script).not.toContain('consumerApi.consumerPublicConfig(');
   });
 
-  it('深链不再带无人消费的参数', () => {
-    expect(script).not.toContain('/pages/recharge/recharge?orderId=');
-    expect(script).not.toContain('/pages/marketing/index?campaignId=');
+  it('深链定位参数已被目标页消费（2026-12-28 定位扫后口径）', () => {
+    expect(script).toContain('/pages/recharge/recharge?orderId=${id}');
+    expect(script).toContain('/pages/marketing/index?campaignId=${id}');
+    expect(script).toContain('/pages/coupons/coupons?tab=UNUSED&couponId=${id}');
   });
 });

@@ -98,15 +98,32 @@ public interface DriftMonitorMapper {
             @Param("deviceId") String deviceId,
             @Param("minSamples") int minSamples);
 
-    /** 批量退款筛选：柜 + 时段内已付且仍可退订单（状态口径与单笔运营退款一致）。 */
+    /**
+     * 批量退款筛选：柜 + 时段内已付且仍可退订单。
+     *
+     * <p>total_amount_cents 是剩余应付（部分退款后已缩减），但不得超过已付净额
+     * paid-refunded（total 被写坏时预览/上限判定会高估，执行却只退净额）；
+     * DISPUTED 可能是未扣款的识别争议单，必须有已付净额证据才入批——
+     * 否则批量执行会把未付争议单整批免单结案，与「已付订单」口径不符。
+     * paid_amount_cents=0 的历史单（无冻结值）按 total 回落，与读侧口径一致，
+     * 但 DISPUTED 历史单无已付证据时 fail-closed 排除，走单笔人工处置。</p>
+     */
     @Select("""
-            SELECT o.order_id AS order_id, o.total_amount_cents AS amount_cents,
+            SELECT o.order_id AS order_id,
+                   CASE WHEN o.paid_amount_cents > 0
+                        THEN LEAST(o.total_amount_cents,
+                                   GREATEST(o.paid_amount_cents - o.refunded_cents, 0))
+                        ELSE o.total_amount_cents END AS amount_cents,
                    o.status AS status
               FROM cabinet_order o
              WHERE o.device_id = #{deviceId}
                AND o.created_at >= #{fromInclusive} AND o.created_at < #{toExclusive}
                AND o.status IN ('PAID', 'COMPLETED', 'DISPUTED', 'PARTIAL_REFUNDED')
                AND o.total_amount_cents > 0
+               AND (o.status <> 'DISPUTED'
+                    OR o.paid_amount_cents - o.refunded_cents > 0)
+               AND (o.paid_amount_cents <= 0
+                    OR o.paid_amount_cents - o.refunded_cents > 0)
              ORDER BY o.created_at ASC, o.order_id ASC
              LIMIT #{limit}
             """)

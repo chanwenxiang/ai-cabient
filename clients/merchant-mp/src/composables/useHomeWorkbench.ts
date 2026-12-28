@@ -22,9 +22,11 @@ import { orgDeviceScope, keepRowsInOrg } from '@/utils/org-scope';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { fmtMoney } from '@aicabinet/shared-uni/format';
 import { formatMerchantNames, merchantBindingState } from '@/utils/merchant-display';
-import { setAlertsTabBadge, setMessagesTabBadge } from '@/utils/todo-badge';
+import { getLastAlertsTabBadge, setAlertsTabBadge, setMessagesTabBadge } from '@/utils/todo-badge';
+import { filterDismissedTodos } from '@/utils/todo-dismiss';
 import {
   mergeTodoItems,
+  todoBadgeAfterLoad,
   todoBadgeCount,
   summarizeTodoItems,
   type TodoSourceException,
@@ -131,7 +133,15 @@ export function useHomeWorkbench() {
   const lowStockCount = ref<number | string>('—');
   const expiryCount = ref<number | string>('—');
   /** 本轮聚合各源是否失败（softErr 回退值与真 0 不可分，靠标记分流展示） */
-  const aggFailed = { stats: false, workbench: false, analytics: false };
+  const aggFailed = {
+    stats: false,
+    workbench: false,
+    analytics: false,
+    exceptions: false,
+    expiry: false
+  };
+  /** 角标下限保护只在同一账号内成立；换号后旧账号角标不得托底新账号。 */
+  let badgeAccountKey = '';
   let aggRound = 0;
   function markAggFailed(key: keyof typeof aggFailed, round: number) {
     if (round === aggRound) aggFailed[key] = true;
@@ -223,7 +233,7 @@ export function useHomeWorkbench() {
       uni.navigateTo({ url: '/pages/announcements/announcements' });
       return;
     }
-    uni.navigateTo({ url: `/pages/announcements/detail?id=${id}` });
+    uni.navigateTo({ url: `/pages/announcements/detail?id=${encodeURIComponent(String(id))}` });
   }
 
   async function onScan() {
@@ -314,33 +324,39 @@ export function useHomeWorkbench() {
 
   async function fetchHomeExceptions(silent?: boolean) {
     if (!canAlerts.value) return { items: [], total: 0 };
+    const round = aggRound;
     // M4：首页只摘要 3 条待办，每状态最多 1 页，避免 OPEN+PROCESSING 各串行最多 3 页
     return softErr(
       merchantApi.openExceptions(100, { maxPages: OPEN_EXCEPTIONS_HOME_MAX_PAGES }),
-      { items: [], total: 0, partialFailure: false },
+      { items: [], total: 0, partialFailure: false, truncated: false },
       '异常加载失败',
-      { silent }
+      { silent, onError: () => markAggFailed('exceptions', round) }
     );
   }
 
   async function fetchHomeExpiryRows(silent?: boolean) {
     if (!canAlerts.value) return [];
-    return softErr(merchantApi.expiryAlerts(), [], '效期告警加载失败', { silent });
+    const round = aggRound;
+    return softErr(merchantApi.expiryAlerts(), [], '效期告警加载失败', {
+      silent,
+      onError: () => markAggFailed('expiry', round)
+    });
   }
 
+  // 失败回 null 与真空列表区分：apply 侧保留上次数据，不得把任务/柜机/备货假报成 0
   async function fetchHomeDevices(silent?: boolean) {
     if (!canDevices.value && !canReplenishment.value) return [];
-    return softErr(merchantApi.devices(), [], '柜机加载失败', { silent });
+    return softErr(merchantApi.devices(), null, '柜机加载失败', { silent });
   }
 
   async function fetchHomeReplenishmentTasks(silent?: boolean) {
     if (!canReplenishment.value) return [];
-    return softErr(merchantApi.replenishmentTasks(), [], '补货任务加载失败', { silent });
+    return softErr(merchantApi.replenishmentTasks(), null, '补货任务加载失败', { silent });
   }
 
   async function fetchHomePrepList(silent?: boolean) {
     if (!canReplenishment.value) return [];
-    return softErr(merchantApi.replenishmentPrepList(), [], '备货清单加载失败', { silent });
+    return softErr(merchantApi.replenishmentPrepList(), null, '备货清单加载失败', { silent });
   }
 
   async function fetchHomeAnalytics(silent?: boolean) {
@@ -363,12 +379,16 @@ export function useHomeWorkbench() {
     aggFailed.stats = false;
     aggFailed.workbench = false;
     aggFailed.analytics = false;
-    // 消息未读角标（挂「我的」Tab）：首页落地即同步，不必先进消息中心；失败不改角标
-    void softErr(merchantApi.notifications(100), null, '消息加载失败', { silent: true }).then(
-      (rows) => {
-        if (rows) setMessagesTabBadge(rows.filter((m) => !m.read).length);
-      }
-    );
+    aggFailed.exceptions = false;
+    aggFailed.expiry = false;
+    // 消息未读角标（挂「我的」Tab）：首页落地即同步，不必先进消息中心；失败不改角标。
+    // 走专用未读计数接口——原先拉最近 100 条数未读，未读超过 100 时角标恒少报。
+    void softErr(merchantApi.notificationUnreadCount(), null, '消息加载失败', {
+      silent: true
+    }).then((res) => {
+      const count = Number(res?.count);
+      if (res && Number.isFinite(count) && count >= 0) setMessagesTabBadge(count);
+    });
     return Promise.all([
       softErr(merchantApi.stats(), {} as OpenApiMerchantDashboardStatsDto, '统计加载失败', {
         silent,
@@ -381,7 +401,7 @@ export function useHomeWorkbench() {
       fetchHomeDevices(silent),
       fetchHomeReplenishmentTasks(silent),
       fetchHomePrepList(silent),
-      softFallback(merchantApi.listAnnouncements(), [], '公告', { silent }),
+      softFallback(merchantApi.listAnnouncements(), null, '公告', { silent }),
       fetchHomeAnalytics(silent)
     ]);
   }
@@ -399,8 +419,11 @@ export function useHomeWorkbench() {
     analyticsDays.value = Number(analytics?.days || 7);
     // 与昨晚删柱图后一致：销量走 overview.itemQtySold，不再展示商户收入/客单/趋势柱
     salesQty7d.value =
-      canBusiness.value && !aggFailed.analytics && analytics?.itemQtySold != null
-        ? String(Number(analytics.itemQtySold) || 0)
+      canBusiness.value &&
+      !aggFailed.analytics &&
+      analytics?.itemQtySold != null &&
+      Number.isFinite(Number(analytics.itemQtySold))
+        ? String(Number(analytics.itemQtySold))
         : '—';
     if (aggFailed.stats) stats.value = {};
   }
@@ -408,8 +431,9 @@ export function useHomeWorkbench() {
   function applyHomeAlerts(
     s: OpenApiMerchantDashboardStatsDto,
     workbench: MerchantWorkbench,
-    exceptionPage: { items?: TodoSourceException[] },
-    expiryRows: TodoSourceExpiry[]
+    exceptionPage: { items?: TodoSourceException[]; partialFailure?: boolean; truncated?: boolean },
+    expiryRows: TodoSourceExpiry[],
+    devices: { deviceId?: string; merchantId?: string }[]
   ) {
     // workbench 聚合失败时四卡/离线显示「—」而非假 0；无 alerts 权限走 stats 口径，stats 失败同样「—」
     const wbOk = canAlerts.value && !aggFailed.workbench;
@@ -424,17 +448,37 @@ export function useHomeWorkbench() {
     openDisputeCount.value = wbOk ? workbench.openDisputes || 0 : '—';
     lowStockCount.value = wbOk ? workbench.lowStockItems || 0 : '—';
     expiryCount.value = wbOk ? workbench.expiryAlerts || 0 : '—';
+    // 与待办页同口径：按所选组织收窄 + 过滤本设备已隐藏，否则首页角标/优先待办
+    // 与待办页四卡对不上，两页来回切角标还会上下跳。
     const mergedTodos = canAlerts.value
-      ? mergeTodoItems({
-          exceptions: exceptionPage.items || [],
-          actionItems: workbench.actionItems || [],
-          expiryRows: expiryRows || []
-        })
+      ? filterDismissedTodos(
+          keepRowsInOrg(
+            mergeTodoItems({
+              exceptions: exceptionPage.items || [],
+              actionItems: workbench.actionItems || [],
+              expiryRows: expiryRows || []
+            }),
+            orgDeviceScope(getOrgFilter(), devices || []),
+            (a) => a.deviceId
+          )
+        )
       : [];
     // 🔴 MA-030（2026-11-02）：首页角标与底部 tab 角标必须同一个数——此前这里是
     // `mergedTodos.length`（全量）而 tab 角标是四卡合计（归类），出现同屏「60 vs 58」。
     // 统一走 todoBadgeCount；「全量 == 归类」由 todo-list.test.ts 的全类型清单钉住。
-    const badge = todoBadgeCount(mergedTodos);
+    // 部分源失败时合并结果只是下限：角标不得因失败下降（与待办页 todoBadgeAfterLoad 同口径，
+    // 此前首页直接用合并计数，异常/临期源一失败角标就假装「待办变少了」）。
+    const badge = todoBadgeAfterLoad({
+      previousBadge: Math.max(pendingCount.value, getLastAlertsTabBadge()),
+      computedBadge: todoBadgeCount(mergedTodos),
+      partialFailure:
+        aggFailed.workbench ||
+        aggFailed.exceptions ||
+        aggFailed.expiry ||
+        !!exceptionPage.partialFailure ||
+        // 首页每状态只拉 1 页：异常超 100 条时计数是下限，角标不得低于待办页已发布值
+        !!exceptionPage.truncated
+    });
     pendingCount.value = badge;
     setAlertsTabBadge(badge);
     // F1-UX：概况卡补货员分支需要「停售柜机」数
@@ -491,8 +535,14 @@ export function useHomeWorkbench() {
       announcements,
       analytics
     ] = bundle;
-    meName.value = profile.displayName || profile.phoneNumber || '同事';
+    // 页头不展示完整手机号（与缓存去手机号同口径），无显示名时用「同事」
+    meName.value = profile.displayName || '同事';
     merchantNames.value = formatMerchantNames(profile.merchants);
+    const accountKey = `${profile.phoneNumber || ''}|${(profile.merchants || [])
+      .map((m) => m.merchantId)
+      .join(',')}`;
+    if (badgeAccountKey && badgeAccountKey !== accountKey) pendingCount.value = 0;
+    badgeAccountKey = accountKey;
     const org = getOrgFilter();
     if (org) {
       const orgName = profile.merchants?.find((m) => m.merchantId === org)?.merchantName || org;
@@ -500,30 +550,37 @@ export function useHomeWorkbench() {
     } else {
       orgNote.value = '';
     }
-    latestAnnouncement.value = announcements?.[0] || null;
+    // 公告/柜机/任务/备货拉取失败（null）保留上次数据，不假报「暂无」
+    if (announcements) latestAnnouncement.value = announcements[0] || null;
     stats.value = s as Record<string, unknown>;
     const days = trend?.last7Days || [];
     applyHomeFinanceKpis(s, analytics, days);
-    applyHomeAlerts(s, workbench, exceptionPage, expiryRows);
+    applyHomeAlerts(s, workbench, exceptionPage, expiryRows, devices || []);
 
-    const map: Record<string, string> = {};
-    for (const d of devices as { deviceId: string; deviceName?: string }[]) {
-      map[d.deviceId] = d.deviceName || d.deviceId;
+    if (devices) {
+      const map: Record<string, string> = {};
+      for (const d of devices as { deviceId: string; deviceName?: string }[]) {
+        map[d.deviceId] = d.deviceName || d.deviceId;
+      }
+      deviceMap.value = map;
     }
-    deviceMap.value = map;
-    applyTaskPreview(tasks as TaskRow[]);
+    if (tasks) applyTaskPreview(tasks as TaskRow[]);
     // CB-079 档 A 补口：备货单是操作入口，按「操作入口跟组织」判据与待办/补货任务同规则收窄
     const prepScope = orgDeviceScope(
       getOrgFilter(),
       (devices as { deviceId?: string; merchantId?: string }[]) || []
     );
-    prepList.value = canReplenishment.value
-      ? keepRowsInOrg(
-          (prep || []) as import('@aicabinet/shared-types').OpenApiMerchantPrepGroupDto[],
-          prepScope,
-          (g) => g.deviceId
-        )
-      : [];
+    if (prep) {
+      prepList.value = canReplenishment.value
+        ? keepRowsInOrg(
+            prep as import('@aicabinet/shared-types').OpenApiMerchantPrepGroupDto[],
+            prepScope,
+            (g) => g.deviceId
+          )
+        : [];
+    } else if (!canReplenishment.value) {
+      prepList.value = [];
+    }
   }
 
   /**

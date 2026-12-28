@@ -16,6 +16,6 @@ public record AdjustBalanceRequest(
         @Min(value = -100_000_000L, message = "单笔调账不得超过 ±1,000,000.00 元")
         @Max(value = 100_000_000L, message = "单笔调账不得超过 ±1,000,000.00 元")
         int deltaCents,
-        @NotBlank String reason,
+        @NotBlank @Size(max = 100, message = "调整原因不能超过 100 个字符") String reason,
         @NotBlank @Size(max = 128) String idempotencyKey
 ) {}

@@ -33,12 +33,20 @@ class OpsRiskAdminServiceTest {
     @Mock RiskEventMapper riskEventRepository;
     @Mock com.aicabinet.trade.mapper.UserBlacklistMapper blacklistRepository;
     @Mock AdminAuditService auditService;
+    @Mock MerchantScopeService merchantScopeService;
+    @Mock com.aicabinet.trade.mapper.UserInfoMapper userInfoRepository;
     private OpsRiskAdminService service;
 
     @BeforeEach
     void setUp() {
         service = new OpsRiskAdminService(permissionService, riskControlService,
-                riskEventRepository, blacklistRepository, auditService);
+                riskEventRepository, blacklistRepository, auditService,
+                merchantScopeService, userInfoRepository);
+        // 默认不限设备范围（pushdown 返回 null）
+        org.mockito.Mockito.lenient()
+                .when(merchantScopeService.pushdownDeviceIds(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenReturn(null);
     }
 
     private RiskEvent event(String severity) {

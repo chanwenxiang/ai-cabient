@@ -122,6 +122,7 @@ class PromotionCostBearerGuardTest {
         PromotionActivity a = new PromotionActivity();
         a.setActivityType("FULL_REDUCE");
         a.setDeviceScope("SPECIFIC");
+        a.setActivityName("测试活动");
         a.setCostBearer("platform");
         a.setStartTime(Instant.now());
         a.setEndTime(Instant.now().plus(1, ChronoUnit.DAYS));

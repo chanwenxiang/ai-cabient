@@ -1,7 +1,9 @@
 <template>
   <view class="page-root">
     <app-nav-bar title="账单结果" />
-    <view v-if="loading" class="card"
+    <!-- loading 只占首屏：已有订单/错误/识别中画面时不得被 loading 独占整页遮住
+         （2026-12-28：静默刷新抢跑曾让 loading 永不清，整页卡死「加载中」） -->
+    <view v-if="loading && !order && !error && !recognizing" class="card"
       ><text class="meta">{{ UI_COPY.loading }}</text></view
     >
     <!-- 与订单详情/审核详情同一套错误态（共享 error-state）：缺参数 / 404 不给「重试」（MA-501 同族判据） -->
@@ -44,8 +46,8 @@
       </view>
 
       <view class="card amount-card">
-        <text class="amount-label">实付金额</text>
-        <text class="amount">{{ fmtMoney(order.totalAmountCents) }}</text>
+        <text class="amount-label">{{ amountLabel }}</text>
+        <text class="amount">{{ amountText }}</text>
         <text v-if="payChannelText" class="pay-channel">{{ payChannelText }}</text>
         <text v-if="showZeroHint" class="zero-hint">本次未取走商品，未产生扣款</text>
       </view>
@@ -83,19 +85,23 @@
             />
             <view class="line-main">
               <text class="line-name"
-                >{{ line.skuName || '商品' }} × {{ line.quantity
+                >{{ line.skuName || '商品' }} × {{ lineQtyText(line.quantity)
                 }}{{ line.unit ? ` ${line.unit}` : '' }}</text
               >
-              <text v-if="line.unitPriceCents != null" class="line-unit"
-                >单价 {{ fmtMoney(line.unitPriceCents) }}</text
+              <text v-if="validCents(line.unitPriceCents) != null" class="line-unit"
+                >单价 {{ fmtMoney(validCents(line.unitPriceCents)) }}</text
               >
             </view>
-            <text class="line-amt">{{ fmtMoney(line.lineAmountCents) }}</text>
+            <text class="line-amt">{{ centsText(line.lineAmountCents) }}</text>
           </view>
         </view>
         <text v-else class="empty-lines">本次未识别到取走商品</text>
         <view
-          v-if="baseCents > 0 && baseCents !== Number(order.totalAmountCents ?? 0)"
+          v-if="
+            baseCents > 0 &&
+            validCents(order.totalAmountCents) != null &&
+            baseCents !== validCents(order.totalAmountCents)
+          "
           class="sum-row"
         >
           <text class="sum-label">商品合计</text>
@@ -156,7 +162,13 @@
         >
           <text class="info-label">退款</text>
           <text class="info-value pos"
-            >{{ order.status === 'PARTIAL_REFUNDED' ? '部分退款' : '已退款'
+            >{{
+              order.status === 'PARTIAL_REFUNDED'
+                ? '部分退款'
+                : order.status === 'REFUNDED'
+                  ? '已退款'
+                  : '有退款记录'
+            }}
             }}{{ refundCents(order) > 0 ? ` ${fmtMoney(refundCents(order))}` : ''
             }}{{ order.refundedAt ? ` · ${formatPayTime(order.refundedAt)}` : '' }}</text
           >
@@ -259,6 +271,8 @@
           mode="widthFix"
           role="button"
           aria-label="查看活动详情"
+          @load="popupImageLoaded = true"
+          @error="popupVisible = false"
           @click="onAfterClosePopupTap"
         />
         <text
@@ -410,15 +424,17 @@ let popupChecked = false;
 
 // MA-579：日期键统一由 utils/popup-seen 的 todayKey 提供（东八区，且与写入侧同一份实现）
 
+const popupImageLoaded = ref(false);
 async function maybeShowAfterClosePopup(device?: string) {
   if (popupChecked) return;
-  popupChecked = true;
   try {
     const list = await consumerApi.marketingPopups('POPUP_AFTER_CLOSE', device || undefined);
+    popupChecked = true;
     const popup = (list || [])[0];
     if (!popup?.imageUrl) return;
     if (popupSeen.seenDay(popup.activityId) === todayKey()) return;
     afterClosePopup.value = popup;
+    popupImageLoaded.value = false;
     popupVisible.value = true;
     reportPopup('POPUP_AFTER_CLOSE', popup.activityId, 'IMPRESSION');
   } catch {
@@ -436,7 +452,7 @@ function reportPopup(
 }
 
 function closeAfterClosePopup() {
-  if (afterClosePopup.value) {
+  if (afterClosePopup.value && popupImageLoaded.value) {
     popupSeen.markSeen(afterClosePopup.value.activityId);
   }
   popupVisible.value = false;
@@ -444,11 +460,12 @@ function closeAfterClosePopup() {
 
 function onAfterClosePopupTap() {
   const target = afterClosePopup.value?.ctaPath;
-  reportPopup('POPUP_AFTER_CLOSE', afterClosePopup.value?.activityId as number, 'CLICK');
-  closeAfterClosePopup();
-  if (target && isSafeCampaignPath(target)) {
-    openCampaignPath(target);
+  const navigable = !!target && isSafeCampaignPath(target);
+  if (navigable && afterClosePopup.value) {
+    reportPopup('POPUP_AFTER_CLOSE', afterClosePopup.value.activityId, 'CLICK');
   }
+  closeAfterClosePopup();
+  if (navigable && target) openCampaignPath(target);
 }
 const orderHeader = computed(() =>
   resultOrderHeader(order.value?.status, order.value?.totalAmountCents)
@@ -458,8 +475,29 @@ const statusIcon = computed(() => orderHeader.value.icon);
 const headerTitle = computed(() => orderHeader.value.title);
 /** 零元提示只对已知成功态成立，未知/失败状态不得宣称「未产生扣款」 */
 const showZeroHint = computed(
-  () => statusTone.value === 'ok' && Number(order.value?.totalAmountCents ?? 0) <= 0
+  () => statusTone.value === 'ok' && validCents(order.value?.totalAmountCents) === 0
 );
+/** 金额字段校验：缺失/非法 = 未知（—），不得 fmtMoney 假 ¥0.00 */
+function validCents(raw: unknown): number | null {
+  if (raw == null) return null;
+  const v = Number(raw);
+  return Number.isSafeInteger(v) && v >= 0 ? v : null;
+}
+function centsText(raw: unknown): string {
+  const v = validCents(raw);
+  return v == null ? '—' : fmtMoney(v);
+}
+function lineQtyText(raw: unknown): string {
+  const v = Number(raw);
+  return Number.isSafeInteger(v) && v > 0 ? String(v) : '—';
+}
+const amountText = computed(() => centsText(order.value?.totalAmountCents));
+const amountLabel = computed(() => {
+  const s = String(order.value?.status || '').toUpperCase();
+  if (s === 'PENDING' || s === 'UNPAID') return '应付金额';
+  if (s === 'PAID' || s === 'COMPLETED' || s === 'PARTIAL_REFUNDED') return '实付金额';
+  return '订单金额';
+});
 // 模板直接引用（v-if="sessionId && …"）：必须是 ref，普通 let 赋值不触发重渲染
 const sessionId = ref('');
 /** 入口参数快照：重试/刷新/登录回跳都以它为准，加载失败时订单还没落页也不丢单号 */
@@ -619,6 +657,8 @@ async function onSubscribeBill() {
       (item) => item.tmplId === subscribeTmplId.value && item.status === 'accept'
     );
     showSubscribeFeedback(result, '账单提醒已开启');
+  } catch {
+    showError('订阅失败，请重试');
   } finally {
     subscribing.value = false;
   }
@@ -663,10 +703,18 @@ onShow(() => {
 useAutoRefresh({
   intervalMs: 3000,
   load: refreshQuietly,
-  shouldContinue: () => !isOrderTerminal(order.value?.status),
+  // 缺参/404/401 已确定取不到：停表，不每 3s 重打必然失败的请求（与详情/争议页同口径）
+  shouldContinue: () =>
+    !errorUnrecoverable.value && !needsLogin.value && !isOrderTerminal(order.value?.status),
   maxDurationMs: 180_000,
+  // loading 中（bootstrap 在途）不得轮询：refreshQuietly 会 ++loadSeq 使 bootstrap 的
+  // finally 因 seq 过期不再清 loading，整页卡死「加载中」（2026-12-28）
   canRefresh: () =>
-    !showDispute.value && !disputeLoading.value && !refundLoading.value && !paying.value
+    !loading.value &&
+    !showDispute.value &&
+    !disputeLoading.value &&
+    !refundLoading.value &&
+    !paying.value
 });
 
 onPullDownRefresh(() => {
@@ -710,7 +758,11 @@ async function bootstrap(opts?: Record<string, string>, force = false) {
     loading.value = false;
     return;
   }
-  if (!force && key === loadedKey && (order.value || error.value)) return;
+  if (!force && key === loadedKey && (order.value || error.value)) {
+    // 已有画面可看：清掉可能残留的 loading，否则 canRefresh 排除 loading 后轮询永不恢复
+    loading.value = false;
+    return;
+  }
   const entryChanged = key !== loadedKey;
   loadedKey = key;
   entryOrderId.value = nextOrder;
@@ -735,6 +787,8 @@ async function bootstrap(opts?: Record<string, string>, force = false) {
     popupChecked = false;
     afterClosePopup.value = null;
     popupVisible.value = false;
+    pollExpired.value = false;
+    startPollExpiryTimer();
   }
   sessionId.value = nextSession;
   error.value = '';
@@ -752,6 +806,10 @@ async function bootstrap(opts?: Record<string, string>, force = false) {
 function applyOrderSnapshot(next: OrderDetailDto) {
   order.value = next;
   error.value = '';
+  // 拉取成功即证明登录态与订单都有效：清掉旧的 401/404 标记，否则 shouldContinue
+  // 仍按 needsLogin 停表，登录回来后非终态订单再也不会自动刷新
+  needsLogin.value = false;
+  errorUnrecoverable.value = false;
   recognizing.value = false;
   statusLabel.value = orderStatusLabel(next?.status);
   if (next?.orderId) entryOrderId.value = String(next.orderId);
@@ -787,7 +845,19 @@ async function loadBySession(sid: string, seq: number) {
       settle(consumerApi.getSessionOrder(sid))
     ]);
     if (seq !== loadSeq) return;
-    if (sessResult.ok) deviceId.value = sessResult.value.deviceId || '';
+    if (sessResult.ok) {
+      deviceId.value = sessResult.value.deviceId || '';
+      const sessState = String(sessResult.value.state || '').toUpperCase();
+      if (
+        (sessState === 'FAILED' || sessState === 'CANCELLED') &&
+        !(orderResult.ok && orderResult.value?.orderId)
+      ) {
+        recognizing.value = false;
+        errorUnrecoverable.value = true;
+        error.value = sessState === 'CANCELLED' ? '本次开门已取消' : '本次购物未完成';
+        return;
+      }
+    }
     if (orderResult.ok && orderResult.value?.orderId) {
       // 校验响应属于当前入口会话，迟到/串单响应不得落页
       const respSession = String(orderResult.value.sessionId || '').trim();
@@ -843,7 +913,7 @@ function retryLoad() {
 }
 
 /**
- * 静默重拉：不碰 loading、失败不弹提示。
+ * 静默重拉：不置 loading、普通失败不弹提示（401 除外，见 catch）。
  * 供「轮询」与「重新回到本页」使用 —— 后端的处理结果到了，页面自己跟上。
  */
 async function refreshQuietly() {
@@ -868,21 +938,53 @@ async function refreshQuietly() {
     }
   } catch (e) {
     if (seq !== loadSeq) return;
-    // 已有订单快照时刷新失败保留订单（退款后回读失败尤其不能把订单打成错误态）；
-    // 入口单号仍在，下次轮询/手动刷新可继续跟进。
-    if (order.value) return;
+    const status = (e as { status?: number } | null)?.status;
+    // 已有订单快照时普通刷新失败保留订单（退款后回读失败尤其不能把订单打成错误态）；
+    // 入口单号仍在，下次轮询/手动刷新可继续跟进。但 401 是登录态失效，吞掉会让用户
+    // 停在过期快照上、轮询每 3s 重打必然 401 的请求且永远不给登录入口（2026-12-28）：
+    // 401 必须落错误态（needsLogin ⇒「去登录」且 shouldContinue 停表）。
+    if (order.value && status !== 401) return;
     // C-09：仅会话单 404（订单尚未生成）视为「识别中」；401/5xx 必须落错误态，
     // 不能静默吞掉让用户长期停在「账单生成中」。
-    const status = (e as { status?: number } | null)?.status;
-    if (!oid && status === 404) return;
+    if (!oid && status === 404) {
+      // 订单未落单也可能是会话已失败/取消：查会话终态，避免永久「账单生成中」
+      try {
+        const sess = await consumerApi.getSession(sid);
+        if (seq !== loadSeq) return;
+        const sessState = String(sess?.state || '').toUpperCase();
+        if (sessState === 'FAILED' || sessState === 'CANCELLED') {
+          recognizing.value = false;
+          errorUnrecoverable.value = true;
+          error.value = sessState === 'CANCELLED' ? '本次开门已取消' : '本次购物未完成';
+        }
+      } catch (sessErr) {
+        if (seq !== loadSeq) return;
+        // 会话查询 401 同样不得吞：否则永久停在「账单生成中」且轮询一直打 401
+        if ((sessErr as { status?: number } | null)?.status === 401) {
+          recognizing.value = false;
+          errorUnrecoverable.value = false;
+          needsLogin.value = true;
+          error.value = sessErr instanceof Error ? sessErr.message : '登录已过期，请重新登录';
+        }
+        /* 其余会话查询失败保留识别中，下次轮询再判 */
+      }
+      return;
+    }
     recognizing.value = false;
     errorUnrecoverable.value = status === 404;
     needsLogin.value = status === 401;
     error.value = e instanceof Error ? e.message : '加载失败';
+  } finally {
+    // 自愈 loading（2026-12-28）：本函数 ++loadSeq 后，bootstrap 的 finally 会因 seq
+    // 过期不再清 loading；轮询已由 canRefresh 排除 loading，但 onShow 重进/下拉刷新/
+    // 支付退款回读仍可抢跑。本轮仍是最新 seq 时必须清，否则整页卡死且重进页只走
+    // 静默刷新、永远无法自愈；已有更新的加载在途（seq 已被顶掉）则不碰它的 loading。
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
 function openDispute() {
+  if (disputeLoading.value || refundLoading.value || paying.value) return;
   const seed = seedDisputeForm();
   refundMode.value = seed.refundMode;
   disputeReason.value = seed.disputeReason;
@@ -893,6 +995,7 @@ function openDispute() {
 }
 
 function openRefund() {
+  if (disputeLoading.value || refundLoading.value || paying.value) return;
   const seed = seedRefundForm();
   refundMode.value = seed.refundMode;
   disputeReason.value = seed.disputeReason;
@@ -953,6 +1056,7 @@ async function submitAction() {
 }
 
 async function submitDispute() {
+  if (disputeLoading.value || refundLoading.value) return;
   const reason = disputeReason.value.trim();
   if (!sessionId.value) {
     showError('缺少订单信息');
@@ -964,22 +1068,26 @@ async function submitDispute() {
     return;
   }
   disputeLoading.value = true;
+  const sid = sessionId.value;
   try {
     await consumerApi.fileDispute(
       buildFileDisputeBody({
-        sessionId: sessionId.value,
+        sessionId: sid,
         reason,
         category: selectedCategory.value,
         evidenceFileIds: evidenceFileIds(evidence.value)
       })
     );
+    if (sessionId.value !== sid) return;
     disputeFiled.value = true;
     showDispute.value = false;
     // 刷新订单状态，让页头切到「争议中」而不是仍显示购物完成；失败保留现有订单
     await refreshQuietly();
     showSuccess('申诉已提交');
   } catch (e) {
+    if (sessionId.value !== sid) return;
     showError(consumerAppealErrorMessage(e, '提交失败'));
+    await refreshQuietly();
   } finally {
     disputeLoading.value = false;
   }
@@ -1006,11 +1114,11 @@ function ensureRefundClientId(oid: string, fingerprint: string) {
 }
 
 async function submitRefund() {
-  // 入口第一行同步占门闩，覆盖确认弹窗/请求全程，防连点并发退款
-  if (refundLoading.value) return;
+  // 入口第一行同步占门闩，覆盖确认弹窗/请求全程，防连点并发退款；与申诉互斥（同 submitDispute）
+  if (refundLoading.value || disputeLoading.value) return;
   refundLoading.value = true;
+  const oid = order.value?.orderId;
   try {
-    const oid = order.value?.orderId;
     const reason = disputeReason.value.trim();
     if (!oid) {
       showError('缺少订单编号');
@@ -1034,6 +1142,10 @@ async function submitRefund() {
       confirmText: '确认退款'
     });
     if (!confirmed) return;
+    if (order.value?.orderId !== oid) {
+      showError('订单已切换，请重新确认退款');
+      return;
+    }
     const fingerprint = refundIntentFingerprint({
       orderId: oid,
       scope: 'FULL',
@@ -1052,7 +1164,9 @@ async function submitRefund() {
     );
     // 🔴 2026-11-10 审计 P1-8：原实现只置本地标记不拉快照 ⇒ 页面显示「已退款」，
     // 但 refundedCents/refundedAt 还是退款前的值。回读失败保留现有订单（refreshQuietly 口径）。
+    if (order.value?.orderId !== oid) return;
     await refreshQuietly();
+    if (order.value?.orderId !== oid) return;
     // 退款成功 ⇒ 清幂等键：下一次退款是新意图
     refundClientId.value = '';
     refundClientFingerprint.value = '';
@@ -1066,7 +1180,9 @@ async function submitRefund() {
         : '已退款';
     showSuccess(result.message || '退款成功');
   } catch (e) {
+    if (order.value?.orderId !== oid) return;
     showError(consumerAppealErrorMessage(e, '退款失败'));
+    await refreshQuietly();
   } finally {
     refundLoading.value = false;
   }

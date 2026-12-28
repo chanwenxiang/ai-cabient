@@ -328,6 +328,10 @@ public class ScheduledTaskRegistry {
 
     private void register(String key, String name, String group, String scheduleDesc,
                           long leaseSeconds, Runnable action) {
+        // 重复 key 此前静默覆盖：手动触发会跑错任务体、看护按错名告警。启动即报错。
+        if (tasks.containsKey(key)) {
+            throw new IllegalStateException("duplicate scheduled task key: " + key);
+        }
         tasks.put(key, new TaskDescriptor(
                 key, name, group, scheduleDesc, leaseSeconds, XxlJobManagedTasks.isManaged(key), action));
     }

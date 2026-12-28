@@ -1,4 +1,6 @@
 package com.aicabinet.common.dto;
 
-/** 定时任务备注更新请求。 */
-public record UpdateScheduledTaskRemarkRequest(String remark) {}
+import jakarta.validation.constraints.Size;
+
+/** 定时任务备注更新请求（remark 为空表示清空）。 */
+public record UpdateScheduledTaskRemarkRequest(@Size(max = 500) String remark) {}

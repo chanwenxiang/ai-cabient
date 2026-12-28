@@ -89,9 +89,10 @@ public class MemberLevelAdminService {
             }
         }
         rule.setLevelCode(code);
-        rule.setLevelName(dto.levelName() == null
+        // 空白名与 null 同口径回退默认展示名（此前 "" 原样落库，C 端等级名空白）；非空去首尾空格
+        rule.setLevelName(dto.levelName() == null || dto.levelName().isBlank()
                 ? MemberService.displayLevelName(code, null)
-                : dto.levelName());
+                : dto.levelName().trim());
         rule.setMinSpent(dto.minSpent());
         rule.setMaxSpent(dto.maxSpent());
         rule.setMinPoints(dto.minPoints());
@@ -104,6 +105,21 @@ public class MemberLevelAdminService {
         rule.setStatus(normalizeStatus(dto.status()));
         rule.setUpdatedAt(Instant.now());
         MemberLevelRuleDto saved = toDto(levelRuleRepository.save(rule));
+        if (dto.id() != null && (dto.minSpent() == null || dto.maxSpent() == null)) {
+            // updateById 默认跳过 null 列：编辑时把 maxSpent 清空改「不设上限」、
+            // 或 minSpent 清空改「无消费路径」，save 不会真清列，旧上限/下限残留且
+            // 返回 DTO 还显示 null（界面以为已改、判级仍按旧区间）。显式 wrapper 清列。
+            var clear = com.baomidou.mybatisplus.core.toolkit.Wrappers
+                    .<MemberLevelRule>lambdaUpdate()
+                    .eq(MemberLevelRule::getId, dto.id());
+            if (dto.minSpent() == null) {
+                clear.set(MemberLevelRule::getMinSpent, null);
+            }
+            if (dto.maxSpent() == null) {
+                clear.set(MemberLevelRule::getMaxSpent, null);
+            }
+            levelRuleRepository.update(null, clear);
+        }
         auditService.appendLog(operatorId, "MEMBER_LEVEL_UPSERT", "MEMBER_LEVEL",
                 String.valueOf(saved.id()),
                 "code=" + saved.levelCode() + ",name=" + saved.levelName()
@@ -121,12 +137,22 @@ public class MemberLevelAdminService {
         if (dto.maxSpent() != null && dto.maxSpent().signum() < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "maxSpent 不能为负");
         }
+        // 会员域金额列是 DECIMAL(12,2) 元：超 2 位小数落库被静默四舍五入，门槛与运营填的不一致
+        if ((dto.minSpent() != null && dto.minSpent().scale() > 2)
+                || (dto.maxSpent() != null && dto.maxSpent().scale() > 2)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "minSpent/maxSpent 为元，最多 2 位小数");
+        }
         if (dto.minSpent() != null && dto.maxSpent() != null
                 && dto.minSpent().compareTo(dto.maxSpent()) >= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "minSpent 必须小于 maxSpent");
         }
         if (dto.minPoints() < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "minPoints 不能为负");
+        }
+        // sortorder 是判级权重（取最后达标档）：负数会让该档排到 NORMAL 之前静默失效
+        if (dto.sortOrder() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sortOrder 不能为负");
         }
         // 倍率上限：此前只拦负数，误填 100/1000（如把百分比当倍率）会让该档消费返分
         // 放大百倍、积分负债失控且无任何拦截。封顶 10 倍（现行各档远低于此），超限须改代码评审。

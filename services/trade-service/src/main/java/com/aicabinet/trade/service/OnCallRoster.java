@@ -48,15 +48,22 @@ public final class OnCallRoster {
 
         /** 该条目在 {@code at} 时刻是否在班。 */
         public boolean coversAt(LocalDateTime at) {
-            int dow = at.getDayOfWeek().getValue();
-            if (!days.isEmpty() && !days.contains(dow)) {
-                return false;
-            }
             int hour = at.getHour();
             if (startHour <= endHour) {
-                return hour >= startHour && hour < endHour;
+                int dow = at.getDayOfWeek().getValue();
+                return (days.isEmpty() || days.contains(dow))
+                        && hour >= startHour && hour < endHour;
             }
-            return hour >= startHour || hour < endHour;  // 跨夜班
+            // 跨夜班按开班日算星期：周一22点到周二6点的班，周二凌晨仍属周一的班
+            if (hour >= startHour) {
+                int dow = at.getDayOfWeek().getValue();
+                return days.isEmpty() || days.contains(dow);
+            }
+            if (hour < endHour) {
+                int dow = at.minusDays(1).getDayOfWeek().getValue();
+                return days.isEmpty() || days.contains(dow);
+            }
+            return false;
         }
     }
 
@@ -136,6 +143,12 @@ public final class OnCallRoster {
                         maskPhone(phone));
                 return null;
             }
+        }
+        // 时段写了却不是整数（如字符串"9"）不得回落0/24把值班窗静默放宽成全天
+        if ((node.hasNonNull("startHour") && !node.get("startHour").isInt())
+                || (node.hasNonNull("endHour") && !node.get("endHour").isInt())) {
+            log.warn("on-call entry for phone {} has non-integer window; skipped", maskPhone(phone));
+            return null;
         }
         int start = intOr(node, "startHour", 0);
         int end = intOr(node, "endHour", 24);

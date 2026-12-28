@@ -69,8 +69,9 @@ const csvOptions: CrudCsvOptions = {
       r.contactName || '',
       maskPhoneDisplay(r.contactPhone),
       (r.accounts || [])
+        .filter((a: SettlementPayeeAccount) => a.isDefault && a.status === 'ACTIVE')
         .map((a: SettlementPayeeAccount) => `${channelLabel(a.channel)} ${a.accountNoMask}`)
-        .join('; '),
+        .join('; ') || '未配置默认账户',
       statusLabel(r.status),
       r.remark || ''
     ])
@@ -131,13 +132,24 @@ function channelLabel(value: string) {
 function statusLabel(value: string) {
   return statusText[value] || value;
 }
+function bindingLabel(row: SettlementPayee) {
+  if (row.category === 'SUPPLIER') return row.supplierId ? `供应商 ${row.supplierId}` : '未绑定';
+  if (row.category === 'SITE')
+    return row.siteContractId != null ? `场地合同 ${row.siteContractId}` : '未绑定';
+  if (row.category === 'OPERATOR') return row.deviceId ? `柜机 ${row.deviceId}` : '未绑定';
+  return '—';
+}
 
-function rowActions(): CrudRowAction[] {
+function rowActions(row: SettlementPayee): CrudRowAction[] {
   if (!canEdit.value) return [];
-  return [
-    { key: 'edit', label: '编辑', icon: Edit, perm: 'ops:settlement:edit' },
-    { key: 'account', label: '加账户', icon: Plus, perm: 'ops:settlement:edit' }
+  const actions: CrudRowAction[] = [
+    { key: 'edit', label: '编辑', icon: Edit, perm: 'ops:settlement:edit' }
   ];
+  // 已停用收款方后端拒绝新增账户，前端不展示注定失败的入口。
+  if (row.status === 'ACTIVE') {
+    actions.push({ key: 'account', label: '加账户', icon: Plus, perm: 'ops:settlement:edit' });
+  }
+  return actions;
 }
 
 function resetBinding() {
@@ -277,6 +289,17 @@ async function saveAccount() {
   if (accountForm.channel === 'BANK' && !accountForm.bankName.trim()) {
     return ElMessage.warning('银行卡账户请填写开户行');
   }
+  if (accountForm.asDefault) {
+    try {
+      await ElMessageBox.confirm(
+        '该账户保存后将成为默认收款账户，此后该收款方的打款将打到该账户。确认继续？',
+        '设为默认账户',
+        { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '返回修改' }
+      );
+    } catch {
+      return;
+    }
+  }
   saving.value = true;
   try {
     await api.request(SettlementPayeeEndpoints.accounts(accountPayeeId.value), 'POST', {
@@ -335,11 +358,17 @@ async function setDefault(row: SettlementPayee, account: SettlementPayeeAccount)
 
 async function disableAccount(row: SettlementPayee, account: SettlementPayeeAccount) {
   try {
-    await ElMessageBox.confirm(`确认停用账户 ${account.accountNoMask}？`, '停用账户', {
-      type: 'warning',
-      confirmButtonText: '确认停用',
-      cancelButtonText: '取消'
-    });
+    await ElMessageBox.confirm(
+      account.isDefault
+        ? `确认停用默认账户 ${account.accountNoMask}？停用后该收款方将无默认账户，付款会被拦截，须先设新默认账户。`
+        : `确认停用账户 ${account.accountNoMask}？`,
+      '停用账户',
+      {
+        type: 'warning',
+        confirmButtonText: '确认停用',
+        cancelButtonText: '取消'
+      }
+    );
   } catch {
     return;
   }
@@ -414,6 +443,9 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
       <el-table-column label="类别" width="130" class-name="col-status">
         <template #default="{ row }">{{ categoryLabel(row.category) }}</template>
       </el-table-column>
+      <el-table-column label="绑定主体" min-width="150" class-name="col-text">
+        <template #default="{ row }">{{ bindingLabel(row) }}</template>
+      </el-table-column>
       <el-table-column prop="contactName" label="联系人" width="110" class-name="col-text" />
       <el-table-column label="联系电话" width="130" class-name="col-text">
         <template #default="{ row }">{{ maskPhoneDisplay(row.contactPhone) || '暂无' }}</template>
@@ -423,12 +455,17 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
           <template v-if="row.accounts?.length">
             <div v-for="account in row.accounts" :key="account.accountId" class="account-line">
               <span>{{ channelLabel(account.channel) }} · {{ account.accountNoMask }}</span>
-              <el-tag v-if="account.isDefault" size="small" type="success">默认</el-tag>
-              <el-tag v-else-if="account.status !== 'ACTIVE'" size="small" type="info">{{
-                statusLabel('DISABLED')
+              <el-tag v-if="account.status !== 'ACTIVE'" size="small" type="info">{{
+                statusLabel(account.status)
               }}</el-tag>
+              <el-tag v-else-if="account.isDefault" size="small" type="success">默认</el-tag>
               <el-button
-                v-if="canEdit && account.status === 'ACTIVE' && !account.isDefault"
+                v-if="
+                  canEdit &&
+                  row.status === 'ACTIVE' &&
+                  account.status === 'ACTIVE' &&
+                  !account.isDefault
+                "
                 link
                 type="primary"
                 :disabled="saving"

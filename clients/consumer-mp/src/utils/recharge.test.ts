@@ -169,6 +169,46 @@ describe('runAlipayRecharge · MP 内已到账语义（F4）', () => {
     expect(result.settled).toBe(true);
   });
 
+  it('6004（处理结果未知）⇒ 同样保留 pending 走轮询，不得当失败（2026-12-28）', async () => {
+    const mod = await importModule();
+    H.createRechargePrepay.mockResolvedValueOnce({
+      orderId: 'R-9',
+      debugInfo: { mode: 'live' },
+      alipayPay: { tradeNo: 'T-9' }
+    });
+    H.tradePay.mockImplementationOnce(
+      (options: { success?: (r: { resultCode?: string }) => void }) =>
+        options.success?.({ resultCode: '6004' })
+    );
+    let pendingDuringPoll: unknown;
+    H.getRechargeOrder.mockImplementationOnce(async () => {
+      pendingDuringPoll = storage['pending_recharge_order_id'];
+      return { status: 'PAID' };
+    });
+
+    const result = await mod.runAlipayRecharge(2000, 'key-9');
+
+    expect(pendingDuringPoll).toBe('R-9');
+    expect(result).toEqual({ orderId: 'R-9', mode: 'live', settled: true });
+  });
+
+  it('99（忘记密码退出收银台）⇒ 按取消处理，清 pending（2026-12-28）', async () => {
+    const mod = await importModule();
+    H.createRechargePrepay.mockResolvedValueOnce({
+      orderId: 'R-10',
+      debugInfo: { mode: 'live' },
+      alipayPay: { tradeNo: 'T-10' }
+    });
+    H.tradePay.mockImplementationOnce(
+      (options: { success?: (r: { resultCode?: string }) => void }) =>
+        options.success?.({ resultCode: '99' })
+    );
+
+    await expect(mod.runAlipayRecharge(2000, 'key-10')).rejects.toThrow('已取消支付');
+    expect(H.getRechargeOrder).not.toHaveBeenCalled();
+    expect(storage['pending_recharge_order_id']).toBeUndefined();
+  });
+
   it('tradePay fail 回调（结果未知）⇒ 先查订单；仍待支付则保留 pending 抛确认中文案', async () => {
     const mod = await importModule();
     H.createRechargePrepay.mockResolvedValueOnce({

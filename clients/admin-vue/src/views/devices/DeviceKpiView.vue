@@ -60,11 +60,11 @@
       </div>
       <div class="kpi-card">
         <div class="kpi-label">故障异常平均处置时长</div>
-        <div class="kpi-value">{{ hoursText(row?.avgLockHours, '暂无样本') }}</div>
+        <div class="kpi-value">{{ avgHoursText(row?.avgLockHours) }}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">离线异常平均处置时长</div>
-        <div class="kpi-value">{{ hoursText(row?.avgRecoverHours, '暂无样本') }}</div>
+        <div class="kpi-value">{{ avgHoursText(row?.avgRecoverHours) }}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">人工介入率（人工/全部解锁）</div>
@@ -88,7 +88,10 @@
         empty-text="暂无趋势数据"
         :height="280"
       />
-      <div class="trend-hint">缺日或请求失败显示断点，不会补 0（0 表示当天确实无事件）。</div>
+      <div class="trend-hint">
+        趋势以所选日期为末日向前取 7 / 30 天；缺日或请求失败显示断点，不会补 0（0
+        表示当天确实无事件）。
+      </div>
     </div>
   </el-card>
 </template>
@@ -140,11 +143,23 @@ const interventionRateText = computed(() => {
   const auto = Number(r.autoUnlockCount);
   const manual = Number(r.manualUnlockCount);
   if (auto + manual <= 0) return '无解锁样本';
-  if (r.manualInterventionRate != null) {
+  if (
+    r.manualInterventionRate != null &&
+    Number.isFinite(r.manualInterventionRate) &&
+    r.manualInterventionRate >= 0 &&
+    r.manualInterventionRate <= 1
+  ) {
     return rateText(r.manualInterventionRate, { unit: 'ratio', digits: 1 });
   }
+  // 后端比率越界（>1 / 负数）是脏数据：按计数重算，不把 >100% 当真值展示
   return rateText(manual / (auto + manual), { unit: 'ratio', digits: 1 });
 });
+
+/** 平均处置时长：负数只能来自 resolved_at < created_at 的脏数据，显式标异常而非负小时 */
+function avgHoursText(v?: number | null) {
+  if (v != null && Number.isFinite(v) && v < 0) return '数据异常';
+  return hoursText(v, '暂无样本');
+}
 
 /** 🔴 失败态：KPI 用 countText 把 null 兜成 0，失败时「设备总数 0」与真实为 0 不可区分 */
 const loadFailed = ref(false);
@@ -195,7 +210,8 @@ async function loadTrend() {
       rows = new Map<string, DeviceKpiRow>();
       if (row.value) rows.set(labels[0], row.value);
     } else {
-      labels = trendDates(trendRange.value, todayStr());
+      // 锚点与单日卡片一致：以所选日期为末日（此前恒锚今天，看历史日时趋势与卡片不是同一窗）
+      labels = trendDates(trendRange.value, date.value || todayStr());
       // 7/30 天档：并发取各日快照；单日失败只置缺键 → series 投影为 null 断线，不拖垮整图
       const results = await Promise.all(
         labels.map(async (d) => {
@@ -221,22 +237,29 @@ async function loadTrend() {
   }
 }
 
+let loadSeq = 0;
+
 async function load() {
+  // 快速切日期时旧请求可能晚到并覆盖新日期的卡片（选择器与统计日期对不上）：按序号丢弃过期结果
+  const seq = ++loadSeq;
   loading.value = true;
   try {
-    row.value = await api.request<DeviceKpiRow>(
+    const data = await api.request<DeviceKpiRow>(
       AdminEndpoints.deviceAvailabilityKpiOn(date.value || undefined),
       'GET'
     );
+    if (seq !== loadSeq) return;
+    row.value = data;
     loadFailed.value = false;
   } catch (e: unknown) {
+    if (seq !== loadSeq) return;
     loadFailed.value = true;
     ElMessage.error(e instanceof Error ? e.message : '加载失败，请重试');
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
   // 刷新按钮要同时刷新趋势图（任何档位）；加载失败时趋势卡隐藏，不再发一堆无谓请求
-  if (!loadFailed.value) void loadTrend();
+  if (seq === loadSeq && !loadFailed.value) void loadTrend();
 }
 
 onMounted(load);

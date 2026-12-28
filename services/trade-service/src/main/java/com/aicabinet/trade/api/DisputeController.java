@@ -106,6 +106,9 @@ public class DisputeController {
             } catch (org.springframework.web.server.ResponseStatusException e) {
                 results.add(new BatchItemResult(ticketId, false,
                         e.getReason() == null ? "领取失败" : e.getReason()));
+            } catch (RuntimeException e) {
+                // 单条非状态异常不得中断整批（前面已领取的会丢结果、后面不再处理）
+                results.add(new BatchItemResult(ticketId, false, "领取失败，请重试"));
             }
         }
         return ApiResponse.ok(results);
@@ -128,6 +131,8 @@ public class DisputeController {
             } catch (org.springframework.web.server.ResponseStatusException e) {
                 results.add(new BatchItemResult(ticketId, false,
                         e.getReason() == null ? "归档失败" : e.getReason()));
+            } catch (RuntimeException e) {
+                results.add(new BatchItemResult(ticketId, false, "归档失败，请重试"));
             }
         }
         return ApiResponse.ok(results);

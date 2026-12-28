@@ -47,7 +47,9 @@ const emit = defineEmits<{
         class-name="col-text"
         label-class-name="col-text"
       >
-        <template #default="{ row }">{{ row.warehouseName }}</template>
+        <template #default="{ row }">{{
+          row.warehouseName || row.warehouseId || '未登记仓库'
+        }}</template>
       </el-table-column>
       <el-table-column
         label="状态"
@@ -104,39 +106,53 @@ const emit = defineEmits<{
         class-name="col-text"
         label-class-name="col-text"
       >
-        <template #default="{ row }">{{ row.skuName }}</template>
+        <template #default="{ row }">{{ row.skuName || row.skuId || '未登记商品' }}</template>
       </el-table-column>
       <el-table-column
-        prop="batchNo"
+        label="仓库"
+        min-width="120"
+        class-name="col-text"
+        label-class-name="col-text"
+      >
+        <template #default="{ row }">{{
+          row.warehouseName || row.warehouseId || '未登记仓库'
+        }}</template>
+      </el-table-column>
+      <el-table-column
         label="批次"
         min-width="130"
         class-name="col-text"
         label-class-name="col-text"
-      />
+      >
+        <template #default="{ row }">{{ row.batchNo || '未登记批次' }}</template>
+      </el-table-column>
       <el-table-column
-        prop="productionDate"
         label="生产日期"
         min-width="110"
         align="center"
         class-name="col-status"
         label-class-name="col-status"
-      />
+      >
+        <template #default="{ row }">{{ row.productionDate || '未登记' }}</template>
+      </el-table-column>
       <el-table-column
-        prop="expiryDate"
         label="到期日"
         min-width="110"
         align="center"
         class-name="col-status"
         label-class-name="col-status"
-      />
+      >
+        <template #default="{ row }">{{ row.expiryDate || '未登记' }}</template>
+      </el-table-column>
       <el-table-column
-        prop="quantity"
         label="数量"
         min-width="80"
         align="center"
         class-name="col-status"
         label-class-name="col-status"
-      />
+      >
+        <template #default="{ row }">{{ row.quantity }}{{ row.unit || '' }}</template>
+      </el-table-column>
       <template #empty>
         <el-empty v-if="hydrated && !loading" description="暂无货位库存" :image-size="60" />
       </template>

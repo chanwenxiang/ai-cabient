@@ -22,6 +22,7 @@ import com.aicabinet.trade.mapper.ReplenishmentTaskMapper;
 import com.aicabinet.trade.mapper.ShoppingSessionMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.mapper.WarehouseInTransitMapper;
+import com.aicabinet.trade.support.CustomerServicePolicy;
 import com.aicabinet.trade.support.SkuDisplayNames;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,7 +66,8 @@ public class OpsWorkbenchQueryService {
     public static final List<String> PENDING_SPLIT_STATUSES = List.of(
             "ACCRUED", LEDGER_ONLY, CabinetConstants.ORDER_STATUS_FAILED, WECHAT_FAILED
     );
-    static final List<String> SPLIT_EXCEPTION_STATUSES = List.of(
+    /** 分账异常口径单源：工作台计数与分账列表 status=EXCEPTION 筛选共用，勿各写一份。 */
+    public static final List<String> SPLIT_EXCEPTION_STATUSES = List.of(
             CabinetConstants.ORDER_STATUS_FAILED, WECHAT_FAILED, LEDGER_ONLY);
     private static final long STALE_SESSION_MINUTES = 30;
     private static final long IN_TRANSIT_OVERDUE_HOURS = 24;
@@ -135,9 +137,12 @@ public class OpsWorkbenchQueryService {
         // 与同屏已下推的 stats/workbench 口径混排。
         // 口径=未关闭（OPEN+PROCESSING）：只算 OPEN 时全被领取后工作台报 0/运行正常，
         // 已领取未解决（含已超时）从待办总数里消失。
-        long open = exceptionRepository.countByStatusesAndDeviceIds(
-                List.of("OPEN", "PROCESSING"),
-                merchantScopeService.allowedDeviceIds(operatorId));
+        // 无异常中心权限不下发计数（回 null 未统计）：前端虽隐藏磁贴，API 直查仍会泄漏全量待办数
+        Long open = permissionService.hasPermission(operatorId, "ops:exception:list")
+                ? exceptionRepository.countByStatusesAndDeviceIds(
+                        List.of("OPEN", "PROCESSING"),
+                        merchantScopeService.allowedDeviceIds(operatorId))
+                : null;
         return new OpsDashboardBundleDto(stats, wb, open);
     }
 
@@ -202,6 +207,12 @@ public class OpsWorkbenchQueryService {
     public OpsWorkbenchDto workbench(Long operatorId) {
         permissionService.requirePermission(operatorId, PERM_OPS_DASHBOARD_VIEW);
         Set<String> scopedDevices = merchantScopeService.allowedDeviceIds(operatorId);
+        if (scopedDevices != null && scopedDevices.isEmpty()) {
+            // 空范围（一台柜都看不见）直接回零待办：与 stats() 同守卫。旧写法继续往下走，
+            // countLowStockByDeviceIds 等 XML 的 IN () 会拼出语法错误整页 500，
+            // 其余计数则靠各 mapper 各自的空集守卫勉强归零——守卫必须收在入口一处。
+            return emptyWorkbench();
+        }
         List<OpsActionItemDto> items = new java.util.ArrayList<>();
         collectDisputeActionItems(scopedDevices, items);
         collectOfflineDeviceItems(scopedDevices, items);
@@ -267,19 +278,23 @@ public class OpsWorkbenchQueryService {
     void collectLowStockItems(Set<String> scopedDevices, List<OpsActionItemDto> items) {
         // 台账口径 quantity <= low_threshold（后台阈值），与同页 lowStock 指标（countLowStock）同源。
         // 批 3b 第二十刀：货道柜分支整体退场，不再按柜型分流。
-        List<String> deviceIds = new ArrayList<>();
-        resolveShortageDeviceIds(scopedDevices).forEach(deviceIds::add);
-        collectLedgerLowStockItems(deviceIds, items);
-    }
-
-    private void collectLedgerLowStockItems(List<String> deviceIds, List<OpsActionItemDto> items) {
-        // 上限按本类计数：此前用 items 总数判，争议/离线先填满 20 条时低库存明细整类消失，
-        // 与上方「缺货柜/SKU」计数对不上（有数无明细）。
-        if (deviceIds.isEmpty()) {
+        if (scopedDevices == null) {
+            // 全量账号走 LIMIT 查询（判据同 countLowStock 的 deployedDeviceOnly），
+            // 勿把全表设备 ID 拼进 IN (...) 再取 500 行截断展示上限。
+            collectLedgerLowStockItems(inventoryRepository.findLowStockLimit(WORKBENCH_ITEM_CAP), items);
             return;
         }
+        if (scopedDevices.isEmpty()) {
+            return;
+        }
+        collectLedgerLowStockItems(
+                inventoryRepository.findLowStockByDeviceIds(new ArrayList<>(scopedDevices)), items);
+    }
+
+    private void collectLedgerLowStockItems(List<DeviceSkuInventory> rows, List<OpsActionItemDto> items) {
+        // 上限按本类计数：此前用 items 总数判，争议/离线先填满 20 条时低库存明细整类消失，
+        // 与上方「缺货柜/SKU」计数对不上（有数无明细）。
         int added = 0;
-        List<DeviceSkuInventory> rows = inventoryRepository.findLowStockByDeviceIds(deviceIds);
         if (rows.isEmpty()) {
             return;
         }
@@ -312,21 +327,11 @@ public class OpsWorkbenchQueryService {
     }
 
 
-    /** 缺货巡检的设备范围：scoped=null（超管全量）时退化为全设备遍历（现有库规模可接受）。 */
-    private Iterable<String> resolveShortageDeviceIds(Set<String> scopedDevices) {
-        if (scopedDevices != null) {
-            return scopedDevices;
-        }
-        return deviceRepository.findAllOrderByDeviceIdAsc().stream()
-                .map(DeviceInfo::getDeviceId)
-                .toList();
-    }
-
     private void collectReplenishmentActionItems(Set<String> scopedDevices, List<OpsActionItemDto> items) {
         // 设备范围下推进 SQL：旧写法「取 CAP(20) 条再 filter(inDeviceScope)」的窗口是全局按 createdAt 取的，
         // 域受限账号自己的任务排在窗口之外就一条都看不到（B13 同族）。
         replenishmentTaskRepository.findWorkbenchTasks(
-                        List.of(STATUS_PENDING, STATUS_IN_PROGRESS), scopedDevices, WORKBENCH_ITEM_CAP)
+                        ReplenishmentTaskMapper.OPEN_STATUSES, scopedDevices, WORKBENCH_ITEM_CAP)
                 .forEach(t -> items.add(new OpsActionItemDto(
                         "REPLENISHMENT",
                         MEDIUM,
@@ -361,7 +366,8 @@ public class OpsWorkbenchQueryService {
         )));
     }
 
-    private void collectReconMismatchItems(Set<String> scopedDevices, List<OpsActionItemDto> items) {
+    // 包内可见供单测验深链字段（reconDate/channel）组装。
+    void collectReconMismatchItems(Set<String> scopedDevices, List<OpsActionItemDto> items) {
         // 第15轮：支付对账按渠道/日聚合、无设备归属，无法下推范围；域受限账号整段不下发
         // （同第14轮渠道充值口径），否则别家渠道差额/未匹配数直接进本域待办。
         if (scopedDevices != null) {
@@ -381,6 +387,10 @@ public class OpsWorkbenchQueryService {
                         null,
                         null,
                         r.getCompletedAt() != null ? r.getCompletedAt() : r.getCreatedAt(),
+                        null,
+                        null,
+                        r.getReconDate() != null ? r.getReconDate().toString() : null,
+                        r.getChannel(),
                         null
                 )));
     }
@@ -410,7 +420,11 @@ public class OpsWorkbenchQueryService {
                                 s.getSettleAfter() != null
                                         ? s.getSettleAfter().atStartOfDay(
                                                 com.aicabinet.trade.service.support.MetricsDictionary.ZONE).toInstant()
-                                        : null
+                                        : null,
+                                s.getOrderId(),
+                                null,
+                                null,
+                                null
                         )))
         );
     }
@@ -474,7 +488,11 @@ public class OpsWorkbenchQueryService {
                     oldestCreated,
                     oldestCreated != null
                             ? oldestCreated.plus(IN_TRANSIT_OVERDUE_HOURS, ChronoUnit.HOURS)
-                            : null
+                            : null,
+                    null,
+                    null,
+                    null,
+                    entry.getKey()
             ));
         }
         for (WarehouseInTransit orphan : orphans) {
@@ -512,10 +530,35 @@ public class OpsWorkbenchQueryService {
         return inTransitRepository.countDistinctOutboundOverdue(IN_TRANSIT, cutoff, scopedDevices);
     }
 
+    /** 空设备范围的工作台：全部计数 0、对账 null（域受限未统计，见 buildWorkbenchDto）。 */
+    private static OpsWorkbenchDto emptyWorkbench() {
+        return new OpsWorkbenchDto(0, 0, 0, 0, 0, 0, null, 0, 0, List.of(), 0, 0, 0);
+    }
+
+    /**
+     * 在售/停售只认投放柜（与同页在线率、离线、缺货口径一致）：在库/退役柜未锁机
+     * 不是「在售」，退役柜锁机也不是停售待办。返回 [在售, 停售]。
+     */
+    static long[] deployedSalesCounts(List<DeviceInfo> devices) {
+        long onSale = 0;
+        long locked = 0;
+        for (DeviceInfo device : devices) {
+            if (!isDeployedDevice(device)) {
+                continue;
+            }
+            if (device.salesLockedEnabled()) {
+                locked++;
+            } else {
+                onSale++;
+            }
+        }
+        return new long[] {onSale, locked};
+    }
+
     private OpsWorkbenchDto buildWorkbenchDto(
             Long operatorId, Set<String> scopedDevices, List<OpsActionItemDto> items) {
         List<DeviceInfo> scopedDeviceList = merchantScopeService.allowedDevices(operatorId);
-        long devicesSalesLocked = scopedDeviceList.stream().filter(DeviceInfo::salesLockedEnabled).count();
+        long[] salesCounts = deployedSalesCounts(scopedDeviceList);
         return new OpsWorkbenchDto(
                 countOpenDisputes(scopedDevices),
                 disputeSlaService.countOverdue(scopedDevices),
@@ -523,14 +566,15 @@ public class OpsWorkbenchQueryService {
                 countLowStock(scopedDevices),
                 countPendingReplenishments(scopedDevices),
                 countStaleSessions(scopedDevices),
-                // 对账无设备归属：域受限时计数同待办整段不下发（0 而非全平台数冒充本域）。
+                // 对账无设备归属：域受限时整段不下发，计数回 null（未统计）而非假 0——
+                // 回 0 时前端 chip 被滤掉、总数不含对账却报「运行正常」，与对账页全量数对不上。
                 scopedDevices == null
-                        ? reconciliationRepository.countByStatus("MISMATCH") : 0L,
+                        ? reconciliationRepository.countByStatus("MISMATCH") : null,
                 countSplitExceptions(scopedDevices),
                 countInTransitOverdue(scopedDevices),
                 items.stream().limit(100).toList(),
-                scopedDeviceList.size() - devicesSalesLocked,
-                devicesSalesLocked,
+                salesCounts[0],
+                salesCounts[1],
                 countOverdueUnpaidOrders(operatorId)
         );
     }
@@ -637,8 +681,9 @@ public class OpsWorkbenchQueryService {
         return inventoryRepository.countLowStockByDeviceIds(scopedDevices);
     }
 
-    private long countPendingReplenishments(Set<String> scopedDevices) {
-        List<String> statuses = List.of(STATUS_PENDING, STATUS_IN_PROGRESS);
+    // 包内可见供单测；状态集与履约列表 status=OPEN 共用 ReplenishmentTaskMapper.OPEN_STATUSES 单源。
+    long countPendingReplenishments(Set<String> scopedDevices) {
+        List<String> statuses = ReplenishmentTaskMapper.OPEN_STATUSES;
         if (scopedDevices == null) {
             return replenishmentTaskRepository.countByStatusIn(statuses);
         }
@@ -679,17 +724,17 @@ public class OpsWorkbenchQueryService {
         return MEDIUM;
     }
 
-    private static String disputeSeverity(DisputeTicket ticket) {
+    // 包内可见供单测：优先级归一走 CustomerServicePolicy 单源（P0/URGENT→CRITICAL、
+    // P1/HIGH→HIGH），旧写法只认 URGENT/HIGH，V625 落库的 P0/P1 全被压成 MEDIUM。
+    static String disputeSeverity(DisputeTicket ticket) {
         if (ticket.getSlaDueAt() != null && !ticket.getSlaDueAt().isAfter(Instant.now())) {
             return CRITICAL;
         }
-        if ("URGENT".equalsIgnoreCase(ticket.getPriority())) {
-            return CRITICAL;
-        }
-        if ("HIGH".equalsIgnoreCase(ticket.getPriority())) {
-            return "HIGH";
-        }
-        return MEDIUM;
+        return switch (CustomerServicePolicy.normalizePriority(ticket.getPriority())) {
+            case "P0" -> CRITICAL;
+            case "P1" -> "HIGH";
+            default -> MEDIUM;
+        };
     }
 
     private static String offlineSeverity(DeviceInfo device) {

@@ -172,6 +172,12 @@ public class OpsCatalogAdminService {
         SkuCatalog sku = skuCatalogRepository.findById(skuId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, ApiMessages.SKU_NOT_FOUND));
+        // 重复召回会重复生成回收任务（通知有幂等键、任务没有）：已召回且仍停售直接拒绝，
+        // 重新上架后 offShelfMode 已复位（applySkuRequest），再次召回不受影响。
+        if ("RECALL".equals(sku.getOffShelfMode())
+                && !"ACTIVE".equalsIgnoreCase(sku.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该商品已召回，请勿重复召回");
+        }
         sku.setStatus("INACTIVE");
         sku.setOffShelfMode("RECALL");
         sku.setRecalledAt(Instant.now());
@@ -282,9 +288,16 @@ public class OpsCatalogAdminService {
         String beforeStatus = sku.getStatus();
         Integer beforePriceCents = sku.getPriceCents();
         String beforeCategory = sku.getCategory();
-        String barcode = trimToNull(request.barcode());
+        String beforeName = sku.getSkuName();
+        String beforeBarcode = sku.getBarcode();
+        Integer beforeCostCents = sku.getPurchaseCostCents();
+        int beforePackQty = sku.getPackQty();
+        // 部分更新：barcode/spec 缺省（null）= 不改存量，唯一性按生效值校验，
+        // 否则局部 PUT 会拿 null 去查、漏掉与存量条码/名称规格的冲突判定。
+        String barcode = request.barcode() == null ? sku.getBarcode() : trimToNull(request.barcode());
         assertBarcodeUnique(barcode, skuId);
-        assertNameSpecUnique(request.skuName(), request.spec(), skuId);
+        String effectiveSpec = request.spec() == null ? sku.getSpec() : request.spec();
+        assertNameSpecUnique(request.skuName(), effectiveSpec, skuId);
         applySkuRequest(sku, request);
         syncSkuCategoryId(sku);
         touchSkuUpdater(sku, operatorId);
@@ -321,10 +334,27 @@ public class OpsCatalogAdminService {
         if (!java.util.Objects.equals(beforeCategory, sku.getCategory())) {
             changed.append(" category:").append(beforeCategory).append("->").append(sku.getCategory());
         }
+        if (!java.util.Objects.equals(beforeName, sku.getSkuName())) {
+            changed.append(" name:").append(beforeName).append("->").append(sku.getSkuName());
+        }
+        if (!java.util.Objects.equals(beforeBarcode, sku.getBarcode())) {
+            changed.append(" barcode:").append(beforeBarcode).append("->").append(sku.getBarcode());
+        }
+        if (!java.util.Objects.equals(beforeCostCents, sku.getPurchaseCostCents())) {
+            changed.append(" costPerCase:").append(beforeCostCents)
+                    .append("->").append(sku.getPurchaseCostCents());
+        }
+        if (beforePackQty != sku.getPackQty()) {
+            changed.append(" packQty:").append(beforePackQty).append("->").append(sku.getPackQty());
+        }
         auditService.appendLog(operatorId, "SKU_UPDATE", "SKU", sku.getSkuId(),
                 "code=" + sku.getSkuCode() + " " + sku.getSkuName() + " price=" + sku.getPriceCents()
                         + changed);
-        return sku.toDto(request.sceneLimits());
+        // sceneLimits 缺省=保留原限额：回包必须带库里实际限额，不能回 null 让前端以为限额没了
+        var effectiveLimits = request.sceneLimits() != null
+                ? request.sceneLimits()
+                : skuSceneLimitService.limitsBySku(List.of(sku.getSkuId())).get(sku.getSkuId());
+        return sku.toDto(effectiveLimits);
     }
 
     /**
@@ -362,6 +392,42 @@ public class OpsCatalogAdminService {
         // R12-MA-170：经营归属（空=未分类）此前不在清列列表 ⇒ 用户清空后 updateById 跳 null 永不可清
         if (request.operationScope() != null) {
             wrapper.set(SkuCatalog::getOperationScope, sku.getOperationScope());
+            any = true;
+        }
+        // 溯源字段：空串=清空（applySkuRequest 已把实体置 null），此前不在清列列表，
+        // 注释声称「clearExplicitlyBlankColumns 落库」但实际清不掉。
+        if (request.manufacturer() != null) {
+            wrapper.set(SkuCatalog::getManufacturer, sku.getManufacturer());
+            any = true;
+        }
+        if (request.productionLicenseNo() != null) {
+            wrapper.set(SkuCatalog::getProductionLicenseNo, sku.getProductionLicenseNo());
+            any = true;
+        }
+        if (request.originPlace() != null) {
+            wrapper.set(SkuCatalog::getOriginPlace, sku.getOriginPlace());
+            any = true;
+        }
+        // 数值列清空：请求给了值（含 0=清除哨兵，实体已被 applySkuRequest 归 null）就显式写，
+        // 否则 updateById 跳 null，「清除采购成本/限价/保质期/临期价」保存后重开旧值还在。
+        if (request.purchaseCostCents() != null) {
+            wrapper.set(SkuCatalog::getPurchaseCostCents, sku.getPurchaseCostCents());
+            any = true;
+        }
+        if (request.minPriceCents() != null) {
+            wrapper.set(SkuCatalog::getMinPriceCents, sku.getMinPriceCents());
+            any = true;
+        }
+        if (request.maxPriceCents() != null) {
+            wrapper.set(SkuCatalog::getMaxPriceCents, sku.getMaxPriceCents());
+            any = true;
+        }
+        if (request.shelfLifeDays() != null) {
+            wrapper.set(SkuCatalog::getShelfLifeDays, sku.getShelfLifeDays());
+            any = true;
+        }
+        if (request.nearExpiryPriceCents() != null) {
+            wrapper.set(SkuCatalog::getNearExpiryPriceCents, sku.getNearExpiryPriceCents());
             any = true;
         }
         if (any) {
@@ -402,45 +468,94 @@ public class OpsCatalogAdminService {
     private record AllocatedSkuId(String skuId, long skuCode) {}
 
     static void applySkuRequest(SkuCatalog sku, UpsertSkuRequest request) {
+        // 部分更新语义（与 UpsertSkuRequest 紧凑构造器一致）：null/缺省 = 不改存量，
+        // 空串 = 清空文本列，数值 0 = 清除哨兵（成本/限价/保质期/临期价）。
+        // 新建时 sku 是新对象，字段默认值（ACTIVE/件/常温/临期 7 天等）即建档默认。
         sku.setSkuName(request.skuName().trim());
         sku.setPriceCents(request.priceCents());
-        sku.setWeightGrams(request.weightGrams());
-        sku.setVisionEnabled(request.visionEnabled());
-        sku.setImageUrl(trimToNull(request.imageUrl()));
-        sku.setDescription(trimToNull(request.description()));
-        sku.setCategory(trimToNull(request.category()));
-        sku.setBarcode(trimToNull(request.barcode()));
-        sku.setBrand(trimToNull(request.brand()));
-        sku.setSpec(request.spec() == null || request.spec().isBlank() ? "" : request.spec().trim());
-        sku.setUnit(request.unit() != null && !request.unit().isBlank() ? request.unit().trim() : "件");
+        if (request.weightGrams() != null) {
+            sku.setWeightGrams(request.weightGrams());
+        }
+        if (request.visionEnabled() != null) {
+            sku.setVisionEnabled(request.visionEnabled());
+        }
+        if (request.imageUrl() != null) {
+            sku.setImageUrl(trimToNull(request.imageUrl()));
+        }
+        if (request.description() != null) {
+            sku.setDescription(trimToNull(request.description()));
+        }
+        if (request.category() != null) {
+            sku.setCategory(trimToNull(request.category()));
+        }
+        if (request.barcode() != null) {
+            sku.setBarcode(trimToNull(request.barcode()));
+        }
+        if (request.brand() != null) {
+            sku.setBrand(trimToNull(request.brand()));
+        }
+        if (request.spec() != null) {
+            sku.setSpec(request.spec().isBlank() ? "" : request.spec().trim());
+        }
+        if (request.unit() != null && !request.unit().isBlank()) {
+            sku.setUnit(request.unit().trim());
+        }
         // CB-061：件装数（每件的支数），用于采购按件、库存/销售按支的换算；默认 1 表示无箱规。
+        // ⚠️ packQty 是 primitive int，缺省与显式 1 不可区分：局部更新调用方必须回传存量值
+        // （前端 toUpsertBody/CSV 导入已回传），否则会被归 1、每件成本折合口径随之失真。
         sku.setPackQty(request.packQty() > 0 ? request.packQty() : 1);
-        // 下架只改档案，不清柜×商品账面：货还在柜里，清零会让重新上架时账面凭空 0 ⇒ 过量补货。
-        // 出柜是另一个动作（CB-051 removeDeviceSkuInventory / 临期 PullOffTask），读面自己按 ACTIVE 过滤。
-        sku.setStatus(request.status());
+        if (request.status() != null && !request.status().isBlank()) {
+            // 下架只改档案，不清柜×商品账面：货还在柜里，清零会让重新上架时账面凭空 0 ⇒ 过量补货。
+            sku.setStatus(request.status().trim().toUpperCase());
+        }
         // 下架默认停补（卖完为止）；召回走 recallSku 显式动作，不经普通编辑触发。
-        if (!"ACTIVE".equalsIgnoreCase(request.status())
-                && !"RECALL".equals(sku.getOffShelfMode())) {
+        // 重新上架必须复位 offShelfMode：否则召回后上架、再普通下架仍挂着 RECALL 模式，
+        // 读面会按「立即停售」处理一次本应「停补卖完为止」的下架。
+        if ("ACTIVE".equalsIgnoreCase(sku.getStatus())) {
+            sku.setOffShelfMode("STOP_REPLENISH");
+        } else if (!"RECALL".equals(sku.getOffShelfMode())) {
             sku.setOffShelfMode("STOP_REPLENISH");
         }
-        sku.setShelfLifeDays(request.shelfLifeDays());
-        sku.setNearExpiryDays(request.nearExpiryDays());
-        sku.setBlockSaleDaysBeforeExpiry(request.blockSaleDaysBeforeExpiry());
-        sku.setStorageType(request.storageType());
-        sku.setPurchaseCostCents(request.purchaseCostCents());
-        sku.setNearExpiryPriceCents(request.nearExpiryPriceCents());
+        if (request.shelfLifeDays() != null) {
+            sku.setShelfLifeDays(request.shelfLifeDays() > 0 ? request.shelfLifeDays() : null);
+        }
+        if (request.nearExpiryDays() != null) {
+            sku.setNearExpiryDays(request.nearExpiryDays());
+        }
+        if (request.blockSaleDaysBeforeExpiry() != null) {
+            sku.setBlockSaleDaysBeforeExpiry(request.blockSaleDaysBeforeExpiry());
+        }
+        if (request.storageType() != null && !request.storageType().isBlank()) {
+            sku.setStorageType(request.storageType().trim());
+        }
+        if (request.purchaseCostCents() != null) {
+            // 0 = 清除为未知（成本 0 会把毛利算成 100%，是假 0 不是真免费）
+            sku.setPurchaseCostCents(request.purchaseCostCents() > 0 ? request.purchaseCostCents() : null);
+        }
+        if (request.nearExpiryPriceCents() != null) {
+            sku.setNearExpiryPriceCents(
+                    request.nearExpiryPriceCents() > 0 ? request.nearExpiryPriceCents() : null);
+        }
         if (request.minChargeConfidence() != null) {
             sku.setMinChargeConfidence(request.minChargeConfidence());
         }
         if (request.detectionMinConfidence() != null) {
             sku.setDetectionMinConfidence(request.detectionMinConfidence());
         }
-        // 经营归属（V349）：空=未分类；取值合法性由 UpsertSkuRequest @Pattern 兜底
-        sku.setOperationScope(trimToNull(request.operationScope()));
-        // 限价设置（V350，CB-037）：admin 侧首次获得 max/min 限价入口；自洽性 fail-closed
-        SkuPriceBounds.validateBounds(request.minPriceCents(), request.maxPriceCents());
-        sku.setMaxPriceCents(request.maxPriceCents());
-        sku.setMinPriceCents(request.minPriceCents());
+        // 经营归属（V349）：空串=清回未分类，null=不改；取值合法性由 UpsertSkuRequest @Pattern 兜底
+        if (request.operationScope() != null) {
+            sku.setOperationScope(trimToNull(request.operationScope()));
+        }
+        // 限价设置（V350，CB-037）：null=不改，0=清除；自洽性按生效值校验
+        Integer effectiveMin = request.minPriceCents() == null
+                ? sku.getMinPriceCents()
+                : (request.minPriceCents() > 0 ? request.minPriceCents() : null);
+        Integer effectiveMax = request.maxPriceCents() == null
+                ? sku.getMaxPriceCents()
+                : (request.maxPriceCents() > 0 ? request.maxPriceCents() : null);
+        SkuPriceBounds.validateBounds(effectiveMin, effectiveMax);
+        sku.setMinPriceCents(effectiveMin);
+        sku.setMaxPriceCents(effectiveMax);
         // V612 溯源字段：null=未提供保留存量（CSV/局部更新），空串=清空（clearExplicitlyBlankColumns 落库）
         if (request.manufacturer() != null) {
             sku.setManufacturer(trimToNull(request.manufacturer()));

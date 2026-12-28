@@ -25,6 +25,10 @@
         </error-state>
       </view>
       <view v-else-if="order">
+        <view v-if="refreshError" class="refresh-banner" role="status">
+          <text>刷新失败，当前显示的是上次数据</text>
+          <text role="button" class="refresh-retry" @click="reload">重试</text>
+        </view>
         <view class="status-bar" :class="'status-' + (order?.status || '').toLowerCase()">
           <text class="status-icon">{{ statusIcon }}</text>
           <view class="status-copy">
@@ -146,10 +150,9 @@
             <text class="info-label">退款</text>
             <text class="info-value pos"
               >{{
-                displayLabel(
-                  'order_status',
-                  order?.status === 'PARTIAL_REFUNDED' ? 'PARTIAL_REFUNDED' : 'REFUNDED'
-                )
+                order?.status === 'PARTIAL_REFUNDED' || order?.status === 'REFUNDED'
+                  ? displayLabel('order_status', order.status)
+                  : '有退款记录'
               }}{{ refundCents > 0 ? ` ${fmtMoney(refundCents)}` : '' }}</text
             >
           </view>
@@ -213,13 +216,19 @@
                 label="换支付方式"
                 @click="showPayChannel = true"
               />
+              <!-- 支付宝在线充值未开通时不给「去充值」死路，改如实说明 -->
               <app-button
-                v-if="/余额不足/.test(payFailureMessage)"
+                v-if="/余额不足/.test(payFailureMessage) && !rechargeUnavailable"
                 variant="ghost"
                 :block="false"
                 label="去充值"
                 @click="goRechargeForPay"
               />
+              <text
+                v-else-if="/余额不足/.test(payFailureMessage) && rechargeUnavailable"
+                class="pay-failure-detail"
+                >在线充值暂未开通，敬请期待；如需协助请联系客服。</text
+              >
             </view>
           </view>
           <!-- 2026-12-13 CB-103 布局批：主行动通栏一行；退款 / 申诉 / 开票三个次要入口两列并排；
@@ -458,6 +467,7 @@ import { isOrderTerminal, useAutoRefresh } from '@/composables/use-auto-refresh'
 import { isOrderNotPendingError, isOrderPaidOnServer } from '@/composables/use-order-pay';
 import type { AccountDto, OrderDetailDto } from '@aicabinet/shared-types';
 import { loadConsumerFlags, payChannelSelectEnabled } from '@/utils/feature-flags';
+import { isRechargeAvailable } from '@/utils/recharge-availability';
 import {
   payChannelOptions as buildPayChannelOptions,
   shouldAskPayChannel
@@ -504,18 +514,18 @@ const order = ref<OrderDetailDto | null>(null);
  * `原价毛额 − 实付 − 活动 − 券` 反推，避免用户看到「原价 3.50、活动减 1.00、实付 2.43」
  * 中间凭空少掉的 0.07。已退款单不反推（退款会让实付变小，会把退款额误标成会员优惠）。
  */
+/** 非有限金额按 0 参与展示推导，禁止 NaN 污染合计/优惠行（Math.max(0, NaN) 仍是 NaN）。 */
+function finiteCents(v: number | null | undefined): number {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) ? Math.max(0, n) : 0;
+}
 const grossCents = computed(() => {
   const o = order.value;
   if (!o) return 0;
-  return Math.max(
-    0,
-    Number(o.grossAmountCents ?? o.originalAmountCents ?? o.totalAmountCents ?? 0)
-  );
+  return finiteCents(o.grossAmountCents ?? o.originalAmountCents ?? o.totalAmountCents);
 });
-const activityShownCents = computed(() =>
-  Math.max(0, Number(order.value?.activityDiscountCents ?? 0))
-);
-const couponShownCents = computed(() => Math.max(0, Number(order.value?.couponDiscountCents ?? 0)));
+const activityShownCents = computed(() => finiteCents(order.value?.activityDiscountCents));
+const couponShownCents = computed(() => finiteCents(order.value?.couponDiscountCents));
 /**
  * MA-129（拍板：选②「补一行剩余合计」，不动资金算式）：
  * 部分退后后端把 member/activity 等比缩、gross **不缩**（OrderPaymentLedger 契约：毛额不随
@@ -523,21 +533,22 @@ const couponShownCents = computed(() => Math.max(0, Number(order.value?.couponDi
  * 用户算不平 MA-024 承诺的「合计 − 各档 = 实付」。
  * 不新增后端字段：剩余毛额由四列恒等式直接得出（剩余合计 = 实付 + 券 + 会员 + 活动）。
  */
-const remainingGrossCents = computed(
-  () =>
-    Number(order.value?.totalAmountCents ?? 0) +
-    memberShownCents.value +
-    activityShownCents.value +
-    couponShownCents.value
-);
-const refundedShownCents = computed(() => Math.max(0, Number(order.value?.refundedCents ?? 0)));
+const remainingGrossCents = computed(() => {
+  // 实付缺失/非法时恒等式不成立：回退毛额，不拿三档优惠冒充剩余合计
+  const total = order.value?.totalAmountCents;
+  if (total == null || !Number.isFinite(Number(total))) return grossCents.value;
+  return (
+    finiteCents(total) + memberShownCents.value + activityShownCents.value + couponShownCents.value
+  );
+});
+const refundedShownCents = computed(() => finiteCents(order.value?.refundedCents));
 const memberShownCents = computed(() => {
   const o = order.value;
   if (!o) return 0;
-  const booked = Math.max(0, Number(o.memberDiscountCents ?? 0));
+  const booked = finiteCents(o.memberDiscountCents);
   if (booked > 0) return booked;
-  if (Math.max(0, Number(o.refundedCents ?? 0)) > 0) return 0;
-  const total = Math.max(0, Number(o.totalAmountCents ?? 0));
+  if (finiteCents(o.refundedCents) > 0) return 0;
+  const total = finiteCents(o.totalAmountCents);
   return Math.max(0, grossCents.value - total - activityShownCents.value - couponShownCents.value);
 });
 const discountHintText = computed(() =>
@@ -553,6 +564,8 @@ const discountHintText = computed(() =>
 const refundHintText = computed(() => refundChannelHint(order.value?.payChannel));
 const loading = ref(true);
 const error = ref('');
+/** 已有订单快照时刷新失败的横幅（原先静默保留旧状态，用户以为是最新） */
+const refreshError = ref('');
 /**
  * 入口问题分型（决定错误态给不给「重试」，MA-501 同族判据）：缺订单编号 / 服务端 404 时
  * 重试读的还是同一个参数 ⇒ 不给「重试」，给「返回订单列表」。
@@ -705,6 +718,9 @@ const showPayChannel = ref(false);
 const account = ref<AccountDto | null>(null);
 /** F6：`consumer.pay_channel_select.enabled`；配置未取到恒为 false（fail-closed） */
 const payChannelSelectOn = ref(false);
+/** 支付宝在线充值是否未开通（支付失败「去充值」死路守卫，与 index/balance 同口径） */
+const alipayPayLive = ref(false);
+const flagsLoaded = ref(false);
 const disputeFiled = ref(false);
 const refundDone = ref(false);
 const invoiceLoading = ref(false);
@@ -724,7 +740,14 @@ const invoiceInfoText = computed(() => {
   if (inv.title) parts.push(inv.title);
   if (inv.amountCents != null) parts.push(fmtMoney(inv.amountCents));
   if (inv.deliveredAt) parts.push(`交付于 ${formatTime(inv.deliveredAt)}`);
-  else if (inv.promisedDeliverAt) parts.push(`预计 ${formatTime(inv.promisedDeliverAt)} 前交付`);
+  else if (inv.promisedDeliverAt) {
+    const promised = new Date(inv.promisedDeliverAt).getTime();
+    parts.push(
+      Number.isFinite(promised) && promised < Date.now()
+        ? `原承诺 ${formatTime(inv.promisedDeliverAt)} 前交付，已逾期处理中`
+        : `预计 ${formatTime(inv.promisedDeliverAt)} 前交付`
+    );
+  }
   return parts.join(' · ');
 });
 let invoiceLoadedFor = '';
@@ -734,8 +757,20 @@ async function loadInvoiceInfo(oid: string) {
   try {
     const rows = await consumerApi.listMyInvoices();
     if (orderId.value !== oid) return;
-    invoiceInfo.value = (rows || []).find((r) => r.orderId === oid) || null;
-    if (invoiceInfo.value) invoiceDone.value = true;
+    // 同单可有多张（撤回后重开）：优先仍有效的那张；已撤回/作废/驳回的不得挡住重新申请
+    // （发票页撤回文案承诺「可在订单详情重新申请」，原先任一历史发票即置 invoiceDone）。
+    const mine = (rows || []).filter((r) => r.orderId === oid);
+    const inactive = ['WITHDRAWN', 'CANCELLED', 'CANCELED', 'REJECTED', 'VOID', 'FAILED'];
+    const active = mine.find(
+      (r) =>
+        !inactive.includes(
+          String(r.status || '')
+            .trim()
+            .toUpperCase()
+        )
+    );
+    invoiceInfo.value = active || mine[0] || null;
+    invoiceDone.value = !!active;
   } catch {
     invoiceLoadedFor = '';
   }
@@ -806,6 +841,15 @@ async function bootstrap(opt?: Record<string, string | undefined>) {
     refundDone.value = false;
     showDispute.value = false;
     showPayChannel.value = false;
+    // 开票弹层/表单与支付失败态同属旧单：不清会拿旧抬头给新单开票、旧失败横幅挂新单
+    showInvoice.value = false;
+    invoiceTitle.value = '';
+    invoiceTaxNo.value = '';
+    invoiceEmail.value = '';
+    payFailureMessage.value = '';
+    lastPayChannel = null;
+    refundMode.value = false;
+    selectedCategory.value = 'USER_APPEAL';
     disputeReason.value = '';
     selectedChip.value = null;
     evidence.value = [];
@@ -813,6 +857,8 @@ async function bootstrap(opt?: Record<string, string | undefined>) {
     // 这里不引用，防 H5 onShow 同步触发时撞 TDZ。
     partialClientRefundId.value = '';
   }
+  // 每次回到本页重拉发票状态：在发票页撤回后返回，须能重新申请（轮询 reload 不走这里）
+  invoiceLoadedFor = '';
   bootstrapTarget = nextId;
   bootstrapPromise = (async () => {
     void loadPublicFlags();
@@ -886,7 +932,9 @@ onPullDownRefresh(() => reload().finally(() => uni.stopPullDownRefresh()));
  */
 async function loadPublicFlags() {
   try {
-    await loadConsumerFlags();
+    const cfg = await loadConsumerFlags();
+    alipayPayLive.value = cfg?.alipayPayLive === 'true';
+    flagsLoaded.value = true;
     payChannelSelectOn.value = payChannelSelectEnabled();
     if (payChannelSelectOn.value) {
       await loadPayChannels();
@@ -926,14 +974,20 @@ async function reload() {
     const next = await consumerApi.getOrder(orderId.value);
     if (seq !== reloadSeq) return;
     order.value = next;
+    refreshError.value = '';
     void loadInvoiceInfo(orderId.value);
     if (order.value?.status === 'DISPUTED') disputeFiled.value = true;
     if (order.value?.status === 'REFUNDED') {
       refundDone.value = true;
       disputeFiled.value = true;
     }
+    // 服务端已支付/退款时旧「支付失败」横幅必须撤下，否则诱导重复补缴
+    if (['PAID', 'COMPLETED', 'REFUNDED', 'PARTIAL_REFUNDED'].includes(order.value?.status || '')) {
+      payFailureMessage.value = '';
+    }
   } catch (e) {
     if (seq !== reloadSeq) return;
+    if (order.value) refreshError.value = e instanceof Error ? e.message : '刷新失败';
     if (!order.value) {
       // mp 请求层（createMpApiError）把 HTTP 状态码挂在 e.status 上；404 ⇒ 订单不存在，重试必然再 404
       loadNotFound.value = (e as { status?: number }).status === 404;
@@ -968,10 +1022,14 @@ const statusIcon = computed(() => {
     refunded: '↩',
     partial_refunded: '↩',
     disputed: '!',
+    pending: '…',
+    unpaid: '…',
+    processing: '…',
     failed: '✕',
     cancelled: '无'
   };
-  return map[(order.value?.status || '').toLowerCase()] || '✓';
+  // 未知/待支付不得默认成功勾（与结果页 resultOrderHeader 同口径）
+  return map[(order.value?.status || '').toLowerCase()] || '?';
 });
 
 const statusTitle = computed(() => orderStatusLabel(order.value?.status) || '订单详情');
@@ -1033,6 +1091,7 @@ function closeInvoice() {
 }
 
 async function submitInvoice() {
+  if (invoiceLoading.value) return;
   const oid = order.value?.orderId;
   if (!oid) return;
   const title = invoiceTitle.value.trim();
@@ -1051,6 +1110,8 @@ async function submitInvoice() {
       taxNo: taxNo || undefined,
       email: email || undefined
     });
+    // 在途期间已换单：旧单开票结果不得写进新单页面状态
+    if (orderId.value !== oid) return;
     invoiceDone.value = true;
     invoiceLoadedFor = '';
     void loadInvoiceInfo(oid);
@@ -1123,9 +1184,11 @@ const statusDetail = computed(() => {
   if (order.value?.status === 'REFUNDED') return refundHintText.value;
   if (order.value?.status === 'PARTIAL_REFUNDED') return `本单已部分退款 · ${refundHintText.value}`;
   if (order.value?.status === 'DISPUTED') return '账单审核中，请耐心等待';
-  if (order.value?.status === 'PENDING' || order.value?.status === 'PROCESSING') {
+  if (order.value?.status === 'PENDING' || order.value?.status === 'UNPAID') {
     return '订单待支付，请完成补扣后再继续购物';
   }
+  if (order.value?.status === 'PROCESSING') return '订单处理中，请稍候刷新查看结果';
+  if (order.value?.status === 'FAILED') return '本次结算未完成，如已扣款请提交申诉或联系客服';
   if (order.value?.status === 'CANCELLED') return '本次购物已取消，未产生扣款';
   return '';
 });
@@ -1163,6 +1226,12 @@ isMpAlipay = true;
 // #endif
 const payChannelOptions = computed(() =>
   buildPayChannelOptions(account.value, isMpWeixin ? 'weixin' : isMpAlipay ? 'alipay' : 'other')
+);
+const rechargeUnavailable = computed(
+  () =>
+    isMpAlipay &&
+    flagsLoaded.value &&
+    !isRechargeAvailable({ alipayPayLive: String(alipayPayLive.value) }, 'alipay')
 );
 
 function formatTime(t?: string) {
@@ -1209,17 +1278,20 @@ async function payNow() {
  * 服务端只按该渠道扣款、不降级（未就绪返回 412，此处按普通错误提示用户改选）。
  */
 async function submitPay(channel: string | null) {
-  if (!order.value?.orderId || paying.value) return;
+  const oid = order.value?.orderId;
+  if (!oid || paying.value) return;
   paying.value = true;
   lastPayChannel = channel;
   try {
-    await consumerApi.payOrder(order.value.orderId, channel || undefined);
+    await consumerApi.payOrder(oid, channel || undefined);
+    if (orderId.value !== oid) return;
     showPayChannel.value = false;
     payFailureMessage.value = '';
     showSuccess('支付成功');
     await reload();
   } catch (e) {
-    if (isOrderNotPendingError(e) && (await isOrderPaidOnServer(order.value.orderId))) {
+    if (orderId.value !== oid) return;
+    if (isOrderNotPendingError(e) && (await isOrderPaidOnServer(oid))) {
       showPayChannel.value = false;
       payFailureMessage.value = '';
       showSuccess('本单已支付');
@@ -1298,6 +1370,8 @@ async function submitAction() {
 }
 
 async function submitDispute() {
+  if (disputeLoading.value || refundLoading.value) return;
+  const oid = order.value?.orderId;
   const sessionId = order.value?.sessionId;
   const reason = disputeReason.value.trim();
   if (!sessionId) {
@@ -1319,12 +1393,16 @@ async function submitDispute() {
         evidenceFileIds: evidenceFileIds(evidence.value)
       })
     );
+    if (orderId.value !== oid) return;
     disputeFiled.value = true;
     showDispute.value = false;
     showSuccess('申诉已提交');
     await reload();
   } catch (e) {
+    if (orderId.value !== oid) return;
     showError(consumerAppealErrorMessage(e, '提交失败'));
+    // 结果未知时回读同步：服务端已受理则状态切 DISPUTED，不诱导重复申诉
+    await reload();
   } finally {
     disputeLoading.value = false;
   }
@@ -1349,11 +1427,11 @@ function orderRefundConfirmContent(
 
 async function submitRefund() {
   // 入口第一行同步占门闩，覆盖预估/确认弹窗/请求全程：旧实现确认后才置位，
-  // 预估与弹窗期间连点可并发两条退款。
-  if (refundLoading.value) return;
+  // 预估与弹窗期间连点可并发两条退款。与申诉互斥（同 submitDispute）。
+  if (refundLoading.value || disputeLoading.value) return;
   refundLoading.value = true;
+  const oid = order.value?.orderId;
   try {
-    const oid = order.value?.orderId;
     const reason = disputeReason.value.trim();
     if (!oid) {
       showError('缺少订单编号');
@@ -1398,6 +1476,11 @@ async function submitRefund() {
       confirmText: '确认退款'
     });
     if (!confirmed) return;
+    // 预估/确认弹窗期间已换单：确认的金额属于旧单，禁止在新单页面上把旧单退掉
+    if (orderId.value !== oid) {
+      showError('订单已切换，请重新确认退款');
+      return;
+    }
     const fingerprint = refundIntentFingerprint({
       orderId: oid,
       scope: isPartial ? 'PARTIAL' : 'FULL',
@@ -1418,6 +1501,7 @@ async function submitRefund() {
       })
     );
     clearPartialRefundId(oid);
+    if (orderId.value !== oid) return;
     partialClientRefundId.value = '';
     refundDone.value = true;
     disputeFiled.value = true;
@@ -1425,7 +1509,11 @@ async function submitRefund() {
     showSuccess(result.message || '退款成功');
     await reload();
   } catch (e) {
+    if (orderId.value !== oid) return;
     showError(consumerAppealErrorMessage(e, '退款失败'));
+    // 结果未知先回读：已退则刷新可退行/状态，避免按旧 maxQty 重复按行退款
+    await reload();
+    if (partialRefundEnabled.value) syncRefundLines();
   } finally {
     refundLoading.value = false;
   }
@@ -1469,6 +1557,26 @@ function goHelp() {
   font-size: var(--font-size-body);
   color: var(--text-subtle);
   padding: 12rpx 0;
+}
+.refresh-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--gap-sm);
+  margin-bottom: 20rpx;
+  padding: 12rpx var(--gap-sm);
+  border-radius: var(--radius-tag);
+  background: var(--warning-soft);
+  color: var(--color-warning);
+  font-size: 24rpx;
+}
+.refresh-retry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-weight: 600;
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .status-bar {
   display: flex;

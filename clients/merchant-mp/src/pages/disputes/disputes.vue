@@ -332,6 +332,41 @@
           <app-button variant="ghost" label="关闭" @click="closeDetail" />
         </view>
       </AppSheet>
+
+      <!-- 回复抽屉：话术预填走 v-model，不走原生 editable modal——
+           原生弹窗 untouched-confirm 是否回传预填值无保障，预填后直接发送可能为空。 -->
+      <AppSheet :visible="replyVisible" aria-label="回复争议" @close="closeReplySheet">
+        <text class="detail-title">{{ DISPUTE_REPLY_PROMPT.title }}</text>
+        <text class="reply-hint">{{ DISPUTE_REPLY_PROMPT.hint }}</text>
+        <view class="reply-templates">
+          <text
+            v-for="tpl in DISPUTE_REPLY_TEMPLATES"
+            :key="tpl.label"
+            role="button"
+            class="reply-template-chip"
+            @click="replyText = tpl.text"
+            >{{ tpl.label }}</text
+          >
+        </view>
+        <textarea
+          v-model="replyText"
+          class="reply-textarea"
+          :maxlength="DISPUTE_REPLY_PROMPT.maxLength"
+          :placeholder="DISPUTE_REPLY_PROMPT.placeholder"
+        />
+        <text class="reply-counter"
+          >{{ replyText.length }}/{{ DISPUTE_REPLY_PROMPT.maxLength }}</text
+        >
+        <view class="detail-actions">
+          <app-button
+            label="发送回复"
+            :loading="replySending"
+            :disabled="replySending || !replyText.trim()"
+            @click="submitReply"
+          />
+          <app-button variant="ghost" label="取消" @click="closeReplySheet" />
+        </view>
+      </AppSheet>
     </view>
   </view>
 </template>
@@ -360,7 +395,6 @@ import {
   isMerchantLoggedIn
 } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
-import { promptText } from '@/utils/text-prompt';
 import {
   buildMerchantDisputeResolveBody,
   canReplyMerchantDispute,
@@ -487,6 +521,11 @@ function previewEvidence(img: { fileId?: number; url?: string }) {
   uni.previewImage({ urls: urls.length ? urls : [src], current: src });
 }
 const canReplyDetail = ref(false);
+/** 回复抽屉状态：话术预填直接写 replyText（v-model），发送读同一变量，不经原生弹窗回传。 */
+const replyVisible = ref(false);
+const replyText = ref('');
+const replySending = ref(false);
+const replyTicketId = ref('');
 const canResolveDetail = ref(false);
 const resolving = ref(false);
 const claiming = ref(false);
@@ -656,12 +695,39 @@ async function handlePendingSessionId(seq: number) {
     if (!next.appended && !next.hasMore) break;
     matched = list.value.filter((t) => t.sessionId === sid);
   }
+  // 深链工单可能已结案/关闭：只扫当前 OPEN 页签会静默落空，依次扫其余页签并切过去
+  for (const otherTab of ['RESOLVED', 'CLOSED']) {
+    if (matched.length || otherTab === activeTab.value) continue;
+    for (let p = 0; p < DISPUTES_FOCUS_SCAN_MAX_PAGES; p++) {
+      const res = await merchantApi.disputes(otherTab, p, PAGE_SIZE);
+      if (seq !== loadSeq) return;
+      const page = appendDisputePageItems({
+        list: [] as MerchantDisputeTicket[],
+        pageIndex: p,
+        res,
+        pageSize: PAGE_SIZE,
+        previousTotal: 0
+      });
+      matched = page.list.filter((t) => t.sessionId === sid);
+      if (matched.length) {
+        activeTab.value = otherTab;
+        list.value = page.list;
+        listTotal.value = page.total;
+        pageIndex.value = page.pageIndex;
+        hasMore.value = page.hasMore;
+        break;
+      }
+      if (page.list.length < PAGE_SIZE) break;
+    }
+  }
   if (matched.length === 1) {
     onDetail(matched[0]);
   } else if (matched.length > 1) {
     list.value = matched;
     listTotal.value = matched.length;
     hasMore.value = false;
+  } else {
+    showError('未定位到该订单的争议工单，可能尚未生成或已超出可查范围');
   }
 }
 
@@ -684,6 +750,8 @@ async function handlePendingTicketId(seq: number) {
   if (seq !== loadSeq) return;
   if (detailVisible.value && detail.value?.ticketId !== tid) return;
   if (row) onDetail(row);
+  // ticket 深链未命中不得静默（与 session 深链同口径）：工单可能已删除/无权限/详情接口失败
+  else showError('未定位到该争议工单，可能已不存在或超出可查范围');
 }
 
 async function load() {
@@ -944,36 +1012,53 @@ function goDeviceFromDetail() {
   }
 }
 
-// 修复 2026-10-23：回复 POST 在途守卫（promptText 只挡弹窗期，确认后在途可重开弹窗二次提交）。
-let replying = false;
-async function onReply(
-  item: MerchantDisputeTicket | MerchantDisputeDetailView,
-  templateText?: string
-) {
+/** 打开回复抽屉：话术模板预填 replyText，可编辑后发送（不直接发送）。 */
+function onReply(item: MerchantDisputeTicket | MerchantDisputeDetailView, templateText?: string) {
   if (!canReply.value) {
     showError(DISPUTE_REPLY_DENIED_MESSAGE);
     return;
   }
-  if (replying) return;
-  if (!item.ticketId) return;
-  const body = await promptText({
-    ...DISPUTE_REPLY_PROMPT,
-    ...(templateText ? { defaultValue: templateText } : {})
-  });
-  if (body == null) return;
-  replying = true;
+  if (replySending.value || !item.ticketId) return;
+  replyTicketId.value = item.ticketId;
+  replyText.value = templateText || '';
+  replyVisible.value = true;
+}
+
+function closeReplySheet() {
+  if (replySending.value) return;
+  replyVisible.value = false;
+  replyText.value = '';
+  replyTicketId.value = '';
+}
+
+async function submitReply() {
+  const ticketId = replyTicketId.value;
+  const body = replyText.value.trim();
+  if (!ticketId || replySending.value) return;
+  if (!body) {
+    showError(DISPUTE_REPLY_PROMPT.requiredMessage);
+    return;
+  }
+  if (body.length > DISPUTE_REPLY_PROMPT.maxLength) {
+    showError(`回复不能超过 ${DISPUTE_REPLY_PROMPT.maxLength} 字`);
+    return;
+  }
+  replySending.value = true;
   try {
-    await merchantApi.disputeReply(item.ticketId, body);
+    await merchantApi.disputeReply(ticketId, body);
     showSuccess('已回复');
-    if (queueMode.value && detailVisible.value && detail.value?.ticketId === item.ticketId) {
-      await advanceQueueAfterHandled(item.ticketId);
+    replyVisible.value = false;
+    replyText.value = '';
+    replyTicketId.value = '';
+    if (queueMode.value && detailVisible.value && detail.value?.ticketId === ticketId) {
+      await advanceQueueAfterHandled(ticketId);
     } else {
       await load();
     }
   } catch (e) {
     showLongError(e, '回复失败');
   } finally {
-    replying = false;
+    replySending.value = false;
   }
 }
 </script>

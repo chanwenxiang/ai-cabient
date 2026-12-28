@@ -83,7 +83,9 @@ export function findEarlyDefectViolations(input) {
 
   requireAll(problems, 'MA-442', sources.flowService || '', [
     'findByIdForUpdate(accountId)',
-    'countByFlowTypeAndRefId(flowType, refId)',
+    // 2026-12-28（V655）：PAYOUT 幂等与唯一索引统一为 (ref_type, ref_id) 口径，
+    // 商户/线长提现单号各自独立自增，不再只按 flow_type+ref_id 查重。
+    'TYPE_PAYOUT.equals(flowType)',
     'countByRefTypeAndRefId(refType, refId)'
   ]);
   requireAll(problems, 'MA-442/数据库约束', sources.flowMigration || '', [

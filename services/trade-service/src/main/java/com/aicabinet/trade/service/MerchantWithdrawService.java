@@ -339,7 +339,7 @@ public class MerchantWithdrawService {
                             + yuan(amountCents),
                     Math.abs(amountCents));
         }
-        return toAccountDto(requireMerchant(merchantId)); 
+        return toAccountDto(requireMerchant(merchantId));
     }
 
     @Transactional(readOnly = true)
@@ -911,6 +911,11 @@ public class MerchantWithdrawService {
      */
     public MerchantWithdrawRequestDto executePayout(long requestId, boolean channelAuthority) {
         MerchantWithdrawRequest pending = requireRequest(requestId);
+        // 状态闸必须在备付门禁之前：非 APPROVED/FAILED 的单此前先被 gate 判备付不足、
+        // 写 markFundingBlocked（0 行）+ 审计后静默返回旧 DTO，调用方以为已受理重试。
+        if (!Set.of(STATUS_APPROVED, "FAILED").contains(pending.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "当前状态不可打款");
+        }
         // 人工打款仍用本地台账做提前拦截；自动恢复重试由渠道 NOT_ENOUGH/SUCCESS 裁决。
         if (!channelAuthority && platformFundService != null) {
             long fee = pending.getFeeCents() == null ? 0L : pending.getFeeCents();
@@ -1299,8 +1304,25 @@ public class MerchantWithdrawService {
                 BIZ_MERCHANT_WITHDRAW, String.valueOf(requestId),
                 "渠道终态=" + status + "；渠道单号=" + ref + "；" + trim(message));
         if (success && platformFundService != null) {
-            platformFundService.recordPayoutQuietly(request.getPayChannel(),
-                    Math.max(0L, request.getAmountCents() - feeCents), requestId);
+            // 资金池流水是 REQUIRES_NEW 独立提交：在本事务内登记时，若后续审计/通知或
+            // 提交本身回滚，PAID 没落库而台账已扣钱。挂 afterCommit 与 executePayout
+            // 「finalize 提交后登记」同口径；无事务同步时直接登记。
+            String payChannel = request.getPayChannel();
+            long netCents = Math.max(0L, request.getAmountCents() - feeCents);
+            if (org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager
+                        .registerSynchronization(
+                                new org.springframework.transaction.support.TransactionSynchronization() {
+                                    @Override
+                                    public void afterCommit() {
+                                        platformFundService.recordPayoutQuietly(
+                                                payChannel, netCents, requestId);
+                                    }
+                                });
+            } else {
+                platformFundService.recordPayoutQuietly(payChannel, netCents, requestId);
+            }
         }
         notifyWithdrawAfterCommit(request, success, message);
         return true;
@@ -1437,11 +1459,10 @@ public class MerchantWithdrawService {
      * 免得商户反复点确认（微信侧会回「单据已终态」）。
      */
     public PayoutConfirmTicket confirmTicket(Long userId, long requestId) {
-        String merchantId = resolveMerchantId(userId, null);
         MerchantWithdrawRequest request = requireRequest(requestId);
-        if (!merchantId.equals(request.getMerchantId())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权查看该提现单");
-        }
+        // 多商户绑定时按单据所属商户校验归属（同 withdrawMine）；此前 resolveMerchantId(userId, null)
+        // 对多商户直接抛「请指定提现商户」，第二商户的确认收款入口永远打不开。
+        resolveMerchantId(userId, request.getMerchantId());
         // 与写入侧（finalizePayout）同一个键：渠道单号/幂等键，历史单据缺键时按同一规则补齐
         String billNo = MerchantWithdrawPayoutService.billNoOf(request);
         weChatQueryClosure(request, billNo);

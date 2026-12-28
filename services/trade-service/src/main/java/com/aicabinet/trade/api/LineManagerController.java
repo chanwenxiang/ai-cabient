@@ -8,6 +8,8 @@ import com.aicabinet.trade.service.LineManagerService;
 import com.aicabinet.trade.service.LineWithdrawService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -68,7 +70,7 @@ public class LineManagerController {
     @PostMapping("/{managerId}/devices")
     public ApiResponse<LineManagerDto> bindDevice(
             HttpServletRequest request, @PathVariable long managerId, @RequestBody Map<String, String> body) {
-        return ApiResponse.ok(lineManagerService.bindDevice(operator(request), managerId, body.get("deviceId")));
+        return ApiResponse.ok(lineManagerService.bindDevice(operator(request), managerId, body == null ? null : body.get("deviceId")));
     }
 
     @RequiresPermissions("ops:line-manager:edit")
@@ -84,15 +86,14 @@ public class LineManagerController {
     public ApiResponse<LineManagerDto> identityVerify(
             HttpServletRequest request, @PathVariable long managerId, @RequestBody Map<String, String> body) {
         return ApiResponse.ok(lineManagerService.identityVerify(
-                operator(request), managerId, body.get("realName"), body.get("idCard")));
+                operator(request), managerId, body == null ? null : body.get("realName"), body == null ? null : body.get("idCard")));
     }
 
     @RequiresPermissions("ops:line-manager:edit")
     @PostMapping("/{managerId}/adjust")
     public ApiResponse<LineManagerDto> adjust(
             HttpServletRequest request, @PathVariable long managerId, @RequestBody Map<String, Object> body) {
-        long amount = body.get(AMOUNTCENTS) instanceof Number n ? n.longValue()
-                : Long.parseLong(String.valueOf(body.get(AMOUNTCENTS)));
+        long amount = parseAmountCents(body);
         String remark = body.get("remark") == null ? null : String.valueOf(body.get("remark"));
         String requestNo = body.get(REQUESTNO) == null ? null : String.valueOf(body.get(REQUESTNO));
         return ApiResponse.ok(lineManagerService.adjust(operator(request), managerId, amount, remark, requestNo));
@@ -110,8 +111,7 @@ public class LineManagerController {
     @PostMapping("/{managerId}/withdraw")
     public ApiResponse<LineWithdrawRequestDto> withdraw(
             HttpServletRequest request, @PathVariable long managerId, @RequestBody Map<String, Object> body) {
-        long amount = body.get(AMOUNTCENTS) instanceof Number n ? n.longValue()
-                : Long.parseLong(String.valueOf(body.get(AMOUNTCENTS)));
+        long amount = parseAmountCents(body);
         String requestNo = body.get(REQUESTNO) == null ? null : String.valueOf(body.get(REQUESTNO));
         return ApiResponse.ok(lineWithdrawService.apply(operator(request), managerId, amount, requestNo));
     }
@@ -124,6 +124,19 @@ public class LineManagerController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         return ApiResponse.ok(kpiService.kpi(operator(request), managerId, from, to));
+    }
+
+    /** 金额整数分严格解析：小数/非数字/缺失一律 400，禁止 longValue() 静默截断（如 100.9→100）。 */
+    private static long parseAmountCents(Map<String, Object> body) {
+        Object raw = body == null ? null : body.get(AMOUNTCENTS);
+        if (raw == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "amountCents 必填（分）");
+        }
+        try {
+            return new java.math.BigDecimal(String.valueOf(raw).trim()).longValueExact();
+        } catch (RuntimeException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "amountCents 须为整数（分）");
+        }
     }
 
     private Long operator(HttpServletRequest request) {

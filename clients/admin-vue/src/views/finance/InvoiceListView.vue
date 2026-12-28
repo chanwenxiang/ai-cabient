@@ -45,7 +45,21 @@ const keyword = ref('');
  * 边打字边变数字（看起来像实时搜索），而列表其实还是上次过滤的结果。
  */
 const appliedKeyword = ref('');
-const statusTab = ref(localStorage.getItem('ops_invoice_status_tab') ?? '');
+// localStorage 旧值/脏值须校验：非法状态直传后端只会查出空列表，运营误判无申请。
+const INVOICE_STATUSES = [
+  '',
+  'PENDING',
+  'ISSUED',
+  'DELIVERED',
+  'RED_FLUSH_PENDING',
+  'RED_FLUSHED',
+  'WITHDRAWN',
+  'REJECTED'
+];
+const storedInvoiceStatus = localStorage.getItem('ops_invoice_status_tab') ?? '';
+const statusTab = ref(INVOICE_STATUSES.includes(storedInvoiceStatus) ? storedInvoiceStatus : '');
+/** 行级动作在途守卫（受理/交付/驳回）：弹窗前占位防连点重复提交。 */
+const rowBusyId = ref<number | null>(null);
 const batchLoading = ref<'issue' | 'reject' | ''>('');
 /** 红冲确认进行中的申请号：防双击重复提交（后端终态后重复确认返回 409）。 */
 const redFlushingId = ref<number | null>(null);
@@ -172,7 +186,8 @@ function rowActions(row: InvoiceRow): CrudRowAction[] {
         label: '确认交付',
         icon: CircleCheck,
         type: 'success',
-        perm: 'ops:invoice:edit'
+        perm: 'ops:invoice:edit',
+        disabled: rowBusyId.value === row.invoiceId
       }
     ];
   }
@@ -195,9 +210,17 @@ function rowActions(row: InvoiceRow): CrudRowAction[] {
       label: '受理开具',
       icon: CircleCheck,
       type: 'success',
-      perm: 'ops:invoice:edit'
+      perm: 'ops:invoice:edit',
+      disabled: rowBusyId.value === row.invoiceId
     },
-    { key: 'reject', label: '驳回', icon: CircleClose, type: 'danger', perm: 'ops:invoice:edit' }
+    {
+      key: 'reject',
+      label: '驳回',
+      icon: CircleClose,
+      type: 'danger',
+      perm: 'ops:invoice:edit',
+      disabled: rowBusyId.value === row.invoiceId
+    }
   ];
 }
 
@@ -277,8 +300,9 @@ async function onRowAction(key: string, row: InvoiceRow) {
     let value = '';
     try {
       ({ value } = await ElMessageBox.prompt('驳回原因', '驳回开票', {
-        inputPlaceholder: '不符合开票条件',
-        confirmButtonText: '驳回'
+        inputPlaceholder: '不符合开票条件（不超过 256 字）',
+        confirmButtonText: '驳回',
+        inputValidator: (v: string) => !v || v.trim().length <= 256 || '驳回原因不超过 256 字'
       }));
     } catch {
       return;
@@ -296,15 +320,22 @@ async function onRowAction(key: string, row: InvoiceRow) {
 }
 
 function onAction({ key, row }: { key: string; row: InvoiceRow }) {
-  void onRowAction(key, row);
+  // 弹窗前占位：原先受理/交付/驳回无守卫，确认框期间连点可重复提交（后端 409 兜底但体验误报）。
+  if (rowBusyId.value != null) return;
+  rowBusyId.value = row.invoiceId;
+  void onRowAction(key, row).finally(() => {
+    rowBusyId.value = null;
+  });
 }
 
 async function batchIssue() {
+  if (batchLoading.value) return;
   const targets = crud.pickSelected(crud.displayItems).filter((r) => r.status === 'PENDING');
   if (!targets.length) {
     ElMessage.warning('请先勾选待开具申请');
     return;
   }
+  batchLoading.value = 'issue';
   try {
     await ElMessageBox.confirm(
       `确认批量受理开具 ${targets.length} 张？\n（受理≠交付，不生成税控 PDF / 不发邮件）`,
@@ -314,9 +345,9 @@ async function batchIssue() {
       }
     );
   } catch {
+    batchLoading.value = '';
     return;
   }
-  batchLoading.value = 'issue';
   try {
     const results = await Promise.allSettled(
       targets.map((row) => api.request(AdminEndpoints.invoiceIssue(row.invoiceId), 'POST'))
@@ -333,27 +364,30 @@ async function batchIssue() {
 }
 
 async function batchReject() {
+  if (batchLoading.value) return;
   const targets = crud.pickSelected(crud.displayItems).filter((r) => r.status === 'PENDING');
   if (!targets.length) {
     ElMessage.warning('请先勾选待开具申请');
     return;
   }
+  batchLoading.value = 'reject';
   let reason = '不符合开票条件';
   try {
     const { value } = await ElMessageBox.prompt(
       `确认批量驳回 ${targets.length} 张开票申请？`,
       '批量驳回',
       {
-        inputPlaceholder: '驳回原因',
+        inputPlaceholder: '驳回原因（不超过 256 字）',
         confirmButtonText: '驳回',
-        inputValue: reason
+        inputValue: reason,
+        inputValidator: (v: string) => !v || v.trim().length <= 256 || '驳回原因不超过 256 字'
       }
     );
     reason = value || reason;
   } catch {
+    batchLoading.value = '';
     return;
   }
-  batchLoading.value = 'reject';
   try {
     const results = await Promise.allSettled(
       targets.map((row) =>
@@ -377,6 +411,8 @@ function search() {
 
 function resetFilters() {
   keyword.value = '';
+  statusTab.value = '';
+  localStorage.setItem('ops_invoice_status_tab', '');
   void crud.search();
 }
 
@@ -404,7 +440,7 @@ function onStatusChange() {
             <el-button
               type="success"
               plain
-              :disabled="!crud.hasSelection"
+              :disabled="!crud.hasSelection || batchLoading !== ''"
               :loading="batchLoading === 'issue'"
               @click="batchIssue"
               >批量开具</el-button
@@ -412,7 +448,7 @@ function onStatusChange() {
             <el-button
               type="danger"
               plain
-              :disabled="!crud.hasSelection"
+              :disabled="!crud.hasSelection || batchLoading !== ''"
               :loading="batchLoading === 'reject'"
               @click="batchReject"
               >批量驳回</el-button

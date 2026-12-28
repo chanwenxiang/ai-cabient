@@ -111,6 +111,9 @@ public class LineManagerService {
     @Transactional
     public LineManagerDto create(Long operatorId, Map<String, Object> body) {
         permissionService.requirePermission(operatorId, PERM_OPS_LINE_MANAGER_EDIT);
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
         String name = stringVal(body.get(MANAGERNAME));
         String phone = stringVal(body.get(PHONE));
         if (name == null || name.isBlank()) {
@@ -151,6 +154,9 @@ public class LineManagerService {
     @Transactional
     public LineManagerDto update(Long operatorId, long managerId, Map<String, Object> body) {
         permissionService.requirePermission(operatorId, PERM_OPS_LINE_MANAGER_EDIT);
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
         LineManager manager = requireManager(managerId);
         String before = auditSnapshot(manager);
         applyLineManagerUpdates(manager, managerId, body);
@@ -180,9 +186,10 @@ public class LineManagerService {
     private void applyLineManagerUpdates(LineManager manager, long managerId, Map<String, Object> body) {
         if (body.containsKey(MANAGERNAME)) {
             String name = stringVal(body.get(MANAGERNAME));
-            if (name != null && !name.isBlank()) {
-                manager.setManagerName(name.trim());
+            if (name == null || name.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "姓名不能为空");
             }
+            manager.setManagerName(name.trim());
         }
         if (body.containsKey(PHONE)) {
             applyLineManagerPhone(manager, managerId, stringVal(body.get(PHONE)));
@@ -197,18 +204,25 @@ public class LineManagerService {
             manager.setOrgName(trim(stringVal(body.get(ORGNAME))));
         }
         if (body.containsKey(COMMISSIONRATEBPS)) {
+            if (body.get(COMMISSIONRATEBPS) == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "commissionRateBps 不能为空");
+            }
             manager.setCommissionRateBps(CommissionParamBounds.requireBps("commissionRateBps",
                     intVal(body.get(COMMISSIONRATEBPS), manager.getCommissionRateBps())));
         }
         if (body.containsKey(COMMISSIONFIXEDCENTS)) {
+            if (body.get(COMMISSIONFIXEDCENTS) == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "commissionFixedCents 不能为空");
+            }
             manager.setCommissionFixedCents(CommissionParamBounds.requireFixedCents("commissionFixedCents",
                     intVal(body.get(COMMISSIONFIXEDCENTS), manager.getCommissionFixedCents())));
         }
         if (body.containsKey("status")) {
             String status = stringVal(body.get("status"));
-            if (status != null && !status.isBlank()) {
-                manager.setStatus(requireManagerStatus(status.trim().toUpperCase(Locale.ROOT)));
+            if (status == null || status.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status 不能为空");
             }
+            manager.setStatus(requireManagerStatus(status.trim().toUpperCase(Locale.ROOT)));
         }
     }
 
@@ -236,7 +250,7 @@ public class LineManagerService {
 
     private void applyLineManagerPhone(LineManager manager, long managerId, String phone) {
         if (phone == null || phone.isBlank()) {
-            return;
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "手机不能为空");
         }
         managerMapper.findByPhone(phone.trim()).ifPresent(existing -> {
             if (!existing.getManagerId().equals(managerId)) {
@@ -498,26 +512,35 @@ public class LineManagerService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    /** 严格整数解析：小数/溢出/非数字一律 400，禁止 longValue()/intValue() 静默截断佣金参数。 */
     private static Long longVal(Object value) {
         if (value == null) {
             return null;
         }
-        if (value instanceof Number n) {
-            return n.longValue();
-        }
         String s = String.valueOf(value).trim();
-        return s.isEmpty() ? null : Long.parseLong(s);
+        if (s.isEmpty()) {
+            return null;
+        }
+        try {
+            return new java.math.BigDecimal(s).longValueExact();
+        } catch (RuntimeException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "数值字段须为整数");
+        }
     }
 
-    private static int intVal(Object value, int defaultValue) {
+    private static int intVal(Object value, Integer defaultValue) {
         if (value == null) {
-            return defaultValue;
-        }
-        if (value instanceof Number n) {
-            return n.intValue();
+            return defaultValue == null ? 0 : defaultValue;
         }
         String s = String.valueOf(value).trim();
-        return s.isEmpty() ? defaultValue : Integer.parseInt(s);
+        if (s.isEmpty()) {
+            return defaultValue == null ? 0 : defaultValue;
+        }
+        try {
+            return new java.math.BigDecimal(s).intValueExact();
+        } catch (RuntimeException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "数值字段须为整数");
+        }
     }
 
     private <T> T runWithLineWalletLock(long managerId, java.util.function.Supplier<T> action) {

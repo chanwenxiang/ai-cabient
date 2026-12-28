@@ -3,11 +3,10 @@
 //
 //   改造前：收货直接按发运量全量入库（后端 `doReceive` 无参数），
 //   「发 100、到 95」的 5 件差额**无处记录** ⇒ B 仓虚增 5 件、损耗成黑洞。
-//   改造后：逐行填**实收**，损耗由「发运 − 实收」**自动推导**、不让人手填。
-//
-//   🔴 损耗不让手填的原因：手填就会出现「实收 90、损耗 0」而发运是 100，
-//      那 10 件**凭空消失**而系统不知情。后端 `TransferLossValidator` 会拒，
-//      这里前端同步算一遍，让运营当场就看到正确值。
+//   C10 后后端是增量登记：本次实收/损耗/退回分别填，未登记完的差额留在途
+//   （PARTIALLY_RECEIVED，可再次收货）。前端曾把「发运 − 实收」全算损耗，
+//   部分到货会被迫记成损耗、且二次收货按发运全量预填超剩余被拒——已改三量分离，
+//   并显式展示「登记后仍在途」，差额去向始终可见、不凭空消失。
 
 import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus';
@@ -20,6 +19,11 @@ export interface TransferLine {
   skuId?: string;
   batchNo?: string;
   quantity: number;
+  /** C10 部分收货累计量（后端 DTO 已回传）：再次收货只能登记剩余在途量 */
+  receivedQty?: number;
+  lossQty?: number;
+  returnedQty?: number;
+  remaining?: number;
 }
 
 const visible = ref(false);
@@ -27,10 +31,15 @@ const saving = ref(false);
 const transferId = ref<string | number | null>(null);
 const transferNo = ref('');
 type ReceiveRow = TransferLine & {
+  /** 本次实收（增量） */
   receivedQty: number;
+  /** 本次损耗（增量，显式登记；短收未到齐部分留在途，不自动算损耗） */
+  lossQtyInput: number;
+  /** 本次退回调出仓（增量） */
+  returnedQtyInput: number;
   lossReason?: string;
   toBinId?: string | number | null;
-  bins?: Array<{ binId: string | number; binCode?: string; quantity: number }>;
+  bins?: Array<{ binId: string | number; binCode?: string; binName?: string }>;
 };
 const lines = ref<ReceiveRow[]>([]);
 
@@ -51,19 +60,39 @@ const LOSS_REASONS = [
  * 「有损耗的收货」根本存不下去。改为**就地按行算**，表格直接绑 `lines`。
  */
 function lossOf(l: ReceiveRow): number {
-  return Math.max(0, (Number(l.quantity) || 0) - (Number(l.receivedQty) || 0));
+  return Math.max(0, Number(l.lossQtyInput) || 0);
+}
+
+/** 剩余在途 = 发运 − 累计实收/损耗/退回（后端 remaining 优先，缺失时本地推导） */
+function remainingOf(l: TransferLine): number {
+  if (l.remaining != null) return Math.max(0, Number(l.remaining) || 0);
+  return Math.max(
+    0,
+    (Number(l.quantity) || 0) -
+      (Number(l.receivedQty) || 0) -
+      (Number(l.lossQty) || 0) -
+      (Number(l.returnedQty) || 0)
+  );
+}
+
+/** 本次登记后仍留在途的量（部分收货：未到齐不算损耗） */
+function stillInTransitOf(l: ReceiveRow): number {
+  return (
+    remainingOf(l) - (Number(l.receivedQty) || 0) - lossOf(l) - (Number(l.returnedQtyInput) || 0)
+  );
 }
 
 const totalLoss = computed(() => lines.value.reduce((s, l) => s + lossOf(l), 0));
 const hasLoss = computed(() => totalLoss.value > 0);
+const totalStillInTransit = computed(() =>
+  lines.value.reduce((s, l) => s + Math.max(0, stillInTransitOf(l)), 0)
+);
 
-/** 货位库存行（skuId/batchNo 用于按调拨行匹配，binId/quantity 是下拉要用的） */
-type BinStockRow = {
+/** 调入仓货位（全量货位可选，含空货位；后端 requireBin 校验归属仓） */
+type BinRow = {
   binId: string | number;
   binCode?: string;
-  quantity: number;
-  skuId?: string | number;
-  batchNo?: string | number;
+  binName?: string;
 };
 
 /** 打开序号：连点两行调拨单时，过期响应不得把 A 的明细配到 B 的单号上 */
@@ -77,45 +106,56 @@ async function open(
   const seq = ++openSeq;
   transferId.value = id;
   transferNo.value = no;
-  const query = new URLSearchParams({ warehouseId: toWarehouseId, page: '0', size: '100' });
-  let rows: BinStockRow[] = [];
+  // 🔴 货位选项必须是调入仓**全部货位**（含空货位）：原实现只给「已有同 SKU+批次
+  // 且现存>0」的货位，调入仓没这批货时下拉为空、整单无法收货；且只拉库存第 1 页
+  // 分页单页上限 100 行，超页货位永远选不到。后端 requireBin 只校验货位归属调入仓。
+  let rows: BinRow[] = [];
   try {
-    const response = await api.request<BinStockRow[] | { items?: BinStockRow[] }>(
-      AdminEndpoints.warehouseBinsStock(query),
+    const response = await api.request<BinRow[] | { items?: BinRow[] }>(
+      `${AdminEndpoints.warehouseBins}?warehouseId=${encodeURIComponent(toWarehouseId)}`,
       'GET'
     );
     if (seq !== openSeq) return;
     rows = Array.isArray(response) ? response : response.items || [];
   } catch (e) {
     if (seq !== openSeq) return;
-    // 🔴 原实现是裸 await：货位库存拉失败（403/5xx）时既不提示也不开弹窗，运营只看到「点了没反应」
-    ElMessage.error(errorMessage(e, '货位库存加载失败，无法登记收货'));
+    ElMessage.error(errorMessage(e, '货位加载失败，无法登记收货'));
     return;
   }
-  lines.value = (rawLines || []).map((l) => ({
-    ...l,
-    receivedQty: Number(l.quantity) || 0,
-    toBinId: null,
-    bins: rows.filter(
-      (bin) =>
-        String(bin.skuId) === String(l.skuId) &&
-        String(bin.batchNo) === String(l.batchNo) &&
-        Number(bin.quantity) > 0
-    )
-  }));
+  lines.value = (rawLines || []).map((l) => {
+    const remaining = remainingOf(l);
+    return {
+      ...l,
+      remaining,
+      // 本次实收默认=剩余在途（全到齐）；部分收货改小即可，差额留在途不算损耗
+      receivedQty: remaining,
+      lossQtyInput: 0,
+      returnedQtyInput: 0,
+      toBinId: null,
+      bins: rows
+    };
+  });
   visible.value = true;
 }
 
 async function save() {
-  if (transferId.value == null) return;
+  if (transferId.value == null || saving.value) return;
+  if (!lines.value.length) {
+    ElMessage.warning('该调拨单没有明细行，无法登记收货');
+    return;
+  }
   // 🔴 前端先校验一次（后端也会拒，但当场提示比往返一轮更好）
   for (const l of lines.value) {
-    if (l.receivedQty < 0) {
-      ElMessage.warning('实收数量不能为负');
+    const received = Number(l.receivedQty) || 0;
+    const returned = Number(l.returnedQtyInput) || 0;
+    if (received < 0 || lossOf(l) < 0 || returned < 0) {
+      ElMessage.warning('实收/损耗/退回数量不能为负');
       return;
     }
-    if (l.receivedQty > Number(l.quantity)) {
-      ElMessage.warning(`实收不能大于发运数量（${l.quantity}）`);
+    if (received + lossOf(l) + returned > remainingOf(l)) {
+      ElMessage.warning(
+        `${l.skuId || '有行'} 本次实收+损耗+退回不能超过剩余在途（${remainingOf(l)}）`
+      );
       return;
     }
     if (l.receivedQty > 0 && !l.toBinId) {
@@ -135,17 +175,24 @@ async function save() {
         const loss = lossOf(l);
         return {
           lineId: l.lineId,
-          receivedQty: l.receivedQty,
-          // 损耗仍显式传（与服务端算出的 derived 保持一致），
-          // 服务端会比对：手填的 loss 与「发运−实收」不符会 400
+          receivedQty: Number(l.receivedQty) || 0,
+          // C10 增量口径：损耗/退回显式登记，未登记完的差额继续留在途
+          // （PARTIALLY_RECEIVED），不再把短收全额算成损耗
           lossQty: loss,
+          returnedQty: Number(l.returnedQtyInput) || 0,
           lossReason: loss > 0 ? l.lossReason : undefined,
-          toBinId: l.receivedQty > 0 ? l.toBinId : undefined
+          toBinId: Number(l.receivedQty) > 0 ? l.toBinId : undefined
         };
       })
     });
     visible.value = false;
-    ElMessage.success(hasLoss.value ? `已收货（在途损耗 ${totalLoss.value} 件）` : '已收货入库');
+    ElMessage.success(
+      totalStillInTransit.value > 0
+        ? `已部分收货，仍有 ${totalStillInTransit.value} 件在途，可再次登记收货`
+        : hasLoss.value
+          ? `已收货（在途损耗 ${totalLoss.value} 件）`
+          : '已收货入库'
+    );
     emit('done');
   } catch (e) {
     ElMessage.error(errorMessage(e, '收货失败'));
@@ -159,34 +206,68 @@ defineExpose({ open });
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="收货登记" width="720px" :close-on-click-modal="false">
+  <el-dialog v-model="visible" title="收货登记" width="860px" :close-on-click-modal="false">
     <el-alert
       type="info"
       :closable="false"
       show-icon
-      title="实收数量与发运量不一致时，差额会自动记为「在途损耗」，请填损耗原因。"
+      title="按本次到货登记：实收、损耗、退回分别填写；没到齐的部分留在途，可再次登记收货，不会自动算损耗。"
       style="margin-bottom: 12px"
     />
     <el-table :data="lines" border size="small" row-key="lineId">
       <el-table-column prop="skuId" label="SKU" min-width="130" />
       <el-table-column prop="batchNo" label="批次" min-width="100" />
-      <el-table-column prop="quantity" label="发运" width="80" align="right" />
-      <el-table-column label="实收" width="120">
+      <el-table-column prop="quantity" label="发运" width="70" align="right" />
+      <el-table-column label="剩余在途" width="80" align="right">
+        <template #default="{ row }">{{ remainingOf(row) }}</template>
+      </el-table-column>
+      <el-table-column label="本次实收" width="110">
         <template #default="{ row }">
           <el-input-number
             v-model="row.receivedQty"
             :min="0"
-            :max="Number(row.quantity)"
+            :max="remainingOf(row)"
+            :precision="0"
             size="small"
             controls-position="right"
             style="width: 100%"
           />
         </template>
       </el-table-column>
-      <el-table-column label="损耗" width="80" align="right">
+      <el-table-column label="本次损耗" width="110">
         <template #default="{ row }">
-          <span :style="lossOf(row) > 0 ? 'color: var(--el-color-danger); font-weight: 600' : ''">
-            {{ lossOf(row) }}
+          <el-input-number
+            v-model="row.lossQtyInput"
+            :min="0"
+            :max="remainingOf(row)"
+            :precision="0"
+            size="small"
+            controls-position="right"
+            style="width: 100%"
+          />
+        </template>
+      </el-table-column>
+      <el-table-column label="本次退回" width="110">
+        <template #default="{ row }">
+          <el-input-number
+            v-model="row.returnedQtyInput"
+            :min="0"
+            :max="remainingOf(row)"
+            :precision="0"
+            size="small"
+            controls-position="right"
+            style="width: 100%"
+          />
+        </template>
+      </el-table-column>
+      <el-table-column label="登记后仍在途" width="100" align="right">
+        <template #default="{ row }">
+          <span
+            :style="
+              stillInTransitOf(row) < 0 ? 'color: var(--el-color-danger); font-weight: 600' : ''
+            "
+          >
+            {{ stillInTransitOf(row) }}
           </span>
         </template>
       </el-table-column>
@@ -202,7 +283,7 @@ defineExpose({ open });
             <el-option
               v-for="bin in row.bins || []"
               :key="bin.binId"
-              :label="`${bin.binCode || bin.binId}（现存 ${bin.quantity}）`"
+              :label="(bin.binCode || bin.binId) + (bin.binName ? ' ' + bin.binName : '')"
               :value="bin.binId"
             />
           </el-select>

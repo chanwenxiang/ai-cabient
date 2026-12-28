@@ -61,8 +61,14 @@ public class OpsStaffWalletController {
     public ApiResponse<Boolean> payout(@PathVariable long staffUserId,
                                        @RequestBody Map<String, Object> body,
                                        HttpServletRequest request) {
-        long amountCents = Long.parseLong(String.valueOf(body.get("amountCents")).trim());
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
+        long amountCents = parseAmountCents(body.get("amountCents"));
         String remark = body.get("remark") == null ? null : String.valueOf(body.get("remark"));
+        if (remark != null && remark.length() > 200) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "remark 过长（上限 200 字）");
+        }
         // 🔴 幂等键（审计 🔴5）：前端每次打开打款弹窗生成一个 requestNo，重复提交/网络重试
         // 只扣一次。AU-192（批次 8）：未传/空 ⇒ 400 拒绝——旧退化「请求内唯一键」等价于
         // 无幂等（重复点击可重复出款，真金出账面）。前端必传（打款弹窗生成）。
@@ -73,7 +79,7 @@ public class OpsStaffWalletController {
         }
         boolean applied = staffWalletService.payoutIfAbsent(staffUserId, amountCents,
                 "WITHDRAW_PAYOUT", "STAFF_WITHDRAW", requestNo,
-                remark == null ? "线下打款出账" : remark);
+                remark == null || remark.isBlank() ? "线下打款出账" : remark.trim());
         // MA-074：这是**真金出账**的销账动作，此前全类零留痕、也没取操作者
         // （同族 ADJUST/PAYOUT 都有台账）。幂等命中（applied=false）刻意不留痕——
         // 那笔出账在首次标记时已记过，重放再记会让审计里出现两笔不存在的出款。
@@ -83,5 +89,36 @@ public class OpsStaffWalletController {
                     "amountCents=" + amountCents + ",requestNo=" + requestNo);
         }
         return ApiResponse.ok(applied);
+    }
+
+    /** 金额整数分：缺失/小数/非数字一律 400，不让 NumberFormatException 变 500。 */
+    private static long parseAmountCents(Object raw) {
+        if (raw instanceof Number number) {
+            try {
+                long value = new java.math.BigDecimal(number.toString()).longValueExact();
+                if (value <= 0) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "amountCents 须为正整数（分）");
+                }
+                return value;
+            } catch (ArithmeticException | NumberFormatException e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "amountCents 须为正整数（分）");
+            }
+        }
+        if (raw == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "amountCents 必填（分）");
+        }
+        try {
+            long value = Long.parseLong(String.valueOf(raw).trim());
+            if (value <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "amountCents 须为正整数（分）");
+            }
+            return value;
+        } catch (NumberFormatException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "amountCents 须为正整数（分）");
+        }
     }
 }

@@ -34,6 +34,7 @@ describe('余额/订单/争议', () => {
     expect(orders).not.toContain('pageIndex.value = 0;\n  hasMore.value = false;');
   });
   it('评价失败先对账', () => {
-    expect(dispute).toContain('await reload();\n    if (existingRating.value)');
+    expect(dispute).toContain('await reload();');
+    expect(dispute).toContain('if (existingRating.value) showSuccess');
   });
 });

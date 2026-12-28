@@ -101,8 +101,10 @@ public class OpsCsvExportService {
                     .append(csvText(b.getReason())).append(',')
                     .append(csv(blacklistSourceLabel(b.getSource()))).append(',')
                     // 到期为空 = 永久（与列表口径一致），不导空值误判为数据缺失
-                    .append(csv(b.getExpiresAt() == null
-                            ? "永久" : instantText(b.getExpiresAt()))).append(',')
+                    .append(csv(b.getExpiresAt() == null ? "永久"
+                            : b.getExpiresAt().isAfter(java.time.Instant.now())
+                                    ? instantText(b.getExpiresAt())
+                                    : "已到期 " + instantText(b.getExpiresAt()))).append(',')
                     .append(csv(instantText(b.getCreatedAt()))).append('\n');
         }
         return bytes(sb);
@@ -156,7 +158,7 @@ public class OpsCsvExportService {
                     .append(csvText(w.warehouseName())).append(',')
                     .append(csvText(w.address())).append(',')
                     .append(csv(w.status())).append(',')
-                    .append(csv(String.valueOf(w.createdAt()))).append('\n');
+                    .append(csv(w.createdAt() == null ? "" : String.valueOf(w.createdAt()))).append('\n');
         }
         return bytes(sb);
     }
@@ -176,13 +178,18 @@ public class OpsCsvExportService {
     }
 
     private byte[] exportPurchaseOrdersCsv(Long operatorId) {
-        StringBuilder sb = new StringBuilder("purchaseOrderId,refNo,supplierId,warehouseId,status,createdAt\n");
+        StringBuilder sb = new StringBuilder("purchaseOrderId,refNo,supplierId,supplierName,warehouseId,warehouseName,status,totalAmountCents,createdAt\n");
         for (PurchaseOrderDto o : cap(procurementService.listPurchaseOrders(operatorId))) {
+            long totalCents = o.lines() == null ? 0L : o.lines().stream()
+                    .mapToLong(l -> (long) l.orderedQty() * l.unitCostCents()).sum();
             sb.append(o.purchaseOrderId()).append(',')
                     .append(csv(o.refNo())).append(',')
                     .append(csv(o.supplierId())).append(',')
+                    .append(csvText(o.supplierName())).append(',')
                     .append(csv(o.warehouseId())).append(',')
+                    .append(csvText(o.warehouseName())).append(',')
                     .append(csv(o.status())).append(',')
+                    .append(totalCents).append(',')
                     .append(csv(String.valueOf(o.createdAt()))).append('\n');
         }
         return bytes(sb);
@@ -203,7 +210,7 @@ public class OpsCsvExportService {
 
     private byte[] exportWarehouseInventoryCsv(Long operatorId, String warehouseId) {
         requireWarehouseRead(operatorId);
-        StringBuilder sb = new StringBuilder("inventoryId,warehouseId,skuId,batchNo,quantity,expiryDate\n");
+        StringBuilder sb = new StringBuilder("inventoryId,warehouseId,skuId,batchNo,quantity,productionDate,expiryDate\n");
         // 范围闸在 warehouseInventory 内：指名范围外仓、或空白仓号（会被后端兜底成默认仓）一律 403，
         // 不再出现「运营拿到另一个仓的全量文件」。
         for (WarehouseInventoryDto i : cap(warehouseAdminService.warehouseInventory(operatorId, warehouseId))) {
@@ -212,7 +219,8 @@ public class OpsCsvExportService {
                     .append(csv(i.skuId())).append(',')
                     .append(csv(i.batchNo())).append(',')
                     .append(i.quantity()).append(',')
-                    .append(csv(String.valueOf(i.expiryDate()))).append('\n');
+                    .append(csv(i.productionDate() == null ? "" : String.valueOf(i.productionDate()))).append(',')
+                    .append(csv(i.expiryDate() == null ? "" : String.valueOf(i.expiryDate()))).append('\n');
         }
         return bytes(sb);
     }
@@ -303,8 +311,15 @@ public class OpsCsvExportService {
             case "BLACKLIST_HIT" -> "黑名单命中";
             case "MALICIOUS_OPEN" -> "高频恶意开门";
             case "DISPUTE_CREATED" -> "用户发起争议";
+            case "DISPUTE_REJECTED" -> "争议裁决驳回";
+            case "DISPUTE_DEGRADED" -> "争议降级";
+            case "DISPUTE_BLACKLIST_REVIEW" -> "待确认拉黑";
+            case "DISPUTE_BLACKLIST_CONFIRMED" -> "确认拉黑";
             case "FREQUENT_DISPUTE" -> "频繁发起争议";
+            case "UNPAID_ORDER" -> "欠款订单";
+            case "UNPAID_TIER_RESTRICTED" -> "欠款限制开柜";
             case "BLACKLIST_ADD" -> "人工加入黑名单";
+            case "BLACKLIST_REMOVE" -> "移出黑名单";
             case "BLACKLIST_AUTO" -> "自动加入黑名单";
             case "FRAUD" -> "欺诈嫌疑";
             case "ABNORMAL" -> "异常行为";

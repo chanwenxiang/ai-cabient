@@ -59,7 +59,8 @@ public class PointsLiabilityService {
                        COALESCE(SUM(i.points_cost), 0) AS points_cost
                 FROM points_redeem_item i
                 JOIN coupon_definition cd ON cd.coupon_def_id = i.coupon_def_id
-                WHERE UPPER(i.status) = 'ACTIVE' AND i.points_cost > 0
+                WHERE UPPER(i.status) = 'ACTIVE' AND UPPER(cd.status) = 'ACTIVE'
+                  AND i.points_cost > 0
                 """);
         long totalPoints = asLong(buckets.get("total_points"));
         long faceCents = asLong(rate.get("face_cents"));

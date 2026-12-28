@@ -32,6 +32,40 @@ describe('result.vue · §22 修复', () => {
     expect(script).toContain("from '@/utils/secure-id'");
   });
 
+  it('🔴 2026-12-28 loading 卡死链：轮询排除 loading、模板不独占、静默刷新自愈清 loading', () => {
+    // ① 轮询 canRefresh 必须排除 loading：refreshQuietly ++loadSeq 会让 bootstrap 的
+    //    finally 因 seq 过期不清 loading，首屏慢于 3s 轮询周期即整页卡死「加载中」
+    const canRefresh = script.slice(script.indexOf('canRefresh: () =>'));
+    expect(canRefresh.slice(0, 400)).toContain('!loading.value');
+    // ② 模板 loading 只占首屏，已有订单/错误/识别中画面不得被遮住
+    expect(source).toContain('v-if="loading && !order && !error && !recognizing"');
+    expect(source).not.toContain('<view v-if="loading" class="card">');
+    // ③ refreshQuietly（onShow 重进/下拉/回读的唯一路径）finally 自愈清 loading，
+    //    且只清自己这一轮（seq 已被更新的加载顶掉时不碰对方的 loading）
+    const start = script.indexOf('async function refreshQuietly(');
+    expect(start).toBeGreaterThan(-1);
+    const body = script.slice(start, start + 4000);
+    expect(body).toContain('} finally {');
+    expect(body).toContain('if (seq === loadSeq) loading.value = false;');
+  });
+
+  it('🔴 2026-12-28 refreshQuietly 不吞 401：有订单快照/会话查询 401 都落登录错误态', () => {
+    const start = script.indexOf('async function refreshQuietly(');
+    expect(start).toBeGreaterThan(-1);
+    const body = script.slice(start, start + 4000);
+    // 有快照只保留普通失败；401 必须穿透到错误态（needsLogin ⇒ 去登录 + 停表）
+    expect(body).toContain('if (order.value && status !== 401) return;');
+    expect(body).not.toContain('if (order.value) return;');
+    expect(body).toContain('needsLogin.value = status === 401;');
+    // 会话单 404 后补查会话时，补查本身 401 也不得吞成永久「账单生成中」
+    expect(body).toContain('catch (sessErr)');
+    expect(body).toContain('(sessErr as { status?: number } | null)?.status === 401');
+    expect(body).toContain('needsLogin.value = true;');
+    // 拉取成功清旧 401 标记，登录回来后轮询能恢复
+    const apply = script.slice(script.indexOf('function applyOrderSnapshot('));
+    expect(apply.slice(0, 600)).toContain('needsLogin.value = false;');
+  });
+
   it('订阅模板 id 走 loadConsumerFlags() 且与充值页同取新鲜值', () => {
     expect(script).toContain("import { loadConsumerFlags } from '@/utils/feature-flags'");
     expect(script).toContain('await loadConsumerFlags({ force: true })');

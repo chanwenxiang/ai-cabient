@@ -67,7 +67,7 @@
         <el-input
           v-model="keyword"
           clearable
-          placeholder="事件 ID / 详情"
+          placeholder="事件 ID / 设备编号 / 标题 / 详情"
           @keyup.enter="search"
           @clear="search"
         />
@@ -116,7 +116,7 @@
             <template #default="{ row }">
               <el-tag
                 :type="
-                  row.severity === 'CRITICAL'
+                  row.severity === 'CRITICAL' || row.severity === 'HIGH'
                     ? 'danger'
                     : row.severity === 'WARN'
                       ? 'warning'
@@ -134,7 +134,17 @@
             class-name="col-text"
             label-class-name="col-text"
           >
-            <template #default="{ row }">{{ row.deviceName || '无' }}</template>
+            <template #default="{ row }">
+              <el-button
+                v-if="row.deviceId"
+                link
+                type="primary"
+                @click="goPath(`/devices/${encodeURIComponent(row.deviceId)}`)"
+              >
+                {{ row.deviceName || row.deviceId }}
+              </el-button>
+              <span v-else>{{ row.deviceName || '无' }}</span>
+            </template>
           </el-table-column>
           <el-table-column
             prop="deviceId"
@@ -145,12 +155,13 @@
             label-class-name="col-status"
           />
           <el-table-column
-            prop="title"
             label="标题"
             min-width="140"
             class-name="col-text"
             label-class-name="col-text"
-          />
+          >
+            <template #default="{ row }">{{ row.title || '暂无' }}</template>
+          </el-table-column>
           <el-table-column
             prop="detail"
             label="详情"
@@ -192,11 +203,13 @@ import CrudTable, { type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { useDeviceOptions } from '@/composables/useDeviceOptions';
+import { useNavAccess } from '@/composables/useNavAccess';
 import { useDictOptions } from '@/composables/useDictOptions';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { displayLabel } from '@aicabinet/shared-dict';
 
 const { deviceOptions, loadDeviceOptions } = useDeviceOptions();
+const { goPath } = useNavAccess();
 
 interface OpsEvent {
   eventId: number;
@@ -254,8 +267,12 @@ const crud = useCrudTable<OpsEvent>({
       'GET'
     );
     const items = data.items || [];
-    // MA-011：关键词已进 SQL（后端 <q>），不再对当前页过滤，total 直接用服务端值
-    return { items, total: Number(data.total ?? items.length) };
+    // MA-011：关键词已进 SQL（后端 <q>），不再对当前页过滤，total 直接用服务端值。
+    // total 缺失/非有限时不得拿本页条数冒充总数（分页器会撒谎），按加载失败呈现。
+    if (data.total == null || !Number.isFinite(Number(data.total))) {
+      throw new Error('运维事件总数缺失，请重试');
+    }
+    return { items, total: Number(data.total) };
   },
   // 后端固定按 eventId 排序、仅接收方向（默认升序）；方向由壳内「升/降序」按钮驱动重查
   sort: { prop: 'eventId', mode: 'server', defaultDir: 'asc' }
@@ -364,5 +381,18 @@ onMounted(async () => {
 }
 .cell-id {
   font-variant-numeric: tabular-nums;
+}
+.link-cell {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+.link-cell:hover {
+  text-decoration: underline;
 }
 </style>

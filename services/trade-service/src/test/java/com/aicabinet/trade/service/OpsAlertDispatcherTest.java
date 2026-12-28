@@ -323,6 +323,7 @@ class OpsAlertDispatcherTest {
 
     @Test
     void probeChannels_shouldIncludeEmailChannelWhenEnabled() {
+        when(systemConfigService.getBoolean(SystemConfigService.OPS_ALERT_EMAIL_ENABLED, false)).thenReturn(true);
         when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "false"))
                 .thenReturn("true");
         when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_SMTP_HOST, ""))
@@ -500,6 +501,7 @@ class OpsAlertDispatcherTest {
         SmtpAlertMailer mailer = org.mockito.Mockito.mock(SmtpAlertMailer.class);
         OpsAlertDispatcher d = new OpsAlertDispatcher(
                 systemConfigService, RestClient.builder(), mailer);
+        when(systemConfigService.getBoolean(SystemConfigService.OPS_ALERT_EMAIL_ENABLED, false)).thenReturn(true);
         when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "false"))
                 .thenReturn("true");
         when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_SMTP_HOST, ""))
@@ -530,6 +532,7 @@ class OpsAlertDispatcherTest {
 
     @Test
     void trySend_emailEnabledButIncomplete_shouldReturnFalseNotUnconfiguredSuccess() {
+        when(systemConfigService.getBoolean(SystemConfigService.OPS_ALERT_EMAIL_ENABLED, false)).thenReturn(true);
         when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "false"))
                 .thenReturn("true");
         when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_SMTP_HOST, ""))

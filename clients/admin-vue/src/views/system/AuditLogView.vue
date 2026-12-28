@@ -172,6 +172,7 @@
 <script setup lang="ts">
 import { onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { ElMessage } from 'element-plus';
 import {
   AUDIT_ACTION_LABELS,
   AUDIT_TARGET_LABELS,
@@ -210,11 +211,15 @@ const summaryCrud = useCrudTable<{ action: string; total: number; lastAt: string
   rowKey: (r) => r.action,
   pageSize: 50,
   autoLoad: false,
-  fetchPage: () =>
-    api.request<{ action: string; total: number; lastAt: string }[]>(
+  fetchPage: async (params) => {
+    const rows = await api.request<{ action: string; total: number; lastAt: string }[]>(
       AdminEndpoints.auditSensitiveSummary(sensitiveDays.value),
       'GET'
-    ),
+    );
+    const all = Array.isArray(rows) ? rows : [];
+    const start = params.page * params.size;
+    return { items: all.slice(start, start + params.size), total: all.length };
+  },
   // 汇总失败不打断明细页主功能（无 ops:audit:list 权限的账号本就到不了此页）
   errorMessage: '敏感操作汇总加载失败'
 });
@@ -341,6 +346,11 @@ function applyRouteQuery() {
 }
 
 function search() {
+  const operatorId = operatorFilter.value.trim();
+  if (operatorId && !/^\d+$/.test(operatorId)) {
+    ElMessage.warning('操作人筛选只支持数字 ID，当前输入未生效，未执行查询');
+    return;
+  }
   syncRouteQuery();
   void crud.search();
 }

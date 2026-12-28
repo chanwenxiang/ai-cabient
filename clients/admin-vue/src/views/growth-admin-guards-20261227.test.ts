@@ -27,8 +27,9 @@ describe('选品诊断写权限', () => {
 });
 
 describe('进件分页与支付模式', () => {
-  it('全量数组前端切片真分页，hints 失败显未知不显测试绿条', () => {
-    expect(onboarding).toContain('all.slice(start, start + params.size)');
+  it('服务端分页参数下发与深链单条定位，hints 失败显未知不显测试绿条', () => {
+    expect(onboarding).toContain("q.set('page', String(params.page))");
+    expect(onboarding).toContain("q.set('size', String(params.size))");
     expect(onboarding).toContain('hintsFailed');
     expect(onboarding).toContain('支付模式加载失败，当前模式未知');
     expect(onboarding).toContain('微信 未知');

@@ -83,8 +83,14 @@ public class PromotionService {
     }
 
     public PageResult<PromotionActivityDto> listPage(String q, String status, int page, int size) {
+        if (status != null && !status.isBlank()
+                && !java.util.Set.of("ACTIVE", "INACTIVE", "DRAFT", "STOPPED", "ENDED")
+                        .contains(status.trim().toUpperCase(java.util.Locale.ROOT))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未知的活动状态: " + status);
+        }
         int p = Math.max(page, 0);
-        int s = Math.min(Math.max(size, 1), 100);
+        // 上限与 admin 选项查询（size=200）/目录查询（500）对齐，避免下拉静默截断
+        int s = Math.min(Math.max(size, 1), 500);
         var result = repository.searchPage(q, status, p, s);
         List<PromotionActivityDto> items = result.getRecords().stream().map(this::toDto).toList();
         return new PageResult<>(items, p, s, result.getTotal());
@@ -107,15 +113,20 @@ public class PromotionService {
 
     @Transactional
     public PromotionActivityDto updateStatus(Long operatorId, Long activityId, String status) {
-        PromotionActivity a = repository.findById(activityId)
+        String normalized = status == null ? "" : status.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!java.util.Set.of("DRAFT", "ACTIVE", "STOPPED", "ENDED").contains(normalized)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未知的活动状态: " + status);
+        }
+        // 锁活动行：原 findById+整行 save 会覆盖并发预算预留/释放回填的 usedCents
+        PromotionActivity a = repository.findByIdForUpdate(activityId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
         // 第五轮路A：直改 ACTIVE 不得绕过上线门禁（限购/横幅/范围校验与 launch 同源）
-        if (status != null && CabinetConstants.PROMOTION_STATUS_ACTIVE
-                .equalsIgnoreCase(status.trim())
+        if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(normalized)
                 && !CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(a.getStatus())) {
             validator.validateForLaunch(a);
         }
-        a.setStatus(status);
+        a.setStatus(normalized);
+        status = normalized;
         repository.save(a);
         log.info("promotion {} status={}", activityId, status);
         auditService.appendLog(operatorId, "PROMOTION_STATUS", "PROMOTION", String.valueOf(activityId),
@@ -125,7 +136,9 @@ public class PromotionService {
 
     @Transactional
     public PromotionActivityDto update(Long operatorId, Long activityId, CreatePromotionRequest request) {
-        PromotionActivity a = repository.findById(activityId)
+        // 锁行后再判 ACTIVE：防与 launch 并发时「查时草稿、写时已上线」仍改规则，
+        // 也防整行 save 覆盖并发预算 usedCents
+        PromotionActivity a = repository.findByIdForUpdate(activityId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
         if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(a.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "进行中的活动请先停止再编辑");
@@ -138,7 +151,12 @@ public class PromotionService {
         a.setActivityType(normalizedActivityType(request.activityType()));
         a.setStartTime(request.startTime());
         a.setEndTime(request.endTime());
-        a.setBudgetCents(normalizeBudgetForType(a.getActivityType(), request.budgetCents()));
+        long newBudget = normalizeBudgetForType(a.getActivityType(), request.budgetCents());
+        if (newBudget > 0 && newBudget < a.getUsedCents()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "预算不能低于已占用金额（已占用 " + a.getUsedCents() + " 分）");
+        }
+        a.setBudgetCents(newBudget);
         a.setUserLimit(request.userLimit());
         if (request.deviceScope() != null) {
             a.setDeviceScope(request.deviceScope());
@@ -164,8 +182,11 @@ public class PromotionService {
 
     @Transactional
     public PromotionActivityDto launch(Long operatorId, Long activityId) {
-        PromotionActivity a = repository.findById(activityId)
+        PromotionActivity a = repository.findByIdForUpdate(activityId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
+        if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(a.getStatus())) {
+            return toDto(a); // 幂等重放：已上线不重复跑门禁/写审计
+        }
         validator.validateForLaunch(a);
         return self.updateStatus(operatorId, activityId, CabinetConstants.PROMOTION_STATUS_ACTIVE);
     }

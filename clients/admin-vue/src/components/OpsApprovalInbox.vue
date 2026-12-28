@@ -38,6 +38,7 @@
           待办与消息
           <span class="inbox-summary" role="status">
             未办结 {{ pendingTaskCount }} · 未读 {{ unreadMessageCount }}
+            <template v-if="loadFailed"> · 加载失败，显示上次数据</template>
           </span>
         </span>
         <el-button text size="small" @click="openApprovalPage">审批页</el-button>
@@ -45,7 +46,12 @@
       </div>
 
       <section v-if="tasks.length" class="inbox-section">
-        <div class="section-label">待审批 ({{ pendingTaskCount }})</div>
+        <div class="section-label">
+          待审批 ({{ pendingTaskCount }})
+          <template v-if="pendingTaskCount > tasks.length">
+            · 仅显示最近 {{ tasks.length }} 条，全部见审批页</template
+          >
+        </div>
         <ul class="inbox-list">
           <li v-for="task in tasks" :key="'t-' + task.taskId" class="inbox-item-wrap">
             <button
@@ -58,7 +64,9 @@
               <div class="item-meta">
                 {{ task.nodeName }} · {{ formatDateTime(task.createdAt) }}
                 <template v-if="assigneeText(task)"> · {{ assigneeText(task) }}</template>
+                <template v-if="task.submitterName"> · 提交人 {{ task.submitterName }}</template>
                 <template v-if="task.selfSubmitted"> · 本人提交</template>
+                <template v-if="overdueText(task)"> · {{ overdueText(task) }}</template>
               </div>
             </button>
             <!-- 无业务页权限时仍可在待办内办结（如财务批采购却进不了仓库页） -->
@@ -146,7 +154,7 @@
 
       <el-empty
         v-if="!loading && !tasks.length && !messages.length && !history.length"
-        description="暂无待办"
+        :description="loadFailed ? '待办加载失败，请点刷新重试' : '暂无待办'"
       />
     </div>
   </el-popover>
@@ -199,6 +207,7 @@ type ApprovalTask = {
   /** 当前节点处理人姓名（超管可见全部待办时据此区分归属） */
   assigneeNames?: string[];
   submitterId?: number | string;
+  submitterName?: string;
   assignedToMe?: boolean;
   /** 本人提交、本人审批（自审须二次确认并留痕） */
   selfSubmitted?: boolean;
@@ -298,6 +307,13 @@ const auth = useAuthStore();
 const { canAccessPath } = useNavAccess();
 
 const loading = ref(false);
+const loadFailed = ref(false);
+function overdueText(task: ApprovalTask): string {
+  if (!task.createdAt) return '';
+  const waitedMs = Date.now() - new Date(task.createdAt).getTime();
+  if (!Number.isFinite(waitedMs) || waitedMs < 24 * 3600_000) return '';
+  return '已等待约 ' + Math.floor(waitedMs / 3600_000) + ' 小时（超 24h SLA）';
+}
 const popoverVisible = ref(false);
 const reviewingTaskId = ref<number | null>(null);
 const pendingTaskCount = ref(0);
@@ -354,8 +370,9 @@ function loadInbox(): Promise<void> {
       tasks.value = data?.pendingTasks ?? [];
       messages.value = data?.recentMessages ?? [];
       history.value = data?.historyItems ?? [];
+      loadFailed.value = false;
     } catch {
-      // ignore transient errors; badge keeps last value
+      if (generation === loadGeneration) loadFailed.value = true;
     } finally {
       if (generation === loadGeneration) {
         loading.value = false;
@@ -377,7 +394,7 @@ async function onOpen() {
 /** 将面板内未读待办/消息批量标记已读。 */
 async function markVisibleAsRead() {
   if (markReadInFlight) return;
-  const unreadTasks = tasks.value.filter((t) => !t.readAt);
+  const unreadTasks = tasks.value.filter((t) => !t.readAt && t.assignedToMe !== false);
   const unreadMessages = messages.value.filter((m) => !m.read);
   if (!unreadTasks.length && !unreadMessages.length) return;
   markReadInFlight = true;
@@ -420,27 +437,48 @@ function resolvePath(item: { actionPath?: string; bizType?: string; bizId?: stri
     //   query 得到 `/warehouse`，而 config/menu.ts 只登记了 8 个仓储子页、没有 `/warehouse` 本身
     //   ⇒ findNavByPath 精确匹配落空 ⇒ canAccessPath fail-closed ⇒ 任何人（含超管）点待办都弹
     //   「当前账号无业务页权限」。旧入口只在 router 里留了 redirect 兼容手输地址。
-    // R3-A-R3-6：orderId 参在采购单列表页无人消费（定位不到单据），只留 tab
-    return '/warehouse/procurement?tab=purchase';
+    // 仓库页已消费 keyword（后端 q 纯数字精确匹配 purchaseOrderId），带单号定位该单
+    return item.bizId
+      ? `/warehouse/procurement?tab=purchase&keyword=${encodeURIComponent(item.bizId)}`
+      : '/warehouse/procurement?tab=purchase';
   }
-  if (item.bizType === 'MERCHANT_WITHDRAW' || item.bizType === 'MERCHANT_WALLET_ADJUST') {
-    return '/merchant-withdraw';
+  if (item.bizType === 'MERCHANT_WITHDRAW') {
+    return item.bizId
+      ? `/merchant-withdraw?tab=withdraws&requestId=${encodeURIComponent(item.bizId)}`
+      : '/merchant-withdraw?tab=withdraws';
   }
-  if (item.bizType === 'LINE_WITHDRAW') return '/line-managers?tab=withdraws';
-  if (item.bizType === 'BALANCE_REFUND') return '/balance-refunds';
+  if (item.bizType === 'MERCHANT_WALLET_ADJUST') {
+    return '/merchant-withdraw?tab=adjust';
+  }
+  if (item.bizType === 'LINE_WITHDRAW') {
+    return item.bizId
+      ? `/line-managers?tab=withdraws&requestId=${encodeURIComponent(item.bizId)}`
+      : '/line-managers?tab=withdraws';
+  }
+  if (item.bizType === 'BALANCE_REFUND') {
+    return item.bizId
+      ? `/balance-refunds?status=ALL&keyword=${encodeURIComponent(item.bizId)}`
+      : '/balance-refunds';
+  }
   if (item.bizType === 'MERCHANT_ONBOARD') {
     return item.bizId
       ? `/merchant-onboarding?onboardingId=${encodeURIComponent(item.bizId)}`
       : '/merchant-onboarding';
   }
-  if (
-    item.bizType === 'INVENTORY_ADJUSTMENT' ||
-    item.bizType === 'INVENTORY_LOSS_ADJUSTMENT' ||
-    item.bizType === 'WAREHOUSE_STOCKTAKE_DIFF'
-  )
-    return '/approvals';
-  if (item.bizType === 'WAREHOUSE_INBOUND') return '/warehouse/stock';
-  return '/replenishment?tab=requests';
+  if (item.bizType === 'WAREHOUSE_INBOUND') {
+    return item.bizId
+      ? '/warehouse/stock?bizId=' + encodeURIComponent(item.bizId)
+      : '/warehouse/stock';
+  }
+  if (item.bizId && item.bizType) {
+    return (
+      '/approval-inbox?bizType=' +
+      encodeURIComponent(item.bizType) +
+      '&bizId=' +
+      encodeURIComponent(item.bizId)
+    );
+  }
+  return '/approval-inbox';
 }
 
 function displayTaskTitle(task: { title?: string; bizType?: string }): string {
@@ -695,8 +733,15 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
       appendTo: 'body',
       confirmButtonText: approve ? '通过' : '驳回',
       inputType: 'textarea',
-      inputPlaceholder: approve ? '审批备注（选填）' : '驳回备注（必填，提交人可见）',
-      inputValidator: (value: string) => (approve || (value || '').trim() ? true : '驳回备注必填')
+      inputPlaceholder: approve
+        ? '审批备注（选填，不超过 500 字）'
+        : '驳回备注（必填，提交人可见，不超过 500 字）',
+      // 后端 ApprovalController remark 上限 500 字（独立审批页已限，收件箱此前漏限）
+      inputValidator: (value: string) => {
+        const text = (value || '').trim();
+        if (!approve && !text) return '驳回备注必填';
+        return text.length <= 500 || '审批备注不能超过 500 字';
+      }
     });
     remark = (result.value || '').trim();
   } catch {
@@ -754,12 +799,20 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
           : '已驳回，库存未变化'
       );
     } else if (isStocktakeDiff) {
-      await api.request(AdminEndpoints.approvalsBatchReview, 'POST', {
-        approve,
-        remark: remark || undefined,
-        ...selfReviewPayload,
-        items: [{ bizType: task.bizType, bizId: task.bizId }]
-      });
+      const batch = await api.request<{ results?: { ok?: boolean; message?: string }[] }>(
+        AdminEndpoints.approvalsBatchReview,
+        'POST',
+        {
+          approve,
+          remark: remark || undefined,
+          ...selfReviewPayload,
+          items: [{ bizType: task.bizType, bizId: task.bizId }]
+        }
+      );
+      const first = batch?.results?.[0];
+      if (!first?.ok) {
+        throw new Error(first?.message || '审批失败');
+      }
       ElMessage.success(
         approve ? '已通过，请过账人再次执行「复盘调整」落库存' : '已驳回，库存未变化'
       );

@@ -16,7 +16,7 @@
  * 调 `clearOrderCouponColumns`），让 `clear[A-Z]` 缓解判定自然成立，然后**撤销该文件的豁免**。
  */
 import { readFileSync, readdirSync } from 'node:fs';
-import { join, dirname, sep } from 'node:path';
+import { join, dirname, sep, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -27,7 +27,7 @@ const MODULES = [
 ];
 
 /** 豁免清单：键 = 模块相对路径（/ 分隔），值 = 为什么这不是清列意图 */
-const ALLOWLIST = new Map([
+export const ALLOWLIST = new Map([
   [
     'services/trade-service/src/main/java/com/aicabinet/trade/api/OpsLineRouteController.java',
     '成员 upsert：member.setId(null) 是 IdType.AUTO 自增主键 insert 前置空（非清列意图）；更新分支走 updateById(existing) 不含 null 清列'
@@ -47,6 +47,10 @@ const ALLOWLIST = new Map([
   [
     'services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementOrderSupport.java',
     'setId(null) 是 INSERT 前清主键让 MP 自增生成，save 为插入而非清列'
+  ],
+  [
+    'services/trade-service/src/main/java/com/aicabinet/trade/payment/WeChatProfitSharingService.java',
+    'finalizeSuccess 在 :305 已用 lambdaUpdate 显式 set(FailureReason,null) 清列，:311 仅同步内存态；门禁窗口跨方法扫到了下一方法 finalizeFailed 里对另一实体（fresh.setFailureReason(truncate(msg)) 非 null）的 save'
   ]
 ]);
 
@@ -67,44 +71,57 @@ function* walkJava(dir) {
   }
 }
 
-const violations = [];
-for (const base of MODULES) {
-  for (const file of walkJava(join(ROOT, base))) {
-    const rel = file
-      .slice(ROOT.length + 1)
-      .split(sep)
-      .join('/');
-    const lines = readFileSync(file, 'utf8').split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      if (!SET_NULL.test(lines[i])) continue;
-      // 审计批次4：窗口 4→12 行（原只查 4 行，跨 4 行的持久化漏检）。
-      // 缓解窗口 = set(null) → 持久化 → 后 8 行的**联合窗口**：标准 M01 模式是
-      // 「entity.set(null) → save（非空列）→ lambdaUpdate wrapper 显式 set(col,null) 清列」，
-      // wrapper 在持久化**之后**——缓解判定必须覆盖持久化后窗口，否则标准模式本身被误报。
-      for (let j = i + 1; j <= Math.min(i + 12, lines.length - 1); j++) {
-        if (PERSIST.test(lines[j])) {
-          if (ALLOWLIST.has(rel)) break;
-          const window = lines.slice(i + 1, Math.min(j + 8, lines.length)).join('\n');
-          const mitigation =
-            (/lambdaUpdate\(\)/.test(window) && /\.set\([^)]*null\)/.test(window)) ||
-            /clear[A-Z]\w*\(/.test(window);
-          if (mitigation) break;
-          violations.push(`${rel}:${i + 1}  set(null) → :${j + 1} 持久化`);
-          break;
-        }
+/** 纯判据：对单文件行数组求违规列表（供负向夹具直接 A/B 注入，不碰真实树）。 */
+export function violationsInLines(rel, lines, allowlist = ALLOWLIST) {
+  const found = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!SET_NULL.test(lines[i])) continue;
+    // 审计批次4：窗口 4→12 行（原只查 4 行，跨 4 行的持久化漏检）。
+    // 缓解窗口 = set(null) → 持久化 → 后 8 行的**联合窗口**：标准 M01 模式是
+    // 「entity.set(null) → save（非空列）→ lambdaUpdate wrapper 显式 set(col,null) 清列」，
+    // wrapper 在持久化**之后**——缓解判定必须覆盖持久化后窗口，否则标准模式本身被误报。
+    for (let j = i + 1; j <= Math.min(i + 12, lines.length - 1); j++) {
+      if (PERSIST.test(lines[j])) {
+        if (allowlist.has(rel)) break;
+        const window = lines.slice(i + 1, Math.min(j + 8, lines.length)).join('\n');
+        const mitigation =
+          (/lambdaUpdate\(\)/.test(window) && /\.set\([^)]*null\)/.test(window)) ||
+          /clear[A-Z]\w*\(/.test(window);
+        if (mitigation) break;
+        found.push(`${rel}:${i + 1}  set(null) → :${j + 1} 持久化`);
+        break;
       }
     }
   }
+  return found;
 }
 
-if (violations.length > 0) {
-  console.error(
-    '[check-mybatis-null-clear] 疑似 set(null)+updateById/save 清列误用（updateById 默认忽略 null，列清不掉）：'
-  );
-  for (const v of violations) console.error(`  - ${v}`);
-  console.error(
-    '  修复：改 LambdaUpdateWrapper 显式 set(field, null)；确非清列意图的在 ALLOWLIST 带理由登记。'
-  );
-  process.exit(1);
+function main() {
+  const violations = [];
+  for (const base of MODULES) {
+    for (const file of walkJava(join(ROOT, base))) {
+      const rel = file
+        .slice(ROOT.length + 1)
+        .split(sep)
+        .join('/');
+      const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+      violations.push(...violationsInLines(rel, lines, ALLOWLIST));
+    }
+  }
+
+  if (violations.length > 0) {
+    console.error(
+      '[check-mybatis-null-clear] 疑似 set(null)+updateById/save 清列误用（updateById 默认忽略 null，列清不掉）：'
+    );
+    for (const v of violations) console.error(`  - ${v}`);
+    console.error(
+      '  修复：改 LambdaUpdateWrapper 显式 set(field, null)；确非清列意图的在 ALLOWLIST 带理由登记。'
+    );
+    process.exit(1);
+  }
+  console.log('[check-mybatis-null-clear] OK：未发现 set(null)+updateById/save 清列误用');
 }
-console.log('[check-mybatis-null-clear] OK：未发现 set(null)+updateById/save 清列误用');
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

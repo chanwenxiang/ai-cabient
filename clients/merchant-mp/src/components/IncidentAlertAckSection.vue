@@ -1,7 +1,7 @@
 <template>
   <!-- 第六轮收口：P0 离线/停售告警确认入口（待办页顶部）。无未确认告警时不占位；
        加载失败/无权限明示，不把失败落成「无告警」假空态。确认后停补报与短信兜底。 -->
-  <view v-if="error" class="incident-card incident-error" role="alert">
+  <view v-if="error && !unacked.length" class="incident-card incident-error" role="alert">
     <text class="incident-title">离线/停售告警状态未知</text>
     <text class="incident-meta">{{ error }}</text>
     <text class="incident-retry" role="button" aria-label="重试加载告警" @click="refresh"
@@ -10,6 +10,7 @@
   </view>
   <view v-else-if="unacked.length" class="incident-card" role="alert">
     <text class="incident-title">待确认告警 {{ unacked.length }} 条</text>
+    <text v-if="error" class="incident-meta">刷新失败，当前显示上次告警</text>
     <text class="incident-meta">确认后停止补报与短信兜底；柜机恢复前告警仍保留在台账。</text>
     <view v-for="a in unacked" :key="incidentKey(a)" class="incident-row">
       <view class="incident-main">
@@ -18,7 +19,7 @@
           {{ incidentAlertTypeLabel(a.alertType) }} · {{ deviceLabel(a.deviceId) }} ·
           {{ incidentStatusLabel(a.status) }}
         </text>
-        <text v-if="a.detail" class="incident-meta">{{ a.detail }}</text>
+        <text v-if="a.detail" class="incident-meta">{{ merchantSafeTodoText(a.detail) }}</text>
         <text v-if="a.firstSeenAt" class="incident-meta"
           >首次发现 {{ formatDateTimeShort(a.firstSeenAt) }}</text
         >
@@ -28,7 +29,7 @@
         size="sm"
         :block="false"
         :label="ackingKey === incidentKey(a) ? '确认中…' : '确认已知晓'"
-        :disabled="ackingKey === incidentKey(a)"
+        :disabled="!!ackingKey"
         @click.stop="ack(a)"
       />
     </view>
@@ -52,6 +53,7 @@ import {
   unackedIncidents
 } from '@/utils/incident-alerts';
 import { showError, showLongError, showSuccess } from '@/utils/notify';
+import { merchantSafeTodoText } from '@/utils/todo-list';
 
 const { me, meFromServer } = useMerchantMe();
 const rows = ref<MerchantIncidentAlert[]>([]);

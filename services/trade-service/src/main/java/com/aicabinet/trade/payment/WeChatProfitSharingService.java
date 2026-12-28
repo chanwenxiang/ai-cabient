@@ -155,13 +155,22 @@ public class WeChatProfitSharingService {
     @Transactional
     public OrderRevenueSplit markSubmitUncertain(PreparedSubmission prep, Exception cause) {
         OrderRevenueSplit fresh = splitRepository.findById(prep.split().getSplitId()).orElse(prep.split());
-        if (WECHAT_FAILED.equals(fresh.getStatus()) || VOIDED.equalsIgnoreCase(fresh.getStatus())) {
+        String freshStatus = fresh.getStatus() == null ? "" : fresh.getStatus().trim().toUpperCase();
+        if (!"ACCRUED".equals(freshStatus) && !WECHAT_FAILED.equals(freshStatus)
+                && !"FAILED".equals(freshStatus)) {
             return fresh;
         }
+        String reason = truncate("分账提交结果未确认（" + cause.getMessage()
+                + "）：微信可能已受理，已交分账对账查单收口，**勿按失败处置或重复出资**");
+        // 只改原因/交易号且带状态 CAS：整行 save 会把并发退款的 VOIDED 等终态覆盖回去。
+        splitRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers
+                .<OrderRevenueSplit>lambdaUpdate()
+                .eq(OrderRevenueSplit::getSplitId, fresh.getSplitId())
+                .eq(OrderRevenueSplit::getStatus, fresh.getStatus())
+                .set(OrderRevenueSplit::getWechatTransactionId, prep.wxTransactionId())
+                .set(OrderRevenueSplit::getFailureReason, reason));
         fresh.setWechatTransactionId(prep.wxTransactionId());
-        fresh.setFailureReason(truncate("分账提交结果未确认（" + cause.getMessage()
-                + "）：微信可能已受理，已交分账对账查单收口，**勿按失败处置或重复出资**"));
-        splitRepository.save(fresh);
+        fresh.setFailureReason(reason);
         log.error("wechat profit sharing submit UNCERTAIN (NOT failed) splitId={} orderId={} cause={}",
                 fresh.getSplitId(), fresh.getOrderId(), cause.toString());
         return fresh;
@@ -170,14 +179,23 @@ public class WeChatProfitSharingService {
     /** tx1：校验、短路、持久化 out_order_no、组装请求体。 */
     @Transactional
     public PreparedSubmission prepareSubmit(OrderRevenueSplit split, Merchant merchant, String wxTransactionId) {
+        // 状态白名单（唯一出口）：LEDGER_ONLY 已入钱包、SETTLED/SUCCESS 已完结、VOIDED/REVERSED
+        // 已冲正、PENDING 分腿未成立——这些状态再发微信分账都是双付/错付，直调 API 也必须拦。
+        String status = split.getStatus() == null ? "" : split.getStatus().trim().toUpperCase();
+        if (WECHAT_SUBMITTED.equals(status) || "SUBMITTED".equals(status)) {
+            return PreparedSubmission.terminal(split);
+        }
+        if (!"ACCRUED".equals(status) && !WECHAT_FAILED.equals(status) && !"FAILED".equals(status)) {
+            throw new IllegalStateException("当前状态不可提交微信分账：" + split.getStatus());
+        }
         if (merchant.getWechatReceiverId() == null || merchant.getWechatReceiverId().isBlank()) {
-            throw new IllegalStateException("merchant has no wechatReceiverId");
+            throw new IllegalStateException("商户未配置微信分账接收方（wechatReceiverId）");
         }
         if (wxTransactionId == null || wxTransactionId.isBlank()) {
-            throw new IllegalStateException("wxTransactionId is required for WeChat profit sharing");
+            throw new IllegalStateException("提交微信分账须提供微信交易号");
         }
         if (!isApiReady()) {
-            throw new IllegalStateException("WeChat profit sharing is not enabled or pay is not configured");
+            throw new IllegalStateException("微信真实分账未启用或支付配置不完整，当前为仅记账模式");
         }
         if (split.getMerchantCents() <= 0) {
             split.setStatus(LEDGER_ONLY);
@@ -187,9 +205,6 @@ public class WeChatProfitSharingService {
             splitRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers.<OrderRevenueSplit>lambdaUpdate()
                     .eq(OrderRevenueSplit::getSplitId, split.getSplitId())
                     .set(OrderRevenueSplit::getFailureReason, null));
-            return PreparedSubmission.terminal(split);
-        }
-        if (WECHAT_SUBMITTED.equals(split.getStatus())) {
             return PreparedSubmission.terminal(split);
         }
         if (split.getPlatformCents() <= 0) {
@@ -278,18 +293,22 @@ public class WeChatProfitSharingService {
     @Transactional
     public OrderRevenueSplit finalizeSubmitted(OrderRevenueSplit prep, String wxTransactionId, String wxOrderId) {
         OrderRevenueSplit fresh = splitRepository.findById(prep.getSplitId()).orElse(prep);
+        log.info("wechat profit sharing submitted splitId={} orderId={} wxOrderId={}",
+                fresh.getSplitId(), fresh.getOrderId(), wxOrderId);
+        // 状态 CAS：HTTP 期间并发退款已把行推进 VOIDED/REVERSED 时不得覆盖回 WECHAT_SUBMITTED。
+        int updated = splitRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers
+                .<OrderRevenueSplit>lambdaUpdate()
+                .eq(OrderRevenueSplit::getSplitId, fresh.getSplitId())
+                .in(OrderRevenueSplit::getStatus, "ACCRUED", WECHAT_FAILED, "FAILED", WECHAT_SUBMITTED)
+                .set(OrderRevenueSplit::getStatus, WECHAT_SUBMITTED)
+                .set(OrderRevenueSplit::getWechatTransactionId, wxTransactionId)
+                .set(OrderRevenueSplit::getFailureReason, null));
+        if (updated == 0) {
+            return splitRepository.findById(prep.getSplitId()).orElse(fresh);
+        }
         fresh.setWechatTransactionId(wxTransactionId);
         fresh.setStatus(WECHAT_SUBMITTED);
         fresh.setFailureReason(null);
-        log.info("wechat profit sharing submitted splitId={} orderId={} wxOrderId={}",
-                fresh.getSplitId(), fresh.getOrderId(), wxOrderId);
-        splitRepository.save(fresh);
-        // 审计批次4（M01）：重提成功后 failure_reason 须真清列——updateById 忽略 null，
-        // 不补 wrapper 则上次失败文案残留在库。
-        splitRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers
-                .<OrderRevenueSplit>lambdaUpdate()
-                .eq(OrderRevenueSplit::getSplitId, fresh.getSplitId())
-                .set(OrderRevenueSplit::getFailureReason, null));
         return fresh;
     }
 
@@ -600,12 +619,12 @@ public class WeChatProfitSharingService {
             return split;
         }
         if (!isApiReady()) {
-            throw new IllegalStateException("WeChat profit sharing is not enabled or pay is not configured");
+            throw new IllegalStateException("微信真实分账未启用或支付配置不完整，无法刷新分账状态");
         }
         String wxTxn = split.getWechatTransactionId();
         String outOrderNo = split.getWechatOutOrderNo();
         if (wxTxn == null || wxTxn.isBlank() || outOrderNo == null || outOrderNo.isBlank()) {
-            throw new IllegalStateException("split missing wxTransactionId or wechatOutOrderNo");
+            throw new IllegalStateException("该分账缺少微信交易号或分账单号，无法查单刷新");
         }
         if (LEDGER_ONLY.equals(split.getStatus()) || split.getMerchantCents() <= 0) {
             return split;

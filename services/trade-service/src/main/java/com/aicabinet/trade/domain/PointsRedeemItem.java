@@ -30,7 +30,7 @@ public class PointsRedeemItem {
 
     private Integer redeemedCount = 0;
 
-    /** V607：每人限兑次数（历史累计兑换数，含已过期退分）；NULL/0 = 不限，存量默认 3。 */
+    /** V607：每人限兑次数（历史累计兑换数，含已过期退分）；NULL = 默认 3 次，0 = 不限。 */
     private Integer perUserLimit;
 
     private Integer sortOrder = 0;

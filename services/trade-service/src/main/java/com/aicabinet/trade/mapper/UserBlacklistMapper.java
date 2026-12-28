@@ -47,9 +47,11 @@ public interface UserBlacklistMapper extends BaseTradeMapper<UserBlacklist> {
         return out;
     }
 
-    /** page 为 0-based。 */
+    /** page 为 0-based。created_at 同秒批量加入时补 user_id 次序，防翻页重漏。 */
     default Page<UserBlacklist> searchPage(int page, int size) {
         return selectPage(new Page<>(page + 1L, size),
-                Wrappers.<UserBlacklist>lambdaQuery().orderByDesc(UserBlacklist::getCreatedAt));
+                Wrappers.<UserBlacklist>lambdaQuery()
+                        .orderByDesc(UserBlacklist::getCreatedAt)
+                        .orderByDesc(UserBlacklist::getUserId));
     }
 }

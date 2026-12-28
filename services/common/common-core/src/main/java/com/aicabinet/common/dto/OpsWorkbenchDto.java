@@ -9,13 +9,14 @@ public record OpsWorkbenchDto(
         long lowStockItems,
         long pendingReplenishments,
         long staleSessions,
-        long reconciliationMismatches,
+        /** 对账差异数；null = 设备域受限未统计（对账无设备归属），勿当 0 渲染。 */
+        Long reconciliationMismatches,
         long splitExceptions,
         long inTransitOverdue,
         List<OpsActionItemDto> actionItems,
-        /** 未锁机（在售）货柜数 */
+        /** 投放柜中未锁机（在售）数；在库/退役柜不计 */
         long devicesOnSale,
-        /** 锁机停售货柜数 */
+        /** 投放柜中锁机停售数；在库/退役柜不计 */
         long devicesSalesLocked,
         /** 待支付订单数 */
         long pendingUnpaidOrders

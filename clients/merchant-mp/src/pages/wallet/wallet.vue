@@ -6,6 +6,7 @@
       :title="meFromServer ? '无钱包查看权限' : '网络异常，暂时无法确认权限'"
       :hint="meFromServer ? '当前账号未开通商户钱包权限，请联系商户管理员' : '请检查网络后重试'"
     >
+      <app-button v-if="!meFromServer" label="重试" @click="retryShow" />
       <app-button label="返回" @click="goBack" />
     </empty-state>
   </view>
@@ -37,7 +38,11 @@ onPullDownRefresh(async () => {
   }
 });
 
-onShow(async () => {
+onShow(() => {
+  void retryShow();
+});
+
+async function retryShow() {
   if (!isMerchantLoggedIn()) {
     uni.reLaunch({ url: '/pages/login/login' });
     return;
@@ -56,7 +61,7 @@ onShow(async () => {
     await nextTick();
     await walletRef.value?.reload();
   }
-});
+}
 
 function goBack() {
   uni.navigateBack({ fail: () => uni.switchTab({ url: '/pages/home/home' }) });

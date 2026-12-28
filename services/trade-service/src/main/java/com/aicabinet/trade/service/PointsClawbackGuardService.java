@@ -51,9 +51,12 @@ public class PointsClawbackGuardService {
         List<PointsRedeemLotAllocation> allocations =
                 allocationRepository.findByMemberAndLotSourceRef(memberId, orderId);
         Set<Long> couponIds = new LinkedHashSet<>();
+        java.util.Map<Long, Integer> allocationPointsByCoupon = new java.util.HashMap<>();
         for (PointsRedeemLotAllocation a : allocations) {
             if (a.getCouponId() != null) {
                 couponIds.add(a.getCouponId());
+                allocationPointsByCoupon.merge(a.getCouponId(),
+                        Math.max(0, a.getPoints()), Integer::sum);
             }
         }
         int credit = 0;
@@ -70,7 +73,11 @@ public class PointsClawbackGuardService {
                     .set(UserCoupon::getFrozenAt, now)
                     .set(UserCoupon::getFrozenSourceOrderId, orderId));
             if (rows > 0) {
-                credit += uc.getPointsCost() == null ? 0 : Math.max(0, uc.getPointsCost());
+                // points_cost 存量为空时按溯源行合计抵偿：券已整张冻结作废，抵偿记 0
+                // 会变成「冻券 + 全额待扣」双重处罚
+                int cost = uc.getPointsCost() == null ? 0 : Math.max(0, uc.getPointsCost());
+                credit += cost > 0 ? cost
+                        : allocationPointsByCoupon.getOrDefault(couponId, 0);
                 log.info("redeem coupon frozen on order refund couponId={} memberId={} order={} pointsCost={}",
                         couponId, memberId, orderId, uc.getPointsCost());
             }

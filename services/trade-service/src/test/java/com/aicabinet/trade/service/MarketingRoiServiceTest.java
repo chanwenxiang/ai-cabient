@@ -55,7 +55,7 @@ class MarketingRoiServiceTest {
                 .thenReturn(List.of(def));
         when(userCouponRepository.countGroupByCouponDefIds(anyCollection()))
                 .thenReturn(List.of(couponAggRow(2L, 100L, 30L)));
-        when(orderRepository.sumCouponOrdersByActivitySince(anyCollection(), any()))
+        when(orderRepository.sumCouponOrdersByActivitySince(anyCollection(), any(), any()))
                 .thenReturn(List.of(orderAggRow(1L, 2L, 6000L, 700L)));
 
         List<MarketingRoiRowDto> rows = service.list(30);
@@ -103,7 +103,7 @@ class MarketingRoiServiceTest {
         // 只有 11 号券有发放记录，12 号券无聚合行 ⇒ 记 0
         when(userCouponRepository.countGroupByCouponDefIds(anyCollection()))
                 .thenReturn(List.of(couponAggRow(11L, 8L, 4L)));
-        when(orderRepository.sumCouponOrdersByActivitySince(anyCollection(), any()))
+        when(orderRepository.sumCouponOrdersByActivitySince(anyCollection(), any(), any()))
                 .thenReturn(List.of());
 
         MarketingRoiRowDto row = service.list(30).get(0);
@@ -125,7 +125,7 @@ class MarketingRoiServiceTest {
         activity.setActivityName("纯折扣活动");
         when(activityRepository.findAllForRoi()).thenReturn(List.of(activity));
         when(couponDefinitionRepository.findByActivityIdIn(anyCollection())).thenReturn(List.of());
-        when(orderRepository.sumCouponOrdersByActivitySince(anyCollection(), any())).thenReturn(List.of());
+        when(orderRepository.sumCouponOrdersByActivitySince(anyCollection(), any(), any())).thenReturn(List.of());
 
         List<MarketingRoiRowDto> rows = service.list(30);
 
@@ -172,7 +172,7 @@ class MarketingRoiServiceTest {
         row.put("exposure_users", 4L);
         row.put("click_count", 2L);
         row.put("unattributed_count", 6L);
-        when(playEventRepository.aggregatePlacementsSince(org.mockito.ArgumentMatchers.any()))
+        when(playEventRepository.aggregatePlacementsSince(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(List.of(row));
 
         java.util.Map<String, Object> peak = new java.util.LinkedHashMap<>();
@@ -180,7 +180,7 @@ class MarketingRoiServiceTest {
         peak.put("subject_kind", "ACTIVITY");
         peak.put("subject_id", 1L);
         peak.put("max_exposure_per_user", 5L);
-        when(playEventRepository.peakExposurePerUserSince(org.mockito.ArgumentMatchers.any()))
+        when(playEventRepository.peakExposurePerUserSince(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(List.of(peak));
 
         PromotionActivity activity = new PromotionActivity();
@@ -216,9 +216,9 @@ class MarketingRoiServiceTest {
         row.put("exposure_users", 0L);
         row.put("click_count", 0L);
         row.put("unattributed_count", 9L);
-        when(playEventRepository.aggregatePlacementsSince(org.mockito.ArgumentMatchers.any()))
+        when(playEventRepository.aggregatePlacementsSince(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(List.of(row));
-        when(playEventRepository.peakExposurePerUserSince(org.mockito.ArgumentMatchers.any()))
+        when(playEventRepository.peakExposurePerUserSince(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(List.of());
 
         var r = service.placements(30).get(0);
@@ -233,18 +233,53 @@ class MarketingRoiServiceTest {
         MarketingRoiService service = new MarketingRoiService(
                 activityRepository, couponDefinitionRepository, userCouponRepository, orderRepository,
                 playEventRepository, adCampaignRepository);
-        when(playEventRepository.aggregatePlacementsSince(org.mockito.ArgumentMatchers.any()))
+        when(playEventRepository.aggregatePlacementsSince(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(List.of());
-        when(playEventRepository.peakExposurePerUserSince(org.mockito.ArgumentMatchers.any()))
+        when(playEventRepository.peakExposurePerUserSince(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(List.of());
 
         service.placements(1);
 
         org.mockito.ArgumentCaptor<java.time.Instant> captor =
                 org.mockito.ArgumentCaptor.forClass(java.time.Instant.class);
-        verify(playEventRepository).aggregatePlacementsSince(captor.capture());
+        verify(playEventRepository).aggregatePlacementsSince(captor.capture(), org.mockito.ArgumentMatchers.any());
         java.time.ZoneId zone = java.time.ZoneId.of("Asia/Shanghai");
         java.time.Instant todayStart = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant();
         assertEquals(todayStart, captor.getValue());
+    }
+
+    /** days 越界不再静默钳制成另一窗口（导出备注会按所选天数撒谎）。 */
+    @Test
+    void listAndPlacements_daysOutOfRange_rejected() {
+        MarketingRoiService service = newRoiService();
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.list(0));
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.placements(365));
+    }
+
+    /** 未知主体种类不得拿 id 去广告计划表撞名；位置为空归 UNKNOWN 不裸显 "null"。 */
+    @Test
+    void placements_unknownSubjectKind_doesNotBorrowCampaignName() {
+        MarketingRoiService service = newRoiService();
+        java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+        row.put("position", null);
+        row.put("subject_kind", "UNKNOWN");
+        row.put("subject_id", 7L);
+        row.put("exposure_count", 3L);
+        row.put("attributed_exposure_count", 3L);
+        row.put("exposure_users", 1L);
+        row.put("click_count", 0L);
+        row.put("unattributed_count", 0L);
+        when(playEventRepository.aggregatePlacementsSince(any(), any())).thenReturn(List.of(row));
+        when(playEventRepository.peakExposurePerUserSince(any(), any())).thenReturn(List.of());
+
+        var out = service.placements(30);
+
+        assertEquals("UNKNOWN", out.get(0).position());
+        assertNull(out.get(0).subjectName());
+        verify(adCampaignRepository, never()).selectBatchIds(anyCollection());
     }
 }

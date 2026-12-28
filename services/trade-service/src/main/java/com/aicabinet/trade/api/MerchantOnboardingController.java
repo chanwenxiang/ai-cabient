@@ -8,9 +8,10 @@ import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.service.MerchantOnboardingService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
-import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -23,14 +24,26 @@ public class MerchantOnboardingController {
         this.onboardingService = onboardingService;
     }
 
+    /**
+     * 带 page/size 时返回 {items,total} 服务端分页（工作台计数与进件页同口径）；
+     * 不带分页参数时兼容旧数组响应。onboardingId 为深链精确过滤，仍受数据范围约束。
+     */
     @RequiresPermissions("ops:merchant:onboard:list")
     @GetMapping
-    public ApiResponse<List<MerchantPaymentOnboardingDto>> list(
+    public ApiResponse<Object> list(
             HttpServletRequest request,
             @RequestParam(required = false) String merchantId,
             @RequestParam(required = false) String channel,
-            @RequestParam(required = false) String status) {
-        return ApiResponse.ok(onboardingService.list(operatorId(request), merchantId, channel, status));
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long onboardingId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        if (page == null && size == null) {
+            return ApiResponse.ok(
+                    onboardingService.list(operatorId(request), merchantId, channel, status, onboardingId));
+        }
+        return ApiResponse.ok(onboardingService.listPage(operatorId(request), merchantId, channel, status,
+                onboardingId, page == null ? 0 : page, size == null ? 20 : size));
     }
 
     @RequiresPermissions("ops:merchant:onboard:list")
@@ -63,10 +76,34 @@ public class MerchantOnboardingController {
             HttpServletRequest request,
             @PathVariable Long onboardingId,
             @RequestBody Map<String, Object> body) {
-        boolean approve = body != null && Boolean.TRUE.equals(body.get("approve"))
-                || "true".equalsIgnoreCase(String.valueOf(body != null ? body.get("approve") : ""));
-        String remark = body != null && body.get("remark") != null ? String.valueOf(body.get("remark")) : null;
-        return ApiResponse.ok(onboardingService.review(operatorId(request), onboardingId, approve, remark));
+        // approve 必须显式布尔：旧解析把缺失/写错一律当 false，等于误驳回。
+        Object approveValue = body == null ? null : body.get("approve");
+        if (!(approveValue instanceof Boolean approve)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "approve 须为布尔值 true/false");
+        }
+        String remark = stringField(body, "remark");
+        Object selfConfirmedValue = body.get("selfReviewConfirmed");
+        if (selfConfirmedValue != null && !(selfConfirmedValue instanceof Boolean)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "selfReviewConfirmed 须为布尔值");
+        }
+        boolean selfReviewConfirmed = Boolean.TRUE.equals(selfConfirmedValue);
+        String selfReviewReason = stringField(body, "selfReviewReason");
+        return ApiResponse.ok(onboardingService.review(operatorId(request), onboardingId, approve, remark,
+                selfReviewConfirmed, selfReviewReason));
+    }
+
+    private static String stringField(Map<String, Object> body, String field) {
+        Object value = body == null ? null : body.get(field);
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String text)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " 须为字符串");
+        }
+        if (text.length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " 最多 500 字");
+        }
+        return text;
     }
 
     private static Long operatorId(HttpServletRequest request) {

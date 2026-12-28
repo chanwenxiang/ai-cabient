@@ -760,7 +760,11 @@ async function commitInlinePrice(row: SkuCatalog, event: FocusEvent) {
     return;
   }
   delete inlinePriceDraft.value[row.skuId];
-  if (!raw || inlinePriceSavingId.value) return;
+  if (inlinePriceSavingId.value) return;
+  if (!raw) {
+    ElMessage.warning('售价不能为空，已恢复原价');
+    return;
+  }
   const priceCents = yuanToCents(raw);
   if (priceCents == null || priceCents <= 0) {
     ElMessage.warning('售价须为大于 0 的金额，已恢复原价');
@@ -837,7 +841,10 @@ const crud = useCrudTable<SkuCatalog>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '商品',
   exportPerm: 'ops:sku:export',
-  importPerm: 'ops:sku:import',
+  // 后端建/改商品只认 ops:sku:edit，ops:sku:import 没有任何导入端点把关（见
+  // AdminDashboardController MA-149 注释）：按钮按 edit 显示，避免只持 import 码的
+  // 账号看到按钮、逐行导入全部 403。import 码的去留需产品拍板（见残留清单）。
+  importPerm: 'ops:sku:edit',
   headers: [
     'SKU',
     '条码',
@@ -845,10 +852,11 @@ const csvOptions: CrudCsvOptions = {
     '品牌',
     '规格',
     '单位',
+    '件装数',
     '归属',
     '场景限额',
-    '售价',
-    '成本',
+    '售价(元/最小单位)',
+    '采购成本(元/件)',
     '类目',
     '商品状态',
     '添加时间',
@@ -861,12 +869,15 @@ const csvOptions: CrudCsvOptions = {
     '可口可乐',
     '330ml',
     '瓶',
+    '24',
     '直营',
     '办公室:10',
     '3.50',
-    '1.20',
+    '28.80',
     '饮料',
-    '上架'
+    '在售',
+    '',
+    ''
   ],
   toRows: (rows) =>
     rows.map((row) => [
@@ -875,75 +886,173 @@ const csvOptions: CrudCsvOptions = {
       moveLeadingSpecToEnd(row.skuName || ''),
       row.brand || '',
       toEnglishSpecUnit(row.spec || ''),
-      row.unit || '件',
+      row.unit || '',
+      row.packQty ?? 1,
       row.operationScope ? operationScopeLabel(row.operationScope) : '未分类',
       sceneLimitsToCsv(row.sceneLimits),
       centsToYuanFixed(row.priceCents),
       row.purchaseCostCents == null ? '' : centsToYuanFixed(row.purchaseCostCents),
-      categoryLabel(row.category) || '',
+      // 类目字典查不到时导出原始码，不能导成「未分类」再导入把类目改掉
+      row.category
+        ? categoryLabel(row.category) === '未分类'
+          ? row.category
+          : categoryLabel(row.category)
+        : '',
       skuStatusLabel(row.status),
       formatDateTime(row.createdAt),
       row.updatedByName || ''
     ]),
   onImportRows: async (rows) => {
     let ok = 0;
-    for (const row of rows) {
-      const skuName = moveLeadingSpecToEnd((row['名称'] || row.skuName || '').trim());
-      if (!skuName) continue;
-      const barcode = (row['条码'] || row.barcode || '').trim() || undefined;
-      const spec = toEnglishSpecUnit((row['规格'] || row.spec || '').trim());
-      const priceCents = yuanToCents(row['售价'] || row.priceYuan);
-      if (priceCents == null || priceCents < 0) continue;
-      // 状态列缺失/无法识别时：更新保留原状态、新建才落 ACTIVE —— 不再把「禁售/停用」静默改写
-      const statusFromCsv = skuStatusCodeFromCsv(row['商品状态'] || row.status);
-      const costRaw = row['成本'] ?? row.purchaseCostYuan;
-      const purchaseCostCents =
-        costRaw != null && String(costRaw).trim() !== ''
-          ? (yuanToCents(costRaw) ?? undefined)
-          : undefined;
-      const existing = (() => {
-        if (barcode) {
-          const byBarcode = crud.items.find((i) => i.barcode && i.barcode === barcode);
-          if (byBarcode) return byBarcode;
-        }
-        return crud.items.find(
-          (i) =>
-            moveLeadingSpecToEnd(i.skuName || '')
-              .trim()
-              .toLowerCase() === skuName.toLowerCase() &&
-            (i.spec || '').trim().toLowerCase() === spec.toLowerCase()
-        );
-      })();
-      const body: UpsertSkuRequest = {
-        skuId: existing?.skuId,
+    const errors: string[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      try {
+        await importSkuCsvRow(row);
+        ok += 1;
+      } catch (e) {
+        errors.push(`第 ${i + 2} 行：${e instanceof Error ? e.message : '导入失败'}`);
+      }
+    }
+    if (ok > 0) {
+      crud.clearSelection();
+      await crud.load();
+    }
+    return { ok, failed: errors.length, errors };
+  }
+};
+
+/** CSV 单行导入：校验失败抛错由调用方收集成行级明细，不再静默跳过/中途整批中断。 */
+async function importSkuCsvRow(row: Record<string, string>) {
+  const skuName = moveLeadingSpecToEnd((row['名称'] || row.skuName || '').trim());
+  if (!skuName) throw new Error('名称为空');
+  const skuIdRaw = (row['SKU'] || row.skuId || '').trim();
+  if (skuIdRaw && !/^\d+$/.test(skuIdRaw)) throw new Error(`SKU 须为纯数字：${skuIdRaw}`);
+  const barcode = (row['条码'] || row.barcode || '').trim() || undefined;
+  const spec = toEnglishSpecUnit((row['规格'] || row.spec || '').trim());
+  const priceRaw = row['售价(元/最小单位)'] ?? row['售价'] ?? row.priceYuan;
+  const priceCents = yuanToCents(priceRaw);
+  if (priceCents == null || priceCents <= 0) throw new Error('售价须为大于 0 的金额');
+  const statusRaw = (row['商品状态'] || row.status || '').trim();
+  const statusFromCsv = skuStatusCodeFromCsv(statusRaw);
+  if (statusRaw && !statusFromCsv) throw new Error(`未知商品状态：${statusRaw}`);
+  const costColumnPresent = '采购成本(元/件)' in row || '成本' in row || 'purchaseCostYuan' in row;
+  const costRaw = row['采购成本(元/件)'] ?? row['成本'] ?? row.purchaseCostYuan;
+  let purchaseCostCents: number | undefined;
+  if (costRaw != null && String(costRaw).trim() !== '') {
+    const parsed = yuanToCents(costRaw);
+    if (parsed == null || parsed < 0) throw new Error('采购成本(元/件)须为不小于 0 的金额');
+    purchaseCostCents = parsed;
+  }
+  const packRaw = row['件装数'] ?? row.packQty;
+  let packQty: number | undefined;
+  if (packRaw != null && String(packRaw).trim() !== '') {
+    const parsed = Number(String(packRaw).trim());
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 9999) {
+      throw new Error('件装数须为 1..9999 的整数');
+    }
+    packQty = parsed;
+  }
+  const categoryRaw = (row['类目'] || row.category || '').trim();
+  const category = categoryRaw ? normalizeCategoryToCode(categoryRaw) : '';
+  if (
+    categoryRaw &&
+    categoryOptions.value.length &&
+    !categoryOptions.value.some((o) => o.value === category)
+  ) {
+    throw new Error(`未知类目：${categoryRaw}`);
+  }
+  const scopeRaw = (row['归属'] || row.operationScope || '').trim();
+  const operationScope = normalizeScopeToCode(scopeRaw);
+  if (scopeRaw && scopeRaw !== '未分类' && !operationScope) {
+    throw new Error(`未知归属：${scopeRaw}`);
+  }
+  const existing = await findExistingSkuForImport(skuIdRaw, barcode, skuName, spec);
+  const sceneRaw = row['场景限额'];
+  const sceneLimits =
+    sceneRaw != null && String(sceneRaw).trim() !== ''
+      ? parseSceneLimitsFromCsv(sceneRaw)
+      : existing
+        ? undefined
+        : parseSceneLimitsFromCsv(sceneRaw);
+  const status = statusFromCsv ?? existing?.status ?? 'ACTIVE';
+  // 更新走 toUpsertBody 回传存量字段（图片/效期/限价/件装数等 CSV 没有的列不被清掉），
+  // 再用 CSV 列覆盖；列存在但为空 = 显式清空，列不存在 = 保留存量。
+  const body: UpsertSkuRequest = existing
+    ? { ...toUpsertBody(existing, status), sceneLimits }
+    : {
+        skuId: skuIdRaw || undefined,
         skuName,
         priceCents,
         barcode,
-        brand: (row['品牌'] || row.brand || '').trim() || undefined,
+        brand: (row['品牌'] || row.brand || '').trim(),
         spec: spec || undefined,
         unit: (row['单位'] || row.unit || '').trim() || '件',
-        category: normalizeCategoryToCode(row['类目'] || row.category) || undefined,
-        operationScope: normalizeScopeToCode(row['归属'] || row.operationScope) || undefined,
+        packQty: packQty ?? 1,
+        category: category || undefined,
+        operationScope,
         purchaseCostCents,
-        status: statusFromCsv ?? existing?.status ?? 'ACTIVE',
-        visionEnabled: existing?.visionEnabled ?? true,
-        minChargeConfidence: existing?.minChargeConfidence,
-        detectionMinConfidence: existing?.detectionMinConfidence,
-        // CB-049 收尾：CSV 新建 SKU 必配场景——「场景:上限」列（编辑导入不带，保留原限额）
-        sceneLimits: existing ? undefined : parseSceneLimitsFromCsv(row['场景限额'])
+        status,
+        visionEnabled: true,
+        sceneLimits
       };
-      if (existing) {
-        await api.request(AdminEndpoints.sku(existing.skuId), 'PUT', body);
-      } else {
-        await api.request(AdminEndpoints.skus, 'POST', body);
-      }
-      ok++;
+  if (existing) {
+    body.skuName = skuName;
+    body.priceCents = priceCents;
+    if (barcode) body.barcode = barcode;
+    if ('品牌' in row || 'brand' in row) body.brand = (row['品牌'] || row.brand || '').trim();
+    if ('规格' in row || 'spec' in row) body.spec = spec;
+    if ((row['单位'] || row.unit || '').trim()) {
+      body.unit = (row['单位'] || row.unit || '').trim();
     }
-    crud.clearSelection();
-    await crud.load();
-    return ok;
+    if (packQty != null) body.packQty = packQty;
+    if ('类目' in row || 'category' in row) body.category = category;
+    if ('归属' in row || 'operationScope' in row) {
+      body.operationScope = operationScope ?? '';
+    }
+    if (costColumnPresent) {
+      // 成本列为空 = 清除为未知（0 是后端清除哨兵）；列不存在才保留存量成本
+      body.purchaseCostCents = purchaseCostCents ?? 0;
+    }
+    await api.request(AdminEndpoints.sku(existing.skuId), 'PUT', body);
+  } else {
+    await api.request(AdminEndpoints.skus, 'POST', body);
   }
-};
+}
+
+/**
+ * 导入匹配存量商品：按 SKU/条码/名称去服务端查（此前只在当前页 crud.items 里找，
+ * 不在当前页的商品会被当新建，撞条码/名称唯一性整批中断）。
+ */
+async function findExistingSkuForImport(
+  skuId: string,
+  barcode: string | undefined,
+  skuName: string,
+  spec: string
+): Promise<SkuCatalog | undefined> {
+  const q = new URLSearchParams({ page: '0', size: '500', status: 'ALL' });
+  q.set('q', skuId || barcode || skuName);
+  const data = await api.request<{ items: SkuCatalog[]; total: number }>(
+    AdminEndpoints.skusList(q)
+  );
+  const items = data.items || [];
+  const found =
+    (skuId ? items.find((i) => i.skuId === skuId) : undefined) ??
+    (barcode ? items.find((i) => i.barcode && i.barcode === barcode) : undefined) ??
+    items.find(
+      (i) =>
+        moveLeadingSpecToEnd(i.skuName || '')
+          .trim()
+          .toLowerCase() === skuName.toLowerCase() &&
+        toEnglishSpecUnit(i.spec || '')
+          .trim()
+          .toLowerCase() === spec.toLowerCase()
+    );
+  if (!found && (Number(data.total) || 0) > items.length) {
+    throw new Error('同名/同条码候选过多，无法确认是否已存在，请填 SKU 或条码后重试');
+  }
+  return found;
+}
 
 function categoryLabel(code?: string | null) {
   if (!code) return '暂无';
@@ -976,8 +1085,8 @@ function sceneLimitsToCsv(limits?: SkuSceneLimitItem[] | null): string {
 
 /**
  * CSV 导入：「办公室:10;高铁站:5」→ sceneLimits。
- * 标签或键值均可；场景名不识别时原样保留交后端白名单校验（400 文案可引导），
- * 上限非正整数/缺失的条目丢弃；整列为空 → undefined（后端新建必配场景的 400 兜底）。
+ * 标签或键值均可；场景名不识别时原样保留交后端白名单校验（400 文案可引导）；
+ * 格式错误/上限非法/同场景重复直接抛错成行级明细；整列为空 → undefined。
  */
 function parseSceneLimitsFromCsv(raw?: string | null): SkuSceneLimitItem[] | undefined {
   const text = String(raw || '').trim();
@@ -987,13 +1096,20 @@ function parseSceneLimitsFromCsv(raw?: string | null): SkuSceneLimitItem[] | und
     const seg = part.trim();
     if (!seg) continue;
     const m = seg.match(/^(.+?)[:：](\d+)$/);
-    if (!m) continue;
+    // 格式错误必须报错：此前静默丢弃坏条目，导入成功但场景限额悄悄少了一条
+    if (!m) throw new Error(`场景限额格式应为「场景:上限」，无法识别：${seg}`);
     const qty = Number(m[2]);
-    if (!Number.isInteger(qty) || qty <= 0) continue;
+    if (!Number.isInteger(qty) || qty <= 0 || qty > 9999) {
+      throw new Error(`场景限额上限须为 1..9999 的整数：${seg}`);
+    }
     consumeDictRuntimeEpoch();
     const name = m[1].trim();
     const opt = dictOptions('device_scene_type').find((o) => o.value === name || o.label === name);
-    out.push({ sceneType: opt?.value || name, maxQty: qty });
+    const sceneType = opt?.value || name;
+    if (out.some((o) => o.sceneType === sceneType)) {
+      throw new Error(`场景限额重复：${name}`);
+    }
+    out.push({ sceneType, maxQty: qty });
   }
   return out.length ? out : undefined;
 }
@@ -1201,6 +1317,11 @@ function toUpsertBody(row: SkuCatalog, status: string): UpsertSkuRequest {
     minChargeConfidence: row.minChargeConfidence,
     detectionMinConfidence: row.detectionMinConfidence,
     operationScope: row.operationScope || undefined,
+    // packQty/min/max 此前漏回传：行内调价/批量上下架会把件装数归 1（每件成本折合失真）、
+    // 把限价清掉。sceneLimits 刻意不带（null=保留原限额，避免场景字典停用后上下架被限额校验拦）。
+    packQty: row.packQty ?? 1,
+    minPriceCents: row.minPriceCents,
+    maxPriceCents: row.maxPriceCents,
     manufacturer: row.manufacturer,
     productionLicenseNo: row.productionLicenseNo,
     originPlace: row.originPlace
@@ -1208,16 +1329,16 @@ function toUpsertBody(row: SkuCatalog, status: string): UpsertSkuRequest {
 }
 
 async function batchDelist() {
-  const targets = crud.items.filter(
-    (d) => crud.selectedKeys.map(String).includes(d.skuId) && d.status === 'ACTIVE'
-  );
+  const selected = crud.items.filter((d) => crud.selectedKeys.map(String).includes(d.skuId));
+  const targets = selected.filter((d) => d.status === 'ACTIVE');
+  const skipped = selected.length - targets.length;
   if (!targets.length) {
     ElMessage.warning('请勾选在售商品');
     return;
   }
   try {
     await ElMessageBox.confirm(
-      `确认将 ${targets.length} 个商品下架？下架后不再出现在在售列表。`,
+      `确认将 ${targets.length} 个商品下架？下架后不再出现在在售列表。${skipped ? `另有 ${skipped} 个非在售状态将跳过。` : ''}`,
       '批量下架',
       { type: 'warning', confirmButtonText: '确认下架' }
     );
@@ -1238,9 +1359,10 @@ async function batchDelist() {
         fail += 1;
       }
     }
-    if (fail === 0) ElMessage.success(`已下架 ${ok} 个商品`);
-    else ElMessage.warning(`下架完成：成功 ${ok}，失败 ${fail}`);
-    crud.clearSelection();
+    if (fail === 0) {
+      ElMessage.success(`已下架 ${ok} 个商品`);
+      crud.clearSelection();
+    } else ElMessage.warning(`下架完成：成功 ${ok}，失败 ${fail}。勾选已保留，可重试`);
   } finally {
     batchDelisting.value = false;
   }
@@ -1278,9 +1400,10 @@ async function batchRelist() {
         fail += 1;
       }
     }
-    if (fail === 0) ElMessage.success(`已上架 ${ok} 个商品`);
-    else ElMessage.warning(`上架完成：成功 ${ok}，失败 ${fail}`);
-    crud.clearSelection();
+    if (fail === 0) {
+      ElMessage.success(`已上架 ${ok} 个商品`);
+      crud.clearSelection();
+    } else ElMessage.warning(`上架完成：成功 ${ok}，失败 ${fail}。勾选已保留，可重试`);
   } finally {
     batchRelisting.value = false;
   }
@@ -1288,9 +1411,9 @@ async function batchRelist() {
 
 /** 批量召回：立即停售 + 对有库存柜生成回收任务（与下架停补卖完为止不同）。 */
 async function batchRecall() {
-  const targets = crud.items.filter(
-    (d) => crud.selectedKeys.map(String).includes(d.skuId) && d.status === 'ACTIVE'
-  );
+  const selected = crud.items.filter((d) => crud.selectedKeys.map(String).includes(d.skuId));
+  const targets = selected.filter((d) => d.status === 'ACTIVE');
+  const skipped = selected.length - targets.length;
   if (!targets.length) {
     ElMessage.warning('请勾选在售商品');
     return;
@@ -1298,7 +1421,7 @@ async function batchRecall() {
   let reason = '';
   try {
     const { value } = await ElMessageBox.prompt(
-      `确认召回 ${targets.length} 个商品？将立即停售，并对仍有库存的柜机生成回收任务。`,
+      `确认召回 ${targets.length} 个商品？将立即停售，并对仍有库存的柜机生成回收任务。${skipped ? `另有 ${skipped} 个非在售状态将跳过。` : ''}`,
       '批量召回',
       { type: 'warning', confirmButtonText: '确认召回', inputPlaceholder: '召回原因（可选）' }
     );
@@ -1326,9 +1449,13 @@ async function batchRecall() {
         fail += 1;
       }
     }
-    if (fail === 0) ElMessage.success(`已召回 ${ok} 个商品，生成回收任务 ${tasks} 个`);
-    else ElMessage.warning(`召回完成：成功 ${ok}，失败 ${fail}，回收任务 ${tasks} 个`);
-    crud.clearSelection();
+    if (fail === 0) {
+      ElMessage.success(`已召回 ${ok} 个商品，生成回收任务 ${tasks} 个`);
+      crud.clearSelection();
+    } else
+      ElMessage.warning(
+        `召回完成：成功 ${ok}，失败 ${fail}，回收任务 ${tasks} 个。勾选已保留，可重试`
+      );
   } finally {
     batchRecalling.value = false;
   }
@@ -1423,6 +1550,9 @@ function rowActions(row: SkuCatalog): CrudRowAction[] {
       acts.push({ key: 'jiangyi-unbind', label: '解挂', icon: LinkIcon, type: 'primary' });
     }
   }
+  if (auth.hasPerm('ops:sku-review:list')) {
+    acts.push({ key: 'sku-review', label: '选品诊断', icon: LinkIcon, type: 'primary' });
+  }
   acts.push({ key: 'print-label', label: '打印标签', icon: Printer, type: 'primary' });
   return acts;
 }
@@ -1433,6 +1563,8 @@ function onAction({ key, row }: { key: string; row: SkuCatalog }) {
   else if (key === 'print-label') openPrintLabels([row.skuId]);
   else if (key === 'jiangyi-link') jiangyiLinkDialog.value?.open(row);
   else if (key === 'jiangyi-unbind') void unbindJiangyi(row);
+  else if (key === 'sku-review')
+    void router.push({ path: '/sku-review', query: { keyword: row.skuId } });
 }
 
 /**
@@ -1682,12 +1814,20 @@ async function saveEdit() {
     ElMessage.warning('请选择商品类目');
     return;
   }
-  const nameKey = form.skuName.trim().toLowerCase();
-  const specKey = (form.spec || '').trim().toLowerCase();
+  // 与落库口径同归一（名称规格挪尾、规格单位英文）再比；只查当前页是快速提示，
+  // 全量唯一性以后端 existsByNameAndSpec 为准（不在当前页的重复由后端 409 拦）。
+  const nameKey = moveLeadingSpecToEnd(form.skuName.trim()).toLowerCase();
+  const specKey = toEnglishSpecUnit(form.spec || '')
+    .trim()
+    .toLowerCase();
   const dupName = crud.items.find(
     (i) =>
-      (i.skuName || '').trim().toLowerCase() === nameKey &&
-      (i.spec || '').trim().toLowerCase() === specKey &&
+      moveLeadingSpecToEnd(i.skuName || '')
+        .trim()
+        .toLowerCase() === nameKey &&
+      toEnglishSpecUnit(i.spec || '')
+        .trim()
+        .toLowerCase() === specKey &&
       (!form.existing || i.skuId !== form.skuId)
   );
   if (dupName) {
@@ -1716,13 +1856,42 @@ async function saveEdit() {
     ElMessage.warning('请填写有效售价');
     return;
   }
+  const minPriceCents =
+    form.minPriceYuan != null && !Number.isNaN(form.minPriceYuan)
+      ? (yuanToCents(form.minPriceYuan) ?? undefined)
+      : undefined;
+  const maxPriceCents =
+    form.maxPriceYuan != null && !Number.isNaN(form.maxPriceYuan)
+      ? (yuanToCents(form.maxPriceYuan) ?? undefined)
+      : undefined;
+  if (minPriceCents != null && minPriceCents > 0 && priceCents < minPriceCents) {
+    ElMessage.warning('售价不能低于最低限价');
+    return;
+  }
+  if (maxPriceCents != null && maxPriceCents > 0 && priceCents > maxPriceCents) {
+    ElMessage.warning('售价不能高于最高限价');
+    return;
+  }
+  if (
+    minPriceCents != null &&
+    maxPriceCents != null &&
+    minPriceCents > 0 &&
+    maxPriceCents > 0 &&
+    minPriceCents > maxPriceCents
+  ) {
+    ElMessage.warning('最低限价不能高于最高限价');
+    return;
+  }
   const purchaseCostCents =
     form.costYuan != null && !Number.isNaN(form.costYuan)
       ? (yuanToCents(form.costYuan) ?? undefined)
       : undefined;
   // 强提醒：件装数>1 时每件成本不高于单支售价，通常是把每罐成本误填成每件成本，
   // 会把成本低估 packQty 倍；必须经确认才保存，取消则停留在表单改数。
-  if (needsPerCaseCostConfirm({ packQty: form.packQty, purchaseCostCents, priceCents })) {
+  if (
+    purchaseCostCents &&
+    needsPerCaseCostConfirm({ packQty: form.packQty, purchaseCostCents, priceCents })
+  ) {
     const pack = form.packQty > 0 ? form.packQty : 1;
     try {
       await ElMessageBox.confirm(
@@ -1752,7 +1921,8 @@ async function saveEdit() {
       // R4-E5：可清空字段必须显式携带空串 —— `|| undefined` 会被 JSON.stringify 丢键，
       // 后端「请求里出现过的字段才清列」判据永不可达，「清除主图」照样物理删文件。
       brand: (form.brand ?? '').trim(),
-      spec: toEnglishSpecUnit(form.spec.trim()) || undefined,
+      // 规格清空发空串（undefined 会被丢键、后端按不改保留旧规格）
+      spec: toEnglishSpecUnit(form.spec.trim()),
       unit: form.unit.trim() || '件',
       packQty: form.packQty > 0 ? form.packQty : 1,
       category: normalizeCategoryToCode(form.category) ?? '',
@@ -1760,23 +1930,19 @@ async function saveEdit() {
       status: form.status,
       imageUrl: form.imageUrl.trim(),
       description: form.description.trim(),
-      purchaseCostCents,
-      maxPriceCents:
-        form.maxPriceYuan != null && !Number.isNaN(form.maxPriceYuan)
-          ? (yuanToCents(form.maxPriceYuan) ?? undefined)
-          : undefined,
-      minPriceCents:
-        form.minPriceYuan != null && !Number.isNaN(form.minPriceYuan)
-          ? (yuanToCents(form.minPriceYuan) ?? undefined)
-          : undefined,
+      // 清空语义：表单清空成本/限价时发 0（后端清除哨兵），发 undefined 会被
+      // JSON 丢键、后端按「不改」保留旧值，保存后重开旧成本/限价还在。
+      purchaseCostCents: purchaseCostCents ?? 0,
+      maxPriceCents: maxPriceCents ?? 0,
+      minPriceCents: minPriceCents ?? 0,
       visionEnabled: form.visionEnabled,
       minChargeConfidence: form.minChargeConfidence,
       detectionMinConfidence: form.detectionMinConfidence,
-      shelfLifeDays: form.shelfLifeDays,
+      shelfLifeDays: form.shelfLifeDays ?? 0,
       nearExpiryDays: form.nearExpiryDays,
       blockSaleDaysBeforeExpiry: form.blockSaleDaysBeforeExpiry,
       storageType: form.storageType,
-      nearExpiryPriceCents: form.nearExpiryPriceCents,
+      nearExpiryPriceCents: form.nearExpiryPriceCents ?? 0,
       operationScope: form.operationScope ?? undefined,
       manufacturer: form.manufacturer.trim(),
       productionLicenseNo: form.productionLicenseNo.trim(),
@@ -1869,8 +2035,8 @@ function applyRouteQuery() {
     scopeFilter.value = qScope;
     changed = true;
   }
-  const qSale =
-    typeof route.query.sale === 'string' && route.query.sale ? route.query.sale : 'ACTIVE';
+  // sale 只认 ACTIVE/ALL：深链带 INACTIVE 等非法值时此前页签无选中且实际查全部，定位误导
+  const qSale = route.query.sale === 'ALL' ? 'ALL' : 'ACTIVE';
   if (qSale !== saleTab.value) {
     saleTab.value = qSale;
     changed = true;
@@ -1884,7 +2050,7 @@ async function reloadFromRouteQuery() {
 }
 
 watch(
-  () => [route.query.keyword, route.query.category, route.query.sale] as const,
+  () => [route.query.keyword, route.query.category, route.query.sale, route.query.scope] as const,
   () => {
     void reloadFromRouteQuery();
   }

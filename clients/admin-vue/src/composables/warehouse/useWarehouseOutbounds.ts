@@ -32,6 +32,8 @@ export function useWarehouseOutbounds(deps: UseWarehouseOutboundsDeps) {
   });
 
   function changeOutbound(row: WarehouseOutboundRow, action: OutboundConfirmAction) {
+    // 在途请求未回时不许改单/改动作，否则弹窗文案与已发请求对不上
+    if (outboundConfirm.saving) return;
     outboundConfirm.action = action;
     outboundConfirm.outboundId = row.outboundId;
     if (action === 'pick') {
@@ -62,6 +64,7 @@ export function useWarehouseOutbounds(deps: UseWarehouseOutboundsDeps) {
   }
 
   async function submitOutboundConfirm() {
+    if (outboundConfirm.saving) return;
     const action = outboundConfirm.action;
     const outboundId = outboundConfirm.outboundId;
     if (outboundId == null) {
@@ -85,11 +88,16 @@ export function useWarehouseOutbounds(deps: UseWarehouseOutboundsDeps) {
       ElMessage.error(errorMessage(e, '操作失败'));
     } finally {
       outboundConfirm.saving = false;
-      outboundConfirm.outboundId = null;
+      // 🔴 失败时弹窗仍开着等重试：此处清 outboundId 会让第二次点「确定」
+      // 因 id 为 null 直接关窗、不发请求（静默假成功）。成功关窗后由
+      // onOutboundConfirmClosed 清理。
     }
   }
 
   async function cleanupStaleOutbounds() {
+    if (cleanupStaleLoading.value) return;
+    // 确认框阶段就占位：loading 只在确认后置位时双击能开两个确认框、发两次清理
+    cleanupStaleLoading.value = true;
     try {
       await ElMessageBox.confirm(
         '将安全作废：空草稿/已拣货、终态路线上未领货的草稿、终态路线上未全部上柜且无已完成任务的领货单（回仓并结清未上柜行）。不硬删业务行；已上柜结清或任务已完成的单据跳过。',
@@ -97,9 +105,9 @@ export function useWarehouseOutbounds(deps: UseWarehouseOutboundsDeps) {
         { type: 'warning', confirmButtonText: '确认清理', appendTo: document.body }
       );
     } catch {
+      cleanupStaleLoading.value = false;
       return;
     }
-    cleanupStaleLoading.value = true;
     try {
       const result = await api.request<{
         cancelledEmptyDrafts?: number;

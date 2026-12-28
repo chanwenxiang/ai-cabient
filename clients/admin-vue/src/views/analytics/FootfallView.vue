@@ -5,7 +5,10 @@
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
             <span class="title">客流坪效</span>
-            <span class="hint">开门客流 · 转化 · 时段热区 · 柜机坪效</span>
+            <span class="hint"
+              >开门客流 · 转化 · 时段热区 · 单柜净营收排行（无面积字段，非元/㎡）·
+              自然日窗口，营收为可计状态净额（扣退款）</span
+            >
           </div>
         </div>
         <div class="page-card-head__actions">
@@ -20,10 +23,22 @@
     </template>
 
     <div v-loading="loading" class="footfall-stack">
+      <InlineNotice
+        v-if="loadFailed"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="
+          data
+            ? `刷新失败，下方仍是${loadedDaysLabel}的数据，可能已过期`
+            : '客流数据加载失败，未统计（不是暂无数据）'
+        "
+        class="footfall-alert"
+      />
       <div v-if="data" class="kpi-grid">
         <div class="kpi-card">
           <div class="kpi-n">{{ data.overview.totalOpens ?? '未统计' }}</div>
-          <div class="kpi-l">开门次数（客流）</div>
+          <div class="kpi-l">会话次数（客流）</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-n">{{ data.overview.totalPaidOrders ?? '未统计' }}</div>
@@ -36,8 +51,8 @@
           <div class="kpi-l">开门转化率</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-n">{{ yuanText(data.overview.avgOrderValueCents) }}</div>
-          <div class="kpi-l">客单价</div>
+          <div class="kpi-n">{{ avgOrderText }}</div>
+          <div class="kpi-l">客单价（净额）</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-n">{{ data.overview.repeatBuyers ?? '未统计' }}</div>
@@ -49,7 +64,7 @@
         </div>
       </div>
 
-      <h4 class="section-title">时段热区（订单量 / 24h）</h4>
+      <h4 class="section-title">时段热区（支付订单量 / 24h，悬停看净营收）</h4>
       <div class="hour-bars">
         <div v-for="h in data?.hourly || []" :key="h.hour" class="hour-bar-col">
           <div
@@ -62,9 +77,11 @@
       </div>
 
       <h4 class="section-title">
-        柜机坪效排行（营收/开门/转化）
+        柜机排行（净营收/开门/转化）
         <span class="section-hint"
-          >开门=统计窗内会话；有单无开门时转化显示「—」；订单可关联更早会话，转化率可能超过100%</span
+          >开门=统计窗内创建的会话（含未成功开门）；有单无开门时转化显示「—」；订单可关联更早会话，转化率可能超过100%{{
+            deviceCoverageHint
+          }}</span
         >
       </h4>
       <!-- 不要再套带白底/边框的 table-scroll：边框就是 el-table 自己的 border，不会和内容脱节 -->
@@ -76,7 +93,7 @@
           stripe
           class="report-table"
           style="width: 100%"
-          empty-text="暂无柜机数据"
+          :empty-text="loadFailed && !data ? '加载失败，未统计' : '暂无柜机数据'"
         >
           <el-table-column prop="deviceName" label="柜机" min-width="160" />
           <el-table-column
@@ -111,7 +128,7 @@
             </template>
           </el-table-column>
           <el-table-column
-            label="营收"
+            label="净营收"
             width="120"
             align="center"
             class-name="col-money"
@@ -122,7 +139,7 @@
         </el-table>
       </div>
 
-      <h4 class="section-title">商品热区（TOP 20）</h4>
+      <h4 class="section-title">商品热区（TOP 20，可计状态净营收）</h4>
       <div class="footfall-table-wrap">
         <el-table
           :data="data?.topSkus || []"
@@ -131,7 +148,7 @@
           stripe
           class="report-table"
           style="width: 100%"
-          empty-text="暂无商品数据"
+          :empty-text="loadFailed && !data ? '加载失败，未统计' : '暂无商品数据'"
         >
           <el-table-column prop="skuName" label="商品" min-width="140" />
           <el-table-column prop="skuId" label="SKU" min-width="120" />
@@ -144,7 +161,7 @@
             label-class-name="col-status"
           />
           <el-table-column
-            label="营收"
+            label="净营收"
             width="110"
             align="center"
             class-name="col-money"
@@ -195,9 +212,32 @@ import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import type { FootfallAnalytics } from '@aicabinet/shared-types';
 
+import InlineNotice from '@/components/InlineNotice.vue';
 const loading = ref(false);
+const loadFailed = ref(false);
 const days = ref(7);
+/** 当前 data 实际对应的窗口天数；切换后刷新失败时旧数据不得冒充新窗口。 */
+const loadedDays = ref<number | null>(null);
 const data = ref<FootfallAnalytics | null>(null);
+
+const loadedDaysLabel = computed(() =>
+  loadedDays.value == null ? '此前' : loadedDays.value === 1 ? '今天' : `近 ${loadedDays.value} 天`
+);
+
+/** 客单：支付订单为 0/缺失时客单不存在，显未统计而非 ¥0.00。 */
+const avgOrderText = computed(() => {
+  const orders = data.value?.overview.totalPaidOrders;
+  if (orders == null || !Number.isFinite(Number(orders)) || Number(orders) <= 0) return '未统计';
+  return yuanText(data.value?.overview.avgOrderValueCents);
+});
+
+/** 排行截断明示：后端 deviceLimit 上限 200，显示数小于柜机数时说清分母。 */
+const deviceCoverageHint = computed(() => {
+  const shown = data.value?.devices?.length ?? 0;
+  const total = data.value?.overview.deviceCount;
+  if (total == null || shown >= total) return '';
+  return `；排行仅显示前 ${shown}/${total} 台（按净营收）`;
+});
 
 /** 转化率（后端百分数）：缺失显未统计；开门为 0 时比率不存在显 —，不假 0.0%。 */
 function conversionRateText(rate?: number | null, opens?: number | null): string {
@@ -222,17 +262,21 @@ const loadSeq = createLoadSeq();
 
 async function load() {
   const seq = loadSeq.begin();
+  const requestedDays = days.value;
   loading.value = true;
   try {
     const fresh = await api.request<FootfallAnalytics>(
-      AdminEndpoints.analyticsFootfall(days.value),
+      AdminEndpoints.analyticsFootfall(requestedDays, 200, 20),
       'GET'
     );
     // 过时响应（更新的请求已在途）整体丢弃：不写数据
     if (!loadSeq.isCurrent(seq)) return;
     data.value = fresh;
+    loadedDays.value = requestedDays;
+    loadFailed.value = false;
   } catch (e) {
     if (!loadSeq.isCurrent(seq)) return;
+    loadFailed.value = true;
     ElMessage.error(e instanceof Error ? e.message : '加载失败，请重试');
   } finally {
     if (loadSeq.isCurrent(seq)) loading.value = false;
@@ -240,8 +284,12 @@ async function load() {
 }
 
 function barHeight(orders: number) {
-  const max = Math.max(1, ...(data.value?.hourly || []).map((h) => h.orders));
-  return `${Math.max(2, Math.round((orders / max) * 120))}px`;
+  const safe = (v: unknown) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  const max = Math.max(1, ...(data.value?.hourly || []).map((h) => safe(h.orders)));
+  return `${Math.max(2, Math.round((safe(orders) / max) * 120))}px`;
 }
 </script>
 
@@ -256,6 +304,9 @@ function barHeight(orders: number) {
   min-width: 0;
   box-sizing: border-box;
   overflow-x: hidden;
+}
+.footfall-alert {
+  margin-bottom: var(--space-3);
 }
 .kpi-grid {
   display: grid;

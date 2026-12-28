@@ -68,7 +68,8 @@ public class JiangyiPhoneCaptureService {
      * §7.9 直接按 §7.8 已上传的地址提交（小程序逐张上传后调用；地址必须是 7.8 返回的）。
      */
     public Optional<JiangyiSkuJiangyiLink> submitByUrls(String barCode, List<String> vendorUrls) {
-        if (vendorUrls == null || vendorUrls.isEmpty()) {
+        if (vendorUrls == null || vendorUrls.isEmpty()
+                || vendorUrls.stream().anyMatch(u -> u == null || u.isBlank())) {
             throw new IllegalArgumentException("图片地址不能为空（§7.9）");
         }
         Long productId = prepare(barCode, vendorUrls.size());
@@ -79,8 +80,15 @@ public class JiangyiPhoneCaptureService {
 
     /** §7.8 单张上传，返回厂商地址（供小程序逐张上传后统一提交）。 */
     public String uploadPhoto(Photo photo) {
-        if (photo == null) {
+        if (photo == null || photo.content() == null || photo.content().length == 0) {
             throw new IllegalArgumentException("照片不能为空");
+        }
+        if (photo.content().length > 20 * 1024 * 1024) {
+            throw new IllegalArgumentException("单张照片不能超过 20MB");
+        }
+        String type = photo.contentType() == null ? "" : photo.contentType().toLowerCase();
+        if (!type.startsWith("image/")) {
+            throw new IllegalArgumentException("采集照片必须是图片文件");
         }
         return client.uploadImage(photo.content(), photo.filename(), photo.contentType());
     }
@@ -91,7 +99,11 @@ public class JiangyiPhoneCaptureService {
             throw new IllegalArgumentException("barCode 不能为空");
         }
         PhoneCapturePolicy policy = client.phoneCapturePolicy();
-        if (policy.shotCount() > 0 && photoCount != policy.shotCount()) {
+        if (policy.shotCount() <= 0) {
+            // 张数要求取不到时拒绝提交：任意张数放行会把不完整证据打进厂商审核
+            throw new IllegalStateException("将邑拍摄要求（shotCount）异常，暂不能提交手机采集");
+        }
+        if (photoCount != policy.shotCount()) {
             throw new IllegalArgumentException(
                     "照片张数必须等于 " + policy.shotCount() + "（§7.7/§7.9）");
         }

@@ -10,6 +10,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -42,5 +43,46 @@ class JiangyiClassMappingServiceTest {
                 eq("JIANGYI_CLASS_MAPPING"), eq("CAB-1:7"), contains("skuId=SKU-1"));
         verify(auditService).appendLog(eq(9L), eq("JIANGYI_CLASS_MAPPING_STATUS"),
                 eq("JIANGYI_CLASS_MAPPING"), eq("CAB-1:7"), contains("active=false"));
+    }
+
+    @Test
+    void upsert_negativeClassIdRejected() {
+        JiangyiClassMapping mapping = new JiangyiClassMapping();
+        mapping.setDeviceId("CAB-1");
+        mapping.setClassId(-7);
+        mapping.setSkuId("SKU-1");
+        mapping.setStatus("ACTIVE");
+        JiangyiClassMappingService service = new JiangyiClassMappingService(mapper, auditService);
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.upsert(9L, mapping));
+    }
+
+    @Test
+    void upsert_activeWithoutSkuRejected() {
+        JiangyiClassMapping mapping = new JiangyiClassMapping();
+        mapping.setDeviceId("CAB-1");
+        mapping.setClassId(7);
+        mapping.setStatus("ACTIVE");
+        JiangyiClassMappingService service = new JiangyiClassMappingService(mapper, auditService);
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.upsert(9L, mapping));
+    }
+
+    @Test
+    void setStatus_missingRowAndEnableWithoutSkuRejected() {
+        JiangyiClassMappingService service = new JiangyiClassMappingService(mapper, auditService);
+        when(mapper.findOne("CAB-1", 7)).thenReturn(Optional.empty());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.setStatus(9L, "CAB-1", 7, true));
+
+        JiangyiClassMapping row = new JiangyiClassMapping();
+        row.setDeviceId("CAB-1");
+        row.setClassId(8);
+        row.setStatus("DISABLED");
+        when(mapper.findOne("CAB-1", 8)).thenReturn(Optional.of(row));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.setStatus(9L, "CAB-1", 8, true));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.setStatus(9L, "CAB-1", -8, false));
     }
 }

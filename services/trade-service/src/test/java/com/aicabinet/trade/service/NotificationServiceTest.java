@@ -348,7 +348,10 @@ class NotificationServiceTest {
         existing.setTitle("旧标题");
         existing.setBody("旧内容");
         existing.setAudience("CONSUMER");
+        existing.setTemplateCode("OPS_MANUAL");
+        existing.setChannel("IN_APP");
         when(logRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(existing));
+        when(logRepository.updateById(existing)).thenReturn(1);
 
         var dto = service.updateManual(1L, 9L,
                 new com.aicabinet.common.dto.AdminUpdateNotificationRequest("新标题", "新内容"));
@@ -360,7 +363,7 @@ class NotificationServiceTest {
                 org.mockito.ArgumentMatchers.eq("NOTIFY_UPDATE"),
                 org.mockito.ArgumentMatchers.eq("NOTIFICATION_LOG"),
                 org.mockito.ArgumentMatchers.eq("9"),
-                org.mockito.ArgumentMatchers.contains("title=新标题"));
+                org.mockito.ArgumentMatchers.contains("oldTitle=旧标题,title=新标题"));
     }
 
     @Test
@@ -368,7 +371,11 @@ class NotificationServiceTest {
         NotificationService service = service();
         NotificationLog existing = new NotificationLog();
         existing.setId(11L);
+        existing.setTemplateCode("OPS_MANUAL");
+        existing.setChannel("IN_APP");
+        existing.setAudience("MERCHANT");
         when(logRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(existing));
+        when(logRepository.deleteById(11L)).thenReturn(1);
 
         service.deleteManual(1L, 11L);
 
@@ -405,6 +412,8 @@ class NotificationServiceTest {
         NotificationLog mine = new NotificationLog();
         mine.setId(78L);
         mine.setUserId(1001L);
+        mine.setAudience("CONSUMER");
+        mine.setChannel("IN_APP");
         when(logRepository.findByIdForUpdate(78L)).thenReturn(Optional.of(mine));
 
         service.markConsumerRead(1001L, 78L);
@@ -592,6 +601,43 @@ class NotificationServiceTest {
         assertEquals(key, captor.getAllValues().get(1).getClientMsgId());
         org.junit.jupiter.api.Assertions.assertTrue(key.startsWith("inapp:ops:"));
         org.junit.jupiter.api.Assertions.assertTrue(key.length() <= 64, "键长超列宽: " + key);
+    }
+
+    @Test
+    void updateAndDelete_systemOrReadMessage_rejected409() {
+        NotificationService service = service();
+        NotificationLog system = new NotificationLog();
+        system.setId(21L);
+        system.setTemplateCode("refund_success");
+        system.setChannel("IN_APP");
+        system.setAudience("CONSUMER");
+        when(logRepository.findByIdForUpdate(21L)).thenReturn(Optional.of(system));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> service.updateManual(1L, 21L,
+                        new com.aicabinet.common.dto.AdminUpdateNotificationRequest("改", "改"))).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> service.deleteManual(1L, 21L)).getStatusCode());
+        verify(logRepository, never()).updateById(any(NotificationLog.class));
+        verify(logRepository, never()).deleteById(org.mockito.ArgumentMatchers.anyLong());
+
+        NotificationLog read = new NotificationLog();
+        read.setId(22L);
+        read.setTemplateCode("OPS_MANUAL");
+        read.setChannel("IN_APP");
+        read.setAudience("CONSUMER");
+        read.setReadAt(java.time.Instant.now());
+        when(logRepository.findByIdForUpdate(22L)).thenReturn(Optional.of(read));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> service.deleteManual(1L, 22L)).getStatusCode());
+    }
+
+    @Test
+    void sendManual_forgedBizTypeAndCrossFields_rejectedOrCleared() {
+        NotificationService service = service();
+        assertThrows(ResponseStatusException.class, () -> service.sendManual(1L,
+                new com.aicabinet.common.dto.AdminManualNotificationRequest(
+                        "CONSUMER", 100L, null, "标题", "正文", "REFUND", "O1")));
+        verify(logRepository, never()).save(any(NotificationLog.class));
     }
 
     @Test

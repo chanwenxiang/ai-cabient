@@ -78,9 +78,6 @@
     "services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiOnboardingService.java#bindDomain": {
       "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
     },
-    "services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiOnboardingService.java#setTenantDomain": {
-      "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
-    },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/LineManagerService.java#unbindDevice": {
       "why": "存量快照（2026-11-22 F5 类级棘轮种子；待逐点复核：锁内读改写补 why，真无条件写改条件 UPDATE）"
     },
@@ -272,6 +269,21 @@
     },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/PointsRedeemService.java#adminSetStatus": {
       "why": "锁内定向更新：findByIdForUpdate 行锁读改写，只 set status/updated_at，不覆盖并发兑换计数"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiOnboardingService.java#register": {
+      "why": "updateById 仅在既有同 SN 行补 modelName；setStatus(\"UNBOUND\") 只在新实体 insert 分支写入，不回写已有行状态"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/JiangyiOnboardingService.java#retire": {
+      "why": "status 单调写终态 RETIRED（并发重复退役同写 RETIRED 幂等无分叉，alreadyRetired 仅控审计）；token/auth 关闭走 setAuthEnabled/bumpTokenVersion 显式列更新"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/MemberLevelAdminService.java#doUpsert": {
+      "why": "外层 runWithLevelIdLock/runWithLevelCodeLock 互斥锁 + findByIdForUpdate/findByLevelCodeForUpdate 数据库行锁内读改写"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java#doUpdateRole": {
+      "why": "外层 runWithRoleLock 互斥锁 + roleRepository.findByIdForUpdate 数据库行锁内读改写"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/SkuDelistReviewService.java#doDecide": {
+      "why": "外层 runWithSkuReviewLock 互斥锁 + reviewRepository.findBySkuIdForUpdate 数据库行锁内读改写，且前置拒绝已 DELISTED 终态"
     }
   }
 }

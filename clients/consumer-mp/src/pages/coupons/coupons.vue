@@ -34,13 +34,18 @@
           <text>刷新失败，当前显示的是上次数据</text>
           <text role="button" class="refresh-retry" @click="load">重试</text>
         </view>
+        <text v-if="locateCouponId && !locateFound && !loading" class="list-caption"
+          >未在最近 {{ COUPON_LIST_CAP }} 张优惠券中找到该券，可能已作废或超出显示范围</text
+        >
         <view
           v-for="c in list"
           :key="c.couponId"
+          :id="c.couponId === locateCouponId ? 'locate-coupon' : undefined"
           class="coupon-card"
           :class="{
-            expired: c.status === 'EXPIRED',
-            used: c.status === 'USED'
+            expired: c.status === 'EXPIRED' || isExpiredByTime(c),
+            used: c.status === 'USED',
+            located: c.couponId === locateCouponId
           }"
         >
           <view class="coupon-left">
@@ -50,7 +55,9 @@
           <view class="coupon-right">
             <view v-if="c.status" class="coupon-status-row">
               <text v-if="c.status === 'USED'" class="coupon-status-badge used">已使用</text>
-              <text v-else-if="c.status === 'EXPIRED'" class="coupon-status-badge expired"
+              <text
+                v-else-if="c.status === 'EXPIRED' || isExpiredByTime(c)"
+                class="coupon-status-badge expired"
                 >已过期</text
               >
               <text v-else-if="c.status === 'UNUSED'" class="coupon-status-badge">可使用</text>
@@ -92,6 +99,7 @@ import OfflinePill from '@/components/offline-pill.vue';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { consumerApi, ensureConsumerAuth, type CouponDto } from '@/utils/consumer-api';
 import { formatDateTimeMinute, fmtMoney } from '@aicabinet/shared-uni/format';
+import { parseLocateId, scrollToLocateAnchor } from '@/utils/locate-record';
 
 // A10 快赢（2026-12-24）：默认「可用」，不再全部状态混排；「全部」仍可手动切。
 const tabs = [
@@ -122,9 +130,15 @@ const list = ref<CouponDto[]>([]);
  * 达到上限时必须明示截断，避免用户以为看到的是全量。
  */
 const COUPON_LIST_CAP = 200;
+/** 消息中心/深链定位的券（?couponId=）：高亮+滚动到该券，见 load() 档位回退。 */
+const locateCouponId = ref(0);
+const locateFound = ref(false);
+/** 定位切档回退只做一次：否则用户手动切到其它档会被每次 load 拽回定位券所在档。 */
+let locateFallbackDone = false;
 
 onLoad((opts) => {
   const q = (opts || {}) as Record<string, string | undefined>;
+  locateCouponId.value = parseLocateId(q.couponId);
   const tab = String(q.tab || '')
     .trim()
     .toUpperCase();
@@ -155,9 +169,11 @@ const emptyTitle = computed(() => {
   return '暂无优惠券';
 });
 const emptyHint = computed(() =>
-  activeTab.value
-    ? '可切换状态再试，或去热门活动领券'
-    : '可先去逛逛热门活动，或扫码购物后领取优惠券'
+  locateCouponId.value && !locateFound.value && !loading.value
+    ? `未在最近 ${COUPON_LIST_CAP} 张优惠券中找到该券，可能已作废或超出显示范围`
+    : activeTab.value
+      ? '可切换状态再试，或去热门活动领券'
+      : '可先去逛逛热门活动，或扫码购物后领取优惠券'
 );
 
 // R11-C-N3：onShow 与切 tab 的 load 可并发——旧 tab 的响应晚到会覆盖新 tab 列表
@@ -167,13 +183,17 @@ let couponLoadSeq = 0;
 let loadedTab: string | null = null;
 /** onLoad 恢复筛选会触发 watch：鉴权完成前不发请求，避免未登录先打接口再跳登录的竞态。 */
 let authReady = false;
+/** 定位回退程序化切档时抑制 watch 二次请求（本拍已用全部档数据过滤出目标档）。 */
+let suppressTabWatch = false;
 
 onShow(async () => {
   // A10：清掉旧版「优先使用」的残留指定，结算统一自动择优
   uni.removeStorageSync('preferred_coupon_id');
   if (!(await ensureConsumerAuth())) {
-    // A14：登录回跳带当前 tab，回来不丢筛选
-    const target = `/pages/coupons/coupons?tab=${encodeURIComponent(activeTab.value || 'ALL')}`;
+    // A14：登录回跳带当前 tab（+定位券），回来不丢筛选与定位
+    const target =
+      `/pages/coupons/coupons?tab=${encodeURIComponent(activeTab.value || 'ALL')}` +
+      (locateCouponId.value ? `&couponId=${locateCouponId.value}` : '');
     uni.navigateTo({
       url: '/pages/login/login?redirect=' + encodeURIComponent(target)
     });
@@ -183,6 +203,10 @@ onShow(async () => {
   await load();
 });
 watch(activeTab, () => {
+  if (suppressTabWatch) {
+    suppressTabWatch = false;
+    return;
+  }
   if (authReady) void load();
 });
 
@@ -192,10 +216,46 @@ async function load() {
   if (!list.value.length) loading.value = true;
   loadError.value = '';
   try {
-    const rows = await consumerApi.myCoupons(requestedTab || undefined);
+    let rows = await consumerApi.myCoupons(requestedTab || undefined);
     if (seq !== couponLoadSeq) return;
+    // 定位券不在当前档（如过期提醒点开时券已过期、消息固定带 tab=UNUSED）：
+    // 拉全部档找它并切到其所在档位，禁止把目标券藏成空列表；全部档仍无则显未命中说明。
+    if (
+      locateCouponId.value &&
+      !locateFallbackDone &&
+      requestedTab &&
+      !rows.some((c) => c.couponId === locateCouponId.value)
+    ) {
+      locateFallbackDone = true;
+      const all = await consumerApi.myCoupons(undefined);
+      if (seq !== couponLoadSeq) return;
+      const hit = all.find((c) => c.couponId === locateCouponId.value);
+      if (hit) {
+        const hitTab =
+          hit.status === 'UNUSED' || hit.status === 'USED' || hit.status === 'EXPIRED'
+            ? hit.status
+            : '';
+        if (hitTab !== requestedTab) {
+          suppressTabWatch = true;
+          activeTab.value = hitTab;
+          try {
+            uni.setStorageSync('consumer_coupons_tab', hitTab || 'ALL');
+          } catch {
+            /* ignore */
+          }
+          rows = hitTab ? all.filter((c) => c.status === hitTab) : all;
+        } else {
+          rows = all;
+        }
+      }
+    }
     list.value = rows;
-    loadedTab = requestedTab;
+    loadedTab = activeTab.value;
+    // 首拍成功即关闭定位回退（含首档已命中）：之后切档是用户意图，不再拽回
+    if (locateCouponId.value) locateFallbackDone = true;
+    locateFound.value =
+      !!locateCouponId.value && rows.some((c) => c.couponId === locateCouponId.value);
+    if (locateFound.value) scrollToLocateAnchor('locate-coupon');
   } catch (e) {
     if (seq !== couponLoadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
@@ -232,6 +292,13 @@ function deviceScopeText(scope?: string) {
   return `适用范围 ${scope}`;
 }
 
+/** 状态仍 UNUSED 但有效期已过（数据滞后/跨零点）：不得再报「可使用」。 */
+function isExpiredByTime(c: CouponDto) {
+  if (c.status !== 'UNUSED' || !c.expireAt) return false;
+  const t = new Date(c.expireAt).getTime();
+  return Number.isFinite(t) && t <= Date.now();
+}
+
 function expireSoon(c: CouponDto) {
   if (c.status !== 'UNUSED' || !c.expireAt) return false;
   const t = new Date(c.expireAt).getTime();
@@ -241,7 +308,8 @@ function expireSoon(c: CouponDto) {
 }
 
 function formatTime(t?: string) {
-  return formatDateTimeMinute(t, '暂无').slice(0, 10);
+  // 有效期精确到分钟：只显日期会让用户误以为到期日全天可用
+  return formatDateTimeMinute(t, '暂无');
 }
 
 function goShop() {
@@ -301,6 +369,11 @@ function goMarketing() {
 .coupon-card.expired,
 .coupon-card.used {
   opacity: 0.6;
+}
+.coupon-card.located {
+  outline: 3rpx solid var(--brand);
+  outline-offset: -3rpx;
+  opacity: 1;
 }
 .coupon-left {
   width: 200rpx;

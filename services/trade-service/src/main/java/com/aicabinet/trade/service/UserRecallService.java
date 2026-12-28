@@ -55,8 +55,12 @@ public class UserRecallService {
     @Transactional
     public UserRecallResult recall(Long operatorId, String requestId, Long couponDefId,
                                    Integer days, List<Long> userIds) {
-        if (couponDefId == null) {
+        if (couponDefId == null || couponDefId <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择召回优惠券");
+        }
+        // 显式名单先校验再占幂等键：非法名单烧掉 requestId 后改对了也重试不了
+        if (userIds != null && userIds.stream().anyMatch(id -> id == null || id <= 0)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "userIds 必须为正整数");
         }
         if (requestId != null && !requestId.isBlank()) {
             if (!distributedLockService.tryLock(recallRequestKey(requestId.trim()), 600, 0)) {
@@ -79,12 +83,19 @@ public class UserRecallService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该优惠券已停用");
         }
 
+        boolean explicitTargets = userIds != null && !userIds.isEmpty();
         List<Long> targets;
-        if (userIds != null && !userIds.isEmpty()) {
+        if (explicitTargets) {
             targets = userIds.stream().distinct().toList();
+            // 显式名单超限不得静默截断：调用方以为全发、实际只发前 1000
+            if (targets.size() > MAX_RECALL_USERS) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "单次召回最多 " + MAX_RECALL_USERS + " 人，请分批");
+            }
         } else {
-            int window = days != null ? days : 30;
-            targets = behaviorAnalyticsService.summary(window).dormantUsers().stream()
+            // 沉睡口径恒为末单 30~90 天前，与页面窗口 days 无关：固定 summary(30)，
+            // 避免把运营选的 7/90 天窗口误记成 dormant_days 污染对照实验元数据
+            targets = behaviorAnalyticsService.summary(30).dormantUsers().stream()
                     .map(r -> r.userId())
                     .distinct()
                     .toList();
@@ -92,13 +103,10 @@ public class UserRecallService {
         if (targets.isEmpty()) {
             return new UserRecallResult(0, 0);
         }
-        if (targets.size() > MAX_RECALL_USERS) {
-            targets = targets.subList(0, MAX_RECALL_USERS);
-        }
 
         // V621：10% 对照组不发只记录 + 30 天冷却拦截；无实验服务（测试桩）时保持旧行为全发
         RecallExperimentService.RecallPlan plan = recallExperimentService == null ? null
-                : recallExperimentService.plan(operatorId, requestId, couponDefId, days, targets);
+                : recallExperimentService.plan(operatorId, requestId, couponDefId, explicitTargets ? null : 30, targets);
         List<Long> sendTargets = plan == null ? targets : plan.treatmentUserIds();
         if (sendTargets.isEmpty()) {
             log.info("user recall all held coupon={} targets={} control={} cooldown={}",
@@ -111,7 +119,7 @@ public class UserRecallService {
         String couponName = def.getCouponName() == null ? "优惠券" : def.getCouponName();
         var issuedCoupons = couponService.batchIssue(operatorId, couponDefId, sendTargets);
 
-        int notified = 0;
+        java.util.List<Long> notifiedUserIds = new java.util.ArrayList<>();
         for (Long userId : sendTargets) {
             try {
                 notificationService.notifyConsumer(
@@ -120,20 +128,20 @@ public class UserRecallService {
                         Map.of("couponName", couponName),
                         "RECALL",
                         null);
-                notified++;
+                notifiedUserIds.add(userId);
             } catch (Exception e) {
                 log.warn("user recall notification failed userId={}", userId, e);
             }
         }
         if (plan != null) {
             recallExperimentService.markIssued(plan.batchId(), sendTargets,
-                    issuedCoupons.stream().map(c -> c.couponId()).toList(), notified);
+                    issuedCoupons.stream().map(c -> c.couponId()).toList(), notifiedUserIds);
         }
         log.info("user recall issued coupon={} users={} notified={} control={} cooldown={}",
-                couponDefId, sendTargets.size(), notified,
+                couponDefId, issuedCoupons.size(), notifiedUserIds.size(),
                 plan == null ? 0 : plan.controlCount(),
                 plan == null ? 0 : plan.cooldownSkippedCount());
-        return new UserRecallResult(sendTargets.size(), notified);
+        return new UserRecallResult(issuedCoupons.size(), notifiedUserIds.size());
     }
 
     static String recallCouponLockKey(long couponDefId) {

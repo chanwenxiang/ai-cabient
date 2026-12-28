@@ -200,14 +200,38 @@ public class WarehouseService {
      *
      * @param daysAhead 提前多少天算近效期；默认 30
      */
+    /**
+     * 仓库数据范围下推集合（与 OpsWarehouseAdminService.pushdownWarehouseIds 同口径）：
+     * null = 全局不限；空集 = 零范围；非空 = 账号可见设备 home_warehouse_id 集合。
+     * 盘点/货位服务经此复用同一判据，避免再写一套范围逻辑。
+     */
+    public java.util.Collection<String> pushdownWarehouseIds(Long operatorId) {
+        if (operatorId == null || merchantScopeService.isGlobalScope(operatorId)) {
+            return null;
+        }
+        return merchantScopeService.allowedDevices(operatorId).stream()
+                .map(DeviceInfo::getHomeWarehouseId)
+                .filter(w -> w != null && !w.isBlank())
+                .map(String::trim)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
     @Transactional(readOnly = true)
     public PageResult<WarehouseExpiryAlertDto> listExpiryAlertsPage(
             String warehouseId, Integer daysAhead, int page, int size) {
+        return listExpiryAlertsPage(warehouseId, null, daysAhead, page, size);
+    }
+
+    /** warehouseIds 非 null 时为范围下推（空白 warehouseId = 范围内全部仓，不再 403/默认仓）。 */
+    @Transactional(readOnly = true)
+    public PageResult<WarehouseExpiryAlertDto> listExpiryAlertsPage(
+            String warehouseId, java.util.Collection<String> warehouseIds,
+            Integer daysAhead, int page, int size) {
         int days = WarehouseExpiryAlert.clampDaysAhead(daysAhead);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        var result = inventoryRepository.findExpiringPage(warehouseId, days, p, s);
-        java.time.LocalDate today = java.time.LocalDate.now();
+        var result = inventoryRepository.findExpiringPage(warehouseId, warehouseIds, days, p, s);
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
         List<WarehouseExpiryAlertDto> items = result.getRecords().stream()
                 .map(i -> toExpiryAlertDto(i, today))
                 .toList();

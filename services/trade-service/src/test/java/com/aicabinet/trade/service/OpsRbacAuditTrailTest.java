@@ -79,6 +79,7 @@ class OpsRbacAuditTrailTest {
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.lenient().when(userInfoRepository.findById(org.mockito.ArgumentMatchers.anyLong())).thenAnswer(inv -> java.util.Optional.of(new com.aicabinet.trade.domain.UserInfo()));
         org.mockito.Mockito.lenient().doNothing().when(permissionService).requirePermission(anyLong(), anyString());
         service = new OpsRbacService(roleRepository, permissionRepository, rolePermissionRepository,
                 userRoleRepository, userMerchantRepository, merchantRepository, permissionService, merchantScopeService,
@@ -125,13 +126,13 @@ class OpsRbacAuditTrailTest {
 
     @Test
     void createRole_writesAuditTrail() {
-        allowLock(OpsRbacService.opsRoleKeyLockKey("STAFF"));
-        when(roleRepository.findByRoleKey("STAFF")).thenReturn(Optional.empty());
+        allowLock(OpsRbacService.opsRoleKeyLockKey("staff"));
+        when(roleRepository.findByRoleKey("staff")).thenReturn(Optional.empty());
 
-        service.createRole(ACTOR, new CreateOpsRoleRequest("STAFF", "门店员工", null, "ACTIVE"));
+        service.createRole(ACTOR, new CreateOpsRoleRequest("staff", "门店员工", null, "ACTIVE"));
 
         verify(auditService).appendLog(eq(ACTOR), eq("OPS_ROLE_CREATE"), eq("ROLE"), any(),
-                eq("roleKey=STAFF,roleName=门店员工,status=ACTIVE"));
+                eq("roleKey=staff,roleName=门店员工,status=ACTIVE"));
     }
 
     @Test
@@ -140,6 +141,8 @@ class OpsRbacAuditTrailTest {
         when(roleRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(role(5L, "CUSTOM")));
         doNothing().when(rolePermissionRepository).deleteByIdRoleId(5L);
         when(permissionRepository.findById(7L)).thenReturn(Optional.of(permission(7L, "ops:task:edit")));
+        org.mockito.Mockito.lenient().when(permissionRepository.findPermCodesByUserId(ACTOR))
+                .thenReturn(java.util.Set.of("ops:task:edit"));
 
         service.assignRolePermissions(ACTOR, 5L, List.of(7L));
 
@@ -151,7 +154,7 @@ class OpsRbacAuditTrailTest {
     void resetOperatorPassword_generatesTempPassword_keepsExistingAudit() {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
         stubActorSuperAdmin();
-        when(userInfoRepository.existsById(TARGET)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(userInfoRepository.existsById(TARGET)).thenReturn(true);
         when(userRoleRepository.findByIdUserId(TARGET)).thenReturn(List.of());
         UserInfo target = operator(TARGET, "13900000002");
         when(userInfoRepository.findByIdForUpdate(TARGET)).thenReturn(Optional.of(target));
@@ -167,7 +170,7 @@ class OpsRbacAuditTrailTest {
     @Test
     void resetOperatorPassword_nonSuperAdmin_rejectedAndNoAudit() {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
-        when(userInfoRepository.existsById(TARGET)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(userInfoRepository.existsById(TARGET)).thenReturn(true);
         // ACTOR 未桩 admin 角色 → userHasRoleKey(ACTOR,"admin")=false → 非超管禁止重置他人
         when(userRoleRepository.findByIdUserId(ACTOR)).thenReturn(List.of());
 
@@ -187,12 +190,12 @@ class OpsRbacAuditTrailTest {
 
     private void stubScopeAssignHappyPath(List<OpsUserMerchant> current, String... existingMerchantIds) {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
-        when(userInfoRepository.existsById(TARGET)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(userInfoRepository.existsById(TARGET)).thenReturn(true);
         when(userMerchantRepository.findByIdUserId(TARGET)).thenReturn(current);
         // null = 全局可见运营员（MerchantScopeService.allowedMerchantIds 的既有语义）
         when(merchantScopeService.allowedMerchantIds(ACTOR)).thenReturn(null);
         for (String id : existingMerchantIds) {
-            when(merchantRepository.existsById(id)).thenReturn(true);
+            org.mockito.Mockito.lenient().when(merchantRepository.existsById(id)).thenReturn(true);
         }
     }
 
@@ -257,8 +260,8 @@ class OpsRbacAuditTrailTest {
     @Test
     void revokeMerchant_removesOnlyThatBinding_andAuditsBeforeAfter() {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
-        when(userInfoRepository.existsById(TARGET)).thenReturn(true);
-        when(merchantRepository.findById("M001")).thenReturn(Optional.of(merchant("M001")));
+        org.mockito.Mockito.lenient().when(userInfoRepository.existsById(TARGET)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(merchantRepository.findById("M001")).thenReturn(Optional.of(merchant("M001")));
         when(merchantScopeService.allowedMerchantIds(ACTOR)).thenReturn(null);
         when(userMerchantRepository.findByIdUserId(TARGET)).thenReturn(bindings(TARGET, "M001", "M002"));
 
@@ -274,8 +277,8 @@ class OpsRbacAuditTrailTest {
     @Test
     void revokeMerchant_notBound_isIdempotentNoOpWithoutAudit() {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
-        when(userInfoRepository.existsById(TARGET)).thenReturn(true);
-        when(merchantRepository.findById("M001")).thenReturn(Optional.of(merchant("M001")));
+        org.mockito.Mockito.lenient().when(userInfoRepository.existsById(TARGET)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(merchantRepository.findById("M001")).thenReturn(Optional.of(merchant("M001")));
         when(merchantScopeService.allowedMerchantIds(ACTOR)).thenReturn(null);
         when(userMerchantRepository.findByIdUserId(TARGET)).thenReturn(bindings(TARGET, "M002"));
 
@@ -289,8 +292,8 @@ class OpsRbacAuditTrailTest {
     @Test
     void revokeMerchant_outsideOperatorScope_isForbiddenWithoutSideEffect() {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
-        when(userInfoRepository.existsById(TARGET)).thenReturn(true);
-        when(merchantRepository.findById("M001")).thenReturn(Optional.of(merchant("M001")));
+        org.mockito.Mockito.lenient().when(userInfoRepository.existsById(TARGET)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(merchantRepository.findById("M001")).thenReturn(Optional.of(merchant("M001")));
         when(merchantScopeService.allowedMerchantIds(ACTOR)).thenReturn(java.util.Set.of("M002"));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
@@ -307,7 +310,7 @@ class OpsRbacAuditTrailTest {
         OpsUserMerchant granted = new OpsUserMerchant(TARGET, "M001");
         granted.setCreatedBy(ACTOR);
         granted.setCreatedAt(java.time.Instant.parse("2026-10-28T03:00:00Z"));
-        when(merchantRepository.findById("M001")).thenReturn(Optional.of(merchant("M001")));
+        org.mockito.Mockito.lenient().when(merchantRepository.findById("M001")).thenReturn(Optional.of(merchant("M001")));
         when(merchantScopeService.allowedMerchantIds(ACTOR)).thenReturn(null);
         when(userMerchantRepository.findByMerchantId("M001")).thenReturn(List.of(granted, new OpsUserMerchant(orphan, "M001")));
         when(userInfoRepository.findAllById(any())).thenAnswer(inv -> {

@@ -25,12 +25,14 @@ public interface WarehouseInventoryMapper extends BaseTradeMapper<WarehouseInven
     default Page<WarehouseInventory> searchPage(String warehouseId, String keyword, int page, int size) {
         var query = Wrappers.<WarehouseInventory>lambdaQuery()
                 .gt(WarehouseInventory::getQuantity, 0)
-                .orderByAsc(WarehouseInventory::getExpiryDate);
+                .orderByAsc(WarehouseInventory::getExpiryDate)
+                .orderByAsc(WarehouseInventory::getInventoryId);
         if (warehouseId != null && !warehouseId.isBlank()) {
             query.eq(WarehouseInventory::getWarehouseId, warehouseId.trim());
         }
         if (keyword != null && !keyword.isBlank()) {
-            String kw = keyword.trim();
+            // LIKE 元字符转义：关键词 %/_ 此前把筛选放大成全表命中（同公告/订单 Mapper 口径）
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
             query.and(w -> w.like(WarehouseInventory::getSkuId, kw)
                     .or().like(WarehouseInventory::getBatchNo, kw));
         }
@@ -54,14 +56,33 @@ public interface WarehouseInventoryMapper extends BaseTradeMapper<WarehouseInven
                                                       int daysAhead,
                                                       int page,
                                                       int size) {
+        return findExpiringPage(warehouseId, null, daysAhead, page, size);
+    }
+
+    /** warehouseIds 非 null = 范围下推；空集 = 零范围空页（不拼 IN ()）。 */
+    default Page<WarehouseInventory> findExpiringPage(String warehouseId,
+                                                      java.util.Collection<String> warehouseIds,
+                                                      int daysAhead,
+                                                      int page,
+                                                      int size) {
+        if (warehouseIds != null && warehouseIds.isEmpty()) {
+            Page<WarehouseInventory> empty = new Page<>(page + 1L, size);
+            empty.setTotal(0);
+            empty.setRecords(List.of());
+            return empty;
+        }
         var query = Wrappers.<WarehouseInventory>lambdaQuery()
                 .gt(WarehouseInventory::getQuantity, 0)
                 .isNotNull(WarehouseInventory::getExpiryDate)
                 .le(WarehouseInventory::getExpiryDate,
-                        java.time.LocalDate.now().plusDays(daysAhead))
-                .orderByAsc(WarehouseInventory::getExpiryDate);
+                        java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+                                .plusDays(daysAhead))
+                .orderByAsc(WarehouseInventory::getExpiryDate)
+                .orderByAsc(WarehouseInventory::getInventoryId);
         if (warehouseId != null && !warehouseId.isBlank()) {
             query.eq(WarehouseInventory::getWarehouseId, warehouseId.trim());
+        } else if (warehouseIds != null) {
+            query.in(WarehouseInventory::getWarehouseId, warehouseIds);
         }
         return selectPage(new Page<>(page + 1L, size), query);
     }

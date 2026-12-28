@@ -111,7 +111,34 @@ export function useReplenishmentScan(opts: {
       const key = id.trim().toUpperCase();
       opts.filterDeviceId.value = key;
       opts.status.value = '';
-      const open = findActiveTaskForDevice(key);
+      let open = findActiveTaskForDevice(key);
+      if (!open && opts.allTasks.value.length >= 100) {
+        // allTasks 首屏只有 100 条：该柜进行中任务可能在后续页，只看首屏就转临时补货
+        // 会重复建单（与深链定位的翻页扫描同口径）。扫描失败/截断未命中时不转临时补货。
+        let scanTruncated = false;
+        try {
+          for (let p = 1; p <= 10 && !open; p++) {
+            const rows = (await merchantApi.replenishmentTasks(undefined, p, 100)) as Task[];
+            open = (rows || []).find(
+              (t) =>
+                String(t.deviceId || '')
+                  .trim()
+                  .toUpperCase() === key &&
+                t.status !== 'COMPLETED' &&
+                t.status !== 'CANCELLED'
+            );
+            if (!rows || rows.length < 100) break;
+            if (p === 10) scanTruncated = true;
+          }
+        } catch {
+          showError('任务核对失败，已筛选该柜列表，请下拉刷新确认后再补货');
+          return;
+        }
+        if (!open && scanTruncated) {
+          showError('任务较多未核对完，已筛选该柜列表，请翻页确认无进行中任务后再补货');
+          return;
+        }
+      }
       if (open) {
         await opts.openTask(open);
         // B3：扫码到柜即自动签到（定位/距离仍由服务端校验，失败保留手动签到按钮）
@@ -198,6 +225,14 @@ export function useReplenishmentScan(opts: {
       const target = findMatchingTaskLine(sku.skuId);
       if (!target) {
         showError('本次任务不含该商品');
+        return;
+      }
+      // 同 SKU 多行（不同批次/效期）时自动 +1 到第一行会记错批次，必须让操作员在对应行手动调整
+      const sameSkuLines = opts.lines.value.filter(
+        (l) => !l.applied && String(l.skuId).toUpperCase() === String(sku.skuId).toUpperCase()
+      );
+      if (sameSkuLines.length > 1) {
+        showError('该商品有多个批次行，请在对应批次行手动调整数量');
         return;
       }
       // R-14：门禁拦截/已达上限时 adjustQty 返回 false，不能仍提示「已扫」成功。

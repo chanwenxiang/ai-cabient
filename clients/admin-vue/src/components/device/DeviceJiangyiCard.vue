@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
@@ -42,6 +42,7 @@ const props = defineProps<{
 const router = useRouter();
 const loading = ref(false);
 const binding = ref<JiangyiDeviceBinding | null>(null);
+const loadError = ref('');
 
 const registerForm = reactive({ deviceSn: '', modelName: '' });
 const registerSaving = ref(false);
@@ -61,11 +62,13 @@ const statusMeta = computed(() => {
   if (!binding.value) return null;
   if (binding.value.status === 'BOUND') return { label: '已绑定', type: 'success' as const };
   if (binding.value.status === 'UNBOUND') return { label: '未绑定', type: 'warning' as const };
-  return { label: '已退役', type: 'danger' as const };
+  if (binding.value.status === 'RETIRED') return { label: '已退役', type: 'danger' as const };
+  return { label: `未知状态（${binding.value.status}）`, type: 'warning' as const };
 });
 
 async function load() {
   loading.value = true;
+  loadError.value = '';
   try {
     const view = await api.request<{
       binding: JiangyiDeviceBinding | null;
@@ -76,7 +79,9 @@ async function load() {
       activateForm.identifier = binding.value.identifier || '';
     }
   } catch (e) {
-    ElMessage.error(errorMessage(e, '加载将邑接入信息失败'));
+    // 加载失败不能伪装成「未启用套件」：保留错误态与重试，不显示登记表单
+    loadError.value = errorMessage(e, '加载将邑接入信息失败');
+    ElMessage.error(loadError.value);
   } finally {
     loading.value = false;
   }
@@ -194,14 +199,21 @@ async function doConfirmActivate() {
 }
 
 async function doBind() {
-  const domain = bindForm.domain.trim();
+  if (bindSaving.value) return;
+  const domain = bindForm.domain.trim().replace(/\/+$/, '');
   if (!domain) {
-    ElMessage.warning('请填写平台接口地址（如 https://api.example.com）');
+    ElMessage.warning('请填写平台接口地址（如 https://api.example.com/jiangyi/api）');
+    return;
+  }
+  if (!domain.endsWith('/jiangyi/api')) {
+    ElMessage.warning(
+      '平台接口地址必须以 /jiangyi/api 结尾（如 https://api.example.com/jiangyi/api）'
+    );
     return;
   }
   try {
     await ElMessageBox.confirm(
-      '将通知将邑平台，把该设备的服务地址切换到平台，确认继续？',
+      '接入调用的是将邑租户级 setDomain：会把全平台所有将邑柜机的上报与 WS 地址一起切换到该地址，且仅平台全局账号可操作。确认继续？',
       '接入确认',
       { type: 'warning', confirmButtonText: '确认接入', cancelButtonText: '取消' }
     );
@@ -228,8 +240,11 @@ async function doBind() {
 // doRetire / toggleAuth（token 签发与退役）随设备控制一起移入「设备概览」的 DeviceJiangyiControlCard。
 
 /** 商品对照统一在「识别映射」独立页维护，本卡片只保留入口（两处共用同一组端点）。 */
-function goMappings() {
-  void router.push({ path: '/vision-mappings', query: { deviceId: props.deviceId } });
+function goMappings(keyword?: string) {
+  void router.push({
+    path: '/vision-mappings',
+    query: { deviceId: props.deviceId, ...(keyword ? { keyword } : {}) }
+  });
 }
 
 const legacySection = ref(false);
@@ -316,6 +331,14 @@ defineExpose({ reload: load });
 // 设备控制（信号/音量/柜门/token/退役）已整体移入「设备概览」的 DeviceJiangyiControlCard。
 
 onMounted(load);
+watch(
+  () => props.deviceId,
+  () => {
+    binding.value = null;
+    decode.value = null;
+    void load();
+  }
+);
 </script>
 
 <template>
@@ -337,8 +360,21 @@ onMounted(load);
       </div>
     </template>
 
+    <template v-if="loadError && !binding">
+      <el-alert
+        type="error"
+        :closable="false"
+        show-icon
+        title="将邑接入信息加载失败"
+        :description="loadError"
+      />
+      <el-button type="primary" plain size="small" style="margin-top: var(--space-2)" @click="load">
+        重新加载
+      </el-button>
+    </template>
+
     <!-- 未登记：给登记表单（普通柜机不接入将邑可整卡忽略） -->
-    <template v-if="!binding">
+    <template v-else-if="!binding">
       <el-alert
         type="info"
         :closable="false"
@@ -495,7 +531,9 @@ onMounted(load);
               平台商品」对照表与模型下发结算（对照表、预生成与启用、下发统一在「识别映射」页维护；未挂接的识别会转争议处理）。现行柜机按商品特征识别，走上方挂接/建档
               → 手机采集审核 → 补货上架，无需维护本项。
             </span>
-            <el-button type="primary" plain size="small" @click="goMappings">去识别映射</el-button>
+            <el-button type="primary" plain size="small" @click="goMappings()"
+              >去识别映射</el-button
+            >
           </div>
 
           <!-- 厂商对照解码（旧设备诊断，只读）：把当前模型 classes 行翻成人话；不改对照表 -->
@@ -580,15 +618,32 @@ onMounted(load);
               <template #default="{ row }">
                 <el-tag v-if="!row.mappedSkuId" size="small" type="info">未挂接</el-tag>
                 <template v-else>
-                  <el-button link type="primary" size="small" @click="goMappings">
+                  <el-button
+                    link
+                    type="primary"
+                    size="small"
+                    @click="goMappings(String(row.classId))"
+                  >
                     {{ row.mappedSkuName || row.mappedSkuId }}
                   </el-button>
                   <el-tag
                     size="small"
-                    :type="row.mappingStatus === 'ACTIVE' ? 'success' : 'warning'"
+                    :type="
+                      row.mappingStatus === 'ACTIVE'
+                        ? 'success'
+                        : row.mappingStatus === 'DISABLED'
+                          ? 'warning'
+                          : 'info'
+                    "
                     class="jy-tag-gap"
                   >
-                    {{ row.mappingStatus === 'ACTIVE' ? '已启用' : '停用' }}
+                    {{
+                      row.mappingStatus === 'ACTIVE'
+                        ? '已启用'
+                        : row.mappingStatus === 'DISABLED'
+                          ? '停用'
+                          : `未知（${row.mappingStatus || '空'}）`
+                    }}
                   </el-tag>
                 </template>
               </template>
@@ -598,8 +653,16 @@ onMounted(load);
       </div>
     </template>
 
-    <DeviceJiangyiRestockPanel v-if="binding" :device-id="deviceId" :can-edit="canEdit" />
-    <DeviceJiangyiCapturePanel v-if="binding" :device-id="deviceId" :can-edit="canEdit" />
+    <DeviceJiangyiRestockPanel
+      v-if="binding?.status === 'BOUND'"
+      :device-id="deviceId"
+      :can-edit="canEdit"
+    />
+    <DeviceJiangyiCapturePanel
+      v-if="binding?.status === 'BOUND'"
+      :device-id="deviceId"
+      :can-edit="canEdit"
+    />
   </el-card>
 </template>
 

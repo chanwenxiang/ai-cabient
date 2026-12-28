@@ -150,6 +150,17 @@ class ApprovalInboxDedupeTest {
         assertEquals("已通过「总部审核」· 流程已结束", text);
     }
 
+    @Test
+    void actionPath_locatesBizAndNeverLandsOnConfigPage() {
+        assertEquals("/approval-inbox?bizType=INVENTORY_ADJUSTMENT&bizId=IA-1",
+                ApprovalWorkflowService.actionPath("INVENTORY_ADJUSTMENT", "IA-1"));
+        assertEquals("/warehouse/procurement?tab=purchase&keyword=11",
+                ApprovalWorkflowService.actionPath("PURCHASE_ORDER", "11"));
+        assertEquals("/merchant-withdraw?tab=withdraws&requestId=9",
+                ApprovalWorkflowService.actionPath("MERCHANT_WITHDRAW", "9"));
+        assertEquals("/approval-inbox", ApprovalWorkflowService.actionPath(null, null));
+    }
+
     private static NotificationDto msg(Long id, String title, String bizType, String bizId, boolean read) {
         return new NotificationDto(id, title, "节点待处理", "OPS_INBOX", "IN_APP", "OPS",
                 bizType, bizId, read, read ? Instant.now() : null, Instant.now());

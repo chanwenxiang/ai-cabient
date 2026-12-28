@@ -50,9 +50,11 @@
           <text class="counter">{{ content.length }}/500</text>
 
           <text class="field-label">联系方式（选填）</text>
+          <!-- 后端 SubmitFeedbackRequest contactInfo @Size(max=128) -->
           <input
             class="input"
             :value="contactInfo"
+            maxlength="128"
             :placeholder="contactPlaceholder"
             @input="contactInfo = eventInputValue($event)"
           />
@@ -61,9 +63,11 @@
           <!-- 2026-12-14 用户「总不能让消费者全部手输」：进页已自动带入最近使用的柜机（见 onLoad），
                还留着扫码入口，改柜机只需扫柜门上的专用码，不必背编号。 -->
           <view class="device-pick">
+            <!-- 后端 SubmitFeedbackRequest deviceId @Size(max=64)；扫码带入同样受此上限 -->
             <input
               class="input device-input"
               :value="deviceId"
+              maxlength="64"
               :placeholder="deviceHint"
               type="text"
               @input="deviceId = eventInputValue($event)"
@@ -107,7 +111,16 @@
             <text class="err">刷新失败，当前显示的是上次数据</text>
             <app-button variant="ghost" label="重试" @click="loadHistory" />
           </view>
-          <view v-for="item in history" :key="item.feedbackId" class="card history-card">
+          <text v-if="locateFeedbackId && !locateFound && !historyLoading" class="locate-miss"
+            >未在反馈记录中找到该条，可能已超出显示范围</text
+          >
+          <view
+            v-for="item in history"
+            :key="item.feedbackId"
+            :id="String(item.feedbackId) === locateFeedbackId ? 'locate-feedback' : undefined"
+            class="card history-card"
+            :class="{ located: String(item.feedbackId) === locateFeedbackId }"
+          >
             <view class="history-head">
               <text class="history-type">{{ typeLabel(item.feedbackType) }}</text>
               <text v-if="isUnread(item)" class="unread-badge">未读回复</text>
@@ -195,6 +208,7 @@ import {
   type SatisfactionRating as SatisfactionRatingValue
 } from '@/utils/support-service';
 import { parseCabinetScan } from '@aicabinet/shared-uni/qrcode';
+import { scrollToLocateAnchor } from '@/utils/locate-record';
 
 const tab = ref<'submit' | 'mine'>('submit');
 const unreadIds = ref<Record<string, boolean>>({});
@@ -222,6 +236,9 @@ const err = ref('');
 const historyLoading = ref(false);
 const historyError = ref('');
 const history = ref<UserFeedbackDto[]>([]);
+/** 消息中心定位的反馈（?feedbackId=）：高亮+滚动到该条。 */
+const locateFeedbackId = ref('');
+const locateFound = ref(false);
 
 // 草稿按账号落盘：切页/杀进程回来不丢；换账号读不到上一账号草稿
 const draft = ref<FeedbackDraft | null>(null);
@@ -260,6 +277,7 @@ function persistDraft() {
 function restoreDraft() {
   const uid = getConsumerUserId();
   if (!uid || uid === draftAccount) return;
+  const previousAccount = draftAccount;
   draftAccount = uid;
   const key = feedbackDraftKey(uid);
   let parsed: FeedbackDraft | null = null;
@@ -274,10 +292,13 @@ function restoreDraft() {
     content.value = parsed.content;
     contactInfo.value = parsed.contactInfo;
     if (parsed.deviceId) deviceId.value = parsed.deviceId;
-  } else if (content.value || contactInfo.value) {
-    // 换到无草稿账号：清掉上一账号留在页面上的输入
+  } else if (previousAccount && (content.value || contactInfo.value)) {
+    // 换到无草稿账号：清掉上一账号留在页面上的输入。
+    // 游客（previousAccount 为空）刚填写后静默登录的输入不是上一账号草稿，必须保留并落盘。
     content.value = '';
     contactInfo.value = '';
+  } else if (!previousAccount && (content.value || contactInfo.value)) {
+    persistDraft();
   }
 }
 watch([feedbackType, content, contactInfo, deviceId], () => persistDraft());
@@ -294,7 +315,13 @@ onLoad((opts) => {
   const fromStorage = String(uni.getStorageSync('last_device_id') || '');
   recentDeviceId.value = fromStorage;
   deviceId.value = fromQuery || fromStorage || '';
-  if (String(opts?.tab || '') === 'mine') {
+  locateFeedbackId.value = String(opts?.feedbackId || '').trim();
+  if (
+    locateFeedbackId.value ||
+    String(opts?.tab || '')
+      .trim()
+      .toLowerCase() === 'mine'
+  ) {
     tab.value = 'mine';
   }
 });
@@ -485,7 +512,13 @@ async function loadHistory() {
       if (seq === historySeq) {
         uni.navigateTo({
           url:
-            '/pages/login/login?redirect=' + encodeURIComponent('/pages/feedback/feedback?tab=mine')
+            '/pages/login/login?redirect=' +
+            encodeURIComponent(
+              '/pages/feedback/feedback?tab=mine' +
+                (locateFeedbackId.value
+                  ? `&feedbackId=${encodeURIComponent(locateFeedbackId.value)}`
+                  : '')
+            )
         });
       }
       return;
@@ -493,6 +526,10 @@ async function loadHistory() {
     const list = (await consumerApi.listMyFeedback()) || [];
     if (seq !== historySeq) return;
     history.value = list;
+    locateFound.value =
+      !!locateFeedbackId.value &&
+      list.some((item) => String(item.feedbackId) === locateFeedbackId.value);
+    if (locateFound.value) scrollToLocateAnchor('locate-feedback');
     markUnreadReplies(list);
   } catch (e) {
     if (seq !== historySeq) return;
@@ -539,7 +576,12 @@ async function onSubmit() {
   if (!(await ensureConsumerAuth())) {
     submitting.value = false;
     uni.navigateTo({
-      url: '/pages/login/login?redirect=' + encodeURIComponent('/pages/feedback/feedback')
+      url:
+        '/pages/login/login?redirect=' +
+        encodeURIComponent(
+          '/pages/feedback/feedback' +
+            (deviceId.value ? `?deviceId=${encodeURIComponent(deviceId.value)}` : '')
+        )
     });
     return;
   }
@@ -548,6 +590,17 @@ async function onSubmit() {
     let contact = contactInfo.value.trim();
     let device = deviceId.value.trim().toUpperCase();
     if (!contact) contact = readDomFieldValue('input');
+    // 草稿恢复/扫码带入可绕过 input maxlength：提交前与后端 @Size 同口径先拦
+    if (contact.length > 128) {
+      err.value = '联系方式不能超过 128 个字符';
+      submitting.value = false;
+      return;
+    }
+    if (device.length > 64) {
+      err.value = '柜机编号不能超过 64 个字符';
+      submitting.value = false;
+      return;
+    }
     persistDraft();
     const fingerprint = feedbackFingerprint({
       feedbackType: feedbackType.value,
@@ -758,6 +811,16 @@ async function onSubmit() {
 }
 .history-card {
   padding: 28rpx;
+}
+.history-card.located {
+  outline: 3rpx solid var(--brand);
+  outline-offset: -3rpx;
+}
+.locate-miss {
+  display: block;
+  padding: var(--gap-sm) 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
 }
 .history-head {
   display: flex;

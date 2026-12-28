@@ -209,6 +209,18 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
         return ColumnMapRows.toObjectRows(selectSkuBreakdownSince(since), 6);
     }
 
+    /**
+     * 选品诊断销量：只计可结算状态（调用方传 CommissionBaseCalc.COUNTABLE_STATUSES）。
+     * 旧 selectSkuBreakdownSince 无状态过滤，未支付/取消/全额退款单也计销量——
+     * 诊断面单独走本查询，不改旧查询以免影响其余调用方口径。
+     */
+    List<LinkedHashMap<String, Object>> selectSkuBreakdownSinceCountable(
+            @Param("since") Instant since, @Param("statuses") Collection<String> statuses);
+
+    default List<Object[]> skuBreakdownSinceCountable(Instant since, Collection<String> statuses) {
+        return ColumnMapRows.toObjectRows(selectSkuBreakdownSinceCountable(since, statuses), 6);
+    }
+
     List<LinkedHashMap<String, Object>> selectSkuBreakdownBetween(
             @Param("start") Instant start, @Param("end") Instant end,
             @Param("statuses") Collection<String> statuses,
@@ -319,4 +331,30 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
                           @Param("start") Instant start,
                           @Param("end") Instant end,
                           @Param("statuses") Collection<String> statuses);
+
+    /**
+     * 销售报表合计订单数（去重）：c0=COUNT(DISTINCT order_id)，c1=其中发生过退款的订单数。
+     *
+     * <p>与各维 breakdown 同宇宙（join 订单行、同状态集、同时间窗、同设备范围）：
+     * 商品/品类维行求和会把多商品订单重复计数，合计必须走本查询。
+     * deviceIds=null 不过滤；空集合由调用方短路（XML 对空集不加 IN 条件）。</p>
+     */
+    List<LinkedHashMap<String, Object>> selectSalesReportOrderCounts(
+            @Param("deviceIds") Collection<String> deviceIds,
+            @Param("start") Instant start,
+            @Param("end") Instant end,
+            @Param("statuses") Collection<String> statuses);
+
+    default long[] salesReportOrderCounts(Collection<String> deviceIds, Instant start, Instant end,
+                                          Collection<String> statuses) {
+        List<Object[]> rows = ColumnMapRows.toObjectRows(
+                selectSalesReportOrderCounts(deviceIds, start, end, statuses), 2);
+        if (rows.isEmpty()) {
+            return new long[]{0L, 0L};
+        }
+        Object[] row = rows.get(0);
+        long orders = row[0] instanceof Number n ? n.longValue() : 0L;
+        long refundOrders = row.length > 1 && row[1] instanceof Number n ? n.longValue() : 0L;
+        return new long[]{orders, refundOrders};
+    }
 }

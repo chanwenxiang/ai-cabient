@@ -110,6 +110,9 @@ public class OpsDeviceRentalController {
     @PostMapping("/bills/generate")
     public ApiResponse<Object> generate(@RequestBody Map<String, Object> body,
                                         HttpServletRequest request) {
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
         String deviceId = str(body.get("deviceId"));
         String billMonth = str(body.get("billMonth"));
         if (deviceId != null && !deviceId.isBlank()) {
@@ -130,9 +133,17 @@ public class OpsDeviceRentalController {
         return ApiResponse.ok(rentalService.voidBill(operatorId(request), billId));
     }
 
+    /** 金额整数分严格解析：字符串/小数/缺失一律 400（原强转 Number 遇字符串 500、小数静默截断）。 */
     private static long amount(Map<String, Object> body) {
-        Number n = (Number) body.get("amountCents");
-        return n == null ? 0L : n.longValue();
+        Object raw = body == null ? null : body.get("amountCents");
+        if (raw == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "amountCents 必填（分）");
+        }
+        try {
+            return new java.math.BigDecimal(String.valueOf(raw).trim()).longValueExact();
+        } catch (RuntimeException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "amountCents 须为整数（分）");
+        }
     }
 
     private static Long longOrNull(String field, Object v) {
@@ -161,7 +172,13 @@ public class OpsDeviceRentalController {
 
     private static Boolean boolOrNull(Object v) {
         if (v == null) return null;
-        return Boolean.parseBoolean(String.valueOf(v).trim());
+        if (v instanceof Boolean b) return b;
+        String s = String.valueOf(v).trim();
+        if ("true".equalsIgnoreCase(s)) return Boolean.TRUE;
+        if ("false".equalsIgnoreCase(s)) return Boolean.FALSE;
+        // 垃圾值不得静默落 false（倒扣开关填错与没开不可区分）
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "installFeeClawbackEnabled 必须是布尔值");
     }
 
 

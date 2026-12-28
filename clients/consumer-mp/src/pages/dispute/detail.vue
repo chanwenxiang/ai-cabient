@@ -25,6 +25,10 @@
       hint="可能已归档或尚未生成"
     />
     <view v-else-if="ticket">
+      <view v-if="refreshError" class="refresh-banner" role="status">
+        <text>刷新失败，当前显示的是上次数据</text>
+        <text role="button" class="refresh-retry" @click="reload">重试</text>
+      </view>
       <view class="status-header" :class="'tone-' + copy.tone">
         <text class="status-icon">{{ copy.icon }}</text>
         <view class="status-copy">
@@ -127,7 +131,12 @@
         <!-- 🔴 2026-12-10 审查 P3：本地路径未就绪时 evidenceSrc 返回 ''，原先仍渲染
              role="button" 的空 <image>（点击静默无反应）；现只渲染已就绪的图，未就绪给占位文案。
              key 改用 evidenceKey（fileId 缺失时回退 url，避免重复 key）。 -->
-        <text v-if="!visibleEvidence.length" class="section-sub">图片加载中…</text>
+        <text v-if="!visibleEvidence.length" class="section-sub">{{
+          evidenceFailedCount ? '图片加载失败，可下拉刷新重试' : '图片加载中…'
+        }}</text>
+        <text v-else-if="evidenceFailedCount" class="section-sub"
+          >有 {{ evidenceFailedCount }} 张图片加载失败，可下拉刷新重试</text
+        >
         <view v-else class="evidence-row">
           <image
             v-for="img in visibleEvidence"
@@ -307,6 +316,8 @@ import { absoluteImageUrl } from '@aicabinet/shared-uni/product-image';
 
 const loading = ref(true);
 const error = ref('');
+/** 已有工单快照时刷新失败的横幅 */
+const refreshError = ref('');
 /**
  * 入口问题分型（决定错误态给不给「重试」，MA-501 同族判据）：
  * - missingParam：入口没带审核单编号，重试读的还是空参数 ⇒ 不给重试，给「返回订单列表」；
@@ -340,6 +351,14 @@ const localRating = ref<SatisfactionRatingValue | null>(null);
 // 2026-12-09：邮箱入口已按用户拍板移除。
 /** fileId/url -> 本地临时路径，避免 image src 带 token */
 const evidenceLocalSrc = ref<Record<string, string>>({});
+/** 附图本地化失败的 key：失败要明示，不能永远「图片加载中…」 */
+const evidenceFailed = ref<Record<string, boolean>>({});
+// 声明先于 onLoad/onShow 注册：applyQuery 切单清理会引用，防 H5 同步 onShow 撞 TDZ
+let orderContextOrderId = '';
+let orderContextLoaded = false;
+let orderContextInFlight = false;
+let orderContextSeq = 0;
+let orderContextPayChannel: string | undefined;
 
 const copy = computed(() => consumerDisputeReviewCopy(ticket.value));
 // V625 起 RESOLVED 超期（cs.dispute.auto_close_days 默认 7 天）会自动归档为 CLOSED；
@@ -378,11 +397,16 @@ const rejectReason = computed(() => extractRejectReason(ticket.value));
 const canRate = computed(() => canRateDispute(ticket.value?.status));
 const existingRating = computed(() => localRating.value || extractSatisfactionRating(ticket.value));
 
+function slaOverdueNow(t: NonNullable<typeof ticket.value>): boolean {
+  if ((t as { slaOverdue?: boolean }).slaOverdue) return true;
+  const due = t.slaDueAt ? new Date(t.slaDueAt).getTime() : NaN;
+  return Number.isFinite(due) && due < Date.now();
+}
 function reviewStepDetail(t: NonNullable<typeof ticket.value>, resolved: boolean): string {
   const note = (t as { operatorNote?: string }).operatorNote;
   if (note) return note;
   if (resolved) return '审核结论已生成';
-  if ((t as { slaOverdue?: boolean }).slaOverdue) return '已超时，加急处理中';
+  if (slaOverdueNow(t)) return '已超时，加急处理中';
   return '请耐心等待';
 }
 
@@ -390,7 +414,7 @@ function reviewStepDetail(t: NonNullable<typeof ticket.value>, resolved: boolean
 function reviewStepOverdue(t: NonNullable<typeof ticket.value>, resolved: boolean): boolean {
   if (resolved) return false;
   if ((t as { operatorNote?: string }).operatorNote) return false;
-  return !!(t as { slaOverdue?: boolean }).slaOverdue;
+  return slaOverdueNow(t);
 }
 
 function closeStepTitle(status: string): string {
@@ -412,7 +436,7 @@ const timeline = computed(() => {
       time: t.createdAt ? formatTime(t.createdAt) : '',
       detail: t.reason || '',
       done: true,
-      current: status === 'OPEN' || status === 'PENDING',
+      current: false,
       overdue: false
     },
     {
@@ -429,10 +453,14 @@ const timeline = computed(() => {
     },
     {
       title: closeStepTitle(status),
-      time:
-        t.resolvedAt || (t as { closedAt?: string }).closedAt
-          ? formatTime(t.resolvedAt || (t as { closedAt?: string }).closedAt)
-          : '',
+      // CLOSED 节点时间以 closedAt 为准（归档时间），不用 resolvedAt 冒充
+      time: (() => {
+        const at =
+          status === 'CLOSED'
+            ? (t as { closedAt?: string }).closedAt || t.resolvedAt
+            : t.resolvedAt || (t as { closedAt?: string }).closedAt;
+        return at ? formatTime(at) : '';
+      })(),
       // 括号不可省：|| 优先级高于 ?:，无括号时后端下发的 consumerStatusLabel/
       // consumerReviewDetail 会被吞成布尔条件，有标签但 billed 为 null 时显「最终扣款 —」
       detail: resolved
@@ -515,8 +543,51 @@ function readHashQuery(): Record<string, string> {
 
 function applyQuery(opts?: Record<string, string>) {
   if (!opts) return;
-  if (opts.ticketId) ticketId.value = String(opts.ticketId);
-  if (opts.sessionId) sessionId.value = String(opts.sessionId);
+  const nextTicket = String(opts.ticketId || '').trim();
+  const nextSession = String(opts.sessionId || '').trim();
+  if (!nextTicket && !nextSession) return;
+  // 切单判定：入参指向另一张单（与当前 ticket/session 都对不上）时，
+  // 旧单快照/评价/附图/订单上下文必须清掉，否则新单号配旧单内容、评价串单。
+  // 入参只带一侧且与当前同单（applyFoundTicket 已补齐另一侧）时不清。
+  const sameTicket = !!nextTicket && nextTicket === ticketId.value;
+  const sameSession = !!nextSession && nextSession === sessionId.value;
+  // 双参冲突（ticket 指向新单、session 还是旧单，或反之）：以 ticketId 为准整单切换，
+  // 旧 session 不得保留，否则详情查询/客服上下文会串到另一张单。
+  const conflict = !!nextTicket && !!ticketId.value && nextTicket !== ticketId.value && sameSession;
+  const switched =
+    conflict ||
+    ((!!ticketId.value || !!sessionId.value) &&
+      !sameTicket &&
+      !sameSession &&
+      ((!!nextTicket && nextTicket !== ticketId.value) ||
+        (!!nextSession && nextSession !== sessionId.value)));
+  if (switched) {
+    ticket.value = null;
+    localRating.value = null;
+    evidenceLocalSrc.value = {};
+    evidenceFailed.value = {};
+    refreshError.value = '';
+    orderDiscount.value = {};
+    refundChannelText.value = '';
+    orderContextOrderId = '';
+    orderContextLoaded = false;
+    orderContextInFlight = false;
+    orderContextSeq += 1;
+    orderContextPayChannel = undefined;
+    unresolvable.value = false;
+    error.value = '';
+    // 只带一侧入参时另一侧是旧单的，必须清；两侧都带则下面整组覆盖
+    if (!nextTicket) ticketId.value = '';
+    if (!nextSession || conflict) sessionId.value = '';
+  }
+  if (nextTicket) ticketId.value = nextTicket;
+  // ticket 与当前单一致但 session 冲突时以 ticket 为准，忽略冲突的 session
+  if (
+    nextSession &&
+    !conflict &&
+    !(sameTicket && sessionId.value && nextSession !== sessionId.value)
+  )
+    sessionId.value = nextSession;
 }
 
 function disputeRedirectPath() {
@@ -553,6 +624,7 @@ async function loadServicePhone() {
 
 function applyFoundTicket(found: DisputeTicketDto) {
   unresolvable.value = false;
+  refreshError.value = '';
   ticket.value = found;
   sessionId.value = found.sessionId || sessionId.value;
   ticketId.value = found.ticketId || ticketId.value;
@@ -568,12 +640,6 @@ function applyFoundTicket(found: DisputeTicketDto) {
  * OPEN 时拉过、结案后同 orderId 直接 return，退款渠道行永远不出现。
  * 现缓存 payChannel，每次 applyFoundTicket 都按当前工单状态重判展示，不重复请求。
  */
-let orderContextOrderId = '';
-let orderContextLoaded = false;
-let orderContextInFlight = false;
-let orderContextSeq = 0;
-let orderContextPayChannel: string | undefined;
-
 function refreshRefundChannelText(found: DisputeTicketDto) {
   if (!shouldShowConsumerRefundChannel(found)) {
     refundChannelText.value = '';
@@ -637,8 +703,8 @@ async function loadOrderContext(found: DisputeTicketDto) {
 
 function findTicketInList(list: DisputeTicketDto[]): DisputeTicketDto | null {
   if (ticketId.value) {
-    const byId = list.find((d) => d.ticketId === ticketId.value);
-    if (byId) return byId;
+    // 深链指定了 ticket 时只认该单：按 session 回退可能命中另一张工单（串单）
+    return list.find((d) => d.ticketId === ticketId.value) || null;
   }
   if (sessionId.value) {
     return list.find((d) => d.sessionId === sessionId.value) || null;
@@ -689,6 +755,11 @@ async function reload() {
       if (seq !== reloadSeq) return;
       const found = findTicketInList(list);
       if (!found) {
+        if (ticket.value) {
+          // 已有快照时列表回退未命中（分页/抖动）不得清掉正在看的工单
+          refreshError.value = e instanceof Error ? e.message : '刷新失败';
+          return;
+        }
         ticket.value = null;
         // detail 404 + 列表里也没有 ⇒ 这张单取不到，继续轮询只会重复打同样的两个请求
         unresolvable.value = true;
@@ -698,7 +769,8 @@ async function reload() {
       applyFoundTicket(found);
     } catch (error_) {
       if (seq !== reloadSeq) return;
-      error.value = error_ instanceof Error ? error_.message : '加载失败';
+      if (ticket.value) refreshError.value = error_ instanceof Error ? error_.message : '刷新失败';
+      else error.value = error_ instanceof Error ? error_.message : '加载失败';
     }
   } finally {
     if (seq === reloadSeq) loading.value = false;
@@ -718,23 +790,36 @@ function evidenceSrc(img: FileAttachmentDto) {
 const visibleEvidence = computed(() =>
   (ticket.value?.evidence || []).filter((img) => !!evidenceSrc(img))
 );
+const evidenceFailedCount = computed(
+  () =>
+    (ticket.value?.evidence || []).filter((img) => evidenceFailed.value[evidenceKey(img)]).length
+);
 
 async function hydrateEvidencePreviews() {
+  const owner = ticket.value?.ticketId || ticket.value?.sessionId || '';
   const list = ticket.value?.evidence || [];
   if (!list.length) {
     evidenceLocalSrc.value = {};
+    evidenceFailed.value = {};
     return;
   }
   const next: Record<string, string> = { ...evidenceLocalSrc.value };
+  const failed: Record<string, boolean> = { ...evidenceFailed.value };
   await Promise.all(
     list.map(async (img) => {
       const key = evidenceKey(img);
       if (!key || next[key]) return;
       const local = await fetchEvidenceLocalPath(img.url);
-      if (local) next[key] = local;
+      if (local) {
+        next[key] = local;
+        delete failed[key];
+      } else failed[key] = true;
     })
   );
+  // 切单后旧单附图结果不得覆盖新单
+  if ((ticket.value?.ticketId || ticket.value?.sessionId || '') !== owner) return;
   evidenceLocalSrc.value = next;
+  evidenceFailed.value = failed;
 }
 
 function fmtLine(line: OrderLineDto) {
@@ -785,12 +870,16 @@ async function submitRating(payload: { rating: number; comment: string }) {
       rating: payload.rating,
       comment: payload.comment || undefined
     });
+    if ((ticket.value?.ticketId || ticketId.value) !== id) return;
     localRating.value = payload;
     showSuccess('评价已提交');
     void reload();
   } catch (e) {
+    if ((ticket.value?.ticketId || ticketId.value) !== id) return;
     // 结果未知先对账：服务端已收则按已评价收口，不诱导重复提交
     await reload();
+    // 对账期间切到另一张单时，existingRating 是新单的，不得拿来报本单已评价
+    if ((ticket.value?.ticketId || ticketId.value) !== id) return;
     if (existingRating.value) showSuccess('评价已提交');
     else showLongError(e, '评价提交失败，请稍后重试');
   } finally {
@@ -818,6 +907,26 @@ function previewEvidence(img: FileAttachmentDto) {
 }
 .meta {
   color: var(--text-subtle);
+}
+.refresh-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--gap-sm);
+  margin: var(--gap-md) var(--page-gutter) 0;
+  padding: 12rpx var(--gap-sm);
+  border-radius: var(--radius-tag);
+  background: var(--warning-soft);
+  color: var(--color-warning);
+  font-size: 24rpx;
+}
+.refresh-retry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-weight: 600;
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .status-header {
   display: flex;

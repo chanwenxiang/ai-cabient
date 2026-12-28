@@ -63,7 +63,8 @@ function goList() {
 }
 
 onLoad((query) => {
-  const announceId = Number(query?.id || 0);
+  const rawId = Number(query?.id || 0);
+  const announceId = Number.isInteger(rawId) && rawId > 0 ? rawId : 0;
   if (!isMerchantLoggedIn()) {
     uni.reLaunch({ url: '/pages/login/login' });
     return;

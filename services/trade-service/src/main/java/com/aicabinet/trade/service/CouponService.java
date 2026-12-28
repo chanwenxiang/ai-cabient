@@ -165,6 +165,9 @@ public class CouponService {
                 request.discountPercent());
         def.setValidityDays(request.validityDays());
         def.setMaxIssueCount(Math.max(0, request.maxIssueCount()));
+        if (request.description() != null && request.description().length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "优惠券说明不能超过 500 字");
+        }
         def.setDescription(request.description());
         applyActivityId(def, request.activityId());
         applyScope(def, request.scopeType(), request.scopeMerchantId(), request.scopeDeviceIds(),
@@ -204,6 +207,9 @@ public class CouponService {
                 request.discountPercent());
         def.setValidityDays(request.validityDays());
         def.setMaxIssueCount(Math.max(0, request.maxIssueCount()));
+        if (request.description() != null && request.description().length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "优惠券说明不能超过 500 字");
+        }
         def.setDescription(request.description());
         applyActivityId(def, request.activityId());
         applyScope(def, request.scopeType(), request.scopeMerchantId(), request.scopeDeviceIds(),
@@ -232,8 +238,14 @@ public class CouponService {
      * 需要全量时请显式写用途（导出/对账）并自带游标或上限，不要复活这两个名字。
      */
     public PageResult<CouponDefinitionDto> listDefinitionsPage(String q, String status, int page, int size) {
+        if (status != null && !status.isBlank()
+                && !"ACTIVE".equalsIgnoreCase(status.trim())
+                && !"INACTIVE".equalsIgnoreCase(status.trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "状态仅支持 ACTIVE 或 INACTIVE");
+        }
         int p = Math.max(page, 0);
-        int s = Math.min(Math.max(size, 1), 100);
+        // 上限与 admin 目录查询（size=500）对齐：原 100 会把发券下拉静默截断到前 100 张
+        int s = Math.min(Math.max(size, 1), 500);
         var result = definitionRepository.searchPage(q, status, p, s);
         List<CouponDefinitionDto> items = result.getRecords().stream().map(this::toDefDto).toList();
         return new PageResult<>(items, p, s, result.getTotal());
@@ -245,7 +257,8 @@ public class CouponService {
         if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(normalized) && !"INACTIVE".equals(normalized)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "状态仅支持 ACTIVE 或 INACTIVE");
         }
-        CouponDefinition def = definitionRepository.findById(couponDefId)
+        // 与 issue/update 同锁定义行：原 findById+整行 save 会覆盖并发发券回填的 issuedCount
+        CouponDefinition def = definitionRepository.findByIdForUpdate(couponDefId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
         if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(normalized)) {
             // 重新启用复检：停用期间柜机归属可能已变（自营转加盟），平台承担不得带病上线
@@ -283,6 +296,9 @@ public class CouponService {
      */
     @Transactional
     public CouponDto issueToUser(Long operatorId, Long userId, Long couponDefId, String sourceRef) {
+        if (userId == null || userId <= 0 || couponDefId == null || couponDefId <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "userId 与 couponDefId 必填且须为正数");
+        }
         String lockKey = "coupon:issue:" + couponDefId;
         if (!distributedLockService.tryLock(lockKey, 30, 3)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "发券繁忙，请稍后重试");
@@ -385,6 +401,17 @@ public class CouponService {
 
     @Transactional
     public List<CouponDto> batchIssue(Long operatorId, Long couponDefId, List<Long> userIds) {
+        if (couponDefId == null || couponDefId <= 0 || userIds == null || userIds.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "couponDefId 与 userIds 必填");
+        }
+        if (userIds.size() > 1000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单次批量发券最多 1000 人，请分批");
+        }
+        if (userIds.stream().anyMatch(id -> id == null || id <= 0)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "userIds 必须为正整数");
+        }
+        // 服务端去重（前端已去重只是体验层）：重复 ID 原会一人发多张并重复占预算/配额
+        userIds = userIds.stream().distinct().toList();
         // V625 批量发券按总额计额度（防拆单）：总额一次 reserve，内层单发跳过守卫。
         CsMoneyGuardService.Permit moneyPermit = CsMoneyGuardService.Permit.none();
         long totalCents = 0L;
@@ -457,18 +484,26 @@ public class CouponService {
     public static final int LIST_MAX = 200;
 
     public List<CouponDto> listUserCoupons(Long userId, String statusFilter) {
+        if (userId == null || userId <= 0) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "请先登录");
+        }
         boolean hasFilter = statusFilter != null && !statusFilter.isBlank();
+        if (hasFilter) {
+            // 归一大小写并闭集校验：原样透传小写/未知状态只会查出空列表，掩盖调用方错误
+            statusFilter = statusFilter.trim().toUpperCase(Locale.ROOT);
+            if (!Set.of("UNUSED", "USED", "EXPIRED", "REVOKED", "FROZEN").contains(statusFilter)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未知的优惠券状态: " + statusFilter);
+            }
+        }
         Instant now = Instant.now();
         List<UserCoupon> coupons;
         if (!hasFilter) {
             coupons = userCouponRepository.findByUserIdOrderByCreatedAtDesc(userId, LIST_MAX);
         } else if (CabinetConstants.COUPON_STATUS_EXPIRED.equalsIgnoreCase(statusFilter)) {
-            // MA-026 补齐（2026-12-10 §21/§24）：库里 status 只在日批或真正用券时翻成 EXPIRED，
-            // 批没跑时已过期的券仍停在 UNUSED ⇒ 只按库内 EXPIRED 取会漏掉它们。
-            // 取「库内 EXPIRED ∪ 库内 UNUSED」，再由下面的 effectiveStatus 过滤收敛。
-            coupons = userCouponRepository.findByUserIdAndStatusInOrderByExpireAtDesc(userId,
-                    List.of(CabinetConstants.COUPON_STATUS_UNUSED, CabinetConstants.COUPON_STATUS_EXPIRED),
-                    LIST_MAX);
+            // 有效状态谓词下推 SQL：原先先取 200 再内存过滤，可用券会挤掉已过期券（反之亦然）
+            coupons = userCouponRepository.findExpiredEffective(userId, now, LIST_MAX);
+        } else if (CabinetConstants.COUPON_STATUS_UNUSED.equalsIgnoreCase(statusFilter)) {
+            coupons = userCouponRepository.findUnusedNotExpired(userId, now, LIST_MAX);
         } else {
             coupons = userCouponRepository.findByUserIdAndStatusOrderByCreatedAtDesc(userId, statusFilter, LIST_MAX);
         }
@@ -476,9 +511,10 @@ public class CouponService {
                 coupons.stream().map(UserCoupon::getCouponDefId).toList());
         // MA-026：按「有效状态」再筛一次——库里 UNUSED 但已过 expire_at 的券（日批没跑时会出现）
         // 不该出现在「未使用」页签里，也不该被前端当成可用券提供「设为优先使用」。
+        final String effectiveStatus = statusFilter;
         return coupons.stream()
                 .map(uc -> toDto(uc, defs.get(uc.getCouponDefId()), now))
-                .filter(dto -> !hasFilter || statusFilter.equalsIgnoreCase(dto.status()))
+                .filter(dto -> !hasFilter || effectiveStatus.equalsIgnoreCase(dto.status()))
                 .toList();
     }
 
@@ -504,7 +540,8 @@ public class CouponService {
     public CouponDto doRevokeIssuedCouponTx(Long operatorId, Long couponId, String reason) {
         UserCoupon uc = userCouponRepository.findByIdForUpdate(couponId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "优惠券不存在"));
-        CouponDefinition def = definitionRepository.findById(uc.getCouponDefId()).orElse(null);
+        // 锁定义行再回填 issuedCount，避免整行 save 覆盖并发发券/编辑
+        CouponDefinition def = definitionRepository.findByIdForUpdate(uc.getCouponDefId()).orElse(null);
         if ("REVOKED".equals(uc.getStatus())) {
             return toDto(uc, def);
         }
@@ -518,6 +555,10 @@ public class CouponService {
         }
         uc.setStatus("REVOKED");
         userCouponRepository.save(uc);
+        if (uc.getSourceRef() != null) {
+            uc.setSourceRef(null);
+            userCouponRepository.clearSourceRef(uc.getCouponId());
+        }
         // 第10轮批次3拍板：撤销同过期口径释放活动预算（发券时按面额预留，撤销后
         // 券永不核销，预算不释放会永久占用活动额度）；maxIssueCount 配额同步回收
         // （countByCouponDefId 排除 REVOKED），issuedCount 回填与配额口径一致。
@@ -556,6 +597,20 @@ public class CouponService {
     }
 
     private CouponDto doUseCoupon(Long userId, Long couponId, String orderId, String deviceId) {
+        // 幂等重放：同一券已核销到同一订单（响应丢失后重试）直接回已有结果，
+        // 不再报「已使用」让用户以为失败；核销到别的订单仍冲突。
+        if (couponId != null && orderId != null && !orderId.isBlank()) {
+            UserCoupon existing = userCouponRepository.findByIdForUpdate(couponId).orElse(null);
+            if (existing != null && "USED".equals(existing.getStatus())
+                    && orderId.trim().equals(existing.getOrderId())) {
+                if (!existing.getUserId().equals(userId)) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权使用该优惠券");
+                }
+                CouponDefinition existingDef = definitionRepository.findById(existing.getCouponDefId())
+                        .orElse(null);
+                return toDto(existing, existingDef);
+            }
+        }
         // CONCURRENCY: 外层 useCoupon 经 runWithCouponUseLock 持显式锁；券与订单均在 require* 内 findByIdForUpdate 串行核销。
         UserCoupon uc = requireValidUserCoupon(userId, couponId);
         CabinetOrder order = requireOrderEligibleForCoupon(userId, orderId, couponId);
@@ -597,13 +652,13 @@ public class CouponService {
     private UserCoupon requireValidUserCoupon(Long userId, Long couponId) {
         UserCoupon uc = userCouponRepository.findByIdForUpdate(couponId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "优惠券不存在"));
-        if (!uc.getUserId().equals(userId)) {
+        if (userId == null || !userId.equals(uc.getUserId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权使用该优惠券");
         }
         if (!CabinetConstants.COUPON_STATUS_UNUSED.equals(uc.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "优惠券已使用或已过期");
         }
-        if (uc.getExpireAt().isBefore(Instant.now())) {
+        if (uc.getExpireAt() != null && uc.getExpireAt().isBefore(Instant.now())) {
             // R6-H2：事务随 CONFLICT 回滚，save(EXPIRED) 是死写——真实翻转由日批
             // expireOverdueCoupons 承担，读面按 expire_at 判（MA-026），删掉误导代码。
             throw new ResponseStatusException(HttpStatus.CONFLICT, "优惠券已过期");
@@ -770,7 +825,8 @@ public class CouponService {
             return 0;
         }
         UserCoupon uc = userCouponRepository.findById(couponId).orElse(null);
-        if (uc == null) {
+        if (uc == null || !"USED".equalsIgnoreCase(uc.getStatus())) {
+            // 已撤销/过期/未核销券不得在争议改单重算里继续产生抵扣
             return 0;
         }
         CouponDefinition def = definitionRepository.findById(uc.getCouponDefId()).orElse(null);
@@ -1428,8 +1484,11 @@ public class CouponService {
         if (couponType == null || couponType.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择优惠券类型");
         }
-        if (validityDays < 1) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "有效天数须至少为 1");
+        if (validityDays < 1 || validityDays > 3650) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "有效天数须在 1～3650 之间");
+        }
+        if (couponName.trim().length() > 128) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "优惠券名称不能超过 128 字");
         }
         if (maxIssueCount < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "总量限制不能为负数");
@@ -1517,7 +1576,19 @@ public class CouponService {
                             java.util.List<String> scopeDeviceIds,
                             java.util.List<Long> scopeManagerIds,
                             String costBearer) {
-        String type = com.aicabinet.common.constants.CouponScopeType.normalize(scopeType);
+        String type;
+        try {
+            type = com.aicabinet.common.constants.CouponScopeType.normalize(scopeType);
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+        if ((scopeDeviceIds != null && scopeDeviceIds.size() > 1000)
+                || (scopeManagerIds != null && scopeManagerIds.size() > 1000)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "适用范围最多选择 1000 项");
+        }
+        if (scopeMerchantId != null && scopeMerchantId.trim().length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "商户编号长度超限");
+        }
         String[] ids = scopeDeviceIds == null || scopeDeviceIds.isEmpty()
                 ? new String[0]
                 : scopeDeviceIds.toArray(new String[0]);
@@ -1553,12 +1624,29 @@ public class CouponService {
                 d.getDenominationCents(), d.getMinSpendCents(), d.getDiscountPercent(),
                 d.getValidityDays(), d.getMaxIssueCount(), d.getIssuedCount(),
                 d.getStatus(), d.getDescription(), d.getActivityId(),
-                com.aicabinet.common.constants.CouponScopeType.normalize(d.getScopeType()),
+                normalizeScopeQuietly(d.getScopeType()),
                 d.getScopeMerchantId(),
                 d.getScopeDeviceIds() == null ? java.util.List.of() : java.util.Arrays.asList(d.getScopeDeviceIds()),
                 d.getScopeManagerIds() == null ? java.util.List.of()
                         : java.util.Arrays.stream(d.getScopeManagerIds()).map(String::valueOf).toList(),
-                com.aicabinet.common.constants.PromotionCostBearer.normalize(d.getCostBearer()));
+                normalizeBearerQuietly(d.getCostBearer()));
+    }
+
+    /** 存量脏值读面不 500：原样回显未知码，前端标「未知」，写入侧仍严格校验。 */
+    private static String normalizeScopeQuietly(String raw) {
+        try {
+            return com.aicabinet.common.constants.CouponScopeType.normalize(raw);
+        } catch (IllegalArgumentException e) {
+            return raw == null ? "ALL" : raw.trim().toUpperCase(Locale.ROOT);
+        }
+    }
+
+    private static String normalizeBearerQuietly(String raw) {
+        try {
+            return com.aicabinet.common.constants.PromotionCostBearer.normalize(raw);
+        } catch (IllegalArgumentException e) {
+            return raw == null ? "MERCHANT" : raw.trim().toUpperCase(Locale.ROOT);
+        }
     }
 
     private Map<Long, CouponDefinition> loadDefinitionsByIds(Collection<Long> defIds) {

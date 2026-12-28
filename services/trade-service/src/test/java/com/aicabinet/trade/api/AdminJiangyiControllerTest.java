@@ -121,14 +121,14 @@ class AdminJiangyiControllerTest {
 
     @Test
     void bindDelegatesToDeviceScopedService() {
-        when(onboardingService.bindForDevice(eq(DEVICE_ID), eq("https://api.example.com"), any()))
+        when(onboardingService.bindForDevice(any(), eq(DEVICE_ID), eq("https://api.example.com"), any()))
                 .thenReturn(boundDevice());
 
         var body = new AdminJiangyiController.BindRequest(" https://api.example.com ", "");
         controller().bind(req(), DEVICE_ID, body);
 
         ArgumentCaptor<String> socketUrl = ArgumentCaptor.forClass(String.class);
-        verify(onboardingService).bindForDevice(eq(DEVICE_ID), eq("https://api.example.com"), socketUrl.capture());
+        verify(onboardingService).bindForDevice(any(), eq(DEVICE_ID), eq("https://api.example.com"), socketUrl.capture());
         assertNull(socketUrl.getValue());
     }
 

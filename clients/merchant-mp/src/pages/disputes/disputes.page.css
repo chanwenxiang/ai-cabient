@@ -411,6 +411,29 @@
   font-size: var(--font-size-caption);
   color: var(--text-muted);
 }
+.reply-hint {
+  display: block;
+  margin-top: var(--gap-xs);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+.reply-textarea {
+  width: 100%;
+  min-height: 180rpx;
+  margin-top: var(--gap-sm);
+  padding: 20rpx;
+  box-sizing: border-box;
+  border-radius: var(--radius-control);
+  background: var(--page-bg);
+  font-size: var(--font-size-md);
+}
+.reply-counter {
+  display: block;
+  margin-top: var(--gap-xs);
+  text-align: right;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
 .reply-templates {
   display: flex;
   flex-wrap: wrap;

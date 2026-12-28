@@ -476,15 +476,19 @@ export function invokeAlipayTradePay(tradeNo: string): Promise<AlipayTradePayOut
           resolve('paid');
           return;
         }
-        if (code === '6001') {
+        // 6001=用户中途取消；99=用户点「忘记密码」退出收银台（iOS）：均未完成付款
+        if (code === '6001' || code === '99') {
           resolve('cancelled');
           return;
         }
-        // 8000=处理中、6002=网络异常：结果未知 ⇒ 必须保留 pending 走轮询兜底
-        if (code === '8000' || code === '6002') {
+        // 8000=处理中、6002=网络异常、6004=处理结果未知（有可能已成功）：
+        // 结果未知 ⇒ 必须保留 pending 走轮询兜底，不得当失败清掉（2026-12-28 补 6004）
+        if (code === '8000' || code === '6002' || code === '6004') {
           resolve('pending');
           return;
         }
+        // 其余（4000=订单处理失败、4=无权限调用、未知码）：归 failed，调用方先查一次单
+        // 再决定去留——明确失败码也不直接清 pending，避免与服务端异步到账竞态误判未支付
         resolve('failed');
       },
       // API 调用本身失败（客户端异常/网络）：按未完成处理，不保留 pending

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { centsToYuanCsv, yuanText as yuan } from '@/utils/display';
 import { sumKnown } from '@/utils/report-metrics';
-import { computed, reactive, ref } from 'vue';
+import { computed, onActivated, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { CircleCheck, CircleClose } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
@@ -18,8 +19,46 @@ import { runFundReviewBatch } from '@/utils/money-ui-contracts';
 
 const auth = useAuthStore();
 const { goPath } = useNavAccess();
-const statusTab = ref(localStorage.getItem('ops_balance_refund_status_tab') || 'PENDING_REVIEW');
-const keyword = ref('');
+const route = useRoute();
+// 审批待办深链 ?keyword=<requestId>&status=ALL：此前不读 query，且状态 tab 记在
+// localStorage，目标单可能被旧状态 tab 挡住、关键词也不回填。
+const REFUND_STATUSES = [
+  'PENDING_REVIEW',
+  'REFUNDED',
+  'REJECTED',
+  'FAILED',
+  'PARTIAL',
+  'PROCESSING',
+  'WITHDRAWN',
+  'ALL'
+] as const;
+function statusFromRoute(): string {
+  const q = typeof route.query.status === 'string' ? route.query.status.toUpperCase() : '';
+  return (REFUND_STATUSES as readonly string[]).includes(q) ? q : '';
+}
+// localStorage 旧值/脏值须校验：非法状态直传后端只会查出空列表，运营误判无申请。
+const storedStatusTab = localStorage.getItem('ops_balance_refund_status_tab') || '';
+const statusTab = ref(
+  statusFromRoute() ||
+    ((REFUND_STATUSES as readonly string[]).includes(storedStatusTab)
+      ? storedStatusTab
+      : 'PENDING_REVIEW')
+);
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
+function applyRouteQuery() {
+  let changed = false;
+  const nextKeyword = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+  if (nextKeyword !== keyword.value) {
+    keyword.value = nextKeyword;
+    changed = true;
+  }
+  const nextStatus = statusFromRoute();
+  if (nextStatus && nextStatus !== statusTab.value) {
+    statusTab.value = nextStatus;
+    changed = true;
+  }
+  return changed;
+}
 /**
  * R2-A18③：输入框里的是**草稿**，只有点「查询」真正取过一次数才算生效。
  * 提示条的「本页命中」必须按生效口径算——原实现直接读 displayItems，
@@ -179,6 +218,16 @@ function reset() {
   void crud.search();
 }
 
+watch(
+  () => [route.query.keyword, route.query.status] as const,
+  () => {
+    if (applyRouteQuery()) void crud.search();
+  }
+);
+onActivated(() => {
+  if (applyRouteQuery()) void crud.search();
+});
+
 async function review(row: BalanceRefundRequestDto, approve: boolean) {
   // §12 #91：行级在途守卫（成败都复位）
   if (reviewBusyIds.has(row.requestId)) return;
@@ -227,11 +276,14 @@ async function review(row: BalanceRefundRequestDto, approve: boolean) {
 }
 
 async function batchReviewAll(approve: boolean) {
+  // 占位须在弹窗前：原先确认后才置 batchLoading，弹窗期间连点可开多个批量确认重复提交。
+  if (batchLoading.value) return;
   const targets = crud.pickSelected(crud.displayItems).filter((r) => r.status === 'PENDING_REVIEW');
   if (!targets.length) {
     ElMessage.warning('请先勾选待审核申请');
     return;
   }
+  batchLoading.value = approve ? 'approve' : 'reject';
   const action = approve ? '通过并原路退款' : '驳回';
   // P1-34（2026-12-04）：这条批量动作会**扣减用户余额**，确认框必须给出合计金额。
   // 只报条数时运营无法核对「这次一共退多少」，而错退的代价是真实资金。
@@ -250,7 +302,6 @@ async function batchReviewAll(approve: boolean) {
         inputValue: ''
       }
     );
-    batchLoading.value = approve ? 'approve' : 'reject';
     // 🔴 串行，不许改回 Promise.allSettled（2026-10-20 决策 C）：本域「通过」会按充值单
     // FIFO 原路退款并扣减用户余额，同一用户的兄弟请求互抢钱包锁 ⇒ 撞出的 409/412
     // 不是业务失败、无法归因。判据与理由见 runFundReviewBatch。
@@ -331,6 +382,7 @@ async function batchReviewAll(approve: boolean) {
       <!-- 部分成功/处理中此前没有入口：运营只能在「全部」里看到一行，且无法续退 -->
       <el-tab-pane :label="displayLabel('balance_refund_status', 'PARTIAL')" name="PARTIAL" />
       <el-tab-pane :label="displayLabel('balance_refund_status', 'PROCESSING')" name="PROCESSING" />
+      <el-tab-pane :label="displayLabel('balance_refund_status', 'WITHDRAWN')" name="WITHDRAWN" />
       <el-tab-pane label="全部" name="ALL" />
     </el-tabs>
 

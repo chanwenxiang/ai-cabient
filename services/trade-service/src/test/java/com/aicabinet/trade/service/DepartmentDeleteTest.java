@@ -126,4 +126,21 @@ class DepartmentDeleteTest {
         assertEquals(1, list.size());
         assertEquals("OPS", list.get(0).deptKey());
     }
+
+    @Test
+    void assignMembers_nullList_isBadRequestNotClearAll() {
+        dept("ACTIVE");
+        var ex = assertThrows(ResponseStatusException.class,
+                () -> service.assignMembers(10L, 7L, new com.aicabinet.common.dto.AssignDepartmentMembersRequest(null)));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(userDepartmentRepository, never()).deleteByDeptId(anyLong());
+    }
+
+    @Test
+    void assignMembers_invalidUserId_isBadRequestNotSkipped() {
+        dept("ACTIVE");
+        var ex = assertThrows(ResponseStatusException.class,
+                () -> service.assignMembers(10L, 7L, new com.aicabinet.common.dto.AssignDepartmentMembersRequest(List.of(5L))));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
 }

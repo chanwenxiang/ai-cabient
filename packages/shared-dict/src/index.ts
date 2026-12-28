@@ -1529,7 +1529,26 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   WAREHOUSE_MANAGER: '分仓负责人变更',
   JIANGYI_MULTI_SHELF_SUBMIT: '多柜同步上架提交',
   /** G2-11 ⑤：授权配置类越权拒绝（白名单两原因）落 admin_audit_log 的动作 */
-  ACCESS_DENIED: '越权访问（配置类拒绝）'
+  ACCESS_DENIED: '越权访问（配置类拒绝）',
+  SCHEDULED_TASK_CREATE: '新建定时任务',
+  SCHEDULED_TASK_UPDATE: '更新定时任务',
+  SCHEDULED_TASK_DELETE: '删除定时任务',
+  SCHEDULED_TASK_ENABLE: '启用定时任务',
+  SCHEDULED_TASK_DISABLE: '停用定时任务',
+  SCHEDULED_TASK_REMARK: '定时任务备注',
+  SCHEDULED_TASK_RUN: '手动执行定时任务',
+  ANNOUNCEMENT_CREATE: '新建公告',
+  ANNOUNCEMENT_UPDATE: '更新公告',
+  ANNOUNCEMENT_PUBLISH: '发布公告',
+  ANNOUNCEMENT_ARCHIVE: '归档公告',
+  ANNOUNCEMENT_DELETE: '删除公告',
+  ANNOUNCEMENT_RESTORE: '恢复公告',
+  ANNOUNCEMENT_IMPORT: '导入公告',
+  DEVOPS_SONAR_SCAN_TRIGGER: '触发代码质量扫描',
+  EXPORT: '导出数据',
+  DATA_UPDATE: '数据直改（更新）',
+  DATA_DELETE: '数据直改（删除）',
+  DATA_INSERT: '数据直改（新增）'
 };
 
 /** 审计对象类型 → 中文 */
@@ -1551,7 +1570,10 @@ export const AUDIT_TARGET_LABELS: Record<string, string> = {
   REPLENISHMENT_TASK: '补货任务',
   REPLEN_REQUEST: '补货申请',
   WAREHOUSE: '分仓',
-  JIANGYI_SKU: '将邑商品'
+  JIANGYI_SKU: '将邑商品',
+  SCHEDULED_TASK: '定时任务',
+  ANNOUNCEMENT: '公告',
+  DEVOPS: '运维中心'
 };
 
 const AUDIT_DETAIL_KEY_LABELS: Record<string, string> = {

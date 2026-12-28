@@ -158,4 +158,16 @@ class OrgServiceTest {
         assertEquals("LEGACY_TYPE", dto.nodeType());
         assertEquals("老组织改名", dto.name());
     }
+
+    @Test
+    void tree_preservesSortOrderForRootsAndChildren() {
+        when(nodeRepository.findAllOrderBySort()).thenReturn(List.of(
+                node(2L, null, "华南区"), node(1L, null, "总部"),
+                node(4L, 1L, "深圳"), node(3L, 1L, "广州")));
+        when(deviceOrgRepository.findAll()).thenReturn(List.of());
+        var roots = service.tree(OPERATOR_ID);
+        assertEquals(List.of(2L, 1L), roots.stream().map(OrgNodeDto::nodeId).toList());
+        assertEquals(List.of(4L, 3L),
+                roots.get(1).children().stream().map(OrgNodeDto::nodeId).toList());
+    }
 }

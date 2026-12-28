@@ -262,8 +262,13 @@ public class RepairTicketService {
         if (ticketIds == null || ticketIds.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择工单");
         }
+        // 重复 ID 此前重复指派/重复写事件且计数虚高；去重保序并限量（列表页最大 100）
+        List<Long> distinctIds = ticketIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (distinctIds.isEmpty() || distinctIds.size() > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "一次最多指派 100 张工单");
+        }
         int count = 0;
-        for (Long ticketId : ticketIds) {
+        for (Long ticketId : distinctIds) {
             count += runWithTicketLock(ticketId, () -> doAssignOne(operatorId, ticketId, name) ? 1 : 0);
         }
         return count;
@@ -315,6 +320,15 @@ public class RepairTicketService {
             if (STATUS_CANCELLED.equals(from)) {
                 return toDto(ticket);
             }
+        }
+        // 同状态重复流转幂等（超时重试/双击）：不重复写事件；DONE 重试带解锁时补做解锁，
+        // 否则首次完成未解锁后无任何入口再解锁。
+        if (target.equals(from)) {
+            if ("DONE".equals(target)) {
+                return toDto(ticket, unlockDevice ? unlockAfterRepair(operatorId, ticket)
+                        : UNLOCK_NOT_REQUESTED);
+            }
+            return toDto(ticket);
         }
         Set<String> allowed = TRANSITIONS.getOrDefault(from, Set.of());
         if (!allowed.contains(target)) {

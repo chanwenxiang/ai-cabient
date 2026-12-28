@@ -247,10 +247,12 @@ const INJECT = {
   },
   Q: {
     file: 'clients/consumer-mp/src/pages/index/index.vue',
-    from: 'async function onScan() {\n  requestOpenSubscribe();',
+    // onScanInner 把 requestOpenSubscribe 隔成两级调用（Q 只从 tap 绑定做一级展开），
+    // 直接在 tap 可达的 onScan 注入「await 后直调 requestOrderSubscribe」才稳定命中 Q2。
+    from: 'async function onScan() {',
     to:
       '// 负向验证探针（Q2）：扫码手势在 await 后过期才请求订阅\n' +
-      'async function onScan() {\n  await safeScanCode();\n  requestOpenSubscribe();',
+      'async function onScan() {\n  await Promise.resolve();\n  requestOrderSubscribe([]);',
     expect: 'index.vue'
   },
   R: {

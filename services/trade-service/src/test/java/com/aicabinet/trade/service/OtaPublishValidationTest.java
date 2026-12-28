@@ -135,4 +135,30 @@ class OtaPublishValidationTest {
 
         assertEquals("UNPUBLISHED", result.status());
     }
+
+    @Test
+    void checkUpdate_blocksDeviceBelowMinVersion() {
+        OtaRelease release = new OtaRelease();
+        release.setReleaseId(9L);
+        release.setAppVersion("9.9.9");
+        release.setChannel("stable");
+        release.setDownloadUrl(VALID_URL);
+        release.setChecksumSha256(VALID_CHECKSUM);
+        release.setMinVersion("2.0.0");
+        release.setStatus("PUBLISHED");
+        when(releaseRepository.findFirstByChannelAndStatusOrderByPublishedAtDesc("stable", "PUBLISHED"))
+                .thenReturn(Optional.of(release));
+
+        assertFalse(service.checkUpdate("CAB-001", "1.9.9", " Stable ").updateAvailable(),
+                "低于 minVersion 的柜机不得收到该版本");
+    }
+
+    @Test
+    void publish_rejectsBlankAllowlistEntry() {
+        OtaReleaseDto body = new OtaReleaseDto(null, "9.9.9", "stable", VALID_URL,
+                null, VALID_CHECKSUM, null, false, null, null, null, 100,
+                List.of("CAB-001", "  "), 3600);
+        assertBadRequest(body);
+        verify(releaseRepository, never()).save(any());
+    }
 }

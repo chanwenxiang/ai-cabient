@@ -1,6 +1,8 @@
 import { ref, onMounted } from 'vue';
 import {
+  declinePrivacyConsent,
   isAlipayMpRuntime,
+  isH5PrivacyRuntime,
   isWeixinMpRuntime,
   shouldShowMpPrivacyConsent,
   shouldShowPrivacyConsent
@@ -34,12 +36,16 @@ export function usePrivacyConsentModal() {
   function onPrivacyAccepted() {
     showPrivacy.value = false;
     // 同意前所有请求被 request 层拦下（合规收口，仅 H5），同意后整页重载让入口页的数据拉取自然发生。
-    if (typeof window !== 'undefined') {
+    // 判据用 isH5PrivacyRuntime 而非 typeof window：小程序运行时也可能有 window 全局，
+    // 误判会让 mp 端同意后整页重载、丢页面状态（2026-12-28 审查修正）。
+    if (isH5PrivacyRuntime()) {
       window.location.reload();
     }
   }
 
   function onPrivacyDeclined() {
+    // 放行挂起的支付宝隐私事件（disagree），避免被拦截接口挂死
+    declinePrivacyConsent();
     showPrivacy.value = false;
   }
 

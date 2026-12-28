@@ -43,9 +43,22 @@ public record SalesReportSummaryDto(
                 revenue,
                 refunded,
                 refundOrders,
-                Math.max(0L, revenue - refunded),
+                // 不钳 0：与行净额/CSV/前端推导同口径，退款>营收时合计净额为负且毛利=净额−成本可勾稽
+                revenue - refunded,
                 cogs,
                 margin
         );
+    }
+
+    /**
+     * 用去重后的订单数/退款单数覆盖行求和值。
+     *
+     * <p>商品/毛利/品类维一行一个 SKU/品类，多商品订单在多行各计一次，行求和会把
+     * 一张多件单算成多张单，KPI「订单数」与订单列表对不上。调用方须传同筛选条件下的
+     * COUNT(DISTINCT order_id)（见 CabinetOrderLineMapper.selectSalesReportOrderCounts）。</p>
+     */
+    public SalesReportSummaryDto withOrderCounts(long distinctOrderCount, long distinctRefundOrderCount) {
+        return new SalesReportSummaryDto(rowCount, distinctOrderCount, qty, revenueCents,
+                refundedCents, distinctRefundOrderCount, netRevenueCents, cogsCents, marginCents);
     }
 }

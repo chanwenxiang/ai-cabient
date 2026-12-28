@@ -22,7 +22,7 @@ describe('S1-S5 立即修', () => {
     expect(coupons).toContain('.coupon-expire');
   });
   it('积分/兑换/会员失败显示 — 不显示假 0，且去双报', () => {
-    expect(points).toContain("summary?.availablePoints ?? '—'");
+    expect(points).toContain('fmtPoints(summary?.availablePoints)');
     expect(redeem).toContain("summary?.availablePoints ?? '—'");
     expect(member).toContain("profile?.availablePoints ?? '—'");
     expect(points).toContain('if (summary.value) showError');

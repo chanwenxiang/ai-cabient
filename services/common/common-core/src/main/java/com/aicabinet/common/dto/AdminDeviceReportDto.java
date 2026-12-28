@@ -60,8 +60,8 @@ public record AdminDeviceReportDto(
                 null,
                 null,
                 null,
-                orderToday > 0 ? revenueTodayCents / orderToday : 0,
-                orderTotal > 0 ? revenueTotalCents / orderTotal : 0,
+                orderToday > 0 ? Math.round(revenueTodayCents / (double) orderToday) : 0,
+                orderTotal > 0 ? Math.round(revenueTotalCents / (double) orderTotal) : 0,
                 null
         );
     }

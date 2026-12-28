@@ -80,7 +80,11 @@
       </view>
       <!-- #endif -->
 
-      <view v-if="pendingCount > 0" class="todo-banner" @click="goPendingOrders">
+      <view
+        v-if="pendingCount != null && pendingCount > 0"
+        class="todo-banner"
+        @click="goPendingOrders"
+      >
         <view class="todo-copy">
           <text class="todo-title">待办 · 待支付账单</text>
           <text class="todo-sub">有 {{ pendingCount }} 笔订单待补缴，公告请看「通知公告」</text>
@@ -88,6 +92,10 @@
         <text class="todo-go app-link-chevron">去处理</text>
       </view>
 
+      <view v-if="loadError && list.length" class="refresh-banner">
+        <text>消息刷新失败，当前显示的是上次数据</text>
+        <text role="button" class="refresh-retry" @click="load">重试</text>
+      </view>
       <list-skeleton v-if="loading && !list.length" :rows="4" label="消息" />
       <error-state
         v-else-if="loadError && !list.length"
@@ -143,12 +151,20 @@
             收敛到「全部」档等于让用户在「未读」档看不到待支付账单。
         ⇒ 判定依据不是「都常显」，而是「这张卡是否属于当前档位的语义」。
       -->
-      <view v-if="filter === 'all' && prefs.length" class="card prefs-card">
+      <view v-if="filter === 'all' && (prefs.length || prefsLoadFailed)" class="card prefs-card">
         <text class="card-title">通知偏好</text>
         <text class="card-hint">关闭后对应类别的消息不再推送与提醒</text>
+        <text v-if="prefsLoadFailed" role="button" class="card-hint card-hint--retry" @click="load">
+          通知偏好加载失败，当前开关状态可能不是最新，点击重试
+        </text>
         <view v-for="p in prefs" :key="p.category" class="pref-row">
           <text class="pref-label">{{ p.label }}</text>
-          <switch :checked="p.enabled" color="var(--brand)" @change="onPrefChange(p, $event)" />
+          <switch
+            :checked="p.enabled"
+            :disabled="prefBusy.includes(p.category || '')"
+            color="var(--brand)"
+            @change="onPrefChange(p, $event)"
+          />
         </view>
       </view>
     </view>
@@ -204,7 +220,9 @@ const officialConfigured = ref(false);
 const officialBound = ref(false);
 const officialBusy = ref(false);
 const officialExpanded = ref(false);
-const pendingCount = ref(0);
+/** 待支付数未知为 null（接口失败），不按 0 笔冒充无待办。 */
+const pendingCount = ref<number | null>(null);
+const prefsLoadFailed = ref(false);
 const loadError = ref('');
 /** H5 无 requestSubscribeMessage，勿展示「去开启」入口（同 M-P2-14）。编译期平台判定，替代已弃用的 getSystemInfoSync().uniPlatform 运行时探测。 */
 let isMpWeixin = false;
@@ -313,8 +331,11 @@ onLoad((opts) => {
 
 onShow(async () => {
   if (!(await ensureConsumerAuth())) {
+    // 登录回跳带当前筛选，深链 ?filter=unread 不在登录后丢成上次记忆档位
     uni.navigateTo({
-      url: '/pages/login/login?redirect=' + encodeURIComponent('/pages/messages/messages')
+      url:
+        '/pages/login/login?redirect=' +
+        encodeURIComponent(`/pages/messages/messages?filter=${encodeURIComponent(filter.value)}`)
     });
     return;
   }
@@ -347,22 +368,26 @@ async function load() {
     const [rows, prefList, cfg, pending, official] = await Promise.all([
       consumerApi.notifications(100),
       // 通知偏好同理是页尾辅助区，失败只藏偏好卡（见模板 prefs.length 守卫）
-      softFallback(consumerApi.notifyPrefs(), [], '通知偏好'),
+      softFallback(consumerApi.notifyPrefs(), null, '通知偏好'),
       // 2026-12-10 §22 P3：公开配置改走 loadConsumerFlags() 进程内缓存（命中即零请求；
       // 失败回空表 ⇒ 订阅横幅/服务号卡片按 fail-closed 不渲染，不会把整页拉成加载失败）
       loadConsumerFlags(),
-      softFallback(consumerApi.pendingOrderCount(), { count: 0 }, '待支付数'),
+      softFallback(consumerApi.pendingOrderCount(), null, '待支付数'),
       officialPromise
     ]);
     if (seq !== loadSeq) return;
     list.value = dedupeNotifications(rows);
-    prefs.value = prefList;
+    prefsLoadFailed.value = prefList === null;
+    if (prefList !== null) prefs.value = prefList;
     subscribeEnabled.value = cfg?.wechatSubscribeEnabled === 'true';
     subscribeTemplateId.value = String(cfg?.wechatSubscribeTemplateId || '');
     subscribeAcked.value = readSubscribeAck(subscribeTemplateId.value);
     officialConfigured.value = !!official?.configured;
     officialBound.value = !!official?.bound;
-    pendingCount.value = Math.max(0, Number(pending?.count || 0));
+    pendingCount.value =
+      pending != null && Number.isFinite(Number(pending.count)) && Number(pending.count) >= 0
+        ? Number(pending.count)
+        : null;
   } catch (e) {
     if (seq !== loadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
@@ -456,9 +481,13 @@ async function onOfficialBind() {
   }
 }
 
+const prefBusy = ref<string[]>([]);
 async function onPrefChange(p: NotifyPrefDto, ev: { detail?: { value?: boolean } } | Event) {
   // category 是更新偏好的必需键；缺失时直接放弃，避免打到 /notify-prefs/undefined
   if (!p.category) return;
+  // 同类开关连拨会并发两请求，响应乱序时回滚会把新状态盖回旧值：同类串行
+  if (prefBusy.value.includes(p.category)) return;
+  prefBusy.value = [...prefBusy.value, p.category];
   const detail = (ev as { detail?: { value?: boolean } })?.detail;
   const enabled = !!detail?.value;
   const prev = p.enabled;
@@ -468,6 +497,8 @@ async function onPrefChange(p: NotifyPrefDto, ev: { detail?: { value?: boolean }
   } catch (e) {
     p.enabled = prev;
     showLongError(e, '设置失败');
+  } finally {
+    prefBusy.value = prefBusy.value.filter((c) => c !== p.category);
   }
 }
 
@@ -522,16 +553,20 @@ function goByBiz(m: NotificationDto) {
       }
       break;
     case 'RECHARGE':
-      // 2026-12-10 §22 P3：原先带 ?orderId=，但充值页无 onLoad、不消费该参数 ⇒ 去掉无效参数
-      uni.navigateTo({ url: '/pages/recharge/recharge' });
+      // 2026-12-28 定位扫：充值页已消费 orderId（高亮+滚动到该笔记录，含已取消/翻页查找），
+      // 不再把 bizId 丢掉只打开充值页首屏。
+      uni.navigateTo({
+        url: id ? `/pages/recharge/recharge?orderId=${id}` : '/pages/recharge/recharge'
+      });
       break;
     case 'COUPON':
       // C-P2-8：后端 COUPON 消息 bizId=已持有的 user_coupon.couponId（如 coupon_expiring），
-      // 不是营销活动 id。禁止误调 claimCampaign；正确动作是设优先券并打开券包。
+      // 不是营销活动 id。禁止误调 claimCampaign。
+      // 2026-12-28 定位扫：原先写优先券 storage 并提示「下次优先使用」，但券包 onShow
+      // 立即清掉该键、结算也已自动择优（A10）⇒ 提示是假的且该券不定位。改带 couponId，
+      // 券包高亮+滚动到该券；券已过期/已使用时券包自动切到其所在档位，不藏成空列表。
       if (/^\d+$/.test(rawId)) {
-        uni.setStorageSync('preferred_coupon_id', Number(rawId));
-        showSuccess('已选中该券，下次开门优先使用');
-        uni.navigateTo({ url: '/pages/coupons/coupons?tab=UNUSED' });
+        uni.navigateTo({ url: `/pages/coupons/coupons?tab=UNUSED&couponId=${id}` });
       } else {
         uni.navigateTo({ url: '/pages/coupons/coupons' });
       }
@@ -544,11 +579,24 @@ function goByBiz(m: NotificationDto) {
             : '/pages/points/points'
       });
       break;
+    case 'FEEDBACK':
+      // 后端 feedback_reply 的 bizType=FEEDBACK、bizId=feedbackId；原先落 default 点了没反应。
+      uni.navigateTo({
+        url: id
+          ? `/pages/feedback/feedback?tab=mine&feedbackId=${id}`
+          : '/pages/feedback/feedback?tab=mine'
+      });
+      break;
     case 'RECALL':
     case 'CAMPAIGN':
     case 'MARKETING':
-      // 2026-12-10 §22 P3：原先带 ?campaignId=，但营销页 onLoad 只开分享菜单、不消费该参数 ⇒ 去掉
-      uni.navigateTo({ url: '/pages/marketing/index' });
+      // 2026-12-28 定位扫：营销页已消费 campaignId（高亮+滚动到该活动；已结束给未命中说明）。
+      // RECALL 的 bizId 后端恒为 null，无 id 时只打开活动页。
+      uni.navigateTo({
+        url: /^\d+$/.test(rawId)
+          ? `/pages/marketing/index?campaignId=${id}`
+          : '/pages/marketing/index'
+      });
       break;
     case 'ANNOUNCEMENT':
       uni.navigateTo({
@@ -556,6 +604,8 @@ function goByBiz(m: NotificationDto) {
       });
       break;
     default:
+      // 无可打开页面的消息点了不能没反应（已读已标，内容就在卡片上）
+      uni.showToast({ title: '该消息暂无可打开的页面', icon: 'none' });
       break;
   }
 }
@@ -569,6 +619,7 @@ function bizTypeLabel(type?: string) {
   if (t === 'POINTS') return '积分';
   if (t === 'RECALL' || t === 'CAMPAIGN' || t === 'MARKETING') return '活动';
   if (t === 'ANNOUNCEMENT') return '公告';
+  if (t === 'FEEDBACK') return '反馈';
   return '';
 }
 
@@ -592,6 +643,25 @@ function formatTime(t?: string) {
   padding: 120rpx var(--gap-lg);
   text-align: center;
   color: var(--text-muted);
+}
+.refresh-banner {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  margin-bottom: var(--gap-sm);
+  padding: 12rpx var(--gap-lg);
+  background: var(--warning-soft);
+  color: var(--color-warning);
+  font-size: 24rpx;
+}
+.refresh-retry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-weight: 600;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .msg-list {
   background: var(--card-bg);
@@ -697,6 +767,12 @@ function formatTime(t?: string) {
   font-size: var(--font-size-md);
   font-weight: 700;
   color: var(--text-primary);
+}
+.card-hint--retry {
+  display: inline-flex;
+  align-items: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
 }
 .card-hint {
   display: block;

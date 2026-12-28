@@ -26,6 +26,19 @@ public interface WarehouseStocktakeMapper extends BaseTradeMapper<WarehouseStock
 
     /** page 为 0-based。 */
     default Page<WarehouseStocktake> searchPage(String status, String warehouseId, int page, int size) {
+        return searchPage(status, warehouseId, null, page, size);
+    }
+
+    /** warehouseIds 非 null = 范围下推；空集 = 零范围空页。 */
+    default Page<WarehouseStocktake> searchPage(String status, String warehouseId,
+                                                java.util.Collection<String> warehouseIds,
+                                                int page, int size) {
+        if (warehouseIds != null && warehouseIds.isEmpty()) {
+            Page<WarehouseStocktake> empty = new Page<>(page + 1L, size);
+            empty.setTotal(0);
+            empty.setRecords(List.of());
+            return empty;
+        }
         var query = Wrappers.<WarehouseStocktake>lambdaQuery()
                 .orderByDesc(WarehouseStocktake::getCreatedAt)
                 .orderByDesc(WarehouseStocktake::getStocktakeId);
@@ -34,8 +47,18 @@ public interface WarehouseStocktakeMapper extends BaseTradeMapper<WarehouseStock
         }
         if (warehouseId != null && !warehouseId.isBlank()) {
             query.eq(WarehouseStocktake::getWarehouseId, warehouseId.trim());
+        } else if (warehouseIds != null) {
+            query.in(WarehouseStocktake::getWarehouseId, warehouseIds);
         }
         return selectPage(new Page<>(page + 1L, size), query);
+    }
+
+    /** 该仓是否已有未完盘点（DRAFT/IN_PROGRESS）：整仓盘点并发两张会按同一快照重复过账。 */
+    default boolean existsActiveByWarehouseId(String warehouseId) {
+        Long n = selectCount(Wrappers.<WarehouseStocktake>lambdaQuery()
+                .eq(WarehouseStocktake::getWarehouseId, warehouseId)
+                .in(WarehouseStocktake::getStatus, List.of("DRAFT", "IN_PROGRESS")));
+        return n != null && n > 0;
     }
 
     /**

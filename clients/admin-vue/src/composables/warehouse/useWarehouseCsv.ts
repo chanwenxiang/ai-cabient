@@ -83,7 +83,7 @@ export function useWarehouseCsv(deps: UseWarehouseCsvDeps) {
           row.address || '',
           dictLabel('warehouse_status', row.status || 'ACTIVE')
         ]),
-    onImportRows: async (rows) => {
+    onImportRows: async (rows, lineNos) => {
       // 2026-12-15 审查 P2：逐行隔离 —— 原来第一行报错就整体抛出，前面已写入的行留在库里，
       // 列表却因为异常没刷新，运营只看到一句「导入失败」。
       let ok = 0;
@@ -92,7 +92,7 @@ export function useWarehouseCsv(deps: UseWarehouseCsvDeps) {
         const warehouseId = (row['仓库编号'] || row.warehouseId || '').trim() || 'new';
         const warehouseName = (row['仓库名称'] || row.warehouseName || '').trim();
         if (!warehouseName) {
-          errors.push(`第 ${index + 2} 行：缺少仓库名称`);
+          errors.push(`第 ${lineNos[index] ?? index + 2} 行：缺少仓库名称`);
           continue;
         }
         try {
@@ -103,7 +103,9 @@ export function useWarehouseCsv(deps: UseWarehouseCsvDeps) {
           });
           ok++;
         } catch (e) {
-          errors.push(`第 ${index + 2} 行（${warehouseName}）：${errorMessage(e)}`);
+          errors.push(
+            `第 ${lineNos[index] ?? index + 2} 行（${warehouseName}）：${errorMessage(e)}`
+          );
         }
       }
       deps.loadedTabs.value.delete('warehouses');
@@ -136,7 +138,7 @@ export function useWarehouseCsv(deps: UseWarehouseCsvDeps) {
           row.contactPhone || '',
           dictLabel('supplier_status', row.status)
         ]),
-    onImportRows: async (rows) => {
+    onImportRows: async (rows, lineNos) => {
       // 2026-12-15 审查 P2：逐行隔离 + 失败明细（同仓库导入口径）。
       let ok = 0;
       const errors: string[] = [];
@@ -144,20 +146,25 @@ export function useWarehouseCsv(deps: UseWarehouseCsvDeps) {
         const supplierId = (row['供应商编号'] || row.supplierId || '').trim() || 'new';
         const supplierName = (row['供应商'] || row.supplierName || '').trim();
         if (!supplierName) {
-          errors.push(`第 ${index + 2} 行：缺少供应商名称`);
+          errors.push(`第 ${lineNos[index] ?? index + 2} 行：缺少供应商名称`);
           continue;
         }
         try {
+          // 空联系人/电话表示导入未提供：传 undefined 保留存量，传空串会清空已有联系方式。
+          const contactName = (row['联系人'] || row.contactName || '').trim();
+          const contactPhone = (row['联系电话'] || row.contactPhone || '').trim();
           await api.request(AdminEndpoints.supplier(supplierId), 'PUT', {
             supplierId,
             supplierName,
-            contactName: (row['联系人'] || row.contactName || '').trim(),
-            contactPhone: (row['联系电话'] || row.contactPhone || '').trim(),
+            contactName: contactName || undefined,
+            contactPhone: contactPhone || undefined,
             status: deps.statusCode(row['状态'] || row.status)
           });
           ok++;
         } catch (e) {
-          errors.push(`第 ${index + 2} 行（${supplierName}）：${errorMessage(e)}`);
+          errors.push(
+            `第 ${lineNos[index] ?? index + 2} 行（${supplierName}）：${errorMessage(e)}`
+          );
         }
       }
       deps.loadedTabs.value.delete('suppliers');

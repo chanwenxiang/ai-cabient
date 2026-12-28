@@ -29,7 +29,7 @@
           type="button"
           class="video-consent-btn secondary"
           data-testid="video-consent-decline"
-          @click="emit('declined')"
+          @click="onDecline"
         >
           暂不开门
         </button>
@@ -37,6 +37,7 @@
           type="button"
           class="video-consent-btn primary"
           :class="{ disabled: !checked }"
+          :disabled="!checked"
           data-testid="video-consent-accept"
           @click="onAccept"
         >
@@ -59,16 +60,27 @@ const props = defineProps<{ visible: boolean }>();
 const emit = defineEmits<{ accepted: []; declined: [] }>();
 
 const checked = ref(false);
+const submitted = ref(false);
 watch(
   () => props.visible,
   (visible) => {
-    if (visible) checked.value = false;
+    if (visible) {
+      checked.value = false;
+      submitted.value = false;
+    }
   }
 );
 
 function onAccept() {
-  if (!checked.value) return;
+  if (!checked.value || submitted.value) return;
+  submitted.value = true;
   emit('accepted');
+}
+
+function onDecline() {
+  if (submitted.value) return;
+  submitted.value = true;
+  emit('declined');
 }
 </script>
 
@@ -81,7 +93,7 @@ function onAccept() {
   align-items: center;
   justify-content: center;
   padding: 48rpx;
-  background: var(--on-deep-mask-bg);
+  background: var(--mask-bg);
   box-sizing: border-box;
 }
 .video-consent-card {
@@ -91,7 +103,7 @@ function onAccept() {
   padding: 40rpx var(--gap-lg) 28rpx;
   border-radius: var(--radius-card);
   background: var(--card-bg);
-  box-shadow: 0 24rpx 48rpx var(--shadow-card);
+  box-shadow: var(--shadow-card);
   box-sizing: border-box;
 }
 .video-consent-title {
@@ -108,9 +120,9 @@ function onAccept() {
   color: var(--text-muted);
 }
 .video-consent-check {
-  min-width: 88rpx;
   display: flex;
   align-items: center;
+  min-width: 88rpx;
   gap: var(--gap-sm);
   margin-top: 28rpx;
   min-height: 88rpx;
@@ -124,7 +136,7 @@ function onAccept() {
   text-align: center;
   border: 2rpx solid var(--text-muted);
   border-radius: 8rpx;
-  color: var(--white);
+  color: var(--color-white);
   font-size: 28rpx;
   box-sizing: border-box;
 }
@@ -163,7 +175,7 @@ function onAccept() {
 }
 .video-consent-btn.primary {
   background: var(--brand);
-  color: var(--white);
+  color: var(--color-white);
   font-weight: 600;
 }
 .video-consent-btn.primary.disabled {

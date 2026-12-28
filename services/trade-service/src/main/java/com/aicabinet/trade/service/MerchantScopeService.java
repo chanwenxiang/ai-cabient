@@ -326,6 +326,26 @@ public class MerchantScopeService {
         }
     }
 
+    /**
+     * 设备存在性闸：requireDeviceAccess 对全局域直接放行、不查存在，定向投放填错
+     * 柜机号会落成永不命中的计划且界面显示已定向。大小写敏感与 device_info 原样一致。
+     */
+    @Transactional(readOnly = true)
+    public void requireDevicesExist(Collection<String> deviceIds) {
+        if (deviceIds == null || deviceIds.isEmpty()) {
+            return;
+        }
+        Set<String> found = deviceRepository.findByDeviceIdIn(deviceIds).stream()
+                .map(DeviceInfo::getDeviceId)
+                .collect(Collectors.toSet());
+        for (String deviceId : deviceIds) {
+            if (!found.contains(deviceId)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "设备不存在: " + deviceId);
+            }
+        }
+    }
+
     @Transactional(readOnly = true)
     public void requireDeviceFilter(Long operatorId, String deviceId) {
         if (deviceId == null || deviceId.isBlank()) {

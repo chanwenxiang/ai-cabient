@@ -7,11 +7,33 @@ import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 @Mapper
 public interface UserFeedbackMapper extends BaseTradeMapper<UserFeedback> {
 
     UserFeedback findByIdForUpdateRaw(@Param("feedbackId") Long feedbackId);
+
+    /**
+     * 带幂等键提交的插入（V653 部分唯一索引 uk_user_feedback_user_idempotency_key）：
+     * ON CONFLICT DO NOTHING 使同用户同键并发冲突不抛错、不毒化当前 PostgreSQL
+     * 事务，冲突时返回 null，服务层随后在同一事务内回读既有记录安全（此前普通
+     * insert 抛 DuplicateKey 后同事务回读必撞 25P02「current transaction is
+     * aborted」，幂等重放反而 500）。列清单与 UserFeedbackService.submit 落的字段一致。
+     */
+    @Select("""
+            INSERT INTO user_feedback
+                (user_id, feedback_type, content, contact_info, device_id, session_id,
+                 idempotency_key, rating, status, created_at, sla_due_at,
+                 triage_category, route_to)
+            VALUES
+                (#{userId}, #{feedbackType}, #{content}, #{contactInfo}, #{deviceId},
+                 #{sessionId}, #{idempotencyKey}, #{rating}, #{status}, #{createdAt},
+                 #{slaDueAt}, #{triageCategory}, #{routeTo})
+            ON CONFLICT DO NOTHING
+            RETURNING feedback_id
+            """)
+    Long insertIgnoreReturningId(UserFeedback row);
 
     default Optional<UserFeedback> findByIdForUpdate(Long feedbackId) {
         return Optional.ofNullable(findByIdForUpdateRaw(feedbackId));

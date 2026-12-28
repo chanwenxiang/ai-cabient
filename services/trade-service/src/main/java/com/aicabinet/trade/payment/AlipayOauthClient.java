@@ -3,6 +3,8 @@ package com.aicabinet.trade.payment;
 import com.aicabinet.trade.config.AlipayMiniProperties;
 import com.aicabinet.trade.config.SecurityProperties;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -10,6 +12,8 @@ import org.springframework.web.server.ResponseStatusException;
 /** 支付宝网页授权：auth.code → user_id */
 @Component
 public class AlipayOauthClient {
+
+    private static final Logger log = LoggerFactory.getLogger(AlipayOauthClient.class);
 
     private final SecurityProperties securityProperties;
     private final AlipayOpenApiClient openApiClient;
@@ -52,7 +56,8 @@ public class AlipayOauthClient {
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "支付宝授权失败: " + e.getMessage());
+            log.warn("alipay oauth exchange failed: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "支付宝授权失败，请重试");
         }
     }
 }

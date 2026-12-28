@@ -155,6 +155,49 @@ class UserFeedbackConcurrencyTest {
         org.junit.jupiter.api.Assertions.assertNull(dto.sessionId());
     }
 
+    /** 已关闭/未知状态不可回复（此前只拒 WITHDRAWN，未知状态被洗成 HANDLED）。 */
+    @Test
+    void reply_closedFeedback_rejected() {
+        com.aicabinet.trade.domain.UserFeedback feedback = new com.aicabinet.trade.domain.UserFeedback();
+        feedback.setFeedbackId(13L);
+        feedback.setStatus("CLOSED");
+        when(distributedLockService.tryLock(
+                UserFeedbackService.feedbackLockKey(13L), 60L, 5L)).thenReturn(true);
+        when(repository.findByIdForUpdate(13L)).thenReturn(java.util.Optional.of(feedback));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.reply(1L, 13L, new ReplyFeedbackRequest("回复")));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(repository, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    /** 满意度评价：仅本人已回复、只评一次，同分重放幂等、改分拒绝。 */
+    @Test
+    void rateMine_handledOnce_replayIdempotentAndChangeRejected() {
+        com.aicabinet.trade.domain.UserFeedback feedback = new com.aicabinet.trade.domain.UserFeedback();
+        feedback.setFeedbackId(14L);
+        feedback.setUserId(7L);
+        feedback.setStatus("HANDLED");
+        when(distributedLockService.tryLock(
+                UserFeedbackService.feedbackLockKey(14L), 60L, 5L)).thenReturn(true);
+        when(repository.findByIdForUpdate(14L)).thenReturn(java.util.Optional.of(feedback));
+        when(repository.save(org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        var dto = service.rateMine(7L, 14L, 5, "处理很快");
+        assertEquals(5, dto.satisfactionRating());
+        assertEquals("处理很快", dto.satisfactionComment());
+
+        var replay = service.rateMine(7L, 14L, 5, "处理很快");
+        assertEquals(5, replay.satisfactionRating());
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.rateMine(7L, 14L, 1, "改分"));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertThrows(ResponseStatusException.class, () -> service.rateMine(8L, 14L, 5, null));
+    }
+
     @Test
     void maskContactInfo_phoneEmailAccountAndScriptSample() {
         assertEquals("138****8000", UserFeedbackService.maskContactInfo("13800138000"));
@@ -182,6 +225,9 @@ class UserFeedbackConcurrencyTest {
                 () -> service.listPage(1L, null, null, "NOPE", null, null, false, 0, 20));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        ResponseStatusException statusEx = assertThrows(ResponseStatusException.class,
+                () -> service.listPage(1L, "NOPE", null, null, null, null, false, 0, 20));
+        assertEquals(HttpStatus.BAD_REQUEST, statusEx.getStatusCode());
     }
 
     @Test
@@ -193,5 +239,82 @@ class UserFeedbackConcurrencyTest {
         org.junit.jupiter.api.Assertions.assertNull(UserFeedbackService.parseDateBound(" ", false));
         assertThrows(ResponseStatusException.class,
                 () -> UserFeedbackService.parseDateBound("2026/12/27", false));
+    }
+
+    /**
+     * 同事务回读钉测：带幂等键并发冲突走 insertIgnoreReturningId
+     * （ON CONFLICT DO NOTHING 返回 null）后回读既有记录，不得再走普通
+     * save 抛 DuplicateKey 后同事务回读（PostgreSQL 25P02 毒化事务）。
+     */
+    @Test
+    void submit_idempotentConflict_rereadsExistingWithoutPlainSave() {
+        com.aicabinet.trade.domain.UserFeedback existing =
+                new com.aicabinet.trade.domain.UserFeedback();
+        existing.setFeedbackId(21L);
+        existing.setUserId(7L);
+        existing.setFeedbackType("BUG");
+        existing.setContent("原提交");
+        existing.setStatus("PENDING");
+        when(repository.findByUserIdAndIdempotencyKey(7L, "key-1"))
+                .thenReturn(java.util.Optional.empty(), java.util.Optional.of(existing));
+        when(repository.insertIgnoreReturningId(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(null);
+
+        var dto = service.submit(7L, new com.aicabinet.common.dto.SubmitFeedbackRequest(
+                "BUG", "原提交", null, null, null, null, "key-1"));
+
+        assertEquals(21L, dto.feedbackId());
+        verify(repository, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    /** 带键首次提交：insertIgnoreReturningId 回填新 id 进 DTO，不重复落库。 */
+    @Test
+    void submit_idempotentFirstInsert_returnsNewId() {
+        when(repository.findByUserIdAndIdempotencyKey(7L, "key-2"))
+                .thenReturn(java.util.Optional.empty());
+        when(repository.insertIgnoreReturningId(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(42L);
+
+        var dto = service.submit(7L, new com.aicabinet.common.dto.SubmitFeedbackRequest(
+                "SUGGESTION", "建议", null, null, null, null, "key-2"));
+
+        assertEquals(42L, dto.feedbackId());
+        assertEquals("PENDING", dto.status());
+        verify(repository, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    /**
+     * 通知失败不阻断回复：通知改 afterCommit 发送（无事务同步时直发吞异常），
+     * 不得再在本事务内 REQUIRED 调用后吞异常毒化事务连带回滚回复。
+     */
+    @Test
+    void reply_notificationFailure_doesNotBlockReply() {
+        com.aicabinet.trade.domain.UserFeedback feedback =
+                new com.aicabinet.trade.domain.UserFeedback();
+        feedback.setFeedbackId(22L);
+        feedback.setUserId(7L);
+        feedback.setStatus("PENDING");
+        when(distributedLockService.tryLock(
+                UserFeedbackService.feedbackLockKey(22L), 60L, 5L)).thenReturn(true);
+        when(repository.findByIdForUpdate(22L)).thenReturn(java.util.Optional.of(feedback));
+        when(repository.save(org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        NotificationService failing = org.mockito.Mockito.mock(NotificationService.class);
+        org.mockito.Mockito.doThrow(new RuntimeException("notify down"))
+                .when(failing).notifyConsumerDirectInApp(
+                        org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString());
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                service, "notificationService", failing);
+
+        var dto = service.reply(1L, 22L, new ReplyFeedbackRequest("已处理"));
+
+        assertEquals("已处理", dto.reply());
+        assertEquals("HANDLED", dto.status());
     }
 }

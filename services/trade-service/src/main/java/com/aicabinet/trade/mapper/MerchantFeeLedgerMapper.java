@@ -17,8 +17,10 @@ public interface MerchantFeeLedgerMapper extends BaseTradeMapper<MerchantFeeLedg
      * 而日结批早就改成「先扣钱包、再写 merchant_fee_ledger」，两边各算一套，
      * 结果是商户看到的利润额里根本没减流量费。
      *
-     * <p>不筛 {@code status}：日结写入的行恒为 SETTLED（行即收据，没扣到钱不留行）；
+     * <p>只计 PENDING/SETTLED：日结写入的行恒为 SETTLED（行即收据，没扣到钱不留行）；
      * PENDING 只用于人工补录的历史行，钱同样已经发生，必须计入，否则补录的费用在账单里消失。
+     * VOIDED 是已撤销的误录行（批次2 新增），绝不能再计入月账单——此前不筛 status
+     * 会让撤销后的费用仍从商户利润里扣一遍。未知状态同样不计（fail-closed，不假装已发生）。
      */
     default long sumAmountByMerchantsAndTypeAndMonth(Collection<String> merchantIds, String feeType,
                                                      LocalDate monthStart, LocalDate monthEnd) {
@@ -29,11 +31,12 @@ public interface MerchantFeeLedgerMapper extends BaseTradeMapper<MerchantFeeLedg
         List<MerchantFeeLedger> rows = selectList(Wrappers.<MerchantFeeLedger>lambdaQuery()
                 .in(MerchantFeeLedger::getMerchantId, merchantIds)
                 .eq(MerchantFeeLedger::getFeeType, feeType)
+                .in(MerchantFeeLedger::getStatus, "PENDING", "SETTLED")
                 .ge(MerchantFeeLedger::getFeeDate, monthStart)
                 .le(MerchantFeeLedger::getFeeDate, monthEnd));
         long sum = 0L;
         for (MerchantFeeLedger row : rows) {
-            sum += row.getAmountCents() == null ? 0L : row.getAmountCents();
+            sum = Math.addExact(sum, row.getAmountCents() == null ? 0L : row.getAmountCents());
         }
         return sum;
     }

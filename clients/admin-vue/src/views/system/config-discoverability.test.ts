@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import systemConfigSource from './SystemConfigView.vue?raw';
 import alertRuleSource from './AlertRuleView.vue?raw';
+import dictSource from './DictManageView.vue?raw';
 import sessionSource from '../sessions/SessionListView.vue?raw';
 import staffSource from '../growth/ReplenishmentStaffView.vue?raw';
 import globalSearchSource from '@/components/GlobalSearch.vue?raw';
@@ -64,5 +65,28 @@ describe('no fake durations / masked phone', () => {
     expect(staffSource).toContain('maskPhone(r.phone)');
     expect(staffSource).toContain('formatAvgDuration');
     expect(staffSource).not.toContain('row.phone ||');
+  });
+});
+
+describe('alert readiness and no fake state (subset C)', () => {
+  it('alert page summarizes escalation/channel readiness gaps', () => {
+    expect(alertRuleSource).toContain('readinessIssues');
+    expect(alertRuleSource).toContain('告警就绪检查');
+    expect(alertRuleSource).toContain('P0 告警升级链总开关未开启');
+    expect(alertRuleSource).toContain('超管回落手机号未填');
+    expect(alertRuleSource).toContain('未配置（按默认）');
+  });
+
+  it('config page reset clears group and load failures are not fake-empty', () => {
+    expect(systemConfigSource).toContain("groupFilter.value = ''");
+    expect(systemConfigSource).toContain('pendingLoadFailed');
+    expect(systemConfigSource).toContain('riskConfigLoadFailed');
+    expect(systemConfigSource).toContain('本人申请，待他人复核');
+  });
+
+  it('dict page shows code/status and load failure is not fake-empty', () => {
+    expect(dictSource).toContain('typesLoadFailed');
+    expect(dictSource).toContain('searchNoMatch');
+    expect(dictSource).toContain('已停用');
   });
 });

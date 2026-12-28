@@ -32,8 +32,12 @@
           其余端（H5）保持普通按钮仅写本地存储（request 层 H5 门禁消费）。
           官方指南：framework/user-privacy/PrivacyAuthorize.html §2
         -->
+        <!-- 2026-12-28 mp-alipay 差异面审查：微信专属 open-type 必须条件编译裁剪，
+             运行时 v-if 裁不掉属性、会进支付宝 axml（同 login 页 getPhoneNumber 的教训）；
+             同意按钮带 id="privacy-accept"，与 privacy-consent.ts resolve 的 buttonId 对应。 -->
+        <!-- #ifdef MP-WEIXIN -->
         <button
-          v-if="isMpWeixin"
+          id="privacy-accept"
           class="privacy-btn primary"
           data-testid="privacy-accept"
           open-type="agreePrivacyAuthorization"
@@ -41,8 +45,10 @@
         >
           同意并继续
         </button>
+        <!-- #endif -->
+        <!-- #ifndef MP-WEIXIN -->
         <button
-          v-else
+          id="privacy-accept"
           type="button"
           class="privacy-btn primary"
           data-testid="privacy-accept"
@@ -50,17 +56,20 @@
         >
           同意并继续
         </button>
+        <!-- #endif -->
       </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { acceptPrivacyConsent, isWeixinMpRuntime } from '@aicabinet/shared-uni/privacy-consent';
+import {
+  acceptPrivacyConsent,
+  declinePrivacyConsent
+} from '@aicabinet/shared-uni/privacy-consent';
 import { showError } from '@aicabinet/shared-uni/notify';
 
-/** mp 端渲染官方隐私同意按钮（open-type=agreePrivacyAuthorization）；H5 等其余端走普通按钮。 */
-const isMpWeixin = isWeixinMpRuntime();
+/** 微信端渲染官方隐私同意按钮（open-type=agreePrivacyAuthorization，条件编译裁剪）；其余端普通按钮。 */
 
 const props = defineProps<{
   visible: boolean;
@@ -88,6 +97,8 @@ async function onAccept() {
 }
 
 function onDecline() {
+  // 拒绝也要 resolve 挂起的支付宝隐私事件（disagree），否则被拦截的接口挂死
+  declinePrivacyConsent();
   emit('declined');
 }
 </script>

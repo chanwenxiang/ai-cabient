@@ -222,6 +222,11 @@ public class CustomerServiceOpsService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "回复内容不能超过 1024 字");
         }
         DisputeTicket ticket = requireTicket(ticketId);
+        // 与商户回复/状态机注释同口径：仅 OPEN 可回复。此前已结案/已关闭也能发并通知消费者，
+        // 消费者收到回复却无处申诉，且与结案通知时序冲突。
+        if (!DisputeTicketTransitions.canActWhileOpen(ticket.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "仅待处理工单可回复消费者");
+        }
         ShoppingSession session = requireSession(ticket);
         merchantScopeService.requireDeviceAccess(operatorId, session.getDeviceId());
         DisputeMessage message = new DisputeMessage();

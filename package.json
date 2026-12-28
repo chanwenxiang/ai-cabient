@@ -148,7 +148,7 @@
     "check:env-placeholders": "node scripts/check-env-placeholders.mjs",
     "check:prod-env-secrets": "node scripts/run-bash.mjs scripts/check-prod-env-secrets.sh --self-test",
     "check:backup-offsite": "node scripts/run-bash.mjs scripts/backup-offsite-oss.sh --self-test",
-    "check:mybatis-null-clear": "node scripts/check-mybatis-null-clear.mjs",
+    "check:mybatis-null-clear": "node scripts/check-mybatis-null-clear.test.mjs && node scripts/check-mybatis-null-clear.mjs",
     "check:audit-gates:local": "node scripts/run-audit-gates.mjs",
     "check:admin-anti-jitter": "node scripts/check-admin-anti-jitter.mjs",
     "check:admin-menu-perm-type": "node scripts/check-admin-menu-perm-type.mjs",

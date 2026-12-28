@@ -107,20 +107,36 @@ public class RecallExperimentService {
 
     /** 发券后回填 coupon_id（按发券顺序与治疗组名单对齐，batchIssue 顺序即输入顺序）。 */
     @Transactional
-    public void markIssued(long batchId, List<Long> treatmentUserIds, List<Long> couponIds, int notifiedCount) {
+    public void markIssued(long batchId, List<Long> treatmentUserIds, List<Long> couponIds,
+                           List<Long> notifiedUserIds) {
         for (int i = 0; i < treatmentUserIds.size() && i < couponIds.size(); i++) {
             jdbc.update("UPDATE recall_target SET coupon_id = ? WHERE batch_id = ? AND user_id = ?",
                     couponIds.get(i), batchId, treatmentUserIds.get(i));
         }
+        // 通知成功者回填 notified_at（原 notifiedCount 入参被直接丢弃，该列恒空）
+        if (notifiedUserIds != null) {
+            for (Long userId : notifiedUserIds) {
+                jdbc.update("UPDATE recall_target SET notified_at = NOW()"
+                        + " WHERE batch_id = ? AND user_id = ?", batchId, userId);
+            }
+        }
+        // issued_count 按实际发出的券数，不按治疗组人数冒充
         jdbc.update("UPDATE recall_batch SET issued_count = ? WHERE batch_id = ?",
-                treatmentUserIds.size(), batchId);
+                couponIds.size(), batchId);
     }
 
     /** 批次汇总（治疗/对照人数、发券、冷却跳过）供效果对照读面。 */
     @Transactional(readOnly = true)
     public Map<String, Object> batchSummary(long batchId) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT * FROM recall_batch WHERE batch_id = ?", batchId);
-        return rows.isEmpty() ? Map.of() : rows.get(0);
+                "SELECT batch_id, coupon_def_id, dormant_days, target_count, treatment_count,"
+                        + " control_count, cooldown_skipped_count, issued_count, created_at"
+                        + " FROM recall_batch WHERE batch_id = ?", batchId);
+        if (rows.isEmpty()) {
+            // 不存在与空批次分开：原返回 {} 200，调用方会把查无此批读成全 0
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.NOT_FOUND, "召回批次不存在");
+        }
+        return rows.get(0); // 不外泄 operator_id / request_id 幂等键
     }
 }

@@ -47,6 +47,7 @@ export function resolveConsumerMsgFilter(raw: string): ConsumerMsgFilter | null 
   if (['ORDER', 'DISPUTE', 'COUPON', 'POINTS', 'RECHARGE', 'OTHER'].includes(value)) {
     return value as ConsumerMsgFilter;
   }
-  if (['RECALL', 'CAMPAIGN', 'MARKETING', 'ANNOUNCEMENT'].includes(value)) return 'OTHER';
+  if (['RECALL', 'CAMPAIGN', 'MARKETING', 'ANNOUNCEMENT', 'FEEDBACK'].includes(value))
+    return 'OTHER';
   return null;
 }

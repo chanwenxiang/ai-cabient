@@ -78,7 +78,7 @@
           manage-table="repair_ticket"
           selectable
           :actions="rowActions"
-          :action-width="140"
+          :action-width="190"
           actions-testid="repair"
           empty-text="暂无维修工单"
           sort-field-label="工单号"
@@ -290,7 +290,14 @@
           </el-col>
           <el-col :span="24">
             <el-form-item label="备注">
-              <el-input v-model="form.remark" type="textarea" :rows="3" />
+              <!-- 后端维修备注上限 512 字 -->
+              <el-input
+                v-model="form.remark"
+                type="textarea"
+                :rows="3"
+                maxlength="512"
+                show-word-limit
+              />
             </el-form-item>
           </el-col>
         </el-row>
@@ -382,7 +389,7 @@
         type="info"
         :closable="false"
         show-icon
-        :title="`已选 ${crud.selectedKeys.length} 张未关闭工单`"
+        :title="`已选 ${crud.selectedKeys.length} 张工单（已完成/已取消将自动跳过）`"
         class="assign-alert"
       />
       <el-form label-position="top" style="margin-top: 14px" @submit.prevent="submitAssign">
@@ -586,7 +593,12 @@ async function submitAssign() {
       ticketIds: crud.selectedKeys.map(Number),
       assignee: name
     });
-    ElMessage.success(`已指派 ${count} 张工单`);
+    const selected = crud.selectedKeys.length;
+    if (count < selected) {
+      ElMessage.warning(`已指派 ${count} 张工单，跳过 ${selected - count} 张（已关闭）`);
+    } else {
+      ElMessage.success(`已指派 ${count} 张工单`);
+    }
     assignVisible.value = false;
     await crud.load(); // 壳内 load 自带清空勾选
   } catch (e) {
@@ -604,7 +616,9 @@ const REPAIR_ACTION_LABELS: Record<string, string> = {
   CLOSE: '关闭',
   CANCEL: '取消',
   REOPEN: '重开',
-  COMMENT: '备注'
+  COMMENT: '备注',
+  // 后端流转事件 action 固定为 TRANSITION（此前缺映射，详情一律显「操作」）
+  TRANSITION: '状态流转'
 };
 
 function eventActionLabel(a?: string) {
@@ -655,6 +669,14 @@ function rowActions(row: Ticket): CrudRowAction[] {
     ...(row.status === 'IN_PROGRESS'
       ? [
           {
+            // 后端状态机允许 IN_PROGRESS→OPEN，此前前端无入口，误点开始处理无法退回
+            key: 'back',
+            label: '退回待处理',
+            icon: CircleClose,
+            type: 'warning' as const,
+            perm: 'ops:repair:edit'
+          },
+          {
             key: 'done',
             label: '完成',
             icon: CircleCheck,
@@ -680,6 +702,7 @@ function rowActions(row: Ticket): CrudRowAction[] {
 function onAction({ key, row }: { key: string; row: Ticket }) {
   if (key === 'detail') void openDetail(row);
   else if (key === 'start') void transition(row, 'IN_PROGRESS');
+  else if (key === 'back') void transition(row, 'OPEN');
   else if (key === 'done') void transition(row, 'DONE');
   else if (key === 'cancel') void transition(row, 'CANCELLED');
 }
@@ -711,7 +734,14 @@ async function create() {
   }
   saving.value = true;
   try {
-    await api.request(AdminEndpoints.repairTickets, 'POST', { ...form });
+    await api.request(AdminEndpoints.repairTickets, 'POST', {
+      deviceId: form.deviceId,
+      title: form.title.trim(),
+      faultType: (form.faultType || '').trim() || undefined,
+      priority: form.priority,
+      assignee: (form.assignee || '').trim() || undefined,
+      remark: (form.remark || '').trim() || undefined
+    });
     ElMessage.success('已创建');
     createVisible.value = false;
     await crud.load();
@@ -765,13 +795,15 @@ async function promptRepairDoneUnlock(row: Ticket): Promise<boolean | null> {
 }
 
 async function promptRepairDoneRemark(): Promise<string | undefined | null> {
-  const prompt = await ElMessageBox.prompt('可选备注', '完成维修', {
+  const prompt = await ElMessageBox.prompt('可选备注（不超过 512 字）', '完成维修', {
     inputPlaceholder: '备注',
+    // 后端 RepairTicketService 备注上限 512 字：前端先拦
+    inputValidator: (v: string) => (v || '').trim().length <= 512 || '备注不能超过 512 字',
     confirmButtonText: '确认',
     cancelButtonText: '取消'
   }).catch(() => null);
   if (prompt === null) return null;
-  return prompt.value || undefined;
+  return prompt.value?.trim() || undefined;
 }
 
 async function collectDoneTransitionInput(
@@ -791,11 +823,16 @@ async function collectOtherTransitionRemark(next: string): Promise<string | unde
     cancelling ? '取消工单后不可恢复，请输入取消理由' : `将工单流转为「${statusLabel(next)}」`,
     cancelling ? '取消工单' : '状态流转',
     {
-      inputPlaceholder: cancelling ? '取消理由（必填）' : '可选备注',
-      inputValidator: cancelling
-        ? (v: string) => v.trim().length > 0 || '取消理由不能为空'
-        : undefined,
-      inputErrorMessage: '取消理由不能为空',
+      inputPlaceholder: cancelling
+        ? '取消理由（必填，不超过 512 字）'
+        : '可选备注（不超过 512 字）',
+      // 后端维修备注上限 512 字：取消必填与长度一并前端先拦
+      inputValidator: (v: string) => {
+        const text = (v || '').trim();
+        if (cancelling && !text) return '取消理由不能为空';
+        return text.length <= 512 || '备注不能超过 512 字';
+      },
+      inputErrorMessage: '取消理由不能为空且不能超过 512 字',
       confirmButtonText: cancelling ? '确认取消' : '确认',
       cancelButtonText: '返回'
     }

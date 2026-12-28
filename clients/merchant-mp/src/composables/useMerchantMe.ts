@@ -67,6 +67,8 @@ export async function refreshMerchantMe(): Promise<MerchantMe> {
     loadingRef.value = true;
     try {
       const me = await merchantApi.me();
+      // 登出/换号后旧请求晚到：不得把旧账号资料交回调用方（首页会据此渲染旧账号）
+      if (seq !== meSeq) throw new Error('会话已变更');
       // 仅提交最新一次，避免并发响应覆盖较新资料
       if (seq === meSeq) {
         // 数据最小化（2026-10-24 审计留置④）：本地弱网缓存不落手机号。

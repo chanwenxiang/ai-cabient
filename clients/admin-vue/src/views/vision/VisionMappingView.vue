@@ -19,6 +19,20 @@
 
     <VisionFlowSteps :active="2" :device-id="deviceId" />
 
+    <InlineNotice
+      v-if="focusKeyword"
+      type="info"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 12px"
+      data-testid="vision-mapping-focus"
+    >
+      <template #title>
+        定位识别类目「{{ focusKeyword }}」：映射表已按该类目过滤（为空表示该柜尚无此映射，需新增）。
+        <el-button link type="primary" @click="clearFocusKeyword">查看全部映射</el-button>
+      </template>
+    </InlineNotice>
+
     <div class="jy-legacy-note">
       <strong>现行商品特征识别流程不需要本页，仅用于旧设备 / 兜底排查。</strong>
       现行识别由将邑端侧按商品特征完成：商品管理挂接/建档 → 手机采集审核 → 设备详情同步上架 →
@@ -129,6 +143,14 @@
               </div>
             </template>
 
+            <InlineNotice
+              v-if="reviewStatusError"
+              class="review-status-alert"
+              type="error"
+              :closable="false"
+              show-icon
+              :title="`复核状态加载失败：${reviewStatusError}（不能据此判断是否可结算）`"
+            />
             <el-alert
               v-if="reviewStatus"
               class="review-status-alert"
@@ -472,6 +494,14 @@
                 </div>
               </div>
             </template>
+            <InlineNotice
+              v-if="deploymentsError"
+              type="error"
+              :closable="false"
+              show-icon
+              :title="`下发记录加载失败：${deploymentsError}`"
+              style="margin-bottom: var(--space-2)"
+            />
             <el-table :data="deployments" stripe border size="small">
               <el-table-column prop="modelName" label="模型" min-width="140" />
               <el-table-column prop="industrialControlModel" label="机型" width="90">
@@ -511,7 +541,10 @@
               <el-table-column prop="failReason" label="失败原因" min-width="160">
                 <template #default="{ row }">{{ row.failReason || '—' }}</template>
               </el-table-column>
-              <template #empty><el-empty description="尚未下发过模型" /></template>
+              <template #empty
+                ><el-empty
+                  :description="deploymentsError ? '加载失败，暂无数据' : '尚未下发过模型'"
+              /></template>
             </el-table>
           </el-card>
         </el-tab-pane>
@@ -872,6 +905,15 @@ interface SkuOption {
 const route = useRoute();
 const router = useRouter();
 const deviceId = ref('');
+// 争议「去映射」深链 ?deviceId=&keyword=<识别类目>：keyword 过滤映射表定位该类目行
+const focusKeyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword.trim() : '');
+function clearFocusKeyword() {
+  focusKeyword.value = '';
+  const query = { ...route.query };
+  delete query.keyword;
+  void router.replace({ query });
+  void crud.load({ resetPage: true });
+}
 const deviceOptions = ref<DeviceOption[]>([]);
 const binding = ref<JiangyiBindingInfo | null>(null);
 const loaded = ref(false);
@@ -899,6 +941,9 @@ const acting = ref<'sync' | 'activate' | 'push' | ''>('');
 const deployments = ref<DeploymentRow[]>([]);
 const reviewStatus = ref<MappingReviewStatus | null>(null);
 const reviewStatusLoading = ref(false);
+const reviewStatusError = ref('');
+const deploymentsError = ref('');
+const togglingClassId = ref<number | null>(null);
 const reviewForm = ref({ modelName: '', textUrl: '', quantity: 1, classIdBase: 0 });
 const reviewModelPicked = ref('');
 
@@ -926,6 +971,7 @@ const reviewPlanning = ref(false);
 const reviewPlan = ref<RebuildPlan | null>(null);
 /** 复核计划归属柜 + 代次：切柜后旧计划不得应用到新柜。 */
 const reviewPlanDeviceId = ref('');
+const reviewPlanForm = ref<{ textUrl: string; quantity: number; classIdBase: number } | null>(null);
 let reviewPlanSeq = 0;
 const reviewVisible = ref(false);
 const reviewApplying = ref(false);
@@ -1021,10 +1067,16 @@ const crud = useCrudTable<JiangyiClassMappingRow>({
     if (deviceId.value !== requestedDeviceId) return { items: [], total: 0 };
     binding.value = data.binding;
     allMappings.value = data.mappings || [];
+    const kw = focusKeyword.value.trim().toLowerCase();
+    const visible = kw
+      ? allMappings.value.filter((r) =>
+          [r.textName, r.classId, r.skuId].join(' ').toLowerCase().includes(kw)
+        )
+      : allMappings.value;
     const start = page * size;
     return {
-      items: allMappings.value.slice(start, start + size),
-      total: allMappings.value.length
+      items: visible.slice(start, start + size),
+      total: visible.length
     };
   }
 });
@@ -1249,17 +1301,20 @@ async function loadVendorNames() {
 }
 
 async function doModelSync() {
-  if (!ensureSelected()) return;
+  if (acting.value || !ensureSelected()) return;
+  const targetDevice = deviceId.value;
+  const modelName = selectedModel.value;
   acting.value = 'sync';
   try {
     const n = await api.request<number>(
-      AdminEndpoints.deviceJiangyiModelSync(deviceId.value),
+      AdminEndpoints.deviceJiangyiModelSync(targetDevice),
       'POST',
       {
-        modelName: selectedModel.value,
+        modelName,
         classIdBase: classIdBase.value
       }
     );
+    if (deviceId.value !== targetDevice) return;
     ElMessage.success(`已预生成 ${n} 行映射（停用态），请核对后激活`);
     await crud.load();
   } catch (e) {
@@ -1270,7 +1325,9 @@ async function doModelSync() {
 }
 
 async function doActivate() {
-  if (!ensureSelected()) return;
+  if (acting.value || !ensureSelected()) return;
+  const targetDevice = deviceId.value;
+  const modelName = selectedModel.value;
   try {
     await ElMessageBox.confirm(
       '只激活已挂 SKU 的预生成行；未挂 SKU 的行会保持停用（激活也无法参与结算）。已确认 classId ↔ SKU 对照无误？',
@@ -1280,13 +1337,18 @@ async function doActivate() {
   } catch {
     return;
   }
+  if (deviceId.value !== targetDevice || selectedModel.value !== modelName) {
+    ElMessage.warning('确认期间柜机/模型已切换，已取消激活');
+    return;
+  }
   acting.value = 'activate';
   try {
     const n = await api.request<number>(
-      AdminEndpoints.deviceJiangyiMappingActivate(deviceId.value),
+      AdminEndpoints.deviceJiangyiMappingActivate(targetDevice),
       'POST',
-      { modelName: selectedModel.value }
+      { modelName }
     );
+    if (deviceId.value !== targetDevice) return;
     ElMessage.success(`已激活 ${n} 行（仅已挂 SKU 的预生成行）`);
     await crud.load();
   } catch (e) {
@@ -1297,7 +1359,9 @@ async function doActivate() {
 }
 
 async function doPush() {
-  if (!ensureSelected()) return;
+  if (acting.value || !ensureSelected()) return;
+  const targetDevice = deviceId.value;
+  const modelName = selectedModel.value;
   try {
     await ElMessageBox.confirm(
       '下发前确认：① 映射已激活；② 设备登记机型与模型机型一致。柜机在线才会收到 WS 指令。确认下发？',
@@ -1307,15 +1371,20 @@ async function doPush() {
   } catch {
     return;
   }
+  if (deviceId.value !== targetDevice || selectedModel.value !== modelName) {
+    ElMessage.warning('确认期间柜机/模型已切换，已取消下发');
+    return;
+  }
   acting.value = 'push';
   try {
     const id = await api.request<number>(
-      AdminEndpoints.deviceJiangyiModelPush(deviceId.value),
+      AdminEndpoints.deviceJiangyiModelPush(targetDevice),
       'POST',
       {
-        modelName: selectedModel.value
+        modelName
       }
     );
+    if (deviceId.value !== targetDevice) return;
     ElMessage.success(`已下发（部署 #${id}），等待柜机回执`);
     loadDeployments();
   } catch (e) {
@@ -1344,10 +1413,12 @@ async function loadDeployments() {
     if (requestedDeviceId !== deviceId.value || seq !== deploymentLoadSeq) return;
     deployments.value = rows;
     deploymentsForDeviceId = requestedDeviceId;
-  } catch {
+    deploymentsError.value = '';
+  } catch (e) {
     if (requestedDeviceId !== deviceId.value || seq !== deploymentLoadSeq) return;
     deployments.value = [];
     deploymentsForDeviceId = requestedDeviceId;
+    deploymentsError.value = errorMessage(e, '下发记录加载失败');
   }
   // 下发记录到位后重算 classes 类目名解码（依赖 CONFIRMED 下发的 classesTextUrl）
   void loadVendorNames();
@@ -1365,9 +1436,11 @@ async function loadReviewStatus() {
     );
     if (requestedDeviceId !== deviceId.value || seq !== reviewLoadSeq) return;
     reviewStatus.value = status;
-  } catch {
+    reviewStatusError.value = '';
+  } catch (e) {
     if (requestedDeviceId !== deviceId.value || seq !== reviewLoadSeq) return;
     reviewStatus.value = null;
+    reviewStatusError.value = errorMessage(e, '复核状态加载失败');
   } finally {
     if (seq === reviewLoadSeq) reviewStatusLoading.value = false;
   }
@@ -1409,6 +1482,12 @@ function acceptReviewPlan(plan: RebuildPlan, seq: number, requestedDeviceId: str
   }
   reviewPlan.value = plan;
   reviewPlanDeviceId.value = requestedDeviceId;
+  // 快照拉计划时的表单：应用时不得用事后改过的表单值（modelName 以 plan 自带为准）
+  reviewPlanForm.value = {
+    textUrl: reviewForm.value.textUrl.trim(),
+    quantity: reviewForm.value.quantity,
+    classIdBase: reviewForm.value.classIdBase
+  };
   reviewVisible.value = true;
   return true;
 }
@@ -1481,13 +1560,14 @@ async function applyReview() {
   if (deviceId.value !== requestedDeviceId || reviewPlan.value !== plan) return;
   reviewApplying.value = true;
   try {
-    const f = reviewForm.value;
+    const f = reviewPlanForm.value;
+    if (!f) return;
     const result = await api.request<{ classesVersion: string; adoptedVersion: boolean }>(
       AdminEndpoints.deviceJiangyiMappingRebuild(requestedDeviceId),
       'POST',
       {
-        modelName: f.modelName.trim(),
-        textUrl: f.textUrl.trim(),
+        modelName: plan.modelName,
+        textUrl: f.textUrl,
         quantity: f.quantity,
         classIdBase: f.classIdBase,
         expectedClassesVersion: plan.classesVersion
@@ -1510,21 +1590,56 @@ async function applyReview() {
 }
 
 async function toggleStatus(row: JiangyiClassMappingRow) {
+  if (togglingClassId.value != null) return;
   if (row.status !== 'ACTIVE' && row.status !== 'DISABLED') {
     ElMessage.warning(`未知映射状态（${row.status || '空'}），已禁用启停，请先核对数据`);
     return;
   }
+  if (row.classId == null || row.classId < 0) {
+    ElMessage.warning('负编号是复核腾位哨兵行（已失效），不可启停');
+    return;
+  }
   const next = row.status === 'DISABLED';
+  if (next && !row.skuId) {
+    ElMessage.warning('该映射尚未挂 SKU，不能启用：请先编辑挂接 SKU 再启用');
+    return;
+  }
+  const targetDevice = deviceId.value;
   try {
-    await api.request(
-      AdminEndpoints.deviceJiangyiMappingStatus(deviceId.value, row.classId),
+    await ElMessageBox.confirm(
+      next
+        ? `启用编号 ${row.classId}（${row.textName || '未命名'} → ${row.skuId}）后，下次识别即按此映射结算。确认？`
+        : `停用编号 ${row.classId}（${row.textName || '未命名'}）后，该类目识别将 fail-closed 转争议。确认？`,
+      next ? '启用映射确认' : '停用映射确认',
+      { type: 'warning', confirmButtonText: next ? '启用' : '停用', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  if (deviceId.value !== targetDevice) {
+    ElMessage.warning('确认期间已切柜，已取消操作');
+    return;
+  }
+  togglingClassId.value = row.classId;
+  try {
+    const rows = await api.request<number>(
+      AdminEndpoints.deviceJiangyiMappingStatus(targetDevice, row.classId),
       'POST',
       { active: next }
     );
+    if (deviceId.value !== targetDevice) return;
+    if (!rows) {
+      ElMessage.warning('映射状态未变更（可能已被并发修改），请刷新后重试');
+      return;
+    }
     ElMessage.success(next ? '已启用，下次识别即生效' : '已停用');
     await crud.load();
   } catch (e) {
-    ElMessage.error(errorMessage(e, '变更映射状态失败'));
+    if (deviceId.value === targetDevice) {
+      ElMessage.error(errorMessage(e, '变更映射状态失败'));
+    }
+  } finally {
+    togglingClassId.value = null;
   }
 }
 
@@ -1614,11 +1729,21 @@ function formatInstant(t: string | null) {
 
 /** 设备详情「去识别映射」深链：?deviceId=xxx 预选；改选后回写 query，keep-alive 恢复时不回跳旧柜。 */
 function applyDeviceFromRoute() {
+  const nextKeyword = typeof route.query.keyword === 'string' ? route.query.keyword.trim() : '';
+  const keywordChanged = nextKeyword !== focusKeyword.value;
+  if (keywordChanged) focusKeyword.value = nextKeyword;
   const fromQuery = typeof route.query.deviceId === 'string' ? route.query.deviceId.trim() : '';
-  if (!fromQuery || fromQuery === deviceId.value) return;
-  deviceId.value = fromQuery;
-  void load(true);
+  if (fromQuery && fromQuery !== deviceId.value) {
+    deviceId.value = fromQuery;
+    void load(true);
+    return;
+  }
+  if (keywordChanged && deviceId.value) void crud.load({ resetPage: true });
 }
+watch(
+  () => [route.query.deviceId, route.query.keyword] as const,
+  () => applyDeviceFromRoute()
+);
 
 function onDeviceChange() {
   const query = { ...route.query };

@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >会员等级规则<HelpTip
-                content="判级只看累计消费区间；积分倍率影响消费返分，积分门槛仅供 C 端「距下一档」进度展示。"
+                content="判级看累计消费区间或累计净充值（储值门槛不在本页维护）取高；区间为 [最低, 最高)，最高留空为不设上限。积分倍率影响消费返分，积分门槛仅供 C 端「距下一档」进度展示。"
                 aria-label="会员等级规则说明"
             /></span>
           </div>
@@ -16,6 +16,8 @@
             v-if="crud.hasSelection"
             v-hasPermi="['ops:member-level:edit']"
             type="success"
+            :loading="batchLoading === 'ACTIVE'"
+            :disabled="!!batchLoading"
             @click="batchSetStatus('ACTIVE')"
           >
             批量启用 ({{ crud.selectedKeys.length }})
@@ -24,6 +26,8 @@
             v-if="crud.hasSelection"
             v-hasPermi="['ops:member-level:edit']"
             type="warning"
+            :loading="batchLoading === 'INACTIVE'"
+            :disabled="!!batchLoading"
             @click="batchSetStatus('INACTIVE')"
           >
             批量停用 ({{ crud.selectedKeys.length }})
@@ -34,6 +38,23 @@
         </div>
       </div>
     </template>
+
+    <!-- 一致性巡检深链 ?memberId=：本页是等级规则表、后台无会员积分记录页，
+         不能假装已定位到该会员；明示编号与处置去向，可清除后看规则全量。 -->
+    <InlineNotice
+      v-if="focusMemberId"
+      type="warning"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 12px"
+      data-testid="member-level-focus-member"
+    >
+      <template #title>
+        巡检定位：会员编号 {{ focusMemberId }} 积分不一致。本页只有等级规则、没有该会员的积分记录，
+        请回「数据一致性」对该条记录处置/复检，不要把下方规则列表当成该会员记录。
+        <el-button link type="primary" @click="clearFocusMember">清除定位提示</el-button>
+      </template>
+    </InlineNotice>
 
     <div class="table-scroll">
       <div class="table-scroll-inner">
@@ -77,7 +98,7 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ row.minPoints ?? 0 }}</template>
+            <template #default="{ row }">{{ row.minPoints ?? '暂无' }}</template>
           </el-table-column>
           <el-table-column
             label="积分倍率"
@@ -86,7 +107,7 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ row.pointsRate ?? 1 }}</template>
+            <template #default="{ row }">{{ row.pointsRate ?? '暂无' }}</template>
           </el-table-column>
           <el-table-column
             label="会员折扣"
@@ -118,9 +139,7 @@
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'">{{
-                displayLabel('enable_status', row.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE')
-              }}</el-tag>
+              <el-tag :type="statusTagType(row.status)">{{ statusLabel(row.status) }}</el-tag>
             </template>
           </el-table-column>
         </CrudTable>
@@ -189,7 +208,12 @@
                   aria-label="下一档积分门槛说明"
                 />
               </template>
-              <el-input-number v-model="form.minPoints" :min="0" style="width: 100%" />
+              <el-input-number
+                v-model="form.minPoints"
+                :min="0"
+                :precision="0"
+                style="width: 100%"
+              />
             </el-form-item>
           </el-col>
         </el-row>
@@ -223,7 +247,12 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="排序">
-              <el-input-number v-model="form.sortOrder" :min="0" style="width: 100%" />
+              <el-input-number
+                v-model="form.sortOrder"
+                :min="0"
+                :precision="0"
+                style="width: 100%"
+              />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -242,7 +271,8 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { onActivated, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { EditPen, SwitchButton } from '@element-plus/icons-vue';
 import { displayLabel } from '@aicabinet/shared-dict';
@@ -252,6 +282,7 @@ import HelpTip from '@/components/HelpTip.vue';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 
+import InlineNotice from '@/components/InlineNotice.vue';
 type LevelRule = {
   id?: number;
   levelCode: string;
@@ -265,13 +296,47 @@ type LevelRule = {
   status: string;
 };
 
+const route = useRoute();
+const router = useRouter();
+const focusMemberId = ref('');
+function applyFocusMemberFromRoute() {
+  focusMemberId.value = typeof route.query.memberId === 'string' ? route.query.memberId.trim() : '';
+}
+function clearFocusMember() {
+  focusMemberId.value = '';
+  const query = { ...route.query };
+  delete query.memberId;
+  void router.replace({ query });
+}
+applyFocusMemberFromRoute();
+watch(() => route.query.memberId, applyFocusMemberFromRoute);
+onActivated(applyFocusMemberFromRoute);
+
+/** 未知/存量小写状态如实展示，不把非 ACTIVE 一律假报「停用」。 */
+function statusLabel(status?: string) {
+  const s = String(status || '')
+    .trim()
+    .toUpperCase();
+  if (s === 'ACTIVE' || s === 'INACTIVE') return displayLabel('enable_status', s);
+  return status ? `未知状态(${status})` : '暂无';
+}
+function statusTagType(status?: string) {
+  const s = String(status || '')
+    .trim()
+    .toUpperCase();
+  return s === 'ACTIVE' ? 'success' : s === 'INACTIVE' ? 'info' : 'warning';
+}
+
 const saving = ref(false);
+const batchLoading = ref<'ACTIVE' | 'INACTIVE' | ''>('');
 const dialogVisible = ref(false);
 const editing = ref(false);
 
 // 列表状态机统一交给 CrudTable：分页（接口无分页，前端切片）/ 多选 / 竞态 / 空态 / 刷新 全部内建
 const crud = useCrudTable<LevelRule>({
   rowKey: (r) => r.id ?? r.levelCode,
+  // 跨页保留勾选：批量启停按 selectedRows 全量作用（与积分兑换页同口径）
+  reserveSelection: true,
   fetchPage: async (params) => {
     const list = await api.request<LevelRule[]>(AdminEndpoints.growthMemberLevels);
     const start = params.page * params.size;
@@ -357,10 +422,25 @@ async function save() {
     ElMessage.warning('请填写等级编码与名称');
     return;
   }
+  if (editing.value && form.id == null) {
+    ElMessage.error('该等级规则缺少 ID，无法编辑保存');
+    return;
+  }
+  if (form.minSpent == null || form.minPoints == null || form.pointsRate == null) {
+    ElMessage.warning('请填写最低累计消费、积分门槛与积分倍率');
+    return;
+  }
+  if (form.maxSpent != null && Number(form.maxSpent) <= Number(form.minSpent)) {
+    ElMessage.warning('最高累计消费必须大于最低累计消费（区间为 [最低, 最高)）');
+    return;
+  }
   saving.value = true;
   try {
     const body = {
       ...form,
+      levelCode: form.levelCode.trim().toUpperCase(),
+      levelName: form.levelName.trim(),
+      // 清空最高消费 = 不设上限：传 undefined 后端按 null 全量替换并显式清列
       maxSpent: form.maxSpent == null ? undefined : form.maxSpent
     };
     if (editing.value && form.id != null) {
@@ -399,9 +479,12 @@ async function toggleStatus(row: LevelRule) {
 }
 
 async function batchSetStatus(next: 'ACTIVE' | 'INACTIVE') {
-  const targets = crud
-    .pickSelected(crud.items)
-    .filter((r): r is LevelRule & { id: number } => r.status !== next && r.id != null);
+  const targets = crud.selectedRows.filter(
+    (r): r is LevelRule & { id: number } =>
+      String(r.status || '')
+        .trim()
+        .toUpperCase() !== next && r.id != null
+  );
   if (!targets.length) {
     ElMessage.info(next === 'ACTIVE' ? '选中项均已启用' : '选中项均已停用');
     return;
@@ -420,6 +503,7 @@ async function batchSetStatus(next: 'ACTIVE' | 'INACTIVE') {
   }
   // 此前串行 for+await：中途一条失败就抛错，后面的不再执行、已成功的也不报数。
   // 与其它批量页同口径 allSettled 报成功/失败数。
+  batchLoading.value = next;
   const results = await Promise.allSettled(
     targets.map((row) =>
       api.request<LevelRule>(AdminEndpoints.growthMemberLevelStatus(row.id), 'POST', {
@@ -427,10 +511,12 @@ async function batchSetStatus(next: 'ACTIVE' | 'INACTIVE') {
       })
     )
   );
+  batchLoading.value = '';
   const okCount = results.filter((r) => r.status === 'fulfilled').length;
   const failCount = targets.length - okCount;
   if (failCount === 0) {
     ElMessage.success('已批量' + action + ' ' + okCount + ' 条');
+    crud.clearSelection();
   } else {
     ElMessage.warning('批量' + action + '完成：成功 ' + okCount + ' 条，失败 ' + failCount + ' 条');
   }

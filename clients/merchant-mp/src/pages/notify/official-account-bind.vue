@@ -9,7 +9,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onUnmounted, ref } from 'vue';
 import { onLoad } from '@dcloudio/uni-app';
 import { API_BASE_URL } from '@/config/api';
 import { merchantApi } from '@/utils/merchant-api';
@@ -19,6 +19,10 @@ import { isOfficialBindCallbackUrl } from '@/utils/notify';
 // bridge 页 ⇒ 看到「链接失效」误判失败。web-view 加载回调页时查权威绑定状态，
 // 已绑定则自动返回（回到 notify 页 onShow 会刷新出「已绑定」）。
 let autoReturned = false;
+let returnTimer: ReturnType<typeof setTimeout> | null = null;
+onUnmounted(() => {
+  if (returnTimer !== null) clearTimeout(returnTimer);
+});
 function onWebviewLoad(e: { detail?: { src?: string } }) {
   const src = String(e?.detail?.src || '');
   if (autoReturned || !isOfficialBindCallbackUrl(src)) return;
@@ -28,7 +32,7 @@ function onWebviewLoad(e: { detail?: { src?: string } }) {
       if (st?.bound && !autoReturned) {
         autoReturned = true;
         uni.showToast({ title: '服务号通知已绑定', icon: 'success' });
-        setTimeout(() => uni.navigateBack(), 500);
+        returnTimer = setTimeout(() => uni.navigateBack(), 500);
       }
     })
     .catch(() => {

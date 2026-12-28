@@ -29,7 +29,7 @@
           <app-button
             variant="outline"
             :block="false"
-            :disabled="!barCode"
+            :disabled="!barCode || submitting"
             label="查状态"
             @click="loadState"
           />
@@ -187,6 +187,7 @@ const canSubmit = computed(
   () =>
     showCaptureForm.value &&
     !!policy.value &&
+    policy.value.shotCount > 0 &&
     photos.value.length === policy.value.shotCount &&
     photos.value.every((path) => !!path)
 );
@@ -198,6 +199,11 @@ onLoad(async (query) => {
   }
   try {
     policy.value = await fetchJiangyiCapturePolicy();
+    if (!policy.value || policy.value.shotCount <= 0) {
+      error.value = '拍摄要求异常（张数为空），暂不能采集，请联系平台管理员';
+      policy.value = null;
+      return;
+    }
     resetPhotos();
     if (barCode.value) {
       await loadState();
@@ -208,7 +214,8 @@ onLoad(async (query) => {
 });
 
 async function loadState() {
-  if (!barCode.value) {
+  // 提交上传在途查状态会覆盖 state/重置照片槽，与提交快照打架
+  if (!barCode.value || submitting.value) {
     return;
   }
   const code = barCode.value.trim();
@@ -245,7 +252,7 @@ async function loadState() {
 }
 
 async function scan() {
-  if (scanning.value) return;
+  if (scanning.value || submitting.value) return;
   scanning.value = true;
   try {
     const scanned = await safeScanCodeWithReason();
@@ -263,7 +270,8 @@ async function scan() {
 }
 
 async function take(index: number) {
-  if (picking.value) return;
+  // 提交逐张上传期间重拍会替换未上传槽位，提交图集新旧混杂
+  if (picking.value || submitting.value) return;
   if (!showCaptureForm.value) {
     error.value = '条码已变更或尚未查状态，请先点击「查状态」确认待手机采集后再拍摄';
     return;
@@ -274,7 +282,7 @@ async function take(index: number) {
   try {
     const chosen = await safeChooseImageWithReason(1, {
       sizeType: ['compressed'],
-      sourceType: ['camera', 'album']
+      sourceType: ['camera'] // §7.3 现场实物拍摄：禁相册图（网图/宣传图）冒充采集证据
     });
     if (chosen.status === 'cancelled') return;
     const path = chosen.paths[0];
@@ -318,9 +326,15 @@ async function submit() {
     for (const path of photos.value) {
       imageUrls.push(await uploadJiangyiCapturePhoto(code, path));
     }
-    state.value = await submitJiangyiPhoneCapture(code, imageUrls);
+    const submitted = await submitJiangyiPhoneCapture(code, imageUrls);
+    state.value = submitted;
     stateQueried.value = true;
     stateForBarCode.value = code;
+    if (!submitted) {
+      // 后端无挂接快照时回 null：不能报「已提交等待审核」又显示未查到资料
+      error.value = '提交未确认：该条码可能尚未挂接到平台商品，请联系平台管理员核对后再拍';
+      return;
+    }
     uni.showToast({ title: '已提交，等待审核', icon: 'none' });
     // 提交成功后清空：下一件商品从零开始拍，不会误把上一件的图带进去
     resetPhotos();

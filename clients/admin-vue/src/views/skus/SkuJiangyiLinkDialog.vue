@@ -89,8 +89,26 @@ interface StdSkuSearchResult {
   hidden: number;
 }
 
+interface AutoBindNote {
+  deviceId: string;
+  status: string;
+  classId: number | null;
+  reason: string;
+  mappingVerified: boolean;
+}
+
+interface AutoBindResult {
+  textName: string | null;
+  bound: number;
+  already: number;
+  notes: AutoBindNote[];
+  pendingManual: number;
+  message: string;
+}
+
 interface BindResponse {
   link?: JiangyiLink;
+  autoBind?: AutoBindResult;
 }
 
 /** 将邑待采集条目（§4.3.2）：已新增进将邑、还没采集学习过，商品库搜索搜不到它们 */
@@ -125,6 +143,11 @@ const includeAll = ref(false);
 const searchTotal = ref(0);
 const hiddenCount = ref(0);
 const binding = ref(false);
+const lastAutoBind = ref<AutoBindResult | null>(null);
+// 换 SKU/并发请求序号守卫：慢响应不得把上一个 SKU 的数据写进当前弹窗
+let loadSeq = 0;
+let searchSeq = 0;
+let pendingSeq = 0;
 
 // 将邑待采集（§4.3.2）：这批条目在商品库搜索里根本不出现，缺了它运营会误判「将邑库里没有」
 const pending = ref<PendingGatherView[]>([]);
@@ -132,6 +155,7 @@ const pendingName = ref('');
 const pendingLoading = ref(false);
 const pendingError = ref('');
 const deletingVendor = ref<number | null>(null);
+const unbinding = ref<number | null>(null);
 
 // 挂接前并排核对（平台商品 vs 将邑商品）；无条码一致时不勾选不允许提交
 const confirmItem = ref<StdSkuView | null>(null);
@@ -272,6 +296,13 @@ function open(row: {
   confirmVisible.value = false;
   confirmedSame.value = false;
   pendingName.value = '';
+  links.value = [];
+  pending.value = [];
+  pendingError.value = '';
+  lastAutoBind.value = null;
+  loadSeq++;
+  searchSeq++;
+  pendingSeq++;
   // 换 SKU 必须整表重置：分类/识别形态沿用上一个商品会写错将邑档案
   createForm.value = emptyCreateForm();
   // 建档表单尽量按平台商品预填，运营只核改不重输（条码/名称另从 skuBarcode/skuName 提交）。
@@ -300,44 +331,54 @@ async function loadCategories() {
       AdminEndpoints.jiangyiProductCategories,
       'GET'
     );
-  } catch {
-    // 拉取失败降级为手填编号（模板按 categories 为空切换），不阻断弹窗
+  } catch (e) {
+    // 拉取失败降级为手填编号（模板按 categories 为空切换），但必须明说，不能静默
     categories.value = [];
+    ElMessage.warning(errorMessage(e, '将邑分类加载失败，可手填分类编号'));
   }
 }
 
 async function load() {
+  const seq = ++loadSeq;
+  const targetSku = skuId.value;
   loading.value = true;
   try {
-    links.value = await api.request<JiangyiLink[]>(
-      AdminEndpoints.skuJiangyiLink(skuId.value),
-      'GET'
-    );
+    const rows = await api.request<JiangyiLink[]>(AdminEndpoints.skuJiangyiLink(targetSku), 'GET');
+    if (seq !== loadSeq || targetSku !== skuId.value) return;
+    links.value = rows;
   } catch (e) {
+    if (seq !== loadSeq) return;
+    links.value = [];
     ElMessage.error(errorMessage(e, '加载挂接信息失败'));
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
 /** 待采集列表拉取失败只就地提示：弹窗其余能力（搜索/挂接）仍可用，不该被它打断 */
 async function loadPending() {
+  const seq = ++pendingSeq;
   pendingLoading.value = true;
   pendingError.value = '';
   try {
-    pending.value = await api.request<PendingGatherView[]>(
+    const rows = await api.request<PendingGatherView[]>(
       AdminEndpoints.jiangyiPendingGather(pendingName.value.trim() || undefined),
       'GET'
     );
+    if (seq !== pendingSeq) return;
+    pending.value = rows;
   } catch (e) {
+    if (seq !== pendingSeq) return;
     pending.value = [];
-    pendingError.value = errorMessage(e, '加载将邑待采集列表失败');
+    pendingError.value = errorMessage(e, '加载待采集列表失败');
   } finally {
-    pendingLoading.value = false;
+    if (seq === pendingSeq) pendingLoading.value = false;
   }
 }
 
 async function search() {
+  const seq = ++searchSeq;
+  const targetSku = skuId.value;
   searching.value = true;
   try {
     const query = new URLSearchParams();
@@ -359,6 +400,7 @@ async function search() {
       AdminEndpoints.jiangyiStdSkus(query),
       'GET'
     );
+    if (seq !== searchSeq || targetSku !== skuId.value) return;
     const rawItems = Array.isArray(response) ? response : response.items || [];
     searchResults.value = rawItems.map((item) => ({
       ...item,
@@ -375,9 +417,10 @@ async function search() {
     hiddenCount.value = Array.isArray(response) ? 0 : (response.hidden ?? 0);
     searchAttempted.value = true;
   } catch (e) {
+    if (seq !== searchSeq) return;
     ElMessage.error(errorMessage(e, '搜索将邑商品库失败'));
   } finally {
-    searching.value = false;
+    if (seq === searchSeq) searching.value = false;
   }
 }
 
@@ -394,7 +437,7 @@ function openBindConfirm(item: StdSkuView) {
 
 async function confirmBind() {
   const item = confirmItem.value;
-  if (!item) {
+  if (!item || binding.value) {
     return;
   }
   binding.value = true;
@@ -409,10 +452,20 @@ async function confirmBind() {
       }
     );
     const state = response?.link?.jiangyiState;
-    ElMessage.success({
-      message: `已挂接。${stateNextStep(state)}`,
-      duration: 8000
-    });
+    lastAutoBind.value = response?.autoBind ?? null;
+    const pendingManual = response?.autoBind?.pendingManual ?? 0;
+    const autoMsg = response?.autoBind?.message ? `自动挂接：${response.autoBind.message}。` : '';
+    if (pendingManual > 0) {
+      ElMessage.warning({
+        message: `已挂接，但有 ${pendingManual} 台柜机需人工处理（明细见弹窗上方）。${autoMsg}${stateNextStep(state)}`,
+        duration: 10000
+      });
+    } else {
+      ElMessage.success({
+        message: `已挂接。${autoMsg}${stateNextStep(state)}`,
+        duration: 8000
+      });
+    }
     confirmVisible.value = false;
     emit('changed');
     await Promise.all([load(), search()]);
@@ -462,11 +515,29 @@ async function onMainImageUpload(options: UploadRequestOptions) {
   }
 }
 
+function goMapping(note: AutoBindNote) {
+  visible.value = false;
+  void router.push({
+    path: '/vision-mappings',
+    query: {
+      deviceId: note.deviceId,
+      keyword:
+        note.classId != null ? String(note.classId) : lastAutoBind.value?.textName || undefined
+    }
+  });
+}
+
 function openMultiShelf() {
   multiShelfDialog.value?.open({ skuId: skuId.value, skuName: skuName.value });
 }
 
 async function createInJiangyi() {
+  if (creating.value) return;
+  const salePrice = Number(createForm.value.salePrice.trim());
+  if (!createForm.value.salePrice.trim() || !Number.isFinite(salePrice) || salePrice <= 0) {
+    ElMessage.warning('售价必填且须大于 0（不能以 0 元建档）');
+    return;
+  }
   if (!createForm.value.catId) {
     ElMessage.warning('请选择将邑分类（列表加载失败时可手填编号）');
     return;
@@ -495,7 +566,7 @@ async function createInJiangyi() {
         catId: createForm.value.catId,
         brandName: createForm.value.brandName.trim() || '通用',
         purchasePrice: createForm.value.purchasePrice.trim() || '0',
-        salePrice: createForm.value.salePrice.trim() || '0',
+        salePrice: createForm.value.salePrice.trim(),
         mainImg: createForm.value.mainImg.trim() || undefined,
         color: createForm.value.color,
         category: createForm.value.category,
@@ -503,10 +574,20 @@ async function createInJiangyi() {
       }
     );
     const state = response?.link?.jiangyiState;
-    ElMessage.success({
-      message: `已在将邑建档并挂接。${stateNextStep(state)}`,
-      duration: 8000
-    });
+    lastAutoBind.value = response?.autoBind ?? null;
+    const pendingManual = response?.autoBind?.pendingManual ?? 0;
+    const autoMsg = response?.autoBind?.message ? `自动挂接：${response.autoBind.message}。` : '';
+    if (pendingManual > 0) {
+      ElMessage.warning({
+        message: `已在将邑建档并挂接，但有 ${pendingManual} 台柜机需人工处理（明细见弹窗上方）。${autoMsg}${stateNextStep(state)}`,
+        duration: 10000
+      });
+    } else {
+      ElMessage.success({
+        message: `已在将邑建档并挂接。${autoMsg}${stateNextStep(state)}`,
+        duration: 8000
+      });
+    }
     emit('changed'); // R5-A2：该路径同样产生挂接关系，父页状态列必须刷新
     await load();
   } catch (e) {
@@ -517,22 +598,26 @@ async function createInJiangyi() {
 }
 
 async function unbind(link: JiangyiLink) {
+  if (unbinding.value != null) return;
   try {
     await ElMessageBox.confirm(
-      '解挂后识别映射不再推荐此关联（记录留痕可复活）。确认解挂？',
+      '解挂只断开商品挂接（记录留痕可复活）；各柜机已生效的识别映射不会自动停用，仍可按映射结算。如需停用请到「识别映射」页逐柜停用。确认解挂？',
       '解挂确认',
       { type: 'warning', confirmButtonText: '解挂', cancelButtonText: '取消' }
     );
   } catch {
     return;
   }
+  unbinding.value = link.id;
   try {
     await api.request(`${AdminEndpoints.skuJiangyiLink(skuId.value)}/${link.id}`, 'DELETE');
-    ElMessage.success('已解挂');
+    ElMessage.success('已解挂（各柜识别映射未自动停用）');
     emit('changed');
     await load();
   } catch (e) {
     ElMessage.error(errorMessage(e, '解挂失败'));
+  } finally {
+    unbinding.value = null;
   }
 }
 
@@ -624,15 +709,60 @@ defineExpose({ open });
                 从将邑删除（仅填错返工）
               </el-button>
             </el-tooltip>
-            <el-button link type="danger" size="small" @click="unbind(link)">解挂</el-button>
+            <el-button
+              link
+              type="danger"
+              size="small"
+              :loading="unbinding === link.id"
+              @click="unbind(link)"
+              >解挂</el-button
+            >
           </div>
         </div>
       </div>
 
+      <div v-if="lastAutoBind" class="jy-auto-bind">
+        <div class="jy-auto-bind-head">
+          <span class="jy-auto-bind-title">自动挂接结果</span>
+          <span
+            class="jy-auto-bind-summary"
+            :class="{ 'jy-auto-bind-summary--warn': lastAutoBind.pendingManual > 0 }"
+          >
+            {{ lastAutoBind.message }}
+          </span>
+        </div>
+        <div v-if="lastAutoBind.textName" class="jy-auto-bind-hint">
+          识别名：{{ lastAutoBind.textName }}；挂上映射行不等于能结算，未复核柜机仍会 fail-closed。
+        </div>
+        <div
+          v-for="note in lastAutoBind.notes"
+          :key="note.deviceId + note.status"
+          class="jy-auto-bind-row"
+        >
+          <span>{{ note.deviceId }}</span>
+          <span v-if="note.classId != null" class="jy-auto-bind-class"
+            >编号 {{ note.classId }}</span
+          >
+          <el-tag size="small" :type="note.mappingVerified ? 'success' : 'warning'">
+            {{ note.mappingVerified ? '映射已复核' : '映射待复核' }}
+          </el-tag>
+          <span class="jy-auto-bind-reason">{{ note.reason }}</span>
+          <el-button
+            v-if="note.status !== 'BOUND' && note.status !== 'ALREADY'"
+            link
+            type="primary"
+            size="small"
+            @click="goMapping(note)"
+          >
+            去识别映射处理
+          </el-button>
+        </div>
+      </div>
+
       <div class="jy-link-section">
-        <div class="jy-link-label">将邑待采集（已新增进将邑、还没采集完成）</div>
+        <div class="jy-link-label">我方挂接中待采集（已挂接、采集未完成）</div>
         <div class="jy-link-hint">
-          这批条目在下面的商品库搜索里搜不到——「搜不到」不等于「将邑库里没有」。手机图采集请到商户小程序按拍摄提示逐张拍摄实物照提交（§7.7–7.9），审核通过后即可补货上架（§7.11）。
+          这里只列我方已挂接且状态为待采集/审核中/被驳回的商品，未挂接的将邑条目不在此列。手机图采集请到商户小程序按拍摄提示逐张拍摄实物照提交（§7.7–7.9），审核通过后即可补货上架（§7.11）。
         </div>
         <div class="jy-link-row">
           <el-input
@@ -645,7 +775,7 @@ defineExpose({ open });
           <el-button :loading="pendingLoading" @click="loadPending">刷新</el-button>
         </div>
         <div v-if="pendingError" class="jy-link-card-warn">{{ pendingError }}</div>
-        <div v-else-if="pending.length === 0" class="jy-link-empty">将邑侧没有待采集商品</div>
+        <div v-else-if="pending.length === 0" class="jy-link-empty">我方挂接中暂无待采集商品</div>
         <div v-for="item in pending" :key="item.productId" class="jy-link-card">
           <el-image v-if="item.mainImg" :src="item.mainImg" fit="cover" class="jy-link-thumb">
             <template #error><span class="jy-link-thumb-empty-text">无图</span></template>

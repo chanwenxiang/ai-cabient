@@ -45,9 +45,23 @@ public class AnnouncementService {
     public PageResult<Announcement> listPage(String keyword, String status, String priority, int page, int size) {
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
+        // 深链/直调传小写或拼错的状态/优先级此前静默空列表，运营误判「公告没了」
+        String normalizedStatus = normalizeFilter(status, Set.of("DRAFT", "PUBLISHED", "ARCHIVED", "DELETED"), "status");
+        String normalizedPriority = normalizeFilter(priority, Set.of("LOW", "NORMAL", "HIGH", "URGENT"), "priority");
         var result = repository.searchPage(
-                blankToNull(keyword), blankToNull(status), blankToNull(priority), p, s);
+                blankToNull(keyword), normalizedStatus, normalizedPriority, p, s);
         return new PageResult<>(result.getRecords(), p, s, result.getTotal());
+    }
+
+    private static String normalizeFilter(String value, Set<String> allowed, String field) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String normalized = value.trim().toUpperCase(Locale.ROOT);
+        if (!allowed.contains(normalized)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " 不支持: " + value.trim());
+        }
+        return normalized;
     }
 
     private static String blankToNull(String value) {
@@ -135,7 +149,7 @@ public class AnnouncementService {
         requireAnnouncementFields(title, content, targetScope, priority);
         Announcement a = new Announcement();
         a.setTitle(title.trim());
-        a.setContent(content);
+        a.setContent(content.trim());
         a.setAnnounceType("SYSTEM");
         a.setTargetScope(targetScope != null ? targetScope.trim().toUpperCase() : "ALL");
         a.setPriority(priority != null ? priority.trim().toUpperCase() : "NORMAL");
@@ -204,7 +218,7 @@ public class AnnouncementService {
         for (ImportItem item : items) {
             Announcement a = new Announcement();
             a.setTitle(item.title().trim());
-            a.setContent(item.content());
+            a.setContent(item.content().trim());
             a.setAnnounceType("SYSTEM");
             a.setTargetScope(item.targetScope().trim().toUpperCase(Locale.ROOT));
             a.setPriority(item.priority().trim().toUpperCase(Locale.ROOT));
@@ -241,6 +255,9 @@ public class AnnouncementService {
         if (content == null || content.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "内容不能为空");
         }
+        if (content.trim().length() > 10000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "内容最长 10000 字");
+        }
         if (targetScope != null && !targetScope.isBlank()
                 && !Set.of("ALL", "MERCHANT", "CONSUMER")
                         .contains(targetScope.trim().toUpperCase())) {
@@ -258,16 +275,30 @@ public class AnnouncementService {
     @Transactional
     public Announcement update(Long operatorId, Long announceId, String title, String content,
                                String targetScope, String priority) {
+        return update(operatorId, announceId, title, content, targetScope, priority, false);
+    }
+
+    /**
+     * 编辑已发布公告保存即对客户端可见，等同重新发布：除 edit 外另需 publish 权限
+     * （canPublish 由控制器按权限码判定），防只有 edit 的账号绕过发布复核改线上公告。
+     */
+    @Transactional
+    public Announcement update(Long operatorId, Long announceId, String title, String content,
+                               String targetScope, String priority, boolean canPublish) {
         return runWithAnnouncementLock(announceId,
-                () -> doUpdate(operatorId, announceId, title, content, targetScope, priority));
+                () -> doUpdate(operatorId, announceId, title, content, targetScope, priority, canPublish));
     }
 
     private Announcement doUpdate(Long operatorId, Long announceId, String title, String content,
-                                  String targetScope, String priority) {
+                                  String targetScope, String priority, boolean canPublish) {
         Announcement a = repository.findByIdForUpdate(announceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
         if ("ARCHIVED".equals(a.getStatus()) || "DELETED".equals(a.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已归档/已删除公告不可编辑，请先恢复为草稿");
+        }
+        if (STATUS_PUBLISHED.equals(a.getStatus()) && !canPublish) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "编辑已发布公告需要发布权限（ops:announcement:publish）");
         }
         // MA-122：update 与 create 同一套字段校验
         requireAnnouncementFields(title, content, targetScope, priority);
@@ -326,8 +357,9 @@ public class AnnouncementService {
             if ("ARCHIVED".equals(a.getStatus())) {
                 return a;
             }
-            if ("DELETED".equals(a.getStatus())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "已删除公告不可归档，请先恢复");
+            if (!STATUS_PUBLISHED.equals(a.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "仅已发布公告可归档（当前 " + a.getStatus() + "）");
             }
             a.setStatus("ARCHIVED");
             a.setUpdatedAt(Instant.now());

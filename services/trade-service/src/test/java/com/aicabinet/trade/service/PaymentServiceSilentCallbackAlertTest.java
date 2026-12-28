@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.trade.config.SecurityProperties;
 import com.aicabinet.trade.config.WeChatPayProperties;
 import com.aicabinet.trade.domain.RechargeOrder;
+import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.PaymentOperationMapper;
 import com.aicabinet.trade.mapper.RechargeOrderMapper;
 import com.aicabinet.trade.mapper.UserAccountMapper;
@@ -45,7 +46,7 @@ import static org.mockito.Mockito.when;
  * 修后形态：每类静默分支都经过 {@code alertSilentCallback} 留本地 log.error + 运营告警，
  * 但<b>响应语义刻意不变</b>（仍 200），且告警链路异常不得把回调变成 5xx。</p>
  *
- * <p>这 10 个用例是「这一类」而非「一处」：删掉任何一个分支的告警调用都会稳定转红。
+ * <p>这 17 个用例是「这一类」而非「一处」：删掉任何一个分支的告警调用都会稳定转红。
  * 静态门禁 {@code check-payment-callback-silent-trace.mjs} 负责钉住全族收口形态与 fail-open 三要素。</p>
  */
 @ExtendWith(MockitoExtension.class)
@@ -150,6 +151,111 @@ class PaymentServiceSilentCallbackAlertTest {
         assertDoesNotThrow(() -> paymentService.handleAlipayNotify(verified));
 
         verifySilentAlert("ALIPAY_RECHARGE_NOTIFY_AMOUNT_INVALID", "R-ALI-AMT");
+    }
+
+    // ── 支付宝充值回调：新增静默分支（缺单号 / 交易号 / 付款人 / 终态） ────
+
+    @Test
+    void alipayRecharge_missingOutTradeNo_alertsAndDoesNotCredit() {
+        Map<String, String> verified = alipaySuccess("", "1.00");
+        verified.put("trade_no", "ALI-TN-1");
+        stubAlipay(verified);
+
+        assertDoesNotThrow(() -> paymentService.handleAlipayNotify(verified));
+
+        verifySilentAlert("ALIPAY_RECHARGE_NOTIFY_MISSING_OUT_TRADE_NO", "ALI-TN-1");
+    }
+
+    @Test
+    void alipayRecharge_tradeNoMismatch_alertsAndDoesNotCredit() {
+        Map<String, String> verified = alipaySuccess("R-ALI-TN", "1.00");
+        verified.put("trade_no", "ALI-NEW");
+        stubAlipay(verified);
+        RechargeOrder order = order("R-ALI-TN", "ALIPAY", 100);
+        order.setAlipayTradeNo("ALI-OLD");
+        when(rechargeOrderRepository.findById("R-ALI-TN")).thenReturn(Optional.of(order));
+
+        assertDoesNotThrow(() -> paymentService.handleAlipayNotify(verified));
+
+        verifySilentAlert("ALIPAY_RECHARGE_NOTIFY_TRADE_NO_MISMATCH", "ALI-NEW");
+    }
+
+    @Test
+    void alipayRecharge_buyerMismatch_alertsAndDoesNotCredit() {
+        Map<String, String> verified = alipaySuccess("R-ALI-BUYER", "1.00");
+        verified.put("buyer_id", "2088999999999999");
+        stubAlipay(verified);
+        when(rechargeOrderRepository.findById("R-ALI-BUYER"))
+                .thenReturn(Optional.of(order("R-ALI-BUYER", "ALIPAY", 100)));
+        UserInfo orderUser = new UserInfo();
+        orderUser.setAlipayUserId("2088000000000001");
+        when(userInfoRepository.findById(10001L)).thenReturn(Optional.of(orderUser));
+
+        assertDoesNotThrow(() -> paymentService.handleAlipayNotify(verified));
+
+        verifySilentAlert("ALIPAY_RECHARGE_NOTIFY_BUYER_MISMATCH", "R-ALI-BUYER");
+    }
+
+    @Test
+    void alipayRecharge_terminalOrder_alertsAndDoesNotCredit() {
+        Map<String, String> verified = alipaySuccess("R-ALI-TERM", "1.00");
+        stubAlipay(verified);
+        RechargeOrder order = order("R-ALI-TERM", "ALIPAY", 100);
+        order.setStatus("REFUNDED");
+        when(rechargeOrderRepository.findById("R-ALI-TERM")).thenReturn(Optional.of(order));
+
+        assertDoesNotThrow(() -> paymentService.handleAlipayNotify(verified));
+
+        verifySilentAlert("ALIPAY_RECHARGE_NOTIFY_TERMINAL_ORDER", "R-ALI-TERM");
+    }
+
+    // ── 支付宝协议/退款通知：静默分支必须留痕 ────────────────────────────
+
+    @Test
+    void alipayAgreement_unbound_alertsAndAcks() {
+        Map<String, String> verified = new HashMap<>();
+        verified.put("notify_type", "agreement_sign");
+        verified.put("external_agreement_no", "EXT-1");
+        verified.put("agreement_no", "AGREE-1");
+        verified.put("status", "NORMAL");
+        verified.put("alipay_user_id", "2088000000000001");
+        stubAlipay(verified);
+        when(payScoreService.bindAlipayAgreementFromNotify(
+                "EXT-1", "AGREE-1", "NORMAL", "2088000000000001")).thenReturn(false);
+
+        assertDoesNotThrow(() -> paymentService.handleAlipayNotify(verified));
+
+        verifySilentAlert("ALIPAY_AGREEMENT_NOTIFY_UNBOUND", "EXT-1");
+    }
+
+    @Test
+    void alipayRefund_notifyNotSuccess_alertsAndAcks() {
+        Map<String, String> verified = new HashMap<>();
+        verified.put("trade_status", "TRADE_SUCCESS");
+        verified.put("out_trade_no", "R-ALI-RF");
+        verified.put("out_request_no", "EXT-REFUND-1");
+        verified.put("refund_status", "REFUND_FAILED");
+        verified.put("refund_fee", "1.00");
+        stubAlipay(verified);
+
+        assertDoesNotThrow(() -> paymentService.handleAlipayNotify(verified));
+
+        verifySilentAlert("ALIPAY_REFUND_NOTIFY_NOT_SUCCESS", "EXT-REFUND-1");
+    }
+
+    @Test
+    void alipayRefund_manualReview_alertsAndAcks() {
+        Map<String, String> verified = new HashMap<>();
+        verified.put("trade_status", "TRADE_SUCCESS");
+        verified.put("out_trade_no", "R-ALI-RF");
+        verified.put("out_request_no", "EXT-REFUND-2");
+        verified.put("refund_status", "REFUND_SUCCESS");
+        verified.put("refund_fee", "1.00");
+        stubAlipay(verified);
+
+        assertDoesNotThrow(() -> paymentService.handleAlipayNotify(verified));
+
+        verifySilentAlert("ALIPAY_REFUND_NOTIFY_MANUAL_REVIEW", "EXT-REFUND-2");
     }
 
     // ── 微信退款回调 / 手工退款同步：同族四分支 ──────────────────────────
