@@ -111,4 +111,40 @@ class ApprovalManualStartGuardTest {
         assertTrue(e.getReason() != null && e.getReason().contains("审批定义不存在"));
         verify(definitionRepository).findByBizType("LEAVE_REQUEST");
     }
+
+    @Test
+    void startBusinessRequired_systemBizType_bypassesManualBanButFailsLoudOnMissingConfig() {
+        // 业务内部发起 SETTLEMENT_BILL_ADJUSTMENT 不得被「不可手动发起」拦（曾因误调 startManual 全量 400）
+        when(definitionRepository.findByBizType("SETTLEMENT_BILL_ADJUSTMENT")).thenReturn(Optional.empty());
+        ResponseStatusException missing = assertThrows(ResponseStatusException.class,
+                () -> service.startBusinessRequired("SETTLEMENT_BILL_ADJUSTMENT", "1", 1L, "月结调整", 900L));
+        assertEquals(HttpStatus.BAD_REQUEST, missing.getStatusCode());
+        assertTrue(missing.getReason() != null && missing.getReason().contains("审批定义不存在"));
+
+        // 定义齐全时正常进入 start 建实例（不落入 startManual 的系统类型拒绝）
+        ApprovalDefinition def = new ApprovalDefinition();
+        def.setDefId(9L);
+        def.setBizType("SETTLEMENT_BILL_ADJUSTMENT");
+        def.setEnabled(true);
+        when(definitionRepository.findByBizType("SETTLEMENT_BILL_ADJUSTMENT")).thenReturn(Optional.of(def));
+        com.aicabinet.trade.domain.ApprovalNode node = new com.aicabinet.trade.domain.ApprovalNode();
+        node.setNodeId(91L);
+        node.setSeq(1);
+        node.setAssigneeType("PERM");
+        node.setAssigneeValue("ops:merchant-withdraw:review");
+        when(nodeRepository.findByDefIdOrderBySeqAsc(9L)).thenReturn(List.of(node));
+        when(permissionRepository.findUserIdsByPermCode("ops:merchant-withdraw:review"))
+                .thenReturn(List.of(2L));
+        when(instanceRepository.findByBizTypeAndBizId("SETTLEMENT_BILL_ADJUSTMENT", "2"))
+                .thenReturn(Optional.empty());
+        when(instanceRepository.save(org.mockito.ArgumentMatchers.any())).thenAnswer(inv -> {
+            com.aicabinet.trade.domain.ApprovalInstance a = inv.getArgument(0);
+            a.setInstanceId(102L);
+            return a;
+        });
+
+        service.startBusinessRequired("SETTLEMENT_BILL_ADJUSTMENT", "2", 1L, "月结调整", 900L);
+        verify(instanceRepository).save(org.mockito.ArgumentMatchers.any());
+        verify(taskRepository).save(org.mockito.ArgumentMatchers.any());
+    }
 }

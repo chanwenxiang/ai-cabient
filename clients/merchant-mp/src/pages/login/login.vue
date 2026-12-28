@@ -246,7 +246,7 @@ import {
   changeMerchantPassword,
   clearSession
 } from '@/utils/merchant-api';
-import { showDevTools } from '@/utils/runtime-flags';
+import { isDevBuildStatic } from '@/utils/runtime-flags';
 import PrivacyConsentModal from '@aicabinet/shared-uni/components/privacy-consent-modal.vue';
 import { usePrivacyConsentModal } from '@aicabinet/shared-uni/use-privacy-consent';
 import loginBgUrl from '@/static/bg-vending-night.jpg';
@@ -306,11 +306,14 @@ function clearStoredPassword() {
 }
 clearStoredPassword();
 
-const isDev = showDevTools();
-const demoPhone = String(import.meta.env.VITE_DEMO_PHONE || '').trim();
-const demoPassword = String(import.meta.env.VITE_DEMO_PASSWORD || '').trim();
+// demo 提示用 isDevBuildStatic 让生产构建整段死代码消除（体验账号模板字面量不进发布包）
+const isDev = isDevBuildStatic;
+const demoPhone = isDevBuildStatic ? String(import.meta.env.VITE_DEMO_PHONE || '').trim() : '';
+const demoPassword = isDevBuildStatic
+  ? String(import.meta.env.VITE_DEMO_PASSWORD || '').trim()
+  : '';
 const demoHint =
-  isDev && demoPhone && demoPassword ? `体验账号：${demoPhone} / ${demoPassword}` : '';
+  isDevBuildStatic && demoPhone && demoPassword ? `体验账号：${demoPhone} / ${demoPassword}` : '';
 
 const phone = ref(isDev && demoPhone ? demoPhone : '');
 const password = ref(isDev && demoPassword ? demoPassword : '');

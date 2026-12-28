@@ -292,7 +292,7 @@ import {
 } from '@/utils/consumer-api';
 import { loadConsumerFlags } from '@/utils/feature-flags';
 import { eventInputValue, readDomFieldValue, readDomPassword } from '@/utils/form-bind';
-import { isDevBuild, showDevTools } from '@/utils/runtime-flags';
+import { isDevBuild, isDevBuildStatic, showDevTools } from '@/utils/runtime-flags';
 import loginBgUrl from '@/static/bg-cooler.jpg';
 
 const { showPrivacy, refreshPrivacyGate, onPrivacyAccepted, onPrivacyDeclined } =
@@ -323,15 +323,17 @@ const authSubtitle = computed(() =>
     : '微信授权即可开门购物；手机号仅作备用验证'
 );
 const isDev = showDevTools();
-// 2026-12-27 P1：demo 账号/万能码只许 dev 构建读取——isDevBuild 是编译期常量，
-// 生产构建此处死代码消除，误带 VITE_DEMO_* 也不会内联进包；
-// 构建门禁 validate-miniapp-env 另在 production 发现非空 VITE_DEMO_* 直接失败。
-const demoPhone = isDevBuild ? String(import.meta.env.VITE_DEMO_PHONE || '').trim() : '';
-const demoPassword = isDevBuild ? String(import.meta.env.VITE_DEMO_PASSWORD || '').trim() : '';
+// 2026-12-27 P1：demo 账号/万能码只许 dev 构建读取——用可静态折叠的 isDevBuildStatic
+// （不含 String/toLowerCase 调用），生产构建 Rollup 死代码消除，连「体验账号：」模板字面量
+// 也不进包；构建门禁 validate-miniapp-env 另在 production 发现非空 VITE_DEMO_* 直接失败。
+const demoPhone = isDevBuildStatic ? String(import.meta.env.VITE_DEMO_PHONE || '').trim() : '';
+const demoPassword = isDevBuildStatic
+  ? String(import.meta.env.VITE_DEMO_PASSWORD || '').trim()
+  : '';
 // 演示账号主路径是短信万能码；密码页仍可选手动切。避免 H5 默认停在密码导致「获取验证码」不可见。
 const mode = ref<'password' | 'sms'>('sms');
 const demoHint = computed(() => {
-  if (!isDev) return '';
+  if (!isDevBuildStatic) return '';
   if (mode.value === 'password' && demoPhone && demoPassword) {
     return `体验账号：${demoPhone} / ${demoPassword}`;
   }

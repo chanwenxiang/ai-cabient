@@ -584,17 +584,22 @@ async function main() {
       record('M-09c', '补货详情抽屉可关闭（点遮罩）', 'UX', 'SKIP', '当前无补货任务', null);
     }
 
-    // —— M-10 我的页深层导航 ——
+    // —— M-10 深层导航（2026-12-27 入口去重后：orders/wallet 只在工作台快捷格，其余在「我的」）——
     const minePages = [
-      { label: '柜机订单', key: 'orders', marker: /柜机订单|暂无柜机订单|已支付/ },
+      {
+        label: '柜机订单',
+        key: 'orders',
+        from: '/pages/home/home',
+        marker: /柜机订单|暂无柜机订单|已支付/
+      },
       { label: '团队成员', key: 'team', marker: /团队成员|邀请成员/ },
-      { label: '商户钱包', key: 'wallet', marker: /商户钱包|可用余额/ },
+      { label: '商户钱包', key: 'wallet', from: '/pages/home/home', marker: /商户钱包|可用余额/ },
       { label: '分账明细', key: 'splits', marker: /分账明细|暂无分账异常/ },
       { label: '线长钱包', key: 'line-wallet', marker: /线长钱包|可用余额/ },
       { label: '通知公告', key: 'announcements', marker: /通知公告|暂无平台公告/ }
     ];
     for (const p of minePages) {
-      await gotoPath(page, '/pages/mine/mine');
+      await gotoPath(page, p.from || '/pages/mine/mine');
       const ok = await clickByText(page, p.label, { exact: true });
       await page.waitForTimeout(2000);
       text = await bodyText(page);

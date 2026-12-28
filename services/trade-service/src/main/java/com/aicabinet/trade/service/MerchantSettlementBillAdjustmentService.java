@@ -179,8 +179,11 @@ public class MerchantSettlementBillAdjustmentService {
         adjustmentRepository.insert(row);
         appendAudit(row, "CREATE", operatorId, "创建调整单，待审批");
         // 定义缺失/停用/无处理人必须显式失败，不能留下永无审批入口的假待办。
-        approvalWorkflowService.startManual(operatorId == null ? SystemConfigService.SYSTEM_OPERATOR_ID : operatorId,
-                APPROVAL_BIZ_TYPE, String.valueOf(row.getAdjustmentId()),
+        // 业务内部发起走 startBusinessRequired，不能调后台手动入口 startManual
+        // （SETTLEMENT_BILL_ADJUSTMENT 属 SYSTEM_BIZ_TYPES，手动入口必 400）。
+        approvalWorkflowService.startBusinessRequired(APPROVAL_BIZ_TYPE,
+                String.valueOf(row.getAdjustmentId()),
+                operatorId == null ? SystemConfigService.SYSTEM_OPERATOR_ID : operatorId,
                 "月结调整 " + row.getAdjustmentNo() + " 商户=" + row.getMerchantId()
                         + " 调整=" + BigDecimal.valueOf(merchant, 2).toPlainString() + "元",
                 // 商户调整额绝对值登记审批金额（待办金额列展示，符号由 DTO 按标题还原）

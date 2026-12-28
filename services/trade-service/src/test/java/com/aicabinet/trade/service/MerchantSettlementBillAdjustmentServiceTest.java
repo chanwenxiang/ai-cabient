@@ -109,8 +109,8 @@ class MerchantSettlementBillAdjustmentServiceTest {
         assertEquals(-900, item.merchantDeltaCents());
         assertEquals("REFUND", item.sourceType());
         assertEquals("PENDING", item.status());
-        verify(approvalWorkflowService).startManual(eq(0L), eq("SETTLEMENT_BILL_ADJUSTMENT"),
-                eq("1"), anyString(), eq(900L));
+        verify(approvalWorkflowService).startBusinessRequired(eq("SETTLEMENT_BILL_ADJUSTMENT"),
+                eq("1"), eq(0L), anyString(), eq(900L));
         verify(distributedLockService).tryLock("settlement-bill:rebuild:2026-09", 120L, 5L);
         verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
     }

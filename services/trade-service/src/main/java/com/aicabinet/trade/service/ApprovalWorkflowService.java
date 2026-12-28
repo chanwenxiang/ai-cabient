@@ -417,6 +417,30 @@ public class ApprovalWorkflowService {
     }
 
     /**
+     * 业务单据提交触发的必达审批发起（如月结调整单）：由业务服务校验单据/金额后内部调用，
+     * 不属于后台手动发起，故不受 {@link #startManual} 的 {@link #SYSTEM_BIZ_TYPES} 限制；
+     * 但定义缺失/停用/无节点仍 fail-loud（400），不静默留下无审批入口的 PENDING 单据。
+     * 已有 PENDING/APPROVED 实例时幂等返回（同 {@link #start}）。
+     */
+    @Transactional
+    public void startBusinessRequired(String bizType, String bizId, Long submitterId, String title,
+                                      Long amountCents) {
+        if (bizType == null || bizType.isBlank() || bizId == null || bizId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "bizType 与 bizId 均必填");
+        }
+        String type = bizType.trim();
+        ApprovalDefinition def = definitionRepository.findByBizType(type)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批定义不存在：" + type));
+        if (Boolean.FALSE.equals(def.getEnabled())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批定义已停用：" + type);
+        }
+        if (nodeRepository.findByDefIdOrderBySeqAsc(def.getDefId()).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批定义未配置节点：" + type);
+        }
+        start(type, bizId.trim(), submitterId, title, amountCents);
+    }
+
+    /**
      * R9 拍板：后台手动发起审批——让「新建审批流定义」零代码即可用（选定义+填业务单号直接建实例）。
      * 与业务自动触发的 {@link #start} 不同：定义缺失/禁用/无节点必须 fail-loud（400），
      * 而非静默不建；同 bizType+bizId 已有 PENDING/APPROVED 实例时拒绝重复发起。

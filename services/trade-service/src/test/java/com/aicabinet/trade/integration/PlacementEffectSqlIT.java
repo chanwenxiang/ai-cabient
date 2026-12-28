@@ -161,7 +161,9 @@ class PlacementEffectSqlIT {
                 .filter(r -> "ACTIVITY".equals(r.subjectKind()) && r.subjectId() == ACTIVITY_ID)
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("服务层未返回弹窗位行：" + svc));
-        assertEquals(2.0, popupRow.exposurePerUser(), 1e-9);
+        // 分子分母同为已归因口径：3 次已归因曝光（A×2+B×1）/ 2 名已归因用户 = 1.5，
+        // 第 4 次未归因曝光只进 exposure_count(=4) 不抬高人均。
+        assertEquals(1.5, popupRow.exposurePerUser(), 1e-9);
         assertEquals(2L, popupRow.maxExposurePerUser());
         assertEquals("批次T测试活动", popupRow.subjectName(),
                 "弹窗位主体名必须取自 promotion_activity（ACT| 键），不能落到广告计划的 id 空间");

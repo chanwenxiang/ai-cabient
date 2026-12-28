@@ -10,6 +10,12 @@
 export const isDevBuild =
   !!import.meta.env.DEV || String(import.meta.env.MODE || '').toLowerCase() === 'development';
 
+/**
+ * 可静态折叠的 dev 判定：只做字面布尔/等值比较，不套 String()/toLowerCase()，
+ * 供 demo 提示模板字面量等需要在生产包被 Rollup 死代码消除的分支使用。
+ */
+export const isDevBuildStatic = import.meta.env.DEV || import.meta.env.MODE === 'development';
+
 /** 是否展示开发联调工具（手输柜号、模拟充值、沙箱等） */
 export function showDevTools(): boolean {
   return isDevBuild;
