@@ -8004,6 +8004,10 @@
     {
       "commit": "de6cf3f3",
       "why": "round-20 批次编译/门禁收口：WebConfig YAML 转换器包名与 AdminJiangyiControllerTest 新签名、反馈幂等 V653 后端落库、InlineNotice 承接新增提示、OpenAPI 重生成与 static/admin 重建、门禁基线/夹具按实测对齐；属批次落码后的合规与编译收口，不挂审计条目号、无条目↔文件对账，故入白名单带理由"
+    },
+    {
+      "commit": "bd64e7a8",
+      "why": "PR #28 CI 红收口：月结调整业务内部发起审批由误调 startManual 改走新增 startBusinessRequired（修复 SYSTEM_BIZ_TYPES 守卫误伤业务发起 400）、两端 login demo 提示改可静态折叠 isDevBuildStatic 使生产包剥掉体验账号字面量、scheduler 锚点与 PlacementEffectSqlIT 人均口径断言对齐、UAT M-10 orders/wallet 改从工作台快捷格进入；属 CI 实跑缺陷与断言收口，不挂审计条目号、无条目↔文件对账，故入白名单带理由"
     }
   ]
 }
