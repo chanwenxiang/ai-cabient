@@ -5,6 +5,7 @@ import dictSource from './DictManageView.vue?raw';
 import sessionSource from '../sessions/SessionListView.vue?raw';
 import staffSource from '../growth/ReplenishmentStaffView.vue?raw';
 import globalSearchSource from '@/components/GlobalSearch.vue?raw';
+import alertReadinessSource from '@/utils/alert-escalation-readiness.ts?raw';
 
 /**
  * 运营反馈五组的可发现性/假数据回归：
@@ -71,10 +72,15 @@ describe('no fake durations / masked phone', () => {
 describe('alert readiness and no fake state (subset C)', () => {
   it('alert page summarizes escalation/channel readiness gaps', () => {
     expect(alertRuleSource).toContain('readinessIssues');
-    expect(alertRuleSource).toContain('告警就绪检查');
+    // 2026-12-28 文案调整：「告警就绪检查：以下 N 项未就绪」改为更醒目的「告警未就绪（N 项）」
+    expect(alertRuleSource).toContain('告警未就绪');
     expect(alertRuleSource).toContain('P0 告警升级链总开关未开启');
-    expect(alertRuleSource).toContain('超管回落手机号未填');
     expect(alertRuleSource).toContain('未配置（按默认）');
+    // 电话通道/值班（含超管回落手机号）无条件检查，已抽到 util：告警页必须调用它，
+    // 且两条文案位于 util（collectEscalationReadinessIssues）中。
+    expect(alertRuleSource).toContain('collectEscalationReadinessIssues');
+    expect(alertReadinessSource).toContain('超管回落手机号未填');
+    expect(alertReadinessSource).toContain('电话升级通道未配置');
   });
 
   it('config page reset clears group and load failures are not fake-empty', () => {
