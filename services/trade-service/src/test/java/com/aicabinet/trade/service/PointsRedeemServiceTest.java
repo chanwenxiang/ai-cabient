@@ -12,6 +12,7 @@ import com.aicabinet.trade.mapper.CouponDefinitionMapper;
 import com.aicabinet.trade.mapper.MemberMapper;
 import com.aicabinet.trade.mapper.MemberPointsLogMapper;
 import com.aicabinet.trade.mapper.PointsRedeemItemMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -50,6 +51,16 @@ class PointsRedeemServiceTest {
     @Mock private AdminAuditService auditService;
 
     @InjectMocks private PointsRedeemService service;
+
+    @BeforeEach
+    void setUpLambdaCache() {
+        // adminUpsert/adminSetStatus 走 Wrappers.lambdaUpdate()：纯 Mockito 单测无 MyBatis 容器，
+        // 若 JVM 内尚无其他测试初始化 PointsRedeemItem 的 TableInfo，Lambda 列解析会报 lambda cache 缺失。
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                PointsRedeemItem.class);
+    }
 
     private void stubRedeemLocks(long userId, long itemId) {
         lenient().when(distributedLockService.tryLock(
