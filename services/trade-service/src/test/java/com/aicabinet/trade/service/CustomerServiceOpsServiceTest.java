@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -71,6 +72,39 @@ class CustomerServiceOpsServiceTest {
     void replyRejectsBlankBody() {
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service.replyToConsumer(100000010L, "T1", "  "));
+        assertEquals(400, e.getStatusCode().value());
+    }
+
+    /**
+     * 话术模板预填 → 发送契约（前端 buildDisputeReplyPayload 发 {body}）：
+     * ReplyRequest 正式字段是 body，content 仅旧包兼容别名，两者都给以 body 为准。
+     */
+    @Test
+    void replyRequestBodyFieldWinsOverContentAlias() {
+        var request = new com.aicabinet.trade.api.AdminCustomerServiceController.ReplyRequest(
+                "您好，经核对差额将原路退回。", "旧字段内容");
+        assertEquals("您好，经核对差额将原路退回。", request.effectiveBody());
+        var legacyOnly = new com.aicabinet.trade.api.AdminCustomerServiceController.ReplyRequest(
+                null, "旧包内容");
+        assertEquals("旧包内容", legacyOnly.effectiveBody());
+    }
+
+    /** 回复端点权限码钉死 ops:dispute:reply（非 resolve），与前端入口显隐同源。 */
+    @Test
+    void replyEndpointRequiresDisputeReplyPermission() throws Exception {
+        var method = com.aicabinet.trade.api.AdminCustomerServiceController.class.getMethod(
+                "reply", jakarta.servlet.http.HttpServletRequest.class, String.class,
+                com.aicabinet.trade.api.AdminCustomerServiceController.ReplyRequest.class);
+        var gate = method.getAnnotation(com.aicabinet.trade.auth.RequiresPermissions.class);
+        assertArrayEquals(new String[] {"ops:dispute:reply"}, gate.value());
+        assertEquals("ops:dispute:reply", CustomerServiceOpsService.PERM_REPLY);
+    }
+
+    /** 长度上限 1024 与前端 DISPUTE_REPLY_MAX_LENGTH 同源：1025 必拒。 */
+    @Test
+    void replyRejectsOver1024Chars() {
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.replyToConsumer(100000010L, "T1", "字".repeat(1025)));
         assertEquals(400, e.getStatusCode().value());
     }
 

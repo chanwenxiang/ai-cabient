@@ -73,7 +73,10 @@ jobs:
           fi
 
           MSG="$(git log -1 --format=%B "$HEAD_SHA")"
-          if printf '%s' "$MSG" | grep -qF '[skip-deploy]'; then
+          # 🔴 禁 printf | grep -q / head：pipefail 下消费者早退会让 printf 吃 SIGPIPE（141），
+          # 大改动集时误判 should_deploy=false（2026-12-28 PR #29 实证，1063 个部署面文件被跳过）。
+          case "$MSG" in *'[skip-deploy]'*) SKIP_DEPLOY=1 ;; *) SKIP_DEPLOY=0 ;; esac
+          if [ "$SKIP_DEPLOY" = "1" ]; then
             echo "should_deploy=false" >> "$GITHUB_OUTPUT"
             echo "reason=提交信息含 [skip-deploy]" >> "$GITHUB_OUTPUT"
             echo "⏭️ 提交信息含 [skip-deploy]，不排队"
@@ -93,10 +96,10 @@ jobs:
           CHANGED="$(for c in $RANGE; do git show --name-only --format='' "$c"; done | sort -u | sed '/^$/d')"
           echo "窗口内提交数：$(printf '%s\n' "$RANGE" | grep -c . || true)"
           echo "本次改动文件数：$(printf '%s\n' "$CHANGED" | grep -c . || true)"
-          printf '%s\n' "$CHANGED" | head -30
+          printf '%s\n' "$CHANGED" | sed -n '1,30p'
 
           # 部署面：后端/网关、基础设施与镜像、三端前端、共享包、迁移脚本、依赖锁
-          if printf '%s\n' "$CHANGED" | grep -qE '^(services/|infra/|clients/|packages/|db/|scripts/deploy-prod\.sh$|pom\.xml$|package\.json$|pnpm-lock\.yaml$)'; then
+          if grep -qE '^(services/|infra/|clients/|packages/|db/|scripts/deploy-prod\.sh$|pom\.xml$|package\.json$|pnpm-lock\.yaml$)' <<<"$CHANGED"; then
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
             echo "reason=触及部署面" >> "$GITHUB_OUTPUT"
             echo "✅ 触及部署面，进入待批准队列"

@@ -271,6 +271,8 @@ public class MerchantWithdrawService {
     @Transactional
     public MerchantWalletAccountDto adjustLocked(Long operatorId, String merchantId, long amountCents, String remark,
                                                 String requestNo) {
+        // CONCURRENCY: 调用方 adjust() 在事务外经 runWithMerchantWalletLock(merchantId) 按商户串行，
+        // 事务体仅经 self 代理进入；记账走 creditIfAbsent/debitIfAbsent 的 (refType, refId) 唯一键幂等。
         String note = remark == null || remark.isBlank() ? "运营调账" : remark.trim();
         // 回放判定先于记账：命中同键即不落第二笔流水。
         var replay = merchantWalletService.findLedgerByRef(merchantId, ADJUST_REF_TYPE, requestNo);
@@ -320,15 +322,15 @@ public class MerchantWithdrawService {
         if (freezePendingReview) {
             Merchant merchant = requireMerchant(merchantId);
             // fail-closed：无审批定义时整笔回滚，绝不留「冻结了却无人能审」的孤儿资金。
-            // 金额登记绝对值（审批分级口径非负）；带符号展示由待办 DTO 按标题方向还原，
-            // 不传金额则审批待办金额列为空（标题里有金额也对不上列）。
+            // 金额带符号登记（负数=扣减）：分级按绝对值，方向落 signed_amount_cents
+            // 供待办展示，不再靠标题解析还原；不传金额则待办金额列为空。
             approvalWorkflowService.startRequired(
                     BIZ_WALLET_ADJUST,
                     requestNo,
                     operatorId,
                     "商户调账 " + merchant.getMerchantName() + " ¥"
                             + yuan(amountCents),
-                    Math.abs(amountCents));
+                    amountCents);
         } else if (Math.abs(amountCents) >= policy.merchantReviewThresholdCents()) {
             Merchant merchant = requireMerchant(merchantId);
             approvalWorkflowService.start(
@@ -337,7 +339,7 @@ public class MerchantWithdrawService {
                     operatorId,
                     "商户调账 " + merchant.getMerchantName() + " ¥"
                             + yuan(amountCents),
-                    Math.abs(amountCents));
+                    amountCents);
         }
         return toAccountDto(requireMerchant(merchantId));
     }

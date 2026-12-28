@@ -92,6 +92,30 @@ class PlatformFundBillReconcilerTest {
 
         assertEquals(false, result.adjusted());
         verify(accountMapper, never()).adjustBalance(anyLong(), anyLong());
+        // 「当日已核对」是幂等跳过，不得推进核对时间冒充本次刚核对过
+        verify(accountMapper, never()).touchBalanceVerified(anyLong());
+        verify(flowMapper, never()).insert(any());
+    }
+
+    @Test
+    void balancedReconTouchesVerifiedAtWithoutAdjustingBalance() {
+        // 台账现余额 100、账期后流水 +20 ⇒ 账期末 80，与账单期末 80 逐分相等（对账平）
+        PlatformFundAccount account = account(100L);
+        when(accountMapper.findByChannel("微信")).thenReturn(Optional.of(account));
+        when(fundBillService.fetchOperatingAccount(DATE)).thenReturn(
+                new WeChatFundBillCsvParser.FundBill(DATE, List.of(), 80L, 0L));
+        when(flowMapper.countByRefTypeAndRefId("WECHAT_FUND_BILL", "2026-11-23")).thenReturn(0L);
+        when(flowMapper.sumAmountByAccountIdBetween(eq(1L), any(), any())).thenReturn(20L);
+        when(accountMapper.findByIdForUpdate(1L)).thenReturn(Optional.of(account));
+        when(accountMapper.touchBalanceVerified(1L)).thenReturn(true);
+
+        PlatformFundBillReconciler.ReconResult result = reconciler.reconcile(DATE);
+
+        assertEquals(false, result.adjusted());
+        assertEquals(0L, result.diffCents());
+        // 只推进核对时间：余额数值不动、不落调整流水
+        verify(accountMapper).touchBalanceVerified(1L);
+        verify(accountMapper, never()).adjustBalance(anyLong(), anyLong());
         verify(flowMapper, never()).insert(any());
     }
 

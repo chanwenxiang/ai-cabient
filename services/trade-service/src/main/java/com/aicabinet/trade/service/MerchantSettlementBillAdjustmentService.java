@@ -193,8 +193,9 @@ public class MerchantSettlementBillAdjustmentService {
                 operatorId == null ? SystemConfigService.SYSTEM_OPERATOR_ID : operatorId,
                 "月结调整 " + row.getAdjustmentNo() + " 商户=" + row.getMerchantId()
                         + " 调整=" + BigDecimal.valueOf(merchant, 2).toPlainString() + "元",
-                // 商户调整额绝对值登记审批金额（待办金额列展示，符号由 DTO 按标题还原）
-                Math.abs(merchant));
+                // 商户调整额带符号登记（负数=扣减）：分级按绝对值，方向落
+                // signed_amount_cents 供待办展示，不再靠标题解析还原符号。
+                merchant);
         adminAuditService.appendLog(operatorId, "SETTLEMENT_BILL_ADJUSTMENT_CREATE",
                 "MERCHANT_SETTLEMENT_BILL", bill.getBillNo(),
                 "adjustmentId=" + row.getAdjustmentId() + ";merchantDeltaCents=" + merchant

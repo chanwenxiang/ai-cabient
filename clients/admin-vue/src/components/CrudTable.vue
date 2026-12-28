@@ -254,7 +254,13 @@
               @click="table.refresh()"
               >重新加载</el-button
             >
-            <div v-if="$slots['empty-extra']" class="crud-empty__extra">
+            <!-- 真空引导出口只在真空时显：加载失败/过期时上面已显失败+重试，
+                 不得再叠「暂无」引导。此门控收口在组件，页面插槽内不要再重复
+                 写 !loadFailed && !staleData（此前进件/反馈两页各抄一份）。 -->
+            <div
+              v-if="$slots['empty-extra'] && !table.loadFailed && !table.staleData"
+              class="crud-empty__extra"
+            >
               <slot name="empty-extra" />
             </div>
           </div>
@@ -306,7 +312,9 @@
          所以回归判据是「产物里不再出现这两个按钮文案」，而不是「接口 404」。
     -->
 
-    <div class="crud-table__pager">
+    <!-- 加载失败且无数据时 total 仍是初始 0，分页器「共 0 条」会与上方失败态矛盾（假 0）；
+         有旧数据时保留分页（total 为上次成功口径，失败已由 toast/空态外标记说明） -->
+    <div v-if="!(table.loadFailed && !table.displayItems.length)" class="crud-table__pager">
       <PagePager
         :hydrated="table.hydrated"
         v-model:current-page="table.page"

@@ -84,6 +84,11 @@ describe('support-service 评价门槛', () => {
     });
     expect(extractSatisfactionRating({ rating: 9 })).toBeNull();
     expect(extractSatisfactionRating({})).toBeNull();
+    // 反馈双口径：提交评分 rating 不得冒充满意度，未评价（null）必须可评价
+    expect(extractSatisfactionRating({ rating: 5, satisfactionRating: null })).toBeNull();
+    expect(
+      extractSatisfactionRating({ rating: 1, satisfactionRating: 4, satisfactionComment: '已解决' })
+    ).toEqual({ rating: 4, comment: '已解决' });
   });
 });
 

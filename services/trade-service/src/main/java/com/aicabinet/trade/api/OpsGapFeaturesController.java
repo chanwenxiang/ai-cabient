@@ -362,7 +362,7 @@ public class OpsGapFeaturesController {
             @RequestParam(required = false) String skuId) {
         List<StockHealthRowDto> rows = deviceAssetService.stockHealth(
                 operatorId(request), dimension, merchantId, routeCode, lifecycleStatus, deviceId, skuId); // 此前导出丢 deviceId/skuId 筛选得全量
-        StringBuilder sb = new StringBuilder("\uFEFF维度,设备ID,设备名,商户,路线,生命周期,SKU,商品,库存,容量,低库存阈值,缺货率%,断货天数,到期日,更新时间\n");
+        StringBuilder sb = new StringBuilder("\uFEFF维度,设备ID,设备名,商户,路线,生命周期,SKU,商品,库存,容量,低库存阈值,缺货率%,断货天数,到期日,更新时间,商户名称\n"); // 列序兼容：商户=merchantId 原位不变，商户名称只追加末列
         for (StockHealthRowDto r : rows) {
             sb.append(csv(r.dimension())).append(',')
                     .append(csv(r.deviceId())).append(',')
@@ -378,7 +378,8 @@ public class OpsGapFeaturesController {
                     .append(r.stockoutRatePct()).append(',')
                     .append(r.daysOutOfStock() == null ? "" : r.daysOutOfStock()).append(',')
                     .append(r.expiryDate() == null ? "" : r.expiryDate()).append(',')
-                    .append(r.updatedAt() == null ? "" : r.updatedAt()).append('\n');
+                    .append(r.updatedAt() == null ? "" : r.updatedAt()).append(',')
+                    .append(csvText(r.merchantName())).append('\n');
         }
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"stock-health.csv\"")

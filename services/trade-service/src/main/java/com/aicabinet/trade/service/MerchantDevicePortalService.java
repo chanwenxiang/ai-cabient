@@ -360,17 +360,32 @@ public class MerchantDevicePortalService {
     /**
      * 凭证防串柜：柜机盘点凭证 URL 形如 .../devices/{deviceId}/stocktake-evidence/{fileId}，
      * URL 里的柜机与提交柜机不一致（A 柜照片满足 B 柜「必须拍照」）整单 409。
-     * 非该形态的 URL（旧客户端/外部凭证）不在此拦截，仍由 requirePhotoEvidence 判非空。
+     * 非空但非该形态（外链/任意字符串）一律 400：上传链路产物固定为同源相对路径
+     * （FileAttachmentService 拼 /api/v2/merchant/devices/...），放行非规范 URL 等于绕过
+     * 「凭证必须属于当前柜机」。必须是无 scheme/无 host 的站内路径再锚定匹配：
+     * 仅取 getPath() 会放行 https://evil/devices/{本柜}/stocktake-evidence/x 这类外链
+     * （路径同形、host 是外站）。
      */
     private static void assertEvidenceBelongsToDevice(String deviceId, String evidenceUrl) {
         if (evidenceUrl == null || evidenceUrl.isBlank()) {
             return;
         }
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("/devices/([^/]+)/stocktake-evidence/")
-                .matcher(evidenceUrl.trim());
-        if (!m.find()) {
-            return;
+        String path = null;
+        try {
+            java.net.URI uri = java.net.URI.create(evidenceUrl.trim());
+            // 站内相对路径才认可：带 scheme/host（含 //evil/... 协议相对）一律非规范
+            if (uri.getScheme() == null && uri.getHost() == null && uri.getRawAuthority() == null) {
+                path = uri.getPath();
+            }
+        } catch (IllegalArgumentException ex) {
+            path = null;
+        }
+        java.util.regex.Matcher m = path == null ? null : java.util.regex.Pattern
+                .compile("^(?:/api/v2/merchant)?/devices/([^/]+)/stocktake-evidence/[^/]+$")
+                .matcher(path);
+        if (m == null || !m.matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "盘点凭证地址不合法，请在当前柜机重新拍照上传后再盘点");
         }
         String evidenceDeviceId = java.net.URLDecoder.decode(m.group(1),
                 java.nio.charset.StandardCharsets.UTF_8);

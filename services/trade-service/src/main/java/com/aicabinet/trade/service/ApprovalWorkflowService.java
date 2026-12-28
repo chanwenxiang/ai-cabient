@@ -150,6 +150,24 @@ public class ApprovalWorkflowService {
             "WAREHOUSE_STOCKTAKE_DIFF");
     /** 业务日时区（日累计防拆单按上海自然日，与项目业务日口径一致）。 */
     private static final ZoneId BIZ_ZONE = ZoneId.of("Asia/Shanghai");
+    /**
+     * 明确拍板的小额自过白名单（分级判定金额上限，整数分）：柜机下架当日累计
+     * ≤¥200（V644 节点 min=20001）、仓库盘点差异当日累计 ≤¥500（V636 节点
+     * min=50001）无适用节点时自过。除此之外，资金/系统/禁自审类型无适用节点
+     * 一律 fail-closed（见 assertNoApplicableNodeMayAutoApprove）——节点门槛可经
+     * 定义 API 调高，若无此收口，把提现/退款等节点 min 调到天价即可让任意金额
+     * 静默 APPROVED，绕过 maker-checker 与单人自批上限。白名单上限按种子口径
+     * 写死封顶：节点 min 被调高也不能放大自过额度。新增小额自过类型须在此登记
+     * 并写明拍板依据，禁止靠「只配大额节点」隐式获得自过。
+     */
+    private static final Map<String, Long> SMALL_AMOUNT_AUTO_APPROVE_MAX_CENTS = Map.of(
+            "PULL_OFF", 20_000L,
+            "WAREHOUSE_STOCKTAKE_DIFF", 50_000L);
+    /** 带方向的调账类型：start 入参 amountCents 传带符号值（负数=扣减），
+     *  分级/日累计按绝对值判定，方向显式落 signed_amount_cents 供展示，
+     *  不再靠解析标题反推符号（标题文案一改，负向调账会静默显成正向）。 */
+    private static final Set<String> SIGNED_ADJUST_BIZ_TYPES = Set.of(
+            "MERCHANT_WALLET_ADJUST", "SETTLEMENT_BILL_ADJUSTMENT");
 
     /**
      * 系统配置（可选注入）：只读自批上限键。构造器不加参，避免打断既有手工构造点；
@@ -204,21 +222,34 @@ public class ApprovalWorkflowService {
      * 日累计防拆单/拆行（提现/退款/柜机下架，见 DAILY_CUMULATIVE_BIZ_TYPES）与
      * 提现/退款单人自批上限校验。amountCents 为 null 时全部节点适用
      * （fail-safe 走最严节点），存量调用方不传金额行为不变；新调用方（提现/退款/
-     * 盘点差异/下架）应传真实金额分。
+     * 盘点差异/下架）应传真实金额分。调账类（SIGNED_ADJUST_BIZ_TYPES）传带符号
+     * 金额（负数=扣减）：分级按绝对值，方向落 signed_amount_cents 供展示。
      *
-     * <p>全部节点均因金额低于其 min 而不适用时（如仓库盘点差异 ≤¥500 只配大额节点），
-     * 实例直接 APPROVED 自过并记审计，不建待办——调用方以 isInstanceApproved 放行落账。</p>
+     * <p>全部节点均因金额低于其 min 而不适用时，仅白名单小额类型（下架 ≤¥200、
+     * 盘点差异 ≤¥500，见 SMALL_AMOUNT_AUTO_APPROVE_MAX_CENTS）与非资金/非系统/
+     * 非禁自审的自定义类型可直接 APPROVED 自过并记审计，不建待办——调用方以
+     * isInstanceApproved 放行落账。资金/系统/禁自审类型无适用节点（门槛被调高、
+     * 金额超全部节点 max 或落在门槛空档）一律 409 fail-closed，绝不静默自过。</p>
      */
     @Transactional
     public void start(String bizType, String bizId, Long submitterId, String title, Long amountCents) {
         if (bizType == null || bizType.isBlank() || bizId == null || bizId.isBlank()) {
             return;
         }
-        if (amountCents != null && amountCents < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批金额（分）不得为负");
-        }
         String type = bizType.trim();
         String id = bizId.trim();
+        boolean signedAdjust = SIGNED_ADJUST_BIZ_TYPES.contains(type);
+        if (amountCents != null && amountCents < 0 && !signedAdjust) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批金额（分）不得为负");
+        }
+        if (amountCents != null && amountCents == Long.MIN_VALUE) {
+            // Math.abs(Long.MIN_VALUE) 仍为负，分级金额会登记成负数，必须拒。
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批金额（分）超出有效范围");
+        }
+        // 调账类入参带符号：amount_cents/effective 恒存绝对值（分级口径不变），
+        // 方向单落 signed_amount_cents；其余类型 signed 列恒 null。
+        Long gradingAmountCents = amountCents == null ? null : Math.abs(amountCents);
+        Long signedAmountCents = signedAdjust ? amountCents : null;
         ApprovalDefinition def = definitionRepository.findByBizType(type).orElse(null);
         if (def == null || Boolean.FALSE.equals(def.getEnabled())) {
             log.debug("approval definition missing/disabled bizType={}", bizType);
@@ -229,11 +260,20 @@ public class ApprovalWorkflowService {
             log.warn("approval definition has no nodes bizType={}", bizType);
             return;
         }
-        Long effectiveAmountCents = effectiveAmountCents(type, id, submitterId, amountCents);
+        Long effectiveAmountCents = effectiveAmountCents(type, id, submitterId, gradingAmountCents);
         ApprovalNode first = firstApplicableNode(nodes, effectiveAmountCents);
         String resolvedTitle = title != null && !title.isBlank() ? title.trim() : type + " " + id;
 
         ApprovalInstance existing = instanceRepository.findByBizTypeAndBizId(type, id).orElse(null);
+        boolean existingInFlightOrApproved = existing != null
+                && (STATUS_PENDING.equals(existing.getStatus())
+                        || STATUS_APPROVED.equals(existing.getStatus()));
+        if (first == null && !existingInFlightOrApproved) {
+            // 无适用节点即将小额自过：先过 fail-closed 收口再落任何实例/待办变更。
+            // 已有 PENDING/APPROVED 实例是幂等重入（下行直接返回），不因定义事后
+            // 被改坏而阻断已在途/已批准单据；驳回/作废重提与新建同口径拦截。
+            assertNoApplicableNodeMayAutoApprove(type, def, nodes, effectiveAmountCents);
+        }
         if (existing != null) {
             if (STATUS_PENDING.equals(existing.getStatus()) || STATUS_APPROVED.equals(existing.getStatus())) {
                 return;
@@ -249,7 +289,8 @@ public class ApprovalWorkflowService {
             // （否则昨日驳回今日重提的金额不占今日额度，可借重提拆行绕累计），
             // 待批超时计时亦自重提重新起算。
             locked.setCreatedAt(Instant.now());
-            locked.setAmountCents(amountCents);
+            locked.setAmountCents(gradingAmountCents);
+            locked.setSignedAmountCents(signedAmountCents);
             locked.setEffectiveAmountCents(effectiveAmountCents);
             locked.setSelfApprovedSingleMode(false);
             if (first == null) {
@@ -271,7 +312,8 @@ public class ApprovalWorkflowService {
                             .eq(ApprovalInstance::getInstanceId, locked.getInstanceId())
                             .set(ApprovalInstance::getRemark, null)
                             .set(ApprovalInstance::getFinishedAt, null)
-                            .set(ApprovalInstance::getAmountCents, amountCents)
+                            .set(ApprovalInstance::getAmountCents, gradingAmountCents)
+                            .set(ApprovalInstance::getSignedAmountCents, signedAmountCents)
                             .set(ApprovalInstance::getEffectiveAmountCents, effectiveAmountCents));
             createTasksForNode(locked, first);
             return;
@@ -283,7 +325,8 @@ public class ApprovalWorkflowService {
         instance.setBizId(id);
         instance.setTitle(resolvedTitle);
         instance.setSubmitterId(submitterId);
-        instance.setAmountCents(amountCents);
+        instance.setAmountCents(gradingAmountCents);
+        instance.setSignedAmountCents(signedAmountCents);
         instance.setEffectiveAmountCents(effectiveAmountCents);
         instance.setSelfApprovedSingleMode(false);
         if (first == null) {
@@ -318,6 +361,41 @@ public class ApprovalWorkflowService {
                 .filter(n -> nodeAppliesToAmount(n, effectiveAmountCents))
                 .findFirst()
                 .orElse(null);
+    }
+
+    /**
+     * 无适用节点时的小额自过收口（fail-closed）：此前 first==null 无条件 APPROVED，
+     * 持 ops:approval:config 者经定义 API 把资金类节点 min 调高（validateNodeDto
+     * 只校验非负与 min≤max），或把 max 调低/留门槛空档，即可让提现、余额退款、
+     * 批量退款等任意金额静默自过，绕过 maker-checker 与单人自批上限。
+     *
+     * <p>放行条件（同时满足）：判定金额已知、全部节点都是「金额低于其 min」才
+     * 不适用（超 max/空档不是小额，一律不自过），且类型在白名单内并在种子上限
+     * 内（下架/盘点差异，门槛调高不放大额度），或类型不属资金/系统/禁自审
+     * （自定义非资金流程保留原小额自过语义）。其余一律 409，提示管理员恢复
+     * 节点门槛覆盖后再提交，绝不静默 APPROVED。</p>
+     */
+    private static void assertNoApplicableNodeMayAutoApprove(String bizType,
+                                                             ApprovalDefinition def,
+                                                             List<ApprovalNode> nodes,
+                                                             Long effectiveAmountCents) {
+        boolean belowEveryNodeMin = effectiveAmountCents != null && nodes.stream().allMatch(
+                n -> n.getMinAmountCents() != null && effectiveAmountCents < n.getMinAmountCents());
+        Long whitelistMaxCents = SMALL_AMOUNT_AUTO_APPROVE_MAX_CENTS.get(bizType);
+        if (belowEveryNodeMin && whitelistMaxCents != null
+                && effectiveAmountCents <= whitelistMaxCents) {
+            return;
+        }
+        boolean protectedBizType = MONEY_BIZ_TYPES.contains(bizType)
+                || SYSTEM_BIZ_TYPES.contains(bizType)
+                || Boolean.TRUE.equals(def.getNoSelfApproval());
+        if (belowEveryNodeMin && !protectedBizType) {
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "审批流节点金额门槛未覆盖本单金额（分级判定金额 " + effectiveAmountCents
+                        + " 分无适用节点）: " + bizType
+                        + "，已拒绝自动通过，请联系管理员检查审批节点金额门槛配置后再提交");
     }
 
     /**
@@ -560,6 +638,7 @@ public class ApprovalWorkflowService {
         locked.setSubmitterId(submitterId);
         locked.setCreatedAt(Instant.now());
         locked.setAmountCents(null);
+        locked.setSignedAmountCents(null);
         locked.setEffectiveAmountCents(null);
         locked.setSelfApprovedSingleMode(false);
         locked.setCurrentNodeSeq(first.getSeq());
@@ -573,6 +652,7 @@ public class ApprovalWorkflowService {
                         .set(ApprovalInstance::getRemark, null)
                         .set(ApprovalInstance::getFinishedAt, null)
                         .set(ApprovalInstance::getAmountCents, null)
+                        .set(ApprovalInstance::getSignedAmountCents, null)
                         .set(ApprovalInstance::getEffectiveAmountCents, null));
         createTasksForNode(locked, first);
         auditService.appendLog(submitterId, "APPROVAL_INSTANCE_RESTART_AFTER_APPROVED",
@@ -2053,9 +2133,9 @@ public class ApprovalWorkflowService {
 
     /**
      * 待办展示金额（分）：实例 amount_cents 是分级口径的绝对值；商户调账/月结调整
-     * 本身带方向，展示须还原符号（扣减显负数），方向取标题中带符号金额。
-     * 存量实例未登记金额（发起时没传）时从标题解析兜底——标题含金额而金额列为空
-     * 正是运营反馈的问题；新单已在发起侧登记绝对值，标题解析只作存量补救。
+     * 本身带方向，展示须还原符号（扣减显负数）。方向以发起侧显式登记的
+     * signed_amount_cents 为准（V656），标题文案改动不再影响符号。
+     * 仅存量实例（signed 列为 null，含发起时未登记金额的老单）才回退标题解析兜底。
      * 非调整类且未登记金额仍为 null（前端显 —，不猜）。
      */
     static Long displayAmountCents(ApprovalInstance instance) {
@@ -2063,11 +2143,13 @@ public class ApprovalWorkflowService {
             return null;
         }
         String type = instance.getBizType() == null ? "" : instance.getBizType();
-        boolean signedAdjust = "MERCHANT_WALLET_ADJUST".equals(type)
-                || "SETTLEMENT_BILL_ADJUSTMENT".equals(type);
+        boolean signedAdjust = SIGNED_ADJUST_BIZ_TYPES.contains(type);
         Long amount = instance.getAmountCents();
         if (!signedAdjust) {
             return amount;
+        }
+        if (instance.getSignedAmountCents() != null) {
+            return instance.getSignedAmountCents();
         }
         Long titleCents = parseTitleAmountCents(instance.getTitle());
         if (amount == null) {
@@ -2081,8 +2163,9 @@ public class ApprovalWorkflowService {
      * 调账「商户调账 {商户名} ¥-12.34」、月结「月结调整 {单号} 商户={id} 调整=-12.34元」。
      * 必须锚定标题结尾取最后一段：商户名/单号里可以含「¥-999」「调整=-888」字样，
      * 取首个匹配会把名字里的金额当真金额、符号随之误判（扣减显成增加）。
-     * 实例无 direction 字段，{@link #displayAmountCents} 以 amountCents 绝对值为
+     * 仅存量实例（signed_amount_cents 为 null）走此兜底：以 amountCents 绝对值为
      * 幅度、只从这里取符号；存量未登记金额时这里的带符号值即展示值。
+     * 新单方向已显式落 signed_amount_cents，不依赖标题字符串。
      */
     static Long parseTitleAmountCents(String title) {
         if (title == null || title.isBlank()) {

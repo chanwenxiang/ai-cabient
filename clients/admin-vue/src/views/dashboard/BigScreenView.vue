@@ -123,7 +123,7 @@
           >
           <span
             class="bs-map-legend-meta"
-            :title="'有坐标的投放点位 / 投放柜总数（与 KPI 售货机总数、在线率同口径）'"
+            :title="'有坐标的投放点位 / 投放柜总数（与 KPI 投放柜总数、在线率同口径）'"
             >有坐标 {{ mappedPoints.length }}/{{ fleetDeviceTotal }}</span
           >
         </div>
@@ -390,9 +390,12 @@ const kpis = computed(() => [
   {
     icon: KPI_ICONS.Monitor,
     tone: '#2dd4bf',
-    label: '售货机总数',
+    // 口径：deviceTotal 只算投放柜；devicesOnSale 是「投放且未锁机」，含离线柜——
+    // 旧标签「在售」会让人读成可购买（验收样本：未停售 2、离线 3、在线/可购买 0）。
+    // 可购买需未停售∩在线∩有货，后端无此聚合数，故并列展示在线数，不拿未停售冒充。
+    label: '投放柜总数',
     value: stats.value?.deviceTotal == null ? '未统计' : String(stats.value.deviceTotal),
-    hint: `在售 ${workbench.value?.devicesOnSale ?? '未统计'}`,
+    hint: `未停售 ${workbench.value?.devicesOnSale ?? '未统计'}（含离线）· 在线 ${stats.value?.deviceOnline ?? '未统计'}`,
     to: routeTo('/devices?lifecycleStatus=DEPLOYED', 'ops:device:list')
   },
   {
@@ -422,10 +425,11 @@ const kpis = computed(() => [
   {
     icon: KPI_ICONS.Connection,
     tone: '#fbbf24',
-    label: '设备在线率',
+    label: '投放柜在线率',
     value: pct(sla.value?.deviceOnlineRate),
-    hint: `投放离线 ${workbench.value?.offlineDevices ?? '未统计'}`,
-    to: routeTo('/devices?online=OFFLINE', 'ops:device:list')
+    hint: `在线 ${stats.value?.deviceOnline ?? '未统计'} · 投放离线 ${workbench.value?.offlineDevices ?? '未统计'}`,
+    // 下钻须与计数同口径（仅投放柜）：此前只带 online=OFFLINE，会混入在库/退役离线柜，点进去对不上数
+    to: routeTo('/devices?online=OFFLINE&lifecycleStatus=DEPLOYED', 'ops:device:list')
   },
   {
     icon: KPI_ICONS.Warning,
@@ -713,7 +717,7 @@ function actionTarget(item: OpsActionItem): string | null {
     case 'DEVICE_OFFLINE':
       return d && canDevice.value
         ? `/devices/${encodeURIComponent(d)}`
-        : routeTo('/devices?online=OFFLINE', 'ops:device:list');
+        : routeTo('/devices?online=OFFLINE&lifecycleStatus=DEPLOYED', 'ops:device:list'); // 与离线待办计数同口径（仅投放柜）
     case 'LOW_STOCK':
       return routeTo(
         d ? `/stock-health?deviceId=${encodeURIComponent(d)}` : '/stock-health',

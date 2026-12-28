@@ -76,12 +76,19 @@
           selectable
           :actions="showActionColumn ? feedbackActions : undefined"
           :action-width="140"
-          empty-text="暂无反馈"
+          :empty-text="feedbackEmptyText(hasFilters)"
           sort-field-label="反馈编号"
           :csv="csvOptions"
           :row-class-name="feedbackRowClass"
           @action="onFeedbackAction"
         >
+          <!-- 真空引导出口（加载失败时不显的门控在 CrudTable 组件内，页面不重复写） -->
+          <template #empty-extra>
+            <div class="empty-guide">
+              <p class="muted">{{ feedbackEmptyHint(hasFilters) }}</p>
+              <el-button v-if="hasFilters" size="small" @click="reset">重置筛选</el-button>
+            </div>
+          </template>
           <el-table-column prop="feedbackId" label="反馈编号" width="100" class-name="col-text">
             <template #default="{ row }">
               <span class="cell-id">{{ row.feedbackId }}</span>
@@ -168,13 +175,18 @@
             </template>
           </el-table-column>
           <el-table-column
-            label="评分"
-            width="72"
+            label="评分 / 满意度"
+            width="118"
             align="center"
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ row.rating ?? '无' }}</template>
+            <template #default="{ row }">
+              <div>{{ feedbackRatingDisplay(row).submitText }}</div>
+              <div class="muted" :title="row.satisfactionComment || ''">
+                {{ feedbackRatingDisplay(row).satisfactionText }}
+              </div>
+            </template>
           </el-table-column>
           <el-table-column
             label="状态"
@@ -306,6 +318,9 @@ import {
   FEEDBACK_REPLY_VISIBILITY_TIP,
   canDeleteFeedback,
   canReplyFeedback,
+  feedbackEmptyHint,
+  feedbackEmptyText,
+  feedbackRatingDisplay,
   feedbackReplyConfirmText,
   feedbackStatusLabel,
   feedbackTypeLabel,
@@ -363,6 +378,15 @@ const status = ref('');
 const feedbackType = ref('');
 const dateRange = ref<string[] | null>(null);
 const overdueOnly = ref(false);
+/** 是否带筛选：决定空态是「筛选无结果」还是「全量暂无反馈」 */
+const hasFilters = computed(
+  () =>
+    !!keyword.value.trim() ||
+    !!status.value ||
+    !!feedbackType.value ||
+    !!(dateRange.value?.[0] || dateRange.value?.[1]) ||
+    overdueOnly.value
+);
 const replyDialog = ref(false);
 const replyText = ref('');
 const current = ref<Row | null>(null);
@@ -670,6 +694,17 @@ onActivated(() => {
 }
 :deep(.row-sla-overdue) > td.el-table__cell {
   background: var(--el-color-danger-light-9) !important;
+}
+.empty-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 560px;
+}
+.empty-guide p {
+  margin: 0;
+  line-height: 1.5;
 }
 .reply-warning {
   margin-bottom: var(--space-3);
