@@ -3,7 +3,7 @@
  * 推送前 CI 预检（本机可跑的子集，与 ci.yml 对齐口径）。
  *
  * 用法：
- *   node scripts/pre-push-ci-preflight.mjs           # 默认：format + mp type-check + lint + audit-gates + CI-only 门禁
+ *   node scripts/pre-push-ci-preflight.mjs           # 默认：format + mp type-check + 三端前端单测 + lint + audit-gates + CI-only 门禁
  *   node scripts/pre-push-ci-preflight.mjs --quick   # 仅 format + line-endings
  *   node scripts/pre-push-ci-preflight.mjs --full    # 默认 + admin 产物 / openapi regen 校验
  *
@@ -90,6 +90,26 @@ function runMpTypeCheck(mp) {
   run(`${mp} type-check`, node, [bin, '--noEmit'], { cwd });
 }
 
+/**
+ * 三端前端单测（对齐 ci.yml `mini-programs` 的 Admin / Consumer / Merchant unit tests 三步）。
+ *
+ * 🔴 2026-12-28 实红：admin `config-discoverability` 断言旧文案，预检全绿推上 dev 才被 CI
+ *    拦红（mini-programs job 的 vitest 失败）。与 type-check 同因同解：
+ *    - 直调 `clients/<端>/node_modules/vitest/vitest.mjs run`（= 各端 `pnpm test` 的 `vitest run`）；
+ *    - cwd 必须是该端目录（vitest.config.ts 相对路径 / alias 解析），不能从仓库根跑；
+ *    - 不走 `pnpm --filter … test`（本机 pnpm script-shell 假绿，见 type-check 注释）；
+ *    - 缺 vitest 一律 fail-closed（exit 1），绝不静默跳过。
+ */
+function runClientUnitTests(client) {
+  const cwd = resolve(root, 'clients', client);
+  const bin = resolve(cwd, 'node_modules/vitest/vitest.mjs');
+  if (!existsSync(bin)) {
+    console.error(`\n✗ FAIL: ${client} unit tests —— 缺少 ${bin}（先 pnpm install）`);
+    process.exit(1);
+  }
+  run(`${client} unit tests`, node, [bin, 'run'], { cwd });
+}
+
 const prettier = resolve(root, 'node_modules/prettier/bin/prettier.cjs');
 const eslint = resolve(root, 'node_modules/eslint/bin/eslint.js');
 
@@ -121,6 +141,12 @@ if (quick) {
 //       打印提示等于把 20 连红的历史重演一遍。
 runMpTypeCheck('consumer-mp');
 runMpTypeCheck('merchant-mp');
+
+// 2.5) 三端前端单测（对齐 ci.yml mini-programs job 的三个 vitest 步骤；约 30s）
+//      ⚠️ 同样不得退化成「请另跑」：本机不跑 = 推上 dev 才知道红（2026-12-28 实测）。
+runClientUnitTests('admin-vue');
+runClientUnitTests('consumer-mp');
+runClientUnitTests('merchant-mp');
 
 // 3) Lint（与 ci `pnpm lint` 对齐：eslint .）
 run('lint', node, [eslint, '.']);
@@ -311,7 +337,7 @@ if (openApiSurface) {
 
 console.log(`
 ════════════════════════════════════════
-✓ 预检通过（format / mp type-check / lint / audit-gates / migration 门禁${adminSrcChanged || full ? ' / admin 产物' : ''}）
+✓ 预检通过（format / mp type-check / 三端单测 / lint / audit-gates / migration 门禁${adminSrcChanged || full ? ' / admin 产物' : ''}）
 仍不覆盖: mp H5 build、e2e-h5、mvn verify、真 Docker IT。
 推送后请看 Actions；若仅 e2e-h5 红，按该 job 日志修，勿上调 UAT_MAX_FAIL。
 ════════════════════════════════════════

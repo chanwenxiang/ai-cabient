@@ -70,6 +70,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 from pathlib import Path
 from shutil import which
 
@@ -208,8 +209,26 @@ def read(path: Path) -> bytes:
 
 
 def write(path: Path, data: bytes) -> None:
-    """按字节写回：避免 Python 文本模式把 LF 改成 CRLF（本仓踩过这个坑）。"""
-    path.write_bytes(data)
+    """按字节写回：避免 Python 文本模式把 LF 改成 CRLF（本仓踩过这个坑）。
+
+    2026-12-28：本机 Windows 偶发 `open(path, 'wb')` 抛 `OSError: [Errno 22]
+    Invalid argument`（随机文件、约 1/200 次；独立复现：6 个文件轮写 360 次中 2 次）。
+    原实现一遇就崩，且若崩在 finally 的还原循环首项，后面的文件会**留在注入态**
+    （实测 `infra/monitoring/feishu-relay.py` 被留成 `return 200`）。这里对
+    EINVAL/EACCES 退避重试 5 次；仍失败才抛原异常。
+    """
+    last: OSError | None = None
+    for attempt in range(6):
+        try:
+            path.write_bytes(data)
+            return
+        except OSError as exc:
+            if exc.errno not in (13, 22):
+                raise
+            last = exc
+            time.sleep(0.03 * (attempt + 1))
+    assert last is not None
+    raise last
 
 
 class Case:
@@ -757,13 +776,22 @@ def main() -> int:
                 detail += f"（不该红却红了：{first.strip()}）"
             results.append((case.name, passed, detail))
     finally:
+        restore_failures: list[tuple[Path, OSError]] = []
         for path, data in originals.items():
-            write(path, data)
+            try:
+                write(path, data)
+            except OSError as exc:
+                # 逐项兜底：单个文件写回失败不得阻断后续文件还原（否则残留注入态）
+                restore_failures.append((path, exc))
         cleanup_extra()
         restored = all(read(p) == d for p, d in originals.items())
         injected_clean = not any(p.exists() for p in EXTRA_CLEANUP)
         print(f"[restore] 字节级还原={'一致' if restored else '不一致！'}")
         print(f"[restore] 注入文件已清理={'是' if injected_clean else '否！'}")
+        if restore_failures:
+            for p, exc in restore_failures:
+                print(f"[restore] 写回失败：{p} ({exc})")
+            raise restore_failures[0][1]
 
     print()
     width = max(len(name) for name, _, _ in results)

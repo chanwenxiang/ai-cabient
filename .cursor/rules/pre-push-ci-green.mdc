@@ -19,7 +19,7 @@ git push 之前：node scripts/pre-push-ci-preflight.mjs 必须 exit 0
 
 | 档 | 命令 | 覆盖 |
 |----|------|------|
-| 默认 | `node scripts/pre-push-ci-preflight.mjs` | format:check、eslint、audit-gates、migration-safety、flyway-seed；admin 源码改了则 build-admin + 产物干净 |
+| 默认 | `node scripts/pre-push-ci-preflight.mjs` | format:check、mp type-check、三端 vitest 单测（admin-vue/consumer-mp/merchant-mp）、eslint、audit-gates、migration-safety、flyway-seed；admin 源码改了则 build-admin + 产物干净 |
 | 快 | `… --quick` | 仅 format + line-endings（仅文档小改可用） |
 | 满 | `… --full` | 默认 + OpenAPI 提示/校验（有 live-openapi 时） |
 
