@@ -78,7 +78,7 @@ const emit = defineEmits<{
           label-class-name="col-status"
         >
           <template #default="{ row }">
-            {{ Number(row.avgDailySales ?? 0).toFixed(2) }}
+            {{ row.avgDailySales == null ? '暂无' : Number(row.avgDailySales).toFixed(2) }}
           </template>
         </el-table-column>
         <el-table-column
@@ -89,7 +89,11 @@ const emit = defineEmits<{
           label-class-name="col-status"
         >
           <template #default="{ row }">
-            {{ Number(row.forecastDailySales ?? row.avgDailySales ?? 0).toFixed(2) }}
+            {{
+              row.forecastDailySales == null && row.avgDailySales == null
+                ? '暂无'
+                : Number(row.forecastDailySales ?? row.avgDailySales).toFixed(2)
+            }}
           </template>
         </el-table-column>
         <el-table-column
@@ -151,7 +155,7 @@ const emit = defineEmits<{
           label-class-name="col-status"
         >
           <template #default="{ row }">
-            {{ row.safetyStockQty ?? 0 }}
+            {{ row.safetyStockQty ?? '暂无' }}
           </template>
         </el-table-column>
         <el-table-column

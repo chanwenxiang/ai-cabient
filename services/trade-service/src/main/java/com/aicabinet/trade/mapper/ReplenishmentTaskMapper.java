@@ -20,6 +20,12 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface ReplenishmentTaskMapper extends BaseTradeMapper<ReplenishmentTask> {
 
+    /**
+     * 履约「待处理」复合状态单源：列表 status=OPEN、工作台 countPendingReplenishments、
+     * 补货页 KPI pendingTaskCount 共用，勿各写一份 PENDING/IN_PROGRESS。
+     */
+    List<String> OPEN_STATUSES = List.of("PENDING", "IN_PROGRESS");
+
     ReplenishmentTask findByIdForUpdateRaw(@Param("taskId") Long taskId);
 
     default Optional<ReplenishmentTask> findByIdForUpdate(Long taskId) {
@@ -310,7 +316,13 @@ public interface ReplenishmentTaskMapper extends BaseTradeMapper<ReplenishmentTa
             query.in(ReplenishmentTask::getDeviceId, deviceIds);
         }
         if (status != null && !status.isBlank()) {
-            query.eq(ReplenishmentTask::getStatus, status.trim().toUpperCase());
+            String st = status.trim().toUpperCase();
+            if ("OPEN".equals(st)) {
+                // 工作台补货下钻 status=OPEN 是复合态，与计数共用 OPEN_STATUSES。
+                query.in(ReplenishmentTask::getStatus, OPEN_STATUSES);
+            } else {
+                query.eq(ReplenishmentTask::getStatus, st);
+            }
         }
         if (keyword != null && !keyword.isBlank()) {
             String like = "%" + keyword.trim() + "%";

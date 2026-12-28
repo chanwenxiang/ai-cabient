@@ -18,6 +18,17 @@
         </div>
       </template>
 
+      <!-- 数据口径横幅：后端 /data-scope 为运行期真值标签，演示数据不得冒充生产口径；
+           接口失败时明示未确认，禁止默认当生产数据展示 -->
+      <InlineNotice
+        v-if="dataScopeLabel"
+        :title="dataScopeLabel"
+        :type="dataScopeDemo ? 'warning' : 'info'"
+        :closable="false"
+        show-icon
+        class="data-scope-alert"
+      />
+
       <el-row :gutter="12" class="stats-row">
         <el-col :xs="12" :sm="6">
           <div
@@ -28,14 +39,18 @@
             @click="goPath('/finance')"
             @keydown.enter="goPath('/finance')"
           >
-            <div class="stat-label">今日营收（口径见财务毛利）</div>
+            <!-- stats.revenueTodayCents 是 total_amount 毛额（不滤状态、不减退款），
+                 与下方趋势的净额口径不同，标签必须写明毛额，勿称营收与财务净额混淆 -->
+            <div class="stat-label">今日营业额（毛额）</div>
             <div class="stat-value">
               {{ kpiReady ? yuanText(stats.revenueTodayCents) : kpiFallback }}
             </div>
             <div class="stat-hint">
               <template v-if="!listHydrated">{{ UI_COPY.loading }}</template>
               <template v-else>{{
-                canAccessPath('/finance') ? '查看财务毛利' : '今日快照'
+                canAccessPath('/finance')
+                  ? '毛额口径 · 查看财务毛利（净额）'
+                  : '毛额口径 · 今日快照'
               }}</template>
             </div>
           </div>
@@ -49,7 +64,8 @@
             @click="goPath('/orders')"
             @keydown.enter="goPath('/orders')"
           >
-            <div class="stat-label">今日订单</div>
+            <!-- orderToday 不滤状态（含待支付/已取消），与趋势有效订单数口径不同 -->
+            <div class="stat-label">今日订单（全部状态）</div>
             <div class="stat-value">
               {{ kpiReady ? reportCountText(stats.orderToday) : kpiFallback }}
             </div>
@@ -72,13 +88,7 @@
           >
             <div class="stat-label">24h 开门成功率</div>
             <div class="stat-value">
-              {{
-                kpiReady
-                  ? stats.doorSuccessRate24h != null
-                    ? `${(stats.doorSuccessRate24h * 100).toFixed(1)}%`
-                    : '—'
-                  : kpiFallback
-              }}
+              {{ kpiReady ? boundedRateText(stats.doorSuccessRate24h) : kpiFallback }}
             </div>
             <div class="stat-hint">
               <template v-if="!listHydrated">{{ UI_COPY.loading }}</template>
@@ -97,15 +107,11 @@
             @click="goPath('/disputes')"
             @keydown.enter="goPath('/disputes')"
           >
-            <div class="stat-label">24h 自动识别率</div>
+            <!-- 后端 recognitionAutoRate24h = COMPLETED/(COMPLETED+DISPUTED)，
+                 是已关闭会话完成率，并非识别自动化程度（人工审核后完成也计入分子） -->
+            <div class="stat-label">24h 会话完成率</div>
             <div class="stat-value">
-              {{
-                kpiReady
-                  ? stats.recognitionAutoRate24h != null
-                    ? `${(stats.recognitionAutoRate24h * 100).toFixed(1)}%`
-                    : '—'
-                  : kpiFallback
-              }}
+              {{ kpiReady ? boundedRateText(stats.recognitionAutoRate24h) : kpiFallback }}
             </div>
             <div class="stat-hint">
               <template v-if="!listHydrated">{{ UI_COPY.loading }}</template>
@@ -132,7 +138,11 @@
     </div>
 
     <div class="chart-grid chart-grid--2">
-      <ChartPanel title="营收趋势" :hint="`${rangeLabel} · 元 · ${trendCoverage}`">
+      <!-- 趋势为可计状态净额（扣退款、按订单日归期），与上方毛额 KPI 不同口径 -->
+      <ChartPanel
+        title="净营收趋势"
+        :hint="`${rangeLabel} · 元 · 净额（扣退款） · ${trendCoverage}`"
+      >
         <template #actions>
           <fieldset class="chart-type-switch" aria-label="图表类型">
             <button
@@ -164,17 +174,17 @@
             :option="revenueOption"
             :height="260"
             :loading="loading && !listHydrated"
-            :error="trendFailed ? '营收趋势加载失败' : ''"
-            empty-text="暂无营收趋势"
+            :error="trendFailed ? '净营收趋势加载失败' : ''"
+            empty-text="暂无净营收趋势"
             @retry="load"
           />
         </Transition>
         <template #footer>
-          <span class="chart-legend-item"><i style="background: #2dd4bf" />营收（元）</span>
+          <span class="chart-legend-item"><i style="background: #2dd4bf" />净营收（元）</span>
         </template>
       </ChartPanel>
 
-      <ChartPanel title="订单量" :hint="`${rangeLabel} · 单 · ${trendCoverage}`">
+      <ChartPanel title="有效订单量" :hint="`${rangeLabel} · 单 · 可计状态 · ${trendCoverage}`">
         <template #actions>
           <fieldset class="chart-type-switch" aria-label="图表类型">
             <button
@@ -220,7 +230,7 @@
     <div class="chart-grid chart-grid--2">
       <ChartPanel
         title="订单支付渠道"
-        :hint="`${rangeLabel} · 按金额 · 占比分母=正金额渠道合计`"
+        :hint="`${rangeLabel} · 按净额（扣退款） · 占比分母=正金额渠道合计`"
         donut
       >
         <div class="donut-layout">
@@ -233,8 +243,9 @@
             empty-text="暂无订单支付数据"
             @retry="load"
           />
-          <ul v-if="orderChannelOption" class="donut-legend-list">
-            <li v-for="p in orderChannelParts" :key="p.label">
+          <!-- 全零/负净额时环图为空，但图例仍须列出金额与单数，勿整段消失读成无数据 -->
+          <ul v-if="orderChannelParts.length" class="donut-legend-list">
+            <li v-for="(p, i) in orderChannelParts" :key="`${p.label}-${i}`">
               <i :style="{ background: p.color }" />
               {{ p.label }} {{ yuanText(p.value) }} · {{ p.share }}
               <span class="muted">（{{ p.count }} 单）</span>
@@ -243,7 +254,15 @@
         </div>
       </ChartPanel>
 
-      <ChartPanel title="充值渠道" :hint="`${rangeLabel} · 已到账 · 占比分母=正金额渠道合计`" donut>
+      <ChartPanel
+        title="充值渠道"
+        :hint="
+          rechargeScopeRestricted
+            ? `${rangeLabel} · 设备域受限，充值无设备归属未统计`
+            : `${rangeLabel} · 已到账净额（扣退款） · 占比分母=正金额渠道合计`
+        "
+        donut
+      >
         <div class="donut-layout">
           <EChart
             :option="rechargeChannelOption"
@@ -251,11 +270,11 @@
             :width="168"
             :loading="loading && !listHydrated"
             :error="channelsFailed ? '充值数据加载失败' : ''"
-            empty-text="暂无充值数据"
+            :empty-text="rechargeScopeRestricted ? '域受限未统计' : '暂无充值数据'"
             @retry="load"
           />
-          <ul v-if="rechargeChannelOption" class="donut-legend-list">
-            <li v-for="p in rechargeChannelParts" :key="p.label">
+          <ul v-if="rechargeChannelParts.length" class="donut-legend-list">
+            <li v-for="(p, i) in rechargeChannelParts" :key="`${p.label}-${i}`">
               <i :style="{ background: p.color }" />
               {{ p.label }} {{ yuanText(p.value) }} · {{ p.share }}
               <span class="muted">（{{ p.count }} 笔）</span>
@@ -267,8 +286,8 @@
 
     <div class="chart-grid chart-grid--split">
       <ChartPanel
-        title="识别质量"
-        :hint="`${rangeLabel} · 识别率 vs 争议率${opsTrendTruncated ? ' · 样本截断（仅前 5000 会话）' : ''}`"
+        title="会话质量"
+        :hint="`${rangeLabel} · 完成率 vs 争议率（分母=已关闭会话）${opsTrendTruncated ? ' · 样本截断（仅最新 5000 会话，早期日期可能缺失）' : ''}`"
       >
         <template #actions>
           <fieldset class="chart-type-switch" aria-label="图表类型">
@@ -289,25 +308,26 @@
             :option="opsOption"
             :height="260"
             :loading="loading && !listHydrated"
-            :error="opsFailed ? '识别质量数据加载失败' : ''"
-            empty-text="暂无识别质量数据"
+            :error="opsFailed ? '会话质量数据加载失败' : ''"
+            empty-text="暂无会话质量数据"
             @retry="load"
           />
         </Transition>
         <template #footer>
-          <span class="chart-legend-item"><i style="background: #2dd4bf" />自动识别率</span>
+          <span class="chart-legend-item"><i style="background: #2dd4bf" />完成率</span>
           <span class="chart-legend-item"><i style="background: #fbbf24" />争议率</span>
         </template>
       </ChartPanel>
 
       <div class="chart-aside">
-        <ChartPanel title="设备在线" fill donut>
+        <!-- stats 设备数只算投放柜，下钻须带同筛选，否则离线数与列表对不上 -->
+        <ChartPanel title="投放柜在线" fill donut>
           <template #actions>
             <el-button
               v-if="listHydrated && (offlineDevices ?? 0) > 0 && canAccessPath('/devices')"
               link
               type="primary"
-              @click="goPath('/devices', { online: 'OFFLINE' })"
+              @click="goPath('/devices', { online: 'OFFLINE', lifecycleStatus: 'DEPLOYED' })"
             >
               查看离线 {{ offlineDevices }}
             </el-button>
@@ -337,10 +357,10 @@
 
         <ChartPanel title="经营快照" compact>
           <el-descriptions :column="1" border size="small" class="snapshot-desc">
-            <el-descriptions-item label="累计营收">
+            <el-descriptions-item label="累计营业额（毛额）">
               {{ kpiReady ? yuanText(stats.revenueTotalCents) : kpiFallback }}
             </el-descriptions-item>
-            <el-descriptions-item label="累计订单">
+            <el-descriptions-item label="累计订单（全部状态）">
               {{ kpiReady ? reportCountText(stats.orderTotal) : kpiFallback }}
             </el-descriptions-item>
             <el-descriptions-item label="待审争议">
@@ -356,13 +376,7 @@
               <span v-else class="muted">{{ reportCountText(stats.disputeOpen) }}</span>
             </el-descriptions-item>
             <el-descriptions-item label="24h 争议率">
-              {{
-                kpiReady
-                  ? stats.disputeRate24h != null
-                    ? `${(stats.disputeRate24h * 100).toFixed(1)}%`
-                    : '—'
-                  : kpiFallback
-              }}
+              {{ kpiReady ? boundedRateText(stats.disputeRate24h) : kpiFallback }}
             </el-descriptions-item>
             <el-descriptions-item label="今日毛利率">
               <template v-if="!listHydrated">{{ kpiFallback }}</template>
@@ -408,6 +422,7 @@ import { donutOption, seriesOption, type ChartKind, type EChartsOption } from '@
 import { formatPct, formatYuan, shortDate } from '@/utils/charts';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
+import InlineNotice from '@/components/InlineNotice.vue';
 interface AdminStats {
   revenueTodayCents?: number;
   orderToday?: number;
@@ -441,7 +456,13 @@ interface ChannelStat {
 }
 interface ChannelBreakdown {
   orderPayChannels?: ChannelStat[];
-  rechargeChannels?: ChannelStat[];
+  /** null = 设备域受限未统计（充值无设备归属），与空数组（真实无充值）严格区分 */
+  rechargeChannels?: ChannelStat[] | null;
+}
+interface DataScope {
+  demoData?: boolean;
+  mockEnabled?: boolean;
+  label?: string;
 }
 
 const CHANNEL_COLORS: Record<string, string> = {
@@ -487,6 +508,19 @@ const opsTrend = ref<OpsDaily[]>([]);
 const opsTrendTruncated = ref(false);
 const finance = ref<FinanceStats | null>(null);
 const channels = ref<ChannelBreakdown>({});
+/** 数据口径标签（演示/生产）；null = 尚未确认，加载完成后失败也必须明示 */
+const dataScopeLabel = ref<string | null>(null);
+const dataScopeDemo = ref(false);
+/** 在途加载数：loading 关闭不受过时守卫影响，防旧响应 finally 关掉新请求的遮罩 */
+let analyticsLoadingInflight = 0;
+
+/** 0~1 比率文案：缺失显「—」，越界显「数据异常」，禁止 >100%/负百分比直出 */
+function boundedRateText(rate?: number | null): string {
+  const r = finiteOrNull(rate);
+  if (r == null) return '—';
+  if (r < 0 || r > 1) return '数据异常';
+  return `${(r * 100).toFixed(1)}%`;
+}
 
 const revenueKind = ref<ChartKind>('area');
 const orderKind = ref<ChartKind>('bar');
@@ -526,7 +560,7 @@ const trendCoverage = computed(() =>
 );
 const labels = computed(() => trend.value.map((d) => shortDate(d.date)));
 
-function channelParts(statsList?: ChannelStat[]) {
+function channelParts(statsList?: ChannelStat[] | null) {
   const list = statsList || [];
   const total = positiveTotal(list.map((x) => x.amountCents));
   return list.map((s, i) => {
@@ -543,6 +577,10 @@ function channelParts(statsList?: ChannelStat[]) {
 
 const orderChannelParts = computed(() => channelParts(channels.value.orderPayChannels));
 const rechargeChannelParts = computed(() => channelParts(channels.value.rechargeChannels));
+/** 后端域受限时 rechargeChannels=null（未统计），勿与真实空数组混为「暂无充值」 */
+const rechargeScopeRestricted = computed(
+  () => !channelsFailed.value && channels.value.rechargeChannels === null
+);
 
 const revenueOption = computed<EChartsOption | null>(() => {
   if (!trend.value.length) return null;
@@ -550,7 +588,7 @@ const revenueOption = computed<EChartsOption | null>(() => {
     labels: labels.value,
     series: [
       {
-        name: '营收',
+        name: '净营收',
         values: trend.value.map((d) => centsToYuanNumber(d.revenueCents)),
         color: '#2dd4bf'
       }
@@ -565,7 +603,7 @@ const orderOption = computed<EChartsOption | null>(() => {
   if (!trend.value.length) return null;
   return seriesOption({
     labels: labels.value,
-    series: [{ name: '订单', values: trend.value.map((d) => d.orderCount), color: '#60a5fa' }],
+    series: [{ name: '有效订单', values: trend.value.map((d) => d.orderCount), color: '#60a5fa' }],
     kind: orderKind.value,
     formatY: (v) => String(Math.round(v))
   });
@@ -577,7 +615,7 @@ const opsOption = computed<EChartsOption | null>(() => {
     labels: opsTrend.value.map((d) => shortDate(d.date)),
     series: [
       {
-        name: '自动识别率',
+        name: '完成率',
         values: opsTrend.value.map((d) =>
           d.recognitionRate != null ? d.recognitionRate * 100 : null
         ),
@@ -640,30 +678,47 @@ const loadSeq = createLoadSeq();
 
 async function load(opts?: { resetSeries?: boolean }) {
   const seq = loadSeq.begin();
+  analyticsLoadingInflight += 1;
   loading.value = true;
   loadFailed.value = false;
-  // 切天数时清空系列，避免旧区间叠新图；软刷新保留
+  // 切天数时清空系列，避免旧区间叠新图；软刷新保留。失败/截断标记一并清，
+  // 否则新区间加载中仍挂旧区间的「加载失败/样本截断」提示冒充新结论
   if (opts?.resetSeries) {
     trend.value = [];
     opsTrend.value = [];
+    opsTrendTruncated.value = false;
     channels.value = {};
+    trendFailed.value = false;
+    opsFailed.value = false;
+    channelsFailed.value = false;
   }
   try {
     const d = days.value;
     // 财务等角色可能缺 ops 趋势权限；各块独立降级，避免整页空白
-    const [s, t, o, f, c] = await Promise.all([
+    const [s, t, o, f, c, scope] = await Promise.all([
       api.request<AdminStats>(AdminEndpoints.stats, 'GET').catch(() => null),
       api.request<{ last7Days: DailyStat[] }>(AdminEndpoints.trend(d), 'GET').catch(() => null),
       api
         .request<{ last7Days: OpsDaily[]; truncated?: boolean }>(AdminEndpoints.trendOps(d), 'GET')
         .catch(() => null),
       api.request<FinanceStats>(AdminEndpoints.financeStats, 'GET').catch(() => null),
-      api.request<ChannelBreakdown>(AdminEndpoints.trendChannels(d), 'GET').catch(() => null)
+      api.request<ChannelBreakdown>(AdminEndpoints.trendChannels(d), 'GET').catch(() => null),
+      api.request<DataScope>(AdminEndpoints.dataScope, 'GET').catch(() => null)
     ]);
     // 过时响应整体丢弃：不写图表、不判失败（新请求自会给出结论）
     if (!loadSeq.isCurrent(seq)) return;
+    // 口径标签独立落地：拿不到时明示未确认，禁止默认按生产口径展示
+    dataScopeDemo.value = scope?.demoData === true || scope?.mockEnabled === true;
+    dataScopeLabel.value =
+      scope?.label || (scope ? '数据口径未标注' : '数据口径未确认（口径接口加载失败）');
     if (!s && !t && !o && !f && !c) {
       loadFailed.value = true;
+      // 全失败时各块都标失败：旧实现直接 return，刷新失败后旧图表无标记地冒充最新数据
+      statsFailed.value = true;
+      trendFailed.value = true;
+      opsFailed.value = true;
+      financeFailed.value = true;
+      channelsFailed.value = true;
       ElMessage.error('经营分析数据加载失败，请重试');
       return;
     }
@@ -684,8 +739,10 @@ async function load(opts?: { resetSeries?: boolean }) {
     loadFailed.value = true;
     ElMessage.error(e instanceof Error ? e.message : '加载失败，请重试');
   } finally {
-    listHydrated.value = true;
-    loading.value = false;
+    analyticsLoadingInflight = Math.max(0, analyticsLoadingInflight - 1);
+    if (analyticsLoadingInflight === 0) loading.value = false;
+    // 过时响应不得置 hydrated：切天数后旧请求先回来会把空系列渲染成「暂无数据」
+    if (loadSeq.isCurrent(seq)) listHydrated.value = true;
   }
 }
 
@@ -704,6 +761,9 @@ onMounted(load);
 </script>
 
 <style scoped>
+.data-scope-alert {
+  margin-bottom: var(--space-3);
+}
 .page-card-head {
   display: flex;
   justify-content: space-between;

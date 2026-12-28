@@ -54,7 +54,8 @@ function baseSources() {
     ),
     qrcode: read('packages/shared-uni/src/qrcode.ts'),
     indexPage: read(`${consumer}/src/pages/index/index.vue`),
-    entryOptions: read(`${consumer}/src/utils/entry-options.ts`)
+    entryOptions: read(`${consumer}/src/utils/entry-options.ts`),
+    cleanScript: read('scripts/clean-alipay-mp-static-excludes.mjs')
   };
 }
 
@@ -205,6 +206,28 @@ function expectFail(sources, fragment, label) {
   const s = baseSources();
   s.ciYml = null;
   expectFail(s, '目标文件缺失', 'ci.yml 缺失防空转');
+}
+
+// —— ⑨ 2026-12-28 mp-alipay 差异面：隐私开关 / 分享图 / 6004 ——
+{
+  const s = baseSources();
+  const manifest = JSON.parse(s.manifest);
+  delete manifest['mp-alipay'].usePrivacyCheck;
+  s.manifest = JSON.stringify(manifest);
+  expectFail(s, 'usePrivacyCheck', 'manifest 删支付宝隐私开关');
+}
+{
+  const s = baseSources();
+  s.cleanScript = s.cleanScript.replace(
+    "const EXCLUDES = ['static/payscore'];",
+    "const EXCLUDES = ['static/payscore', 'static/share-card.jpg'];"
+  );
+  expectFail(s, 'share-card', 'clean 脚本再删分享兜底图');
+}
+{
+  const s = baseSources();
+  s.recharge = s.recharge.replace(/'6004'/g, "'600X'");
+  expectFail(s, '6004', 'tradePay 丢 6004 结果未知分类');
 }
 
 console.log(`✅ ${TAG} 通过（${checks} 条断言）`);

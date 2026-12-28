@@ -79,9 +79,27 @@ public class MediaAssetService {
 
     @Transactional(readOnly = true)
     public PageResult<MediaAssetDto> list(int page, int size) {
+        return list(page, size, null, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<MediaAssetDto> list(int page, int size, String q, String status,
+                                          String assetType) {
+        if (status != null && !status.isBlank()
+                && !"ACTIVE".equalsIgnoreCase(status.trim())
+                && !"INACTIVE".equalsIgnoreCase(status.trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "status 仅支持 ACTIVE/INACTIVE");
+        }
+        if (assetType != null && !assetType.isBlank()
+                && !IMAGE.equalsIgnoreCase(assetType.trim())
+                && !VIDEO.equalsIgnoreCase(assetType.trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "assetType 仅支持 IMAGE/VIDEO");
+        }
         int p = Math.max(0, page);
         int s = Math.min(Math.max(1, size), 500);
-        Page<MediaAsset> result = assetRepository.searchPage(p, s);
+        Page<MediaAsset> result = assetRepository.searchPage(p, s, q, status, assetType);
         List<MediaAssetDto> items = result.getRecords().stream().map(this::toDto).toList();
         return new PageResult<>(items, p, s, result.getTotal());
     }
@@ -164,10 +182,18 @@ public class MediaAssetService {
     }
 
     private MediaAssetDto doUpdate(Long operatorId, Long assetId, UpsertMediaAssetRequest request) {
+        if (request == null || request.title() == null || request.title().isBlank()) {
+            // 空标题此前静默回退旧标题并回成功，运营误判已改名
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "素材标题不能为空");
+        }
+        if (request.status() != null && request.status().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "status 仅支持 ACTIVE/INACTIVE");
+        }
         MediaAsset asset = requireAssetForUpdate(assetId);
         asset.setTitle(safeTitle(request.title(), asset.getTitle()));
         asset.setDurationSeconds(requireDurationSeconds(request.durationSeconds()));
-        if (request.status() != null && !request.status().isBlank()) {
+        if (request.status() != null) {
             // MA-084：status 落白名单——垃圾值静默从全部 ACTIVE 过滤面消失，超 16 字符 22001→500
             String status = request.status().trim().toUpperCase();
             if (!"ACTIVE".equals(status) && !"INACTIVE".equals(status)) {
@@ -175,7 +201,9 @@ public class MediaAssetService {
             }
             asset.setStatus(status);
         }
-        assetRepository.updateById(asset);
+        if (assetRepository.updateById(asset) == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "素材不存在");
+        }
         auditService.appendLog(operatorId, "MEDIA_ASSET_UPDATE", "MEDIA_ASSET", String.valueOf(assetId),
                 "title=" + asset.getTitle() + ",status=" + asset.getStatus());
         return toDto(asset);
@@ -316,9 +344,25 @@ public class MediaAssetService {
                 type = type.substring(0, semi).trim();
             }
             if (ALLOWED_IMAGE_TYPES.contains(type) || ALLOWED_VIDEO_TYPES.contains(type)) {
+                // 声明 MIME 与已知扩展名须精确配对：PNG 字节改名 .mp4 此前按 MIME
+                // 入库，素材类型/文件名/真实内容三者不一致，排查与下发都误判。
+                String byExt = contentTypeByExtension(fileName);
+                if (byExt != null && !sameImageType(byExt, type) && !byExt.equals(type)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "文件扩展名与声明类型不一致，请勿改名上传");
+                }
                 return type;
             }
         }
+        String byExt = contentTypeByExtension(fileName);
+        if (byExt != null) {
+            return byExt;
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "不支持的文件类型，仅允许 jpg/png/webp/gif/mp4/webm");
+    }
+
+    private static String contentTypeByExtension(String fileName) {
         String name = fileName == null ? "" : fileName.toLowerCase(Locale.ROOT);
         if (name.endsWith(".jpg") || name.endsWith(".jpeg")) {
             return "image/jpeg";
@@ -338,11 +382,10 @@ public class MediaAssetService {
         if (name.endsWith(".webm")) {
             return "video/webm";
         }
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                "不支持的文件类型，仅允许 jpg/png/webp/gif/mp4/webm");
+        return null;
     }
 
-    /** 标题净化：去路径段与控制字符、封顶 200 字（与 FileAttachmentService.safeName 同口径），防超长落库 500 与日志/审计注入。 */
+    /** 标题净化：去路径段与控制字符、封顶 128 字（与编辑 DTO @Size(max=128) 对齐，此前上传 200 字标题编辑保存必被校验打回），防超长落库 500 与日志/审计注入。 */
     private static String safeTitle(String title, String fallback) {
         String raw = title == null || title.isBlank() ? fallback : title;
         if (raw == null || raw.isBlank()) {
@@ -364,7 +407,7 @@ public class MediaAssetService {
         if (cleaned.isEmpty()) {
             return "未命名素材";
         }
-        return cleaned.substring(0, Math.min(cleaned.length(), 200));
+        return cleaned.substring(0, Math.min(cleaned.length(), 128));
     }
 
     private static byte[] validateMagicAndPrepare(String type, String contentType, byte[] bytes) {
@@ -430,16 +473,23 @@ public class MediaAssetService {
             return false;
         }
         if ("video/webm".equals(contentType)) {
-            // EBML 头（WebM/Matroska 容器）
-            return (b[0] & 0xFF) == 0x1A && (b[1] & 0xFF) == 0x45
-                    && (b[2] & 0xFF) == 0xDF && (b[3] & 0xFF) == 0xA3;
+            // EBML 头 + DocType=webm：只看 EBML 魔数会把 Matroska(.mkv) 当 WebM 入库
+            if (!((b[0] & 0xFF) == 0x1A && (b[1] & 0xFF) == 0x45
+                    && (b[2] & 0xFF) == 0xDF && (b[3] & 0xFF) == 0xA3)) {
+                return false;
+            }
+            String head = new String(b, 0, Math.min(b.length, 128),
+                    java.nio.charset.StandardCharsets.US_ASCII);
+            return head.contains("webm") && !head.contains("matroska");
         }
-        // MP4：offset 4 起 ftyp box；QuickTime（qt 品牌）不是 mp4，拒收避免播放端不一致
+        // MP4：offset 4 起 ftyp box + 品牌白名单。此前仅排除 qt，HEIC/AVIF/M4A 等
+        // 同为 ftyp 容器的文件改名 .mp4 也能入库，播放端才发现不是视频。
         if (!(b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p')) {
             return false;
         }
         String brand = new String(b, 8, 4, java.nio.charset.StandardCharsets.US_ASCII);
-        return !"qt  ".equals(brand);
+        return Set.of("isom", "iso2", "iso3", "iso4", "iso5", "iso6",
+                "avc1", "mp41", "mp42", "dash", "M4V ", "mmp4").contains(brand);
     }
 
     /** 与前端 el-input-number max=3600 对齐：此前后端不限，误填/直调可落天文数字时长卡死轮播。 */

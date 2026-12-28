@@ -77,6 +77,9 @@ public class LineRouteAdminService {
 
     /** 新建线路。 */
     public LineRoute create(LineRoute route) {
+        if (route == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
         route.setId(null);
         applyRouteFields(route, route);
         routeMapper.insert(route);
@@ -85,6 +88,9 @@ public class LineRouteAdminService {
 
     /** 更新线路（线路名/备注/线长可随时改）。 */
     public LineRoute update(Long routeId, LineRoute body) {
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
         LineRoute route = routeMapper.selectById(routeId);
         if (route == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "线路不存在");
@@ -155,6 +161,17 @@ public class LineRouteAdminService {
      */
     @Transactional
     public LineRouteMember upsertMember(Long operatorId, Long routeId, LineRouteMember body) {
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
+        // 线路不存在/已归档不得挂成员：幽灵成员行会被计佣任务扫到或永久沉底
+        LineRoute route = routeId == null ? null : routeMapper.selectById(routeId);
+        if (route == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "线路不存在");
+        }
+        if ("ARCHIVED".equals(route.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "线路已归档，不能再添加或更新成员");
+        }
         String role = requireEnum("role", body.getRole(), MEMBER_ROLES);
         if (body.getUserId() == null || userInfoMapper.selectById(body.getUserId()) == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "userId 不存在，不能挂进线路成员");
@@ -165,6 +182,12 @@ public class LineRouteAdminService {
                 ? 0 : CommissionParamBounds.requireBps("commissionRateBps", body.getCommissionRateBps());
         long perUnitCents = body.getCommissionPerUnitCents() == null
                 ? 0L : CommissionParamBounds.requireCents("commissionPerUnitCents", body.getCommissionPerUnitCents());
+        // 线长行不走成员提成配置（界面也不展示）：残留基数/比例清零落库，口径唯一
+        if ("MANAGER".equals(role)) {
+            basis = "GMV";
+            rateBps = 0;
+            perUnitCents = 0L;
+        }
 
         LineRouteMember existing = memberMapper.selectOne(Wrappers.<LineRouteMember>lambdaQuery()
                 .eq(LineRouteMember::getRouteId, routeId)
@@ -214,6 +237,10 @@ public class LineRouteAdminService {
 
     /** 枚举值归一 + 白名单闸（V358 列注释即字典，写错值只会让该成员从计佣面静默消失）。 */
     private static String requireEnum(String field, String value, java.util.Set<String> allowed) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    field + " 必填，只能是 " + String.join("/", allowed));
+        }
         String upper = value.trim().toUpperCase(java.util.Locale.ROOT);
         if (!allowed.contains(upper)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -228,7 +255,12 @@ public class LineRouteAdminService {
      * 另列 clawbackCents 保留冲回留痕供财务核对。
      */
     public Map<String, Object> monthlySummary(String month) {
-        YearMonth ym = YearMonth.parse(month);
+        YearMonth ym;
+        try {
+            ym = YearMonth.parse(month == null ? "" : month.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "month 须为 yyyy-MM");
+        }
         LocalDate from = ym.atDay(1);
         LocalDate to = ym.plusMonths(1).atDay(1);
         // 线长：按人聚合（line_commission_daily：orderCount=订单数、gmvCents=销售额、commissionCents=佣金）
@@ -256,6 +288,9 @@ public class LineRouteAdminService {
                 clawbackSum(from, to, CommissionClawback.OWNER_MANAGER, CommissionClawback::getOwnerId);
         Map<Long, Long> staffClawback =
                 clawbackSum(from, to, CommissionClawback.OWNER_STAFF, CommissionClawback::getOwnerId);
+        // 只有退款冲回、本月无日汇总行的人也要入表（净负佣金），否则财务对账少一笔
+        managerClawback.keySet().forEach(id -> managers.computeIfAbsent(id, k -> new long[3]));
+        staffClawback.keySet().forEach(id -> staffs.computeIfAbsent(id, k -> new long[2]));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("month", month);
         result.put("managers", managers.entrySet().stream()

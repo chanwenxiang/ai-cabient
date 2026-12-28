@@ -297,9 +297,25 @@ async function fetchDeptPage(params: CrudPageParams) {
   return { items: list.slice(start, start + params.size), total: list.length };
 }
 
-const parentOptions = computed(() =>
-  allDepts.value.filter((d) => d.deptId !== deptForm.deptId && d.status === 'ACTIVE')
-);
+const parentOptions = computed(() => {
+  const excluded = new Set<number>();
+  if (deptForm.deptId != null) {
+    excluded.add(deptForm.deptId);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const d of allDepts.value) {
+        if (d.parentId != null && excluded.has(d.parentId) && !excluded.has(d.deptId)) {
+          excluded.add(d.deptId);
+          grew = true;
+        }
+      }
+    }
+  }
+  return allDepts.value.filter(
+    (d) => !excluded.has(d.deptId) && (d.status === 'ACTIVE' || d.deptId === deptForm.parentId)
+  );
+});
 
 function parentName(parentId?: number | null) {
   if (parentId == null) return '—';
@@ -325,7 +341,7 @@ const transferData = computed<TransferItem[]>(() =>
   allOperators.value.map((op) => ({
     key: op.userId,
     label: `${op.name || '未命名'} · ${op.phoneNumber || op.userId}`,
-    disabled: op.status === 'INACTIVE'
+    disabled: op.status === 'INACTIVE' && !memberUserIds.value.includes(op.userId)
   }))
 );
 
@@ -465,11 +481,18 @@ async function batchSetStatus(status: 'ACTIVE' | 'INACTIVE') {
 }
 
 async function loadAllOperators(): Promise<OperatorRow[]> {
-  const page = await api.request<{ items?: OperatorRow[]; content?: OperatorRow[] }>(
-    AdminEndpoints.rbacOperatorsPage(0, 200),
-    'GET'
-  );
-  const list = page?.items || page?.content || [];
+  const list: OperatorRow[] = [];
+  for (let p = 0; ; p++) {
+    const page = await api.request<{
+      items?: OperatorRow[];
+      content?: OperatorRow[];
+      total?: number;
+    }>(AdminEndpoints.rbacOperatorsPage(p, 100), 'GET');
+    const items = page?.items || page?.content || [];
+    list.push(...items);
+    if (!items.length || (page?.total != null && list.length >= page.total) || items.length < 100)
+      break;
+  }
   // 以后端 accountType 为准，勿硬编码 userId >= 100000001
   // 失败必须上抛：此前 catch 后置 []，穿梭框把「加载失败」伪装成「无可选账号」
   return list.filter((op) => {

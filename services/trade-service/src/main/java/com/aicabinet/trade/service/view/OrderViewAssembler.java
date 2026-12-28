@@ -133,6 +133,28 @@ public class OrderViewAssembler {
         return assemble(order, lines, splitStatus, paidAt, refundPolicy, payTradeNo, false);
     }
 
+    /**
+     * 整页/整批导出预取 SKU 图（一次 selectBatchIds），供 assemble 的 preloadedImages 重载。
+     * 列表与导出此前逐单 assembleSummary ⇒ 每单一次 sku_catalog 点查，
+     * 导出 5000 单就是 5000 次查询叠在逐单流水号/退款策略查询之上。
+     */
+    public Map<String, String> preloadSkuImages(List<CabinetOrderLine> allLines) {
+        Map<String, String> images = new HashMap<>();
+        loadSkuMeta(allLines, images, null);
+        return images;
+    }
+
+    public OrderReadModel assembleSummary(CabinetOrder order,
+                                          List<CabinetOrderLine> lines,
+                                          String splitStatus,
+                                          Instant paidAt,
+                                          String refundPolicy,
+                                          String payTradeNo,
+                                          Map<String, String> preloadedImages) {
+        return assemble(order, lines, splitStatus, paidAt, refundPolicy, payTradeNo, false,
+                preloadedImages);
+    }
+
     public OrderReadModel assembleDetail(CabinetOrder order,
                                          List<CabinetOrderLine> lines,
                                          String splitStatus,
@@ -207,14 +229,17 @@ public class OrderViewAssembler {
         return preview;
     }
 
-    /** 商品行 SKU ID 串（`、` 分隔，与 {@link #buildLineSummary} 同序同源；空行返回 null）。 */
+    /**
+     * 商品行 SKU ID 串（`、` 分隔，与 {@link #buildLineSummary} 同序同源；空行返回 null）。
+     * 空 SKU 行占位 — 不跳过：跳过会让后续 SKU 与商品列逐行错位对齐。
+     */
     public static String buildLineSkuIds(List<CabinetOrderLine> lines) {
         if (lines == null || lines.isEmpty()) {
             return null;
         }
         return lines.stream()
-                .map(l -> l.getSkuId() == null ? "" : l.getSkuId().trim())
-                .reduce((a, b) -> a.isEmpty() ? b : a + "、" + b)
+                .map(l -> l.getSkuId() == null || l.getSkuId().isBlank() ? "—" : l.getSkuId().trim())
+                .reduce((a, b) -> a + "、" + b)
                 .orElse(null);
     }
 

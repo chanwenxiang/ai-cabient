@@ -108,8 +108,14 @@ public class OpsWarehouseAdminService {
     public PageResult<WarehouseExpiryAlertDto> warehouseExpiryAlertsPage(
             Long operatorId, String warehouseId, Integer daysAhead, int page, int size) {
         requireWarehouseRead(operatorId);
-        requireWarehouseInScope(operatorId, warehouseId);
-        return warehouseService.listExpiryAlertsPage(warehouseId, daysAhead, page, size);
+        // 空白仓 = 范围内全部仓（下推集合），指名仓仍须在范围内；此前空白对范围账号直接 403，
+        // 页面默认「全部仓库」一进来就失败。
+        if (warehouseId != null && !warehouseId.isBlank()) {
+            requireWarehouseInScope(operatorId, warehouseId);
+            return warehouseService.listExpiryAlertsPage(warehouseId, daysAhead, page, size);
+        }
+        return warehouseService.listExpiryAlertsPage(
+                null, pushdownWarehouseIds(operatorId), daysAhead, page, size);
     }
 
     public List<WarehouseMovementDto> warehouseMovements(Long operatorId, String warehouseId) {
@@ -259,9 +265,17 @@ public class OpsWarehouseAdminService {
     /** D28-B5：overdueOnly 可选，超时筛选走服务端（口径 24h，见 InTransitService）。 */
     public PageResult<com.aicabinet.common.dto.WarehouseInTransitDto> listInTransitPage(
             Long operatorId, String deviceId, boolean overdueOnly, int page, int size) {
+        return listInTransitPage(operatorId, deviceId, overdueOnly, null, page, size);
+    }
+
+    /** outboundId 下钻版（工作台在途超时告警行带 outboundId）。 */
+    public PageResult<com.aicabinet.common.dto.WarehouseInTransitDto> listInTransitPage(
+            Long operatorId, String deviceId, boolean overdueOnly, Long outboundId,
+            int page, int size) {
         requireWarehouseRead(operatorId);
         return inTransitService.listInTransitPage(
-                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), overdueOnly, page, size);
+                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), overdueOnly,
+                outboundId, page, size);
     }
 
     private void requireWarehouseRead(Long operatorId) {

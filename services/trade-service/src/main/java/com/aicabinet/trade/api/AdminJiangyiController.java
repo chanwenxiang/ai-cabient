@@ -191,7 +191,7 @@ public class AdminJiangyiController {
                                               @PathVariable("deviceId") String deviceId,
                                               @Valid @RequestBody BindRequest body) {
         JiangyiDeviceDto dto = toDto(jiangyiOnboardingService.bindForDevice(
-                deviceId, body.domain().trim(), blankToNull(body.socketUrl())));
+                operatorId(request), deviceId, body.domain().trim(), blankToNull(body.socketUrl())));
         // S9 P2：设备绑定改变厂商云路由，成功路径留痕
         auditService.appendLog(operatorId(request), "JIANGYI_DEVICE_BIND", "JIANGYI_DEVICE",
                 deviceId, "domain=" + body.domain().trim());

@@ -66,18 +66,22 @@
             v-if="canHandle"
             type="primary"
             plain
-            :disabled="!crud.selectedKeys.length"
+            :disabled="!batchEligibleRows('claim').length"
             :loading="batchActing"
             @click="batchAct('claim')"
-            >批量领取（{{ crud.selectedKeys.length }}）</el-button
+            >批量领取（{{ batchEligibleRows('claim').length }}/{{
+              crud.selectedKeys.length
+            }}）</el-button
           >
           <el-button
             v-if="canHandle"
             plain
-            :disabled="!crud.selectedKeys.length"
+            :disabled="!batchEligibleRows('archive').length"
             :loading="batchActing"
             @click="batchAct('archive')"
-            >批量归档（{{ crud.selectedKeys.length }}）</el-button
+            >批量归档（{{ batchEligibleRows('archive').length }}/{{
+              crud.selectedKeys.length
+            }}）</el-button
           >
           <el-checkbox v-model="queueMode">队列模式</el-checkbox>
         </el-form-item>
@@ -230,7 +234,13 @@
             >
               <template #default="{ row }">
                 <template v-if="row.userId">
-                  <div>{{ enrichedUserDisplay(row).primary }}</div>
+                  <el-button
+                    link
+                    type="primary"
+                    @click="goPath('/users', { keyword: String(row.userId) })"
+                  >
+                    {{ enrichedUserDisplay(row).primary }}
+                  </el-button>
                   <div v-if="enrichedUserDisplay(row).secondary" class="muted">
                     {{ enrichedUserDisplay(row).secondary }}
                   </div>
@@ -353,6 +363,16 @@
           <span>队列模式：处理完点「下一条」直接打开本页下一条，不用回列表</span>
           <el-button type="primary" size="small" @click="openNextInQueue">下一条</el-button>
         </div>
+        <InlineNotice
+          v-if="!detail && detailError && !detailLoading"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="detailError"
+          class="resolve-feedback"
+        >
+          <el-button size="small" type="primary" @click="retryDetail">重新加载详情</el-button>
+        </InlineNotice>
         <template v-if="detail">
           <el-alert
             v-if="resolveFeedback"
@@ -462,10 +482,19 @@
                     </el-tag>
                   </el-descriptions-item>
                   <el-descriptions-item label="处理状态">
-                    <el-tag :type="dictTagType(detail.exception.status)" size="small">
+                    <el-tag v-if="detail.exception.archived" type="info" size="small"
+                      >已归档</el-tag
+                    >
+                    <el-tag v-else :type="dictTagType(detail.exception.status)" size="small">
                       {{ dictLabel('exception_status', detail.exception.status) }}
                     </el-tag>
                   </el-descriptions-item>
+                  <el-descriptions-item
+                    v-if="detail.exception.resolution"
+                    label="处理结果"
+                    :span="2"
+                    >{{ detail.exception.resolution }}</el-descriptions-item
+                  >
                   <el-descriptions-item label="异常内容" :span="2">{{
                     detail.exception.title
                   }}</el-descriptions-item>
@@ -508,25 +537,25 @@
                     }}
                   </el-descriptions-item>
                   <el-descriptions-item label="关联会话">
-                    <button
+                    <el-button
                       v-if="detail.exception.sessionId"
-                      type="button"
-                      class="link-cell mono"
+                      link
+                      type="primary"
                       @click="goSessions(detail.exception.deviceId, detail.exception.sessionId)"
                     >
                       {{ detail.exception.sessionId }}
-                    </button>
+                    </el-button>
                     <span v-else class="muted">暂无</span>
                   </el-descriptions-item>
                   <el-descriptions-item label="关联订单">
-                    <button
+                    <el-button
                       v-if="detail.exception.orderId"
-                      type="button"
-                      class="link-cell mono"
+                      link
+                      type="primary"
                       @click="goOrders(detail.exception.deviceId, detail.exception.orderId)"
                     >
                       {{ detail.exception.orderId }}
-                    </button>
+                    </el-button>
                     <span v-else class="muted" :title="emptyRefHint(detail.exception)">{{
                       emptyRefLabel(detail.exception)
                     }}</span>
@@ -568,7 +597,7 @@
             <div
               v-if="
                 canHandle &&
-                detail.exception.status !== 'RESOLVED' &&
+                isOpenException(detail.exception) &&
                 canManualSettle &&
                 canManualResolve(detail.exception)
               "
@@ -646,7 +675,7 @@
             </div>
 
             <div
-              v-if="canHandle && detail.exception.status !== 'RESOLVED'"
+              v-if="canHandle && isOpenException(detail.exception)"
               class="workbench-settle-actions"
             >
               <el-button type="primary" @click="addNote">添加备注</el-button>
@@ -766,6 +795,7 @@ import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
 import { useDictOptions } from '@/composables/useDictOptions';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
+import InlineNotice from '@/components/InlineNotice.vue';
 const route = useRoute();
 const router = useRouter();
 const { canAccessPath, goPath } = useNavAccess();
@@ -803,6 +833,8 @@ interface OpsException {
   deviceName?: string;
   archived?: boolean;
   archivedAt?: string;
+  resolution?: string;
+  resolvedAt?: string;
   createdAt?: string;
   updatedAt?: string;
   slaDueAt?: string;
@@ -835,13 +867,14 @@ const statusTabOptions = useDictOptions('exception_status');
 const severity = ref('');
 const exceptionType = ref('');
 const overdueOnly = ref(false);
-const statusCounts = reactive({
-  OPEN: 0,
-  PROCESSING: 0,
-  RESOLVED: 0,
-  CLOSED: 0,
-  ARCHIVED: 0,
-  UNRESOLVED: 0
+// 计数未知用 null（页签显 …），计数请求失败不得以假 0 冒充「没有异常」
+const statusCounts = reactive<Record<string, number | null>>({
+  OPEN: null,
+  PROCESSING: null,
+  RESOLVED: null,
+  CLOSED: null,
+  ARCHIVED: null,
+  UNRESOLVED: null
 });
 /** 超时只对未关闭卡有意义（已解决/已关闭/已归档禁用，避免横幅与行状态矛盾） */
 const overdueApplicable = computed(() =>
@@ -850,6 +883,14 @@ const overdueApplicable = computed(() =>
 const drawer = ref(false);
 const detailLoading = ref(false);
 const detail = ref<OpsDetail | null>(null);
+const detailError = ref('');
+const lastDetailRow = ref<OpsException | null>(null);
+let detailSeq = 0;
+
+/** 未关闭（可处理）状态：已解决/已关闭/未知状态不给处理入口，与后端守卫同口径。 */
+function isOpenException(row: OpsException): boolean {
+  return row.status === 'OPEN' || row.status === 'PROCESSING';
+}
 const repairResolving = ref(false);
 const manualSubmitting = ref(false);
 const manualReason = ref('');
@@ -919,14 +960,23 @@ const queueMode = ref(false);
 
 type BatchResult = { id: string; ok: boolean; message: string };
 
+/** 批量状态资格：领取仅未关闭、归档仅已解决未归档；不合格行不提交，避免整批假失败。 */
+function batchEligibleRows(action: 'claim' | 'archive'): OpsException[] {
+  return crud.selectedRows.filter((row) =>
+    action === 'claim' ? isOpenException(row) : row.status === 'RESOLVED' && !row.archived
+  );
+}
+
 async function batchAct(action: 'claim' | 'archive') {
-  const ids = crud.selectedKeys.map(String);
+  const ids = batchEligibleRows(action).map((row) => String(row.exceptionId));
   if (!ids.length || batchActing.value) return;
+  const skipped = crud.selectedKeys.length - ids.length;
   try {
     await ElMessageBox.confirm(
-      action === 'claim'
+      (action === 'claim'
         ? `批量领取 ${ids.length} 条异常？涉钱或需单条核对的异常会被服务端逐条拒绝。`
-        : `批量归档 ${ids.length} 条异常？仅已解决可归档，涉钱类型逐条拒绝。`,
+        : `批量归档 ${ids.length} 条异常？仅已解决可归档，涉钱类型逐条拒绝。`) +
+        (skipped > 0 ? `另有 ${skipped} 条状态不合格，将跳过不提交。` : ''),
       action === 'claim' ? '批量领取' : '批量归档',
       { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' }
     );
@@ -963,14 +1013,14 @@ async function batchAct(action: 'claim' | 'archive') {
   }
 }
 
-/** 队列模式：打开本页列表中当前条的下一条；到末条提示翻页/收工。 */
+/** 队列模式：打开本页当前条之后的下一条未关闭异常（跳过已解决/已关闭）；无则提示翻页。 */
 function openNextInQueue() {
   const currentId = detail.value?.exception?.exceptionId;
   const items = crud.items;
   const idx = items.findIndex((r) => r.exceptionId === currentId);
-  const next = idx >= 0 ? items[idx + 1] : items[0];
+  const next = items.slice(idx + 1).find((r) => isOpenException(r));
   if (!next) {
-    ElMessage.success('本页已处理完，可翻页继续或关闭队列模式');
+    ElMessage.success('本页未关闭异常已处理完，可翻页继续或关闭队列模式');
     return;
   }
   void openDetail(next);
@@ -1021,20 +1071,17 @@ const emptyHint = computed(() => {
 });
 
 function statusTabLabel(label: string, value: string) {
-  if (!crud.hydrated) return `${label} (…)`;
-  const key = value as keyof typeof statusCounts;
-  return `${label} (${statusCounts[key] || 0})`;
+  const count = statusCounts[value];
+  return count == null ? `${label} (…)` : `${label} (${count})`;
 }
 
-const archivedTabLabel = computed(() => {
-  if (!crud.hydrated) return '已归档 (…)';
-  return `已归档 (${statusCounts.ARCHIVED || 0})`;
-});
+const archivedTabLabel = computed(() =>
+  statusCounts.ARCHIVED == null ? '已归档 (…)' : `已归档 (${statusCounts.ARCHIVED})`
+);
 
-const unresolvedTabLabel = computed(() => {
-  if (!crud.hydrated) return '未关闭 (…)';
-  return `未关闭 (${statusCounts.UNRESOLVED || 0})`;
-});
+const unresolvedTabLabel = computed(() =>
+  statusCounts.UNRESOLVED == null ? '未关闭 (…)' : `未关闭 (${statusCounts.UNRESOLVED})`
+);
 
 const DUE_SOON_MS = 2 * 60 * 60 * 1000;
 
@@ -1126,7 +1173,7 @@ function pushOpenExceptionActions(acts: CrudRowAction[], row: OpsException) {
 }
 
 function pushResolveExceptionAction(acts: CrudRowAction[], row: OpsException) {
-  if (!canHandle.value || row.status === 'RESOLVED') return;
+  if (!canHandle.value || !isOpenException(row)) return;
   if (canResolveWithRepair(row)) {
     acts.push({
       key: 'repair',
@@ -1259,6 +1306,7 @@ function clearInlineVideo() {
 }
 
 function onDrawerClosed() {
+  detailError.value = '';
   videoAttempted.value = false;
   clearInlineVideo();
   resolveFeedback.value = '';
@@ -1371,12 +1419,15 @@ async function refreshStatusCounts() {
         );
         if (seq === statusCountsSeq) statusCounts[key] = data.total || 0;
       } catch {
-        /* keep previous */
+        if (seq === statusCountsSeq) statusCounts[key] = null;
       }
     })
   );
   if (seq === statusCountsSeq) {
-    statusCounts.UNRESOLVED = statusCounts.OPEN + statusCounts.PROCESSING;
+    statusCounts.UNRESOLVED =
+      statusCounts.OPEN != null && statusCounts.PROCESSING != null
+        ? statusCounts.OPEN + statusCounts.PROCESSING
+        : null;
   }
   try {
     const q = applyFilters(new URLSearchParams({ page: '0', size: '1', archived: 'true' }));
@@ -1386,7 +1437,7 @@ async function refreshStatusCounts() {
     );
     if (seq === statusCountsSeq) statusCounts.ARCHIVED = data.total || 0;
   } catch {
-    /* keep previous */
+    if (seq === statusCountsSeq) statusCounts.ARCHIVED = null;
   }
 }
 
@@ -1444,6 +1495,9 @@ async function resolve(row: OpsException) {
   }
 }
 async function openDetail(row: OpsException) {
+  const seq = ++detailSeq;
+  lastDetailRow.value = row;
+  detailError.value = '';
   clearInlineVideo();
   videoAttempted.value = false;
   resolveFeedback.value = '';
@@ -1455,7 +1509,10 @@ async function openDetail(row: OpsException) {
   drawer.value = true;
   detailLoading.value = true;
   try {
-    detail.value = await api.request<OpsDetail>(AdminEndpoints.exception(row.exceptionId), 'GET');
+    const loaded = await api.request<OpsDetail>(AdminEndpoints.exception(row.exceptionId), 'GET');
+    // 快速切换/队列连点时旧响应不得覆盖新详情
+    if (seq !== detailSeq) return;
+    detail.value = loaded;
     if (
       canManualSettle.value &&
       detail.value?.exception &&
@@ -1481,10 +1538,15 @@ async function openDetail(row: OpsException) {
       void loadInlineVideo(sid, false, detail.value?.exception?.videoPreviewUrl);
     }
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '详情加载失败');
+    if (seq !== detailSeq) return;
+    detailError.value = e instanceof Error ? e.message : '详情加载失败';
+    ElMessage.error(detailError.value);
   } finally {
-    detailLoading.value = false;
+    if (seq === detailSeq) detailLoading.value = false;
   }
+}
+function retryDetail() {
+  if (lastDetailRow.value) void openDetail(lastDetailRow.value);
 }
 async function refreshDetail() {
   if (detail.value) await openDetail(detail.value.exception);
@@ -1492,11 +1554,16 @@ async function refreshDetail() {
 async function addNote() {
   if (!detail.value) return;
   try {
-    const { value } = await ElMessageBox.prompt('请输入处理备注', '添加备注', {
-      inputValidator: (v) => !!String(v || '').trim() || '备注不能为空'
+    const { value } = await ElMessageBox.prompt('请输入处理备注（不超过 500 字）', '添加备注', {
+      // 后端 OpsExceptionNoteRequest @Size(max=500)：前端先拦，免填完才 400
+      inputValidator: (v) => {
+        const text = String(v || '').trim();
+        if (!text) return '备注不能为空';
+        return text.length <= 500 || '备注不能超过 500 字';
+      }
     });
     await api.request(AdminEndpoints.exceptionNotes(detail.value.exception.exceptionId), 'POST', {
-      note: value
+      note: value.trim()
     });
     ElMessage.success('备注已记录');
     await refreshDetail();
@@ -1786,7 +1853,10 @@ async function waiveOrder() {
 function applyRouteQuery() {
   let changed = false;
   const qStatus = typeof route.query.status === 'string' ? route.query.status : '';
-  const qSeverity = typeof route.query.severity === 'string' ? route.query.severity : '';
+  const rawSeverity = typeof route.query.severity === 'string' ? route.query.severity : '';
+  const qSeverity = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].includes(rawSeverity.toUpperCase())
+    ? rawSeverity.toUpperCase()
+    : '';
   const qType = typeof route.query.type === 'string' ? route.query.type : '';
   const qOverdue = route.query.overdue === '1' || route.query.overdue === 'true';
   const qArchived = route.query.archived === '1' || route.query.archived === 'true';

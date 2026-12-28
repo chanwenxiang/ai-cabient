@@ -121,7 +121,9 @@
               placeholder="必填"
               @change="emit('clearPurchaseLineError', index, 'unitCostYuan')"
             />
-            <small class="form-hint">选商品后自动带出上次采购价，可改</small>
+            <small class="form-hint"
+              >以商品目录采购价（元/件）为准落库；改价请先维护目录采购价</small
+            >
           </div>
           <label class="line-field"
             ><span>生产日期</span
@@ -417,13 +419,13 @@
                   :key="bin.binId"
                   :label="`${bin.binCode}（可用 ${bin.availableQty}）`"
                   :value="bin.binId"
-                  :disabled="bin.availableQty < row.quantity"
+                  :disabled="bin.availableQty < row.quantity * Math.max(1, row.packQty || 1)"
                 />
               </el-select>
             </template>
           </el-table-column>
           <el-table-column
-            label="本次退货"
+            label="本次退货（件）"
             width="150"
             align="center"
             class-name="col-status"

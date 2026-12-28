@@ -98,4 +98,60 @@ class AlipayPayClientMiniTest {
                 () -> client.createMiniPay("R1", 100, "充值", BUYER_ID));
         assertTrue(ex.getMessage().contains("trade_no"), "缺 trade_no 时必须点名，否则前端只看到空白收银台");
     }
+
+    @Test
+    void createMiniPay_openIdBuyerUsesBuyerOpenIdField() throws Exception {
+        AlipayOpenApiClient openApi = mock(AlipayOpenApiClient.class);
+        when(openApi.executeAs(eq(MP_APP_ID), eq("alipay.trade.create"), anyMap()))
+                .thenReturn(new ObjectMapper().readTree("{\"trade_no\":\"T1\",\"out_trade_no\":\"R1\"}"));
+        AlipayPayClient client = client(new AlipayMiniProperties(true, MP_APP_ID), openApi);
+
+        client.createMiniPay("R1", 100, "充值", "openid-abc");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(openApi).executeAs(eq(MP_APP_ID), eq("alipay.trade.create"), captor.capture());
+        assertEquals("openid-abc", captor.getValue().get("buyer_open_id"));
+        assertEquals(null, captor.getValue().get("buyer_id"), "open_id 不得混填 buyer_id");
+    }
+
+    @Test
+    void createMiniPay_rejectsNonPositiveAmountBeforeChannel() {
+        AlipayOpenApiClient openApi = mock(AlipayOpenApiClient.class);
+        AlipayPayClient client = client(new AlipayMiniProperties(true, MP_APP_ID), openApi);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> client.createMiniPay("R1", 0, "充值", BUYER_ID));
+        verifyNoInteractions(openApi);
+    }
+
+    @Test
+    void payWithAgreement_waitBuyerPayIsNotSettled() throws Exception {
+        AlipayOpenApiClient openApi = mock(AlipayOpenApiClient.class);
+        when(openApi.execute(eq("alipay.trade.pay"), anyMap()))
+                .thenReturn(new ObjectMapper().readTree(
+                        "{\"trade_no\":\"T1\",\"out_trade_no\":\"O1\",\"total_amount\":\"1.00\","
+                                + "\"trade_status\":\"WAIT_BUYER_PAY\"}"));
+        AlipayPayClient client = client(new AlipayMiniProperties(true, MP_APP_ID), openApi);
+
+        assertThrows(IllegalStateException.class,
+                () -> client.payWithAgreement("O1", "AGR1", 100, "购物"));
+    }
+
+    @Test
+    void refund_blankOutRequestNoRejectedAndFeeMismatchRejected() throws Exception {
+        AlipayOpenApiClient openApi = mock(AlipayOpenApiClient.class);
+        AlipayPayClient client = client(new AlipayMiniProperties(true, MP_APP_ID), openApi);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> client.refund("R1", " ", 100, "退款", true));
+        verifyNoInteractions(openApi);
+
+        when(openApi.executeAs(eq(MP_APP_ID), eq("alipay.trade.refund"), anyMap()))
+                .thenReturn(new ObjectMapper().readTree(
+                        "{\"out_trade_no\":\"R1\",\"refund_fee\":\"0.50\"}"));
+        assertThrows(IllegalStateException.class,
+                () -> client.refund("R1", "RF1", 100, "退款", true),
+                "渠道实退额与请求额不符不得按请求额记账");
+    }
 }

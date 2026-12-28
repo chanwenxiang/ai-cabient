@@ -48,6 +48,7 @@
           <template #default="{ row }">
             <div>{{ row.nodeName }}</div>
             <div v-if="assigneeText(row)" class="muted">{{ assigneeText(row) }}</div>
+            <div v-if="row.submitterName" class="muted">提交人 {{ row.submitterName }}</div>
             <div v-if="row.selfSubmitted" class="muted">本人提交</div>
           </template>
         </el-table-column>
@@ -60,8 +61,12 @@
         <el-table-column label="关键字段" min-width="220">
           <template #default="{ row }">{{ row.keyFields || '点击标题查看详情' }}</template>
         </el-table-column>
-        <el-table-column label="提交时间" width="170">
-          <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+        <!-- createdAt 是本节点待办生成时间（推进到下一节点会新建任务），不是单据提交时间 -->
+        <el-table-column label="待办生成" width="190">
+          <template #default="{ row }">
+            <div>{{ formatDateTime(row.createdAt) }}</div>
+            <div v-if="overdueText(row)" class="overdue">{{ overdueText(row) }}</div>
+          </template>
         </el-table-column>
         <el-table-column label="操作" width="230" align="center" class-name="col-action">
           <template #default="{ row }">
@@ -115,7 +120,11 @@
             {{ bizLabel(detailTask.bizType) }} · 单号 {{ detailTask.bizId }} ·
             {{ detailTask.nodeName }}
             <template v-if="assigneeText(detailTask)"> · {{ assigneeText(detailTask) }}</template>
+            <template v-if="detailTask.submitterName">
+              · 提交人 {{ detailTask.submitterName }}</template
+            >
             <template v-if="detailTask.selfSubmitted"> · 本人提交</template>
+            <template v-if="overdueText(detailTask)"> · {{ overdueText(detailTask) }}</template>
           </p>
           <p v-if="detailTask.amountCents != null" class="detail-amount">
             金额 {{ yuanText(detailTask.amountCents) }}
@@ -171,7 +180,9 @@
     >
       <p>
         共 {{ reviewItems.length }} 单<template v-if="reviewMoneyCents > 0">
-          ，涉钱合计 <strong>{{ yuanText(reviewMoneyCents) }}</strong></template
+          ，已知金额合计 <strong>{{ yuanText(reviewMoneyCents) }}</strong></template
+        ><template v-if="reviewUnknownAmountCount > 0">
+          （另 {{ reviewUnknownAmountCount }} 单金额未知，未计入合计）</template
         ><template v-if="reviewItems.length > BATCH_REVIEW_MAX">
           ；超过单批上限 {{ BATCH_REVIEW_MAX }} 单，将自动分批提交</template
         >。
@@ -231,6 +242,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { displayLabel } from '@aicabinet/shared-dict';
@@ -266,12 +278,22 @@ type ApprovalTask = {
   /** 当前节点处理人姓名（超管可见全部待办时据此区分归属） */
   assigneeNames?: string[];
   submitterId?: number | string;
+  submitterName?: string;
+  actionPath?: string;
   assignedToMe?: boolean;
   /** 本人提交、本人审批（自审须二次确认并留痕） */
   selfSubmitted?: boolean;
 };
 
 const auth = useAuthStore();
+const route = useRoute();
+/** 节点 SLA 24h（ApprovalTimeoutScheduler）：超期明示，不让超时待办与新单无区别。 */
+function overdueText(row: ApprovalTask): string {
+  if (!row.createdAt) return '';
+  const waitedMs = Date.now() - new Date(row.createdAt).getTime();
+  if (!Number.isFinite(waitedMs) || waitedMs < 24 * 3600_000) return '';
+  return `已等待约 ${Math.floor(waitedMs / 3600_000)} 小时（超 24h SLA）`;
+}
 const isSuperAdmin = computed(
   () => auth.isSuperAdmin || isSuperAdminRoleNames(auth.profile?.roleNames)
 );
@@ -428,6 +450,7 @@ async function enrichTask(task: ApprovalTask): Promise<string[]> {
   return ['该类型请到对应业务页查看详情并处理。'];
 }
 
+let deepLinkHandledKey = '';
 const crud = useCrudTable<ApprovalTask>({
   rowKey: (r) => r.taskId,
   // B11 底座：审批批量跨页保留勾选
@@ -441,6 +464,26 @@ const crud = useCrudTable<ApprovalTask>({
     const all: ApprovalTask[] = data?.pendingTasks ?? [];
     inboxFetchedCount.value = all.length;
     inboxPendingTotal.value = Number(data?.pendingTaskCount ?? all.length);
+    const deepBizType = String(route.query.bizType || '');
+    const deepBizId = String(route.query.bizId || '');
+    const deepKey = deepBizId ? deepBizType + '|' + deepBizId : '';
+    if (deepKey && deepKey !== deepLinkHandledKey) {
+      deepLinkHandledKey = deepKey;
+      const target = all.find(
+        (t) => t.bizId === deepBizId && (!deepBizType || t.bizType === deepBizType)
+      );
+      if (target) {
+        void openDetail(target);
+      } else {
+        ElMessage.warning(
+          '未在当前待办中找到单号 ' +
+            deepBizId +
+            '（可能已办结、不在最近 ' +
+            INBOX_FETCH_LIMIT +
+            ' 条内，或非本人待办）'
+        );
+      }
+    }
     const start = params.page * params.size;
     const items = all.slice(start, start + params.size);
     // 当前页金额/关键字段并发回填（失败不挡列表，批量通过时再拦截盲批）
@@ -490,7 +533,10 @@ const reviewRemark = ref('');
 const reviewSelfReviewReason = ref('');
 const reviewing = ref(false);
 const reviewMoneyCents = computed(() =>
-  reviewItems.value.reduce((sum, r) => sum + (r.amountCents || 0), 0)
+  reviewItems.value.reduce((sum, r) => sum + Math.abs(r.amountCents || 0), 0)
+);
+const reviewUnknownAmountCount = computed(
+  () => reviewItems.value.filter((r) => r.amountCents == null).length
 );
 const reviewSelfItems = computed(() =>
   reviewItems.value.filter((r) => isSelfSubmitted(r, auth.userId))
@@ -585,6 +631,7 @@ async function submitReview() {
   let succeeded = 0;
   let failed = 0;
   let firstFailureMessage = '';
+  const failedItems = [] as typeof reviewItems.value;
   try {
     while (reviewItems.value.length) {
       const chunk = reviewItems.value.slice(0, BATCH_REVIEW_MAX);
@@ -598,8 +645,19 @@ async function submitReview() {
           items: chunk.map((r) => ({ bizType: r.bizType, bizId: r.bizId }))
         }
       );
-      succeeded += Number(result?.succeeded ?? 0);
-      failed += Number(result?.failed ?? 0);
+      const chunkSucceeded = Number(result?.succeeded ?? 0);
+      const chunkFailed = Number(result?.failed ?? 0);
+      if (chunkSucceeded + chunkFailed !== chunk.length) {
+        throw new Error('批量审批结果与提交条数不一致，请刷新待办核对后再重试');
+      }
+      succeeded += chunkSucceeded;
+      failed += chunkFailed;
+      for (const r of result?.results || []) {
+        if (!r.ok) {
+          const item = chunk.find((c) => c.bizType === r.bizType && c.bizId === r.bizId);
+          if (item) failedItems.push(item);
+        }
+      }
       if (!firstFailureMessage) {
         const firstFailure = (result?.results || []).find((r: AdminDynamicRow) => !r.ok);
         if (firstFailure?.message) firstFailureMessage = String(firstFailure.message);
@@ -608,11 +666,21 @@ async function submitReview() {
     }
     if (failed > 0) {
       ElMessage.warning(
-        `已处理 ${succeeded} 单，失败 ${failed} 单${firstFailureMessage ? `：${firstFailureMessage}` : ''}`
+        '已处理 ' +
+          succeeded +
+          ' 单，失败 ' +
+          failed +
+          ' 单' +
+          (firstFailureMessage ? '：' + firstFailureMessage : '') +
+          '；弹窗中仅保留失败单，可修正后重试'
       );
-    } else {
-      ElMessage.success(reviewApprove.value ? `已通过 ${succeeded} 单` : `已驳回 ${succeeded} 单`);
+      reviewItems.value = failedItems;
+      await crud.load();
+      return;
     }
+    ElMessage.success(
+      reviewApprove.value ? '已通过 ' + succeeded + ' 单' : '已驳回 ' + succeeded + ' 单'
+    );
     reviewVisible.value = false;
     crud.clearSelection();
     await crud.load();
@@ -680,6 +748,11 @@ async function onReassigned() {
 .muted {
   color: var(--layout-muted, #64748b);
   font-size: 12px;
+}
+.overdue {
+  color: var(--el-color-danger);
+  font-size: 12px;
+  font-weight: 600;
 }
 .detail-title {
   margin: 0 0 var(--space-2);

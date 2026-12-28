@@ -8,11 +8,11 @@
     "AdminDashboardController#createDevice": "新建柜机：body.deviceId 是**待创建**的新柜号（此刻还没有设备行，无从判设备范围）；租户轴由 OpsDeviceAdminService#createDevice 的 requireMerchantAccess(body.merchantId) 兜底 ⇒ 域受限运营只能在自己商户下建档",
     "OpsCommercialController#runCommercialFlow": "一键跑通仅限演示编排：先 mockEnabled() 否则 403，再过 ops:admin；admin 角色即全局范围（isGlobalScope 口径），调用者本就不受数据范围约束，且写的是演示编排数据",
     "OpsGapFeaturesController#assignDevices": "这是**授予**设备范围本身（ops:rbac:assign:device / ops:rbac:assign 双码），不是访问设备数据；范围配置权限本身就是全局级配置能力",
-    "OpsOrgController#assignOrgDevices": "组织节点—柜机归属配置（ops:org:edit 或 ops:device:edit，MA-070 口径）：写 ops_device_org 映射，不改设备/库存/资金；范围判据来源仍是 ops_user_merchant / ops_user_device_scope，组织归属不参与判据",
     "AdminDashboardController#deviceReports": "设备报表分页：OpsDeviceAdminService.deviceReports 以 allowedDevices(operatorId) 为源集合再按 deviceFilter 过滤——越权 deviceId 只会得空表，判据等价于「范围优先」（非同族缺陷）",
     "AdminDashboardController#deviceDailyRevenue": "柜机×日营收：OpsDeviceAdminService.deviceDailyRevenue 用 allowedDeviceIds + contains 过滤并按 scoped 取数（非同族缺陷，判据等价于 require）",
     "OpsGapFeaturesController#salesReports": "销售报表分页：CompetitiveGapService.salesReport 先取 allowedDeviceIds，再对请求 deviceId 做 contains 判断（越权 ⇒ 空表）并收敛为单元素集合下推（非同族缺陷；改动此方法必须保持「交集」语义）",
     "OpsGapFeaturesController#salesReportsExport": "销售报表导出：与 salesReports 同一个 service 方法（导出面同源判据），越权 deviceId 只会得空 CSV（非同族缺陷）",
-    "OpsGapFeaturesController#stockHealth": "库存健康分页：DeviceAssetService.stockHealth 以 allowedDeviceIds 为源、loadFilteredDevices 里 `allowed == null || allowed.contains(deviceId)` 与请求柜号取交集（非同族缺陷）"
+    "OpsGapFeaturesController#stockHealth": "库存健康分页：DeviceAssetService.stockHealth 以 allowedDeviceIds 为源、loadFilteredDevices 里 `allowed == null || allowed.contains(deviceId)` 与请求柜号取交集（非同族缺陷）",
+    "OpsGapFeaturesController#exportStockHealth": "导出 CSV 走 deviceAssetService.stockHealth(operatorId, ...)，服务内 merchantScopeService.allowedDeviceIds(operatorId) 与 deviceFilter 在 loadFilteredDevices（DeviceAssetService.java:448-449）做交集过滤，设备范围已下推；self.stockHealth 重载代理调用使静态 R4 追踪不到服务入口"
   }
 }

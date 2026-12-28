@@ -151,7 +151,9 @@
             : '争议、离线、低库存与临期告警都会集中显示在这里'
         "
       >
-        <app-button v-if="categoryFilter" label="查看全部" @click="categoryFilter = ''" />
+        <!-- 柜机筛选的柜已无待办时 chip 不再渲染，必须给清除入口，否则列表被藏空无处恢复 -->
+        <app-button v-if="deviceFilter" label="查看全部柜机待办" @click="deviceFilter = ''" />
+        <app-button v-else-if="categoryFilter" label="查看全部" @click="categoryFilter = ''" />
         <app-button v-else label="查看柜机" @click="goDevices" />
       </empty-state>
     </view>
@@ -581,7 +583,8 @@ async function load() {
       src('异常待办', merchantApi.openExceptions(100), {
         items: [],
         total: 0,
-        partialFailure: false
+        partialFailure: false,
+        truncated: false
       }),
       src('临期提醒', merchantApi.expiryAlerts(), []),
       // F1-UX：柜名映射——待办卡与筛选 chips 显示柜机名称而非 12 位编码
@@ -628,6 +631,10 @@ async function load() {
     // 设备表拉空时 fail-open 不收窄，避免接口抖动把待办整页清空。
     // 右滑删除的条目按稳定键持续过滤，10 秒自动刷新不会把已删待办拉回。
     const scope = orgDeviceScope(getOrgFilter(), deviceRows || []);
+    // 切组织后旧柜机筛选不在当前组织内：筛选 chip 已不渲染该柜，继续过滤只会藏空列表
+    if (deviceFilter.value && scope && !scope.has(deviceFilter.value)) {
+      deviceFilter.value = '';
+    }
     const dedupedInOrg = filterDismissedTodos(keepRowsInOrg(deduped, scope, (a) => a.deviceId));
     items.value = dedupedInOrg;
     dismissedCount.value = countDismissedTodos();
@@ -637,7 +644,8 @@ async function load() {
     lastBadgeCount = todoBadgeAfterLoad({
       previousBadge: getLastAlertsTabBadge(),
       computedBadge: todoBadgeCount(dedupedInOrg),
-      partialFailure: failedLabels.length > 0
+      // 异常分页预算截断时计数同样是下限（截断文案已明示），角标不得因此下降
+      partialFailure: failedLabels.length > 0 || !!exceptionPage.truncated
     });
     setAlertsTabBadge(lastBadgeCount);
   } catch (e) {
@@ -772,8 +780,11 @@ async function resolveInventory(item: { exceptionId?: string; deviceId?: string 
 onShow(() => {
   navigating = false;
   // 2026-12-14：工作台「库存偏低 / 临期提醒」经 storage 交接预选类别（读后即删，不污染下次切 Tab）
-  const kpi = consumeAlertsKpiHandoff();
-  if (kpi) categoryFilter.value = kpi;
+  const handoff = consumeAlertsKpiHandoff();
+  if (handoff) {
+    categoryFilter.value = handoff.category;
+    deviceFilter.value = handoff.deviceId;
+  }
   load();
   // P0 告警不走 10s 自动刷新（避免与待办四源叠加扇出），切 Tab 回来/下拉时刷新
   void incidentSection.value?.refresh();

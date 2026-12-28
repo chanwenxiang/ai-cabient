@@ -78,6 +78,7 @@ class OpsRbacServiceGuardTest {
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() {
+        org.mockito.Mockito.lenient().when(userInfoRepository.findById(org.mockito.ArgumentMatchers.anyLong())).thenAnswer(inv -> java.util.Optional.of(new com.aicabinet.trade.domain.UserInfo()));
         // lenient：sendPhoneChangeCode 用 requireOperator，不经过 requirePermission
         org.mockito.Mockito.lenient().doNothing().when(permissionService).requirePermission(anyLong(), anyString());
         service = new OpsRbacService(roleRepository, permissionRepository, rolePermissionRepository,
@@ -150,7 +151,7 @@ class OpsRbacServiceGuardTest {
     @Test
     void disableOperator_rejectsAdminTarget() {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
-        when(userInfoRepository.existsById(TARGET)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(userInfoRepository.existsById(TARGET)).thenReturn(true);
         when(userRoleRepository.findByIdUserId(TARGET)).thenReturn(List.of(new OpsUserRole(TARGET, 1L)));
         when(roleRepository.findById(1L)).thenReturn(Optional.of(role(1L, "admin")));
 
@@ -165,7 +166,7 @@ class OpsRbacServiceGuardTest {
     @Test
     void resetOperatorPassword_rejectsAdminTarget() {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
-        when(userInfoRepository.existsById(TARGET)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(userInfoRepository.existsById(TARGET)).thenReturn(true);
         // 新逻辑：手动重置仅超管可发起；ACTOR 须为超管才能走到「目标为超管」的 C16 守卫
         when(userRoleRepository.findByIdUserId(ACTOR)).thenReturn(List.of(new OpsUserRole(ACTOR, 1L)));
         when(userRoleRepository.findByIdUserId(TARGET)).thenReturn(List.of(new OpsUserRole(TARGET, 1L)));
@@ -181,7 +182,7 @@ class OpsRbacServiceGuardTest {
     @Test
     void disableOperator_nonAdmin_targetAudited() {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
-        when(userInfoRepository.existsById(TARGET)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(userInfoRepository.existsById(TARGET)).thenReturn(true);
         when(userRoleRepository.findByIdUserId(TARGET)).thenReturn(List.of());
         when(userInfoRepository.findByIdForUpdate(TARGET)).thenReturn(Optional.of(operator(TARGET, "13900000002")));
 
@@ -202,10 +203,10 @@ class OpsRbacServiceGuardTest {
     void updateOperator_statusInactiveOnAdminTarget_rejected() {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
         UserInfo admin = operator(TARGET, "13900000002");
-        when(userInfoRepository.existsById(TARGET)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(userInfoRepository.existsById(TARGET)).thenReturn(true);
         when(userRoleRepository.findByIdUserId(TARGET)).thenReturn(List.of(new OpsUserRole(TARGET, 1L)));
         when(roleRepository.findById(1L)).thenReturn(Optional.of(role(1L, "admin")));
-        when(userInfoRepository.findByIdForUpdate(TARGET)).thenReturn(Optional.of(admin));
+        org.mockito.Mockito.lenient().when(userInfoRepository.findByIdForUpdate(TARGET)).thenReturn(Optional.of(admin));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.updateOperator(ACTOR, TARGET, new UpdateOpsOperatorRequest(
@@ -301,7 +302,7 @@ class OpsRbacServiceGuardTest {
     void updateOperator_phoneChangedWithValidSmsCode_succeeds() {
         allowLock(OpsRbacService.opsOperatorLockKey(TARGET));
         UserInfo user = operator(TARGET, "13900000001");
-        when(userInfoRepository.existsById(TARGET)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(userInfoRepository.existsById(TARGET)).thenReturn(true);
         when(userInfoRepository.findByIdForUpdate(TARGET)).thenReturn(Optional.of(user));
         when(smsCodeService.verifyCode("13900000002", "123456")).thenReturn(true);
         when(userInfoRepository.findByPhoneNumber("13900000002")).thenReturn(Optional.empty());

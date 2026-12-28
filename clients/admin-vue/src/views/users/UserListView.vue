@@ -18,6 +18,7 @@
         <el-input
           v-model="keyword"
           clearable
+          maxlength="64"
           placeholder="手机号 / 姓名 / 用户ID"
           @keyup.enter="search"
           @clear="search"
@@ -194,6 +195,7 @@
           type="textarea"
           :rows="2"
           maxlength="100"
+          show-word-limit
           placeholder="必填，提交后不可删除"
         />
       </el-form-item>
@@ -220,7 +222,7 @@ import type { PageResult } from '@aicabinet/shared-types';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { textOrNone, yuanText as yuan, yuanToCents, centsToYuanFixed } from '@/utils/display'; // 余额缺失显未统计，不假 ¥0.00
 import { formatDateTime } from '@aicabinet/shared-uni/format';
-import { maskPhoneDisplay } from '@/utils/phone-mask';
+import { maskNameDisplay, maskPhoneDisplay } from '@/utils/phone-mask';
 
 interface UserRow {
   userId: number;
@@ -321,7 +323,8 @@ const csvOptions: CrudCsvOptions = {
     rows.map((row) => [
       row.userId,
       phoneText(row),
-      userNameText(row),
+      // CSV 落盘姓名脱敏（与手机号同口径），页面展示仍供运营核对
+      userNameText(row) === '暂无' ? '暂无' : maskNameDisplay(userNameText(row)),
       row.nickname ?? '',
       roleLabel(row.role),
       row.verified == null ? '未统计' : row.verified ? '已实名' : '未实名',
@@ -362,7 +365,9 @@ async function verifyUser(row: UserRow) {
         confirmButtonText: '确认已实名',
         cancelButtonText: '取消',
         inputPlaceholder: row.name || '真实姓名',
-        inputValue: row.name || ''
+        inputValue: row.name || '',
+        // 后端 VerifyUserRequest.realName @Size(max=32)，前端先拦免提交后才报错
+        inputValidator: (v: string) => (v || '').trim().length <= 32 || '实名姓名不能超过 32 个字符'
       }
     );
     await api.request(AdminEndpoints.userVerify(row.userId), 'POST', {

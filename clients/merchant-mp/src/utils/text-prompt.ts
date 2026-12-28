@@ -50,6 +50,14 @@ function promptNative(opts: TextPromptOptions): Promise<string | null> {
           resolve(null);
           return;
         }
+        // 原生 editable modal 无 maxlength 入参：此前完全忽略 maxLength（H5 有闸、原生无闸），
+        // 超长打完才被后端 400 或无闸落库；与 H5 同口径前端先拦。
+        const maxLength = opts.maxLength || (opts.singleLine ? 64 : 200);
+        if (value.length > maxLength) {
+          showError(`内容不能超过 ${maxLength} 字`);
+          resolve(null);
+          return;
+        }
         resolve(value);
       },
       fail() {
@@ -178,6 +186,13 @@ function promptH5(opts: TextPromptOptions): Promise<string | null> {
       const value = readValue();
       if (opts.required && !value) {
         showError(opts.requiredMessage || '请填写内容');
+        fieldEl()?.focus();
+        return;
+      }
+      // defaultValue 程序赋值不受 maxLength 约束，与原生端同口径拦截超长
+      const maxLength = opts.maxLength || (singleLine ? 64 : 200);
+      if (value.length > maxLength) {
+        showError(`内容不能超过 ${maxLength} 字`);
         fieldEl()?.focus();
         return;
       }

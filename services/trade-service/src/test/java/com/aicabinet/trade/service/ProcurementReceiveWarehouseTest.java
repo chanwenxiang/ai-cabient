@@ -60,7 +60,8 @@ class ProcurementReceiveWarehouseTest {
         service = new ProcurementService(permissionService, supplierRepository,
                 purchaseOrderRepository, purchaseOrderLineRepository, purchaseReturnRepository,
                 purchaseReturnLineRepository, warehouseRepository, skuCatalogRepository,
-                warehouseService, purchaseReceiveAllocationMapper, supplierPayableService, distributedLockService, null, null, null, null);
+                warehouseService, purchaseReceiveAllocationMapper, supplierPayableService, distributedLockService, null,
+                org.mockito.Mockito.mock(AdminAuditService.class), null, null);
         lenient().when(distributedLockService.tryLock(any(), anyLong(), anyLong())).thenReturn(true);
         // 审计 P2-5：收货仓必须已指定负责人——默认给 WH-A / WH-B 受管仓库
         lenient().when(warehouseRepository.findById("WH-A"))

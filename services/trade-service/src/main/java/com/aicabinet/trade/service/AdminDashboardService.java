@@ -293,6 +293,17 @@ public class AdminDashboardService {
         return deviceAdminService.deviceReports(operatorId, page, size, keyword, online, deviceId);
     }
 
+    public PageResult<AdminDeviceReportDto> deviceReports(
+            Long operatorId,
+            int page,
+            int size,
+            String keyword,
+            String online,
+            String deviceId,
+            String sortDir) {
+        return deviceAdminService.deviceReports(operatorId, page, size, keyword, online, deviceId, sortDir);
+    }
+
     /** CB-018①：柜机×日营收序列（设备报表趋势图数据源）。 */
     public List<com.aicabinet.common.dto.AdminDeviceDailyRevenueDto> deviceDailyRevenue(
             Long operatorId, String deviceId, int days) {
@@ -461,7 +472,7 @@ public class AdminDashboardService {
         return memberFinanceAdminService.listRecharges(operatorId, page, size, status, userId);
     }
 
-    @Transactional
+    // 无 @Transactional：渠道退款 HTTP 必须在事务外（见 OpsMemberFinanceAdminService.refundRecharge）
     public RechargeOrderDto refundRecharge(Long operatorId, String orderId, String reason) {
         return memberFinanceAdminService.refundRecharge(operatorId, orderId, reason);
     }

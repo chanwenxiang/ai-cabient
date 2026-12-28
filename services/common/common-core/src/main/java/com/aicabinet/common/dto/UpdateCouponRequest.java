@@ -1,23 +1,25 @@
 package com.aicabinet.common.dto;
 
+import jakarta.validation.constraints.Size;
+
 public record UpdateCouponRequest(
-    String couponName,
+    @Size(max = 128) String couponName,
     String couponType,
     int denominationCents,
     int minSpendCents,
     Integer discountPercent,
     int validityDays,
     int maxIssueCount,
-    String description,
+    @Size(max = 500) String description,
     Long activityId,
     /** V319 券可用范围类型：ALL / DEVICE / MERCHANT。空白按 ALL（不限制）。 */
     String scopeType,
     /** V319：{@code scopeType=MERCHANT} 时必填。 */
-    String scopeMerchantId,
-    /** V319：{@code scopeType=DEVICE} 时生效的柜机 ID 集合（空 = 不限制）。 */
-    java.util.List<String> scopeDeviceIds,
+    @Size(max = 64) String scopeMerchantId,
+    /** V319：{@code scopeType=DEVICE} 时生效的柜机 ID 集合（必填，空集合拒绝（fail-closed））。 */
+    @Size(max = 1000) java.util.List<String> scopeDeviceIds,
     /** CB-106：{@code scopeType=LINE_MANAGER} 时必填的线长 ID 集合。 */
-    java.util.List<Long> scopeManagerIds,
+    @Size(max = 1000) java.util.List<Long> scopeManagerIds,
     /** 促销成本承担方 PLATFORM/MERCHANT；null/空白=编辑保持原值。 */
     String costBearer
 ) {

@@ -69,15 +69,19 @@ public class SlaMetricsService {
     @Transactional(readOnly = true)
     public SlaMetricsDto current(Long operatorId) {
         SlaRealtimeDto realtime = self.realtimeMetrics(operatorId);
-        // 在线率与工作台 KPI 对齐：仅投放柜（#194/#198）
-        DeviceCounts deployed = countDeployedOnline();
+        // 在线率与工作台 KPI 对齐：仅投放柜（#194/#198）；商户范围操作员只计本域，
+        // 此前上方卡片恒为全站数、与下方范围版实时混排且泄漏全站规模
+        Set<String> scoped = merchantScopeService.allowedDeviceIds(operatorId);
+        DeviceCounts deployed = scoped == null ? countDeployedOnline()
+                : countDeployedOnline(merchantScopeService.allowedDevices(operatorId));
+        boolean isScoped = scoped != null;
         int currentOnline = deployed.online();
         int deviceTotal = deployed.total();
         return snapshotRepository.findFirstByOrderBySnapshotDateDesc()
                 .map(s -> {
                     int snapPeak = s.getDeviceOnlinePeak();
-                    // OBS-011：峰值至少不低于当前在线，避免快照 0 与在线率矛盾
-                    int peak = Math.max(snapPeak, currentOnline);
+                    // OBS-011：峰值至少不低于当前在线；范围版快照峰值是全站口径，不得混入（可大于本域总数）
+                    int peak = isScoped ? currentOnline : Math.max(snapPeak, currentOnline);
                     // 在线率/设备总数一律用当前投放口径（快照里可能仍含历史入库柜）；
                     // 批次3 去假值：无投放柜/无尝试/无时长样本一律 null（未统计），禁止假 0。
                     // 历史快照行可能已落假 0：尝试=0 时成功率按未知处理，不回放假值。
@@ -122,7 +126,10 @@ public class SlaMetricsService {
         try {
             LocalDate yesterday = LocalDate.now(ScheduleZones.ZONE).minusDays(1);
             SlaDailySnapshot snap = self.buildSnapshot(yesterday);
-            persistSnapshot(yesterday, snap);
+            if (!persistSnapshot(yesterday, snap)) {
+                // 锁忙未落库此前仍报 SUCCESS「已写入」=假成功，快照缺口无人知
+                throw new IllegalStateException("SLA 快照锁忙未写入 " + yesterday);
+            }
             summary = "已写入 " + yesterday + " SLA 快照，开门成功 "
                     + snap.getDoorOpenSuccess() + "/" + snap.getDoorOpenAttempts();
         } catch (Exception e) {
@@ -168,10 +175,10 @@ public class SlaMetricsService {
         return "sla:snapshot:daily:" + date;
     }
 
-    private void persistSnapshot(LocalDate date, SlaDailySnapshot snap) {
+    private boolean persistSnapshot(LocalDate date, SlaDailySnapshot snap) {
         if (!distributedLockService.tryLock(slaSnapshotDailyLockKey(date), 60, 5)) {
             log.warn("sla snapshot lock busy date={}", date);
-            return;
+            return false;
         }
         try {
             SlaDailySnapshot row = snapshotRepository.findByIdForUpdate(date).orElseGet(() -> {
@@ -191,8 +198,20 @@ public class SlaMetricsService {
             if (snapshotRepository.selectById(date) == null) {
                 snapshotRepository.insert(row);
             } else {
-                snapshotRepository.updateById(row);
+                // updateById 跳 null：重算为无样本(null)时旧率/旧时长会残留成假值，显式整行 set
+                snapshotRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers.<SlaDailySnapshot>lambdaUpdate()
+                        .eq(SlaDailySnapshot::getSnapshotDate, date)
+                        .set(SlaDailySnapshot::getDoorOpenAttempts, row.getDoorOpenAttempts())
+                        .set(SlaDailySnapshot::getDoorOpenSuccess, row.getDoorOpenSuccess())
+                        .set(SlaDailySnapshot::getDoorSuccessRate, row.getDoorSuccessRate())
+                        .set(SlaDailySnapshot::getAvgRecognizeMs, row.getAvgRecognizeMs())
+                        .set(SlaDailySnapshot::getP95RecognizeMs, row.getP95RecognizeMs())
+                        .set(SlaDailySnapshot::getDeviceTotal, row.getDeviceTotal())
+                        .set(SlaDailySnapshot::getDeviceOnlinePeak, row.getDeviceOnlinePeak())
+                        .set(SlaDailySnapshot::getDeviceOnlineRate, row.getDeviceOnlineRate())
+                        .set(SlaDailySnapshot::getCreatedAt, row.getCreatedAt()));
             }
+            return true;
         } finally {
             distributedLockService.unlock(slaSnapshotDailyLockKey(date));
         }
@@ -273,6 +292,16 @@ public class SlaMetricsService {
     }
 
     private record DeviceCounts(int total, int online) {}
+
+    private DeviceCounts countDeployedOnline(List<DeviceInfo> devices) {
+        List<DeviceInfo> deployed = devices.stream()
+                .filter(SlaMetricsService::isDeployedDevice)
+                .toList();
+        int online = (int) deployed.stream()
+                .filter(d -> CabinetConstants.DEVICE_ONLINE.equalsIgnoreCase(d.getOnlineStatus()))
+                .count();
+        return new DeviceCounts(deployed.size(), online);
+    }
 
     private DeviceCounts countDeployedOnline() {
         List<DeviceInfo> deployed = deviceRepository.findAllOrderByDeviceIdAsc().stream()

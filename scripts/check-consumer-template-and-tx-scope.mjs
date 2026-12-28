@@ -99,7 +99,7 @@ export function txProblems(source) {
   if (!/txTemplate\.execute\s*\(/.test(src)) {
     problems.push('autoBind 未用 TransactionTemplate 把 DB 写入包成短事务');
   }
-  if (!/resolveTextName\s*\(productId\)/.test(src)) {
+  if (!/resolveTextName\s*\(\s*productId\b/.test(src)) {
     problems.push('autoBind 未调用 resolveTextName（识别名取数链断了）');
   }
   return problems;

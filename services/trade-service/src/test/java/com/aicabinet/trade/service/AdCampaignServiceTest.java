@@ -62,6 +62,15 @@ class AdCampaignServiceTest {
         // 存量用例按全局域运营跑；非全局域用例显式 stub isGlobalScope=false + 设备子集闸
         org.mockito.Mockito.lenient().when(merchantScopeService.isGlobalScope(
                 org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
+        // 打点/上线校验素材归属与可用性：默认计划含素材 100/101 且在用
+        AdCampaignItem item100 = new AdCampaignItem();
+        item100.setAssetId(100L);
+        AdCampaignItem item101 = new AdCampaignItem();
+        item101.setAssetId(101L);
+        org.mockito.Mockito.lenient().when(itemRepository.findByCampaignId(anyLong()))
+                .thenReturn(List.of(item100, item101));
+        org.mockito.Mockito.lenient().when(assetRepository.findAllById(org.mockito.ArgumentMatchers.anyList()))
+                .thenReturn(List.of(activeImage(100L), activeImage(101L)));
         service = new AdCampaignService(campaignRepository, itemRepository, deviceRepository,
                 assetRepository, auditService, playEventRepository, distributedLockService,
                 new AdPlayEventDeduplicator(), merchantScopeService);
@@ -228,12 +237,15 @@ class AdCampaignServiceTest {
     }
 
     @Test
-    void recordPlayEvent_attributedWithoutDevice_skipsDeviceScopeCheckAndStopsMasquerading() {
-        // 小程序 adEvent 口改后传 device_id=null：没有柜可校，但也不再写 MP-U{userId} 伪装柜机号
+    void recordPlayEvent_attributedWithoutDevice_specificScopeDropped_allScopeCounted() {
+        // SPECIFIC 无柜码无法证明在范围内：丢弃（此前放行，定向计划可被任意用户刷量）
         when(campaignRepository.findById(2L)).thenReturn(Optional.of(campaign(2L, "RUNNING", "SPECIFIC")));
-
         service.recordPlayEvent(null, 2L, 100L, "CLICK", 55L);
+        verify(playEventRepository, never()).insert(any(AdPlayEvent.class));
 
+        // ALL 计划无柜码仍计，且不写伪装柜机号
+        when(campaignRepository.findById(3L)).thenReturn(Optional.of(campaign(3L, "RUNNING", "ALL")));
+        service.recordPlayEvent(null, 3L, 100L, "CLICK", 55L);
         ArgumentCaptor<AdPlayEvent> captor = ArgumentCaptor.forClass(AdPlayEvent.class);
         verify(playEventRepository).insert(captor.capture());
         assertNull(captor.getValue().getDeviceId());
@@ -388,15 +400,17 @@ class AdCampaignServiceTest {
     }
 
     @Test
-    void recordPlayEvent_miniProgramSkipsDeviceScope() {
+    void recordPlayEvent_miniProgramSpecificScopeStillChecked() {
         AdCampaign campaign = campaign(5L, "RUNNING", "SPECIFIC");
         campaign.setChannel(AdCampaignService.CHANNEL_MINI_PROGRAM);
         when(campaignRepository.findById(5L)).thenReturn(Optional.of(campaign));
-        when(deviceRepository.findByCampaignId(5L)).thenReturn(List.of()); // 设备范围不含 MP-U1
+        when(deviceRepository.findByCampaignId(5L)).thenReturn(List.of(deviceOf("CAB-IN")));
 
-        service.recordPlayEvent("MP-U1", 5L, 500L, "IMPRESSION");
-
-        // 小程序渠道 deviceId=MP-U{userId} 语义，不受设备范围校验拦截（V296/P3-6）
+        // 范围外柜码上报丢弃（此前小程序渠道整段跳过校验）
+        service.recordPlayEvent("CAB-OUT", 5L, 100L, "IMPRESSION", 55L);
+        verify(playEventRepository, never()).insert(any(AdPlayEvent.class));
+        // 范围内照常计
+        service.recordPlayEvent("CAB-IN", 5L, 100L, "IMPRESSION", 55L);
         verify(playEventRepository, times(1)).insert(any(AdPlayEvent.class));
     }
 
@@ -595,6 +609,26 @@ class AdCampaignServiceTest {
 
         assertEquals("RUNNING", dto.status());
         verify(merchantScopeService).requireDeviceAccess(99L, "CAB-IN");
+    }
+
+    @Test
+    void upsert_blankDeviceScopeOrChannel_rejectedNotDefaultAll() {
+        var noScope = new com.aicabinet.common.dto.UpsertAdCampaignRequest(
+                "x", null, "CABINET_SCREEN", null, null, null, List.of(100L), List.of());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.upsert(1L, null, noScope));
+        var noChannel = new com.aicabinet.common.dto.UpsertAdCampaignRequest(
+                "x", "ALL", " ", null, null, null, List.of(100L), List.of());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.upsert(1L, null, noChannel));
+        verify(campaignRepository, never()).insert(any(AdCampaign.class));
+    }
+
+    @Test
+    void recordPlayEvent_assetNotInCampaign_dropped() {
+        when(campaignRepository.findById(3L)).thenReturn(Optional.of(campaign(3L, "RUNNING", "ALL")));
+        service.recordPlayEvent("CAB-001", 3L, 999L, "IMPRESSION");
+        verify(playEventRepository, never()).insert(any(AdPlayEvent.class));
     }
 
     @Test

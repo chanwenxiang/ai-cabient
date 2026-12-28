@@ -141,7 +141,8 @@ public class OpsAuditQueryService {
         // 手机号/凭据，列表、最近、CSV 导出（前端以行数据导出）都走本 DTO，一处收口。
         return new AdminAuditLogDto(
                 log.getLogId(), opId, phone, name, log.getAction(),
-                log.getTargetType(), log.getTargetId(), AuditPiiMask.maskText(log.getDetail()),
+                log.getTargetType(), AuditPiiMask.maskText(log.getTargetId()),
+                AuditPiiMask.maskText(log.getDetail()),
                 log.getCreatedAt()
         );
     }
@@ -170,6 +171,8 @@ public class OpsAuditQueryService {
             // 分仓负责人=「谁能自主发起补货/做分仓盘点」的归属，换人即换权（CB-070 第 4 点，2026-10-27）
             "WAREHOUSE_MANAGER",
             "APPROVAL_DEF", "CONFIG_",                                     // 审批流/系统配置
+            "SCHEDULED_TASK", "ANNOUNCEMENT", "DEVOPS", "EXPORT",          // 任务启停/公告发布/运维触发/导出
+            "MERCHANT_USER_RESET_PASSWORD", "MERCHANT_USER_DISABLE",        // 账号凭据/停用
             "DATA_UPDATE", "DATA_DELETE", "DATA_INSERT");                  // 数据直改
 
     /**
@@ -188,13 +191,16 @@ public class OpsAuditQueryService {
         int safeDays = Math.min(Math.max(days, 1), 90);
         StringBuilder where = new StringBuilder();
         for (int i = 0; i < SENSITIVE_ACTION_PREFIXES.size(); i++) {
-            where.append(i == 0 ? " WHERE (" : " OR ").append("action LIKE ? ");
+            where.append(i == 0 ? " WHERE (" : " OR ").append("action LIKE ? ESCAPE '\\' ");
         }
         where.append(") AND created_at >= NOW() - INTERVAL '").append(safeDays).append(" days'");
         String sql = "SELECT action, COUNT(*) AS total, MAX(created_at) AS last_at"
                 + " FROM admin_audit_log" + where
                 + " GROUP BY action ORDER BY total DESC, action ASC";
-        Object[] patterns = SENSITIVE_ACTION_PREFIXES.stream().map(p -> p + "%").toArray();
+        // 前缀里的 _ 是 LIKE 通配符：转义后才是字面量前缀匹配
+        Object[] patterns = SENSITIVE_ACTION_PREFIXES.stream()
+                .map(p -> p.replace("_", "\\_") + "%")
+                .toArray();
         return jdbc.query(sql, (rs, i) -> new AdminAuditSensitiveSummaryDto(
                 rs.getString("action"),
                 rs.getLong("total"),

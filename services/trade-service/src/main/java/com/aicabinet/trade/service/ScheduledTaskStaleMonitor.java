@@ -272,7 +272,9 @@ if (stale.isEmpty()) {
         for (String key : keys) {
             Duration maxSilence = ScheduleZones.MAX_SILENCE_BY_TASK.get(key);
             if (maxSilence == null) {
-                // 阈值缺失属静态契约漂移，由 scripts/check-xxl-job-wiring.mjs 拦截；此处保守跳过。
+                // 阈值缺失属静态契约漂移，由 scripts/check-xxl-job-wiring.mjs 拦截；此处保守跳过，
+                // 但静默 gauge 必须清掉旧值，不得留着上一轮的超期秒数误导 Prometheus。
+                setSilence(key, -1);
                 continue;
             }
             // 条件装配关闭的任务（如 aicabinet.fee-bill.auto-generate-enabled=false 时 OpsFeeBillJob
@@ -312,15 +314,14 @@ if (stale.isEmpty()) {
                 // 无执行记录：给一个阈值宽限期，让本次启动后的首次调度有机会发生。
                 // 宽限起点还须含「刚种子/刚启用」：默认停用任务被运营启用时进程早已运行很久，
                 // 只看 serviceStart 会在首轮调度前恒报 NEVER_RUN（日任务可挂近一天）。
-                // updatedAt 仅在从未执行/跳过（lastResult 为空）时可信——finish/markSkipped
-                // 都会刷新它，拿它给已跑过的任务宽限会掩盖真停摆（让位跳过刷 updatedAt）。
-                // 配置编辑也不得续期：ScheduledTaskService 的改名/说明/备注不刷 updatedAt、
-                // 重复启用（状态未真变）不刷，它只在建行/启停真变时推进（见 ScheduledTask
+                // updatedAt 在 lastRunAt 为空时可信：markSkipped 不再刷新它（跳过≠执行），
+                // 配置编辑/重复启用也不刷，它只在建行/启停真变时推进（见 ScheduledTask
                 // 字段注释），故此处可作「刚种子/刚启用」起点；种子迁移 ON CONFLICT DO
                 // NOTHING 不动既有行，配置订正迁移亦不得顺手 updated_at = NOW()。
+                // 此前仅 lastResult 为空才采信：刚启用任务首轮被跳过（锁忙/让位）后
+                // lastResult=SKIPPED，宽限即失效、首轮调度前就误报 NEVER_RUN。
                 Instant graceStart = serviceStart;
-                if ((row.getLastResult() == null || row.getLastResult().isBlank())
-                        && row.getUpdatedAt() != null && row.getUpdatedAt().isAfter(graceStart)) {
+                if (row.getUpdatedAt() != null && row.getUpdatedAt().isAfter(graceStart)) {
                     graceStart = row.getUpdatedAt();
                 }
                 if (Duration.between(graceStart, now).compareTo(maxSilence) > 0) {
@@ -358,7 +359,10 @@ if (stale.isEmpty()) {
     }
 
     private void onStale(List<StaleTask> stale) {
-        String fingerprint = stale.stream().map(StaleTask::taskKey).collect(Collectors.joining(","));
+        // 指纹含原因：同一任务 NEVER_RUN→OVERDUE 恶化时须重新告警，不得被 6h 节流吞掉
+        String fingerprint = stale.stream()
+                .map(t -> t.taskKey() + ':' + t.reason())
+                .collect(Collectors.joining(","));
         log.warn("scheduled task stale detected count={} tasks={}", stale.size(), fingerprint);
         exceptionService.report(ALERT_TYPE, "CRITICAL",
                 new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
@@ -368,13 +372,18 @@ if (stale.isEmpty()) {
         if (!newSet && Duration.between(lastAlertAt, now).compareTo(realertInterval) < 0) {
             return;
         }
-        lastAlertFingerprint = fingerprint;
-        lastAlertAt = now;
         // 2026-11-19：extra 不再重复列 staleTasks（正文已逐条列出），只留数量；
         // 判据说明也移进正文一处，避免同一封邮件里出现多份重复信息。
-        alertDispatcher.send(ALERT_TYPE, "定时任务未按时执行",
+        // 全部渠道投递失败时不记节流时间，下一轮巡检立即重试，不得静默 6 小时。
+        boolean delivered = alertDispatcher.trySend(ALERT_TYPE, "定时任务未按时执行",
                 detailOf(stale) + "\n判据：scheduled_task.last_run_at（不看调度台状态）",
                 Map.of("count", stale.size()));
+        if (delivered) {
+            lastAlertFingerprint = fingerprint;
+            lastAlertAt = now;
+        } else {
+            log.error("scheduled task stale alert delivery failed count={}", stale.size());
+        }
     }
 
     /** 异常标题列任务名（只报个数时运营须点开详情才知哪两个停摆）；超 5 个截断，明细在正文。 */

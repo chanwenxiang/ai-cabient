@@ -77,6 +77,27 @@ public class PromotionActivityValidator {
     /** 创建/编辑保存时校验（允许草稿状态，但 SKU 级活动的时间窗/商品/价格必须齐）。 */
     public void validateForSave(PromotionActivity a) {
         requireKnownType(a);
+        if (a.getActivityName() == null || a.getActivityName().isBlank()) {
+            throw badRequest("请填写活动名称");
+        }
+        if (a.getActivityName().trim().length() > 80) {
+            throw badRequest("活动名称不能超过 80 字");
+        }
+        if (a.getDescription() != null && a.getDescription().length() > 500) {
+            throw badRequest("活动说明不能超过 500 字");
+        }
+        if (a.getRuleConfig() != null && a.getRuleConfig().length() > 20_000) {
+            throw badRequest("活动规则配置过长");
+        }
+        // 非 SKU 活动起止可不填（不限期），但填了就必须成对且顺序正确，
+        // 不能存下「只有结束/结束早于开始」让领取侧与展示侧各判各的
+        if ((a.getStartTime() == null) != (a.getEndTime() == null)) {
+            throw badRequest("活动开始与结束时间需同时填写或同时不填");
+        }
+        if (a.getStartTime() != null && !a.getEndTime().isAfter(a.getStartTime())) {
+            throw badRequest("结束时间需晚于开始时间");
+        }
+        validateRuleArrays(a);
         boolean sku = isSkuActivity(a.getActivityType());
         if (sku) {
             if (a.getStartTime() == null || a.getEndTime() == null) {
@@ -99,6 +120,9 @@ public class PromotionActivityValidator {
     /** 上线前校验：保存规则 + 轮播横幅必选 + 定价类活动限购门禁。 */
     public void validateForLaunch(PromotionActivity a) {
         validateForSave(a);
+        if (a.getEndTime() != null && !a.getEndTime().isAfter(java.time.Instant.now())) {
+            throw badRequest("活动已结束，不能启用；请先修改结束时间");
+        }
         validateLaunchLimits(a);
         if (isSkuActivity(a.getActivityType())
                 && placementRepository.countByActivityIdAndPosition(a.getActivityId(), "BANNER") < 1) {
@@ -300,9 +324,40 @@ public class PromotionActivityValidator {
         }
     }
 
+    /** rule_config 数组字段严格校验：类型不符/对象元素不得静默丢成空范围。 */
+    private void validateRuleArrays(PromotionActivity a) {
+        JsonNode node = rule(a);
+        if (node == null) {
+            return;
+        }
+        if (!node.isObject()) {
+            throw badRequest("活动规则配置必须是 JSON 对象");
+        }
+        for (String field : List.of("skuIds", "deviceIds", "merchantIds", "lineManagerIds")) {
+            JsonNode arr = node.get(field);
+            if (arr == null || arr.isNull()) {
+                continue;
+            }
+            if (!arr.isArray()) {
+                throw badRequest(field + " 必须是数组");
+            }
+            if (arr.size() > 1000) {
+                throw badRequest(field + " 最多 1000 项");
+            }
+            for (JsonNode item : arr) {
+                if (item == null || item.isNull()
+                        || !(item.isTextual() || item.isIntegralNumber())
+                        || item.asText("").trim().isEmpty()
+                        || item.asText("").trim().length() > 64) {
+                    throw badRequest(field + " 含无效编号");
+                }
+            }
+        }
+    }
+
     private void validateRuleNumbers(PromotionActivity a) {
-        if (a.getUserLimit() < 0) {
-            throw badRequest("每人限购不得为负（0=不限）");
+        if (a.getUserLimit() < 0 || a.getUserLimit() > 100_000) {
+            throw badRequest("每人限购须在 0～100000 之间（0=不限）");
         }
         JsonNode node = rule(a);
         if (node == null) {
@@ -313,11 +368,9 @@ public class PromotionActivityValidator {
             throw badRequest("活动总单数限制需为整数");
         }
         // 第五轮路A：负数在定价侧按「不限」处理，保存侧直接拒绝，防运营误填负数以为有限购
-        if (total != null && total.isIntegralNumber() && total.asLong() < 0) {
-            throw badRequest("活动总单数限制不得为负（0 或不填=不限）");
-        }
-        if (a.getUserLimit() < 0) {
-            throw badRequest("每人限购不得为负（0=不限）");
+        if (total != null && total.isIntegralNumber()
+                && (total.asLong() < 0 || total.asLong() > 10_000_000L)) {
+            throw badRequest("活动总单数限制须在 0～10000000 之间（0 或不填=不限）");
         }
     }
 

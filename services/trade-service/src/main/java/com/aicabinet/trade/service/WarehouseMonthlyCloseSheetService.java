@@ -173,20 +173,17 @@ public class WarehouseMonthlyCloseSheetService {
         return toDto(sheet, true);
     }
 
-    /** 显示名解析：姓名 → 手机号 → 「账号 ID」兜底（与 SKU 目录更新人同款链路，不各自造）。 */
+    /** 显示名解析：姓名 → 「账号 ID」兜底。🔴 不回退手机号：approved_by_name 会下发到台账列表/详情，
+     *  姓名为空时把完整手机号当显示名等于向所有 ops:warehouse:list 持有者泄露。 */
     private String operatorDisplayName(Long operatorId) {
         if (operatorId == null || operatorId <= 0L) {
             return "系统";
         }
         return userInfoMapper.findById(operatorId)
-                .map(u -> {
-                    String n = u.getName();
-                    if (n == null || n.isBlank()) {
-                        n = u.getPhoneNumber() != null && !u.getPhoneNumber().isBlank()
-                                ? u.getPhoneNumber() : ("账号 " + operatorId);
-                    }
-                    return n;
-                })
+                .map(u -> u.getName() == null || u.getName().isBlank()
+                        ? "账号 " + operatorId
+                        : u.getName().trim())
+                .map(n -> n.length() > 64 ? n.substring(0, 64) : n)
                 .orElse("账号 " + operatorId);
     }
 
@@ -219,8 +216,20 @@ public class WarehouseMonthlyCloseSheetService {
         }
         switch (disposition == null ? "" : disposition) {
             case WarehouseMonthlyCloseLine.DISP_CLAIM -> doClaim(operatorId, sheet, line, responsibleParty, claimNo);
-            case WarehouseMonthlyCloseLine.DISP_NORMAL_LOSS, WarehouseMonthlyCloseLine.DISP_SURPLUS ->
-                    line.setGapDisposition(disposition);
+            case WarehouseMonthlyCloseLine.DISP_NORMAL_LOSS -> {
+                if (line.getGapQty() > 0) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "盘盈行不能记正常损耗，请走盘盈待查");
+                }
+                line.setGapDisposition(disposition);
+            }
+            case WarehouseMonthlyCloseLine.DISP_SURPLUS -> {
+                if (line.getGapQty() < 0) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "盘亏行不能记盘盈待查，请进索赔台账或记正常损耗");
+                }
+                line.setGapDisposition(disposition);
+            }
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "disposition 须为 CLAIM / NORMAL_LOSS / SURPLUS");
         }
@@ -250,8 +259,12 @@ public class WarehouseMonthlyCloseSheetService {
             if (countedQty < 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "实盘数不能为负");
             }
+            long gap = (long) countedQty - line.getExpectedQty();
+            if (gap > Integer.MAX_VALUE || gap < Integer.MIN_VALUE) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "实盘数超出可记录范围");
+            }
             line.setCountedQty(countedQty);
-            line.setGapQty(countedQty - line.getExpectedQty());
+            line.setGapQty((int) gap);
         }
         if (rockLossQty != null) {
             if (rockLossQty < 0) {
@@ -266,8 +279,18 @@ public class WarehouseMonthlyCloseSheetService {
             line.setFeeDeductQty(feeDeductQty);
         }
         if (lineRemark != null) {
-            line.setLineRemark(lineRemark.isBlank() ? null : lineRemark.trim());
+            String remark = lineRemark.isBlank() ? null : lineRemark.trim();
+            // line_remark 列宽 varchar(255)（V348）：超长给 400，不直达 DB 500。
+            if (remark != null && remark.length() > 255) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "行备注不能超过 255 字");
+            }
+            line.setLineRemark(remark);
         }
+        // 草稿行处置状态必须随差异符号走：生成时盘盈行预置 SURPLUS，若编辑实盘后变盘亏仍留 SURPLUS，
+        // 审批后该行不是 PENDING ⇒ 永远无法 CLAIM/正常损耗，差异被静默锁死。
+        line.setGapDisposition(line.getGapQty() != null && line.getGapQty() > 0
+                ? WarehouseMonthlyCloseLine.DISP_SURPLUS
+                : WarehouseMonthlyCloseLine.DISP_PENDING);
         line.setEditedFlag(true);
         if (line.getGapQty() != null) {
             // 金额重算优先行单价快照（生成时已落库）；无快照再退目录成本
@@ -328,6 +351,10 @@ public class WarehouseMonthlyCloseSheetService {
     @Transactional(readOnly = true)
     public byte[] exportXlsx(Long closeId) {
         WarehouseCloseSheetDto sheet = getSheet(closeId);
+        // 导出文件无状态列：作废单导出来与有效单无区别，财务拿去入账即错账。
+        if (WarehouseMonthlyCloseSheet.STATUS_VOIDED.equals(sheet.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已作废月结单不可导出，请重新生成后导出");
+        }
         String[] headers = {"库存月份", "分仓名称", "商品sku", "商品全称", "上期盘点", "采购入库",
                 "仓库调入", "仓库外调", "机器补货", "退货", "摇机损耗", "过期损耗", "客情用水", "费用抵扣",
                 "仓库应有", "实际盘点数", "差异", "单价", "金额"};
@@ -401,6 +428,26 @@ public class WarehouseMonthlyCloseSheetService {
         if (responsibleParty == null || responsibleParty.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "进索赔台账必须填责任方");
         }
+        String party = responsibleParty.trim();
+        // responsible_party 列宽 VARCHAR(16)（V311）：超长此前直达 DB 抛 500，处置不可逆动作必须先给可读 400。
+        if (party.length() > 16) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "责任方不能超过 16 字（请填简称，详情写索赔单号/备注）");
+        }
+        if ("NONE".equalsIgnoreCase(party) || "UNDETERMINED".equalsIgnoreCase(party)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "责任方未认定/无责任方不能进索赔台账");
+        }
+        String claim = claimNo == null || claimNo.isBlank() ? null : claimNo.trim();
+        if (claim != null && claim.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "索赔单号不能超过 64 字");
+        }
+        // 金额未定（成本未配）时索赔记录 claim_amount 为空，台账口径（>0）根本列不出来，
+        // 而处置不可逆——等于把一笔追偿静默吞掉。必须先配成本重生成，或改判正常损耗。
+        if (line.getGapAmountCents() == null || line.getGapAmountCents() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "该行差异金额未定（成本未配置），不能进索赔台账：请先配置 SKU 成本后重新生成月结单，或记正常损耗");
+        }
         int qty = Math.abs(line.getGapQty());
         if (line.getGapQty() >= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "只有盘亏行可进索赔台账（盘盈走 SURPLUS 待查）");
@@ -412,18 +459,16 @@ public class WarehouseMonthlyCloseSheetService {
         wo.setQuantity(qty);
         wo.setReason("OTHER"); // 盘点短缺：白名单兜底桶，细分靠 reasonCategory（SHRINKAGE=盘点缩水）
         wo.setReasonCategory(com.aicabinet.common.constants.WriteOffReasonCategory.SHRINKAGE);
-        wo.setResponsibleParty(responsibleParty.trim());
-        wo.setClaimNo(claimNo == null || claimNo.isBlank() ? null : claimNo.trim());
-        if (line.getGapAmountCents() != null) {
-            if (line.getGapAmountCents() > Integer.MAX_VALUE) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "差异金额超出单行上限");
-            }
-            wo.setCostCents(line.getGapAmountCents().intValue());
-            // F4/BR15（2026-11-18 用户拍板「维持全额」）：索赔额 = 差异金额全额，损耗列只做展示。
-            // expected 是损耗前应有，gap 已含损耗量；四类损耗不单独出索赔单，避免同一批货两次追责。
-            // 盘盈行不会走到 CLAIM——服务层只对 gap<0 开放。
-            wo.setClaimAmountCents(line.getGapAmountCents());
+        wo.setResponsibleParty(party);
+        wo.setClaimNo(claim);
+        if (line.getGapAmountCents() > Integer.MAX_VALUE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "差异金额超出单行上限");
         }
+        wo.setCostCents(line.getGapAmountCents().intValue());
+        // F4/BR15（2026-11-18 用户拍板「维持全额」）：索赔额 = 差异金额全额，损耗列只做展示。
+        // expected 是损耗前应有，gap 已含损耗量；四类损耗不单独出索赔单，避免同一批货两次追责。
+        // 盘盈行不会走到 CLAIM——服务层只对 gap<0 开放。
+        wo.setClaimAmountCents(line.getGapAmountCents());
         wo.setOperatorId(operatorId);
         writeOffMapper.insert(wo);
         line.setClaimWriteOffId(wo.getWriteOffId());
@@ -434,14 +479,16 @@ public class WarehouseMonthlyCloseSheetService {
     @Transactional(readOnly = true)
     public com.aicabinet.common.dto.PageResult<WarehouseCloseSheetDto> listSheets(String warehouseId,
                                                                                   int page, int size) {
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
         Page<WarehouseMonthlyCloseSheet> p = sheetMapper.selectPage(
-                new Page<>(Math.max(page, 0) + 1L, Math.min(Math.max(size, 1), 100)),
+                new Page<>(safePage + 1L, safeSize),
                 Wrappers.<WarehouseMonthlyCloseSheet>lambdaQuery()
                         .eq(warehouseId != null && !warehouseId.isBlank(),
                                 WarehouseMonthlyCloseSheet::getWarehouseId, warehouseId)
                         .orderByDesc(WarehouseMonthlyCloseSheet::getCloseId));
         List<WarehouseCloseSheetDto> items = p.getRecords().stream().map(s -> toDto(s, false)).toList();
-        return new com.aicabinet.common.dto.PageResult<>(items, page, size, p.getTotal());
+        return new com.aicabinet.common.dto.PageResult<>(items, safePage, safeSize, p.getTotal());
     }
 
     /**
@@ -453,16 +500,18 @@ public class WarehouseMonthlyCloseSheetService {
     @Transactional(readOnly = true)
     public com.aicabinet.common.dto.PageResult<WarehouseCloseSheetDto> listSheetsInScope(
             java.util.Collection<String> warehouseIds, int page, int size) {
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
         if (warehouseIds != null && warehouseIds.isEmpty()) {
-            return new com.aicabinet.common.dto.PageResult<>(List.of(), page, size, 0L);
+            return new com.aicabinet.common.dto.PageResult<>(List.of(), safePage, safeSize, 0L);
         }
         Page<WarehouseMonthlyCloseSheet> p = sheetMapper.selectPage(
-                new Page<>(Math.max(page, 0) + 1L, Math.min(Math.max(size, 1), 100)),
+                new Page<>(safePage + 1L, safeSize),
                 Wrappers.<WarehouseMonthlyCloseSheet>lambdaQuery()
                         .in(warehouseIds != null, WarehouseMonthlyCloseSheet::getWarehouseId, warehouseIds)
                         .orderByDesc(WarehouseMonthlyCloseSheet::getCloseId));
         List<WarehouseCloseSheetDto> items = p.getRecords().stream().map(s -> toDto(s, false)).toList();
-        return new com.aicabinet.common.dto.PageResult<>(items, page, size, p.getTotal());
+        return new com.aicabinet.common.dto.PageResult<>(items, safePage, safeSize, p.getTotal());
     }
 
     /** 单据详情（含行）。 */
@@ -501,7 +550,9 @@ public class WarehouseMonthlyCloseSheetService {
                     r.getCountedQty() == null ? Integer.MIN_VALUE : r.getCountedQty()});
         }
         List<String> driftedSkus = new ArrayList<>();
+        java.util.Set<String> nowSkuIds = new java.util.HashSet<>();
         for (WarehouseMonthlyCloseLineDto l : now.lines()) {
+            nowSkuIds.add(l.skuId());
             if (editedSkuIds.contains(l.skuId())) {
                 continue; // 编辑行不参与比对
             }
@@ -511,12 +562,19 @@ public class WarehouseMonthlyCloseSheetService {
                 driftedSkus.add(l.skuId());
             }
         }
+        // 落库行在重算里消失（流水/盘点被删改）同样是漂移：原只遍历重算行，消失的 SKU 永远报一致。
+        for (String skuId : saved.keySet()) {
+            if (!nowSkuIds.contains(skuId)) {
+                driftedSkus.add(skuId);
+            }
+        }
         boolean consistent = driftedSkus.isEmpty();
         Map<String, Object> out = new HashMap<>();
         out.put("closeId", closeId);
         out.put("consistent", consistent);
         out.put("driftedSkuCount", driftedSkus.size());
         out.put("driftedSkuIds", driftedSkus.stream().limit(50).toList());
+        out.put("editedSkuCount", editedSkuIds.size());
         out.put("editedSkuIds", editedSkuIds.stream().limit(50).toList());
         return out;
     }
@@ -601,7 +659,9 @@ public class WarehouseMonthlyCloseSheetService {
         Integer unitCost = skuCatalogMapper.findById(skuId)
                 .map(SkuCatalog::unitCostPerPieceCents)
                 .orElse(null);
-        if (unitCost == null) {
+        // 与 unitPriceCents 快照同口径：成本 ≤0 视为未配置。原只判 null 时，
+        // 成本=0/负数会算出 0/负差异金额，合计被拉低、CLAIM 金额 ≤0 又进不了台账。
+        if (unitCost == null || unitCost <= 0) {
             return null;
         }
         return (long) unitCost * qty;

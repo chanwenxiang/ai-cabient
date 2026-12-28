@@ -27,7 +27,13 @@
               </div>
             </div>
             <div class="page-card-head__actions">
-              <el-button type="primary" plain :loading="solidifying" @click="solidifyYesterday"
+              <!-- 后端固化要 ops:fund:manage（全局日键写入），只挂 finance:view 会让能看不能固化的人点了才吃 403 -->
+              <el-button
+                v-hasPermi="['ops:fund:manage']"
+                type="primary"
+                plain
+                :loading="solidifying"
+                @click="solidifyYesterday"
                 >固化昨日毛利</el-button
               >
               <!-- 页头刷新是整页刷新（KPI/图表/榜单共用一次报告请求），故 CrudTable 关闭壳内刷新 -->
@@ -159,7 +165,6 @@
               selectable
               :show-refresh="false"
               empty-text="暂无商品毛利数据"
-              sort-field-label="商品编号"
               :csv="csvOptions"
             >
               <el-table-column prop="skuId" label="商品编号" min-width="120" class-name="col-text">
@@ -322,29 +327,39 @@ const summaryKnown = ref(false);
 // 列表状态机统一交给 CrudTable：分页/排序/多选/竞态/空态全部内建。
 // 报告接口一次带回 KPI/趋势/榜单：fetchPage 内顺带分发 stats/daily；
 // crud.hydrated 首查完成后置真（首屏未拉完前勿展示 ¥0 / 0%，避免与真实快照闪错）。
+// KPI/趋势与榜单同接口返回，在 fetchPage 内就地捕获；仅采纳最新一次请求，
+// 防快速切天数时慢的旧请求后到覆盖新数据（useCrudTable 只丢弃榜单行，
+// stats/daily/loadError 是页面副作用，不守卫会出现 KPI 旧、榜单新，或新数据已到却整页报错）。
+let fetchSeq = 0;
+
 const crud = useCrudTable<FinanceSku>({
   rowKey: (r) => r.skuId,
   fetchPage: async () => {
+    const seq = ++fetchSeq;
     loadError.value = '';
     try {
       const data = await api.request<FinanceReport>(
         AdminEndpoints.financeReport(days.value),
         'GET'
       );
-      stats.value = data.summary || {};
-      summaryKnown.value = !!data.summary;
-      reportBasis.value = data.basis || data.summary?.basis;
-      reportAsOf.value = data.asOf || data.summary?.asOf;
-      daily.value = data.daily || [];
-      // 榜单无服务端分页（后端上限 20 条），整表一页返回
+      if (seq === fetchSeq) {
+        stats.value = data.summary || {};
+        summaryKnown.value = !!data.summary;
+        reportBasis.value = data.basis || data.summary?.basis;
+        reportAsOf.value = data.asOf || data.summary?.asOf;
+        daily.value = data.daily || [];
+      }
+      // 榜单无服务端分页（后端上限 20 条），整表一页返回。
+      // 不配本地排序：后端已按毛利降序下发 Top20，本地按 skuId 重排会打乱毛利名次。
       return data.topSkus || [];
     } catch (e) {
       // 整页错误态（el-result）由页面维护；错误提示交给 useCrudTable 统一弹出
-      loadError.value = e instanceof Error ? e.message : '加载失败，请重试';
+      if (seq === fetchSeq) {
+        loadError.value = e instanceof Error ? e.message : '加载失败，请重试';
+      }
       throw e;
     }
-  },
-  sort: { prop: 'skuId', mode: 'local' }
+  }
 });
 
 const csvOptions: CrudCsvOptions = {

@@ -101,27 +101,34 @@ public class PointsRedeemService {
         var current = rules.stream()
                 .filter(r -> r.levelCode().equals(member.getMemberLevel()))
                 .findFirst().orElse(null);
+        // 当前档已停用时不在 ACTIVE 列表里：权重按规则行 sortorder 取（sortOrderOf），
+        // 不能回落 0 把最低档当「下一档」算出假的距下一档积分差
+        int currentOrder = current != null ? current.sortOrder()
+                : memberService.sortOrderOf(member.getMemberLevel());
         var next = rules.stream()
-                .filter(r -> r.sortOrder() > (current != null ? current.sortOrder() : 0))
+                .filter(r -> r.sortOrder() > currentOrder)
                 .min(Comparator.comparingInt(MemberLevelRuleDto::sortOrder))
                 .orElse(null);
+        if (current == null && currentOrder == 0) {
+            next = null; // 等级编码无对应规则行：下一档未知，不臆造进度
+        }
         int gap = 0;
         if (next != null && next.minPoints() > 0) {
             gap = Math.max(0, next.minPoints() - nz(member.getTotalPoints()));
         }
-        // V607：展示倍率按实际权益等级（冻结期低于展示等级），与 earnPoints 实际发放一致
-        String benefitLevel = memberService.effectiveBenefitLevel(member);
-        var benefitRule = rules.stream()
-                .filter(r -> r.levelCode().equals(benefitLevel))
-                .findFirst().orElse(current);
+        // V607：展示倍率按实际权益等级（冻结期低于展示等级），与 earnPoints 实际发放一致。
+        // 权益档已停用时不在 ACTIVE 列表里，须走 benefitPointsRate 按规则行取，
+        // 否则展示假报 1 倍而实际按停用档倍率发分。
+        BigDecimal benefitRate = memberService.benefitPointsRate(member);
         return new MemberPointsSummaryDto(
                 nz(member.getAvailablePoints()),
                 nz(member.getTotalPoints()),
                 nz(member.getUsedPoints()),
                 nz(member.getExpiredPoints()),
                 member.getMemberLevel(),
-                current != null ? current.levelName() : member.getMemberLevel(),
-                benefitRule != null && benefitRule.pointsRate() != null ? benefitRule.pointsRate() : BigDecimal.ONE,
+                current != null ? current.levelName()
+                        : MemberService.displayLevelName(member.getMemberLevel(), null),
+                benefitRate != null ? benefitRate : BigDecimal.ONE,
                 gap
         );
     }
@@ -172,7 +179,17 @@ public class PointsRedeemService {
 
     @Transactional(readOnly = true)
     public List<PointsRedeemItemDto> adminList() {
-        return redeemItemRepository.findAllOrdered().stream().map(this::toDto).toList();
+        // 与 redeemItems 同口径批量取券定义，避免逐项 findById 的 N+1（运营全量列表）
+        List<PointsRedeemItem> items = redeemItemRepository.findAllOrdered();
+        java.util.Set<Long> defIds = items.stream()
+                .map(PointsRedeemItem::getCouponDefId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, CouponDefinition> defs = defIds.isEmpty() ? java.util.Map.of()
+                : couponDefinitionRepository.selectBatchIds(defIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                CouponDefinition::getCouponDefId, d -> d, (a, b) -> a));
+        return items.stream().map(item -> toDto(item, defs.get(item.getCouponDefId()))).toList();
     }
 
     /** 老签名（不带幂等键）。 */
@@ -197,6 +214,9 @@ public class PointsRedeemService {
     public CouponDto redeem(Long userId, Long itemId, String idempotencyKey) {
         if (userId == null || userId <= 0) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "请先登录");
+        }
+        if (itemId == null || itemId <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少 itemId");
         }
         // 幂等引用（user_coupon.source_ref，VARCHAR(64)）：空 key = 非幂等路径
         String sourceRef = null;
@@ -349,9 +369,11 @@ public class PointsRedeemService {
                     "stockTotal 不能小于已兑换数 " + nz(item.getRedeemedCount())
                             + "（库存口径会倒挂；如需停兑请下架）");
         }
-        item.setTitle(dto.title());
-        item.setSubtitle(dto.subtitle());
-        item.setCoverEmoji(dto.coverEmoji() == null ? "🎁" : dto.coverEmoji());
+        item.setTitle(dto.title().trim());
+        item.setSubtitle(dto.subtitle() == null || dto.subtitle().isBlank()
+                ? null : dto.subtitle().trim());
+        item.setCoverEmoji(dto.coverEmoji() == null || dto.coverEmoji().isBlank()
+                ? "🎁" : dto.coverEmoji().trim());
         item.setPointsCost(dto.pointsCost());
         item.setCouponDefId(dto.couponDefId());
         item.setStockTotal(dto.stockTotal());
@@ -396,6 +418,9 @@ public class PointsRedeemService {
      * {@code available - cost} 反而给会员**倒增**积分，可反复刷。
      */
     private void requireRedeemParams(PointsRedeemItemDto dto) {
+        if (dto == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
         if (dto.title() == null || dto.title().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "title 必填");
         }
@@ -417,7 +442,15 @@ public class PointsRedeemService {
             // 列本就 NOT NULL（V163），缺它只会撞成没有字段名的泛化 409
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "couponDefId 必填（兑换发放的券模板）");
         }
-        requireActiveCouponDef(dto.couponDefId());
+        // 目标状态 INACTIVE 时只要求券模板存在：模板停用后兑换项本就下架，运营仍须能
+        // 改标题/库存/排序或保持停用，不能被迫先换一张在架券才能保存。切 ACTIVE 时
+        // adminSetStatus 与此处 ACTIVE 分支同闸校验模板在架。
+        if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(requireRedeemStatus(dto.status()))) {
+            requireActiveCouponDef(dto.couponDefId());
+        } else if (couponDefinitionRepository.findById(dto.couponDefId()).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "券模板不存在：" + dto.couponDefId());
+        }
     }
 
     /**

@@ -54,9 +54,13 @@ watch(netOffline, (down) => {
 
 onLaunch(async () => {
   installAlipayPrivacyListener();
-  await ensureConsumerAuth();
-  if (isConsumerLoggedIn()) {
-    await loadRuntimeDict();
+  try {
+    await ensureConsumerAuth();
+    if (isConsumerLoggedIn()) {
+      await loadRuntimeDict();
+    }
+  } catch {
+    // 冷启动鉴权/字典失败不得变成未处理拒绝：各页 onShow 会再 ensure，字典有内置兜底。
   }
 });
 </script>

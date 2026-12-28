@@ -134,7 +134,7 @@ class PlacementEffectSqlIT {
         insert("BANNER", null, CAMPAIGN_ID, USER_A, "IMPRESSION");
 
         List<Map<String, Object>> rows =
-                playEventMapper.aggregatePlacementsSince(Instant.now().minusSeconds(300));
+                playEventMapper.aggregatePlacementsSince(Instant.now().minusSeconds(300), Instant.now().plusSeconds(60));
         Map<String, Object> popup = rows.stream()
                 .filter(PlacementEffectSqlIT::isMine)
                 .findFirst()
@@ -148,7 +148,7 @@ class PlacementEffectSqlIT {
         assertEquals(1L, ((Number) popup.get("click_count")).longValue());
 
         List<Map<String, Object>> peaks =
-                playEventMapper.peakExposurePerUserSince(Instant.now().minusSeconds(300));
+                playEventMapper.peakExposurePerUserSince(Instant.now().minusSeconds(300), Instant.now().plusSeconds(60));
         Map<String, Object> peak = peaks.stream()
                 .filter(PlacementEffectSqlIT::isMine)
                 .findFirst()

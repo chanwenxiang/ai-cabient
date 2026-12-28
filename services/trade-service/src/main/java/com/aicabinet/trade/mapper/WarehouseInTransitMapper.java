@@ -124,6 +124,13 @@ public interface WarehouseInTransitMapper extends BaseTradeMapper<WarehouseInTra
     default Page<WarehouseInTransit> searchPage(
             java.util.Collection<String> deviceIds, String status,
             java.time.Instant createdBefore, int page, int size) {
+        return searchPage(deviceIds, status, createdBefore, null, page, size);
+    }
+
+    /** outboundId 为工作台在途超时下钻过滤；设备范围仍下推，范围外下钻返回空页。 */
+    default Page<WarehouseInTransit> searchPage(
+            java.util.Collection<String> deviceIds, String status,
+            java.time.Instant createdBefore, Long outboundId, int page, int size) {
         if (deviceIds != null && deviceIds.isEmpty()) {
             return new Page<>(page + 1L, size);
         }
@@ -133,6 +140,9 @@ public interface WarehouseInTransitMapper extends BaseTradeMapper<WarehouseInTra
                 .orderByAsc(WarehouseInTransit::getCreatedAt);
         if (createdBefore != null) {
             query.lt(WarehouseInTransit::getCreatedAt, createdBefore);
+        }
+        if (outboundId != null) {
+            query.eq(WarehouseInTransit::getOutboundId, outboundId);
         }
         if (deviceIds != null) {
             query.in(WarehouseInTransit::getDeviceId, deviceIds);

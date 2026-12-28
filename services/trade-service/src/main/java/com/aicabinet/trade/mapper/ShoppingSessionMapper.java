@@ -300,8 +300,14 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
     default List<ShoppingSession> findByIdempotencyKeyStartingWithAndStateIn(String prefix,
                                                                              Collection<SessionState> states) {
         return selectList(Wrappers.<ShoppingSession>lambdaQuery()
-                .likeRight(ShoppingSession::getIdempotencyKey, prefix)
+                .likeRight(ShoppingSession::getIdempotencyKey, escapeLike(prefix))
                 .in(ShoppingSession::getState, states));
+    }
+
+    /** LIKE 字面量转义：前缀里的 {@code _}（如 OPS_REMOTE:）是通配符，不转义会误配任意字符。 */
+    private static String escapeLike(String value) {
+        return value == null ? null
+                : value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     default List<ShoppingSession> findByStateOrderByUpdatedAtAsc(SessionState state) {
@@ -621,7 +627,7 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
             return;
         }
         switch (kind) {
-            case SessionKind.OPS -> q.likeRight(ShoppingSession::getIdempotencyKey, SessionKind.OPS_REMOTE_KEY_PREFIX);
+            case SessionKind.OPS -> q.likeRight(ShoppingSession::getIdempotencyKey, escapeLike(SessionKind.OPS_REMOTE_KEY_PREFIX));
             case SessionKind.RESTOCK -> {
                 notKeyPrefix(q, SessionKind.OPS_REMOTE_KEY_PREFIX);
                 q.and(w -> w.isNotNull(ShoppingSession::getReplenishmentTaskId)
@@ -648,7 +654,7 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
             com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<ShoppingSession> q, String prefix) {
         q.and(w -> w.isNull(ShoppingSession::getIdempotencyKey)
                 .or()
-                .notLikeRight(ShoppingSession::getIdempotencyKey, prefix));
+                .notLikeRight(ShoppingSession::getIdempotencyKey, escapeLike(prefix)));
     }
 
     private static void applySessionKeywordFilter(
@@ -660,11 +666,13 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
         String kw = keyword.trim();
         Long kwUserId = parseOptionalUserId(kw);
         Long finalKwUserId = kwUserId;
+        // LIKE 元字符转义：关键词 %/_ 此前把筛选放大成全表命中（同订单 Mapper 口径）
+        String likeKw = kw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
         q.and(w -> {
-            w.like(ShoppingSession::getSessionId, kw)
-                    .or().like(ShoppingSession::getDeviceId, kw)
-                    .or().like(ShoppingSession::getDeviceName, kw)
-                    .or().like(ShoppingSession::getOrderId, kw);
+            w.like(ShoppingSession::getSessionId, likeKw)
+                    .or().like(ShoppingSession::getDeviceId, likeKw)
+                    .or().like(ShoppingSession::getDeviceName, likeKw)
+                    .or().like(ShoppingSession::getOrderId, likeKw);
             if (finalKwUserId != null) {
                 w.or().eq(ShoppingSession::getUserId, finalKwUserId);
             }
@@ -691,7 +699,8 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
      *
      * <p>客流分析原来对**每台柜机**调一次 {@code countByDeviceIdAndCreatedAtAfter} ⇒
      * 一次页面打开等于「柜机数」次 count 查询（线下几百台就是几百次往返）。改成一条
-     * group-by：滤条件与逐台版完全一致（{@code created_at > since}，设备维度分组）。
+     * group-by：自然日窗口含起点（{@code created_at >= since}），与总览
+     * countByCreatedAtAfter 的 ge 同界，否则恰在 00:00:00 的开门总览计、排行不计。
      *
      * <p>语义对齐点：逐台版只统计 {@code device_id} 命中的会话，group-by 天然按 device_id
      * 分组，{@code device_id IS NULL} 的历史脏行不进任何桶，两边一致（不要为了「不漏」把
@@ -700,10 +709,26 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
     @org.apache.ibatis.annotations.Select("""
             SELECT device_id AS device_id, COUNT(*) AS opens
             FROM shopping_session
-            WHERE created_at > #{since}
+            WHERE created_at >= #{since}
               AND device_id IS NOT NULL
             GROUP BY device_id
             """)
     List<java.util.Map<String, Object>> countOpensGroupByDeviceSince(@Param("since") java.time.Instant since);
+
+    /**
+     * 按柜机聚合进行中会话数（设备报表「进行中」列）。此前报表拉活跃会话列表（原固定上限截断）
+     * 再按柜机判存在：同柜多会话只报 1，超 2000 条的柜机假报 0。分组计数无截断、报真实条数。
+     */
+    @org.apache.ibatis.annotations.Select("""
+            <script>
+            SELECT device_id AS device_id, COUNT(*) AS active_count
+            FROM shopping_session
+            WHERE device_id IS NOT NULL AND state IN
+            <foreach collection="states" item="st" open="(" separator="," close=")">#{st}</foreach>
+            GROUP BY device_id
+            </script>
+            """)
+    List<java.util.Map<String, Object>> countActiveGroupByDevice(
+            @Param("states") java.util.Collection<String> states);
 
 }

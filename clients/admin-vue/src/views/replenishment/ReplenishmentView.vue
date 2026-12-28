@@ -14,44 +14,31 @@
             <button
               type="button"
               class="kpi-tag-btn"
-              :aria-label="listHydrated ? `待执行 ${plannedCount}` : `待执行 ${UI_COPY.loading}`"
+              :aria-label="`待执行 ${kpiDisplay(plannedCount)}`"
             >
-              <el-tag size="small" type="info"
-                >待执行 {{ listHydrated ? plannedCount : '…' }}</el-tag
+              <el-tag size="small" type="info">待执行 {{ kpiDisplay(plannedCount) }}</el-tag>
               >
             </button>
             <button
               type="button"
               class="kpi-tag-btn"
-              :aria-label="
-                listHydrated ? `待处理设备 ${pendingTaskCount}` : `待处理设备 ${UI_COPY.loading}`
-              "
+              :aria-label="`待处理设备 ${kpiDisplay(pendingTaskCount)}`"
             >
               <el-tag size="small" type="warning"
-                >待处理设备 {{ listHydrated ? pendingTaskCount : '…' }}</el-tag
+                >待处理设备 {{ kpiDisplay(pendingTaskCount) }}</el-tag
+              >
               >
             </button>
             <button
               type="button"
               class="kpi-tag-btn"
-              :aria-label="listHydrated ? `已履约 ${fulfilledCount}` : `已履约 ${UI_COPY.loading}`"
+              :aria-label="`已履约 ${kpiDisplay(fulfilledCount)}`"
             >
-              <el-tag size="small" type="success"
-                >已履约 {{ listHydrated ? fulfilledCount : '…' }}</el-tag
+              <el-tag size="small" type="success">已履约 {{ kpiDisplay(fulfilledCount) }}</el-tag>
               >
             </button>
-            <button
-              type="button"
-              class="kpi-tag-btn"
-              :aria-label="
-                listHydrated && !crudExpiry.loading
-                  ? `临期 ${expiryAlerts.length}`
-                  : `临期 ${UI_COPY.loading}`
-              "
-            >
-              <el-tag size="small" type="danger"
-                >临期
-                {{ listHydrated && !crudExpiry.loading ? expiryAlerts.length : '暂无' }}</el-tag
+            <button type="button" class="kpi-tag-btn" :aria-label="`临期 ${expiryKpiDisplay}`">
+              <el-tag size="small" type="danger">临期 {{ expiryKpiDisplay }}</el-tag>
               >
             </button>
             <el-tag
@@ -383,13 +370,29 @@
       </el-tab-pane>
 
       <el-tab-pane label="履约记录" name="fulfillment">
+        <InlineNotice
+          v-if="focusRequestId"
+          type="info"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+          data-testid="replenishment-request-focus"
+          :title="`定位商户要货单 ${focusRequestId}：已切到履约记录并按该编号筛选（备注含要货单号的任务）`"
+        />
         <el-form
           inline
           class="filter-bar filter-bar--responsive"
           @submit.prevent="searchFulfillment"
         >
           <el-form-item label="状态" class="filter-item-sm">
-            <el-select v-model="fulfillmentStatus" clearable placeholder="全部" @change="page = 1">
+            <el-select
+              v-model="fulfillmentStatus"
+              clearable
+              placeholder="全部"
+              @change="onFulfillmentStatusChange"
+            >
+              <!-- 工作台「待补货」下钻口径：待执行+进行中，须与计数同源（后端 status=OPEN） -->
+              <el-option label="待处理（待执行+进行中）" value="OPEN" />
               <el-option
                 v-for="item in dictOptions('replenishment_task_status')"
                 :key="item.value"
@@ -853,9 +856,9 @@ import {
   formatDateTime,
   formatReplenRequestProduct as _formatReplenRequestProduct
 } from '@aicabinet/shared-uni/format';
-import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { canReassignReplenishmentTask } from '../../utils/replenishment-reassign';
 
+import InlineNotice from '@/components/InlineNotice.vue';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 多 tab 动态行，字段随业务表变化
 type Row = Record<string, any>;
 
@@ -972,9 +975,17 @@ const summary = ref({
   fulfilledTaskCount: 0,
   plannedRouteCount: 0
 });
+/** KPI 汇总加载态：未加载显…、失败显—，不得把失败/未加载假报成 0 */
+const summaryLoaded = ref(false);
+const summaryFailed = ref(false);
+function kpiDisplay(value: number): string {
+  if (summaryFailed.value) return '—';
+  return summaryLoaded.value ? String(value) : '…';
+}
 const page = ref(1);
 const size = ref(20);
 const focusDeviceId = ref('');
+const focusRequestId = ref('');
 const fulfillmentStatus = ref('');
 const routes = ref<Row[]>([]);
 const fulfillmentTasksList = ref<Row[]>([]);
@@ -994,6 +1005,10 @@ const {
 } = useAdminListTable<Row>((r) => r.taskId);
 
 const fulfilledCount = computed(() => summary.value.fulfilledTaskCount);
+/** 临期 KPI 用服务端总数（当前页条数会随分页变化）；未加载显…不显暂无 */
+const expiryKpiDisplay = computed(() =>
+  tabTotals.value.expiry == null ? '…' : String(tabTotals.value.expiry)
+);
 const fulfillmentEmptyText = computed(() => {
   if (focusDeviceId.value.trim()) return `设备 ${focusDeviceId.value} 暂无履约记录`;
   if (fulfillmentStatus.value) return '当前筛选下暂无履约记录';
@@ -1212,6 +1227,14 @@ function goDevice(deviceId?: string) {
 function syncRouteQuery() {
   const query: Record<string, string> = { tab: tab.value };
   if (focusDeviceId.value.trim()) query.deviceId = focusDeviceId.value.trim();
+  if (focusRequestId.value.trim()) query.requestId = focusRequestId.value.trim();
+  // 履约筛选进 URL：工作台深链 status=OPEN / keyword=taskId 刷新、切 tab 回来不丢失
+  if (tab.value === 'fulfillment' && fulfillmentStatus.value) {
+    query.status = fulfillmentStatus.value;
+  }
+  if (tab.value === 'fulfillment' && fulfillmentKeyword.value.trim() && !focusRequestId.value) {
+    query.keyword = fulfillmentKeyword.value.trim();
+  }
   router.replace({ query });
 }
 
@@ -1262,9 +1285,12 @@ async function loadSummary() {
       fulfilledTaskCount: Number(data.fulfilledTaskCount) || 0,
       plannedRouteCount: Number(data.plannedRouteCount) || 0
     };
+    summaryLoaded.value = true;
+    summaryFailed.value = false;
   } catch {
     if (!loadSeq.isCurrent(seq, 'loadSummary')) return;
-    /* KPI 汇总失败不阻断列表 */
+    /* KPI 汇总失败不阻断列表，但 KPI 显—不假报 0 */
+    summaryFailed.value = true;
   }
 }
 
@@ -1470,9 +1496,16 @@ const fulfillmentUnassignedOnly = ref(false);
  */
 function searchFulfillment() {
   page.value = 1;
+  syncRouteQuery();
   if (tab.value === 'fulfillment') {
     void loadTab('fulfillment', true);
   }
+}
+
+function onFulfillmentStatusChange() {
+  page.value = 1;
+  syncRouteQuery();
+  // 列表重拉由 watch(fulfillmentStatus) 统一触发
 }
 
 function clearDeviceFocus() {
@@ -1483,7 +1516,17 @@ function clearDeviceFocus() {
 function applyRouteQuery() {
   let changed = false;
   const allowed = ['routes', 'fulfillment', 'expiry'] as const;
-  const qTab = typeof route.query.tab === 'string' ? route.query.tab : '';
+  // 审批待办深链 tab=requests（商户要货）：本页无 requests tab，映射到履约记录，
+  // requestId 落关键词筛选；此前 tab 不在白名单且非空，keep-alive 下还会停在旧 tab。
+  const rawTab = typeof route.query.tab === 'string' ? route.query.tab : '';
+  const qTab = rawTab === 'requests' ? 'fulfillment' : rawTab;
+  const nextRequestId =
+    typeof route.query.requestId === 'string' ? route.query.requestId.trim() : '';
+  if (nextRequestId !== focusRequestId.value) {
+    focusRequestId.value = nextRequestId;
+    if (nextRequestId) fulfillmentKeyword.value = nextRequestId;
+    changed = true;
+  }
   if (allowed.includes(qTab as (typeof allowed)[number])) {
     if (tab.value !== qTab) {
       tab.value = qTab;
@@ -1497,6 +1540,36 @@ function applyRouteQuery() {
   if (focusDeviceId.value !== nextFocus) {
     focusDeviceId.value = nextFocus;
     changed = true;
+  }
+  // 工作台深链：tab=fulfillment&status=OPEN（待处理）/ 告警行 tab=fulfillment&keyword=taskId。
+  // 带 tab 进入时 status/keyword 缺席即清残留，避免上次筛选把定位行滤掉；无 tab 菜单直达保留。
+  if (qTab === 'fulfillment') {
+    const qStatus =
+      typeof route.query.status === 'string' ? route.query.status.trim().toUpperCase() : '';
+    const nextStatus = /^[A-Z_]+$/.test(qStatus) ? qStatus : '';
+    if (nextStatus !== fulfillmentStatus.value) {
+      fulfillmentStatus.value = nextStatus;
+      changed = true;
+    }
+    if (!nextRequestId) {
+      const qKeyword = typeof route.query.keyword === 'string' ? route.query.keyword.trim() : '';
+      if (qKeyword !== fulfillmentKeyword.value.trim()) {
+        fulfillmentKeyword.value = qKeyword;
+        changed = true;
+      }
+    }
+  } else if ('status' in route.query || 'keyword' in route.query) {
+    const qStatus =
+      typeof route.query.status === 'string' ? route.query.status.trim().toUpperCase() : '';
+    if (/^[A-Z_]+$/.test(qStatus) && qStatus !== fulfillmentStatus.value) {
+      fulfillmentStatus.value = qStatus;
+      changed = true;
+    }
+    const qKeyword = typeof route.query.keyword === 'string' ? route.query.keyword.trim() : '';
+    if (qKeyword && qKeyword !== fulfillmentKeyword.value.trim()) {
+      fulfillmentKeyword.value = qKeyword;
+      changed = true;
+    }
   }
   return changed;
 }
@@ -1657,7 +1730,16 @@ async function reloadFromRouteQuery() {
 }
 
 watch(
-  () => [route.query.tab, route.query.deviceId, route.query.plan, route.query.deviceIds] as const,
+  () =>
+    [
+      route.query.tab,
+      route.query.deviceId,
+      route.query.plan,
+      route.query.deviceIds,
+      route.query.requestId,
+      route.query.status,
+      route.query.keyword
+    ] as const,
   () => {
     void reloadFromRouteQuery();
   }

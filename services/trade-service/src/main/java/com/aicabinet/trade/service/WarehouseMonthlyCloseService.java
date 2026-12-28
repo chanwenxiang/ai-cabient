@@ -566,12 +566,16 @@ public class WarehouseMonthlyCloseService {
         private Instant lastShippedAt;
     }
 
-    /** 上一账期月结单的实盘列（APPROVED/DRAFT 均可——期初结转要的是「上一期期末数」）。 */
+    /** 上一账期月结单的实盘列（APPROVED/DRAFT 均可——期初结转要的是「上一期期末数」；
+     *  VOIDED 是人工判定作废的单，其数绝不能再作期初且标 PERIOD_CLOSE 可信）。 */
     private Map<String, Integer> prevSheetCounted(String warehouseId, YearMonth period) {
         WarehouseMonthlyCloseSheet prev = sheetMapper.selectOne(Wrappers
                 .<WarehouseMonthlyCloseSheet>lambdaQuery()
                 .eq(WarehouseMonthlyCloseSheet::getWarehouseId, warehouseId)
-                .eq(WarehouseMonthlyCloseSheet::getYearMonth, period.minusMonths(1).toString()));
+                .eq(WarehouseMonthlyCloseSheet::getYearMonth, period.minusMonths(1).toString())
+                .in(WarehouseMonthlyCloseSheet::getStatus,
+                        WarehouseMonthlyCloseSheet.STATUS_DRAFT,
+                        WarehouseMonthlyCloseSheet.STATUS_APPROVED));
         if (prev == null) {
             return new java.util.HashMap<>();
         }
@@ -695,7 +699,7 @@ public class WarehouseMonthlyCloseService {
         }
         return userMapper.findById(managerUserId)
                 .map(UserInfo::getName)
-                .filter(n -> !n.isBlank())
+                .filter(n -> n != null && !n.isBlank())
                 .orElse(null);
     }
 

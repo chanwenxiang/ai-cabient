@@ -126,8 +126,7 @@ class UserBehaviorAnalyticsServiceTest {
 
         when(orderRepository.findByCreatedAtAfter(any())).thenReturn(orders);
         when(orderRepository.aggregatePaidOrdersByUser()).thenReturn(userAgg);
-        when(userInfoRepository.findById(any(Long.class)))
-                .thenAnswer(inv -> java.util.Optional.empty());
+        when(userInfoRepository.findAllById(any())).thenReturn(List.of());
 
         UserBehaviorSummaryDto s = service.summary(90);
 
@@ -162,12 +161,15 @@ class UserBehaviorAnalyticsServiceTest {
                 new Object[]{3L, 1L, 600L, d45, d45});
         when(orderRepository.findByCreatedAtAfter(any())).thenReturn(List.of());
         when(orderRepository.aggregatePaidOrdersByUser()).thenReturn(userAgg);
-        when(userInfoRepository.findById(any(Long.class))).thenAnswer(inv -> {
-            UserInfo info = new UserInfo();
-            info.setUserId(inv.getArgument(0));
-            info.setPhoneNumber("13800138000");
-            info.setName("张三丰");
-            return java.util.Optional.of(info);
+        when(userInfoRepository.findAllById(any())).thenAnswer(inv -> {
+            java.util.Collection<Long> ids = inv.getArgument(0);
+            return ids.stream().map(id -> {
+                UserInfo info = new UserInfo();
+                info.setUserId(id);
+                info.setPhoneNumber("13800138000");
+                info.setName("张三丰");
+                return info;
+            }).toList();
         });
 
         UserBehaviorSummaryDto s = service.summary(30);
@@ -193,5 +195,63 @@ class UserBehaviorAnalyticsServiceTest {
         assertEquals(0, s.totalOrders());
         assertNull(s.avgOrderValueCents());
         assertNull(s.repeatPurchaseRate7d());
+    }
+
+    /** 沉睡边界含两端：末单恰 30 天前与恰 90 天前都算，29 天前与 91 天前不算。 */
+    @Test
+    void summary_dormantBoundary_includes30And90CalendarDays() {
+        UserBehaviorAnalyticsService service =
+                new UserBehaviorAnalyticsService(orderRepository, userInfoRepository);
+        java.time.ZoneId zone = java.time.ZoneId.of("Asia/Shanghai");
+        java.time.LocalDate today = java.time.LocalDate.now(zone);
+        java.util.function.IntFunction<Instant> daysAgoNoon = d ->
+                today.minusDays(d).atTime(12, 0).atZone(zone).toInstant();
+        List<Object[]> userAgg = List.of(
+                new Object[]{1L, 1L, 100L, daysAgoNoon.apply(29), daysAgoNoon.apply(29)},
+                new Object[]{2L, 1L, 100L, daysAgoNoon.apply(30), daysAgoNoon.apply(30)},
+                new Object[]{3L, 1L, 100L, daysAgoNoon.apply(90), daysAgoNoon.apply(90)},
+                new Object[]{4L, 1L, 100L, daysAgoNoon.apply(91), daysAgoNoon.apply(91)});
+        when(orderRepository.findByCreatedAtAfter(any())).thenReturn(List.of());
+        when(orderRepository.aggregatePaidOrdersByUser()).thenReturn(userAgg);
+        when(userInfoRepository.findAllById(any())).thenReturn(List.of());
+
+        UserBehaviorSummaryDto s = service.summary(30);
+
+        assertEquals(2, s.dormantUsers30d());
+        assertEquals(List.of(2L, 3L),
+                s.dormantUsers().stream().map(r -> r.userId()).toList());
+    }
+
+    /** 客单价四舍五入到整数分（1000/3=333.33→333，1001/2=500.5→501），不截断少报。 */
+    @Test
+    void summary_avgOrderValue_roundedToWholeCents_andFutureOrdersExcluded() {
+        UserBehaviorAnalyticsService service =
+                new UserBehaviorAnalyticsService(orderRepository, userInfoRepository);
+        Instant now = Instant.now();
+        List<CabinetOrder> orders = List.of(
+                order(1L, 500, now, "PAID"),
+                order(2L, 501, now, "PAID"),
+                order(3L, 99999, now.plus(2, ChronoUnit.DAYS), "PAID"));
+        when(orderRepository.findByCreatedAtAfter(any())).thenReturn(orders);
+        when(orderRepository.aggregatePaidOrdersByUser()).thenReturn(List.of());
+
+        UserBehaviorSummaryDto s = service.summary(30);
+
+        assertEquals(2, s.totalOrders());
+        assertEquals(501.0, s.avgOrderValueCents(), 0.001);
+        assertEquals(2, s.activeUsers7d());
+    }
+
+    /** days 越界不再静默钳制成另一窗口。 */
+    @Test
+    void summary_daysOutOfRange_rejected() {
+        UserBehaviorAnalyticsService service =
+                new UserBehaviorAnalyticsService(orderRepository, userInfoRepository);
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.summary(1));
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.summary(365));
     }
 }

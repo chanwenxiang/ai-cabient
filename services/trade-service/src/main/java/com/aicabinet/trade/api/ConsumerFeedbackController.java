@@ -45,6 +45,22 @@ public class ConsumerFeedbackController {
         return ApiResponse.ok(feedbackService.withdrawMine(userId, feedbackId));
     }
 
+    public record RateFeedbackRequest(
+            @jakarta.validation.constraints.NotNull
+            @jakarta.validation.constraints.Min(1)
+            @jakarta.validation.constraints.Max(5) Integer rating,
+            @jakarta.validation.constraints.Size(max = 500) String comment) {}
+
+    // authz: self-service —— 仅可评价本人已回复反馈（归属/状态/只评一次校验在 rateMine）
+    @PostMapping("/{feedbackId}/rating")
+    public ApiResponse<UserFeedbackDto> rating(
+            HttpServletRequest request, @PathVariable Long feedbackId,
+            @Valid @RequestBody RateFeedbackRequest body) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(feedbackService.rateMine(userId, feedbackId,
+                body == null ? null : body.rating(), body == null ? null : body.comment()));
+    }
+
     @GetMapping("/mine")
     public ApiResponse<List<UserFeedbackDto>> mine(HttpServletRequest request) {
         Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);

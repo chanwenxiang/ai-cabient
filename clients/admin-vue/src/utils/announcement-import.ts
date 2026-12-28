@@ -6,7 +6,7 @@
  */
 
 export type AnnouncementImportValidRow = {
-  /** CSV 行号（表头为第 1 行，首条数据为第 2 行） */
+  /** CSV 物理行号（原文件行首所在行；空行/引号内换行会使之大于下标 + 2） */
   rowNo: number;
   title: string;
   content: string;
@@ -40,10 +40,11 @@ function lookupCode(map: Record<string, string>, raw: string): string | undefine
   return map[raw] ?? map[raw.toUpperCase()];
 }
 
+/** opts.lineNos 为与 rows 对齐的 CSV 物理行号；缺省按无空行推算。 */
 export function parseAnnouncementImportRows(
   rows: Record<string, string>[],
   maps: AnnouncementImportCodeMaps,
-  opts: { canPublish: boolean }
+  opts: { canPublish: boolean; lineNos?: readonly number[] }
 ): AnnouncementImportParseResult {
   const valid: AnnouncementImportValidRow[] = [];
   const errors: string[] = [];
@@ -51,13 +52,18 @@ export function parseAnnouncementImportRows(
   let publishAtIgnored = 0;
 
   rows.forEach((row, idx) => {
-    const rowNo = idx + 2;
+    const physical = opts.lineNos?.[idx];
+    const rowNo =
+      typeof physical === 'number' && Number.isInteger(physical) && physical > 0
+        ? physical
+        : idx + 2;
     const fail = (reason: string) => errors.push(`第 ${rowNo} 行：${reason}`);
     const title = (row['标题'] || row.title || '').trim();
     const content = (row['内容'] || row.content || '').trim();
     if (!title) return fail('标题为空，已跳过');
     if (title.length > 256) return fail(`标题超过 256 字（${title.length} 字），已跳过`);
     if (!content) return fail('内容为空，已跳过');
+    if (content.length > 10000) return fail(`内容超过 10000 字（${content.length} 字），已跳过`);
 
     const defaultedFields: string[] = [];
 

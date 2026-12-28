@@ -237,7 +237,7 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
       supplierName: row?.supplierName || '',
       contactName: row?.contactName || '',
       contactPhone: row?.contactPhone || '',
-      paymentTermsDays: row?.paymentTermsDays || 30,
+      paymentTermsDays: row?.paymentTermsDays ?? 30,
       creditLimitYuan: row?.creditLimitCents == null ? 0 : centsToYuanNumber(row.creditLimitCents),
       status: row?.status || 'ACTIVE',
       businessLicenseNo: row?.businessLicenseNo || '',
@@ -263,7 +263,9 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
         supplierName: supplierForm.supplierName.trim(),
         contactName: supplierForm.contactName,
         contactPhone: supplierForm.contactPhone,
-        paymentTermsDays: Number(supplierForm.paymentTermsDays) || 30,
+        paymentTermsDays: Number.isFinite(Number(supplierForm.paymentTermsDays))
+          ? Number(supplierForm.paymentTermsDays)
+          : 30,
         creditLimitCents: yuanToCents(supplierForm.creditLimitYuan) ?? 0,
         status: supplierForm.status,
         businessLicenseNo: supplierForm.businessLicenseNo.trim(),
@@ -304,6 +306,9 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
     if (!paymentForm.payableId) return;
     const amountCents = yuanToCents(paymentForm.amountYuan);
     if (amountCents == null || amountCents <= 0) return ElMessage.warning('请输入付款金额');
+    if (amountCents > Number(payTarget.value.balanceCents || 0)) {
+      return ElMessage.warning('付款金额不能超过未付余额');
+    }
     if (!paymentForm.payeeId || !paymentForm.payeeAccountId) {
       return ElMessage.warning('请选择收款方与收款账户');
     }

@@ -50,7 +50,11 @@ public final class WeChatBillCsvParser {
         int skipped = 0;
         for (int i = 1; i < lines.length; i++) {
             String line = lines[i].trim();
-            if (line.isEmpty() || line.startsWith("总交易单数")) {
+            if (line.isEmpty()) {
+                // 空行只是分隔：旧实现 break 会把空行之后的整段账单静默截断。
+                continue;
+            }
+            if (line.startsWith("总交易单数")) {
                 break;
             }
             String[] cols = splitCsvLine(line.replace("`", ""));

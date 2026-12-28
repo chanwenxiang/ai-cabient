@@ -213,11 +213,16 @@
               </view>
             </view>
           </view>
+          <text v-if="locateOrderId && locateScanned && !locateFound" class="locate-miss"
+            >未在已加载订单中找到该订单，可下拉刷新或加载更多后查看</text
+          >
           <view
             v-for="o in visibleOrders"
             role="button"
             :key="o.orderId"
+            :id="o.orderId === locateOrderId ? 'locate-order' : undefined"
             class="order-card"
+            :class="{ located: o.orderId === locateOrderId }"
             hover-class="wx-cell-hover"
             @click="goDetail(o)"
           >
@@ -299,10 +304,9 @@
                 "
                 class="order-hint refund app-link-chevron"
                 >{{
-                  displayLabel(
-                    'order_status',
-                    o.status === 'PARTIAL_REFUNDED' ? 'PARTIAL_REFUNDED' : 'REFUNDED'
-                  )
+                  o.status === 'PARTIAL_REFUNDED' || o.status === 'REFUNDED'
+                    ? displayLabel('order_status', o.status)
+                    : '有退款记录'
                 }}{{ o.refundedAt ? ` · ${formatTime(o.refundedAt)}` : '' }}</text
               >
               <text v-else-if="o.status === 'DISPUTED'" class="order-hint app-link-chevron">{{
@@ -388,6 +392,7 @@ import { useOrderPay } from '@/composables/use-order-pay';
 import PayChannelSheet from '@/components/pay-channel-sheet.vue';
 import OfflinePill from '@/components/offline-pill.vue';
 import { buildRechargeUrl } from '@/utils/open-funnel';
+import { scrollToLocateAnchor } from '@/utils/locate-record';
 import { consumerDisputeReviewCopy } from '@/utils/dispute-copy';
 import { applyTabBarSkin } from '@/utils/tabbar-skin';
 import type { DisputeTicketDto, OrderSummary } from '@aicabinet/shared-types';
@@ -452,6 +457,10 @@ const searchEnabled = ref(false);
 const searchKeyword = ref('');
 /** 消息中心「待支付」深链经此一次性 storage 传过滤（tabBar 页无法带参跳转） */
 const ORDERS_PENDING_FILTER_KEY = 'orders_pending_filter';
+const ORDERS_LOCATE_ORDER_KEY = 'orders_locate_order_id';
+const locateOrderId = ref('');
+const locateFound = ref(false);
+const locateScanned = ref(false);
 const reviewingDisputes = computed(() =>
   disputes.value.filter(
     (d) => d.status === 'OPEN' && !orders.value.some((o) => o.sessionId === d.sessionId)
@@ -479,9 +488,23 @@ const closedDisputes = computed(() =>
 const showClosedDisputes = ref(false);
 const issueDisputeEntries = computed(() =>
   filter.value === 'issue'
-    ? [...reviewingDisputes.value, ...(showClosedDisputes.value ? closedDisputes.value : [])]
+    ? [
+        ...reviewingDisputes.value,
+        ...(showClosedDisputes.value ? closedDisputes.value : [])
+      ].filter((d) => matchesTimeRange(d.createdAt, timeRange.value) && matchesDisputeKeyword(d))
     : []
 );
+/** 争议卡与订单卡同受时间/关键字筛选：否则搜某单时无关争议卡仍占屏、计数与呈现对不上。 */
+function matchesDisputeKeyword(d: DisputeTicketDto) {
+  if (!searchEnabled.value) return true;
+  const kw = searchKeyword.value.trim().toLowerCase();
+  if (!kw) return true;
+  return [d.ticketId, d.sessionId, d.orderId, d.deviceName, d.deviceId].some((v) =>
+    String(v ?? '')
+      .toLowerCase()
+      .includes(kw)
+  );
+}
 function openClosedDisputes() {
   showClosedDisputes.value = true;
   filter.value = 'issue';
@@ -542,7 +565,9 @@ const filterAutoCapped = ref(false);
 
 async function ensureFilteredMatchesLoaded() {
   if (autoPaging || !authed.value || loading.value || loadingMore.value) return;
-  if (visibleOrders.value.length > 0 || !hasMore.value) return;
+  // 「有疑问」档已有争议卡呈现时不是假空，不为凑订单卡自动翻页
+  if (visibleOrders.value.length > 0 || issueDisputeEntries.value.length > 0 || !hasMore.value)
+    return;
   if (autoPagedPages >= FILTER_AUTO_PAGES_MAX) {
     filterAutoCapped.value = true;
     return;
@@ -708,17 +733,31 @@ function countBy(value: OrderStatusFilter) {
     (order) =>
       matchesFilter(order, value) &&
       matchesTimeRange(order.createdAt, timeRange.value) &&
-      matchesZeroFilter(order)
+      matchesZeroFilter(order) &&
+      matchesKeyword(order)
   ).length;
-  // F1-UX：「有疑问」计数包含无订单争议卡（与该 tab 实际呈现一致）
-  if (value === 'issue') return orderCount + reviewingDisputes.value.length;
+  // F1-UX：「有疑问」计数包含无订单争议卡（与该 tab 实际呈现一致，同受时间/关键字筛选）
+  if (value === 'issue')
+    return (
+      orderCount +
+      reviewingDisputes.value.filter(
+        (d) => matchesTimeRange(d.createdAt, timeRange.value) && matchesDisputeKeyword(d)
+      ).length
+    );
   return orderCount;
 }
 
 /** Avoid showing partial page counts as if they were globals while more pages remain. */
 function filterCountSuffix(value: OrderStatusFilter) {
   if (hasMore.value) {
-    if (value === 'all' && timeRange.value === 'all' && (ordersTotal.value ?? 0) > 0) {
+    // 总数只在无任何本地筛选（时间/零元/关键字）时才是「全部」档的真实计数
+    if (
+      value === 'all' &&
+      timeRange.value === 'all' &&
+      !hideZeroOrders.value &&
+      !searchKeyword.value.trim() &&
+      (ordersTotal.value ?? 0) > 0
+    ) {
       return ` ${ordersTotal.value}`;
     }
     // 未加载完时展示「至少 N+」，避免把部分计数当成全局
@@ -756,12 +795,11 @@ function discountCents(o: OrderSummary) {
   // 与 result.vue / order-detail.vue 的「会员/活动/券」三档同口径：漏掉 activityDiscountCents
   // 会让活动单的「优惠减」只显示券+会员，原价−优惠减算不回实付（订单 1794190141398840109525
   // 原价 3.50、只显示减 0.07、实付 0.68）。
-  return Math.max(
-    0,
+  const sum =
     Number(o.couponDiscountCents ?? 0) +
-      Number(o.memberDiscountCents ?? 0) +
-      Number(o.activityDiscountCents ?? 0)
-  );
+    Number(o.memberDiscountCents ?? 0) +
+    Number(o.activityDiscountCents ?? 0);
+  return Number.isFinite(sum) ? Math.max(0, sum) : 0;
 }
 function showOriginal(o: OrderSummary) {
   // 任一金额缺失/非法都不推断原价高于实付
@@ -850,6 +888,9 @@ function hasMoreAfterPage(total: number | null, loadedCount: number, pageItemCou
 }
 
 async function load() {
+  // 序号在鉴权 await 之前占位：否则慢鉴权的旧 load 会在新 load 落数后才领号、反客为主覆盖
+  const seq = ++loadSeq;
+  loadingMore.value = false;
   if (!orders.value.length && !disputes.value.length) loading.value = true;
   error.value = '';
   // 列表重置 ⇒ 自动续页计数也要归零（否则上一次筛选用完的上限会把本次钉死）
@@ -866,22 +907,27 @@ async function load() {
     try {
       await ensureConsumerAuth();
     } catch (e) {
+      if (seq !== loadSeq) return;
       error.value = e instanceof Error ? e.message : '加载失败';
       loading.value = false;
       booting.value = false;
       return;
     }
   }
+  if (seq !== loadSeq) return;
   authed.value = isConsumerLoggedIn();
   if (!authed.value) {
+    // 登出/换号后旧账号订单与争议不得残留在内存（计数/轮询/回登瞬间都会串号）
+    orders.value = [];
+    disputes.value = [];
+    ordersTotal.value = null;
+    hasMore.value = false;
+    pageIndex.value = 0;
     loading.value = false;
     booting.value = false;
     return;
   }
-  const seq = ++loadSeq;
-  // A 类（分页在途死锁）：load() 入口无条件复位在途 loadMore——loadMore 的 finally
-  // 已改为 seq 条件复位，迟到的那次会被跳过，不在此复位 loadingMore 将永真
-  loadingMore.value = false;
+  // A 类（分页在途死锁）：load() 入口已无条件复位在途 loadMore（见函数头）
   try {
     // 独立落数：争议接口抖动不得拖死订单列表（原 Promise.all 全有全无）
     const [pageRes, mineRes] = await Promise.allSettled([
@@ -941,8 +987,7 @@ async function loadMore() {
     pageIndex.value = nextPage;
     const total = knownPageTotal(page);
     if (total != null) ordersTotal.value = total;
-    hasMore.value =
-      hasMoreAfterPage(total, orders.value.length, items.length) && items.length >= PAGE_SIZE;
+    hasMore.value = hasMoreAfterPage(total, orders.value.length, items.length); // total 已知以总数为准，单页不足不得误判到底
   } catch (e) {
     if (seq !== loadSeq) return;
     showLongError(e, '加载失败');
@@ -962,6 +1007,7 @@ function goDisputeDetail(d: DisputeTicketDto) {
 }
 
 function goDetail(o: OrderSummary) {
+  if (!o.orderId) return;
   uni.navigateTo({
     url: `/pages/order-detail/order-detail?orderId=${encodeURIComponent(o.orderId)}`
   });
@@ -981,15 +1027,54 @@ function goHelp() {
  */
 function applyPendingFilterFromStorage() {
   try {
+    const locate = String(uni.getStorageSync(ORDERS_LOCATE_ORDER_KEY) || '').trim();
+    if (locate) {
+      uni.removeStorageSync(ORDERS_LOCATE_ORDER_KEY);
+      locateOrderId.value = locate;
+      locateFound.value = false;
+      locateScanned.value = false;
+    }
     const raw = uni.getStorageSync(ORDERS_PENDING_FILTER_KEY);
-    if (!raw) return;
-    uni.removeStorageSync(ORDERS_PENDING_FILTER_KEY);
-    if (filters.some((f) => f.value === raw)) {
+    if (!raw && !locate) {
+      // tab 页常驻：上一次深链定位只生效一次，无新意图回页不得反复滚动/自动翻页找旧单
+      locateOrderId.value = '';
+      locateFound.value = false;
+      locateScanned.value = false;
+      return;
+    }
+    if (raw) uni.removeStorageSync(ORDERS_PENDING_FILTER_KEY);
+    if (locate) {
+      // 定位到具体订单优先于状态档深链：目标单不在该档时会被筛选藏掉、定位假命中
+      filter.value = 'all';
+    } else if (filters.some((f) => f.value === raw)) {
       filter.value = raw as OrderStatusFilter;
     }
+    // 深链定位优先于会话级保存筛选：保存的时间范围/关键字/隐藏零元单
+    // 原先会继续生效，把待支付/目标订单藏成空列表（定位失效）。
+    timeRange.value = 'all';
+    searchKeyword.value = '';
+    hideZeroOrders.value = false;
   } catch {
     /* ignore */
   }
+}
+
+/** 定位订单不在首屏时逐页加载查找（上限与筛选自动续页同为 10 页），命中后滚动高亮。 */
+async function ensureLocateOrderLoaded() {
+  if (!locateOrderId.value) return;
+  // 命中以「当前筛选下可见」为准：在已加载数组里但被筛选藏掉不算定位成功
+  const isVisible = () => visibleOrders.value.some((o) => o.orderId === locateOrderId.value);
+  locateFound.value = isVisible();
+  let pages = 0;
+  while (!locateFound.value && hasMore.value && pages < FILTER_AUTO_PAGES_MAX) {
+    pages += 1;
+    const before = orders.value.length;
+    await loadMore();
+    locateFound.value = isVisible();
+    if (orders.value.length === before) break;
+  }
+  locateScanned.value = true;
+  if (locateFound.value) scrollToLocateAnchor('locate-order');
 }
 
 onShow(() => {
@@ -997,7 +1082,7 @@ onShow(() => {
   // tabBar 皮肤是持久设置（首页落地页会换成深绿），切到本页必须显式套回浅色
   applyTabBarSkin(false);
   applyPendingFilterFromStorage();
-  load();
+  void load().then(() => ensureLocateOrderLoaded());
   // 扩展功能开关（fail-closed：配置取不到就保持关闭，行为与接入前一致）
   // 先同步读一次：若缓存已被首页预置（seedConsumerFlags）则首屏即为正确值，不会再「闪」出搜索框。
   searchEnabled.value = orderSearchEnabled();
@@ -1042,5 +1127,15 @@ useAutoRefresh({
   width: 0 !important;
   height: 0 !important;
   display: none !important;
+}
+.order-card.located {
+  outline: 3rpx solid var(--brand);
+  outline-offset: -3rpx;
+}
+.locate-miss {
+  display: block;
+  padding: var(--gap-sm) var(--page-gutter);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
 }
 </style>

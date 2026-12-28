@@ -51,14 +51,16 @@ class OpsAdControllerTest {
     @Test
     void adAssets_keepsPermissionAndDelegates() throws Exception {
         Method method = OpsAdController.class.getMethod(
-                "adAssets", HttpServletRequest.class, int.class, int.class);
+                "adAssets", HttpServletRequest.class, int.class, int.class,
+                String.class, String.class, String.class);
         assertEquals("ops:ad:list", method.getAnnotation(RequiresPermissions.class).value()[0]);
         assertEquals("/ad/assets", method.getAnnotation(GetMapping.class).value()[0]);
 
-        when(mediaAssetService.list(0, 20)).thenReturn(new PageResult<>(List.of(), 0, 20, 0));
-        ApiResponse<?> response = controller.adAssets(null, 0, 20);
+        when(mediaAssetService.list(0, 20, null, null, null))
+                .thenReturn(new PageResult<>(List.of(), 0, 20, 0));
+        ApiResponse<?> response = controller.adAssets(null, 0, 20, null, null, null);
         assertEquals(0, response.code());
-        verify(mediaAssetService).list(0, 20);
+        verify(mediaAssetService).list(0, 20, null, null, null);
     }
 
     @Test

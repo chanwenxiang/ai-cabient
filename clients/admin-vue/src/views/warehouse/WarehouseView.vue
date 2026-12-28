@@ -100,7 +100,7 @@
               >勾选调拨{{ selectedKeys.length ? ` (${selectedKeys.length})` : '' }}</el-button
             >
             <el-button
-              v-if="canEdit && tab === 'outbounds'"
+              v-if="canOutboundWrite && tab === 'outbounds'"
               :loading="cleanupStaleLoading"
               data-testid="cleanup-stale-outbounds"
               @click="cleanupStaleOutbounds"
@@ -293,6 +293,15 @@
         </el-form-item>
         <el-form-item v-if="tab === 'transit' && focusDeviceId" label="设备">
           <el-tag closable type="info" @close="clearFocusDevice">{{ focusDeviceId }}</el-tag>
+        </el-form-item>
+        <el-form-item v-if="tab === 'transit' && focusOutboundId" label="出库单">
+          <el-tag
+            closable
+            type="warning"
+            data-testid="transit-outbound-focus"
+            @close="clearFocusOutbound"
+            >定位出库单 {{ focusOutboundId }}</el-tag
+          >
         </el-form-item>
         <el-form-item v-if="tab === 'transit'" label="超时筛选">
           <el-checkbox
@@ -530,7 +539,7 @@
             :loading="isTabLoading('outbounds')"
             :hydrated="hydratedTabs.has('outbounds')"
             :rows="pagedOutbounds"
-            :can-edit="canEdit"
+            :can-edit="canOutboundWrite"
             :sku-name="skuName"
             :warehouse-name="warehouseName"
             :device-name="deviceName"
@@ -662,6 +671,7 @@
         :stocktake-status-type="stocktakeStatusType"
         :stocktake-line-status-text="stocktakeLineStatusText"
         :stocktake-line-status-type="stocktakeLineStatusType"
+        :can-warehouse-edit="canWarehouseEdit"
         @save-stocktake="saveStocktake"
         @save-stocktake-lines="saveStocktakeLines"
         @complete-stocktake="completeStocktakeAction"
@@ -891,6 +901,11 @@ const canProcurementList = computed(() => auth.hasPerm('ops:procurement:list'));
  * 有仓权限没补货权限的人点进去必 403。判据按后端码配对，别按「在仓储页」猜。
  */
 const canReplenishEdit = computed(() => auth.hasPerm('ops:replenishment:edit'));
+/** 出库写后端认 warehouse:edit/import/replenishment:edit 三码 OR（OpsWarehouseAdminService.requireWarehouseWrite）；
+ * 只按 warehouse:edit 显示会让补货编辑从补货页跳来后不能拣货/领货，流程断裂。 */
+const canOutboundWrite = computed(
+  () => canWarehouseEdit.value || auth.hasPerm('ops:warehouse:import') || canReplenishEdit.value
+);
 // 🔴 后端 review 端点只认 ops:procurement:edit（MA-105 收窄：「不给只读财务码 advertise 一个它永远做不到的写动作」）。
 // 此前 OR 上 ops:finance:view ⇒ 只读财务账号看得见「通过/驳回」，点了必 403。
 const canReviewPurchase = computed(() => canProcurementEdit.value);
@@ -900,7 +915,8 @@ function canReviewPurchaseRow(row: Row) {
   return row.approvalPendingForMe === true;
 }
 const canEdit = computed(() => {
-  if (['suppliers', 'purchase', 'returns', 'suggestions'].includes(tab.value))
+  // payables 登记付款后端认 ops:procurement:edit；漏列会让采购员看不见按钮、仓管员点了 403
+  if (['suppliers', 'purchase', 'returns', 'suggestions', 'payables'].includes(tab.value))
     return canProcurementEdit.value;
   return canWarehouseEdit.value;
 });
@@ -1036,6 +1052,10 @@ function openTransferReceive(row: Row) {
     skuId?: string;
     batchNo?: string;
     quantity?: number;
+    receivedQty?: number;
+    lossQty?: number;
+    returnedQty?: number;
+    remaining?: number;
   }>;
   if (!Array.isArray(rawLines) || rawLines.length === 0) {
     ElMessage.warning('该调拨单没有明细行，无法登记收货');
@@ -1048,7 +1068,12 @@ function openTransferReceive(row: Row) {
       lineId: l.lineId ?? '',
       skuId: l.skuId,
       batchNo: l.batchNo,
-      quantity: Number(l.quantity) || 0
+      quantity: Number(l.quantity) || 0,
+      // C10 部分收货累计量透传：弹窗按剩余在途预填，不按发运全量
+      receivedQty: l.receivedQty,
+      lossQty: l.lossQty,
+      returnedQty: l.returnedQty,
+      remaining: l.remaining
     })),
     String(row.toWarehouseId || '')
   );
@@ -1293,6 +1318,7 @@ function onTabGroupChange(group: WarehouseTabGroup) {
   if (next !== 'transit') {
     overdueOnly.value = false;
     focusDeviceId.value = '';
+    focusOutboundId.value = '';
   }
   syncRouteQueryHolder.fn(next);
   loadTabHolder.fn(next);
@@ -1317,7 +1343,16 @@ const SERVER_PAGINATED_TABS = new Set([
 const tabTotals = ref<Record<string, number>>({});
 const page = ref(1);
 const size = ref(20);
-const keyword = ref('');
+// 审批待办深链 ?tab=purchase&keyword=<采购单号>：后端 q 纯数字精确匹配 purchaseOrderId，
+// 首查即定位该单；此前不读 keyword，跳进来是未过滤全量采购列表。
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
+watch(
+  () => route.query.keyword,
+  (value) => {
+    const next = typeof value === 'string' ? value : '';
+    if (next !== keyword.value) keyword.value = next;
+  }
+);
 const HIDE_TEST_PO_KEY = 'admin_warehouse_hide_test_po';
 const hideTestPurchaseOrders = ref(localStorage.getItem(HIDE_TEST_PO_KEY) !== '0');
 const filterWarehouseId = ref('');
@@ -1325,6 +1360,8 @@ const filterWarehouseId = ref('');
 const filterOutboundStatus = ref<string>('actionable');
 const overdueOnly = ref(false);
 const focusDeviceId = ref('');
+/** 工作台未上柜深链定位的出库单（tab=transit&overdue=1&deviceId&outboundId）；标签可清除 */
+const focusOutboundId = ref('');
 const warehouses = ref<Row[]>([]);
 const suppliers = ref<Row[]>([]);
 /** loadWarehouses 由 useWarehouseTabLoader 提供（setup 后半段赋值）；crud.fetchPage 委托它，避免重复拼装查询 */
@@ -1448,6 +1485,7 @@ const {
   transitEmptyHint,
   onOverdueToggle,
   clearFocusDevice,
+  clearFocusOutbound,
   pagedOutbounds,
   pagedInTransit,
   onWarehouseFilter,
@@ -1465,6 +1503,7 @@ const {
   filterOutboundStatus,
   overdueOnly,
   focusDeviceId,
+  focusOutboundId,
   suppliers,
   warehouses,
   purchaseOrders,
@@ -1545,7 +1584,7 @@ watch(tab, () => {
   selectedKeys.value = [];
   crud.clearSelection(); // 仓库主列表勾选随切 tab 清空（与原共用勾选行为一致）
 });
-watch([keyword, filterWarehouseId, focusDeviceId], () => {
+watch([keyword, filterWarehouseId, focusDeviceId, focusOutboundId], () => {
   page.value = 1;
   if (SERVER_PAGINATED_TABS.has(tab.value)) {
     loadedTabs.value.delete(tab.value);
@@ -1647,6 +1686,7 @@ const {
   overdueOnly,
   hideTestPurchaseOrders,
   focusDeviceId,
+  focusOutboundId,
   suggestionLeadTimeDays,
   suggestionCoverageDays,
   payableStatusFilter,
@@ -1753,6 +1793,7 @@ const { syncRouteQuery, onPagerChange, onPagerSizeChange, onTabChange, reloadCur
     page,
     overdueOnly,
     focusDeviceId,
+    focusOutboundId,
     loadedTabs,
     serverPaginatedTabs: SERVER_PAGINATED_TABS,
     syncTabGroupFromTab,

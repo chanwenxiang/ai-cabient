@@ -25,6 +25,25 @@ class DevOpsHubServiceTest {
     }
 
     @Test
+    void singleLabelCgnatAndIpv6PrivateUrlsAreNonPublic() {
+        assertThat(DevOpsHubService.isNonPublicUrl("http://grafana:3000")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://100.64.0.1:9090")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://100.127.0.1:9090")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://[fd00::1]:3000")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://[fe80::1]:3000")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("https://grafana.corp")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://100.128.0.1:9090")).isFalse();
+    }
+
+    @Test
+    void sanitizePublicUrlStripsUserInfo() {
+        assertThat(DevOpsHubService.sanitizePublicUrl("https://user:pass@grafana.example.com/d/x"))
+                .isEqualTo("https://grafana.example.com/d/x");
+        assertThat(DevOpsHubService.sanitizePublicUrl("https://grafana.example.com"))
+                .isEqualTo("https://grafana.example.com");
+    }
+
+    @Test
     void publicUrlsArePublic() {
         assertThat(DevOpsHubService.isNonPublicUrl("https://grafana.example.com")).isFalse();
         assertThat(DevOpsHubService.isNonPublicUrl("https://github.com")).isFalse();

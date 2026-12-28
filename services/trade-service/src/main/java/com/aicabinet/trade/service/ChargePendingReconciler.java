@@ -92,6 +92,9 @@ public class ChargePendingReconciler {
                             closed++;
                         } else {
                             unknown++;
+                            // 渠道已确认扣款但本地收口失败同样是未决资金痕迹：
+                            // 旧实现只计数不告警，超 15 分钟也永远进不了异常台账。
+                            alertUnknown(trace, "渠道查单已确认扣款但本地收口未成功");
                         }
                     }
                     case FAILED -> {

@@ -97,6 +97,7 @@ class LineWithdrawConcurrencyTest {
         LineManager manager = new LineManager();
         manager.setManagerId(7L);
         manager.setManagerName("线长7");
+        manager.setStatus("ACTIVE");
         when(lineManagerService.requireManager(7L)).thenReturn(manager);
         when(distributedLockService.tryLock(
                 LineWithdrawService.lineWalletLockKey(7L), 60L, 5L))
@@ -113,6 +114,7 @@ class LineWithdrawConcurrencyTest {
         LineManager manager = new LineManager();
         manager.setManagerId(8L);
         manager.setManagerName("线长8");
+        manager.setStatus("ACTIVE");
 
         LineWalletAccount account = new LineWalletAccount();
         account.setManagerId(8L);
@@ -189,6 +191,7 @@ class LineWithdrawConcurrencyTest {
         LineManager manager = new LineManager();
         manager.setManagerId(8L);
         manager.setManagerName("线长8");
+        manager.setStatus("ACTIVE");
         LineWalletAccount account = new LineWalletAccount();
         account.setManagerId(8L);
         account.setBalanceCents(100_000L);
@@ -365,6 +368,7 @@ class LineWithdrawConcurrencyTest {
         LineManager manager = new LineManager();
         manager.setManagerId(8L);
         manager.setManagerName("线长8");
+        manager.setStatus("ACTIVE");
         return manager;
     }
 

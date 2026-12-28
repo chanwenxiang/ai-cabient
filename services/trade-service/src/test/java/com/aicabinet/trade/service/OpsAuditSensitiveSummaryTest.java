@@ -81,7 +81,7 @@ class OpsAuditSensitiveSummaryTest {
                 "OPS_USER_ROLE", "ORG_NODE_ASSIGN", "APPROVAL_DEF", "CONFIG_", "DATA_")) {
             boolean found = false;
             for (Object p : c.args()) {
-                if (p.toString().startsWith(family)) {
+                if (p.toString().replace("\\_", "_").startsWith(family)) {
                     found = true;
                     break;
                 }

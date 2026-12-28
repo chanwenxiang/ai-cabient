@@ -17,27 +17,44 @@ export type DismissableTodo = {
   ticketId?: string;
   exceptionId?: string;
   title?: string;
+  detail?: string;
 };
+
+/** 按账号隔离：共用手机换账号后，上一账号隐藏的待办不得藏住新账号的同键待办。 */
+function storageKey(): string {
+  try {
+    const uid = String(uni.getStorageSync('merchant_user_id') || '').trim();
+    if (!uid) return STORAGE_KEY;
+    uni.removeStorageSync(STORAGE_KEY);
+    return `${STORAGE_KEY}:${uid}`;
+  } catch {
+    return STORAGE_KEY;
+  }
+}
 
 /** 与 mergeTodoItems 去重键同源，保证刷新后同一条待办键稳定。 */
 export function todoItemKey(item: DismissableTodo): string {
   if (item.exceptionId) return `E:${item.exceptionId}`;
   if (item.ticketId) return `T:${item.ticketId}`;
+  // detail 含批次号等区分信息：同柜同 SKU 同数量不同批次是两条待办，键必须能分开，
+  // 否则隐藏一条会把另一条一起藏掉（mergeTodoItems 去重键同理）。
   return `K:${String(item.type || '').toUpperCase()}|${String(item.deviceId || '')
     .trim()
-    .toUpperCase()}|${String(item.title || '').trim()}`;
+    .toUpperCase()}|${String(item.title || '').trim()}|${String(item.detail || '').trim()}`;
 }
 
 function readDismissed(): Record<string, number> {
   if (typeof uni === 'undefined' || typeof uni.getStorageSync !== 'function') return {};
   try {
-    const raw = uni.getStorageSync(STORAGE_KEY);
+    const raw = uni.getStorageSync(storageKey());
     const parsed = raw ? JSON.parse(String(raw)) : null;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const now = Date.now();
     const out: Record<string, number> = {};
     for (const [key, at] of Object.entries(parsed)) {
-      if (typeof at === 'number' && Number.isFinite(at) && now - at < TTL_MS) out[key] = at;
+      // 未来时间戳（时钟回拨/脏数据）不得让隐藏记录活过 TTL
+      if (typeof at === 'number' && Number.isFinite(at) && at <= now && now - at < TTL_MS)
+        out[key] = at;
     }
     return out;
   } catch {
@@ -51,7 +68,7 @@ function writeDismissed(map: Record<string, number>): void {
     const kept = Object.entries(map)
       .sort((a, b) => b[1] - a[1])
       .slice(0, MAX_DISMISSED);
-    uni.setStorageSync(STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
+    uni.setStorageSync(storageKey(), JSON.stringify(Object.fromEntries(kept)));
   } catch {
     // storage 满或不可用时静默降级：本轮仍从当前列表移除，不阻断用户操作
   }
@@ -76,9 +93,9 @@ export function clearDismissedTodos(): number {
   if (typeof uni === 'undefined') return 0;
   try {
     if (typeof uni.removeStorageSync === 'function') {
-      uni.removeStorageSync(STORAGE_KEY);
+      uni.removeStorageSync(storageKey());
     } else if (typeof uni.setStorageSync === 'function') {
-      uni.setStorageSync(STORAGE_KEY, '{}');
+      uni.setStorageSync(storageKey(), '{}');
     }
   } catch {
     // storage 不可用时静默：本轮内存刷新仍按未隐藏展示

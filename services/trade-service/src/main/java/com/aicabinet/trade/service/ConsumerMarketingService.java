@@ -92,10 +92,9 @@ public class ConsumerMarketingService {
     }
 
     public List<MarketingCampaignDto> activeCampaigns(Long userId) {
+        // 只展示时间窗内的活动：原回退会把未开始/已结束的 ACTIVE 活动当「进行中」展示，
+        // 用户点领取才被拒（假进行中）
         List<PromotionActivityDto> running = promotionService.listCurrentlyRunning();
-        if (running.isEmpty()) {
-            running = promotionService.listActive();
-        }
         // POINTS 活动已下线（无领券能力），不进消费者「进行中」列表，避免展示「已下线」CTA。
         return running.stream()
                 .filter(p -> p.activityType() == null || !"POINTS".equalsIgnoreCase(p.activityType()))
@@ -210,11 +209,16 @@ public class ConsumerMarketingService {
         if (activityId == null && campaignId == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "activityId 与 campaignId 至少给一个");
         }
-        if (activityId != null
-                && activityRepository.findAllById(List.of(activityId)).stream()
-                        .noneMatch(a -> CabinetConstants.PROMOTION_STATUS_ACTIVE
-                                .equalsIgnoreCase(a.getStatus()))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "活动不存在或已停用");
+        if (activityId != null) {
+            Instant now = Instant.now();
+            boolean visible = activityRepository.findAllById(List.of(activityId)).stream()
+                    .anyMatch(a -> CabinetConstants.PROMOTION_STATUS_ACTIVE
+                                    .equalsIgnoreCase(a.getStatus())
+                            && (a.getStartTime() == null || !now.isBefore(a.getStartTime()))
+                            && (a.getEndTime() == null || now.isBefore(a.getEndTime())));
+            if (!visible) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "活动不存在或已停用");
+            }
         }
         adCampaignService.recordPlacementEvent(userId, pos, activityId, campaignId, assetId, eventType);
     }
@@ -237,6 +241,9 @@ public class ConsumerMarketingService {
                 .collect(java.util.stream.Collectors.toMap(PromotionActivity::getActivityId, a -> a, (a, b) -> a, java.util.HashMap::new));
         List<MarketingPopupDto> out = new ArrayList<>();
         for (PromotionPlacement p : placements) {
+            if (!out.isEmpty()) {
+                break; // 同一弹窗位最多下发一个（按展示位排序取首个），避免连弹多窗
+            }
             PromotionActivity a = activities.get(p.getActivityId());
             if (a == null) {
                 continue;
@@ -265,7 +272,10 @@ public class ConsumerMarketingService {
     }
 
     private CouponDto doClaimCampaign(Long userId, Long activityId) {
-        PromotionActivity activity = activityRepository.findByIdForUpdate(activityId)
+        // 不锁活动行：发券内部锁序为「券定义 → 活动预算」，此处先锁活动再发券
+        // 与运营发券（定义 → 活动）构成 AB-BA 死锁。同用户并发由 claim 分布式锁串行，
+        // 预算/配额由发券侧行锁兜底；活动状态为读校验，停用竞态窗口与原实现等价量级。
+        PromotionActivity activity = activityRepository.findById(activityId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "活动不存在"));
         if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(activity.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "活动未开始或已结束");
@@ -282,6 +292,9 @@ public class ConsumerMarketingService {
         if ("POINTS".equalsIgnoreCase(activity.getActivityType())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "该活动类型已下线");
         }
+        if (PromotionActivityValidator.isSkuActivity(activity.getActivityType())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "该活动为到柜选购活动，不可领券");
+        }
 
         CouponDefinition def = resolveCouponDef(activityId);
         if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(def.getStatus())) {
@@ -290,10 +303,21 @@ public class ConsumerMarketingService {
 
         int limit = Math.max(1, activity.getUserLimit());
         long claimed = userCouponRepository.countByUserIdAndCouponDefId(userId, def.getCouponDefId());
+        // 限领 1 张时用确定性 sourceRef 幂等：响应丢失后重试返回已领券，不报「已领取」；
+        // 限领 >1 需客户端幂等键区分「再领一张」与重试，暂保持计数闸（见残留）。
+        String sourceRef = limit == 1 ? "CAMPAIGN:" + activityId + ":" + userId : null;
         if (claimed >= limit) {
+            if (sourceRef != null) {
+                var existing = couponService.findIssuedBySourceRef(userId, sourceRef);
+                if (existing.isPresent()) {
+                    return existing.get();
+                }
+            }
             throw new ResponseStatusException(HttpStatus.CONFLICT, "您已领取过该活动优惠券");
         }
-        return couponService.issueToUser(userId, def.getCouponDefId());
+        return sourceRef != null
+                ? couponService.issueToUser(null, userId, def.getCouponDefId(), sourceRef)
+                : couponService.issueToUser(userId, def.getCouponDefId());
     }
 
     static String campaignClaimLockKey(long userId, long activityId) {
@@ -340,20 +364,21 @@ public class ConsumerMarketingService {
         String ctaLabel = "立即领取";
         Boolean claimed = null;
         Boolean claimable = true;
-        if (userId != null) {
-            var defs = couponDefinitionRepository.findByActivityId(p.activityId());
-            if (!defs.isEmpty()) {
-                Long defId = defs.get(0).getCouponDefId();
-                long count = userCouponRepository.countByUserIdAndCouponDefId(userId, defId);
-                int limit = p.userLimit() > 0 ? p.userLimit() : 1;
-                claimed = count >= limit;
-                claimable = !claimed;
-                if (Boolean.TRUE.equals(claimed)) {
-                    ctaLabel = "查看券包";
-                }
-            } else {
-                claimable = false;
-                ctaLabel = "暂无可领";
+        // 与领取侧同一判据：取首个 ACTIVE 券定义；无可领券时游客也不标 claimable
+        var activeDef = couponDefinitionRepository.findByActivityId(p.activityId()).stream()
+                .filter(d -> CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(d.getStatus()))
+                .findFirst();
+        if (activeDef.isEmpty()) {
+            claimable = false;
+            ctaLabel = "暂无可领";
+        } else if (userId != null) {
+            Long defId = activeDef.get().getCouponDefId();
+            long count = userCouponRepository.countByUserIdAndCouponDefId(userId, defId);
+            int limit = p.userLimit() > 0 ? p.userLimit() : 1;
+            claimed = count >= limit;
+            claimable = !claimed;
+            if (Boolean.TRUE.equals(claimed)) {
+                ctaLabel = "查看券包";
             }
         }
         return new MarketingCampaignDto(

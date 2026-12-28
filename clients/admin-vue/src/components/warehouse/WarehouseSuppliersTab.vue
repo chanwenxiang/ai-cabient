@@ -15,6 +15,20 @@ defineProps<{
   defaultSort: object;
 }>();
 
+function licenseTag(
+  row: WarehouseSupplierRow
+): { type: 'danger' | 'warning'; text: string } | null {
+  if (!row.licenseValidUntil) return { type: 'danger', text: '未录入证照' };
+  const today = new Date();
+  const todayText = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const until = String(row.licenseValidUntil).slice(0, 10);
+  if (until < todayText) return { type: 'danger', text: `证照已过期 ${until}` };
+  const soon = new Date(today.getTime() + 30 * 86400000);
+  const soonText = `${soon.getFullYear()}-${String(soon.getMonth() + 1).padStart(2, '0')}-${String(soon.getDate()).padStart(2, '0')}`;
+  if (until <= soonText) return { type: 'warning', text: `证照临期 ${until}` };
+  return null;
+}
+
 const emit = defineEmits<{
   'selection-change': [rows: WarehouseSupplierRow[]];
   'sort-change': [payload: Sort];
@@ -83,7 +97,9 @@ const emit = defineEmits<{
         />
         <el-table-column label="证照有效期" min-width="150" align="center" class-name="col-status">
           <template #default="{ row }">
-            <el-tag v-if="!row.licenseValidUntil" type="danger" size="small">未录入证照</el-tag>
+            <el-tag v-if="licenseTag(row)" :type="licenseTag(row)?.type" size="small">{{
+              licenseTag(row)?.text
+            }}</el-tag>
             <span v-else>{{ row.licenseValidUntil }}</span>
           </template>
         </el-table-column>

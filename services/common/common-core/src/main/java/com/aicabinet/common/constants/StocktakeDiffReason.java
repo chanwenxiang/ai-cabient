@@ -82,7 +82,13 @@ public final class StocktakeDiffReason {
         if (OTHER.equals(reason)) {
             return true;
         }
-        boolean loss = isLossCategory(reason);
-        return loss == (diffQty < 0);
+        // 白名单：未知字符串此前在盘盈方向被当合法分类落库，污染统计。
+        boolean gain = MISENTRY_GAIN.equals(reason)
+                || UNRECORDED_RETURN.equals(reason)
+                || SKU_MIXUP.equals(reason);
+        if (!isLossCategory(reason) && !gain) {
+            return false;
+        }
+        return isLossCategory(reason) == (diffQty < 0);
     }
 }

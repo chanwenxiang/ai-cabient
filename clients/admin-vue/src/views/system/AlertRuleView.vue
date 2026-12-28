@@ -45,6 +45,13 @@
       </el-form-item>
     </el-form>
 
+    <div v-if="readinessIssues.length" class="empty-search-hint">
+      <div>
+        告警就绪检查：以下 {{ readinessIssues.length }} 项未就绪，相关告警可能发不出或无人接：
+      </div>
+      <div v-for="issue in readinessIssues" :key="issue">· {{ issue }}</div>
+    </div>
+
     <div v-if="emptySearchHint" class="empty-search-hint">
       {{ emptySearchHint }}
       <el-button
@@ -104,8 +111,17 @@
           >
             <template #default="{ row }">
               <template v-if="isBooleanKey(row.configKey)">
-                <el-tag :type="isTrueValue(row.configValue) ? 'success' : 'info'" size="small">
-                  {{ isTrueValue(row.configValue) ? '开' : '关' }}
+                <el-tag
+                  :type="
+                    booleanDisplay(row.configValue) === '开'
+                      ? 'success'
+                      : booleanDisplay(row.configValue) === '关'
+                        ? 'info'
+                        : 'warning'
+                  "
+                  size="small"
+                >
+                  {{ booleanDisplay(row.configValue) }}
                 </el-tag>
               </template>
               <span v-else>{{ displayValue(row) }}</span>
@@ -210,7 +226,10 @@
           </el-col>
           <el-col :span="24">
             <el-form-item label="规则说明">
-              <el-input v-model="form.description" placeholder="展示在列表中的说明" />
+              <el-input
+                v-model="form.description"
+                placeholder="展示在列表中的说明（留空保留原说明）"
+              />
             </el-form-item>
           </el-col>
         </el-row>
@@ -543,6 +562,73 @@ function isTrueValue(value: unknown) {
   return v === 'true' || v === '1';
 }
 
+function booleanDisplay(value: unknown): string {
+  const v = String(value ?? '')
+    .trim()
+    .toLowerCase();
+  if (!v) return '未配置（按默认）';
+  if (v === 'true' || v === '1') return '开';
+  if (v === 'false' || v === '0') return '关';
+  return `值非法：${String(value)}`;
+}
+
+/** 升级链/渠道就绪汇总：单看每行「已保存」看不出整链是断的（总开关关/值班空/超管号空/电话通道空）。 */
+const readinessIssues = computed<string[]>(() => {
+  if (!listLoaded.value) return [];
+  const byKey = new Map(rows.value.map((r) => [r.configKey, r]));
+  const val = (k: string) => String(byKey.get(k)?.configValue ?? '').trim();
+  const isSet = (k: string) => byKey.get(k)?.valueSet ?? Boolean(val(k));
+  const issues: string[] = [];
+  const webhookKeys = [
+    'ops.alert.feishu_webhook',
+    'ops.alert.dingtalk_webhook',
+    'ops.alert.wecom_webhook',
+    'ops.alert.webhook'
+  ];
+  const emailReady =
+    isTrueValue(val('ops.alert.email.enabled')) &&
+    [
+      'ops.alert.email.smtp_host',
+      'ops.alert.email.username',
+      'ops.alert.email.password',
+      'ops.alert.email.to'
+    ].every(isSet);
+  if (!webhookKeys.some(isSet) && !emailReady) {
+    issues.push('飞书/钉钉/企微/通用回调/邮件均未就绪：运营告警只写站内日志，不会外发');
+  } else if (isTrueValue(val('ops.alert.email.enabled')) && !emailReady) {
+    issues.push('邮件告警已开启但 SMTP 主机/账号/密码/收件人未补齐，邮件发不出');
+  }
+  if (!isTrueValue(val('ops.alert.escalation_enabled'))) {
+    issues.push(
+      'P0 告警升级链总开关未开启（ops.alert.escalation_enabled）：聊天渠道全失败时不会电话升级'
+    );
+  } else {
+    if (!isSet('ops.alert.escalation_phone_webhook')) {
+      issues.push('电话升级通道未配置（ops.alert.escalation_phone_webhook）：升级链无处可打');
+    }
+    let rosterUsable = false;
+    try {
+      const parsed = JSON.parse(val('ops.alert.oncall_roster') || '[]') as unknown;
+      rosterUsable =
+        Array.isArray(parsed) &&
+        parsed.some(
+          (e) =>
+            e &&
+            typeof e === 'object' &&
+            /1[3-9]\d{9}|\*{4}/.test(String((e as Record<string, unknown>).phone ?? ''))
+        );
+    } catch {
+      rosterUsable = false;
+    }
+    if (!rosterUsable && !isSet('ops.alert.super_admin_phone')) {
+      issues.push('值班表为空/无可用值班人且超管回落手机号未填：P0 升级无人可打');
+    } else if (!rosterUsable) {
+      issues.push('值班表为空/无可用值班人：P0 升级只能回落超管手机号');
+    }
+  }
+  return issues;
+});
+
 function isSecretKey(key: string) {
   return /secret|password|token|webhook/.test(key);
 }
@@ -559,7 +645,7 @@ function displayValue(row: RuleRow) {
   if (isSecretKey(row.configKey)) {
     return (row.valueSet ?? Boolean(v)) ? '已配置（掩码）' : '暂无';
   }
-  if (isBooleanKey(row.configKey)) return isTrueValue(v) ? '开' : '关';
+  if (isBooleanKey(row.configKey)) return booleanDisplay(row.configValue);
   if (!v) return '暂无';
   return v;
 }
@@ -795,7 +881,7 @@ async function save() {
     if (!builtinGroupOf(configKey) && customGroupMap.value[configKey] !== form.group) {
       await persistCustomGroups({ ...customGroupMap.value, [configKey]: form.group });
     }
-    ElMessage.success('已保存并生效');
+    ElMessage.success('已保存（渠道类请用「测试发送」验证真能收到）');
     dialogVisible.value = false;
     await crud.load();
   } catch (e) {

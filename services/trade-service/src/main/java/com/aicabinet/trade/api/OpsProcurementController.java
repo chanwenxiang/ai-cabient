@@ -60,6 +60,8 @@ public class OpsProcurementController {
             HttpServletRequest request,
             @PathVariable String supplierId,
             @RequestBody SupplierDto body) {
+        // 证照四字段必须透传：旧 8 参构造把它们置 null，service 判「未提供」保留存量，
+        // 前端录入的证照号/有效期被静默丢弃却回成功，收货证照闸永远补不上。
         SupplierDto merged = new SupplierDto(
                 supplierId,
                 body.supplierName(),
@@ -68,7 +70,12 @@ public class OpsProcurementController {
                 body.status(),
                 body.paymentTermsDays(),
                 body.creditLimitCents(),
-                body.createdAt()
+                body.createdAt(),
+                body.businessLicenseNo(),
+                body.foodBusinessLicenseNo(),
+                body.licenseValidUntil(),
+                body.licenseImageUrl(),
+                null
         );
         SupplierDto saved = procurementService.upsertSupplier(operatorId(request), merged);
         auditService.appendLog(operatorId(request), "SUPPLIER_UPSERT", "SUPPLIER", supplierId,

@@ -278,18 +278,22 @@ const captchaImage = ref('');
 const captchaCode = ref('');
 const captchaLoading = ref(false);
 
+let captchaSeq = 0;
 async function loadCaptcha() {
+  const seq = ++captchaSeq;
   captchaLoading.value = true;
   try {
     const data = await fetchCaptcha();
+    if (seq !== captchaSeq) return;
     captchaId.value = data.captchaId || '';
     captchaImage.value = data.imageBase64 || '';
     captchaCode.value = '';
   } catch {
+    if (seq !== captchaSeq) return;
     captchaId.value = '';
     captchaImage.value = '';
   } finally {
-    captchaLoading.value = false;
+    if (seq === captchaSeq) captchaLoading.value = false;
   }
 }
 
@@ -382,6 +386,12 @@ async function onLogin() {
     focusInput('captcha');
     return;
   }
+  if (captchaRequired.value && !captchaId.value) {
+    // 验证码图没拉到就提交只会吃一次必败请求并再计一次失败，先重拉
+    err.value = '图形验证码加载失败，请点击重新获取';
+    void loadCaptcha();
+    return;
+  }
   loading.value = true;
   err.value = '';
   try {
@@ -417,7 +427,9 @@ async function onLogin() {
     uni.switchTab({ url: '/pages/home/home' });
   } catch (e) {
     const msg = e instanceof Error ? e.message : '登录失败';
-    pwFailCount += 1;
+    // 只计凭据类失败：网络抖动/5xx/限流不是密码错误，计入会让用户无故被要求验证码
+    const status = (e as { status?: number })?.status;
+    if (status === 400 || status === 401 || isCaptchaRejection(msg)) pwFailCount += 1;
     // L2-2：连续失败后需图形验证码；验证码一次性消费，失败后必须刷新。
     // 触发口径=后端强制阈值（≥2 次失败）或后端明确拒绝验证码（服务端计数可能领先本地）
     if (pwFailCount >= CAPTCHA_AFTER_FAILURES || isCaptchaRejection(msg)) {
@@ -494,6 +506,10 @@ async function onSubmitMustChange() {
   }
   if (newPwd.value !== confirmPwd.value) {
     mcErr.value = '两次输入的新密码不一致';
+    return;
+  }
+  if (newPwd.value === password.value) {
+    mcErr.value = '新密码不能与临时密码相同';
     return;
   }
   mcLoading.value = true;

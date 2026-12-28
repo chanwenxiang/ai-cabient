@@ -105,7 +105,12 @@
         label-class-name="col-status"
       >
         <template #default="{ row }">
-          <el-tag :type="row.status === 'APPROVED' ? 'success' : 'info'" size="small">
+          <el-tag
+            :type="
+              row.status === 'APPROVED' ? 'success' : row.status === 'VOIDED' ? 'danger' : 'info'
+            "
+            size="small"
+          >
             {{ displayLabel('close_sheet_status', row.status) }}
           </el-tag>
         </template>
@@ -117,7 +122,12 @@
         width="150"
       >
         <template #default="{ row }">
-          {{ row.lossQty ?? '未统计' }} / {{ yuanText(row.lossAmountCents) }}
+          {{ row.lossQty ?? '未统计' }} /
+          {{
+            row.lossQty > 0 && !(row.lossAmountCents > 0)
+              ? '未配成本'
+              : yuanText(row.lossAmountCents)
+          }}
         </template>
       </el-table-column>
       <el-table-column
@@ -127,7 +137,12 @@
         width="150"
       >
         <template #default="{ row }">
-          {{ row.surplusQty ?? '未统计' }} / {{ yuanText(row.surplusAmountCents) }}
+          {{ row.surplusQty ?? '未统计' }} /
+          {{
+            row.surplusQty > 0 && !(row.surplusAmountCents > 0)
+              ? '未配成本'
+              : yuanText(row.surplusAmountCents)
+          }}
         </template>
       </el-table-column>
       <el-table-column
@@ -167,6 +182,13 @@
           <el-descriptions-item label="审批人">{{
             textOrNone(detail.approvedByName)
           }}</el-descriptions-item>
+          <el-descriptions-item label="行数">{{ detail.lineCount }}</el-descriptions-item>
+          <el-descriptions-item label="生成时间">{{
+            formatDateTime(detail.createdAt)
+          }}</el-descriptions-item>
+          <el-descriptions-item label="审批时间">{{
+            formatDateTime(detail.approvedAt)
+          }}</el-descriptions-item>
         </el-descriptions>
 
         <div v-if="detail && detail.openingSource !== 'PERIOD_CLOSE'" class="rule-help">
@@ -192,6 +214,20 @@
           class="block"
           title="草稿状态：可重新生成覆盖或作废重建；差异处置须先审批锁单"
         />
+        <InlineNotice
+          v-if="detail && detail.status === 'VOIDED'"
+          type="error"
+          :closable="false"
+          class="block"
+          title="本单已作废：不可审批、不可处置、不可导出；需要时在上方重新生成"
+        />
+        <InlineNotice
+          v-if="detail && (uncountedCount > 0 || unpricedGapCount > 0)"
+          type="warning"
+          :closable="false"
+          class="block"
+          :title="`完整性提示：${uncountedCount} 行未盘（差异未知）、${unpricedGapCount} 行有差异但未配成本（金额未知，合计不含）`"
+        />
 
         <div class="block drawer-actions">
           <el-button
@@ -206,11 +242,12 @@
                （OpsWarehouseController close-sheets export）；本页页码只有 list，
                无 export 码者此前能看到按钮、点击必 403，故 .all 双码齐全才显示 -->
           <el-button
+            v-if="detail?.status !== 'VOIDED'"
             v-hasPermi.all="['ops:warehouse:list', 'ops:warehouse:export']"
             size="small"
             data-testid="mcs-export-csv"
             @click="exportCsv"
-            >导出 XLSX（财务 18 列）</el-button
+            >导出 XLSX（财务 19 列）</el-button
           >
         </div>
 
@@ -228,12 +265,18 @@
             label-class-name="col-text"
           />
           <el-table-column
-            prop="skuName"
             label="名称"
             min-width="110"
             class-name="col-text"
             label-class-name="col-text"
-          />
+          >
+            <template #default="{ row }">
+              <div>{{ row.skuName || row.skuId }}</div>
+              <div v-if="row.lineRemark" class="muted">
+                {{ maskFreeTextDisplay(row.lineRemark) }}
+              </div>
+            </template>
+          </el-table-column>
           <el-table-column
             class-name="col-text"
             label-class-name="col-text"
@@ -357,7 +400,9 @@
             align="right"
           >
             <template #default="{ row }">
-              <span v-if="row.gapAmountCents == null" class="muted">未配成本</span>
+              <span v-if="row.gapQty == null" class="muted">未盘</span>
+              <span v-else-if="row.gapQty === 0">¥0.00</span>
+              <span v-else-if="row.gapAmountCents == null" class="muted">未配成本</span>
               <span v-else>{{ yuanText(row.gapAmountCents) }}</span>
             </template>
           </el-table-column>
@@ -370,8 +415,25 @@
           >
             <template #default="{ row }">
               <el-tag size="small" :type="dispositionTag(row.gapDisposition)">
-                {{ dispositionLabel(row.gapDisposition) }}
+                {{
+                  row.gapQty == null
+                    ? '未盘'
+                    : row.gapQty === 0
+                      ? '无差异'
+                      : dispositionLabel(row.gapDisposition)
+                }}
               </el-tag>
+              <div v-if="row.claimWriteOffId">
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  data-testid="mcs-claim-link"
+                  @click="goClaim(row.claimWriteOffId)"
+                >
+                  索赔 #{{ row.claimWriteOffId }}
+                </el-button>
+              </div>
             </template>
           </el-table-column>
           <el-table-column
@@ -452,6 +514,8 @@
         <el-form-item label="备注">
           <el-input
             v-model="editRemark"
+            maxlength="255"
+            show-word-limit
             placeholder="补录说明（如：X日摇机测试耗 2 件）"
             data-testid="mcs-edit-remark"
           />
@@ -480,22 +544,38 @@
       <el-form label-width="90px">
         <el-form-item label="处置方式">
           <el-radio-group v-model="disposeMode" data-testid="mcs-dispose-mode">
-            <!-- 后端只对盘亏（gap<0）开放 CLAIM，盘盈选它必 400 -->
-            <el-radio value="CLAIM" :disabled="(disposeLine?.gapQty ?? 0) > 0">进索赔台账</el-radio>
-            <el-radio value="NORMAL_LOSS">正常损耗</el-radio>
-            <!-- 盘盈此前只能被记成「正常损耗」，后端已支持的 SURPLUS（盘盈待查）在 UI 不可达 -->
-            <el-radio value="SURPLUS">盘盈待查</el-radio>
+            <!-- 后端只对盘亏（gap<0）且金额已定开放 CLAIM -->
+            <el-radio
+              value="CLAIM"
+              :disabled="
+                (disposeLine?.gapQty ?? 0) > 0 ||
+                !(disposeLine?.gapAmountCents != null && disposeLine.gapAmountCents > 0)
+              "
+              >进索赔台账</el-radio
+            >
+            <el-radio value="NORMAL_LOSS" :disabled="(disposeLine?.gapQty ?? 0) > 0"
+              >正常损耗</el-radio
+            >
+            <el-radio value="SURPLUS" :disabled="(disposeLine?.gapQty ?? 0) < 0">盘盈待查</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item v-if="disposeMode === 'CLAIM'" label="责任方">
           <el-input
             v-model="disposeParty"
-            placeholder="如：供应商 / 搬运工姓名"
+            maxlength="16"
+            show-word-limit
+            placeholder="如：供应商 / 搬运工姓名（≤16字）"
             data-testid="mcs-dispose-party"
           />
         </el-form-item>
         <el-form-item v-if="disposeMode === 'CLAIM'" label="索赔单号">
-          <el-input v-model="disposeClaimNo" placeholder="选填" data-testid="mcs-dispose-claimno" />
+          <el-input
+            v-model="disposeClaimNo"
+            maxlength="64"
+            show-word-limit
+            placeholder="选填"
+            data-testid="mcs-dispose-claimno"
+          />
         </el-form-item>
         <el-form-item v-if="disposeLine" label="差异">
           <span>
@@ -525,7 +605,10 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import { formatDateTime } from '@aicabinet/shared-uni/format';
+import { maskFreeTextDisplay } from '@/utils/phone-mask';
 import { CircleCheck, CircleClose, View } from '@element-plus/icons-vue';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { api, downloadAuthFile } from '@/api/client';
@@ -536,6 +619,7 @@ import { useCrudTable } from '@/composables/useCrudTable';
 import { textOrNone, yuanText } from '@/utils/display'; // 损益/差异金额缺失（成本未配）显未统计，不假 ¥0.00
 import { canVoidWarehouseCloseSheet } from '@/utils/void-entries';
 
+import InlineNotice from '@/components/InlineNotice.vue';
 interface CloseSheetLine {
   lineId: number;
   skuId: string;
@@ -627,6 +711,15 @@ async function generate() {
     ElMessage.warning('请先选择仓库和月结月份');
     return;
   }
+  try {
+    await ElMessageBox.confirm(
+      `生成 ${genMonth.value} 月结单？若该仓该月已有未审批草稿，将删除重建，草稿上的手工补录（实盘修正/摇机/费用/备注）会丢失。已审批单不会被覆盖。`,
+      '生成 / 重新生成确认',
+      { type: 'warning', confirmButtonText: '确认生成', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
   generating.value = true;
   try {
     const sheet = await api.request<CloseSheet>(
@@ -706,42 +799,72 @@ function onRowAction({ key, row }: { key: string; row: CloseSheet }) {
   else if (key === 'void') void voidSheet(row);
 }
 
+const router = useRouter();
+function goClaim(writeOffId: number) {
+  void router.push({ name: 'warehouse-claims', query: { writeOffId: String(writeOffId) } });
+}
+
 // ── 详情 ──
 const detail = ref<CloseSheet | null>(null);
+const uncountedCount = computed(
+  () => detail.value?.lines?.filter((l) => l.countedQty == null).length ?? 0
+);
+const unpricedGapCount = computed(
+  () =>
+    detail.value?.lines?.filter(
+      (l) => l.gapQty != null && l.gapQty !== 0 && l.gapAmountCents == null
+    ).length ?? 0
+);
 const detailOpen = ref(false);
 const detailTitle = computed(() =>
   detail.value
     ? `月结单 #${detail.value.closeId}（${detail.value.warehouseName} ${detail.value.yearMonth}）`
     : ''
 );
-const driftInfo = ref<{ consistent: boolean; driftedSkuCount: number } | null>(null);
+const driftInfo = ref<{
+  consistent: boolean;
+  driftedSkuCount: number;
+  editedSkuCount?: number;
+} | null>(null);
 const driftLoading = ref(false);
+let detailSeq = 0;
 
 async function openDetail(row: CloseSheet) {
+  const seq = ++detailSeq;
   try {
-    detail.value = await api.request<CloseSheet>(
+    const data = await api.request<CloseSheet>(
       AdminEndpoints.warehouseCloseSheet(row.closeId),
       'GET'
     );
+    if (seq !== detailSeq) return;
+    detail.value = data;
     detailOpen.value = true;
     driftInfo.value = null;
   } catch (e) {
+    if (seq !== detailSeq) return;
     ElMessage.error(e instanceof Error ? e.message : '加载月结单失败');
   }
 }
 
 async function checkDrift() {
   if (!detail.value) return;
+  const closeId = detail.value.closeId;
   driftLoading.value = true;
   try {
-    driftInfo.value = await api.request<{ consistent: boolean; driftedSkuCount: number }>(
-      AdminEndpoints.warehouseCloseSheetDrift(detail.value.closeId),
-      'GET'
-    );
-    if (driftInfo.value?.consistent) {
-      ElMessage.success('重算一致：账面/实盘与审批版相同');
+    const data = await api.request<{
+      consistent: boolean;
+      driftedSkuCount: number;
+      editedSkuCount?: number;
+    }>(AdminEndpoints.warehouseCloseSheetDrift(closeId), 'GET');
+    if (detail.value?.closeId !== closeId) return;
+    driftInfo.value = data;
+    if (data.consistent) {
+      ElMessage.success(
+        `重算一致：账面/实盘与落库版相同${data.editedSkuCount ? `（${data.editedSkuCount} 行人工编辑未参与比对）` : ''}`
+      );
     }
   } catch (e) {
+    if (detail.value?.closeId !== closeId) return;
     ElMessage.error(e instanceof Error ? e.message : '漂移核对失败');
   } finally {
     driftLoading.value = false;
@@ -750,9 +873,28 @@ async function checkDrift() {
 
 // ── 审批 ──
 async function approve(row: CloseSheet) {
+  // 审批前先拉明细：未盘/未配成本行锁单后差异与金额就定案了，确认框必须把分母说清。
+  let completeness = '';
+  try {
+    const full = await api.request<CloseSheet>(
+      AdminEndpoints.warehouseCloseSheet(row.closeId),
+      'GET'
+    );
+    const lines = full.lines || [];
+    const uncounted = lines.filter((l) => l.countedQty == null).length;
+    const unpriced = lines.filter(
+      (l) => l.gapQty != null && l.gapQty !== 0 && l.gapAmountCents == null
+    ).length;
+    if (uncounted || unpriced) {
+      completeness = `\n注意：${uncounted} 行未盘、${unpriced} 行有差异但未配成本，锁单后这些行差异/金额仍为未知。`;
+    }
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? `审批前明细加载失败：${e.message}` : '审批前明细加载失败');
+    return;
+  }
   try {
     await ElMessageBox.confirm(
-      '审批后月结单锁单（不可改删、不可重新生成），差异处置在审批后进行。确认审批？',
+      `审批后月结单锁单（不可改删、不可重新生成），差异处置在审批后进行；审批须第二人（生成人不可自批）。确认审批？${completeness}`,
       '审批确认',
       { confirmButtonText: '确认审批', cancelButtonText: '取消', type: 'warning' }
     );
@@ -765,7 +907,7 @@ async function approve(row: CloseSheet) {
       'POST'
     );
     ElMessage.success('已审批锁单');
-    detail.value = updated;
+    if (detail.value?.closeId === row.closeId) detail.value = updated;
     await crud.load();
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '审批失败');
@@ -822,6 +964,10 @@ function openEditLine(row: CloseSheetLine) {
 
 async function confirmEditLine() {
   if (!detail.value || !editLine.value) return;
+  if (editCounted.value == null || editRock.value == null || editFee.value == null) {
+    ElMessage.warning('实盘数、摇机损耗、费用抵扣都不能为空');
+    return;
+  }
   editLineSaving.value = true;
   try {
     const updated = await api.request<CloseSheet>(
@@ -854,8 +1000,13 @@ const disposing = ref(false);
 
 function openDispose(row: CloseSheetLine) {
   disposeLine.value = row;
-  // 盘盈（gap>0）后端只接受 SURPLUS/NORMAL_LOSS，且语义上不是损耗 ⇒ 默认「盘盈待查」
-  disposeMode.value = row.gapQty != null && row.gapQty > 0 ? 'SURPLUS' : 'CLAIM';
+  // 盘盈默认「盘盈待查」；盘亏但金额未定（未配成本）不能 CLAIM，默认「正常损耗」
+  disposeMode.value =
+    row.gapQty != null && row.gapQty > 0
+      ? 'SURPLUS'
+      : row.gapAmountCents != null && row.gapAmountCents > 0
+        ? 'CLAIM'
+        : 'NORMAL_LOSS';
   disposeParty.value = '';
   disposeClaimNo.value = '';
   disposeOpen.value = true;

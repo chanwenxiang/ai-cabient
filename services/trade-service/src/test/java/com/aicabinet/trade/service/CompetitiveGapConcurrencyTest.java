@@ -50,6 +50,8 @@ class CompetitiveGapConcurrencyTest {
                 routeScopeMapper, distributedLockService, skuCatalogMapper,
                 org.mockito.Mockito.mock(SysDictService.class), null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        org.mockito.Mockito.lenient().when(merchantMapper.findById(org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(java.util.Optional.of(new com.aicabinet.trade.domain.Merchant()));
     }
 
     @Test

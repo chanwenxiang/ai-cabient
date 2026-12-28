@@ -41,9 +41,13 @@
           >{{ opt.label }}</view
         >
       </view>
-      <view v-if="showRecharge" class="sheet-actions">
+      <!-- 支付宝在线充值未开通时不给「去充值」死路（orders/result 调用方未做此守卫，收敛到弹层） -->
+      <view v-if="showRecharge && !rechargeUnavailable" class="sheet-actions">
         <app-button variant="ghost" label="去充值" @click="$emit('recharge')" />
       </view>
+      <text v-else-if="showRecharge && rechargeUnavailable" class="sheet-sub"
+        >在线充值暂未开通，敬请期待；如需协助请联系客服。</text
+      >
       <text role="button" class="sheet-cancel" aria-label="取消支付方式选择" @click="$emit('close')"
         >取消</text
       >
@@ -52,7 +56,24 @@
 </template>
 
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue';
 import type { PayChannelKey, PayChannelOption } from '@/utils/pay-channel';
+import { loadConsumerFlags } from '@/utils/feature-flags';
+import { isRechargeAvailable } from '@/utils/recharge-availability';
+
+// 支付宝支付未开通时「去充值」是死路：弹层打开时按公开配置判定（与 index/balance 同口径）。
+const alipayPayLive = ref(false);
+const configLoaded = ref(false);
+let isMpAlipay = false;
+// #ifdef MP-ALIPAY
+isMpAlipay = true;
+// #endif
+const rechargeUnavailable = computed(
+  () =>
+    isMpAlipay &&
+    configLoaded.value &&
+    !isRechargeAvailable({ alipayPayLive: String(alipayPayLive.value) }, 'alipay')
+);
 
 const props = defineProps<{
   visible: boolean;
@@ -69,6 +90,18 @@ const emit = defineEmits<{
   recharge: [];
   close: [];
 }>();
+
+watch(
+  () => props.visible,
+  (visible) => {
+    if (!visible || !isMpAlipay) return;
+    void loadConsumerFlags().then((cfg) => {
+      alipayPayLive.value = cfg?.alipayPayLive === 'true';
+      configLoaded.value = true;
+    });
+  },
+  { immediate: true }
+);
 
 function onSelect(channel: PayChannelKey) {
   if (props.paying) return;

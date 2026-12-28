@@ -291,6 +291,7 @@ import {
   sendSmsCode
 } from '@/utils/consumer-api';
 import { loadConsumerFlags } from '@/utils/feature-flags';
+import { stashTabPageIntents } from '@/utils/campaign-path';
 import { eventInputValue, readDomFieldValue, readDomPassword } from '@/utils/form-bind';
 import { isDevBuild, isDevBuildStatic, showDevTools } from '@/utils/runtime-flags';
 import loginBgUrl from '@/static/bg-cooler.jpg';
@@ -459,16 +460,25 @@ function decodeRedirectParam(raw: string) {
     }
   }
   if (!cur.startsWith('/')) cur = '/' + cur.replace(/^\/+/, '');
-  return cur || '/pages/index/index';
+  // redirect 只认本小程序页面：//外链、非 /pages/ 路径、以及回跳登录页自身
+  // （redirect 套 redirect 会在登录成功后再次落回登录页）一律回首页。
+  const pathOnly = cur.split('?')[0];
+  if (!pathOnly.startsWith('/pages/') || pathOnly === '/pages/login/login') {
+    return '/pages/index/index';
+  }
+  return cur;
 }
 
 function finishLogin() {
   const target = redirect.value.split('?')[0];
   if (
-    target.startsWith('/pages/index') ||
-    target.startsWith('/pages/orders') ||
-    target.startsWith('/pages/mine')
+    target === '/pages/index/index' ||
+    target === '/pages/orders/orders' ||
+    target === '/pages/mine/mine'
   ) {
+    // switchTab 不能带 query：定位参数（orders filter/orderId、index deviceId）
+    // 先交接为目标页一次性 storage 意图，禁止整段剥掉落默认页
+    stashTabPageIntents(redirect.value);
     uni.switchTab({ url: target });
   } else {
     uni.redirectTo({
@@ -601,6 +611,8 @@ async function onWxPhoneLogin(e: unknown) {
     showPhoneForm.value = true;
   } finally {
     loading.value = false;
+    // wxMode 不复位会让随后手机号登录的按钮文案/loading 态错位（提交键不显验证中）。
+    wxMode.value = false;
   }
 }
 

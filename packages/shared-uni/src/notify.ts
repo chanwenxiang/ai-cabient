@@ -236,9 +236,12 @@ export function showSubscribeFeedback(
   result: SubscribeRequestResult,
   acceptedText = '消息提醒已开启'
 ): void {
-  // 2026-12-09 支付宝端真机反馈：环境不支持订阅消息（skipped=无 requestSubscribeMessage
-  // 或模板未配置）时，每次开门都弹「提醒未开启：环境或模板不可用」纯噪音——用户无从
-  // 行动（是平台/后台配置问题）。全 skipped 直接静默，不打扰。
+  // 2026-12-09 支付宝端真机反馈：本微信口径订阅在支付宝端不可用（skipped=uni 包装
+  // 无 requestSubscribeMessage 或模板未配置）时，每次开门都弹「提醒未开启」纯噪音。
+  // 注意支付宝平台本身有 my.requestSubscribeMessage，但入参是 entityIds、模板与服务端
+  // 发送接口（alipay.open.app.mini.templatemessage.send）与微信全不同，未接入前
+  // 支付宝端无账单提醒订阅（2026-12-28 审查更正旧注释的「平台不支持」口径）。
+  // 全 skipped 直接静默，不打扰。
   if (result.status === 'skipped') return;
   const text = subscribeFeedbackText(result, acceptedText);
   if (result.status === 'ok') showSuccess(text);

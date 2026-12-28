@@ -256,7 +256,7 @@ const emit = defineEmits<{
         >
           <template #default="{ row }">
             <el-button
-              v-if="row.status !== 'PENDING_APPROVAL'"
+              v-if="['CREATED', 'PARTIAL_RECEIVED', 'RECEIVED'].includes(row.status)"
               link
               type="primary"
               class="print-btn"

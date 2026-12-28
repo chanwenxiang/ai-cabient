@@ -77,7 +77,12 @@ public class PromotionPlacementService {
     /** 全量替换（弹窗位互斥由本方法保证；DB 唯一索引兜底并发）。 */
     @Transactional
     public List<PromotionPlacementDto> replace(Long operatorId, Long activityId, List<UpsertPromotionPlacementRequest> items) {
-        PromotionActivity activity = requireActivity(activityId);
+        // 锁活动行与 launch 串行：防启用校验横幅的同时展示位被删改
+        if (activityId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "activityId required");
+        }
+        PromotionActivity activity = activityRepository.findByIdForUpdate(activityId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "活动不存在"));
         if (ACTIVITY_ACTIVE.equalsIgnoreCase(activity.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "进行中的活动请先停止再编辑展示位");
         }

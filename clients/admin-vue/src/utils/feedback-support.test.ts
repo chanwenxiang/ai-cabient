@@ -8,6 +8,7 @@ import {
   feedbackStatusLabel,
   feedbackTypeLabel,
   isAppendReply,
+  isFeedbackOverdueApplicable,
   maskFeedbackContact
 } from '@/utils/feedback-support';
 
@@ -75,10 +76,17 @@ describe('feedback actions by status', () => {
   it('PENDING first reply, HANDLED append reply, WITHDRAWN/unknown no reply', () => {
     expect(canReplyFeedback('PENDING')).toBe(true);
     expect(canReplyFeedback('HANDLED')).toBe(true);
+    expect(canReplyFeedback('REPLIED')).toBe(true);
     expect(canReplyFeedback('WITHDRAWN')).toBe(false);
+    expect(canReplyFeedback('CLOSED')).toBe(false);
     expect(canReplyFeedback('SOME_NEW_STATUS')).toBe(false);
     expect(isAppendReply('HANDLED')).toBe(true);
+    expect(isAppendReply('REPLIED')).toBe(true);
     expect(isAppendReply('PENDING')).toBe(false);
+    expect(isFeedbackOverdueApplicable('')).toBe(true);
+    expect(isFeedbackOverdueApplicable('PENDING')).toBe(true);
+    expect(isFeedbackOverdueApplicable('HANDLED')).toBe(false);
+    expect(isFeedbackOverdueApplicable('WITHDRAWN')).toBe(false);
   });
 
   it('physical delete only for PENDING/WITHDRAWN, not HANDLED/unknown', () => {

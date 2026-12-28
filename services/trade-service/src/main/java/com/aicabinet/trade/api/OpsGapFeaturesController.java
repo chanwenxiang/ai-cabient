@@ -55,7 +55,9 @@ public class OpsGapFeaturesController {
      * @param city     所选城市的 adcode（6 位）
      * @param district 所选区县的 adcode（6 位），给定时校验更严格
      */
-    @RequiresPermissions("ops:device:edit")
+    // 新建设备（ops:device:create）表单同样要解析坐标，与 createDevice 的 create OR edit 对齐
+    @RequiresPermissions(value = {"ops:device:create", "ops:device:edit"},
+            logical = RequiresPermissions.Logical.OR)
     @GetMapping("/geo/geocode")
     public ApiResponse<GeocodeResponse> geocode(@RequestParam("address") String address,
                                                 @RequestParam(required = false) String city,
@@ -78,7 +80,8 @@ public class OpsGapFeaturesController {
         return ApiResponse.ok(amapGeocodeService.districts(parent));
     }
 
-    @RequiresPermissions("ops:device:edit")
+    @RequiresPermissions(value = {"ops:device:create", "ops:device:edit"},
+            logical = RequiresPermissions.Logical.OR)
     @GetMapping("/geo/status")
     public ApiResponse<java.util.Map<String, Boolean>> geoStatus() {
         return ApiResponse.ok(java.util.Map.of("configured", amapGeocodeService.isConfigured()));
@@ -275,9 +278,16 @@ public class OpsGapFeaturesController {
             @RequestParam(defaultValue = "PRODUCT") String dim,
             @RequestParam(required = false) String fromDate,
             @RequestParam(required = false) String toDate,
-            @RequestParam(required = false) String deviceId) {
-        var rows = gapService.salesReport(operatorId(request), dim, fromDate, toDate, deviceId);
-        byte[] body = gapService.salesReportCsv(rows).getBytes(StandardCharsets.UTF_8);
+            @RequestParam(required = false) String deviceId,
+            @RequestParam(required = false) String sortBy,
+            @RequestParam(required = false) String sortDir) {
+        // 与页面同排序同合计口径：原导出丢 sortBy/sortDir 且合计订单数行求和重复计多商品单
+        var rows = gapService.salesReportExportRows(
+                operatorId(request), dim, fromDate, toDate, deviceId, sortBy, sortDir);
+        long[] distinctCounts = gapService.salesReportDistinctOrderCounts(
+                operatorId(request), fromDate, toDate, deviceId);
+        byte[] body = gapService.salesReportCsv(rows, distinctCounts[0], distinctCounts[1])
+                .getBytes(StandardCharsets.UTF_8);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"sales-reports.csv\"")
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
@@ -331,11 +341,12 @@ public class OpsGapFeaturesController {
             @RequestParam(required = false) String routeCode,
             @RequestParam(required = false) String lifecycleStatus,
             @RequestParam(required = false) String deviceId,
+            @RequestParam(required = false) String skuId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(deviceAssetService.stockHealthPage(
                 operatorId(request), new DeviceAssetService.StockHealthPageQuery(
-                        dimension, merchantId, routeCode, lifecycleStatus, deviceId, page, size)));
+                        dimension, merchantId, routeCode, lifecycleStatus, deviceId, page, size, skuId)));
     }
 
     @RequiresPermissions(value = {"ops:stock-health:export", "ops:stock-health:list"},
@@ -346,9 +357,11 @@ public class OpsGapFeaturesController {
             @RequestParam(required = false, defaultValue = "ALL") String dimension,
             @RequestParam(required = false) String merchantId,
             @RequestParam(required = false) String routeCode,
-            @RequestParam(required = false) String lifecycleStatus) {
+            @RequestParam(required = false) String lifecycleStatus,
+            @RequestParam(required = false) String deviceId,
+            @RequestParam(required = false) String skuId) {
         List<StockHealthRowDto> rows = deviceAssetService.stockHealth(
-                operatorId(request), dimension, merchantId, routeCode, lifecycleStatus, null);
+                operatorId(request), dimension, merchantId, routeCode, lifecycleStatus, deviceId, skuId); // 此前导出丢 deviceId/skuId 筛选得全量
         StringBuilder sb = new StringBuilder("\uFEFF维度,设备ID,设备名,商户,路线,生命周期,SKU,商品,库存,容量,低库存阈值,缺货率%,断货天数,到期日,更新时间\n");
         for (StockHealthRowDto r : rows) {
             sb.append(csv(r.dimension())).append(',')

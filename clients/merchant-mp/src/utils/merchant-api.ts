@@ -36,6 +36,8 @@ import {
   merchantExpiresAtMs,
   parseMerchantExpiresAt
 } from '@/utils/merchant-session';
+import { setAlertsTabBadge, setMessagesTabBadge } from '@/utils/todo-badge';
+import { ALERTS_KPI_HANDOFF_KEY } from '@/utils/alerts-kpi-handoff';
 
 /** 相对 MerchantEndpoints 路径 → 绝对 URL（上传/下载/导出）。 */
 function merchantAbsUrl(path: string): string {
@@ -91,7 +93,9 @@ export function getMerchantUserId(): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** 免登录页路径（登录页 / 忘记密码页，去 query / 前后斜杠后比对）。 */
+/** 免登录页路径（登录/忘记密码/隐私政策，去 query / 前后斜杠后比对）。
+ * 隐私政策必须免登录可达：登录页隐私弹窗点开政策时若被导航守卫弹回登录，
+ * 用户永远看不到政策全文也就无法知情同意。 */
 export function isMerchantLoginPath(url: string): boolean {
   const path = String(url || '')
     .split('?')[0]
@@ -101,19 +105,46 @@ export function isMerchantLoginPath(url: string): boolean {
     path === 'pages/login/login' ||
     path.endsWith('/pages/login/login') ||
     path === 'pages/login/forgot-password' ||
-    path.endsWith('/pages/login/forgot-password')
+    path.endsWith('/pages/login/forgot-password') ||
+    path === 'pages/policy/privacy' ||
+    path.endsWith('/pages/policy/privacy')
   );
 }
 
 function applyLoginSession(data: Partial<LoginResponse> & MpRefreshData) {
+  const prevUserId = String(uni.getStorageSync(USER_KEY) || '');
   if (isMerchantH5Runtime() && (data.cookieEnabled || isMerchantCookieAuth())) {
     uni.removeStorageSync(TOKEN_KEY);
     uni.setStorageSync(COOKIE_AUTH_KEY, '1');
   } else if (data.token) {
     uni.setStorageSync(TOKEN_KEY, data.token);
     uni.removeStorageSync(COOKIE_AUTH_KEY);
+  } else {
+    // 响应既无 token 也无 Cookie 会话（畸形 200）：不得保留上一账号的票据，
+    // 否则新账号登录后业务请求仍带旧 token、资料缓存仍是旧账号。
+    uni.removeStorageSync(TOKEN_KEY);
+    uni.removeStorageSync(COOKIE_AUTH_KEY);
   }
   if (data.userId != null) {
+    // 换账号（未走登出直接覆盖登录）：旧账号资料缓存立即作废，
+    // 否则 finishLoginFlow 拉 me 失败时首页会展示上一账号名称/商户。
+    if (prevUserId && prevUserId !== String(data.userId)) {
+      uni.removeStorageSync('merchant_me');
+      // 备货页签交接无账号隔离：旧账号生成后未进列表就换号，新账号会被带到「已生成」页签
+      uni.removeStorageSync('prep_list_focus_tab');
+      disputeEvidenceLocalCache.clear();
+      setAlertsTabBadge(0);
+      setMessagesTabBadge(0);
+      // 内存单例（useMerchantMe 的 meRef/inflight）只在 clearSession 时清：直接覆盖登录
+      // 不触发 hooks 的话，旧账号 me 请求晚到会在新账号登录后回写旧资料/缓存。
+      sessionClearHooks.forEach((fn) => {
+        try {
+          fn();
+        } catch {
+          /* ignore hook errors */
+        }
+      });
+    }
     uni.setStorageSync(USER_KEY, String(data.userId));
   }
   // 批次A：落本地过期时刻供 getToken 过期门使用（此前商户端从不落 expires）。
@@ -153,11 +184,30 @@ export function ensureSessionFresh() {
 }
 
 export function clearSession() {
+  // 按账号隔离的偏好（常驻柜/组织）以 merchant_user_id 拼键：必须在删 USER_KEY
+  // 之前清，否则 clearPreferredDeviceId/setOrgFilter 拼不出键、清了个寂寞，
+  // 同账号重登仍带旧组织/常驻柜（与下方注释的清理意图不符）。
+  try {
+    clearPreferredDeviceId();
+  } catch {
+    /* ignore */
+  }
+  try {
+    setOrgFilter('');
+  } catch {
+    /* ignore */
+  }
   uni.removeStorageSync(TOKEN_KEY);
   uni.removeStorageSync(USER_KEY);
   uni.removeStorageSync(EXPIRES_KEY);
   uni.removeStorageSync(COOKIE_AUTH_KEY);
   uni.removeStorageSync('merchant_me');
+  uni.removeStorageSync(ALERTS_KPI_HANDOFF_KEY);
+  // 同 alerts KPI 交接：备货页签交接无账号隔离/TTL，登出不清会串到下一账号
+  uni.removeStorageSync('prep_list_focus_tab');
+  // Tab 角标是上一账号的计数：登出/401 后不清，新账号首屏会看到旧未读/待办数
+  setAlertsTabBadge(0);
+  setMessagesTabBadge(0);
   clearDictOverrides();
   // 修复 2026-10-14：换账号/登出清掉上一账号的客户端偏好与本地缓存
   // （补货员共用手机场景：常驻柜筛选、任务门态、争议证据下载缓存）。
@@ -286,7 +336,15 @@ export function downloadAuthedFile(url: string, timeoutMs = 60_000): Promise<str
   return downloadAuthedFileOnce(url, timeoutMs).catch(async (e) => {
     if (e instanceof Error && e.message === 'DOWNLOAD_AUTH_EXPIRED') {
       const ok = await refreshTokenSilently(mpApiSession).catch(() => false);
-      if (ok) return downloadAuthedFileOnce(url, timeoutMs);
+      if (ok) {
+        // 重试仍 401 也不让哨兵码漏到页面（与 uploadMerchantAuthedFile 同口径）
+        return downloadAuthedFileOnce(url, timeoutMs).catch((retryErr) => {
+          if (retryErr instanceof Error && retryErr.message === 'DOWNLOAD_AUTH_EXPIRED') {
+            throw handleUnauthorized();
+          }
+          throw retryErr;
+        });
+      }
       throw handleUnauthorized();
     }
     throw e;
@@ -405,10 +463,12 @@ export function merchantLogin(
     applyLoginSession(data);
     // 首登强制改密：业务接口此时被服务端 403 拦，跳过字典预拉（改密重登后再加载），避免无谓失败请求
     if (!data.mustChangePassword) {
+      // 字典预拉失败不得把已成功的登录报成失败（会话已落库，用户重试只会困惑）；
+      // 编译期字典兜底，App.onLaunch/下次登录再补拉。
       await sharedLoadRuntimeDict({
         getToken: getToken,
         fetchRuntime: () => request(MerchantEndpoints.dictsRuntime, 'GET')
-      });
+      }).catch(() => undefined);
     }
     return data;
   });
@@ -422,12 +482,16 @@ export function completeMerchantTwoFactor(challengeToken: string, code: string, 
     recovery ? { challengeToken, recoveryCode: code } : { challengeToken, code },
     false
   ).then(async (data) => {
+    // 服务端若仍要求双因子，data.token 只是 challenge，不得当正式会话落库
+    if (data.twoFactorRequired) {
+      throw new Error('双因子验证未完成，请重新登录');
+    }
     applyLoginSession(data);
     if (!data.mustChangePassword) {
       await sharedLoadRuntimeDict({
         getToken: getToken,
         fetchRuntime: () => request(MerchantEndpoints.dictsRuntime, 'GET')
-      });
+      }).catch(() => undefined);
     }
     return data;
   });
@@ -948,29 +1012,39 @@ export const merchantApi = {
   /** OPEN + PROCESSING；默认最多各拉 3 页；首页可传 maxPages=1 降扇出（M4） */
   openExceptions: async (pageSize = 100, options?: { maxPages?: number }) => {
     type ExRow = import('@aicabinet/shared-types').OpenApiOpsExceptionDto;
-    const size = Math.min(Math.max(pageSize, 1), 100);
+    const size = Number.isFinite(pageSize) ? Math.min(Math.max(Math.floor(pageSize), 1), 100) : 100;
     const maxPages = options?.maxPages ?? OPEN_EXCEPTIONS_DEFAULT_MAX_PAGES;
     const mergePages = async (status: string) => {
       const first = await merchantApi.exceptions(status, 0, size);
       const items: ExRow[] = [...(first.items || [])];
       const total = first.total ?? items.length;
       const pages = exceptionPageCount({ total, pageSize: size, maxPages });
+      let partialFailure = false;
       if (pages > 1) {
-        const rest = await Promise.all(
+        // 后续页单页失败保留已拉到的页并明示部分失败，不得整侧归零少报待办
+        const rest = await Promise.allSettled(
           Array.from({ length: pages - 1 }, (_, i) => merchantApi.exceptions(status, i + 1, size))
         );
         for (const next of rest) {
-          items.push(...(next.items || []));
+          if (next.status === 'fulfilled') items.push(...(next.value.items || []));
+          else partialFailure = true;
         }
       }
-      return { items, total };
+      // 分页预算截断（total 超出 maxPages×size）与请求失败是两回事：单独标记，
+      // 页面角标据此托底（首页只拉 1 页、待办页拉 3 页，不标记两页角标来回跳/少报）
+      const truncated = total > pages * size;
+      return { items, total, partialFailure, truncated };
     };
     // M-P2-11：允许单侧失败保留另一侧；双侧失败向上抛，由页面 softFallback/展示错误
     const settled = await Promise.allSettled([mergePages('OPEN'), mergePages('PROCESSING')]);
     const open =
-      settled[0].status === 'fulfilled' ? settled[0].value : { items: [] as ExRow[], total: 0 };
+      settled[0].status === 'fulfilled'
+        ? settled[0].value
+        : { items: [] as ExRow[], total: 0, partialFailure: true, truncated: false };
     const processing =
-      settled[1].status === 'fulfilled' ? settled[1].value : { items: [] as ExRow[], total: 0 };
+      settled[1].status === 'fulfilled'
+        ? settled[1].value
+        : { items: [] as ExRow[], total: 0, partialFailure: true, truncated: false };
     if (settled[0].status === 'rejected' && settled[1].status === 'rejected') {
       const reason = settled[0].reason;
       throw reason instanceof Error ? reason : new Error('异常列表加载失败');
@@ -979,7 +1053,11 @@ export const merchantApi = {
       items: mergeExceptionRowsById(open.items, processing.items),
       total: (open.total || 0) + (processing.total || 0),
       // 单侧失败保留另一侧时必须明示部分失败，页面据此提示+角标不下降
-      partialFailure: settled.some((r) => r.status === 'rejected')
+      partialFailure:
+        settled.some((r) => r.status === 'rejected') ||
+        open.partialFailure ||
+        processing.partialFailure,
+      truncated: open.truncated || processing.truncated
     };
   },
   resolveInventoryException: (id: string, resolution: string) =>

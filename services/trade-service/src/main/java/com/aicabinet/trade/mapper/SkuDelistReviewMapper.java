@@ -31,13 +31,14 @@ public interface SkuDelistReviewMapper extends BaseTradeMapper<SkuDelistReview> 
 
     /**
      * page 为 0-based。
-     * 排除已下架（sku_catalog.status=INACTIVE）SKU 的评审行：诊断只服务在售商品，
+     * 排除已下架/禁售（INACTIVE/DISABLED）及商品已删的评审行：诊断只服务在售商品，
      * SQL 层过滤保证 total/分页正确（与 SkuDelistReviewService.list 的内存过滤口径一致）。
      */
     default Page<SkuDelistReview> searchPage(int page, int size) {
         return selectPage(new Page<>(page + 1L, size),
                 Wrappers.<SkuDelistReview>lambdaQuery()
-                        .notExists("SELECT 1 FROM sku_catalog c WHERE c.sku_id = sku_delist_review.sku_id AND c.status = 'INACTIVE'")
+                        .notExists("SELECT 1 FROM sku_catalog c WHERE c.sku_id = sku_delist_review.sku_id AND UPPER(c.status) IN ('INACTIVE', 'DISABLED')")
+                        .exists("SELECT 1 FROM sku_catalog c WHERE c.sku_id = sku_delist_review.sku_id AND COALESCE(c.is_deleted, false) = false")
                         .orderByDesc(SkuDelistReview::getUpdatedAt));
     }
 }

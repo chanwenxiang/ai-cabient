@@ -16,7 +16,7 @@
             v-hasPermi="['ops:device:edit']"
             type="danger"
             plain
-            :disabled="!crud.hasSelection"
+            :disabled="!crud.hasSelection || !!batchCmdLoading"
             :loading="batchCmdLoading === 'LOCK'"
             @click="batchCommand('LOCK')"
             >批量锁机</el-button
@@ -25,7 +25,7 @@
             v-hasPermi="['ops:device:edit']"
             type="success"
             plain
-            :disabled="!crud.hasSelection"
+            :disabled="!crud.hasSelection || !!batchCmdLoading"
             :loading="batchCmdLoading === 'UNLOCK'"
             @click="batchCommand('UNLOCK')"
             >批量解锁</el-button
@@ -34,7 +34,7 @@
             v-hasPermi="['ops:device:edit']"
             type="warning"
             plain
-            :disabled="!crud.hasSelection"
+            :disabled="!crud.hasSelection || !!batchCmdLoading"
             :loading="batchCmdLoading === 'MAINTENANCE'"
             @click="batchMaintenanceLock"
             >维修锁机</el-button
@@ -42,7 +42,7 @@
           <el-button
             v-hasPermi="['ops:device:edit']"
             plain
-            :disabled="!crud.hasSelection"
+            :disabled="!crud.hasSelection || !!batchCmdLoading"
             :loading="batchCmdLoading === 'DEPLOY'"
             @click="batchLifecycle('DEPLOY')"
             >批量投放</el-button
@@ -50,7 +50,7 @@
           <el-button
             v-hasPermi="['ops:device:edit']"
             plain
-            :disabled="!crud.hasSelection"
+            :disabled="!crud.hasSelection || !!batchCmdLoading"
             :loading="batchCmdLoading === 'UNDEPLOY'"
             @click="batchLifecycle('UNDEPLOY')"
             >批量未投放</el-button
@@ -59,7 +59,7 @@
             v-hasPermi="['ops:device:edit']"
             type="danger"
             plain
-            :disabled="!crud.hasSelection"
+            :disabled="!crud.hasSelection || !!batchCmdLoading"
             :loading="batchCmdLoading === 'RETIRE'"
             @click="batchRetire"
             >批量退役</el-button
@@ -92,7 +92,7 @@
     </fieldset>
 
     <el-alert
-      v-if="boardHydrated && attentionCount > 0 && boardTab === 'ALL'"
+      v-if="attentionKnown && attentionCount > 0 && boardTab === 'ALL'"
       type="warning"
       :closable="false"
       show-icon
@@ -109,6 +109,10 @@
       <el-tab-pane
         :label="boardTabLabel('OFFLINE', displayLabel('online_status', 'OFFLINE'))"
         name="OFFLINE"
+      />
+      <el-tab-pane
+        :label="boardTabLabel('UNKNOWN', displayLabel('online_status', 'UNKNOWN'))"
+        name="UNKNOWN"
       />
       <el-tab-pane :label="boardTabLabel('CAN_BUY', '可购买')" name="CAN_BUY" />
       <el-tab-pane :label="boardTabLabel('ON_SALE', '未锁机')" name="ON_SALE" />
@@ -245,7 +249,9 @@
                     ? '不可买'
                     : row.onlineStatus === 'ONLINE'
                       ? '可购买'
-                      : '离线不可买'
+                      : row.onlineStatus === 'OFFLINE'
+                        ? '离线不可买'
+                        : '状态未知不可买'
                 }}
               </el-tag>
             </template>
@@ -342,7 +348,13 @@
           >
             <template #default="{ row }">
               <el-tag
-                :type="effectivePolicy(row) === 'DISPUTE_ONLY' ? 'warning' : 'success'"
+                :type="
+                  effectivePolicy(row) === 'DISPUTE_ONLY'
+                    ? 'warning'
+                    : effectivePolicy(row) === 'AUTO_REFUND'
+                      ? 'success'
+                      : 'info'
+                "
                 size="small"
               >
                 {{ policyLabel(effectivePolicy(row)) }}
@@ -574,7 +586,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, onMounted, reactive, ref } from 'vue';
+import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Setting, View } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -594,7 +606,7 @@ import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { salesLockReasonText } from '@/utils/display';
 
-type BoardTab = 'ALL' | 'ONLINE' | 'OFFLINE' | 'CAN_BUY' | 'ON_SALE' | 'LOCKED';
+type BoardTab = 'ALL' | 'ONLINE' | 'OFFLINE' | 'UNKNOWN' | 'CAN_BUY' | 'ON_SALE' | 'LOCKED';
 
 interface MerchantOption {
   merchantId: string;
@@ -639,10 +651,25 @@ const boardCounts = reactive({
   ALL: 0,
   ONLINE: 0,
   OFFLINE: 0,
+  UNKNOWN: 0,
   CAN_BUY: 0,
   ON_SALE: 0,
   LOCKED: 0
 });
+/**
+ * 每个看板计数是否真正取到过：请求失败时保留旧值，但从未成功过的计数不得以 0 冒充
+ * （此前 refreshBoardCounts finally 无条件 boardHydrated=true，全失败也显一排假 0）。
+ */
+const boardCountKnown = reactive<Record<BoardTab, boolean>>({
+  ALL: false,
+  ONLINE: false,
+  OFFLINE: false,
+  UNKNOWN: false,
+  CAN_BUY: false,
+  ON_SALE: false,
+  LOCKED: false
+});
+const attentionOverlapKnown = ref(false);
 /** 离线且已锁机的交集，用于「需关注」去重：|离线 ∪ 已锁机| = 离线 + 已锁机 − 交集 */
 const attentionOverlap = ref(0);
 /** 避免首屏看板/Tab 在请求完成前误显「0」 */
@@ -651,6 +678,12 @@ const boardTiles: { key: BoardTab; label: string; hint?: string; warn?: boolean 
   { key: 'ALL', label: '全部设备' },
   { key: 'ONLINE', label: displayLabel('online_status', 'ONLINE'), hint: '心跳正常' },
   { key: 'OFFLINE', label: displayLabel('online_status', 'OFFLINE'), hint: '需巡检', warn: true },
+  {
+    key: 'UNKNOWN',
+    label: displayLabel('online_status', 'UNKNOWN'),
+    hint: '状态未上报',
+    warn: true
+  },
   { key: 'CAN_BUY', label: '可购买', hint: '在线且未锁' },
   { key: 'ON_SALE', label: '未锁机', hint: '含离线柜' },
   { key: 'LOCKED', label: '已锁机', hint: '禁止开门', warn: true }
@@ -664,13 +697,17 @@ const policyForm = reactive({
 const attentionCount = computed(() =>
   Math.max(boardCounts.OFFLINE + boardCounts.LOCKED - attentionOverlap.value, 0)
 );
+/** 需关注横幅只在离线/锁机/交集三数都取到时才报数，缺一即不报（不拿假 0 拼总数） */
+const attentionKnown = computed(
+  () => boardCountKnown.OFFLINE && boardCountKnown.LOCKED && attentionOverlapKnown.value
+);
 
 function formatBoardCount(key: BoardTab) {
-  return boardHydrated.value ? String(boardCounts[key]) : '暂无';
+  return boardCountKnown[key] ? String(boardCounts[key]) : '暂无';
 }
 
 function boardTabLabel(key: BoardTab, label: string) {
-  return boardHydrated.value ? `${label} (${boardCounts[key]})` : `${label} (…)`;
+  return boardCountKnown[key] ? `${label} (${boardCounts[key]})` : `${label} (…)`;
 }
 
 function boardQuery(tab: BoardTab): { online?: string; salesLocked?: string } {
@@ -679,6 +716,8 @@ function boardQuery(tab: BoardTab): { online?: string; salesLocked?: string } {
       return { online: 'ONLINE' };
     case 'OFFLINE':
       return { online: 'OFFLINE' };
+    case 'UNKNOWN':
+      return { online: 'UNKNOWN' };
     case 'CAN_BUY':
       return { online: 'ONLINE', salesLocked: 'false' };
     case 'ON_SALE':
@@ -694,7 +733,7 @@ function tabFromRouteQuery(): BoardTab {
   const online = typeof route.query.online === 'string' ? route.query.online.toUpperCase() : '';
   const salesLocked = typeof route.query.salesLocked === 'string' ? route.query.salesLocked : '';
   if (online === 'ONLINE' && salesLocked === 'false') return 'CAN_BUY';
-  if (online === 'ONLINE' || online === 'OFFLINE') return online;
+  if (online === 'ONLINE' || online === 'OFFLINE' || online === 'UNKNOWN') return online;
   if (salesLocked === 'true') return 'LOCKED';
   if (salesLocked === 'false') return 'ON_SALE';
   if (typeof route.query.tab === 'string') {
@@ -702,6 +741,7 @@ function tabFromRouteQuery(): BoardTab {
     if (
       tab === 'ONLINE' ||
       tab === 'OFFLINE' ||
+      tab === 'UNKNOWN' ||
       tab === 'CAN_BUY' ||
       tab === 'ON_SALE' ||
       tab === 'LOCKED' ||
@@ -714,16 +754,19 @@ function tabFromRouteQuery(): BoardTab {
 }
 
 function effectivePolicy(row: OpenApiAdminDeviceDto) {
-  return row.effectiveRefundPolicy || row.refundPolicy || 'AUTO_REFUND';
+  // 后端恒下发 effectiveRefundPolicy；缺失时是未知，不得默认自助退款（资金口径假状态）
+  return row.effectiveRefundPolicy || row.refundPolicy || '';
 }
 
 function policyLabel(policy?: string | null) {
   if (policy === 'DISPUTE_ONLY') return '仅申诉审核';
-  return '自助退款';
+  if (policy === 'AUTO_REFUND') return '自助退款';
+  return '未知';
 }
 
 function lifecycleLabel(status?: string | null) {
-  return dictLabel('device_lifecycle', status || 'DEPLOYED');
+  // 生命周期缺失不得冒充已投放（后端 normalizeLifecycle 已兜底，这里只防契约漂移）
+  return status ? dictLabel('device_lifecycle', status) : '未知状态';
 }
 
 const policyHint = computed(() => {
@@ -751,6 +794,17 @@ onMounted(async () => {
   }
 });
 
+/** 当前筛选签名：异步回包写看板计数前核对，防旧筛选的计数覆盖新筛选（crud 本体会丢弃过期页，但副作用不会） */
+function boardFilterSignature() {
+  return [
+    boardTab.value,
+    keyword.value.trim(),
+    lifecycleFilter.value,
+    coopFilter.value,
+    (routeFilter.value ?? '').trim()
+  ].join('|');
+}
+
 /** 拉取一页设备；顺带同步当前 tab 的看板计数并刷新整个看板（原 load 的附带副作用） */
 async function fetchPage(params: CrudPageParams) {
   const q = new URLSearchParams({
@@ -765,12 +819,19 @@ async function fetchPage(params: CrudPageParams) {
   if (filters.online) q.set('online', filters.online);
   if (filters.salesLocked) q.set('salesLocked', filters.salesLocked);
   const tabAtRequest = boardTab.value;
+  const signatureAtRequest = boardFilterSignature();
   const data = await api.request<OpenApiPageResultAdminDeviceDto>(
     AdminEndpoints.devicesList(q),
     'GET'
   );
-  if (tabAtRequest in boardCounts) {
-    boardCounts[tabAtRequest] = data.total || 0;
+  if (
+    tabAtRequest in boardCounts &&
+    signatureAtRequest === boardFilterSignature() &&
+    data.total != null &&
+    Number.isFinite(Number(data.total))
+  ) {
+    boardCounts[tabAtRequest] = Number(data.total);
+    boardCountKnown[tabAtRequest] = true;
   }
   void refreshBoardCounts();
   return data;
@@ -818,7 +879,13 @@ const csvOptions: CrudCsvOptions = {
       row.sceneType ? dictLabel('device_scene_type', row.sceneType) : '未分类',
       dictLabel('online_status', row.onlineStatus),
       row.salesLocked ? '已锁机' : '未锁机',
-      row.salesLocked ? '不可买' : row.onlineStatus === 'ONLINE' ? '可购买' : '离线不可买',
+      row.salesLocked
+        ? '不可买'
+        : row.onlineStatus === 'ONLINE'
+          ? '可购买'
+          : row.onlineStatus === 'OFFLINE'
+            ? '离线不可买'
+            : '状态未知不可买',
       row.salesLocked ? salesLockReasonText(row.salesLockReason) : '',
       row.currentTempC != null ? `${row.currentTempC}` : '',
       row.firmwareVersion || '',
@@ -835,6 +902,13 @@ const csvOptions: CrudCsvOptions = {
       formatDateTime(row.updatedAt)
     ])
 };
+
+/** 批量失败明细：只报「失败 N」运营无从处置，必须带设备编号与原因（最多列 3 台） */
+function batchFailDetail(failures: string[]) {
+  if (!failures.length) return '';
+  const shown = failures.slice(0, 3).join('；');
+  return failures.length > 3 ? `（${shown}；等 ${failures.length} 台）` : `（${shown}）`;
+}
 
 function rowActions(_row: OpenApiAdminDeviceDto): CrudRowAction[] {
   return [
@@ -854,6 +928,7 @@ function onAction({ key, row }: { key: string; row: OpenApiAdminDeviceDto }) {
 }
 
 async function batchLifecycle(action: 'DEPLOY' | 'UNDEPLOY') {
+  if (batchCmdLoading.value) return; // 已有批量在跑：防 LOCK 与 RETIRE 等并发打同一批设备
   if (!auth.hasPerm('ops:device:edit')) {
     ElMessage.warning('无设备编辑权限');
     return;
@@ -877,7 +952,7 @@ async function batchLifecycle(action: 'DEPLOY' | 'UNDEPLOY') {
   }
   batchCmdLoading.value = action;
   let ok = 0;
-  let fail = 0;
+  const failures: string[] = [];
   try {
     for (const row of targets) {
       try {
@@ -886,12 +961,15 @@ async function batchLifecycle(action: 'DEPLOY' | 'UNDEPLOY') {
           remark: `batch-${action.toLowerCase()}`
         });
         ok += 1;
-      } catch {
-        fail += 1;
+      } catch (e) {
+        failures.push(`${row.deviceId ?? ''}：${e instanceof Error ? e.message : '失败'}`);
       }
     }
-    if (fail === 0) ElMessage.success(`已${label} ${ok} 台`);
-    else ElMessage.warning(`${label}完成：成功 ${ok}，失败 ${fail}`);
+    if (failures.length === 0) ElMessage.success(`已${label} ${ok} 台`);
+    else
+      ElMessage.warning(
+        `${label}完成：成功 ${ok}，失败 ${failures.length}${batchFailDetail(failures)}`
+      );
     crud.clearSelection();
     await crud.load();
   } finally {
@@ -900,6 +978,7 @@ async function batchLifecycle(action: 'DEPLOY' | 'UNDEPLOY') {
 }
 
 async function batchRetire() {
+  if (batchCmdLoading.value) return; // 已有批量在跑：防 LOCK 与 RETIRE 等并发打同一批设备
   if (!auth.hasPerm('ops:device:edit')) {
     ElMessage.warning('无设备编辑权限');
     return;
@@ -929,7 +1008,7 @@ async function batchRetire() {
   }
   batchCmdLoading.value = 'RETIRE';
   let ok = 0;
-  let fail = 0;
+  const failures: string[] = [];
   try {
     for (const row of targets) {
       try {
@@ -938,12 +1017,15 @@ async function batchRetire() {
           remark
         });
         ok += 1;
-      } catch {
-        fail += 1;
+      } catch (e) {
+        failures.push(`${row.deviceId ?? ''}：${e instanceof Error ? e.message : '失败'}`);
       }
     }
-    if (fail === 0) ElMessage.success(`已退役 ${ok} 台`);
-    else ElMessage.warning(`退役完成：成功 ${ok}，失败 ${fail}`);
+    if (failures.length === 0) ElMessage.success(`已退役 ${ok} 台`);
+    else
+      ElMessage.warning(
+        `退役完成：成功 ${ok}，失败 ${failures.length}${batchFailDetail(failures)}`
+      );
     crud.clearSelection();
     await crud.load();
   } finally {
@@ -953,6 +1035,7 @@ async function batchRetire() {
 
 /** 维修锁机：reasonCode=MAINTENANCE + 预计恢复时间，消费者侧展示维修文案。 */
 async function batchMaintenanceLock() {
+  if (batchCmdLoading.value) return; // 已有批量在跑：防 LOCK 与 RETIRE 等并发打同一批设备
   if (!auth.hasPerm('ops:device:edit')) {
     ElMessage.warning('无设备编辑权限');
     return;
@@ -984,7 +1067,7 @@ async function batchMaintenanceLock() {
   const expectedRecoveryAt = new Date(Date.now() + hours * 3600_000).toISOString();
   batchCmdLoading.value = 'MAINTENANCE';
   let ok = 0;
-  let fail = 0;
+  const failures: string[] = [];
   try {
     for (const row of targets) {
       try {
@@ -997,19 +1080,25 @@ async function batchMaintenanceLock() {
         const idx = crud.items.findIndex((d) => d.deviceId === row.deviceId);
         if (idx >= 0) crud.items[idx] = { ...crud.items[idx], salesLocked: true };
         ok += 1;
-      } catch {
-        fail += 1;
+      } catch (e) {
+        failures.push(`${row.deviceId ?? ''}：${e instanceof Error ? e.message : '失败'}`);
       }
     }
-    if (fail === 0) ElMessage.success(`已维修锁机 ${ok} 台，预计 ${hours} 小时后恢复`);
-    else ElMessage.warning(`维修锁机完成：成功 ${ok}，失败 ${fail}`);
+    if (failures.length === 0) ElMessage.success(`已维修锁机 ${ok} 台，预计 ${hours} 小时后恢复`);
+    else
+      ElMessage.warning(
+        `维修锁机完成：成功 ${ok}，失败 ${failures.length}${batchFailDetail(failures)}`
+      );
     crud.clearSelection();
+    // 与批量投放/退役一致重查：只改本地行会让看板计数与当前 tab 成员残留旧状态
+    await crud.load();
   } finally {
     batchCmdLoading.value = '';
   }
 }
 
 async function batchCommand(command: 'LOCK' | 'UNLOCK') {
+  if (batchCmdLoading.value) return; // 已有批量在跑：防 LOCK 与 RETIRE 等并发打同一批设备
   if (!auth.hasPerm('ops:device:edit')) {
     ElMessage.warning('无设备编辑权限');
     return;
@@ -1033,7 +1122,7 @@ async function batchCommand(command: 'LOCK' | 'UNLOCK') {
   }
   batchCmdLoading.value = command;
   let ok = 0;
-  let fail = 0;
+  const failures: string[] = [];
   try {
     for (const row of targets) {
       try {
@@ -1054,13 +1143,17 @@ async function batchCommand(command: 'LOCK' | 'UNLOCK') {
           };
         }
         ok += 1;
-      } catch {
-        fail += 1;
+      } catch (e) {
+        failures.push(`${row.deviceId ?? ''}：${e instanceof Error ? e.message : '失败'}`);
       }
     }
-    if (fail === 0) ElMessage.success(`已${label} ${ok} 台`);
-    else ElMessage.warning(`${label}完成：成功 ${ok}，失败 ${fail}`);
+    if (failures.length === 0) ElMessage.success(`已${label} ${ok} 台`);
+    else
+      ElMessage.warning(
+        `${label}完成：成功 ${ok}，失败 ${failures.length}${batchFailDetail(failures)}`
+      );
     crud.clearSelection();
+    await crud.load();
   } finally {
     batchCmdLoading.value = '';
   }
@@ -1130,11 +1223,16 @@ function syncRouteQuery() {
   router.replace({ query });
 }
 
+let boardRefreshSeq = 0;
+
 async function refreshBoardCounts() {
+  // 每次翻页/筛选都会触发一轮 8 请求计数；旧轮次晚到不得覆盖新筛选的计数
+  const seq = ++boardRefreshSeq;
   const specs: { key: BoardTab; online?: string; salesLocked?: string }[] = [
     { key: 'ALL' },
     { key: 'ONLINE', online: 'ONLINE' },
     { key: 'OFFLINE', online: 'OFFLINE' },
+    { key: 'UNKNOWN', online: 'UNKNOWN' },
     { key: 'CAN_BUY', online: 'ONLINE', salesLocked: 'false' },
     { key: 'ON_SALE', salesLocked: 'false' },
     { key: 'LOCKED', salesLocked: 'true' }
@@ -1156,9 +1254,13 @@ async function refreshBoardCounts() {
             AdminEndpoints.devicesList(q),
             'GET'
           );
-          boardCounts[spec.key] = data.total || 0;
+          if (seq !== boardRefreshSeq) return;
+          if (data.total != null && Number.isFinite(Number(data.total))) {
+            boardCounts[spec.key] = Number(data.total);
+            boardCountKnown[spec.key] = true;
+          }
         } catch {
-          /* keep previous */
+          /* keep previous；从未成功过的计数保持「暂无」，不显假 0 */
         }
       }),
       (async () => {
@@ -1178,7 +1280,11 @@ async function refreshBoardCounts() {
             AdminEndpoints.devicesList(q),
             'GET'
           );
-          attentionOverlap.value = data.total || 0;
+          if (seq !== boardRefreshSeq) return;
+          if (data.total != null && Number.isFinite(Number(data.total))) {
+            attentionOverlap.value = Number(data.total);
+            attentionOverlapKnown.value = true;
+          }
         } catch {
           /* keep previous */
         }
@@ -1202,15 +1308,22 @@ function onBoardTab(name: string | number) {
   void crud.search();
 }
 
-async function loadWarehouses() {
+async function loadWarehouses(notify = false) {
   try {
-    const data = await api.request<{ items?: WarehouseOption[] }>(
+    const data = await api.request<{ items?: WarehouseOption[]; total?: number }>(
       AdminEndpoints.warehouseListAll,
       'GET'
     );
     warehouseOptions.value = data.items || [];
+    if (notify && data.total != null && data.total > warehouseOptions.value.length) {
+      ElMessage.warning(
+        `仓库共 ${data.total} 个，下拉仅显示前 ${warehouseOptions.value.length} 个`
+      );
+    }
   } catch {
     warehouseOptions.value = [];
+    // 新建对话框里静默空下拉会让运营以为「没有仓库」；页面首载（仅供列表回填名称）不打扰
+    if (notify) ElMessage.warning('所属仓库列表加载失败，下拉暂不可用');
   }
 }
 
@@ -1222,13 +1335,17 @@ function warehouseLabel(id?: string | null) {
 
 async function loadMerchants() {
   try {
-    const data = await api.request<{ items?: MerchantOption[] }>(
+    const data = await api.request<{ items?: MerchantOption[]; total?: number }>(
       AdminEndpoints.merchantsCatalog,
       'GET'
     );
     merchantOptions.value = data.items || [];
+    if (data.total != null && data.total > merchantOptions.value.length) {
+      ElMessage.warning(`商户共 ${data.total} 家，下拉仅显示前 ${merchantOptions.value.length} 家`);
+    }
   } catch {
     merchantOptions.value = [];
+    ElMessage.warning('商户列表加载失败，下拉暂不可用（仍可先建未绑定设备）');
   }
 }
 
@@ -1248,7 +1365,7 @@ function openCreate() {
   createForm.address = '';
   createVisible.value = true;
   void loadMerchants();
-  void loadWarehouses();
+  void loadWarehouses(true);
 }
 
 async function saveCreate() {
@@ -1284,6 +1401,10 @@ async function saveCreate() {
   const hasLng = typeof createForm.longitude === 'number';
   if (hasLat !== hasLng) {
     ElMessage.warning('纬度与经度需成对填写');
+    return;
+  }
+  if (hasLat && hasLng && createForm.latitude === 0 && createForm.longitude === 0) {
+    ElMessage.warning('点位坐标不能为 0,0（无效坐标，地图与签到围栏都无法使用）');
     return;
   }
   if (createForm.merchantId && (!hasLat || !hasLng)) {
@@ -1363,6 +1484,22 @@ onActivated(() => {
     void crud.search();
   }
 });
+// 已在本页时再带参跳来（工作台/大屏/全局搜索二次跳转）也要重查，不只靠 onActivated
+watch(
+  () =>
+    [
+      route.query.online,
+      route.query.salesLocked,
+      route.query.tab,
+      route.query.keyword,
+      route.query.lifecycleStatus,
+      route.query.coopMode,
+      route.query.routeCode
+    ] as const,
+  () => {
+    if (applyRouteQuery()) void crud.search();
+  }
+);
 </script>
 
 <style scoped>
@@ -1401,7 +1538,7 @@ onActivated(() => {
 }
 .ops-board {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 10px;
   margin: 0 0 var(--space-3);
   padding: 0;

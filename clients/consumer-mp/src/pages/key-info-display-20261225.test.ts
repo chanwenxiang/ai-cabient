@@ -62,7 +62,8 @@ describe('钱包/券/积分关键信息与假 0', () => {
   it('余额流水带 reason，冻结时带总余额（可用+冻结派生，不直读账面 balanceCents）', () => {
     expect(balance).toContain('item.reason');
     expect(balance).toContain('totalCents');
-    expect(balance).not.toContain('balanceCents');
+    expect(balance).toContain('availableCents(acc) + frozen');
+    expect(balance).not.toMatch(/fmtMoney\([^)]*\bbalanceCents\b/);
   });
   it('优惠券使用/领取时间与状态徽标', () => {
     expect(coupons).toContain('c.usedAt');

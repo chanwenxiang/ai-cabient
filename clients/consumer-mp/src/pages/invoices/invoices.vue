@@ -53,8 +53,13 @@
             <text class="invoice-value">{{ formatTime(inv.deliveredAt) }}</text>
           </view>
           <view v-else-if="inv.promisedDeliverAt" class="invoice-row">
-            <text class="invoice-label">预计交付</text>
-            <text class="invoice-value">{{ formatTime(inv.promisedDeliverAt) }} 前</text>
+            <text class="invoice-label">{{
+              promisedOverdue(inv) ? '交付已逾期' : '预计交付'
+            }}</text>
+            <text class="invoice-value"
+              >{{ promisedOverdue(inv) ? '原承诺 ' : ''
+              }}{{ formatTime(inv.promisedDeliverAt) }} 前</text
+            >
           </view>
           <text class="invoice-link app-link-chevron">查看关联订单</text>
           <!-- 批次2 开票撤回：仅待开票；stop 防触发卡片跳订单 -->
@@ -99,26 +104,33 @@ function titleTypeLabel(titleType?: string) {
 function formatTime(value?: string) {
   return formatDateTimeMinute(value, '暂无');
 }
+function promisedOverdue(inv: InvoiceRow) {
+  if (inv.deliveredAt || !inv.promisedDeliverAt) return false;
+  const due = new Date(inv.promisedDeliverAt).getTime();
+  return Number.isFinite(due) && due < Date.now();
+}
 
-async function load() {
+async function load(): Promise<boolean> {
   const seq = ++loadSeq;
   loading.value = true;
   error.value = '';
   try {
     await ensureConsumerAuth();
-    if (seq !== loadSeq) return;
+    if (seq !== loadSeq) return false;
     authed.value = isConsumerLoggedIn();
     if (!authed.value) {
       invoices.value = [];
-      return;
+      return false;
     }
     const rows = await consumerApi.listMyInvoices();
-    if (seq !== loadSeq) return;
+    if (seq !== loadSeq) return false;
     invoices.value = rows || [];
+    return true;
   } catch (e) {
-    if (seq !== loadSeq) return;
+    if (seq !== loadSeq) return false;
     // 有旧列表保留 + 横幅；无旧列表才整页错误态（模板按 invoices.length 分流）
     error.value = e instanceof Error ? e.message : '发票列表加载失败，请重试';
+    return false;
   } finally {
     if (seq === loadSeq) loading.value = false;
   }
@@ -128,22 +140,34 @@ const withdrawingId = ref<number | null>(null);
 
 async function onWithdraw(inv: InvoiceRow) {
   if (withdrawingId.value != null || !canWithdrawInvoice(inv.status)) return;
+  // 弹窗前占位防连点开多个确认框
+  withdrawingId.value = inv.invoiceId;
   const confirmed = await showConfirm({
     title: '撤回开票申请',
     content: '确认撤回这张发票申请？撤回后可在订单详情重新申请开票。',
     confirmText: '确认撤回'
   });
-  if (!confirmed) return;
-  withdrawingId.value = inv.invoiceId;
+  if (!confirmed) {
+    withdrawingId.value = null;
+    return;
+  }
   try {
     await consumerApi.withdrawInvoice(inv.invoiceId);
     showSuccess('开票申请已撤回');
     await load();
   } catch (e) {
-    // 撤回结果未知先对账：重拉列表看状态是否已变，不直接报失败诱导重复撤回
-    await load();
+    // 撤回结果未知先对账：重拉列表看状态是否已变，不直接报失败诱导重复撤回。
+    // 对账本身失败/未登录时列表为空不等于已撤回，禁止假报成功。
+    const reconciled = await load();
     const fresh = invoices.value.find((x) => x.invoiceId === inv.invoiceId);
-    if (!fresh || !canWithdrawInvoice(fresh.status)) {
+    // 只有已撤回（或列表中已无此单）才算撤回成功：状态变已开票/已驳回同样不可撤回，不得假报
+    if (
+      reconciled &&
+      (!fresh ||
+        String(fresh.status || '')
+          .trim()
+          .toUpperCase() === 'WITHDRAWN')
+    ) {
       showSuccess('开票申请已撤回');
     } else {
       showLongError(e, '撤回失败');

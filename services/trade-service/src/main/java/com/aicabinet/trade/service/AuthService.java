@@ -688,6 +688,9 @@ public class AuthService {
     private UserInfo createAlipayConsumer(String alipayUserId) {
         var existing = userInfoRepository.findByAlipayUserId(alipayUserId);
         if (existing.isPresent()) {
+            // 纵深防御：与 completeAlipayLogin 已有账号路径同闸（禁用/运营账号不签会话）
+            requireLoginable(existing.get());
+            requireConsumerLogin(existing.get());
             return existing.get();
         }
         Long userId = userInfoRepository.nextConsumerUserId(CabinetConstants.OPERATOR_USER_ID_START);

@@ -47,12 +47,29 @@ public class OrderChargeQueryService {
                 return queryGatewayCharge(orderId, channel, pending.getChargeCents());
             }
             if (PayChannels.ALIPAY.equals(channel)) {
-                OrderPaymentService.ChargeQueryResult nativeResult = alipayPayClient != null && alipayPayClient.isConfigured()
-                        ? queryAlipayNative(orderId, channel, pending.getChargeCents())
-                        : OrderPaymentService.ChargeQueryResult.unknown(channel);
-                OrderPaymentService.ChargeQueryResult gatewayResult = agreementChargeClient != null && agreementChargeClient.isConfigured()
-                        ? queryGatewayCharge(orderId, channel, pending.getChargeCents())
-                        : OrderPaymentService.ChargeQueryResult.unknown(channel);
+                // 两路隔离：任一路查单异常不得吞掉另一路已确认的 SUCCESS
+                // （旧实现网关抛错时 native 成功结果一并落 UNKNOWN，反复重查）。
+                OrderPaymentService.ChargeQueryResult nativeResult;
+                try {
+                    nativeResult = alipayPayClient != null && alipayPayClient.isConfigured()
+                            ? queryAlipayNative(orderId, channel, pending.getChargeCents())
+                            : OrderPaymentService.ChargeQueryResult.unknown(channel);
+                } catch (Exception e) {
+                    log.warn("alipay native charge query failed orderId={}: {}", orderId, e.getMessage());
+                    nativeResult = OrderPaymentService.ChargeQueryResult.unknown(channel);
+                }
+                if (nativeResult.status() == OrderPaymentService.ChargeQueryStatus.SUCCESS) {
+                    return nativeResult;
+                }
+                OrderPaymentService.ChargeQueryResult gatewayResult;
+                try {
+                    gatewayResult = agreementChargeClient != null && agreementChargeClient.isConfigured()
+                            ? queryGatewayCharge(orderId, channel, pending.getChargeCents())
+                            : OrderPaymentService.ChargeQueryResult.unknown(channel);
+                } catch (Exception e) {
+                    log.warn("agreement gateway charge query failed orderId={}: {}", orderId, e.getMessage());
+                    gatewayResult = OrderPaymentService.ChargeQueryResult.unknown(channel);
+                }
                 if (nativeResult.status() == OrderPaymentService.ChargeQueryStatus.SUCCESS) {
                     return nativeResult;
                 }
@@ -81,7 +98,8 @@ public class OrderChargeQueryService {
             return OrderPaymentService.ChargeQueryResult.unknown(channel);
         }
         String status = response.get().status();
-        if ("SUCCESS".equalsIgnoreCase(status)) {
+        if ("SUCCESS".equalsIgnoreCase(status)
+                && response.get().tradeNo() != null && !response.get().tradeNo().isBlank()) {
             return new OrderPaymentService.ChargeQueryResult(OrderPaymentService.ChargeQueryStatus.SUCCESS, channel, response.get().tradeNo(), expectedCents);
         }
         if (status != null) {
@@ -100,14 +118,17 @@ public class OrderChargeQueryService {
         if ("TRADE_SUCCESS".equals(tradeStatus) || "TRADE_FINISHED".equals(tradeStatus)) {
             String tradeNo = remote.path("trade_no").asText(null);
             Integer amountCents = parseYuanCents(remote.path("total_amount").asText(null));
-            if (expectedCents != null && amountCents != null && !expectedCents.equals(amountCents)) {
+            if (tradeNo == null || tradeNo.isBlank()
+                    || (expectedCents != null && !expectedCents.equals(amountCents))) {
                 log.error("alipay charge amount mismatch orderId={} expected={} actual={}",
                         orderId, expectedCents, amountCents);
                 return OrderPaymentService.ChargeQueryResult.unknown(channel);
             }
             return new OrderPaymentService.ChargeQueryResult(OrderPaymentService.ChargeQueryStatus.SUCCESS, channel, tradeNo, amountCents);
         }
-        if ("TRADE_CLOSED".equals(tradeStatus) || "WAIT_BUYER_PAY".equals(tradeStatus)) {
+        // WAIT_BUYER_PAY 是未终态（仍可能付款成功），判 FAILED 会诱导换路重复扣款；
+        // 只有 TRADE_CLOSED 是确定未扣。WAIT 落下方 UNKNOWN 等下一轮查单。
+        if ("TRADE_CLOSED".equals(tradeStatus)) {
             return new OrderPaymentService.ChargeQueryResult(OrderPaymentService.ChargeQueryStatus.FAILED, channel, null, null);
         }
         return OrderPaymentService.ChargeQueryResult.unknown(channel);

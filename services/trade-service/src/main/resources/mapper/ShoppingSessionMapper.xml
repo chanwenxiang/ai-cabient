@@ -12,7 +12,8 @@
     WHERE s.state IN
     <foreach collection="states" item="__item" open="(" separator="," close=")">#{__item}</foreach>
     AND s.updated_at &gt;= #{since}
-    ORDER BY s.updated_at ASC, s.session_id ASC
+    <!-- 最新优先：ASC 截断会把近期日期整段挤出样本，图表近期假空/假 0 率 -->
+    ORDER BY s.updated_at DESC, s.session_id DESC
     LIMIT #{limit}
   </select>
 
@@ -25,7 +26,7 @@
     AND s.updated_at &gt;= #{since}
     AND s.device_id IN
     <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
-    ORDER BY s.updated_at ASC, s.session_id ASC
+    ORDER BY s.updated_at DESC, s.session_id DESC
     LIMIT #{limit}
   </select>
 

@@ -72,6 +72,9 @@ import { splitFailureReasonLabel, splitSettleMeta } from '@/utils/list-meta-disp
 /** M-P2-6：分页尺寸；与订单列表同量级，禁止一次拉 100。 */
 const PAGE_SIZE = 20;
 const FOCUS_SCAN_MAX_PAGES = 10;
+/** 深链扫描用大页（接口无 orderId 过滤参数）：10 页×100 覆盖最近千条，仍未命中只报「未定位到」不宣称不存在 */
+const FOCUS_SCAN_PAGE_SIZE = 100;
+const focusScanTruncated = ref(false);
 
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const loading = ref(true);
@@ -92,10 +95,13 @@ const focusOrderId = ref('');
 let loadSeq = 0;
 
 const emptyTitle = computed(() => {
+  if (focusOrderId.value && focusScanTruncated.value) return '未定位到该订单的分账';
   if (focusOrderId.value) return '未找到该订单的分账';
   return tab.value === 'FAILED' ? '暂无分账异常' : '暂无分账记录';
 });
 const emptyHint = computed(() => {
+  if (focusOrderId.value && focusScanTruncated.value)
+    return '已扫描最近的分账记录仍未定位到（更早记录未扫完），可清除定位后翻页查看，或核对订单号';
   if (focusOrderId.value) return '可清除定位后查看全部，或核对订单是否已分账';
   return '订单分账后会出现在这里；失败单请核对微信收款账户';
 });
@@ -146,6 +152,7 @@ function switchTab(next: string) {
 
 function clearFocusOrder() {
   focusOrderId.value = '';
+  focusScanTruncated.value = false;
   void load(true);
 }
 
@@ -180,7 +187,9 @@ function applyFocusOrder(rows: RevenueSplit[]): RevenueSplit[] {
   const matched = rows.filter((x) => String(x.orderId || '') === oid);
   if (matched.length) {
     const rest = rows.filter((x) => String(x.orderId || '') !== oid);
-    return [...matched, ...rest];
+    // 深链扫描最多收集 10 页×100 条：定位命中只置顶展示一页量级，
+    // 全量渲染上千张卡会卡死小程序；其余记录清除定位后分页查看。
+    return [...matched, ...rest].slice(0, Math.max(PAGE_SIZE, matched.length));
   }
   return [];
 }
@@ -201,26 +210,29 @@ function mergeFailedPages(
   return out;
 }
 
-async function fetchPage(page: number): Promise<{
+async function fetchPage(
+  page: number,
+  size = PAGE_SIZE
+): Promise<{
   rows: RevenueSplit[];
   total: number;
   pageFull: boolean;
 }> {
   if (tab.value === 'ALL') {
-    const res = await merchantApi.revenueSplits(page, PAGE_SIZE);
+    const res = await merchantApi.revenueSplits(page, size);
     const rows = res?.items || [];
     const total = Number(res?.total ?? rows.length);
-    return { rows, total, pageFull: rows.length >= PAGE_SIZE };
+    return { rows, total, pageFull: rows.length >= size };
   }
   const [a, b] = await Promise.all([
-    merchantApi.revenueSplits(page, PAGE_SIZE, 'WECHAT_FAILED'),
-    merchantApi.revenueSplits(page, PAGE_SIZE, 'FAILED')
+    merchantApi.revenueSplits(page, size, 'WECHAT_FAILED'),
+    merchantApi.revenueSplits(page, size, 'FAILED')
   ]);
   const aItems = a?.items || [];
   const bItems = b?.items || [];
   const rows = mergeFailedPages(aItems, bItems);
   const total = Number(a?.total || 0) + Number(b?.total || 0);
-  const pageFull = aItems.length >= PAGE_SIZE || bItems.length >= PAGE_SIZE;
+  const pageFull = aItems.length >= size || bItems.length >= size;
   return { rows, total, pageFull };
 }
 
@@ -230,17 +242,20 @@ async function loadFocused(seq: number): Promise<void> {
   let collected: RevenueSplit[] = [];
   let mode: 'FAILED' | 'ALL' = tab.value;
 
+  let truncated = false;
   const scan = async (which: 'FAILED' | 'ALL') => {
     tab.value = which;
     collected = [];
+    truncated = false;
     for (let p = 0; p < FOCUS_SCAN_MAX_PAGES; p++) {
-      const { rows, pageFull } = await fetchPage(p);
+      const { rows, pageFull } = await fetchPage(p, FOCUS_SCAN_PAGE_SIZE);
       if (seq !== loadSeq) return false;
       const seen = new Set(collected.map((x) => x.splitId!).filter(Boolean));
       const extra = rows.filter((x) => x.splitId && !seen.has(x.splitId));
       collected = collected.concat(extra);
       if (collected.some((x) => String(x.orderId || '') === oid)) return true;
       if (!pageFull) break;
+      if (p === FOCUS_SCAN_MAX_PAGES - 1) truncated = true;
     }
     return collected.some((x) => String(x.orderId || '') === oid);
   };
@@ -250,6 +265,7 @@ async function loadFocused(seq: number): Promise<void> {
     hit = await scan('ALL');
   }
   if (seq !== loadSeq) return;
+  focusScanTruncated.value = !hit && truncated;
   list.value = applyFocusOrder(collected);
   pageIndex.value = 0;
   hasMore.value = false;

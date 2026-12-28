@@ -185,11 +185,14 @@ export function useReplenishmentFulfillment(opts: {
     return typeof taskId === 'number' && Number.isFinite(taskId) ? taskId : null;
   }
 
-  async function submitCheckIn(body: Record<string, number>, locationOk: boolean) {
-    const taskId = requireSelectedTaskId();
-    if (taskId == null) return;
-    opts.selected.value = (await merchantApi.checkInReplenishmentTask(taskId, body)) as Task;
-    opts.syncTaskInList(opts.selected.value);
+  async function submitCheckIn(taskId: number, body: Record<string, number>, locationOk: boolean) {
+    // 定位/确认期间任务可能已被切换：签到只许落到发起时的任务
+    if (requireSelectedTaskId() !== taskId) return;
+    const checkedIn = (await merchantApi.checkInReplenishmentTask(taskId, body)) as Task;
+    opts.syncTaskInList(checkedIn);
+    // 请求在途切单：签到结果只回写列表，不得把当前 sheet 顶回旧任务
+    if (requireSelectedTaskId() !== taskId) return;
+    opts.selected.value = checkedIn;
     const skipTitle = !opts.requireReplenishmentCheckInLocation.value
       ? '已签到（未校验定位）'
       : '签到成功';
@@ -215,6 +218,8 @@ export function useReplenishmentFulfillment(opts: {
       showError(DEVICE_COORDS_MISSING_HINT, 3600);
       return;
     }
+    const taskId = requireSelectedTaskId();
+    if (taskId == null) return;
     opts.submitting.value = true;
     const location = await obtainCheckInLocation();
     if (!location) {
@@ -222,7 +227,7 @@ export function useReplenishmentFulfillment(opts: {
       return;
     }
     try {
-      await submitCheckIn(location.body, location.locationOk);
+      await submitCheckIn(taskId, location.body, location.locationOk);
     } catch (error) {
       const msg = error instanceof Error ? error.message : '签到失败';
       if (location.locationOk && isDistanceCheckError(msg)) {
@@ -237,23 +242,30 @@ export function useReplenishmentFulfillment(opts: {
 
   async function applyOpenDoorSession(taskId: number, session: { sessionId?: string }) {
     if (!opts.selected.value) return;
+    const stillSelected = requireSelectedTaskId() === taskId;
     // M26：sessionId 缺失说明开门会话未真正建立，绝不能标 doorOpened
     //（否则现场人员可跳过开门直接核料/完成补货），提示重试并保持待开门状态。
     if (!session.sessionId) {
-      opts.openSessionId.value = '';
-      opts.doorOpened.value = false;
+      // 已切单时不得清掉新任务的门态
+      if (stillSelected) {
+        opts.openSessionId.value = '';
+        opts.doorOpened.value = false;
+      }
       showError('开门会话未建立，请重试');
       return;
     }
+    // 会话缓存按任务落盘（切回该任务可恢复）；当前 sheet 的门态/选中只许写回发起任务
+    opts.persistDoorState(taskId, session.sessionId);
+    showSuccess('开门指令已下发');
+    if (!stillSelected) return;
     opts.doorOpened.value = true;
     opts.openSessionId.value = session.sessionId;
-    opts.persistDoorState(taskId, session.sessionId);
     opts.selected.value = {
       ...opts.selected.value,
       status: opts.selected.value.status === 'PENDING' ? 'IN_PROGRESS' : opts.selected.value.status
     };
-    showSuccess('开门指令已下发');
     await opts.reloadList();
+    if (requireSelectedTaskId() !== taskId) return;
     const fresh = opts.allTasks.value.find((t) => t.taskId === taskId);
     if (fresh) opts.selected.value = { ...fresh };
   }
@@ -311,7 +323,19 @@ export function useReplenishmentFulfillment(opts: {
         opts.inventoryCaps.value
       );
       if (headroom) {
-        if (cur >= headroom.room) {
+        // 同 SKU 多批次行共享同一 room：逐行各按 room 封顶会让总量超可补量、提交才被后端拒。
+        // 本行上限 = room − 其他未上架同 SKU 行已填量（已上架行已计入在架，不重复扣）。
+        const otherLinesQty = opts.lines.value
+          .filter(
+            (l) =>
+              l !== line &&
+              !l.applied &&
+              !opts.isPullOffType(l.lineType) &&
+              String(l.skuId).toUpperCase() === String(line.skuId).toUpperCase()
+          )
+          .reduce((sum, l) => sum + (Number(l.quantity) || 0), 0);
+        const lineCap = Math.max(0, headroom.room - otherLinesQty);
+        if (cur >= lineCap) {
           showError(
             headroom.room <= 0
               ? `台账已满，无法再加（${describeDoorHeadroom(headroom)}）`
@@ -319,7 +343,7 @@ export function useReplenishmentFulfillment(opts: {
           );
           return;
         }
-        line.quantity = Math.min(headroom.room, cur + delta);
+        line.quantity = Math.min(lineCap, cur + delta);
         return;
       }
       line.quantity = Math.max(0, cur + delta);
@@ -402,16 +426,19 @@ export function useReplenishmentFulfillment(opts: {
     if (!positive) return;
     opts.submitting.value = true;
     try {
-      opts.lines.value = (await merchantApi.confirmReplenishmentLines(
+      const confirmedLines = (await merchantApi.confirmReplenishmentLines(
         taskId,
         positive.map(buildConfirmLinePayload)
       )) as Line[];
-      opts.linesConfirmed.value = true;
       opts.lineSummaryMap.value = {
         ...opts.lineSummaryMap.value,
-        [taskId]: opts.formatLineSummary(opts.lines.value)
+        [taskId]: opts.formatLineSummary(confirmedLines)
       };
       showSuccess('清单已确认');
+      // 请求在途切单：确认结果只进摘要缓存，不得覆盖新任务的明细/确认态
+      if (requireSelectedTaskId() !== taskId) return;
+      opts.lines.value = confirmedLines;
+      opts.linesConfirmed.value = true;
     } catch (error) {
       const msg = error instanceof Error ? error.message : '确认失败';
       await handleConfirmLinesFailure(msg);
@@ -489,11 +516,16 @@ export function useReplenishmentFulfillment(opts: {
     } catch {
       /* 定位不可用即不带 */
     }
-    opts.selected.value = (await merchantApi.completeReplenishmentTask(taskId, location)) as Task;
-    opts.lines.value = opts.lines.value.map((line) => ({ ...line, applied: true }));
+    const completed = (await merchantApi.completeReplenishmentTask(taskId, location)) as Task;
     opts.clearDoorState(taskId);
     showSuccess(opts.detailIsPullOff.value ? '下架完成' : '补货完成');
+    // 定位/请求在途切单：完成的是旧任务，不得把新任务明细标 applied 或顶掉选中
+    if (requireSelectedTaskId() === taskId) {
+      opts.selected.value = completed;
+      opts.lines.value = opts.lines.value.map((line) => ({ ...line, applied: true }));
+    }
     await opts.reloadList();
+    if (requireSelectedTaskId() !== taskId) return;
     const fresh = opts.allTasks.value.find((t) => t.taskId === taskId);
     if (fresh) opts.selected.value = { ...fresh };
   }
@@ -510,6 +542,11 @@ export function useReplenishmentFulfillment(opts: {
       return;
     }
     if (!(await confirmCompleteMerged())) return;
+    // 确认/拍照期间切单：确认面说的是旧任务，不得拿旧 taskId 继续完成流程
+    if (requireSelectedTaskId() !== taskId) {
+      showError('已切换任务，请重新确认后再完成');
+      return;
+    }
     opts.submitting.value = true;
     try {
       await finalizeCompletedTask(taskId);
@@ -532,20 +569,29 @@ export function useReplenishmentFulfillment(opts: {
       return;
     }
     const ok = await opts.askConfirm({
-      title: '取消补货任务',
-      content:
+      title: pullOffCopy('取消补货任务', '取消下架任务'),
+      content: pullOffCopy(
         '仅「还没有上架记录」的任务能取消：本次领出但没上柜的货会退回仓库，任务随即从备货清单消失。已上架的请继续点完成。',
+        '仅「还没有下架记录」的任务能取消：取消后商品继续留在柜内，临期/过期商品仍需后续处理。已下架的请继续点完成。'
+      ),
       confirmText: '确认取消',
       cancelText: '返回',
       tone: 'danger'
     });
     if (!ok) return;
+    // 确认期间切单：不得取消用户已离开的旧任务
+    if (requireSelectedTaskId() !== taskId) {
+      showError('已切换任务，请重新确认后再取消');
+      return;
+    }
     opts.submitting.value = true;
     try {
-      opts.selected.value = (await merchantApi.cancelReplenishmentTask(taskId)) as Task;
+      const cancelled = (await merchantApi.cancelReplenishmentTask(taskId)) as Task;
       opts.clearDoorState(taskId);
       showSuccess('任务已取消');
+      if (requireSelectedTaskId() === taskId) opts.selected.value = cancelled;
       await opts.reloadList();
+      if (requireSelectedTaskId() !== taskId) return;
       const fresh = opts.allTasks.value.find((t) => t.taskId === taskId);
       if (fresh) opts.selected.value = { ...fresh };
     } catch (error) {

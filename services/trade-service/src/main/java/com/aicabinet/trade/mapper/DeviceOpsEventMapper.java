@@ -50,7 +50,9 @@ public interface DeviceOpsEventMapper extends BaseTradeMapper<DeviceOpsEvent> {
             q.le(DeviceOpsEvent::getCreatedAt, criteria.to());
         }
         if (criteria.keyword() != null && !criteria.keyword().isBlank()) {
-            String kw = criteria.keyword().trim();
+            // LIKE 通配符转义：用户输入 % / _ 应按字面匹配，否则搜「%」等于全表
+            String kw = criteria.keyword().trim()
+                    .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
             q.and(w -> w.like(DeviceOpsEvent::getTitle, kw)
                     .or().like(DeviceOpsEvent::getDetail, kw)
                     .or().like(DeviceOpsEvent::getDeviceId, kw)

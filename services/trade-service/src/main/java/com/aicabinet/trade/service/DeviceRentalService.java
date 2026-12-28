@@ -185,20 +185,32 @@ public class DeviceRentalService {
         deposit.setAmountCents(amountCents);
         deposit.setBalanceCents(amountCents);
         deposit.setChargeMode("ONLINE");
+        // 负数参数一律 400，不再静默钳 0/忽略（填错与没填不可区分，押金已真扣后才发现）
+        if (monthlyRefundCents != null && monthlyRefundCents < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "monthlyRefundCents 不能为负");
+        }
+        if (refundStartMonth != null && refundStartMonth < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "refundStartMonth 必须 ≥ 1");
+        }
+        if (expireRewardCents != null && expireRewardCents < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "expireRewardCents 不能为负");
+        }
+        if (installFeeDeductCents != null && installFeeDeductCents < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "installFeeDeductCents 不能为负");
+        }
         if (monthlyRefundCents != null && monthlyRefundCents > 0) {
             deposit.setMonthlyRefundCents(monthlyRefundCents);
-            deposit.setRefundStartMonth(refundStartMonth == null || refundStartMonth < 1
-                    ? 3 : refundStartMonth);
+            deposit.setRefundStartMonth(refundStartMonth == null ? 3 : refundStartMonth);
         }
-        deposit.setExpireRewardCents(expireRewardCents == null ? 0L : Math.max(0L, expireRewardCents));
+        deposit.setExpireRewardCents(expireRewardCents == null ? 0L : expireRewardCents);
         // CB-044 拍板：撤机清算三件套登记可配（空值=老系统口径默认）
         deposit.setInstallFeeDeductCents(installFeeDeductCents == null
-                ? DEFAULT_INSTALL_FEE_DEDUCT_CENTS : Math.max(0L, installFeeDeductCents));
+                ? DEFAULT_INSTALL_FEE_DEDUCT_CENTS : installFeeDeductCents);
         // DC-29（2026-10-16 拍板「靠运营台手动开」）：倒扣商户余额属资损面 ⇒ 空值不再等于老系统的「开」，
         // 必须显式传 true 才启用（与 V376 的列默认 FALSE 同向；运营台登记表单暂未暴露该参数）。
         deposit.setInstallFeeClawbackEnabled(Boolean.TRUE.equals(installFeeClawbackEnabled));
-        if (contractYears != null && contractYears < 1) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "合同年数必须 ≥ 1");
+        if (contractYears != null && (contractYears < 1 || contractYears > 100)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "合同年数必须在 1..100 之间");
         }
         deposit.setContractYears(contractYears == null ? DEFAULT_CONTRACT_YEARS : contractYears);
         deposit.setRemark(trim(remark));
@@ -263,6 +275,11 @@ public class DeviceRentalService {
         merchantScopeService.requireDeviceAccess(operatorId, deposit.getDeviceId());
         if (DeviceRentalDeposit.STATUS_SETTLED.equals(deposit.getStatus())) {
             return deposit;
+        }
+        // VOIDED/未知状态不得结算：作废押金余额为 0，原实现仍会走期满奖励入账/安装费倒扣并改写成 SETTLED
+        if (!DeviceRentalDeposit.STATUS_HELD.equals(deposit.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "押金当前状态不可结算（" + deposit.getStatus() + "）");
         }
         long installFee = deposit.getInstallFeeDeductCents() == null
                 ? DEFAULT_INSTALL_FEE_DEDUCT_CENTS : deposit.getInstallFeeDeductCents();
@@ -415,7 +432,7 @@ public class DeviceRentalService {
     @Transactional
     public int runMonthlyRefunds() {
         // CONCURRENCY: creditIfAbsent 幂等键（refId 去重）+ adjustBalance 条件 UPDATE（余额回补 CAS）
-        java.time.LocalDate today = java.time.LocalDate.now(clock);
+        java.time.LocalDate today = java.time.LocalDate.now(clock.withZone(com.aicabinet.trade.support.ScheduleZones.ZONE));
         int monthIndex = today.getYear() * 12 + today.getMonthValue();
         List<DeviceRentalDeposit> held = depositMapper.selectList(
                 com.baomidou.mybatisplus.core.toolkit.Wrappers.<DeviceRentalDeposit>lambdaQuery()
@@ -530,6 +547,19 @@ public class DeviceRentalService {
     public PageResult<DeviceRentalBill> listBills(Long operatorId, String billMonth, String status,
                                                   String deviceId, int page, int size) {
         permissionService.requirePermission(operatorId, "ops:fund:list");
+        if (status != null && !status.isBlank()
+                && !Set.of(CabinetConstants.FEE_BILL_STATUS_UNPAID,
+                        CabinetConstants.FEE_BILL_STATUS_PAID,
+                        CabinetConstants.FEE_BILL_STATUS_VOID).contains(status.trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status 不在租赁账单状态词表内");
+        }
+        if (billMonth != null && !billMonth.isBlank()) {
+            try {
+                YearMonth.parse(billMonth.trim());
+            } catch (RuntimeException e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "billMonth 须为 YYYY-MM");
+            }
+        }
         int p = monthResolver.clampPage(page);
         int s = monthResolver.clampPageSize(size);
         // R23X C43 同族：月租账单此前只按 deviceId 过滤、operatorId 只用于鉴权 ⇒ 域受限账号翻全平台
@@ -571,7 +601,17 @@ public class DeviceRentalService {
         bill.setStatus(CabinetConstants.FEE_BILL_STATUS_PAID);
         bill.setPaidAt(Instant.now(clock));
         bill.setUpdatedAt(Instant.now(clock));
-        billMapper.updateById(bill);
+        // CAS：并发「标记已付 vs 作废」只许一方落账，updateById 会让后到者覆盖终态并双写审计
+        if (billMapper.update(bill, com.baomidou.mybatisplus.core.toolkit.Wrappers
+                .<DeviceRentalBill>lambdaUpdate()
+                .eq(DeviceRentalBill::getBillId, billId)
+                .eq(DeviceRentalBill::getStatus, CabinetConstants.FEE_BILL_STATUS_UNPAID)) == 0) {
+            DeviceRentalBill current = requireBill(billId);
+            if (CabinetConstants.FEE_BILL_STATUS_PAID.equals(current.getStatus())) {
+                return current;
+            }
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "账单状态已变更，请刷新后重试");
+        }
         auditService.appendLog(operatorId, "DEVICE_RENTAL_BILL_PAID", "BILL", String.valueOf(billId),
                 "month=" + bill.getBillMonth() + " amount=" + bill.getAmountCents());
         return bill;
@@ -591,7 +631,16 @@ public class DeviceRentalService {
         }
         bill.setStatus(CabinetConstants.FEE_BILL_STATUS_VOID);
         bill.setUpdatedAt(Instant.now(clock));
-        billMapper.updateById(bill);
+        if (billMapper.update(bill, com.baomidou.mybatisplus.core.toolkit.Wrappers
+                .<DeviceRentalBill>lambdaUpdate()
+                .eq(DeviceRentalBill::getBillId, billId)
+                .eq(DeviceRentalBill::getStatus, CabinetConstants.FEE_BILL_STATUS_UNPAID)) == 0) {
+            DeviceRentalBill current = requireBill(billId);
+            if (CabinetConstants.FEE_BILL_STATUS_VOID.equals(current.getStatus())) {
+                return current;
+            }
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "账单状态已变更，请刷新后重试");
+        }
         auditService.appendLog(operatorId, "DEVICE_RENTAL_BILL_VOID", "BILL", String.valueOf(billId),
                 "month=" + bill.getBillMonth());
         return bill;
@@ -774,9 +823,15 @@ public class DeviceRentalService {
         if (bill.getLockAt() != null) {
             return;
         }
-        bill.setLockAt(Instant.now(clock));
-        bill.setUpdatedAt(Instant.now(clock));
-        billMapper.updateById(bill);
+        // 只写 lock_at/updated_at 且限定仍 UNPAID：整行 updateById 会把并发已付账单写回 UNPAID
+        Instant now = Instant.now(clock);
+        billMapper.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers
+                .<DeviceRentalBill>lambdaUpdate()
+                .set(DeviceRentalBill::getLockAt, now)
+                .set(DeviceRentalBill::getUpdatedAt, now)
+                .eq(DeviceRentalBill::getBillId, bill.getBillId())
+                .eq(DeviceRentalBill::getStatus, CabinetConstants.FEE_BILL_STATUS_UNPAID)
+                .isNull(DeviceRentalBill::getLockAt));
     }
 
     // ── 公共 ──────────────────────────────────────────────────────────────

@@ -34,6 +34,10 @@ class CsvCellsTest {
         assertEquals("-500.00", CsvCells.escape("-500.00"));
         assertEquals("-3", CsvCells.escape("-3"));
         assertEquals("'-1+2", CsvCells.escape("-1+2"));
+        // 带正号金额同理是数值；+86 手机号形态与 +公式仍中和
+        assertEquals("+500.00", CsvCells.escape("+500.00"));
+        assertEquals("'+1+2", CsvCells.escape("+1+2"));
+        assertEquals("'+8613800000000", CsvCells.escape("+8613800000000"));
     }
 
     @Test

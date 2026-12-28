@@ -54,8 +54,10 @@ const selectedAccountId = computed(() => props.modelValue.payeeAccountId);
 const selectedPayee = computed(() =>
   payees.value.find((item) => item.payeeId === selectedPayeeId.value)
 );
+// 付款只认默认账户（后端 resolveForOffline 拦截非默认）：选择器不得放行非默认旧卡，
+// 否则选完提交才在付款时被拒。无默认账户时账户为空，须先去收款方页设默认。
 const activeAccounts = computed(() =>
-  (selectedPayee.value?.accounts || []).filter((item) => item.status === 'ACTIVE')
+  (selectedPayee.value?.accounts || []).filter((item) => item.status === 'ACTIVE' && item.isDefault)
 );
 
 function accountLabel(account: SettlementPayeeAccount) {
@@ -65,44 +67,56 @@ function accountLabel(account: SettlementPayeeAccount) {
 }
 
 function matchesSubject(payee: SettlementPayee) {
-  if (props.supplierId != null) {
-    return payee.category === 'SUPPLIER' && payee.supplierId === props.supplierId;
+  if (props.supplierId != null && props.supplierId.trim() !== '') {
+    return payee.category === 'SUPPLIER' && payee.supplierId === props.supplierId.trim();
   }
   if (props.siteContractId != null) {
     return payee.category === 'SITE' && payee.siteContractId === props.siteContractId;
   }
-  if (props.deviceId != null) {
+  if (props.deviceId != null && props.deviceId.trim() !== '') {
     return payee.category === 'OPERATOR' || payee.category === 'SITE';
   }
   return props.categories.includes(payee.category);
 }
 
+let loadSeq = 0;
 async function load() {
+  const seq = ++loadSeq;
   loading.value = true;
   try {
     const query = new URLSearchParams({ status: 'ACTIVE' });
     if (props.supplierId) query.set('supplierId', props.supplierId);
     if (props.siteContractId != null) query.set('siteContractId', String(props.siteContractId));
     if (props.deviceId) query.set('deviceId', props.deviceId);
-    payees.value = (
-      await api.request<SettlementPayee[]>(SettlementPayeeEndpoints.list(query), 'GET')
-    ).filter((item) => props.categories.includes(item.category) && matchesSubject(item));
+    const data = await api.request<SettlementPayee[]>(SettlementPayeeEndpoints.list(query), 'GET');
+    if (seq !== loadSeq) return;
+    payees.value = data.filter(
+      (item) => props.categories.includes(item.category) && matchesSubject(item)
+    );
     const current = props.modelValue;
-    if (current.payeeId && !payees.value.some((item) => item.payeeId === current.payeeId)) {
+    const selected = payees.value.find((item) => item.payeeId === current.payeeId);
+    const accountOk = selected?.accounts.some(
+      (item) =>
+        item.accountId === current.payeeAccountId && item.status === 'ACTIVE' && item.isDefault
+    );
+    if (current.payeeId && (!selected || (current.payeeAccountId && !accountOk))) {
       emit('update:modelValue', { payeeId: null, payeeAccountId: null });
     }
   } catch {
+    if (seq !== loadSeq) return;
     payees.value = [];
+    // 加载失败不得保留旧选择提交（主体可能已切换），fail-closed 清空。
+    if (props.modelValue.payeeId || props.modelValue.payeeAccountId) {
+      emit('update:modelValue', { payeeId: null, payeeAccountId: null });
+    }
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
 function onPayeeChange(value: number | null) {
   const payee = payees.value.find((item) => item.payeeId === value);
-  const defaultAccount =
-    payee?.accounts.find((item) => item.status === 'ACTIVE' && item.isDefault) ||
-    payee?.accounts.find((item) => item.status === 'ACTIVE');
+  const defaultAccount = payee?.accounts.find((item) => item.status === 'ACTIVE' && item.isDefault);
   emit('update:modelValue', {
     payeeId: value,
     payeeAccountId: defaultAccount?.accountId || null
@@ -149,7 +163,9 @@ watch(
         :model-value="selectedAccountId"
         :disabled="disabled || !selectedPayee"
         filterable
-        placeholder="请选择收款账户"
+        :placeholder="
+          selectedPayee && !activeAccounts.length ? '无默认账户，请先设默认' : '请选择收款账户'
+        "
         style="width: 100%"
         @update:model-value="onAccountChange"
       >

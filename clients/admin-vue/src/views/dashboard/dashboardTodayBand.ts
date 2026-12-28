@@ -3,13 +3,15 @@
  *
  * 不变量：顶部总数 = 顶部全部分类 chip 之和。旧实现只取优先级前四类
  * （`.slice(0, 4)`），总数 30 时 chip 只列 23（分账 9 + 争议 1 + 异常 10
- * + 离线 3），其余 7 条所属分类在顶部无处可查，看起来像总数算错。
+ * + 投放柜离线 3），其余 7 条所属分类在顶部无处可查，看起来像总数算错。
  * 因此这里按分类动态全量渲染（仅滤掉 0 待办），不写死条数上限；
  * 新增分类只要进 quickLinks 就会自动出现在顶部带，未登记优先级的排最后。
  */
 export interface TodayBandLink {
   label: string;
   count: number;
+  /** 数据源失败/域受限未统计：count 为占位 0，分区显「未统计」，顶部带不计入合计 */
+  unknown?: boolean;
   path: string;
   query?: Record<string, string | undefined>;
 }
@@ -23,11 +25,14 @@ export const TODAY_BAND_PRIORITY_ORDER = [
   '超时待支付',
   '异常中心',
   '异常会话',
-  '离线设备',
+  // 与 DashboardView chip 标签同源：离线只算投放柜，勿写「离线设备」
+  // （标签对不上会落到未登记优先级排最后）
+  '投放柜离线',
   '停售货柜',
   '未上柜超时',
   '缺货柜/SKU',
   '临期批次',
+  '待下架任务',
   '补货任务'
 ];
 

@@ -292,6 +292,16 @@ public class OpsExceptionService {
         String statusFilter = status == null || status.isBlank() ? null : status.trim().toUpperCase();
         String severityFilter = severity == null || severity.isBlank() ? null : severity.trim().toUpperCase();
         String typeFilter = type == null || type.isBlank() ? null : type.trim().toUpperCase();
+        // 状态/级别未知值直接 400，不静默返回空列表误导运营以为「没有异常」；
+        // 类型保留自由筛选（前端 allow-create 查新类型未登记字典的卡）。
+        if (statusFilter != null && !Set.of("OPEN", PROCESSING, STATUS_RESOLVED, "CLOSED")
+                .contains(statusFilter)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "异常状态无效");
+        }
+        if (severityFilter != null && !Set.of("CRITICAL", "HIGH", "MEDIUM", "LOW")
+                .contains(severityFilter)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "异常级别无效");
+        }
         Set<String> scopedDevices = merchantScopeService.allowedDeviceIds(operatorId);
         if (scopedDevices != null && scopedDevices.isEmpty()) {
             return new PageResult<>(List.of(), pageable.getPageNumber(), pageable.getPageSize(), 0);
@@ -336,7 +346,13 @@ public class OpsExceptionService {
         return runWithExceptionLock(exceptionId, () -> {
             OpsException item = requireForUpdate(exceptionId);
             requireScopedDeviceAccess(operatorId, item.getDeviceId());
-            if (STATUS_RESOLVED.equals(item.getStatus())) return toDto(item);
+            // 已解决/已关闭/未知状态不可领取：此前 RESOLVED 直接回成功 DTO，单条 toast 与
+            // 批量结果都报「已领取」假状态；CLOSED 则落到 CAS 失败误报「已被他人认领」。
+            if (!"OPEN".equals(item.getStatus()) && !PROCESSING.equals(item.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该异常已" + (STATUS_RESOLVED.equals(item.getStatus()) ? "解决" : "关闭或状态未知")
+                                + "，无需领取（当前 " + item.getStatus() + "）");
+            }
             // V620 CAS 认领：他人已认领不得覆盖（转派走 transfer），并发下只有一个成功。
             if (repository.claimCas(exceptionId, operatorId) == 0) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -394,10 +410,16 @@ public class OpsExceptionService {
         } catch (ResponseStatusException e) {
             return new BatchItemResult(exceptionId, false,
                     e.getReason() == null ? "处理失败" : e.getReason());
+        } catch (RuntimeException e) {
+            // 逐条独立事务：单条运行时失败不得中断整批——此前异常上抛，前几条已提交
+            // 却整批报失败，运营重试会重复处理且看不到逐条结果。
+            log.warn("批量{}异常失败 exceptionId={} reason={}", archive ? "归档" : "领取",
+                    exceptionId, e.toString());
+            return new BatchItemResult(exceptionId, false, "处理失败，请单条重试");
         }
     }
 
-    /** 批量领取（B4）：逐条独立事务（self.claim），幂等——已领取/已解决重复领取不报错。 */
+    /** 批量领取（B4）：逐条独立事务（self.claim）；本人已领取幂等成功，已解决/已关闭逐条拒绝。 */
     public List<BatchItemResult> batchClaim(Long operatorId, List<String> exceptionIds) {
         requireExceptionHandle(operatorId);
         return normalizeBatchIds(exceptionIds).stream()
@@ -417,6 +439,13 @@ public class OpsExceptionService {
         return runWithExceptionLock(exceptionId, () -> {
             OpsException item = requireForUpdate(exceptionId);
             requireScopedDeviceAccess(operatorId, item.getDeviceId());
+            // 此前无状态守卫：重复解决会覆盖原处理结果/处理人/解决时间，CLOSED/未知状态
+            // 也被直接洗成 RESOLVED。已解决幂等回现有结果（不覆盖、不重复审计），其余拒绝。
+            if (STATUS_RESOLVED.equals(item.getStatus())) return toDto(item);
+            if (!"OPEN".equals(item.getStatus()) && !PROCESSING.equals(item.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该异常已关闭或状态未知，不可解决（当前 " + item.getStatus() + "）");
+            }
             item.setAssigneeUserId(operatorId); item.setStatus(STATUS_RESOLVED); item.setResolution(trim(resolution));
             item.setResolvedAt(Instant.now()); repository.save(item);
             support.auditService().appendLog(operatorId, "OPS_EXCEPTION_RESOLVE", OPS_EXCEPTION, exceptionId, trim(resolution));
@@ -478,6 +507,10 @@ public class OpsExceptionService {
             requireScopedDeviceAccess(operatorId, item.getDeviceId());
             if (STATUS_RESOLVED.equals(item.getStatus())) {
                 return toDto(item);
+            }
+            if (!"OPEN".equals(item.getStatus()) && !PROCESSING.equals(item.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该异常已关闭或状态未知，不可建维修工单结案（当前 " + item.getStatus() + "）");
             }
             if (!"DEVICE_FAULT".equalsIgnoreCase(item.getExceptionType())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "仅设备故障异常可一键建维修工单");
@@ -664,6 +697,10 @@ public class OpsExceptionService {
             OpsException item = requireForUpdate(exceptionId);
             requireScopedDeviceAccess(operatorId, item.getDeviceId());
             if (STATUS_RESOLVED.equals(item.getStatus())) return toDto(item);
+            if (!"OPEN".equals(item.getStatus()) && !PROCESSING.equals(item.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该异常已关闭或状态未知，不可结案（当前 " + item.getStatus() + "）");
+            }
             item.setAssigneeUserId(operatorId);
             item.setStatus(STATUS_RESOLVED);
             item.setResolution(trim(result));
@@ -721,6 +758,11 @@ public class OpsExceptionService {
         if (replay || STATUS_RESOLVED.equals(item.getStatus())) {
             return new ManualResolvePlan(operatorId, exceptionId, item.getSessionId(), item.getDeviceId(),
                     resolutionType, lines, marker, reason, true);
+        }
+        // 动钱入口状态守卫：CLOSED/未知状态不得进入人工落账（此前只认类型与会话）。
+        if (!"OPEN".equals(item.getStatus()) && !PROCESSING.equals(item.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该异常已关闭或状态未知，不可人工处置（当前 " + item.getStatus() + "）");
         }
         if (item.getSessionId() == null || item.getSessionId().isBlank()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该异常未关联购物会话");
@@ -792,8 +834,12 @@ public class OpsExceptionService {
     }
     private OpsException requireOpenForUpdate(String id) {
         OpsException item = requireForUpdate(id);
-        if (STATUS_RESOLVED.equals(item.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "异常已解决，不能继续操作");
+        // 只认 OPEN/PROCESSING：此前只拒 RESOLVED，CLOSED/未知状态仍可转派/备注/重试/取消会话。
+        if (!"OPEN".equals(item.getStatus()) && !PROCESSING.equals(item.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    STATUS_RESOLVED.equals(item.getStatus())
+                            ? "异常已解决，不能继续操作"
+                            : "异常已关闭或状态未知，不能继续操作（当前 " + item.getStatus() + "）");
         }
         return item;
     }

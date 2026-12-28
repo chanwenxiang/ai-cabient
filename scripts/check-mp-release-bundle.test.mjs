@@ -143,7 +143,8 @@ assert(evaluateBundle(bundle()).length === 0, '合格 release 包被误判');
     hasMarker: true,
     marker: { kind: 'release', distDir: 'dist/build/mp-alipay' },
     files: [{ rel: 'common/vendor.js', src: 'var base="https://cabinet.example.com";' }],
-    config: { appid: '2021007118617439' },
+    config: { appid: '2021007118617439', setting: { urlCheck: true } },
+    appJson: { usePrivacyCheck: true },
     platform: 'alipay'
   });
   assert(f.length === 0, `合格支付宝 release 包被误判：${f.join(' | ')}`);
@@ -211,5 +212,41 @@ assert(
   evaluateBundle(bundle({ files: [{ rel: 'a.js', src: 'text="体验版功能说明";' }] })).length === 0,
   '普通体验文案被误判'
 );
+
+// 17) 支付宝 urlCheck=false / 缺 setting ⇒ 红（与微信同口径；此前支付宝分支不查，
+//     release 包带关校验配置也全绿）。app_id 写法须被认作 appid，不误报 appid 无效。
+{
+  const f = evaluateBundle({
+    hasMarker: true,
+    marker: { kind: 'release', distDir: 'dist/build/mp-alipay' },
+    files: [],
+    config: { app_id: '2021007118617439', setting: { urlCheck: false } },
+    platform: 'alipay'
+  });
+  assert(
+    f.some((x) => x.includes('urlCheck')),
+    `支付宝 urlCheck=false 未判红：${f.join(' | ')}`
+  );
+  assert(
+    !f.some((x) => x.includes('appid 无效')),
+    `app_id 写法被误报 appid 无效：${f.join(' | ')}`
+  );
+}
+
+// 18) 支付宝 app.json 缺 usePrivacyCheck ⇒ 红（隐私功能不启用不得 release）
+{
+  const f = evaluateBundle({
+    hasMarker: true,
+    marker: { kind: 'release', distDir: 'dist/build/mp-alipay' },
+    files: [],
+    config: { appid: '2021007118617439', setting: { urlCheck: true } },
+    appJson: {},
+    platform: 'alipay'
+  });
+  assert(
+    f.some((x) => x.includes('usePrivacyCheck')),
+    `支付宝缺 usePrivacyCheck 未判红：${f.join(' | ')}`
+  );
+}
 
 console.log(`${TAG} OK：${checks} 项断言全过`);

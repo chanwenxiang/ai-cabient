@@ -57,10 +57,10 @@ class SlaMetricsConcurrencyTest {
                 SlaMetricsService.slaSnapshotDailyLockKey(yesterday), 60L, 5L))
                 .thenReturn(false);
 
-        service.snapshotDaily();
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> service.snapshotDaily());
 
         verify(snapshotRepository, never()).insert(any());
         verify(snapshotRepository, never()).updateById(any());
-        verify(taskService).finish(eq("sla-snapshot"), eq("SUCCESS"), any(), anyLong());
+        verify(taskService).finish(eq("sla-snapshot"), eq("FAILED"), any(), anyLong());
     }
 }

@@ -19,7 +19,7 @@ describe('备货汇总', () => {
     expect(prep).toContain("exportResumeKey = '';");
   });
   it('导出图带组织名与截断警告，续传键纳入组织/柜名/单位/条码/截断', () => {
-    expect(prep).toContain('组织：${orgName.value}');
+    expect(prep).toContain('组织：${snap.orgName}');
     expect(prep).toContain('本图只统计最近部分');
     expect(prep).toContain('r.barcode');
     expect(prep).toContain('r.deviceNames.join');
@@ -41,8 +41,8 @@ describe('柜机/订单/理货假零与未知', () => {
     expect(order).not.toContain('line.skuName || line.skuId');
   });
   it('理货数量缺失 —、翻页去重、空名未知商品', () => {
-    expect(tally).toContain("r.quantity == null ? '—'");
-    expect(tally).toContain('rows.filter((r) => !seen.has(r.lineId))');
+    expect(tally).toMatch(/r\.quantity == null\s*\? '—'/);
+    expect(tally).toContain('rows.filter((r) => !(r.lineId > 0 && seen.has(r.lineId)))');
     expect(tally).toContain("'未知商品'");
   });
 });

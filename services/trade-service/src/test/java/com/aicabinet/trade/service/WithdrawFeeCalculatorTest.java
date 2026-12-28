@@ -87,6 +87,13 @@ class WithdrawFeeCalculatorTest {
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
     }
 
+    /** 溢出回绕成小正数（旧 fee<0 检查拦不住）：2^62 × 8bps 乘法回绕为 0，旧实现手续费=0。 */
+    @Test
+    void computeFee_overflowWrapToSmallPositive_isExact() {
+        assertEquals(3689348814741910L,
+                WithdrawFeeCalculator.computeFeeCents(1L << 62, 0L, 8L, 0L));
+    }
+
     /** 金额非法时仍优先报「金额必须大于 0」，不被封顶逻辑掩盖。 */
     @Test
     void computeFee_rejectsNonPositiveAmountEvenWithCap() {

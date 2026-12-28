@@ -132,9 +132,11 @@ const RELAY_PATHS = ['/webhook', '/'];
 
 /**
  * 允许不出现在运营台的 `ops.alert.*` 键（内部键）。
- * 目前为空；将来若有纯内部键，加到这里 **并注明原因**，不要放宽 R6 整体。
+ * - ops.alert.rule_groups_json：告警规则页保存时自动维护的规则分组 JSON 快照，由页面自身
+ *   读写还原，不是 webhook/渠道开关；列入 BUILTIN_GROUPS 反而会让用户手改 JSON 失配，
+ *   也不要求在迁移里 seed（页面首次保存即创建）。
  */
-const INTERNAL_ALERT_KEYS = new Set([]);
+const INTERNAL_ALERT_KEYS = new Set(['ops.alert.rule_groups_json']);
 
 const fail = (msg) => {
   console.error(`${TAG} FAIL: ${msg}`);
@@ -314,6 +316,7 @@ if (constants.size < MIN_ALERT_KEYS) {
 }
 const seeded = new Set(seededKeys.keys());
 for (const [key, constant] of constants) {
+  if (INTERNAL_ALERT_KEYS.has(key)) continue;
   if (!seeded.has(key)) {
     problems.push(
       `配置键 ${key}（常量 ${constant}）未在 V562 系统配置默认值迁移里 seed ⇒ 运营台看不到、改不了`

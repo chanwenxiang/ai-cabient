@@ -233,7 +233,8 @@
             <text v-if="ledgerRemarkOf(l)" class="row-sub">{{ ledgerRemarkOf(l) }}</text>
             <text v-if="ledgerRefOf(l)" class="row-sub">{{ ledgerRefOf(l) }}</text>
             <text v-if="l.balanceAfter != null" class="row-sub"
-              >余额后 {{ fmtMoney(l.balanceAfter) }} · 冻结后 {{ fmtMoney(l.frozenAfter) }}</text
+              >余额后 {{ fmtMoney(l.balanceAfter) }}
+              <text v-if="l.frozenAfter != null">· 冻结后 {{ fmtMoney(l.frozenAfter) }}</text></text
             >
             <text v-if="cfg.showLedgerTime && l.createdAt" class="row-sub">{{
               formatTime(l.createdAt)
@@ -427,12 +428,19 @@ function fillAllWithdraw() {
  * 第四轮 B13 手续费预览：费率参数未下发（后端回落 properties/个别商户覆盖）时为 null 不展示，
  * 禁止前端编费率；展示时文案标预估，确认面同口径。
  */
-const feePreview = computed(() =>
-  withdrawFeePreview(
-    yuanToCents(amountYuan.value),
+const feePreview = computed(() => {
+  const amountCents = yuanToCents(amountYuan.value);
+  // 金额本身不可提（超可用/低于下限）时不给到账预览，避免假承诺；未知结果重试时
+  // 可用已被冻结扣减，预览消失不影响原样重试提交。
+  const available = overview.value?.availableCents;
+  if (amountCents != null && available != null && amountCents > Number(available)) return null;
+  const min = minWithdrawCents.value;
+  if (amountCents != null && min != null && min > 0 && amountCents < min) return null;
+  return withdrawFeePreview(
+    amountCents,
     props.role === 'merchant' ? merchantWithdrawFeeParams() : lineWithdrawFeeParams()
-  )
-);
+  );
+});
 
 // H53：多商户绑定时的提现商户选择；单商户不渲染选择器、请求也不带 merchantId
 const { me, refresh: refreshMerchantMe } = useMerchantMe();
@@ -457,6 +465,10 @@ function onMerchantPick(e: { detail: { value: string | number } }) {
   if (!next || next === selectedMerchantId.value) return;
   selectedMerchantId.value = next;
   selectedPayoutAccountId.value = null;
+  // 金额是针对上一商户余额填的，切换商户不得带过去误提（确认面虽明示对象，仍先清）
+  amountYuan.value = '';
+  withdrawError.value = '';
+  withdrawPendingNotice.value = '';
   overview.value = null;
   // 清掉在途提现的幂等键（2026-10-23 第五轮审计 L-5）：requestNo 全局唯一，
   // 跨商户复用会撞旧商户的单 → 409「提现单号已被其它请求占用」且文案对商户费解
@@ -638,7 +650,7 @@ async function openConfirmPage(w: { requestId?: number | string }) {
       showError('当前微信版本不支持确认收款，请升级微信后重试');
       return;
     }
-    launched = true;
+    // 同步抛错时 launched 必须保持 false，否则 finally 不清门闩、按钮永久转圈锁死
     wx.requestMerchantTransfer({
       mchId: ticket.mchId,
       appId: ticket.appId,
@@ -658,6 +670,7 @@ async function openConfirmPage(w: { requestId?: number | string }) {
         );
       }
     });
+    launched = true;
     // #endif
     // #ifndef MP-WEIXIN
     showError('请在微信中打开商户端完成确认收款');
@@ -856,7 +869,10 @@ async function submitWithdrawInner() {
         (feePreview.value
           ? `预估手续费 ${fmtMoney(feePreview.value.feeCents)}，预计到账 ${fmtMoney(feePreview.value.netCents)}（以实际到账为准），`
           : '') +
-        `提现后可用余额约 ${fmtMoney(afterCents)}；款项将转入 ${selectedPayoutAccountLabel.value}，提交后不可撤销。`,
+        `提现后可用余额约 ${fmtMoney(afterCents)}；款项将转入 ${selectedPayoutAccountLabel.value}，` +
+        (props.role === 'merchant'
+          ? '待审核期间可在本页撤回，审核通过进入打款后不可撤销。'
+          : '提交后不可撤销。'),
       confirmText: '确认提现',
       cancelText: '再想想',
       success: (res) => resolve(res.confirm === true),
@@ -927,7 +943,8 @@ async function submitWithdrawInner() {
       withdrawError.value = '';
       withdrawPendingNotice.value = msg;
       showSuccess('已提交，打款在途');
-      amountYuan.value = '';
+      // 不清金额：load() 失败时在途单不可见、输入仍锁定，清掉后横幅「以原金额重试」无从执行
+      // （金额为空会被 INVALID_AMOUNT 拦下）。终态后 load() 解锁，用户可改金额再提。
       await load();
       return;
     }

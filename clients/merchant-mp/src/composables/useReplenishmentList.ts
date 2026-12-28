@@ -144,10 +144,11 @@ export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
     skuCatalogPromise = (async () => {
       try {
         skus.value = (await merchantApi.pricing()) || [];
+        skuCatalogLoaded = true;
       } catch {
+        // 失败不许标记已加载：否则本次会话 SKU 名/条码永久缺失，扫商品恒未匹配且无重试机会
         skus.value = [];
       } finally {
-        skuCatalogLoaded = true;
         skuCatalogPromise = null;
       }
     })();
@@ -201,7 +202,10 @@ export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
     }
     const seq = ++loadSeq;
     loadingMoreTasks.value = false;
-    if (!(await hooks.ensureMe(seq))) return null;
+    if (!(await hooks.ensureMe(seq))) {
+      if (seq === loadSeq) loading.value = false;
+      return null;
+    }
     if (!hooks.canReplenish()) {
       // R3-B-R3-4/R4-B-新3：弱网（me 不可知）≠ 无权限 —— 不踢回首页，报网络错误
       if (!isMerchantMeFromServer()) {
@@ -212,6 +216,7 @@ export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
         showError('无补货权限');
         uni.switchTab({ url: '/pages/home/home' });
       }
+      if (seq === loadSeq) loading.value = false;
       return null;
     }
     if (!allTasks.value.length) loading.value = true;

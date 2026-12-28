@@ -268,6 +268,7 @@ const router = useRouter();
 const auth = useAuthStore();
 const editingStatus = ref('');
 const saving = ref(false);
+const publishingId = ref<number | null>(null);
 const keyword = ref('');
 const statusFilter = ref('');
 const priorityFilter = ref('');
@@ -361,7 +362,7 @@ const csvOptions: CrudCsvOptions = {
       announcementKnownLabel(row.status, statusMap),
       formatTime(row.publishAt || '')
     ]),
-  onImportRows: async (rows) => {
+  onImportRows: async (rows, lineNos) => {
     // 1) 先全量校验：未知目标/优先级/状态整行跳过并报行号，不静默回落默认值
     const parsed = parseAnnouncementImportRows(
       rows,
@@ -370,7 +371,7 @@ const csvOptions: CrudCsvOptions = {
         priorityByLabel: priorityCodeByLabel,
         statusByLabel: statusCodeByLabel
       },
-      { canPublish: auth.hasPerm('ops:announcement:publish') }
+      { canPublish: auth.hasPerm('ops:announcement:publish'), lineNos }
     );
     if (!parsed.valid.length) {
       return { ok: 0, failed: parsed.errors.length, errors: parsed.errors };
@@ -409,7 +410,7 @@ const csvOptions: CrudCsvOptions = {
           status
         }))
       });
-      createdCount = Array.isArray(res?.data) ? res.data.length : parsed.valid.length;
+      createdCount = Array.isArray(res?.data) ? res.data.length : -1;
     } catch (e: unknown) {
       await crud.load();
       throw new Error(
@@ -418,12 +419,14 @@ const csvOptions: CrudCsvOptions = {
     }
     await crud.load();
     const errors = [...parsed.errors];
-    if (createdCount !== parsed.valid.length) {
+    if (createdCount < 0) {
+      errors.push('后端未返回创建明细，导入结果未知，请核对列表后再决定是否重试');
+    } else if (createdCount !== parsed.valid.length) {
       errors.push(
         `后端返回创建 ${createdCount} 条，与可导入 ${parsed.valid.length} 行不一致，请核对列表`
       );
     }
-    return { ok: createdCount, failed: errors.length, errors };
+    return { ok: Math.max(createdCount, 0), failed: errors.length, errors };
   }
 };
 
@@ -442,12 +445,15 @@ function applyRouteQuery() {
     keyword.value = qKeyword;
     changed = true;
   }
-  const qStatus = typeof route.query.status === 'string' ? route.query.status : '';
+  const rawStatus = typeof route.query.status === 'string' ? route.query.status.toUpperCase() : '';
+  const qStatus = rawStatus in statusMap ? rawStatus : '';
   if (qStatus !== statusFilter.value) {
     statusFilter.value = qStatus;
     changed = true;
   }
-  const qPriority = typeof route.query.priority === 'string' ? route.query.priority : '';
+  const rawPriority =
+    typeof route.query.priority === 'string' ? route.query.priority.toUpperCase() : '';
+  const qPriority = rawPriority in priorityMap ? rawPriority : '';
   if (qPriority !== priorityFilter.value) {
     priorityFilter.value = qPriority;
     changed = true;
@@ -495,7 +501,10 @@ function formatTime(t: string) {
 
 function rowActions(row: OpenApiAnnouncement): CrudRowAction[] {
   const actions: CrudRowAction[] = [{ key: 'preview', label: '查看', icon: View, type: 'primary' }];
-  if (canEditAnnouncement(row.status)) {
+  if (
+    canEditAnnouncement(row.status) &&
+    (row.status !== 'PUBLISHED' || auth.hasPerm('ops:announcement:publish'))
+  ) {
     actions.push({
       key: 'edit',
       label: '编辑',
@@ -633,6 +642,14 @@ async function onPublishSubmit() {
   try {
     const res = await post<OpenApiAnnouncement>(AdminEndpoints.announcements, formBody());
     const id = res?.data?.announceId;
+    if (!id) {
+      ElMessage.warning('公告已创建但未确认编号与发布状态，请刷新列表核对，不要重复新建');
+      showForm.value = false;
+      editingId.value = null;
+      form.value = emptyForm();
+      await crud.load();
+      return;
+    }
     if (id) {
       try {
         await post(AdminEndpoints.announcementPublish(id));
@@ -677,13 +694,25 @@ function requireAnnounceId(row: OpenApiAnnouncement): number | null {
 
 async function onPublish(row: OpenApiAnnouncement) {
   const announceId = requireAnnounceId(row);
-  if (announceId == null) return;
+  if (announceId == null || publishingId.value != null) return;
+  try {
+    await ElMessageBox.confirm(
+      '确认发布公告「' + row.title + '」？发布后立即对目标用户可见。',
+      '发布公告',
+      { type: 'warning', confirmButtonText: '确认发布', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  publishingId.value = announceId;
   try {
     await post(AdminEndpoints.announcementPublish(announceId));
     ElMessage.success('发布成功');
     void crud.load();
   } catch (e: unknown) {
     ElMessage.error(errorMessage(e, '发布失败'));
+  } finally {
+    publishingId.value = null;
   }
 }
 

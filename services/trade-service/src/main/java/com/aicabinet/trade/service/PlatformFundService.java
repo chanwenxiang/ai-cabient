@@ -175,6 +175,18 @@ public class PlatformFundService {
     public PlatformFundAccount createAccount(String channel, String accountName, long initialBalanceCents,
                                              Long operatorId, String remark) {
         String ch = normalizeChannel(channel);
+        // 建账初始余额与充值同上限：此前只有 recharge/sweep/adjust 限幅，建账可写 9e18
+        // 让备付门禁恒放行（与审计 §10#65 同族漏网入口）。校验前置到 insert 之前。
+        if (initialBalanceCents < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "建账初始余额不能为负");
+        }
+        if (initialBalanceCents > 0) {
+            com.aicabinet.trade.support.MoneyLimits.requirePositiveWithin(
+                    "建账初始余额", initialBalanceCents,
+                    com.aicabinet.trade.support.MoneyLimits.MAX_PLATFORM_FLOW_CENTS);
+        }
+        requireMaxLength(accountName, 128, "账户名");
+        requireMaxLength(remark, 512, "备注");
         if (findAccount(ch).isPresent()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "该渠道已登记平台资金账户，请直接在原账户上登记充值");
@@ -190,8 +202,6 @@ public class PlatformFundService {
         if (initialBalanceCents > 0) {
             recordFlow(account, PlatformFundFlow.TYPE_RECHARGE, initialBalanceCents,
                     null, null, operatorId, "建账初始余额");
-        } else if (initialBalanceCents < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "建账初始余额不能为负");
         }
         return account;
     }
@@ -327,6 +337,7 @@ public class PlatformFundService {
      */
     private PlatformFundAccount manualFlow(long accountId, String flowType, long amountCents,
                                            Long operatorId, String remark, String requestNo) {
+        requireMaxLength(remark, 512, "备注");
         PlatformFundAccount account = requireAccount(accountId);
         if (amountCents == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "金额不能为 0");
@@ -434,7 +445,7 @@ public class PlatformFundService {
     public Optional<String> gatePayout(String channel, long netCents, Long excludeRequestId) {
         String ch = channel == null ? "" : channel.trim();
         PlatformFundAccount account = findAccount(channel).orElse(null);
-        if (account == null || !"ACTIVE".equals(account.getStatus())) {
+        if (account == null) {
             // 软启动：未登记台账 ⇒ 不拦截（否则上线首日拦死全部提现），但提醒登记。
             alertDispatcher.trySend(ALERT_SHORT, "平台资金池台账未登记（不影响放行）",
                     "打款通道 " + ch + " 尚未登记平台资金台账账户；本次提现仍按软启动规则放行，"
@@ -442,7 +453,18 @@ public class PlatformFundService {
                     java.util.Map.of());
             return Optional.empty();
         }
-        long pending = pendingNetByChannel(ch, excludeRequestId);
+        if (!"ACTIVE".equals(account.getStatus())) {
+            // 已登记但停用 ≠ 未登记：disableAccount 的语义就是停用后 fail-closed 拦打款，
+            // 此前与未登记合并走软启动放行，停用形同虚设（前端确认框也承诺拦截）。
+            String reason = "平台资金池账户已停用：渠道 " + ch + " 备付门禁拦截打款，"
+                    + "请先在「平台资金池」启用账户后再打款";
+            alertDispatcher.trySend(ALERT_SHORT, "提现打款被备付校验拦截（账户停用）",
+                    reason, java.util.Map.of());
+            return Optional.of(reason);
+        }
+        // 在途单的 pay_channel 存规范值（WECHAT/ALIPAY/BANK）；入参可能是中文渠道名，
+        // 直接拿原样查会把在途算成 0、备付校验虚高放行。
+        long pending = pendingNetByChannel(canonicalChannel(ch), excludeRequestId);
         long available = account.getBalanceCents() - pending;
         if (available >= netCents) {
             return Optional.empty();
@@ -528,6 +550,9 @@ public class PlatformFundService {
             }
             log.error("platform fund line payout flow duplicate key without existing ref: channel={}, requestId={}",
                     channel, requestId, e);
+            alertDispatcher.trySend(ALERT_SHORT, "平台资金池流水登记失败（线长提现）",
+                    "打款成功但台账唯一键异常：channel=" + channel + " requestId=" + requestId
+                            + "，请人工核对补录", java.util.Map.of());
         } catch (Exception e) {
             log.error("platform fund line payout flow failed: channel={}, requestId={}", channel, requestId, e);
             alertDispatcher.trySend(ALERT_SHORT, "平台资金池流水登记失败（线长提现）",
@@ -725,6 +750,14 @@ public class PlatformFundService {
 
     private static String trim(String s) {
         return s == null ? null : s.trim();
+    }
+
+    /** 列宽前置校验：超长此前落到 PG 才报 22001 变 500，运营看不懂也无法自纠。 */
+    private static void requireMaxLength(String value, int max, String label) {
+        if (value != null && value.trim().length() > max) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    label + "过长（最多 " + max + " 字符）");
+        }
     }
 
     private static String trim(String s, String label) {

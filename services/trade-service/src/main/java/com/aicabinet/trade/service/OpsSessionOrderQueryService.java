@@ -124,7 +124,11 @@ public class OpsSessionOrderQueryService {
 
     public PageResult<AdminSessionDto> listSessions(Long operatorId, SessionListQuery query) {
         permissionService.requirePermission(operatorId, "ops:session:list");
+        requireValidSessionRange(query.from(), query.to());
         Pageable pageable = pageRequest(query.page(), query.size());
+        if (stuckFilterMatchesNothing(query.stuckOnly(), query.state())) {
+            return new PageResult<>(List.of(), pageable.getPageNumber(), pageable.getPageSize(), 0);
+        }
         Instant updatedBefore = query.stuckOnly()
                 ? Instant.now().minus(Math.max(query.stuckMinutes(), 1), ChronoUnit.MINUTES)
                 : null;
@@ -179,6 +183,7 @@ public class OpsSessionOrderQueryService {
     @Transactional(readOnly = true)
     public PageResult<OrderReadModel> listOrders(Long operatorId, OrderListQuery query) {
         permissionService.requirePermission(operatorId, "ops:order:list");
+        requireValidOrderRange(query.from(), query.to());
         Pageable pageable = pageRequest(query.page(), query.size());
         String status = query.status();
         Instant createdBefore = null;
@@ -186,6 +191,11 @@ public class OpsSessionOrderQueryService {
             createdBefore = Instant.now().minus(UNPAID_OPS_OVERDUE_MINUTES, ChronoUnit.MINUTES);
             if (status == null || status.isBlank()) {
                 status = STATUS_PENDING;
+            } else if (!STATUS_PENDING.equals(status.trim())) {
+                // overdue 是「超时未付」口径：带其它状态时此前变成「该状态且创建时间够早」，
+                // 与页面/工作台计数口径分叉，宁可 400 也不静默给错集合
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "overdue 仅适用于待支付订单");
             }
         }
         Page<CabinetOrder> result = queryOrders(
@@ -197,16 +207,17 @@ public class OpsSessionOrderQueryService {
                         query.excludeZeroAmount()),
                 pageable);
         List<String> orderIds = result.getContent().stream().map(CabinetOrder::getOrderId).toList();
-        Map<String, Integer> qtyByOrder = orderLineRepository.sumQuantityByOrderIds(orderIds);
         Map<String, List<CabinetOrderLine>> linesByOrder = loadOrderLinesByOrderIds(orderIds);
         Map<String, String> splitStatusByOrder = loadSplitStatusByOrderIds(orderIds);
+        Map<String, String> skuImages = preloadSkuImages(linesByOrder);
+        Map<String, String> refundPolicyByDevice = new java.util.HashMap<>();
         return new PageResult<>(
                 result.getContent().stream()
                         .map(o -> toOrderSummary(
                                 o,
-                                qtyByOrder.getOrDefault(o.getOrderId(), 0),
                                 linesByOrder.getOrDefault(o.getOrderId(), List.of()),
-                                splitStatusByOrder.get(o.getOrderId())))
+                                splitStatusByOrder.get(o.getOrderId()),
+                                skuImages, refundPolicyByDevice))
                         .toList(),
                 result.getNumber(),
                 result.getSize(),
@@ -230,7 +241,16 @@ public class OpsSessionOrderQueryService {
         CabinetOrder order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND));
         merchantScopeService.requireDeviceAccess(operatorId, order.getDeviceId());
-        return settlementService.getOrderBySession(order.getSessionId());
+        if (order.getSessionId() == null || order.getSessionId().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND);
+        }
+        OrderReadModel detail = settlementService.getOrderBySession(order.getSessionId());
+        // 按 session 取单：同 session 多单/脏数据时可能取回另一单，范围校验查的是请求单的柜，
+        // 不校验身份会把别柜订单详情发给无权运营，且抽屉退款会对着错单出款
+        if (detail == null || !order.getOrderId().equals(detail.orderId())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND);
+        }
+        return detail;
     }
 
     @Transactional
@@ -302,11 +322,23 @@ public class OpsSessionOrderQueryService {
     @Transactional(readOnly = true)
     public byte[] exportOrdersCsv(Long operatorId, OrderExportQuery query) {
         permissionService.requirePermission(operatorId, "ops:order:export");
+        requireValidOrderRange(query.from(), query.to());
+        String status = query.status();
+        Instant createdBefore = null;
+        if (query.overdueOnly()) {
+            createdBefore = Instant.now().minus(UNPAID_OPS_OVERDUE_MINUTES, ChronoUnit.MINUTES);
+            if (status == null || status.isBlank()) {
+                status = STATUS_PENDING;
+            } else if (!STATUS_PENDING.equals(status.trim())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "overdue 仅适用于待支付订单");
+            }
+        }
         Pageable pageable = PageRequest.of(0, EXPORT_QUERY_LIMIT, Sort.by(Sort.Direction.DESC, CREATEDAT));
         Page<CabinetOrder> page = queryOrders(
                 operatorId,
                 new OrderQueryCriteria(
-                        query.deviceId(), query.status(), null, query.from(), query.to(),
+                        query.deviceId(), status, createdBefore, query.from(), query.to(),
                         query.orderId(), query.userId(), query.sessionId(),
                         query.payTradeNo(), query.payChannel(), query.keyword(),
                         query.excludeZeroAmount()),
@@ -319,7 +351,7 @@ public class OpsSessionOrderQueryService {
             Map<String, List<CabinetOrderLine>> linesByOrderId = loadOrderLinesByOrderIds(
                     page.getContent().stream().map(CabinetOrder::getOrderId).toList());
             StringBuilder sb = new StringBuilder(
-                    "orderId,deviceId,status,skuId,skuName,quantity,unitPriceCents,lineAmountCents,createdAt\n");
+                    "orderId,deviceId,status,skuId,skuName,quantity,unitPriceCents,lineAmountCents,createdAt,batchNo\n");
             for (CabinetOrder o : page.getContent()) {
                 List<CabinetOrderLine> lines =
                         linesByOrderId.getOrDefault(o.getOrderId(), List.of());
@@ -330,7 +362,8 @@ public class OpsSessionOrderQueryService {
                             .append(csv(o.getDeviceId())).append(',')
                             .append(csv(o.getStatus())).append(',')
                             .append(',').append(',').append(",,,,")
-                            .append(csv(String.valueOf(o.getCreatedAt()))).append('\n');
+                            .append(csv(o.getCreatedAt() == null ? "" : String.valueOf(o.getCreatedAt())))
+                            .append(',').append('\n');
                     continue;
                 }
                 for (CabinetOrderLine line : lines) {
@@ -342,28 +375,31 @@ public class OpsSessionOrderQueryService {
                             .append(line.getQuantity()).append(',')
                             .append(line.getUnitPriceCents()).append(',')
                             .append(line.getLineAmountCents()).append(',')
-                            .append(csv(String.valueOf(o.getCreatedAt()))).append('\n');
+                            .append(csv(o.getCreatedAt() == null ? "" : String.valueOf(o.getCreatedAt())))
+                            .append(',').append(csv(line.getBatchNo())).append('\n');
                 }
             }
             return sb.toString().getBytes(StandardCharsets.UTF_8);
         }
         List<String> orderIds = page.getContent().stream().map(CabinetOrder::getOrderId).toList();
-        Map<String, Integer> qtyByOrder = orderLineRepository.sumQuantityByOrderIds(orderIds);
         Map<String, List<CabinetOrderLine>> linesByOrder = loadOrderLinesByOrderIds(orderIds);
         Map<String, String> splitStatusByOrder = loadSplitStatusByOrderIds(orderIds);
+        Map<String, String> skuImages = preloadSkuImages(linesByOrder);
+        Map<String, String> refundPolicyByDevice = new java.util.HashMap<>();
         StringBuilder sb = new StringBuilder(
                 "orderId,sessionId,userId,deviceId,merchantId,totalAmountCents,originalAmountCents,status,payChannel,"
                         + "payTradeNo,paymentOperationId,lineCount,lineSummary,inventoryDeducted,"
-                        + "couponDiscountCents,memberDiscountCents,refundPolicy,refundedCents,refundedAt,createdAt,splitStatus\n");
+                        + "couponDiscountCents,memberDiscountCents,refundPolicy,refundedCents,refundedAt,createdAt,splitStatus,"
+                        + "activityDiscountCents,grossAmountCents,paidAt\n");
         for (CabinetOrder o : page.getContent()) {
             OrderReadModel row = toOrderSummary(
                     o,
-                    qtyByOrder.getOrDefault(o.getOrderId(), 0),
                     linesByOrder.getOrDefault(o.getOrderId(), List.of()),
-                    splitStatusByOrder.get(o.getOrderId()));
+                    splitStatusByOrder.get(o.getOrderId()),
+                    skuImages, refundPolicyByDevice);
             sb.append(csv(row.orderId())).append(',')
                     .append(csv(row.sessionId())).append(',')
-                    .append(row.userId()).append(',')
+                    .append(row.userId() == null ? "" : row.userId()).append(',')
                     .append(csv(row.deviceId())).append(',')
                     .append(csv(row.merchantId())).append(',')
                     .append(row.totalAmountCents()).append(',')
@@ -380,8 +416,11 @@ public class OpsSessionOrderQueryService {
                     .append(csv(row.refundPolicy())).append(',')
                     .append(row.refundedCents()).append(',')
                     .append(csv(row.refundedAt() == null ? "" : String.valueOf(row.refundedAt()))).append(',')
-                    .append(csv(String.valueOf(row.createdAt()))).append(',')
-                    .append(csv(row.splitStatus() == null ? "" : row.splitStatus())).append('\n');
+                    .append(csv(row.createdAt() == null ? "" : String.valueOf(row.createdAt()))).append(',')
+                    .append(csv(row.splitStatus() == null ? "" : row.splitStatus())).append(',')
+                    .append(row.activityDiscountCents()).append(',')
+                    .append(row.grossAmountCents()).append(',')
+                    .append(csv(row.paidAt() == null ? "" : String.valueOf(row.paidAt()))).append('\n');
         }
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
@@ -389,7 +428,17 @@ public class OpsSessionOrderQueryService {
     public record OrderExportQuery(
             String deviceId, String status, String mode,
             String orderId, Long userId, String sessionId, String payTradeNo, String payChannel,
-            Instant from, Instant to, String keyword, boolean excludeZeroAmount) {}
+            Instant from, Instant to, String keyword, boolean excludeZeroAmount,
+            boolean overdueOnly) {
+        /** 兼容既有构造点：不带 overdue = 不按超时未付过滤。 */
+        public OrderExportQuery(String deviceId, String status, String mode,
+                                String orderId, Long userId, String sessionId, String payTradeNo,
+                                String payChannel, Instant from, Instant to, String keyword,
+                                boolean excludeZeroAmount) {
+            this(deviceId, status, mode, orderId, userId, sessionId, payTradeNo, payChannel,
+                    from, to, keyword, excludeZeroAmount, false);
+        }
+    }
 
     public record SessionExportQuery(
             String deviceId, SessionState state,
@@ -405,6 +454,7 @@ public class OpsSessionOrderQueryService {
 
     public byte[] exportSessionsCsv(Long operatorId, SessionExportQuery query) {
         permissionService.requirePermission(operatorId, "ops:session:export");
+        requireValidSessionRange(query.from(), query.to());
         Pageable pageable = PageRequest.of(0, EXPORT_QUERY_LIMIT, Sort.by(Sort.Direction.DESC, CREATEDAT));
         Instant updatedBefore = query.stuckOnly()
                 ? Instant.now().minus(Math.max(query.stuckMinutes(), 1), ChronoUnit.MINUTES)
@@ -412,28 +462,35 @@ public class OpsSessionOrderQueryService {
         Collection<SessionState> stuckStates = query.stuckOnly() && query.state() == null
                 ? STUCK_ACTIVE_STATES
                 : null;
-        Page<ShoppingSession> page = querySessions(
-                operatorId,
-                new SessionQueryCriteria(
-                        query.deviceId(), query.state(), stuckStates, query.sessionId(), query.userId(),
-                        query.from(), query.to(), query.keyword(), updatedBefore, query.sessionKind()),
-                pageable);
+        Page<ShoppingSession> page = stuckFilterMatchesNothing(query.stuckOnly(), query.state())
+                ? Page.empty(pageable)
+                : querySessions(
+                        operatorId,
+                        new SessionQueryCriteria(
+                                query.deviceId(), query.state(), stuckStates, query.sessionId(), query.userId(),
+                                query.from(), query.to(), query.keyword(), updatedBefore, query.sessionKind()),
+                        pageable);
         StringBuilder sb = new StringBuilder(
                 "sessionId,userId,deviceId,state,sessionKind,entryChannel,orderId,failReason,"
-                        + "openTime,closeTime,createdAt,updatedAt\n");
+                        + "openTime,closeTime,createdAt,updatedAt,preauthCents,preauthStatus,shoppingDurationMs\n");
         for (ShoppingSession s : page.getContent()) {
+            Integer preauthCents = preauthCentsForDisplay(s.getPreauthCents(), s.getPreauthStatus());
+            Long shoppingMs = shoppingDurationMs(s.getOpenTime(), s.getCloseTime());
             sb.append(csv(s.getSessionId())).append(',')
-                    .append(s.getUserId()).append(',')
+                    .append(s.getUserId() == null ? "" : s.getUserId()).append(',')
                     .append(csv(s.getDeviceId())).append(',')
-                    .append(s.getState()).append(',')
+                    .append(s.getState() == null ? "" : s.getState()).append(',')
                     .append(csv(DeviceValidationService.sessionKind(s))).append(',')
                     .append(csv(s.getEntryChannel())).append(',')
                     .append(csv(s.getOrderId())).append(',')
                     .append(csvText(s.getFailReason())).append(',')
-                    .append(csv(String.valueOf(s.getOpenTime()))).append(',')
-                    .append(csv(String.valueOf(s.getCloseTime()))).append(',')
-                    .append(csv(String.valueOf(s.getCreatedAt()))).append(',')
-                    .append(csv(String.valueOf(s.getUpdatedAt()))).append('\n');
+                    .append(csv(instantText(s.getOpenTime()))).append(',')
+                    .append(csv(instantText(s.getCloseTime()))).append(',')
+                    .append(csv(instantText(s.getCreatedAt()))).append(',')
+                    .append(csv(instantText(s.getUpdatedAt()))).append(',')
+                    .append(preauthCents == null ? "" : preauthCents).append(',')
+                    .append(csv(s.getPreauthStatus())).append(',')
+                    .append(shoppingMs == null ? "" : shoppingMs).append('\n');
         }
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
@@ -560,7 +617,7 @@ public class OpsSessionOrderQueryService {
      */
     private Map<String, Instant> loadRecognitionEndBySession(List<ShoppingSession> sessions) {
         if (recognitionResultRepository == null || sessions == null || sessions.isEmpty()) {
-            return Map.of();
+            return new java.util.HashMap<>();
         }
         Map<String, Instant> closeBySession = new java.util.HashMap<>();
         for (ShoppingSession s : sessions) {
@@ -637,11 +694,52 @@ public class OpsSessionOrderQueryService {
         return toSessionDto(s, null);
     }
 
-    private AdminSessionDto toSessionDto(ShoppingSession s, Instant recognitionEnd) {
-        Long shoppingMs = null;
-        if (s.getOpenTime() != null && s.getCloseTime() != null) {
-            shoppingMs = Math.max(0L, java.time.Duration.between(s.getOpenTime(), s.getCloseTime()).toMillis());
+    /**
+     * 「仅滞留」与显式状态取交集：滞留只定义在活跃态上。
+     * 原先 stuckOnly + state=COMPLETED 时只剩 updatedBefore 条件，
+     * 历史已完成单整批被标成「滞留会话」；终态/争议态与滞留无交集 ⇒ 空结果。
+     */
+    static boolean stuckFilterMatchesNothing(boolean stuckOnly, SessionState state) {
+        return stuckOnly && state != null && !STUCK_ACTIVE_STATES.contains(state);
+    }
+
+    private static void requireValidSessionRange(Instant from, Instant to) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "会话筛选时间范围无效：开始时间晚于结束时间");
         }
+    }
+
+    private static String instantText(Instant value) {
+        return value == null ? null : value.toString();
+    }
+
+    /**
+     * 购物时长 = 关门 - 开门。关门早于开门（时钟/存量脏数据）返回 null 显暂无，
+     * 与识别时长同口径；原先钳成 0 会把异常单伪装成「秒关门」。
+     */
+    static Long shoppingDurationMs(Instant openTime, Instant closeTime) {
+        if (openTime == null || closeTime == null || closeTime.isBefore(openTime)) {
+            return null;
+        }
+        return java.time.Duration.between(openTime, closeTime).toMillis();
+    }
+
+    /**
+     * 预授权金额展示值（整数分）：无预授权（NONE/空状态且金额 0）⇒ null 显无；
+     * 状态已是 FROZEN/CAPTURED/RELEASED 等却金额 0 ⇒ 如实回 0（真零/异常可见，
+     * 不再被 {@code > 0} 过滤成空白）；负值如实回传暴露脏数据，不藏。
+     */
+    static Integer preauthCentsForDisplay(int preauthCents, String preauthStatus) {
+        boolean noPreauth = preauthStatus == null || preauthStatus.isBlank()
+                || "NONE".equalsIgnoreCase(preauthStatus.trim());
+        if (noPreauth && preauthCents == 0) {
+            return null;
+        }
+        return preauthCents;
+    }
+
+    private AdminSessionDto toSessionDto(ShoppingSession s, Instant recognitionEnd) {
+        Long shoppingMs = shoppingDurationMs(s.getOpenTime(), s.getCloseTime());
         Long recognitionMs = recognitionDurationMs(s.getCloseTime(), recognitionEnd);
         return new AdminSessionDto(
                 s.getSessionId(), s.getUserId(), s.getDeviceId(), s.getState(),
@@ -651,8 +749,10 @@ public class OpsSessionOrderQueryService {
                 DeviceValidationService.sessionKind(s),
                 s.getReplenishmentTaskId(),
                 s.getEntryChannel(),
-                s.getEntryChannel(),
-                s.getPreauthCents() > 0 ? s.getPreauthCents() : null,
+                // payChannel 不是入口渠道：原先把 entryChannel 复制一份填进来，
+                // 前端 entryChannel || payChannel 永远同值，掩盖「无支付渠道」事实。
+                null,
+                preauthCentsForDisplay(s.getPreauthCents(), s.getPreauthStatus()),
                 s.getPreauthStatus(),
                 shoppingMs,
                 recognitionMs,
@@ -661,14 +761,33 @@ public class OpsSessionOrderQueryService {
     }
 
     private OrderReadModel toOrderSummary(
-            CabinetOrder o, int lineCount, List<CabinetOrderLine> lines, String splitStatus) {
+            CabinetOrder o, List<CabinetOrderLine> lines, String splitStatus,
+            Map<String, String> skuImages, Map<String, String> refundPolicyByDevice) {
+        // 退款策略按柜缓存：resolveForDevice 每单查 device_info，整页/导出同柜重复查
+        String deviceKey = o.getDeviceId() == null ? "" : o.getDeviceId();
+        String refundPolicy = refundPolicyByDevice.computeIfAbsent(
+                deviceKey, this::resolveRefundPolicyName);
         return orderViewAssembler.assembleSummary(
                 o,
                 lines,
                 splitStatus,
                 resolvePaidAt(o),
-                resolveRefundPolicyName(o.getDeviceId()),
-                resolvePayTradeNo(o));
+                refundPolicy,
+                resolvePayTradeNo(o),
+                skuImages);
+    }
+
+    private Map<String, String> preloadSkuImages(
+            Map<String, List<CabinetOrderLine>> linesByOrder) {
+        return orderViewAssembler.preloadSkuImages(
+                linesByOrder.values().stream().flatMap(List::stream).toList());
+    }
+
+    private static void requireValidOrderRange(Instant from, Instant to) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "订单筛选时间范围无效：开始时间晚于结束时间");
+        }
     }
 
     private Map<String, String> loadSplitStatusByOrderIds(List<String> orderIds) {
@@ -697,8 +816,9 @@ public class OpsSessionOrderQueryService {
     }
 
     /**
-     * 已产生扣款的订单返回支付完成时间：优先支付操作创建时间，否则回退订单创建时间。
-     * 待支付/关单/失败返回 null。
+     * 已产生扣款的订单返回支付操作时刻；无支付操作/查不到返回 null（未知）。
+     * 此前回退订单创建时间冒充到账时刻，对账会把下单时刻读成扣款时刻。
+     * 待支付/关单/失败返回 null；DISPUTED 未扣款单无支付操作同样 null。
      */
     private Instant resolvePaidAt(CabinetOrder o) {
         String status = o.getStatus();
@@ -716,11 +836,10 @@ public class OpsSessionOrderQueryService {
                     return at;
                 }
             } catch (Exception e) {
-                // 审计批次4：吞异常会让对账口径静默回退到「下单时间」——至少要留错误痕迹
-                log.error("resolve paidAt failed orderId={} opId={} — falling back to createdAt", o.getOrderId(), opId, e);
+                log.error("resolve paidAt failed orderId={} opId={}", o.getOrderId(), opId, e);
             }
         }
-        return o.getCreatedAt();
+        return null;
     }
 
     private String resolveRefundPolicyName(String deviceId) {

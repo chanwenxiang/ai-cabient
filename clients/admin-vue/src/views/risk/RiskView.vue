@@ -83,7 +83,9 @@
                 </template>
               </el-table-column>
               <el-table-column label="详情" min-width="160" class-name="col-text">
-                <template #default="{ row }">{{ formatRiskEventDetail(row.detail) }}</template>
+                <template #default="{ row }">{{
+                  maskFreeTextDisplay(formatRiskEventDetail(row.detail)) || '暂无'
+                }}</template>
               </el-table-column>
               <el-table-column
                 label="级别"
@@ -117,7 +119,9 @@
                 class-name="col-text"
                 label-class-name="col-text"
               >
-                <template #default="{ row }">{{ row.dispositionNote || '暂无' }}</template>
+                <template #default="{ row }">{{
+                  maskFreeTextDisplay(row.dispositionNote) || '暂无'
+                }}</template>
               </el-table-column>
               <el-table-column
                 align="center"
@@ -190,7 +194,9 @@
                 </template>
               </el-table-column>
               <el-table-column label="原因" min-width="180" class-name="col-text">
-                <template #default="{ row }">{{ row.reason || '无' }}</template>
+                <template #default="{ row }">{{
+                  maskFreeTextDisplay(row.reason) || '无'
+                }}</template>
               </el-table-column>
               <el-table-column
                 label="来源"
@@ -204,7 +210,9 @@
               <el-table-column label="到期" width="150" class-name="col-text">
                 <template #default="{ row }">
                   <span v-if="row.expiresAt" class="cell-datetime">{{
-                    formatDateTime(row.expiresAt)
+                    isExpired(row.expiresAt)
+                      ? `已到期 ${formatDateTime(row.expiresAt)}`
+                      : formatDateTime(row.expiresAt)
                   }}</span>
                   <span v-else class="muted">永久</span>
                 </template>
@@ -269,7 +277,7 @@
           />
         </el-form-item>
         <el-form-item label="原因" prop="reason">
-          <el-input v-model="addForm.reason" type="textarea" maxlength="200" />
+          <el-input v-model="addForm.reason" type="textarea" maxlength="200" show-word-limit />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -307,6 +315,13 @@ import {
 } from '@aicabinet/shared-dict';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
+import { maskFreeTextDisplay } from '@/utils/phone-mask';
+
+function isExpired(expiresAt?: string | null) {
+  if (!expiresAt) return false;
+  const t = Date.parse(expiresAt);
+  return Number.isFinite(t) && t <= Date.now();
+}
 import {
   blacklistSourceLabel,
   canDisposeRiskEvent,
@@ -386,16 +401,13 @@ const blacklistCrud = useCrudTable<BlacklistRow>({
       return { items: [], total: 0 };
     }
     const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
-    const data = await api.request<PageResult<BlacklistRow> | BlacklistRow[]>(
+    const data = await api.request<PageResult<BlacklistRow>>(
       AdminEndpoints.riskBlacklistList(q),
       'GET'
     );
     loaded.value.add('blacklist');
-    // 🔴 后端黑名单接口不分页（findAll）：原样返回会让表格渲染全部行、分页器形同虚设
-    //（翻页内容不变、页码却显示 N/20）。这里按页切片，total 取全量长度。
-    const all = Array.isArray(data) ? data : (data.items ?? []);
-    const start = params.page * params.size;
-    return { items: all.slice(start, start + params.size), total: all.length };
+    // 后端已分页（searchPage）：直接用其 items/total，不再前端全量切片
+    return { items: data.items ?? [], total: data.total ?? 0 };
   }
 });
 
@@ -417,7 +429,7 @@ const { onExport: exportEvents } = useListCsv({
       riskEventExportRow(row, {
         eventTypeLabel: (code) => displayLabel('risk_event_type', code, '未知'),
         severityLabel: (code) => dictLabel('risk_severity', code),
-        detailText: (detail) => (detail ? formatRiskEventDetail(detail) : ''),
+        detailText: (detail) => (detail ? maskFreeTextDisplay(formatRiskEventDetail(detail)) : ''),
         formatDateTime: (value) => formatDateTime(value ?? undefined)
       })
     )
@@ -500,6 +512,7 @@ function openDispose(row: RiskEventRow) {
 }
 
 async function saveDisposition() {
+  if (saving.value) return;
   const row = disposingEvent.value;
   if (!row?.eventId) return;
   if (disposeFormRef.value) {
@@ -541,6 +554,7 @@ function openAdd() {
 }
 
 async function saveBlacklist() {
+  if (saving.value) return;
   if (addFormRef.value) {
     const valid = await addFormRef.value.validate().then(
       () => true,

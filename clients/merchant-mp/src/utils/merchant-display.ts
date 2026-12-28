@@ -14,9 +14,13 @@ export function formatMerchantNames(
   list?: { merchantName?: string }[],
   emptyLabel = '未绑定商户'
 ): string {
-  const names = (list || [])
-    .map((m) => (m.merchantName || '').trim())
-    .filter((n) => n && !isCorruptedMerchantName(n));
+  const names = [
+    ...new Set(
+      (list || [])
+        .map((m) => (m.merchantName || '').trim())
+        .filter((n) => n && !isCorruptedMerchantName(n))
+    )
+  ];
   return names.length ? names.join('、') : emptyLabel;
 }
 

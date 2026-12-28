@@ -284,6 +284,8 @@ public class SystemConfigService {
     public static final String OPS_ALERT_SUPER_ADMIN_PHONE = "ops.alert.super_admin_phone";
     /** 升级链（CB-102 起只剩电话一级）：电话外呼网关 Webhook（留空则跳过升级）。 */
     public static final String OPS_ALERT_ESCALATION_PHONE_WEBHOOK = "ops.alert.escalation_phone_webhook";
+    /** 告警规则页自定义分组映射（内部 JSON，只由告警页读写）；须注册否则新环境首次写分组被白名单拒绝。 */
+    public static final String OPS_ALERT_RULE_GROUPS_JSON = "ops.alert.rule_groups_json";
     public static final String OPS_SCAN_DOOR_OPEN_MINUTES = "ops.scan.door_open_minutes";
     public static final String OPS_SCAN_RECOGNITION_STUCK_MINUTES = "ops.scan.recognition_stuck_minutes";
     public static final String OPS_SCAN_SETTLEMENT_STUCK_MINUTES = "ops.scan.settlement_stuck_minutes";
@@ -943,7 +945,7 @@ public class SystemConfigService {
     static boolean isRegisteredKey(String key) {
         return key != null && (REGISTERED_KEYS.contains(key)
                 || (key.startsWith(MERCHANT_WITHDRAW_FEE_BPS_PREFIX)
-                    && key.length() > MERCHANT_WITHDRAW_FEE_BPS_PREFIX.length()));
+                    && key.substring(MERCHANT_WITHDRAW_FEE_BPS_PREFIX.length()).matches("[A-Za-z0-9_-]{1,64}")));
     }
 
     /** 危险键：删除需显式确认、预览标注影响（资金守卫族 + 强制审计开关 + 元单位资金键）。 */
@@ -1680,7 +1682,12 @@ public class SystemConfigService {
         // ops.alert.super_admin_phone 当密钥回填 ******，后端 phone 键只认脱敏号
         // 回传，字面量 ****** 被覆盖落库，P0 值班回落号码失效。占位永不是合法配置值。
         if (MASKED_VALUE.equals(incoming.trim())) {
-            incoming = oldValue == null ? "" : oldValue;
+            if (oldValue == null) {
+                // 导出文件里的掩码导入到缺键环境：拒绝而非造一行空值报导入成功
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "配置 " + key + " 尚未配置，掩码占位不是合法值，请填写真实值");
+            }
+            incoming = oldValue;
         }
         if (oldValue != null && incoming.indexOf('*') >= 0 && incoming.equals(maskValue(key, oldValue))) {
             incoming = oldValue;
@@ -1757,7 +1764,8 @@ public class SystemConfigService {
         }
         if (requiresDualReview(configKey, operatorId)) {
             String oldValue = repository.findById(configKey)
-                    .map(SystemConfig::getConfigValue).orElse(null);
+                    .map(SystemConfig::getConfigValue)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "参数不存在"));
             long requestId = self.createChangeRequest(configKey, "DELETE", oldValue, null,
                     null, "删除危险配置", operatorId);
             throw new ResponseStatusException(HttpStatus.CONFLICT,

@@ -38,9 +38,18 @@ public class ReplenishmentStaffReportService {
 
     @Transactional(readOnly = true)
     public List<ReplenishmentStaffRowDto> report(int days) {
+        return report(days, null);
+    }
+
+    /**
+     * @param deviceIds 数据范围（null=全局不限，空集=零范围）；域受限账号只聚合
+     *                  范围内柜机的任务，不得读全平台补货员姓名/任务量（与理货台账同口径）
+     */
+    @Transactional(readOnly = true)
+    public List<ReplenishmentStaffRowDto> report(int days, java.util.Collection<String> deviceIds) {
         int window = Math.min(Math.max(days, 1), 90);
         Instant since = LocalDate.now(ZONE).minusDays(window - 1L).atStartOfDay(ZONE).toInstant();
-        Map<Long, StaffAgg> agg = aggregateStaffTasks(since);
+        Map<Long, StaffAgg> agg = aggregateStaffTasks(since, deviceIds);
         List<ReplenishmentStaffRowDto> out = new ArrayList<>();
         for (Map.Entry<Long, StaffAgg> e : agg.entrySet()) {
             out.add(toStaffRow(e.getKey(), e.getValue(), window));
@@ -49,9 +58,16 @@ public class ReplenishmentStaffReportService {
         return out;
     }
 
-    private Map<Long, StaffAgg> aggregateStaffTasks(Instant since) {
+    private Map<Long, StaffAgg> aggregateStaffTasks(Instant since,
+                                                    java.util.Collection<String> deviceIds) {
         Map<Long, StaffAgg> agg = new LinkedHashMap<>();
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return agg;
+        }
         for (ReplenishmentTask t : taskRepository.findByCreatedAtAfter(since)) {
+            if (deviceIds != null && !deviceIds.contains(t.getDeviceId())) {
+                continue;
+            }
             Long operatorId = resolveOperatorId(t);
             if (operatorId == null) {
                 continue;
@@ -60,6 +76,9 @@ public class ReplenishmentStaffReportService {
         }
         // 窗口外创建、窗口内完成的任务计入完成量（补全边界）
         for (ReplenishmentTask t : taskRepository.findByCompletedAtAfter(since)) {
+            if (deviceIds != null && !deviceIds.contains(t.getDeviceId())) {
+                continue;
+            }
             Long operatorId = resolveOperatorId(t);
             if (operatorId == null || !"COMPLETED".equalsIgnoreCase(t.getStatus())) {
                 continue;
@@ -102,6 +121,8 @@ public class ReplenishmentStaffReportService {
         if ("COMPLETED".equalsIgnoreCase(task.getStatus())) {
             agg.completedTasks++;
             recordDuration(agg, task);
+        } else if ("CANCELLED".equalsIgnoreCase(task.getStatus())) {
+            agg.cancelledTasks++;
         }
     }
 
@@ -126,7 +147,8 @@ public class ReplenishmentStaffReportService {
     }
 
     private ReplenishmentStaffRowDto toStaffRow(Long userId, StaffAgg agg, int window) {
-        long open = Math.max(0, agg.totalTasks - agg.completedTasks);
+        // 待办只算未终态：已取消不是待办（完成率分母口径未动，待拍板）
+        long open = Math.max(0, agg.totalTasks - agg.completedTasks - agg.cancelledTasks);
         double completionRate = agg.totalTasks > 0 ? (double) agg.completedTasks / agg.totalTasks : 0.0;
         // 无耗时样本（无完成任务/时刻不全）平均为 null，前端显暂无，不假报 0
         Double avgMinutes = agg.durationSeconds.isEmpty()
@@ -155,6 +177,7 @@ public class ReplenishmentStaffReportService {
     private static final class StaffAgg {
         long totalTasks;
         long completedTasks;
+        long cancelledTasks;
         final List<Long> durationSeconds = new ArrayList<>();
     }
 }

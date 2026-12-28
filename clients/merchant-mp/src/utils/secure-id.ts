@@ -5,14 +5,15 @@
 let fallbackSeq = 0;
 
 export function secureRandomToken(byteLen = 8): string {
-  const buf = new Uint8Array(byteLen);
+  const len = Number.isFinite(byteLen) ? Math.min(64, Math.max(1, Math.floor(byteLen))) : 8;
+  const buf = new Uint8Array(len);
   const cryptoObj = globalThis.crypto;
   if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
     cryptoObj.getRandomValues(buf);
   } else {
     fallbackSeq = (fallbackSeq + 1) >>> 0;
     const t = Date.now();
-    for (let i = 0; i < byteLen; i++) {
+    for (let i = 0; i < len; i++) {
       buf[i] = (t + fallbackSeq * (i + 1) * 31) & 0xff;
     }
   }

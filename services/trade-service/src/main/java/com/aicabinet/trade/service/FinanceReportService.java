@@ -95,8 +95,9 @@ public class FinanceReportService {
                 writeOffToday,
                 writeOffQty,
                 orderToday,
-                // 批次3 去假值：无订单/无营收时客单价与毛利率未知（null=未统计），禁止假 0
-                orderToday > 0 ? revenueToday / orderToday : null,
+                // 批次3 去假值：无订单/无营收时客单价与毛利率未知（null=未统计），禁止假 0。
+                // 客单价四舍五入到分：整数除法截断会系统性低估（与前端 avgCents 浮点均值不一致）。
+                orderToday > 0 ? Math.round((double) revenueToday / orderToday) : null,
                 revenueToday > 0 ? (double) grossMarginToday / revenueToday : null,
                 revenueTotal,
                 cogsTotal,

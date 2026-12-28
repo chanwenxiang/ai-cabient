@@ -48,7 +48,8 @@ public class JiangyiProductStateService {
 
     /** §7.5 查询单个条码状态（显式动作，有写副作用）。 */
     public Optional<JiangyiSkuJiangyiLink> check(String barCode) {
-        return persist(client.lookup(barCode), barCode);
+        String code = requireBarCode(barCode);
+        return persist(client.lookup(code), code);
     }
 
     /** §7.6 新建商品；同条码重复调用幂等，直接返回当前状态。 */
@@ -75,9 +76,15 @@ public class JiangyiProductStateService {
         if (barCodes == null || barCodes.isEmpty()) {
             return 0;
         }
+        // 去重/去空白：重复条码会重复计数，前端「已刷新 N 条」可大于实际输入
+        List<String> codes = barCodes.stream()
+                .filter(b -> b != null && !b.isBlank())
+                .map(String::trim)
+                .distinct()
+                .toList();
         int saved = 0;
-        for (int from = 0; from < barCodes.size(); from += BATCH_LIMIT) {
-            List<String> chunk = barCodes.subList(from, Math.min(from + BATCH_LIMIT, barCodes.size()));
+        for (int from = 0; from < codes.size(); from += BATCH_LIMIT) {
+            List<String> chunk = codes.subList(from, Math.min(from + BATCH_LIMIT, codes.size()));
             for (ProductState state : client.batchStatus(chunk)) {
                 if (persist(state, state.barCode()).isPresent()) {
                     saved++;
@@ -106,7 +113,9 @@ public class JiangyiProductStateService {
         Optional<JiangyiSkuJiangyiLink> link = barCode == null
                 ? Optional.empty() : linkMapper.byBarCode(barCode);
         if (link.isEmpty() && state.productId() != null) {
-            link = linkMapper.byProduct(String.valueOf(state.productId()));
+            // 已解挂（RETIRED）行不回写快照：否则查状态会把解挂行当当前状态返回
+            link = linkMapper.byProduct(String.valueOf(state.productId()))
+                    .filter(row -> !"RETIRED".equals(row.getSyncStatus()));
         }
         if (link.isEmpty()) {
             log.warn("jiangyi product state has no link row barCode={} productId={} state={} — skipped",
@@ -125,7 +134,13 @@ public class JiangyiProductStateService {
         row.setRejectCause(state.rejectCause());
         row.setStateCheckedAt(Instant.now());
         if (barCode != null) {
-            row.setBarCode(barCode);
+            if (row.getBarCode() == null || row.getBarCode().isBlank()) {
+                row.setBarCode(barCode);
+            } else if (!row.getBarCode().trim().equals(barCode.trim())) {
+                // 厂商回包条码与挂接行不一致时不静默覆盖：覆盖会让后续按条码查询串到另一商品
+                log.warn("jiangyi product state barCode mismatch linkId={} linkBarCode={} vendorBarCode={}",
+                        row.getId(), row.getBarCode(), barCode);
+            }
         }
         row.setUpdatedAt(Instant.now());
         linkMapper.updateById(row);
@@ -134,6 +149,9 @@ public class JiangyiProductStateService {
         // CABINET_PENDING 行仍带上一轮的「重新拍摄」）。显式清列走 mapper 的 UPDATE。
         if (state.rejectCause() == null) {
             linkMapper.clearRejectCause(row.getId());
+        }
+        if (state.nextAction() == null) {
+            linkMapper.clearNextAction(row.getId());
         }
         return Optional.of(row);
     }
@@ -152,6 +170,13 @@ public class JiangyiProductStateService {
             return publicBaseUrl.replaceAll("/+$", "") + trimmed;
         }
         return trimmed;
+    }
+
+    private static String requireBarCode(String barCode) {
+        if (barCode == null || barCode.isBlank()) {
+            throw new IllegalArgumentException("barCode 不能为空");
+        }
+        return barCode.trim();
     }
 
     private static String firstNonBlank(String a, String b) {

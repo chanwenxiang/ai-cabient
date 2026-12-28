@@ -308,7 +308,7 @@ class CouponServiceTest {
         uc.setStatus("UNUSED");
         uc.setExpireAt(Instant.now().plus(30, ChronoUnit.DAYS));
 
-        when(userCouponRepository.findByUserIdAndStatusOrderByCreatedAtDesc(10001L, "UNUSED", CouponService.LIST_MAX))
+        when(userCouponRepository.findUnusedNotExpired(org.mockito.ArgumentMatchers.eq(10001L), any(), org.mockito.ArgumentMatchers.eq(CouponService.LIST_MAX)))
                 .thenReturn(List.of(uc));
 
         var def = new CouponDefinition();
@@ -330,8 +330,8 @@ class CouponServiceTest {
     void listUserCoupons_excludesExpiredButStillUnusedRows() {
         UserCoupon stale = userCoupon(1L, "UNUSED", Instant.now().minus(5, ChronoUnit.DAYS));
         UserCoupon fresh = userCoupon(2L, "UNUSED", Instant.now().plus(5, ChronoUnit.DAYS));
-        when(userCouponRepository.findByUserIdAndStatusOrderByCreatedAtDesc(10001L, "UNUSED", CouponService.LIST_MAX))
-                .thenReturn(List.of(stale, fresh));
+        when(userCouponRepository.findUnusedNotExpired(org.mockito.ArgumentMatchers.eq(10001L), any(), org.mockito.ArgumentMatchers.eq(CouponService.LIST_MAX)))
+                .thenReturn(List.of(fresh));
         when(definitionRepository.findAllById(anyCollection())).thenReturn(List.of());
 
         var listed = couponService.listUserCoupons(10001L, "UNUSED");
@@ -356,8 +356,8 @@ class CouponServiceTest {
         UserCoupon staleUnused = userCoupon(1L, "UNUSED", Instant.now().minus(5, ChronoUnit.DAYS));
         UserCoupon dbExpired = userCoupon(2L, "EXPIRED", Instant.now().minus(1, ChronoUnit.DAYS));
         UserCoupon freshUnused = userCoupon(3L, "UNUSED", Instant.now().plus(5, ChronoUnit.DAYS));
-        when(userCouponRepository.findByUserIdAndStatusInOrderByExpireAtDesc(eq(10001L), anyList(), anyInt()))
-                .thenReturn(List.of(staleUnused, dbExpired, freshUnused));
+        when(userCouponRepository.findExpiredEffective(org.mockito.ArgumentMatchers.eq(10001L), any(), org.mockito.ArgumentMatchers.eq(CouponService.LIST_MAX)))
+                .thenReturn(List.of(staleUnused, dbExpired));
         when(definitionRepository.findAllById(anyCollection())).thenReturn(List.of());
 
         var listed = couponService.listUserCoupons(10001L, "EXPIRED");
@@ -365,8 +365,8 @@ class CouponServiceTest {
         assertEquals(List.of(1L, 2L), listed.stream().map(c -> c.couponId()).toList(),
                 "库里仍 UNUSED 但已过期的券必须出现在「已过期」页签；未过期的 UNUSED 不得混入");
         // 取数口径：库内 EXPIRED ∪ 库内 UNUSED，且带上有界上限
-        verify(userCouponRepository).findByUserIdAndStatusInOrderByExpireAtDesc(
-                eq(10001L), eq(List.of("UNUSED", "EXPIRED")), eq(CouponService.LIST_MAX));
+        verify(userCouponRepository).findExpiredEffective(
+                org.mockito.ArgumentMatchers.eq(10001L), any(), eq(CouponService.LIST_MAX));
     }
 
     @Test

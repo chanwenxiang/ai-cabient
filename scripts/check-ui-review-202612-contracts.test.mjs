@@ -243,7 +243,15 @@ const negativeCases = [
     (s) => s.replace(':show-retry="!errorUnrecoverable && !needsLogin"', ':show-retry="true"')
   ],
   ['MA-506', 'result', (s) => s.replace('<error-state', '<view class="err"><error-state')],
-  ['MA-506', 'accountBind', (s) => s.replace(/:show-retry="false"\s*\/>/, ':show-retry="true" />')],
+  [
+    'MA-506',
+    'accountBind',
+    (s) =>
+      s.replace(
+        /(title="绑定地址无效"\s+hint="请返回消息中心重新发起绑定"\s+):show-retry="false"/,
+        '$1:show-retry="true"'
+      )
+  ],
   [
     'MA-506',
     'merchantTally',

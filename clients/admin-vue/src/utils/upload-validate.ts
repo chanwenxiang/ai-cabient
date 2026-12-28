@@ -19,6 +19,21 @@ function fileExt(name: string): string {
   return i >= 0 ? lower.slice(i) : '';
 }
 
+/** MIME 与扩展名精确配对（jpg/jpeg 与 image/jpeg、image/jpg 互通）：同族改名也拦。 */
+const MIME_EXTS: Record<string, string[]> = {
+  'image/jpeg': ['.jpg', '.jpeg'],
+  'image/jpg': ['.jpg', '.jpeg'],
+  'image/png': ['.png'],
+  'image/webp': ['.webp'],
+  'image/gif': ['.gif'],
+  'video/mp4': ['.mp4'],
+  'video/webm': ['.webm']
+};
+
+function mimeExtPairOk(mime: string, ext: string): boolean {
+  return !mime || !ext || (MIME_EXTS[mime] || []).includes(ext);
+}
+
 function mbLabel(maxBytes: number): string {
   return `${Math.round(maxBytes / (1024 * 1024))}MB`;
 }
@@ -37,11 +52,14 @@ export function validateImageFile(
   if (mime && !IMAGE_MIME.has(mime)) {
     return { ok: false, message: '仅支持 JPG / PNG / WEBP / GIF' };
   }
-  if (!mime && ext && !IMAGE_EXT.has(ext)) {
+  if (ext && !IMAGE_EXT.has(ext)) {
     return { ok: false, message: '仅支持 JPG / PNG / WEBP / GIF' };
   }
   if (!mime && !ext) {
     return { ok: false, message: '无法识别图片类型' };
+  }
+  if (!mimeExtPairOk(mime, ext)) {
+    return { ok: false, message: '文件扩展名与类型不一致，请勿改名上传' };
   }
   return { ok: true };
 }
@@ -64,6 +82,9 @@ export function validateAdAssetFile(
   }
   // MIME 与扩展名都在时须同族：此前只查其一，image/png + .mp4 这类改名文件前端放行、
   // 到后端魔数校验才失败（报错与所选类型对不上，运营难排查）。
+  if (!mimeExtPairOk(mime, ext)) {
+    return { ok: false, message: '文件扩展名与类型不一致，请勿改名上传' };
+  }
   if (assetType === 'IMAGE') {
     if ((mime && !IMAGE_MIME.has(mime)) || (ext && !IMAGE_EXT.has(ext))) {
       return { ok: false, message: '图片素材仅支持 JPG / PNG / WEBP / GIF' };

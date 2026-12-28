@@ -75,6 +75,7 @@
           <input
             class="input"
             password
+            maxlength="64"
             placeholder="临时密码（6-64 位，须含字母和数字）"
             :value="form.password"
             @input="form.password = eventInput($event)"
@@ -213,7 +214,9 @@ import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import AppSheet from '@/components/AppSheet.vue';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import type { MerchantTeamRoleDto, MerchantUserDto } from '@aicabinet/shared-types';
+import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 import {
+  isTeamInviteReconciledSuccess,
   maskTeamPhone,
   teamMemberTitle,
   teamRoleLabel,
@@ -282,6 +285,7 @@ function closeInvite() {
     return;
   }
   inviteVisible.value = false;
+  form.password = '';
 }
 
 function closeManage() {
@@ -290,6 +294,7 @@ function closeManage() {
     return;
   }
   manageVisible.value = false;
+  resetPassword.value = '';
 }
 
 function openInvite() {
@@ -310,7 +315,10 @@ function openInvite() {
 
 function openManage(u: MerchantUserDto) {
   if (saving.value) return;
-  if (u.self) return;
+  if (u.self) {
+    showError('这是你自己的账号，不能在此管理');
+    return;
+  }
   if (!canManage.value) {
     // MA-572：无管理权限点成员行给明确提示（原静默 return，用户点了没反应）
     showError('无成员管理权限');
@@ -342,6 +350,7 @@ async function load() {
       rolesLoaded.value = false;
       try {
         const rs = await merchantApi.teamRoles();
+        if (seq !== loadSeq) return;
         if (rs?.length) {
           roles.value = rs.map((r) => ({
             ...r,
@@ -350,9 +359,12 @@ async function load() {
           rolesLoaded.value = true;
         }
       } catch {
+        if (seq !== loadSeq) return;
         // 失败不静默回落默认角色：rolesLoaded 保持 false，邀请/改角色禁用并明示
         rolesLoaded.value = false;
       }
+    } else {
+      rolesLoaded.value = false;
     }
   } catch (e) {
     if (seq !== loadSeq || !isMerchantLoggedIn()) return;
@@ -392,6 +404,8 @@ async function onInvite() {
   }
   const displayName = form.displayName.trim() || undefined;
   const roleKey = form.roleKey;
+  // 对账快照：邀请前成员列表（后端对他人只下发脱敏号，明文比对恒不命中，见 team-display）
+  const membersBefore = [...list.value];
   saving.value = true;
   try {
     await merchantApi.createTeamUser({
@@ -402,13 +416,25 @@ async function onInvite() {
     });
     showSuccess('已邀请，请转告临时密码');
     inviteVisible.value = false;
+    form.password = '';
     await load();
   } catch (e) {
-    // 结果未知先对账：成员已建则报成功，避免重复邀请撞已存在
+    // 仅结果未知（超时/网络/5xx）才对账：409 已注册等明确驳回绝不因列表里有该成员
+    // 就误报已邀请、让转告未设置的临时密码（重复邀请/他人刚建号都不是本次建的）
     await load();
-    if (list.value.some((u) => u.phoneNumber === phone)) {
+    if (
+      isTeamInviteReconciledSuccess({
+        outcomeUnknown: isRetriableMpTransportError(e),
+        phoneNumber: phone,
+        displayName,
+        roleKey,
+        before: membersBefore,
+        after: list.value
+      })
+    ) {
       showSuccess('已邀请，请转告临时密码');
       inviteVisible.value = false;
+      form.password = '';
     } else {
       showLongError(e, '邀请失败');
     }

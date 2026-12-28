@@ -59,6 +59,7 @@
         {{ listHydrated ? `共 ${filteredPoints.length} 个柜机落点` : `落点${UI_COPY.loading}` }}
       </button>
       <span v-if="tileHint" class="tile-hint">{{ tileHint }}</span>
+      <span v-if="invalidHint" class="tile-hint">{{ invalidHint }}</span>
     </div>
 
     <div class="map-side-panel">
@@ -74,15 +75,13 @@
           <div class="row-main">
             <strong>{{ p.deviceName || p.deviceId }}</strong>
             <el-tag size="small" :type="p.onlineStatus === 'ONLINE' ? 'success' : 'info'">
-              {{
-                displayLabel('online_status', p.onlineStatus === 'ONLINE' ? 'ONLINE' : 'OFFLINE')
-              }}
+              {{ onlineLabel(p.onlineStatus) }}
             </el-tag>
           </div>
           <div class="row-sub">
-            {{ p.deviceId }} · {{ lifecycleLabel(p.lifecycleStatus) }} ·
-            {{ p.salesLocked ? '停售' : '可售' }}
+            {{ p.deviceId }} · {{ lifecycleLabel(p.lifecycleStatus) }} · {{ salesLabel(p) }}
           </div>
+          <div class="row-sub">商户：{{ p.merchantName || p.merchantId || '无' }}</div>
           <div class="row-sub">{{ p.address || '无地址' }}</div>
           <div class="row-actions">
             <el-button
@@ -160,6 +159,8 @@ const areaKeyword = ref('');
 const keyword = ref('');
 const selectedId = ref('');
 const tileHint = ref('');
+/** 无效坐标提示与底图提示分开：共用一个变量会互相覆盖、且成功刷新后残留旧提示 */
+const invalidHint = ref('');
 const points = ref<MapPoint[]>([]);
 const mapEl = ref<HTMLElement | null>(null);
 let map: L.Map | null = null;
@@ -194,8 +195,10 @@ const filteredPoints = computed(() => {
       if (!hay.includes(area)) return false;
     }
     if (kw) {
-      const hay =
-        `${p.deviceId || ''} ${p.deviceName || ''} ${p.merchantId || ''} ${p.address || ''}`.toLowerCase();
+      const hay = (
+        `${p.deviceId || ''} ${p.deviceName || ''} ${p.merchantId || ''} ` +
+        `${p.merchantName || ''} ${p.address || ''}`
+      ).toLowerCase();
       if (!hay.includes(kw)) return false;
     }
     return true;
@@ -206,17 +209,34 @@ function lifecycleLabel(s?: string) {
   return lifecycleOptions.find((o) => o.value === s)?.label || s || '未知状态';
 }
 
+/** 在线状态未知（UNKNOWN / 缺失）不得冒充离线：字典有 UNKNOWN，与档案页口径一致 */
+function onlineLabel(s?: string) {
+  if (s === 'ONLINE' || s === 'OFFLINE') return displayLabel('online_status', s);
+  return displayLabel('online_status', 'UNKNOWN');
+}
+
+/** salesLocked 缺失 = 未知，不得默认「可售」 */
+function salesLabel(p: MapPoint) {
+  if (p.salesLocked == null) return '售卖状态未知';
+  return p.salesLocked ? '停售' : '可售';
+}
+
 function applyFilters() {
   renderMarkers();
 }
 
+let loadSeq = 0;
+
 async function load() {
+  // 快速切生命周期时旧请求可能晚到覆盖新筛选的落点：按序号丢弃过期结果
+  const seq = ++loadSeq;
   loading.value = true;
   loadFailed.value = false;
   try {
     const q = new URLSearchParams();
     if (lifecycleStatus.value) q.set('lifecycleStatus', lifecycleStatus.value);
     const rows = await api.request<MapPoint[]>(AdminEndpoints.devicesMapPoints(q), 'GET');
+    if (seq !== loadSeq) return;
     // 无效坐标此前直接进 Leaflet：NaN/越界会让 fitBounds 抛错或整图飞走且无提示
     const valid = (rows || []).filter(
       (p) =>
@@ -226,19 +246,21 @@ async function load() {
         Math.abs(p.longitude) <= 180 &&
         !(p.latitude === 0 && p.longitude === 0)
     );
-    if (valid.length < (rows || []).length) {
-      tileHint.value = `${(rows || []).length - valid.length} 个点位坐标无效，未上图`;
-    }
+    invalidHint.value =
+      valid.length < (rows || []).length
+        ? `${(rows || []).length - valid.length} 个点位坐标无效，未上图`
+        : '';
     points.value = valid;
     listHydrated.value = true;
     await nextTick();
     renderMarkers();
   } catch (e) {
+    if (seq !== loadSeq) return;
     // 此前 finally 无条件 listHydrated=true，失败也显示「暂无落点」误导排查方向
     loadFailed.value = true;
     ElMessage.error(e instanceof Error ? e.message : '加载失败，请重试');
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -366,6 +388,10 @@ function renderMarkers() {
   cluster.clearLayers();
   markerById.clear();
   const list = filteredPoints.value;
+  // 选中点被筛选掉后清选中态，避免列表/图标残留一个已不在图上的「选中」
+  if (selectedId.value && !list.some((p) => p.deviceId === selectedId.value)) {
+    selectedId.value = '';
+  }
   const bounds: L.LatLngExpression[] = [];
   for (const p of list) {
     const latlng: L.LatLngExpression = [p.latitude, p.longitude];
@@ -373,9 +399,8 @@ function renderMarkers() {
     const marker = L.marker(latlng, {
       icon: pinIcon(selectedId.value === p.deviceId)
     });
-    const isOnline = p.onlineStatus === 'ONLINE';
-    const status = displayLabel('online_status', isOnline ? 'ONLINE' : 'OFFLINE');
-    const locked = p.salesLocked ? '停售' : '可售';
+    const status = onlineLabel(p.onlineStatus);
+    const locked = salesLabel(p);
     marker.bindPopup(
       `<strong>${escapeHtml(p.deviceName || p.deviceId)}</strong><br/>${escapeHtml(p.deviceId)}<br/>${status} · ${locked} · ${escapeHtml(lifecycleLabel(p.lifecycleStatus))}<br/>路线：${escapeHtml(p.routeCode || '无')}<br/>${escapeHtml(p.address || '')}<br/><a href="#" class="map-goto" data-id="${escapeAttr(p.deviceId)}">查看详情</a>`
     );
@@ -479,6 +504,8 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  pendingFocus?.();
+  pendingFocus = null;
   map?.remove();
   map = null;
   cluster = null;

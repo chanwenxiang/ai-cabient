@@ -88,6 +88,10 @@
             </div>
           </template>
         </el-tree>
+        <el-empty
+          v-if="!loading && !orgTree.length"
+          description="暂无组织，点击「新增顶级组织」创建"
+        />
       </el-tab-pane>
 
       <el-tab-pane label="场地合同" name="contracts">
@@ -232,7 +236,7 @@
             placeholder="账期（可空=配置默认）"
             clearable
             style="width: 180px"
-            @change="loadBills"
+            @change="onBillFilterChange"
           />
           <!-- P3-10（2026-11-12）：与设备租赁页同族，改字典驱动。
                此筛选器同时服务 site_rent_bill_status 与 device_data_fee_bill_status，
@@ -242,7 +246,7 @@
             clearable
             placeholder="状态"
             style="width: 120px"
-            @change="loadBills"
+            @change="onBillFilterChange"
           >
             <el-option
               v-for="item in billStatusOptions"
@@ -597,7 +601,7 @@
         />
       </div>
       <div class="rent-sum" :class="{ 'is-ok': rentShareSumOk, 'is-bad': !rentShareSumOk }">
-        份额合计 <strong>{{ rentShareSumPct.toFixed(2) }}%</strong>
+        生效份额合计 <strong>{{ rentShareSumPct.toFixed(2) }}%</strong>
         <span v-if="rentShareSumOk">（已满 100%，可保存）</span>
         <span v-else>（还差 {{ (100 - rentShareSumPct).toFixed(2) }}%，或超出请调低）</span>
       </div>
@@ -819,7 +823,8 @@ const crud = useCrudTable<SiteContractDto>({
 
 /** 拉全量合同（后端无关键词参数）：按页循环到取满 total，带安全上限防死循环。 */
 async function fetchAllContractPages(): Promise<SiteContractDto[]> {
-  const size = 200;
+  // 后端 listPage 把 size 钳到 100；前端按 200 请求会让页码偏移错位漏行
+  const size = 100;
   const all: SiteContractDto[] = [];
   for (let page = 0; page < 50; page += 1) {
     const q = new URLSearchParams({ page: String(page), size: String(size) });
@@ -830,6 +835,10 @@ async function fetchAllContractPages(): Promise<SiteContractDto[]> {
     const items = data.items || [];
     all.push(...items);
     if (!items.length || all.length >= (Number(data.total) || 0)) break;
+    if (page === 49 && all.length < (Number(data.total) || 0)) {
+      // 安全上限截断必须可见，不能拿不全的列表冒充全量做筛选/导出
+      ElMessage.warning(`合同总数 ${data.total} 超过前端全量上限，列表仅显示前 ${all.length} 条`);
+    }
   }
   return all;
 }
@@ -982,8 +991,12 @@ type RentRuleForm = {
   status: string;
 };
 const rentRules = ref<RentRuleForm[]>([]);
+// 后端只校验 ACTIVE 规则份额合计 100%（INACTIVE 不参与出账）；
+// 前端旧版把停用规则也算进去 ⇒ 合法配置被前端拦、或前端放行后端拒
 const rentShareSumPct = computed(() =>
-  rentRules.value.reduce((s, r) => s + (Number(r.sharePct) || 0), 0)
+  rentRules.value
+    .filter((r) => (r.status || 'ACTIVE') === 'ACTIVE')
+    .reduce((s, r) => s + (Number(r.sharePct) || 0), 0)
 );
 const rentShareSumOk = computed(() => Math.abs(rentShareSumPct.value - 100) < 0.005);
 
@@ -1122,9 +1135,11 @@ async function loadDevices() {
         AdminEndpoints.devicesRef,
         'GET'
       )) || [];
-  } catch {
+  } catch (e) {
     if (!loadSeq.isCurrent(seq, 'loadDevices')) return;
     deviceOptions.value = [];
+    // 静默清空会让分配/合同弹窗看起来「没有柜机」；显式报错区分加载失败与真无设备
+    ElMessage.error(e instanceof Error ? `柜机列表加载失败：${e.message}` : '柜机列表加载失败');
   }
 }
 
@@ -1194,6 +1209,17 @@ async function saveNode() {
 }
 
 async function toggleNode(node: OrgNodeDto) {
+  if (node.enabled) {
+    try {
+      await ElMessageBox.confirm(
+        `确认停用组织「${node.name}」？其下 ${node.deviceIds.length} 台柜机的归属不变，但组织将标记为停用。`,
+        '停用组织',
+        { type: 'warning' }
+      );
+    } catch {
+      return;
+    }
+  }
   try {
     await api.request(AdminEndpoints.orgNodeToggle(node.nodeId, !node.enabled), 'POST');
     await loadAll();
@@ -1246,6 +1272,18 @@ async function saveContract() {
     ElMessage.warning('请选择柜机并填写场地名称');
     return;
   }
+  if (contractForm.value.monthlyFeeYuan == null || contractForm.value.monthlyFeeYuan < 0) {
+    ElMessage.warning('请填写月费（不能为负；免费场地填 0）');
+    return;
+  }
+  if (
+    contractForm.value.startDate &&
+    contractForm.value.endDate &&
+    contractForm.value.endDate < contractForm.value.startDate
+  ) {
+    ElMessage.warning('合同到期不能早于开始');
+    return;
+  }
   saving.value = true;
   try {
     await api.request(AdminEndpoints.siteContract(contractForm.value.deviceId), 'PUT', {
@@ -1285,7 +1323,9 @@ async function removeContract(row: SiteContractDto) {
   }
 }
 
+let rentSplitSeq = 0;
 async function openRentSplit(row: SiteContractDto) {
+  const seq = ++rentSplitSeq;
   rentSplitContractId.value = row.contractId;
   rentSplitSiteName.value = row.siteName;
   // 🔴 先清空再拉：加载失败/未返回时弹窗里不能留着上一份合同的规则，
@@ -1305,6 +1345,7 @@ async function openRentSplit(row: SiteContractDto) {
         status?: string;
       }[]
     >(AdminEndpoints.siteContractRentSplitRules(row.contractId), 'GET');
+    if (seq !== rentSplitSeq) return;
     rentRules.value = (rules || []).map((r) =>
       emptyRentRule({
         partyType: r.partyType,
@@ -1323,10 +1364,11 @@ async function openRentSplit(row: SiteContractDto) {
       ];
     }
   } catch (e) {
+    if (seq !== rentSplitSeq) return;
     rentRules.value = [];
     ElMessage.error(e instanceof Error ? e.message : '加载分账失败');
   } finally {
-    rentSplitLoading.value = false;
+    if (seq === rentSplitSeq) rentSplitLoading.value = false;
   }
 }
 
@@ -1334,8 +1376,18 @@ async function saveRentSplit() {
   if (rentSplitContractId.value == null) return;
   if (rentSplitLoading.value) return;
   if (!rentShareSumOk.value) {
-    ElMessage.warning(`份额合计 ${rentShareSumPct.value.toFixed(2)}%，须等于 100%`);
+    ElMessage.warning(`生效份额合计 ${rentShareSumPct.value.toFixed(2)}%，须等于 100%`);
     return;
+  }
+  for (const r of rentRules.value) {
+    if (r.sharePct == null || r.fixedYuan == null || r.fixedYuan < 0) {
+      ElMessage.warning('每方份额与固定金额都须填写（固定金额可填 0）');
+      return;
+    }
+    if (r.effectiveFrom && r.effectiveTo && r.effectiveTo < r.effectiveFrom) {
+      ElMessage.warning('分账规则生效止不能早于生效起');
+      return;
+    }
   }
   saving.value = true;
   try {
@@ -1427,12 +1479,21 @@ async function loadBills() {
     }
   } catch (e) {
     if (!loadSeq.isCurrent(seq, 'loadBills')) return;
+    rentBills.value = [];
+    dataFeeBills.value = [];
+    billTotal.value = 0;
     ElMessage.error(e instanceof Error ? e.message : '账单加载失败');
   } finally {
     loadingInflight = Math.max(0, loadingInflight - 1);
     if (loadingInflight === 0) loading.value = false;
     if (loadSeq.isCurrent(seq, 'loadBills')) billsHydrated.value = true;
   }
+}
+
+function onBillFilterChange() {
+  // 改账期/状态必须回第 1 页：停在旧页码会查出空表，假装「没账单」
+  billPage.value = 1;
+  void loadBills();
 }
 
 function onBillSizeChange() {
@@ -1453,18 +1514,28 @@ async function submitGenerateBills() {
   saving.value = true;
   try {
     const body = { billMonth: generateMonth.value || null };
+    let created: unknown[] = [];
     if (feeBillKind.value === FEE_KIND_DATA) {
-      await api.request(AdminEndpoints.deviceDataFeeBillsGenerate, 'POST', body);
+      created =
+        (await api.request<unknown[]>(AdminEndpoints.deviceDataFeeBillsGenerate, 'POST', body)) ||
+        [];
     } else if (generateContractId.value != null) {
-      await api.request(
-        AdminEndpoints.siteContractRentBillsGenerate(generateContractId.value),
-        'POST',
-        body
-      );
+      created =
+        (await api.request<unknown[]>(
+          AdminEndpoints.siteContractRentBillsGenerate(generateContractId.value),
+          'POST',
+          body
+        )) || [];
     } else {
-      await api.request(AdminEndpoints.siteRentBillsGenerate, 'POST', body);
+      created =
+        (await api.request<unknown[]>(AdminEndpoints.siteRentBillsGenerate, 'POST', body)) || [];
     }
-    ElMessage.success('账单已生成');
+    // 0 张通常是「已出过账/不在租期/无生效分账」被跳过，不能报假成功
+    if (created.length) {
+      ElMessage.success(`账单已生成 ${created.length} 张`);
+    } else {
+      ElMessage.warning('未生成新账单（可能已出过账、不在租期或无可出账对象）');
+    }
     generateVisible.value = false;
     if (generateMonth.value) {
       billMonthFilter.value = generateMonth.value;

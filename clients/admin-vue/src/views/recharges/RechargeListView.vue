@@ -62,7 +62,12 @@
             </template>
           </el-table-column>
           <el-table-column label="金额" width="120" align="center" class-name="col-money">
-            <template #default="{ row }">{{ yuan(row.amountCents) }}</template>
+            <template #default="{ row }">
+              <div>{{ yuan(row.amountCents) }}</div>
+              <div v-if="Number(row.refundedCents) > 0" class="muted">
+                已退 {{ yuan(row.refundedCents) }}
+              </div>
+            </template>
           </el-table-column>
           <el-table-column
             label="渠道"
@@ -188,7 +193,7 @@ const crud = useCrudTable<Record<string, unknown>>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '充值',
   exportPerm: 'ops:recharge:export',
-  headers: ['充值单', '用户', '用户手机', '用户ID', '金额', '渠道', '状态', '时间'],
+  headers: ['充值单', '用户', '用户手机', '用户ID', '金额', '已退金额', '渠道', '状态', '时间'],
   toRows: (rows) =>
     rows.map((row) => [
       row.orderId,
@@ -196,6 +201,7 @@ const csvOptions: CrudCsvOptions = {
       maskPhoneDisplay(String(row.userPhone || '')),
       row.userId,
       centsToYuanCsv(row.amountCents),
+      centsToYuanCsv(row.refundedCents),
       displayLabel('pay_channel', String(row.channel || ''), '未知'),
       displayLabel('recharge_status', String(row.status || ''), '未知状态'),
       formatDateTime(String(row.createdAt || ''))
@@ -234,22 +240,29 @@ function onAction({ key, row }: { key: string; row: Record<string, unknown> }) {
 
 async function refundRecharge(row: Record<string, unknown>) {
   const orderId = String(row.orderId || '');
-  if (!orderId) return;
-  // §12 #88：标题原先只有 orderId —— 行里明明有 amountCents，
-  // 而这是原路退真金白银的入口，确认面必须让运营看到「退哪一单、退多少钱、给谁」。
-  const amountText = yuan(row.amountCents); // 缺失显未统计，不假 ¥0.00 让运营盲退
+  // 在途守卫必须在弹窗前占位：原先确认后才置 busy，弹窗期间连点可开多个确认框重复提交。
+  if (!orderId || refundBusyId.value) return;
+  refundBusyId.value = orderId;
+  // §12 #88：确认面必须让运营看到「退哪一单、退多少钱、给谁」。后端只退剩余本金
+  // （面额−已退，且已消费/赠送/冻结部分不退），标题不得拿面额冒充本次退款额。
+  const amountCents = Number(row.amountCents);
+  const refundedCents = Number(row.refundedCents);
+  const remainingText =
+    Number.isFinite(amountCents) && Number.isFinite(refundedCents)
+      ? yuan(Math.max(0, amountCents - refundedCents))
+      : yuan(row.amountCents);
   const channelText = displayLabel('pay_channel', String(row.channel || ''), '未知渠道');
   try {
     const { value } = await ElMessageBox.prompt(
-      `充值单 ${displayBizNo(orderId)}｜用户 ${enrichedUserDisplay(row).primary}${enrichedUserDisplay(row).secondary ? `（${enrichedUserDisplay(row).secondary}）` : ''}｜${channelText}｜退款金额 ${amountText}（原路退回并按充值单核销）。请填写退款原因（可选）`,
-      `退款 ${amountText}`,
+      `充值单 ${displayBizNo(orderId)}｜用户 ${enrichedUserDisplay(row).primary}${enrichedUserDisplay(row).secondary ? `（${enrichedUserDisplay(row).secondary}）` : ''}｜${channelText}｜充值 ${yuan(row.amountCents)}${refundedCents > 0 ? `，已退 ${yuan(row.refundedCents)}` : ''}，本次最多退剩余本金 ${remainingText}（已消费/赠送/冻结部分不退，实际以服务端核算为准，原路退回）。请填写退款原因（可选）`,
+      `退款（最多 ${remainingText}）`,
       {
         confirmButtonText: '确认退款',
         cancelButtonText: '取消',
-        inputPlaceholder: '退款原因'
+        inputPlaceholder: '退款原因（不超过 200 字）',
+        inputValidator: (v: string) => !v || v.trim().length <= 200 || '退款原因不超过 200 字'
       }
     );
-    refundBusyId.value = orderId;
     await api.request(AdminEndpoints.rechargeRefund(orderId), 'POST', {
       reason: (value || '').trim() || undefined
     });
@@ -358,6 +371,10 @@ onActivated(() => {
 .title {
   font-weight: 600;
   font-size: var(--admin-font-size-title);
+}
+.muted {
+  color: var(--el-text-color-secondary);
+  font-size: var(--admin-font-size-sm);
 }
 .hint {
   color: var(--el-text-color-secondary);

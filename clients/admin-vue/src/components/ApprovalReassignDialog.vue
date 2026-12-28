@@ -51,7 +51,7 @@
           v-model="reason"
           type="textarea"
           :rows="3"
-          maxlength="500"
+          maxlength="200"
           show-word-limit
           placeholder="请填写转派原因，将记入审批记录"
         />
@@ -102,8 +102,11 @@ const reason = ref('');
 const submitting = ref(false);
 
 function operatorLabel(op: OperatorOption): string {
-  const parts = [op.name || `用户 ${op.userId}`];
-  if (op.phoneNumber) parts.push(op.phoneNumber);
+  const parts = [op.name || '用户 ' + op.userId];
+  if (op.phoneNumber) {
+    const phone = String(op.phoneNumber);
+    parts.push(phone.length >= 7 ? phone.slice(0, 3) + '****' + phone.slice(-4) : '****');
+  }
   if (op.roleNames?.length) parts.push(op.roleNames.join('、'));
   return parts.join(' · ');
 }
@@ -117,7 +120,9 @@ async function loadOperators() {
     );
     const page = normalizeListPage(data);
     operatorsTotal.value = page.total;
-    operators.value = page.items.filter((op) => op?.userId != null && op.status !== 'INACTIVE');
+    operators.value = page.items.filter(
+      (op) => op?.userId != null && (op.status == null || op.status === 'ACTIVE')
+    );
   } catch {
     // 无运营账号列表权限等场景：留空走手输用户ID兜底，转派本身由后端校验超管
     operators.value = [];

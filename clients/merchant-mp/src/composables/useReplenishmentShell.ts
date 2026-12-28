@@ -2,7 +2,7 @@ import { computed, type ComputedRef, type Ref } from 'vue';
 import { safeSetClipboardData } from '@aicabinet/shared-uni/safe-uni-call';
 import { showError, showSuccess } from '@/utils/notify';
 import { dictOptions } from '@aicabinet/shared-dict';
-import { emptyDisplay, formatDateTimeShort } from '@aicabinet/shared-uni/format';
+import { emptyDisplay, formatDateTimeShort, shanghaiParts } from '@aicabinet/shared-uni/format';
 import { isMerchantLoggedIn } from '@/utils/merchant-api';
 import { seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import { setSkipCheckInLocation } from '@/utils/checkin-location-pref';
@@ -50,9 +50,10 @@ export function useReplenishmentShell(opts: {
   handleDeepLinkAfterLoad: (open: Task | undefined, wantedTaskId: number | null) => Promise<void>;
 }) {
   const heroSubtitle = computed(() => '扫码到柜 → 签到 → 开门 → 核对履约');
-  const efficiencyRateText = computed(() =>
-    opts.efficiency.value ? `${opts.efficiency.value.completionRatePercent}%` : '暂无'
-  );
+  const efficiencyRateText = computed(() => {
+    const pct = Number(opts.efficiency.value?.completionRatePercent);
+    return opts.efficiency.value && Number.isFinite(pct) ? `${pct}%` : '暂无';
+  });
 
   const detailIsPullOff = computed(() => {
     if (!opts.lines.value.length) {
@@ -150,7 +151,10 @@ export function useReplenishmentShell(opts: {
   function formatDateOnly(value?: string) {
     if (!value) return '';
     const raw = String(value).trim();
-    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+    // 纯日期串原样取；带时间的串必须先转上海时区再取日期，直接 slice 会差一天（UTC 日期）
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    const p = shanghaiParts(raw);
+    if (p) return `${p.year}-${p.month}-${p.day}`;
     return formatDateTimeShort(raw, raw).slice(0, 10);
   }
 

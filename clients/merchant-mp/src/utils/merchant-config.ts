@@ -28,6 +28,7 @@ const CACHE_TTL_MS = 5 * 60_000;
 let fetchedAt = 0;
 
 function enabled(raw: unknown): boolean {
+  // 严格白名单值：与钉住契约一致（"TRUE"/任意串属异常配置，按关处理而非静默放开开关）
   return raw === true || raw === 'true' || raw === '1';
 }
 
@@ -85,7 +86,8 @@ function feeParams(prefix: 'merchant' | 'line') {
   const flatFeeCents = nonNegativeCents(cache.value?.[`${prefix}WithdrawFeeCents`]);
   const feeBps = nonNegativeCents(cache.value?.[`${prefix}WithdrawFeeBps`]);
   const feeCapCents = nonNegativeCents(cache.value?.[`${prefix}WithdrawFeeCapCents`]);
-  if (flatFeeCents == null || feeBps == null || feeCapCents == null) return null;
+  // feeBps 超 10000（100%）属配置错误，预览会算出超过提现额的手续费，按未取到处理
+  if (flatFeeCents == null || feeBps == null || feeBps > 10_000 || feeCapCents == null) return null;
   return { flatFeeCents, feeBps, feeCapCents };
 }
 

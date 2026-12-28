@@ -33,11 +33,14 @@ public final class WithdrawFeeCalculator {
         }
         long flat = Math.max(0L, flatFeeCents);
         long bps = Math.max(0L, feeBps);
-        long fee = flat + amountCents * bps / 10_000L;
-        // 🔴 溢出保护：amountCents 已是 long，bps 异常大时乘法可能溢出为负
-        if (fee < 0L) {
-            fee = Long.MAX_VALUE;
-        }
+        // 🔴 溢出保护：乘法溢出可能回绕成小的正数，只查 fee<0 拦不住（会算出极低手续费）。
+        // BigInteger 精确算后钳到 Long.MAX_VALUE，再走封顶/≥金额判定。
+        java.math.BigInteger exact = java.math.BigInteger.valueOf(flat).add(
+                java.math.BigInteger.valueOf(amountCents)
+                        .multiply(java.math.BigInteger.valueOf(bps))
+                        .divide(java.math.BigInteger.valueOf(10_000L)));
+        long fee = exact.compareTo(java.math.BigInteger.valueOf(Long.MAX_VALUE)) > 0
+                ? Long.MAX_VALUE : exact.longValue();
         long cap = Math.max(0L, feeCapCents);
         if (cap > 0L) {
             fee = Math.min(fee, cap);

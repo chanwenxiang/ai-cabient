@@ -143,7 +143,19 @@ public class SysDictBootstrap implements ApplicationRunner {
 
     /** MA-079：代码内置字典类型（OrgService 等以它为写入白名单），运营台不得硬删。 */
     public static boolean isBuiltinDictType(String dictType) {
-        return seedCatalog().containsKey(dictType);
+        return dictType != null && seedCatalog().containsKey(dictType.trim().toLowerCase());
+    }
+
+    /**
+     * 代码内置字典项（种子基线）：运营台不得硬删——删了重启也会被 ensureMissingDictItems
+     * 以 ACTIVE 复活（假删除），且历史数据标签/白名单随之丢失；确需下线请改状态为停用。
+     */
+    public static boolean isBuiltinDictItem(String dictType, String dictValue) {
+        if (dictType == null || dictValue == null) {
+            return false;
+        }
+        SeedType seed = seedCatalog().get(dictType.trim().toLowerCase());
+        return seed != null && seed.items().containsKey(dictValue.trim().toUpperCase());
     }
 
     private static Map<String, SeedType> seedCatalog() {

@@ -85,6 +85,11 @@ public class DeviceAvailabilityKpiService {
     /** 指定日期：已有日快照返回快照（终值），无快照则按当天口径实时计算。 */
     @Transactional(readOnly = true)
     public DeviceAvailabilityKpiDto getByDate(LocalDate date) {
+        // 未来日期无事件是「还没发生」，不是统计为 0：拒绝而非回一排假 0
+        if (date != null && date.isAfter(LocalDate.now(ZONE))) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "统计日期不能晚于今天");
+        }
         DeviceAvailabilityKpiDaily existing = kpiRepository.selectById(date);
         return existing != null ? toDto(existing) : toDto(computeRow(date));
     }
@@ -266,7 +271,7 @@ public class DeviceAvailabilityKpiService {
                 row.getAvgRecoverHours(),
                 // 历史行无样本落过假 0：读侧按未知（null）呈现，不回放假值
                 nz(row.getAutoUnlockCount()) + nz(row.getManualUnlockCount()) > 0
-                        ? row.getManualInterventionRate() : null); 
+                        ? row.getManualInterventionRate() : null);
     }
 
     private static int nz(Integer v) {

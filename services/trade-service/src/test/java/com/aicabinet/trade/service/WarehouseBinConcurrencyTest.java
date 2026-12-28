@@ -38,6 +38,7 @@ class WarehouseBinConcurrencyTest {
         service = new WarehouseBinService(permissionService, binRepository, binStockRepository,
                 warehouseRepository, skuCatalogRepository, warehouseService, outboundLineMapper,
                 distributedLockService, movementRepository);
+        org.mockito.Mockito.lenient().when(warehouseService.pushdownWarehouseIds(org.mockito.ArgumentMatchers.any())).thenReturn(null);
     }
 
     @Test

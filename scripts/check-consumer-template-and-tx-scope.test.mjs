@@ -70,6 +70,22 @@ assert(viewProblems(view).length === 0, '真树 view 应绿');
     '去短事务须红'
   );
 }
+// ②b 判据放宽：resolveTextName 带附加参数 / 单参旧形态都须绿，去调用须红
+{
+  const singleArg = auto.replace(
+    'resolveTextName(productId, unavailable)',
+    'resolveTextName(productId)'
+  );
+  assert(singleArg !== auto, '单参用例注入须生效');
+  assert(txProblems(singleArg).length === 0, 'resolveTextName 单参旧形态须绿');
+  assert(txProblems(auto).length === 0, 'resolveTextName 双参形态须绿');
+  const removed = auto.replace('resolveTextName(productId, unavailable)', 'productId');
+  assert(removed !== auto, '去调用用例注入须生效');
+  assert(
+    txProblems(removed).some((p) => p.includes('resolveTextName')),
+    '去 resolveTextName 须红'
+  );
+}
 // ③ 残留壳应保留（历史登记引用），且不得重新长出第二份判据
 assert(existsSync(LEFTOVER), 'JiangyiLearningLibraryService 委托壳应保留（历史登记引用）');
 {

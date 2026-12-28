@@ -317,6 +317,86 @@ class OpsCatalogAdminServiceTest {
         verify(fileAttachmentService).releaseSkuImageIfUnused("/api/v2/media/sku-images/100");
     }
 
+
+    /**
+     * 部分更新：status/vision/效期缺省（null）必须保留存量。
+     * 此前 DTO 紧凑构造器把缺省 status 归 ACTIVE，局部 PUT 会把已下架商品静默重新上架。
+     */
+    @Test
+    void applySkuRequest_nullFieldsPreserveExisting() {
+        SkuCatalog sku = new SkuCatalog();
+        sku.setSkuId("311");
+        sku.setStatus("INACTIVE");
+        sku.setVisionEnabled(false);
+        sku.setNearExpiryDays(14);
+        sku.setStorageType("CHILLED");
+        sku.setPurchaseCostCents(2880);
+        sku.setPackQty(24);
+        UpsertSkuRequest req = new UpsertSkuRequest(
+                "311", "可乐", 350, null, null,
+                null, null, null, null, null,
+                null, null, null, null, null, null,
+                null, null, null, null, null,
+                null, null, null, null, 24, null, null, null,
+                java.util.List.of(new com.aicabinet.common.dto.SkuSceneLimitItem("OFFICE", 5)));
+
+        OpsCatalogAdminService.applySkuRequest(sku, req);
+
+        assertEquals("INACTIVE", sku.getStatus());
+        org.junit.jupiter.api.Assertions.assertFalse(sku.isVisionEnabled());
+        assertEquals(14, sku.getNearExpiryDays());
+        assertEquals("CHILLED", sku.getStorageType());
+        assertEquals(2880, sku.getPurchaseCostCents());
+        assertEquals(24, sku.getPackQty());
+    }
+
+    /** 数值 0 是清除哨兵：成本/限价清为未知（null），不是把 0 落库算出 100% 毛利。 */
+    @Test
+    void applySkuRequest_zeroCostAndBoundsClearToNull() {
+        SkuCatalog sku = new SkuCatalog();
+        sku.setSkuId("311");
+        sku.setStatus("ACTIVE");
+        sku.setPurchaseCostCents(2880);
+        sku.setMinPriceCents(300);
+        sku.setMaxPriceCents(500);
+        UpsertSkuRequest req = new UpsertSkuRequest(
+                "311", "可乐", 350, null, true,
+                null, null, null, null, "ACTIVE",
+                0, null, null, null, 0, 0,
+                null, null, null, null, null,
+                null, null, null, "件", 24, null, 0, 0,
+                java.util.List.of(new com.aicabinet.common.dto.SkuSceneLimitItem("OFFICE", 5)));
+
+        OpsCatalogAdminService.applySkuRequest(sku, req);
+
+        assertNull(sku.getPurchaseCostCents());
+        assertNull(sku.getMinPriceCents());
+        assertNull(sku.getMaxPriceCents());
+        assertNull(sku.getShelfLifeDays());
+        assertNull(sku.getNearExpiryPriceCents());
+    }
+
+    /** 召回后重新上架必须复位 offShelfMode，否则再普通下架仍按召回「立即停售」处理。 */
+    @Test
+    void applySkuRequest_relistResetsRecallMode() {
+        SkuCatalog sku = new SkuCatalog();
+        sku.setSkuId("311");
+        sku.setStatus("INACTIVE");
+        sku.setOffShelfMode("RECALL");
+        UpsertSkuRequest req = new UpsertSkuRequest(
+                "311", "可乐", 350, null, true,
+                null, null, null, null, "ACTIVE",
+                null, null, null, null, null, null,
+                null, null, null, null, null,
+                null, null, null, "件", 1, null, null, null,
+                java.util.List.of(new com.aicabinet.common.dto.SkuSceneLimitItem("OFFICE", 5)));
+
+        OpsCatalogAdminService.applySkuRequest(sku, req);
+
+        assertEquals("ACTIVE", sku.getStatus());
+        assertEquals("STOP_REPLENISH", sku.getOffShelfMode());
+    }
+
     /** V404 字典门桩：字典恒空 ⇒ 服务回落 KNOWN_SCENES（与改造前行为一致） */
     private static SysDictService sceneDictStub() {
         SysDictService stub = org.mockito.Mockito.mock(SysDictService.class);

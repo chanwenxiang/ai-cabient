@@ -55,7 +55,7 @@ const cases = [
   ],
   ['MA-433', 'nginx', (s) => s.replace('real_ip_header X-Forwarded-For;', '')],
   ['MA-437', 'ha', (s) => s.replace('-f infra/docker-compose.prod-managed.yml', '')],
-  ['MA-442', 'flowService', (s) => s.replace('countByFlowTypeAndRefId(flowType, refId)', '0')],
+  ['MA-442', 'flowService', (s) => s.replaceAll('countByRefTypeAndRefId(refType, refId)', '0')],
   ['MA-442', 'flowMigration', (s) => s.replace('uq_platform_fund_payout_ref', 'no_unique_index')],
   [
     'MA-443',

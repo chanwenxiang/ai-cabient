@@ -29,6 +29,7 @@ public final class AlipayBillCsvParser {
     /** 支付宝对账 zip：限制条目数与单文件体积，防止 zip bomb / 路径穿越 */
     private static final int MAX_ZIP_ENTRIES = 32;
     private static final long MAX_ENTRY_UNCOMPRESSED_BYTES = 32L * 1024 * 1024;
+    private static final long MAX_TOTAL_UNCOMPRESSED_BYTES = 64L * 1024 * 1024;
 
     private AlipayBillCsvParser() {}
 
@@ -104,6 +105,7 @@ public final class AlipayBillCsvParser {
     static List<PlatformBillLine> parseZip(byte[] zipBytes, LocalDate billDate) {
         List<PlatformBillLine> all = new ArrayList<>();
         int csvEntries = 0;
+        long totalUncompressed = 0;
         try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
             ZipEntry entry;
             int entryCount = 0;
@@ -116,7 +118,14 @@ public final class AlipayBillCsvParser {
                 if (!name.contains("..") && !name.startsWith("/") && !entry.isDirectory()
                         && name.toLowerCase(Locale.ROOT).endsWith(".csv")) {
                     csvEntries++;
-                    byte[] csvBytes = readZipEntryBounded(zis, MAX_ENTRY_UNCOMPRESSED_BYTES);
+                    // 单条目上限之外再限总量：32 条目 × 32MB 仍可撑爆内存。
+                    long remaining = MAX_TOTAL_UNCOMPRESSED_BYTES - totalUncompressed;
+                    if (remaining <= 0) {
+                        throw new IllegalStateException("alipay bill zip exceeds total size limit");
+                    }
+                    byte[] csvBytes = readZipEntryBounded(zis,
+                            Math.min(MAX_ENTRY_UNCOMPRESSED_BYTES, remaining));
+                    totalUncompressed += csvBytes.length;
                     all.addAll(parseCsvBytes(csvBytes, billDate));
                 }
             }
@@ -293,7 +302,9 @@ public final class AlipayBillCsvParser {
                 refundNoCol = c;
             }
         }
-        if (merchantCol < 0) {
+        // 无金额列的表头不是可对账账单：旧实现 amountCol=-1 时每行金额按 0 解析，
+        // 台账也为 0 时会假平账。认不出金额列即认不出表头，fail-closed。
+        if (merchantCol < 0 || amountCol < 0) {
             return null;
         }
         return new CsvHeader(headerIdx, platformCol, merchantCol, amountCol, finishCol,
@@ -306,9 +317,10 @@ private static PlatformBillLine parseDataLine(String line, String[] cols, CsvHea
         if (merchantOrderNo.isEmpty()) {
             return null;
         }
-        String platformTradeNo = header.platformCol() >= 0
-                ? cols[header.platformCol()].trim()
-                : merchantOrderNo;
+        String platformCell = header.platformCol() >= 0 ? cols[header.platformCol()].trim() : "";
+        // 平台交易号列存在但单元格为空同样回退商户单号：空串会让多行在下游
+        // 唯一键上互相碰撞/误判重复。
+        String platformTradeNo = platformCell.isEmpty() ? merchantOrderNo : platformCell;
         long amountCents = parseYuan(header.amountCol() >= 0 ? cols[header.amountCol()].trim() : "0");
         Instant tradeTime = resolveTradeTime(cols, header.finishCol(), billDate, ZONE);
         // 退款行：账单自带的负号或「业务类型」退款标识任一命中即判退款，金额统一归负（现金流出）。

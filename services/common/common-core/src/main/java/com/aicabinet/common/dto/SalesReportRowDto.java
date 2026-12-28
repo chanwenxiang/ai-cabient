@@ -29,8 +29,15 @@ public record SalesReportRowDto(
         long refundedCents,
         long refundOrderCount
 ) {
-    /** 净营收（分）= 营收 - 退款。 */
+    /**
+     * 净营收（分）= 营收 - 退款（不钳 0）。
+     *
+     * <p>退款大于营收（跨期/数据异常）时净额为负必须如实呈现：钳 0 会让行净额、
+     * 合计净额、CSV 净额与前端推导净额（report-metrics 同样不钳 0）四处对不上，
+     * 且毛利 = 净营收 − 成本的勾稽关系被破坏。单笔订单的净额下限已在 SQL 侧
+     * （sumNetRevenue / financeSkuBreakdown 的 GREATEST(...,0)）处理，聚合层不再钳。</p>
+     */
     public long netRevenueCents() {
-        return Math.max(0L, revenueCents - Math.max(0L, refundedCents));
+        return revenueCents - Math.max(0L, refundedCents);
     }
 }

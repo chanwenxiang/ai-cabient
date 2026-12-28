@@ -1,5 +1,7 @@
 package com.aicabinet.common.dto;
 
+import jakarta.validation.constraints.Size;
+
 public record SubmitProfitSharingRequest(
-        String wxTransactionId
+        @Size(max = 128) String wxTransactionId
 ) {}

@@ -20,7 +20,7 @@ import com.aicabinet.trade.domain.SkuCatalog;
  *
  * <p>🔴 判据在 SQL 侧还有一份无法共用本函数的副本，它自己也已是单源：
  * {@code DeviceSkuInventoryMapper.xml} 的 sql 片段 {@code onShelfSkuOnly}
- * （{@code EXISTS (SELECT 1 FROM sku_catalog s WHERE s.sku_id = i.sku_id AND s.status = 'ACTIVE')}），
+ * （{@code EXISTS (SELECT 1 FROM sku_catalog s WHERE s.sku_id = i.sku_id AND UPPER(s.status) = 'ACTIVE')}），
  * 四条低库存查询经 {@code lowStockPredicate} 引用它。动这条判据必须 Java + XML 两处一起动。</p>
  */
 public final class SkuOnShelf {

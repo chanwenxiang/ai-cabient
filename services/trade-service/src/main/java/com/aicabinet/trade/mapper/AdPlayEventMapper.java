@@ -28,18 +28,18 @@ public interface AdPlayEventMapper extends BaseTradeMapper<AdPlayEvent> {
      */
     @Select("""
             SELECT COALESCE(position, 'UNKNOWN') AS position,
-                   CASE WHEN activity_id IS NOT NULL THEN 'ACTIVITY' ELSE 'AD_CAMPAIGN' END AS subject_kind,
+                   CASE WHEN activity_id IS NOT NULL THEN 'ACTIVITY' WHEN campaign_id IS NOT NULL THEN 'AD_CAMPAIGN' ELSE 'UNKNOWN' END AS subject_kind,
                    COALESCE(activity_id, campaign_id) AS subject_id,
                    COUNT(*) FILTER (WHERE event_type = 'IMPRESSION') AS exposure_count,
                    COUNT(*) FILTER (WHERE event_type = 'IMPRESSION' AND user_id IS NOT NULL) AS attributed_exposure_count,
                    COUNT(DISTINCT user_id) FILTER (WHERE event_type = 'IMPRESSION') AS exposure_users,
                    COUNT(*) FILTER (WHERE event_type = 'CLICK') AS click_count,
-                   COUNT(*) FILTER (WHERE user_id IS NULL) AS unattributed_count
+                   COUNT(*) FILTER (WHERE user_id IS NULL AND event_type IN ('IMPRESSION', 'CLICK')) AS unattributed_count
             FROM ad_play_event
-            WHERE created_at >= #{since}
+            WHERE created_at >= #{since} AND created_at < #{until}
             GROUP BY 1, 2, 3
             """)
-    List<Map<String, Object>> aggregatePlacementsSince(@Param("since") Instant since);
+    List<Map<String, Object>> aggregatePlacementsSince(@Param("since") Instant since, @Param("until") Instant until);
 
     /**
      * 单用户最大曝光次数（人均是否被一人刷高，就靠这一列看出来）。
@@ -51,17 +51,17 @@ public interface AdPlayEventMapper extends BaseTradeMapper<AdPlayEvent> {
             SELECT t.position, t.subject_kind, t.subject_id, MAX(t.c) AS max_exposure_per_user
             FROM (
               SELECT COALESCE(position, 'UNKNOWN') AS position,
-                     CASE WHEN activity_id IS NOT NULL THEN 'ACTIVITY' ELSE 'AD_CAMPAIGN' END AS subject_kind,
+                     CASE WHEN activity_id IS NOT NULL THEN 'ACTIVITY' WHEN campaign_id IS NOT NULL THEN 'AD_CAMPAIGN' ELSE 'UNKNOWN' END AS subject_kind,
                      COALESCE(activity_id, campaign_id) AS subject_id,
                      user_id,
                      COUNT(*) AS c
               FROM ad_play_event
-              WHERE created_at >= #{since}
+              WHERE created_at >= #{since} AND created_at < #{until}
                 AND event_type = 'IMPRESSION'
                 AND user_id IS NOT NULL
               GROUP BY 1, 2, 3, 4
             ) t
             GROUP BY 1, 2, 3
             """)
-    List<Map<String, Object>> peakExposurePerUserSince(@Param("since") Instant since);
+    List<Map<String, Object>> peakExposurePerUserSince(@Param("since") Instant since, @Param("until") Instant until);
 }

@@ -394,6 +394,52 @@ class WarehouseMonthlyCloseSheetServiceTest {
                             "某人", null));
             assertEquals(409, e.getStatusCode().value(), "处置单向不可逆");
         }
+
+        @Test
+        void claimShouldRejectWhenAmountUnpriced() {
+            WarehouseMonthlyCloseSheet approved = draftSheet(11L);
+            approved.setStatus(WarehouseMonthlyCloseSheet.STATUS_APPROVED);
+            when(sheetMapper.selectById(11L)).thenReturn(approved);
+            when(lineMapper.selectById(21L)).thenReturn(sheetLine(21L, 11L, "SKU-A", -3, null));
+
+            ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                    () -> service.disposeLine(1L, 11L, 21L, WarehouseMonthlyCloseLine.DISP_CLAIM,
+                            "供应商", null));
+            assertEquals(400, e.getStatusCode().value(), "金额未定的索赔进不了台账，必须拦下");
+            verify(writeOffMapper, never()).insert(any());
+        }
+
+        @Test
+        void dispositionMustMatchGapSign() {
+            WarehouseMonthlyCloseSheet approved = draftSheet(11L);
+            approved.setStatus(WarehouseMonthlyCloseSheet.STATUS_APPROVED);
+            when(sheetMapper.selectById(11L)).thenReturn(approved);
+            when(lineMapper.selectById(21L)).thenReturn(sheetLine(21L, 11L, "SKU-A", -3, 1500L));
+            when(lineMapper.selectById(22L)).thenReturn(sheetLine(22L, 11L, "SKU-B", 2, 1600L));
+
+            assertEquals(400, assertThrows(ResponseStatusException.class,
+                    () -> service.disposeLine(1L, 11L, 21L,
+                            WarehouseMonthlyCloseLine.DISP_SURPLUS, null, null))
+                    .getStatusCode().value(), "盘亏不能记盘盈待查");
+            assertEquals(400, assertThrows(ResponseStatusException.class,
+                    () -> service.disposeLine(1L, 11L, 22L,
+                            WarehouseMonthlyCloseLine.DISP_NORMAL_LOSS, null, null))
+                    .getStatusCode().value(), "盘盈不能记正常损耗");
+        }
+
+        @Test
+        void claimShouldRejectOverlongParty() {
+            WarehouseMonthlyCloseSheet approved = draftSheet(11L);
+            approved.setStatus(WarehouseMonthlyCloseSheet.STATUS_APPROVED);
+            when(sheetMapper.selectById(11L)).thenReturn(approved);
+            when(lineMapper.selectById(21L)).thenReturn(sheetLine(21L, 11L, "SKU-A", -3, 1500L));
+
+            assertEquals(400, assertThrows(ResponseStatusException.class,
+                    () -> service.disposeLine(1L, 11L, 21L, WarehouseMonthlyCloseLine.DISP_CLAIM,
+                            "一二三四五六七八九十一二三四五六七", null))
+                    .getStatusCode().value(), "responsible_party 列宽 16，超长须 400 不得 DB 500");
+            verify(writeOffMapper, never()).insert(any());
+        }
     }
 
     @Nested
@@ -530,6 +576,23 @@ class WarehouseMonthlyCloseSheetServiceTest {
                     () -> service.updateLine(1L, 11L, 21L, 9, null, null, null));
             assertEquals(409, e.getStatusCode().value(), "审批后锁单，编辑只能走重新生成");
         }
+
+        @Test
+        void shouldResetDispositionWhenGapSignFlips() {
+            WarehouseMonthlyCloseSheet draft = draftSheet(11L);
+            when(sheetMapper.selectById(11L)).thenReturn(draft);
+            WarehouseMonthlyCloseLine row = sheetLine(21L, 11L, "SKU-A", 2, 1000L);
+            row.setGapDisposition(WarehouseMonthlyCloseLine.DISP_SURPLUS);
+            row.setUnitPriceCents(500L);
+            when(lineMapper.selectById(21L)).thenReturn(row);
+            when(lineMapper.selectList(any())).thenReturn(List.of(row));
+
+            service.updateLine(1L, 11L, 21L, 9, null, null, null);
+
+            assertEquals(-3, row.getGapQty());
+            assertEquals(WarehouseMonthlyCloseLine.DISP_PENDING, row.getGapDisposition(),
+                    "盘盈预置 SURPLUS 后编辑成盘亏必须回 PENDING，否则审批后无法处置");
+        }
     }
 
     @Nested
@@ -551,6 +614,18 @@ class WarehouseMonthlyCloseSheetServiceTest {
                 assertEquals("退货", head.getCell(9).getStringCellValue(),
                         "退货列必须在机器补货与损耗之间，否则恒等式无法复算");
             }
+        }
+
+        @Test
+        void shouldRejectExportVoidedSheet() {
+            WarehouseMonthlyCloseSheet sheet = draftSheet(11L);
+            sheet.setStatus(WarehouseMonthlyCloseSheet.STATUS_VOIDED);
+            when(sheetMapper.selectById(11L)).thenReturn(sheet);
+            when(lineMapper.selectList(any())).thenReturn(List.of());
+
+            assertEquals(409, assertThrows(ResponseStatusException.class,
+                    () -> service.exportXlsx(11L)).getStatusCode().value(),
+                    "导出无状态列，作废单不得导出冒充有效单");
         }
     }
 

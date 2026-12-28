@@ -121,19 +121,23 @@
           >没有匹配的问题，可联系客服或在线留言</text
         >
         <view
-          v-for="(item, idx) in filteredFaqs"
+          v-for="item in filteredFaqs"
           :key="item.q"
           class="faq-item"
           role="button"
-          :aria-expanded="openIdx === idx ? 'true' : 'false'"
+          :aria-expanded="openQuestion === item.q ? 'true' : 'false'"
           :aria-label="item.q"
-          @click="toggle(idx)"
+          @click="toggle(item.q)"
         >
           <view class="faq-head">
             <text class="faq-q">{{ item.q }}</text>
-            <view class="faq-toggle" :class="{ 'is-down': openIdx === idx }" aria-hidden="true" />
+            <view
+              class="faq-toggle"
+              :class="{ 'is-down': openQuestion === item.q }"
+              aria-hidden="true"
+            />
           </view>
-          <text v-if="openIdx === idx" class="faq-a">{{ item.a }}</text>
+          <text v-if="openQuestion === item.q" class="faq-a">{{ item.a }}</text>
         </view>
       </view>
 
@@ -170,7 +174,8 @@ const supportPhoneDial = ref('');
 // FAQ 文案需随它变，详见下方「余额怎么充值？」。
 const alipayPayLive = ref(false);
 // 2026-12-09：邮箱入口已按用户拍板移除，supportEmail 不再读取。
-const openIdx = ref<number | null>(0);
+// 展开态按问题文本记身份：搜索过滤后下标会指向另一条，展开内容随之串位。
+const openQuestion = ref<string | null>('怎么开门购物？');
 const faqKeyword = ref('');
 
 /**
@@ -245,18 +250,17 @@ onShow(async () => {
     // 改走 flags 进程内缓存（模块级缓存 + 失败重试窗口），与其它页同口径。
     const cfg = await loadConsumerFlags();
     const phone = String(cfg?.servicePhone || cfg?.['consumer.service_phone'] || '').trim();
-    if (phone) {
-      supportPhoneDisplay.value = phone;
-      supportPhoneDial.value = phone.replaceAll(/[^\d+]/g, '');
-    }
+    // 配置被运营撤下时同步清掉旧号码，不得继续展示/拨打 stale 客服电话。
+    supportPhoneDisplay.value = phone;
+    supportPhoneDial.value = phone.replaceAll(/[^\d+]/g, '');
     alipayPayLive.value = cfg?.alipayPayLive === 'true';
   } catch {
     /* keep defaults */
   }
 });
 
-function toggle(idx: number) {
-  openIdx.value = openIdx.value === idx ? null : idx;
+function toggle(question: string) {
+  openQuestion.value = openQuestion.value === question ? null : question;
 }
 
 function callSupport() {

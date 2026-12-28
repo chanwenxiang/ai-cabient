@@ -45,7 +45,7 @@
       <EChart
         :option="dailyRevenueOption"
         :loading="dailyRevenueLoading"
-        :error="dailyRevenueFailed ? '营收趋势加载失败' : ''"
+        :error="dailyRevenueFailed || dailyRevenueInvalid ? '营收趋势加载失败' : ''"
         empty-text="暂无营收数据"
         :height="280"
         @retry="fetchDailyRevenue"
@@ -63,6 +63,10 @@
             :value="d.deviceId"
           />
         </el-select>
+        <span v-if="deviceOptionsFailed" class="filter-hint">柜机下拉加载失败，可用关键词筛选</span>
+        <span v-else-if="deviceOptions.length >= 500" class="filter-hint"
+          >下拉仅前 500 台，其余用关键词筛选</span
+        >
       </el-form-item>
       <el-form-item label="关键词" class="filter-item-grow">
         <el-input v-model="keyword" clearable placeholder="设备编号 / 名称" @keyup.enter="search" />
@@ -194,7 +198,7 @@
           </el-table-column>
           <el-table-column
             prop="orderTotal"
-            label="累计订单"
+            label="累计订单（全部状态）"
             min-width="96"
             align="center"
             class-name="col-status"
@@ -222,7 +226,7 @@
           </el-table-column>
           <el-table-column
             prop="orderToday"
-            label="今日订单"
+            label="今日订单（全部状态）"
             min-width="96"
             align="center"
             class-name="col-status"
@@ -272,7 +276,7 @@
 
 <script setup lang="ts">
 import { yuanText, centsToYuanNumber, salesLockReasonText } from '@/utils/display';
-import { finiteOrNull, sumKnown, trendCoverageText } from '@/utils/report-metrics';
+import { finiteOrNull, sampleRateText, sumKnown, trendCoverageText } from '@/utils/report-metrics';
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { View } from '@element-plus/icons-vue';
@@ -319,6 +323,7 @@ const deviceId = ref('');
 const onlineFilter = ref('');
 
 const deviceOptions = ref<{ deviceId: string; deviceName?: string }[]>([]);
+const deviceOptionsFailed = ref(false);
 
 // 首屏先把路由 query 同步进筛选状态，再交给 useCrudTable 挂载后自动加载（原 onMounted 前置逻辑）
 applyRouteQuery();
@@ -332,6 +337,7 @@ async function fetchPage(params: CrudPageParams) {
   if (keyword.value.trim()) q.set('keyword', keyword.value.trim());
   if (onlineFilter.value) q.set('online', onlineFilter.value);
   if (deviceId.value) q.set('deviceId', deviceId.value);
+  if (params.sortDir) q.set('sortDir', params.sortDir);
   return api.request<{ items: DeviceReportRow[]; total: number }>(
     AdminEndpoints.reportsDevicesList(q),
     'GET'
@@ -342,7 +348,8 @@ async function fetchPage(params: CrudPageParams) {
 const crud = useCrudTable<DeviceReportRow>({
   rowKey: (r) => r.deviceId,
   fetchPage,
-  sort: { prop: 'deviceId', mode: 'local' },
+  // 服务端全量排序：本地排序只排当前页，跨页升降序是假的
+  sort: { prop: 'deviceId', mode: 'server' },
   errorMessage: '加载失败'
 });
 
@@ -394,25 +401,43 @@ async function fetchDailyRevenue() {
   }
 }
 
-const dailyRevenueCoverage = computed(() =>
-  dailyRevenueFailed.value
-    ? '趋势数据加载失败，未统计'
-    : trendCoverageText(
-        dailyRevenueRows.value.map((r) => r.date),
-        dailyRevenueDays.value
-      )
+const dailyRevenueInvalid = computed(() =>
+  dailyRevenueRows.value.some((r) => !r.date || finiteOrNull(r.revenueCents) == null)
 );
+
+const dailyRevenueCoverage = computed(() => {
+  if (dailyRevenueFailed.value || dailyRevenueInvalid.value) return '趋势数据加载失败，未统计';
+  const base = trendCoverageText(
+    dailyRevenueRows.value.map((r) => r.date),
+    dailyRevenueDays.value
+  );
+  return dailyRevenueRows.value.length ? `${base}（图中缺日按 0 补齐）` : base;
+});
 
 const dailyRevenueOption = computed<EChartsOption | null>(() => {
   const rows = dailyRevenueRows.value;
-  if (!rows.length) return null;
+  if (!rows.length || dailyRevenueInvalid.value) return null;
   const byDate = new Map<string, number>();
   for (const r of rows) {
     const v = finiteOrNull(r.revenueCents);
     if (v == null) continue;
-    byDate.set(r.date, (byDate.get(r.date) || 0) + v);
+    const date = String(r.date).slice(0, 10);
+    byDate.set(date, (byDate.get(date) || 0) + v);
   }
-  const labels = [...byDate.keys()].sort();
+  // 按 Asia/Shanghai 自然日补齐窗口：缺日是真 0（后端无截断），不补则相邻柱把
+  // 相隔数日的营收画成连续趋势；窗口外行（脏数据）不进图。
+  const todayShanghai = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(new Date());
+  const labels: string[] = [];
+  const end = new Date(`${todayShanghai}T00:00:00Z`);
+  for (let i = dailyRevenueDays.value - 1; i >= 0; i -= 1) {
+    const d = new Date(end.getTime() - i * 86400000);
+    labels.push(d.toISOString().slice(0, 10));
+  }
   return seriesOption({
     labels,
     series: [
@@ -430,15 +455,16 @@ const dailyRevenueOption = computed<EChartsOption | null>(() => {
 
 watch(deviceId, fetchDailyRevenue);
 
-/** CB-018 ②：在线率 0-1 → 百分比文本；无快照数据（新设备/任务未跑）显示 — */
+/** CB-018 ②：在线率 0-1 → 百分比文本；无快照数据（新设备/任务未跑）显示 —，越界显数据异常 */
 function onlineRate7dText(row: DeviceReportRow) {
   if (row.onlineRate7d == null) return '—';
-  return `${(row.onlineRate7d * 100).toFixed(1)}%`;
+  return sampleRateText(row.onlineRate7d, 1);
 }
 
 function deviceReportDeviceCountHint(ready: boolean) {
   if (!ready) return UI_COPY.loading;
-  if (onlineFilter.value) return `已筛选 · 共 ${crud.total} 台`;
+  if (onlineFilter.value || keyword.value.trim() || deviceId.value)
+    return `已筛选 · 共 ${crud.total} 台`;
   return undefined;
 }
 
@@ -524,11 +550,11 @@ const csvOptions: CrudCsvOptions = {
     '温度',
     '固件',
     '累计订单',
-    '累计营收（毛额）',
-    '累计客单',
+    '累计营收（毛额，元）',
+    '累计客单（元）',
     '今日订单',
-    '今日营收（毛额）',
-    '今日客单',
+    '今日营收（毛额，元）',
+    '今日客单（元）',
     '近7日在线率%',
     '累计会话',
     '进行中'
@@ -552,9 +578,12 @@ const csvOptions: CrudCsvOptions = {
       row.orderToday,
       `${yuanText(row.revenueTodayCents)}`,
       avgOrderText(row.avgOrderValueTodayCents, row.orderToday),
+      // 与表头同序：在线率在会话数之前（旧版三列错位，在线率落进「进行中」列）
+      row.onlineRate7d == null || sampleRateText(row.onlineRate7d, 1) === '数据异常'
+        ? ''
+        : (row.onlineRate7d * 100).toFixed(1),
       row.sessionTotal,
-      row.sessionActive,
-      row.onlineRate7d == null ? '' : (row.onlineRate7d * 100).toFixed(1)
+      row.sessionActive
     ])
 };
 
@@ -573,18 +602,29 @@ async function loadDeviceOptions() {
         AdminEndpoints.devicesRef,
         'GET'
       )) || [];
+    deviceOptionsFailed.value = false;
   } catch {
+    // 下拉拉不到（无 ref 权限/网络）要明示，不能装成「没有柜机可选」
     deviceOptions.value = [];
+    deviceOptionsFailed.value = true;
   }
 }
 
+let offlineSeq = 0;
+
 async function loadOfflineTotal() {
+  const seq = ++offlineSeq;
   try {
+    // 离线数跟随关键词/柜机筛选（不带 online 本身），否则与已筛选的设备数对不上
     const q = new URLSearchParams({ online: 'OFFLINE', page: '0', size: '1' });
+    if (keyword.value.trim()) q.set('keyword', keyword.value.trim());
+    if (deviceId.value) q.set('deviceId', deviceId.value);
     const data = await api.request<{ total?: number }>(AdminEndpoints.reportsDevicesList(q), 'GET');
+    if (seq !== offlineSeq) return;
     offlineTotal.value = finiteOrNull(data.total);
     offlineFailed.value = offlineTotal.value == null;
   } catch {
+    if (seq !== offlineSeq) return;
     offlineTotal.value = null;
     offlineFailed.value = true;
   }
@@ -598,12 +638,15 @@ function syncRouteQuery() {
   const query: Record<string, string> = {};
   if (keyword.value.trim()) query.keyword = keyword.value.trim();
   if (onlineFilter.value) query.online = onlineFilter.value;
+  // 深链 deviceId 必须回写路由，否则一次查询就把深链丢掉、刷新后筛选消失
+  if (deviceId.value) query.deviceId = deviceId.value;
   router.replace({ query });
 }
 
 function search() {
   syncRouteQuery();
   void crud.search();
+  void loadOfflineTotal();
 }
 
 function reset() {
@@ -612,24 +655,23 @@ function reset() {
   onlineFilter.value = '';
   syncRouteQuery();
   void crud.search();
+  void loadOfflineTotal();
 }
 
 function applyRouteQuery() {
-  let changed = false;
-  if (typeof route.query.online === 'string' && route.query.online !== onlineFilter.value) {
-    onlineFilter.value = route.query.online;
-    changed = true;
-  }
-  if (typeof route.query.keyword === 'string' && route.query.keyword !== keyword.value) {
-    keyword.value = route.query.keyword;
-    changed = true;
-  }
+  // 参数被移除（后退/外部跳转无参）也要清筛选，否则旧筛选冒充当前路由状态
+  const nextOnline = typeof route.query.online === 'string' ? route.query.online : '';
+  const nextKeyword = typeof route.query.keyword === 'string' ? route.query.keyword : '';
   // 深链 /reports?deviceId=xxx（设备地图等入口）：同步进柜机选择器，
   // 标题切「该柜机」+ 趋势序列/列表筛选随 watch(deviceId) 与 fetchPage 生效
-  if (typeof route.query.deviceId === 'string' && route.query.deviceId !== deviceId.value) {
-    deviceId.value = route.query.deviceId;
-    changed = true;
-  }
+  const nextDeviceId = typeof route.query.deviceId === 'string' ? route.query.deviceId : '';
+  const changed =
+    nextOnline !== onlineFilter.value ||
+    nextKeyword !== keyword.value ||
+    nextDeviceId !== deviceId.value;
+  onlineFilter.value = nextOnline;
+  keyword.value = nextKeyword;
+  deviceId.value = nextDeviceId;
   return changed;
 }
 
@@ -639,14 +681,40 @@ onMounted(() => {
   void loadOfflineTotal();
   void fetchDailyRevenue();
 });
+let firstActivation = true;
 onActivated(() => {
-  if (applyRouteQuery()) {
+  const changed = applyRouteQuery();
+  if (changed) {
     void crud.search();
+    void loadOfflineTotal();
+  }
+  // keep-alive 回页：离线数/趋势不刷新会把旧值冒充当前（首激活与 onMounted 重叠，跳过）
+  if (firstActivation) {
+    firstActivation = false;
+    return;
+  }
+  if (!changed) {
+    void loadOfflineTotal();
+    void fetchDailyRevenue();
   }
 });
+watch(
+  () => [route.query.online, route.query.keyword, route.query.deviceId] as const,
+  () => {
+    if (applyRouteQuery()) {
+      void crud.search();
+      void loadOfflineTotal();
+    }
+  }
+);
 </script>
 
 <style scoped>
+.filter-hint {
+  margin-left: var(--space-2);
+  font-size: var(--admin-font-size-sm);
+  color: var(--layout-muted);
+}
 .trend-card {
   margin-bottom: 14px;
   border: 1px solid var(--el-border-color-lighter);

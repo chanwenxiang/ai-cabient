@@ -14,6 +14,7 @@ export interface ReceiveLineInput {
   lineId: string | number;
   receivedQty: number;
   lossQty: number;
+  returnedQty?: number;
   lossReason?: string;
   lossNote?: string;
   toBinId?: string | number | null;
@@ -46,6 +47,7 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
   /** 调出仓货位库存（选择器数据源：SKU/批次/效期/货位/可用量一并带出，不再手输） */
   const fromStockRows = ref<WarehouseTransferRow[]>([]);
   const fromStockLoading = ref(false);
+  let fromBinsSeq = 0;
   /** 兼容旧命名：此前 fromBinOptions 是按单行 SKU+批次过滤的货位 */
   const fromBinOptions = fromStockRows;
   const transferForm = reactive({
@@ -152,14 +154,16 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
 
   /** 拉调出仓全部货位库存（分页拉全，上限 1000 行）供多行选择器带出 */
   async function loadFromBins() {
+    const seq = ++fromBinsSeq;
+    const warehouseId = transferForm.fromWarehouseId;
     fromStockRows.value = [];
-    if (!transferForm.fromWarehouseId) return;
+    if (!warehouseId) return;
     fromStockLoading.value = true;
     try {
       const rows: WarehouseTransferRow[] = [];
       for (let pageNo = 0; pageNo < 10; pageNo += 1) {
         const query = new URLSearchParams({
-          warehouseId: transferForm.fromWarehouseId,
+          warehouseId,
           page: String(pageNo),
           size: '100'
         });
@@ -170,11 +174,13 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
         rows.push(...items);
         if (items.length < 100) break;
       }
+      // 快速切换调出仓时旧仓响应不得覆盖新仓库存（会带出旧仓货位建单）
+      if (seq !== fromBinsSeq) return;
       fromStockRows.value = rows.filter((row) => Number(row.quantity) > 0 && row.skuId);
     } catch (e) {
-      ElMessage.error(errorMessage(e, '加载调出仓库存失败'));
+      if (seq === fromBinsSeq) ElMessage.error(errorMessage(e, '加载调出仓库存失败'));
     } finally {
-      fromStockLoading.value = false;
+      if (seq === fromBinsSeq) fromStockLoading.value = false;
     }
   }
 
@@ -185,6 +191,7 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
   }
 
   async function saveTransfer() {
+    if (deps.saving.value) return;
     if (!transferForm.fromWarehouseId || !transferForm.toWarehouseId) {
       ElMessage.warning('请选择调出仓与调入仓');
       return;
@@ -270,12 +277,14 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
 
   async function shipTransfer(row: WarehouseTransferRow) {
     if (deps.saving.value) return; // R4-A25：在途防连点
+    // 确认框阶段就占位：只在确认后置位时双击能开两个确认框、重复发运
+    deps.saving.value = true;
     if (
       !(await confirmWrite(`确认发运调拨单 ${row.transferId}？发运即扣减调出仓库存。`, '确认发运'))
     ) {
+      deps.saving.value = false;
       return;
     }
-    deps.saving.value = true;
     try {
       await api.request(AdminEndpoints.warehouseTransferShip(row.transferId), 'POST');
       ElMessage.success('已发运');
@@ -297,6 +306,12 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
     if (deps.saving.value) return; // R4-A25：在途防连点
     // 带明细的表单提交由表单自身承担确认；只有「一键全部到齐」需要二次确认
     const hasLines = Boolean(lines && lines.length);
+    if (!hasLines) {
+      // 后端必须逐行登记（缺行 400），不存在一键全部到齐；走收货登记弹窗
+      ElMessage.warning('请在收货登记中逐行确认实收数量');
+      return;
+    }
+    deps.saving.value = true;
     if (
       !hasLines &&
       !(await confirmWrite(
@@ -304,9 +319,9 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
         '确认收货'
       ))
     ) {
+      deps.saving.value = false;
       return;
     }
-    deps.saving.value = true;
     try {
       await api.request(
         AdminEndpoints.warehouseTransferReceive(row.transferId),
@@ -325,10 +340,11 @@ export function useWarehouseTransfers(deps: UseWarehouseTransfersDeps) {
 
   async function cancelTransfer(row: WarehouseTransferRow) {
     if (deps.saving.value) return; // R4-A25：在途防连点
+    deps.saving.value = true;
     if (!(await confirmWrite(`确认取消调拨单 ${row.transferId}？取消后不可恢复。`, '取消调拨单'))) {
+      deps.saving.value = false;
       return;
     }
-    deps.saving.value = true;
     try {
       await api.request(AdminEndpoints.warehouseTransferCancel(row.transferId), 'POST');
       ElMessage.success(displayLabel('order_status', 'CANCELLED'));

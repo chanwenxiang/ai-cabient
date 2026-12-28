@@ -47,16 +47,25 @@
       </template>
       <div ref="frameWrap" class="obs-frame-wrap">
         <!-- 只挂当前页签一个 iframe：6 个同时加载会并发打看板且互相抢会话/高度测量 -->
+        <InlineNotice
+          v-if="grafanaOnline && !loadFailed && frameState !== 'ok' && frameState !== 'loading'"
+          :title="grafanaFrameMessage(frameState)"
+          type="warning"
+          show-icon
+          :closable="false"
+        />
         <iframe
-          v-if="grafanaOnline"
+          v-if="grafanaOnline && !loadFailed"
+          ref="grafanaFrame"
+          @load="onFrameLoad"
           :key="activeBoard"
           :src="activeBoardMeta.kioskUrl"
           :title="activeBoardMeta.title"
           class="obs-frame"
           scrolling="no"
           referrerpolicy="no-referrer"
-          @load="fitFrames"
         />
+        <el-empty v-else-if="loading" description="正在加载看板状态…" />
         <el-empty v-else-if="loadFailed" description="运维看板信息加载失败，请点上方刷新重试" />
         <el-empty
           v-else
@@ -94,6 +103,12 @@ import { api } from '@/api/client';
 
 import { AdminEndpoints } from '@/api/endpoints';
 import HelpTip from '@/components/HelpTip.vue';
+import InlineNotice from '@/components/InlineNotice.vue';
+import {
+  grafanaFrameMessage,
+  probeGrafanaFrame,
+  type GrafanaFrameState
+} from '@/utils/grafana-frame';
 
 interface DevOpsTool {
   id: string;
@@ -121,6 +136,26 @@ interface Board {
 const hub = ref<DevOpsHub | null>(null);
 const loading = ref(false);
 const activeBoard = ref('stream');
+const frameState = ref<GrafanaFrameState>('loading');
+const grafanaFrame = ref<HTMLIFrameElement | null>(null);
+let frameTimer: ReturnType<typeof setTimeout> | undefined;
+
+function onFrameLoad() {
+  fitFrames();
+  if (frameTimer) clearTimeout(frameTimer);
+  // 同 DevOpsHub：blank/unknown 周期重探，慢加载误报空白须能自愈
+  let attempts = 0;
+  const probe = () => {
+    if (!grafanaFrame.value) return;
+    const state = probeGrafanaFrame(grafanaFrame.value);
+    frameState.value = state;
+    attempts += 1;
+    if ((state === 'blank' || state === 'unknown') && attempts < 6) {
+      frameTimer = setTimeout(probe, 2500);
+    }
+  };
+  frameTimer = setTimeout(probe, 2500);
+}
 
 const grafanaTool = computed(() => hub.value?.tools.find((t) => t.id === 'grafana'));
 const grafanaOnline = computed(() => grafanaTool.value?.online ?? false);
@@ -205,6 +240,11 @@ const loadFailed = ref(false);
 
 async function load() {
   loading.value = true;
+  frameState.value = 'loading';
+  if (frameTimer) clearTimeout(frameTimer);
+  frameTimer = setTimeout(() => {
+    if (frameState.value === 'loading' && grafanaOnline.value) frameState.value = 'timeout';
+  }, 20000);
   try {
     hub.value = await api.request<DevOpsHub>(AdminEndpoints.devopsHub, 'GET');
     loadFailed.value = false;
@@ -264,6 +304,7 @@ function fitFrames() {
 let fitTimer: ReturnType<typeof setInterval> | undefined;
 
 watch(activeBoard, () => {
+  frameState.value = 'loading';
   nextTick(fitFrames);
 });
 
@@ -275,6 +316,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (fitTimer) clearInterval(fitTimer);
+  if (frameTimer) clearTimeout(frameTimer);
 });
 </script>
 

@@ -12,7 +12,7 @@
       @retry="load"
     />
     <view
-      v-if="profile || !loading"
+      v-if="profile"
       class="hero"
       :class="'lv-' + (profile?.levelCode || 'unknown').toLowerCase()"
     >
@@ -38,7 +38,8 @@
             {{ formatYuan(profile.spentToNextLevel) }} 消费</text
           >
           <text v-else-if="profile?.nextLevelName">下一等级 {{ profile.nextLevelName }}</text>
-          <text v-else>已达最高等级</text>
+          <text v-else-if="currentLevel">已达最高等级</text>
+          <text v-else>等级进度以账户为准</text>
         </text>
       </view>
       <text v-if="levelsConfigured && !progressKnown" class="progress-text"
@@ -67,14 +68,14 @@
           >入会 {{ shanghaiDateKey(profile.createdAt) }}</text
         >
         <text v-if="expireSoonCoupons > 0" class="hero-meta-item warn"
-          >{{ expireSoonCoupons }} 张券即将过期</text
+          >{{ expireSoonCoupons }} 张券即将过期{{ expireSoonTruncated ? '（可能更多）' : '' }}</text
         >
         <text v-else-if="expireSoonUnknown" class="hero-meta-item">即将过期券未统计</text>
       </view>
     </view>
 
     <!-- 重复入口收敛（2026-12-27）：只留会员相关入口；消息/订单/购物在「我的」与底部 Tab 已有。 -->
-    <view v-if="profile || !loading" class="quick-grid">
+    <view v-if="profile" class="quick-grid">
       <view role="button" class="quick" @click="goRedeem">
         <image class="quick-mark" :src="menuIcon('coupons')" mode="aspectFit" />
         <text class="quick-title">积分兑换</text>
@@ -88,7 +89,7 @@
       <view role="button" class="quick" @click="goMarketing">
         <image class="quick-mark" :src="menuIcon('hot')" mode="aspectFit" />
         <text class="quick-title">热门活动</text>
-        <text class="quick-desc">本周上新</text>
+        <text class="quick-desc">看看活动</text>
       </view>
     </view>
 
@@ -152,8 +153,13 @@ const loadError = ref('');
 const couponCount = ref<number | null>(null);
 const expireSoonCoupons = ref(0);
 const expireSoonUnknown = ref(false);
+/** 券列表触顶 200 张且可用券更多时，到期数只是下限。 */
+const expireSoonTruncated = ref(false);
 
-const progressKnown = computed(() => profile.value?.progressPercent != null);
+const progressKnown = computed(
+  () =>
+    profile.value?.progressPercent != null && Number.isFinite(Number(profile.value.progressPercent))
+);
 const progressWidth = computed(() => {
   if (!progressKnown.value) return '0%';
   const pct = Math.min(100, Math.max(0, profile.value?.progressPercent || 0));
@@ -187,7 +193,7 @@ const benefits = computed(() => {
       desc: `结算立减 ${discount}%（以商品与活动规则为准）`
     });
   }
-  if (levelsConfigured.value && !profile.value?.nextLevelName) {
+  if (levelsConfigured.value && currentLevel.value && !profile.value?.nextLevelName) {
     rows.push({
       mark: 'hot',
       title: '最高档位',
@@ -250,11 +256,14 @@ async function load() {
     couponCount.value =
       countNum != null && Number.isFinite(countNum) && countNum >= 0 ? countNum : null;
     expireSoonCoupons.value = 0;
+    expireSoonTruncated.value = false;
     expireSoonUnknown.value = couponCount.value == null;
     if ((couponCount.value ?? 0) > 0) {
       const coupons = await softFallback(consumerApi.myCoupons('UNUSED'), null, '优惠券');
       if (seq !== loadSeq) return;
       expireSoonUnknown.value = coupons === null;
+      expireSoonTruncated.value =
+        coupons != null && coupons.length >= 200 && (couponCount.value ?? 0) > coupons.length;
       const now = Date.now();
       const soon = 7 * 24 * 60 * 60 * 1000;
       expireSoonCoupons.value = (coupons || []).filter((c) => {
@@ -276,7 +285,8 @@ async function load() {
 onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
 
 function goCoupons() {
-  uni.navigateTo({ url: '/pages/coupons/coupons' });
+  // 格子文案是「N 张可用」，落地必须就是可用档，不吃上次记忆档位
+  uni.navigateTo({ url: '/pages/coupons/coupons?tab=UNUSED' });
 }
 function goMarketing() {
   uni.navigateTo({ url: '/pages/marketing/index' });

@@ -126,10 +126,11 @@ public class RiskControlService {
         // 否则一次配置遗漏等于把已拉黑用户全部放行且无告警（2026-12-24 业务审查）。
         blacklistRepository.findById(userId).ifPresent(bl -> {
             if (bl.getExpiresAt() == null || bl.getExpiresAt().isAfter(now)) {
-                recordEvent(userId, deviceId, "BLACKLIST_HIT", "BLOCK", Map.of(REASON, bl.getReason()));
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                        ApiMessages.USER_BLACKLISTED + (bl.getReason() == null || bl.getReason().isBlank()
-                                ? "" : "：" + bl.getReason()));
+                // reason 可空：Map.of 不接受 null，原先空原因命中时先 NPE 而非 403
+                recordEvent(userId, deviceId, "BLACKLIST_HIT", "BLOCK",
+                        Map.of(REASON, bl.getReason() == null ? "" : bl.getReason()));
+                // 黑名单原因是运营内部备注，不回显给消费者
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.USER_BLACKLISTED);
             }
         });
         if (!properties.enabled()) {
@@ -251,7 +252,7 @@ public class RiskControlService {
     @Transactional
     public void confirmDisputeBlacklist(Long operatorId, Long userId, String reason) {
         recordEvent(userId, null, "DISPUTE_BLACKLIST_CONFIRMED", "WARN",
-                Map.of(REASON, reason == null ? "" : reason, "by", operatorId));
+                Map.of(REASON, reason == null ? "" : reason, "by", operatorId == null ? "" : operatorId));
         autoBlacklist(userId, reason);
     }
 
@@ -260,11 +261,12 @@ public class RiskControlService {
         runWithBlacklistLock(userId, () -> {
             UserBlacklist bl = blacklistRepository.findByIdForUpdate(userId).orElseGet(UserBlacklist::new);
             bl.setUserId(userId);
-            bl.setReason(reason);
+            bl.setReason(reason == null ? "" : reason.trim());
             bl.setSource("MANUAL");
             bl.setExpiresAt(expiresAt);
             blacklistRepository.save(bl);
-            recordEvent(userId, null, "BLACKLIST_ADD", "INFO", Map.of(REASON, reason, "by", operatorId));
+            recordEvent(userId, null, "BLACKLIST_ADD", "INFO",
+                    Map.of(REASON, bl.getReason(), "by", operatorId == null ? "" : operatorId));
             log.info("user blacklisted userId={} by={}", userId, operatorId);
             return null;
         });
@@ -326,11 +328,11 @@ public class RiskControlService {
             }
             UserBlacklist bl = new UserBlacklist();
             bl.setUserId(userId);
-            bl.setReason(reason);
+            bl.setReason(reason == null ? "" : reason.trim());
             bl.setSource("AUTO");
             bl.setExpiresAt(Instant.now().plus(30, ChronoUnit.DAYS));
             blacklistRepository.save(bl);
-            recordEvent(userId, null, "BLACKLIST_AUTO", "BLOCK", Map.of(REASON, reason));
+            recordEvent(userId, null, "BLACKLIST_AUTO", "BLOCK", Map.of(REASON, bl.getReason()));
         } finally {
             // 无事务（同步未激活）时才在这里释放；有事务时交给 afterCompletion，
             // released 标记保证两条路径不会重复 unlock。

@@ -525,7 +525,21 @@ public class ReplenishmentService {
 
     @Transactional(readOnly = true)
     public ReplenishmentOpsSummaryDto opsSummary() {
-        long pending = taskRepository.countByStatusIn(List.of(STATUS_PENDING, STATUS_IN_PROGRESS));
+        return opsSummary(null);
+    }
+
+    /**
+     * 补货页 KPI：pendingTaskCount 按设备范围下推（null=全局不限，空集=0），
+     * 状态集与履约列表 status=OPEN / 工作台计数共用 OPEN_STATUSES 单源。
+     * fulfilled/plannedRoutes 仍为全量口径（路线无设备归属列，未在本批收窄）。
+     */
+    @Transactional(readOnly = true)
+    public ReplenishmentOpsSummaryDto opsSummary(java.util.Collection<String> deviceIds) {
+        long pending = deviceIds == null
+                ? taskRepository.countByStatusIn(ReplenishmentTaskMapper.OPEN_STATUSES)
+                : deviceIds.isEmpty() ? 0L
+                : taskRepository.countByStatusInAndDeviceIdIn(
+                        ReplenishmentTaskMapper.OPEN_STATUSES, deviceIds);
         long fulfilled = taskRepository.countByStatusIn(List.of(STATUS_COMPLETED));
         Long planned = routeRepository.selectCount(Wrappers.<ReplenishmentRoute>lambdaQuery()
                 .in(ReplenishmentRoute::getStatus, PLANNED, STATUS_IN_PROGRESS));
@@ -2045,13 +2059,33 @@ public class ReplenishmentService {
      */
     @Transactional
     public ReplenishmentTaskDto cancelEmptyTask(Long operatorId, Long taskId) {
+        return cancelEmptyTask(operatorId, taskId, null);
+    }
+
+    /** @param allowedDeviceIds 运营数据范围（null=全局）；范围外任务拒绝取消 */
+    @Transactional
+    public ReplenishmentTaskDto cancelEmptyTask(Long operatorId, Long taskId,
+                                                java.util.Collection<String> allowedDeviceIds) {
         // AU-111：与 completeTask/checkIn 同款收口——任务锁 + 锁内行锁重查，
         // 杜绝「并发签到/提交与取消交错读到旧空明细」竞态。
-        return runWithTaskLock(taskId, () -> doCancelEmptyTask(operatorId, taskId));
+        return runWithTaskLock(taskId, () -> doCancelEmptyTask(operatorId, taskId, allowedDeviceIds));
     }
 
     private ReplenishmentTaskDto doCancelEmptyTask(Long operatorId, Long taskId) {
+        return doCancelEmptyTask(operatorId, taskId, null);
+    }
+
+    private static void requireTaskInScope(ReplenishmentTask task,
+                                           java.util.Collection<String> allowedDeviceIds) {
+        if (allowedDeviceIds != null && !allowedDeviceIds.contains(task.getDeviceId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该补货任务不在你的数据范围内");
+        }
+    }
+
+    private ReplenishmentTaskDto doCancelEmptyTask(Long operatorId, Long taskId,
+                                                   java.util.Collection<String> allowedDeviceIds) {
         ReplenishmentTask task = requireTaskForUpdate(taskId);
+        requireTaskInScope(task, allowedDeviceIds);
         boolean alreadyCancelled = STATUS_CANCELLED.equals(task.getStatus());
         if (STATUS_COMPLETED.equals(task.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.REPLENISHMENT_TASK_ALREADY_COMPLETED);
@@ -2186,15 +2220,22 @@ public class ReplenishmentService {
      */
     @Transactional
     public ReplenishmentTaskDto cancelNoOutboundTask(Long operatorId, Long taskId) {
+        return cancelNoOutboundTask(operatorId, taskId, null);
+    }
+
+    @Transactional
+    public ReplenishmentTaskDto cancelNoOutboundTask(Long operatorId, Long taskId,
+                                                     java.util.Collection<String> allowedDeviceIds) {
         return runWithTaskLock(taskId, () -> {
             ReplenishmentTask task = requireTaskForUpdate(taskId);
+            requireTaskInScope(task, allowedDeviceIds);
             if (task.getOutboundId() != null) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "任务已有出库单，不适用无出库单项清理");
             }
             if (!isFulfillableStatus(task.getStatus())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "仅待执行/进行中的任务可清理");
             }
-            return doCancelEmptyTask(operatorId, taskId);
+            return doCancelEmptyTask(operatorId, taskId, allowedDeviceIds);
         });
     }
 
@@ -2204,19 +2245,27 @@ public class ReplenishmentService {
      * failures 不阻断其余；已有出库单/已上架/终态任务由服务端逐条拒绝并回带原因。
      */
     public CancelReplenishmentTasksResult cancelNoOutboundEmptyTasks(Long operatorId, List<Long> taskIds) {
+        return cancelNoOutboundEmptyTasks(operatorId, taskIds, null);
+    }
+
+    public CancelReplenishmentTasksResult cancelNoOutboundEmptyTasks(
+            Long operatorId, List<Long> taskIds, java.util.Collection<String> allowedDeviceIds) {
         if (taskIds == null || taskIds.isEmpty()) {
             return new CancelReplenishmentTasksResult(0, 0, List.of(), List.of());
         }
         List<Long> targets = taskIds.stream()
                 .filter(Objects::nonNull)
                 .distinct()
-                .limit(200)
                 .toList();
+        if (targets.size() > 200) {
+            // 不静默截断：运营以为全清了、实际只清前 200
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单次批量最多 200 个任务");
+        }
         List<Long> cancelled = new ArrayList<>();
         List<CancelReplenishmentTasksResult.Failure> failures = new ArrayList<>();
         for (Long taskId : targets) {
             try {
-                self.cancelNoOutboundTask(operatorId, taskId);
+                self.cancelNoOutboundTask(operatorId, taskId, allowedDeviceIds);
                 cancelled.add(taskId);
             } catch (ResponseStatusException e) {
                 failures.add(new CancelReplenishmentTasksResult.Failure(taskId,
@@ -2232,13 +2281,27 @@ public class ReplenishmentService {
      */
     @Transactional
     public ReplenishmentRouteDto cancelEmptyRoute(Long operatorId, Long routeId) {
-        return runWithRouteLock(routeId, () -> doCancelEmptyRoute(operatorId, routeId));
+        return cancelEmptyRoute(operatorId, routeId, null);
     }
 
-    private ReplenishmentRouteDto doCancelEmptyRoute(Long operatorId, Long routeId) {
+    @Transactional
+    public ReplenishmentRouteDto cancelEmptyRoute(Long operatorId, Long routeId,
+                                                  java.util.Collection<String> allowedDeviceIds) {
+        return runWithRouteLock(routeId, () -> doCancelEmptyRoute(operatorId, routeId, allowedDeviceIds));
+    }
+
+    private ReplenishmentRouteDto doCancelEmptyRoute(Long operatorId, Long routeId,
+                                                     java.util.Collection<String> allowedDeviceIds) {
         ReplenishmentRoute route = routeRepository.findByIdForUpdate(routeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.REPLENISHMENT_ROUTE_NOT_FOUND));
         List<ReplenishmentTask> tasks = taskRepository.findByRouteId(routeId);
+        if (allowedDeviceIds != null) {
+            // 路线无设备归属列：以其任务柜机判定；无任务路线无法证明归属，范围账号拒绝
+            if (tasks.isEmpty() || tasks.stream()
+                    .anyMatch(t -> !allowedDeviceIds.contains(t.getDeviceId()))) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该补货路线不在你的数据范围内");
+            }
+        }
         if (isTerminalRouteStatus(route.getStatus())) {
             cleanupOrphanOutboundsForTasks(operatorId, tasks);
             log.info("cancelEmptyRoute orphan-cleanup routeId={} operatorId={} status={}",
@@ -2434,11 +2497,21 @@ public class ReplenishmentService {
     @Transactional
     public ReplenishmentRouteDto createTaskFromPullOff(Long operatorId, Long pullOffTaskId,
                                                        CreateFromExpiryRequest request) {
+        return createTaskFromPullOff(operatorId, pullOffTaskId, request, null);
+    }
+
+    @Transactional
+    public ReplenishmentRouteDto createTaskFromPullOff(Long operatorId, Long pullOffTaskId,
+                                                       CreateFromExpiryRequest request,
+                                                       java.util.Collection<String> allowedDeviceIds) {
         // MA-103：行锁读「临期告警」这一行再做判-建-改。原来 findById 后判 OPEN 就建路线+任务+RESTOCK 行，
         // 并发双击 = 同一条告警双建补货任务（重复出勤、重复扣货）。锁行后第二个事务看到 RESOLVED ⇒ 409。
         // 刻意不给 pull_off_task 加 @Version：那要迁移加列，且会把「判后写」变成需要到处处理重试的乐观锁语义。
         PullOffTask pull = pullOffTaskRepository.findByIdForUpdate(pullOffTaskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "临期告警不存在"));
+        if (allowedDeviceIds != null && !allowedDeviceIds.contains(pull.getDeviceId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该临期告警不在你的数据范围内");
+        }
         if (!"OPEN".equalsIgnoreCase(pull.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该临期告警已处理");
         }

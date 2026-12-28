@@ -8,6 +8,7 @@ export interface PermRow {
   sortOrder?: number;
   status?: string;
   label?: string;
+  disabled?: boolean;
   children?: PermRow[];
 }
 
@@ -23,7 +24,8 @@ export function buildPermTree(flat: PermRow[]): PermRow[] {
   flat.forEach((p) =>
     map.set(p.permissionId, {
       ...p,
-      label: `[${permTypeLabel(p.permType)}] ${p.permName}`,
+      label: `[${permTypeLabel(p.permType)}] ${p.permName}${p.status === 'INACTIVE' ? '（已停用）' : ''}`,
+      disabled: p.status === 'INACTIVE',
       children: []
     })
   );

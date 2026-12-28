@@ -32,8 +32,11 @@ public class OpsAdController {
     public ApiResponse<PageResult<MediaAssetDto>> adAssets(
             HttpServletRequest request,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(mediaAssetService.list(page, size));
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String assetType) {
+        return ApiResponse.ok(mediaAssetService.list(page, size, q, status, assetType));
     }
 
     @RequiresPermissions("ops:ad:edit")
@@ -74,14 +77,14 @@ public class OpsAdController {
             /** MA-012：关键词（名称/状态值）与状态精确筛选，进 SQL。 */
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String status) {
-        return ApiResponse.ok(adCampaignService.list(page, size, q, status));
+        return ApiResponse.ok(adCampaignService.list(operatorId(request), page, size, q, status));
     }
 
     @RequiresPermissions("ops:ad:list")
     @GetMapping("/ad/campaigns/{campaignId}")
     public ApiResponse<AdCampaignDto> adCampaign(
             HttpServletRequest request, @PathVariable Long campaignId) {
-        return ApiResponse.ok(adCampaignService.get(campaignId));
+        return ApiResponse.ok(adCampaignService.get(operatorId(request), campaignId));
     }
 
     @RequiresPermissions("ops:ad:edit")

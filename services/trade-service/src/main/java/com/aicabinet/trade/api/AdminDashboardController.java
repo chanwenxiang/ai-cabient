@@ -415,14 +415,19 @@ public class AdminDashboardController {
             @RequestParam(name = "from", required = false) Instant from,
             @RequestParam(name = "to", required = false) Instant to,
             @RequestParam(name = "q", required = false) String q,
-            @RequestParam(name = "excludeZero", required = false) Boolean excludeZero) {
-        // AU-192（批次 9）：导出留痕（同 sessions/export）
+            @RequestParam(name = "excludeZero", required = false) Boolean excludeZero,
+            @RequestParam(name = "overdue", required = false) Boolean overdue) {
+        // AU-192（批次 9）：导出留痕带全筛选口径，事后能还原拖的是哪一类订单
         auditService.appendLog(operatorId(request), "EXPORT", "ORDER_CSV",
-                orderId, "mode=" + mode + ",from=" + from + ",to=" + to);
+                orderId, "mode=" + mode + ",deviceId=" + deviceId + ",status=" + status
+                        + ",payChannel=" + payChannel + ",from=" + from + ",to=" + to
+                        + ",excludeZero=" + Boolean.TRUE.equals(excludeZero)
+                        + ",overdue=" + Boolean.TRUE.equals(overdue)
+                        + ",hasKeyword=" + (q != null && !q.isBlank()));
         byte[] csv = adminService.exportOrdersCsv(
                 operatorId(request), new OpsSessionOrderQueryService.OrderExportQuery(
                         deviceId, status, mode, orderId, userId, sessionId, payTradeNo, payChannel, from, to, q,
-                        Boolean.TRUE.equals(excludeZero)));
+                        Boolean.TRUE.equals(excludeZero), Boolean.TRUE.equals(overdue)));
         String filename = "lines".equalsIgnoreCase(mode) || "product".equalsIgnoreCase(mode)
                 ? "order-lines.csv" : "orders.csv";
         return csvAttachment(filename, csv);
@@ -630,9 +635,10 @@ public class AdminDashboardController {
             @RequestParam(name = "size", defaultValue = "20") int size,
             @RequestParam(name = "keyword", required = false) String keyword,
             @RequestParam(name = "online", required = false) String online,
-            @RequestParam(name = "deviceId", required = false) String deviceId) {
+            @RequestParam(name = "deviceId", required = false) String deviceId,
+            @RequestParam(name = "sortDir", required = false) String sortDir) {
         return ApiResponse.ok(adminService.deviceReports(
-                operatorId(request), page, size, keyword, online, deviceId));
+                operatorId(request), page, size, keyword, online, deviceId, sortDir));
     }
 
     /** CB-018①：柜机×日营收序列（days 归一化档位 7/30/90；deviceId 可深链单台设备）。 */

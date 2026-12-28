@@ -113,7 +113,9 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ row.stockTotal }} / {{ row.redeemedCount }}</template>
+            <template #default="{ row }"
+              >{{ row.stockTotal ?? '暂无' }} / {{ row.redeemedCount ?? '暂无' }}</template
+            >
           </el-table-column>
           <el-table-column
             label="可兑"
@@ -122,11 +124,7 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{
-              row.availableStock != null
-                ? row.availableStock
-                : Math.max(0, Number(row.stockTotal || 0) - Number(row.redeemedCount || 0))
-            }}</template>
+            <template #default="{ row }">{{ row.availableStock ?? '暂无' }}</template>
           </el-table-column>
           <el-table-column label="每人限兑" width="90" align="center" class-name="col-status">
             <template #default="{ row }">
@@ -155,9 +153,7 @@
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'">{{
-                displayLabel('enable_status', row.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE')
-              }}</el-tag>
+              <el-tag :type="statusTagType(row.status)">{{ statusLabel(row.status) }}</el-tag>
             </template>
           </el-table-column>
           <el-table-column
@@ -205,7 +201,12 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="所需积分" required>
-              <el-input-number v-model="form.pointsCost" :min="1" style="width: 100%" />
+              <el-input-number
+                v-model="form.pointsCost"
+                :min="1"
+                :precision="0"
+                style="width: 100%"
+              />
             </el-form-item>
           </el-col>
         </el-row>
@@ -215,6 +216,12 @@
           <el-col :span="12">
             <el-form-item label="兑换优惠券" required>
               <el-select v-model="form.couponDefId" filterable style="width: 100%">
+                <!-- 当前券模板已停用/不在目录时补一项如实展示，避免下拉空白以为没选 -->
+                <el-option
+                  v-if="editingCouponOption"
+                  :label="editingCouponOption.label"
+                  :value="editingCouponOption.value"
+                />
                 <el-option
                   v-for="c in couponDefs"
                   :key="c.couponDefId"
@@ -230,6 +237,7 @@
               <el-input-number
                 v-model="form.stockTotal"
                 :min="editingRedeemedCount"
+                :precision="0"
                 style="width: 100%"
               />
               <div v-if="editing && editingRedeemedCount > 0" class="field-hint">
@@ -243,6 +251,7 @@
                 v-model="form.perUserLimit"
                 :min="0"
                 :max="9999"
+                :precision="0"
                 clearable
                 placeholder="留空 = 默认 3 次"
                 style="width: 100%"
@@ -255,7 +264,12 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="排序">
-              <el-input-number v-model="form.sortOrder" :min="0" style="width: 100%" />
+              <el-input-number
+                v-model="form.sortOrder"
+                :min="0"
+                :precision="0"
+                style="width: 100%"
+              />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -275,7 +289,7 @@
 
 <script setup lang="ts">
 import { centsToYuanFixed } from '@/utils/display';
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { EditPen, SwitchButton } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
@@ -309,6 +323,21 @@ type CouponDef = {
   denominationCents: number;
 };
 
+/** 未知/存量小写状态如实展示，不把非 ACTIVE 一律假报「停用」。 */
+function statusLabel(status?: string) {
+  const s = String(status || '')
+    .trim()
+    .toUpperCase();
+  if (s === 'ACTIVE' || s === 'INACTIVE') return displayLabel('enable_status', s);
+  return status ? `未知状态(${status})` : '暂无';
+}
+function statusTagType(status?: string) {
+  const s = String(status || '')
+    .trim()
+    .toUpperCase();
+  return s === 'ACTIVE' ? 'success' : s === 'INACTIVE' ? 'info' : 'warning';
+}
+
 const saving = ref(false);
 const batchLoading = ref<'enable' | 'disable' | ''>('');
 const couponDefs = ref<CouponDef[]>([]);
@@ -316,6 +345,7 @@ const dialogVisible = ref(false);
 const editing = ref(false);
 /** 编辑项已兑数（库存下限，不随表单提交）。 */
 const editingRedeemedCount = ref(0);
+const editingCouponName = ref('');
 const keyword = ref('');
 
 /** 关键词为纯前端过滤（接口无该参数）：过滤前移到取数处，与原 displayList 行为一致 */
@@ -377,7 +407,7 @@ const csvOptions: CrudCsvOptions = {
       r.redeemedCount,
       r.perUserLimit == null ? '默认3次' : r.perUserLimit === 0 ? '不限' : r.perUserLimit,
       r.sortOrder,
-      displayLabel('enable_status', r.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE')
+      statusLabel(r.status)
     ])
 };
 
@@ -393,6 +423,17 @@ const form = reactive({
   sortOrder: 0,
   status: 'ACTIVE'
 });
+
+const editingCouponOption = computed(() =>
+  editing.value &&
+  form.couponDefId &&
+  !couponDefs.value.some((c) => c.couponDefId === form.couponDefId)
+    ? {
+        value: form.couponDefId,
+        label: `${editingCouponName.value || '当前优惠券'}（已停用/不在目录，ID ${form.couponDefId}）`
+      }
+    : null
+);
 
 onMounted(() => {
   // 列表首查由 useCrudTable(autoLoad) 挂载时自动发起；这里补充加载优惠券定义下拉
@@ -442,6 +483,7 @@ async function loadCouponDefs() {
 }
 
 function openCreate() {
+  if (!couponDefs.value.length) void loadCouponDefs();
   editing.value = false;
   editingRedeemedCount.value = 0;
   Object.assign(form, {
@@ -460,8 +502,10 @@ function openCreate() {
 }
 
 function openEdit(row: RedeemItem) {
+  if (!couponDefs.value.length) void loadCouponDefs();
   editing.value = true;
   editingRedeemedCount.value = Number(row.redeemedCount || 0);
+  editingCouponName.value = row.couponName || '';
   Object.assign(form, {
     itemId: row.itemId,
     title: row.title,
@@ -481,6 +525,10 @@ function openEdit(row: RedeemItem) {
 async function save() {
   if (!form.title.trim() || !form.couponDefId || !form.pointsCost) {
     ElMessage.warning('请填写标题、优惠券与所需积分');
+    return;
+  }
+  if (form.stockTotal == null || Number(form.stockTotal) < 0 || form.sortOrder == null) {
+    ElMessage.warning('请填写库存总量与排序（库存不能为负）');
     return;
   }
   if (editing.value && Number(form.stockTotal) < editingRedeemedCount.value) {

@@ -24,16 +24,21 @@
         <app-button label="扫码购物攒积分" @click="goShop" />
       </empty-state>
       <view v-else class="item-list">
+        <view v-if="loadError" class="refresh-banner">
+          <text>部分数据刷新失败，当前显示可能不是最新</text>
+          <text role="button" class="refresh-retry" @click="load">重试</text>
+        </view>
         <view v-for="item in items" :key="item.itemId" class="item-card">
           <view class="item-main">
             <view class="item-emoji">{{ item.coverEmoji }}</view>
             <view class="item-copy">
               <text class="item-title">{{ item.title }}</text>
-              <text class="item-subtitle">{{ item.subtitle || '兑换优惠券，结算自动使用' }}</text>
+              <text class="item-subtitle">{{ item.subtitle || '兑换后发放至我的优惠券' }}</text>
               <text v-if="item.denominationCents != null" class="item-coupon"
                 >券面 {{ fmtMoney(item.denominationCents) }} · {{ minSpendText(item) }}</text
               >
-              <text v-if="item.validityDays" class="item-coupon"
+              <text v-else class="item-coupon">{{ minSpendText(item) }}</text>
+              <text v-if="item.validityDays != null" class="item-coupon"
                 >领后 {{ item.validityDays }} 天有效 · {{ deviceScopeText(item.deviceScope) }}</text
               >
               <text v-if="item.couponName && item.couponName !== item.title" class="item-coupon"
@@ -336,6 +341,26 @@ onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
   padding: 120rpx 0;
   text-align: center;
   color: var(--text-muted);
+}
+.refresh-banner {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  margin-top: 20rpx;
+  padding: 12rpx var(--gap-sm);
+  border-radius: var(--radius-tag);
+  background: var(--warning-soft);
+  color: var(--color-warning);
+  font-size: 24rpx;
+}
+.refresh-retry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-weight: 600;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
 }
 .item-card {
   display: flex;

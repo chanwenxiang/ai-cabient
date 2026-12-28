@@ -49,10 +49,18 @@ public class MerchantFeeLedgerService {
      */
     public List<MerchantFeeLedger> list(Long operatorId, String merchantId, String status, String feeType) {
         String mid = merchantId == null || merchantId.isBlank() ? null : merchantId.trim();
+        String normalizedStatus = status == null || status.isBlank() ? null
+                : status.trim().toUpperCase(java.util.Locale.ROOT);
+        if (normalizedStatus != null
+                && !Set.of("PENDING", "SETTLED", "VOIDED").contains(normalizedStatus)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status 取值非法");
+        }
+        String normalizedFeeType = feeType == null || feeType.isBlank() ? null
+                : feeType.trim().toUpperCase(java.util.Locale.ROOT);
         var wrapper = Wrappers.<MerchantFeeLedger>lambdaQuery()
                 .eq(mid != null, MerchantFeeLedger::getMerchantId, mid)
-                .eq(status != null && !status.isBlank(), MerchantFeeLedger::getStatus, status)
-                .eq(feeType != null && !feeType.isBlank(), MerchantFeeLedger::getFeeType, feeType)
+                .eq(normalizedStatus != null, MerchantFeeLedger::getStatus, normalizedStatus)
+                .eq(normalizedFeeType != null, MerchantFeeLedger::getFeeType, normalizedFeeType)
                 .orderByDesc(MerchantFeeLedger::getLedgerId);
         if (mid != null) {
             merchantScopeService.requireMerchantAccess(operatorId, mid);
@@ -105,14 +113,20 @@ public class MerchantFeeLedgerService {
         }
         merchantScopeService.requireMerchantAccess(operatorId, row.getMerchantId());
         if ("SETTLED".equals(row.getStatus())) {
+            enrichNames(List.of(row));
             return row;
+        }
+        String settleRemark = remark == null ? "" : remark.trim();
+        if (settleRemark.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "结清依据不能为空");
+        }
+        if (settleRemark.length() > 200) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "结清依据不能超过 200 字");
         }
         MerchantFeeLedger patch = new MerchantFeeLedger();
         patch.setStatus("SETTLED");
         patch.setSettledAt(Instant.now());
-        if (remark != null && !remark.isBlank()) {
-            patch.setRemark(remark.trim());
-        }
+        patch.setRemark(settleRemark);
         int updated = feeLedgerMapper.update(patch, Wrappers.<MerchantFeeLedger>lambdaQuery()
                 .eq(MerchantFeeLedger::getLedgerId, ledgerId)
                 .eq(MerchantFeeLedger::getStatus, "PENDING"));
@@ -136,7 +150,8 @@ public class MerchantFeeLedgerService {
         auditService.appendLog(operatorId, "MERCHANT_FEE_LEDGER_SETTLE", "MERCHANT_FEE_LEDGER",
                 String.valueOf(ledgerId),
                 "merchant=" + settled.getMerchantId() + ",feeType=" + settled.getFeeType()
-                        + ",amountCents=" + settled.getAmountCents() + ",remark=" + (remark == null ? "" : remark));
+                        + ",amountCents=" + settled.getAmountCents() + ",remark=" + settleRemark);
+        enrichNames(List.of(settled));
         return settled;
     }
 
@@ -149,6 +164,9 @@ public class MerchantFeeLedgerService {
     public MerchantFeeLedger voidLedger(Long operatorId, Long ledgerId, String reason) {
         if (reason == null || reason.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "撤销理由不能为空");
+        }
+        if (reason.trim().length() > 200) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "撤销理由不能超过 200 字");
         }
         MerchantFeeLedger row = feeLedgerMapper.selectById(ledgerId);
         if (row == null) {

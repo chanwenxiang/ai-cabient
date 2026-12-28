@@ -22,6 +22,7 @@ import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe } from '@/composables/useMerchantMe';
 import { absoluteImageUrl } from '@/composables/useReplenishmentDisplay';
 import { scanCabinetDeviceId } from '@/utils/scan-cabinet';
+import { secureRandomToken } from '@/utils/secure-id';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { assertLocalImageSize } from '@aicabinet/shared-uni/upload-limits';
 import {
@@ -131,11 +132,12 @@ const canStocktake = computed(() => hasPerm(me.value, 'merchant:slots:edit'));
  * 与 submitDoorStocktake 的过滤口径必须一致，否则吸底条上的「待调 N 项」会骗人。
  */
 function diffOf(g: StocktakeGoodsRow): number | null {
+  if (g.quantity == null) return null;
   const raw = String(goodsInputs.value[g.skuId] ?? '').trim();
   if (raw === '') return null;
   const n = Number(raw);
   if (!Number.isInteger(n) || n < 0) return null;
-  return n - (g.quantity ?? 0);
+  return n - g.quantity;
 }
 
 /** 行内徽章直接读这张表：模板里不用反复调函数、也不用写 as 断言 */
@@ -184,7 +186,7 @@ function fillAllConsistent() {
   const apply = () => {
     const inputs: Record<string, string> = {};
     goods.value.forEach((g) => {
-      inputs[g.skuId] = String(g.quantity ?? 0);
+      inputs[g.skuId] = g.quantity == null ? '' : String(g.quantity);
     });
     goodsInputs.value = inputs;
     showSuccess('已全部填为台账数');
@@ -212,7 +214,13 @@ onLoad((opts) => {
     uni.reLaunch({ url: '/pages/login/login' });
     return;
   }
-  const id = opts?.deviceId ? decodeURIComponent(String(opts.deviceId)) : '';
+  // uni 已解码 query：二次 decode 对含 % 的柜机号会抛 URIError，失败回落原值
+  let id = '';
+  try {
+    id = opts?.deviceId ? decodeURIComponent(String(opts.deviceId)) : '';
+  } catch {
+    id = String(opts?.deviceId || '');
+  }
   if (id) {
     deviceId.value = id;
     void loadDevice();
@@ -330,13 +338,14 @@ async function loadDevice(autoOpen = false, keepResult = false, keepEvidence = f
         pendingApproval: g.pendingApproval ?? null,
         pendingApprovalDocNo: g.pendingApprovalDocNo ?? null
       }));
+    // 同柜刷新保住已录实盘（下拉刷新不能把现场清点冲回台账数）；新出现的 SKU 才预填
+    const prevInputs = requestedDeviceId === loadedDeviceId.value ? { ...goodsInputs.value } : {};
     goods.value = rows;
     // 台账与柜机在此刻绑定：此后 goods/inputs/evidence 只属于 requestedDeviceId
     loadedDeviceId.value = requestedDeviceId;
-    // 实盘预填台账数：覆盖式语义，没动到的行=无差异，提交时自动过滤
     const inputs: Record<string, string> = {};
     rows.forEach((g) => {
-      inputs[g.skuId] = String(g.quantity ?? 0);
+      inputs[g.skuId] = prevInputs[g.skuId] ?? (g.quantity == null ? '' : String(g.quantity));
     });
     goodsInputs.value = inputs;
     if (!rows.length) {
@@ -417,7 +426,11 @@ async function uploadEvidence(path: string, targetDeviceId: string) {
     // 防串柜：凭证挂到拍照时快照的柜机；上传期间已切柜则丢弃回写，不让 A 柜照片满足 B 柜必填
     const att = await merchantApi.uploadDeviceStocktakeEvidenceFile(targetDeviceId, path);
     if (targetDeviceId !== deviceId.value || targetDeviceId !== loadedDeviceId.value) return;
-    evidenceUrl.value = att.url || '';
+    if (!att.url) {
+      showError('凭证上传失败：服务端未返回凭证地址，请重试');
+      return;
+    }
+    evidenceUrl.value = att.url;
     showSuccess('凭证已上传');
   } catch (e) {
     if (targetDeviceId === deviceId.value) showLongError(e, '凭证上传失败');
@@ -442,8 +455,12 @@ function fetchLocation(): Promise<{ latitude: number; longitude: number } | null
 function adjustQty(g: StocktakeGoodsRow, delta: number) {
   const raw = String(goodsInputs.value[g.skuId] ?? '').trim();
   const cur = raw === '' ? 0 : Number(raw);
-  const base = Number.isFinite(cur) ? Math.trunc(cur) : 0;
-  goodsInputs.value[g.skuId] = String(Math.max(0, base + delta));
+  if (!Number.isInteger(cur) || cur < 0) {
+    showError(`实盘数量无效，已恢复为台账数 ${g.quantity ?? '—'}`);
+    goodsInputs.value[g.skuId] = g.quantity == null ? '' : String(g.quantity);
+    return;
+  }
+  goodsInputs.value[g.skuId] = String(Math.max(0, cur + delta));
 }
 
 // ---- 开门柜：批量提交实盘 ----
@@ -452,8 +469,9 @@ function adjustQty(g: StocktakeGoodsRow, delta: number) {
 let stocktakeClientRequestNo = '';
 let stocktakeClientRequestFingerprint = '';
 
+let submitConfirming = false;
 async function submitDoorStocktake() {
-  if (submittingDoor.value) return;
+  if (submittingDoor.value || submitConfirming) return;
   // 防串柜 fail-closed：草稿未绑定当前柜机（切柜加载中/加载失败）绝不提交
   if (loading.value || !deviceId.value || deviceId.value !== loadedDeviceId.value) {
     showError('柜机台账尚未加载完成，请等待加载或重新扫码后再提交');
@@ -469,6 +487,10 @@ async function submitDoorStocktake() {
   const changed: { skuId: string; countedQuantity: number; expectedQuantity: number }[] = [];
   let blankRows = 0;
   for (const g of goods.value) {
+    if (g.quantity == null) {
+      invalid.push(`${g.skuName || g.skuId}（台账数缺失）`);
+      continue;
+    }
     const raw = String(goodsInputs.value[g.skuId] ?? '').trim();
     if (raw === '') {
       blankRows += 1;
@@ -526,6 +548,7 @@ async function submitDoorStocktake() {
     evidenceUrl: evidenceUrl.value,
     responsibleParty: responsibleParty.value
   };
+  submitConfirming = true;
   uni.showModal({
     title: `提交盘点（${changed.length} 行）`,
     content: `柜机：${deviceName.value || snapshot.deviceId}。差值：${diffText}${blankHint}${snapshot.evidenceUrl ? '（含凭证）' : ''}。${
@@ -534,7 +557,11 @@ async function submitDoorStocktake() {
         : '系统将按实盘调账。'
     }确认提交？`,
     success: (res) => {
+      submitConfirming = false;
       if (res.confirm) void doSubmitDoor(changed, snapshot);
+    },
+    fail: () => {
+      submitConfirming = false;
     }
   });
 }
@@ -554,9 +581,7 @@ async function doSubmitDoor(
     [...lines].sort((a, b) => a.skuId.localeCompare(b.skuId))
   ]);
   if (!stocktakeClientRequestNo || stocktakeClientRequestFingerprint !== fingerprint) {
-    stocktakeClientRequestNo = `DST-${Date.now().toString(36)}-${Math.random()
-      .toString(36)
-      .slice(2, 10)}`;
+    stocktakeClientRequestNo = `DST-${Date.now().toString(36)}-${secureRandomToken(4)}`;
     stocktakeClientRequestFingerprint = fingerprint;
   }
   try {
@@ -788,7 +813,7 @@ async function doSubmitDoor(
               >
               <view v-for="g in persistedPendingGoods" :key="'pp-' + g.skuId" class="result-row">
                 <text class="result-name">{{ g.skuName || g.skuId }}</text>
-                <text class="result-flow">台账 {{ g.quantity ?? 0 }}</text>
+                <text class="result-flow">台账 {{ g.quantity ?? '—' }}</text>
                 <text class="result-delta is-up">待审批</text>
               </view>
             </view>
@@ -823,7 +848,7 @@ async function doSubmitDoor(
               <view class="goods-main">
                 <text class="goods-name">{{ g.skuName || g.skuId }}</text>
                 <view class="goods-facts">
-                  <text class="book">台账 {{ g.quantity ?? 0 }}</text>
+                  <text class="book">台账 {{ g.quantity ?? '—' }}</text>
                   <text v-if="g.pendingApproval" class="delta is-up"
                     >待审批{{ g.pendingApprovalDocNo ? ` ${g.pendingApprovalDocNo}` : '' }}</text
                   >

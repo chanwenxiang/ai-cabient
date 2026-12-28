@@ -95,6 +95,22 @@
     ]]>
   </select>
 
+  <!-- 选品诊断：只计可结算状态的销量/原价营收（statuses=CommissionBaseCalc.COUNTABLE_STATUSES）。
+       旧 selectSkuBreakdownSince 无状态过滤，未支付/取消/全额退款单也算销量。 -->
+  <select id="selectSkuBreakdownSinceCountable" resultType="java.util.LinkedHashMap">
+    SELECT l.sku_id AS c0, l.sku_name AS c1,
+           COALESCE(SUM(l.quantity), 0) AS c2,
+           COALESCE(SUM(l.line_amount_cents), 0) AS c3,
+           COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0) AS c4,
+           COUNT(DISTINCT o.order_id) AS c5
+    FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
+    WHERE o.created_at &gt;= #{since}
+      AND UPPER(o.status) IN
+      <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+    GROUP BY l.sku_id, l.sku_name
+    ORDER BY SUM(l.line_amount_cents) DESC
+  </select>
+
   <!-- MA-658（2026-12-17，对照 CB-057）销售报表口径：
        营收=订单实付/应收（paid_amount_cents>0 优先，否则 total_amount_cents），按行金额占比分摊、尾差归末行；
        退款=订单实际 refunded_cents，同法分摊；净额=营收−退款（Java 侧算）；
@@ -149,7 +165,10 @@
                   ELSE 0 END AS ref_cents
       FROM alloc a
     )
-    SELECT sku_id AS c0, sku_name AS c1,
+    <!-- 只按 sku_id 分组：商品改名后历史行 sku_name 快照不同，按 (id,name) 分组会把同一
+         SKU 拆成多行（dimKey 重复、前端 row-key/勾选冲突、行数虚增）；名称取 MAX 仅作展示。
+         ORDER BY 带 sku_id 次序键：营收并列时跨页请求顺序稳定，防分页重复/漏行。 -->
+    SELECT sku_id AS c0, MAX(sku_name) AS c1,
            COALESCE(SUM(quantity), 0) AS c2,
            COALESCE(SUM(rev_cents), 0) AS c3,
            COALESCE(SUM(CASE WHEN countable = 1 THEN quantity * unit_cost_cents ELSE 0 END), 0) AS c4,
@@ -157,8 +176,8 @@
            COALESCE(SUM(ref_cents), 0) AS c6,
            COUNT(DISTINCT CASE WHEN order_refunded &gt; 0 THEN order_id END) AS c7
     FROM allocated
-    GROUP BY sku_id, sku_name
-    ORDER BY COALESCE(SUM(rev_cents), 0) DESC
+    GROUP BY sku_id
+    ORDER BY COALESCE(SUM(rev_cents), 0) DESC, sku_id ASC
   </select>
 
   <select id="selectSkuBreakdownByDevicesSince" resultType="java.util.LinkedHashMap">
@@ -227,7 +246,8 @@
                   ELSE 0 END AS ref_cents
       FROM alloc a
     )
-    SELECT sku_id AS c0, sku_name AS c1,
+    <!-- 同 selectSkuBreakdownBetween：只按 sku_id 分组防改名拆行，次序键保分页稳定 -->
+    SELECT sku_id AS c0, MAX(sku_name) AS c1,
            COALESCE(SUM(quantity), 0) AS c2,
            COALESCE(SUM(rev_cents), 0) AS c3,
            COALESCE(SUM(CASE WHEN countable = 1 THEN quantity * unit_cost_cents ELSE 0 END), 0) AS c4,
@@ -235,8 +255,8 @@
            COALESCE(SUM(ref_cents), 0) AS c6,
            COUNT(DISTINCT CASE WHEN order_refunded &gt; 0 THEN order_id END) AS c7
     FROM allocated
-    GROUP BY sku_id, sku_name
-    ORDER BY COALESCE(SUM(rev_cents), 0) DESC
+    GROUP BY sku_id
+    ORDER BY COALESCE(SUM(rev_cents), 0) DESC, sku_id ASC
   </select>
 
   <select id="selectDeviceBreakdownBetween" resultType="java.util.LinkedHashMap">
@@ -279,7 +299,7 @@
            COUNT(*) FILTER (WHERE refunded &gt; 0) AS c6
     FROM order_agg
     GROUP BY device_id
-    ORDER BY COALESCE(SUM(gross), 0) DESC
+    ORDER BY COALESCE(SUM(gross), 0) DESC, device_id ASC
   </select>
 
   <!-- 按支付渠道汇总；MA-658 与货柜维同口径（实付/应收 − 实际退款，成本只计可计状态） -->
@@ -324,7 +344,7 @@
            COUNT(*) FILTER (WHERE refunded &gt; 0) AS c6
     FROM order_agg
     GROUP BY pay_channel
-    ORDER BY COALESCE(SUM(gross), 0) DESC
+    ORDER BY COALESCE(SUM(gross), 0) DESC, pay_channel ASC
   </select>
 
   <select id="sumCogsByDeviceIdsSince" resultType="long">
@@ -524,14 +544,17 @@
                   ELSE 0 END AS net_cents
       FROM alloc a
     )
-    SELECT sku_id AS c0, sku_name AS c1,
+    <!-- 商品毛利排行 Top20 必须按毛利（净营收−成本）排序：原按净营收排序会把高营收负毛利
+         商品排进榜、高毛利低营收商品挤出榜，与榜名/销售报表 MARGIN 维口径不一致。
+         只按 sku_id 分组防改名拆行（同销售报表），sku_id 次序键保并列稳定。 -->
+    SELECT sku_id AS c0, MAX(sku_name) AS c1,
            COALESCE(SUM(quantity), 0) AS c2,
            COALESCE(SUM(net_cents), 0) AS c3,
            COALESCE(SUM(quantity * unit_cost_cents), 0) AS c4,
            COUNT(DISTINCT order_id) AS c5
     FROM allocated
-    GROUP BY sku_id, sku_name
-    ORDER BY COALESCE(SUM(net_cents), 0) DESC
+    GROUP BY sku_id
+    ORDER BY COALESCE(SUM(net_cents), 0) - COALESCE(SUM(quantity * unit_cost_cents), 0) DESC, sku_id ASC
   </select>
 
   <select id="selectFinanceSkuBreakdownByDevicesSince" resultType="java.util.LinkedHashMap">
@@ -573,13 +596,30 @@
                   ELSE 0 END AS net_cents
       FROM alloc a
     )
-    SELECT sku_id AS c0, sku_name AS c1,
+    <!-- 同 selectFinanceSkuBreakdownSince：按毛利排序、只按 sku_id 分组 -->
+    SELECT sku_id AS c0, MAX(sku_name) AS c1,
            COALESCE(SUM(quantity), 0) AS c2,
            COALESCE(SUM(net_cents), 0) AS c3,
            COALESCE(SUM(quantity * unit_cost_cents), 0) AS c4,
            COUNT(DISTINCT order_id) AS c5
     FROM allocated
-    GROUP BY sku_id, sku_name
-    ORDER BY COALESCE(SUM(net_cents), 0) DESC
+    GROUP BY sku_id
+    ORDER BY COALESCE(SUM(net_cents), 0) - COALESCE(SUM(quantity * unit_cost_cents), 0) DESC, sku_id ASC
+  </select>
+
+  <!-- 销售报表合计去重订单数：与各维 breakdown 同宇宙（join 行/同状态集/同窗/同设备范围），
+       商品/品类维行求和会重复计多商品订单，合计走本查询。deviceIds 空集由调用方短路。 -->
+  <select id="selectSalesReportOrderCounts" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(DISTINCT o.order_id) AS c0,
+           COUNT(DISTINCT CASE WHEN COALESCE(o.refunded_cents, 0) &gt; 0 THEN o.order_id END) AS c1
+    FROM cabinet_order o
+    JOIN cabinet_order_line l ON l.order_id = o.order_id
+    WHERE o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
+      AND UPPER(o.status) IN
+      <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+    <if test="deviceIds != null and deviceIds.size() &gt; 0">
+      AND o.device_id IN
+      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    </if>
   </select>
 </mapper>

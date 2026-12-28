@@ -86,8 +86,33 @@ public interface UserCouponMapper extends BaseTradeMapper<UserCoupon> {
     return c == null ? 0 : c;
     }
 
+    /** 过期日批单批上限：积压时分批翻转，避免一次全量载入内存；下一轮调度继续处理。 */
     default List<UserCoupon> findByStatusAndExpireAtBefore(String status, Instant now) {
-    return selectList(Wrappers.<UserCoupon>lambdaQuery().eq(UserCoupon::getStatus, status).lt(UserCoupon::getExpireAt, now));
+    return selectList(Wrappers.<UserCoupon>lambdaQuery().eq(UserCoupon::getStatus, status)
+            .lt(UserCoupon::getExpireAt, now)
+            .orderByAsc(UserCoupon::getExpireAt)
+            .last("LIMIT 1000"));
+    }
+
+    /** 有效未使用：UNUSED 且未过 expire_at（谓词下推，避免过期券挤占列表 LIMIT）。 */
+    default List<UserCoupon> findUnusedNotExpired(Long userId, Instant now, int limit) {
+        return selectList(Wrappers.<UserCoupon>lambdaQuery()
+                .eq(UserCoupon::getUserId, userId)
+                .eq(UserCoupon::getStatus, "UNUSED")
+                .and(w -> w.isNull(UserCoupon::getExpireAt).or().ge(UserCoupon::getExpireAt, now))
+                .orderByDesc(UserCoupon::getCreatedAt)
+                .last("LIMIT " + Math.max(1, limit)));
+    }
+
+    /** 有效已过期：库内 EXPIRED ∪ UNUSED 但已过 expire_at（谓词下推，避免可用券挤占 LIMIT）。 */
+    default List<UserCoupon> findExpiredEffective(Long userId, Instant now, int limit) {
+        return selectList(Wrappers.<UserCoupon>lambdaQuery()
+                .eq(UserCoupon::getUserId, userId)
+                .and(w -> w.eq(UserCoupon::getStatus, "EXPIRED")
+                        .or(o -> o.eq(UserCoupon::getStatus, "UNUSED")
+                                .lt(UserCoupon::getExpireAt, now)))
+                .orderByDesc(UserCoupon::getExpireAt)
+                .last("LIMIT " + Math.max(1, limit)));
     }
 
     default List<UserCoupon> findByStatusAndExpireAtBetween(String status, Instant from, Instant to) {
@@ -95,7 +120,9 @@ public interface UserCouponMapper extends BaseTradeMapper<UserCoupon> {
                 .eq(UserCoupon::getStatus, status)
                 .isNull(UserCoupon::getRemindedAt)
                 .ge(UserCoupon::getExpireAt, from)
-                .lt(UserCoupon::getExpireAt, to));
+                .lt(UserCoupon::getExpireAt, to)
+                .orderByAsc(UserCoupon::getExpireAt)
+                .last("LIMIT 1000"));
     }
 
     /**
@@ -109,10 +136,12 @@ public interface UserCouponMapper extends BaseTradeMapper<UserCoupon> {
     return c == null ? 0 : c;
     }
 
+    /** 限领计数：已撤销券不占限领名额（与配额 countByCouponDefId 同口径），撤销后可重新领取。 */
     default long countByUserIdAndCouponDefId(Long userId, Long couponDefId) {
         Long c = selectCount(Wrappers.<UserCoupon>lambdaQuery()
                 .eq(UserCoupon::getUserId, userId)
-                .eq(UserCoupon::getCouponDefId, couponDefId));
+                .eq(UserCoupon::getCouponDefId, couponDefId)
+                .ne(UserCoupon::getStatus, "REVOKED"));
         return c == null ? 0 : c;
     }
 
@@ -139,7 +168,7 @@ public interface UserCouponMapper extends BaseTradeMapper<UserCoupon> {
     @org.apache.ibatis.annotations.Select("""
             <script>
             SELECT coupon_def_id,
-                   COUNT(*) AS claimed,
+                   COUNT(*) AS claimed, -- 发券含已撤销：撤销未用券不得缩小核销率分母
                    COALESCE(SUM(CASE WHEN status = 'USED' THEN 1 ELSE 0 END), 0) AS used
             FROM user_coupon
             WHERE coupon_def_id IN
@@ -165,6 +194,11 @@ public interface UserCouponMapper extends BaseTradeMapper<UserCoupon> {
                 .ge(UserCoupon::getCreatedAt, since));
         return c == null ? 0L : c;
     }
+
+    /** 撤销时清幂等引用：撤销券不占配额/限领，同一来源应可重新发放（updateById 跳过 null 须显式 UPDATE）。 */
+    @org.apache.ibatis.annotations.Update(
+            "UPDATE user_coupon SET source_ref = NULL WHERE coupon_id = #{couponId}")
+    int clearSourceRef(@Param("couponId") Long couponId);
 
     default Optional<UserCoupon> findByUserIdAndSourceRef(Long userId, String sourceRef) {
         return Optional.ofNullable(selectOne(Wrappers.<UserCoupon>lambdaQuery()

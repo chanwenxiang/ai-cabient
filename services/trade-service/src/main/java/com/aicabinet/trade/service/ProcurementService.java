@@ -94,7 +94,13 @@ public class ProcurementService {
     @Transactional(readOnly = true)
     public List<SupplierDto> listSuppliers(Long operatorId) {
         requireWarehouseRead(operatorId);
-        return self.listSuppliersPage(operatorId, null, 0, 500).items();
+        // 分页接口单页上限 100：传 size=500 会被静默截成 100，下拉/导出少供应商。聚合全页。
+        List<SupplierDto> all = new java.util.ArrayList<>();
+        for (int page = 0; ; page++) {
+            var result = self.listSuppliersPage(operatorId, null, page, 100);
+            all.addAll(result.items());
+            if (all.size() >= result.total() || result.items().isEmpty()) return all;
+        }
     }
 
     @Transactional(readOnly = true)
@@ -139,9 +145,16 @@ public class ProcurementService {
         }
         // 未提供保留存量：CSV 导入不带账期/额度列，此前 null 把账期重置 30 天、额度清 null。
         if (request.paymentTermsDays() != null) {
+            // 0=货到付款合法；负数会让应付到期日落在收货前、生成即逾期。
+            if (request.paymentTermsDays() < 0 || request.paymentTermsDays() > 365) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "账期须为 0-365 天");
+            }
             supplier.setPaymentTermsDays(request.paymentTermsDays());
         } // 未提供：存量保留原账期，新建实体默认 30 天（Supplier 字段默认）
         if (request.creditLimitCents() != null) {
+            if (request.creditLimitCents() < 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "授信额度不能为负数");
+            }
             supplier.setCreditLimitCents(request.creditLimitCents());
         }
         // V612 证照字段；credentialGraceUntil 只读（迁移回填），入参忽略防自助续宽限。
@@ -570,7 +583,12 @@ public class ProcurementService {
     @Transactional(readOnly = true)
     public List<PurchaseReturnDto> listPurchaseReturns(Long operatorId) {
         requireWarehouseRead(operatorId);
-        return self.listPurchaseReturnsPage(operatorId, null, null, 0, 500).items();
+        List<PurchaseReturnDto> all = new java.util.ArrayList<>();
+        for (int page = 0; ; page++) {
+            var result = self.listPurchaseReturnsPage(operatorId, null, null, page, 100);
+            all.addAll(result.items());
+            if (all.size() >= result.total() || result.items().isEmpty()) return all;
+        }
     }
 
     @Transactional(readOnly = true)
@@ -603,6 +621,14 @@ public class ProcurementService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "purchase order has no receivable stock to return");
         }
         supplierPayableService.assertPurchaseOrderNotPaid(order.getPurchaseOrderId());
+        // 同一来源分配重复行：第二行会基于已更新台账再扣一次，数量/货位校验口径混乱，明确拒绝合并填写。
+        java.util.Set<Long> seenAllocations = new java.util.HashSet<>();
+        for (CreatePurchaseReturnRequest.PurchaseReturnLineRequest lineReq : request.lines()) {
+            if (lineReq.sourceAllocationId() != null && !seenAllocations.add(lineReq.sourceAllocationId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "退货明细重复来源分配 allocationId=" + lineReq.sourceAllocationId());
+            }
+        }
         List<PurchaseOrderLine> existing = purchaseOrderLineRepository
                 .findByPurchaseOrderIdOrderByLineIdAsc(order.getPurchaseOrderId());
 
@@ -615,8 +641,12 @@ public class ProcurementService {
         // ---- V318：退货原因分类 / 责任方 / 残次品标记 ----
         // 🔴 不做校验也不给默认值：留 null = 「未分类/未认定」是**可治理的状态**，
         //   填错成 OTHER 则是**假数据**（会让「退得最多的是谁」这个问题失去意义）。
-        ret.setReasonCategory(trimToNull(request.reasonCategory()));
-        ret.setResponsibleParty(trimToNull(request.responsibleParty()));
+        ret.setReasonCategory(validateEnumOrNull(request.reasonCategory(),
+                java.util.Set.of("EXPIRED", "DAMAGED", "LOST", "SHORT_SUPPLIED", "DAMAGED_IN_TRANSIT", "OTHER"),
+                "退货原因分类"));
+        ret.setResponsibleParty(validateEnumOrNull(request.responsibleParty(),
+                java.util.Set.of("SUPPLIER", "LOGISTICS", "MERCHANT", "NONE", "UNDETERMINED"),
+                "退货责任方"));
         ret.setDefectiveFlag(request.defective());
         ret.setOperatorId(operatorId);
         ret.setCreatedAt(Instant.now());
@@ -631,12 +661,12 @@ public class ProcurementService {
                     .filter(l -> lineReq.purchaseLineId().equals(l.getLineId()))
                     .findFirst()
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, PURCHASE_LINE_NOT_FOUND));
-            
+
             // CB-061：退货数量以「件」为单位，扣仓需换算为「支」。
             int packQty = poLine.getPackQty() > 0 ? poLine.getPackQty() : 1;
             int returnCases = lineReq.quantity();
             int returnPieces = returnCases * packQty;
-            
+
             int returnable = poLine.getReceivedQty() - poLine.getReturnedQty();
             if (returnCases > returnable) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -827,7 +857,15 @@ public class ProcurementService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "收货明细必填：请逐行填写实收件数（全收也须显式填满，不再以空明细代全收）");
         }
-        List<PurchaseOrderLineDto> received = request.lines(); 
+        List<PurchaseOrderLineDto> received = request.lines();
+        // 同一行重复出现会按递增累计分两次入库/建两条分配，批次还可能不一致；明确拒绝。
+        java.util.Set<Long> seenLineIds = new java.util.HashSet<>();
+        for (PurchaseOrderLineDto receiveLine : received) {
+            if (receiveLine.lineId() != null && !seenLineIds.add(receiveLine.lineId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "收货明细重复行 lineId=" + receiveLine.lineId());
+            }
+        }
         long receivedValueCents = 0L;
         String warehouseId = resolveReceiveWarehouse(order, request);
         for (PurchaseOrderLineDto receiveLine : received) {
@@ -860,11 +898,16 @@ public class ProcurementService {
         if (qty > line.getOrderedQty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "收货数量不合法");
         }
-        if (qty <= line.getReceivedQty()) {
+        if (qty < line.getReceivedQty()) {
+            // 累计收货回退不是幂等重放：此前静默 return 0 回成功，运营以为已冲正。
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "累计收货数量不能小于已收数量：sku=" + line.getSkuId());
+        }
+        if (qty == line.getReceivedQty()) {
             return 0L;
         }
         int deltaCases = qty - line.getReceivedQty();
-        
+
         // CB-061：采购按件（箱）、库存/销售按支，成本按支折。
         // orderedQty/receivedQty 以「件」为单位，入库时需换算为「支」。
         int packQty = line.getPackQty() > 0 ? line.getPackQty() : 1;
@@ -877,7 +920,7 @@ public class ProcurementService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "入库件数换算溢出：件数 " + deltaCases + " × 件装数 " + packQty);
         }
-        
+
         // 历史分配由 V510 从收货流水回填；新旧混合收货前先校验旧总量，
         // 不完整/歧义台账直接 409，绝不能拿新分配覆盖后继续猜仓批。
         List<PurchaseReceiveAllocation> allocations =
@@ -891,7 +934,7 @@ public class ProcurementService {
         long totalCostCents = (long) deltaCases * line.getUnitCostCents();
         int unitCostPerPiece = (int) com.aicabinet.trade.support.BatchCostAllocator.allocate(
                 totalCostCents, stockDeltaPieces, 1);
-        
+
         QualityResult quality = inspectPurchaseLine(line, deltaCases);
         if (!quality.accepted()) {
             // R6-H1：本事务将因下方 CONFLICT 回滚 —— 原写法「save 留痕+throw」是死写，
@@ -940,8 +983,14 @@ public class ProcurementService {
         if (allReceived) {
             order.setReceivedAt(Instant.now());
         }
-        if (request.notes() != null && !request.notes().isBlank()) {
-            order.setNotes(request.notes().trim());
+        // 收货备注进审计，不覆盖采购单原备注（此前整单备注被收货备注冲掉且无留痕）。
+        if (receivedValueCents > 0) {
+            auditService.appendLog(operatorId, "PURCHASE_ORDER_RECEIVE", BIZ_PURCHASE_ORDER,
+                    String.valueOf(purchaseOrderId),
+                    "warehouse=" + receiveWarehouseId + " valueCents=" + receivedValueCents
+                            + " status=" + order.getStatus()
+                            + (request.notes() == null || request.notes().isBlank()
+                                    ? "" : " notes=" + request.notes().trim()));
         }
         // 实际收货仓回写订单，保证后续退货从同一仓扣减（H33）
         if (!receiveWarehouseId.equals(order.getWarehouseId())) {
@@ -1196,8 +1245,9 @@ public class ProcurementService {
         );
     }
 
-    /** 入参含掩码星号且存量非空 ⇒ 视为「未修改」保原值；无存量时拒绝掩码落库。 */
+    /** null=未提供保留存量，空串=明确清空；掩码星号视为未修改保原值，无存量时拒绝掩码落库。 */
     private static String keepIfMasked(String incoming, String existing) {
+        if (incoming == null) return existing;
         String trimmed = trimToNull(incoming);
         if (trimmed != null && trimmed.contains("*")) {
             if (existing != null && !existing.isBlank()) {
@@ -1220,6 +1270,17 @@ public class ProcurementService {
         if (value == null) return null;
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /** 归因字段可空（未分类）但不可任意值：脏枚举会污染退货原因/责任方统计且前端无标签。 */
+    private static String validateEnumOrNull(String value, java.util.Set<String> allowed, String label) {
+        String trimmed = trimToNull(value);
+        if (trimmed == null) return null;
+        String normalized = trimmed.toUpperCase();
+        if (!allowed.contains(normalized)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, label + "不合法：" + trimmed);
+        }
+        return normalized;
     }
 
     private PurchaseOrderDto persistNewPurchaseOrder(

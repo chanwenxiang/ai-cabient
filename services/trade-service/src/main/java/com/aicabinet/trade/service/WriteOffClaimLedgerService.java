@@ -7,8 +7,10 @@ import com.aicabinet.trade.domain.InventoryWriteOff;
 import com.aicabinet.trade.mapper.InventoryWriteOffMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -52,21 +54,46 @@ public class WriteOffClaimLedgerService {
      */
     @Transactional(readOnly = true)
     public PageResult<WriteOffDto> listClaims(String party, LocalDate from, LocalDate to, int page, int size) {
+        return listClaims(party, from, to, null, page, size);
+    }
+
+    /**
+     * @param writeOffId 单笔定位（月结单 CLAIM 行跳转）：仍走同一台账口径过滤，
+     *                   金额未定/NONE 等不可追偿记录定位不到是预期，不绕过口径直查。
+     */
+    @Transactional(readOnly = true)
+    public PageResult<WriteOffDto> listClaims(String party, LocalDate from, LocalDate to,
+                                              Long writeOffId, int page, int size) {
+        requireDateRange(from, to);
+        String partyFilter = party == null || party.isBlank() ? null : party.trim();
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
         var q = Wrappers.<InventoryWriteOff>lambdaQuery()
                 .isNotNull(InventoryWriteOff::getResponsibleParty)
+                .ne(InventoryWriteOff::getResponsibleParty, "")
+                // NONE=已认定无责任方、UNDETERMINED=待判定：都不是可追偿主张，
+                // 即使历史数据误填了索赔额也不得进「待索赔」清单/汇总。
+                .notIn(InventoryWriteOff::getResponsibleParty, "NONE", "UNDETERMINED")
                 .isNotNull(InventoryWriteOff::getClaimAmountCents)
                 .gt(InventoryWriteOff::getClaimAmountCents, 0L)
-                .eq(party != null && !party.isBlank(), InventoryWriteOff::getResponsibleParty, party)
+                .eq(partyFilter != null, InventoryWriteOff::getResponsibleParty, partyFilter)
+                .eq(writeOffId != null, InventoryWriteOff::getWriteOffId, writeOffId)
                 .ge(from != null, InventoryWriteOff::getCreatedAt, from == null ? null : from.atStartOfDay(ScheduleZones.ZONE).toInstant())
-                .le(to != null, InventoryWriteOff::getCreatedAt, to == null ? null : to.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant())
-                .orderByDesc(InventoryWriteOff::getCreatedAt);
-        Page<InventoryWriteOff> p = writeOffMapper.selectPage(new Page<>(page, size), q);
+                // to 含端点 = [to, to+1) 左闭右开；原 le(to+1 00:00) 会把次日零点整的记录误纳。
+                .lt(to != null, InventoryWriteOff::getCreatedAt, to == null ? null : to.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant())
+                .orderByDesc(InventoryWriteOff::getCreatedAt)
+                .orderByDesc(InventoryWriteOff::getWriteOffId);
+        // 入参 page 为 0 起（全站 wire 约定），MyBatis-Plus Page 为 1 起：必须 +1，
+        // 原直传 page 会让第 2 页重复第 1 页、末页永远看不到。
+        Page<InventoryWriteOff> p = writeOffMapper.selectPage(new Page<>(safePage + 1L, safeSize), q);
         List<WriteOffDto> rows = p.getRecords().stream().map(this::toDto).toList();
-        // ⚠️ 两处坑：
-        // 1) PageResult 字段顺序是 (items, page, size, total)，不是 (items, total, ...)
-        // 2) page/size 传**方法入参的 int**（与本仓其他 Service 一致）——
-        //    MyBatis-Plus 的 getCurrent()/getSize() 返回 **long**，直接传会编译不过。
-        return new PageResult<>(rows, page, size, p.getTotal());
+        return new PageResult<>(rows, safePage, safeSize, p.getTotal());
+    }
+
+    private static void requireDateRange(LocalDate from, LocalDate to) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "开始日期不能晚于结束日期");
+        }
     }
 
     /**
@@ -77,15 +104,18 @@ public class WriteOffClaimLedgerService {
      */
     @Transactional(readOnly = true)
     public List<java.util.Map<String, Object>> sumByParty(LocalDate from, LocalDate to) {
+        requireDateRange(from, to);
         return writeOffMapper.selectMaps(Wrappers.<InventoryWriteOff>query()
                 .select("responsible_party",
                         "SUM(claim_amount_cents) AS claim_cents",
                         "COUNT(*) AS claim_count")
                 .isNotNull("responsible_party")
+                .ne("responsible_party", "")
+                .notIn("responsible_party", "NONE", "UNDETERMINED")
                 .isNotNull("claim_amount_cents")
                 .gt("claim_amount_cents", 0L)
                 .ge(from != null, "created_at", from == null ? null : from.atStartOfDay(ScheduleZones.ZONE).toInstant())
-                .le(to != null, "created_at", to == null ? null : to.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant())
+                .lt(to != null, "created_at", to == null ? null : to.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant())
                 .groupBy("responsible_party")
                 .orderByAsc("responsible_party"));
     }

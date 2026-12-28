@@ -123,7 +123,7 @@
               :loading="deviceOptionsLoading"
               placeholder="选择柜机（EG+12 位数字）"
               style="width: 260px"
-              @change="(v: string) => v && loadConfig()"
+              @change="(v: string) => (v ? loadConfig() : clearConfig())"
             >
               <el-option
                 v-for="d in deviceOptions"
@@ -401,7 +401,8 @@ async function voidBill(row: MachinePayeeBill): Promise<void> {
       `作废后该笔应付不再计入对账（重新出账会按当前配置重算并复活同一行）：柜机 ${row.deviceId}｜账期 ${row.billMonth}｜${feeTypeText(row.feeType)} ${yuan(row.amountCents)} 元｜收款人 ${row.payeeName || '—'}。请输入作废理由`,
       '作废机器账单',
       {
-        inputValidator: (v: string) => v.trim().length > 0 || '作废理由不能为空',
+        inputValidator: (v: string) =>
+          (v.trim().length > 0 && v.trim().length <= 200) || '作废理由必填且不超过 200 字',
         inputErrorMessage: '作废理由不能为空',
         confirmButtonText: '确认作废',
         cancelButtonText: '取消'
@@ -442,7 +443,7 @@ const settleSelection = ref<{ payeeId: number | null; payeeAccountId: number | n
 const settleForm = ref({ voucherNo: '', paidAt: '', remark: '' });
 
 async function submitSettle(): Promise<void> {
-  if (!settleTarget.value) return;
+  if (settleSaving.value || !settleTarget.value) return;
   if (!settleSelection.value.payeeId || !settleSelection.value.payeeAccountId) {
     ElMessage.warning('请选择收款方与收款账户');
     return;
@@ -500,7 +501,7 @@ async function submitGenerate(): Promise<void> {
       AdminEndpoints.machinePayeeBillGenerate(generateMonth.value),
       'POST'
     );
-    ElMessage.success(`出账完成，共 ${n} 条（幂等，重跑不重复）`);
+    ElMessage.success(`出账已执行，新增 ${n} 条（已出账不重复；与预期不符请核对列表后重跑补缺）`);
     generateDialogVisible.value = false;
     filterMonth.value = generateMonth.value;
     await applyFilters();
@@ -597,6 +598,13 @@ async function loadConfig(): Promise<void> {
   } finally {
     if (seq === configLoadSeq) configLoading.value = false;
   }
+}
+
+function clearConfig(): void {
+  configLoadSeq += 1;
+  configLoaded.value = false;
+  configForm.value = emptyConfig('');
+  configEnabled.value = true;
 }
 
 async function saveConfig(): Promise<void> {

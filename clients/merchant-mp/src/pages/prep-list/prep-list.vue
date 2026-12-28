@@ -17,7 +17,7 @@
           class="tab"
           :class="{ on: tab === 'generated' }"
           @click="tab = 'generated'"
-          >已生成{{ generatedGroups.length ? `（${generatedGroups.length}）` : '' }}</view
+          >已生成{{ generatedCabinetCount ? `（${generatedCabinetCount}）` : '' }}</view
         >
       </view>
 
@@ -34,11 +34,11 @@
         <view class="summary">
           <view class="summary-copy">
             <text class="summary-title">{{
-              pendingToGenerateCount ? `${pendingToGenerateCount} 台柜机待备货` : '暂无待备货柜机'
+              pendingCabinetCount ? `${pendingCabinetCount} 台柜机待备货` : '暂无待备货柜机'
             }}</text>
             <text class="summary-sub">{{
-              pendingToGenerateCount
-                ? `${pendingSkuCount} 种缺货商品`
+              pendingCabinetCount
+                ? `${pendingSkuCount} 种缺货商品${keyword.trim() ? ` · 筛选后 ${pendingToGenerateCount} 台` : ''}`
                 : pendingGroups.length
                   ? '已生成备货单的柜机在「已生成」页签'
                   : '各柜已补满，无需备货'
@@ -60,6 +60,9 @@
           </view>
         </view>
 
+        <text v-if="orgScopeUnknown" class="err"
+          >组织范围未能确认（柜机列表拉取失败），已禁止生成备货单以免串组织，请下拉刷新重试</text
+        >
         <view v-if="previewLoading" class="empty-inline">{{ loadingLabel('备货单') }}</view>
         <block v-else-if="pendingToGenerateCount">
           <view v-for="group in pendingToGenerateGroups" :key="group.deviceId" class="card">
@@ -140,7 +143,7 @@
           </view>
 
           <app-button
-            :disabled="submitting || !submittableCount || !canRequest"
+            :disabled="submitting || !submittableCount || !canRequest || orgScopeUnknown"
             :loading="submitting"
             :label="submitLabel"
             @click="submit"
@@ -261,12 +264,14 @@
               @click="goPrepOrderDetail(o)"
             />
             <app-button
-              v-if="o.status === 'DRAFT'"
+              v-if="o.status === 'DRAFT' && canRequest"
               class="split-btn"
               variant="danger-outline"
               size="sm"
               shape="pill"
               label="撤销"
+              :loading="cancellingId === Number(o.prepOrderId)"
+              :disabled="!!cancellingId"
               @click="cancelPrepOrder(o)"
             />
             <app-button
@@ -324,7 +329,7 @@
               <view class="line-copy">
                 <text class="sku-name">{{ row.skuName }}</text>
                 <text class="sku-meta">
-                  仓库库存 {{ row.stockUnits ?? 0 }}{{ row.unit
+                  仓库库存 {{ row.stockUnits ?? '—' }}{{ row.stockUnits == null ? '' : row.unit
                   }}{{ row.stockShort ? ' · 库存不足' : '' }}
                 </text>
               </view>
@@ -620,8 +625,19 @@ const generatedEmptyHint = computed(() =>
       : '切到「待确认」生成备货单'
 );
 const pendingSkuCount = computed(() =>
-  pendingToGenerateGroups.value.reduce((sum, g) => sum + g.items.length, 0)
+  pendingGroups.value
+    .filter((g) => !draftOrderOf(g.deviceId))
+    .reduce((sum, g) => sum + g.items.length, 0)
 );
+/** 已生成页签计数：待锁定/已锁定单与任务组按柜去重，不能只数任务组漏掉待锁定单 */
+const generatedCabinetCount = computed(() => {
+  const ids = new Set<string>();
+  for (const o of activePrepOrders.value) if (o.deviceId) ids.add(String(o.deviceId));
+  for (const g of generatedGroups.value) if (g.deviceId) ids.add(String(g.deviceId));
+  return ids.size;
+});
+const orgScopeUnknown = ref(false);
+const cancellingId = ref<number | null>(null);
 /**
  * 待确认空态三态（2026-12-15 用户「生成后柜机还列在待确认里」）：
  * 已有待锁定单的柜不再出现在本列表，只在「已生成」页签改数量/锁定。
@@ -708,6 +724,10 @@ async function refreshPrepData(
   parts: Array<'orders' | 'preview' | 'generated' | 'recent' | 'images'>
 ) {
   const ctx: PrepLoadCtx = { seq: ++prepLoadSeq, scope: orgScope.value };
+  // 局部刷新递增序号会作废 loadAll 在途的其它路：未包含的路其 loading 必须复位，
+  // 否则迟到响应被丢弃且 finally 不清，页签永久卡「加载中」
+  if (!parts.includes('preview')) previewLoading.value = false;
+  if (!parts.includes('generated')) generatedLoading.value = false;
   const jobs: Promise<void>[] = [];
   if (parts.includes('orders')) jobs.push(loadPrepOrders(ctx));
   if (parts.includes('preview')) jobs.push(loadPreview(ctx));
@@ -726,11 +746,18 @@ async function loadOrgScope(
   try {
     const deviceRows = (await merchantApi.devices()) || [];
     const scope = orgDeviceScope(orgFilter, deviceRows);
-    if (seq === prepLoadSeq) orgScope.value = scope;
+    if (seq === prepLoadSeq) {
+      orgScope.value = scope;
+      // 已选组织但设备表为空/拉不到 = 范围不可知：可展示但禁止生成（与批量备货页同口径，
+      // 原 fail-open 会把全树柜机当本组织生成，串组织建单）
+      orgScopeUnknown.value = !!orgFilter && !deviceRows.length;
+    }
     return scope;
   } catch {
-    // 设备表拉不到时宁可多显示，也不要把备货单整页静默清空（与待办页同口径）
-    if (seq === prepLoadSeq) orgScope.value = null;
+    if (seq === prepLoadSeq) {
+      orgScope.value = null;
+      orgScopeUnknown.value = !!orgFilter;
+    }
     return null;
   }
 }
@@ -808,6 +835,7 @@ function togglePickPrep(order: OpenApiMerchantPrepOrderDto) {
     : [...pickedPrepIds.value, id];
 }
 function togglePickAllDrafts() {
+  if (batchLocking.value) return;
   pickedPrepIds.value = allDraftPicked.value
     ? []
     : draftPrepOrders.value.map((o) => Number(o.prepOrderId));
@@ -870,22 +898,36 @@ function batchLockPicked() {
 }
 
 function goPrepOrderDetail(order: OpenApiMerchantPrepOrderDto) {
+  if (!order.prepOrderId) {
+    showError('备货单号缺失，无法打开详情');
+    return;
+  }
   uni.navigateTo({ url: `/pages/prep-order-detail/prep-order-detail?id=${order.prepOrderId}` });
 }
 
 function cancelPrepOrder(order: OpenApiMerchantPrepOrderDto) {
+  if (cancellingId.value || !canRequest.value || !order.prepOrderId) return;
+  cancellingId.value = Number(order.prepOrderId);
   uni.showModal({
     title: '撤销备货单',
     content: `确定撤销「${order.deviceName || order.deviceId}」这张备货单？`,
     success: async (res) => {
-      if (!res.confirm) return;
+      if (!res.confirm) {
+        cancellingId.value = null;
+        return;
+      }
       try {
         await merchantApi.cancelPrepOrder(order.prepOrderId || '');
         showSuccess('已撤销');
         await refreshPrepData(['orders', 'preview']);
       } catch (e) {
         showLongError(e, '撤销失败');
+      } finally {
+        cancellingId.value = null;
       }
+    },
+    fail: () => {
+      cancellingId.value = null;
     }
   });
 }
@@ -1052,7 +1094,7 @@ function groupCurrentTotal(group: PrepGroupView): number {
 
 /** 配送后库存合计 = 全柜账面 + 全柜已领未上柜 + 本次确认量 */
 function groupAfterTotal(group: PrepGroupView): number {
-  return group.currentTotal + group.inTransitTotal + groupUnits(group);
+  return group.currentTotal + group.inTransitTotal + (group.checked ? groupUnits(group) : 0);
 }
 
 function groupUnit(group: PrepGroupView): string {
@@ -1064,6 +1106,7 @@ function groupMultiUnit(group: PrepGroupView): boolean {
 }
 
 function toggleGroup(group: PrepGroupView) {
+  if (submitting.value) return;
   group.checked = !group.checked;
 }
 
@@ -1092,6 +1135,14 @@ function goPrepGenerate() {
  */
 async function submit() {
   if (submitting.value) return;
+  if (orgScopeUnknown.value) {
+    showError('组织范围未能确认，已禁止生成，请下拉刷新重试');
+    return;
+  }
+  if (!canRequest.value) {
+    showError(permUnknown.value ? '网络异常，暂时无法确认权限，请重试' : '当前账号无补货发起权限');
+    return;
+  }
   const targets = pendingToGenerateGroups.value.filter((g) => g.checked && groupLineCount(g) > 0);
   if (!targets.length) {
     showError('请至少勾选一台柜机，且确认量不能全为 0');

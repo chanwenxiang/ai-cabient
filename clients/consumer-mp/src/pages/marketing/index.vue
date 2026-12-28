@@ -77,11 +77,16 @@
           </view>
         </view>
         <view v-else>
+          <text v-if="locateCampaignId && !locateFound && !loading" class="locate-miss"
+            >该活动不在进行中列表中，可能已结束</text
+          >
           <view
             v-for="c in campaigns"
             role="button"
             :key="c.id"
+            :id="c.id === locateCampaignId ? 'locate-campaign' : undefined"
             class="campaign"
+            :class="{ located: c.id === locateCampaignId }"
             @click="onCampaignClick(c)"
           >
             <view class="campaign-badge" :class="'tone-' + c.coverColor">{{ c.typeLabel }}</view>
@@ -146,6 +151,7 @@ import { menuIcon } from '@/utils/menu-icon';
 import { formatDateShort, shanghaiDateKey } from '@aicabinet/shared-uni/format';
 import { thumbUrl } from '@/utils/product-thumb';
 import { isSafeCampaignPath, openCampaignPath } from '@/utils/campaign-path';
+import { parseLocateId, scrollToLocateAnchor } from '@/utils/locate-record';
 
 /*
  * F3 原生分享（竞品标配，本仓此前两端 0 命中）。
@@ -174,7 +180,13 @@ onShareTimeline(() => ({ title: SHARE_TITLE }));
 // #endif
 
 // 开启右上角「发送给朋友/分享到朋友圈」原生入口（与首页同口径；失败静默）
-onLoad(() => {
+const locateCampaignId = ref(0);
+const locateFound = ref(false);
+
+onLoad((opts) => {
+  locateCampaignId.value = parseLocateId(
+    (opts as Record<string, string | undefined> | undefined)?.campaignId
+  );
   // #ifdef MP-WEIXIN
   if (typeof uni.showShareMenu === 'function') {
     uni.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'], fail: () => {} });
@@ -189,7 +201,10 @@ function reportAdEvent(b: MarketingBannerDto, eventType: 'IMPRESSION' | 'CLICK')
   const key = eventType + ':' + b.adCampaignId + ':' + b.assetId;
   if (impressedAds.has(key)) return;
   impressedAds.add(key);
-  consumerApi.marketingAdEvent(b.adCampaignId, b.assetId, eventType).catch(() => {});
+  consumerApi.marketingAdEvent(b.adCampaignId, b.assetId, eventType).catch(() => {
+    // 上报失败（如游客态 401）不得烧掉去重键：登录后下一次曝光/点击应能补报。
+    impressedAds.delete(key);
+  });
 }
 
 function onBannerTap(b: MarketingBannerDto) {
@@ -239,8 +254,9 @@ async function load() {
       : [
           {
             id: 0,
-            title: '领券更优惠',
-            subtitle: '满减与新客礼等你领取',
+            // 无横幅时的兜底卡不得承诺不存在的满减/新客礼，只作活动/券包入口。
+            title: '热门活动',
+            subtitle: '查看进行中活动与我的优惠券',
             tone: 'mint',
             emoji: '惠',
             ctaPath: '/pages/coupons/coupons'
@@ -250,11 +266,17 @@ async function load() {
     banners.value.forEach((banner) => reportAdEvent(banner, 'IMPRESSION'));
     // POINTS 已下线，兜底过滤（后端也会过滤）
     campaigns.value = (c || []).filter((x) => String(x.type || '').toUpperCase() !== 'POINTS');
+    locateFound.value =
+      !!locateCampaignId.value && campaigns.value.some((x) => x.id === locateCampaignId.value);
+    if (locateFound.value) scrollToLocateAnchor('locate-campaign');
     if (authed.value) {
       try {
-        const count = Number(await consumerApi.couponCount()) || 0;
+        const rawCount = await consumerApi.couponCount();
         if (seq !== loadSeq) return;
-        couponCount.value = count;
+        // 缺失/非法/负数是未知（null），不得假报 0 张可用（与会员页同口径）
+        const countNum = rawCount == null ? null : Number(rawCount);
+        couponCount.value =
+          countNum != null && Number.isFinite(countNum) && countNum >= 0 ? countNum : null;
       } catch {
         if (seq !== loadSeq) return;
         couponCount.value = null;
@@ -305,7 +327,10 @@ async function onCampaignClick(c: MarketingCampaignDto) {
   // 单槽锁会被跨券连点覆盖、先完成者的 finally 又无条件解锁，双发领券。
   if (!tryAcquireClaimLock(claimingIds, c.id)) return;
   try {
-    if (!(await requireConsumerAuth('领取活动需先完成登录', '/pages/marketing/index'))) return;
+    const redirect =
+      '/pages/marketing/index' +
+      (locateCampaignId.value ? `?campaignId=${locateCampaignId.value}` : '');
+    if (!(await requireConsumerAuth('领取活动需先完成登录', redirect))) return;
     const coupon = await consumerApi.claimCampaign(c.id);
     const name = coupon?.couponName || '优惠券';
     showSuccess(`已领取 ${name}`);
@@ -346,6 +371,8 @@ function formatRange(start?: string, end?: string) {
   const s = start ? formatDateShort(start, '') : '';
   const e = end ? formatDateShort(end, '') : '';
   if (!s && !e) return '长期有效';
+  if (!s) return `${e} 前有效`;
+  if (!e) return `${s} 起`;
   return `${s} - ${e}`;
 }
 
@@ -561,6 +588,16 @@ function remainText(end?: string) {
   min-width: 88rpx;
   min-height: 88rpx;
   box-sizing: border-box;
+}
+.campaign.located {
+  outline: 3rpx solid var(--brand);
+  outline-offset: -3rpx;
+}
+.locate-miss {
+  display: block;
+  padding: var(--gap-sm) var(--page-gutter);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
 }
 .campaign-badge {
   display: inline-flex;

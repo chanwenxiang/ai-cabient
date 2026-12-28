@@ -12,7 +12,11 @@
       <!-- 标题去重：原顶栏/hero/步骤/卡标题四重同名，只留顶栏+卡标题 -->
       <view class="hero">
         <!-- #ifdef MP-ALIPAY -->
-        <text class="hero-sub">可先充值余额，扫码开门、关门自动扣款</text>
+        <text class="hero-sub">{{
+          rechargeUnavailable
+            ? '可用余额充足时扫码开门、关门自动扣款'
+            : '可先充值余额，扫码开门、关门自动扣款'
+        }}</text>
         <!-- #endif -->
         <!-- #ifndef MP-ALIPAY -->
         <text class="hero-sub">完成后即可扫码开门，关门自动扣款</text>
@@ -33,10 +37,13 @@
       <view v-if="!payReady" class="card">
         <!-- #ifdef MP-ALIPAY -->
         <text class="card-desc"
-          >支付宝免密（芝麻先享）暂未开通，暂无法签约。可先充值余额：可用余额 ≥ ¥{{
-            needYuan
-          }}
-          时可扫码开门，关门后按实际取货金额扣款。</text
+          >支付宝免密（芝麻先享）暂未开通，暂无法签约。{{
+            rechargeUnavailable
+              ? '在线充值暂未开通，敬请期待；可用余额充足时可预授权开门，不足请联系客服或现场运营。'
+              : '可先充值余额：'
+          }}<template v-if="!rechargeUnavailable"
+            >可用余额 ≥ ¥{{ needYuan }} 时可扫码开门，关门后按实际取货金额扣款。</template
+          ></text
         >
         <!-- #endif -->
         <!-- #ifndef MP-ALIPAY -->
@@ -55,7 +62,7 @@
           <text class="status-label">可用余额</text>
           <text class="status-val">{{ balanceYuan }}</text>
         </view>
-        <view v-if="account && frozenYuan !== '¥0.00'" class="status-row">
+        <view v-if="account && (account.frozenCents || 0) > 0" class="status-row">
           <text class="status-label">冻结中</text>
           <text class="status-val">{{ frozenYuan }}</text>
         </view>
@@ -88,7 +95,11 @@
           组件，mp 端样式隔离导致页面选择器选不中它内部（lessons #288）。
         -->
         <!-- #ifndef MP-ALIPAY -->
-        <view class="btn-slot" :class="{ 'sign-pulse': pendingChannel === 'WECHAT' }">
+        <view
+          v-if="payScoreSignEnabled"
+          class="btn-slot"
+          :class="{ 'sign-pulse': pendingChannel === 'WECHAT' }"
+        >
           <app-button
             :loading="signing"
             :disabled="!account || signing"
@@ -99,6 +110,7 @@
             >↑ 点这里开通微信支付分</text
           >
         </view>
+        <text v-else class="hint">微信支付分开通暂未开放，可先充值余额，用余额预授权开门。</text>
         <!-- #endif -->
         <!--
           2026-12-10 用户确认：**芝麻先享（支付宝免密）尚未开通**。
@@ -113,7 +125,8 @@
           <app-button
             variant="alipay"
             :loading="signingAlipay"
-            :label="signingAlipay ? '开通中…' : '开通支付宝免密'"
+            :disabled="!account || signingAlipay"
+            :label="!account ? '状态确认中…' : signingAlipay ? '开通中…' : '开通支付宝免密'"
             @click="onSignAlipay"
           />
           <text v-if="pendingChannel === 'ALIPAY'" class="sign-pulse-hint"
@@ -123,17 +136,26 @@
         <!-- #endif -->
         <!-- #ifdef MP-ALIPAY -->
         <text class="hint" :class="{ 'sign-pulse-hint': pendingChannel === 'ALIPAY' }"
-          >支付宝免密（芝麻先享）暂未开通，可先充值余额，用余额预授权开门。</text
+          >支付宝免密（芝麻先享）暂未开通，{{
+            rechargeUnavailable
+              ? '在线充值暂未开通，可用余额充足时用余额预授权开门。'
+              : '可先充值余额，用余额预授权开门。'
+          }}</text
         >
         <!-- #endif -->
-        <view role="button" class="link app-link-chevron" @click="goRecharge"
-          >余额不足？去充值</view
-        >
+        <view role="button" class="link app-link-chevron" @click="goRecharge">{{
+          rechargeUnavailable ? '在线充值暂未开通，查看说明' : '余额不足？去充值'
+        }}</view>
         <text v-if="devTools" class="hint"
           ><!-- #ifdef MP-ALIPAY -->体验环境：支付宝代扣（芝麻先享）未配置，签约不可用。<!-- #endif --><!-- #ifndef MP-ALIPAY -->当前为体验开通流程；正式环境将跳转微信签约。<!-- #endif --></text
         >
         <text v-if="err" class="err">{{ err }}</text>
-        <view v-if="accountLoadFailed" role="button" class="link" @click="loadAccountStatus">
+        <view
+          v-if="accountLoadFailed || (err && account)"
+          role="button"
+          class="link"
+          @click="loadAccountStatus"
+        >
           状态加载失败，点击重试
         </view>
       </view>
@@ -180,6 +202,7 @@ import {
   resolveClientPreauthCents
 } from '@/utils/account';
 import { showDevTools } from '@/utils/runtime-flags';
+import { isRechargeAvailable } from '@/utils/recharge-availability';
 
 const devTools = showDevTools();
 const isMpAlipay = ref(false);
@@ -199,6 +222,16 @@ const fromOpen = ref(false);
  */
 const pendingChannel = ref<'WECHAT' | 'ALIPAY' | ''>('');
 const configPreauthCents = ref<number | null>(null);
+const payScoreSignEnabled = ref(false);
+/** 支付宝在线充值未开通时不得引导「可先充值余额/去充值」死路（与 balance/mine 同口径） */
+const alipayPayLive = ref(false);
+const flagsLoaded = ref(false);
+const rechargeUnavailable = computed(
+  () =>
+    isMpAlipay.value &&
+    flagsLoaded.value &&
+    !isRechargeAvailable({ alipayPayLive: String(alipayPayLive.value) }, 'alipay')
+);
 
 const preauthCents = computed(() =>
   resolveClientPreauthCents({ configPreauthCents: configPreauthCents.value })
@@ -206,7 +239,17 @@ const preauthCents = computed(() =>
 const needYuan = computed(() => preauthYuanLabel(preauthCents.value));
 const balanceYuan = computed(() => (account.value ? fmtMoney(availableCents(account.value)) : '—'));
 const frozenYuan = computed(() => fmtMoney(Math.max(0, account.value?.frozenCents || 0)));
-const payReady = computed(() => isPayReady(account.value, null, preauthCents.value));
+// 按本端渠道判就绪：另一渠道已开通不等于本端可开门（passwordFreeReady 是跨渠道口径）
+let platformChannel: 'WECHAT' | 'ALIPAY' | null = null;
+// #ifdef MP-WEIXIN
+platformChannel = 'WECHAT';
+// #endif
+// #ifdef MP-ALIPAY
+platformChannel = 'ALIPAY';
+// #endif
+const payReady = computed(() =>
+  isPayReady(account.value, platformChannel || pendingChannel.value || null, preauthCents.value)
+);
 const wechatReady = computed(() => !!account.value?.payscoreEnabled);
 const alipayReady = computed(() => !!account.value?.alipayAgreementEnabled);
 
@@ -220,7 +263,7 @@ function maskPhone(phone?: string | number) {
   const p = String(phone || '')
     .replaceAll(/\D/g, '')
     .replace(/^86(?=1\d{10}$)/, '');
-  if (p.length < 7) return '未绑定（可去登录页用手机号一键授权绑定）';
+  if (p.length < 7) return '未绑定（可在「我的」绑定手机号）';
   return p.slice(0, 3) + '****' + p.slice(-4);
 }
 
@@ -234,46 +277,69 @@ function displayPhone(phone?: string | number) {
   // 接口回脱敏号时原样展示，不得误判「未绑定」（脱敏口径不一致）；原文/+86 统一掩码。
   if (/^\d{3}\*{4}\d{4}$/.test(p)) return p;
   if (/^(\+?86)?1\d{10}$/.test(p.replaceAll(/[\s-]/g, ''))) return maskPhone(p);
-  return '未绑定（可去登录页用手机号一键授权绑定）';
+  return '未绑定（可在「我的」绑定手机号）';
 }
 
 onLoad((opts) => {
-  fromOpen.value = opts?.from === 'open';
-  const ch = String(opts?.channel || '');
+  fromOpen.value =
+    String(opts?.from || '')
+      .trim()
+      .toLowerCase() === 'open';
+  const ch = String(opts?.channel || '')
+    .trim()
+    .toUpperCase();
   pendingChannel.value = ch === 'WECHAT' || ch === 'ALIPAY' ? ch : '';
 });
 
+let loginRedirecting = false;
 onShow(async () => {
-  err.value = '';
   const ok = await ensureConsumerAuth();
   if (!ok) {
+    if (loginRedirecting) return;
+    loginRedirecting = true;
+    const qs = [
+      fromOpen.value ? 'from=open' : '',
+      pendingChannel.value ? `channel=${pendingChannel.value}` : ''
+    ]
+      .filter(Boolean)
+      .join('&');
     uni.navigateTo({
-      url: '/pages/login/login?redirect=' + encodeURIComponent('/pages/verify/verify')
+      url:
+        '/pages/login/login?redirect=' +
+        encodeURIComponent('/pages/verify/verify' + (qs ? `?${qs}` : ''))
     });
     return;
   }
+  loginRedirecting = false;
   await loadAccountStatus();
 });
 
+let accountLoadSeq = 0;
 async function loadAccountStatus() {
+  const seq = ++accountLoadSeq;
   try {
     // 🔴 2026-12-10 审查 §14 P3：原先每次 onShow 直打 consumerPublicConfig()；
     // 改走 flags 进程内缓存（命中即零请求），与其它页同口径。取不到 ⇒ 预授权走默认档。
     const [acc, cfg] = await Promise.all([consumerApi.account(), loadConsumerFlags()]);
+    if (seq !== accountLoadSeq) return;
     account.value = acc;
     accountLoadFailed.value = false;
     // 目标渠道其实已开通（例如用户签完约返回本页）⇒ 引导提示立即失效
     if (pendingChannel.value === 'WECHAT' && acc.payscoreEnabled) pendingChannel.value = '';
     if (pendingChannel.value === 'ALIPAY' && acc.alipayAgreementEnabled) pendingChannel.value = '';
     configPreauthCents.value = parsePreauthCents(cfg?.preauthCents);
+    payScoreSignEnabled.value = cfg?.payScoreSignEnabled === 'true';
+    alipayPayLive.value = cfg?.alipayPayLive === 'true';
+    flagsLoaded.value = true;
   } catch (e) {
+    if (seq !== accountLoadSeq) return;
     if (!account.value) accountLoadFailed.value = true;
     err.value = e instanceof Error ? e.message : '加载账户失败';
   }
 }
 
 async function onSignPayScore() {
-  if (!account.value || signing.value) return;
+  if (!account.value || signing.value || !payScoreSignEnabled.value) return;
   signing.value = true;
   err.value = '';
   try {
@@ -287,7 +353,11 @@ async function onSignPayScore() {
       const wxApi = globalThis as unknown as {
         wx?: { openBusinessView: (options: Record<string, unknown>) => void };
       };
-      wxApi.wx?.openBusinessView({
+      if (!wxApi.wx?.openBusinessView) {
+        err.value = '微信支付分授权暂不可用，请稍后重试或使用余额开门';
+        return;
+      }
+      wxApi.wx.openBusinessView({
         businessType: 'wxpayScoreEnable',
         // 🔴 小程序端用 extraData 传 apply_permissions_token（官方《JSAPI 调起支付分授权页》
         // 的 queryString 是**公众号 H5**（wx.invoke）形态；小程序端 wx.openBusinessView 的
@@ -333,6 +403,7 @@ async function onSignPayScore() {
 }
 
 async function onSignAlipay() {
+  if (!account.value || signingAlipay.value) return;
   signingAlipay.value = true;
   err.value = '';
   try {

@@ -169,14 +169,15 @@ class ScheduledTaskStaleMonitorTest {
         allHealthy();
         rows.get("recharge-cancel").setLastRunAt(Instant.now().minus(Duration.ofMinutes(90)));
 
+        org.mockito.Mockito.lenient().when(dispatcher.trySend(eq(ScheduledTaskStaleMonitor.ALERT_TYPE), anyString(), anyString(), any())).thenReturn(true);
         monitor.check();
         monitor.check();
 
         verify(exceptionService, times(2)).report(eq(ScheduledTaskStaleMonitor.ALERT_TYPE), eq("CRITICAL"),
                 any(), anyString(), anyString());
         // 第 4 参之后的 String... 必须显式按数组匹配，否则 Mockito 会按单元素匹配而判不中
-        verify(dispatcher, times(1)).send(eq(ScheduledTaskStaleMonitor.ALERT_TYPE), anyString(),
-                anyString(), any(), any(String[].class));
+        verify(dispatcher, times(1)).trySend(eq(ScheduledTaskStaleMonitor.ALERT_TYPE), anyString(),
+                anyString(), any());
         verify(taskService, times(2)).finish(eq(ScheduledTaskStaleMonitor.TASK_KEY), eq("SUCCESS"),
                 anyString(), anyLong());
     }
@@ -186,13 +187,14 @@ class ScheduledTaskStaleMonitorTest {
         allHealthy();
         rows.get("recharge-cancel").setLastRunAt(Instant.now().minus(Duration.ofMinutes(90)));
 
+        org.mockito.Mockito.lenient().when(dispatcher.trySend(eq(ScheduledTaskStaleMonitor.ALERT_TYPE), anyString(), anyString(), any())).thenReturn(true);
         monitor.check();
         rows.get("recharge-cancel").setLastRunAt(Instant.now());
         rows.get("data-consistency").setLastRunAt(Instant.now().minus(Duration.ofMinutes(90)));
         monitor.check();
 
-        verify(dispatcher, times(2)).send(eq(ScheduledTaskStaleMonitor.ALERT_TYPE), anyString(),
-                anyString(), any(), any(String[].class));
+        verify(dispatcher, times(2)).trySend(eq(ScheduledTaskStaleMonitor.ALERT_TYPE), anyString(),
+                anyString(), any());
     }
 
     @Test
@@ -303,7 +305,8 @@ class ScheduledTaskStaleMonitorTest {
         ScheduledTask row = rows.get("reconciliation"); // 阈值 26 小时
         row.setLastRunAt(null);
         row.setLastResult("SKIPPED");
-        row.setUpdatedAt(now.minus(Duration.ofMinutes(1)));
+        // markSkipped 不刷 updatedAt：跳过落痕行 updatedAt 仍是 27h 前
+        row.setUpdatedAt(now.minus(Duration.ofHours(27)));
         monitor.serviceStart = now.minus(Duration.ofHours(27));
 
         List<ScheduledTaskStaleMonitor.StaleTask> stale = monitor.scan(now);

@@ -62,9 +62,13 @@ export function insufficientBalanceHint(
   opts?: { devMockAvailable?: boolean }
 ): string {
   const base = `可用余额不足 ¥${needYuan}（开门冻结额度）`;
-  return isRechargeAvailable(cfg, platform, opts)
-    ? `${base}，请先充值或开通免密后再开门`
-    : `${base}。在线充值暂未开通，敬请期待；请联系客服或现场运营协助开门。`;
+  if (!isRechargeAvailable(cfg, platform, opts)) {
+    return `${base}。在线充值暂未开通，敬请期待；请联系客服或现场运营协助开门。`;
+  }
+  // 支付宝免密（芝麻先享）暂未开通，本端不得把「开通免密」写成可选出路。
+  return platform === 'alipay'
+    ? `${base}，请先充值后再开门`
+    : `${base}，请先充值或开通免密后再开门`;
 }
 
 /**

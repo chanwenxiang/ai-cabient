@@ -30,7 +30,7 @@
           v-model="keyword"
           clearable
           data-testid="session-keyword"
-          placeholder="会话 / 设备 / 用户 / 订单…"
+          placeholder="会话 / 设备 / 订单 / 用户ID…"
           @keyup.enter="search"
         />
       </el-form-item>
@@ -119,8 +119,8 @@
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              <el-tag v-if="row.entryChannel || row.payChannel" size="small" effect="plain">
-                {{ displayLabel('pay_channel', row.entryChannel || row.payChannel, '未知渠道') }}
+              <el-tag v-if="row.entryChannel" size="small" effect="plain">
+                {{ displayLabel('pay_channel', row.entryChannel, '未知渠道') }}
               </el-tag>
               <span v-else class="muted">无</span>
             </template>
@@ -133,10 +133,15 @@
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              <span v-if="row.preauthCents">{{ yuanText(row.preauthCents) }}</span>
+              <span v-if="row.preauthCents != null">{{ yuanText(row.preauthCents) }}</span>
               <div v-if="preauthStatusLabel(row.preauthStatus)" class="muted tiny">
                 {{ preauthStatusLabel(row.preauthStatus) }}
               </div>
+              <span
+                v-if="row.preauthCents == null && !preauthStatusLabel(row.preauthStatus)"
+                class="muted"
+                >无</span
+              >
             </template>
           </el-table-column>
           <el-table-column
@@ -174,7 +179,7 @@
           <el-table-column label="设备" min-width="110" class-name="col-text">
             <template #default="{ row }">
               <button
-                v-if="row.deviceId"
+                v-if="row.deviceId && canAccessPath('/devices')"
                 type="button"
                 class="link-cell"
                 @click="goPath(`/devices/${encodeURIComponent(row.deviceId)}`)"
@@ -183,6 +188,11 @@
                   enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary
                 }}
               </button>
+              <span v-else-if="row.deviceId">
+                {{
+                  enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary
+                }}
+              </span>
               <div
                 v-if="
                   enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).secondary
@@ -199,13 +209,14 @@
           <el-table-column label="订单" min-width="130" class-name="col-text">
             <template #default="{ row }">
               <button
-                v-if="row.orderId"
+                v-if="row.orderId && canAccessPath('/orders')"
                 type="button"
                 class="link-cell mono"
                 @click="goOrders(row.deviceId, row.orderId)"
               >
                 {{ displayBizNo(row.orderId) }}
               </button>
+              <span v-else-if="row.orderId" class="mono">{{ displayBizNo(row.orderId) }}</span>
               <span v-else class="muted">无</span>
             </template>
           </el-table-column>
@@ -249,8 +260,8 @@
                   <small class="sla-meta">时限 {{ STALE_MINUTES }} 分</small>
                 </template>
               </div>
-              <div v-else-if="sessionDurationMs(row) > 0" class="sla-cell">
-                <span class="cell-datetime">时长 {{ formatAge(sessionDurationMs(row)) }}</span>
+              <div v-else-if="sessionDurationMs(row) != null" class="sla-cell">
+                <span class="cell-datetime">时长 {{ formatAge(sessionDurationMs(row) ?? 0) }}</span>
                 <small class="sla-meta">已结束</small>
               </div>
               <span v-else class="muted">无</span>
@@ -304,7 +315,7 @@
           </el-descriptions-item>
           <el-descriptions-item label="设备">
             <button
-              v-if="timelineRow.deviceId"
+              v-if="timelineRow.deviceId && canAccessPath('/devices')"
               type="button"
               class="link-cell"
               @click="goPath(`/devices/${encodeURIComponent(timelineRow.deviceId)}`)"
@@ -317,36 +328,57 @@
                 ).primary
               }}
             </button>
+            <span v-else-if="timelineRow.deviceId">
+              {{
+                enrichedNameDisplay(
+                  timelineRow.deviceDisplayName,
+                  timelineRow.deviceName,
+                  timelineRow.deviceId
+                ).primary
+              }}
+            </span>
             <span v-else class="muted">暂无</span>
           </el-descriptions-item>
           <el-descriptions-item label="订单">
             <button
-              v-if="timelineRow.orderId"
+              v-if="timelineRow.orderId && canAccessPath('/orders')"
               type="button"
               class="link-cell mono"
               @click="goOrders(timelineRow.deviceId, timelineRow.orderId)"
             >
-              {{ timelineRow.orderId }}
+              {{ displayBizNo(timelineRow.orderId) }}
             </button>
+            <span v-else-if="timelineRow.orderId" class="mono">{{
+              displayBizNo(timelineRow.orderId)
+            }}</span>
             <span v-else class="muted">暂无</span>
           </el-descriptions-item>
           <el-descriptions-item label="状态">
             {{ displayLabel('session_state', timelineRow.state, '未知状态') }}
           </el-descriptions-item>
           <el-descriptions-item label="入口渠道">
-            {{
-              displayLabel(
-                'pay_channel',
-                timelineRow.entryChannel || timelineRow.payChannel,
-                '暂无'
-              )
-            }}
+            {{ displayLabel('pay_channel', timelineRow.entryChannel, '暂无') }}
+          </el-descriptions-item>
+          <el-descriptions-item label="预授权">
+            <template
+              v-if="
+                timelineRow.preauthCents != null || preauthStatusLabel(timelineRow.preauthStatus)
+              "
+            >
+              <span v-if="timelineRow.preauthCents != null">
+                {{ yuanText(timelineRow.preauthCents) }}
+              </span>
+              <span v-if="preauthStatusLabel(timelineRow.preauthStatus)" class="muted">
+                （{{ preauthStatusLabel(timelineRow.preauthStatus) }}）
+              </span>
+            </template>
+            <span v-else class="muted">无</span>
           </el-descriptions-item>
           <el-descriptions-item v-if="failReasonText(timelineRow) !== '无'" label="失败原因">
             {{ failReasonText(timelineRow) }}
           </el-descriptions-item>
           <el-descriptions-item label="开门">
-            {{ formatDateTime(timelineRow.openTime || timelineRow.createdAt) }}
+            {{ timelineRow.openTime ? formatDateTime(timelineRow.openTime) : '暂无' }}
           </el-descriptions-item>
           <el-descriptions-item label="关门">
             {{ timelineRow.closeTime ? formatDateTime(timelineRow.closeTime) : '暂无' }}
@@ -482,19 +514,28 @@ const crud = useCrudTable<SessionRow>({
     const data = await api.request<PageResult<SessionRow>>(AdminEndpoints.sessionsList(q), 'GET');
     let rows: SessionRow[] = data.items || [];
 
-    // 焦点会话兜底：路由指定 sessionId 但不在当前页时，单查一条并置顶（原 load 内联逻辑）
+    // 焦点会话兜底：路由指定 sessionId 但不在当前页时，单查一条并置顶（原 load 内联逻辑）。
+    // 补查必须带齐当前筛选（类型/时间/仅滞留）：原先只带关键词+状态，会把已被筛选
+    // 排除的会话硬塞回列表，与筛选条件和 total 对不上；置顶后截回页大小，不超页。
+    // 补查失败只提示定位失败，不拖垮整表（主查询已成功）。
     const sid = focusSessionId.value.trim();
     if (sid && !rows.some((r) => r.sessionId === sid)) {
-      const focusQ = new URLSearchParams({ page: '0', size: '1', sessionId: sid });
-      if (keyword.value.trim()) focusQ.set('q', keyword.value.trim());
-      if (stateFilter.value) focusQ.set('state', stateFilter.value);
-      const focusData = await api.request<PageResult<SessionRow>>(
-        AdminEndpoints.sessionsList(focusQ),
-        'GET'
-      );
-      const found = focusData.items?.[0];
-      if (found) {
-        rows = [found, ...rows.filter((r) => r.sessionId !== found.sessionId)];
+      try {
+        const focusQ = new URLSearchParams({ page: '0', size: '1', sessionId: sid });
+        appendSessionFilters(focusQ);
+        const focusData = await api.request<PageResult<SessionRow>>(
+          AdminEndpoints.sessionsList(focusQ),
+          'GET'
+        );
+        const found = focusData.items?.[0];
+        if (found) {
+          rows = [found, ...rows.filter((r) => r.sessionId !== found.sessionId)].slice(
+            0,
+            params.size
+          );
+        }
+      } catch (e) {
+        ElMessage.warning(errorMessage(e, '焦点会话定位失败，已显示当前筛选结果'));
       }
     }
     await maybeOpenFocusedSession(rows);
@@ -522,28 +563,37 @@ const { onExport: exportSelectedCsv } = useListCsv({
     '等待原因',
     '滞留分钟',
     '是否滞留',
+    '预授权金额(分)',
+    '预授权状态',
+    '购物时长(ms)',
+    '识别时长(ms)',
     '失败原因',
     '更新时间'
   ],
   toRows: () =>
-    crud
-      .pickSelected(crud.displayItems)
-      .map((row) => [
-        row.sessionId,
-        sessionKindLabel(row.sessionKind),
-        enrichedUserDisplay(row).primary,
-        row.userPhone || '',
-        row.userId,
-        enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary,
-        row.deviceId,
-        row.orderId,
-        dictLabel('session_state', row.state),
-        waitReason(row),
-        String(Math.floor(ageMs(row) / 60000)),
-        isStuck(row) ? '是' : '否',
-        failReasonText(row),
-        formatDateTime(row.updatedAt)
-      ])
+    crud.pickSelected(crud.displayItems).map((row) => [
+      row.sessionId,
+      sessionKindLabel(row.sessionKind),
+      enrichedUserDisplay(row).primary,
+      row.userPhone || '',
+      row.userId,
+      enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary,
+      row.deviceId,
+      row.orderId,
+      dictLabel('session_state', row.state),
+      waitReason(row),
+      // 滞留分钟只对活跃态有意义：已结束会话拿 updatedAt 年龄充数会导出数天「滞留」
+      isActiveState(row.state) && Number.isFinite(ageMs(row))
+        ? String(Math.floor(ageMs(row) / 60000))
+        : '',
+      isStuck(row) ? '是' : '否',
+      row.preauthCents ?? '',
+      preauthStatusLabel(row.preauthStatus),
+      row.shoppingDurationMs ?? '',
+      row.recognitionDurationMs ?? '',
+      failReasonText(row),
+      formatDateTime(row.updatedAt)
+    ])
 });
 
 function appendSessionFilters(q: URLSearchParams) {
@@ -595,7 +645,8 @@ function parseTs(value?: string) {
 
 function ageMs(row: SessionRow) {
   const t = parseTs(row.updatedAt);
-  return Number.isNaN(t) ? 0 : Math.max(0, Date.now() - t);
+  // updatedAt 缺失/非法 ⇒ NaN（未知），不回 0 伪装「刚更新、未滞留」
+  return Number.isNaN(t) ? Number.NaN : Math.max(0, Date.now() - t);
 }
 
 function overdueMs(row: SessionRow) {
@@ -617,6 +668,7 @@ function isDueSoon(row: SessionRow) {
 }
 
 function formatAge(ms: number) {
+  if (!Number.isFinite(ms)) return '暂无';
   const abs = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(abs / 3600);
   const m = Math.floor((abs % 3600) / 60);
@@ -631,9 +683,13 @@ function formatDuration(row: SessionRow) {
   // 已结束会话只认 close_time：updated_at 会被后续运维动作刷新，拿它兜底会虚增时长；
   // 历史单（2026-10-20 前演示关门）没落 close_time，显示 — 不猜。
   const end = row.closeTime || (isActiveState(row.state) ? new Date().toISOString() : '');
-  if (!start) return '';
-  if (!end) return '—';
-  const sec = Math.max(0, Math.floor((new Date(end).getTime() - new Date(start).getTime()) / 1000));
+  if (!start) return '暂无';
+  if (!end) return '暂无';
+  const startMs = parseTs(start);
+  const endMs = parseTs(end);
+  // 时间非法或关门早于开门 ⇒ 暂无，不钳 0s / 不显 NaNmNaNs 伪装正常时长
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) return '暂无';
+  const sec = Math.floor((endMs - startMs) / 1000);
   if (sec < 60) return `${sec}s`;
   return `${Math.floor(sec / 60)}m${sec % 60}s`;
 }
@@ -649,22 +705,26 @@ function preauthStatusLabel(status?: string) {
   return (
     (
       {
+        // 后端 ShoppingSession.preauthStatus 实际取值 NONE/FROZEN/CAPTURED/RELEASED；
+        // 原映射缺 FROZEN，冻结中会话整列直显英文 FROZEN
+        FROZEN: '已冻结',
         PENDING: '待确认',
         AUTHORIZED: '已授权',
         CAPTURED: '已扣款',
         RELEASED: '已释放',
         FAILED: '失败'
       } as Record<string, string>
-    )[s] || s
+    )[s] || `未知状态（${s}）`
   );
 }
 
-function sessionDurationMs(row: SessionRow) {
+function sessionDurationMs(row: SessionRow): number | null {
   const start = parseTs(row.openTime || row.createdAt);
   // 🔴 与「时长」列（formatDuration）同口径：已结束会话只认 close_time。
   // 原先用 updated_at 兜底会被后续运维动作刷新而虚增时长，同一行两个「时长」对不上。
+  // 无关门/时间异常 ⇒ null（未知），与真零时长区分，不再回 0 被模板吞成「无」。
   const end = parseTs(row.closeTime || (isActiveState(row.state) ? new Date().toISOString() : ''));
-  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return 0;
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
   return end - start;
 }
 
@@ -708,12 +768,14 @@ function rowClassName({ row }: { row: SessionRow }) {
 }
 
 function canCancel(s?: string) {
-  // 识别/结算中禁止直接取消，应走异常中心人工处理，避免库存与录像链路被截断
-  return !!s && ['CREATED', 'OPENING', 'SHOPPING', 'OPEN', 'DOOR_OPEN'].includes(s);
+  // 识别/结算中禁止直接取消，应走异常中心人工处理，避免库存与录像链路被截断。
+  // 与后端 SessionState 对齐：无 OPEN/DOOR_OPEN 两态；SHOPPING 后端实际转争议。
+  return !!s && ['CREATED', 'OPENING', 'SHOPPING'].includes(s);
 }
 
 function sessionKindLabel(kind?: string) {
-  return displayLabel('session_kind', kind, '消费');
+  // 类型缺失/未知不假装消费单
+  return displayLabel('session_kind', kind, '未知类型');
 }
 
 function sessionKindType(kind?: string) {
@@ -752,7 +814,8 @@ function rowActions(row: SessionRow): CrudRowAction[] {
   if (canCancel(row.state)) {
     acts.push({
       key: 'cancel',
-      label: '取消会话',
+      // 购物中后端不真取消：释放预授权后转 DISPUTED 建争议单，文案须如实
+      label: row.state === 'SHOPPING' ? '取消并转争议' : '取消会话',
       icon: CircleClose,
       type: 'danger',
       overflow: true,
@@ -777,16 +840,17 @@ function sessionTimeline(row: SessionRow) {
   if (row.orderId) {
     steps.push({
       label: '生成订单',
-      time: formatDateTime(row.updatedAt),
+      // 后端未回订单生成时刻：不拿 updatedAt 冒充（后续运维动作会刷新它）
+      time: '',
       type: 'success',
-      detail: row.orderId
+      detail: displayBizNo(row.orderId)
     });
   }
   const fail = row.failureReason || row.failReason;
   if (fail) {
     steps.push({
       label: '失败',
-      time: formatDateTime(row.updatedAt),
+      time: '',
       type: 'danger',
       detail: fail
     });
@@ -835,7 +899,7 @@ async function onAction({ key, row }: { key: string; row: SessionRow }) {
     return;
   }
   if (key === 'cancel') {
-    await cancelSession(row.sessionId);
+    await cancelSession(row);
   }
 }
 
@@ -843,6 +907,7 @@ function syncRouteQuery() {
   const query: Record<string, string> = {};
   if (keyword.value.trim()) query.keyword = keyword.value.trim();
   if (stateFilter.value) query.state = stateFilter.value;
+  if (kindFilter.value) query.kind = kindFilter.value;
   if (stuckOnly.value) query.stuck = '1';
   if (focusSessionId.value) query.sessionId = focusSessionId.value;
   router.replace({ query });
@@ -898,11 +963,21 @@ function reset() {
   void crud.load({ resetPage: true });
 }
 
-async function cancelSession(sessionId: string) {
+async function cancelSession(row: SessionRow) {
+  const shopping = row.state === 'SHOPPING';
   try {
-    await ElMessageBox.confirm('确认取消该会话？', '取消会话');
-    await api.request(AdminEndpoints.sessionCancel(sessionId), 'POST');
-    ElMessage.success('已取消');
+    await ElMessageBox.confirm(
+      shopping
+        ? `会话 ${displayBizNo(row.sessionId)} 正在购物中：取消将释放预授权并转争议人工核验是否已取货，不会直接免单。确认继续？`
+        : `确认取消会话 ${displayBizNo(row.sessionId)}？`,
+      shopping ? '取消并转争议' : '取消会话'
+    );
+    const updated = await api.request<SessionRow>(
+      AdminEndpoints.sessionCancel(row.sessionId),
+      'POST'
+    );
+    // 按后端实际落态报结果：购物中是 DISPUTED，不是「已取消」
+    ElMessage.success(updated?.state === 'DISPUTED' ? '已转争议，待人工核验' : '已取消');
     void crud.load();
   } catch (e: unknown) {
     if (!isUserDismiss(e)) ElMessage.error(errorMessage(e, '操作失败'));
@@ -926,9 +1001,24 @@ function syncSessionKeywordFromRoute(changed: boolean): boolean {
   return true;
 }
 
+const KNOWN_SESSION_STATES = new Set([
+  'CREATED',
+  'OPENING',
+  'SHOPPING',
+  'RECOGNIZING',
+  'WAITING_UPLOAD',
+  'SETTLING',
+  'COMPLETED',
+  'DISPUTED',
+  'FAILED',
+  'CANCELLED'
+]);
+const KNOWN_SESSION_KINDS = new Set(['CONSUMER', 'RESTOCK', 'OPS', 'STOCKTAKE']);
+
 function syncSessionStatusFromRoute(changed: boolean): boolean {
   if (typeof route.query.state === 'string' && route.query.state !== stateFilter.value) {
-    statusTab.value = route.query.state || 'ALL';
+    // 路由里手改/旧链接的未知状态不直传后端（枚举绑定失败整表 400），回落全部
+    statusTab.value = KNOWN_SESSION_STATES.has(route.query.state) ? route.query.state : 'ALL';
     return true;
   }
   if (!route.query.state && stateFilter.value && route.query.stuck) {
@@ -962,10 +1052,21 @@ function syncSessionFocusFromRoute(changed: boolean): boolean {
   return true;
 }
 
+function syncSessionKindFromRoute(changed: boolean): boolean {
+  const routeKind =
+    typeof route.query.kind === 'string' && KNOWN_SESSION_KINDS.has(route.query.kind)
+      ? route.query.kind
+      : '';
+  if (routeKind === kindFilter.value) return changed;
+  kindFilter.value = routeKind;
+  return true;
+}
+
 function applyRouteQuery() {
   let changed = false;
   changed = syncSessionKeywordFromRoute(changed);
   changed = syncSessionStatusFromRoute(changed);
+  changed = syncSessionKindFromRoute(changed);
   changed = syncSessionStuckFromRoute(changed);
   changed = syncSessionFocusFromRoute(changed);
   return changed;
@@ -982,7 +1083,10 @@ watch(
       route.query.keyword,
       route.query.q,
       route.query.deviceId,
+      route.query.qSessionId,
+      route.query.userId,
       route.query.state,
+      route.query.kind,
       route.query.stuck,
       route.query.sessionId
     ] as const,

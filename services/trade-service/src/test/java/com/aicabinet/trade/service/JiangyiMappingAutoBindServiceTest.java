@@ -239,7 +239,7 @@ class JiangyiMappingAutoBindServiceTest {
         JiangyiMappingAutoBindService.Result result = service().autoBind(7L, SKU_ID, PID, null);
 
         assertFalse(result.touched());
-        assertTrue(result.message().contains("没有识别类目名"));
+        assertTrue(result.message().contains("将邑接口不可达"), result.message());
         verify(mappingMapper, never()).upsert(any());
     }
 

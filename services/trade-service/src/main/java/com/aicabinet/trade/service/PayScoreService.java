@@ -534,6 +534,12 @@ public class PayScoreService {
             throw new IllegalStateException("支付宝代扣未启用");
         }
         if (alipayPayClient.isConfigured() && !securityProperties.mockEnabled()) {
+            // 已有待签约 external 时复用：双击/表单生成失败重试若换新号，用户在
+            // 旧表单完成签约的异步通知会因 external 已被覆盖判 stale，签了也绑不上。
+            String pendingExternal = pendingExternalNo(user.getAlipayAgreementId());
+            if (pendingExternal != null && !pendingExternal.isBlank()) {
+                return new AlipaySignResult(false, pendingExternal, null, true);
+            }
             String externalNo = "EXT-" + userId + "-"
                     + UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase();
             user.setAlipayAgreementId(ALIPAY_PENDING_PREFIX + externalNo);
@@ -595,6 +601,14 @@ public class PayScoreService {
             log.warn("alipay agreement notify user not found external={}", externalAgreementNo);
             return false;
         }
+        // 同一 agreement_no 已绑他人时拒绝：否则两账号共用一份代扣协议，
+        // A 的购物扣 B 的支付宝（或唯一索引冲突让通知无限重投）。
+        var boundElsewhere = userInfoRepository.findByAlipayAgreementId(agreementNo.trim());
+        if (boundElsewhere.isPresent()
+                && !boundElsewhere.get().getUserId().equals(preview.getUserId())) {
+            log.error("alipay agreement already bound to another user external={}", externalAgreementNo);
+            return false;
+        }
         return runWithPayScoreUserLock(preview.getUserId(), () -> {
             UserInfo user = userInfoRepository.findByIdForUpdate(preview.getUserId()).orElse(null);
             if (user == null) {
@@ -648,7 +662,10 @@ public class PayScoreService {
                     externalAgreementNo, status);
             return false;
         }
-        return runWithPayScoreUserLock(preview.getUserId(), () -> doClearAgreement(preview.getUserId(), status));
+        return runWithPayScoreUserLock(preview.getUserId(),
+                () -> doClearAgreement(preview.getUserId(), status, pendingKey,
+                        externalAgreementNo,
+                        agreementNo == null ? null : agreementNo.trim()));
     }
 
     private boolean handleAgreementReleaseByAgreementNo(String agreementNo, String status) {
@@ -657,12 +674,24 @@ public class PayScoreService {
             log.warn("alipay agreement release notify user not found agreement={} status={}", agreementNo, status);
             return false;
         }
-        return runWithPayScoreUserLock(preview.getUserId(), () -> doClearAgreement(preview.getUserId(), status));
+        return runWithPayScoreUserLock(preview.getUserId(),
+                () -> doClearAgreement(preview.getUserId(), status, agreementNo));
     }
 
-    private boolean doClearAgreement(Long userId, String status) {
+    private boolean doClearAgreement(Long userId, String status, String... expectedAgreementIds) {
         UserInfo user = userInfoRepository.findByIdForUpdate(userId).orElse(null);
         if (user == null) {
+            return false;
+        }
+        // 锁内复核：preview 定位后用户可能已重签新协议，旧协议的解约通知
+        // 不得把新协议一并清掉。当前值与通知指向的任一标识都不符即 stale。
+        String current = user.getAlipayAgreementId();
+        boolean matches = current == null || current.isBlank()
+                || java.util.Arrays.stream(expectedAgreementIds)
+                        .anyMatch(expected -> expected != null && expected.equals(current));
+        if (!matches) {
+            log.warn("alipay agreement release stale user={} status={} currentPresent=true",
+                    userId, status);
             return false;
         }
         if (user.getAlipayAgreementId() != null && !user.getAlipayAgreementId().isBlank()) {

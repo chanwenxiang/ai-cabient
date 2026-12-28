@@ -90,12 +90,33 @@ class UserRecallConcurrencyTest {
         def.setStatus("ACTIVE");
         when(couponDefinitionRepository.findByIdForUpdate(77L)).thenReturn(java.util.Optional.of(def));
         when(couponService.batchIssue(eq(9001L), eq(77L), eq(List.of(100L))))
-                .thenReturn(List.of());
+                .thenReturn(List.of(new com.aicabinet.common.dto.CouponDto(
+                        1L, "召回券", "FIXED", 500, 0, "UNUSED", null, null, null, null)));
 
         UserRecallResult result = service.recall(9001L, null, 77L, 30, List.of(100L));
 
         assertEquals(1, result.issuedCount());
         verify(notificationService).notifyConsumer(eq(100L), eq("user_recall"),
                 any(), eq("RECALL"), eq(null));
+    }
+
+    /** 显式名单超 1000 不得静默截断成前 1000 人。 */
+    @Test
+    void recall_explicitTargetsOverLimit_rejectedNotTruncated() {
+        when(distributedLockService.tryLock(
+                UserRecallService.recallWindowKey(77L), 60L, 0L)).thenReturn(true);
+        when(distributedLockService.tryLock(
+                UserRecallService.recallCouponLockKey(77L), 60L, 5L)).thenReturn(true);
+        CouponDefinition def = new CouponDefinition();
+        def.setCouponDefId(77L);
+        def.setStatus("ACTIVE");
+        when(couponDefinitionRepository.findByIdForUpdate(77L)).thenReturn(java.util.Optional.of(def));
+        List<Long> many = java.util.stream.LongStream.rangeClosed(1, 1001).boxed().toList();
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.recall(9001L, null, 77L, 30, many));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(couponService, never()).batchIssue(any(), anyLong(), anyList());
     }
 }

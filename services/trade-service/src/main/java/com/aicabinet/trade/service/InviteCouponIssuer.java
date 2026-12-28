@@ -50,7 +50,9 @@ public class InviteCouponIssuer {
             return null;
         }
         Long couponId = couponService.issueToUser(null, userId, defId,
-                SOURCE_REF_NEWCOMER_PREFIX + userId).couponId();
+                // 幂等命名空间按 systemCode 隔离，避免不同模板共用同一 sourceRef 互相吞券
+                // systemCode 本身已是 INVITE_ 前缀（CODE_NEWCOMER="INVITE_NEWCOMER"），勿再拼 INVITE_ 造成双前缀
+                systemCode + ":" + userId).couponId();
         log.info("invite coupon issued code={} userId={} couponId={}", systemCode, userId, couponId);
         return couponId;
     }

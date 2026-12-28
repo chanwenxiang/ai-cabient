@@ -78,14 +78,22 @@ export function feedbackStatusLabel(
   return String(raw ?? '').trim() ? '未知状态' : '—';
 }
 
-/** 可回复状态：待处理首次回复、已处理追加回复（后端仅 WITHDRAWN 拒绝，追加落新消息行）。 */
+/** 可回复状态：待处理首次回复、已处理追加回复（REPLIED 为历史别名，与后端守卫同口径）。 */
 export function canReplyFeedback(status?: string | null): boolean {
-  return status === 'PENDING' || status === 'HANDLED';
+  return status === 'PENDING' || status === 'HANDLED' || status === 'REPLIED';
 }
 
 /** 追加回复（已有对外回复发出，再发一条新的，不改旧条）。 */
 export function isAppendReply(status?: string | null): boolean {
-  return status === 'HANDLED';
+  return status === 'HANDLED' || status === 'REPLIED';
+}
+
+/**
+ * 超期筛选适用状态：后端超期口径恒为 PENDING 且 SLA 已过，与已处理/已撤回/已关闭
+ * 状态筛选叠加必然空列表——前端须禁用并清掉该勾选，不能让运营对着空表猜。
+ */
+export function isFeedbackOverdueApplicable(status?: string | null): boolean {
+  return !status || status === 'PENDING';
 }
 
 /**

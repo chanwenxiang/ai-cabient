@@ -20,7 +20,7 @@
  *   node ../../scripts/inject-alipay-mp-env.mjs --mode dev
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const modeArgIndex = process.argv.indexOf('--mode');
 const mode = modeArgIndex >= 0 ? String(process.argv[modeArgIndex + 1] || '').trim() : '';
@@ -51,23 +51,33 @@ function readEnvFile(file) {
 }
 
 const packageDir = process.cwd();
-const envFiles = [
-  join(packageDir, '.env.production.local'),
-  join(packageDir, '.env.production'),
-  join(packageDir, '.env.development.local'),
-  join(packageDir, '.env.development')
+// 按 mode 隔离 env 文件：release 只读 production（development 里有 appid 也不能
+// 冒充 release appid 静默注入）；dev 先 development、缺失才回落 production
+// （单 appid 部署的真机 dev 包仍可用，但优先级不被 production 覆盖）。
+const devEnvFiles = [
+  join(packageDir, '.env.development'),
+  join(packageDir, '.env.development.local')
 ];
+const prodEnvFiles = [
+  join(packageDir, '.env.production'),
+  join(packageDir, '.env.production.local')
+];
+const envFiles = mode === 'release' ? prodEnvFiles : [...prodEnvFiles, ...devEnvFiles];
 const fileEnv = Object.assign({}, ...envFiles.map(readEnvFile));
 
-const appId =
+const rawAppId =
   trim(process.env.MP_ALIPAY_APPID_CONSUMER) ||
   trim(process.env.MP_ALIPAY_APPID) ||
   trim(fileEnv.MP_ALIPAY_APPID_CONSUMER) ||
   trim(fileEnv.MP_ALIPAY_APPID);
+// touristappid 是 uni 在 appid 为空时写的游客占位值，误填进 env 时不得当真 appid 注入
+const appId = rawAppId === 'touristappid' ? '' : rawAppId;
 
 // uni 的 `build` 恒写 dist/build（`--mode development` 也不改目录），`uni -p` watch 写 dist/dev。
 // 两种都扫：以实际存在的那份为准，避免「构建成功、注入找不到文件」。
-const candidates = ['build', 'dev'].map((kind) =>
+// release 只认 dist/build：残留的 dist/dev 旧产物不得满足 release 注入
+// （否则没跑 release 构建、只注入旧 dev 包也会全绿）。dev 两种都扫。
+const candidates = (mode === 'release' ? ['build'] : ['build', 'dev']).map((kind) =>
   join(process.cwd(), 'dist', kind, 'mp-alipay', 'mini.project.json')
 );
 const existing = candidates.filter((p) => existsSync(p));
@@ -87,10 +97,11 @@ if (!appId) {
     );
     process.exit(1);
   }
+  // dev 无 appid 不直接退出：仍要做下面的 format 2 归一化与 usePrivacyCheck 注入，
+  // 否则 dev 产物用支付宝开发者工具打开仍会踩 format 1 的 TypeError（见下注释）。
   console.warn(
     '[inject-alipay-mp-env] dev 模式未配 appid：保留 touristappid（模拟器可用，真机不可用）'
   );
-  process.exit(0);
 }
 
 for (const file of existing) {
@@ -119,12 +130,50 @@ for (const file of existing) {
   project.compileType = 'mini';
   project.comileType = 'mini';
   project.compileOptions = { ...legacyCompile, ...(project.compileOptions || {}) };
-  project.appid = appId;
-  project.app_id = appId;
+  if (appId) {
+    project.appid = appId;
+    project.app_id = appId;
+  }
+  // release 包与 mp-weixin 同口径：合法域名校验必须开启。uni 生成的
+  // mini.project.json 可能带 setting.urlCheck=false（开发期默认），此前注入
+  // 只写 appid、check-mp-release-bundle 对支付宝又不查 urlCheck ⇒ release
+  // 包带着关校验的项目配置也全绿。dev 模式不强制（本地调试要连局域网后端）。
+  if (mode === 'release') {
+    project.setting = { ...(project.setting || {}), urlCheck: true };
+  }
   if (projectName) {
     project.projectname = projectName;
     project.projectName = projectName;
   }
   writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`, 'utf8');
-  console.log(`[inject-alipay-mp-env] ${file}: appid ${before || '(空)'} -> ${appId}`);
+  console.log(
+    `[inject-alipay-mp-env] ${file}: appid ${before || '(空)'} -> ${appId || before || '(空)'} ` +
+      '(format 2 归一化完成)'
+  );
+  // 支付宝隐私功能开关在产物 app.json 的 usePrivacyCheck（官方《隐私协议开发指南》：
+  // 不配置或 false 则隐私功能不启用，getPrivacySetting/onNeedPrivacyAuthorization
+  // 整套接入在真机上从不生效）。manifest 已声明，此处对产物兜底注入，不依赖 uni
+  // 是否透传该字段（2026-12-28 mp-alipay 差异面审查）。
+  const appJsonFile = join(dirname(file), 'app.json');
+  if (!existsSync(appJsonFile)) {
+    const msg = `[inject-alipay-mp-env] 未找到产物 app.json，无法注入 usePrivacyCheck：${appJsonFile}`;
+    if (mode === 'release') {
+      console.error(msg);
+      process.exit(1);
+    }
+    console.warn(msg);
+    continue;
+  }
+  let appJson;
+  try {
+    appJson = JSON.parse(readFileSync(appJsonFile, 'utf8'));
+  } catch {
+    console.error(`[inject-alipay-mp-env] app.json 不是合法 JSON：${appJsonFile}`);
+    process.exit(1);
+  }
+  if (appJson.usePrivacyCheck !== true) {
+    appJson.usePrivacyCheck = true;
+    writeFileSync(appJsonFile, `${JSON.stringify(appJson, null, 2)}\n`, 'utf8');
+    console.log(`[inject-alipay-mp-env] ${appJsonFile}: usePrivacyCheck -> true`);
+  }
 }

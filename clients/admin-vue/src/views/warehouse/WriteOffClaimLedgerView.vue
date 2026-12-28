@@ -6,6 +6,7 @@
 //   且同 SKU 可能来自多个供应商 ⇒ 一个批次横跨多张采购单，无法确定冲减谁。
 //   ⇒ 先把归因与金额记清楚，**等追偿实际发生再走支付流程**。
 import { computed, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -48,6 +49,7 @@ const auth = useAuthStore();
 const canView = computed(() => auth.hasPerm('ops:replenishment:edit'));
 
 interface LossRateRow {
+  month?: string;
   deviceId?: string | null;
   deviceName?: string | null;
   operatorId?: number | null;
@@ -55,9 +57,21 @@ interface LossRateRow {
   writeOffCostCents: number;
   missingCostCount: number;
   outboundCostCents: number;
+  outboundLineCount?: number;
+  costedLineCount?: number;
   lossRateBps?: number | null;
   outboundBasis: string;
 }
+
+const route = useRoute();
+const router = useRouter();
+/** 月结单 CLAIM 行跳转定位：?writeOffId= 只看该笔（仍走台账口径）。 */
+const locateWriteOffId = computed(() => {
+  const raw = route.query.writeOffId;
+  const v = Array.isArray(raw) ? raw[0] : raw;
+  return v && /^\d+$/.test(v) ? v : '';
+});
+const dateRange = ref<[string, string] | null>(null);
 const lossMonth = ref<string>('');
 const lossGroupBy = ref<string>('DEVICE');
 const lossRows = ref<LossRateRow[]>([]);
@@ -99,6 +113,9 @@ const crud = useCrudTable<ClaimRow>({
       size: String(params.size)
     });
     if (partyFilter.value) q.set('party', partyFilter.value);
+    if (locateWriteOffId.value) q.set('writeOffId', locateWriteOffId.value);
+    if (dateRange.value?.[0]) q.set('from', dateRange.value[0]);
+    if (dateRange.value?.[1]) q.set('to', dateRange.value[1]);
     const data = await api.request<{ items: ClaimRow[]; total: number }>(
       AdminEndpoints.inventoryWriteOffClaims(q)
     );
@@ -119,6 +136,7 @@ const csvOptions: CrudCsvOptions = {
     '批次',
     '数量',
     '原因分类',
+    '报损原因',
     '责任方',
     '理赔单号',
     '索赔额（元）',
@@ -133,6 +151,7 @@ const csvOptions: CrudCsvOptions = {
       r.batchNo || '',
       r.quantity,
       categoryLabel(r.reasonCategory),
+      r.reason ? maskFreeTextDisplay(r.reason) : '',
       partyLabel(r.responsibleParty),
       r.claimNo || '',
       r.claimAmountCents == null ? '' : centsToYuanDigits(r.claimAmountCents),
@@ -154,19 +173,25 @@ const displayedSummary = computed(() =>
  * 🔴 失败时**只提示、不清空** `summary`：清空会让「接口挂了」看起来像
  * 「没人欠钱了」——这两者的处置完全不同（前者要查，后者可以放一放）。
  */
+let summarySeq = 0;
 async function loadSummary() {
+  const seq = ++summarySeq;
   summaryLoading.value = true;
   try {
-    summary.value = await api.request<SummaryRow[]>(
-      AdminEndpoints.inventoryWriteOffClaimsSummary(new URLSearchParams())
-    );
+    const q = new URLSearchParams();
+    if (dateRange.value?.[0]) q.set('from', dateRange.value[0]);
+    if (dateRange.value?.[1]) q.set('to', dateRange.value[1]);
+    const data = await api.request<SummaryRow[]>(AdminEndpoints.inventoryWriteOffClaimsSummary(q));
+    if (seq !== summarySeq) return;
+    summary.value = data;
     summaryLoaded.value = true;
     summaryFailed.value = false;
   } catch (e) {
+    if (seq !== summarySeq) return;
     summaryFailed.value = true;
     ElMessage.error(e instanceof Error ? e.message : '加载汇总失败');
   } finally {
-    summaryLoading.value = false;
+    if (seq === summarySeq) summaryLoading.value = false;
   }
 }
 if (canView.value) void loadSummary();
@@ -184,7 +209,7 @@ async function loadLossRate() {
     lossRows.value = rows;
     lossLoaded.value = true;
     lossFailed.value = false;
-    lossQueryLabel.value = `${reqMonth || '当月'} · ${reqGroupBy === 'OPERATOR' ? '按报损操作人' : '按柜机'}`;
+    lossQueryLabel.value = `${rows[0]?.month || reqMonth || '当月'} · ${reqGroupBy === 'OPERATOR' ? '按报损操作人' : '按柜机'}`;
   } catch (e) {
     if (seq !== lossSeq) return;
     lossFailed.value = true;
@@ -205,9 +230,20 @@ function onPartyFilter() {
   void loadSummary();
 }
 
+function onDateFilter() {
+  void crud.search();
+  void loadSummary();
+}
+
+function clearLocate() {
+  void router.replace({ name: 'warehouse-claims', query: {} }).then(() => crud.search());
+}
+
 function partyLabel(p?: string | null) {
   if (!p) return '—';
-  return PARTY_LABELS[p] || '未知责任方';
+  // 月结 CLAIM 的责任方是自由文本（如具体搬运工/供应商简称），不是枚举：
+  // 原回退「未知责任方」把「谁该赔」直接抹掉，汇总/导出同病。原文脱敏后显示。
+  return PARTY_LABELS[p] || maskFreeTextDisplay(p);
 }
 function categoryLabel(c?: string | null) {
   if (!c) return '未分类';
@@ -261,6 +297,9 @@ function locationLabel(r: ClaimRow) {
            而 CrudTable 是「服务端分页表格」的收敛形态 —— 套过来会引入假的分页/排序，是错误抽象。
            责任方枚举仅 5 种（见 PARTY_LABELS），用项目既有的 el-descriptions 只读范式更贴切。
            （直接写原生表格标签会触犯 check-admin-table-gate「裸表只减不增」，故此处不用表格形态。）-->
+      <div v-if="summaryFailed && summaryLoaded" class="hint" style="margin-bottom: 8px">
+        最近一次汇总刷新失败，下方为旧数据。
+      </div>
       <el-descriptions
         v-loading="summaryLoading"
         :column="1"
@@ -349,8 +388,17 @@ function locationLabel(r: ClaimRow) {
           align="right"
           class-name="col-money"
         />
-        <el-table-column label="出库成本" width="130" align="right" class-name="col-money">
-          <template #default="{ row }">{{ yuanText(row.outboundCostCents) }}</template>
+        <el-table-column label="出库成本" width="170" align="right" class-name="col-money">
+          <template #default="{ row }">
+            {{ yuanText(row.outboundCostCents) }}
+            <span
+              v-if="(row.outboundLineCount ?? 0) > (row.costedLineCount ?? 0)"
+              class="hint"
+              :title="`出库行 ${row.outboundLineCount}，有成本 ${row.costedLineCount}，货损率分母不完整`"
+            >
+              （成本缺 {{ (row.outboundLineCount ?? 0) - (row.costedLineCount ?? 0) }} 行）
+            </span>
+          </template>
         </el-table-column>
         <el-table-column label="货损率" width="150" align="right">
           <template #default="{ row }"
@@ -375,13 +423,29 @@ function locationLabel(r: ClaimRow) {
           data-testid="claim-party-filter"
           @change="onPartyFilter"
         >
-          <el-option
-            v-for="(label, value) in PARTY_LABELS"
-            :key="value"
-            :label="label"
-            :value="value"
-          />
+          <!-- NONE/UNDETERMINED 不是可追偿主张，后端台账口径已排除，筛选里不再给假选项 -->
+          <el-option label="供应商" value="SUPPLIER" />
+          <el-option label="物流" value="LOGISTICS" />
+          <el-option label="商户" value="MERCHANT" />
         </el-select>
+      </el-form-item>
+      <el-form-item label="报损日期">
+        <el-date-picker
+          v-model="dateRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          clearable
+          data-testid="claim-date-range"
+          @change="onDateFilter"
+        />
+      </el-form-item>
+      <el-form-item v-if="locateWriteOffId">
+        <el-tag type="warning">定位索赔 #{{ locateWriteOffId }}</el-tag>
+        <el-button link type="primary" data-testid="claim-clear-locate" @click="clearLocate">
+          查看全部
+        </el-button>
       </el-form-item>
     </el-form>
 

@@ -36,5 +36,5 @@ export function setAlertsTabBadge(count: number) {
  * （待办挂 index 2、本函数挂 index 3）。
  */
 export function setMessagesTabBadge(count: number) {
-  setTabBadge(3, count);
+  setTabBadge(3, Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0);
 }

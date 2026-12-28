@@ -12,7 +12,8 @@ public interface PointsRedeemItemMapper extends BaseTradeMapper<PointsRedeemItem
 
     default List<PointsRedeemItem> findActiveOrdered() {
         return selectList(Wrappers.<PointsRedeemItem>lambdaQuery()
-                .eq(PointsRedeemItem::getStatus, "ACTIVE")
+                // 存量小写 status 与兑换判定 equalsIgnoreCase 同口径，不静默下线
+                .apply("UPPER(status) = 'ACTIVE'")
                 .orderByAsc(PointsRedeemItem::getSortOrder)
                 .orderByAsc(PointsRedeemItem::getItemId));
     }

@@ -459,6 +459,11 @@ const tallyCrud = useCrudTable<TallyRow>({
 });
 
 function searchTally() {
+  const operator = tallyOperator.value.trim();
+  if (operator && !/^\d+$/.test(operator)) {
+    ElMessage.warning('操作员工号须为数字');
+    return;
+  }
   void tallyCrud.search();
 }
 

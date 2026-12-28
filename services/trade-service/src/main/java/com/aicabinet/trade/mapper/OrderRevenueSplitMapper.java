@@ -101,6 +101,77 @@ public interface OrderRevenueSplitMapper extends BaseTradeMapper<OrderRevenueSpl
     return new org.springframework.data.domain.PageImpl<>(result.getRecords(), pageable, result.getTotal());
     }
 
+    /**
+     * 运营分账列表统一查询：商户范围（allowedMerchantIds=null 不限、空集由调用方短路）
+     * + 商户筛选词解析出的编号集合（merchantIds=null 未筛选、空集由调用方短路）
+     * + 状态集（status=EXCEPTION 已在服务层展开）+ deviceId + keyword。
+     * keyword 按 order_id 模糊匹配（工作台分账异常下钻 keyword=orderId），
+     * 同时兼容 split_id/device_id 检索。排序补 split_id 次序防翻页重漏。
+     */
+    default Page<OrderRevenueSplit> searchOpsSplits(
+            Collection<String> allowedMerchantIds, Collection<String> merchantIds,
+            Collection<String> statuses, String deviceId, String keyword,
+            Pageable pageable) {
+        return searchOpsSplits(allowedMerchantIds, merchantIds, statuses, deviceId, keyword,
+                null, pageable);
+    }
+
+    /** allowedDeviceIds=null 不限货柜；空集 fail-closed 空页（不用 IN 空集生成非法 SQL）。 */
+    default Page<OrderRevenueSplit> searchOpsSplits(
+            Collection<String> allowedMerchantIds, Collection<String> merchantIds,
+            Collection<String> statuses, String deviceId, String keyword,
+            Collection<String> allowedDeviceIds, Pageable pageable) {
+        var query = Wrappers.<OrderRevenueSplit>lambdaQuery()
+                .orderByDesc(OrderRevenueSplit::getCreatedAt)
+                .orderByDesc(OrderRevenueSplit::getSplitId);
+        // 范围与筛选词必须同时生效（AND）：此前 merchantIds 非空时 allowed 被整段忽略，
+        // 只靠调用方先在范围内解析；任一新调用方漏解析即越权看全平台分账。
+        // 空集表示「无可见范围/无匹配」，fail-closed 返回空页，不得忽略成不限。
+        if (allowedMerchantIds != null) {
+            if (allowedMerchantIds.isEmpty()) {
+                query.apply("1 = 0");
+            } else {
+                query.in(OrderRevenueSplit::getMerchantId, allowedMerchantIds);
+            }
+        }
+        if (merchantIds != null) {
+            if (merchantIds.isEmpty()) {
+                query.apply("1 = 0");
+            } else {
+                query.in(OrderRevenueSplit::getMerchantId, merchantIds);
+            }
+        }
+        if (statuses != null && !statuses.isEmpty()) {
+            query.in(OrderRevenueSplit::getStatus, statuses);
+        }
+        if (allowedDeviceIds != null) {
+            if (allowedDeviceIds.isEmpty()) {
+                query.apply("1 = 0");
+            } else {
+                query.in(OrderRevenueSplit::getDeviceId, allowedDeviceIds);
+            }
+        }
+        if (deviceId != null && !deviceId.isBlank()) {
+            query.eq(OrderRevenueSplit::getDeviceId, deviceId.trim());
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            // %/_ 必须转义：keyword=% 旧口径匹配全部行，筛选形同虚设。
+            String like = "%" + escapeLike(keyword.trim()) + "%";
+            query.and(w -> w.apply("order_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("split_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("device_id ILIKE {0} ESCAPE '\\'", like));
+        }
+        var mpPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<OrderRevenueSplit>(
+                pageable.getPageNumber() + 1L, pageable.getPageSize());
+        var result = selectPage(mpPage, query);
+        return new org.springframework.data.domain.PageImpl<>(
+                result.getRecords(), pageable, result.getTotal());
+    }
+
+    static String escapeLike(String value) {
+        return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
     default List<OrderRevenueSplit> findTop20ByStatusOrderByCreatedAtAsc(String status) {
     return selectList(Wrappers.<OrderRevenueSplit>lambdaQuery().eq(OrderRevenueSplit::getStatus, status).orderByAsc(OrderRevenueSplit::getCreatedAt).last("LIMIT 20"));
     }

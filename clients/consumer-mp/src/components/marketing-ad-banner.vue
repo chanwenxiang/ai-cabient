@@ -26,7 +26,9 @@
           <view class="mab-scrim" aria-hidden="true" />
           <view class="mab-copy">
             <text class="mab-title">{{ s.title }}</text>
-            <text class="mab-cta app-link-chevron">查看详情</text>
+            <text v-if="s.ctaPath && isSafeCampaignPath(s.ctaPath)" class="mab-cta app-link-chevron"
+              >查看详情</text
+            >
           </view>
         </view>
       </swiper-item>
@@ -37,7 +39,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { consumerApi, type MarketingBannerDto } from '@/utils/consumer-api';
-import { openCampaignPath } from '@/utils/campaign-path';
+import { isSafeCampaignPath, openCampaignPath } from '@/utils/campaign-path';
 import { thumbUrl } from '@/utils/product-thumb';
 
 /**
@@ -96,12 +98,9 @@ function onChange(e: { detail: { current: number } }) {
 
 function onTap(index: number) {
   const banner = slides.value[index];
-  if (!banner) return;
+  if (!banner?.ctaPath || !isSafeCampaignPath(banner.ctaPath)) return;
   report(banner, 'CLICK');
-  if (banner.ctaPath) {
-    // 统一走 campaign-path 校验口径（审计 M3）：非法路径静默返回，tabBar 页自动 switchTab
-    openCampaignPath(banner.ctaPath);
-  }
+  openCampaignPath(banner.ctaPath);
 }
 
 function report(banner: MarketingBannerDto, eventType: 'IMPRESSION' | 'CLICK') {

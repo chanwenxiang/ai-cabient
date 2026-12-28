@@ -82,21 +82,31 @@ public class PointsCouponRefundService {
 
     /** 扫描已过期未退分的兑换券并逐张退（单张失败不影响其余，下一轮扫描重试）。 */
     public int refundExpiredCouponPoints(int limit) {
+        return refundExpiredCouponPointsWithOutcome(limit)[0];
+    }
+
+    /**
+     * 同批扫描但返回 [退分数, 异常失败数]：供 PointsExpiryScheduler R19-B 汇总失败数记台账 FAILED，
+     * 避免逐张 catch 吞异常后任务台账恒 SUCCESS（会员缺失已走异常卡补偿返回 false，属跳过非异常失败）。
+     */
+    public int[] refundExpiredCouponPointsWithOutcome(int limit) {
         List<UserCoupon> candidates = userCouponRepository.findExpiredPointsRefundCandidates(limit);
         int refunded = 0;
+        int failed = 0;
         for (UserCoupon uc : candidates) {
             try {
                 if (self.refundForExpiredCoupon(uc.getCouponId())) {
                     refunded++;
                 }
             } catch (Exception e) {
+                failed++;
                 log.error("points refund for expired coupon failed couponId={}", uc.getCouponId(), e);
             }
         }
         if (refunded > 0) {
             log.info("points refunded for {} expired redeem coupons", refunded);
         }
-        return refunded;
+        return new int[]{refunded, failed};
     }
 
     /**
@@ -193,9 +203,14 @@ public class PointsCouponRefundService {
             } else {
                 int allocated = 0;
                 for (com.aicabinet.trade.domain.PointsRedeemLotAllocation a : allocations) {
-                    pointsLotService.earn(member.getMemberId(), a.getPoints(), "REDEEM_REFUND",
+                    // 溯源合计超过实际扣分（脏数据）时钳到 cost，批次合计不得超过退回积分
+                    int pts = Math.min(Math.max(0, a.getPoints()), cost - allocated);
+                    if (pts <= 0) {
+                        continue;
+                    }
+                    pointsLotService.earn(member.getMemberId(), pts, "REDEEM_REFUND",
                             sourceId, null, a.getLotExpireAt());
-                    allocated += a.getPoints();
+                    allocated += pts;
                 }
                 if (allocated < cost) {
                     // 溯源不足（批次漂移期兑换）：差额按回落到期日补建，Σ批次仍等于可用

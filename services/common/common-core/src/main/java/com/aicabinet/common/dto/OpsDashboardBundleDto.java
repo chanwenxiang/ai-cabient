@@ -4,5 +4,6 @@ package com.aicabinet.common.dto;
 public record OpsDashboardBundleDto(
         AdminStatsDto stats,
         OpsWorkbenchDto workbench,
-        long openExceptionCount
+        /** null = 无异常中心权限未下发（勿当 0 渲染，也不得把计数泄漏给无权限账号） */
+        Long openExceptionCount
 ) {}

@@ -10,9 +10,10 @@ export function eventInputValue(e: unknown): string {
   return '';
 }
 
-function readInputValue(el: Element | null): string {
+function readInputValue(el: Element | null, trim = true): string {
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-    return el.value.trim();
+    // 密码首尾空格是密码的一部分，H5 兜底读取不得 trim 改写凭据。
+    return trim ? el.value.trim() : el.value;
   }
   return '';
 }
@@ -35,7 +36,7 @@ export function readDomFieldValue(
     return readInputValue(pick('textarea'));
   }
   if (kind === 'password') {
-    return readInputValue(pick('input[type="password"]'));
+    return readInputValue(pick('input[type="password"]'), false);
   }
   return readInputValue(pick('.uni-input-input') || pick('uni-input input') || pick('input'));
   // #endif

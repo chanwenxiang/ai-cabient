@@ -134,7 +134,8 @@ export function checkWiring(sources) {
     'landing',
     'qrcode',
     'indexPage',
-    'entryOptions'
+    'entryOptions',
+    'cleanScript'
   ]) {
     if (typeof sources[rel] !== 'string') missing.push(rel);
   }
@@ -151,6 +152,19 @@ export function checkWiring(sources) {
   }
   if (manifest && !manifest['mp-alipay']) {
     fail('manifest.json 缺 "mp-alipay" 节点：支付宝编译会退回默认值，产物不可用');
+  }
+  // 11) 支付宝隐私功能开关（2026-12-28）：app.json usePrivacyCheck 不为 true 时
+  // 隐私功能整体不启用，getPrivacySetting/onNeedPrivacyAuthorization 接入全是摆设。
+  if (manifest && manifest['mp-alipay']?.usePrivacyCheck !== true) {
+    fail(
+      'manifest.json mp-alipay 缺 usePrivacyCheck=true：支付宝隐私功能不启用，隐私弹窗链路真机不生效'
+    );
+  }
+  // 12) 分享兜底图双端共用，clean 脚本不得再删（2026-12-28：曾误删致支付宝分享卡图 404）
+  const cleanScript = maskComments(sources.cleanScript);
+  // 不只查 EXCLUDES 字面量：push/spread/拼接同样能把 share-card 送进删除表。
+  if (cleanScript.includes('share-card')) {
+    fail('clean-alipay-mp-static-excludes 把 share-card 列入删除表：支付宝分享兜底图会被删');
   }
   let pkg = null;
   try {
@@ -170,6 +184,9 @@ export function checkWiring(sources) {
     ['build:mp-alipay', alipayBuild],
     ['build:mp-alipay:dev', alipayDevBuild]
   ]) {
+    if (/\|\|\s*true\b/.test(script)) {
+      fail(`${label} 含 || true：构建链任一环失败都会被吞掉，门禁假绿`);
+    }
     if (!/check-alipay-mp-leak\.mjs\s+dist\/build\/mp-alipay/.test(script)) {
       fail(
         `${label} 未内嵌 check-alipay-mp-leak（带 dist/build/mp-alipay 路径）：竞品字样泄漏只能靠聚合链无产物 SKIP 假绿`
@@ -181,7 +198,11 @@ export function checkWiring(sources) {
       );
     }
   }
-  const ciYml = sources.ciYml;
+  // YAML 注释行不算接线：把步骤注释掉后子串仍在，旧判据照样绿。
+  const ciYml = sources.ciYml
+    .split(/\r?\n/)
+    .filter((line) => !line.trimStart().startsWith('#'))
+    .join('\n');
   if (!ciYml.includes('Consumer MP alipay build (compile gate)')) {
     fail('ci.yml 缺 Consumer MP alipay build (compile gate) 步骤：mp-alipay 编译坏了 CI 不红');
   }
@@ -215,6 +236,10 @@ export function checkWiring(sources) {
   }
   if (!recharge.includes("'MINI_APP'") && !recharge.includes('"MINI_APP"')) {
     fail('recharge.ts 未声明 payScene MINI_APP：服务端会返回 wap 表单，小程序里必然白屏');
+  }
+  // 13) tradePay 6004=处理结果未知（有可能已成功），必须归 pending 走轮询（2026-12-28）
+  if (!recharge.includes("'6004'") && !recharge.includes('"6004"')) {
+    fail('recharge.ts 未处理 tradePay resultCode 6004（结果未知）：会被当失败、丢掉到账轮询兜底');
   }
 
   const paymentService = maskComments(sources.paymentService);
@@ -295,7 +320,8 @@ function main() {
     ),
     qrcode: readSource('packages/shared-uni/src/qrcode.ts'),
     indexPage: readSource(`${consumer}/src/pages/index/index.vue`),
-    entryOptions: readSource(`${consumer}/src/utils/entry-options.ts`)
+    entryOptions: readSource(`${consumer}/src/utils/entry-options.ts`),
+    cleanScript: readSource('scripts/clean-alipay-mp-static-excludes.mjs')
   });
 
   if (failures.length > 0) {

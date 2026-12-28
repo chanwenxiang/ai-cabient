@@ -36,11 +36,11 @@ public class SettlementBillAdjustmentController {
     public ApiResponse<SettlementBillAdjustmentDtos.Item> create(HttpServletRequest request,
             @PathVariable String billNo,
             @Valid @RequestBody SettlementBillAdjustmentDtos.CreateRequest body) {
-        if (!billNo.equals(body.billNo())) {
-            return ApiResponse.ok(service.create(operator(request), new SettlementBillAdjustmentDtos.CreateRequest(
-                    billNo, body.idempotencyKey(), body.sourceType(), body.sourceId(),
-                    body.grossDeltaCents(), body.platformDeltaCents(), body.merchantDeltaCents(),
-                    body.reason(), body.remark())));
+        // 路径单号与 body 单号不一致绝不静默改写到路径单：那正是串单形态
+        // （调用方以为在调 A 单、实际落到 B 单），必须 400 让调用方核对后重提。
+        if (body.billNo() == null || !billNo.equals(body.billNo().trim())) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "路径月结单号与请求体单号不一致");
         }
         return ApiResponse.ok(service.create(operator(request), body));
     }

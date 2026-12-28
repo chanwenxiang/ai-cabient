@@ -18,6 +18,12 @@ const emit = defineEmits<{
   'selection-change': [rows: WarehouseStocktakeRow[]];
   detail: [row: WarehouseStocktakeRow];
 }>();
+
+function countedLineText(row: WarehouseStocktakeRow) {
+  const lines = (row.lines || []) as Array<{ countedQty?: number | null }>;
+  const done = lines.filter((l) => l.countedQty != null).length;
+  return `已录 ${done}/${lines.length} 行`;
+}
 </script>
 
 <template>
@@ -57,7 +63,9 @@ const emit = defineEmits<{
           class-name="col-text"
           label-class-name="col-text"
         >
-          <template #default="{ row }">{{ row.warehouseName }}</template>
+          <template #default="{ row }">{{
+            row.warehouseName || row.warehouseId || '未登记仓库'
+          }}</template>
         </el-table-column>
         <el-table-column
           label="模式"
@@ -91,12 +99,18 @@ const emit = defineEmits<{
         />
         <el-table-column
           label="实盘件数"
-          prop="countedQty"
-          min-width="90"
+          min-width="110"
           align="center"
           class-name="col-status"
           label-class-name="col-status"
-        />
+        >
+          <template #default="{ row }">
+            <span v-if="['DRAFT', 'IN_PROGRESS'].includes(row.status)">{{
+              countedLineText(row)
+            }}</span>
+            <span v-else>{{ row.countedQty }}</span>
+          </template>
+        </el-table-column>
         <el-table-column
           label="差异件数"
           min-width="90"
@@ -124,7 +138,6 @@ const emit = defineEmits<{
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
         <el-table-column
-          v-if="canWarehouseEdit"
           label="操作"
           width="110"
           align="center"
@@ -134,7 +147,13 @@ const emit = defineEmits<{
         >
           <template #default="{ row }">
             <el-button link type="primary" @click="emit('detail', row)">
-              {{ ['DRAFT', 'IN_PROGRESS'].includes(row.status) ? '盘点' : '查看/调整' }}
+              {{
+                !canWarehouseEdit
+                  ? '查看'
+                  : ['DRAFT', 'IN_PROGRESS'].includes(row.status)
+                    ? '盘点'
+                    : '查看/调整'
+              }}
             </el-button>
           </template>
         </el-table-column>

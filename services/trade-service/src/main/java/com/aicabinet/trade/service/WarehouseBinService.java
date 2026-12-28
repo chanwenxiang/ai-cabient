@@ -78,7 +78,12 @@ public class WarehouseBinService {
     public List<WarehouseBinDto> listBins(Long operatorId, String warehouseId) {
         permissionService.requirePermission(operatorId, PERM_OPS_WAREHOUSE_LIST);
         String wh = warehouseId == null || warehouseId.isBlank() ? null : warehouseId.trim();
+        java.util.Collection<String> scope = warehouseService.pushdownWarehouseIds(operatorId);
+        if (wh != null) {
+            requireWarehouseInScope(scope, wh);
+        }
         return binRepository.findAll().stream()
+                .filter(b -> scope == null || scope.contains(b.getWarehouseId()))
                 .filter(b -> wh == null || wh.equals(b.getWarehouseId()))
                 .sorted(Comparator.comparing(WarehouseBin::getWarehouseId)
                         .thenComparing(WarehouseBin::getBinCode))
@@ -91,7 +96,16 @@ public class WarehouseBinService {
         permissionService.requirePermission(operatorId, PERM_OPS_WAREHOUSE_EDIT);
         String wh = required(request.warehouseId(), "warehouseId").trim();
         String binCode = required(request.binCode(), "binCode").trim();
-        warehouseRepository.findById(wh).orElseThrow(() -> notFound("warehouse"));
+        requireWarehouseInScope(warehouseService.pushdownWarehouseIds(operatorId), wh);
+        var warehouse = warehouseRepository.findById(wh).orElseThrow(() -> notFound("warehouse"));
+        String status = request.status() != null && !request.status().isBlank()
+                ? request.status().trim().toUpperCase() : "ACTIVE";
+        if (!"ACTIVE".equals(status) && !"INACTIVE".equals(status)) {
+            throw badRequest("bin status must be ACTIVE or INACTIVE");
+        }
+        if ("ACTIVE".equals(status) && !"ACTIVE".equalsIgnoreCase(warehouse.getStatus())) {
+            throw conflict("warehouse is not active, cannot activate bin: " + wh);
+        }
         WarehouseBin bin = binRepository.findByWarehouseIdAndBinCode(wh, binCode)
                 .orElseGet(() -> {
                     WarehouseBin n = new WarehouseBin();
@@ -101,22 +115,21 @@ public class WarehouseBinService {
                     return n;
                 });
         bin.setBinName(trimToNull(request.binName()));
-        bin.setStatus(request.status() != null && !request.status().isBlank()
-                ? request.status().trim().toUpperCase() : "ACTIVE");
+        bin.setStatus(status);
         return toDto(binRepository.save(bin));
     }
 
     @Transactional(readOnly = true)
     public List<WarehouseBinStockDto> listBinStock(Long operatorId, String warehouseId, Long binId) {
         permissionService.requirePermission(operatorId, PERM_OPS_WAREHOUSE_LIST);
-        return buildBinStockList(warehouseId, binId);
+        return buildBinStockList(operatorId, warehouseId, binId);
     }
 
     @Transactional(readOnly = true)
     public PageResult<WarehouseBinStockDto> listBinStockPage(
             Long operatorId, String warehouseId, Long binId, int page, int size) {
         permissionService.requirePermission(operatorId, PERM_OPS_WAREHOUSE_LIST);
-        List<WarehouseBinStockDto> all = buildBinStockList(warehouseId, binId);
+        List<WarehouseBinStockDto> all = buildBinStockList(operatorId, warehouseId, binId);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
         int from = PagingSupport.offset(p, s, all.size());
@@ -127,8 +140,13 @@ public class WarehouseBinService {
         return new PageResult<>(all.subList(from, to), p, s, all.size());
     }
 
-    private List<WarehouseBinStockDto> buildBinStockList(String warehouseId, Long binId) {
+    private List<WarehouseBinStockDto> buildBinStockList(Long operatorId, String warehouseId, Long binId) {
+        java.util.Collection<String> scope = warehouseService.pushdownWarehouseIds(operatorId);
+        if (warehouseId != null && !warehouseId.isBlank()) {
+            requireWarehouseInScope(scope, warehouseId.trim());
+        }
         List<WarehouseBin> bins = binRepository.findAll().stream()
+                .filter(b -> scope == null || scope.contains(b.getWarehouseId()))
                 .filter(b -> binId == null || binId.equals(b.getBinId()))
                 .filter(b -> warehouseId == null || warehouseId.isBlank()
                         || warehouseId.trim().equals(b.getWarehouseId()))
@@ -163,6 +181,13 @@ public class WarehouseBinService {
         }
         if (request.productionDate() != null && request.productionDate().isAfter(request.expiryDate())) {
             throw badRequest("productionDate cannot be after expiryDate");
+        }
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        if (request.expiryDate().isBefore(today)) {
+            throw badRequest("expiryDate is in the past: 已过期批次不能入库到货位");
+        }
+        if (request.productionDate() != null && request.productionDate().isAfter(today)) {
+            throw badRequest("productionDate cannot be in the future");
         }
         String skuId = required(request.skuId(), "skuId").trim();
         if (!skuCatalogRepository.existsById(skuId)) {
@@ -223,6 +248,10 @@ public class WarehouseBinService {
                 .orElseThrow(() -> notFound("target bin"));
         if (!from.getWarehouseId().equals(to.getWarehouseId())) {
             throw badRequest("bins must belong to the same warehouse");
+        }
+        requireWarehouseInScope(warehouseService.pushdownWarehouseIds(operatorId), from.getWarehouseId());
+        if (!"ACTIVE".equalsIgnoreCase(to.getStatus())) {
+            throw conflict("target bin is not active: " + to.getBinCode());
         }
         String skuId = required(request.skuId(), "skuId").trim();
         String batchNo = required(request.batchNo(), "batchNo").trim();
@@ -330,6 +359,18 @@ public class WarehouseBinService {
                 row.getProductionDate(),
                 row.getExpiryDate(),
                 row.getQuantity());
+    }
+
+    /** 范围下推判据：scope null=全局不限；非空时指名仓必须在集合内。 */
+    private static void requireWarehouseInScope(java.util.Collection<String> scope, String warehouseId) {
+        if (scope != null && !scope.contains(warehouseId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "warehouse out of scope: " + warehouseId);
+        }
+    }
+
+    private static ResponseStatusException conflict(String message) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, message);
     }
 
     private static String required(String value, String name) {

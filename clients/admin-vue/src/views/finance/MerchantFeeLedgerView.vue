@@ -62,7 +62,12 @@
           </el-button>
         </template>
         <el-table-column prop="ledgerId" label="台账编号" width="100" />
-        <el-table-column prop="merchantId" label="商户" width="150" />
+        <el-table-column label="商户" width="180">
+          <template #default="{ row }">{{ row.merchantName || row.merchantId }}</template>
+        </el-table-column>
+        <el-table-column label="柜机" width="160">
+          <template #default="{ row }">{{ row.deviceName || row.deviceId || '商户级' }}</template>
+        </el-table-column>
         <el-table-column prop="feeDate" label="费用日期" width="120" />
         <el-table-column label="费用类型" width="110">
           <template #default="{ row }">{{ feeTypeText(row.feeType) }}</template>
@@ -141,6 +146,9 @@ import { canVoidMerchantFeeLedger } from '@/utils/void-entries';
 interface MerchantFeeLedgerRow {
   ledgerId: number;
   merchantId: string;
+  merchantName?: string | null;
+  deviceId?: string | null;
+  deviceName?: string | null;
   feeDate: string;
   feeType: string;
   amountCents: number;
@@ -189,11 +197,22 @@ function applyFilters(): void {
 const csvOptions: CrudCsvOptions = {
   filePrefix: '商户费率台账',
   exportPerm: 'ops:finance:export',
-  headers: ['台账编号', '商户', '费用日期', '费用类型', '金额（元）', '状态', '结清时间', '备注'],
+  headers: [
+    '台账编号',
+    '商户',
+    '柜机',
+    '费用日期',
+    '费用类型',
+    '金额（元）',
+    '状态',
+    '结清时间',
+    '备注'
+  ],
   toRows: (rows) =>
     rows.map((r) => [
       r.ledgerId,
-      r.merchantId,
+      r.merchantName || r.merchantId,
+      r.deviceName || r.deviceId || '商户级',
       r.feeDate,
       feeTypeText(r.feeType),
       centsToYuanCsv(r.amountCents),
@@ -206,7 +225,8 @@ const csvOptions: CrudCsvOptions = {
 function feeStatusLabel(status: string): string {
   if (status === 'SETTLED') return '已结清';
   if (status === 'VOIDED') return '已撤销';
-  return '未结清';
+  if (status === 'PENDING') return '未结清';
+  return status || '未知状态';
 }
 
 function feeStatusTagType(status: string): string {
@@ -241,7 +261,11 @@ async function onRowAction(payload: { key: string; row: MerchantFeeLedgerRow }):
     const input = await ElMessageBox.prompt(
       `结清 ${payload.row.merchantId} 的${feeTypeText(payload.row.feeType)}（${payload.row.feeDate}，${yuan(payload.row.amountCents)}）。请填写依据（谁收的款/转账流水号）。`,
       '标记结清',
-      { inputValue: remark, inputValidator: (v: string) => (v && v.trim() ? true : '必须填写依据') }
+      {
+        inputValue: remark,
+        inputValidator: (v: string) =>
+          v && v.trim() ? (v.trim().length <= 200 ? true : '依据不能超过 200 字') : '必须填写依据'
+      }
     );
     remark = (input.value || remark).trim();
   } catch (e) {
@@ -269,7 +293,12 @@ async function voidLedger(row: MerchantFeeLedgerRow): Promise<void> {
         type: 'warning',
         inputType: 'textarea',
         inputPlaceholder: '撤销理由（必填，如误录/重复扣费）',
-        inputValidator: (v: string) => (v && v.trim() ? true : '撤销理由必填'),
+        inputValidator: (v: string) =>
+          v && v.trim()
+            ? v.trim().length <= 200
+              ? true
+              : '撤销理由不能超过 200 字'
+            : '撤销理由必填',
         confirmButtonText: '确认撤销',
         cancelButtonText: '取消'
       }

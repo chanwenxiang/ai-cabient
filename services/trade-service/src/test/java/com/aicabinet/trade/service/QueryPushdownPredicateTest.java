@@ -69,8 +69,8 @@ class QueryPushdownPredicateTest {
         assertTrue(n.contains("GROUP BY DEVICE_ID"), "必须按设备分组一次取回，不能退回逐台 count");
         assertTrue(n.contains("COUNT(*)"), "聚合列名必须与消费侧 agg.get(\"opens\") 对齐");
         assertTrue(n.contains("AS OPENS"), "结果列别名必须是 opens（Map 返回不做驼峰转换）");
-        assertTrue(n.contains("CREATED_AT > #{SINCE}"),
-                "时间窗谓词与逐台版同口径（严格大于，含不含边界会差一分钟的量）");
+        assertTrue(n.contains("CREATED_AT >= #{SINCE}"),
+                "时间窗谓词与总览同界（自然日含 00:00:00 起点 >= since）");
         assertTrue(n.contains("DEVICE_ID IS NOT NULL"),
                 "device_id 为空的历史脏行不得进桶，否则会造出一台不存在的柜机");
     }
@@ -84,7 +84,7 @@ class QueryPushdownPredicateTest {
     @Test
     void sumCouponOrdersByActivitySince_joinsAndDeduplicates() throws Exception {
         String sql = sqlOf(CabinetOrderMapper.class, "sumCouponOrdersByActivitySince",
-                Collection.class, Instant.class);
+                Collection.class, Instant.class, Instant.class);
         String n = normalize(sql);
 
         assertTrue(n.contains("SELECT DISTINCT"), "先按 (活动, 订单, 金额) 去重，再 COUNT/SUM");

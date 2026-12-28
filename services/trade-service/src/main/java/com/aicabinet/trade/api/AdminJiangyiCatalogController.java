@@ -16,6 +16,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -199,9 +202,10 @@ public class AdminJiangyiCatalogController {
      * §7.5 按条码查询商品状态。
      *
      * <p>🔴 文档写明「首次查询已建档但未完成采集的商品时，会为其建立采集任务」——
-     * 该接口有厂商侧写副作用，只供运营显式点击；轮询请用 {@code /jiangyi/products/state/refresh}（§7.10）。</p>
+     * 该接口有厂商侧写副作用，只供运营显式点击；轮询请用 {@code /jiangyi/products/state/refresh}（§7.10）。
+     * 有写副作用 ⇒ 需编辑权限，只读角色不得触发厂商侧建采集任务。</p>
      */
-    @RequiresPermissions("ops:sku:list")
+    @RequiresPermissions("ops:sku:edit")
     @GetMapping("/jiangyi/products/{barCode}/state")
     public ApiResponse<JiangyiSkuJiangyiLink> productState(@PathVariable("barCode") String barCode) {
         return ApiResponse.ok(productStateService.check(barCode).orElse(null));
@@ -243,6 +247,9 @@ public class AdminJiangyiCatalogController {
     public ApiResponse<JiangyiSkuJiangyiLink> submitPhoneCapture(
             @PathVariable("barCode") String barCode,
             @RequestPart("files") List<MultipartFile> files) {
+        if (files == null || files.isEmpty()) {
+            throw new IllegalArgumentException("采集照片不能为空");
+        }
         List<JiangyiPhoneCaptureService.Photo> photos = new ArrayList<>();
         try {
             for (MultipartFile file : files) {
@@ -272,7 +279,8 @@ public class AdminJiangyiCatalogController {
 
     // ---------- 请求体 ----------
 
-    record BindRequest(@NotNull(message = "将邑商品 id 不能为空") Long jiangyiProductId,
+    record BindRequest(@NotNull(message = "将邑商品 id 不能为空")
+                       @Positive(message = "将邑商品 id 必须为正整数") Long jiangyiProductId,
                        String jiangyiName,
                        String barCode) {}
 
@@ -289,12 +297,16 @@ public class AdminJiangyiCatalogController {
                          String barCode) {}
 
     /** §7.10 批量刷新：1~100 个条码（服务层按 100 分片）。 */
-    record StateRefreshRequest(@NotNull(message = "条码列表不能为空") List<String> barCodes) {}
+    record StateRefreshRequest(
+            @NotNull(message = "条码列表不能为空")
+            @Size(min = 1, max = 100, message = "单次刷新条码须为 1~100 个")
+            List<@NotBlank(message = "条码不能为空") String> barCodes) {}
 
     /** §7.6 新建商品：金额单位用分，由客户端在出口转元（§3.3）。 */
     record ProductCreateRequest(@NotBlank(message = "条码不能为空") String barCode,
-                                @NotNull(message = "零售价不能为空") Long salePriceCents,
-                                Long purchasePriceCents,
+                                @NotNull(message = "零售价不能为空")
+                                @Positive(message = "零售价必须大于 0 分") Long salePriceCents,
+                                @PositiveOrZero(message = "进货价不能为负") Long purchasePriceCents,
                                 String name,
                                 String brandName,
                                 String specs,

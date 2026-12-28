@@ -68,6 +68,7 @@ public class OpsAnalyticsQueryService {
         LocalDate today = LocalDate.now(zone);
         LocalDate start = today.minusDays(window - 1L);
         Instant since = start.atStartOfDay(zone).toInstant();
+        Instant until = today.plusDays(1).atStartOfDay(zone).toInstant();
 
         Map<LocalDate, long[]> buckets = new java.util.LinkedHashMap<>();
         for (int i = 0; i < window; i++) {
@@ -75,7 +76,7 @@ public class OpsAnalyticsQueryService {
         }
         // V620 指标字典对齐：趋势订单数/金额为可计状态营收净额（退款按订单日归期），
         // 与商户分析/财务净额同源；此前 total_amount 毛额且不过滤状态。
-        for (CabinetOrder order : queryTrendOrders(operatorId, since)) {
+        for (CabinetOrder order : queryTrendOrders(operatorId, since, until)) {
             if (!CommissionBaseCalc.countable(order)) {
                 continue;
             }
@@ -101,9 +102,10 @@ public class OpsAnalyticsQueryService {
         ZoneId zone = ZONE;
         LocalDate today = LocalDate.now(zone);
         Instant since = today.minusDays(window - 1L).atStartOfDay(zone).toInstant();
+        Instant until = today.plusDays(1).atStartOfDay(zone).toInstant();
 
         Map<String, long[]> orderBuckets = new java.util.LinkedHashMap<>();
-        for (CabinetOrder order : queryTrendOrders(operatorId, since)) {
+        for (CabinetOrder order : queryTrendOrders(operatorId, since, until)) {
             if (!CommissionBaseCalc.countable(order)) {
                 continue;
             }
@@ -118,20 +120,31 @@ public class OpsAnalyticsQueryService {
         // 渠道报表里看到别家充值总额。充值无设备归属，无法下推，域受限时整段不下发
         // （空段而非全平台数冒充本域数）。
         boolean unrestricted = merchantScopeService.allowedDeviceIds(operatorId) == null;
+        // 按到账时间 paid_at 入窗（findPaidBetween 含事后退款成 REFUNDED 的单）：
+        // 旧写法按 created_at + 只认 PAID，跨日到账漏计、已全额退款单整笔消失、
+        // 部分退款不扣减，与「已到账」标注和对账口径都对不上。
         for (RechargeOrder recharge : unrestricted
-                ? rechargeOrderRepository.findByCreatedAtAfter(since) : List.<RechargeOrder>of()) {
-            if (!"PAID".equalsIgnoreCase(recharge.getStatus())) {
+                ? rechargeOrderRepository.findPaidBetween(since, until) : List.<RechargeOrder>of()) {
+            if (!"PAID".equalsIgnoreCase(recharge.getStatus())
+                    && !"REFUNDED".equalsIgnoreCase(recharge.getStatus())) {
+                continue;
+            }
+            if (recharge.getPaidAt() == null
+                    || recharge.getPaidAt().isBefore(since)
+                    || !recharge.getPaidAt().isBefore(until)) {
                 continue;
             }
             String channel = normalizePayChannel(recharge.getChannel());
             long[] bucket = rechargeBuckets.computeIfAbsent(channel, k -> new long[]{0, 0});
             bucket[0]++;
-            bucket[1] += Math.max(recharge.getAmountCents(), 0);
+            // 净额 = 到账 − 已退回；负净额是异常数据，钳 0 会藏掉异常，原样计入由前端明示
+            bucket[1] += (long) recharge.getAmountCents() - Math.max(0, recharge.getRefundedCents());
         }
 
         return new AdminChannelBreakdownDto(
                 toChannelStats(orderBuckets),
-                toChannelStats(rechargeBuckets)
+                // 域受限回 null（未统计）而非空列表：空列表会被前端读成「真实无充值」
+                unrestricted ? toChannelStats(rechargeBuckets) : null
         );
     }
 
@@ -242,14 +255,20 @@ public class OpsAnalyticsQueryService {
         return channel.trim().toUpperCase();
     }
 
-    private List<CabinetOrder> queryTrendOrders(Long operatorId, Instant since) {
+    private List<CabinetOrder> queryTrendOrders(Long operatorId, Instant since, Instant until) {
         Set<String> scopedDevices = merchantScopeService.allowedDeviceIds(operatorId);
         if (scopedDevices != null && scopedDevices.isEmpty()) {
             return List.of();
         }
-        if (scopedDevices == null) {
-            return orderRepository.findByCreatedAtAfter(since);
-        }
-        return orderRepository.findByDeviceIdInAndCreatedAtAfter(scopedDevices, since);
+        List<CabinetOrder> orders = scopedDevices == null
+                ? orderRepository.findByCreatedAtAfter(since)
+                : orderRepository.findByDeviceIdInAndCreatedAtAfter(scopedDevices, since);
+        // mapper 只有下界：未来日期行趋势分桶会丢弃、渠道却会计入，两图总额对不上；
+        // createdAt 为空时趋势分桶还会 NPE。统一在此按 [since, until) 过滤。
+        return orders.stream()
+                .filter(o -> o.getCreatedAt() != null
+                        && !o.getCreatedAt().isBefore(since)
+                        && o.getCreatedAt().isBefore(until))
+                .toList();
     }
 }

@@ -109,12 +109,21 @@
         </div>
       </template>
       <div class="grafana-frame-wrap">
+        <InlineNotice
+          v-if="grafanaOnline && !loadFailed && frameState !== 'ok' && frameState !== 'loading'"
+          :title="grafanaFrameMessage(frameState)"
+          type="warning"
+          show-icon
+          :closable="false"
+        />
         <iframe
-          v-if="grafanaOnline"
+          v-if="grafanaOnline && !loadFailed"
+          ref="grafanaFrame"
           :src="grafanaEmbedPath"
           title="Grafana Dashboard"
           class="grafana-frame"
           referrerpolicy="no-referrer"
+          @load="onFrameLoad"
         />
         <el-empty
           v-else-if="loadFailed"
@@ -130,13 +139,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Refresh } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 
 import { AdminEndpoints } from '@/api/endpoints';
 import HelpTip from '@/components/HelpTip.vue';
+import InlineNotice from '@/components/InlineNotice.vue';
+import {
+  grafanaFrameMessage,
+  probeGrafanaFrame,
+  type GrafanaFrameState
+} from '@/utils/grafana-frame';
 interface DevOpsTool {
   id: string;
   name: string;
@@ -196,7 +211,13 @@ const grafanaSection = ref<{ $el?: HTMLElement } | null>(null);
 const tools = computed(() => hub.value?.tools ?? []);
 const grafanaEmbedPath = computed(() => hub.value?.grafanaEmbedPath || '');
 const grafanaOnline = computed(() => tools.value.find((t) => t.id === 'grafana')?.online ?? false);
+const loadFailed = ref(false);
+const frameState = ref<GrafanaFrameState>('loading');
+const grafanaFrame = ref<HTMLIFrameElement | null>(null);
+let frameTimer: ReturnType<typeof setTimeout> | undefined;
+
 const prometheusUrl = computed(() => {
+  if (loadFailed.value) return '';
   const tool = tools.value.find((t) => t.id === 'prometheus');
   // 不回退本机地址：远程访问后台时本机地址指向访问者自己的电脑，必错且暴露内部口径。
   return tool && toolUrlReachable(tool) ? tool.url : '';
@@ -217,7 +238,18 @@ function isLocalUrl(url: string) {
       host.startsWith('10.') ||
       host.startsWith('192.168.') ||
       /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-      host.endsWith('.local')
+      host === '0.0.0.0' ||
+      host.startsWith('169.254.') ||
+      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      /^fe[89ab]/.test(host) ||
+      (!host.includes('.') && !host.includes(':')) ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host.endsWith('.lan') ||
+      host.endsWith('.home') ||
+      host.endsWith('.corp')
     );
   } catch {
     return false;
@@ -231,10 +263,31 @@ function toolUrlReachable(tool: DevOpsTool) {
 }
 
 /** 🔴 失败态：原实现无 catch ⇒ hub 为 null，页面把「接口 403/网络故障」说成「Grafana 未启动」 */
-const loadFailed = ref(false);
+
+function onFrameLoad() {
+  if (frameTimer) clearTimeout(frameTimer);
+  // Grafana 应用异步挂载：load 后周期重探，blank/unknown 可能是慢加载，
+  // 只探一次会把误报空白钉死在页面上（看板随后正常也不恢复）。
+  let attempts = 0;
+  const probe = () => {
+    if (!grafanaFrame.value) return;
+    const state = probeGrafanaFrame(grafanaFrame.value);
+    frameState.value = state;
+    attempts += 1;
+    if ((state === 'blank' || state === 'unknown') && attempts < 6) {
+      frameTimer = setTimeout(probe, 2500);
+    }
+  };
+  frameTimer = setTimeout(probe, 2500);
+}
 
 async function load() {
   loading.value = true;
+  frameState.value = 'loading';
+  if (frameTimer) clearTimeout(frameTimer);
+  frameTimer = setTimeout(() => {
+    if (frameState.value === 'loading' && grafanaOnline.value) frameState.value = 'timeout';
+  }, 20000);
   try {
     hub.value = await api.request<DevOpsHub>(AdminEndpoints.devopsHub, 'GET');
     loadFailed.value = false;
@@ -259,10 +312,14 @@ async function triggerSonarScan() {
   sonarScanning.value = true;
   try {
     const result = await api.request<SonarScanResult>(AdminEndpoints.devopsSonarScan, 'POST');
+    if (!result.accepted) {
+      ElMessage.warning(result.message || '扫描未被接受，请稍后重试');
+      return;
+    }
     ElMessage.success(
       result.accepted
         ? '已提交代码质量扫描，完成后可在 SonarQube 查看'
-        : result.message || '已提交扫描任务'
+        : result.message || '扫描未被接受'
     );
     const actionsUrl = result.actionsUrl || result.queueUrl;
     if (actionsUrl) {
@@ -287,10 +344,11 @@ async function triggerSonarScan() {
 function openExternal(url: string) {
   let parsed: URL;
   try {
-    parsed = new URL(url);
+    parsed = new URL(url, window.location.origin);
   } catch {
     return;
   }
+  if (parsed.username || parsed.password) return;
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     // 非常规协议不弹窗不报错——正常使用不会走到这里，走到就是有人在喂非法串
     return;
@@ -313,6 +371,9 @@ function scrollToGrafana() {
 }
 
 onMounted(load);
+onBeforeUnmount(() => {
+  if (frameTimer) clearTimeout(frameTimer);
+});
 </script>
 
 <style scoped>

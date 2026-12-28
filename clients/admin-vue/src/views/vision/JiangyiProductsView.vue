@@ -52,6 +52,7 @@ const stateLoading = ref(false);
 const state = ref<ProductState | null>(null);
 /** state 对应的条码：改条码即清旧状态，防旧商品状态挂在新条码下。 */
 const stateBarCode = ref('');
+const stateQueried = ref(false);
 
 /**
  * 按商品名搜平台商品（2026-11-10 用户反馈：查审核状态必须记 69 码太反人类）。
@@ -144,7 +145,11 @@ function applyPrefillFromRoute() {
   if (category) createForm.category = category;
   const catId = Number(str(q.categoryId));
   if (Number.isFinite(catId) && catId > 0) createForm.categoryId = catId;
-  if (barCode) queryBarCode.value = barCode;
+  if (barCode) {
+    queryBarCode.value = barCode;
+    // 微任务延后：watch immediate 在 setup 中途触发，loadState 依赖的序号变量尚未初始化
+    if (canEdit.value) void Promise.resolve().then(() => loadState());
+  }
 }
 watch(() => route.query, applyPrefillFromRoute, { immediate: true });
 const createLoading = ref(false);
@@ -170,6 +175,11 @@ function showSuccessToast(message: string, ms = 4000) {
 }
 
 async function loadState() {
+  if (!canEdit.value) {
+    // §7.5 查询有厂商侧写副作用（首次查询建采集任务），后端已要求编辑权限
+    ElMessage.info('查状态会触发将邑侧建采集任务，需商品编辑权限');
+    return;
+  }
   const code = queryBarCode.value.trim();
   if (!code) {
     ElMessage.warning('请输入条码');
@@ -182,6 +192,7 @@ async function loadState() {
     if (seq !== stateSeq || code !== queryBarCode.value.trim()) return;
     state.value = data;
     stateBarCode.value = code;
+    stateQueried.value = true;
   } catch (e) {
     if (seq !== stateSeq || code !== queryBarCode.value.trim()) return;
     state.value = null;
@@ -232,6 +243,7 @@ async function onMainImageUpload(options: UploadRequestOptions) {
 }
 
 async function doCreate() {
+  if (createLoading.value) return;
   if (!createForm.barCode.trim() || !createForm.name.trim()) {
     ElMessage.warning('条码与名称必填');
     return;
@@ -416,14 +428,25 @@ onMounted(async () => {
             }}</el-descriptions-item>
             <el-descriptions-item label="驳回原因">
               <span :class="{ 'reject-cause': !!state.rejectCause }">{{
-                state.rejectCause || '无'
+                state.rejectCause ||
+                ((state.jiangyiState || state.state) === 'REJECTED'
+                  ? '厂商未返回驳回原因，请按拍摄提示重拍或联系将邑确认'
+                  : '无')
               }}</span>
             </el-descriptions-item>
           </el-descriptions>
-          <el-empty v-else description="搜商品名或输入 69 码后查询" :image-size="60" />
+          <el-empty
+            v-else
+            :description="
+              stateQueried
+                ? '未查到我方挂接快照：该条码可能尚未建档，或已建档但未挂接到平台商品（请先建档/挂接后再查）'
+                : '搜商品名或输入 69 码后查询'
+            "
+            :image-size="60"
+          />
         </el-card>
 
-        <el-card header="批量刷新状态（无副作用）" style="margin-top: var(--space-4)">
+        <el-card header="批量刷新状态（不触发厂商采集任务）" style="margin-top: var(--space-4)">
           <el-input
             v-model="refreshText"
             type="textarea"

@@ -203,8 +203,8 @@ export function useSessionPoll(options: SessionPollOptions) {
         pollLoopActive = true;
         const generation = ++pollGeneration;
         const outcome = await tickPoll();
-        if (outcome === 'ran' && pollLoopActive && generation === pollGeneration) {
-          if (!pollError.value) options.onRefreshOk?.();
+        if (outcome !== 'stopped' && pollLoopActive && generation === pollGeneration) {
+          if (outcome === 'ran' && !pollError.value) options.onRefreshOk?.();
           void scheduleLoop(generation);
         }
         return;

@@ -279,6 +279,30 @@ class MerchantSettlementBillAdjustmentServiceTest {
     }
 
     @Test
+    void create_overflowingAmounts_isBadRequestNot500() {
+        givenConfirmedBill();
+        when(adjustmentRepository.findByMerchantAndKey("M1", "key-overflow"))
+                .thenReturn(Optional.empty());
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.create(10L, new CreateRequest("SB202609-M1", "key-overflow", "MANUAL",
+                        "ticket-1", Long.MAX_VALUE, Long.MAX_VALUE, 1L, "溢出", null)));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(adjustmentRepository, never()).insert(any());
+    }
+
+    @Test
+    void create_merchantDeltaLongMin_isBadRequest() {
+        givenConfirmedBill();
+        when(adjustmentRepository.findByMerchantAndKey("M1", "key-min"))
+                .thenReturn(Optional.empty());
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.create(10L, new CreateRequest("SB202609-M1", "key-min", "MANUAL",
+                        "ticket-1", Long.MIN_VALUE, 0L, Long.MIN_VALUE, "极值", null)));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(adjustmentRepository, never()).insert(any());
+    }
+
+    @Test
     void create_unconfirmedBill_isRejected() {
         MerchantSettlementBill bill = confirmedBill();
         bill.setStatus("PENDING");

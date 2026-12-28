@@ -28,6 +28,59 @@
       </div>
     </template>
 
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="标题 / 内容 / 关联单号 / 商户编号"
+          @keyup.enter="search"
+          @clear="search"
+        />
+      </el-form-item>
+      <el-form-item label="受众">
+        <el-select
+          v-model="audienceFilter"
+          clearable
+          placeholder="全部"
+          style="width: 110px"
+          @change="search"
+        >
+          <el-option label="消费者" value="CONSUMER" />
+          <el-option label="商户" value="MERCHANT" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="渠道">
+        <el-select
+          v-model="channelFilter"
+          clearable
+          placeholder="全部"
+          style="width: 130px"
+          @change="search"
+        >
+          <el-option label="站内信" value="IN_APP" />
+          <el-option label="微信订阅" value="WECHAT_SUBSCRIBE" />
+          <el-option label="短信" value="SMS" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="状态">
+        <el-select
+          v-model="statusFilter"
+          clearable
+          placeholder="全部"
+          style="width: 110px"
+          @change="search"
+        >
+          <el-option label="已受理" value="SENT" />
+          <el-option label="失败" value="FAILED" />
+        </el-select>
+      </el-form-item>
+      <el-form-item class="filter-item-actions">
+        <el-button type="primary" @click="search">查询</el-button>
+        <el-button @click="reset">重置</el-button>
+      </el-form-item>
+    </el-form>
+
     <div class="table-scroll">
       <div class="table-scroll-inner">
         <CrudTable
@@ -65,6 +118,25 @@
               }}</el-tag>
             </template>
           </el-table-column>
+          <el-table-column label="收件人" width="140" class-name="col-text">
+            <template #default="{ row }">{{ recipientLabel(row) }}</template>
+          </el-table-column>
+          <el-table-column
+            label="渠道/状态"
+            width="120"
+            align="center"
+            class-name="col-status"
+            label-class-name="col-status"
+          >
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 'FAILED' ? 'danger' : 'success'">
+                {{ channelLabel(row.channel) }} · {{ statusLabel(row.status) }}
+              </el-tag>
+              <div v-if="row.channel === 'IN_APP'" class="muted">
+                {{ row.read ? '已读' : '未读' }}
+              </div>
+            </template>
+          </el-table-column>
           <el-table-column
             prop="title"
             label="标题"
@@ -76,9 +148,11 @@
           </el-table-column>
           <el-table-column label="内容" min-width="240" class-name="col-text">
             <template #default="{ row }">
-              <span class="cell-ellipsis" :title="rewriteBizNosInText(row.body) || ''">{{
-                rewriteBizNosInText(row.body)
-              }}</span>
+              <span
+                class="cell-ellipsis"
+                :title="maskPhones(rewriteBizNosInText(row.body)) || ''"
+                >{{ maskPhones(rewriteBizNosInText(row.body)) }}</span
+              >
             </template>
           </el-table-column>
           <el-table-column label="业务" width="100" class-name="col-text">
@@ -207,11 +281,65 @@ type NotificationRow = {
   id: number;
   title: string;
   body: string;
+  templateCode?: string;
+  channel?: string;
   audience?: string;
   bizType?: string;
   bizId?: string;
+  read?: boolean;
+  readAt?: string;
   createdAt: string;
+  recipientUserId?: number;
+  recipientMerchantId?: string;
+  recipientName?: string;
+  status?: string;
 };
+
+const keyword = ref('');
+const audienceFilter = ref('');
+const channelFilter = ref('');
+const statusFilter = ref('');
+
+function search() {
+  void crud.search();
+}
+function reset() {
+  keyword.value = '';
+  audienceFilter.value = '';
+  channelFilter.value = '';
+  statusFilter.value = '';
+  void crud.search();
+}
+/** 收件人脱敏：姓名留首尾、编号只露尾段，列表/导出同口径。 */
+function maskName(name?: string) {
+  const n = (name || '').trim();
+  if (!n) return '';
+  if (/^1\d{10}$/.test(n)) return maskPhones(n);
+  return n.length <= 2 ? `${n[0]}*` : `${n[0]}*${n[n.length - 1]}`;
+}
+function maskPhones(text?: string) {
+  return String(text || '').replace(/1[3-9]\d{9}/g, (m) => `${m.slice(0, 3)}****${m.slice(-4)}`);
+}
+function recipientLabel(row: NotificationRow) {
+  const name = maskName(row.recipientName);
+  if (row.audience === 'MERCHANT') {
+    const id = row.recipientMerchantId || '';
+    return name ? `${name}（…${id.slice(-4)}）` : id ? `商户 …${id.slice(-4)}` : '暂无';
+  }
+  return name || (row.recipientUserId ? `用户 …${String(row.recipientUserId).slice(-4)}` : '暂无');
+}
+function channelLabel(channel?: string) {
+  return (
+    ({ IN_APP: '站内信', WECHAT_SUBSCRIBE: '微信订阅', SMS: '短信' } as Record<string, string>)[
+      channel || ''
+    ] ||
+    channel ||
+    '未知渠道'
+  );
+}
+function statusLabel(status?: string) {
+  return status === 'SENT' ? '已受理' : status === 'FAILED' ? '失败' : status || '未知';
+}
 
 const sending = ref(false);
 const saving = ref(false);
@@ -223,6 +351,10 @@ const crud = useCrudTable<NotificationRow>({
   rowKey: (r) => r.id,
   fetchPage: (params) => {
     const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
+    if (keyword.value.trim()) q.set('q', keyword.value.trim());
+    if (audienceFilter.value) q.set('audience', audienceFilter.value);
+    if (channelFilter.value) q.set('channel', channelFilter.value);
+    if (statusFilter.value) q.set('status', statusFilter.value);
     return api.request<{ items: NotificationRow[]; total: number }>(
       AdminEndpoints.growthNotificationsList(q)
     );
@@ -233,20 +365,38 @@ const crud = useCrudTable<NotificationRow>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '消息记录',
   exportPerm: 'ops:notify:export',
-  headers: ['ID', '时间', '受众', '标题', '内容', '业务', '关联单号'],
+  headers: [
+    'ID',
+    '时间',
+    '受众',
+    '收件人',
+    '渠道',
+    '状态',
+    '已读',
+    '标题',
+    '内容',
+    '业务',
+    '关联单号'
+  ],
   toRows: (rows) =>
     rows.map((row) => [
       row.id,
       formatTime(row.createdAt),
       audienceLabel(row.audience),
-      row.title || '',
-      rewriteBizNosInText(row.body || ''),
+      recipientLabel(row),
+      channelLabel(row.channel),
+      statusLabel(row.status),
+      row.channel === 'IN_APP' ? (row.read ? '已读' : '未读') : '',
+      maskPhones(sanitizeNotifyTitle(row.title) || ''),
+      maskPhones(rewriteBizNosInText(row.body || '')),
       dictLabel('notification_biz_type', row.bizType),
       displayBizNo(row.bizId, '无')
     ])
 };
 
-function rowActions(_row: NotificationRow): CrudRowAction[] {
+function rowActions(row: NotificationRow): CrudRowAction[] {
+  // 仅未读手动站内信可改删（后端同闸）：系统/外部/已读消息不给死入口
+  if (row.templateCode !== 'OPS_MANUAL' || row.channel !== 'IN_APP' || row.read) return [];
   return [
     { key: 'edit', label: '编辑', icon: Edit, type: 'primary', perm: 'ops:notify:edit' },
     { key: 'delete', label: '删除', icon: Delete, type: 'danger', perm: 'ops:notify:delete' }
@@ -318,8 +468,8 @@ async function doSend() {
     ElMessage.warning('请填写标题与内容');
     return;
   }
-  if (sendForm.audience === 'CONSUMER' && !sendForm.userId.trim()) {
-    ElMessage.warning('请填写用户ID');
+  if (sendForm.audience === 'CONSUMER' && !/^\d+$/.test(sendForm.userId.trim())) {
+    ElMessage.warning('用户ID须为正整数');
     return;
   }
   if (sendForm.audience === 'MERCHANT' && !(sendForm.merchantId ?? '').trim()) {
@@ -401,7 +551,12 @@ async function batchRemove() {
       'POST',
       { ids }
     );
-    ElMessage.success(`已删除 ${res?.deleted ?? ids.length} 条`);
+    const deleted = Number(res?.deleted) || 0;
+    if (deleted < ids.length)
+      ElMessage.warning(
+        `已删除 ${deleted} 条，${ids.length - deleted} 条不可删（系统/已读消息）或已不存在`
+      );
+    else ElMessage.success(`已删除 ${deleted} 条`);
     await crud.load();
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '批量删除失败');
@@ -413,14 +568,16 @@ async function batchRemove() {
 function formatTime(t?: string) {
   if (!t) return '暂无';
   const d = new Date(t);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(
-    d.getMinutes()
-  )}`;
+  if (Number.isNaN(d.getTime())) return '暂无';
+  return d.toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' });
 }
 </script>
 
 <style scoped>
+.muted {
+  color: var(--el-text-color-secondary);
+  font-size: var(--admin-font-size-sm);
+}
 .form-group-title {
   margin: var(--space-1) 0 var(--space-3);
   font-weight: 600;

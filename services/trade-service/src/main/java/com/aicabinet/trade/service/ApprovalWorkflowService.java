@@ -428,7 +428,18 @@ public class ApprovalWorkflowService {
         if (bizType == null || bizType.isBlank() || bizId == null || bizId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "bizType 与 bizId 均必填");
         }
-        String type = bizType.trim();
+        // 与 startManual 同护栏：定义 bizType 建时已归一大写，入参同样归一，
+        // 否则小写类型查不到定义误报「定义不存在」；bizId/title 列宽先校验
+        // （biz_id VARCHAR(64)、title VARCHAR(160)），超长此前直达 DB 报错 500，
+        // 且会连带回滚调用方已落的业务单据。
+        String type = bizType.trim().toUpperCase(Locale.ROOT);
+        String id = bizId.trim();
+        if (id.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "业务单号上限 64 字");
+        }
+        if (title != null && title.trim().length() > 160) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批标题上限 160 字");
+        }
         ApprovalDefinition def = definitionRepository.findByBizType(type)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批定义不存在：" + type));
         if (Boolean.FALSE.equals(def.getEnabled())) {
@@ -437,7 +448,7 @@ public class ApprovalWorkflowService {
         if (nodeRepository.findByDefIdOrderBySeqAsc(def.getDefId()).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批定义未配置节点：" + type);
         }
-        start(type, bizId.trim(), submitterId, title, amountCents);
+        start(type, id, submitterId, title, amountCents);
     }
 
     /**
@@ -463,6 +474,13 @@ public class ApprovalWorkflowService {
         // 定义 bizType 建时已归一大写；手动入参同样归一，防小写资金类型绕过下行名单
         String type = bizType.trim().toUpperCase(Locale.ROOT);
         String id = bizId.trim();
+        // 列宽先校验（biz_id VARCHAR(64)、title VARCHAR(160)）：超长此前直达 DB 报错 500。
+        if (id.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "业务单号上限 64 字");
+        }
+        if (title != null && title.trim().length() > 160) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批标题上限 160 字");
+        }
         if (SYSTEM_BIZ_TYPES.contains(type)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "资金/系统业务审批不可手动发起，请从对应业务页面提交：" + type);
@@ -595,11 +613,16 @@ public class ApprovalWorkflowService {
             return;
         }
         List<ApprovalNode> nodes = nodeRepository.findByDefIdOrderBySeqAsc(instance.getDefId());
-        int currentSeq = instance.getCurrentNodeSeq();
+        Integer currentSeq = instance.getCurrentNodeSeq();
+        // 定义在途被改（节点删除/重排）后当前序号可能无对应节点：此前 orElse(末节点)
+        // 会按错误节点的 passRule 推进、节点全删时更直接越界 500。fail-loud 409，
+        // 由管理员恢复节点配置或转派后重试，绝不按错节点放行资金单。
         ApprovalNode current = nodes.stream()
-                .filter(n -> n.getSeq().equals(currentSeq))
+                .filter(n -> currentSeq != null && currentSeq.equals(n.getSeq()))
                 .findFirst()
-                .orElse(nodes.get(nodes.size() - 1));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                        "审批流配置已变更，当前节点（序号 " + currentSeq
+                                + "）不存在，请联系管理员恢复节点配置后重试"));
 
         List<ApprovalTask> currentTasks = taskRepository.findByInstanceIdAndNodeSeq(
                 instance.getInstanceId(), current.getSeq());
@@ -825,15 +848,16 @@ public class ApprovalWorkflowService {
     @Transactional
     public void completeRejected(Long actorUserId, String bizType, String bizId, String remark,
                                  boolean selfReviewConfirmed, String selfReviewReason) {
+        // 批次2：审批人驳回必须填原因——提交人要能看到为什么被驳回并改单重提；
+        // 空原因驳回此前落库 remark=null，单据只剩 REJECTED 状态无从追溯。
+        // 先校验原因再查实例：实例已办结时空原因驳回也不能静默返回成功误导调用方。
+        if (trim(remark) == null && trim(selfReviewReason) == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "驳回原因不能为空");
+        }
         ApprovalInstance pending = instanceRepository.findPendingByBizTypeAndBizId(bizType, bizId)
                 .orElse(null);
         if (pending == null) {
             return;
-        }
-        // 批次2：审批人驳回必须填原因——提交人要能看到为什么被驳回并改单重提；
-        // 空原因驳回此前落库 remark=null，单据只剩 REJECTED 状态无从追溯。
-        if (trim(remark) == null && trim(selfReviewReason) == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "驳回原因不能为空");
         }
         ApprovalInstance instance = instanceRepository.findByIdForUpdate(pending.getInstanceId()).orElseThrow();
         if (!STATUS_PENDING.equals(instance.getStatus())) {
@@ -1187,6 +1211,9 @@ public class ApprovalWorkflowService {
 
     @Transactional
     public void markTaskRead(Long userId, Long taskId) {
+        if (userId == null || taskId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "userId 与 taskId 均必填");
+        }
         ApprovalTask task = taskRepository.findByIdForUpdate(taskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "待办不存在"));
         if (!userId.equals(task.getAssigneeUserId())) {
@@ -1207,6 +1234,14 @@ public class ApprovalWorkflowService {
     public int markTasksRead(Long userId, List<Long> taskIds) {
         if (taskIds == null || taskIds.isEmpty()) {
             return 0;
+        }
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "userId 必填");
+        }
+        // 逐条 FOR UPDATE：无上限入参可把单事务拖成千行锁等待，面板场景 15 条足够。
+        if (taskIds.size() > 200) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "单次批量标已读上限 200 条");
         }
         int marked = 0;
         Instant now = Instant.now();
@@ -1545,6 +1580,10 @@ public class ApprovalWorkflowService {
         if (!ASSIGNEE_TYPES.contains(type)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "assigneeType 仅支持 PERM/ROLE/DEPT/USER");
+        }
+        // 与保存校验同口径：超长取值保存必被拒，预览不得只报「命中 0 人」误导排查方向。
+        if (assigneeValue != null && assigneeValue.trim().length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批人取值须为 1-64 字");
         }
         ApprovalNode probe = new ApprovalNode();
         probe.setAssigneeType(type);
@@ -2239,30 +2278,45 @@ public class ApprovalWorkflowService {
     }
 
     static String actionPath(String bizType, String bizId) {
-        if (bizType == null) {
-            return "/approvals";
-        }
+        String type = bizType == null ? "" : bizType.trim();
         String id = bizId == null ? "" : bizId.trim();
-        return switch (bizType) {
-            // 2026-10-13 要货下线：MERCHANT_REPLEN_REQUEST 审批不再产生；存量实例跳转落 default /approvals
-            // 🔴 采购单必须给拆分后的子页 `/warehouse/procurement`：前端 canAccessPath() 会砍掉 query
-            //   再按 config/menu.ts 精确匹配，旧入口 `/warehouse` 没有菜单登记项 ⇒ 待办点击被判「无权限」。
+        String encodedId = java.net.URLEncoder.encode(id, java.nio.charset.StandardCharsets.UTF_8)
+                .replace("+", "%20");
+        // 无独立业务页的类型落审批待办页并带 bizType/bizId 定位；注意 /approvals 是
+        // 审批流配置页（ops:approval:config），待办页是 /approval-inbox（ops:approval:list），
+        // 此前落 /approvals 会把审批人送到配置页或判无权限。
+        String inboxPath = id.isEmpty() || type.isEmpty()
+                ? "/approval-inbox"
+                : "/approval-inbox?bizType="
+                        + java.net.URLEncoder.encode(type, java.nio.charset.StandardCharsets.UTF_8)
+                        + "&bizId=" + encodedId;
+        return switch (type) {
+            // 🔴 采购单必须给拆分后的子页 `/warehouse/procurement`（menu.ts 精确匹配）；
+            //   定位参数与前端 OpsApprovalInbox 回退口径一致用 keyword（后端 q 纯数字精确匹配单号）。
             case "PURCHASE_ORDER" -> id.isEmpty()
                     ? "/warehouse/procurement?tab=purchase"
-                    : "/warehouse/procurement?tab=purchase&orderId=" + id;
-            case "MERCHANT_WITHDRAW" -> "/merchant-withdraw";
-            case "LINE_WITHDRAW" -> "/line-managers?tab=withdraws";
-            case "BALANCE_REFUND" -> "/balance-refunds";
-            case "MERCHANT_WALLET_ADJUST" -> "/merchant-withdraw";
+                    : "/warehouse/procurement?tab=purchase&keyword=" + encodedId;
+            case "MERCHANT_WITHDRAW" -> id.isEmpty()
+                    ? "/merchant-withdraw?tab=withdraws"
+                    : "/merchant-withdraw?tab=withdraws&requestId=" + encodedId;
+            case "LINE_WITHDRAW" -> id.isEmpty()
+                    ? "/line-managers?tab=withdraws"
+                    : "/line-managers?tab=withdraws&requestId=" + encodedId;
+            case "BALANCE_REFUND" -> id.isEmpty()
+                    ? "/balance-refunds"
+                    : "/balance-refunds?status=ALL&keyword=" + encodedId;
+            case "MERCHANT_WALLET_ADJUST" -> id.isEmpty()
+                    ? "/merchant-withdraw?tab=adjust"
+                    : "/merchant-withdraw?tab=adjust&bizId=" + encodedId;
             case "MERCHANT_ONBOARD" -> id.isEmpty()
                     ? "/merchant-onboarding"
-                    : "/merchant-onboarding?onboardingId=" + id;
-            // 2026-12-23：仓库手工入库审批（其他入库/入库到货位）待办跳「库存与盘点」子页
-            case "WAREHOUSE_INBOUND" -> "/warehouse/stock";
-            // 盘盈调整单暂无独立前端页，跳审批中心；明细在待办内联确认中展示
-            case "INVENTORY_ADJUSTMENT", "INVENTORY_LOSS_ADJUSTMENT",
-                    "WAREHOUSE_STOCKTAKE_DIFF" -> "/approvals";
-            default -> "/approvals";
+                    : "/merchant-onboarding?onboardingId=" + encodedId;
+            // 仓库手工入库审批跳「库存与盘点」子页并带单号（页面未消费时至少不丢定位信息）
+            case "WAREHOUSE_INBOUND" -> id.isEmpty()
+                    ? "/warehouse/stock"
+                    : "/warehouse/stock?bizId=" + encodedId;
+            // 盘盈/盘亏/盘点差异及自定义类型无独立业务页：回待办页按 bizId 定位打开详情
+            default -> inboxPath;
         };
     }
 

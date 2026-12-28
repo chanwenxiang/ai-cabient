@@ -19,10 +19,12 @@
         :pending-payment="pendingPaymentBlock"
         :paying-pending="payingPendingDebt"
         :recharge-unavailable="rechargeUnavailable"
+        :pay-score-slogan-visible="payScoreSloganVisible"
         @scan="onScan"
         @retry="retryLastOpen"
         @recharge="goRechargeFromError"
         @pay-pending="payPendingAndReopen"
+        @orders="goOrders"
         @coupons="goCoupons"
         @mine="goMine"
         @login="goLoginFromScan"
@@ -131,7 +133,19 @@
           ><text class="meta">{{ loadingLabel('商品') }}</text></view
         >
         <view v-else-if="!products.length" class="card loading-card catalog-empty">
+          <!-- 加载失败 ≠ 售空：失败时不得宣称补货中，给重试入口 -->
           <empty-state
+            v-if="catalogLoadFailed"
+            compact
+            title="商品加载失败"
+            hint="网络或服务异常，暂未获取本柜商品，请重试"
+          >
+            <view class="catalog-empty-actions">
+              <text role="button" class="empty-link" @click="retryCatalogLoad">重新加载</text>
+            </view>
+          </empty-state>
+          <empty-state
+            v-else
             compact
             title="本柜商品已售空"
             hint="正在补货中，暂不可开门；请稍后再试或换一台柜机"
@@ -455,6 +469,8 @@
           mode="widthFix"
           role="button"
           aria-label="查看活动详情"
+          @load="popupImageLoaded = true"
+          @error="onBeforeOpenPopupImageError"
           @click="onBeforeOpenPopupTap"
         />
         <text
@@ -623,6 +639,7 @@ let videoConsentVersion = '';
 let videoConsentResolve: ((ok: boolean) => void) | null = null;
 
 let videoConsentRetryUsed = false;
+let videoConsentPromise: Promise<boolean> | null = null;
 
 async function ensureVideoRecordingConsent(
   prefetched?: PromiseSettledResult<{ consented: boolean; version: string }>,
@@ -639,11 +656,16 @@ async function ensureVideoRecordingConsent(
     return false;
   }
   if (status.consented && !force) return true;
+  if (videoConsentPromise) return videoConsentPromise;
   videoConsentVersion = status.version;
   showVideoConsent.value = true;
-  return new Promise<boolean>((resolve) => {
-    videoConsentResolve = resolve;
+  videoConsentPromise = new Promise<boolean>((resolve) => {
+    videoConsentResolve = (ok: boolean) => {
+      videoConsentPromise = null;
+      resolve(ok);
+    };
   });
+  return videoConsentPromise;
 }
 
 async function onVideoConsentAccepted() {
@@ -770,6 +792,9 @@ const {
   onCategoryChipTap
 } = useHomeCatalog(products);
 const productsLoading = ref(false);
+/** 商品目录加载失败（与售空严格区分，失败不得渲染「已售空/补货中」） */
+const catalogLoadFailed = ref(false);
+let catalogLoadSeq = 0;
 const deviceStatusText = ref('');
 const deviceOffline = ref(false);
 /** 本柜开门预授权门槛（分），来自 DeviceStatus.preauthCents */
@@ -849,6 +874,8 @@ const subscribeTmplId = ref('');
  * fail-closed：默认 false ⇒ 首页不渲染入口，与接入前完全一致。
  */
 const couponEntryVisible = ref(false);
+/** 支付分标语仅在签约渠道已启用时展示，未接通不承诺权益 */
+const payScoreSloganVisible = ref(false);
 /** 扩展功能：商品详情入口/弹层（`consumer.product_detail.enabled`，默认关 ⇒ 入口不渲染）。 */
 const detailVisible = ref(false);
 /**
@@ -878,18 +905,20 @@ let popupChecked = false;
 
 // MA-579：日期键统一由 utils/popup-seen 的 todayKey 提供（东八区，且与写入侧同一份实现）
 
+const popupImageLoaded = ref(false);
 async function maybeShowBeforeOpenPopup() {
   if (popupChecked || !showLanding.value || showPrivacy.value) return;
-  popupChecked = true;
   try {
     const list = await consumerApi.marketingPopups(
       'POPUP_BEFORE_OPEN',
       deviceId.value || undefined
     );
+    popupChecked = true;
     const popup = (list || [])[0];
     if (!popup?.imageUrl) return;
     if (popupSeen.seenDay(popup.activityId) === todayKey()) return;
     beforeOpenPopup.value = popup;
+    popupImageLoaded.value = false;
     popupVisible.value = true;
     reportPopup('POPUP_BEFORE_OPEN', popup.activityId, 'IMPRESSION');
   } catch {
@@ -908,19 +937,25 @@ function reportPopup(
 }
 
 function closeBeforeOpenPopup() {
-  if (beforeOpenPopup.value) {
+  // 图片没加载出来就关掉 ≠ 已看过，不落「今日已看」标记
+  if (beforeOpenPopup.value && popupImageLoaded.value) {
     popupSeen.markSeen(beforeOpenPopup.value.activityId);
   }
   popupVisible.value = false;
 }
 
+function onBeforeOpenPopupImageError() {
+  popupVisible.value = false;
+}
+
 function onBeforeOpenPopupTap() {
   const target = beforeOpenPopup.value?.ctaPath;
-  reportPopup('POPUP_BEFORE_OPEN', beforeOpenPopup.value?.activityId as number, 'CLICK');
-  closeBeforeOpenPopup();
-  if (target && isSafeCampaignPath(target)) {
-    openCampaignPath(target);
+  const navigable = !!target && isSafeCampaignPath(target);
+  if (navigable && beforeOpenPopup.value) {
+    reportPopup('POPUP_BEFORE_OPEN', beforeOpenPopup.value.activityId, 'CLICK');
   }
+  closeBeforeOpenPopup();
+  if (navigable && target) openCampaignPath(target);
 }
 
 /** 当前打开详情的商品（null = 弹层关闭）。 */
@@ -1518,7 +1553,7 @@ function productPriceLabel(p: DeviceProduct) {
 /** CB-082：活动价（分）；无活动或活动价不低于原价时按原价。 */
 function effectivePriceCents(p: DeviceProduct) {
   const activity = Number(p.activityPriceCents);
-  if (Number.isFinite(activity) && activity > 0 && activity < p.priceCents) {
+  if (Number.isSafeInteger(activity) && activity > 0 && activity < p.priceCents) {
     return activity;
   }
   return p.priceCents;
@@ -1526,7 +1561,7 @@ function effectivePriceCents(p: DeviceProduct) {
 
 function activityPriceOf(p: DeviceProduct) {
   const activity = Number(p.activityPriceCents);
-  return Number.isFinite(activity) && activity > 0 && activity < p.priceCents ? activity : 0;
+  return Number.isSafeInteger(activity) && activity > 0 && activity < p.priceCents ? activity : 0;
 }
 
 async function resetDevice() {
@@ -1540,6 +1575,8 @@ async function resetDevice() {
     return;
   }
   stopPoll();
+  catalogLoadSeq += 1;
+  catalogLoadFailed.value = false;
   clearSessionUi();
   scanned.value = false;
   enteringFlow.value = false;
@@ -1569,6 +1606,8 @@ function applyDeviceAvailability(
 }
 
 function markOpenFailed(cabinetId: string) {
+  catalogLoadSeq += 1;
+  catalogLoadFailed.value = false;
   scanned.value = false;
   deviceId.value = '';
   // 🔴 2026-12-10 P3：回到落地页时把上一台柜机的目录清掉——否则下一次开门若商品接口失败，
@@ -1595,10 +1634,12 @@ function rejectBlockedDevice(cabinetId: string, avail: DeviceAvailability): bool
 
 function applyProductsResult(result: PromiseSettledResult<DeviceProduct[]>) {
   if (result.status === 'fulfilled') {
+    catalogLoadFailed.value = false;
     products.value = normalizeProducts(result.value);
     clampSelectionToStock();
     return;
   }
+  catalogLoadFailed.value = true;
   products.value = [];
   resetCatalogFilter();
   // C-11：商品加载失败必须同步清掉已选数量，否则购物车件数与金额脱节（演示态会提交空车）。
@@ -2012,18 +2053,27 @@ async function payPendingAndReopen() {
 }
 
 async function payPendingAndReopenInner(cabinetId: string) {
-  const payable: Array<{ orderId: string; totalAmountCents: number }> = [];
+  const payable: Array<{ orderId: string; totalAmountCents: number | null }> = [];
+  const seenOrderIds = new Set<string>();
   try {
     for (let page = 0; page < 10; page++) {
       const data = await consumerApi.listOrders(page, 20);
       const items = data?.items ?? [];
       const ids = new Set(payableOrderIds(items));
-      payable.push(
-        ...items
-          .filter((o) => ids.has(o.orderId))
-          .map((o) => ({ orderId: o.orderId, totalAmountCents: Number(o.totalAmountCents ?? 0) }))
-      );
-      if (items.length < 20 || (page + 1) * 20 >= Number(data?.total ?? 0)) break;
+      for (const o of items) {
+        // 分页期间列表漂移会重复同一单，去重防付清后对已支付单再补缴
+        if (!ids.has(o.orderId) || seenOrderIds.has(o.orderId)) continue;
+        seenOrderIds.add(o.orderId);
+        const cents = Number(o.totalAmountCents);
+        payable.push({
+          orderId: o.orderId,
+          totalAmountCents: Number.isSafeInteger(cents) && cents >= 0 ? cents : null
+        });
+      }
+      // total 缺失/非法时不得当 0 提前停扫（会漏掉后面的待支付单）
+      const total = Number(data?.total);
+      if (items.length < 20) break;
+      if (Number.isSafeInteger(total) && total >= 0 && (page + 1) * 20 >= total) break;
     }
   } catch (e) {
     showError(formatError(e) || '待支付账单加载失败，请重试');
@@ -2037,10 +2087,13 @@ async function payPendingAndReopenInner(cabinetId: string) {
     return;
   }
   if (payable.length > 1) {
-    const totalCents = payable.reduce((sum, o) => sum + Math.max(0, o.totalAmountCents), 0);
+    const amountsKnown = payable.every((o) => o.totalAmountCents != null);
+    const totalCents = payable.reduce((sum, o) => sum + (o.totalAmountCents ?? 0), 0);
     const confirmed = await showConfirm({
       title: '支付待支付账单',
-      content: `共有 ${payable.length} 笔待支付账单，合计 ${fmtMoney(totalCents)}，支付后将自动继续开门。`,
+      content: amountsKnown
+        ? `共有 ${payable.length} 笔待支付账单，合计 ${fmtMoney(totalCents)}，支付后将自动继续开门。`
+        : `共有 ${payable.length} 笔待支付账单，支付后将自动继续开门。`,
       confirmText: '去支付'
     });
     if (!confirmed) return;
@@ -2103,6 +2156,7 @@ async function loadConsumerConfig() {
   subscribeTmplId.value = String(cfg?.wechatSubscribeTemplateId || '').trim();
   mockEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
   alipayPayLive.value = cfg?.alipayPayLive === 'true';
+  payScoreSloganVisible.value = cfg?.payScoreSignEnabled === 'true';
   configLoaded.value = true;
   couponEntryVisible.value = couponEntryEnabled();
   detailVisible.value = productDetailEnabled();
@@ -2266,7 +2320,18 @@ async function guideCameraPermission() {
   }
 }
 
+let scanInFlight = false;
 async function onScan() {
+  if (scanInFlight || opening.value || enteringFlow.value) return;
+  scanInFlight = true;
+  try {
+    await onScanInner();
+  } finally {
+    scanInFlight = false;
+  }
+}
+
+async function onScanInner() {
   requestOpenSubscribe();
   // C9：H5 无扫码实现，降级手动输入；其余平台必须保留失败原因（取消 / 拒权 / 失败 / 不支持）
   const outcome = await safeScanCodeWithReason();
@@ -2289,7 +2354,8 @@ async function onScan() {
   }
   const parsed = parseCabinetScan(raw);
   if (parsed.alipayOnly) {
-    showError('请使用支付宝扫码');
+    // alipays:// 柜门码无柜号、须由支付宝扫一扫拉起；已在支付宝小程序内时不得再说「请使用支付宝扫码」。
+    showError(isMpAlipay ? '请退出小程序，用支付宝扫一扫扫描柜门码' : '请使用支付宝扫码');
     return;
   }
   if (!parsed.deviceId) {
@@ -2324,8 +2390,13 @@ function confirmDevice() {
     showError('请输入柜机编号');
     return;
   }
-  uni.setStorageSync('last_device_id', id);
+  // 无效编号不落 last_device_id，避免下次手输预填一个必然被拒的号
+  if (/^(?:EG[0-9]{12}|[0-9]{6,12})$/.test(id)) uni.setStorageSync('last_device_id', id);
   startShoppingFlow(id, parsed.channel);
+}
+
+function retryCatalogLoad() {
+  void loadDeviceAndProducts();
 }
 
 async function loadDeviceAndProducts(opts?: { silent?: boolean }) {
@@ -2333,20 +2404,28 @@ async function loadDeviceAndProducts(opts?: { silent?: boolean }) {
   // 与 feedback.vue 修后形态一致——先置位，鉴权失败走 finally 复位。
   // silent（onShow 回访重载）：已有目录时不闪 loading、失败不弹 toast，保留旧目录。
   const silent = opts?.silent === true && products.value.length > 0;
+  const targetDeviceId = deviceId.value;
+  const seq = ++catalogLoadSeq;
   if (!silent) productsLoading.value = true;
   try {
     if (!(await ensureConsumerAuth())) return;
     // A13：柜状态与商品并行（状态只查一次，refreshDeviceStatus 内部即 deviceStatus）
     const [, list] = await Promise.all([
       refreshDeviceStatus(),
-      consumerApi.deviceProducts(deviceId.value)
+      consumerApi.deviceProducts(targetDeviceId)
     ]);
+    if (seq !== catalogLoadSeq || targetDeviceId !== deviceId.value) return;
+    catalogLoadFailed.value = false;
     products.value = normalizeProducts(list);
     clampSelectionToStock();
   } catch (e) {
-    if (!silent) showError(formatError(e));
+    if (seq !== catalogLoadSeq || targetDeviceId !== deviceId.value) return;
+    if (!silent) {
+      catalogLoadFailed.value = products.value.length === 0;
+      showError(formatError(e));
+    }
   } finally {
-    productsLoading.value = false;
+    if (seq === catalogLoadSeq) productsLoading.value = false;
   }
 }
 
@@ -2355,10 +2434,12 @@ function normalizeProducts(list: DeviceProduct[] | null | undefined): DeviceProd
   // `DeviceProduct.quantity` 可选而报 TS2677（谓词类型必须是入参类型的子类型）。
   const normalized: DeviceProduct[] = [];
   for (const p of list || []) {
+    // quantity/priceCents 缺失时 Number(null)=0 会造假售空/假 ¥0.00，整行丢弃
+    if (p.quantity == null || p.priceCents == null) continue;
     const n = Number(p.quantity);
-    // C-22：非法库存不静默归 0，直接丢弃该行避免假库存
-    if (!Number.isFinite(n)) continue;
-    normalized.push({ ...p, quantity: Math.max(0, Math.floor(n)) });
+    const price = Number(p.priceCents);
+    if (!Number.isFinite(n) || !Number.isSafeInteger(price) || price < 0) continue;
+    normalized.push({ ...p, priceCents: price, quantity: Math.max(0, Math.floor(n)) });
   }
   return normalized;
 }
@@ -2388,11 +2469,13 @@ async function refreshDeviceStatus() {
     stopDevicePoll();
     return;
   }
+  const targetDeviceId = deviceId.value;
   try {
-    const s = await consumerApi.deviceStatus(deviceId.value);
-    deviceName.value = s.deviceName || deviceId.value;
-    const pre = Number(s.preauthCents);
-    devicePreauthCents.value = Number.isFinite(pre) && pre > 0 ? pre : null;
+    const s = await consumerApi.deviceStatus(targetDeviceId);
+    if (targetDeviceId !== deviceId.value) return;
+    deviceName.value = s.deviceName || targetDeviceId;
+    // 门槛 0 = 预授权关闭，必须原样保留（>0 判据会把 0 吞成默认门槛误拦）
+    devicePreauthCents.value = parsePreauthCents(s.preauthCents);
     const online = s.online === true || (s.onlineStatus || '').toUpperCase() === 'ONLINE';
     const reason = String(s.busyReason || '').toUpperCase();
     const unavailable = s.available === false;
@@ -2426,6 +2509,7 @@ async function refreshDeviceStatus() {
       deviceStatusText.value = UI_COPY.onlineReady;
     }
   } catch (e) {
+    if (targetDeviceId !== deviceId.value) return;
     const kind = classifyOpenError(e);
     // 401：handleUnauthorized 已清会话（getConsumerToken 到期同样清会话），
     // 此时继续 30s 轮询 = 控制台无限刷 401、首页状态被钉成登录错误。停止轮询，
@@ -2435,9 +2519,17 @@ async function refreshDeviceStatus() {
       return;
     }
     // 采集上新 ≠ 柜机离线：与停业/忙碌一样按「在线但暂不可开」展示
-    deviceOffline.value =
-      kind !== 'device_paused' && kind !== 'device_gathering' && kind !== 'device_busy';
-    deviceStatusText.value = formatError(e);
+    if (kind === 'device_paused' || kind === 'device_gathering' || kind === 'device_busy') {
+      deviceOffline.value = false;
+      deviceStatusText.value = formatError(e);
+    } else if (state.value === 'SHOPPING') {
+      // 购物中状态查询弱网失败：保留「门已开」已知事实，不把柜机误报离线/错误
+      deviceStatusText.value = UI_COPY.doorOpenShopping;
+      deviceOffline.value = false;
+    } else if (!deviceStatusText.value) {
+      deviceStatusText.value = formatError(e);
+    }
+    // 其余瞬时失败保留上次已知状态文案，不造假离线
   }
 }
 
@@ -2454,6 +2546,7 @@ function refreshDeviceStatusThrottled(device: string) {
 
 async function reopenShop() {
   if (!deviceId.value) return;
+  requestOpenSubscribe();
   await startShoppingFlow(deviceId.value);
 }
 
@@ -2464,10 +2557,12 @@ async function showDeviceCatalog(id: string) {
   // F3 门禁：目录加载门闩必须在静默建档（ensureConsumerAuth）await 之前置位。
   // 门闩晚于鉴权 await 会让握手窗口内按钮不置灰、可二次点开；置位后由 try 的失败分支复位。
   productsLoading.value = true;
+  const seq = ++catalogLoadSeq;
   try {
     // 设备目录接口（status + products）在网关侧要求登录：先做一次静默建档，
     // 失败则不置 scanned/deviceId，避免首页后续轮询继续打 401。
     if (!(await ensureConsumerAuth())) return;
+    if (seq !== catalogLoadSeq) return;
     deviceId.value = cabinetId;
     scanned.value = true;
     // A13：柜状态与商品并行，且柜状态只查一次（旧实现 deviceStatus 后又 refreshDeviceStatus 重查）
@@ -2475,6 +2570,8 @@ async function showDeviceCatalog(id: string) {
       consumerApi.deviceStatus(cabinetId),
       consumerApi.deviceProducts(cabinetId)
     ]);
+    if (seq !== catalogLoadSeq || deviceId.value !== cabinetId) return;
+    catalogLoadFailed.value = false;
     deviceName.value = status.deviceName || cabinetId;
     devicePreauthCents.value = parsePreauthCents(status.preauthCents);
     applyDeviceAvailability(status);
@@ -2483,6 +2580,7 @@ async function showDeviceCatalog(id: string) {
     uni.setStorageSync('last_device_id', cabinetId);
     uni.setStorageSync('last_device_name', deviceName.value);
   } catch (e) {
+    if (seq !== catalogLoadSeq) return;
     // 🔴 2026-12-10 P3：失败必须**回退落地页**。原实现只 toast 报错，
     // 但此时 scanned/deviceId 已置位 ⇒ 页面停在购物页空态，且 30s 设备轮询继续打这台柜机。
     // 会话进行中不回退（那属于另一条链路，由轮询 / 错误卡收口）。
@@ -2497,7 +2595,7 @@ async function showDeviceCatalog(id: string) {
     }
     showError(formatError(e));
   } finally {
-    productsLoading.value = false;
+    if (seq === catalogLoadSeq) productsLoading.value = false;
   }
 }
 
@@ -2510,10 +2608,16 @@ async function cancelOpening() {
   // 尚无 session：仅取消本地开门等待
   if (!sessionId.value) {
     openFlowGeneration += 1;
+    catalogLoadSeq += 1;
     opening.value = false;
     enteringFlow.value = false;
     scanned.value = false;
     deviceId.value = '';
+    deviceName.value = '';
+    deviceStatusText.value = '';
+    devicePreauthCents.value = null;
+    catalogLoadFailed.value = false;
+    selected.value = {};
     products.value = [];
     resetCatalogFilter();
     showSuccess('已取消开门');
@@ -2526,6 +2630,11 @@ async function cancelOpening() {
     cancelText: '继续等待'
   });
   if (!confirmed) return;
+  // 确认期间柜门可能已开（SHOPPING）：不得再对购物中会话发取消
+  if (state.value !== 'CREATED' && state.value !== 'OPENING') {
+    showError('柜门已开，请取货后关门结算', 2400);
+    return;
+  }
   cancelling.value = true;
   try {
     const s = await consumerApi.cancelSession(sessionId.value);
@@ -2535,6 +2644,13 @@ async function cancelOpening() {
     clearOpenAttempt();
     clearSessionUi();
     scanned.value = false;
+    deviceId.value = '';
+    deviceName.value = '';
+    deviceStatusText.value = '';
+    devicePreauthCents.value = null;
+    catalogLoadFailed.value = false;
+    products.value = [];
+    resetCatalogFilter();
     showSuccess('已取消本次开门');
   } catch (e) {
     showError(formatError(e));
@@ -2729,25 +2845,36 @@ async function refreshLiveCart(expectedSessionId?: string) {
   try {
     const cart = await consumerApi.getLiveCart(sid);
     // C-01 同族：迟到响应不得写进新会话的购物车视图
-    if (sid !== sessionId.value) return;
-    liveCartQty.value = Number(cart?.totalQty ?? 0);
-    liveCartAmountCents.value = Number(cart?.totalAmountCents ?? 0);
-    liveCartItems.value = (cart?.items || [])
-      .filter((it) => Number(it.quantity) > 0)
-      .map((it) => {
-        const skuId = String(it.skuId);
-        const p = products.value.find((row) => row.skuId === skuId);
-        return {
-          skuId,
-          skuName: it.skuName,
-          quantity: Number(it.quantity ?? 0),
-          unit: p ? productUnit(p) : '件',
-          unitPriceCents: Number(it.unitPriceCents ?? 0),
-          lineAmountCents: Number(it.lineAmountCents ?? 0),
-          imageUrl: p ? productThumb(p) : '',
-          glyph: p ? productGlyph(p) : String(it.skuName || '品').slice(0, 1)
-        };
+    if (sid !== sessionId.value || state.value !== 'SHOPPING') return;
+    const totalQty = Number(cart?.totalQty);
+    const totalAmount = Number(cart?.totalAmountCents);
+    // 总量/金额缺失或非法 = 未知，保留上次已知值，不得假 0
+    if (!Number.isSafeInteger(totalQty) || totalQty < 0) return;
+    if (!Number.isSafeInteger(totalAmount) || totalAmount < 0) return;
+    const lines: LiveCartSheetLine[] = [];
+    for (const it of cart?.items || []) {
+      const qty = Number(it.quantity);
+      const unitPrice = Number(it.unitPriceCents);
+      const lineAmount = Number(it.lineAmountCents);
+      if (!Number.isSafeInteger(qty) || qty <= 0) continue;
+      if (!Number.isSafeInteger(unitPrice) || unitPrice < 0) continue;
+      if (!Number.isSafeInteger(lineAmount) || lineAmount < 0) continue;
+      const skuId = String(it.skuId);
+      const p = products.value.find((row) => row.skuId === skuId);
+      lines.push({
+        skuId,
+        skuName: it.skuName,
+        quantity: qty,
+        unit: p ? productUnit(p) : '件',
+        unitPriceCents: unitPrice,
+        lineAmountCents: lineAmount,
+        imageUrl: p ? productThumb(p) : '',
+        glyph: p ? productGlyph(p) : String(it.skuName || '品').slice(0, 1)
       });
+    }
+    liveCartQty.value = totalQty;
+    liveCartAmountCents.value = totalAmount;
+    liveCartItems.value = lines;
   } catch {
     // 识别推送未就绪时忽略
   }
@@ -2874,7 +3001,15 @@ async function finishSession(sessionState: string, sid: string) {
       const pages = getCurrentPages();
       const cur = pages[pages.length - 1] as { route?: string } | undefined;
       if (cur?.route && !cur.route.includes('pages/index/index')) return;
-      uni.redirectTo({ url: `/pages/result/result?sessionId=${encodeURIComponent(sid)}` });
+      const resultUrl = `/pages/result/result?sessionId=${encodeURIComponent(sid)}`;
+      uni.redirectTo({
+        url: resultUrl,
+        fail: () =>
+          uni.navigateTo({
+            url: resultUrl,
+            fail: () => showError('账单已生成，请在「订单」查看', 2800)
+          })
+      });
       return;
     }
     clearSessionUi();

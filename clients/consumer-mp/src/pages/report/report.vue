@@ -178,7 +178,12 @@ function onSubmit() {
       if (!ok) {
         submitting.value = false;
         uni.navigateTo({
-          url: '/pages/login/login?redirect=' + encodeURIComponent('/pages/report/report')
+          url:
+            '/pages/login/login?redirect=' +
+            encodeURIComponent(
+              '/pages/report/report' +
+                (deviceId.value ? `?deviceId=${encodeURIComponent(deviceId.value)}` : '')
+            )
         });
         return;
       }
@@ -190,7 +195,14 @@ function onSubmit() {
         });
         submitted.value = true;
         showSuccess(res.message || '已提交');
-        setTimeout(() => uni.navigateBack(), 800);
+        // 深链直达时页面栈可能只有本页，navigateBack 会失败且 submitted 已锁死，须回首页兜底。
+        setTimeout(
+          () =>
+            uni.navigateBack({
+              fail: () => uni.switchTab({ url: '/pages/index/index' })
+            }),
+          800
+        );
       } catch (e) {
         err.value = e instanceof Error ? e.message : '提交失败';
       } finally {

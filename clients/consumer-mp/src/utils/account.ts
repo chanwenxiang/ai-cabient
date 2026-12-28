@@ -78,7 +78,10 @@ export function hasKnownAccountBalance(
   acc?: Pick<AccountDto, 'availableCents' | 'balanceCents' | 'frozenCents'> | null
 ): boolean {
   if (!acc) return false;
-  return acc.availableCents != null || acc.balanceCents != null;
+  return (
+    (acc.availableCents != null && Number.isFinite(Number(acc.availableCents))) ||
+    (acc.balanceCents != null && Number.isFinite(Number(acc.balanceCents)))
+  );
 }
 
 /** 可用余额口径：优先后端 availableCents，否则 balance - frozen（不钳制负值，便于暴露异常 C-21） */
@@ -124,8 +127,12 @@ export function resolveClientPreauthCents(opts?: {
 
 export function preauthYuanLabel(preauthCents: number = MIN_BALANCE_CENTS): string {
   if (preauthCents <= 0) return '0';
-  const yuan = preauthCents / 100;
-  return Number.isInteger(yuan) ? String(yuan) : yuan.toFixed(2);
+  if (!Number.isFinite(preauthCents)) return '0';
+  // 整数拆分，不做浮点除法/toFixed（金额展示单函数口径；整元不带小数保持旧文案）。
+  const cents = Math.trunc(preauthCents);
+  const whole = Math.floor(cents / 100);
+  const frac = cents % 100;
+  return frac === 0 ? String(whole) : `${whole}.${String(frac).padStart(2, '0')}`;
 }
 
 /**

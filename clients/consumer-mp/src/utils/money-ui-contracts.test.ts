@@ -348,6 +348,8 @@ describe('money-ui-contracts · 充值 / 余额退', () => {
 
   it('正数分校验与上限', () => {
     expect(validatePositiveCents({ amountCents: 0 })).toBe('INVALID_AMOUNT');
+    // 小数分（元误传）不是整数分契约，必须拦下
+    expect(validatePositiveCents({ amountCents: 10.5 })).toBe('INVALID_AMOUNT');
     expect(validatePositiveCents({ amountCents: 100, maxCents: 50 })).toBe('EXCEEDS_MAX');
     expect(validatePositiveCents({ amountCents: 100, maxCents: 200 })).toBeNull();
   });

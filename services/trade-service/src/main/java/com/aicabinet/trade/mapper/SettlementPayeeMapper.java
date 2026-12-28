@@ -17,7 +17,9 @@ public interface SettlementPayeeMapper extends BaseTradeMapper<SettlementPayee> 
     }
 
     default List<SettlementPayee> search(String category, String status, String keyword) {
-        String q = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        // LIKE 通配符转义：keyword=%/_ 不得变成全表匹配（PostgreSQL 默认转义符为反斜杠）。
+        String q = keyword == null || keyword.isBlank() ? null
+                : keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
         return selectList(Wrappers.<SettlementPayee>lambdaQuery()
                 .eq(category != null && !category.isBlank(), SettlementPayee::getCategory, category)
                 .eq(status != null && !status.isBlank(), SettlementPayee::getStatus, status)

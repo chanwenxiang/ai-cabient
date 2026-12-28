@@ -37,7 +37,13 @@ describe('todo-dismiss · 右滑删除本地持久化', () => {
     expect(todoItemKey({ exceptionId: 'EX-1', type: 'DEVICE_FAULT', title: 'A' })).toBe('E:EX-1');
     expect(todoItemKey({ ticketId: 'TK-9', type: 'DISPUTE', title: 'B' })).toBe('T:TK-9');
     expect(todoItemKey({ type: 'EXPIRY', deviceId: ' d1 ', title: '临期 3 件' })).toBe(
-      'K:EXPIRY|D1|临期 3 件'
+      'K:EXPIRY|D1|临期 3 件|'
+    );
+    // 同柜同标题不同批次（detail 不同）键必须分开，隐藏一条不藏另一条
+    expect(
+      todoItemKey({ type: 'EXPIRY', deviceId: 'd1', title: '临期 3 件', detail: 'd1 · B1' })
+    ).not.toBe(
+      todoItemKey({ type: 'EXPIRY', deviceId: 'd1', title: '临期 3 件', detail: 'd1 · B2' })
     );
   });
 

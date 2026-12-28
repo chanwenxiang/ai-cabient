@@ -20,17 +20,45 @@ export function hasPrivacyConsent(): boolean {
   }
 }
 
-let pendingAlipayEvent: AlipayPrivacyEvent | null = null;
+// 2026-12-28 mp-alipay 差异面审查：挂起事件必须排队。旧实现只存单个事件，同意前
+// 触发第二个隐私接口（扫码/选图等）会覆盖第一个，被覆盖的调用永不 resolve 而挂死；
+// 用户点「暂不使用」时同样没有任何路径 resolve，调用方一直等。
+let pendingAlipayEvents: AlipayPrivacyEvent[] = [];
 let alipayListenerInstalled = false;
 let acceptingPrivacy = false;
+// 用户已明确拒绝：此后新触发的隐私事件立即 disagree，不再排队等一个不会再出现的弹窗
+// （首屏窗关闭后 refresh 只在入口页 onMounted 跑，排队事件无人 resolve 会挂死接口）。
+// 重新同意（accept 成功）时清除。
+let privacyDeclined = false;
+let acceptInFlight: Promise<boolean> | null = null;
 
 function resolvePendingAlipayAgree() {
-  const event = pendingAlipayEvent;
-  pendingAlipayEvent = null;
-  try {
-    event?.resolve({ event: 'agree', buttonId: 'privacy-accept' });
-  } catch {
-    /* ignore */
+  const events = pendingAlipayEvents;
+  pendingAlipayEvents = [];
+  for (const event of events) {
+    try {
+      event.resolve({ event: 'agree', buttonId: 'privacy-accept' });
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/**
+ * 用户拒绝隐私政策：把所有挂起的支付宝隐私事件 resolve 为 disagree，
+ * 让被拦截的隐私接口以失败返回而不是挂死。本地同意键不动（拒绝不等于同意）。
+ */
+export function declinePrivacyConsent(): void {
+  // 置拒绝标志：此后监听器收到的新隐私事件立即 disagree，不能只排空当前队列
+  privacyDeclined = true;
+  const events = pendingAlipayEvents;
+  pendingAlipayEvents = [];
+  for (const event of events) {
+    try {
+      event.resolve({ event: 'disagree' });
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -45,11 +73,18 @@ export function installAlipayPrivacyListener(): boolean {
   }
   try {
     alipay.onNeedPrivacyAuthorization((event) => {
-      if (hasPrivacyConsent() || acceptingPrivacy) {
+      // 只在「用户正在点同意」时自动 agree。监听被触发本身就说明平台侧
+      // needAuthorization=true（未同意或政策已更新），此时凭本地旧同意键自动 agree
+      // 等于替用户同意没看过的新版政策（2026-12-28 审查修正）；其余一律排队等弹窗决定。
+      if (acceptingPrivacy) {
         event.resolve({ event: 'agree', buttonId: 'privacy-accept' });
         return;
       }
-      pendingAlipayEvent = event;
+      if (privacyDeclined) {
+        event.resolve({ event: 'disagree' });
+        return;
+      }
+      pendingAlipayEvents.push(event);
     });
     alipayListenerInstalled = true;
   } catch {
@@ -59,19 +94,38 @@ export function installAlipayPrivacyListener(): boolean {
 }
 
 export function acceptPrivacyConsent(): Promise<boolean> {
+  // 单飞：连点同意不得并发两轮 require——先落定的一轮会把 acceptingPrivacy 清掉，
+  // 后一轮的平台事件被排队、require 永不回调，弹窗挂死。
+  if (acceptInFlight) return acceptInFlight;
+  acceptInFlight = doAcceptPrivacyConsent().finally(() => {
+    acceptInFlight = null;
+  });
+  return acceptInFlight;
+}
+
+function doAcceptPrivacyConsent(): Promise<boolean> {
   const alipay = alipayPrivacyApi();
-  if (isAlipayMpRuntime() && typeof alipay?.requirePrivacyAuthorize === 'function') {
+  // 判据只看 requirePrivacyAuthorize 本身，不再叠 isAlipayMpRuntime 的 getPrivacySetting
+  // 要求：老基础库可能只有 require/onNeed 而无 getPrivacySetting，旧判据会落到只写本地键
+  // 的分支且不 resolve 挂起事件，被拦截的隐私接口挂死（2026-12-28 审查修正）。
+  if (!isH5PrivacyRuntime() && typeof alipay?.requirePrivacyAuthorize === 'function') {
     const globalListenerReady = installAlipayPrivacyListener();
     return new Promise<boolean>((resolve) => {
       let settled = false;
       let subscription: { off?: () => void } | undefined;
       const listener = (event: AlipayPrivacyEvent) =>
         event.resolve({ event: 'agree', buttonId: 'privacy-accept' });
+      // 平台既不 success 也不 fail 时（基础库异常/弹窗被系统回收）不得无限等：
+      // acceptingPrivacy 若永久为 true，后续隐私事件会被自动 agree（替用户同意）。
       const finish = (ok: boolean) => {
         if (settled) return;
         settled = true;
+        if (timer) clearTimeout(timer);
         acceptingPrivacy = false;
-        if (ok) resolvePendingAlipayAgree();
+        if (ok) {
+          privacyDeclined = false;
+          resolvePendingAlipayAgree();
+        }
         try {
           if (subscription?.off) subscription.off();
           else if (!globalListenerReady) alipay.offNeedPrivacyAuthorization?.(listener);
@@ -80,6 +134,7 @@ export function acceptPrivacyConsent(): Promise<boolean> {
         }
         resolve(ok);
       };
+      const timer = setTimeout(() => finish(false), 60_000);
       try {
         if (!globalListenerReady) {
           subscription = alipay.onNeedPrivacyAuthorization?.(listener);
@@ -99,6 +154,9 @@ export function acceptPrivacyConsent(): Promise<boolean> {
     });
   }
   uni.setStorageSync(PRIVACY_CONSENT_KEY, '1');
+  privacyDeclined = false;
+  // 无 requirePrivacyAuthorize 的兜底路径也要放行已挂起的事件，否则同意了仍挂死。
+  resolvePendingAlipayAgree();
   return Promise.resolve(true);
 }
 
@@ -151,7 +209,15 @@ function alipayPrivacyApi(): AlipayPrivacyApi | undefined {
 
 export function isAlipayMpRuntime(): boolean {
   if (isH5PrivacyRuntime()) return false;
-  return typeof alipayPrivacyApi()?.getPrivacySetting === 'function';
+  const api = alipayPrivacyApi();
+  // 老基础库可能只有 require/onNeed 而无 getPrivacySetting：只认 getPrivacySetting
+  // 会让首屏窗永不弹，而常驻监听已把隐私事件排队——被拦截接口挂死。任一隐私 API
+  // 存在即按支付宝 mp 处理，shouldShow 再按本地同意键兜底判定。
+  return (
+    typeof api?.getPrivacySetting === 'function' ||
+    typeof api?.requirePrivacyAuthorize === 'function' ||
+    typeof api?.onNeedPrivacyAuthorization === 'function'
+  );
 }
 
 /**
@@ -181,6 +247,11 @@ export function isWeixinMpRuntime(): boolean {
  */
 export function shouldShowMpPrivacyConsent(): Promise<boolean> {
   const alipayGetSetting = alipayPrivacyApi()?.getPrivacySetting;
+  if (typeof alipayGetSetting !== 'function' && isAlipayMpRuntime()) {
+    // 老基础库无 getPrivacySetting：按本地同意键判定是否弹首屏窗，
+    // 否则常驻监听排队的隐私事件永远等不到用户决定。
+    return Promise.resolve(!hasPrivacyConsent());
+  }
   if (typeof alipayGetSetting === 'function') {
     return new Promise<boolean>((resolve) => {
       try {

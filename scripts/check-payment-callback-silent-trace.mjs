@@ -299,7 +299,7 @@ function selfTest() {
       P.impl,
       (s) =>
         s.replace(
-          /alertSilentCallback\("ALIPAY_RECHARGE_NOTIFY_ORDER_NOT_FOUND"[\s\S]*?total_amount=" \+ verified\.get\("total_amount"\)[ \t]*\r?\n[ \t]*\+ " 未入账，需人工核对"\);/,
+          /alertSilentCallback\("ALIPAY_RECHARGE_NOTIFY_[A-Z_]+"[\s\S]*?\);/g,
           'log.warn("alipay notify ignored unmatched");'
         ),
       '告警族 ALIPAY_RECHARGE_'

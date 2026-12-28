@@ -35,7 +35,15 @@ public class AdminCustomerServiceController {
         this.csMoneyGuardService = csMoneyGuardService;
     }
 
-    public record ReplyRequest(String body) {
+    /**
+     * 回复请求体。正式字段 {@code body}；{@code content} 为旧 admin 包误发字段名的兼容别名
+     * （旧包话术预填后发 {content}，body 恒 null 被判空）——部署窗口内旧包也能发，
+     * 新包已改发 body。两者都给时以 body 为准。
+     */
+    public record ReplyRequest(String body, String content) {
+        public String effectiveBody() {
+            return body != null && !body.isBlank() ? body : content;
+        }
     }
 
     public record ApprovalDecisionRequest(String remark) {
@@ -54,7 +62,7 @@ public class AdminCustomerServiceController {
             HttpServletRequest request, @PathVariable("id") String id,
             @RequestBody ReplyRequest body) {
         return ApiResponse.ok(customerServiceOpsService.replyToConsumer(
-                operatorId(request), id, body == null ? null : body.body()));
+                operatorId(request), id, body == null ? null : body.effectiveBody()));
     }
 
     @RequiresPermissions("ops:dispute")

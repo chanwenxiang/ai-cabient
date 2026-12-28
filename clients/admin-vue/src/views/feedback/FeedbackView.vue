@@ -23,7 +23,7 @@
         />
       </el-form-item>
       <el-form-item label="状态" class="filter-item-sm">
-        <el-select v-model="status" clearable placeholder="全部" @change="search">
+        <el-select v-model="status" clearable placeholder="全部" @change="onStatusChange">
           <el-option
             v-for="item in dictOptions('feedback_status')"
             :key="item.value"
@@ -55,7 +55,12 @@
         />
       </el-form-item>
       <el-form-item label="超期">
-        <el-checkbox v-model="overdueOnly" @change="search">只看超期未处理</el-checkbox>
+        <el-checkbox
+          v-model="overdueOnly"
+          :disabled="!isFeedbackOverdueApplicable(status)"
+          @change="search"
+          >只看超期未处理</el-checkbox
+        >
       </el-form-item>
       <el-form-item>
         <el-button type="primary" @click="search">查询</el-button>
@@ -206,12 +211,16 @@
           >
             <template #default="{ row }">
               <el-tag
-                v-if="slaState(row).label"
+                v-if="feedbackSla(row).label"
                 size="small"
-                :type="slaState(row).overdue ? 'danger' : slaState(row).urgent ? 'warning' : 'info'"
-                :effect="slaState(row).overdue ? 'dark' : 'plain'"
-                :title="slaState(row).dueAt ? `截止 ${formatDateTime(slaState(row).dueAt)}` : ''"
-                >{{ slaState(row).label }}</el-tag
+                :type="
+                  feedbackSla(row).overdue ? 'danger' : feedbackSla(row).urgent ? 'warning' : 'info'
+                "
+                :effect="feedbackSla(row).overdue ? 'dark' : 'plain'"
+                :title="
+                  feedbackSla(row).dueAt ? `截止 ${formatDateTime(feedbackSla(row).dueAt)}` : ''
+                "
+                >{{ feedbackSla(row).label }}</el-tag
               >
               <span v-else class="muted">—</span>
             </template>
@@ -248,9 +257,11 @@
     <p v-if="maskFeedbackContact(current?.contactInfo)" class="muted">
       联系方式（脱敏）：{{ maskFeedbackContact(current?.contactInfo) }}
     </p>
-    <template v-if="isAppendReply(current?.status) && current?.reply">
-      <p class="muted">上一条已发出的回复（不可修改/撤回）：</p>
-      <p class="reply-content">{{ current.reply }}</p>
+    <template v-if="isAppendReply(current?.status) && previousReplies.length">
+      <p class="muted">已发出的回复（不可修改/撤回，用户均可见）：</p>
+      <p v-for="(text, index) in previousReplies" :key="index" class="reply-content">
+        {{ text }}
+      </p>
     </template>
     <el-input
       v-model="replyText"
@@ -299,6 +310,7 @@ import {
   feedbackStatusLabel,
   feedbackTypeLabel,
   isAppendReply,
+  isFeedbackOverdueApplicable,
   maskFeedbackContact
 } from '@/utils/feedback-support';
 import {
@@ -321,10 +333,21 @@ type Row = UserFeedbackDto & {
   slaOverdue?: boolean;
   slaHoursRemaining?: number;
   priority?: string;
+  /** 后端追加式回复全串（旧响应缺失时退 reply 最新一条） */
+  messages?: Array<{ messageId?: number; authorType?: string; body?: string; createdAt?: string }>;
+  satisfactionRating?: number | null;
+  satisfactionComment?: string | null;
 };
 
+/** SLA 只对待处理有意义：已回复/已撤回行即使截止已过也不得标「已超时」。 */
+function feedbackSla(row: Row) {
+  return row.status === 'PENDING'
+    ? slaState(row)
+    : { overdue: false, label: '', urgent: false, dueAt: '' };
+}
+
 function feedbackRowClass({ row }: { row: Row }): string {
-  return slaState(row).overdue ? 'row-sla-overdue' : '';
+  return feedbackSla(row).overdue ? 'row-sla-overdue' : '';
 }
 const route = useRoute();
 const { router, goPath } = useNavAccess();
@@ -343,6 +366,14 @@ const overdueOnly = ref(false);
 const replyDialog = ref(false);
 const replyText = ref('');
 const current = ref<Row | null>(null);
+/** 已发回复全串：优先后端 messages，旧响应退 reply 最新一条。 */
+const previousReplies = computed<string[]>(() => {
+  const row = current.value;
+  if (!row) return [];
+  const fromMessages = (row.messages || []).map((m) => String(m.body || '').trim()).filter(Boolean);
+  if (fromMessages.length) return fromMessages;
+  return row.reply ? [row.reply] : [];
+});
 
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 多选 / 竞态 / 空态 全部内建
 const crud = useCrudTable<Row>({
@@ -359,7 +390,9 @@ const crud = useCrudTable<Row>({
     if (feedbackType.value) q.set('feedbackType', feedbackType.value);
     if (dateRange.value?.[0]) q.set('createdFrom', dateRange.value[0]);
     if (dateRange.value?.[1]) q.set('createdTo', dateRange.value[1]);
-    if (overdueOnly.value) q.set('overdueOnly', 'true');
+    if (overdueOnly.value && isFeedbackOverdueApplicable(status.value)) {
+      q.set('overdueOnly', 'true');
+    }
     return api.request<{ items: Row[]; total: number }>(AdminEndpoints.feedbackList(q), 'GET');
   },
   // 反馈编号本地排序（替代原 useIdColumnSort 表头排序，改由壳内「按反馈编号 升/降序」切换）
@@ -383,6 +416,7 @@ const csvOptions: CrudCsvOptions = {
     '用户',
     '设备',
     '评分',
+    '满意度',
     '状态',
     '时间'
   ],
@@ -391,7 +425,7 @@ const csvOptions: CrudCsvOptions = {
       row.feedbackId,
       feedbackTypeLabel(dictLabel('feedback_type', row.feedbackType), row.feedbackType),
       feedbackCategoryLabel(row),
-      slaState(row).label,
+      feedbackSla(row).label,
       row.content,
       maskFeedbackContact(row.contactInfo),
       row.reply || '',
@@ -400,6 +434,7 @@ const csvOptions: CrudCsvOptions = {
       enrichedUserDisplay(row).primary,
       enrichedNameDisplay(row.deviceName, null, row.deviceId).primary,
       row.rating,
+      row.satisfactionRating ?? '',
       feedbackStatusLabel(dictLabel('feedback_status', row.status), row.status),
       formatDateTime(row.createdAt)
     ])
@@ -412,7 +447,7 @@ function syncRouteQuery() {
   if (feedbackType.value) query.feedbackType = feedbackType.value;
   if (dateRange.value?.[0]) query.createdFrom = dateRange.value[0];
   if (dateRange.value?.[1]) query.createdTo = dateRange.value[1];
-  if (overdueOnly.value) query.overdueOnly = 'true';
+  if (overdueOnly.value && isFeedbackOverdueApplicable(status.value)) query.overdueOnly = 'true';
   router.replace({ query });
 }
 
@@ -420,11 +455,16 @@ function applyRouteQuery() {
   const q = (key: string): string =>
     typeof route.query[key] === 'string' ? (route.query[key] as string) : '';
   const nextKeyword = q('keyword');
-  const nextStatus = q('status');
-  const nextType = q('feedbackType');
+  // 路由参数白名单：非法状态/类型不进筛选（后端 400 或空列表都会误导运营）
+  const rawStatus = q('status').toUpperCase();
+  const nextStatus = ['PENDING', 'HANDLED', 'REPLIED', 'CLOSED', 'WITHDRAWN'].includes(rawStatus)
+    ? rawStatus
+    : '';
+  const rawType = q('feedbackType').toUpperCase();
+  const nextType = ['COMPLAINT', 'SUGGESTION', 'BUG', 'PRAISE'].includes(rawType) ? rawType : '';
   const nextFrom = q('createdFrom');
   const nextTo = q('createdTo');
-  const nextOverdue = q('overdueOnly') === 'true';
+  const nextOverdue = q('overdueOnly') === 'true' && isFeedbackOverdueApplicable(nextStatus);
   const nextRange = nextFrom || nextTo ? [nextFrom, nextTo] : null;
   const changed =
     nextKeyword !== keyword.value ||
@@ -444,6 +484,11 @@ function applyRouteQuery() {
 function search() {
   syncRouteQuery();
   void crud.search();
+}
+
+function onStatusChange() {
+  if (!isFeedbackOverdueApplicable(status.value)) overdueOnly.value = false;
+  search();
 }
 
 function reset() {
@@ -541,7 +586,8 @@ async function submitReply() {
       reply: replyText.value.trim()
     });
     replyDialog.value = false;
-    ElMessage.success('已回复用户，用户可在「我的反馈」查看（站内通知已触发）');
+    // 通知发送失败后端不阻断回复落库，此处不宣称「通知已触发」
+    ElMessage.success('已回复用户，用户可在「我的反馈」查看');
     await crud.load();
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '回复失败');

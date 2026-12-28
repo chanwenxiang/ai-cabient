@@ -20,19 +20,21 @@
           <view class="kpi-row">
             <view class="kpi">
               <text class="kpi-label">备货单</text>
-              <text class="kpi-val">{{ summary?.orderCount }}</text>
+              <text class="kpi-val">{{ summary?.orderCount ?? '—' }}</text>
             </view>
             <view class="kpi">
               <text class="kpi-label">货柜</text>
-              <text class="kpi-val">{{ summary?.deviceCount }}</text>
+              <text class="kpi-val">{{ summary?.deviceCount ?? '—' }}</text>
             </view>
             <view class="kpi">
               <text class="kpi-label">商品</text>
-              <text class="kpi-val">{{ summary?.skuCount }}</text>
+              <text class="kpi-val">{{ summary?.skuCount ?? '—' }}</text>
             </view>
             <view class="kpi">
               <text class="kpi-label">{{ multiUnit ? '确认合计·多单位' : '确认合计' }}</text>
-              <text class="kpi-val is-brand">{{ summary?.confirmUnits }}{{ unitSuffix }}</text>
+              <text class="kpi-val is-brand"
+                >{{ summary?.confirmUnits ?? '—' }}{{ unitSuffix }}</text
+              >
             </view>
           </view>
         </view>
@@ -42,7 +44,7 @@
             <text class="list-title">拣货清单（{{ rows.length }} 种）</text>
             <text class="list-tip">按商品名称排序</text>
           </view>
-          <view v-for="row in rows" :key="row.skuId" class="line-row">
+          <view v-for="(row, idx) in rows" :key="row.skuId || `row-${idx}`" class="line-row">
             <image
               v-if="row.imageUrl"
               class="sku-thumb"
@@ -284,7 +286,24 @@ function dashedLine(ctx: any, y: number, W: number) {
   ctx.restore();
 }
 
-function drawPage(ctx: any, pageRows: SummaryRow[], pageNo: number, pageTotal: number) {
+interface ExportSnapshot {
+  rows: SummaryRow[];
+  orgName: string;
+  orderCount: number | null;
+  deviceCount: number | null;
+  skuCount: number | null;
+  confirmUnits: number | null;
+  truncated: boolean;
+  singleUnit: string;
+  multiUnit: boolean;
+}
+function drawPage(
+  ctx: any,
+  pageRows: SummaryRow[],
+  pageNo: number,
+  pageTotal: number,
+  snap: ExportSnapshot
+) {
   const W = CANVAS_W;
   const H = canvasHeight(pageRows.length);
   ctx.fillStyle = '#ffffff';
@@ -298,19 +317,19 @@ function drawPage(ctx: any, pageRows: SummaryRow[], pageNo: number, pageTotal: n
 
   ctx.fillStyle = '#64748b';
   ctx.font = '11px sans-serif';
-  const s = summary.value;
-  const unitText = singleUnit.value ? singleUnit.value : multiUnit.value ? '多单位' : '';
+  const s = snap;
+  const unitText = snap.singleUnit ? snap.singleUnit : snap.multiUnit ? '多单位' : '';
   // 2026-12-27 P1：导出图必须自带组织名与截断警告——图会被转发，
   // 脱离页面后看似完整的少算清单比没有清单更危险。
-  ctx.fillText(truncate(ctx, `组织：${orgName.value}`, W - PAD * 2), W / 2, 52);
+  ctx.fillText(truncate(ctx, `组织：${snap.orgName}`, W - PAD * 2), W / 2, 52);
   ctx.fillText(
-    `${s?.orderCount || 0} 张单 · ${s?.deviceCount || 0} 台柜 · ${s?.skuCount || 0} 种商品`,
+    `${s.orderCount ?? '—'} 张单 · ${s.deviceCount ?? '—'} 台柜 · ${s.skuCount ?? '—'} 种商品`,
     W / 2,
     68
   );
-  ctx.fillText(`确认合计 ${s?.confirmUnits || 0}${unitText ? ` ${unitText}` : ''}`, W / 2, 84);
+  ctx.fillText(`确认合计 ${s.confirmUnits ?? '—'}${unitText ? ` ${unitText}` : ''}`, W / 2, 84);
   ctx.fillText(`生成时间 ${nowText()}`, W / 2, 100);
-  if (s?.truncated) {
+  if (s.truncated) {
     ctx.fillStyle = '#b45309';
     ctx.font = 'bold 11px sans-serif';
     ctx.fillText('⚠ 备货单超过 200 张，本图只统计最近部分，合计会比实际少', W / 2, 118);
@@ -367,16 +386,16 @@ function drawPage(ctx: any, pageRows: SummaryRow[], pageNo: number, pageTotal: n
   ctx.font = 'bold 14px sans-serif';
   ctx.fillText('合计', PAD, y + 32);
   ctx.textAlign = 'right';
-  ctx.fillText(`${s?.confirmUnits || 0}${unitText ? ` ${unitText}` : ''}`, W - PAD, y + 32);
+  ctx.fillText(`${s.confirmUnits ?? '—'}${unitText ? ` ${unitText}` : ''}`, W - PAD, y + 32);
   ctx.textAlign = 'center';
-  if (multiUnit.value) {
+  if (snap.multiUnit) {
     ctx.fillStyle = '#94a3b8';
     ctx.font = '10px sans-serif';
     ctx.fillText('含多种计量单位，明细见上行', W / 2, y + 50);
   }
   ctx.fillStyle = '#94a3b8';
   ctx.font = '10px sans-serif';
-  if (s?.truncated) {
+  if (s.truncated) {
     ctx.fillStyle = '#b45309';
     ctx.font = 'bold 10px sans-serif';
     ctx.fillText('⚠ 清单不完整：只统计最近 200 张备货单', W / 2, H - 30);
@@ -423,13 +442,25 @@ function saveToAlbum(filePath: string): Promise<void> {
 async function exportImages() {
   if (exporting.value || !rows.value.length) return;
   exporting.value = true;
-  const total = Math.ceil(rows.value.length / PAGE_ROWS);
+  // 导出全程用快照：导出中途 onShow 重拉替换 rows/summary 不得把新旧页拼成一张清单
+  const snap: ExportSnapshot = {
+    rows: rows.value.map((r) => ({ ...r, deviceNames: [...r.deviceNames] })),
+    orgName: orgName.value,
+    orderCount: summary.value?.orderCount ?? null,
+    deviceCount: summary.value?.deviceCount ?? null,
+    skuCount: summary.value?.skuCount ?? null,
+    confirmUnits: summary.value?.confirmUnits ?? null,
+    truncated: !!summary.value?.truncated,
+    singleUnit: singleUnit.value,
+    multiUnit: multiUnit.value
+  };
+  const total = Math.ceil(snap.rows.length / PAGE_ROWS);
   // 续传键纳入组织/柜名/单位/条码/截断：任一变了都不是同一张清单，不得续传旧页
   const resumeKey = [
     loadedOrgId.value ?? '',
     orgName.value,
     summary.value?.truncated ? 'truncated' : 'full',
-    ...rows.value.map(
+    ...snap.rows.map(
       (r) =>
         `${r.skuId}:${r.skuName}:${r.barcode}:${r.unit}:${r.packQty}:${r.confirmQty ?? '—'}:${r.deviceNames.join('、')}`
     ),
@@ -444,11 +475,11 @@ async function exportImages() {
     const ctx = canvas.getContext('2d');
     const dpr = 2;
     for (let i = exportSavedPages; i < total; i++) {
-      const pageRows = rows.value.slice(i * PAGE_ROWS, (i + 1) * PAGE_ROWS);
+      const pageRows = snap.rows.slice(i * PAGE_ROWS, (i + 1) * PAGE_ROWS);
       canvas.width = CANVAS_W * dpr;
       canvas.height = canvasHeight(pageRows.length) * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawPage(ctx, pageRows, i + 1, total);
+      drawPage(ctx, pageRows, i + 1, total, snap);
       const filePath = await new Promise<string>((resolve, reject) => {
         uni.canvasToTempFilePath({
           canvasId: 'summaryCanvas',

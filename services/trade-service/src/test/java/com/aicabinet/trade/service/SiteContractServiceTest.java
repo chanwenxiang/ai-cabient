@@ -68,7 +68,7 @@ class SiteContractServiceTest {
      */
     @Test
     void listPage_loadsDeviceNamesOnlyForDevicesOnThisPage() {
-        when(contractRepository.searchPage(0, 10)).thenReturn(pageOf(
+        when(contractRepository.searchPageScoped(eq(0), eq(10), any())).thenReturn(pageOf(
                 contract("CAB-001"), contract("CAB-404")));
         DeviceInfo device = new DeviceInfo();
         device.setDeviceId("CAB-001");
@@ -86,7 +86,7 @@ class SiteContractServiceTest {
     /** 一页合同都没有时连设备表都不该碰（全表载入的旧实现在这里也会白跑一次）。 */
     @Test
     void listPage_withoutContracts_skipsDeviceQuery() {
-        when(contractRepository.searchPage(0, 10)).thenReturn(pageOf());
+        when(contractRepository.searchPageScoped(eq(0), eq(10), any())).thenReturn(pageOf());
 
         var result = service.listPage(OPERATOR_ID, 0, 10);
 
@@ -133,7 +133,7 @@ class SiteContractServiceTest {
     void listPage_landlordPhoneMasked() {
         SiteContract c = contract("CAB-001");
         c.setLandlordPhone("13900000001");
-        when(contractRepository.searchPage(0, 10)).thenReturn(pageOf(c));
+        when(contractRepository.searchPageScoped(eq(0), eq(10), any())).thenReturn(pageOf(c));
         when(deviceRepository.findByDeviceIdIn(any())).thenReturn(java.util.List.of());
 
         var result = service.listPage(OPERATOR_ID, 0, 10);
@@ -189,4 +189,27 @@ class SiteContractServiceTest {
         assertEquals("ACTIVE", existing.getStatus(), "status 必须按清空后的 endDate 重算");
     }
 
+
+    @Test
+    void upsert_negativeMonthlyFee_isRejectedNotZeroed() {
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("CAB-001");
+        when(deviceRepository.findById("CAB-001")).thenReturn(Optional.of(device));
+        var req = new UpsertSiteContractRequest("点位", null, null, null, null, null, -100, null);
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.upsert(OPERATOR_ID, "CAB-001", req));
+    }
+
+    @Test
+    void listPage_statusRecomputedFromEndDate_notStaleStored() {
+        SiteContract c = contract("CAB-001");
+        c.setStatus("ACTIVE");
+        c.setEndDate(LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).minusDays(1));
+        when(contractRepository.searchPageScoped(eq(0), eq(10), any())).thenReturn(pageOf(c));
+        when(deviceRepository.findByDeviceIdIn(any())).thenReturn(java.util.List.of());
+        var result = service.listPage(OPERATOR_ID, 0, 10);
+        assertEquals("EXPIRED", result.items().get(0).status(),
+                "落库 ACTIVE 但已到期，列表必须显 EXPIRED");
+    }
 }

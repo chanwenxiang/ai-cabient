@@ -72,12 +72,19 @@ public class SiteRentBillService {
     public PageResult<SiteRentBillDto> list(Long operatorId, String billMonth, String status,
                                             Long contractId, int page, int size) {
         permissionService.requirePermission(operatorId, "ops:org:list");
+        // 非法账期/状态旧版静默返回空表（假「没账单」）；显式 400
+        String month = billMonth == null || billMonth.isBlank() ? null
+                : monthResolver.requireValid(billMonth.trim());
+        String st = blankToNull(status);
+        if (st != null && !java.util.Set.of("UNPAID", "PAID", "VOID").contains(st.toUpperCase())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非法 status：" + st);
+        }
         int p = monthResolver.clampPage(page);
         int s = monthResolver.clampPageSize(size);
         // P1-27：范围下推到 SQL（null=全局不限 / 空集=一台都看不见 / 非空=限定设备）。
         // 原实现不带范围 ⇒ 任何持 ops:org:list 的受限运营都能读到全部合同租金账单（含金额、收款账户掩码）。
         var deviceIds = merchantScopeService.allowedDeviceIds(operatorId);
-        var result = billMapper.searchPage(blankToNull(billMonth), blankToNull(status), contractId,
+        var result = billMapper.searchPage(month, st == null ? null : st.toUpperCase(), contractId,
                 deviceIds, p, s);
         return new PageResult<>(result.getRecords().stream().map(this::toDto).toList(), p, s, result.getTotal());
     }
@@ -190,7 +197,14 @@ public class SiteRentBillService {
         List<SiteRentBillDto> created = new ArrayList<>();
         List<String> failures = new ArrayList<>();
         int attempted = 0;
+        // 受限运营批量出账只出自己范围内的合同（旧版无范围，一键给全平台出账；
+        // 定时任务 operatorId=null 不受限）
+        java.util.Set<String> allowed = operatorId == null ? null
+                : merchantScopeService.allowedDeviceIds(operatorId);
         for (SiteContract c : contractMapper.findAllOrderByUpdatedDesc()) {
+            if (allowed != null && !allowed.contains(c.getDeviceId())) {
+                continue;
+            }
             if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(c.getStatus())
                     && !"EXPIRING".equalsIgnoreCase(c.getStatus())) {
                 continue;
@@ -246,6 +260,12 @@ public class SiteRentBillService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已作废账单不可标记已付");
         }
         if (CabinetConstants.FEE_BILL_STATUS_PAID.equals(bill.getStatus())) {
+            // 历史已付行 payeeId 可能为空：只要凭证号对不上就冲突，不能无条件幂等放行
+            if (bill.getPaidVoucherNo() != null && !bill.getPaidVoucherNo().isBlank()
+                    && !java.util.Objects.equals(bill.getPaidVoucherNo(),
+                            voucherNo == null ? null : voucherNo.trim())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "账单已按其他凭证登记付款");
+            }
             if (bill.getPayeeId() != null && (!java.util.Objects.equals(bill.getPayeeId(), payeeId)
                     || !java.util.Objects.equals(bill.getPayeeAccountId(), payeeAccountId)
                     || !java.util.Objects.equals(bill.getPaidVoucherNo(), voucherNo == null ? null : voucherNo.trim())
@@ -315,6 +335,9 @@ public class SiteRentBillService {
         }
         SiteContract contract = contractMapper.findByIdForUpdate(contractId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "场地合同不存在"));
+        if (operatorId != null) {
+            merchantScopeService.requireDeviceAccess(operatorId, contract.getDeviceId());
+        }
         if (billMapper.countNonVoidByContractAndMonth(contractId, month) > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该合同 " + month + " 账期已出账");
         }
@@ -344,10 +367,27 @@ public class SiteRentBillService {
             return List.of();
         }
 
-        List<SiteRentSplitRule> rules = ruleMapper.findByContractId(contractId).stream()
-                .filter(r -> CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(r.getStatus()))
+        List<SiteRentSplitRule> allRules = ruleMapper.findByContractId(contractId);
+        List<SiteRentSplitRule> rules = allRules.stream()
+                .filter(SiteRentBillService::isActiveRule)
                 .filter(r -> isEffectiveInMonth(r, monthStart, monthEnd))
                 .toList();
+        if (!allRules.isEmpty() && rules.isEmpty()) {
+            // 配过分账但本账期无一条生效：旧版 allocate 静默回落「房东 100%」，
+            // 等于把平台/商户份额全改给房东。显式报错让运营改生效期。
+            // 批量路径同样抛：由 generateAllInternal 记入失败清单，而不是静默跳过
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "该合同分账规则在本账期（" + month + "）无一生效，请检查规则生效期/状态");
+        }
+        if (!rules.isEmpty()) {
+            int effectiveBps = rules.stream().mapToInt(r -> Math.max(0, r.getShareBps())).sum();
+            if (effectiveBps != CabinetConstants.SHARE_BPS_FULL) {
+                // 生效子集份额 ≠100% 时 allocate 会把差额全塞给首条（或从首条扣成负数）
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "该合同本账期生效分账份额合计 " + effectiveBps
+                                + "bps，须为 10000bps（100%），请检查规则生效期");
+            }
+        }
 
         List<AllocationLine> lines = allocate(baseFee, rules);
         Instant now = Instant.now();

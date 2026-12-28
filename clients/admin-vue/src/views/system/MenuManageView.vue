@@ -285,9 +285,15 @@ const form = ref({
  * 系统内置权限（后端更新/删除都有保护，不可停用）。
  * 🔴 前端同步禁用状态单选：否则运营能选「停用」并保存，点了才吃 400。
  */
-const isBuiltInPerm = computed(
-  () => form.value.permCode === 'ops:admin' || form.value.permCode === 'ops'
-);
+const BUILT_IN_PERMS = [
+  'ops:admin',
+  'ops',
+  'merchant',
+  'ops:rbac:role',
+  'ops:rbac:menu',
+  'ops:rbac:assign'
+];
+const isBuiltInPerm = computed(() => BUILT_IN_PERMS.includes(form.value.permCode));
 
 const depthMap = computed(() => {
   const map = new Map<number, number>();
@@ -520,6 +526,9 @@ function openEdit(row: PermRow) {
 
 async function save() {
   const f = form.value;
+  if (!auth.hasPerm(f.permissionId ? 'ops:rbac:menu:edit' : 'ops:rbac:menu:add')) {
+    return ElMessage.warning('当前账号无保存菜单的权限');
+  }
   if (!f.permName.trim()) return ElMessage.warning('请填写名称');
   if (!f.permissionId && !f.permCode.trim()) return ElMessage.warning('请填写权限标识');
   saving.value = true;
@@ -619,6 +628,8 @@ function applyFilters() {
 function resetFilters() {
   typeFilter.value = '';
   keyword.value = '';
+  scope.value = 'ops';
+  showInactive.value = false;
   applyFilters();
 }
 

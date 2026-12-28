@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >数据一致性<HelpTip
-                content="默认只记录未通过项、不自动改数。巡检订单/支付/库存批次/积分/券/钱包/分账/仓存等；订单金额、库存类与积分恒等式等可按规则点「修复」，支付/退款/分账/钱包偏差请走退款或调账。"
+                content="默认只记录未通过项、不自动改数。巡检订单/支付/库存批次/积分/券/钱包/分账/仓存等；订单金额、库存、券链接、支付多收与会员累计消费可按规则点「修复」，积分/退款/分账/钱包偏差仅巡检，请人工核对后走退款或调账。"
                 aria-label="一致性巡检说明"
             /></span>
           </div>
@@ -211,9 +211,8 @@ type FixResult = {
 const router = useRouter();
 const auth = useAuthStore();
 const canRun = computed(() => auth.hasPerm('ops:consistency:run'));
-const canFix = computed(
-  () => auth.hasPerm('ops:consistency:fix') || auth.hasPerm('ops:order:refund')
-);
+// 后端 fix 接口只认 ops:consistency:fix；旧口径把 order:refund 也放进来只会点出 403。
+const canFix = computed(() => auth.hasPerm('ops:consistency:fix'));
 
 const running = ref(false);
 const fixingId = ref<number | null>(null);
@@ -489,7 +488,8 @@ function isFixable(t: string) {
     t === 'INVENTORY_ORPHAN_LOT' ||
     t === 'ORDER_LINE_SUM' ||
     t === 'COUPON_USED_LINK' ||
-    t === 'PAYMENT_AMOUNT'
+    t === 'PAYMENT_AMOUNT' ||
+    t === 'MEMBER_TOTAL_SPENT'
   );
 }
 

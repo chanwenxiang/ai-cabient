@@ -30,6 +30,11 @@ describe('ApprovalConfigView assignee hit preview and in-flight guard', () => {
     expect(source).toContain('confirmInFlight');
   });
 
+  it('hides manual start for disabled definitions and surfaces preview failure', () => {
+    expect(source).toContain('row.enabled && !MANUAL_START_FORBIDDEN_BIZ_TYPES.has(row.bizType)');
+    expect(source).toContain('命中预览失败');
+  });
+
   it('round-trips amount thresholds instead of dropping them', () => {
     expect(source).toContain('minAmountCents: n.minAmountCents');
     expect(source).toContain('maxAmountCents: n.maxAmountCents');

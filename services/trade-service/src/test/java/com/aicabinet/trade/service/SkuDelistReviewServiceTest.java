@@ -28,6 +28,18 @@ import static org.mockito.Mockito.when;
 @MockitoSettings(strictness = Strictness.LENIENT)
 class SkuDelistReviewServiceTest {
 
+    static {
+        // decide 清列走 LambdaUpdateWrapper：纯 Mockito 环境需手动注册 TableInfo 缓存
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                SkuDelistReview.class);
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                SkuCatalog.class);
+    }
+
     @Mock private CabinetOrderLineMapper lineRepository;
     @Mock private DeviceSkuInventoryMapper inventoryRepository;
     @Mock private SkuCatalogMapper skuCatalogRepository;
@@ -60,7 +72,7 @@ class SkuDelistReviewServiceTest {
     @Test
     void runReview_shouldCreatePendingRowsForSkus() {
         SkuDelistReviewService service = service();
-        when(lineRepository.skuBreakdownSince(any()))
+        when(lineRepository.skuBreakdownSinceCountable(any(), any()))
                 .thenReturn(List.<Object[]>of(
                         new Object[]{"SKU-A", "可乐", 90, 18000L, 9000L},
                         new Object[]{"SKU-B", "果汁", 1, 300L, 150L}));
@@ -86,7 +98,7 @@ class SkuDelistReviewServiceTest {
     @Test
     void runReview_shouldSkipInactiveSkus() {
         SkuDelistReviewService service = service();
-        when(lineRepository.skuBreakdownSince(any())).thenReturn(List.<Object[]>of());
+        when(lineRepository.skuBreakdownSinceCountable(any(), any())).thenReturn(List.<Object[]>of());
         when(inventoryRepository.findAllAfter(null, null, SkuDelistReviewService.STOCK_PAGE_SIZE))
                 .thenReturn(List.of());
         when(skuCatalogRepository.findAllByOrderBySkuIdAsc())
@@ -111,7 +123,7 @@ class SkuDelistReviewServiceTest {
     @Test
     void runReview_nullOperatorFromScheduler_shouldAuditAsSystemOperator() {
         SkuDelistReviewService service = service();
-        when(lineRepository.skuBreakdownSince(any())).thenReturn(List.<Object[]>of());
+        when(lineRepository.skuBreakdownSinceCountable(any(), any())).thenReturn(List.<Object[]>of());
         when(inventoryRepository.findAllAfter(null, null, SkuDelistReviewService.STOCK_PAGE_SIZE))
                 .thenReturn(List.of());
         when(skuCatalogRepository.findAllByOrderBySkuIdAsc())
@@ -133,7 +145,7 @@ class SkuDelistReviewServiceTest {
     void runReview_stockBeyondFirstPage_isAggregatedNotTruncated() {
         SkuDelistReviewService service = service();
         // 窗口 30 天销量 30 ⇒ 日均 1，库存天数 = 总库存，可直接验聚合是否漏页
-        when(lineRepository.skuBreakdownSince(any()))
+        when(lineRepository.skuBreakdownSinceCountable(any(), any()))
                 .thenReturn(List.<Object[]>of(new Object[]{"SKU-A", "可乐", 30, 6000L, 3000L}));
         int pageSize = SkuDelistReviewService.STOCK_PAGE_SIZE;
         java.util.List<DeviceSkuInventory> firstPage = new java.util.ArrayList<>();
@@ -219,11 +231,68 @@ class SkuDelistReviewServiceTest {
         review.setReviewStatus("PENDING");
         SkuCatalog sku = sku("SKU-A", "可乐", "ACTIVE");
         when(reviewRepository.findBySkuIdForUpdate("SKU-A")).thenReturn(Optional.of(review));
+        when(skuCatalogRepository.findById("SKU-A")).thenReturn(Optional.of(sku));
         when(skuCatalogRepository.findAllByOrderBySkuIdAsc()).thenReturn(List.of(sku));
 
         SkuDelistReviewDto dto = service.decide("SKU-A", "KEEP", null, null, 1L);
 
         assertEquals("KEPT", dto.reviewStatus());
         assertEquals("ACTIVE", sku.getStatus());
+    }
+
+    /** 已确认下架后不能再「保留」改写评审：商品不会因此重新上架，只会留矛盾记录。 */
+    @Test
+    void decide_delistedReview_keepShouldConflict() {
+        SkuDelistReviewService service = service();
+        SkuDelistReview review = new SkuDelistReview();
+        review.setId(1L);
+        review.setSkuId("SKU-A");
+        review.setReviewStatus("DELISTED");
+        SkuCatalog sku = sku("SKU-A", "可乐", "INACTIVE");
+        when(reviewRepository.findBySkuIdForUpdate("SKU-A")).thenReturn(Optional.of(review));
+        when(skuCatalogRepository.findById("SKU-A")).thenReturn(Optional.of(sku));
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.decide("SKU-A", "KEEP", null, null, 1L));
+        verify(reviewRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    /** 替换 SKU 必须存在且在售，不能填不存在/已停售的 SKU 当替换建议。 */
+    @Test
+    void decide_replaceSkuNotOnShelfShouldReject() {
+        SkuDelistReviewService service = service();
+        SkuDelistReview review = new SkuDelistReview();
+        review.setId(1L);
+        review.setSkuId("SKU-A");
+        review.setReviewStatus("PENDING");
+        SkuCatalog sku = sku("SKU-A", "可乐", "ACTIVE");
+        SkuCatalog replace = sku("SKU-B", "果汁", "INACTIVE");
+        when(reviewRepository.findBySkuIdForUpdate("SKU-A")).thenReturn(Optional.of(review));
+        when(skuCatalogRepository.findById("SKU-A")).thenReturn(Optional.of(sku));
+        when(skuCatalogRepository.findById("SKU-B")).thenReturn(Optional.of(replace));
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.decide("SKU-A", "DELIST", "滞销", "SKU-B", 1L));
+        verify(reviewRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    /** 禁售商品不进诊断（与已下架同理，且确认下架不得把禁售降级）。 */
+    @Test
+    void runReview_shouldSkipDisabledSkus() {
+        SkuDelistReviewService service = service();
+        when(lineRepository.skuBreakdownSinceCountable(any(), any()))
+                .thenReturn(List.<Object[]>of());
+        when(inventoryRepository.findAllAfter(null, null, SkuDelistReviewService.STOCK_PAGE_SIZE))
+                .thenReturn(List.of());
+        when(skuCatalogRepository.findAllByOrderBySkuIdAsc())
+                .thenReturn(List.of(sku("SKU-A", "可乐", "ACTIVE"), sku("SKU-B", "果汁", "DISABLED")));
+        when(reviewRepository.findBySkuId(anyString())).thenReturn(Optional.empty());
+        when(reviewRepository.findAll()).thenReturn(List.of());
+
+        service.runReview(1L, 30);
+
+        verify(reviewRepository, org.mockito.Mockito.times(1)).insert(any(SkuDelistReview.class));
     }
 }

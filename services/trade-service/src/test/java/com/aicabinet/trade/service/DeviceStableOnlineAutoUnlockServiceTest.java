@@ -88,6 +88,7 @@ class DeviceStableOnlineAutoUnlockServiceTest {
         when(devices.findByOnlineStatusAndSalesLockedTrueAndOnlineSinceBefore(
                 eq("ONLINE"), any(Instant.class), eq(200)))
                 .thenReturn(List.of(device));
+        when(devices.findByIdForUpdate("CAB-002")).thenReturn(Optional.of(device));
         when(exceptions.findByDeviceIdAndExceptionTypeInAndStatusIn(
                 eq("CAB-002"), any(), any()))
                 .thenReturn(List.of(offlineAutoLockFault("CAB-002")));
@@ -107,6 +108,7 @@ class DeviceStableOnlineAutoUnlockServiceTest {
         when(devices.findByOnlineStatusAndSalesLockedTrueAndOnlineSinceBefore(
                 eq("ONLINE"), any(Instant.class), eq(200)))
                 .thenReturn(List.of(device));
+        when(devices.findByIdForUpdate("CAB-003")).thenReturn(Optional.of(device));
         when(exceptions.findByDeviceIdAndExceptionTypeInAndStatusIn(
                 eq("CAB-003"), any(), any()))
                 .thenReturn(List.of());
@@ -129,9 +131,47 @@ class DeviceStableOnlineAutoUnlockServiceTest {
         OpsException consumerFault = new OpsException();
         consumerFault.setExceptionType("DEVICE_FAULT");
         consumerFault.setTitle("消费者报修：柜门无法打开");
+        when(devices.findByIdForUpdate("CAB-004")).thenReturn(Optional.of(device));
         when(exceptions.findByDeviceIdAndExceptionTypeInAndStatusIn(
                 eq("CAB-004"), any(), any()))
                 .thenReturn(List.of(offlineAutoLockFault("CAB-004"), consumerFault));
+
+        assertEquals(0, service().autoUnlockStableOnlineDevices());
+        verifyNoInteractions(salesLock);
+    }
+
+    /** 人工锁 + 未结案离线待办：稳定在线不得误解（原先只看故障类型会误解并清禁售标记）。 */
+    @Test
+    void skipsManualLockEvenWithOpenOfflineFault() {
+        when(systemConfig.getBoolean(SystemConfigService.DEVICE_STABLE_ONLINE_AUTO_UNLOCK_ENABLED, false))
+                .thenReturn(true);
+        when(systemConfig.getInt(SystemConfigService.DEVICE_STABLE_ONLINE_AUTO_UNLOCK_MINUTES, 5))
+                .thenReturn(5);
+        DeviceInfo device = lockedDevice("CAB-005");
+        device.setSalesLockReasonCode("MANUAL");
+        device.setSalesLockReason("运维手动停售");
+        when(devices.findByOnlineStatusAndSalesLockedTrueAndOnlineSinceBefore(
+                eq("ONLINE"), any(Instant.class), eq(200)))
+                .thenReturn(List.of(device));
+        when(devices.findByIdForUpdate("CAB-005")).thenReturn(Optional.of(device));
+
+        assertEquals(0, service().autoUnlockStableOnlineDevices());
+        verifyNoInteractions(salesLock);
+    }
+
+    /** 平台禁售在身的离线锁：稳定在线不得自动解（解锁会顺手清禁售标记）。 */
+    @Test
+    void skipsOfflineLockWhenSaleForbidden() {
+        when(systemConfig.getBoolean(SystemConfigService.DEVICE_STABLE_ONLINE_AUTO_UNLOCK_ENABLED, false))
+                .thenReturn(true);
+        when(systemConfig.getInt(SystemConfigService.DEVICE_STABLE_ONLINE_AUTO_UNLOCK_MINUTES, 5))
+                .thenReturn(5);
+        DeviceInfo device = lockedDevice("CAB-006");
+        device.setSaleForbidden(true);
+        when(devices.findByOnlineStatusAndSalesLockedTrueAndOnlineSinceBefore(
+                eq("ONLINE"), any(Instant.class), eq(200)))
+                .thenReturn(List.of(device));
+        when(devices.findByIdForUpdate("CAB-006")).thenReturn(Optional.of(device));
 
         assertEquals(0, service().autoUnlockStableOnlineDevices());
         verifyNoInteractions(salesLock);
@@ -183,6 +223,10 @@ class DeviceStableOnlineAutoUnlockServiceTest {
         device.setDeviceId(deviceId);
         device.setOnlineStatus("ONLINE");
         device.setSalesLocked(true);
+        // 真实离线自动锁的库态：锁因枚举 OFFLINE（自动解锁只认它）
+        device.setSalesLockReasonCode("OFFLINE");
+        device.setSalesLockReason("离线超时自动停售（超 10 分钟）");
+        device.setLifecycleStatus("DEPLOYED");
         return device;
     }
 

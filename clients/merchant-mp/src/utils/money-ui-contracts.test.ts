@@ -30,6 +30,13 @@ describe('money-ui-contracts · 钱包提现', () => {
       'EXCEEDS_AVAILABLE'
     );
     expect(validateWalletWithdrawAmount({ amountCents: 50, availableCents: 100 })).toBeNull();
+    // 非整数分 / 可用余额未知不得假放行
+    expect(validateWalletWithdrawAmount({ amountCents: 50.5, availableCents: 100 })).toBe(
+      'INVALID_AMOUNT'
+    );
+    expect(validateWalletWithdrawAmount({ amountCents: 50, availableCents: Number.NaN })).toBe(
+      'EXCEEDS_AVAILABLE'
+    );
   });
 
   it('仅商户角色且绑定数>1 必须选商户', () => {

@@ -30,8 +30,9 @@ const MP_WRITE_DOT =
   /\.\s*(?:insert|insertBatch|insertOrUpdate|updateById|deleteById|saveOrUpdate|saveBatch)\s*\(/;
 const WRITE_FAMILY =
   /\b(?:create|save|insert|update|delete|remove|upsert|persist|store)[A-Z]\w*\s*\(/g;
+// removeAll：FootfallAnalyticsService:156 unlisted.removeAll(listedDeviceIds) 为纯内存 TreeSet 差集，不落库
 const IN_MEMORY_ALLOW =
-  /^(?:createCell|createRow|createSheet|createCellStyle|createFont|removeIf)$/;
+  /^(?:createCell|createRow|createSheet|createCellStyle|createFont|removeIf|removeAll)$/;
 
 function* walk(dir) {
   if (!existsSync(dir)) return;

@@ -62,13 +62,25 @@ public class MarketingRoiService {
      * <p>人均与峰值都只按**已归因**行算，未归因行单列出来（{@code unattributedCount}）——
      * 把它塞进分母会把人均压成假低值，那样"有没有被一个人刷高"就再也看不出来了。
      */
+    // 窗口越界明示 400：静默钳制会让导出备注按所选天数写、数据却是另一窗口
+    private static int requireWindow(int days) {
+        if (days < 1 || days > 90) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "days 只能是 1~90");
+        }
+        return days;
+    }
+
     @Transactional(readOnly = true)
     public List<PlacementEffectRowDto> placements(int days) {
-        int window = Math.min(Math.max(days, 1), 90);
-        Instant since = LocalDate.now(ZONE).minusDays(window - 1L).atStartOfDay(ZONE).toInstant();
-        List<Map<String, Object>> rows = playEventRepository.aggregatePlacementsSince(since);
+        int window = requireWindow(days);
+        LocalDate today = LocalDate.now(ZONE);
+        Instant since = today.minusDays(window - 1L).atStartOfDay(ZONE).toInstant();
+        // 上界=明日零点：未来时刻打点（时钟漂移/脏数据）不进窗口
+        Instant until = today.plusDays(1).atStartOfDay(ZONE).toInstant();
+        List<Map<String, Object>> rows = playEventRepository.aggregatePlacementsSince(since, until);
         Map<String, Long> peaks = new HashMap<>();
-        for (Map<String, Object> p : playEventRepository.peakExposurePerUserSince(since)) {
+        for (Map<String, Object> p : playEventRepository.peakExposurePerUserSince(since, until)) {
             peaks.put(peakKey(p), asLong(p.get("max_exposure_per_user")));
         }
         Map<String, String> names = subjectNames(rows);
@@ -80,8 +92,8 @@ public class MarketingRoiService {
             long attributedExposure = asLong(r.get("attributed_exposure_count"));
             long users = asLong(r.get("exposure_users"));
             out.add(new PlacementEffectRowDto(
-                    String.valueOf(r.get("position")),
-                    String.valueOf(r.get("subject_kind")),
+                    r.get("position") == null ? "UNKNOWN" : String.valueOf(r.get("position")),
+                    r.get("subject_kind") == null ? "UNKNOWN" : String.valueOf(r.get("subject_kind")),
                     r.get("subject_id") == null ? null : asLong(r.get("subject_id")),
                     names.getOrDefault(subjectKey(r), null),
                     exposure,
@@ -91,7 +103,12 @@ public class MarketingRoiService {
                     peaks.get(peakKey(r)),
                     asLong(r.get("unattributed_count"))));
         }
-        out.sort((a, b) -> Long.compare(b.exposureCount(), a.exposureCount()));
+        // 曝光并列时按位置/主体稳定排序，分页切片与导出顺序可复现
+        out.sort(Comparator.comparingLong(PlacementEffectRowDto::exposureCount).reversed()
+                .thenComparing(PlacementEffectRowDto::position)
+                .thenComparing(PlacementEffectRowDto::subjectKind)
+                .thenComparing(PlacementEffectRowDto::subjectId,
+                        Comparator.nullsLast(Comparator.naturalOrder())));
         return out;
     }
 
@@ -106,9 +123,10 @@ public class MarketingRoiService {
             }
             if ("ACTIVITY".equals(String.valueOf(r.get("subject_kind")))) {
                 activityIds.add(id);
-            } else {
+            } else if ("AD_CAMPAIGN".equals(String.valueOf(r.get("subject_kind")))) {
                 campaignIds.add(id);
             }
+            // 未知主体种类不猜：不拿它的 id 去广告计划表撞名
         }
         Map<String, String> names = new HashMap<>();
         if (!activityIds.isEmpty()) {
@@ -125,8 +143,9 @@ public class MarketingRoiService {
     }
 
     private static String subjectKey(Map<String, Object> row) {
-        return ("ACTIVITY".equals(String.valueOf(row.get("subject_kind"))) ? "ACT|" : "CAM|")
-                + row.get("subject_id");
+        String kind = String.valueOf(row.get("subject_kind"));
+        String prefix = "ACTIVITY".equals(kind) ? "ACT|" : "AD_CAMPAIGN".equals(kind) ? "CAM|" : "UNK|";
+        return prefix + row.get("subject_id");
     }
 
     private static String peakKey(Map<String, Object> row) {
@@ -145,22 +164,31 @@ public class MarketingRoiService {
      * 就是几百次往返。现在固定为 **5 次**查询：活动清单、券定义（一次 IN）、券实例聚合（一条
      * group-by）、订单聚合（一条 join+group-by），与活动数无关。
      *
-     * <p>口径未变（逐项对齐旧实现）：领取数/核销数按「活动下全部券定义求和」；营收与券面额
-     * 按窗口内 {@code created_at >= since}、**不筛订单状态**（含退款单的毛额，旧口径如此）；
-     * 核销率 = 已使用 / 已领取（领取 0 时为 null 未统计）。无券活动依旧入表（OBS-006）。
+     * <p>口径：发券数/核销数按「活动下全部券定义求和」，发券含已撤销（撤销未用券
+     * 不得缩小核销率分母把率抬高）；营收与订单优惠按窗口内已支付类订单
+     * （PAID/COMPLETED/PARTIAL_REFUNDED/REFUNDED，与用户分析同白名单）毛额，
+     * 未支付/取消单不算带动；整单全退时券解绑回 UNUSED，该单与核销一并退出本表
+     * （部分退款仍按毛额计）。核销率 = 已使用 / 已发券（发券 0 时为 null 未统计）。
+     * 无券活动依旧入表（OBS-006）。
      * 注意同行窗口混排：领取/核销/预算为累计，订单/营收/优惠为窗口内——前端列名已标注。
      *
      * <p>🔴 T-01（2026-12-23 审查）：{@code usedCents}（「预算已用」）来自活动占用预算。
      * 优惠券**部分退款期间预算仍按核销时全额占用**（{@code CouponService.settleAfterPartialRefund}
      * 只按比例缩减订单 {@code coupon_discount_cents}，活动预算仅在整单全退 {@code newSubtotal<=0}
      * 时才释放），因此按「预算已用/核销数」统计营销成本会高于订单净优惠口径；「订单优惠」
-     * 列取订单实扣（{@code CabinetOrder.couponDiscountCents}），且本报表按毛额不筛退款单。
+     * 列取订单实扣（{@code CabinetOrder.couponDiscountCents}），部分退款单按毛额计、整单全退解绑退出。
      * 口径说明同步写入运营台 {@code MarketingRoiView} 的 HelpTip。
      */
     @Transactional(readOnly = true)
     public List<MarketingRoiRowDto> list(int days) {
-        int window = Math.min(Math.max(days, 1), 90);
-        Instant since = LocalDate.now(ZONE).minusDays(window - 1L).atStartOfDay(ZONE).toInstant();
+        int window = requireWindow(days);
+        LocalDate today = LocalDate.now(ZONE);
+        Instant since = today.minusDays(window - 1L).atStartOfDay(ZONE).toInstant();
+        Instant until = today.plusDays(1).atStartOfDay(ZONE).toInstant();
+        return listWindow(since, until);
+    }
+
+    private List<MarketingRoiRowDto> listWindow(Instant since, Instant until) {
         List<PromotionActivity> activities = activityRepository.findAllForRoi();
         if (activities.isEmpty()) {
             return List.of();
@@ -190,7 +218,7 @@ public class MarketingRoiService {
 
         // activityId -> {orderCount, revenueCents, discountCents}
         Map<Long, long[]> orderAgg = new HashMap<>();
-        for (Map<String, Object> r : orderRepository.sumCouponOrdersByActivitySince(activityIds, since)) {
+        for (Map<String, Object> r : orderRepository.sumCouponOrdersByActivitySince(activityIds, since, until)) {
             Long activityId = asLongOrNull(r.get("activity_id"));
             if (activityId == null) {
                 continue;
@@ -228,7 +256,9 @@ public class MarketingRoiService {
                     redeemRate
             ));
         }
-        out.sort(Comparator.comparingLong(MarketingRoiRowDto::orderRevenueCents).reversed());
+        out.sort(Comparator.comparingLong(MarketingRoiRowDto::orderRevenueCents).reversed()
+                .thenComparing(MarketingRoiRowDto::activityId,
+                        Comparator.nullsLast(Comparator.naturalOrder()))); // 营收并列以 id 兜底，分页/导出稳定
         return out;
     }
 

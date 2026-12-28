@@ -56,8 +56,7 @@ public class OpsPlatformFundController {
     @PostMapping("/platform-fund/accounts")
     public ApiResponse<PlatformFundAccount> create(@RequestBody Map<String, Object> body,
                                                    HttpServletRequest request) {
-        long initial = body.get("initialBalanceCents") == null
-                ? 0L : ((Number) body.get("initialBalanceCents")).longValue();
+        long initial = body == null ? 0L : integralCents(body.get("initialBalanceCents"));
         Long operatorId = operatorId(request);
         PlatformFundAccount created = platformFundService.createAccount(
                 str(body.get("channel")), str(body.get("accountName")), initial,
@@ -140,8 +139,27 @@ public class OpsPlatformFundController {
     }
 
     private static long amount(Map<String, Object> body) {
-        Number n = (Number) body.get("amountCents");
-        return n == null ? 0L : n.longValue();
+        return body == null ? 0L : integralCents(body.get("amountCents"));
+    }
+
+    /**
+     * 金额必须是整数分：此前强转 Number + longValue()，字符串金额直接 ClassCast 500，
+     * 小数金额（如 100.9）被静默截断成 100 分入账——资金入口不许截断。
+     */
+    private static long integralCents(Object value) {
+        if (value == null) {
+            return 0L;
+        }
+        if (!(value instanceof Number number)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "金额必须为整数分");
+        }
+        try {
+            return new java.math.BigDecimal(number.toString()).longValueExact();
+        } catch (ArithmeticException | NumberFormatException e) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "金额必须为整数分");
+        }
     }
 
     private static long signedAmount(Map<String, Object> body) {

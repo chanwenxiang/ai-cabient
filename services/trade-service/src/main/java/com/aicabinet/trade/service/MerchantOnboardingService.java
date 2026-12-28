@@ -20,7 +20,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 @Service
 public class MerchantOnboardingService {
@@ -73,31 +72,97 @@ public class MerchantOnboardingService {
 
     @Transactional(readOnly = true)
     public List<MerchantPaymentOnboardingDto> list(Long operatorId, String merchantId, String channel, String status) {
+        return list(operatorId, merchantId, channel, status, null);
+    }
+
+    /** 无分页兼容入口：数据范围下推 SQL，不再 LIMIT 500 静默截断后冒充全量/总数。 */
+    @Transactional(readOnly = true)
+    public List<MerchantPaymentOnboardingDto> list(Long operatorId, String merchantId, String channel,
+                                                   String status, Long onboardingId) {
         permissionService.requireAnyPermission(operatorId, "ops:merchant:onboard:list", "ops:merchant:list");
-        Map<String, String> names = merchantMapper.findAll().stream()
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
-        return onboardingMapper.search(merchantId, channel, status).stream()
-                .filter(o -> {
-                    try {
-                        merchantScopeService.requireMerchantAccess(operatorId, o.getMerchantId());
-                        return true;
-                    } catch (ResponseStatusException e) {
-                        return false;
-                    }
-                })
-                .map(o -> toDto(o, names.get(o.getMerchantId())))
+        String channelFilter = normalizeChannelFilter(channel);
+        String statusFilter = normalizeStatusFilter(status);
+        assertOnboardingIdFilter(onboardingId);
+        java.util.Set<String> allowed = merchantScopeService.allowedMerchantIds(operatorId);
+        Map<String, String> names = new java.util.HashMap<>();
+        return onboardingMapper.searchScoped(merchantId, channelFilter, statusFilter, allowed, onboardingId)
+                .stream()
+                .map(o -> toDto(o, names.computeIfAbsent(o.getMerchantId(), this::merchantName)))
                 .toList();
+    }
+
+    /** 服务端分页：total 为数据范围内真实总数；page 0-based，size 上限 200。 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> listPage(Long operatorId, String merchantId, String channel, String status,
+                                        Long onboardingId, int page, int size) {
+        permissionService.requireAnyPermission(operatorId, "ops:merchant:onboard:list", "ops:merchant:list");
+        if (page < 0 || size < 1 || size > 200) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 须 >=0，size 须在 1..200");
+        }
+        String channelFilter = normalizeChannelFilter(channel);
+        String statusFilter = normalizeStatusFilter(status);
+        assertOnboardingIdFilter(onboardingId);
+        java.util.Set<String> allowed = merchantScopeService.allowedMerchantIds(operatorId);
+        var result = onboardingMapper.searchPage(merchantId, channelFilter, statusFilter, allowed,
+                onboardingId, page, size);
+        Map<String, String> names = new java.util.HashMap<>();
+        List<MerchantPaymentOnboardingDto> items = result.getRecords().stream()
+                .map(o -> toDto(o, names.computeIfAbsent(o.getMerchantId(), this::merchantName)))
+                .toList();
+        return Map.of("items", items, "total", result.getTotal());
+    }
+
+    private static String normalizeChannelFilter(String channel) {
+        if (channel == null || channel.isBlank()) {
+            return null;
+        }
+        String normalized = channel.trim().toUpperCase();
+        if (!CHANNELS.contains(normalized)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "channel 仅支持 WECHAT/ALIPAY/PAYSCORE");
+        }
+        return normalized;
+    }
+
+    private static String normalizeStatusFilter(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        String normalized = status.trim().toUpperCase();
+        if (!STATUSES.contains(normalized)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非法 status");
+        }
+        return normalized;
+    }
+
+    private static void assertOnboardingIdFilter(Long onboardingId) {
+        if (onboardingId != null && onboardingId <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "onboardingId 须为正整数");
+        }
     }
 
     @Transactional
     public MerchantPaymentOnboardingDto upsert(Long operatorId, Long onboardingId, UpsertMerchantOnboardingRequest req) {
+        if (req == null || req.merchantId() == null || req.merchantId().isBlank()
+                || req.channel() == null || req.channel().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "商户编号与渠道必填");
+        }
         String mid = req.merchantId().trim();
         String channel = req.channel().trim().toUpperCase();
+        if (!CHANNELS.contains(channel)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "channel 仅支持 WECHAT/ALIPAY/PAYSCORE");
+        }
         return runWithOnboardingLock(mid, channel, () -> doUpsert(operatorId, onboardingId, req, mid, channel));
     }
 
     @Transactional
     public MerchantPaymentOnboardingDto review(Long operatorId, long onboardingId, boolean approve, String remark) {
+        return review(operatorId, onboardingId, approve, remark, false, null);
+    }
+
+    /** selfReview* 透传审批流单人模式自审通道：提交人兼唯一审批人时须二次确认+理由，否则本页死锁。 */
+    @Transactional
+    public MerchantPaymentOnboardingDto review(Long operatorId, long onboardingId, boolean approve, String remark,
+                                               boolean selfReviewConfirmed, String selfReviewReason) {
         permissionService.requireAnyPermission(operatorId, "ops:merchant:onboard:list", "ops:merchant:onboard:edit");
         // 先无锁读商户/渠道定分布式锁键，进锁后再 FOR UPDATE 复读：与 upsert 同序
         // （分布式锁 → 行锁），避免 review 先持行锁等分布式锁、upsert 持分布式锁等行锁的互等。
@@ -108,40 +173,82 @@ public class MerchantOnboardingService {
             MerchantPaymentOnboarding row = onboardingMapper.findByIdForUpdate(onboardingId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "进件记录不存在"));
             merchantScopeService.requireMerchantAccess(operatorId, row.getMerchantId());
-            return doReview(operatorId, row, approve, remark);
+            return doReview(operatorId, row, approve, remark, selfReviewConfirmed, selfReviewReason);
         });
     }
 
     private MerchantPaymentOnboardingDto doReview(Long operatorId, MerchantPaymentOnboarding row,
-                                                  boolean approve, String remark) {
+                                                  boolean approve, String remark,
+                                                  boolean selfReviewConfirmed, String selfReviewReason) {
         if (!SUBMITTED.equals(row.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "仅已提交进件可审批");
         }
         String bizId = String.valueOf(row.getOnboardingId());
-        if (approvalWorkflowService.instanceStatus(BIZ_MERCHANT_ONBOARD, bizId).isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "审批流尚未发起，请重新提交进件");
+        String instanceStatus = approvalWorkflowService.instanceStatus(BIZ_MERCHANT_ONBOARD, bizId)
+                .orElse(null);
+        if (instanceStatus == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批流尚未发起，请编辑该进件重新提交");
         }
+        // 审批中心先办结、进件行未同步的存量不一致：终态只允许同向同步，
+        // 反向操作不得把已批准实例的行改成驳回（completeRejected 对终态是 no-op，
+        // 旧代码却照样落 REJECTED，形成实例 APPROVED / 行 REJECTED 的分叉）。
+        if ("APPROVED".equals(instanceStatus)) {
+            if (!approve) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该进件审批已通过，不能驳回；换号请在已生效后重新提交审批");
+            }
+            return syncReviewedRow(operatorId, row, CabinetConstants.PROMOTION_STATUS_ACTIVE);
+        }
+        if (STATUS_REJECTED.equals(instanceStatus)) {
+            if (approve) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该进件审批已驳回，不能通过；请先同步驳回后编辑重提");
+            }
+            return syncReviewedRow(operatorId, row, STATUS_REJECTED);
+        }
+        if (!"PENDING".equals(instanceStatus)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批实例状态为 " + instanceStatus + "，请编辑该进件重新提交");
+        }
+        String reason = trim(selfReviewReason);
         if (!approve) {
-            approvalWorkflowService.completeRejected(operatorId, BIZ_MERCHANT_ONBOARD, bizId, trim(remark));
-            row.setStatus(STATUS_REJECTED);
-            row.setUpdatedAt(Instant.now());
-            onboardingMapper.updateById(row);
-            auditService.appendLog(operatorId, MERCHANT_ONBOARD_REVIEW, MERCHANT,
-                    row.getMerchantId(), row.getChannel() + ":REJECTED");
-            return toDto(row, merchantName(row.getMerchantId()));
+            if (trim(remark) == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "驳回原因不能为空");
+            }
+            approvalWorkflowService.completeRejected(operatorId, BIZ_MERCHANT_ONBOARD, bizId,
+                    trim(remark), selfReviewConfirmed, reason == null ? trim(remark) : reason);
+            if (!STATUS_REJECTED.equals(
+                    approvalWorkflowService.instanceStatus(BIZ_MERCHANT_ONBOARD, bizId).orElse(null))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "驳回未生效，请刷新后重试");
+            }
+            return syncReviewedRow(operatorId, row, STATUS_REJECTED);
         }
-        approvalWorkflowService.completeApproved(operatorId, BIZ_MERCHANT_ONBOARD, bizId, trim(remark));
+        approvalWorkflowService.completeApproved(operatorId, BIZ_MERCHANT_ONBOARD, bizId,
+                trim(remark), selfReviewConfirmed, reason == null ? trim(remark) : reason);
         if (approvalWorkflowService.isInstanceApproved(BIZ_MERCHANT_ONBOARD, bizId)) {
-            row.setStatus(CabinetConstants.PROMOTION_STATUS_ACTIVE);
-            row.setLastSyncedAt(Instant.now());
-            row.setUpdatedAt(Instant.now());
-            onboardingMapper.updateById(row);
-            auditService.appendLog(operatorId, MERCHANT_ONBOARD_REVIEW, MERCHANT,
-                    row.getMerchantId(), row.getChannel() + ":ACTIVE");
-        } else {
-            auditService.appendLog(operatorId, MERCHANT_ONBOARD_REVIEW, MERCHANT,
-                    row.getMerchantId(), row.getChannel() + ":NODE_APPROVED");
+            return syncReviewedRow(operatorId, row, CabinetConstants.PROMOTION_STATUS_ACTIVE);
         }
+        // 多节点/会签未办结：行保持 SUBMITTED，DTO approvalStatus=PENDING，前端不得报「已通过」。
+        auditService.appendLog(operatorId, MERCHANT_ONBOARD_REVIEW, MERCHANT,
+                row.getMerchantId(), row.getChannel() + ":NODE_APPROVED");
+        return toDto(row, merchantName(row.getMerchantId()));
+    }
+
+    private MerchantPaymentOnboardingDto syncReviewedRow(Long operatorId, MerchantPaymentOnboarding row,
+                                                         String status) {
+        row.setStatus(status);
+        // 仅登记从未同步渠道：清掉历史假同步时间，DTO 亦恒返回 null。
+        row.setLastSyncedAt(null);
+        row.setUpdatedAt(Instant.now());
+        onboardingMapper.update(null,
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<MerchantPaymentOnboarding>lambdaUpdate()
+                        .eq(MerchantPaymentOnboarding::getOnboardingId, row.getOnboardingId())
+                        .set(MerchantPaymentOnboarding::getStatus, row.getStatus())
+                        .set(MerchantPaymentOnboarding::getLastSyncedAt, null)
+                        .set(MerchantPaymentOnboarding::getUpdatedAt, row.getUpdatedAt()));
+        auditService.appendLog(operatorId, MERCHANT_ONBOARD_REVIEW, MERCHANT,
+                row.getMerchantId(), row.getChannel() + ":" + status);
         return toDto(row, merchantName(row.getMerchantId()));
     }
 
@@ -151,7 +258,8 @@ public class MerchantOnboardingService {
         permissionService.requirePermission(operatorId, "ops:merchant:onboard:edit");
         merchantScopeService.requireMerchantAccess(operatorId, mid);
         merchantMapper.findById(mid)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "商户不存在"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "商户不存在：进件不新建商户，请先在「商户与分账」新建商户后填其编号"));
         if (!CHANNELS.contains(channel)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "channel 仅支持 WECHAT/ALIPAY/PAYSCORE");
         }
@@ -161,7 +269,11 @@ public class MerchantOnboardingService {
         boolean externalChanged = row.getOnboardingId() != null
                 && (!java.util.Objects.equals(blankToNull(row.getExternalMchId()), blankToNull(req.externalMchId()))
                 || !java.util.Objects.equals(blankToNull(row.getExternalRef()), blankToNull(req.externalRef())));
-        assertUpsertStatusTransition(previousStatus, status, row.getOnboardingId(), externalChanged);
+        String approvalStatus = row.getOnboardingId() == null ? null
+                : approvalWorkflowService.instanceStatus(BIZ_MERCHANT_ONBOARD,
+                        String.valueOf(row.getOnboardingId())).orElse(null);
+        assertUpsertStatusTransition(previousStatus, status, row.getOnboardingId(), externalChanged,
+                approvalStatus);
         applyOnboardingFields(row, mid, channel, status, req);
         if (row.getOnboardingId() == null) {
             onboardingMapper.insert(row);
@@ -205,20 +317,43 @@ public class MerchantOnboardingService {
             }
             return row;
         }
-        MerchantPaymentOnboarding row = onboardingMapper.findByMerchantAndChannelForUpdate(mid, channel)
-                .orElseGet(MerchantPaymentOnboarding::new);
-        if (row.getOnboardingId() == null) {
-            row.setCreatedAt(Instant.now());
-        }
+        // 新建与编辑分开：每商户每渠道仅一条（uk_merchant_channel）。旧 upsert 语义下
+        // 「新建」撞已有行会静默改掉旧行（含已生效行换号），操作者以为新建了一条。
+        onboardingMapper.findByMerchantAndChannelForUpdate(mid, channel).ifPresent(existing -> {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该商户该渠道已有进件记录（ID " + existing.getOnboardingId()
+                            + "），请在列表中编辑该条，不要重复新建");
+        });
+        MerchantPaymentOnboarding row = new MerchantPaymentOnboarding();
+        row.setCreatedAt(Instant.now());
         return row;
     }
 
     private void assertUpsertStatusTransition(String previousStatus, String status, Long onboardingId,
-                                              boolean externalChanged) {
+                                              boolean externalChanged, String approvalStatus) {
         boolean approvalEnabled = approvalWorkflowService.isDefinitionEnabled(BIZ_MERCHANT_ONBOARD);
         // 审批中冻结整行（含外部商户号/外部单号/备注）：审批人看到的快照不得被提交后改号掉包。
-        if (SUBMITTED.equals(previousStatus)) {
+        // 行状态与实例不一致时（草稿行挂 PENDING 实例）同样冻结，防审批快照被掉包。
+        if ("PENDING".equals(approvalStatus)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "审批中的进件请通过审批操作处理");
+        }
+        if (SUBMITTED.equals(previousStatus)
+                && approvalStatus != null && !"CANCELLED".equals(approvalStatus)) {
+            // 实例已办结但行未同步：先走审批同步（通过→已登记生效 / 驳回→已驳回），
+            // 不许借编辑把终态审批的结果改掉。实例缺失/已取消的孤儿行允许重新提交或退回草稿自愈。
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该进件审批已办结但状态未同步，请先在列表执行同步后再编辑");
+        }
+        if (STATUS_REJECTED.equals(status) && !STATUS_REJECTED.equals(previousStatus)) {
+            // 驳回只能由审批产生；借编辑接口直写 REJECTED 是无审批人的假驳回。
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "已驳回状态只能由审批驳回产生，不能直接保存为已驳回");
+        }
+        if (SUBMITTED.equals(status) && !approvalEnabled) {
+            // 审批流停用时提交审批会落成无实例的 SUBMITTED 孤儿（冻结且无人能批）。
+            // 维持既有口径：停用时可保存草稿，或直接登记生效（仅登记，不开通渠道）。
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "进件审批流未启用：请保存为草稿，或直接登记生效（仅登记）");
         }
         if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(previousStatus)) {
             // 已生效进件不许借更新接口降级/停用：降到草稿再改号重提会撞上旧 APPROVED 实例，
@@ -263,9 +398,9 @@ public class MerchantOnboardingService {
         row.setExternalRef(blankToNull(req.externalRef()));
         row.setNote(blankToNull(req.note()));
         row.setUpdatedAt(Instant.now());
-        if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(status) || SUBMITTED.equals(status)) {
-            row.setLastSyncedAt(Instant.now());
-        }
+        // 仅登记从未向渠道同步：旧代码在提交/生效时写 lastSyncedAt=now，
+        // 页面「最近同步」会误导为已同步到微信/支付宝。恒清为 null。
+        row.setLastSyncedAt(null);
     }
 
     private void maybeStartOnboardingApproval(Long operatorId, String mid, String channel,
@@ -285,10 +420,20 @@ public class MerchantOnboardingService {
         if ("APPROVED".equals(approvalStatus)) {
             // 第二轮提交（已生效换号，或存量草稿带着旧批准）：start 对 APPROVED 是 no-op，
             // 必须显式重开一轮，否则旧批准会被当成新号的批准直接生效。
-            approvalWorkflowService.restartAfterApproved(BIZ_MERCHANT_ONBOARD, bizId, operatorId, title);
+            if (!approvalWorkflowService.restartAfterApproved(
+                    BIZ_MERCHANT_ONBOARD, bizId, operatorId, title)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "审批状态已变化，请刷新后重新提交");
+            }
             return;
         }
-        approvalWorkflowService.start(BIZ_MERCHANT_ONBOARD, bizId, operatorId, title);
+        // startRequired：定义停用/无节点时 fail-closed 回滚整笔。旧 start() 静默返回，
+        // 行落 SUBMITTED 却无审批实例，冻结且无人能批（孤儿单）。
+        approvalWorkflowService.startRequired(BIZ_MERCHANT_ONBOARD, bizId, operatorId, title);
+        if (approvalWorkflowService.instanceStatus(BIZ_MERCHANT_ONBOARD, bizId).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批流未能发起，请联系管理员检查进件审批配置后重新提交");
+        }
     }
 
     @Transactional(readOnly = true)
@@ -302,8 +447,8 @@ public class MerchantOnboardingService {
                 "alipayPayLive", alipayProperties.isConfigured() && !mock,
                 "payScoreLive", payScoreProperties.liveChargeEnabled() && !mock,
                 "hint", mock
-                        ? "仅登记：进件状态与外部门店号只留痕，不调用微信/支付宝进件 OpenAPI"
-                        : "仅登记：生产亦可先登记外部门店号；真实进件 OpenAPI 尚未挂接"
+                        ? "仅登记：进件状态与外部商户号只留痕，不调用微信/支付宝进件 OpenAPI；审批通过仅表示登记生效，不代表渠道已开通"
+                        : "仅登记：可先登记外部商户号；真实微信/支付宝进件 OpenAPI 尚未挂接，审批通过不代表渠道已开通"
         );
     }
 
@@ -317,10 +462,15 @@ public class MerchantOnboardingService {
         String approvalStatus = o.getOnboardingId() == null ? null
                 : approvalWorkflowService.instanceStatus(BIZ_MERCHANT_ONBOARD, String.valueOf(o.getOnboardingId()))
                 .orElse(null);
+        String rejectReason = o.getOnboardingId() != null && STATUS_REJECTED.equals(o.getStatus())
+                ? approvalWorkflowService.approvalRejectReason(BIZ_MERCHANT_ONBOARD,
+                        String.valueOf(o.getOnboardingId())).orElse(null)
+                : null;
+        // lastSyncedAt 恒 null：仅登记模式从未同步渠道，历史假同步时间不回显。
         return new MerchantPaymentOnboardingDto(
                 o.getOnboardingId(), o.getMerchantId(), merchantName, o.getChannel(), o.getStatus(),
-                o.getExternalMchId(), o.getExternalRef(), o.getNote(), o.getLastSyncedAt(),
-                o.getCreatedAt(), o.getUpdatedAt(), live, approvalStatus);
+                o.getExternalMchId(), o.getExternalRef(), o.getNote(), null,
+                o.getCreatedAt(), o.getUpdatedAt(), live, approvalStatus, rejectReason);
     }
 
     private String merchantName(String merchantId) {

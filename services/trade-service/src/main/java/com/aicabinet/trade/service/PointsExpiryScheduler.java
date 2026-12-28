@@ -137,7 +137,7 @@ public class PointsExpiryScheduler {
             return new int[]{0, 0};
         }
         try {
-            return new int[]{pointsCouponRefundService.refundExpiredCouponPoints(200), 0};
+            return pointsCouponRefundService.refundExpiredCouponPointsWithOutcome(200);
         } catch (Exception e) {
             log.error("expired coupon points refund scan failed", e);
             return new int[]{0, 1};

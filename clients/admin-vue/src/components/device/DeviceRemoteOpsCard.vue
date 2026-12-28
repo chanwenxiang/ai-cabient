@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type {
   DeviceRemoteOpsPolicy,
   DeviceRepairTicketRow
@@ -31,6 +31,8 @@ const props = defineProps<{
   /** 策略拉取失败：模板改显错误块 + 重试，绝不渲染可编辑开关（P1-1） */
   policyLoadFailed: boolean;
   policyLoading: boolean;
+  /** 策略整份 PUT 在途：禁用开关与锁机按钮，防拨动被回包覆盖或与指令互相写回 */
+  policySaving?: boolean;
   repairTickets: DeviceRepairTicketRow[];
   repairHydrated: boolean;
   policyLabel: (policyCode?: string | null) => string;
@@ -50,6 +52,26 @@ const emit = defineEmits<{
   'reload-policy': [];
   'update:refundPolicyDraft': [value: string];
 }>();
+
+/**
+ * 策略开关禁用条件：保存中再拨会被 PUT 回包整份覆盖（拨动静默丢失）；
+ * LOCK/UNLOCK 指令在途时整份 PUT 会把指令刚改的锁态写回去。
+ */
+const policySwitchDisabled = computed(
+  () =>
+    !props.canEditDevice ||
+    !!props.policySaving ||
+    props.cmdLoading === 'LOCK' ||
+    props.cmdLoading === 'UNLOCK'
+);
+
+/** 禁售 ⇒ 营业锁机（后端同口径）：本地先联动，开关不等回包才跳变。 */
+function onSaleForbiddenChange(value: boolean | string | number) {
+  if (value === true && policy.value) {
+    policy.value.salesLocked = true;
+  }
+  emit('save-policy');
+}
 
 /** 将邑柜协议无运维开门（trade 侧 501），前端不再放出该按钮。 */
 const jiangyiRegistered = ref(false);
@@ -115,6 +137,7 @@ watch(
             v-hasPermi="['ops:device:edit']"
             type="warning"
             plain
+            :disabled="policySaving"
             :loading="cmdLoading === 'LOCK'"
             @click="emit('send-command', 'LOCK')"
             >锁机停售</el-button
@@ -124,6 +147,7 @@ watch(
             v-hasPermi="['ops:device:edit']"
             type="success"
             plain
+            :disabled="policySaving"
             :loading="cmdLoading === 'UNLOCK'"
             @click="emit('send-command', 'UNLOCK')"
             >解锁营业</el-button
@@ -280,36 +304,38 @@ watch(
         <el-form v-else-if="policy" label-width="auto" class="policy-form" @submit.prevent>
           <div class="policy-switch-grid">
             <el-form-item label="营业锁机">
+              <!-- 禁售开启时不可单独关锁机：后端 wantLocked=salesLocked||saleForbidden，
+                   单关只会回包弹回并误报保存成功；先关禁售，或用左侧「解锁营业」一并解除 -->
               <el-switch
                 v-model="policy.salesLocked"
-                :disabled="!canEditDevice"
+                :disabled="policySwitchDisabled || policy.saleForbidden"
                 @change="() => emit('save-policy')"
               />
             </el-form-item>
             <el-form-item label="价格锁定">
               <el-switch
                 v-model="policy.priceLocked"
-                :disabled="!canEditDevice"
+                :disabled="policySwitchDisabled"
                 @change="() => emit('save-policy')"
               />
             </el-form-item>
             <el-form-item label="禁改商品">
               <el-switch
                 v-model="policy.skuEditForbidden"
-                :disabled="!canEditDevice"
+                :disabled="policySwitchDisabled"
                 @change="() => emit('save-policy')"
               />
             </el-form-item>
             <el-form-item label="禁售">
               <el-switch
                 v-model="policy.saleForbidden"
-                :disabled="!canEditDevice"
-                @change="() => emit('save-policy')"
+                :disabled="policySwitchDisabled"
+                @change="onSaleForbiddenChange"
               />
             </el-form-item>
           </div>
           <div class="field-hint">
-            打开或关闭以上开关会同步到柜机立即生效；「禁售」会同时开启营业锁机。停售期间仍可签到后补货开门（不产生消费者账单）。
+            打开或关闭以上开关会同步到柜机立即生效；「禁售」会同时开启营业锁机，禁售开启时营业锁机开关不可单独关闭（先关闭禁售，或用左侧「解锁营业」一并解除禁售）。停售期间仍可签到后补货开门（不产生消费者账单）。
           </div>
         </el-form>
 

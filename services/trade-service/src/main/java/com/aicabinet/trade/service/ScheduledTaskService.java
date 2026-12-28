@@ -287,7 +287,7 @@ public class ScheduledTaskService {
 
     private ScheduledTaskDto doSetRemark(Long operatorId, String taskKey, String remark) {
         ScheduledTask row = requireTaskForUpdate(taskKey);
-        row.setRemark(remark == null ? null : remark.trim());
+        row.setRemark(blankToNull(remark));
         // 同 doUpdateMeta：备注编辑不刷 updatedAt，不得续期 NEVER_RUN 宽限。
         taskRepository.save(row);
         // R13-MA-174 兄弟路径（2026-11-12 核查补）：备注清空走同一"updateById 跳 null"陷阱。
@@ -476,11 +476,11 @@ public class ScheduledTaskService {
         if (RESULT_FAILED.equalsIgnoreCase(row.getLastResult())) {
             return;
         }
-        Instant now = Instant.now();
         row.setLastResult(RESULT_SKIPPED);
         row.setLastMessage(truncate(message, 500));
         row.setLastDurationMs(0L);
-        row.setUpdatedAt(now);
+        // 不刷 updatedAt：它是 NEVER_RUN 宽限起点，跳过反复刷新会给从未执行的
+        // 任务无限续期宽限（与 last_run_at 不推进同一口径）。
         taskRepository.save(row);
     }
 
@@ -808,7 +808,11 @@ public class ScheduledTaskService {
         if (raw == null || raw.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "任务分组不能为空");
         }
-        return raw.trim().toUpperCase(Locale.ROOT);
+        String group = raw.trim().toUpperCase(Locale.ROOT);
+        if (group.length() > 32) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "任务分组最长 32 字");
+        }
+        return group;
     }
 
     private static String blankToNull(String s) {

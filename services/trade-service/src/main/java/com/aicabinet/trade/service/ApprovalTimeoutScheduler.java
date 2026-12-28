@@ -144,6 +144,11 @@ public class ApprovalTimeoutScheduler {
                     Duration.between(first.getCreatedAt(), now).toHours());
             String severity = severityFor(waitedHours);
             ApprovalInstance instance = instanceRepository.selectById(first.getInstanceId());
+            // 实例已办结/作废却残留 PENDING 待办（僵尸任务）不得再报超时卡：
+            // 关卡判据看待办是否 PENDING，僵尸任务会让卡永不自动关闭。
+            if (instance == null || !"PENDING".equals(instance.getStatus())) {
+                continue;
+            }
             String biz = instance == null
                     ? "instanceId=" + first.getInstanceId()
                     : instance.getBizType() + "/" + instance.getBizId()

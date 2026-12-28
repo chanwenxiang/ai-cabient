@@ -94,7 +94,6 @@
           selectable
           empty-text="暂无数据"
           :default-sort="tableDefaultSort"
-          @row-click="onRowClick"
           @sort-change="onSortChange"
         >
           <el-table-column
@@ -437,9 +436,8 @@ function navigateRow(row: SalesRow) {
   }
 }
 
-function onRowClick(row: SalesRow) {
-  if (canNavigateRow(row)) navigateRow(row);
-}
+// 不挂整行点击导航：勾选行做选中导出时点击复选框会冒泡成 row-click 直接跳走，
+// 选中导出在可导航维度（商品/货柜/商户）实际不可用；下钻保留编码/名称链接按钮。
 
 function onSortChange(payload: {
   prop: string;
@@ -577,7 +575,16 @@ function onPresetChange(preset: RangePreset | string) {
 }
 
 function onRangePicked() {
-  rangePreset.value = 'custom';
+  // 与维度/柜机/快捷预设一致自动查询：原只改 range 不查，页面停留在旧区间数据，
+  // 此时点导出却按新区间出文件，页面与导出静默不一致。
+  if (!range.value?.[0] || !range.value?.[1]) {
+    // 清空区间恢复近 7 天明示窗口，不让后端缺省窗口与页面空白区间对不上
+    rangePreset.value = '7d';
+    range.value = rangeForPreset('7d');
+  } else {
+    rangePreset.value = 'custom';
+  }
+  search();
 }
 
 function reset() {

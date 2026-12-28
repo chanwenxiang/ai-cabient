@@ -149,6 +149,23 @@ class BalanceRefundReviewFlowTest {
         assertEquals("cwx", result.items().get(0).reviewerName());
     }
 
+    /** 终审通过也必须落审批人/备注：此前仅初审 updateById，终审人留痕丢失、审计回落系统账号。 */
+    @Test
+    void completeApprovalGate_fullyApproved_persistsReviewer() {
+        BalanceRefundRequest req = pendingRequest();
+        when(requestMapper.selectByIdForUpdate(77L)).thenReturn(Optional.of(req));
+        when(approvalWorkflowService.isInstanceApproved("BALANCE_REFUND", "77")).thenReturn(true);
+
+        BalanceRefundService.ApprovalGate gate = service.completeApprovalGate(10002L, 77L, "终审通过");
+
+        assertTrue(gate.fullyApproved());
+        ArgumentCaptor<BalanceRefundRequest> captor =
+                ArgumentCaptor.forClass(BalanceRefundRequest.class);
+        verify(requestMapper).updateById(captor.capture());
+        assertEquals(10002L, captor.getValue().getReviewerId());
+        assertEquals("终审通过", captor.getValue().getReviewRemark());
+    }
+
     /** C05(a)：outRefundNo 稳定按切片序号（BR{id}-S{n}），重试不换号。 */
     @Test
     void debitAndMarkProcessing_assignsStableSliceNumbersAndDebits() {
@@ -255,7 +272,7 @@ class BalanceRefundReviewFlowTest {
                 eq("77"), eq("BALANCE_REFUND_REVERSAL:BRTL77"), contains("冲回"));
         ArgumentCaptor<BalanceRefundRequest> reqCaptor =
                 ArgumentCaptor.forClass(BalanceRefundRequest.class);
-        verify(requestMapper, org.mockito.Mockito.times(2)).updateById(reqCaptor.capture());
+        verify(requestMapper, org.mockito.Mockito.times(3)).updateById(reqCaptor.capture());
         assertEquals("PARTIAL", reqCaptor.getValue().getStatus());
         assertTrue(reqCaptor.getValue().getFailReason() != null);
     }
@@ -288,7 +305,7 @@ class BalanceRefundReviewFlowTest {
                 eq("77"), eq("BALANCE_REFUND_REVERSAL:BRTL77"), contains("冲回"));
         ArgumentCaptor<BalanceRefundRequest> reqCaptor =
                 ArgumentCaptor.forClass(BalanceRefundRequest.class);
-        verify(requestMapper, org.mockito.Mockito.times(2)).updateById(reqCaptor.capture());
+        verify(requestMapper, org.mockito.Mockito.times(3)).updateById(reqCaptor.capture());
         assertEquals("FAILED", reqCaptor.getValue().getStatus());
     }
 

@@ -48,6 +48,9 @@ const rows = ref<RestockVideoRow[]>([]);
 const detail = ref<PlayUrlView | null>(null);
 const detailId = ref<number | null>(null);
 const detailLoading = ref(false);
+/** 连点两个任务/两行时，过期响应不得覆盖当前任务的视频列表与播放地址 */
+let loadSeq = 0;
+let detailSeq = 0;
 
 function open(task: { taskId?: number | null }) {
   taskId.value = task.taskId ?? null;
@@ -63,33 +66,40 @@ async function load() {
     ElMessage.warning('该任务没有关联补货会话');
     return;
   }
+  const seq = ++loadSeq;
   loading.value = true;
   try {
-    rows.value = await api.request<RestockVideoRow[]>(
+    const data = await api.request<RestockVideoRow[]>(
       AdminEndpoints.jiangyiOrderVideosByTask(taskId.value),
       'GET'
     );
+    if (seq !== loadSeq) return;
+    rows.value = data;
   } catch (e) {
-    ElMessage.error(errorMessage(e, '查询补货视频失败'));
+    if (seq === loadSeq) ElMessage.error(errorMessage(e, '查询补货视频失败'));
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
 async function openDetail(row: RestockVideoRow) {
+  const seq = ++detailSeq;
   detailId.value = row.id;
   detailLoading.value = true;
   detail.value = null;
   try {
-    detail.value = await api.request<PlayUrlView>(
+    const data = await api.request<PlayUrlView>(
       AdminEndpoints.jiangyiOrderVideoPlayUrl(row.id),
       'GET'
     );
+    if (seq !== detailSeq) return;
+    detail.value = data;
   } catch (e) {
+    if (seq !== detailSeq) return;
     ElMessage.error(errorMessage(e, '获取播放地址失败'));
     detailId.value = null;
   } finally {
-    detailLoading.value = false;
+    if (seq === detailSeq) detailLoading.value = false;
   }
 }
 

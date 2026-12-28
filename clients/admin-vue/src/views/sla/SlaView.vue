@@ -19,7 +19,10 @@
       </div>
     </template>
 
-    <el-empty v-if="listHydrated && !data" description="暂无服务时限数据" />
+    <el-empty
+      v-if="listHydrated && !data"
+      :description="loadFailed ? '服务时限数据加载失败，请刷新重试' : '暂无服务时限数据'"
+    />
     <template v-else>
       <el-row :gutter="12" class="stat-row">
         <el-col v-for="tile in statTiles" :key="tile.label" :xs="12" :sm="8" :md="6">
@@ -78,6 +81,7 @@ import { ElMessage } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { formatDateTime } from '@aicabinet/shared-uni/format';
 
 import { basisLabel, countPairText, reportCountText, sampleRateText } from '@/utils/report-metrics';
 
@@ -108,6 +112,7 @@ interface SlaMetrics {
 
 const loading = ref(false);
 const listHydrated = ref(false);
+const loadFailed = ref(false);
 const data = ref<SlaMetrics | null>(null);
 let loadSeq = 0;
 
@@ -121,8 +126,16 @@ function pct(v?: number | null) {
 const basisAsOfText = computed(() => {
   const d = data.value;
   if (!d) return '';
-  const asOf = d.asOf ? ` · 读取时点 ${String(d.asOf).slice(0, 19).replace('T', ' ')}` : '';
-  return ` · ${basisLabel(d.basis, '投放柜时点在线率')}${asOf}`;
+  // asOf 是 Instant(UTC)：slice 直显会差 8 小时，须按本地时区格式化
+  const asOf = d.asOf ? ` · 读取时点 ${formatDateTime(d.asOf) || d.asOf}` : '';
+  let stale = '';
+  if (d.snapshotDate) {
+    const snap = new Date(`${d.snapshotDate}T00:00:00`);
+    const days = Math.floor((Date.now() - snap.getTime()) / 86400000);
+    if (Number.isFinite(days) && days > 1)
+      stale = ` · ⚠ 快照已过期 ${days - 1} 天（日快照任务可能未跑）`;
+  }
+  return ` · ${basisLabel(d.basis, '投放柜时点在线率')}${asOf}${stale}`;
 });
 
 /** 开门时长常含超时关门样本，禁止只丢裸毫秒让运营误读成「识别慢」。 */
@@ -172,9 +185,11 @@ async function load() {
     const next = await api.request<SlaMetrics>(AdminEndpoints.sla, 'GET');
     if (seq !== loadSeq) return;
     data.value = next;
+    loadFailed.value = false;
   } catch (e) {
     if (seq !== loadSeq) return;
     // 首屏失败才清空；软刷新失败保留上次 KPI，避免闪「暂无」
+    loadFailed.value = true;
     if (!listHydrated.value) data.value = null;
     ElMessage.error(e instanceof Error ? e.message : '加载失败');
   } finally {

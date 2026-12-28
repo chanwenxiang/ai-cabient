@@ -10,6 +10,10 @@
     100016/100017/100018 台账各 4 件，按柜判全变 0，低库存从 3 条虚增到 6 条）。
     SKU 级判据与 InventoryLotService.lotLedgerSkuIds 的语义一致（区分「卖光了」与
     「从来没进过账本」）。
+    可售条件与 DeviceSkuLotMapper.sumSellableQuantity / selectSumSellableBySku 逐字同义：
+    UPPER(status) 在售、quantity>0、expiry_date > CURRENT_DATE + 禁售天数
+    （sku_catalog.block_sale_days_before_expiry，缺行按 0）。旧写法只看 status，
+    过期/禁售窗内批次仍计可售 ⇒ 计数与库存健康列表（走 sellableQtyBySku）对不上。
   -->
   <sql id="effectiveSellableQty">
     <![CDATA[
@@ -18,9 +22,12 @@
                    WHERE x.device_id = i.device_id AND x.sku_id = i.sku_id)
       THEN COALESCE((
         SELECT SUM(l.quantity) FROM device_sku_lot l
+        LEFT JOIN sku_catalog sc ON sc.sku_id = l.sku_id
         WHERE l.device_id = i.device_id
           AND l.sku_id = i.sku_id
-          AND l.status IN ('ON_SALE', 'NEAR_EXPIRY')
+          AND UPPER(l.status) IN ('ON_SALE', 'NEAR_EXPIRY')
+          AND l.quantity > 0
+          AND l.expiry_date > CURRENT_DATE + COALESCE(sc.block_sale_days_before_expiry, 0)
       ), 0)
       ELSE i.quantity
     END
@@ -35,12 +42,13 @@
   -->
   <sql id="onShelfSkuOnly">
     <![CDATA[
-    EXISTS (SELECT 1 FROM sku_catalog s WHERE s.sku_id = i.sku_id AND s.status = 'ACTIVE')
+    EXISTS (SELECT 1 FROM sku_catalog s WHERE s.sku_id = i.sku_id AND UPPER(s.status) = 'ACTIVE')
     ]]>
   </sql>
 
   <sql id="lowStockPredicate">
-    (<include refid="effectiveSellableQty"/>) <![CDATA[ <= i.low_threshold ]]>
+    <!-- 阈值与 SkuStockLevel.of 同源：qty <= GREATEST(low_threshold, 0)（负阈值按 0，只认缺货）。 -->
+    (<include refid="effectiveSellableQty"/>) <![CDATA[ <= GREATEST(i.low_threshold, 0) ]]>
     AND <include refid="onShelfSkuOnly"/>
   </sql>
 

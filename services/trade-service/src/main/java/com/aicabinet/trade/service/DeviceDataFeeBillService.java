@@ -43,6 +43,17 @@ public class DeviceDataFeeBillService {
     private final DistributedLockService distributedLockService;
     private final FeeBillMonthResolver monthResolver;
     private final MerchantScopeService merchantScopeService;
+    /** 自注入代理：逐台独立事务（setter 注入，存量构造器不变）。 */
+    private DeviceDataFeeBillService self;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSelf(@org.springframework.context.annotation.Lazy DeviceDataFeeBillService self) {
+        this.self = self;
+    }
+
+    private DeviceDataFeeBillService txSelf() {
+        return self != null ? self : this;
+    }
 
     public DeviceDataFeeBillService(DeviceDataFeeBillMapper billMapper,
                                     DeviceInfoMapper deviceMapper,
@@ -72,35 +83,54 @@ public class DeviceDataFeeBillService {
     public PageResult<DeviceDataFeeBillDto> list(Long operatorId, String billMonth, String status,
                                                  String deviceId, int page, int size) {
         permissionService.requirePermission(operatorId, "ops:org:list");
+        String month = billMonth == null || billMonth.isBlank() ? null
+                : monthResolver.requireValid(billMonth.trim());
+        String st = blankToNull(status);
+        if (st != null && !java.util.Set.of("UNPAID", "PAID", "VOID").contains(st.toUpperCase())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非法 status：" + st);
+        }
         int p = monthResolver.clampPage(page);
         int s = monthResolver.clampPageSize(size);
-        var result = billMapper.searchPage(blankToNull(billMonth), blankToNull(status),
+        var result = billMapper.searchPage(month, st == null ? null : st.toUpperCase(),
                 merchantScopeService.pushdownDeviceIds(operatorId, deviceId), p, s);
         return new PageResult<>(result.getRecords().stream().map(this::toDto).toList(), p, s, result.getTotal());
     }
 
-    @Transactional
     public DeviceDataFeeBillDto generateForDevice(Long operatorId, String deviceId,
                                                   GenerateMonthlyFeeBillsRequest request) {
         String month = monthResolver.resolve(request == null ? null : request.billMonth());
-        return runWithLock(deviceId, month, () -> doGenerateOne(operatorId, deviceId, month));
+        // 锁在事务外层（同 SiteRentBillService §10#70）：旧版 @Transactional 包住取锁，
+        // unlock 先于 commit，并发防重窗口敞开
+        return runWithLock(deviceId, month,
+                () -> txSelf().doGenerateOneTx(operatorId, deviceId, month));
     }
 
-    @Transactional
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public DeviceDataFeeBillDto doGenerateOneTx(Long operatorId, String deviceId, String month) {
+        return doGenerateOne(operatorId, deviceId, month);
+    }
+
     public List<DeviceDataFeeBillDto> generateForAllCharged(Long operatorId, GenerateMonthlyFeeBillsRequest request) {
         permissionService.requirePermission(operatorId, "ops:org:edit");
         return generateAllInternal(operatorId, monthResolver.resolve(request == null ? null : request.billMonth()));
     }
 
     /** 定时任务入口：无操作员鉴权。 */
-    @Transactional
     public List<DeviceDataFeeBillDto> autoGenerate(String billMonthOrBlank) {
         return generateAllInternal(null, monthResolver.resolve(billMonthOrBlank));
     }
 
     private List<DeviceDataFeeBillDto> generateAllInternal(Long operatorId, String month) {
         List<DeviceDataFeeBillDto> created = new ArrayList<>();
+        List<String> failures = new ArrayList<>();
+        int attempted = 0;
+        // 受限运营只出自己范围内的柜机（旧版一键全平台出账）；定时任务 operatorId=null 不受限
+        java.util.Set<String> allowed = operatorId == null ? null
+                : merchantScopeService.allowedDeviceIds(operatorId);
         for (DeviceInfo device : deviceMapper.findAllOrderByDeviceIdAsc()) {
+            if (allowed != null && !allowed.contains(device.getDeviceId())) {
+                continue;
+            }
             long perDay = device.getDataFeeCents() == null ? 0L : device.getDataFeeCents();
             if (perDay <= 0 && ledgerFeeForMonth(device.getDeviceId(), month) <= 0) {
                 // 0/NULL=不收或没配卡：合法状态，直接跳过（不出 0 元账单、不报错）。
@@ -110,10 +140,30 @@ public class DeviceDataFeeBillService {
             if (billMapper.countNonVoidByDeviceAndMonth(device.getDeviceId(), month) > 0) {
                 continue;
             }
-            created.add(runWithLock(device.getDeviceId(), month,
-                    () -> doGenerateOne(operatorId, device.getDeviceId(), month)));
+            attempted++;
+            try {
+                // 逐台独立事务：旧版整批一个事务，一台失败全批回滚且运营只看到「没账单」
+                created.add(runWithLock(device.getDeviceId(), month,
+                        () -> txSelf().doGenerateOneTx(operatorId, device.getDeviceId(), month)));
+            } catch (ResponseStatusException e) {
+                if (e.getStatusCode().value() == HttpStatus.CONFLICT.value()) {
+                    continue;
+                }
+                failures.add(device.getDeviceId() + ": " + e.getMessage());
+                log.warn("data fee bill generation failed deviceId={} month={} reason={}",
+                        device.getDeviceId(), month, e.getMessage());
+            } catch (Exception e) {
+                failures.add(device.getDeviceId() + ": " + e.getMessage());
+                log.warn("data fee bill generation failed deviceId={} month={}",
+                        device.getDeviceId(), month, e);
+            }
         }
-        log.info("data fee bills generated month={} count={} operatorId={}", month, created.size(), operatorId);
+        if (!failures.isEmpty() && created.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "流量费批量出账全部失败（" + failures.size() + "/" + attempted + "）：" + failures);
+        }
+        log.info("data fee bills generated month={} count={} attempted={} failed={} operatorId={}",
+                month, created.size(), attempted, failures.size(), operatorId);
         return created;
     }
 
@@ -123,6 +173,7 @@ public class DeviceDataFeeBillService {
         // R14-G2：读后写补行锁——无锁时并发 markPaid/voidBill 可产生「VOID 但 paidAt 残留」
         // （人工留痕通道无资金移动，但脏数据会污染月结口径）
         DeviceDataFeeBill bill = requireBillForUpdate(billId);
+        merchantScopeService.requireDeviceAccess(operatorId, bill.getDeviceId());
         if (CabinetConstants.FEE_BILL_STATUS_VOID.equals(bill.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已作废账单不可标记已付");
         }
@@ -144,6 +195,7 @@ public class DeviceDataFeeBillService {
         permissionService.requirePermission(operatorId, "ops:org:edit");
         // R14-G2：同 markPaid，行锁防状态竞态
         DeviceDataFeeBill bill = requireBillForUpdate(billId);
+        merchantScopeService.requireDeviceAccess(operatorId, bill.getDeviceId());
         if (CabinetConstants.FEE_BILL_STATUS_PAID.equals(bill.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已付账单不可作废");
         }
@@ -161,6 +213,9 @@ public class DeviceDataFeeBillService {
     private DeviceDataFeeBillDto doGenerateOne(Long operatorId, String deviceId, String month) {
         if (operatorId != null) {
             permissionService.requirePermission(operatorId, "ops:org:edit");
+        }
+        if (operatorId != null) {
+            merchantScopeService.requireDeviceAccess(operatorId, deviceId);
         }
         DeviceInfo device = deviceMapper.findById(deviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "设备不存在"));

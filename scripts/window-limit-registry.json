@@ -121,6 +121,13 @@
       "count": 1,
       "cls": "BATCH",
       "why": "反馈消息时间线单次取前 200 条（按创建时间升序，内部详情展示用，非全量取数）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/mapper/MemberPointsLotMapper.java",
+      "limit": "2000",
+      "count": 1,
+      "cls": "BATCH",
+      "why": "findExpiringBetween 积分临期提醒批任务候选扫描：markReminded 按 reminded_at IS NULL CAS 打标后退出候选，2000 仅单轮防爆量上限，下一轮继续推进，非用户列表"
     }
   ],
   "windowEntries": [
@@ -147,10 +154,10 @@
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/CompetitiveGapService.java",
-      "unit": "Days(7)",
-      "count": 2,
+      "unit": "Days(6)",
+      "count": 1,
       "cls": "PARAM_OVERRIDABLE",
-      "why": "fromDate 参数可覆盖（默认 7 天仅兜底，已实证签名）"
+      "why": "销售报表 fromDate 参数可覆盖（缺省 to-6 凑足含今日 7 个日历日闭区间；原 minusDays 多减 1 天实为 8 天，已修）"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceAvailabilityKpiService.java",
@@ -316,16 +323,9 @@
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/UserBehaviorAnalyticsService.java",
       "unit": "Days(29)",
-      "count": 1,
+      "count": 2,
       "cls": "KPI_FIXED",
-      "why": "行为分析 30 天窗口指标（since30，指标即口径）"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/UserBehaviorAnalyticsService.java",
-      "unit": "Days(30)",
-      "count": 1,
-      "cls": "KPI_FIXED",
-      "why": "沉睡用户 30 天判据（dormantCutoff，指标即口径）"
+      "why": "行为分析 30 天窗口闭区间起点 today-29（since30 与沉睡下界 dormantCutoff 各 1 处，30 个日历日含今日）"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/UserBehaviorAnalyticsService.java",
@@ -403,6 +403,20 @@
       "count": 1,
       "cls": "PARAM_OVERRIDABLE",
       "why": "补货记录/销售汇总导出默认近 30 天区间（含端点 29 天差）；fromDate/toDate 参数可覆盖，且 >366 天显式 400 报错（不静默截断）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OnCallRoster.java",
+      "unit": "Days(1)",
+      "count": 1,
+      "cls": "DATE_ARITHMETIC",
+      "why": "跨零点班次归属前一日星期判定（at.minusDays(1).getDayOfWeek()），纯日历日期偏移非取数窗口"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsDeviceAdminService.java",
+      "unit": "Days(1)",
+      "count": 1,
+      "cls": "KPI_FIXED",
+      "why": "与已登记 Days(7) 配对的「近 7 日在线率」上界昨日 today-1（今日快照 01:10 尚未落盘，avgRateByDeviceBetween(today-7, today-1)）"
     }
   ]
 }

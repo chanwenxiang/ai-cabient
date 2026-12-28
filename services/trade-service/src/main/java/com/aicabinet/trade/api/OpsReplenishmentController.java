@@ -302,9 +302,10 @@ public class OpsReplenishmentController {
             @RequestParam(name = "party", required = false) String party,
             @RequestParam(name = "from", required = false) LocalDate from,
             @RequestParam(name = "to", required = false) LocalDate to,
+            @RequestParam(name = "writeOffId", required = false) Long writeOffId,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
-        return ApiResponse.ok(writeOffClaimLedgerService.listClaims(party, from, to, page, size));
+        return ApiResponse.ok(writeOffClaimLedgerService.listClaims(party, from, to, writeOffId, page, size));
     }
 
     /**

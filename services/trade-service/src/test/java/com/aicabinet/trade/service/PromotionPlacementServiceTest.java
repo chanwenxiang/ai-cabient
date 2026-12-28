@@ -42,6 +42,7 @@ class PromotionPlacementServiceTest {
         PromotionActivity a = new PromotionActivity();
         a.setActivityId(1L);
         a.setStatus("DRAFT");
+        lenient().when(activityRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(a));
         lenient().when(activityRepository.findById(1L)).thenReturn(Optional.of(a));
     }
 
@@ -107,7 +108,7 @@ class PromotionPlacementServiceTest {
         PromotionActivity active = new PromotionActivity();
         active.setActivityId(9L);
         active.setStatus("ACTIVE");
-        when(activityRepository.findById(9L)).thenReturn(Optional.of(active));
+        when(activityRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(active));
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service.replace(9001L, 9L, List.of(new UpsertPromotionPlacementRequest("BANNER", 2L, null))));
         assertEquals(409, e.getStatusCode().value());

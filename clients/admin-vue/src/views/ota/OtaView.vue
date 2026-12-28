@@ -85,7 +85,7 @@
               <el-tag v-if="row.deviceAllowlist?.length" size="small" type="warning" effect="plain">
                 {{ row.deviceAllowlist.length }} 台
               </el-tag>
-              <span v-else>全量</span>
+              <span v-else>{{ (row.grayPercent ?? 100) >= 100 ? '全量' : '按灰度' }}</span>
             </template>
           </el-table-column>
           <el-table-column prop="minVersion" label="最低版本" width="110" class-name="col-text" />
@@ -155,7 +155,11 @@
           empty-text=" "
         >
           <template #empty
-            ><el-empty v-if="progressHydrated && !progressLoading" description="暂无升级进度上报"
+            ><el-empty
+              v-if="progressHydrated && !progressLoading"
+              :description="
+                progressLoadFailed ? '升级进度加载失败，请刷新重试' : '暂无升级进度上报'
+              "
           /></template>
           <el-table-column
             prop="deviceId"
@@ -241,15 +245,13 @@
           <el-form-item label="发布渠道" required>
             <el-select
               v-model="form.channel"
-              allow-create
               filterable
               style="width: 100%"
               placeholder="选择发布渠道"
             >
+              <!-- 后端 channel 白名单仅 stable/beta：canary/internal 选项此前必吃 400 -->
               <el-option label="稳定版" value="stable" />
               <el-option label="测试版" value="beta" />
-              <el-option label="灰度版" value="canary" />
-              <el-option label="内部版" value="internal" />
             </el-select>
           </el-form-item>
         </el-col>
@@ -477,6 +479,7 @@ const csvOptions: CrudCsvOptions = {
 const progressStatus = ref('');
 const progressLoading = ref(false);
 const progressHydrated = ref(false);
+const progressLoadFailed = ref(false);
 const progressItems = ref<OtaProgress[]>([]);
 
 function rowActions(row: OtaRelease): CrudRowAction[] {
@@ -536,8 +539,10 @@ async function loadProgress() {
     );
     if (seq !== progressSeq) return; // 连续切状态筛选：过期响应不得覆盖
     progressItems.value = Array.isArray(data) ? data : [];
+    progressLoadFailed.value = false;
   } catch (e) {
     if (seq !== progressSeq) return;
+    progressLoadFailed.value = true;
     ElMessage.error(e instanceof Error ? e.message : '加载升级进度失败');
   } finally {
     if (seq === progressSeq) {

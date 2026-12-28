@@ -116,6 +116,56 @@ class MerchantFeeLedgerServiceTest {
         verify(merchantScopeService, never()).allowedMerchantIds(any());
     }
 
+    @Test
+    @DisplayName("列表 status 非法值 400，不静默返回空表")
+    void list_invalidStatusIsBadRequest() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.list(OPERATOR, null, "BAD", null));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verifyNoInteractions(feeLedgerMapper);
+    }
+
+    @Test
+    @DisplayName("结清依据必填：空白直调 400 且不落 CAS")
+    void settle_blankRemarkIsBadRequest() {
+        MerchantFeeLedger row = new MerchantFeeLedger();
+        row.setLedgerId(1L);
+        row.setMerchantId("M-1");
+        row.setStatus("PENDING");
+        when(feeLedgerMapper.selectById(1L)).thenReturn(row);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.settle(OPERATOR, 1L, "  "));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(feeLedgerMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("月账单费用汇总只计 PENDING/SETTLED，VOIDED 不得再扣一遍")
+    void sumAmount_excludesVoided() {
+        MerchantFeeLedgerMapper mapper = org.mockito.Mockito.mock(
+                MerchantFeeLedgerMapper.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        MerchantFeeLedger a = new MerchantFeeLedger();
+        a.setAmountCents(100L);
+        MerchantFeeLedger b = new MerchantFeeLedger();
+        b.setAmountCents(200L);
+        when(mapper.selectList(any())).thenReturn(List.of(a, b));
+        long sum = mapper.sumAmountByMerchantsAndTypeAndMonth(List.of("M-1"), "DATA",
+                java.time.LocalDate.of(2026, 9, 1), java.time.LocalDate.of(2026, 9, 30));
+        assertEquals(300L, sum);
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<MerchantFeeLedger>> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(mapper).selectList(captor.capture());
+        var wrapper = (com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<MerchantFeeLedger>)
+                captor.getValue();
+        String sql = wrapper.getSqlSegment();
+        assertTrue(sql.contains("status"), "汇总必须带状态谓词排除 VOIDED：" + sql);
+        var params = wrapper.getParamNameValuePairs().values();
+        assertTrue(params.containsAll(List.of("PENDING", "SETTLED"))
+                || params.stream().anyMatch(v -> v instanceof java.util.Collection<?> c
+                        && c.containsAll(List.of("PENDING", "SETTLED"))),
+                "状态谓词须为 PENDING/SETTLED：" + params);
+    }
+
     @SuppressWarnings("unchecked")
     private com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<MerchantFeeLedger> captureWrapper() {
         ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<MerchantFeeLedger>> captor =

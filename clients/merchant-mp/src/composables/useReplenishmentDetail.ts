@@ -121,7 +121,10 @@ export function useReplenishmentDetail(opts: {
 
   function resolveDeepLinkOpenTask(): Task | undefined {
     if (!pendingDeepLink) return undefined;
-    return findDeepLinkTaskById() || findDeepLinkTaskByDevice();
+    // 深链同时带 taskId+deviceId 时只认 taskId：任务在后续页时不能先打开同柜另一张任务顶替，
+    // handleDeepLinkAfterLoad 会翻页定位指定任务。
+    if (opts.focusTaskId.value) return findDeepLinkTaskById();
+    return findDeepLinkTaskByDevice();
   }
 
   function prepareTaskDetailSheet(task: Task) {
@@ -133,6 +136,8 @@ export function useReplenishmentDetail(opts: {
     const confirmedAt = (opts.selected.value as Task & { linesConfirmedAt?: string | null })
       .linesConfirmedAt;
     opts.linesConfirmed.value = opts.selected.value.status === 'COMPLETED' || !!confirmedAt;
+    // 明细行必须先清：不清则加载中/加载失败时 sheet 里留着上一张任务的行，可被误确认到本任务
+    opts.lines.value = [];
     opts.evidenceItems.value = [];
     const taskId = opts.selected.value.taskId;
     if (typeof taskId === 'number') opts.restoreDoorState(taskId);
@@ -253,9 +258,31 @@ export function useReplenishmentDetail(opts: {
     }
     if (open) {
       await openTask(open);
-    } else if (wantedTaskId) {
-      showError(`任务 ${wantedTaskId} 不可用或已取消`);
+      return;
     }
+    if (!wantedTaskId) return;
+    // 首屏只拉第 0 页（100 条）：深链任务在后续页时不能宣称「不可用或已取消」，继续翻页扫描
+    let truncated = false;
+    try {
+      for (let p = 1; p <= 10; p++) {
+        const rows = (await merchantApi.replenishmentTasks(undefined, p, 100)) as Task[];
+        const hit = (rows || []).find((t) => t.taskId === wantedTaskId && t.status !== 'CANCELLED');
+        if (hit) {
+          await openTask(hit);
+          return;
+        }
+        if (!rows || rows.length < 100) break;
+        if (p === 10) truncated = true;
+      }
+    } catch {
+      showError('任务定位失败，请下拉刷新后重试');
+      return;
+    }
+    showError(
+      truncated
+        ? '未定位到该补货任务（更早任务未扫完），请在列表中翻页查找'
+        : `任务 ${wantedTaskId} 不可用或已取消`
+    );
   }
 
   /** 拍照上传在途标志（2026-10-23 审计 M5）：选图+上传是长异步链，无门闩时连点两次
@@ -287,6 +314,8 @@ export function useReplenishmentDetail(opts: {
         try {
           await assertLocalImageSize(path);
           const uploaded = await merchantApi.uploadReplenishmentEvidence(taskId, path);
+          // 上传期间已切到别的任务：凭证已落原任务，不得塞进当前 sheet 冒充本任务凭证
+          if (opts.selected.value?.taskId !== taskId) break;
           opts.evidenceItems.value.push({ localPath: path, fileId: uploaded.fileId });
           opts.evidenceCountMap.value = mergeEvidenceCountMap(
             opts.evidenceCountMap.value,
@@ -311,6 +340,7 @@ export function useReplenishmentDetail(opts: {
     try {
       const evidence = await merchantApi.listReplenishmentEvidence(taskId);
       const mapped = await mapEvidenceFiles(task, evidence || []);
+      if (opts.selected.value?.taskId !== taskId) return;
       opts.evidenceItems.value = mapped;
       opts.evidenceCountMap.value = mergeEvidenceCountMap(
         opts.evidenceCountMap.value,

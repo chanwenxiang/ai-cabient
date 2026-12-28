@@ -54,6 +54,7 @@ class OpsRbacReplenisherMutexTest {
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.lenient().when(userInfoRepository.findById(org.mockito.ArgumentMatchers.anyLong())).thenAnswer(inv -> java.util.Optional.of(new com.aicabinet.trade.domain.UserInfo()));
         doNothing().when(permissionService).requirePermission(anyLong(), anyString());
         service = new OpsRbacService(roleRepository, permissionRepository, rolePermissionRepository,
                 userRoleRepository, userMerchantRepository, null, permissionService, merchantScopeService,

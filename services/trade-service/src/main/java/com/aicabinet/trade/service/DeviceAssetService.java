@@ -47,6 +47,8 @@ public class DeviceAssetService {
     private static final String NEAR_EXPIRY = "NEAR_EXPIRY";
     private static final String RETURNING = "RETURNING";
     private static final String STOCKOUT = "STOCKOUT";
+    /** 缺货复合维度：STOCKOUT + LOW，不含临期行（工作台缺货下钻口径）。 */
+    static final String SHORTAGE = "SHORTAGE";
     private static final String DEPLOYED = "DEPLOYED";
     private static final String INBOUND = "INBOUND";
     private static final String RETIRED = "RETIRED";
@@ -131,12 +133,22 @@ public class DeviceAssetService {
         }
         guardLifecycleExit(deviceId, action);
         device.setLifecycleStatus(transition.toStatus());
-        applyLifecycleSalesLock(device, action);
+        String salesLockChange = applyLifecycleSalesLock(device, action);
         if (remark != null) {
             device.setLifecycleRemark(remark);
         }
         device.setUpdatedAt(Instant.now());
         deviceInfoMapper.save(device);
+        // save=updateById 跳过 null：锁态元数据的置空必须显式落库，否则重投放解锁后
+        // 库里仍残留 LIFECYCLE 锁因/撤柜文案（与 sales_locked=false 自相矛盾），
+        // 撤柜新锁也会残留旧的解锁宽限时刻与维修预计恢复时间。
+        if ("LOCKED".equals(salesLockChange)) {
+            deviceInfoMapper.clearSalesUnlockedAt(deviceId);
+            deviceInfoMapper.clearSalesLockExpectedRecoveryAt(deviceId);
+        } else if ("UNLOCKED".equals(salesLockChange)) {
+            deviceInfoMapper.clearSalesLockReason(deviceId);
+            deviceInfoMapper.clearSalesLockMeta(deviceId);
+        }
         // R2-D2：解绑把 merchantId 置 null，但 save=updateById 跳过 null ⇒ 库里清不掉，
         // 原商户的设备列表/异常/报表仍含该柜且能继续操作（未复绑窗口期的越权面）。
         if ("UNBIND".equals(action) && device.getMerchantId() == null) {
@@ -190,19 +202,38 @@ public class DeviceAssetService {
         }
     }
 
-    /** 撤柜自动锁机；重新投放/绑定时只解生命周期锁，不误解维修/人工锁。 */
-    private static void applyLifecycleSalesLock(DeviceInfo device, String action) {
+    /**
+     * 撤柜自动锁机；重新投放/绑定时只解生命周期锁，不误解维修/人工锁。
+     * <p>已锁柜机撤柜时<b>不覆盖原锁因</b>（与电源锁同口径）：原先无条件改写为
+     * LIFECYCLE，欠费/维修/人工锁的归属被吞，重新投放时又按 LIFECYCLE 解掉，
+     * 欠费未清也恢复营业、只能等次日执法重锁（表现为「解锁后又自己锁上」）。
+     * @return LOCKED=本次新上生命周期锁；UNLOCKED=本次解生命周期锁；null=锁态未动
+     */
+    private static String applyLifecycleSalesLock(DeviceInfo device, String action) {
         if (Set.of("UNDEPLOY", "IDLE", "RETURN", "RETIRE", "UNBIND").contains(action)) {
+            if (device.salesLockedEnabled()) {
+                return null;
+            }
             device.setSalesLocked(true);
             device.setSalesLockReasonCode("LIFECYCLE");
             device.setSalesLockReason("设备已撤柜（" + action + "），暂停营业");
-        } else if (("DEPLOY".equals(action) || "BIND".equals(action))
+            device.setSalesLockExpectedRecoveryAt(null);
+            device.setSalesUnlockedAt(null);
+            return "LOCKED";
+        }
+        if (("DEPLOY".equals(action) || "BIND".equals(action))
+                && device.salesLockedEnabled()
                 && "LIFECYCLE".equals(device.getSalesLockReasonCode())) {
             device.setSalesLocked(false);
             device.setSalesLockReasonCode(null);
             device.setSalesLockReason(null);
             device.setSalesLockExpectedRecoveryAt(null);
+            // 与其它解锁路径同口径写解锁时刻：离线自动锁的宽限判据读它，
+            // 缺写会让刚重投放的离线柜立刻被离线巡检重锁。
+            device.setSalesUnlockedAt(Instant.now());
+            return "UNLOCKED";
         }
+        return null;
     }
 
     private LifecycleTransition resolveLifecycleTransition(Long operatorId, DeviceInfo device, String action,
@@ -358,6 +389,13 @@ public class DeviceAssetService {
     public List<StockHealthRowDto> stockHealth(Long operatorId, String dimension,
                                                String merchantId, String routeCode, String lifecycleStatus,
                                                String deviceId) {
+        return self.stockHealth(operatorId, dimension, merchantId, routeCode, lifecycleStatus, deviceId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<StockHealthRowDto> stockHealth(Long operatorId, String dimension,
+                                               String merchantId, String routeCode, String lifecycleStatus,
+                                               String deviceId, String skuId) {
         // 批次 Q：导出端点注解是 ops:stock-health:export，此前这一串只认三个读码 ⇒ 只有导出码的人必 403
         permissionService.requireAnyPermission(operatorId, "ops:stock-health:list", "ops:stock-health:export", "ops:device:list", "ops:replenishment:list");
         Set<String> allowed = merchantScopeService.allowedDeviceIds(operatorId);
@@ -378,18 +416,26 @@ public class DeviceAssetService {
         if (NEAR_EXPIRY.equals(dim) || "ALL".equals(dim)) {
             appendNearExpiryRows(rows, devices, skus, loadCapacityByDeviceSku(devices.keySet()));
         }
+        if (skuId != null && !skuId.isBlank()) {
+            String focusSku = skuId.trim();
+            rows.removeIf(r -> !focusSku.equals(r.skuId()));
+        }
+        // 维度字母序会把 STOCKOUT 排最后：按严重度 断货>低库存>临期
         rows.sort(Comparator
-                .comparing(StockHealthRowDto::dimension)
+                .comparingInt((StockHealthRowDto r) -> STOCKOUT.equals(r.dimension()) ? 0
+                        : "LOW".equals(r.dimension()) ? 1 : 2)
                 .thenComparing(StockHealthRowDto::deviceId)
                 .thenComparing(StockHealthRowDto::skuId));
         return rows;
     }
 
-    private static String normalizeStockHealthDimension(String dimension) {
+    // 包内可见供单测。SHORTAGE=STOCKOUT+LOW（不含临期，临期只在 NEAR_EXPIRY/ALL 追加）；
+    // ALL 语义不变（缺货+低库存+临期）。
+    static String normalizeStockHealthDimension(String dimension) {
         String dim = dimension == null || dimension.isBlank() ? "ALL" : dimension.trim().toUpperCase(Locale.ROOT);
-        if (!Set.of("ALL", STOCKOUT, "LOW", NEAR_EXPIRY).contains(dim)) {
+        if (!Set.of("ALL", STOCKOUT, "LOW", NEAR_EXPIRY, SHORTAGE).contains(dim)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "dimension 仅支持 ALL/STOCKOUT/LOW/NEAR_EXPIRY");
+                    "dimension 仅支持 ALL/STOCKOUT/LOW/NEAR_EXPIRY/SHORTAGE");
         }
         return dim;
     }
@@ -439,7 +485,9 @@ public class DeviceAssetService {
         }
     }
 
-    private static boolean matchesInventoryHealthDimension(String dim, boolean stockout, boolean low) {
+    // 包内可见供单测。SHORTAGE 与 ALL 在库存行上同为 stockout||low，差异只在临期行
+    // （stockHealth 仅 NEAR_EXPIRY/ALL 追加临期，SHORTAGE 不追加）。
+    static boolean matchesInventoryHealthDimension(String dim, boolean stockout, boolean low) {
         if (STOCKOUT.equals(dim)) {
             return stockout;
         }
@@ -457,7 +505,7 @@ public class DeviceAssetService {
         if (capacity <= 0) {
             rate = stockout ? 100d : 0d;
         } else {
-            rate = Math.max(0d, (1d - (qty * 1d / capacity)) * 100d);
+            rate = Math.min(100d, Math.max(0d, (1d - (qty * 1d / capacity)) * 100d)); // 负库存封顶 100%
         }
         Integer daysOut = stockout ? estimateDaysOut(row.getUpdatedAt()) : null;
         SkuCatalog sku = skus.get(row.getSkuId());
@@ -540,14 +588,20 @@ public class DeviceAssetService {
     public StockHealthPageDto stockHealthPage(Long operatorId, StockHealthPageQuery query) {
         List<StockHealthRowDto> all = self.stockHealth(
                 operatorId, query.dimension(), query.merchantId(), query.routeCode(),
-                query.lifecycleStatus(), query.deviceId());
+                query.lifecycleStatus(), query.deviceId(), query.skuId());
+        // KPI/一键补货柜机须为全维度口径：此前随 dimension 筛选，选 LOW 时断货/临期 tile 假显 0、
+        // 选 NEAR_EXPIRY 时补货规划入口消失。其它筛选（设备/商户/路线/生命周期/SKU）保持一致。
+        List<StockHealthRowDto> kpiRows = "ALL".equals(normalizeStockHealthDimension(query.dimension()))
+                ? all
+                : self.stockHealth(operatorId, "ALL", query.merchantId(), query.routeCode(),
+                        query.lifecycleStatus(), query.deviceId(), query.skuId());
         int p = Math.max(query.page(), 0);
         int s = Math.min(Math.max(query.size(), 1), 100);
-        long stockoutCount = all.stream().filter(r -> STOCKOUT.equals(r.dimension())).count();
-        long lowCount = all.stream().filter(r -> "LOW".equals(r.dimension())).count();
-        long nearExpiryCount = all.stream().filter(r -> NEAR_EXPIRY.equals(r.dimension())).count();
-        long deviceCount = all.stream().map(StockHealthRowDto::deviceId).filter(id -> id != null && !id.isBlank()).distinct().count();
-        List<String> planDeviceIds = all.stream()
+        long stockoutCount = kpiRows.stream().filter(r -> STOCKOUT.equals(r.dimension())).count();
+        long lowCount = kpiRows.stream().filter(r -> "LOW".equals(r.dimension())).count();
+        long nearExpiryCount = kpiRows.stream().filter(r -> NEAR_EXPIRY.equals(r.dimension())).count();
+        long deviceCount = kpiRows.stream().map(StockHealthRowDto::deviceId).filter(id -> id != null && !id.isBlank()).distinct().count();
+        List<String> planDeviceIds = kpiRows.stream()
                 .filter(r -> STOCKOUT.equals(r.dimension()) || "LOW".equals(r.dimension()))
                 .map(StockHealthRowDto::deviceId)
                 .filter(id -> id != null && !id.isBlank())
@@ -560,7 +614,12 @@ public class DeviceAssetService {
 
     public record StockHealthPageQuery(
             String dimension, String merchantId, String routeCode, String lifecycleStatus,
-            String deviceId, int page, int size) {}
+            String deviceId, int page, int size, String skuId) {
+        public StockHealthPageQuery(String dimension, String merchantId, String routeCode,
+                                    String lifecycleStatus, String deviceId, int page, int size) {
+            this(dimension, merchantId, routeCode, lifecycleStatus, deviceId, page, size, null);
+        }
+    }
 
     public static String normalizeLifecycle(String status) {
         if (status == null || status.isBlank()) {

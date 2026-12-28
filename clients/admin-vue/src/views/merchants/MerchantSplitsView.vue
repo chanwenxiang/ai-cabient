@@ -6,16 +6,19 @@
           <div class="page-card-head__title">
             <span class="title"
               >商户与分账<HelpTip
-                content="余额支付默认「仅记账」入商户钱包；有微信交易号时可提交分账。"
+                content="当前商户份额以「仅记账」入商户钱包；微信真实分账未启用时不调用微信分账接口。"
                 aria-label="商户与分账说明"
             /></span>
             <span class="hint">功能包关闭后对应小程序入口与 API 一并失效</span>
           </div>
         </div>
         <div class="page-card-head__actions">
-          <el-button v-hasPermi="['ops:merchant:export']" @click="onExport">{{
-            exportButtonLabel
-          }}</el-button>
+          <el-button
+            v-if="tab === 'merchants' || (tab === 'splits' && canSplit)"
+            v-hasPermi="['ops:merchant:export']"
+            @click="onExport"
+            >{{ exportButtonLabel }}</el-button
+          >
           <!-- 刷新保留在页头：除重查当前 tab 列表外还需同步组织树全量数据 / 分账状态等共享数据；
                CrudTable 内建刷新只查列表，故两个表格均 :show-refresh="false" -->
           <el-button
@@ -80,6 +83,13 @@
             </div>
           </template>
         </el-tree>
+        <InlineNotice
+          v-if="merchantsError && !loadingMerchants"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="`商户组织加载失败：${merchantsError}`"
+        />
         <el-empty
           v-else-if="merchantsHydrated && !loadingMerchants"
           description="暂无商户组织"
@@ -162,7 +172,7 @@
                 <template #default="{ row }">
                   <el-switch
                     :model-value="row.packFieldEnabled !== false"
-                    :disabled="!canEdit"
+                    :disabled="!canEdit || togglingMerchantId === row.merchantId"
                     :aria-label="`${row.merchantName}功能包：现场作业`"
                     title="功能包：柜机 / 补货任务 / 待办；采购入库入口同补货任务权"
                     @change="(v: boolean) => toggleFlag(row, 'packField', v)"
@@ -179,7 +189,7 @@
                 <template #default="{ row }">
                   <el-switch
                     :model-value="row.packBizEnabled !== false"
-                    :disabled="!canEdit"
+                    :disabled="!canEdit || togglingMerchantId === row.merchantId"
                     :aria-label="`${row.merchantName}功能包：经营工具`"
                     title="功能包：订单钱包；点位定价 / 结算 / 争议 / 经营分析（小程序在「我的」）"
                     @change="(v: boolean) => toggleFlag(row, 'packBiz', v)"
@@ -196,7 +206,7 @@
                 <template #default="{ row }">
                   <el-switch
                     :model-value="row.packTeamEnabled !== false"
-                    :disabled="!canEdit"
+                    :disabled="!canEdit || togglingMerchantId === row.merchantId"
                     :aria-label="`${row.merchantName}功能包：团队与设置`"
                     title="功能包：商户设置 / 团队成员"
                     @change="(v: boolean) => toggleFlag(row, 'packTeam', v)"
@@ -213,7 +223,11 @@
                 <template #default="{ row }">
                   <el-switch
                     :model-value="row.allowMerchantPricingEdit"
-                    :disabled="!canEdit || row.packBizEnabled === false"
+                    :disabled="
+                      !canEdit ||
+                      row.packBizEnabled === false ||
+                      togglingMerchantId === row.merchantId
+                    "
                     :aria-label="`${row.merchantName}允许修改价格`"
                     :title="`${row.merchantName}：允许修改价格`"
                     @change="(v: boolean) => toggleFlag(row, 'pricing', v)"
@@ -300,7 +314,12 @@
           </el-form-item>
         </el-form>
         <div v-loading="opsConfigLoading" style="min-height: 120px">
-          <el-form v-if="opsConfig" label-width="auto" style="max-width: 640px">
+          <el-form
+            v-if="opsConfig"
+            label-width="auto"
+            style="max-width: 640px"
+            :disabled="!canEdit"
+          >
             <el-form-item label="缺货阈值%">
               <el-input-number v-model="opsConfig.stockoutThresholdPct" :min="1" :max="100" />
               <HelpTip
@@ -350,7 +369,14 @@
         <div v-if="hasPerm('ops:merchant:update')" class="org-toolbar">
           <el-button type="primary" size="small" @click="openRoleTplCreate">新增推荐岗位</el-button>
         </div>
-        <el-table :data="roleTemplates" stripe border>
+        <InlineNotice
+          v-if="roleTemplatesError"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="`推荐岗位加载失败：${roleTemplatesError}`"
+        />
+        <el-table :data="roleTemplates" stripe border empty-text="暂无推荐岗位">
           <el-table-column
             prop="templateName"
             label="岗位"
@@ -430,19 +456,28 @@
                     v-model="roleTplForm.templateKey"
                     :disabled="roleTplForm.editing"
                     placeholder="如 store_manager"
+                    maxlength="64"
                   />
                 </el-form-item>
               </el-col>
               <el-col :span="12">
                 <el-form-item label="岗位名称" required>
-                  <el-input v-model="roleTplForm.templateName" placeholder="如 店长" />
+                  <el-input
+                    v-model="roleTplForm.templateName"
+                    placeholder="如 店长"
+                    maxlength="64"
+                  />
                 </el-form-item>
               </el-col>
             </el-row>
             <el-row :gutter="12">
               <el-col :span="16">
                 <el-form-item label="说明">
-                  <el-input v-model="roleTplForm.description" placeholder="岗位职责说明" />
+                  <el-input
+                    v-model="roleTplForm.description"
+                    placeholder="岗位职责说明"
+                    maxlength="255"
+                  />
                 </el-form-item>
               </el-col>
               <el-col :span="8">
@@ -490,6 +525,22 @@
       </el-tab-pane>
 
       <el-tab-pane label="分账明细" name="splits">
+        <InlineNotice
+          v-if="!canSplit"
+          class="status-banner"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="当前账号无分账明细权限（ops:merchant:split），下方为空不代表没有分账"
+        />
+        <InlineNotice
+          v-else-if="psStatusError"
+          class="status-banner"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="`真实分账状态加载失败（${psStatusError}），提交入口已暂停，请刷新重试`"
+        />
         <el-alert
           v-if="psStatus"
           class="status-banner"
@@ -500,17 +551,17 @@
           <template #title>
             {{ psStatus.note }}
             <span class="status-meta">
-              启用={{ psStatus.enabled ? '是' : '否' }} · 分账接口={{
+              真实分账开关={{ psStatus.enabled ? '已开启' : '未开启' }} · 分账接口={{
                 psStatus.apiReady ? '就绪' : '未就绪'
               }}
-              · 微信商户={{ psStatus.wechatPayConfigured }}
+              · 微信支付配置={{ wechatConfigLabel(psStatus.wechatPayConfigured) }}
             </span>
           </template>
         </el-alert>
         <div class="rule-help">
           <span>仅记账 / 记账模式</span>
           <HelpTip
-            content="余额扣款订单通常为「仅记账」：商户份额已入钱包，不调用微信分账。可用「确认完结」移出待跟进；配置接收方并绑定微信交易号后再点「提交」走真实分账。"
+            content="「仅记账」表示商户份额已入商户钱包，不调用微信分账，可用「确认完结」移出待跟进。微信真实分账未启用时不要重复提交；须待服务商进件、商户接收方与交易号联调完成并由运维开启后，才走真实分账。"
             aria-label="仅记账 / 记账模式"
           />
         </div>
@@ -522,15 +573,37 @@
         >
           <el-form-item label="商户" class="filter-item-grow">
             <el-input
-              v-model="splitMerchantId"
+              v-model="splitMerchantKeyword"
               clearable
-              placeholder="商户ID"
+              placeholder="商户名称 / 编号"
+              @keyup.enter="onSplitFilterChange"
+              @clear="onSplitFilterChange"
+            />
+          </el-form-item>
+          <el-form-item label="设备" class="filter-item-sm">
+            <el-input
+              v-model="splitDeviceId"
+              clearable
+              placeholder="设备ID"
+              data-testid="split-device-filter"
+              @keyup.enter="onSplitFilterChange"
+              @clear="onSplitFilterChange"
+            />
+          </el-form-item>
+          <el-form-item label="订单" class="filter-item-sm">
+            <el-input
+              v-model="splitKeyword"
+              clearable
+              placeholder="订单号"
+              data-testid="split-keyword-filter"
               @keyup.enter="onSplitFilterChange"
               @clear="onSplitFilterChange"
             />
           </el-form-item>
           <el-form-item label="状态" class="filter-item-sm">
             <el-select v-model="status" clearable placeholder="全部" @change="onSplitFilterChange">
+              <!-- 工作台「分账异常」下钻口径：FAILED/WECHAT_FAILED/LEDGER_ONLY，须与计数同源 -->
+              <el-option label="分账异常（失败/仅记账）" value="EXCEPTION" />
               <el-option
                 v-for="item in dictOptions('split_status')"
                 :key="item.value"
@@ -582,19 +655,20 @@
                   <span v-else class="muted">无</span>
                 </template>
               </el-table-column>
-              <el-table-column label="商户" min-width="120" class-name="col-text">
-                <template #default="{ row }">{{
-                  row.merchantName || row.merchantId || '无'
-                }}</template>
+              <el-table-column label="商户" min-width="140" class-name="col-text">
+                <template #default="{ row }">
+                  <div>{{ row.merchantName || '无' }}</div>
+                  <small v-if="row.merchantId" class="muted">{{ row.merchantId }}</small>
+                </template>
               </el-table-column>
               <el-table-column label="商户收入" width="110" align="center" class-name="col-money">
-                <template #default="{ row }">¥{{ money(row.merchantCents) }}</template>
+                <template #default="{ row }">{{ moneyText(row.merchantCents) }}</template>
               </el-table-column>
               <el-table-column label="平台抽成" width="110" align="center" class-name="col-money">
-                <template #default="{ row }">¥{{ money(row.platformCents) }}</template>
+                <template #default="{ row }">{{ moneyText(row.platformCents) }}</template>
               </el-table-column>
               <el-table-column label="订单总额" width="110" align="center" class-name="col-money">
-                <template #default="{ row }">¥{{ money(row.grossCents) }}</template>
+                <template #default="{ row }">{{ moneyText(row.grossCents) }}</template>
               </el-table-column>
               <el-table-column
                 label="设备"
@@ -673,6 +747,7 @@
             v-model="wxTransactionId"
             clearable
             placeholder="余额支付订单必填；微信支付订单可留空"
+            maxlength="128"
           />
         </el-form-item>
       </el-form>
@@ -839,7 +914,11 @@
         />
       </div>
       <div v-loading="scopeLoading">
-        <el-table :data="scopeUsers" size="small" empty-text="暂无直接授权账号">
+        <el-table
+          :data="scopeUsers"
+          size="small"
+          :empty-text="scopeError ? `加载失败：${scopeError}` : '暂无直接授权账号'"
+        >
           <el-table-column label="账号" min-width="160">
             <template #default="{ row }">
               <span>{{ row.name || '（账号已不存在）' }}</span>
@@ -923,6 +1002,7 @@ import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import { runFundReviewBatch } from '@/utils/money-ui-contracts';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
+import InlineNotice from '@/components/InlineNotice.vue';
 const route = useRoute();
 const { router, goPath } = useNavAccess();
 const auth = useAuthStore();
@@ -936,14 +1016,29 @@ const loadSeq = createLoadSeq();
 const loadingMerchants = ref(false);
 let loadingMerchantsInflight = 0;
 const merchantsHydrated = ref(false);
+const merchantsError = ref('');
+const psStatusError = ref('');
+const roleTemplatesError = ref('');
+const scopeError = ref('');
+const togglingMerchantId = ref('');
 const loadingStatus = ref(false);
 let loadingStatusInflight = 0;
 const acting = ref(false);
 const status = ref('');
 const merchants = ref<MerchantDto[]>([]);
 const merchantKeyword = ref('');
-/** 分账明细按商户筛选（支持从销售报表等深链带入） */
-const splitMerchantId = ref('');
+/** 分账明细按商户名称/编号筛选（支持从销售报表等深链带入，旧 merchantId 参数兼容） */
+const splitMerchantKeyword = ref('');
+
+function wechatConfigLabel(value?: string | null) {
+  if (value === 'CONFIGURED') return '已配置';
+  if (value === 'MOCK') return '联调模拟';
+  if (value === 'MISSING') return '未配置';
+  return '未知';
+}
+/** 工作台分账异常深链：tab=splits&status=EXCEPTION&deviceId&keyword=orderId，筛选框可见可清除 */
+const splitDeviceId = ref('');
+const splitKeyword = ref('');
 
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 多选 / 竞态 / 空态 全部内建。
 // 页面含多个 tab 且组织树全量数据并行初始化，列表首查须跟随当前激活 tab，
@@ -969,7 +1064,10 @@ const crudSplits = useCrudTable<RevenueSplit>({
     if (!canSplit.value) return { items: [], total: 0 };
     const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
     if (status.value) q.set('status', status.value);
-    if (splitMerchantId.value.trim()) q.set('merchantId', splitMerchantId.value.trim());
+    if (splitMerchantKeyword.value.trim())
+      q.set('merchantKeyword', splitMerchantKeyword.value.trim());
+    if (splitDeviceId.value.trim()) q.set('deviceId', splitDeviceId.value.trim());
+    if (splitKeyword.value.trim()) q.set('keyword', splitKeyword.value.trim());
     return api.request<PageResult<RevenueSplit>>(AdminEndpoints.merchantsRevenueSplits(q), 'GET');
   },
   errorMessage: '分账明细加载失败'
@@ -1033,6 +1131,7 @@ function onMerchantScopeAction({ key, row }: { key: string; row: MerchantDto }) 
 async function openMerchantScope(row: MerchantDto) {
   scopeMerchant.value = row;
   scopeUsers.value = [];
+  scopeError.value = '';
   scopeDlg.value = true;
   await loadMerchantScopeUsers();
 }
@@ -1049,9 +1148,11 @@ async function loadMerchantScopeUsers() {
     );
     if (!loadSeq.isCurrent(seq, 'merchantScopeUsers')) return;
     scopeUsers.value = data.users || [];
+    scopeError.value = '';
   } catch (e) {
     if (!loadSeq.isCurrent(seq, 'merchantScopeUsers')) return;
     scopeUsers.value = [];
+    scopeError.value = errorMessage(e, '加载授权账号失败');
     ElMessage.error(errorMessage(e, '加载授权账号失败'));
   } finally {
     if (loadSeq.isCurrent(seq, 'merchantScopeUsers')) scopeLoading.value = false;
@@ -1282,7 +1383,13 @@ const orgForm = ref({
   parentMerchantId: '' as string | null,
   // 2026-10-17 拍板「平台分账先不收」：新建商户默认 0=平台不抽成，要抽成由运营显式填
   platformRateBps: 0,
-  status: 'ACTIVE'
+  status: 'ACTIVE',
+  // 编辑保存时原样带回，避免拿列表行（可能已过期/未加载）覆盖功能包与备注
+  remark: '' as string | null,
+  allowMerchantPricingEdit: false,
+  packFieldEnabled: true,
+  packBizEnabled: true,
+  packTeamEnabled: true
 });
 const licenseUploading = ref(false);
 
@@ -1398,6 +1505,21 @@ const merchantTree = computed(() => {
     nodes.forEach((n) => n.children.length && sortRec(n.children));
   };
   sortRec(roots);
+  // 成环/父级缺失的节点若只挂在环上会整棵消失：未被根遍历到的节点补作根展示，运营才能看见并改上级。
+  const seen = new Set<string>();
+  const walk = (nodes: OrgNode[]) =>
+    nodes.forEach((n) => {
+      if (seen.has(n.merchantId)) return;
+      seen.add(n.merchantId);
+      walk(n.children);
+    });
+  walk(roots);
+  for (const node of map.values()) {
+    if (!seen.has(node.merchantId)) {
+      roots.push({ ...node, children: [] });
+      seen.add(node.merchantId);
+    }
+  }
   return roots;
 });
 
@@ -1410,7 +1532,22 @@ function cascadeKeepPct(node: { platformRateBps?: number | null }) {
   return `${((10000 - Number(node.platformRateBps)) / 100).toFixed(1)}%`;
 }
 
-const parentOptions = computed(() => merchants.value);
+const parentOptions = computed(() => {
+  const selfId = orgForm.value.merchantId;
+  if (!orgForm.value.editing || !selfId) return merchants.value;
+  const excluded = new Set<string>([selfId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const m of merchants.value) {
+      if (m.parentMerchantId && excluded.has(m.parentMerchantId) && !excluded.has(m.merchantId)) {
+        excluded.add(m.merchantId);
+        grew = true;
+      }
+    }
+  }
+  return merchants.value.filter((m) => !excluded.has(m.merchantId));
+});
 
 const selectedLedgerCount = computed(() => {
   if (!crudSplits.hasSelection) return 0;
@@ -1424,7 +1561,18 @@ const exportButtonLabel = computed(() =>
 // 双路线导出（页头按钮按 tab 切换数据源）：保留 useListCsv，数据源换成 crud 控制器
 const { onExport: exportMerchants } = useListCsv({
   filePrefix: '商户',
-  headers: ['商户编号', '名称', '抽成', '现场作业', '经营工具', '团队设置', '商户改价', '设备数'],
+  headers: [
+    '商户编号',
+    '名称',
+    '抽成',
+    '状态',
+    '上级商户',
+    '现场作业',
+    '经营工具',
+    '团队设置',
+    '商户改价',
+    '设备数'
+  ],
   toRows: () => {
     const source = tab.value === 'merchants' ? crudMerchants.displayItems : merchants.value;
     return crudMerchants
@@ -1433,6 +1581,8 @@ const { onExport: exportMerchants } = useListCsv({
         row.merchantId,
         row.merchantName,
         row.platformRateBps == null ? '' : `${(row.platformRateBps / 100).toFixed(1)}%`,
+        displayLabel('merchant_status', row.status, '未知'),
+        row.parentMerchantId || '',
         row.packFieldEnabled === false ? '否' : '是',
         row.packBizEnabled === false ? '否' : '是',
         row.packTeamEnabled === false ? '否' : '是',
@@ -1441,28 +1591,57 @@ const { onExport: exportMerchants } = useListCsv({
       ]);
   },
   // 🔴 不传 scope 时「只导当前页」被静默当成全量（服务端还有更多页）
-  scope: () => ({ total: crudMerchants.total, selected: crudMerchants.hasSelection })
+  scope: () => ({
+    total: tab.value === 'merchants' ? crudMerchants.total : merchants.value.length,
+    selected: crudMerchants.hasSelection
+  })
 });
 
 const { onExport: exportSplits } = useListCsv({
   filePrefix: '分账明细',
-  headers: ['分账编号', '订单', '商户', '商户收入', '状态', '失败原因'],
+  headers: [
+    '分账编号',
+    '订单',
+    '商户编号',
+    '商户',
+    '设备',
+    '订单总额',
+    '平台抽成',
+    '商户收入',
+    '结算批次',
+    '状态',
+    '失败原因',
+    '创建时间',
+    '结算时间'
+  ],
   toRows: () =>
     crudSplits.pickSelected(crudSplits.items).map((row) => [
       row.splitId,
       row.orderId,
+      row.merchantId || '',
       row.merchantName || '',
+      row.deviceId || '',
       // R11-A-N3：导出列禁带 ¥（A27 口径），保 Excel 可求和
+      money(row.grossCents),
+      money(row.platformCents),
       money(row.merchantCents),
+      row.settlementBatchNo || '',
       dictLabel('split_status', row.status),
-      row.failureReason || '无'
+      row.failureReason || '无',
+      row.createdAt ? formatDateTime(row.createdAt) : '',
+      row.settledAt ? formatDateTime(row.settledAt) : ''
     ]),
   // 🔴 同上：分账明细是服务端分页，导出只含当前页时必须让运营知道
   scope: () => ({ total: crudSplits.total, selected: crudSplits.hasSelection })
 });
 
-function money(cents?: number) {
-  return centsToYuanFixed(cents);
+function money(cents?: number | null) {
+  return cents == null || !Number.isFinite(Number(cents)) ? '' : centsToYuanFixed(cents);
+}
+
+function moneyText(cents?: number | null) {
+  const v = money(cents);
+  return v === '' ? '未统计' : `¥${v}`;
 }
 
 function onExport() {
@@ -1489,10 +1668,14 @@ function splitActions(row: RevenueSplit): CrudRowAction[] {
   if (row.status === 'LEDGER_ONLY') {
     actions.push({ key: 'confirmLedger', label: '确认完结', icon: CircleCheck, type: 'success' });
   }
-  if (['ACCRUED', 'WECHAT_FAILED'].includes(row.status)) {
+  // 真实分账未就绪/状态未知时不给提交入口：点了只会 409，还误导运营以为能走微信分账。
+  if (psStatus.value?.apiReady && ['ACCRUED', 'WECHAT_FAILED'].includes(row.status)) {
     actions.push({ key: 'submit', label: '提交', icon: Upload, type: 'primary' });
   }
-  if (row.status === 'WECHAT_SUBMITTED' || row.status === 'WECHAT_FAILED') {
+  if (
+    psStatus.value?.apiReady &&
+    (row.status === 'WECHAT_SUBMITTED' || row.status === 'WECHAT_FAILED')
+  ) {
     actions.push({ key: 'refresh', label: '刷新', icon: RefreshRight, type: 'success' });
   }
   return actions;
@@ -1505,15 +1688,25 @@ const showSplitActionColumn = computed(
 
 function syncRouteQuery() {
   const query: Record<string, string> = { tab: tab.value };
+  if (tab.value === 'merchants' && merchantKeyword.value.trim()) {
+    query.q = merchantKeyword.value.trim();
+  }
   if (tab.value === 'splits' && status.value) query.status = status.value;
-  if (tab.value === 'splits' && splitMerchantId.value.trim()) {
-    query.merchantId = splitMerchantId.value.trim();
+  if (tab.value === 'splits' && splitMerchantKeyword.value.trim()) {
+    query.merchantKeyword = splitMerchantKeyword.value.trim();
+  }
+  if (tab.value === 'splits' && splitDeviceId.value.trim()) {
+    query.deviceId = splitDeviceId.value.trim();
+  }
+  if (tab.value === 'splits' && splitKeyword.value.trim()) {
+    query.keyword = splitKeyword.value.trim();
   }
   router.replace({ query });
 }
 
 async function fetchAllMerchants(): Promise<MerchantDto[]> {
-  const pageSize = 500;
+  // 后端单页上限 100：旧 pageSize=500 首批只回 100 条即被「batch<pageSize」判完，>100 家商户组织树静默截断。
+  const pageSize = 100;
   const all: MerchantDto[] = [];
   let apiPage = 0;
   let serverTotal = Number.POSITIVE_INFINITY;
@@ -1525,6 +1718,7 @@ async function fetchAllMerchants(): Promise<MerchantDto[]> {
     all.push(...batch);
     if (!batch.length || batch.length < pageSize) break;
     apiPage += 1;
+    if (apiPage > 1000) break; // 防服务端 total 异常时无限翻页
   }
   return sortByPrimaryKey(all, 'merchantId');
 }
@@ -1538,10 +1732,12 @@ async function loadMerchants() {
     // R11-A-N2 同族：成功路径也须判代际
     if (!loadSeq.isCurrent(seq, 'loadMerchants')) return;
     merchants.value = rows;
+    merchantsError.value = '';
     crudMerchants.clearSelection();
   } catch (e) {
     if (!loadSeq.isCurrent(seq, 'loadMerchants')) return;
-    ElMessage.error(e instanceof Error ? e.message : '商户加载失败');
+    merchantsError.value = e instanceof Error ? e.message : '商户加载失败';
+    ElMessage.error(merchantsError.value);
   } finally {
     loadingMerchantsInflight = Math.max(0, loadingMerchantsInflight - 1);
     if (loadingMerchantsInflight === 0) loadingMerchants.value = false;
@@ -1562,9 +1758,11 @@ async function loadStatus() {
     // R11-A-N2 同族：成功路径也须判代际
     if (!loadSeq.isCurrent(seq, 'loadStatus')) return;
     psStatus.value = status;
-  } catch {
+    psStatusError.value = '';
+  } catch (e) {
     if (!loadSeq.isCurrent(seq, 'loadStatus')) return;
     psStatus.value = null;
+    psStatusError.value = e instanceof Error ? e.message : '状态接口异常';
   } finally {
     loadingStatusInflight = Math.max(0, loadingStatusInflight - 1);
     if (loadingStatusInflight === 0) loadingStatus.value = false;
@@ -1578,7 +1776,9 @@ function onSplitFilterChange() {
 
 function resetSplitFilter() {
   status.value = '';
-  splitMerchantId.value = '';
+  splitMerchantKeyword.value = '';
+  splitDeviceId.value = '';
+  splitKeyword.value = '';
   syncRouteQuery();
   void crudSplits.search();
 }
@@ -1613,9 +1813,11 @@ async function loadRoleTemplates() {
     // R11-A-N2 同族：成功路径也须判代际
     if (!loadSeq.isCurrent(seq, 'loadRoleTemplates')) return;
     roleTemplates.value = templates;
-  } catch {
+    roleTemplatesError.value = '';
+  } catch (e) {
     if (!loadSeq.isCurrent(seq, 'loadRoleTemplates')) return;
     roleTemplates.value = [];
+    roleTemplatesError.value = e instanceof Error ? e.message : '接口异常';
   }
 }
 
@@ -1652,7 +1854,7 @@ async function loadOpsConfig() {
 }
 
 async function saveOpsConfig() {
-  if (!opsConfigMerchantId.value || !opsConfig.value) return;
+  if (!canEdit.value || !opsConfigMerchantId.value || !opsConfig.value) return;
   // R2-A7：保存前确认表单属于当前选中的商户，杜绝「表单是 A、下拉是 B」时写错商户
   if (opsConfigLoadedMerchantId.value !== opsConfigMerchantId.value) {
     ElMessage.warning('运营配置与当前商户不匹配，请重新加载后再保存');
@@ -1710,9 +1912,10 @@ function openSubmit(row: RevenueSplit) {
 }
 
 async function confirmLedger(row: RevenueSplit) {
+  if (acting.value) return;
   try {
     const { value } = await ElMessageBox.prompt(
-      '确认该笔「仅记账」已完结？商户份额应已入钱包，确认后不再出现在工作台分账待跟进。',
+      '确认该笔「仅记账」已完结？若商户份额尚未入钱包，确认时会按分账金额补入钱包（幂等）；确认后不再出现在工作台分账待跟进。',
       '确认仅记账完结',
       {
         inputValue: '余额支付仅记账，确认完结',
@@ -1734,6 +1937,7 @@ async function confirmLedger(row: RevenueSplit) {
 }
 
 async function batchConfirmLedger() {
+  if (acting.value) return;
   const rows = crudSplits.pickSelected(crudSplits.items).filter((r) => r.status === 'LEDGER_ONLY');
   if (!rows.length) {
     ElMessage.warning('请先勾选「仅记账」明细');
@@ -1783,13 +1987,22 @@ async function confirmSubmit() {
     const body = wxTransactionId.value.trim()
       ? { wxTransactionId: wxTransactionId.value.trim() }
       : {};
-    await api.request(
+    const updated = await api.request<RevenueSplit>(
       AdminEndpoints.merchantRevenueSplitWechatSubmit(current.value.splitId),
       'POST',
       body
     );
     submitDialog.value = false;
-    ElMessage.success('已提交分账');
+    // 零抽成/接收方超限等闸门会原样返回未提交状态，不能一律报「已提交」。
+    if (updated?.status === 'WECHAT_SUBMITTED') {
+      ElMessage.success('已提交微信分账');
+    } else {
+      ElMessage.warning(
+        `未提交微信分账，当前状态：${dictLabel('split_status', updated?.status || '')}${
+          updated?.failureReason ? `（${updated.failureReason}）` : ''
+        }`
+      );
+    }
     await crudSplits.load();
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '提交失败');
@@ -1799,10 +2012,18 @@ async function confirmSubmit() {
 }
 
 async function doRefresh(row: RevenueSplit) {
+  if (acting.value) return;
   acting.value = true;
   try {
-    await api.request(AdminEndpoints.merchantRevenueSplitWechatRefresh(row.splitId), 'POST');
-    ElMessage.success('已刷新状态');
+    const updated = await api.request<RevenueSplit>(
+      AdminEndpoints.merchantRevenueSplitWechatRefresh(row.splitId),
+      'POST'
+    );
+    ElMessage.success(
+      `已刷新状态：${dictLabel('split_status', updated?.status || row.status)}${
+        updated?.failureReason ? `（${updated.failureReason}）` : ''
+      }`
+    );
     await crudSplits.load();
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '刷新失败');
@@ -1816,9 +2037,10 @@ async function toggleFlag(
   kind: 'pricing' | 'packField' | 'packBiz' | 'packTeam',
   value: boolean
 ) {
-  if (!canEdit.value) return;
+  if (!canEdit.value || togglingMerchantId.value) return;
+  togglingMerchantId.value = row.merchantId;
   try {
-    // 列表行已脱敏：开关回写前先拉详情，禁止把掩码电话/receiverId 写回。
+    // 列表行已脱敏且可能过期：开关回写前先拉详情，其余字段一律以详情为准，禁止拿列表行覆盖。
     const detail = await api.request<MerchantDto>(
       AdminEndpoints.merchantDetail(row.merchantId),
       'GET'
@@ -1829,13 +2051,15 @@ async function toggleFlag(
       contactPhone: detail.contactPhone,
       platformRateBps: detail.platformRateBps,
       wechatReceiverId: detail.wechatReceiverId,
-      status: row.status,
-      remark: row.remark,
-      parentMerchantId: row.parentMerchantId ?? '',
-      allowMerchantPricingEdit: kind === 'pricing' ? value : row.allowMerchantPricingEdit,
-      packFieldEnabled: kind === 'packField' ? value : row.packFieldEnabled !== false,
-      packBizEnabled: kind === 'packBiz' ? value : row.packBizEnabled !== false,
-      packTeamEnabled: kind === 'packTeam' ? value : row.packTeamEnabled !== false
+      legalPerson: detail.legalPerson,
+      businessLicenseUrl: detail.businessLicenseUrl,
+      status: detail.status,
+      remark: detail.remark,
+      parentMerchantId: detail.parentMerchantId ?? '',
+      allowMerchantPricingEdit: kind === 'pricing' ? value : detail.allowMerchantPricingEdit,
+      packFieldEnabled: kind === 'packField' ? value : detail.packFieldEnabled !== false,
+      packBizEnabled: kind === 'packBiz' ? value : detail.packBizEnabled !== false,
+      packTeamEnabled: kind === 'packTeam' ? value : detail.packTeamEnabled !== false
     });
     if (kind === 'pricing') row.allowMerchantPricingEdit = value;
     else if (kind === 'packField') row.packFieldEnabled = value;
@@ -1844,6 +2068,8 @@ async function toggleFlag(
     ElMessage.success('已更新');
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '更新失败');
+  } finally {
+    togglingMerchantId.value = '';
   }
 }
 
@@ -1868,7 +2094,12 @@ async function openOrgEdit(row?: MerchantDto) {
       wechatReceiverId: detail.wechatReceiverId || '',
       parentMerchantId: detail.parentMerchantId || '',
       platformRateBps: detail.platformRateBps ?? 0,
-      status: detail.status || 'ACTIVE'
+      status: detail.status || 'ACTIVE',
+      remark: detail.remark ?? null,
+      allowMerchantPricingEdit: !!detail.allowMerchantPricingEdit,
+      packFieldEnabled: detail.packFieldEnabled !== false,
+      packBizEnabled: detail.packBizEnabled !== false,
+      packTeamEnabled: detail.packTeamEnabled !== false
     };
   } else {
     orgForm.value = {
@@ -1881,7 +2112,12 @@ async function openOrgEdit(row?: MerchantDto) {
       wechatReceiverId: '',
       parentMerchantId: '',
       platformRateBps: 0,
-      status: 'ACTIVE'
+      status: 'ACTIVE',
+      remark: null,
+      allowMerchantPricingEdit: false,
+      packFieldEnabled: true,
+      packBizEnabled: true,
+      packTeamEnabled: true
     };
   }
   orgDialog.value = true;
@@ -1899,24 +2135,22 @@ async function saveOrg() {
   }
   orgSaving.value = true;
   try {
-    const existing = f.editing
-      ? merchants.value.find((m) => m.merchantId === f.merchantId.trim())
-      : undefined;
     await api.request(AdminEndpoints.merchants, 'POST', {
       merchantId: f.editing ? f.merchantId.trim() : null,
       merchantName: f.merchantName.trim(),
-      contactPhone: f.contactPhone.trim() ?? null,
-      legalPerson: f.legalPerson.trim() ?? null,
-      businessLicenseUrl: f.businessLicenseUrl.trim() ?? null,
+      contactPhone: f.contactPhone.trim(),
+      legalPerson: f.legalPerson.trim(),
+      businessLicenseUrl: f.businessLicenseUrl.trim(),
       platformRateBps: f.platformRateBps,
-      wechatReceiverId: f.wechatReceiverId || existing?.wechatReceiverId,
+      // 只用详情回填值：列表行 receiverId 已脱敏，拿它兜底会把掩码写回（服务端也会拒）。
+      wechatReceiverId: f.wechatReceiverId || '',
       status: f.status || 'ACTIVE',
-      remark: existing?.remark,
+      remark: f.remark,
       parentMerchantId: f.parentMerchantId || '',
-      allowMerchantPricingEdit: existing?.allowMerchantPricingEdit ?? false,
-      packFieldEnabled: existing?.packFieldEnabled !== false,
-      packBizEnabled: existing?.packBizEnabled !== false,
-      packTeamEnabled: existing?.packTeamEnabled !== false
+      allowMerchantPricingEdit: f.allowMerchantPricingEdit,
+      packFieldEnabled: f.packFieldEnabled,
+      packBizEnabled: f.packBizEnabled,
+      packTeamEnabled: f.packTeamEnabled
     });
     ElMessage.success(f.editing ? '已保存组织' : '已创建商户（编号由系统分配）');
     orgDialog.value = false;
@@ -1940,13 +2174,12 @@ async function openAssignDevices(row: MerchantDto) {
       ElMessage.warning('当前账号无设备列表权限，无法分配柜机');
       return;
     }
-    if (!allDevices.value.length) {
-      const page = await api.request<PageResult<AssignDeviceRow> | AssignDeviceRow[]>(
-        AdminEndpoints.devicesOptions,
-        'GET'
-      );
-      allDevices.value = Array.isArray(page) ? page : page?.items || [];
-    }
+    // 每次打开都重拉：缓存的归属/生命周期过期会把已换商户的柜再抢回来。
+    const page = await api.request<PageResult<AssignDeviceRow> | AssignDeviceRow[]>(
+      AdminEndpoints.devicesOptions,
+      'GET'
+    );
+    allDevices.value = Array.isArray(page) ? page : page?.items || [];
     assignDeviceIds.value = allDevices.value
       .filter((d) => d.merchantId === row.merchantId)
       .map((d) => d.deviceId);
@@ -2000,6 +2233,12 @@ async function saveAssignDevices() {
     if (ok === 0 && errors.length === 0) {
       ElMessage.info('归属无变化');
     }
+    if (errors.length) {
+      // 部分失败（含先解绑后绑定失败）保留弹窗与勾选，运营可看清失败项后重试，不假装保存完成。
+      allDevices.value = [];
+      await loadMerchants();
+      return;
+    }
     assignDialog.value = false;
     allDevices.value = [];
     await loadMerchants();
@@ -2013,7 +2252,7 @@ async function saveAssignDevices() {
 function applyRouteQuery() {
   let changed = false;
   const qTab = typeof route.query.tab === 'string' ? route.query.tab : '';
-  if (qTab === 'merchants' || qTab === 'splits' || qTab === 'org') {
+  if (qTab === 'merchants' || qTab === 'splits' || qTab === 'org' || qTab === 'ops-config') {
     if (tab.value !== qTab) {
       tab.value = qTab;
       changed = true;
@@ -2022,14 +2261,40 @@ function applyRouteQuery() {
     tab.value = 'org';
     changed = true;
   }
-  const qStatus = typeof route.query.status === 'string' ? route.query.status : '';
+  const rawStatus = typeof route.query.status === 'string' ? route.query.status.trim() : '';
+  const knownStatuses = new Set([
+    'EXCEPTION',
+    'PENDING',
+    ...dictOptions('split_status').map((i) => String(i.value))
+  ]);
+  const qStatus = knownStatuses.has(rawStatus.toUpperCase()) ? rawStatus.toUpperCase() : '';
   if (qStatus !== status.value) {
     status.value = qStatus;
     changed = true;
   }
-  const qMerchantId = typeof route.query.merchantId === 'string' ? route.query.merchantId : '';
-  if (qMerchantId !== splitMerchantId.value) {
-    splitMerchantId.value = qMerchantId;
+  const qMerchantListKeyword = typeof route.query.q === 'string' ? route.query.q : '';
+  if (qMerchantListKeyword !== merchantKeyword.value) {
+    merchantKeyword.value = qMerchantListKeyword;
+    changed = true;
+  }
+  const qMerchantKeyword =
+    typeof route.query.merchantKeyword === 'string'
+      ? route.query.merchantKeyword
+      : typeof route.query.merchantId === 'string'
+        ? route.query.merchantId
+        : '';
+  if (qMerchantKeyword !== splitMerchantKeyword.value) {
+    splitMerchantKeyword.value = qMerchantKeyword;
+    changed = true;
+  }
+  const qDeviceId = typeof route.query.deviceId === 'string' ? route.query.deviceId.trim() : '';
+  if (qDeviceId !== splitDeviceId.value) {
+    splitDeviceId.value = qDeviceId;
+    changed = true;
+  }
+  const qKeyword = typeof route.query.keyword === 'string' ? route.query.keyword.trim() : '';
+  if (qKeyword !== splitKeyword.value) {
+    splitKeyword.value = qKeyword;
     changed = true;
   }
   return changed;
@@ -2039,13 +2304,27 @@ async function reloadFromRouteQuery() {
   if (!applyRouteQuery()) return;
   if (tab.value === 'splits') {
     await Promise.all([crudSplits.load(), loadStatus()]);
+  } else if (tab.value === 'merchants') {
+    await Promise.all([loadMerchants(), crudMerchants.load()]);
+  } else if (tab.value === 'ops-config') {
+    loadRoleTemplates();
+    await loadMerchants();
   } else {
     await loadMerchants();
   }
 }
 
 watch(
-  () => [route.query.tab, route.query.status, route.query.merchantId] as const,
+  () =>
+    [
+      route.query.tab,
+      route.query.status,
+      route.query.merchantKeyword,
+      route.query.merchantId,
+      route.query.deviceId,
+      route.query.keyword,
+      route.query.q
+    ] as const,
   () => {
     void reloadFromRouteQuery();
   }
@@ -2062,6 +2341,9 @@ onMounted(() => {
   if (tab.value === 'splits') {
     void crudSplits.load();
     loadStatus();
+  }
+  if (tab.value === 'ops-config') {
+    loadRoleTemplates();
   }
 });
 // 首次 activated 紧随 onMounted（商户列表已拉过），跳过防双请求

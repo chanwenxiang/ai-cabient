@@ -34,6 +34,7 @@ class PromotionActivityValidatorTest {
         PromotionActivity a = new PromotionActivity();
         a.setActivityId(1L);
         a.setActivityType(type);
+        a.setActivityName("测试活动");
         a.setDeviceScope("ALL");
         a.setStartTime(Instant.now());
         a.setEndTime(Instant.now().plus(1, ChronoUnit.DAYS));

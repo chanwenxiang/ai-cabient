@@ -13,6 +13,7 @@
   },
   "mp-alipay": {
     "appid": "",
+    "usePrivacyCheck": true,
     "component2": true,
     "usingComponents": true,
     "styleIsolation": "apply-shared"

@@ -31,6 +31,17 @@
           @clear="search"
         />
       </el-form-item>
+      <el-form-item label="日期" class="filter-item-sm">
+        <el-date-picker
+          v-model="dateFilter"
+          type="date"
+          value-format="YYYY-MM-DD"
+          clearable
+          placeholder="全部日期"
+          data-testid="recon-date-filter"
+          @change="search"
+        />
+      </el-form-item>
       <el-form-item label="渠道" class="filter-item-sm">
         <el-select v-model="channel" clearable placeholder="全部" @change="search">
           <el-option
@@ -366,6 +377,8 @@ const detailUnmatchedOnly = ref(false);
 const channel = ref('');
 const statusFilter = ref('');
 const keyword = ref('');
+/** 工作台对账差异深链：status=MISMATCH&date=reconDate&channel，落日期筛选（YYYY-MM-DD） */
+const dateFilter = ref('');
 const runDialog = ref(false);
 const detailOpen = ref(false);
 const detailHydrated = ref(false);
@@ -387,6 +400,9 @@ function matchesFilters(row: Row): boolean {
   if (statusFilter.value) {
     if (String(row.status || '').toUpperCase() !== String(statusFilter.value ?? '').toUpperCase())
       return false;
+  }
+  if (dateFilter.value && String(row.reconDate ?? '').slice(0, 10) !== dateFilter.value) {
+    return false;
   }
   const kw = keyword.value.trim().toLowerCase();
   if (!kw) return true;
@@ -412,6 +428,11 @@ const crud = useCrudTable<Row>({
       size: String(params.size)
     });
     if (channel.value) q.set('channel', channel.value);
+    // 后端声明 from/to/channel：单日筛选以 from=to=date 下推，前端 matchesFilters 再精确兜底
+    if (dateFilter.value) {
+      q.set('from', dateFilter.value);
+      q.set('to', dateFilter.value);
+    }
     const data = await api.request<Row[] | { items: Row[]; total: number }>(
       AdminEndpoints.reconciliationList(q),
       'GET'
@@ -519,6 +540,7 @@ function syncRouteQuery() {
   const query: Record<string, string> = {};
   if (channel.value) query.channel = channel.value;
   if (statusFilter.value) query.status = statusFilter.value;
+  if (dateFilter.value) query.date = dateFilter.value;
   // keyword 也要进 URL：否则刷新/分享丢掉了「正在查哪一家/哪一笔」，运营只能重敲
   const kw = keyword.value.trim();
   if (kw) query.keyword = kw;
@@ -534,6 +556,7 @@ function reset() {
   channel.value = '';
   statusFilter.value = '';
   keyword.value = '';
+  dateFilter.value = '';
   unmatchedOnly.value = false;
   syncRouteQuery();
   void crud.search();
@@ -604,6 +627,21 @@ function applyRouteQuery() {
     keyword.value = qKeyword;
     changed = true;
   }
+  // date 深链（status=MISMATCH&date=reconDate&channel）；带任一深链参数时 date 缺席清残留，
+  // 纯菜单直达（无 query）保留上次日期筛选
+  if (
+    'date' in route.query ||
+    'status' in route.query ||
+    'channel' in route.query ||
+    'keyword' in route.query
+  ) {
+    const qDateRaw = typeof route.query.date === 'string' ? route.query.date.trim() : '';
+    const qDate = /^\d{4}-\d{2}-\d{2}$/.test(qDateRaw) ? qDateRaw : '';
+    if (qDate !== dateFilter.value) {
+      dateFilter.value = qDate;
+      changed = true;
+    }
+  }
   return changed;
 }
 
@@ -617,7 +655,7 @@ watch([keyword, statusFilter], () => {
 });
 
 watch(
-  () => [route.query.status, route.query.channel, route.query.keyword] as const,
+  () => [route.query.status, route.query.channel, route.query.keyword, route.query.date] as const,
   () => {
     void reloadFromRouteQuery();
   }

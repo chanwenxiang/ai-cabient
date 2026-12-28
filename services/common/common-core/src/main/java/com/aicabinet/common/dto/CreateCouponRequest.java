@@ -15,17 +15,17 @@ public record CreateCouponRequest(
     /** V319 券可用范围类型：ALL / DEVICE / MERCHANT。空白按 ALL（不限制）。 */
     String scopeType,
     /** V319：{@code scopeType=MERCHANT} 时必填（该商户名下所有柜机可用）。 */
-    String scopeMerchantId,
-    /** V319：{@code scopeType=DEVICE} 时生效的柜机 ID 集合（空 = 不限制）。 */
-    java.util.List<String> scopeDeviceIds,
+    @Size(max = 64) String scopeMerchantId,
+    /** V319：{@code scopeType=DEVICE} 时生效的柜机 ID 集合（必填，空集合拒绝（fail-closed））。 */
+    @Size(max = 1000) java.util.List<String> scopeDeviceIds,
     /** CB-106：{@code scopeType=LINE_MANAGER} 时必填的线长 ID 集合。 */
-    java.util.List<Long> scopeManagerIds,
+    @Size(max = 1000) java.util.List<Long> scopeManagerIds,
     /** 促销成本承担方 PLATFORM/MERCHANT；null/空白=创建默认 MERCHANT。 */
     String costBearer
 ) {
     /** 兼容旧调用方（带范围、无承担方字段）。 */
     public CreateCouponRequest(
-            String couponName, String couponType, int denominationCents, int minSpendCents,
+            @Size(max = 128) String couponName, String couponType, int denominationCents, int minSpendCents,
             Integer discountPercent, int validityDays, int maxIssueCount, String description,
             Long activityId, String scopeType, String scopeMerchantId,
             java.util.List<String> scopeDeviceIds, java.util.List<Long> scopeManagerIds) {
@@ -64,7 +64,7 @@ public record CreateCouponRequest(
             Integer discountPercent,
             int validityDays,
             int maxIssueCount,
-            String description,
+            @Size(max = 500) String description,
             Long activityId) {
         this(couponName, couponType, denominationCents, minSpendCents, discountPercent,
                 validityDays, maxIssueCount, description, activityId, null, null, java.util.List.of(),

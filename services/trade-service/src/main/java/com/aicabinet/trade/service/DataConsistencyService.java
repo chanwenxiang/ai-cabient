@@ -1779,8 +1779,11 @@ public class DataConsistencyService {
         if (consistencyRecord == null) {
             return new FixPlan(FixOutcome.fail("记录不存在"), List.of());
         }
-        if (STATUS_FIXED.equals(consistencyRecord.getStatus())) {
-            return new FixPlan(FixOutcome.fail("该记录已是 FIXED，不重放修复（请重新巡检出新的 FAIL 再处理）"),
+        if (!STATUS_FAIL.equals(consistencyRecord.getStatus())) {
+            // 只修仍在案的 FAIL：AUTO_CLOSED/PASS/未知状态是已消解或非巡检结论，
+            // 旧实现只拦 FIXED，拿一条已自动关闭的旧记录仍可触发改数/真实退款。
+            return new FixPlan(FixOutcome.fail("该记录状态为 " + consistencyRecord.getStatus()
+                    + "，不是未修复的 FAIL，不重放修复（请重新巡检出新的 FAIL 再处理）"),
                     List.of());
         }
         List<RefundIntent> refunds = new java.util.ArrayList<>();
@@ -1812,7 +1815,8 @@ public class DataConsistencyService {
     private FixOutcome doRefundOutsideTx(RefundIntent intent) {
         CabinetOrder order = cabinetOrderRepository.findById(intent.orderId()).orElse(null);
         if (order == null) {
-            return FixOutcome.ok("");
+            // 订单已不存在时退款并未发生：旧实现回报 ok 并把记录标 FIXED，等于假报已退。
+            return FixOutcome.fail("订单不存在，多收 " + intent.overCents() + " 分未能退款，须人工核对");
         }
         if (!orderPaymentService.refundOrder(order, intent.overCents(), "一致性修复退多收")) {
             return FixOutcome.fail("多收 " + intent.overCents() + " 分的退款未被确认"
@@ -2182,9 +2186,17 @@ public class DataConsistencyService {
         if (!Set.of("PAID", "PARTIAL_REFUNDED").contains(status)) {
             return FixOutcome.fail("订单状态 " + status + " 不支持自动退多收");
         }
-        int over = actual - expected;
+        // 必须按当前订单头/已退/净入账重算：旧实现直接用巡检记录里的 expected/actual
+        // 差额退款，巡检后已人工退款或改单时会对同一笔多收重复退。
+        int currentExpected = order.getTotalAmountCents() - Math.max(0, order.getRefundedCents());
         Integer netPaidBox = queryNetCompletedCents(orderId);
-        refunds.add(new RefundIntent(orderId, over, netPaidBox == null ? 0 : netPaidBox));
+        int currentActual = netPaidBox == null ? 0 : netPaidBox;
+        if (currentExpected != expected || currentActual != actual) {
+            return FixOutcome.fail("巡检后金额已变化（期望 " + expected + "→" + currentExpected
+                    + "，净入账 " + actual + "→" + currentActual + "），请重新巡检后再修复");
+        }
+        int over = currentActual - currentExpected;
+        refunds.add(new RefundIntent(orderId, over, currentActual));
         return FixOutcome.ok("多收 " + over + " 分待退");
     }
 
@@ -2254,7 +2266,10 @@ public class DataConsistencyService {
                 "SELECT coupon_id FROM cabinet_order WHERE order_id = ?",
                 rs -> rs.next() && rs.getObject(1) != null ? rs.getLong(1) : null,
                 orderId);
-        if (orderCouponId != null && orderDiscount != null && orderDiscount > 0) {
+        if (orderDiscount == null) {
+            return FixOutcome.fail("订单不存在");
+        }
+        if (orderCouponId != null && orderDiscount > 0) {
             return FixOutcome.fail("订单已绑券且抵扣生效，请人工核对券字段与核销记录");
         }
         int released = couponService.releaseStaleUsedCouponsForOrder(orderId);
@@ -2263,7 +2278,7 @@ public class DataConsistencyService {
         }
         jdbcTemplate.update(
                 "UPDATE cabinet_order SET coupon_id = NULL, coupon_discount_cents = 0 "
-                        + "WHERE order_id = ? AND coupon_id IS NOT NULL",
+                        + "WHERE order_id = ?", // coupon_id 已空但 discount 残留时旧条件命中 0 行却报已修复
                 orderId);
         return FixOutcome.ok("已释放 " + released + " 张错绑核销券");
     }

@@ -52,8 +52,31 @@ public interface MerchantPaymentOnboardingMapper extends BaseTradeMapper<Merchan
     /** page 为 0-based；merchantIds 为 null 表示不限商户范围。 */
     default Page<MerchantPaymentOnboarding> searchPage(String merchantId, String channel, String status,
                                                        Collection<String> merchantIds, int page, int size) {
+        return searchPage(merchantId, channel, status, merchantIds, null, page, size);
+    }
+
+    /** onboardingId 非空时精确过滤单条（深链定位），仍受 merchantIds 数据范围约束。 */
+    default Page<MerchantPaymentOnboarding> searchPage(String merchantId, String channel, String status,
+                                                       Collection<String> merchantIds, Long onboardingId,
+                                                       int page, int size) {
+        var q = scopedQuery(merchantId, channel, status, merchantIds, onboardingId);
+        return selectPage(new Page<>(page + 1L, size), q);
+    }
+
+    /** 无分页兼容查询：数据范围下推 SQL，不再靠固定上限静默截断冒充全量。 */
+    default List<MerchantPaymentOnboarding> searchScoped(String merchantId, String channel, String status,
+                                                         Collection<String> merchantIds, Long onboardingId) {
+        return selectList(scopedQuery(merchantId, channel, status, merchantIds, onboardingId));
+    }
+
+    private com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<MerchantPaymentOnboarding> scopedQuery(
+            String merchantId, String channel, String status,
+            Collection<String> merchantIds, Long onboardingId) {
         var q = Wrappers.<MerchantPaymentOnboarding>lambdaQuery()
                 .orderByDesc(MerchantPaymentOnboarding::getUpdatedAt);
+        if (onboardingId != null) {
+            q.eq(MerchantPaymentOnboarding::getOnboardingId, onboardingId);
+        }
         if (merchantId != null && !merchantId.isBlank()) {
             q.eq(MerchantPaymentOnboarding::getMerchantId, merchantId.trim());
         }
@@ -70,6 +93,6 @@ public interface MerchantPaymentOnboardingMapper extends BaseTradeMapper<Merchan
                 q.in(MerchantPaymentOnboarding::getMerchantId, merchantIds);
             }
         }
-        return selectPage(new Page<>(page + 1L, size), q);
+        return q;
     }
 }

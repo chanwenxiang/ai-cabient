@@ -117,9 +117,17 @@ public class JiangyiMappingAutoBindService {
      */
     public Result autoBind(Long operatorId, String skuId, String productId, String textNameOverride) {
         String textName = normalize(textNameOverride);
+        boolean vendorUnavailable = false;
         if (textName == null) {
             // 厂商查询在事务外：慢响应只占本线程，不占数据库连接
-            textName = resolveTextName(productId);
+            boolean[] unavailable = {false};
+            textName = resolveTextName(productId, unavailable);
+            vendorUnavailable = unavailable[0];
+        }
+        if (textName == null && vendorUnavailable) {
+            // 厂商不可达 ≠ 没有识别名：不能把暂时查不到说成确定性结论误导运营换挂/找厂商训练。
+            return Result.noTextName("暂时查不到这条厂商商品的识别类目名（将邑接口不可达），"
+                    + "本次未自动挂接任何柜机；挂接本身已保存，稍后重新挂接或到「识别映射」页手工挂 SKU");
         }
         if (textName == null) {
             // 🔴 这条路径静默返回不写日志，运营侧只能靠 message 知道「一行都没动」——
@@ -180,7 +188,7 @@ public class JiangyiMappingAutoBindService {
                 pendingManual++;
                 notes.add(new DeviceNote(deviceId, STATUS_SKIPPED, null,
                         "同一识别名对应 " + hits.size() + " 行映射（冲突），需人工合并",
-                        verifiedByDevice.getOrDefault(deviceId, true)));
+                        verifiedByDevice.getOrDefault(deviceId, false)));
                 continue;
             }
             JiangyiClassMapping row = hits.get(0);
@@ -189,16 +197,26 @@ public class JiangyiMappingAutoBindService {
                 pendingManual++;
                 notes.add(new DeviceNote(deviceId, STATUS_SKIPPED, row.getClassId(),
                         "该识别名已挂其它 SKU（" + currentSku + "），改收款对象须人工处理",
-                        verifiedByDevice.getOrDefault(deviceId, true)));
+                        verifiedByDevice.getOrDefault(deviceId, false)));
                 continue;
             }
             if (skuId.equals(currentSku) && "ACTIVE".equals(row.getStatus())) {
                 already++;
                 notes.add(new DeviceNote(deviceId, STATUS_ALREADY, row.getClassId(), "原本已生效",
-                        verifiedByDevice.getOrDefault(deviceId, true)));
+                        verifiedByDevice.getOrDefault(deviceId, false)));
                 continue;
             }
-            // 到这里只剩两种：空行（复核预生成的 DISABLED 行）或同 SKU 的停用行。
+            if (skuId.equals(currentSku) && "DISABLED".equals(row.getStatus())
+                    && "MANUAL".equals(row.getSource())) {
+                // 人工停用可能是因映射错误被隔离：重新挂接同 SKU 不等于确认该柜编号无误，
+                // 不擅自重新启用，留人工在识别映射页确认后启用。
+                pendingManual++;
+                notes.add(new DeviceNote(deviceId, STATUS_SKIPPED, row.getClassId(),
+                        "该柜映射曾被人工停用，未自动重新启用；请到识别映射页确认编号无误后手动启用",
+                        verifiedByDevice.getOrDefault(deviceId, false)));
+                continue;
+            }
+            // 到这里只剩两种：空行（复核预生成的 DISABLED 行）或同 SKU 的预生成停用行。
             // 两者都由运营这次显式挂接触发，写 SKU + 启用；classId/textName 原样不动 ⇒ 复核戳不失效。
             boolean wasDisabled = "DISABLED".equals(row.getStatus());
             row.setSkuId(skuId);
@@ -208,7 +226,7 @@ public class JiangyiMappingAutoBindService {
             bound++;
             notes.add(new DeviceNote(deviceId, STATUS_BOUND, row.getClassId(),
                     wasDisabled ? "原停用，已挂 SKU 并启用" : "已挂 SKU 并启用",
-                    verifiedByDevice.getOrDefault(deviceId, true)));
+                    verifiedByDevice.getOrDefault(deviceId, false)));
             log.info("jiangyi auto-bind: bound deviceId={} skuId={} classId={} textName={} wasDisabled={}",
                     deviceId, skuId, row.getClassId(), textName, wasDisabled);
         }
@@ -217,7 +235,9 @@ public class JiangyiMappingAutoBindService {
             notes.add(new DeviceNote(missingDeviceIds.get(0), STATUS_SKIPPED, null,
                     "识别名 " + textName + " 不在这台柜的模型里"
                             + (missingDeviceIds.size() > 1 ? "（共 " + missingDeviceIds.size() + " 台同因）" : "")
-                            + "；同款在厂商库若有多条，请改挂识别名落在模型里的那一条", true));
+                            + "；同款在厂商库若有多条，请改挂识别名落在模型里的那一条",
+                    missingDeviceIds.stream()
+                            .allMatch(id -> verifiedByDevice.getOrDefault(id, false))));
         }
 
         // 明细按「已生效优先」排，前端直接照序展示
@@ -295,7 +315,7 @@ public class JiangyiMappingAutoBindService {
      * 用 id 精确命中（条码为空或与厂商不一致时的兜底）；③ 才退回可学习名单（采集刚成档、
      * 尚未进标准库的过渡态）。任一源不可用只降级成「本次不自动挂」，不能让挂接整体失败。</p>
      */
-    private String resolveTextName(String productId) {
+    private String resolveTextName(String productId, boolean[] vendorUnavailable) {
         String pid = normalize(productId);
         if (pid == null) {
             return null;
@@ -304,15 +324,15 @@ public class JiangyiMappingAutoBindService {
         String barCode = link == null ? null : normalize(link.getBarCode());
         String name = link == null ? null : normalize(link.getJiangyiName());
 
-        String byBarCode = lookupStdSkuTextName(pid, null, barCode);
+        String byBarCode = lookupStdSkuTextName(pid, null, barCode, vendorUnavailable);
         if (byBarCode != null) {
             return byBarCode;
         }
-        String byName = lookupStdSkuTextName(pid, name, null);
+        String byName = lookupStdSkuTextName(pid, name, null, vendorUnavailable);
         if (byName != null) {
             return byName;
         }
-        return fromLearnableProducts(pid);
+        return fromLearnableProducts(pid, vendorUnavailable);
     }
 
     /**
@@ -321,7 +341,8 @@ public class JiangyiMappingAutoBindService {
      * <p>⚠️ 两个参数不能都空：{@code getList} 无查询词时返回全库分页前若干条，会拿错行。
      * 命中后用 id 比对而不是只取第一条——同条码在厂商库里可能有多条（同款不同包装）。</p>
      */
-    private String lookupStdSkuTextName(String pid, String name, String barCode) {
+    private String lookupStdSkuTextName(String pid, String name, String barCode,
+                                        boolean[] vendorUnavailable) {
         if (normalize(name) == null && normalize(barCode) == null) {
             return null;
         }
@@ -336,12 +357,13 @@ public class JiangyiMappingAutoBindService {
         } catch (RuntimeException e) {
             log.warn("jiangyi auto-bind: stdSkuList unavailable productId={} barCode={} err={}",
                     pid, barCode, e.getMessage());
+            vendorUnavailable[0] = true;
             return null;
         }
     }
 
     /** 兜底：采集流程刚成档、还没落到标准商品库时的过渡态。 */
-    private String fromLearnableProducts(String pid) {
+    private String fromLearnableProducts(String pid, boolean[] vendorUnavailable) {
         try {
             return gatherClient.learnableProducts().stream()
                     .filter(p -> pid.equals(String.valueOf(p.id())))
@@ -353,13 +375,16 @@ public class JiangyiMappingAutoBindService {
         } catch (RuntimeException e) {
             log.warn("jiangyi auto-bind: learnableProducts unavailable, skip auto bind productId={} err={}",
                     pid, e.getMessage());
+            vendorUnavailable[0] = true;
             return null;
         }
     }
 
     /** 只回填识别名，不动挂接关系（挂接关系的写入仍由 SkuJiangyiLinkService 负责）。 */
     private void backfillLinkTextName(String productId, String textName) {
-        linkMapper.byProduct(productId).ifPresent(link -> {
+        linkMapper.byProduct(productId)
+                .filter(link -> !"RETIRED".equals(link.getSyncStatus()))
+                .ifPresent(link -> {
             if (textName.equals(normalize(link.getJiangyiTextName()))) {
                 return;
             }
@@ -374,6 +399,7 @@ public class JiangyiMappingAutoBindService {
     /** 现成的挂接行（供调用方决定用哪个识别名，避免重复查厂商）。 */
     public String linkTextName(String productId) {
         return linkMapper.byProduct(productId)
+                .filter(link -> !"RETIRED".equals(link.getSyncStatus()))
                 .map(JiangyiSkuJiangyiLink::getJiangyiTextName)
                 .map(JiangyiMappingAutoBindService::normalize)
                 .orElse(null);

@@ -7,6 +7,7 @@ import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.PromotionActivityMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -132,6 +133,14 @@ public class PromotionPricingService {
             PromotionActivity a = candidate;
             if (lockRows) {
                 a = activityRepository.findByIdForUpdate(a.getActivityId()).orElse(a);
+                // 锁后复核状态/时间窗：候选查询与加锁之间活动可能已被停用或到期，
+                // 不能拿旧快照继续按活动价结算
+                Instant now = Instant.now();
+                if (!"ACTIVE".equalsIgnoreCase(a.getStatus())
+                        || (a.getStartTime() != null && now.isBefore(a.getStartTime()))
+                        || (a.getEndTime() != null && !now.isBefore(a.getEndTime()))) {
+                    continue;
+                }
             }
             Integer price = priceOf(a, baseUnitPriceCents);
             if (price == null || price >= baseUnitPriceCents || price < MIN_PRICE_CENTS) {
@@ -158,11 +167,13 @@ public class PromotionPricingService {
     private Integer priceOf(PromotionActivity a, int base) {
         String type = a.getActivityType() == null ? "" : a.getActivityType().toUpperCase();
         return switch (type) {
-            case "SKU_REDUCE" -> a.getReduceCents() == null ? null
+            case "SKU_REDUCE" -> a.getReduceCents() == null || a.getReduceCents() < 1 ? null
                     : Math.max(MIN_PRICE_CENTS, base - a.getReduceCents());
-            case "SKU_DISCOUNT" -> a.getDiscountBps() == null ? null
+            case "SKU_DISCOUNT" -> a.getDiscountBps() == null
+                    || a.getDiscountBps() < 1 || a.getDiscountBps() >= 10_000 ? null
                     : Math.max(MIN_PRICE_CENTS, (int) ((long) base * (10_000 - a.getDiscountBps()) / 10_000));
-            case "SKU_FIXED_PRICE" -> a.getFixedPriceCents() == null ? null : a.getFixedPriceCents();
+            case "SKU_FIXED_PRICE" -> a.getFixedPriceCents() == null
+                    || a.getFixedPriceCents() < MIN_PRICE_CENTS ? null : a.getFixedPriceCents();
             default -> null;
         };
     }

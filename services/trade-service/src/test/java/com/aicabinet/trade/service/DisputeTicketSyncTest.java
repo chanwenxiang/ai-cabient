@@ -262,7 +262,7 @@ class DisputeTicketSyncTest {
         order.setSessionId("S-REOPEN-1");
         order.setStatus("REFUNDED");
 
-        when(disputeRepository.findById("D-REOPEN-1")).thenReturn(Optional.of(ticket));
+        when(disputeRepository.findByIdForUpdate("D-REOPEN-1")).thenReturn(Optional.of(ticket));
         when(sessionRepository.findById("S-REOPEN-1")).thenReturn(Optional.of(session));
         when(orderRepository.findBySessionId("S-REOPEN-1")).thenReturn(Optional.of(order));
 

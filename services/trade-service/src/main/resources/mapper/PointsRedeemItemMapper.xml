@@ -15,7 +15,7 @@
     SET redeemed_count = COALESCE(redeemed_count, 0) + 1,
         updated_at = NOW()
     WHERE item_id = #{itemId}
-      AND status = 'ACTIVE'
+      AND UPPER(status) = 'ACTIVE'
       AND COALESCE(redeemed_count, 0) < COALESCE(stock_total, 0)
     ]]>
   </update>

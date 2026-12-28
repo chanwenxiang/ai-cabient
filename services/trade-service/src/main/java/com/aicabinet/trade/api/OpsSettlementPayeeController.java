@@ -70,6 +70,11 @@ public class OpsSettlementPayeeController {
     public ApiResponse<SettlementPayeeAccountDto> createAccount(HttpServletRequest request,
                                                                 @PathVariable Long payeeId,
                                                                 @Valid @RequestBody SettlementPayeeAccountUpsertRequest body) {
+        // 路径与 body 的 payeeId 不一致绝不静默改写：账号可能被加到另一个收款方名下。
+        if (body.payeeId() == null || !payeeId.equals(body.payeeId())) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "路径收款方与请求体收款方不一致");
+        }
         SettlementPayeeAccountUpsertRequest fixed = new SettlementPayeeAccountUpsertRequest(
                 payeeId, body.channel(), body.accountType(), body.accountName(), body.accountNo(),
                 body.bankName(), body.bankProvince(), body.bankCity(), body.bankBranch(),

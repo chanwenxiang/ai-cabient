@@ -219,6 +219,16 @@
     {
       "root": "pages/messages",
       "pages": [
+        // 微信专属页排在前面且逗号留在条件块内：支付宝端裁掉后不留 trailing comma（2026-12-28）
+        // #ifdef MP-WEIXIN
+        {
+          "path": "official-account-bind",
+          "style": {
+            "navigationBarTitleText": "绑定服务号通知",
+            "backgroundColor": "#ffffff"
+          }
+        },
+        // #endif
         {
           "path": "messages",
           "style": {
@@ -228,16 +238,7 @@
             "transparentTitle": "always",
             "titlePenetrate": "YES"
           }
-        },
-        // #ifdef MP-WEIXIN
-        {
-          "path": "official-account-bind",
-          "style": {
-            "navigationBarTitleText": "绑定服务号通知",
-            "backgroundColor": "#ffffff"
-          }
         }
-        // #endif
       ]
     },
     {

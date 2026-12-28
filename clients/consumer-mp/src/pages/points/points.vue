@@ -9,14 +9,10 @@
           <view class="summary-main">
             <text class="summary-label">可用积分</text>
             <!-- 2026-12-24 体验审查 S2：拉不到显示「—」，永不显示假 0 -->
-            <text class="summary-value">{{ summary?.availablePoints ?? '—' }}</text>
+            <text class="summary-value">{{ fmtPoints(summary?.availablePoints) }}</text>
             <text class="summary-sub"
-              >累计 {{ summary?.totalPoints ?? '—' }} · 已用 {{ summary?.usedPoints ?? '—'
-              }}{{
-                summary && (summary.expiredPoints ?? 0) > 0
-                  ? ` · 已过期 ${summary.expiredPoints ?? 0}`
-                  : ''
-              }}</text
+              >累计 {{ fmtPoints(summary?.totalPoints) }} · 已用 {{ fmtPoints(summary?.usedPoints)
+              }}{{ expiredPointsText }}</text
             >
           </view>
           <view class="summary-meta">
@@ -26,13 +22,11 @@
             </view>
             <view class="meta-row">
               <text class="meta-label">积分倍率</text>
-              <text class="meta-value">{{
-                summary?.pointsRate != null ? `¥1 = ${summary.pointsRate} 积分` : '—'
-              }}</text>
+              <text class="meta-value">{{ pointsRateText }}</text>
             </view>
-            <view v-if="summary && (summary.nextLevelPointsGap ?? 0) > 0" class="meta-row">
+            <view v-if="nextLevelGap != null && nextLevelGap > 0" class="meta-row">
               <text class="meta-label">升级还差</text>
-              <text class="meta-value warn">{{ summary.nextLevelPointsGap ?? 0 }} 积分</text>
+              <text class="meta-value warn">{{ nextLevelGap }} 积分</text>
             </view>
           </view>
         </view>
@@ -72,6 +66,10 @@
             <app-button label="扫码购物" @click="goShop" />
           </empty-state>
           <view v-else class="log-list">
+            <view v-if="loadError" class="refresh-banner">
+              <text>部分数据刷新失败，当前显示可能不是最新</text>
+              <text role="button" class="refresh-retry" @click="load">重试</text>
+            </view>
             <view v-for="l in logs" :key="l.id" class="log-row">
               <view class="log-main">
                 <text class="log-title">{{ l.description || logTypeText(l.pointsType) }}</text>
@@ -81,9 +79,13 @@
                   >有效至 {{ formatTime(l.expireAt) }}</text
                 >
               </view>
-              <text class="log-points" :class="logPoints(l) >= 0 ? 'income' : 'outcome'">{{
-                l.points == null ? '—' : logPoints(l) >= 0 ? `+${logPoints(l)}` : logPoints(l)
-              }}</text>
+              <text
+                class="log-points"
+                :class="l.points == null ? '' : logPoints(l) >= 0 ? 'income' : 'outcome'"
+                >{{
+                  l.points == null ? '—' : logPoints(l) >= 0 ? `+${logPoints(l)}` : logPoints(l)
+                }}</text
+              >
             </view>
             <!-- 接口一次性返回上限 100 条、无游标分页，超限旧记录不可见须显式说明（审计 M5） -->
             <text v-if="logs.length >= 100" class="log-cap">仅显示最近 100 条积分记录</text>
@@ -120,6 +122,26 @@ const levelText = computed(() => {
   if (s.levelCode) return displayLabel('member_level', String(s.levelCode), '等级未知');
   return '等级未知';
 });
+
+function knownPoints(value?: number | null): number | null {
+  if (value == null || !Number.isFinite(Number(value)) || Number(value) < 0) return null;
+  return Number(value);
+}
+function fmtPoints(value?: number | null) {
+  const known = knownPoints(value);
+  return known == null ? '—' : String(known);
+}
+const expiredPointsText = computed(() => {
+  const expired = knownPoints(summary.value?.expiredPoints);
+  return expired != null && expired > 0 ? ` · 已过期 ${expired}` : '';
+});
+const pointsRateText = computed(() => {
+  const rate = summary.value?.pointsRate;
+  return rate != null && Number.isFinite(Number(rate)) && Number(rate) >= 0
+    ? `¥1 = ${rate} 积分`
+    : '—';
+});
+const nextLevelGap = computed(() => knownPoints(summary.value?.nextLevelPointsGap));
 
 onShow(async () => {
   if (!(await ensureConsumerAuth())) {
@@ -327,6 +349,26 @@ onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  box-sizing: border-box;
+}
+.refresh-banner {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  margin-bottom: var(--gap-sm);
+  padding: 12rpx var(--gap-sm);
+  border-radius: var(--radius-tag);
+  background: var(--warning-soft);
+  color: var(--color-warning);
+  font-size: 24rpx;
+}
+.refresh-retry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-weight: 600;
   min-width: 88rpx;
   min-height: 88rpx;
   box-sizing: border-box;

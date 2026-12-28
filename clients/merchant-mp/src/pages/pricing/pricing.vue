@@ -333,7 +333,7 @@ const filteredRows = computed(() => {
   const kw = keyword.value.trim().toLowerCase();
   if (!kw) return rows.value;
   return rows.value.filter((p) =>
-    [p.skuName, p.skuId, p.deviceName, p.deviceId].some((v) =>
+    [p.skuName, p.skuId, p.barcode, p.deviceName, p.deviceId].some((v) =>
       String(v || '')
         .toLowerCase()
         .includes(kw)
@@ -353,11 +353,14 @@ function isSelected(p: MerchantSkuPricing) {
 }
 
 function toggleSelect(p: MerchantSkuPricing) {
+  // 批量确认/保存期间 targets 已快照，改勾选会让「已选 N 条」与实际提交不一致
+  if (batchSaving.value) return;
   const key = draftKey(p);
   selectedKeys.value = { ...selectedKeys.value, [key]: !selectedKeys.value[key] };
 }
 
 function toggleSelectAllFiltered() {
+  if (batchSaving.value) return;
   const next = { ...selectedKeys.value };
   const target = !allFilteredSelected.value;
   for (const p of filteredRows.value) next[draftKey(p)] = target;
@@ -433,7 +436,10 @@ function pricePlaceholder(p: MerchantSkuPricing) {
 const formatTime = (iso?: string) => formatDateTimeShort(iso, '');
 
 function historyProductName(h: MerchantSkuPriceChange) {
-  const hit = rows.value.find((r) => r.skuId === h.skuId);
+  // 同 SKU 多柜时优先本柜行，避免借别柜商品名
+  const hit =
+    rows.value.find((r) => r.skuId === h.skuId && (!h.deviceId || r.deviceId === h.deviceId)) ||
+    rows.value.find((r) => r.skuId === h.skuId);
   return formatSkuNameWithSpec(hit?.skuName, '', h.skuId);
 }
 
@@ -609,7 +615,9 @@ async function ensurePricingAccess(seq: number): Promise<boolean> {
 }
 
 async function fetchPricingRows(seq: number) {
-  if (!devices.value.length) {
+  // 柜机每次刷新重拉对账（原只拉一次，解绑/新绑后下拉与记忆筛选是旧口径）；
+  // 重拉失败保留旧下拉继续拉定价，不拖死整页。
+  try {
     // 只保留有 deviceId 的柜机（生成类型里该字段可选）；缺 id 会污染「全部柜机」的空值项
     const deviceRows = await merchantApi.devices();
     // R11-M-N5：缓存回写须在 seq 判定之后——旧响应晚到会把柜机下拉源回写旧值
@@ -617,6 +625,17 @@ async function fetchPricingRows(seq: number) {
     devices.value = deviceRows.flatMap((d) =>
       d.deviceId ? [{ deviceId: d.deviceId, deviceName: d.deviceName }] : []
     );
+    // 记忆柜机已不在可见列表（解绑/换号）：标签回落「全部柜机」但请求仍按旧柜过滤会藏空
+    if (
+      selectedDeviceId.value &&
+      !devices.value.some((d) => d.deviceId === selectedDeviceId.value)
+    ) {
+      selectedDeviceId.value = '';
+      persistFilterMemory();
+      showError('原筛选柜机已不在当前柜机列表，已清除柜机筛选');
+    }
+  } catch {
+    if (!devices.value.length) throw new Error('柜机列表加载失败，请重试');
   }
   if (seq !== loadSeq) return null;
   return merchantApi.pricing(selectedDeviceId.value || undefined);

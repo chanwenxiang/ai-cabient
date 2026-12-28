@@ -49,6 +49,10 @@ public class AnnouncementController {
             HttpServletRequest request,
             @RequestBody Map<String, String> body) {
         Long opId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        if (body == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
         return ApiResponse.ok(announcementService.create(
                 body.get("title"), body.get("content"),
                 body.get("targetScope"), body.get("priority"), opId));
@@ -79,10 +83,15 @@ public class AnnouncementController {
             @PathVariable("id") Long id,
             @RequestBody Map<String, String> body) {
         Long opId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        if (body == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
+        boolean canPublish = permissionService.hasPermission(opId, "ops:announcement:publish");
         return ApiResponse.ok(announcementService.update(
                 opId, id,
                 body.get("title"), body.get("content"),
-                body.get("targetScope"), body.get("priority")));
+                body.get("targetScope"), body.get("priority"), canPublish));
     }
 
     @RequiresPermissions("ops:announcement:publish")

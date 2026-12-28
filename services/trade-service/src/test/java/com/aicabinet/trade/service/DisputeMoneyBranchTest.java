@@ -267,6 +267,7 @@ class DisputeMoneyBranchTest {
 
     private void stubReopenTicketContext(DisputeTicket t, ShoppingSession s) {
         when(disputeRepository.findById(t.getTicketId())).thenReturn(Optional.of(t));
+        when(disputeRepository.findByIdForUpdate(t.getTicketId())).thenReturn(Optional.of(t));
         when(sessionRepository.findById(s.getSessionId())).thenReturn(Optional.of(s));
     }
 

@@ -52,7 +52,7 @@
               · 原 .error-action 白字压 rgba(255,255,255,.14) 对比度仅 2.3:1；ghost 浅底青绿字可读。
             -->
             <view class="error-actions">
-              <!-- A1：409 待支付拦截不是重试能解的（必然再 409），主动作直达付款，付完自动续开原柜 -->
+              <!-- 待支付拦截：重试开门必然再被拦，主动作必须是去支付（付清后自动续开） -->
               <app-button
                 v-if="pendingPayment"
                 variant="primary"
@@ -62,31 +62,41 @@
                 :label="payingPending ? '支付中…' : '去支付'"
                 @click="$emit('payPending')"
               />
-              <!-- 2026-12-24 支付宝审查：在线充值未开通时不引导充值死路，改客服/敬请期待 -->
               <app-button
                 v-else-if="landingErrorKind === 'balance'"
                 variant="primary"
                 :block="false"
-                :label="rechargeUnavailable ? '联系客服' : '去充值'"
+                :label="rechargeUnavailable ? '充值说明' : '去充值'"
                 @click="$emit('recharge')"
               />
               <app-button
                 v-else-if="lastFailedDeviceId"
                 variant="primary"
                 :block="false"
+                :disabled="opening || enteringFlow"
                 label="重试开门"
                 @click="$emit('retry')"
               />
               <app-button
-                v-if="landingErrorKind === 'device_not_found'"
+                v-if="pendingPayment"
                 variant="ghost"
                 :block="false"
+                label="查看订单"
+                @click="$emit('orders')"
+              />
+              <app-button
+                v-if="!pendingPayment && landingErrorKind === 'device_not_found'"
+                variant="ghost"
+                :block="false"
+                :disabled="opening || enteringFlow"
                 label="重新扫码"
                 @click="$emit('scan')"
               />
               <app-button
+                v-if="!pendingPayment"
                 variant="ghost"
                 :block="false"
+                :disabled="opening || enteringFlow"
                 label="换一台"
                 @click="
                   landingError = '';
@@ -96,6 +106,7 @@
             </view>
           </view>
           <text
+            v-if="!pendingPayment"
             class="error-close"
             role="button"
             aria-label="关闭错误提示"
@@ -170,20 +181,11 @@
         深色照片上用 light 白字（官方 logo 保留原色）。
       -->
       <!-- #ifndef MP-ALIPAY -->
-      <view class="landing-score">
+      <view v-if="payScoreSloganVisible" class="landing-score">
         <pay-score-tag variant="slogan" show-score tone="light" />
       </view>
       <!-- #endif -->
-      <!--
-        2026-12-24 文案合规：支付宝免密/芝麻先享尚未开通，实际回落账户余额预授权冻结。
-        撤下「芝麻先享 | 550分及以上优享」标语（未开通却宣称权益属误导），
-        改为与实际一致的余额预授权表述；免密正式开通后再恢复品牌标语。
-      -->
-      <!-- #ifdef MP-ALIPAY -->
-      <view class="landing-score">
-        <text class="zhima-slogan">余额预授权开门 · 关门按实际取货结算</text>
-      </view>
-      <!-- #endif -->
+      <!-- 芝麻先享尚未开通：不得展示「550分及以上优享」标语承诺未上线权益，开通后再恢复。 -->
     </view>
 
     <view
@@ -229,9 +231,9 @@
         />
         <app-button
           data-testid="open-door-confirm"
-          :loading="opening"
-          :disabled="opening"
-          :label="opening ? '开门中…' : '确认并开门'"
+          :loading="opening || enteringFlow"
+          :disabled="opening || enteringFlow"
+          :label="opening || enteringFlow ? '开门中…' : '确认并开门'"
           @click="$emit('confirm')"
         />
         <view class="landing-sheet-cancel-wrap">
@@ -258,25 +260,26 @@ const props = defineProps<{
   authPromptVisible: boolean;
   opening: boolean;
   enteringFlow: boolean;
+  pendingPayment?: boolean;
+  payingPending?: boolean;
+  rechargeUnavailable?: boolean;
+  payScoreSloganVisible?: boolean;
   landingError: string;
   showManual: boolean;
   deviceInput: string;
-  pendingPayment?: boolean;
-  payingPending?: boolean;
-  /** 在线充值未开通（支付宝支付未开通）：余额不足主动作改「联系客服」。 */
-  rechargeUnavailable?: boolean;
 }>();
 
 const emit = defineEmits<{
   scan: [];
   retry: [];
   recharge: [];
-  payPending: [];
   coupons: [];
   mine: [];
   login: [];
   dismissAuthPrompt: [];
   confirm: [];
+  payPending: [];
+  orders: [];
   'update:landingError': [value: string];
   'update:showManual': [value: boolean];
   'update:deviceInput': [value: string];

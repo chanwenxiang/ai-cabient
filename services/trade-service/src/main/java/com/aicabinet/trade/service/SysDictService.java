@@ -59,8 +59,9 @@ public class SysDictService {
 
     public List<DictDtos.DictDataDto> listItems(Long operatorId, String dictType) {
         permissionService.requirePermission(operatorId, PERM_OPS_DICT_LIST);
-        requireType(dictType);
-        return dataRepository.findByDictTypeOrderBySortOrderAscDictValueAsc(dictType).stream()
+        String type = normalizeDictType(dictType);
+        requireType(type);
+        return dataRepository.findByDictTypeOrderBySortOrderAscDictValueAsc(type).stream()
                 .map(this::toDataDto)
                 .toList();
     }
@@ -119,9 +120,19 @@ public class SysDictService {
         }
         String type = dictType.trim().toLowerCase();
         String key = value.trim().toUpperCase();
+        // 类型已停用时其下项一律不算启用（此前只看项状态，停用类型是假停用）
+        if (!isTypeActive(type)) {
+            return false;
+        }
         return dataRepository.findByDictTypeAndDictValue(type, key)
                 .filter(row -> CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(row.getStatus()))
                 .isPresent();
+    }
+
+    private boolean isTypeActive(String dictType) {
+        return typeRepository.findById(dictType)
+                .map(t -> CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(t.getStatus()))
+                .orElse(false);
     }
 
     /**
@@ -154,13 +165,26 @@ public class SysDictService {
             return false;
         }
         String type = dictType.trim().toLowerCase();
+        if (!isTypeActive(type)) {
+            return false;
+        }
         return dataRepository.findByDictTypeOrderBySortOrderAscDictValueAsc(type).stream()
                 .anyMatch(row -> CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(row.getStatus()));
     }
 
     private DictDtos.DictRuntimeDto buildActiveRuntimeMap() {
+        // 已停用的字典类型整类不下发运行时（此前只按项状态过滤，停用类型仍全量下发=假停用）
+        java.util.Set<String> inactiveTypes = new java.util.HashSet<>();
+        for (SysDictType t : typeRepository.findAllByOrderBySortOrderAscDictTypeAsc()) {
+            if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(t.getStatus())) {
+                inactiveTypes.add(t.getDictType());
+            }
+        }
         Map<String, List<DictDtos.DictDataDto>> map = new LinkedHashMap<>();
         for (SysDictData row : dataRepository.findByStatusOrderByDictTypeAscSortOrderAsc(CabinetConstants.PROMOTION_STATUS_ACTIVE)) {
+            if (inactiveTypes.contains(row.getDictType())) {
+                continue;
+            }
             map.computeIfAbsent(row.getDictType(), k -> new ArrayList<>()).add(toDataDto(row));
         }
         return new DictDtos.DictRuntimeDto(map);
@@ -168,20 +192,30 @@ public class SysDictService {
 
     @Transactional
     public DictDtos.DictTypeDto upsertType(Long operatorId, DictDtos.DictTypeUpsertRequest req) {
-        // 批次 Q：CSV 导入按行走这里，只持 ops:dict:import 的角色此前必 403（前端 importPerm 已把按钮给他）
-        permissionService.requireAnyPermission(operatorId, PERM_OPS_DICT_EDIT, PERM_OPS_DICT_IMPORT);
-        String type = requireText(req.dictType(), "字典类型").trim().toLowerCase();
+        // 字典项 CSV 导入只走 upsertItem，从不建/改类型；只持 import 的角色不得借此
+        // 改名/停用任意字典类型（此前 edit/import 并受=导入权限可停用整类字典）。
+        permissionService.requirePermission(operatorId, PERM_OPS_DICT_EDIT);
+        String type = normalizeDictType(req.dictType());
         return runWithDictTypeLock(type, () -> doUpsertType(operatorId, req, type));
     }
 
     private DictDtos.DictTypeDto doUpsertType(Long operatorId, DictDtos.DictTypeUpsertRequest req, String type) {
         String name = requireText(req.dictName(), "字典名称").trim();
+        requireMaxLength(name, 128, "字典名称");
+        requireMaxLength(req.remark(), 256, "备注");
+        validateSortOrder(req.sortOrder());
         SysDictType entity = typeRepository.findByIdForUpdate(type).orElseGet(SysDictType::new);
         boolean created = entity.getDictType() == null;
+        if (created) {
+            requireDictTypeFormat(type);
+        }
         entity.setDictType(type);
         entity.setDictName(name);
-        entity.setStatus(normalizeStatus(req.status()));
-        entity.setRemark(blankToNull(req.remark()));
+        entity.setStatus(normalizeStatus(req.status(), created ? null : entity.getStatus()));
+        // remark=null 表示不改（导入等不带备注的调用不得清掉原备注）；空串表示清空
+        if (req.remark() != null) {
+            entity.setRemark(blankToNull(req.remark()));
+        }
         if (req.sortOrder() != null) {
             entity.setSortOrder(req.sortOrder());
         }
@@ -193,7 +227,7 @@ public class SysDictService {
                     .set(SysDictType::getRemark, null));
         }
         auditService.appendLog(operatorId, created ? "DICT_TYPE_CREATE" : "DICT_TYPE_UPDATE",
-                "DICT_TYPE", type, name);
+                "DICT_TYPE", type, name + "（状态=" + entity.getStatus() + "）");
         return new DictDtos.DictTypeDto(
                 entity.getDictType(), entity.getDictName(), entity.getStatus(), entity.getRemark(),
                 entity.getSortOrder(), (int) dataRepository.countByDictType(type), entity.getUpdatedAt()
@@ -204,7 +238,7 @@ public class SysDictService {
     public DictDtos.DictDataDto upsertItem(Long operatorId, String dictType, Long dictDataId,
                                            DictDtos.DictDataUpsertRequest req) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_DICT_EDIT, PERM_OPS_DICT_IMPORT);
-        String type = dictType.trim().toLowerCase();
+        String type = normalizeDictType(dictType);
         return runWithDictTypeLock(type, () -> doUpsertItem(operatorId, type, dictDataId, req));
     }
 
@@ -213,6 +247,10 @@ public class SysDictService {
         requireType(dictType);
         String value = requireText(req.dictValue(), "字典值").trim().toUpperCase();
         String label = requireText(req.dictLabel(), "字典标签").trim();
+        requireMaxLength(value, 64, "字典值");
+        requireMaxLength(label, 128, "字典标签");
+        requireMaxLength(req.remark(), 256, "备注");
+        validateSortOrder(req.sortOrder());
         SysDictData entity;
         if (dictDataId != null) {
             entity = dataRepository.findByIdForUpdate(dictDataId)
@@ -220,11 +258,21 @@ public class SysDictService {
             if (!dictType.equals(entity.getDictType())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "字典类型不匹配");
             }
+            // 字典值是业务数据引用的枚举码，改值等于让历史数据失去标签/白名单匹配；
+            // 前端编辑已禁用该字段，后端同口径拒绝（确需新值请新增项并停用旧项）。
+            if (!value.equals(entity.getDictValue())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "字典值不可修改（当前 " + entity.getDictValue() + "）；请新增字典项并停用旧项");
+            }
         } else {
             entity = dataRepository.findByDictTypeAndDictValueForUpdate(dictType, value).orElseGet(SysDictData::new);
             entity.setDictType(dictType);
         }
         boolean created = entity.getDictDataId() == null;
+        if (created && !value.matches("[A-Z0-9][A-Z0-9_.-]*")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "字典值须为英文枚举码（大写字母/数字/下划线/连字符/点）：" + value);
+        }
         dataRepository.findByDictTypeAndDictValue(dictType, value).ifPresent(existing -> {
             if (entity.getDictDataId() == null || !existing.getDictDataId().equals(entity.getDictDataId())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "字典值已存在");
@@ -232,8 +280,10 @@ public class SysDictService {
         });
         entity.setDictValue(value);
         entity.setDictLabel(label);
-        entity.setStatus(normalizeStatus(req.status()));
-        entity.setRemark(blankToNull(req.remark()));
+        entity.setStatus(normalizeStatus(req.status(), created ? null : entity.getStatus()));
+        if (req.remark() != null) {
+            entity.setRemark(blankToNull(req.remark()));
+        }
         if (req.sortOrder() != null) {
             entity.setSortOrder(req.sortOrder());
         }
@@ -246,7 +296,7 @@ public class SysDictService {
                     .set(SysDictData::getRemark, null));
         }
         auditService.appendLog(operatorId, created ? "DICT_DATA_CREATE" : "DICT_DATA_UPDATE",
-                "DICT_DATA", dictType + ":" + value, label);
+                "DICT_DATA", dictType + ":" + value, label + "（状态=" + entity.getStatus() + "）");
         return toDataDto(entity);
     }
 
@@ -256,6 +306,11 @@ public class SysDictService {
         runWithDictDataIdLock(dictDataId, () -> {
             SysDictData entity = dataRepository.findByIdForUpdate(dictDataId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "字典项不存在"));
+            if (SysDictBootstrap.isBuiltinDictItem(entity.getDictType(), entity.getDictValue())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "代码内置字典项不可删除，请改停用："
+                                + entity.getDictType() + ":" + entity.getDictValue());
+            }
             dataRepository.delete(entity);
             auditService.appendLog(operatorId, "DICT_DATA_DELETE", "DICT_DATA",
                     entity.getDictType() + ":" + entity.getDictValue(), entity.getDictLabel());
@@ -267,7 +322,7 @@ public class SysDictService {
     @Transactional
     public void deleteType(Long operatorId, String dictType) {
         permissionService.requirePermission(operatorId, PERM_OPS_DICT_EDIT);
-        String type = requireText(dictType, "字典类型").trim();
+        String type = normalizeDictType(dictType);
         // MA-079：内置类型（org_node_type 等）是代码侧白名单权威来源，硬删后 fail-open 放行任意值
         if (SysDictBootstrap.isBuiltinDictType(type)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "代码内置字典类型不可删除：" + type);
@@ -333,11 +388,42 @@ public class SysDictService {
         );
     }
 
-    private static String normalizeStatus(String status) {
+    /** 空状态：新建默认启用，存量保持原状态（导入漏填不得把已停用项悄悄重新启用）；非法值拒绝而非按启用。 */
+    static String normalizeStatus(String status, String existingStatus) {
         if (status == null || status.isBlank()) {
-            return CabinetConstants.PROMOTION_STATUS_ACTIVE;
+            return existingStatus == null || existingStatus.isBlank()
+                    ? CabinetConstants.PROMOTION_STATUS_ACTIVE : existingStatus;
         }
-        return "INACTIVE".equalsIgnoreCase(status) ? "INACTIVE" : CabinetConstants.PROMOTION_STATUS_ACTIVE;
+        String v = status.trim().toUpperCase();
+        if (!v.equals(CabinetConstants.PROMOTION_STATUS_ACTIVE) && !v.equals("INACTIVE")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "状态只能是 ACTIVE（启用）或 INACTIVE（停用）：" + status);
+        }
+        return v;
+    }
+
+    private static String normalizeDictType(String dictType) {
+        return requireText(dictType, "字典类型").trim().toLowerCase();
+    }
+
+    private static void requireDictTypeFormat(String type) {
+        if (!type.matches("[a-z][a-z0-9_]{0,63}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "字典类型须为小写英文编码（字母开头，字母/数字/下划线，最长64）：" + type);
+        }
+    }
+
+    private static void requireMaxLength(String value, int max, String field) {
+        if (value != null && value.length() > max) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    field + "过长（最多" + max + "字）");
+        }
+    }
+
+    private static void validateSortOrder(Integer sortOrder) {
+        if (sortOrder != null && (sortOrder < 0 || sortOrder > 100000)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "排序须在0到100000之间");
+        }
     }
 
     private static String requireText(String value, String field) {

@@ -23,6 +23,7 @@
             aria-label="手机号"
             placeholder="请输入11位手机号…"
             placeholder-class="ph"
+            :disabled="submitting || resetDone"
             data-testid="fp-phone"
           />
         </view>
@@ -38,6 +39,7 @@
               placeholder="6位短信验证码"
               placeholder-class="ph"
               :style="{ flex: '1' }"
+              :disabled="submitting || resetDone"
               data-testid="fp-sms"
             />
             <view
@@ -64,6 +66,7 @@
             aria-label="新密码"
             placeholder="6-64位，须同时含字母和数字"
             placeholder-class="ph"
+            :disabled="submitting || resetDone"
             data-testid="fp-new-password"
           />
         </view>
@@ -78,6 +81,7 @@
             placeholder="再次输入新密码"
             placeholder-class="ph"
             confirm-type="go"
+            :disabled="submitting || resetDone"
             data-testid="fp-confirm-password"
             @confirm="onSubmit"
           />
@@ -115,6 +119,9 @@ const countdown = ref(0);
 const codePhone = ref('');
 const resetDone = ref(false);
 let timer: ReturnType<typeof setInterval> | null = null;
+let navTimer: ReturnType<typeof setTimeout> | null = null;
+/** 各手机号的冷却截止时刻：改号再改回来不得绕过 60s 重发冷却 */
+const cooldownUntilByPhone = new Map<string, number>();
 
 function clearTimer() {
   if (timer !== null) {
@@ -122,24 +129,42 @@ function clearTimer() {
     timer = null;
   }
 }
-onUnmounted(clearTimer);
+onUnmounted(() => {
+  clearTimer();
+  // 成功后 800ms 跳转定时器：用户已手动返回时不得再 navigateBack 把登录页也弹掉
+  if (navTimer !== null) clearTimeout(navTimer);
+});
+
+function syncCountdownForPhone(target: string) {
+  clearTimer();
+  const remain = Math.ceil(((cooldownUntilByPhone.get(target) || 0) - Date.now()) / 1000);
+  countdown.value = remain > 0 ? remain : 0;
+  if (countdown.value > 0) startCountdownTimer();
+}
 
 watch(phone, (next) => {
   if (codePhone.value && next.trim() !== codePhone.value) {
     smsCode.value = '';
     codePhone.value = '';
-    countdown.value = 0;
-    clearTimer();
   }
+  syncCountdownForPhone(next.trim());
 });
 
-function startCountdown() {
+function startCountdownTimer() {
   clearTimer();
-  countdown.value = 60;
   timer = setInterval(() => {
     countdown.value -= 1;
-    if (countdown.value <= 0) clearTimer();
+    if (countdown.value <= 0) {
+      countdown.value = 0;
+      clearTimer();
+    }
   }, 1000);
+}
+
+function startCountdown(target: string) {
+  cooldownUntilByPhone.set(target, Date.now() + 60_000);
+  countdown.value = 60;
+  startCountdownTimer();
 }
 
 async function onSendSms() {
@@ -153,10 +178,16 @@ async function onSendSms() {
   sending.value = true;
   try {
     await sendSmsCode(target);
+    startCountdown(target);
+    // 发送期间用户改了号：验证码仍绑原号，当前号不得冒用；冷却按当前号同步
+    if (phone.value.trim() !== target) {
+      codePhone.value = '';
+      syncCountdownForPhone(phone.value.trim());
+      return;
+    }
     codePhone.value = target;
     uni.showToast({ title: '若该号码已开通，验证码将发送到该手机', icon: 'none' });
     smsCode.value = '';
-    startCountdown();
   } catch (e) {
     err.value = e instanceof Error ? e.message : '验证码发送失败';
   } finally {
@@ -176,12 +207,11 @@ async function onSubmit() {
     err.value = '手机号已变更，请重新获取验证码';
     smsCode.value = '';
     codePhone.value = '';
-    countdown.value = 0;
-    clearTimer();
+    syncCountdownForPhone(target);
     return;
   }
-  if (!smsCode.value.trim()) {
-    err.value = '请输入短信验证码';
+  if (!/^\d{6}$/.test(smsCode.value.trim())) {
+    err.value = '请输入6位短信验证码';
     return;
   }
   if (!/^(?=.*[A-Za-z])(?=.*\d).{6,64}$/.test(newPassword.value)) {
@@ -202,7 +232,7 @@ async function onSubmit() {
     // 成功后保持禁用至跳转，防 800ms 窗口内重复提交同一验证码
     resetDone.value = true;
     uni.showToast({ title: '密码已重置，请登录', icon: 'none' });
-    setTimeout(() => {
+    navTimer = setTimeout(() => {
       uni.navigateBack({ fail: () => uni.reLaunch({ url: '/pages/login/login' }) });
     }, 800);
   } catch (e) {

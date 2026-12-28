@@ -112,13 +112,6 @@
               ><el-empty v-if="managersHydrated && !managersLoading" description="暂无线长"
             /></template>
             <el-table-column
-              type="selection"
-              width="48"
-              align="center"
-              class-name="col-status"
-              label-class-name="col-status"
-            />
-            <el-table-column
               prop="managerId"
               label="经理编号"
               width="100"
@@ -133,12 +126,13 @@
               <template #default="{ row }">{{ row.managerName || '无' }}</template>
             </el-table-column>
             <el-table-column
-              prop="phone"
               label="手机"
               width="120"
               class-name="col-text"
               label-class-name="col-text"
-            />
+            >
+              <template #default="{ row }">{{ maskPhoneDisplay(row.phone) || '—' }}</template>
+            </el-table-column>
             <el-table-column
               prop="orgName"
               label="组织"
@@ -156,12 +150,13 @@
               label-class-name="col-status"
             />
             <el-table-column
-              prop="wxOpenid"
               label="微信 OpenID"
               min-width="140"
               class-name="col-text"
               label-class-name="col-text"
-            />
+            >
+              <template #default="{ row }">{{ maskOpenid(row.wxOpenid) }}</template>
+            </el-table-column>
             <el-table-column
               label="余额(元)"
               width="100"
@@ -261,6 +256,15 @@
       </el-tab-pane>
 
       <el-tab-pane label="提现审核" name="withdraws">
+        <InlineNotice
+          v-if="focusWithdrawId"
+          type="info"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+          data-testid="line-withdraw-focus"
+          :title="`定位提现单 ${focusWithdrawId}：已切到提现审核并高亮该行（不在当前页时请翻页/按状态筛选，后端暂无按单号过滤）`"
+        />
         <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchWithdraws">
           <el-form-item label="状态" class="filter-item-sm">
             <el-select v-model="wStatus" clearable placeholder="全部" @change="searchWithdraws">
@@ -285,6 +289,7 @@
             stripe
             border
             row-key="requestId"
+            :row-class-name="withdrawRowClassName"
             class="report-table"
             empty-text=" "
             @selection-change="onWdSelectionChange"
@@ -344,7 +349,15 @@
                   <div class="payee-cell">
                     <span class="payee-cell__name">{{ row.payeeAccountName || '—' }}</span>
                     <span class="payee-cell__meta">
-                      {{ row.payeeAccountType === 'COMPANY' ? '对公' : '对私' }}
+                      {{
+                        row.payeeAccountType === 'COMPANY' ||
+                        row.payeeAccountType === 'PAYEE_TYPE_COMPANY'
+                          ? '对公'
+                          : row.payeeAccountType === 'PERSONAL' ||
+                              row.payeeAccountType === 'PAYEE_TYPE_PERSONAL'
+                            ? '对私'
+                            : '账户类型未知'
+                      }}
                       {{ row.payeeAccountNoMask || '' }}
                       {{ row.payeeBankName || '' }}
                     </span>
@@ -995,7 +1008,8 @@
 
 <script setup lang="ts">
 import InlineNotice from '@/components/InlineNotice.vue';
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import PagePager from '@/components/PagePager.vue';
 import ResizableDrawer from '@/components/ResizableDrawer.vue';
 import HelpTip from '@/components/HelpTip.vue';
@@ -1012,7 +1026,8 @@ import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
 import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
 import { useDictOptions } from '@/composables/useDictOptions';
 import { useIdColumnSort } from '@/composables/useIdColumnSort';
-import { bpsText, yuanText as yuan, yuanToCents, centsToYuanNumber } from '@/utils/display'; // 钱包/佣金/KPI 缺失显未统计，不假 ¥0.00
+import { bpsText, yuanText as yuan, yuanToCents, centsToYuanNumber } from '@/utils/display';
+import { maskPhoneDisplay } from '@/utils/phone-mask'; // 钱包/佣金/KPI 缺失显未统计，不假 ¥0.00
 import {
   payoutModeConfirmText,
   payoutModeKind,
@@ -1113,7 +1128,23 @@ interface PromoTask {
 }
 
 const auth = useAuthStore();
-const tab = ref('managers');
+const route = useRoute();
+const router = useRouter();
+// 审批待办深链 ?tab=withdraws&requestId=：此前不读 query，落到线长成员 tab 找不到提现单。
+const LINE_TABS = ['managers', 'promo', 'withdraws'] as const;
+function tabFromRoute(): string {
+  const q = typeof route.query.tab === 'string' ? route.query.tab : '';
+  return (LINE_TABS as readonly string[]).includes(q) ? q : 'managers';
+}
+const tab = ref(tabFromRoute());
+const focusWithdrawId = ref(
+  typeof route.query.requestId === 'string' ? route.query.requestId.trim() : ''
+);
+function withdrawRowClassName({ row }: { row: Withdraw }) {
+  return focusWithdrawId.value && String(row.requestId) === focusWithdrawId.value
+    ? 'is-highlight-row'
+    : '';
+}
 type PayoutMode = PayoutModeInfo;
 const PAYOUT_CHANNEL_LABELS: Record<string, string> = {
   WECHAT: '微信零钱',
@@ -1262,6 +1293,10 @@ const {
 
 const withdrawStatusOptions = useDictOptions('line_withdraw_status');
 
+function maskOpenid(v?: string | null): string {
+  if (!v) return '—';
+  return v.length <= 8 ? '****' : `${v.slice(0, 4)}****${v.slice(-4)}`;
+}
 function withdrawStatusLabel(s?: string) {
   return displayLabel('line_withdraw_status', s, '未知状态');
 }
@@ -1270,8 +1305,7 @@ function promoStatusLabel(s?: string) {
   const code = String(s || '').toUpperCase();
   return (
     ({ OPEN: '进行中', DONE: '已完成', CANCELLED: '已取消' } as Record<string, string>)[code] ||
-    s ||
-    ''
+    '未知状态'
   );
 }
 
@@ -1350,10 +1384,32 @@ function onPromoSizeChange() {
   loadPromoTasks();
 }
 function onTab() {
+  const query: Record<string, string> = {};
+  if (tab.value !== 'managers') query.tab = tab.value;
+  if (focusWithdrawId.value) query.requestId = focusWithdrawId.value;
+  void router.replace({ query });
   if (tab.value === 'managers') loadManagers();
   else if (tab.value === 'promo') loadPromoTasks();
   else loadWithdraws();
 }
+
+function applyRouteTab() {
+  const next = tabFromRoute();
+  const nextFocus = typeof route.query.requestId === 'string' ? route.query.requestId.trim() : '';
+  const changed = next !== tab.value || nextFocus !== focusWithdrawId.value;
+  tab.value = next;
+  focusWithdrawId.value = nextFocus;
+  return changed;
+}
+watch(
+  () => [route.query.tab, route.query.requestId] as const,
+  () => {
+    if (applyRouteTab()) onTab();
+  }
+);
+onActivated(() => {
+  if (applyRouteTab()) onTab();
+});
 function reload() {
   void loadPayoutMode();
   onTab();
@@ -1387,6 +1443,15 @@ function openCreate() {
 }
 
 async function create() {
+  if (saving.value) return;
+  if (!form.managerName.trim() || !form.phone.trim()) {
+    ElMessage.warning('姓名与手机必填');
+    return;
+  }
+  if (form.userId && !/^\d+$/.test(form.userId.trim())) {
+    ElMessage.warning('绑定用户须为数字用户编号');
+    return;
+  }
   saving.value = true;
   try {
     await api.request(AdminEndpoints.lineManagers, 'POST', {
@@ -1506,18 +1571,25 @@ function openAccounts(row: Manager) {
   void loadPayoutAccounts();
 }
 
+let accountsSeq = 0;
 async function loadPayoutAccounts() {
   if (!accountsTarget.value) return;
+  const targetId = accountsTarget.value.managerId;
+  const seq = ++accountsSeq;
   accountsLoading.value = true;
+  payoutAccounts.value = [];
   try {
-    payoutAccounts.value = await api.request<PayoutAccountRow[]>(
-      AdminEndpoints.payoutAccountsList('LINE_MANAGER', accountsTarget.value.managerId),
+    const data = await api.request<PayoutAccountRow[]>(
+      AdminEndpoints.payoutAccountsList('LINE_MANAGER', targetId),
       'GET'
     );
+    if (seq !== accountsSeq || accountsTarget.value?.managerId !== targetId) return;
+    payoutAccounts.value = data;
   } catch (e: unknown) {
+    if (seq !== accountsSeq) return;
     if (!isUserDismiss(e)) ElMessage.error(errorMessage(e, '加载收款账户失败'));
   } finally {
-    accountsLoading.value = false;
+    if (seq === accountsSeq) accountsLoading.value = false;
   }
 }
 
@@ -1698,33 +1770,44 @@ async function adjust(row: Manager) {
   }
 }
 
+let ledgerSeq = 0;
 async function showLedgers(row: Manager) {
+  const seq = ++ledgerSeq;
   ledgers.value = [];
+  ledgerHydrated.value = false;
   ledgerVisible.value = true;
   try {
-    ledgers.value = await api.request<LedgerRow[]>(
+    const data = await api.request<LedgerRow[]>(
       AdminEndpoints.lineManagerLedgers(row.managerId),
       'GET'
     );
+    if (seq !== ledgerSeq) return;
+    ledgers.value = data;
   } catch (e) {
+    if (seq !== ledgerSeq) return;
     ElMessage.error(e instanceof Error ? e.message : '加载流水失败');
     ledgers.value = [];
   } finally {
-    ledgerHydrated.value = true;
+    if (seq === ledgerSeq) ledgerHydrated.value = true;
   }
 }
 
+let kpiSeq = 0;
 async function showKpi(row: Manager) {
+  const seq = ++kpiSeq;
   kpi.value = null;
   kpiTitle.value = `${row.managerName || row.managerId}`;
   kpiVisible.value = true;
   kpiHydrated.value = false;
   try {
-    kpi.value = await api.request<ManagerKpi>(AdminEndpoints.lineManagerKpi(row.managerId), 'GET');
+    const data = await api.request<ManagerKpi>(AdminEndpoints.lineManagerKpi(row.managerId), 'GET');
+    if (seq !== kpiSeq) return;
+    kpi.value = data;
   } catch (e) {
+    if (seq !== kpiSeq) return;
     ElMessage.error(e instanceof Error ? e.message : '加载 KPI 失败');
   } finally {
-    kpiHydrated.value = true;
+    if (seq === kpiSeq) kpiHydrated.value = true;
   }
 }
 
@@ -1848,12 +1931,18 @@ async function proxyWithdraw(row: Manager) {
       '代提现二次确认',
       { type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '取消' }
     );
-    await api.request(AdminEndpoints.lineManagerWithdraw(row.managerId), 'POST', {
-      amountCents,
-      requestNo: proxyWithdrawRequestNo(row.managerId, amountCents)
-    });
+    const res = await api.request<{ status?: string }>(
+      AdminEndpoints.lineManagerWithdraw(row.managerId),
+      'POST',
+      { amountCents, requestNo: proxyWithdrawRequestNo(row.managerId, amountCents) }
+    );
     proxyWithdrawKeys.delete(`${row.managerId}:${amountCents}`);
-    ElMessage.success('已提交提现');
+    // 低额自动通过会当场打款：按回执状态报，不把 FAILED/PAYING 说成「已提交」了事
+    if (res?.status === 'PAID') ElMessage.success('提现已打款到账（记账/渠道见打款模式）');
+    else if (res?.status === 'FAILED')
+      ElMessage.warning('提现打款失败，资金已解冻，请在提现审核查看原因');
+    else if (res?.status === 'PAYING') ElMessage.warning('提现打款中，结果以提现审核列表为准');
+    else ElMessage.success('已提交提现，待审核');
     tab.value = 'withdraws';
     wStatus.value = '';
     await loadWithdraws();
@@ -1878,12 +1967,18 @@ async function review(row: Withdraw, approve: boolean) {
       approve ? '通过并打款' : '驳回申请',
       { type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' }
     );
-    await api.request(
+    const res = await api.request<{ status?: string }>(
       AdminEndpoints.lineWithdrawReview(row.requestId),
       'POST',
       buildLineWithdrawReviewBody(approve)
     );
-    ElMessage.success(approve ? '已通过并尝试打款' : '已驳回');
+    if (!approve) ElMessage.success('已驳回');
+    else if (res?.status === 'PAID') ElMessage.success('已通过并打款');
+    else if (res?.status === 'FAILED')
+      ElMessage.warning('已通过但打款失败，资金已解冻，请查看打款说明');
+    else if (res?.status === 'PENDING_REVIEW')
+      ElMessage.success('初审已通过，仍待下一级审批（尚未打款）');
+    else ElMessage.success('已通过，打款结果以列表状态为准');
     await loadWithdraws();
   } catch (e) {
     if (e === 'cancel' || e === 'close') return;
@@ -1894,11 +1989,13 @@ async function review(row: Withdraw, approve: boolean) {
 }
 
 async function batchReviewWithdraws(approve: boolean) {
-  const targets = pickWdSelected(withdraws.value).filter((r) => r.status === 'PENDING_REVIEW');
+  const selected = pickWdSelected(withdraws.value);
+  const targets = selected.filter((r) => r.status === 'PENDING_REVIEW');
   if (!targets.length) {
     ElMessage.warning('请先勾选待审核提现申请');
     return;
   }
+  const excluded = selected.length - targets.length;
   const label = approve ? '通过并打款' : '驳回';
   // P1-33（2026-12-04）：批量打款必须在确认框里给出**合计金额**。只报条数时，
   // 「100 条 × 5 元」和「100 条 × 500 元」在确认框里长得一模一样，运营看不出这次点下去会转出多少钱。
@@ -1910,8 +2007,8 @@ async function batchReviewWithdraws(approve: boolean) {
   try {
     await ElMessageBox.confirm(
       approve
-        ? `确认批量通过 ${targets.length} 条线长提现申请并打款？合计 ${yuan(totalCents)}。${payoutModeConfirmText(payoutMode.value)}`
-        : `确认批量驳回 ${targets.length} 条线长提现申请（合计 ${yuan(totalCents)}）？`,
+        ? `确认批量通过 ${targets.length} 条线长提现申请并打款？合计 ${yuan(totalCents)}。${excluded ? `另有 ${excluded} 条非待审核已排除。` : ''}${payoutModeConfirmText(payoutMode.value)}`
+        : `确认批量驳回 ${targets.length} 条线长提现申请（合计 ${yuan(totalCents)}）？${excluded ? `另有 ${excluded} 条非待审核已排除。` : ''}`,
       `批量${label}`,
       { type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' }
     );
@@ -1919,6 +2016,7 @@ async function batchReviewWithdraws(approve: boolean) {
     return;
   }
   wdBatchLoading.value = approve ? 'approve' : 'reject';
+  targets.forEach((r) => withdrawBusyIds.add(r.requestId));
   try {
     // 🔴 串行，不许改回 Promise.allSettled（2026-10-20 决策 C）：与商户提现同族，
     // 并行 fan-out 会让兄弟请求互抢钱包锁，撞出的 409 不是业务失败、无法归因。
@@ -1944,6 +2042,7 @@ async function batchReviewWithdraws(approve: boolean) {
     clearWdSelection();
     await loadWithdraws();
   } finally {
+    targets.forEach((r) => withdrawBusyIds.delete(r.requestId));
     wdBatchLoading.value = '';
   }
 }
@@ -1997,13 +2096,17 @@ async function cancelFailed(row: Withdraw) {
 onMounted(async () => {
   void loadPayoutMode();
   await loadDeviceOptions();
-  await loadManagers();
+  // 深链 tab 首查对应列表（withdraws/promo），不先拉线长成员再让运营自己切
+  onTab();
 });
 </script>
 
 <style scoped>
 .mb {
   margin-bottom: var(--space-3);
+}
+:deep(.is-highlight-row) > td {
+  background: var(--el-color-warning-light-9) !important;
 }
 .payout-status {
   margin-bottom: var(--space-3);

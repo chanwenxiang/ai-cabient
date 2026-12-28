@@ -48,7 +48,7 @@ public class MerchantFeeLedger {
     /** REN=租金 / DATA=流量费（费用项可扩展） */
     private String feeType;
     private Long amountCents;
-    /** PENDING=待结清 / SETTLED=线下已结清 */
+    /** PENDING=待结清 / SETTLED=线下已结清 / VOIDED=已撤销（误录作废，不计欠费与月账单） */
     private String status;
     private Instant settledAt;
     private String remark;

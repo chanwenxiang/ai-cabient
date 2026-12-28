@@ -171,9 +171,11 @@ function selfTest() {
   ]);
   // 反例：把 canXxx 权限表达全删掉 ⇒ FinanceView 必须判红（证明 can[A-Z] 不是白送）
   cases.push([
-    '注入：FinanceView 去掉 canXxx 权限表达',
+    '注入：FinanceView 去掉全部权限表达（v-hasPermi + canXxx）',
     'finance/FinanceView.vue',
-    okFinance.replace(/\bcan[A-Z]\w*\s*[=:]/g, 'xx ='),
+    okFinance
+      .replace(/\s*v-hasPermi(?:\.\w+)?="[^"]*"/g, '')
+      .replace(/\bcan[A-Z]\w*\s*[=:]/g, 'xx ='),
     1
   ]);
 

@@ -68,6 +68,12 @@ assert(
   'Tier B：List.removeIf 在内存族必须绿（白名单）'
 );
 
+const removeAll = bad.replace('createMember(userId)', 'unlisted.removeAll(listedDeviceIds)');
+assert(
+  readOnlyWriteProblems(removeAll).length === 0,
+  'Tier B：TreeSet.removeAll 在内存族必须绿（白名单）'
+);
+
 // ── 白名单不得豁免其它写入族：同方法体 POI + saveOrder 并存时 saveOrder 仍红 ──
 const mixed = bad.replace(
   'createMember(userId)',
@@ -76,6 +82,14 @@ const mixed = bad.replace(
 assert(
   readOnlyWriteProblems(mixed).some((p) => p.includes('saveOrder')),
   '白名单不得豁免同方法体的其它写入族'
+);
+const mixedRemoveAll = bad.replace(
+  'createMember(userId)',
+  'unlisted.removeAll(listedDeviceIds);\n    orderService.saveOrder(command)'
+);
+assert(
+  readOnlyWriteProblems(mixedRemoveAll).some((p) => p.includes('saveOrder')),
+  'removeAll 白名单不得豁免同方法体的真实写入族'
 );
 
 console.log(`${TAG} OK：${checks} 项断言全过`);

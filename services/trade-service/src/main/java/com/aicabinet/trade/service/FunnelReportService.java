@@ -49,9 +49,12 @@ public class FunnelReportService {
         String dimension = switch (groupBy == null ? "day" : groupBy.trim().toLowerCase()) {
             case "day" -> "reg_day::text";
             case "device" -> "first_device_id";
-            case "merchant" -> "first_merchant_id";
+            // merchant 维度不可算：无首单者无商户归属，只能落 NULL 桶，商户行
+            // registered_users 恒等于 first_order_users，首单转化率恒 100% 假值
+            case "merchant" -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "groupBy=merchant 分母不可归属（无首单用户无商户），请用 day/device");
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "groupBy 只能是 day/device/merchant");
+                    "groupBy 只能是 day/device");
         };
         String sql = """
                 WITH cohort AS (

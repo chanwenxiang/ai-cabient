@@ -211,8 +211,8 @@ let scrolledFor = '';
 const focusDayMiss = computed(
   () =>
     !!focusDay.value &&
-    !!bill.value?.days?.length &&
-    !bill.value.days.some((d) => d.day === focusDay.value)
+    !!bill.value &&
+    !(bill.value.days || []).some((d) => d.day === focusDay.value)
 );
 
 /** 金额展示（分→元）走 fmtMoney 口径：缺失/非法显「暂无」，不假 ¥0.00。 */
@@ -227,6 +227,9 @@ function goSettlementDetail(tab: 'fee' | 'adjust') {
 
 function onMonthChange(e: { detail: { value: string } }) {
   month.value = e.detail.value;
+  // 手动换月后深链定位日失效：不清会误报「该日无明细」并在切回时误高亮
+  focusDay.value = '';
+  scrolledFor = '';
   // R2-B8：标题取 month、内容取 bill —— 不清就会在「新月份」的标题下显示上个月的
   // 销售额/利润（以及加载中那一段的错配）。换筛选即视为旧内容作废。
   bill.value = null;
@@ -236,6 +239,9 @@ function onMonthChange(e: { detail: { value: string } }) {
 function onDeviceChange(e: { detail: { value: number } }) {
   const idx = Number(e.detail.value) || 0;
   selectedDeviceId.value = idx > 0 ? (devices.value[idx - 1]?.deviceId ?? '') : '';
+  // 换柜后定位日口径已变（日报是全柜口径），清定位避免误报无明细
+  focusDay.value = '';
+  scrolledFor = '';
   bill.value = null;
   void load();
 }

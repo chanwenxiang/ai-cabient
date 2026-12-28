@@ -30,6 +30,10 @@ class MemberLevelAdminConcurrencyTest {
     @BeforeEach
     void setUp() {
         service = new MemberLevelAdminService(levelRuleRepository, distributedLockService, auditService);
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                MemberLevelRule.class);
     }
 
     @Test
@@ -112,6 +116,48 @@ class MemberLevelAdminConcurrencyTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         assertEquals("ACTIVE", rule.getStatus());
+    }
+
+    /** 编辑清空 maxSpent 改不设上限：updateById 跳 null，必须显式 wrapper 清列。 */
+    @Test
+    void update_clearingMaxSpent_explicitlyClearsColumn() {
+        when(distributedLockService.tryLock(
+                MemberLevelAdminService.levelIdLockKey(3L), 60L, 5L)).thenReturn(true);
+        MemberLevelRule rule = new MemberLevelRule();
+        rule.setId(3L);
+        rule.setLevelCode("GOLD");
+        rule.setMaxSpent(new BigDecimal("10000"));
+        when(levelRuleRepository.findByIdForUpdate(3L)).thenReturn(java.util.Optional.of(rule));
+        when(levelRuleRepository.findByLevelCode("GOLD")).thenReturn(java.util.Optional.of(rule));
+        when(levelRuleRepository.save(org.mockito.ArgumentMatchers.any(MemberLevelRule.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        MemberLevelRuleDto saved = service.update(9L, new MemberLevelRuleDto(
+                3L, "GOLD", "  ", new BigDecimal("5000"), null, 500,
+                new BigDecimal("1.50"), BigDecimal.ZERO, 3, "ACTIVE"));
+
+        assertEquals(null, saved.maxSpent());
+        assertEquals("黄金会员", saved.levelName(), "空白名回退默认展示名");
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<MemberLevelRule>>
+                captor = org.mockito.ArgumentCaptor.forClass(
+                        com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(levelRuleRepository).update(
+                org.mockito.ArgumentMatchers.isNull(), captor.capture());
+        String sqlSet = ((com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<MemberLevelRule>)
+                captor.getValue()).getSqlSet();
+        org.junit.jupiter.api.Assertions.assertTrue(sqlSet.contains("max_spent"),
+                "清列 wrapper 须含 max_spent: " + sqlSet);
+    }
+
+    @Test
+    void create_negativeSortOrder_rejected() {
+        when(distributedLockService.tryLock(
+                MemberLevelAdminService.levelCodeLockKey("GOLD"), 60L, 5L)).thenReturn(true);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.create(9L, new MemberLevelRuleDto(
+                        null, "GOLD", "黄金", null, null, 0,
+                        BigDecimal.ONE, BigDecimal.ZERO, -1, "ACTIVE")));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
     }
 
     @Test

@@ -183,8 +183,17 @@
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              <el-tag :type="row.chargeMode === 'OFFLINE' ? 'info' : 'success'" size="small">
-                {{ row.chargeMode === 'OFFLINE' ? '线下' : '线上' }}
+              <el-tag
+                :type="
+                  row.chargeMode === 'OFFLINE'
+                    ? 'info'
+                    : row.chargeMode === 'ONLINE'
+                      ? 'success'
+                      : 'warning'
+                "
+                size="small"
+              >
+                {{ chargeModeLabel(row.chargeMode) }}
               </el-tag>
             </template>
           </el-table-column>
@@ -457,7 +466,8 @@ function billLabel(s: string) {
 function billTagType(s: string) {
   if (s === 'PAID') return 'success';
   if (s === 'VOID') return 'info';
-  return 'danger';
+  if (s === 'UNPAID') return 'danger';
+  return 'warning';
 }
 
 // 月租账单导出：列顺序与界面一致（金额走纯数字元，不带 ¥）。
@@ -566,7 +576,10 @@ const DEPOSIT_LABELS: Record<string, string> = {
 };
 
 function depositLabel(s: string) {
-  return DEPOSIT_LABELS[s] || s;
+  return DEPOSIT_LABELS[s] || '未知状态';
+}
+function chargeModeLabel(m?: string) {
+  return m === 'OFFLINE' ? '线下' : m === 'ONLINE' ? '线上' : '未知方式';
 }
 
 function depositTagType(s: string) {
@@ -596,7 +609,7 @@ const depositCsvOptions: CrudCsvOptions = {
       centsToYuanCsv(r.amountCents),
       centsToYuanCsv(r.balanceCents),
       centsToYuanCsv(r.installFeeDeductCents),
-      r.chargeMode === 'OFFLINE' ? '线下' : '线上',
+      chargeModeLabel(r.chargeMode),
       depositLabel(r.status),
       formatTime(r.createdAt)
     ])
@@ -668,6 +681,7 @@ function openRegisterDeposit() {
 }
 
 async function submitRegister() {
+  if (submitting.value) return;
   if (!registerForm.deviceId.trim() || registerForm.yuan <= 0) {
     ElMessage.warning('请填写设备编号与押金金额');
     return;
@@ -719,6 +733,7 @@ function openDeduct(row: RentalDeposit) {
 }
 
 async function submitDeduct() {
+  if (submitting.value) return;
   const target = deductTarget.value;
   if (!target) return;
   if (deductForm.yuan <= 0 || !deductForm.reason.trim()) {
@@ -729,9 +744,13 @@ async function submitDeduct() {
   // 与同页 settle/markPaid/voidBill 三个资金动作的确认口径对齐
   const amountCents = yuanToCents(deductForm.yuan) ?? 0;
   const balanceCents = Number(target.balanceCents ?? 0);
+  if (amountCents > balanceCents) {
+    ElMessage.warning(`扣款超过剩余可退押金（余额 ${yuan(balanceCents)}）`);
+    return;
+  }
   try {
     await ElMessageBox.confirm(
-      `设备 ${target.deviceId}｜本次扣款 ${yuan(amountCents)}｜扣后押金余额 ${yuan(Math.max(0, balanceCents - amountCents))}。确认登记？`,
+      `设备 ${target.deviceId}｜本次扣款 ${yuan(amountCents)}｜扣后押金余额 ${yuan(balanceCents - amountCents)}。确认登记？`,
       '确认押金扣款',
       { type: 'warning', confirmButtonText: '确认扣款', cancelButtonText: '取消' }
     );
@@ -773,6 +792,7 @@ function isContractExpired(createdAt: string | undefined, contractYears: number)
 }
 
 async function settle(row: RentalDeposit) {
+  if (submitting.value) return;
   const refund = Math.max(0, Number(row.balanceCents ?? 0));
   const online = (row.chargeMode ?? 'ONLINE') === 'ONLINE';
   // 2026-12-12：确认框必须与 DeviceRentalService#settle 同式，否则运营按错数记账：
@@ -825,6 +845,7 @@ async function settle(row: RentalDeposit) {
 }
 
 async function voidDeposit(row: RentalDeposit) {
+  if (submitting.value) return;
   let reason = '';
   try {
     const input = await ElMessageBox.prompt(
@@ -883,7 +904,7 @@ const EVENT_LABELS: Record<string, string> = {
 };
 
 function eventLabel(t: string) {
-  return EVENT_LABELS[t] || t;
+  return EVENT_LABELS[t] || '未知类型';
 }
 
 function eventTagType(t: string) {
@@ -905,6 +926,7 @@ const generateVisible = ref(false);
 const generateForm = reactive({ billMonth: '', deviceId: '' });
 
 async function submitGenerate() {
+  if (submitting.value) return;
   if (!generateForm.billMonth) {
     ElMessage.warning('请选择账期月');
     return;
@@ -913,8 +935,13 @@ async function submitGenerate() {
   try {
     const body: Record<string, string> = { billMonth: generateForm.billMonth };
     if (generateForm.deviceId.trim()) body.deviceId = generateForm.deviceId.trim();
-    await api.request(AdminEndpoints.rentalBillsGenerate, 'POST', body);
-    ElMessage.success('账单已生成');
+    const res = await api.request<unknown>(AdminEndpoints.rentalBillsGenerate, 'POST', body);
+    const created = Array.isArray(res) ? res.length : 1;
+    if (created === 0) {
+      ElMessage.warning('未新增账单：该账期可能已出账，或范围内无 RENTAL 柜机/未配月租');
+    } else {
+      ElMessage.success(`账单已生成 ${created} 笔`);
+    }
     generateVisible.value = false;
     tab.value = 'bills';
     await billsCrud.refresh();

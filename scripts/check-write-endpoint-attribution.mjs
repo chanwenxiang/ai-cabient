@@ -346,7 +346,7 @@ function bodiesOf(clsName, methodName) {
  * runWithOperatorLock 的 lambda + 同名重载，端点级静态解析无法证明；人工复核后显式归因。
  * 第三条（OpsRisk 阈值）同理，证据链见条目内注释。
  */
-const MANUAL_ATTRIBUTED = new Map([
+export const MANUAL_ATTRIBUTED = new Map([
   [
     'OpsRbacController.assignRoles',
     'service replaceUserRoles appendLog OPS_USER_ROLE_ASSIGN; lock lambda/overload parser blind'
@@ -365,6 +365,18 @@ const MANUAL_ATTRIBUTED = new Map([
     // 端点级静态解析无法证明，人工逐跳复核后显式归因。
     'OpsRiskController.updateRiskRuntimeConfig',
     'service chain to SystemConfigService.recordChangeIfEnabled appendLog CONFIG_UPSERT; depth>4/lock lambda/overload parser blind'
+  ],
+  [
+    // 2026-12-28 流量费逐台独立事务改造：审计未拆（DeviceDataFeeBillService:254
+    // appendLog DEVICE_DATA_FEE_GEN，operatorId 来自登录态恒非空），仅因调用改为
+    // txSelf()（self!=null?self:this 三元）.doGenerateOneTx → doGenerateOne，
+    // 叠加 runWithLock lambda，静态解析链超过深度/无法折叠 txSelf() 三元。
+    'DeviceDataFeeBillController.generateOne',
+    'controller operatorId -> generateForDevice -> runWithLock lambda -> txSelf().doGenerateOneTx -> doGenerateOne appendLog DEVICE_DATA_FEE_GEN (:254); txSelf ternary/lambda parser blind'
+  ],
+  [
+    'DeviceDataFeeBillController.generateAll',
+    'controller operatorId -> generateForAllCharged -> generateAllInternal runWithLock lambda -> txSelf().doGenerateOneTx -> doGenerateOne appendLog DEVICE_DATA_FEE_GEN (:254); txSelf ternary/lambda parser blind'
   ]
 ]);
 

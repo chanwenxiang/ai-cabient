@@ -70,6 +70,19 @@ class PointsClawbackGuardServiceTest {
         assertEquals(100, credit, "未用券整张冻结抵偿其积分成本，已核销券不冻");
     }
 
+    /** points_cost 存量为空：按溯源行合计抵偿，避免冻券 + 全额待扣双罚。 */
+    @Test
+    void freeze_nullPointsCost_creditsAllocationSum() {
+        when(allocationRepository.findByMemberAndLotSourceRef(1L, "ORDER-9"))
+                .thenReturn(List.of(alloc(10L, 60), alloc(10L, 40)));
+        UserCoupon uc = coupon(10L, "UNUSED", 0);
+        uc.setPointsCost(null);
+        when(userCouponRepository.selectById(10L)).thenReturn(uc);
+        when(userCouponRepository.update(any(), any())).thenReturn(1);
+
+        assertEquals(100, service.freezeUnusedRedeemCouponsFromOrder(1L, "ORDER-9"));
+    }
+
     @Test
     void freeze_noAllocations_zeroCredit() {
         when(allocationRepository.findByMemberAndLotSourceRef(1L, "ORDER-9"))

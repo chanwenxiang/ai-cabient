@@ -137,7 +137,12 @@ public class ReconciliationService {
 
     @Transactional
     public PaymentReconciliationDto runDaily(Long operatorId, LocalDate date, String channel) {
-        String ch = channel != null ? channel.toUpperCase() : CabinetConstants.PAY_CHANNEL_WECHAT;
+        if (date == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "对账日期不能为空");
+        }
+        // 与 list/searchPage 同口径归一：空白回落默认渠道、首尾空格不得拼出另一把锁/另一行台账。
+        String ch = channel != null && !channel.isBlank()
+                ? channel.trim().toUpperCase() : CabinetConstants.PAY_CHANNEL_WECHAT;
         // 2026-12-10 复审 #23：先拿事务级 advisory lock（随本事务提交/回滚释放），再走分布式锁 + 明细重写。
         // 分布式锁的解锁点早于事务提交，那段窗口里第二个执行体的 deleteByReconId 看不到未提交明细，
         // 会把同一份对账导入两遍。数据库这把锁的释放点 = 事务边界，窗口消失。
@@ -385,7 +390,10 @@ public class ReconciliationService {
         recon.setUnmatchedCount(unmatched);
         // R22 §8.4（2026-11-16 按推荐修）：两侧都无数据不再冒充 MATCHED（核对过且相等），
         // 单独记 EMPTY；资金判定不变，只让运营台能区分「无交易」与「已平账」。
-        boolean empty = platformLines.isEmpty() && ledgerOrderIds.isEmpty();
+        // 两侧无单号但金额合计非零（无单号流水/汇总口径漂移）不是「无交易」，
+        // 旧判据会落 EMPTY 把真实差额掩掉；EMPTY 必须同时差额为零。
+        boolean empty = platformLines.isEmpty() && ledgerOrderIds.isEmpty()
+                && recon.getDiffCents() == 0;
         recon.setStatus(empty ? "EMPTY"
                 : (recon.getDiffCents() == 0 && unmatched == 0 && ledgerOnlyOrderIds.isEmpty()
                 ? "MATCHED" : "MISMATCH"));
@@ -427,7 +435,9 @@ public class ReconciliationService {
         // CB-020③：费率异常检测（金额对平≠费率正常）。只告警不改 status——MISMATCH 语义留给金额/单据不平，
         // 费率异常复用 RECON_MISMATCH 告警通道投递（台账结论：差异告警复用 RECON_MISMATCH）。
         if (feeProvided) {
-            checkChannelFeeAnomaly(recon, date, channel, platformTotal, feeTotalCents);
+            // 费率分母用正向毛额：手续费按支付毛额计收，退款负行混入净额会把
+            // 实结费率系统性抬高（退款越多越误报），与 recordDailyFee 的 positiveGross 同口径。
+            checkChannelFeeAnomaly(recon, date, channel, positiveGross, feeTotalCents);
         }
         recon.setCompletedAt(Instant.now());
         try {
@@ -462,8 +472,8 @@ public class ReconciliationService {
 
     /**
      * CB-020③：账单实结费率 vs 运营台配置费率的差异检测。
-     * <p>口径：{@code actualBps = feeTotal / platformTotal}（platformTotal 为当日账单净额，含退款负行，
-     * 与手续费同源同号）。告警条件（<b>同时</b>满足，双阈值互补防噪）：
+     * <p>口径：{@code actualBps = feeTotal / platformTotal}（platformTotal 为当日账单正向毛额，
+     * 不含退款负行，与手续费计收基数同口径）。告警条件（<b>同时</b>满足，双阈值互补防噪）：
      * 绝对差 >{@link #FEE_RATE_ALERT_ABS_BPS}（1%，低配置费率下防 0.2% 级噪音）<b>且</b>
      * 相对差 >{@link #FEE_RATE_ALERT_REL_RATIO}（配置的 25%，高配置费率下绝对阈值防钝）。
      * <p>不比较 ledger 口径——费率是「渠道收了多少」的属性，与账本无关；platformTotal<=0（当日净退款）

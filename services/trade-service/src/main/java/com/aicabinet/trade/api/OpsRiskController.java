@@ -14,7 +14,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 
 /**
  * 风控事件与黑名单（从 {@link OpsCommercialController} 按域抽出；URL 不变）。
@@ -93,8 +92,11 @@ public class OpsRiskController {
 
     @RequiresPermissions("ops:risk:blacklist")
     @GetMapping("/risk/blacklist")
-    public ApiResponse<List<UserBlacklistDto>> blacklist(HttpServletRequest request) {
-        return ApiResponse.ok(riskAdminService.listBlacklist(operatorId(request)));
+    public ApiResponse<PageResult<UserBlacklistDto>> blacklist(
+            HttpServletRequest request,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.ok(riskAdminService.listBlacklist(operatorId(request), page, size));
     }
 
     @RequiresPermissions(value = {"ops:risk:export", "ops:risk:blacklist"},

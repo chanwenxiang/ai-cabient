@@ -61,6 +61,50 @@ class OpsExceptionConcurrencyTest {
         verify(distributedLockService).unlock(OpsExceptionService.exceptionLockKey("EX-2"));
     }
 
+    /** 已解决不可领取（此前回成功 DTO，批量/单条都报「已领取」假状态）。 */
+    @Test
+    void claim_resolvedException_rejected() {
+        OpsException item = new OpsException();
+        item.setExceptionId("EX-3");
+        item.setStatus("RESOLVED");
+        item.setDeviceId("CAB-1");
+        when(distributedLockService.tryLock(
+                OpsExceptionService.exceptionLockKey("EX-3"), 60L, 5L)).thenReturn(true);
+        when(repository.findByIdForUpdate("EX-3")).thenReturn(Optional.of(item));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.claim(10001L, "EX-3"));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    }
+
+    /** 已关闭不可解决；已解决重复解决幂等回原结果，不覆盖处理人/结果。 */
+    @Test
+    void resolve_closedRejected_resolvedIdempotentWithoutOverwrite() {
+        OpsException closed = new OpsException();
+        closed.setExceptionId("EX-4");
+        closed.setStatus("CLOSED");
+        closed.setDeviceId("CAB-1");
+        when(distributedLockService.tryLock(
+                OpsExceptionService.exceptionLockKey("EX-4"), 60L, 5L)).thenReturn(true);
+        when(repository.findByIdForUpdate("EX-4")).thenReturn(Optional.of(closed));
+        assertThrows(ResponseStatusException.class, () -> service.resolve(10001L, "EX-4", "done"));
+        assertEquals("CLOSED", closed.getStatus());
+
+        OpsException resolved = new OpsException();
+        resolved.setExceptionId("EX-5");
+        resolved.setStatus("RESOLVED");
+        resolved.setDeviceId("CAB-1");
+        resolved.setAssigneeUserId(20002L);
+        resolved.setResolution("原处理结果");
+        when(distributedLockService.tryLock(
+                OpsExceptionService.exceptionLockKey("EX-5"), 60L, 5L)).thenReturn(true);
+        when(repository.findByIdForUpdate("EX-5")).thenReturn(Optional.of(resolved));
+        var dto = service.resolve(10001L, "EX-5", "覆盖尝试");
+        assertEquals("原处理结果", dto.resolution());
+        assertEquals(20002L, resolved.getAssigneeUserId());
+    }
+
     @Test
     void report_whenDedupLockBusy_rejectsWithConflict() {
         String dedup = "OPEN_TIMEOUT:S-1";

@@ -1,4 +1,7 @@
 package com.aicabinet.trade.service;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 
 import com.aicabinet.trade.domain.DeviceInfo;
 import com.aicabinet.trade.domain.DeviceRentalBill;
@@ -37,6 +40,10 @@ import static org.mockito.Mockito.when;
  * 设备租赁闭环单测（CB-034，含铁律负向：欠租必须锁柜、结清解锁只碰欠租原因的锁）。
  */
 class DeviceRentalServiceTest {
+
+    static {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), com.aicabinet.trade.domain.DeviceRentalBill.class);
+    }
 
     private DeviceRentalDepositMapper depositMapper;
     private DeviceRentalDepositEventMapper depositEventMapper;
@@ -171,6 +178,30 @@ class DeviceRentalServiceTest {
         ArgumentCaptor<DeviceRentalDeposit> captor = ArgumentCaptor.forClass(DeviceRentalDeposit.class);
         verify(depositMapper).insert(captor.capture());
         assertThat(captor.getValue().getInstallFeeClawbackEnabled()).isFalse();
+    }
+
+    @Test
+    void registerDeposit_negativeInstallFee_rejectedNotClamped() {
+        when(deviceMapper.findById("D1")).thenReturn(Optional.of(rentalDevice("D1", 0)));
+        when(depositMapper.findByDevice("D1")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.registerDeposit(9L, "D1", 50_000L, null,
+                null, null, null, -1L, false, 5))
+                .hasMessageContaining("installFeeDeductCents");
+        verify(depositMapper, never()).insert(any(DeviceRentalDeposit.class));
+    }
+
+    @Test
+    void settle_voidedDeposit_rejectedNoRewardOrClawback() {
+        DeviceRentalDeposit deposit = heldDeposit(1L, 0L);
+        deposit.setStatus(DeviceRentalDeposit.STATUS_VOIDED);
+        deposit.setExpireRewardCents(10_000L);
+        when(depositMapper.selectById(1L)).thenReturn(deposit);
+
+        assertThatThrownBy(() -> service.settle(9L, 1L, null))
+                .hasMessageContaining("不可结算");
+        verify(merchantWalletService, never()).creditIfAbsent(anyString(), anyLong(), anyString(), anyString(), anyString(), anyString());
+        verify(depositMapper, never()).updateById(any());
     }
 
     @Test
@@ -518,7 +549,8 @@ class DeviceRentalServiceTest {
         verify(salesLockService).applySalesLock(eq(null), eq(device), eq(true),
                 contains(DeviceRentalService.RENTAL_LOCK_PREFIX), eq(true));
         assertThat(summary).contains("欠租锁柜 1 台");
-        assertThat(unpaid.getLockAt()).isNotNull();
+        verify(billMapper).update(org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.<com.baomidou.mybatisplus.core.conditions.Wrapper<DeviceRentalBill>>any());
     }
 
     @Test
@@ -567,7 +599,8 @@ class DeviceRentalServiceTest {
         service.runDailyCheck();
 
         verify(salesLockService, never()).applySalesLock(any(), any(), eq(true), anyString(), anyBoolean());
-        assertThat(unpaid.getLockAt()).isNotNull();
+        verify(billMapper).update(org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.<com.baomidou.mybatisplus.core.conditions.Wrapper<DeviceRentalBill>>any());
     }
 
     // ── MA-316（2026-11-17）：押金读面的数据范围下推 ────────────────────────────

@@ -47,7 +47,7 @@
             <text>已扣</text>
             <text class="sum-val">{{ money(chargedCents) }}</text>
           </view>
-          <view v-if="order.couponDiscountCents" class="sum-row">
+          <view v-if="Number(order.couponDiscountCents || 0) > 0" class="sum-row">
             <text>券优惠</text>
             <text class="sum-val">减{{ money(order.couponDiscountCents) }}</text>
           </view>
@@ -310,8 +310,21 @@ useAutoRefresh({
 
 /** 订单详情 GET 在途标志（loading 只在首屏置位，静默轮询不置位，不能当门闩） */
 let detailInFlight = false;
+/** 代际守卫：onLoad 与紧随其后的 onShow 会各调一次 load，迟到旧响应不得覆盖新快照 */
+let detailLoadSeq = 0;
 
 async function load() {
+  if (detailInFlight) return;
+  detailInFlight = true;
+  const seq = ++detailLoadSeq;
+  try {
+    await loadInner(seq);
+  } finally {
+    if (seq === detailLoadSeq) detailInFlight = false;
+  }
+}
+
+async function loadInner(seq: number) {
   if (!isMerchantLoggedIn()) {
     uni.reLaunch({ url: '/pages/login/login' });
     return;
@@ -326,10 +339,13 @@ async function load() {
   } catch {
     seedMerchantMeDisplayCache(me);
   }
+  if (seq !== detailLoadSeq) return;
   // R3-B-R3-4/R4-B-新3：弱网不可知 ≠「无订单权限」
   if (!meFromServer.value) {
     loading.value = false;
-    error.value = '网络异常，暂时无法确认权限，请重试';
+    // 已有订单时模板只渲染订单、不渲染 error，须明示当前是旧快照
+    if (order.value) showError('刷新失败，当前显示的是上次数据');
+    else error.value = '网络异常，暂时无法确认权限，请重试';
     return;
   }
   if (!canList.value) {
@@ -339,10 +355,12 @@ async function load() {
   }
   if (!order.value) loading.value = true;
   error.value = '';
-  detailInFlight = true;
   try {
-    order.value = (await merchantApi.orderDetail(orderId.value)) as OrderDetail;
+    const detail = (await merchantApi.orderDetail(orderId.value)) as OrderDetail;
+    if (seq !== detailLoadSeq) return;
+    order.value = detail;
   } catch (e) {
+    if (seq !== detailLoadSeq) return;
     if (!order.value) {
       order.value = null;
       error.value = e instanceof Error ? e.message : '加载失败';
@@ -352,8 +370,7 @@ async function load() {
       showError('刷新失败，当前显示的是上次数据');
     }
   } finally {
-    detailInFlight = false;
-    loading.value = false;
+    if (seq === detailLoadSeq) loading.value = false;
   }
 }
 

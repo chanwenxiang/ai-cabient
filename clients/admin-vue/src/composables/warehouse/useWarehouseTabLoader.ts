@@ -36,6 +36,7 @@ export type UseWarehouseTabLoaderDeps = {
   overdueOnly: Ref<boolean>;
   hideTestPurchaseOrders: Ref<boolean>;
   focusDeviceId: Ref<string>;
+  focusOutboundId: Ref<string>;
   suggestionLeadTimeDays: Ref<number>;
   suggestionCoverageDays: Ref<number>;
   payableStatusFilter: Ref<string>;
@@ -288,6 +289,8 @@ export function useWarehouseTabLoader(deps: UseWarehouseTabLoaderDeps) {
       size: String(deps.size.value)
     });
     if (deps.focusDeviceId.value) q.set('deviceId', deps.focusDeviceId.value);
+    // 工作台未上柜深链定位出库单：参数名与路由一致 outboundId，透传服务端过滤
+    if (deps.focusOutboundId.value) q.set('outboundId', deps.focusOutboundId.value);
     // D28-B5：超时筛选下推服务端（24h 截止口径在 InTransitService.TRANSIT_OVERDUE_HOURS）。
     if (deps.overdueOnly.value) q.set('overdueOnly', 'true');
     const data = await api.request<{ items: WarehouseTabRow[]; total: number }>(

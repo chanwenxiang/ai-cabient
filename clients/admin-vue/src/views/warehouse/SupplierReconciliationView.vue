@@ -63,7 +63,7 @@ async function loadSuppliers() {
     );
     suppliers.value = data.items || [];
   } catch (e) {
-    // 供应商列表加载失败只提示：用户也可能手输已知供应商 ID
+    // 供应商下拉加载失败须可见提示；下拉不可手输，失败时无法生成对账单（勿假装可手输 ID）
     ElMessage.error(e instanceof Error ? `供应商列表加载失败：${e.message}` : '供应商列表加载失败');
   } finally {
     suppliersLoading.value = false;
@@ -172,7 +172,7 @@ function exportCsv() {
     ['生成时间', new Date().toISOString()],
     [
       '口径说明',
-      '月边界为 UTC；金额为含税应付口径；与供应商开票数的差异请线下人工核对（系统暂无收票登记）'
+      '月边界为 Asia/Shanghai 自然月；付款按实际付款时间归月；金额为含税应付口径；与供应商开票数的差异请线下人工核对（系统暂无收票登记）'
     ]
   ];
   // 🔴 2026-11-10 审计 P2-6：原先手写 `"${String(c).replace(/"/g,'""')}"` 拼装，

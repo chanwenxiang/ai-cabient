@@ -124,12 +124,26 @@ public class DepartmentService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "部门名称不能为空");
         }
         OpsDepartment row = resolveDepartmentForUpsert(deptId, req);
+        Long beforeParentId = row.getParentId();
         validateParentDepartment(deptId, req.parentId());
+        if (req.parentId() != null && !req.parentId().equals(beforeParentId)) {
+            OpsDepartment parent = departmentRepository.selectById(req.parentId());
+            if (parent != null && "INACTIVE".equals(parent.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "上级部门已停用，不能挂到停用部门下");
+            }
+        }
         applyDepartmentFields(row, req);
         if (row.getDeptId() == null) {
             departmentRepository.insert(row);
         } else {
             departmentRepository.updateById(row);
+            // updateById 跳 null：移回根部门(parentId=null)/清空备注此前保存成功却不落库
+            if (row.getParentId() == null || row.getRemark() == null) {
+                var clear = Wrappers.<OpsDepartment>lambdaUpdate().eq(OpsDepartment::getDeptId, row.getDeptId());
+                if (row.getParentId() == null) clear.set(OpsDepartment::getParentId, null);
+                if (row.getRemark() == null) clear.set(OpsDepartment::getRemark, null);
+                departmentRepository.update(null, clear);
+            }
         }
         auditService.appendLog(operatorId, "OPS_DEPT_UPSERT", "OPS_DEPT",
                 String.valueOf(row.getDeptId()), row.getDeptKey() + ":" + row.getDeptName());
@@ -175,7 +189,7 @@ public class DepartmentService {
         row.setDeptName(req.deptName().trim());
         row.setSortOrder(req.sortOrder() == null ? 0 : req.sortOrder());
         String status = req.status() == null || req.status().isBlank()
-                ? "ACTIVE" : req.status().trim().toUpperCase(Locale.ROOT);
+                ? (row.getStatus() == null || row.getStatus().isBlank() ? "ACTIVE" : row.getStatus()) : req.status().trim().toUpperCase(Locale.ROOT); // 编辑未传状态=保持原状态，不得把停用部门误恢复
         if (!STATUSES.contains(status)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status 仅支持 ACTIVE/INACTIVE");
         }
@@ -188,11 +202,19 @@ public class DepartmentService {
     public OpsDepartmentMembersDto members(Long operatorId, Long deptId) {
         permissionService.requireAnyPermission(operatorId, "ops:dept:list", PERM_OPS_DEPT_EDIT);
         OpsDepartment dept = requireDept(deptId);
+        List<OpsUserDepartment> members = userDepartmentRepository.findByDeptId(deptId);
+        // 批量取用户：此前逐成员 selectById，部门人数即查询数（N+1）
+        java.util.Map<Long, UserInfo> usersById = members.isEmpty()
+                ? java.util.Map.of()
+                : userInfoRepository.selectBatchIds(
+                                members.stream().map(OpsUserDepartment::getUserId).toList())
+                        .stream()
+                        .collect(java.util.stream.Collectors.toMap(UserInfo::getUserId, u -> u, (a, b) -> a));
         List<Long> userIds = new ArrayList<>();
         List<String> names = new ArrayList<>();
-        for (OpsUserDepartment ud : userDepartmentRepository.findByDeptId(deptId)) {
+        for (OpsUserDepartment ud : members) {
             userIds.add(ud.getUserId());
-            UserInfo u = userInfoRepository.selectById(ud.getUserId());
+            UserInfo u = usersById.get(ud.getUserId());
             String displayName;
             if (u == null) {
                 displayName = String.valueOf(ud.getUserId());
@@ -211,7 +233,17 @@ public class DepartmentService {
     public OpsDepartmentMembersDto assignMembers(Long operatorId, Long deptId, AssignDepartmentMembersRequest req) {
         permissionService.requirePermission(operatorId, PERM_OPS_DEPT_EDIT);
         OpsDepartment dept = requireDept(deptId);
+        if (req == null || req.userIds() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "成员列表不能为空（清空成员请传空数组）");
+        }
         Set<Long> next = parseAssignMemberUserIds(req);
+        if ("INACTIVE".equals(dept.getStatus())) {
+            java.util.Set<Long> existing = new java.util.HashSet<>();
+            userDepartmentRepository.findByDeptId(deptId).forEach(ud -> existing.add(ud.getUserId()));
+            if (!existing.containsAll(next)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "部门已停用，不能新增成员（可移除成员或先启用部门）");
+            }
+        }
         Set<Long> previousPrimaries = collectPrimaryMembers(deptId);
         userDepartmentRepository.deleteByDeptId(deptId);
         assignMembersToDept(deptId, next, previousPrimaries);
@@ -230,13 +262,25 @@ public class DepartmentService {
         if (req == null || req.userIds() == null) {
             return next;
         }
+        // 批量取用户：此前逐 id selectById（N+1）；报错仍按入参顺序逐个判，首错不变
+        List<Long> candidateIds = req.userIds().stream()
+                .filter(id -> id != null && id >= 100000001L)
+                .distinct()
+                .toList();
+        java.util.Map<Long, UserInfo> usersById = candidateIds.isEmpty()
+                ? java.util.Map.of()
+                : userInfoRepository.selectBatchIds(candidateIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(UserInfo::getUserId, u -> u, (a, b) -> a));
         for (Long userId : req.userIds()) {
             if (userId == null || userId < 100000001L) {
-                continue;
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非法运营账号: " + userId);
             }
-            UserInfo u = userInfoRepository.selectById(userId);
+            UserInfo u = usersById.get(userId);
             if (u == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "用户不存在: " + userId);
+            }
+            if (u.getAccountType() != null && !u.getAccountType().isBlank() && !"OPERATOR".equalsIgnoreCase(u.getAccountType().trim())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非运营账号不能加入部门: " + userId);
             }
             next.add(userId);
         }
@@ -355,11 +399,15 @@ public class DepartmentService {
 
     private static String normalizeKey(String deptKey, String deptName) {
         if (deptKey != null && !deptKey.isBlank()) {
-            return deptKey.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9_]", "_");
+            String normalized = deptKey.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9_]", "_");
+            if (!normalized.matches(".*[A-Z0-9].*")) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "部门编码须含字母或数字，请填写英文编码（如 FINANCE）");
+            }
+            return normalized;
         }
         String base = deptName.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "_");
-        if (base.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "部门编码不能为空");
+        if (!base.matches(".*[A-Z0-9].*")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "部门编码须含字母或数字，请填写英文编码（如 FINANCE）");
         }
         return base;
     }

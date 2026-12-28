@@ -173,6 +173,10 @@ export function clearConsumerSession() {
   uni.removeStorageSync('consumer_server_boot');
   uni.removeStorageSync('active_session_id');
   clearOpenAttempt();
+  // 未补发的打点属于上一账号：清会话时一并丢弃，避免下一账号登录后
+  // applyTokenSession flush 把曝光/点击归因到新账号名下。
+  placementQueue?.clear();
+  adPlayQueue?.clear();
   clearDictOverrides();
   // 2026-12-15 审查 P2：清会话后下一次 ensure 必须真的跑一遍 bootstrap（节流窗口作废）
   lastBootstrapOkAt = 0;
@@ -647,12 +651,25 @@ function shouldSkipSilentAuth() {
 }
 
 let ensureAuthInFlight: Promise<boolean> | null = null;
+let ensureAuthInFlightForce = false;
 
 /** 竞品式静默登录：扫码进小程序即完成建档，无需先填手机号。主动退出后不再静默重建。 */
 export function ensureConsumerAuth(opts?: { force?: boolean }): Promise<boolean> {
-  if (ensureAuthInFlight) return ensureAuthInFlight;
+  if (ensureAuthInFlight) {
+    // force 调用（用户主动点授权登录）不得被在途的非 force 结果吞掉：
+    // 非 force 可能因「主动退出后禁止静默建档」直接回 false，force 须在其落定后再真跑一遍。
+    if (opts?.force && !ensureAuthInFlightForce) {
+      return ensureAuthInFlight.then(
+        (ok) => ok || ensureConsumerAuth(opts),
+        () => ensureConsumerAuth(opts)
+      );
+    }
+    return ensureAuthInFlight;
+  }
+  ensureAuthInFlightForce = Boolean(opts?.force);
   const pending = ensureConsumerAuthOnce(opts).finally(() => {
     ensureAuthInFlight = null;
+    ensureAuthInFlightForce = false;
   });
   ensureAuthInFlight = pending;
   return pending;
@@ -882,7 +899,13 @@ export const consumerApi = {
     request<import('@aicabinet/shared-types').RechargePrepayResponse>(
       ConsumerEndpoints.rechargePrepay,
       'POST',
-      buildRechargePrepayBody({ channel, amountCents, idempotencyKey })
+      // 支付宝充值后端只接受小程序场景（网页已下线），mock 入口同样要带 payScene
+      buildRechargePrepayBody({
+        channel,
+        amountCents,
+        idempotencyKey,
+        payScene: channel === 'ALIPAY' ? 'MINI_APP' : undefined
+      })
     ),
   confirmMockRecharge: (orderId: string) =>
     request<import('@aicabinet/shared-types').RechargeOrderDto>(

@@ -144,6 +144,37 @@ class FundBillServiceTest {
         verify(marginLockMapper).save(any());
     }
 
+    /** 2026-12-28 子集A：非法日期/倒置区间/超长跨度必须是 400，不能 500 或全量拉内存。 */
+    @Test
+    void requireValidRange_rejectsInvertedAndOverlong() {
+        assertThrows(ResponseStatusException.class, () -> FundBillService.requireValidRange(
+                LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 1)));
+        assertThrows(ResponseStatusException.class, () -> FundBillService.requireValidRange(
+                LocalDate.of(2024, 1, 1), LocalDate.of(2026, 1, 1)));
+        FundBillService.requireValidRange(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31));
+    }
+
+    /** 2026-12-28 子集A：受限范围列毛利锁不得读全平台快照（marginForDay 同族漏网入口）。 */
+    @Test
+    void listMarginLocks_restrictedScopeNeverReadsGlobalLocks() {
+        PermissionService permissionService = mock(PermissionService.class);
+        MerchantScopeService scope = mock(MerchantScopeService.class);
+        FinanceMarginDailyLockMapper marginLockMapper = mock(FinanceMarginDailyLockMapper.class);
+        when(scope.isGlobalScope(7L)).thenReturn(false);
+        FundBillService service = new FundBillService(
+                mock(OrderRevenueSplitMapper.class), mock(DeviceInfoMapper.class), mock(MerchantMapper.class),
+                marginLockMapper, mock(PaymentReconciliationMapper.class), mock(CabinetOrderMapper.class),
+                mock(CabinetOrderLineMapper.class), mock(InventoryWriteOffMapper.class),
+                scope, permissionService, mock(DistributedLockService.class), mock(SystemConfigService.class),
+                null);
+
+        var rows = service.listMarginLocks(7L, "2026-12-25", "2026-12-27");
+
+        assertEquals(3, rows.size());
+        assertTrue(rows.stream().noneMatch(r -> r.locked()));
+        verify(marginLockMapper, never()).findByBizDateBetween(any(), any());
+    }
+
     private static OrderRevenueSplit split(String id, String status, long gross, long merchant) {
         OrderRevenueSplit s = new OrderRevenueSplit();
         s.setSplitId(id);

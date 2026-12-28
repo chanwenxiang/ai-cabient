@@ -81,7 +81,25 @@ public interface JiangyiClassMappingMapper extends BaseTradeMapper<JiangyiClassM
                         .eq(JiangyiClassMapping::getClassId, row.getClassId())
                         .set(JiangyiClassMapping::getTextName, null));
             }
+            // 注意：skuId/modelName 的 null 在此不真清列——MODEL_SYNC 预生成靠
+            // NOT_NULL 策略保留既有行已挂 SKU。人工解除挂接走 clearSkuAndModel。
         }
+    }
+
+    /** 人工解除挂接真清列（仅服务层人工/internal upsert 显式传空时调用）。 */
+    default int clearSkuAndModel(String deviceId, Integer classId,
+                                 boolean clearSku, boolean clearModel) {
+        var clear = Wrappers.<JiangyiClassMapping>lambdaUpdate()
+                .eq(JiangyiClassMapping::getDeviceId, deviceId)
+                .eq(JiangyiClassMapping::getClassId, classId)
+                .set(JiangyiClassMapping::getUpdatedAt, Instant.now());
+        if (clearSku) {
+            clear.set(JiangyiClassMapping::getSkuId, null);
+        }
+        if (clearModel) {
+            clear.set(JiangyiClassMapping::getModelName, null);
+        }
+        return update(null, clear);
     }
 
     /** 激活/停用（MODEL_SYNC 预生成行人工确认后激活）。 */

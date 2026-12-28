@@ -18,7 +18,7 @@
 
     <el-form inline class="filter-bar filter-bar--responsive">
       <el-form-item label="手机号" class="filter-item-sm">
-        <el-input v-model="phone" clearable placeholder="完整号或脱敏号均可" />
+        <el-input v-model="phone" clearable maxlength="20" placeholder="完整号或脱敏号均可" />
       </el-form-item>
       <el-form-item label="渠道" class="filter-item-sm">
         <el-select v-model="channel" clearable placeholder="全部">
@@ -112,13 +112,14 @@
         <el-form-item label="手机号" :required="!editingId">
           <el-input
             v-model="form.phone"
+            maxlength="20"
             :placeholder="
               editingId ? `当前 ${editingMaskedPhone}，留空表示不修改` : '填写完整手机号'
             "
           />
         </el-form-item>
         <el-form-item label="用户ID">
-          <el-input v-model="form.userId" />
+          <el-input v-model="form.userId" maxlength="19" placeholder="可选，正整数" />
         </el-form-item>
         <el-form-item label="渠道">
           <el-select v-model="form.channel" style="width: 100%">
@@ -131,7 +132,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="商户编号">
-          <el-input v-model="form.merchantId" />
+          <el-input v-model="form.merchantId" maxlength="64" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -179,8 +180,9 @@ const crud = useCrudTable<PhoneVerifyRow>({
       page: String(params.page),
       size: String(params.size)
     });
-    if (phone.value) q.set('phone', phone.value);
-    if (channel.value) q.set('channel', channel.value);
+    if (phone.value.trim()) q.set('phone', phone.value.trim());
+    const ch = (channel.value || '').trim();
+    if (ch) q.set('channel', ch);
     return api.request<{ items: PhoneVerifyRow[]; total: number }>(
       AdminEndpoints.phoneVerifyLogsList(q),
       'GET'
@@ -262,7 +264,11 @@ function openEdit(row: PhoneVerifyRow) {
 }
 
 async function save() {
-  const typedPhone = form.phone.trim();
+  if (saving.value) return;
+  const typedPhone = form.phone
+    .trim()
+    .replace(/[\s-]/g, '')
+    .replace(/^\+?86(?=1\d{10}$)/, '');
   if (typedPhone.includes('*')) {
     ElMessage.error('手机号不能是脱敏值，如需更换请填写完整手机号');
     return;
@@ -271,14 +277,28 @@ async function save() {
     ElMessage.error('请填写完整手机号');
     return;
   }
+  if (typedPhone && !/^1\d{10}$/.test(typedPhone)) {
+    ElMessage.error('手机号须为 11 位完整手机号');
+    return;
+  }
+  const typedUserId = form.userId.trim();
+  // 非数字原先 Number() 得 NaN，JSON 序列化成 null 静默清掉用户绑定
+  if (typedUserId && !/^[1-9]\d*$/.test(typedUserId)) {
+    ElMessage.error('用户ID须为正整数，或留空');
+    return;
+  }
+  if (!form.channel) {
+    ElMessage.error('请选择渠道');
+    return;
+  }
   saving.value = true;
   try {
     const body = {
       // 编辑留空 ⇒ 回传当前掩码作「未改号」标记，后端识别后保留库内原文，不覆盖。
       phone: typedPhone || editingMaskedPhone.value,
-      userId: form.userId ? Number(form.userId) : null,
+      userId: typedUserId ? Number(typedUserId) : null,
       channel: form.channel,
-      merchantId: form.merchantId || null
+      merchantId: form.merchantId.trim() || null
     };
     if (editingId.value) {
       await api.request(AdminEndpoints.phoneVerifyLog(editingId.value), 'PUT', body);

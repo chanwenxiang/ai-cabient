@@ -96,6 +96,49 @@ class OpsWorkbenchQueryServiceTest {
         assertNull(stats.recognitionAutoRate24h());
     }
 
+    /** 空设备范围工作台直接回零待办，不得拼 IN () 触发 SQL 语法错误整页 500。 */
+    @Test
+    void workbench_whenDeviceScopeEmpty_returnsZerosWithoutQueries() {
+        when(merchantScopeService.allowedDeviceIds(42L)).thenReturn(Set.of());
+
+        var wb = service.workbench(42L);
+
+        assertEquals(0, wb.openDisputes());
+        assertEquals(0, wb.offlineDevices());
+        assertEquals(0, wb.lowStockItems());
+        assertEquals(0, wb.devicesOnSale());
+        assertEquals(0, wb.devicesSalesLocked());
+        assertEquals(0, wb.pendingUnpaidOrders());
+        assertTrue(wb.actionItems().isEmpty());
+        // 域受限对账未统计回 null，勿假 0 报运行正常
+        assertNull(wb.reconciliationMismatches());
+        verify(inventoryRepository, never()).countLowStockByDeviceIds(any());
+        verify(disputeRepository, never()).countOpenByDeviceIds(any());
+    }
+
+    /** 在售/停售只认投放柜：在库未锁机不是在售，退役锁机不是停售待办。 */
+    @Test
+    void deployedSalesCounts_onlyDeployedLifecycle() {
+        DeviceInfo onSale = device("DEPLOYED", false);
+        DeviceInfo locked = device("DEPLOYED", true);
+        DeviceInfo inbound = device("INBOUND", false);
+        DeviceInfo retiredLocked = device("RETIRED", true);
+        DeviceInfo legacyNullLifecycle = device(null, false);
+
+        long[] counts = OpsWorkbenchQueryService.deployedSalesCounts(
+                List.of(onSale, locked, inbound, retiredLocked, legacyNullLifecycle));
+
+        assertEquals(2, counts[0]);
+        assertEquals(1, counts[1]);
+    }
+
+    private static DeviceInfo device(String lifecycle, boolean salesLocked) {
+        DeviceInfo d = new DeviceInfo();
+        d.setLifecycleStatus(lifecycle);
+        d.setSalesLocked(salesLocked);
+        return d;
+    }
+
     @Test
     void aggregateInTransitOverdue_sameOutboundOneItem() {
         Instant t0 = Instant.parse("2026-09-01T00:00:00Z");
@@ -278,6 +321,83 @@ class OpsWorkbenchQueryServiceTest {
         // 空范围一律 0，且不得退化成「不过滤 = 全量泄漏」
         assertEquals(0, service.countOpenDisputes(Set.of()));
         assertEquals(0, service.countInTransitOverdue(Set.of()));
+    }
+
+    /** P0/P1 落库优先级不得被压成 MEDIUM；旧 URGENT/HIGH 兼容，SLA 超时仍 CRITICAL。 */
+    @Test
+    void disputeSeverity_normalizesP0P1AndLegacy() {
+        assertEquals("CRITICAL", OpsWorkbenchQueryService.disputeSeverity(ticket("P0", null)));
+        assertEquals("HIGH", OpsWorkbenchQueryService.disputeSeverity(ticket("P1", null)));
+        assertEquals("CRITICAL", OpsWorkbenchQueryService.disputeSeverity(ticket("URGENT", null)));
+        assertEquals("HIGH", OpsWorkbenchQueryService.disputeSeverity(ticket("HIGH", null)));
+        assertEquals("MEDIUM", OpsWorkbenchQueryService.disputeSeverity(ticket("P2", null)));
+        assertEquals("CRITICAL", OpsWorkbenchQueryService.disputeSeverity(
+                ticket("P3", Instant.now().minusSeconds(60))));
+    }
+
+    private static com.aicabinet.trade.domain.DisputeTicket ticket(String priority, Instant slaDueAt) {
+        com.aicabinet.trade.domain.DisputeTicket t = new com.aicabinet.trade.domain.DisputeTicket();
+        t.setPriority(priority);
+        t.setSlaDueAt(slaDueAt);
+        return t;
+    }
+
+    /** 分账异常行带 orderId 深链字段；对账行带 reconDate/channel。 */
+    @Test
+    void splitAndReconItems_carryDeepLinkFields() {
+        com.aicabinet.trade.domain.OrderRevenueSplit split =
+                new com.aicabinet.trade.domain.OrderRevenueSplit();
+        split.setOrderId("ORD-9");
+        split.setDeviceId("EG-1");
+        split.setStatus("FAILED");
+        split.setCreatedAt(Instant.now());
+        for (String status : OpsWorkbenchQueryService.SPLIT_EXCEPTION_STATUSES) {
+            when(splitRepository.findTopNByStatusAndDeviceIdInOrderByCreatedAtAsc(status, null, 20))
+                    .thenReturn("FAILED".equals(status) ? List.of(split) : List.of());
+        }
+        com.aicabinet.trade.domain.PaymentReconciliation recon =
+                new com.aicabinet.trade.domain.PaymentReconciliation();
+        recon.setReconDate(java.time.LocalDate.of(2026, 12, 27));
+        recon.setChannel("WECHAT");
+        recon.setDiffCents(100L);
+        recon.setUnmatchedCount(1);
+        recon.setCreatedAt(Instant.now());
+        when(reconciliationRepository.findTop10ByStatusOrderByCompletedAtDesc("MISMATCH"))
+                .thenReturn(List.of(recon));
+
+        List<OpsActionItemDto> items = new ArrayList<>();
+        service.collectSplitExceptionItems(null, items);
+        service.collectReconMismatchItems(null, items);
+
+        OpsActionItemDto splitItem = items.stream()
+                .filter(i -> "SPLIT_EXCEPTION".equals(i.type())).findFirst().orElseThrow();
+        assertEquals("ORD-9", splitItem.orderId());
+        assertEquals("EG-1", splitItem.deviceId());
+        OpsActionItemDto reconItem = items.stream()
+                .filter(i -> "RECON_MISMATCH".equals(i.type())).findFirst().orElseThrow();
+        assertEquals("2026-12-27", reconItem.reconDate());
+        assertEquals("WECHAT", reconItem.channel());
+    }
+
+    /** 在途聚合行 outboundId 显式带出（不再只借 taskId）。 */
+    @Test
+    void aggregateInTransitOverdue_carriesOutboundId() {
+        List<OpsActionItemDto> items = OpsWorkbenchQueryService.aggregateInTransitOverdueActionItems(
+                List.of(line(1L, 77L, "EG-1", "SKU-A", 2, Instant.now())));
+        assertEquals(1, items.size());
+        assertEquals(77L, items.get(0).outboundId());
+    }
+
+    /** 补货待处理计数与列表 status=OPEN 共用 OPEN_STATUSES，且范围下推。 */
+    @Test
+    void countPendingReplenishments_usesOpenStatusesAndScope() {
+        Set<String> scope = Set.of("EG-1");
+        when(replenishmentTaskRepository.countByStatusInAndDeviceIdIn(
+                com.aicabinet.trade.mapper.ReplenishmentTaskMapper.OPEN_STATUSES, scope))
+                .thenReturn(4L);
+        assertEquals(List.of("PENDING", "IN_PROGRESS"),
+                com.aicabinet.trade.mapper.ReplenishmentTaskMapper.OPEN_STATUSES);
+        assertEquals(4, service.countPendingReplenishments(scope));
     }
 
     private static WarehouseInTransit line(Long transitId, Long outboundId, String deviceId,

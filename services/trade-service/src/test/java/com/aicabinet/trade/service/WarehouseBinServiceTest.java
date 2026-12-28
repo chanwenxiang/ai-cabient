@@ -58,6 +58,8 @@ class WarehouseBinServiceTest {
                 binStockRepository, warehouseRepository, skuCatalogRepository, warehouseService,
                 outboundLineMapper, distributedLockService, movementRepository);
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(true);
+        org.mockito.Mockito.lenient().when(warehouseService.pushdownWarehouseIds(org.mockito.ArgumentMatchers.any())).thenReturn(null);
+        org.mockito.Mockito.lenient().when(warehouseService.pushdownWarehouseIds(org.mockito.ArgumentMatchers.any())).thenReturn(null);
     }
 
     @Test

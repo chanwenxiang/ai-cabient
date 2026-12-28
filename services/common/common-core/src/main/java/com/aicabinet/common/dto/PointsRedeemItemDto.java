@@ -20,7 +20,7 @@ public record PointsRedeemItemDto(
         Integer minSpendCents,
         Integer validityDays,
         String deviceScope,
-        /** V607 每人限兑次数：NULL/0 = 不限；运营台增改时 NULL 表示不修改（新建默认 3）。 */
+        /** V607 每人限兑次数：NULL = 默认 3 次、0 = 不限；运营台增改时 NULL 表示不修改（新建默认 3）。 */
         Integer perUserLimit
 ) {
     public PointsRedeemItemDto(

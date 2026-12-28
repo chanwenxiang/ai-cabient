@@ -504,8 +504,9 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
         if (keyword == null || keyword.isBlank()) {
             return;
         }
-        String kw = keyword.trim();
-        Long kwUserId = parseOptionalUserId(kw);
+        // LIKE 通配符转义：关键词里的 %/_ 是字面量不是通配符，否则搜 % 命中全部订单
+        String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        Long kwUserId = parseOptionalUserId(keyword.trim());
         Long finalKwUserId = kwUserId;
         q.and(w -> {
             w.like(CabinetOrder::getOrderId, kw)
@@ -577,8 +578,9 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
      * {@code COUNT(DISTINCT)} + {@code SUM} 会让「单数」与「金额」两列口径分叉（金额被翻倍）。
      * 先按 (活动, 订单, 金额) 去重，外层 {@code COUNT(*)} 与 {@code SUM} 就必然是同一批行。
      *
-     * <p>时间窗与旧实现一致：{@code created_at >= since}（含当天起点）。**不过滤订单状态**——
-     * 旧实现也不过滤，ROI 的「带动营收」是含退款单的毛额（口径未变，改口径要产品拍板）。
+     * <p>时间窗 {@code [since, until)}；订单状态限已支付类白名单
+     * （PAID/COMPLETED/PARTIAL_REFUNDED/REFUNDED，与用户分析同口径）——
+     * 未支付/取消单绑券也不算带动营收；部分退款按毛额，整单全退券解绑自然退出。
      */
     @org.apache.ibatis.annotations.Select("""
             <script>
@@ -593,19 +595,36 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
               JOIN cabinet_order o ON o.coupon_id = uc.coupon_id
               WHERE cd.activity_id IN
               <foreach collection="activityIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
-                AND o.created_at &gt;= #{since}
+                AND o.created_at &gt;= #{since} AND o.created_at &lt; #{until}
+                AND UPPER(o.status) IN ('PAID', 'COMPLETED', 'PARTIAL_REFUNDED', 'REFUNDED')
             ) t
             GROUP BY t.activity_id
             </script>
             """)
     List<java.util.Map<String, Object>> sumCouponOrdersByActivitySince(
             @Param("activityIds") Collection<Long> activityIds,
-            @Param("since") Instant since);
+            @Param("since") Instant since,
+            @Param("until") Instant until);
 
     default List<CabinetOrder> findByStatusAndCreatedAtAfter(String status, Instant since) {
         return selectList(Wrappers.<CabinetOrder>lambdaQuery()
                 .eq(CabinetOrder::getStatus, status)
                 .gt(CabinetOrder::getCreatedAt, since));
+    }
+
+    /**
+     * 状态集 + 含起点（ge）：自然日窗口用，与开门计数 countByCreatedAtAfter 的 ge 同界，
+     * 否则恰在 00:00:00 的订单漏计而开门计入，转化率分母分子错位。
+     * 调用方传 CommissionBaseCalc.COUNTABLE_STATUSES，禁止本地另写清单。
+     */
+    default List<CabinetOrder> findByStatusInAndCreatedAtGe(
+            java.util.Collection<String> statuses, Instant since) {
+        if (statuses == null || statuses.isEmpty()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<CabinetOrder>lambdaQuery()
+                .in(CabinetOrder::getStatus, statuses)
+                .ge(CabinetOrder::getCreatedAt, since));
     }
 
     /**

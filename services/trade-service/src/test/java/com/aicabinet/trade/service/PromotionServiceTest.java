@@ -65,9 +65,10 @@ class PromotionServiceTest {
         activity.setActivityId(1L);
         // MA-085：launch 走 validateForLaunch→validateForSave，类型现在必须在字典 promotion_type 闭集内
         // （DB 列 activity_type 本就是 NOT NULL，空类型从来存不进真库）
+        activity.setActivityName("国庆活动");
         activity.setActivityType("FULL_REDUCE");
         activity.setStatus("DRAFT");
-        when(repository.findById(1L)).thenReturn(Optional.of(activity));
+        when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(activity));
         when(repository.save(any())).thenAnswer(i -> i.getArgument(0));
 
         var result = promotionService.launch(9001L, 1L);
@@ -80,7 +81,7 @@ class PromotionServiceTest {
         var activity = new PromotionActivity();
         activity.setActivityId(1L);
         activity.setStatus("ACTIVE");
-        when(repository.findById(1L)).thenReturn(Optional.of(activity));
+        when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(activity));
         when(repository.save(any())).thenAnswer(i -> i.getArgument(0));
 
         var result = promotionService.stop(9001L, 1L);
@@ -90,7 +91,7 @@ class PromotionServiceTest {
 
     @Test
     void updateStatus_shouldThrow_whenNotFound() {
-        when(repository.findById(999L)).thenReturn(Optional.empty());
+        when(repository.findByIdForUpdate(999L)).thenReturn(Optional.empty());
         assertThrows(ResponseStatusException.class,
                 () -> promotionService.updateStatus(9001L, 999L, "ACTIVE"));
     }

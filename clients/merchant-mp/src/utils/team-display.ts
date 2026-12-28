@@ -7,7 +7,8 @@ const ROLE_LABELS: Record<string, string> = {
   merchant_store_manager: '店长',
   merchant_finance: '财务',
   merchant_replenisher: '补货员',
-  merchant_staff: '店员'
+  merchant_staff: '店员',
+  merchant_service: '客服'
 };
 
 /** 像 merchant_store_manager 这种内部码，不能当中文名展示。 */
@@ -56,13 +57,56 @@ export function teamStatusLabel(status?: string | null): string {
 /**
  * 手机号脱敏展示：11 位手机号显 138****8001；其它长号码只留首尾，短号整段打码。
  * 团队列表/管理弹层不铺明文手机号（旁人瞥屏/截图即泄露）。空值返回 ''。
+ * 后端对他人已下发脱敏号（138****8001）：确切掩码形态原样保留（与后端
+ * PhoneMask 幂等口径一致），否则二次脱敏成 13****01、邀请对账也永不命中。
  */
 export function maskTeamPhone(phoneNumber?: string | null): string {
   const phone = (phoneNumber || '').trim();
   if (!phone) return '';
+  if (/^\d{3}\*{4}\d{4}$/.test(phone)) return phone;
   if (/^1\d{10}$/.test(phone)) return `${phone.slice(0, 3)}****${phone.slice(7)}`;
   if (phone.length > 6) return `${phone.slice(0, 2)}****${phone.slice(-2)}`;
   return '***';
+}
+
+export type TeamInviteMemberSnapshot = {
+  phoneNumber?: string | null;
+  displayName?: string | null;
+  roleKey?: string | null;
+  status?: string | null;
+};
+
+/**
+ * 邀请请求抛错后能否对账为「已建号、临时密码已生效」。
+ *
+ * 两个前提缺一不可，缺了都会把未设置的临时密码误报为已邀请：
+ * 1) outcomeUnknown：只有传输超时/网络失败/5xx 这类「服务端是否已落库未知」才对账；
+ *    409 已注册、400/403 等明确驳回一律按失败报——哪怕列表里已有该成员（重复邀请、
+ *    或快照后他人刚建号），那也不是本次邀请建的。
+ * 2) 邀请前后同判据成员数增加：后端团队列表对他人手机号只下发脱敏号
+ *    （138****8001），拿明文手机号与列表比对永远不命中——原 existedBefore
+ *    明文快照因此恒假、对账恒假，超时后真建号也误报失败。故按脱敏号 +
+ *    本次所选角色 + 显示名（空白时后端默认「商户成员」）+ 启用状态计数，
+ *    邀请后比邀请前多一个才算本次建号；同脱敏号的存量成员不会冒充。
+ */
+export function isTeamInviteReconciledSuccess(input: {
+  outcomeUnknown: boolean;
+  phoneNumber: string;
+  displayName?: string;
+  roleKey: string;
+  before: readonly TeamInviteMemberSnapshot[];
+  after: readonly TeamInviteMemberSnapshot[];
+}): boolean {
+  if (!input.outcomeUnknown) return false;
+  const masked = maskTeamPhone(input.phoneNumber);
+  if (!masked) return false;
+  const expectedName = (input.displayName || '').trim() || '商户成员';
+  const matches = (u: TeamInviteMemberSnapshot) =>
+    maskTeamPhone(u.phoneNumber) === masked &&
+    (u.roleKey || '') === input.roleKey &&
+    (u.displayName || '').trim() === expectedName &&
+    u.status === 'ACTIVE';
+  return input.after.filter(matches).length > input.before.filter(matches).length;
 }
 
 export function teamMemberTitle(
