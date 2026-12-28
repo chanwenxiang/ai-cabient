@@ -10,6 +10,8 @@
  *
  * 动态站点（首参是变量/方法返回值）机器无法静态求值 ⇒ 记数并钉在上限 BASELINE_DYNAMIC 上，
  * 新增动态站点会红，逼人来登记它的取值集合。
+ *
+ * 2026-12-28 追加：标题归一化词表前后端同源对账（见文件尾段）。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -184,6 +186,118 @@ for (const type of new Set([...dictValues, ...reportSites.map((s) => s.type)])) 
   }
 }
 
+// ── 标题归一化词表前后端同源（2026-12-28）──────────────────────────────────
+// ops_exception.title 写入侧 OpsExceptionService.normalizeTitle 与前端展示侧
+// clients/admin-vue/src/utils/exception-title.ts 各维护一份「英文枚举 → 中文」
+// 替换表：写入侧管新建卡，前端兜存量行。两份词表此前无同源校验，改一侧漏一侧
+// 就会出现「新卡中文、存量行英文」（或反之）的漂移，且替换对任意标题生效，
+// 词表里混入通用英文词会改写正常标题（如 OPEN API → 待处理 API，上一批已删
+// OPEN/CLOSED/OFFLINE/ONLINE）。本段把两侧解析成有序 (pattern → label) 序列
+// 逐项对账（含 *_DEAD 复合正则的位置），并锁死通用词不得回潮。
+// 解析不到锚点/序列过短一律红（fail-closed），不许静默跳过。
+const GENERIC_TITLE_WORDS = ['OPEN', 'CLOSED', 'OFFLINE', 'ONLINE'];
+const backendTitleSeq = [];
+const opsSvcPath = path.join(
+  root,
+  'services/trade-service/src/main/java/com/aicabinet/trade/service/OpsExceptionService.java'
+);
+if (!fs.existsSync(opsSvcPath)) {
+  fail('标题词表同源：找不到 OpsExceptionService.java（fail-closed）');
+} else {
+  const svcSrc = stripComments(fs.readFileSync(opsSvcPath, 'utf8')).replace(/\r\n/g, '\n');
+  const mStart = svcSrc.indexOf('static String normalizeTitle(');
+  if (mStart < 0) {
+    fail('标题词表同源：OpsExceptionService 里找不到 normalizeTitle（写法变了，请同步本门禁）');
+  } else {
+    // 方法体 = 自签名起第一个 { 到配平的 }
+    let depth = 0;
+    let body = '';
+    for (let i = svcSrc.indexOf('{', mStart); i < svcSrc.length; i++) {
+      if (svcSrc[i] === '{') depth++;
+      else if (svcSrc[i] === '}') depth--;
+      body += svcSrc[i];
+      if (depth === 0) break;
+    }
+    for (const m of body.matchAll(/replaceAll\("((?:[^"\\]|\\.)*)",\s*"((?:[^"\\]|\\.)*)"\)/g)) {
+      // Java 字符串字面量里的 \\b 还原为正则 \b，与前端正则字面量同形比较
+      backendTitleSeq.push([m[1].replace(/\\\\/g, '\\'), m[2]]);
+    }
+    if (backendTitleSeq.length < 10) {
+      fail(
+        `标题词表同源：normalizeTitle 只解析出 ${backendTitleSeq.length} 条 replaceAll（锚点下限 10，写法变了请同步本门禁）`
+      );
+    }
+  }
+}
+
+const frontendTitleSeq = [];
+const titleTsPath = path.join(root, 'clients/admin-vue/src/utils/exception-title.ts');
+if (!fs.existsSync(titleTsPath)) {
+  fail('标题词表同源：找不到 clients/admin-vue/src/utils/exception-title.ts（fail-closed）');
+} else {
+  const tsSrc = stripComments(fs.readFileSync(titleTsPath, 'utf8')).replace(/\r\n/g, '\n');
+  const parseLabelMap = (name) => {
+    const start = tsSrc.indexOf(`const ${name}`);
+    if (start < 0) {
+      fail(`标题词表同源：exception-title.ts 里找不到 ${name}（写法变了，请同步本门禁）`);
+      return [];
+    }
+    const open = tsSrc.indexOf('{', start);
+    const close = tsSrc.indexOf('};', open);
+    if (open < 0 || close < 0) {
+      fail(`标题词表同源：${name} 词表块解析失败（fail-closed）`);
+      return [];
+    }
+    return [...tsSrc.slice(open, close).matchAll(/([A-Z][A-Z0-9_]*):\s*'([^']+)'/g)].map((m) => [
+      `\\b${m[1]}\\b`,
+      m[2]
+    ]);
+  };
+  const codeSeq = parseLabelMap('TITLE_CODE_LABELS');
+  const tokenSeq = parseLabelMap('TITLE_TOKEN_LABELS');
+  // *_DEAD 复合正则必须存在且位于类型码与状态词之间（顺序决定 NOTIFICATION_DEAD
+  // 先命中完整码文案而不是被复合规则收敛成「死信」）。
+  const composites = [];
+  for (const m of tsSrc.matchAll(/text\.replace\(\/(.+?)\/g,\s*'([^']+)'\)/g)) {
+    if (m[1].includes('_DEAD') || m[1].includes('DEAD_')) composites.push([m[1], m[2]]);
+  }
+  if (composites.length !== 2) {
+    fail(
+      `标题词表同源：exception-title.ts 里 *_DEAD 复合正则解析出 ${composites.length} 条（应为 2，写法变了请同步本门禁）`
+    );
+  }
+  const codeLoopAt = tsSrc.indexOf('Object.entries(TITLE_CODE_LABELS)');
+  const compositeAt = tsSrc.indexOf('text.replace(/', codeLoopAt);
+  const tokenLoopAt = tsSrc.indexOf('Object.entries(TITLE_TOKEN_LABELS)');
+  if (!(codeLoopAt >= 0 && compositeAt > codeLoopAt && tokenLoopAt > compositeAt)) {
+    fail('标题词表同源：exception-title.ts 替换顺序不是 类型码 → *_DEAD 复合 → 状态词');
+  }
+  frontendTitleSeq.push(...codeSeq, ...composites, ...tokenSeq);
+  if (frontendTitleSeq.length < 10) {
+    fail(
+      `标题词表同源：exception-title.ts 只解析出 ${frontendTitleSeq.length} 条替换（锚点下限 10）`
+    );
+  }
+}
+
+if (backendTitleSeq.length >= 10 && frontendTitleSeq.length >= 10) {
+  const fmt = (seq) => seq.map(([p, l]) => `${p} → ${l}`).join('；');
+  if (JSON.stringify(backendTitleSeq) !== JSON.stringify(frontendTitleSeq)) {
+    fail(
+      '标题归一化词表前后端不一致（OpsExceptionService.normalizeTitle vs exception-title.ts，' +
+        '改一侧必须同批改另一侧）：\n' +
+        `    后端：${fmt(backendTitleSeq)}\n    前端：${fmt(frontendTitleSeq)}`
+    );
+  }
+  for (const word of GENERIC_TITLE_WORDS) {
+    if (backendTitleSeq.some(([p]) => p === `\\b${word}\\b`)) {
+      fail(
+        `标题词表混入通用英文词 ${word}：替换对任意标题生效，会改写含该词的正常标题（商品/渠道名），不得入替换集`
+      );
+    }
+  }
+}
+
 if (errors.length) {
   console.error('check-exception-type-dict: FAIL');
   for (const e of errors) console.error(`  ✗ ${e}`);
@@ -192,5 +306,5 @@ if (errors.length) {
 console.log(
   `check-exception-type-dict: PASS（report 站点 ${new Set(reportSites.map((s) => s.type)).size} 类 ⊆ ` +
     `exception_type 字典 ${dictValues.size} 类；字典内 ${dictOnlyTypes.length} 类由其他链路/历史写入；` +
-    `动态站点全部已登记）`
+    `动态站点全部已登记；标题词表前后端 ${backendTitleSeq.length} 条同源）`
 );

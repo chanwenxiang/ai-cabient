@@ -48,5 +48,12 @@ class DevOpsHubServiceTest {
         assertThat(DevOpsHubService.isNonPublicUrl("https://grafana.example.com")).isFalse();
         assertThat(DevOpsHubService.isNonPublicUrl("https://github.com")).isFalse();
         assertThat(DevOpsHubService.isNonPublicUrl("http://172.32.0.1:3000")).isFalse();
+        // fc/fd/fe8 开头的公网域名不是 IPv6 ULA/链路本地，不得误判内网
+        assertThat(DevOpsHubService.isNonPublicUrl("https://fcdn.example.com")).isFalse();
+        assertThat(DevOpsHubService.isNonPublicUrl("https://fd-tools.example.com")).isFalse();
+        assertThat(DevOpsHubService.isNonPublicUrl("https://fe89.example.com")).isFalse();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://[fc00::1]:3000")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://[febf::1]:3000")).isTrue();
+        assertThat(DevOpsHubService.isNonPublicUrl("http://[2001:db8::1]:3000")).isFalse();
     }
 }

@@ -120,7 +120,7 @@ class OpsExceptionConcurrencyTest {
     }
 
     @Test
-    void report_whenExistingLowCard_andIncomingHigh_upgradesSeverityAndTitle() {
+    void report_whenExistingLowCard_andIncomingHigh_upgradesSeverityAndDetailKeepsTitle() {
         String scope = "settle:M-1:2026-11";
         String dedup = "SETTLEMENT_LATE_SPLIT:" + scope;
         when(distributedLockService.tryLock(
@@ -142,9 +142,11 @@ class OpsExceptionConcurrencyTest {
         service.report("SETTLEMENT_LATE_SPLIT", "HIGH", refs, scope,
                 "已确认月结单与源头重算不一致（迟到分账）", "amounts-diff");
 
-        // 同 dedup 的新上报严重度更高 ⇒ 必须就地升级，不能让旧 LOW 卡挡住 HIGH 的处置要求
+        // 同 dedup 的新上报严重度更高 ⇒ 必须就地升级 severity/详情，不能让旧 LOW 卡挡住
+        // HIGH 的处置要求；但去重更新不改写已有卡标题（写入归一化只作用于新建卡，
+        // 存量标题靠前端展示侧归一化），避免 OPEN API 等正常短语被改掉。
         assertEquals("HIGH", existing.getSeverity());
-        assertEquals("已确认月结单与源头重算不一致（迟到分账）", existing.getTitle());
+        assertEquals("口径回填，非迟到分账", existing.getTitle());
         assertEquals("amounts-diff", existing.getDetail());
         verify(distributedLockService).unlock(OpsExceptionService.exceptionDedupLockKey(dedup));
     }

@@ -112,11 +112,33 @@
           :actions="showActionColumn ? rowActions : undefined"
           :action-width="180"
           actions-testid="onboarding"
-          empty-text="暂无进件记录"
+          :empty-text="onboardingEmptyText(emptyInput)"
           :row-class-name="rowClassName"
           :csv="csvOptions"
           @action="onAction"
         >
+          <!-- 真空引导出口（加载失败时不显的门控在 CrudTable 组件内，页面不重复写） -->
+          <template #empty-extra>
+            <div class="empty-guide">
+              <p class="muted">{{ onboardingEmptyHint(emptyInput) }}</p>
+              <div class="empty-guide__actions">
+                <el-button v-if="highlightId != null" size="small" @click="clearHighlight">
+                  查看全部进件
+                </el-button>
+                <el-button v-else-if="hasFilters" size="small" @click="clearFilters">
+                  清空筛选
+                </el-button>
+                <el-button
+                  v-if="canEdit && highlightId == null"
+                  size="small"
+                  type="primary"
+                  @click="openCreate"
+                >
+                  新建进件
+                </el-button>
+              </div>
+            </div>
+          </template>
           <el-table-column prop="merchantId" label="商户" min-width="140">
             <template #default="{ row }">
               <div>{{ row.merchantName || row.merchantId }}</div>
@@ -279,6 +301,7 @@ import { useCrudTable } from '@/composables/useCrudTable';
 import { useAuthStore } from '@/stores/auth';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { displayLabel } from '@aicabinet/shared-dict';
+import { onboardingEmptyHint, onboardingEmptyText } from '@/utils/merchant-onboarding-support';
 
 import InlineNotice from '@/components/InlineNotice.vue';
 interface OnboardRow {
@@ -328,6 +351,27 @@ const status = ref(statusFromRoute());
 const hints = ref<Record<string, any> | null>(null);
 const hintsFailed = ref(false);
 const highlightId = ref<number | null>(null);
+/** 空态分型：深链 / 筛选 / 全量真空（加载失败由 CrudTable 单独显失败态） */
+const hasFilters = computed(() => !!merchantId.value.trim() || !!channel.value || !!status.value);
+const emptyInput = computed(() => ({
+  highlight: highlightId.value != null,
+  hasFilters: hasFilters.value,
+  canEdit: canEdit.value
+}));
+
+function clearFilters() {
+  merchantId.value = '';
+  channel.value = '';
+  status.value = '';
+  lastRouteMerchantId.value = '';
+  lastRouteChannel.value = '';
+  const query = { ...route.query };
+  delete query.merchantId;
+  delete query.channel;
+  delete query.status;
+  void router.replace({ query });
+  void crud.search();
+}
 
 // 列表状态机统一交给 CrudTable：分页 / 多选 / 竞态 / 空态 / 刷新 / CSV 全部内建
 const crud = useCrudTable<OnboardRow>({
@@ -902,6 +946,23 @@ onActivated(() => {
 </script>
 
 <style scoped>
+.empty-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 620px;
+}
+.empty-guide p {
+  margin: 0;
+  line-height: 1.5;
+}
+.empty-guide__actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  justify-content: center;
+}
 .mb {
   margin-bottom: var(--space-3);
 }

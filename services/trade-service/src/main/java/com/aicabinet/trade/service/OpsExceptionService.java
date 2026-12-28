@@ -42,6 +42,37 @@ public class OpsExceptionService {
     /** 离线超时自动锁机产生的故障标题；设备恢复在线且未锁机/解锁后应自动关闭，避免商户待办滞后。 */
     public static final String OFFLINE_AUTO_LOCK_TITLE = "离线超时自动停售";
 
+    /**
+     * 异常标题写入归一化：各 report 站点拼接标题时曾把英文枚举拼进标题
+     * （如死信状态 DEAD、类型码 NOTIFICATION_DEAD），异常中心直显即裸露英文。
+     * 写入侧统一译为中文；前端 exception-title.ts 同口径兜存量行。
+     * 只替换独立出现的已知状态枚举 token，不动 SKU/SLA 等正常缩写与编号。
+     * OPEN/CLOSED/OFFLINE/ONLINE 是通用英文词（OPEN API、ONLINE 支付等专名/短语），
+     * 不入替换集，避免把正常标题改写成「待处理 API」之类；仅新建卡走本归一化，
+     * 去重命中已有卡不改写其标题，存量标题靠前端展示侧同口径归一化。
+     * 两份词表由 scripts/check-exception-type-dict.mjs 逐项对账（有序序列 +
+     * 通用词禁入），改词表必须前后端同批改，否则门禁红。
+     */
+    static String normalizeTitle(String title) {
+        if (title == null || title.isBlank()) {
+            return title;
+        }
+        String text = title.trim();
+        text = text.replaceAll("\\bNOTIFICATION_DEAD\\b", "通知重试达上限未送达");
+        text = text.replaceAll("\\bDEVICE_EVENT_OUTBOX_DEAD\\b", "设备事件投递死信");
+        text = text.replaceAll("\\b[A-Z][A-Z0-9]*_DEAD\\b", "死信");
+        text = text.replaceAll("\\bDEAD_[A-Z][A-Z0-9]*\\b", "死信");
+        text = text.replaceAll("\\bDEAD\\b", "死信（重试超限）");
+        text = text.replaceAll("\\bFAILED\\b", "失败");
+        text = text.replaceAll("\\bPENDING\\b", "待处理");
+        text = text.replaceAll("\\bSENT\\b", "已投递");
+        text = text.replaceAll("\\bPROCESSING\\b", "处理中");
+        text = text.replaceAll("\\bRESOLVED\\b", "已解决");
+        text = text.replaceAll("\\bARCHIVED\\b", "已归档");
+        text = text.replaceAll("\\bTIMEOUT\\b", "超时");
+        return text;
+    }
+
     private static final List<String> OPEN = List.of("OPEN", PROCESSING);
     private final OpsExceptionMapper repository;
     private final PermissionService permissionService;
@@ -152,7 +183,7 @@ public class OpsExceptionService {
             item.setSessionId(request.refs().sessionId());
             item.setOrderId(request.refs().orderId());
             item.setUserId(request.refs().userId());
-            item.setTitle(request.title());
+            item.setTitle(normalizeTitle(request.title()));
             item.setDetail(trim(request.detail()));
             item.setDedupKey(dedup);
             item.setOccurrenceCount(1);
@@ -167,8 +198,10 @@ public class OpsExceptionService {
 
     /**
      * 去重命中已有未关闭卡点时：若本次上报的严重度**升级**（如结算漂移先记「口径回填 LOW」、
-     * 后续同账期真的出现迟到分账 HIGH），必须就地升级 severity/标题/详情/SLA —— 否则旧卡
-     * 一直顶着 LOW 文案，运营永远看不到更高一级的处置要求（MA-587 分级失效）。
+     * 后续同账期真的出现迟到分账 HIGH），必须就地升级 severity/详情/SLA —— 否则旧卡
+     * 一直顶着 LOW 级别，运营永远看不到更高一级的处置要求（MA-587 分级失效）。
+     * 标题不改写：写入归一化只作用于新建卡，已有卡保留首建标题（存量英文枚举靠前端
+     * 展示侧归一化），避免去重更新把既有标题（含 OPEN API 等正常短语）改掉。
      * 同级或更低直接复用旧卡，避免周期性上报刷屏。
      */
     private OpsExceptionDto upgradeIfSeverityRaised(OpsException existing, ExceptionReport request,
@@ -183,7 +216,7 @@ public class OpsExceptionService {
             return toDto(repository.save(existing));
         }
         existing.setSeverity(incoming.name());
-        existing.setTitle(request.title());
+        // 不 setTitle：去重更新不改写已有卡标题（见方法注释）。
         existing.setDetail(trim(request.detail()));
         // SLA 起点保留首次建卡（slaStartedAt/createdAt），截止按新严重度从起点重算且不晚于原截止。
         Instant started = existing.getSlaStartedAt() != null

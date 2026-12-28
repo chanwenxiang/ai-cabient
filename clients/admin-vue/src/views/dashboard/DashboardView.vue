@@ -43,7 +43,7 @@
       <InlineNotice
         v-if="dataScopeLabel"
         :title="dataScopeLabel"
-        :type="dataScopeDemo ? 'warning' : 'info'"
+        type="warning"
         :closable="false"
         show-icon
         class="data-scope-alert"
@@ -100,7 +100,7 @@
             :tabindex="canAccessPath('/devices') ? 0 : undefined"
             :aria-label="
               canAccessPath('/devices')
-                ? `在售货柜 ${listHydrated ? (workbench?.devicesOnSale ?? '无') : kpiPendingShort}`
+                ? `未停售投放柜（含离线） ${listHydrated ? (workbench?.devicesOnSale ?? '无') : kpiPendingShort}，投放柜在线 ${listHydrated ? deployedOnlineText : kpiPendingShort}`
                 : undefined
             "
             @click="goPath('/devices', { salesLocked: 'false', lifecycleStatus: 'DEPLOYED' })"
@@ -111,14 +111,18 @@
               goPath('/devices', { salesLocked: 'false', lifecycleStatus: 'DEPLOYED' })
             "
           >
-            <div class="stat-label">在售货柜</div>
+            <!-- 口径同大屏：devicesOnSale 是投放且未锁机（含离线），旧标签「在售」会误读为
+                 可购买；可购买需未停售∩在线∩有货，后端无此聚合数，不发明。并列的在线数是
+                 全体投放柜在线（含停售在线），非未停售子集，故标「投放柜在线」防混读。 -->
+            <div class="stat-label">未停售投放柜（含离线）</div>
             <div class="stat-value">
               {{ listHydrated ? (workbench?.devicesOnSale ?? '无') : '…' }}
             </div>
             <div class="stat-hint">
               <template v-if="!listHydrated">{{ kpiPendingLabel }}</template>
               <template v-else>
-                停售 {{ workbench ? (workbench.devicesSalesLocked ?? '未统计') : '未统计' }}
+                投放柜在线 {{ deployedOnlineText }} · 停售
+                {{ workbench ? (workbench.devicesSalesLocked ?? '未统计') : '未统计' }}
                 <template v-if="canAccessPath('/devices')"> · 查看设备</template>
               </template>
             </div>
@@ -468,7 +472,6 @@ const alertQueueRef = ref<ComponentPublicInstance | null>(null);
 const onboardPending = ref(0);
 /** 数据口径标签（演示/生产）；null = 尚未确认，加载完成后失败也必须明示 */
 const dataScopeLabel = ref<string | null>(null);
-const dataScopeDemo = ref(false);
 /** 已成功加载后刷新全失败：屏幕上是旧数据，必须挂过期标记而非冒充今日快照 */
 const staleData = ref(false);
 
@@ -685,6 +688,12 @@ function canHandleAction(row: OpsActionItem) {
   return canAccessPath(actionTargetPath(row));
 }
 
+/** 全体投放柜在线数（stats.deviceOnline，含停售在线）；stats 失败/无权限/字段缺失显未统计，勿假 0 */
+const deployedOnlineText = computed(() =>
+  statsFailed.value || statsNoPerm.value || stats.value.deviceOnline == null
+    ? '未统计'
+    : String(stats.value.deviceOnline)
+);
 const onlineRate = computed<number | null>(() => {
   const total = stats.value.deviceTotal;
   const online = stats.value.deviceOnline;
@@ -1094,11 +1103,16 @@ async function loadDataScope(seq: number) {
       label?: string;
     }>(AdminEndpoints.dataScope, 'GET');
     if (!loadSeq.isCurrent(seq)) return;
-    dataScopeDemo.value = scope?.demoData === true || scope?.mockEnabled === true;
-    dataScopeLabel.value = scope?.label || '数据口径未标注';
+    // 仅后端明确「生产口径」且非演示/模拟才不展示横幅；演示、其它标签、未标注均警告
+    // （此前任一非空 label 都隐藏，后端新增非生产标签会被吞掉）
+    const demo = scope?.demoData === true || scope?.mockEnabled === true;
+    dataScopeLabel.value = demo
+      ? scope?.label || '演示数据'
+      : scope?.label === '生产口径'
+        ? null
+        : scope?.label || '数据口径未标注';
   } catch {
     if (!loadSeq.isCurrent(seq)) return;
-    dataScopeDemo.value = false;
     dataScopeLabel.value = '数据口径未确认（口径接口加载失败）';
   }
 }

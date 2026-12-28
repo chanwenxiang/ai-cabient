@@ -23,7 +23,7 @@
       <InlineNotice
         v-if="dataScopeLabel"
         :title="dataScopeLabel"
-        :type="dataScopeDemo ? 'warning' : 'info'"
+        type="warning"
         :closable="false"
         show-icon
         class="data-scope-alert"
@@ -510,7 +510,6 @@ const finance = ref<FinanceStats | null>(null);
 const channels = ref<ChannelBreakdown>({});
 /** 数据口径标签（演示/生产）；null = 尚未确认，加载完成后失败也必须明示 */
 const dataScopeLabel = ref<string | null>(null);
-const dataScopeDemo = ref(false);
 /** 在途加载数：loading 关闭不受过时守卫影响，防旧响应 finally 关掉新请求的遮罩 */
 let analyticsLoadingInflight = 0;
 
@@ -708,9 +707,13 @@ async function load(opts?: { resetSeries?: boolean }) {
     // 过时响应整体丢弃：不写图表、不判失败（新请求自会给出结论）
     if (!loadSeq.isCurrent(seq)) return;
     // 口径标签独立落地：拿不到时明示未确认，禁止默认按生产口径展示
-    dataScopeDemo.value = scope?.demoData === true || scope?.mockEnabled === true;
-    dataScopeLabel.value =
-      scope?.label || (scope ? '数据口径未标注' : '数据口径未确认（口径接口加载失败）');
+    // 仅后端明确「生产口径」且非演示/模拟才不展示横幅；演示、其它标签、未标注、接口失败均警告
+    const demo = scope?.demoData === true || scope?.mockEnabled === true;
+    dataScopeLabel.value = demo
+      ? scope?.label || '演示数据'
+      : scope?.label === '生产口径'
+        ? null
+        : scope?.label || (scope ? '数据口径未标注' : '数据口径未确认（口径接口加载失败）');
     if (!s && !t && !o && !f && !c) {
       loadFailed.value = true;
       // 全失败时各块都标失败：旧实现直接 return，刷新失败后旧图表无标记地冒充最新数据

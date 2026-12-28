@@ -97,6 +97,40 @@ export function isFeedbackOverdueApplicable(status?: string | null): boolean {
 }
 
 /**
+ * 空态口径：加载失败由 CrudTable 显示「加载失败」+重试（不走本函数）；
+ * 真空分筛选无结果与全量无反馈——后者须明示来源与下一步，
+ * 否则运营对着「暂无反馈 / 共 0 条」分不清是没人提交还是链路没通。
+ */
+export function feedbackEmptyText(hasFilters: boolean): string {
+  return hasFilters ? '当前筛选下暂无反馈' : '暂无用户反馈';
+}
+
+export function feedbackEmptyHint(hasFilters: boolean): string {
+  return hasFilters
+    ? '可调整关键词、状态、类型或日期后重新查询，或重置筛选查看全部反馈。'
+    : '消费者在小程序「意见反馈」提交后会出现在这里，可在此回复（用户可见）；暂无记录表示当前还没有用户提交，并非加载失败。';
+}
+
+/**
+ * 评分双口径展示：rating 为提交时评分，satisfactionRating 为回复后处理满意度，
+ * 两者不可混显（此前屏上只显 rating，满意度仅在导出里，运营看不到评价结果）。
+ * 未评价明示「未评价」，不拿提交评分冒充满意度；非法值同样不直出。
+ */
+export function feedbackRatingDisplay(row: {
+  rating?: number | null;
+  satisfactionRating?: number | null;
+}): { submitText: string; satisfactionText: string } {
+  const valid = (v?: number | null) =>
+    typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 5 ? String(v) : null;
+  const submit = valid(row.rating);
+  const satisfaction = valid(row.satisfactionRating);
+  return {
+    submitText: submit ? `提交评分 ${submit}` : '提交评分 无',
+    satisfactionText: satisfaction ? `满意度 ${satisfaction}` : '满意度 未评价'
+  };
+}
+
+/**
  * 可物理删除状态：仅待处理（垃圾/误报）与已撤回。
  * 已处理反馈已有用户可见回复与处理记录，物理删会抹掉原文+回复+审计链，
  * 前端不给入口、后端同口径拒绝；未知状态同样不给删除入口。

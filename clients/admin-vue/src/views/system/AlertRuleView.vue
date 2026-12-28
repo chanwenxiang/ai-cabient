@@ -45,11 +45,16 @@
       </el-form-item>
     </el-form>
 
-    <div v-if="readinessIssues.length" class="empty-search-hint">
-      <div>
-        告警就绪检查：以下 {{ readinessIssues.length }} 项未就绪，相关告警可能发不出或无人接：
+    <div v-if="readinessIssues.length" class="empty-search-hint readiness-alert" role="alert">
+      <div class="readiness-alert__title">
+        告警未就绪（{{ readinessIssues.length }}
+        项）：相关告警可能发不出、无人接，或聊天渠道全失败时不会电话升级
       </div>
       <div v-for="issue in readinessIssues" :key="issue">· {{ issue }}</div>
+      <div v-if="escalationOff" class="readiness-alert__action">
+        开启位置：本页「告警升级链」分组的「告警升级链」开关（ops.alert.escalation_enabled），编辑为开；列表无此行时先定位再新增该配置。是否开启由运营拍板，本页不自动打开。
+        <el-button link type="primary" @click="locateEscalationSwitch">定位升级链总开关</el-button>
+      </div>
     </div>
 
     <div v-if="emptySearchHint" class="empty-search-hint">
@@ -260,6 +265,7 @@ import {
   isAlertOwnedConfigKey,
   matchesAlertKeySearch
 } from '@/utils/alert-config-keys';
+import { collectEscalationReadinessIssues } from '@/utils/alert-escalation-readiness';
 
 interface SystemConfigRow {
   configKey: string;
@@ -572,6 +578,21 @@ function booleanDisplay(value: unknown): string {
   return `值非法：${String(value)}`;
 }
 
+/** 升级链总开关是否未开启（未配置按关处理，与后端默认一致）：警告框据此给出开启位置与定位入口。 */
+const escalationOff = computed(
+  () =>
+    listLoaded.value &&
+    !isTrueValue(
+      rows.value.find((r) => r.configKey === 'ops.alert.escalation_enabled')?.configValue
+    )
+);
+
+/** 定位总开关行：按配置键过滤列表；无此行时空结果指路会给出「新增该配置」。不自动改值。 */
+function locateEscalationSwitch() {
+  keyword.value = 'ops.alert.escalation_enabled';
+  search();
+}
+
 /** 升级链/渠道就绪汇总：单看每行「已保存」看不出整链是断的（总开关关/值班空/超管号空/电话通道空）。 */
 const readinessIssues = computed<string[]>(() => {
   if (!listLoaded.value) return [];
@@ -600,32 +621,12 @@ const readinessIssues = computed<string[]>(() => {
   }
   if (!isTrueValue(val('ops.alert.escalation_enabled'))) {
     issues.push(
-      'P0 告警升级链总开关未开启（ops.alert.escalation_enabled）：聊天渠道全失败时不会电话升级'
+      'P0 告警升级链总开关未开启（ops.alert.escalation_enabled）：聊天渠道全失败时不会电话升级，P0 告警可能无人接听'
     );
-  } else {
-    if (!isSet('ops.alert.escalation_phone_webhook')) {
-      issues.push('电话升级通道未配置（ops.alert.escalation_phone_webhook）：升级链无处可打');
-    }
-    let rosterUsable = false;
-    try {
-      const parsed = JSON.parse(val('ops.alert.oncall_roster') || '[]') as unknown;
-      rosterUsable =
-        Array.isArray(parsed) &&
-        parsed.some(
-          (e) =>
-            e &&
-            typeof e === 'object' &&
-            /1[3-9]\d{9}|\*{4}/.test(String((e as Record<string, unknown>).phone ?? ''))
-        );
-    } catch {
-      rosterUsable = false;
-    }
-    if (!rosterUsable && !isSet('ops.alert.super_admin_phone')) {
-      issues.push('值班表为空/无可用值班人且超管回落手机号未填：P0 升级无人可打');
-    } else if (!rosterUsable) {
-      issues.push('值班表为空/无可用值班人：P0 升级只能回落超管手机号');
-    }
   }
+  // 电话通道/值班无条件查（总开关关也查）：否则运营把开关打开才发现无处可打，
+  // 就绪检查少报一截。判据在 collectEscalationReadinessIssues，单测钉住此意图。
+  issues.push(...collectEscalationReadinessIssues(val, isSet));
   return issues;
 });
 
@@ -986,6 +987,20 @@ function escapeHtml(s: string) {
   color: var(--el-color-warning-dark-2);
   font-size: 12px;
   line-height: 1.6;
+}
+/* 告警就绪警告：比普通空搜索提示更醒目（红边+加粗标题），避免总开关未开启被当成小字备注 */
+.readiness-alert {
+  border-color: var(--el-color-danger-light-5);
+  border-left: 4px solid var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+  color: var(--el-color-danger-dark-2);
+  font-size: 13px;
+}
+.readiness-alert__title {
+  font-weight: 700;
+}
+.readiness-alert__action {
+  margin-top: var(--space-1);
 }
 .form-group-title {
   margin: var(--space-1) 0 var(--space-3);

@@ -133,6 +133,25 @@ class MerchantDevicePortalServiceTest {
                         org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
     }
 
+    /** 非规范凭证 URL（外链/内嵌同形片段）⇒ 400，不绕过凭证归属校验。 */
+    @Test
+    void submitDoorStocktake_nonCanonicalEvidenceUrl_rejects400() {
+        for (String bad : List.of("https://evil.example/x.png",
+                "https://evil.example/foo/devices/EG-DOOR-B/stocktake-evidence/42",
+                // 仅取 getPath() 会放行这两类：外链路径同形（host 是外站）、协议相对外链
+                "https://evil.example/devices/EG-DOOR-B/stocktake-evidence/42",
+                "//evil.example/devices/EG-DOOR-B/stocktake-evidence/42",
+                "not-a-url")) {
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                    () -> service.submitDoorStocktake(1L, "EG-DOOR-B",
+                            new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
+                                    List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine(
+                                            "SKU-1", 0, 3)),
+                                    bad, null, null, "EG-DOOR-B", "DST-BAD")));
+            assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode(), bad);
+        }
+    }
+
     /** 幂等键已被其他柜机的盘点占用 ⇒ 409，不回放、不串记、不调账。 */
     @Test
     void submitDoorStocktake_clientRequestNoUsedByOtherDevice_rejectsBeforeAnyAdjust() {
@@ -416,7 +435,7 @@ class MerchantDevicePortalServiceTest {
         com.aicabinet.common.dto.MerchantDoorStocktakeResult result = service.submitDoorStocktake(
                 1L, "EG-DOOR", new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
                         List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine("SKU-1", 7, 4)),
-                        "https://evidence/a.jpg", null, null));
+                        "/api/v2/merchant/devices/EG-DOOR/stocktake-evidence/42", null, null));
 
         // 2026-12-23 混合模式：盘盈不即时调账，落调整单待审批
         assertEquals(0, result.lines().size(), "盘盈行不应出现在即时调账结果");
@@ -433,7 +452,7 @@ class MerchantDevicePortalServiceTest {
                 org.mockito.ArgumentMatchers.eq("EG-DOOR"),
                 org.mockito.ArgumentMatchers.eq(InventoryAdjustmentService.SOURCE_MERCHANT_STOCKTAKE),
                 org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.eq("https://evidence/a.jpg"),
+                org.mockito.ArgumentMatchers.eq("/api/v2/merchant/devices/EG-DOOR/stocktake-evidence/42"),
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.argThat(lines -> lines != null && lines.size() == 1
                         && "SKU-1".equals(lines.get(0).skuId())
@@ -447,7 +466,7 @@ class MerchantDevicePortalServiceTest {
                                 && e.getDetail().contains("凭证=有")));
         org.mockito.Mockito.verify(merchantOpsPolicyService).requirePhotoEvidence(
                 org.mockito.ArgumentMatchers.eq("EG-DOOR"), org.mockito.ArgumentMatchers.eq(true),
-                org.mockito.ArgumentMatchers.eq("https://evidence/a.jpg"));
+                org.mockito.ArgumentMatchers.eq("/api/v2/merchant/devices/EG-DOOR/stocktake-evidence/42"));
     }
 
     /**

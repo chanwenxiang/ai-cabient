@@ -852,10 +852,11 @@ export async function deleteConsumerAccount() {
 }
 
 /**
- * 第六轮售后评价：后端并行新增 /api/v2/consumer/.../rating 口径；
- * 既有争议/反馈接口在 ConsumerEndpoints.disputes / ConsumerEndpoints.feedback 下，联调期若新口 404/405
- * （未上线或前缀不同）回退既有前缀再试一次。404/405 表示请求未被处理，不会重复评价；
- * 其它错误（已评价 409、参数 400 等）直接抛给页面呈现，不回退。
+ * 售后满意度评价双口兼容：主路径 404/405（灰度/回滚到无此口的旧后端）时
+ * 回退旧口再试一次。404/405 表示请求未被处理，不会重复评价；
+ * 其它错误（已评价 409、参数 400 等）直接抛给页面呈现，不回退、不假成功。
+ * 反馈：主 /feedback/{id}/rating（2026-12-28 新增）→ 旧 /consumer/feedback/{id}/rating
+ * （2026-12-24 起存在，仅 HANDLED/CLOSED）；争议：主 /consumer/disputes/{id}/rating。
  */
 async function postSatisfactionRating(
   primaryPath: string,
@@ -1262,7 +1263,13 @@ export const consumerApi = {
       ConsumerEndpoints.feedbackWithdraw(feedbackId),
       'POST'
     ),
-  /** 反馈已回复/已处理后满意度评价（与争议评价同口径） */
+  /**
+   * 反馈已回复/已处理后满意度评价：主路径 ConsumerEndpoints.feedbackRating
+   * （2026-12-28 新增，HANDLED/REPLIED）；灰度/回滚旧后端无此口时 404/405 回退
+   * ConsumerEndpoints.feedbackRatingLegacy（2026-12-24 起存在，仅 HANDLED/CLOSED，
+   * REPLIED 在旧后端会 409 如实报错）。两口回包形状不同（DTO / RatingView），
+   * 调用方不得依赖回包，成功后以本地/重拉列表为准。
+   */
   rateFeedback: (feedbackId: string, body: { rating: number; comment?: string }) =>
     postSatisfactionRating(
       ConsumerEndpoints.feedbackRating(feedbackId),

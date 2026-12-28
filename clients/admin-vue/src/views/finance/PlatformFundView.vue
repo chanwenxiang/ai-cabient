@@ -6,10 +6,10 @@
           <div class="page-card-head__title">
             <span class="title"
               >平台资金池<HelpTip
-                content="商户提现打款前会校验对应渠道账户备付余额；未登记账户为软启动（只告警不拦截）。充值=公司向渠道账户入金（备付增加）；归集=渠道账户资金转回公司对公账户（备付减少，填正数）；调整为差错更正（可正可负）。渠道账户备付台账。"
+                content="商户提现打款前会校验对应渠道账户备付余额；未登记账户为软启动（只告警不拦截）。充值=公司向渠道账户入金（备付增加）；归集=渠道账户资金转回公司对公账户（备付减少，填正数）；调整为差错更正（可正可负）。渠道账户备付台账。备付余额为台账值（人工登记/打款流出/微信账单对账推进），非渠道实时余额，以渠道实盘为准；「更新/核对时间」= 余额上次变动或对账核对时间。"
                 aria-label="平台资金池口径"
             /></span>
-            <span class="hint">备付余额仅供当日参考，以渠道实盘为准</span>
+            <span class="hint">备付余额为台账值，以渠道实盘为准</span>
             <!-- 把「余额为什么一直不动」摆在页面上：读 scheduled_task 的 reconciliation 行 -->
             <span
               v-if="reconHint"
@@ -77,13 +77,22 @@
         </template>
       </el-table-column>
       <el-table-column
-        label="更新时间"
-        width="170"
+        label="更新/核对时间"
+        width="230"
         align="center"
         class-name="col-status"
         label-class-name="col-status"
       >
-        <template #default="{ row }">{{ formatTime(row.updatedAt) }}</template>
+        <template #default="{ row }">
+          {{ formatTime(row.updatedAt) }}
+          <el-tag
+            v-if="(freshnessByAccountId.get(row.accountId)?.level ?? 'fresh') !== 'fresh'"
+            size="small"
+            :type="freshnessByAccountId.get(row.accountId)?.tagType"
+          >
+            {{ freshnessByAccountId.get(row.accountId)?.label }}
+          </el-tag>
+        </template>
       </el-table-column>
     </CrudTable>
 
@@ -249,6 +258,7 @@ import {
 } from '@element-plus/icons-vue';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import { fundAccountToggleAction } from '@/utils/void-entries';
+import { fundBalanceFreshness } from '@/utils/platform-fund-freshness';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -296,17 +306,25 @@ interface ReconTask {
 const RESULT_LABELS: Record<string, string> = { SUCCESS: '成功', FAILED: '失败', SKIPPED: '跳过' };
 
 const reconTask = ref<ReconTask | null>(null);
+// 任务 SUCCESS 不等于备付余额已刷新：资金账单段可能是「跳过」（账单未就绪/未登记账户），
+// 明细在 lastMessage 里。此前 SUCCESS 时把明细藏掉，页面只剩「对账成功」+ 一个多月前的
+// 余额更新时间，运营无从判断余额是否可信。明细必须常显，跳过类结果按警告着色。
+const reconSkipped = computed(() =>
+  /跳过|未登记|未就绪|未启用/.test(reconTask.value?.lastMessage || '')
+);
 const reconWarn = computed(
-  () => !!reconTask.value?.lastResult && reconTask.value.lastResult !== 'SUCCESS'
+  () =>
+    (!!reconTask.value?.lastResult && reconTask.value.lastResult !== 'SUCCESS') ||
+    reconSkipped.value
 );
 const reconHint = computed(() => {
   const t = reconTask.value;
   if (!t) return '';
   const when = t.lastRunAt ? formatTime(t.lastRunAt) : '未执行';
   const result = RESULT_LABELS[t.lastResult || ''] || t.lastResult || '未知';
-  const detail =
-    t.lastResult === 'SUCCESS' || !t.lastMessage ? '' : `：${t.lastMessage.slice(0, 60)}`;
-  return `最近对账 ${when} ${result}${detail}`;
+  const detail = t.lastMessage ? `：${t.lastMessage.slice(0, 160)}` : '';
+  const suffix = reconSkipped.value ? '（本次未核对备付余额，看下表更新/核对时间）' : '';
+  return `最近对账 ${when} ${result}${detail}${suffix}`;
 });
 
 async function loadReconStatus() {
@@ -336,11 +354,19 @@ const accountCrud = useCrudTable<FundAccount>({
   errorMessage: '账户加载失败'
 });
 
+// 新鲜度按行预计算：模板此前每行调 3 次 fundBalanceFreshness（v-if/type/label 各一次，
+// 每次都重新 Date.parse），且非 warn 一律 danger 把 unknown 也标红。
+// 现在每行只算一次，颜色走 util 的 tagType（unknown=info 中性）。
+const freshnessByAccountId = computed(
+  () =>
+    new Map(accountCrud.displayItems.map((r) => [r.accountId, fundBalanceFreshness(r.updatedAt)]))
+);
+
 // 平台资金池账户导出：列序对齐界面；状态与模板同一判定（ACTIVE=启用，其余走字典）。
 const accountCsvOptions: CrudCsvOptions = {
   filePrefix: '平台资金池账户',
   exportPerm: 'ops:fund:export',
-  headers: ['ID', '渠道', '账户名称', '备付余额（元）', '状态', '更新时间'],
+  headers: ['ID', '渠道', '账户名称', '备付余额（元）', '状态', '更新/核对时间'],
   toRows: (rows) =>
     rows.map((r) => [
       r.accountId,

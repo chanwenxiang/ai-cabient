@@ -4,6 +4,9 @@ import {
   FEEDBACK_REPLY_VISIBILITY_TIP,
   canDeleteFeedback,
   canReplyFeedback,
+  feedbackEmptyHint,
+  feedbackEmptyText,
+  feedbackRatingDisplay,
   feedbackReplyConfirmText,
   feedbackStatusLabel,
   feedbackTypeLabel,
@@ -69,6 +72,31 @@ describe('feedback labels', () => {
     expect(feedbackStatusLabel('待处理', 'PENDING')).toBe('待处理');
     expect(feedbackStatusLabel('', 'SOME_NEW_STATUS')).toBe('未知状态');
     expect(feedbackStatusLabel('', '')).toBe('—');
+  });
+});
+
+describe('feedback empty state and rating display', () => {
+  it('true-empty guides to consumer submission, filtered-empty guides to reset', () => {
+    expect(feedbackEmptyText(false)).toBe('暂无用户反馈');
+    expect(feedbackEmptyHint(false)).toContain('意见反馈');
+    expect(feedbackEmptyHint(false)).toContain('并非加载失败');
+    expect(feedbackEmptyText(true)).toContain('当前筛选');
+    expect(feedbackEmptyHint(true)).toContain('重置筛选');
+  });
+
+  it('submit rating never masquerades as satisfaction', () => {
+    expect(feedbackRatingDisplay({ rating: 5, satisfactionRating: null })).toEqual({
+      submitText: '提交评分 5',
+      satisfactionText: '满意度 未评价'
+    });
+    expect(feedbackRatingDisplay({ rating: 1, satisfactionRating: 4 })).toEqual({
+      submitText: '提交评分 1',
+      satisfactionText: '满意度 4'
+    });
+    expect(feedbackRatingDisplay({ rating: 9, satisfactionRating: 0 })).toEqual({
+      submitText: '提交评分 无',
+      satisfactionText: '满意度 未评价'
+    });
   });
 });
 

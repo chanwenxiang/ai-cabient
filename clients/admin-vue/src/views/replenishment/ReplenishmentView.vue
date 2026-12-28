@@ -37,9 +37,15 @@
               <el-tag size="small" type="success">已履约 {{ kpiDisplay(fulfilledCount) }}</el-tag>
               >
             </button>
-            <button type="button" class="kpi-tag-btn" :aria-label="`临期 ${expiryKpiDisplay}`">
+            <button
+              type="button"
+              class="kpi-tag-btn"
+              data-testid="replenishment-expiry-kpi"
+              :aria-label="expiryKpiFailed ? '临期加载失败，点击重试' : `临期 ${expiryKpiDisplay}`"
+              :title="expiryKpiFailed ? '临期加载失败，点击重试' : '查看临期下架'"
+              @click="goExpiryTab"
+            >
               <el-tag size="small" type="danger">临期 {{ expiryKpiDisplay }}</el-tag>
-              >
             </button>
             <el-tag
               v-if="focusDeviceId"
@@ -857,6 +863,8 @@ import {
   formatReplenRequestProduct as _formatReplenRequestProduct
 } from '@aicabinet/shared-uni/format';
 import { canReassignReplenishmentTask } from '../../utils/replenishment-reassign';
+import { expiryKpiText } from '@/utils/stock-health-display';
+import { shouldPreloadExpiryKpi } from '@/utils/expiry-kpi-preload';
 
 import InlineNotice from '@/components/InlineNotice.vue';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 多 tab 动态行，字段随业务表变化
@@ -1005,9 +1013,22 @@ const {
 } = useAdminListTable<Row>((r) => r.taskId);
 
 const fulfilledCount = computed(() => summary.value.fulfilledTaskCount);
-/** 临期 KPI 用服务端总数（当前页条数会随分页变化）；未加载显…不显暂无 */
+/**
+ * 临期 KPI 用服务端总数（当前页条数会随分页变化）。
+ * 此前总数只在进入临期页签时才拉，默认路线页签下 KPI 永久显「…」；
+ * 现在非临期页签加载时预拉 size=1 取 total（见 loadExpiryKpi），
+ * 失败显「—」且可点 KPI 重试，不再永久占位。
+ */
+const expiryKpiFailed = ref(false);
+// 预拉节流戳（判据见 shouldPreloadExpiryKpi）：成功/尝试时间 + 对应焦点口径 + 在途焦点。
+// 临期列表拉成功同样打成功戳；临期动作后列表重拉刷新戳，不被 TTL 挡住。
+let expiryKpiLoadedAt: number | null = null;
+let expiryKpiLoadedFocus: string | null = null;
+let expiryKpiAttemptAt: number | null = null;
+let expiryKpiAttemptFocus: string | null = null;
+let expiryKpiInflightFocus: string | null = null;
 const expiryKpiDisplay = computed(() =>
-  tabTotals.value.expiry == null ? '…' : String(tabTotals.value.expiry)
+  expiryKpiText(tabTotals.value.expiry, expiryKpiFailed.value)
 );
 const fulfillmentEmptyText = computed(() => {
   if (focusDeviceId.value.trim()) return `设备 ${focusDeviceId.value} 暂无履约记录`;
@@ -1079,17 +1100,94 @@ const crudExpiry = useCrudTable<Row>({
     const extra: Record<string, string> = {};
     // 与其它页签一致走服务端 deviceId 过滤：原先拉回一页再前端 filter，
     // total 仍是全量 ⇒ 从设备详情下钻时「显示 N 条 / 共 M 条」不符且翻页大面积空。
-    if (focusDeviceId.value.trim()) extra.deviceId = focusDeviceId.value.trim();
-    const data = await api.request<{ items: Row[]; total: number }>(
-      AdminEndpoints.expiryAlerts(replenishmentPageQuery(params, extra)),
-      'GET'
-    );
+    const focusAtFetch = focusDeviceId.value.trim();
+    if (focusAtFetch) extra.deviceId = focusAtFetch;
+    let data: { items: Row[]; total: number };
+    try {
+      data = await api.request<{ items: Row[]; total: number }>(
+        AdminEndpoints.expiryAlerts(replenishmentPageQuery(params, extra)),
+        'GET'
+      );
+    } catch (e) {
+      // 临期列表失败须同步 KPI 失败态，否则顶栏仍显旧数/永久「…」
+      expiryKpiFailed.value = true;
+      throw e;
+    }
     const rows = data.items || [];
     expiryAlerts.value = rows;
     tabTotals.value = { ...tabTotals.value, expiry: Number(data.total) || 0 };
+    expiryKpiFailed.value = false;
+    expiryKpiLoadedAt = Date.now();
+    expiryKpiLoadedFocus = focusAtFetch;
     return { items: rows, total: Number(data.total) || 0 };
   }
 });
+
+/**
+ * 临期 KPI 预拉：与临期页签同一端点/同一 deviceId 焦点口径，只取服务端 total。
+ * 口径是 OPEN 临期下架任务数，与工作台缺货 SHORTAGE（断货+低库存、不含临期）
+ * 及库存健康 NEAR_EXPIRY 批次行均不同，不合并计数。
+ */
+async function loadExpiryKpi() {
+  const focus = focusDeviceId.value.trim();
+  // 节流：切页签/翻页连触发 loadTab 时，TTL 内同口径成功结果复用，不连发预拉
+  if (
+    !shouldPreloadExpiryKpi(
+      {
+        focus,
+        lastLoadedAt: expiryKpiLoadedAt,
+        lastLoadedFocus: expiryKpiLoadedFocus,
+        lastAttemptAt: expiryKpiAttemptAt,
+        lastAttemptFocus: expiryKpiAttemptFocus,
+        failed: expiryKpiFailed.value,
+        inflightFocus: expiryKpiInflightFocus
+      },
+      Date.now()
+    )
+  ) {
+    return;
+  }
+  const seq = loadSeq.begin('loadExpiryKpi');
+  expiryKpiAttemptAt = Date.now();
+  expiryKpiAttemptFocus = focus;
+  expiryKpiInflightFocus = focus;
+  const extra: Record<string, string> = {};
+  if (focus) extra.deviceId = focus;
+  try {
+    const data = await api.request<{ items: Row[]; total: number }>(
+      AdminEndpoints.expiryAlerts(replenishmentPageQuery({ page: 0, size: 1 }, extra)),
+      'GET'
+    );
+    if (!loadSeq.isCurrent(seq, 'loadExpiryKpi')) return;
+    if (focus !== focusDeviceId.value.trim()) return;
+    tabTotals.value = { ...tabTotals.value, expiry: Number(data.total) || 0 };
+    expiryKpiFailed.value = false;
+    expiryKpiLoadedAt = Date.now();
+    expiryKpiLoadedFocus = focus;
+  } catch {
+    if (!loadSeq.isCurrent(seq, 'loadExpiryKpi')) return;
+    if (focus !== focusDeviceId.value.trim()) return;
+    // 已切到临期页签时以列表请求成败为准，旧预拉失败不盖掉新状态
+    if (tab.value === 'expiry') return;
+    expiryKpiFailed.value = true;
+  } finally {
+    if (expiryKpiInflightFocus === focus) expiryKpiInflightFocus = null;
+  }
+}
+
+/**
+ * 点临期 KPI 进临期页签。已在该页签且列表已成功加载时不重拉
+ * （KPI 是导航不是刷新，刷新走工具行；此前已在页签也整表重拉一遍）；
+ * 刚失败/尚未加载则重拉列表即重试，保留失败重试语义；加载中不重复发。
+ */
+function goExpiryTab() {
+  if (tab.value !== 'expiry') {
+    tab.value = 'expiry';
+    onTabChange();
+  } else if ((expiryKpiFailed.value || !crudExpiry.hydrated) && !crudExpiry.loading) {
+    void loadTab('expiry', true);
+  }
+}
 
 const exportButtonLabel = computed(() => {
   if (tab.value === 'expiry') return crudExpiry.exportButtonLabel;
@@ -1338,6 +1436,8 @@ async function loadTab(name: string, force = false) {
   // 在途计数：过时的请求也要关掉自己那份 loading（守卫只保护数据），否则遮罩永久卡死
   tabLoadInflight.set(name, (tabLoadInflight.get(name) || 0) + 1);
   if (name === 'fulfillment') markTabsLoading(['fulfillment'], true);
+  // 顶栏临期 KPI 不依赖当前页签：非临期页签加载时并行预拉总数，否则默认路线页签永久「…」
+  if (name !== 'expiry') void loadExpiryKpi();
   try {
     if (name === 'routes') await crudRoutes.search();
     else if (name === 'fulfillment') {

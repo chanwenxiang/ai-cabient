@@ -145,10 +145,20 @@
                 <button
                   type="button"
                   class="link-cell cell-ellipsis"
-                  :title="row.title || displayLabel('exception_type', row.exceptionType, '暂无')"
+                  :title="
+                    normalizeExceptionTitle(
+                      row.title,
+                      displayLabel('exception_type', row.exceptionType, '暂无')
+                    )
+                  "
                   @click="openDetail(row)"
                 >
-                  {{ row.title || displayLabel('exception_type', row.exceptionType, '暂无') }}
+                  {{
+                    normalizeExceptionTitle(
+                      row.title,
+                      displayLabel('exception_type', row.exceptionType, '暂无')
+                    )
+                  }}
                 </button>
               </template>
             </el-table-column>
@@ -496,7 +506,10 @@
                     >{{ detail.exception.resolution }}</el-descriptions-item
                   >
                   <el-descriptions-item label="异常内容" :span="2">{{
-                    detail.exception.title
+                    normalizeExceptionTitle(
+                      detail.exception.title,
+                      displayLabel('exception_type', detail.exception.exceptionType, '暂无')
+                    )
                   }}</el-descriptions-item>
                   <el-descriptions-item label="详细信息" :span="2">{{
                     formatExceptionDetail(detail.exception.detail)
@@ -771,6 +784,7 @@ import {
 } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
+import { normalizeExceptionTitle } from '@/utils/exception-title';
 import { buildDisputeVideoAck } from '@/utils/money-ui-contracts';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -1049,7 +1063,7 @@ const csvOptions: CrudCsvOptions = {
       row.exceptionId,
       dictLabel('exception_severity', row.severity),
       dictLabel('exception_type', row.exceptionType),
-      row.title,
+      normalizeExceptionTitle(row.title, displayLabel('exception_type', row.exceptionType, '暂无')),
       enrichedNameDisplay(row.deviceName, null, row.deviceId).primary,
       row.sessionId,
       row.orderId,

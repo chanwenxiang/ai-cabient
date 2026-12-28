@@ -136,11 +136,16 @@ export const ConsumerEndpoints = {
   /** 批次2 反馈撤回：仅 PENDING */
   feedbackWithdraw: (feedbackId: number | string) =>
     `${API_PREFIX}/feedback/${encodeURIComponent(String(feedbackId))}/withdraw`,
-  /** 第六轮售后：反馈已回复/已处理后满意度评价（与争议评价同口径） */
+  /** 反馈满意度评价主路径：2026-12-28 新增 ConsumerFeedbackController
+   * /api/v2/feedback/{id}/rating（HANDLED/REPLIED 可评，只评一次）。 */
   feedbackRating: (feedbackId: string) =>
-    `${API_PREFIX}/consumer/feedback/${encodeURIComponent(feedbackId)}/rating`,
-  feedbackRatingLegacy: (feedbackId: string) =>
     `${API_PREFIX}/feedback/${encodeURIComponent(feedbackId)}/rating`,
+  /** 旧后端回退口：ConsumerCustomerServiceController /api/v2/consumer/feedback/{id}/rating
+   * 自 2026-12-24 起就存在（并非不存在），灰度/回滚到 12-28 前后端时主路径 404、只有此口可用；
+   * 旧口仅 HANDLED/CLOSED 可评（REPLIED 会 409 如实报错），同写 satisfaction_* 列。
+   * 仅主路径 404/405 时用，见 consumer-api postSatisfactionRating。 */
+  feedbackRatingLegacy: (feedbackId: string) =>
+    `${API_PREFIX}/consumer/feedback/${encodeURIComponent(feedbackId)}/rating`,
   /** 会员 / 积分 / 通知 */
   memberProfile: `${API_PREFIX}/member/profile`,
   memberPoints: `${API_PREFIX}/member/points`,

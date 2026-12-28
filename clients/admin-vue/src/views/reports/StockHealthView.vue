@@ -169,8 +169,13 @@
               <span class="cell-id">{{ row.deviceId || '无' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="商户" min-width="110" class-name="col-text">
-            <template #default="{ row }">{{ row.merchantId || '无' }}</template>
+          <el-table-column label="商户" min-width="140" class-name="col-text">
+            <template #default="{ row }">
+              <div>{{ stockHealthMerchantDisplay(row).name }}</div>
+              <small v-if="stockHealthMerchantDisplay(row).id" class="muted">{{
+                stockHealthMerchantDisplay(row).id
+              }}</small>
+            </template>
           </el-table-column>
           <el-table-column label="路线" width="90" class-name="col-text">
             <template #default="{ row }">{{ row.routeCode || '无' }}</template>
@@ -264,6 +269,7 @@ import { useAuthStore } from '@/stores/auth';
 import { csvFileName } from '@/utils/csv';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { finiteOrNull, reportCountText } from '@/utils/report-metrics';
+import { stockHealthMerchantDisplay } from '@/utils/stock-health-display';
 
 import InlineNotice from '@/components/InlineNotice.vue';
 interface StockHealthRow {
@@ -271,6 +277,7 @@ interface StockHealthRow {
   deviceId: string;
   deviceName?: string;
   merchantId?: string;
+  merchantName?: string | null;
   routeCode?: string;
   lifecycleStatus?: string;
   skuId?: string;
@@ -365,6 +372,8 @@ const crud = useCrudTable<StockHealthRow>({
 
 const { onExport: exportSelectedCsv } = useListCsv({
   filePrefix: '库存健康',
+  // 列序兼容：既有按下标解析的下游依赖原列序与「商户」=merchantId 语义，
+  // 新增的商户名称只能追加到末列，不得插入中间或占用「商户」列。
   headers: [
     '维度',
     '设备',
@@ -378,7 +387,8 @@ const { onExport: exportSelectedCsv } = useListCsv({
     '阈值',
     '缺货率%（分母=容量）',
     '断货天',
-    '到期日'
+    '到期日',
+    '商户名称'
   ],
   toRows: () =>
     crud
@@ -396,7 +406,8 @@ const { onExport: exportSelectedCsv } = useListCsv({
         r.lowThreshold ?? '',
         stockoutRateCsv(r),
         r.daysOutOfStock ?? '',
-        r.expiryDate || ''
+        r.expiryDate || '',
+        r.merchantName || ''
       ])
 });
 

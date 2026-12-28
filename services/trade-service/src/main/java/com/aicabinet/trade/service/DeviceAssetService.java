@@ -8,6 +8,7 @@ import com.aicabinet.trade.domain.DeviceInfo;
 import com.aicabinet.trade.domain.DeviceLifecycleEvent;
 import com.aicabinet.trade.domain.DeviceSkuInventory;
 import com.aicabinet.trade.domain.DeviceSkuLot;
+import com.aicabinet.trade.domain.Merchant;
 import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.DeviceLifecycleEventMapper;
@@ -33,6 +34,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -410,11 +412,16 @@ public class DeviceAssetService {
         List<StockHealthRowDto> rows = new ArrayList<>();
         Map<String, Set<String>> lotSkusByDevice = new HashMap<>();
         Map<String, Map<String, Integer>> sellableByDevice = new HashMap<>();
+        // 商户名只按已 scope 过滤设备的 merchantId 批量补齐，不扩大可见范围；
+        // 此前 DTO 只下发 merchantId，库存健康商户列只能显示编号。
+        Map<String, String> merchantNames = loadMerchantNames(devices.values());
         if (!NEAR_EXPIRY.equals(dim)) {
-            appendInventoryHealthRows(rows, devices, skus, dim, lotSkusByDevice, sellableByDevice);
+            appendInventoryHealthRows(rows, devices, skus, dim, lotSkusByDevice, sellableByDevice,
+                    merchantNames);
         }
         if (NEAR_EXPIRY.equals(dim) || "ALL".equals(dim)) {
-            appendNearExpiryRows(rows, devices, skus, loadCapacityByDeviceSku(devices.keySet()));
+            appendNearExpiryRows(rows, devices, skus, loadCapacityByDeviceSku(devices.keySet()),
+                    merchantNames);
         }
         if (skuId != null && !skuId.isBlank()) {
             String focusSku = skuId.trim();
@@ -456,12 +463,36 @@ public class DeviceAssetService {
                 .collect(Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a, b) -> a, java.util.HashMap::new));
     }
 
+    private Map<String, String> loadMerchantNames(Collection<DeviceInfo> devices) {
+        Set<String> merchantIds = devices.stream()
+                .map(DeviceInfo::getMerchantId)
+                .filter(id -> id != null && !id.isBlank())
+                .collect(Collectors.toSet());
+        if (merchantIds.isEmpty()) {
+            return new HashMap<>();
+        }
+        return merchantMapper.findAllById(merchantIds).stream()
+                .filter(m -> m.getMerchantName() != null && !m.getMerchantName().isBlank())
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName,
+                        (a, b) -> a, HashMap::new));
+    }
+
+    // 包内可见供单测：名称缺失（商户已删/未填名）回 null，前端回退编号，不编造名称。
+    static String merchantNameFor(Map<String, String> merchantNames, String merchantId) {
+        if (merchantNames == null || merchantId == null || merchantId.isBlank()) {
+            return null;
+        }
+        String name = merchantNames.get(merchantId);
+        return name == null || name.isBlank() ? null : name;
+    }
+
     private void appendInventoryHealthRows(List<StockHealthRowDto> rows,
                                            Map<String, DeviceInfo> devices,
                                            Map<String, SkuCatalog> skus,
                                            String dim,
                                            Map<String, Set<String>> lotSkusByDevice,
-                                           Map<String, Map<String, Integer>> sellableByDevice) {
+                                           Map<String, Map<String, Integer>> sellableByDevice,
+                                           Map<String, String> merchantNames) {
         List<DeviceSkuInventory> inv = inventoryMapper.selectList(Wrappers.<DeviceSkuInventory>lambdaQuery()
                 .in(DeviceSkuInventory::getDeviceId, devices.keySet()));
         for (DeviceSkuInventory row : inv) {
@@ -479,7 +510,8 @@ public class DeviceAssetService {
                 boolean low = level == SkuStockLevel.LOW;
                 if (matchesInventoryHealthDimension(dim, stockout, low)) {
                     String kind = stockout ? STOCKOUT : "LOW";
-                    rows.add(buildInventoryHealthRow(device, row, skus, qty, kind, stockout));
+                    rows.add(buildInventoryHealthRow(device, row, skus, qty, kind, stockout,
+                            merchantNames));
                 }
             }
         }
@@ -499,7 +531,8 @@ public class DeviceAssetService {
 
     private StockHealthRowDto buildInventoryHealthRow(DeviceInfo device, DeviceSkuInventory row,
                                                       Map<String, SkuCatalog> skus, int qty,
-                                                      String kind, boolean stockout) {
+                                                      String kind, boolean stockout,
+                                                      Map<String, String> merchantNames) {
         int capacity = Math.max(row.getCapacity(), 0);
         double rate;
         if (capacity <= 0) {
@@ -514,6 +547,7 @@ public class DeviceAssetService {
                 device.getDeviceId(),
                 device.getDeviceName(),
                 device.getMerchantId(),
+                merchantNameFor(merchantNames, device.getMerchantId()),
                 device.getRouteCode(),
                 normalizeLifecycle(device.getLifecycleStatus()),
                 row.getSkuId(),
@@ -543,7 +577,8 @@ public class DeviceAssetService {
     private void appendNearExpiryRows(List<StockHealthRowDto> rows,
                                       Map<String, DeviceInfo> devices,
                                       Map<String, SkuCatalog> skus,
-                                      Map<String, Integer> capacityByDeviceSku) {
+                                      Map<String, Integer> capacityByDeviceSku,
+                                      Map<String, String> merchantNames) {
         LocalDate today = LocalDate.now(ZONE);
         List<DeviceSkuLot> lots = lotMapper.selectList(Wrappers.<DeviceSkuLot>lambdaQuery()
                 .in(DeviceSkuLot::getDeviceId, devices.keySet())
@@ -562,6 +597,7 @@ public class DeviceAssetService {
                             device.getDeviceId(),
                             device.getDeviceName(),
                             device.getMerchantId(),
+                            merchantNameFor(merchantNames, device.getMerchantId()),
                             device.getRouteCode(),
                             normalizeLifecycle(device.getLifecycleStatus()),
                             lot.getSkuId(),

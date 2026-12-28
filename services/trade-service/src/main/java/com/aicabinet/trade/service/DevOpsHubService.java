@@ -240,18 +240,6 @@ public class DevOpsHubService {
         if (h.startsWith("[") && h.endsWith("]") && h.length() > 2) {
             h = h.substring(1, h.length() - 1);
         }
-        // IPv6 字面量 URI.getHost() 带方括号（如 [fd00::1]）：先剥括号再判 ULA/链路本地/环回
-        if (h.startsWith("[") && h.endsWith("]") && h.length() > 2) {
-            h = h.substring(1, h.length() - 1);
-        }
-        // IPv6 字面量 URI.getHost() 带方括号（如 [fd00::1]）：先剥括号再判 ULA/链路本地/环回
-        if (h.startsWith("[") && h.endsWith("]") && h.length() > 2) {
-            h = h.substring(1, h.length() - 1);
-        }
-        // IPv6 字面量 URI.getHost() 带方括号（如 [fd00::1]）：先剥括号再判 ULA/链路本地/环回
-        if (h.startsWith("[") && h.endsWith("]") && h.length() > 2) {
-            h = h.substring(1, h.length() - 1);
-        }
         if (h.equals("localhost") || h.equals("::1") || h.equals("0.0.0.0")
                 || h.endsWith(".local") || h.endsWith(".internal") || h.endsWith(".lan")
                 || h.endsWith(".home") || h.endsWith(".corp") || h.endsWith(".intranet")
@@ -261,7 +249,10 @@ public class DevOpsHubService {
         if (!h.contains(".") && !h.contains(":")) {
             return true;
         }
-        if (h.startsWith("fc") || h.startsWith("fd") || h.matches("fe[89ab].*")) {
+        // ULA（fc00::/7）/链路本地（fe80::/10）只对 IPv6 字面量判定（含冒号），
+        // 否则 fcdn.example.com、fe89.example.com 等公网域名会被误判内网。
+        if (h.contains(":") && (h.startsWith("fc") || h.startsWith("fd")
+                || h.matches("fe[89ab].*"))) {
             return true;
         }
         if (h.startsWith("127.") || h.startsWith("10.") || h.startsWith("192.168.")

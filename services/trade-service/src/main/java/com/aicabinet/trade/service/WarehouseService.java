@@ -630,6 +630,11 @@ public class WarehouseService {
      * 批次成本估值（第10轮批次3）：批次实际成本优先——①仓库批次剩余成本精确分摊；
      * ②同仓同批次入库总成本精确分摊；③目录每件采购价按件装精确分摊（估算）；
      * ④皆无返回 null=未知，禁止回退售价或记 0。调用方对 null 走严档/审批。
+     *
+     * <p>部分覆盖口径：批次成本行数量小于请求数量（数据不一致）时，已覆盖部分按
+     * 批次成本计、未覆盖余量才回落目录价估算——此前整量回落目录价（或 allocate
+     * 封顶只回全部剩余成本），会高估/低估审批阈值判定金额。余量无目录价可估时
+     * 返回 null=未知（严档），不拿已覆盖部分冒充整量成本。</p>
      */
     @Transactional(readOnly = true)
     public Long resolveBatchCostCents(String warehouseId, String skuId, String batchNo, int qty) {
@@ -641,24 +646,42 @@ public class WarehouseService {
                     .findByWarehouseIdAndSkuIdAndBatchNo(warehouseId, skuId, batchNo)
                     .orElse(null);
             if (inv != null && inv.getCostRemainingCents() != null && inv.getQuantity() > 0) {
-                return BatchCostAllocator.allocate(
-                        inv.getCostRemainingCents(), inv.getQuantity(), qty);
+                return costWithCatalogRemainder(skuId, qty,
+                        inv.getCostRemainingCents(), inv.getQuantity());
             }
             WarehouseInboundLine costLine = inboundLineRepository.latestTotalCostLine(
                     warehouseId, skuId, batchNo);
-            if (costLine != null && costLine.getTotalCostCents() != null) {
-                return BatchCostAllocator.allocate(
-                        costLine.getTotalCostCents(), costLine.getQuantity(), qty);
+            if (costLine != null && costLine.getTotalCostCents() != null
+                    && costLine.getQuantity() > 0) {
+                return costWithCatalogRemainder(skuId, qty,
+                        costLine.getTotalCostCents(), costLine.getQuantity());
             }
             Integer unitCost = inboundLineRepository.latestUnitCostCents(warehouseId, skuId, batchNo);
             if (unitCost != null && unitCost > 0) {
                 return (long) unitCost * qty;
             }
         }
+        return catalogCostCents(skuId, qty);
+    }
+
+    /** 批次成本覆盖 coveredQty 件、余量回落目录价；余量无目录价返回 null=未知。 */
+    private Long costWithCatalogRemainder(String skuId, int qty,
+                                          long coveredTotalCents, int coveredQty) {
+        int covered = Math.min(qty, coveredQty);
+        long coveredCost = BatchCostAllocator.allocate(coveredTotalCents, coveredQty, covered);
+        if (covered >= qty) {
+            return coveredCost;
+        }
+        Long remainderCost = catalogCostCents(skuId, qty - covered);
+        return remainderCost == null ? null : coveredCost + remainderCost;
+    }
+
+    /** 目录每件采购价按件装分摊 pieces 件成本；无目录价返回 null=未知。 */
+    private Long catalogCostCents(String skuId, int pieces) {
         SkuCatalog sku = skuCatalogRepository.findById(skuId).orElse(null);
         if (sku != null && sku.getPurchaseCostCents() != null && sku.getPurchaseCostCents() > 0) {
             return BatchCostAllocator.caseCostForPieces(
-                    sku.getPurchaseCostCents(), sku.getPackQty(), qty);
+                    sku.getPurchaseCostCents(), sku.getPackQty(), pieces);
         }
         return null;
     }
@@ -2291,9 +2314,19 @@ public class WarehouseService {
         if (deviceInfoRepository == null) {
             throw badRequest(ApiMessages.REPLENISHMENT_HOME_WAREHOUSE_REQUIRED);
         }
-        for (String id : deviceIds) {
-            DeviceInfo device = deviceInfoRepository.findById(id)
-                    .orElseThrow(() -> badRequest(ApiMessages.DEVICE_NOT_FOUND));
+        // 一次批量取柜机档案（原循环内 findById = N+1，多柜路线任务时每台一查）
+        List<String> uniqueIds = new ArrayList<>(new LinkedHashSet<>(deviceIds));
+        Map<String, DeviceInfo> deviceById = new HashMap<>();
+        for (DeviceInfo d : deviceInfoRepository.findByDeviceIdIn(uniqueIds)) {
+            if (d != null && d.getDeviceId() != null) {
+                deviceById.putIfAbsent(d.getDeviceId(), d);
+            }
+        }
+        for (String id : uniqueIds) {
+            DeviceInfo device = deviceById.get(id);
+            if (device == null) {
+                throw badRequest(ApiMessages.DEVICE_NOT_FOUND);
+            }
             if (device.getHomeWarehouseId() == null || device.getHomeWarehouseId().isBlank()) {
                 throw badRequest(ApiMessages.REPLENISHMENT_HOME_WAREHOUSE_REQUIRED);
             }

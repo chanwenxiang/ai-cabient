@@ -194,9 +194,15 @@ export function extractSatisfactionRating(source: unknown): SatisfactionRating |
       if (rating) return { rating, comment: pickStr(nest, ['comment', 'content', 'remark']) };
     }
   }
-  const rating = toRatingValue(
-    obj.satisfactionRating ?? obj.ratingScore ?? obj.rating ?? obj.score
-  );
+  // 反馈 DTO 双口径：rating 是提交时评分、satisfactionRating 才是处理满意度。
+  // 字段存在（含 null=未评价）时只认 satisfaction*，否则带提交评分的反馈会被
+  // 误判已评价、评价入口被 existingRating 挡死；无此字段的争议旧响应才回退 rating。
+  if ('satisfactionRating' in obj) {
+    const satisfaction = toRatingValue(obj.satisfactionRating);
+    if (!satisfaction) return null;
+    return { rating: satisfaction, comment: pickStr(obj, ['satisfactionComment']) };
+  }
+  const rating = toRatingValue(obj.ratingScore ?? obj.rating ?? obj.score);
   if (!rating) return null;
   return {
     rating,

@@ -21498,6 +21498,7 @@ export interface components {
             deviceId?: string;
             deviceName?: string;
             merchantId?: string;
+            merchantName?: string;
             routeCode?: string;
             lifecycleStatus?: string;
             skuId?: string;

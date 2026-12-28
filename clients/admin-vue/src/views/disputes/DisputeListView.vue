@@ -258,23 +258,27 @@
               <span v-else class="muted">无</span>
             </template>
           </el-table-column>
+          <!-- billedAmountCents 可空（无订单/未实际扣款时后端下发 null）：
+               禁止空值只剩裸 ¥ 符号，空值显明确文案，真实 0 仍 ¥0.00 -->
           <el-table-column label="已扣金额" width="100" align="center" class-name="col-money">
-            <template #default="{ row }">¥{{ money(row.billedAmountCents) }}</template>
+            <template #default="{ row }">
+              <span :class="{ muted: row.billedAmountCents == null }">{{
+                yuanText(row.billedAmountCents, '未扣款')
+              }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="建议金额" width="100" align="center" class-name="col-money">
             <template #default="{ row }">
-              <span v-if="row.claimedAmountCents != null"
-                >¥{{ money(row.claimedAmountCents) }}</span
-              >
-              <span v-else class="muted">—</span>
+              <span :class="{ muted: row.claimedAmountCents == null }">{{
+                yuanText(row.claimedAmountCents, '暂无')
+              }}</span>
             </template>
           </el-table-column>
           <el-table-column label="已退金额" width="100" align="center" class-name="col-money">
             <template #default="{ row }">
-              <span v-if="row.refundedAmountCents != null"
-                >¥{{ money(row.refundedAmountCents) }}</span
-              >
-              <span v-else class="muted">—</span>
+              <span :class="{ muted: row.refundedAmountCents == null }">{{
+                yuanText(row.refundedAmountCents, '未退款')
+              }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -555,23 +559,23 @@
                   >
                 </div>
               </el-descriptions-item>
-              <el-descriptions-item label="已扣金额"
-                >¥{{ money(selected.billedAmountCents) }}</el-descriptions-item
-              >
+              <el-descriptions-item label="已扣金额">
+                <span :class="{ muted: selected.billedAmountCents == null }">{{
+                  yuanText(selected.billedAmountCents, '未扣款')
+                }}</span>
+              </el-descriptions-item>
               <el-descriptions-item label="建议金额">
-                <span v-if="selected.claimedAmountCents != null"
-                  >¥{{ money(selected.claimedAmountCents) }}</span
-                >
-                <span v-else class="muted">—</span>
+                <span :class="{ muted: selected.claimedAmountCents == null }">{{
+                  yuanText(selected.claimedAmountCents, '暂无')
+                }}</span>
               </el-descriptions-item>
               <el-descriptions-item v-if="selectedAmountDiffNote" label="差额说明" :span="2">
                 <span class="amount-diff">{{ selectedAmountDiffNote }}</span>
               </el-descriptions-item>
               <el-descriptions-item label="已退金额">
-                <span v-if="selected.refundedAmountCents != null"
-                  >¥{{ money(selected.refundedAmountCents) }}</span
-                >
-                <span v-else class="muted">—</span>
+                <span :class="{ muted: selected.refundedAmountCents == null }">{{
+                  yuanText(selected.refundedAmountCents, '未退款')
+                }}</span>
               </el-descriptions-item>
               <el-descriptions-item label="优先级">
                 <el-tag
@@ -892,7 +896,7 @@
               class-name="col-money"
               label-class-name="col-money"
             >
-              <template #default="{ row }">¥{{ money(row.unitPriceCents) }}</template>
+              <template #default="{ row }">{{ yuanText(row.unitPriceCents, '暂无') }}</template>
             </el-table-column>
             <el-table-column
               label="小计"
@@ -901,7 +905,7 @@
               class-name="col-money"
               label-class-name="col-money"
             >
-              <template #default="{ row }">¥{{ money(row.lineAmountCents) }}</template>
+              <template #default="{ row }">{{ yuanText(row.lineAmountCents, '暂无') }}</template>
             </el-table-column>
             <!-- 无「货道」列：开门柜（将邑 BOUND）订单行的 slot 恒空。 -->
           </el-table>

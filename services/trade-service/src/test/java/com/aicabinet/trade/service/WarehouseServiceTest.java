@@ -11,6 +11,7 @@ import com.aicabinet.trade.domain.WarehouseMovement;
 import com.aicabinet.trade.domain.WarehouseOutbound;
 import com.aicabinet.trade.domain.WarehouseOutboundLine;
 import com.aicabinet.trade.domain.DeviceInfo;
+import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.domain.ReplenishmentRoute;
 import com.aicabinet.trade.domain.ReplenishmentTask;
 import com.aicabinet.trade.domain.UserInfo;
@@ -563,7 +564,7 @@ class WarehouseServiceTest {
         DeviceInfo device = new DeviceInfo();
         device.setDeviceId("CAB-1");
         device.setHomeWarehouseId("WH-SAT");
-        when(deviceInfoRepository.findById("CAB-1")).thenReturn(Optional.of(device));
+        when(deviceInfoRepository.findByDeviceIdIn(List.of("CAB-1"))).thenReturn(List.of(device));
         Warehouse sat = new Warehouse();
         sat.setWarehouseId("WH-SAT");
         sat.setManagerUserId(40L);
@@ -597,8 +598,7 @@ class WarehouseServiceTest {
         DeviceInfo b = new DeviceInfo();
         b.setDeviceId("B");
         b.setHomeWarehouseId("WH-2");
-        when(deviceInfoRepository.findById("A")).thenReturn(Optional.of(a));
-        when(deviceInfoRepository.findById("B")).thenReturn(Optional.of(b));
+        when(deviceInfoRepository.findByDeviceIdIn(List.of("A", "B"))).thenReturn(List.of(a, b));
         ReplenishmentTask t1 = new ReplenishmentTask();
         t1.setDeviceId("A");
         ReplenishmentTask t2 = new ReplenishmentTask();
@@ -739,6 +739,49 @@ class WarehouseServiceTest {
 
     private static WarehouseInventory inventoryLot(String skuId, String batchNo, int qty) {
         return inventoryLot(skuId, batchNo, qty, LocalDate.now().plusMonths(6));
+    }
+
+    @Test
+    void resolveBatchCost_partialBatchCoverage_catalogOnlyForRemainder() {
+        // 批次成本只覆盖 4 支（剩余成本 400 分），请求 10 支：已覆盖按批次成本 400，
+        // 余量 6 支回落目录价（每件 2400 分/件装 24 支 = 100 分/支）= 600，合计 1000。
+        // 旧口径整量回落目录价会算成 1000 以外的高估值（或封顶只回 400 低估）。
+        WarehouseInventory inv = inventoryLot("SKU-1", "B1", 4);
+        inv.setCostRemainingCents(400L);
+        when(inventoryRepository.findByWarehouseIdAndSkuIdAndBatchNo(
+                TEST_WAREHOUSE_ID, "SKU-1", "B1")).thenReturn(Optional.of(inv));
+        SkuCatalog sku = new SkuCatalog();
+        sku.setSkuId("SKU-1");
+        sku.setPurchaseCostCents(2400);
+        sku.setPackQty(24);
+        when(skuCatalogRepository.findById("SKU-1")).thenReturn(Optional.of(sku));
+
+        assertEquals(1000L, warehouseService.resolveBatchCostCents(
+                TEST_WAREHOUSE_ID, "SKU-1", "B1", 10));
+    }
+
+    @Test
+    void resolveBatchCost_partialCoverageWithoutCatalogCost_unknown() {
+        // 余量无目录价可估：返回 null=未知走严档，不拿已覆盖部分冒充整量成本。
+        WarehouseInventory inv = inventoryLot("SKU-1", "B1", 4);
+        inv.setCostRemainingCents(400L);
+        when(inventoryRepository.findByWarehouseIdAndSkuIdAndBatchNo(
+                TEST_WAREHOUSE_ID, "SKU-1", "B1")).thenReturn(Optional.of(inv));
+        when(skuCatalogRepository.findById("SKU-1")).thenReturn(Optional.empty());
+
+        assertNull(warehouseService.resolveBatchCostCents(
+                TEST_WAREHOUSE_ID, "SKU-1", "B1", 10));
+    }
+
+    @Test
+    void resolveBatchCost_fullBatchCoverage_unchanged() {
+        WarehouseInventory inv = inventoryLot("SKU-1", "B1", 10);
+        inv.setCostRemainingCents(1000L);
+        when(inventoryRepository.findByWarehouseIdAndSkuIdAndBatchNo(
+                TEST_WAREHOUSE_ID, "SKU-1", "B1")).thenReturn(Optional.of(inv));
+
+        assertEquals(300L, warehouseService.resolveBatchCostCents(
+                TEST_WAREHOUSE_ID, "SKU-1", "B1", 3));
     }
 
     @Test

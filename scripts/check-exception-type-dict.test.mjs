@@ -2,11 +2,14 @@
 /**
  * check-exception-type-dict 的负向夹具（S8③：判据改动必须同批有可执行用例）。
  *
- * 覆盖四条判据：
+ * 覆盖判据：
  *   ① 合规（类型在字典里且 ≤32）⇒ 绿；
  *   ② 类型不在字典里 ⇒ 红；
  *   ③ 类型超长（> ops_exception.exception_type varchar(32)）⇒ 红（2026-12-13 MA-641 新增判据）；
- *   ④ 读不到 SysDictBootstrap ⇒ 红（fail-closed，绝不当成「没问题」）。
+ *   ④ 读不到 SysDictBootstrap ⇒ 红（fail-closed，绝不当成「没问题」）；
+ *   ⑤ 标题词表只改后端一侧（前端漏改）⇒ 红（2026-12-28 同源对账）；
+ *   ⑥ 通用英文词 OPEN 两侧一起加回替换集 ⇒ 红（会改写正常标题）；
+ *   ⑦ 读不到前端 exception-title.ts ⇒ 红（fail-closed）。
  *
  * 用法：node scripts/check-exception-type-dict.test.mjs
  * 沙箱：.tmp/exception-dict-selftest/（跑完即删，不碰真实树）
@@ -33,7 +36,13 @@ function check(name, cond, detail = '') {
   }
 }
 
-function writeTree({ dictEntries, reportTypes, withBootstrap = true }) {
+function writeTree({
+  dictEntries,
+  reportTypes,
+  withBootstrap = true,
+  titleDrift = null,
+  withTitleTs = true
+}) {
   rmSync(SANDBOX, { recursive: true, force: true });
   mkdirSync(SVC, { recursive: true });
   if (withBootstrap) {
@@ -51,6 +60,76 @@ public class SysDictBootstrap {
         map.put("exception_type", m(
 ${pairs}));
     }
+}
+`,
+      'utf8'
+    );
+  }
+
+  // 标题词表同源判据的合规样本：与真实 OpsExceptionService.normalizeTitle /
+  // exception-title.ts 同形（12 条），titleDrift 注入漂移形态。
+  const backendExtra =
+    titleDrift === 'backend-only'
+      ? '        text = text.replaceAll("\\\\bCANCELLED\\\\b", "已取消");\n'
+      : titleDrift === 'generic'
+        ? '        text = text.replaceAll("\\\\bOPEN\\\\b", "待处理");\n'
+        : '';
+  writeFileSync(
+    join(SVC, 'OpsExceptionService.java'),
+    `package com.aicabinet.trade.service;
+
+public class OpsExceptionService {
+    static String normalizeTitle(String title) {
+        String text = title.trim();
+        text = text.replaceAll("\\\\bNOTIFICATION_DEAD\\\\b", "通知重试达上限未送达");
+        text = text.replaceAll("\\\\bDEVICE_EVENT_OUTBOX_DEAD\\\\b", "设备事件投递死信");
+        text = text.replaceAll("\\\\b[A-Z][A-Z0-9]*_DEAD\\\\b", "死信");
+        text = text.replaceAll("\\\\bDEAD_[A-Z][A-Z0-9]*\\\\b", "死信");
+        text = text.replaceAll("\\\\bDEAD\\\\b", "死信（重试超限）");
+        text = text.replaceAll("\\\\bFAILED\\\\b", "失败");
+        text = text.replaceAll("\\\\bPENDING\\\\b", "待处理");
+        text = text.replaceAll("\\\\bSENT\\\\b", "已投递");
+        text = text.replaceAll("\\\\bPROCESSING\\\\b", "处理中");
+        text = text.replaceAll("\\\\bRESOLVED\\\\b", "已解决");
+        text = text.replaceAll("\\\\bARCHIVED\\\\b", "已归档");
+        text = text.replaceAll("\\\\bTIMEOUT\\\\b", "超时");
+${backendExtra}        return text;
+    }
+}
+`,
+    'utf8'
+  );
+  if (withTitleTs) {
+    const tsDir = join(SANDBOX, 'clients/admin-vue/src/utils');
+    mkdirSync(tsDir, { recursive: true });
+    const frontendExtra = titleDrift === 'generic' ? ",\n  OPEN: '待处理'" : '';
+    writeFileSync(
+      join(tsDir, 'exception-title.ts'),
+      `const TITLE_CODE_LABELS: Record<string, string> = {
+  NOTIFICATION_DEAD: '通知重试达上限未送达',
+  DEVICE_EVENT_OUTBOX_DEAD: '设备事件投递死信'
+};
+const TITLE_TOKEN_LABELS: Record<string, string> = {
+  DEAD: '死信（重试超限）',
+  FAILED: '失败',
+  PENDING: '待处理',
+  SENT: '已投递',
+  PROCESSING: '处理中',
+  RESOLVED: '已解决',
+  ARCHIVED: '已归档',
+  TIMEOUT: '超时'${frontendExtra}
+};
+export function normalizeExceptionTitle(title: string): string {
+  let text = title;
+  for (const [code, label] of Object.entries(TITLE_CODE_LABELS)) {
+    text = text.replace(new RegExp('\\\\b' + code + '\\\\b', 'g'), label);
+  }
+  text = text.replace(/\\b[A-Z][A-Z0-9]*_DEAD\\b/g, '死信');
+  text = text.replace(/\\bDEAD_[A-Z][A-Z0-9]*\\b/g, '死信');
+  for (const [token, label] of Object.entries(TITLE_TOKEN_LABELS)) {
+    text = text.replace(new RegExp('\\\\b' + token + '\\\\b', 'g'), label);
+  }
+  return text;
 }
 `,
       'utf8'
@@ -133,6 +212,45 @@ try {
   writeTree({ dictEntries: [], reportTypes: ['TYPE_OK'], withBootstrap: false });
   r = await runGate();
   check('④ 读不到 SysDictBootstrap ⇒ 红（fail-closed）', r.status !== 0, `rc=${r.status} ${r.out}`);
+
+  // ⑤ 标题词表只改后端 ⇒ 红
+  writeTree({
+    dictEntries: [['TYPE_OK', '正常类型']],
+    reportTypes: ['TYPE_OK'],
+    titleDrift: 'backend-only'
+  });
+  r = await runGate();
+  check(
+    '⑤ 标题词表只改后端一侧 ⇒ 红且点名不一致',
+    r.status === 1 && r.out.includes('标题归一化词表前后端不一致'),
+    `rc=${r.status} ${r.out}`
+  );
+
+  // ⑥ 通用词 OPEN 两侧一起加回 ⇒ 红
+  writeTree({
+    dictEntries: [['TYPE_OK', '正常类型']],
+    reportTypes: ['TYPE_OK'],
+    titleDrift: 'generic'
+  });
+  r = await runGate();
+  check(
+    '⑥ 通用英文词 OPEN 入替换集 ⇒ 红',
+    r.status === 1 && r.out.includes('通用英文词 OPEN'),
+    `rc=${r.status} ${r.out}`
+  );
+
+  // ⑦ fail-closed：读不到前端 exception-title.ts ⇒ 红
+  writeTree({
+    dictEntries: [['TYPE_OK', '正常类型']],
+    reportTypes: ['TYPE_OK'],
+    withTitleTs: false
+  });
+  r = await runGate();
+  check(
+    '⑦ 读不到 exception-title.ts ⇒ 红（fail-closed）',
+    r.status === 1 && r.out.includes('exception-title.ts'),
+    `rc=${r.status} ${r.out}`
+  );
 } finally {
   rmSync(SANDBOX, { recursive: true, force: true });
 }

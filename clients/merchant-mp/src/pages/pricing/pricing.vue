@@ -723,9 +723,18 @@ async function flushPendingDrafts(): Promise<boolean> {
     let failed = 0;
     for (const p of [...rows.value]) {
       const key = draftKey(p);
-      const raw = (draft.value[key] || '').trim();
-      if (raw === draftValueFor(p)) continue;
-      if (!(await savePrice(p, true))) failed += 1;
+      // 失焦保存可能已在途：savePrice 返回同一在途结果并等待其落定，不把「正在保存」误报失败。
+      // 等待期间用户又改了草稿时复查并续存新值，直到草稿与服务端一致或保存失败。
+      for (let attempt = 0; ; attempt += 1) {
+        const current = rows.value.find((r) => draftKey(r) === key) || p;
+        const raw = (draft.value[key] || '').trim();
+        if (raw === draftValueFor(current)) break;
+        // 上限防行已被刷新移除/回填口径异常时成功却恒不一致的死循环；超限按未保存明示。
+        if (attempt >= 3 || !(await savePrice(current, true))) {
+          failed += 1;
+          break;
+        }
+      }
     }
     if (failed > 0) {
       showError(`有 ${failed} 条价格草稿未保存（价格无效或保存失败），草稿已保留，请修正后再试`);
@@ -737,7 +746,21 @@ async function flushPendingDrafts(): Promise<boolean> {
   return draftFlushInFlight;
 }
 
-async function savePrice(p: MerchantSkuPricing, silent = false): Promise<boolean> {
+const savingPriceTasks = new Map<string, Promise<boolean>>();
+
+function savePrice(p: MerchantSkuPricing, silent = false): Promise<boolean> {
+  const key = draftKey(p);
+  const inFlight = savingPriceTasks.get(key);
+  // 同行已有保存（多为失焦触发）在途：共享其结果等待落定，而非返回 false 被 flush 误计失败。
+  if (inFlight) return inFlight;
+  const task = savePriceOnce(p, silent).finally(() => {
+    if (savingPriceTasks.get(key) === task) savingPriceTasks.delete(key);
+  });
+  savingPriceTasks.set(key, task);
+  return task;
+}
+
+async function savePriceOnce(p: MerchantSkuPricing, silent = false): Promise<boolean> {
   if (!canEdit.value || !p.deviceId) return false;
   const key = draftKey(p);
   if (savingKeys.value.has(key) || batchSaving.value) return false;
@@ -781,7 +804,10 @@ async function savePrice(p: MerchantSkuPricing, silent = false): Promise<boolean
     const idx = rows.value.findIndex((r) => draftKey(r) === key);
     if (idx >= 0) {
       rows.value[idx] = { ...rows.value[idx], ...updated };
-      draft.value[key] = draftValueFor(rows.value[idx]);
+      // 在途期间用户又改了草稿：保留新草稿待续存，不被本次回填冲掉；基线推进到新版本。
+      if ((draft.value[key] || '').trim() === raw) {
+        draft.value[key] = draftValueFor(rows.value[idx]);
+      }
       draftBaseVersion.value = {
         ...draftBaseVersion.value,
         [key]: rows.value[idx].priceVersion ?? 0

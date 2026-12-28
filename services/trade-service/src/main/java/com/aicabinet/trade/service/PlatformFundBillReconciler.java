@@ -86,6 +86,11 @@ public class PlatformFundBillReconciler {
         long localEndingBalance = account.getBalanceCents() - postDate;
         long diff = billEndingBalanceCents - localEndingBalance;
         if (diff == 0L) {
+            // 对账平也要落核对时间（不改余额）：否则页面更新时间停在建账日，
+            // 「今日对账成功」与「余额一个多月没更新」并存，新鲜度无从判断。
+            if (!accountMapper.touchBalanceVerified(accountId)) {
+                throw new IllegalStateException("平台资金账户核对时间更新失败：" + accountId);
+            }
             return new ReconResult(date, false, 0L, billEndingBalanceCents, localEndingBalance, "对账平");
         }
         if (!accountMapper.adjustBalance(accountId, diff)) {
