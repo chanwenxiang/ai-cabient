@@ -1,5 +1,6 @@
 package com.aicabinet.jiangyi.api;
 
+import com.aicabinet.jiangyi.outbox.DeviceEventOutboxClient;
 import com.aicabinet.jiangyi.auth.DeviceAuthInterceptor;
 import com.aicabinet.jiangyi.client.TradeInternalClient;
 import com.aicabinet.jiangyi.oss.OssStsService;
@@ -16,10 +17,10 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -45,7 +46,8 @@ class AliyunOssAndVideoReportControllerTest {
         Mockito.doReturn(1L).when(redis).execute(Mockito.any(RedisScript.class),
                 Mockito.any(), Mockito.anyString());
         ossController = new AliyunOssController(ossStsService, redis, 60);
-        videoController = new OrderVideoReportController(tradeInternalClient);
+        videoController = new OrderVideoReportController(tradeInternalClient,
+                Mockito.mock(DeviceEventOutboxClient.class));
     }
 
     private MockHttpServletRequest authedRequest() {
@@ -127,14 +129,14 @@ class AliyunOssAndVideoReportControllerTest {
                 new OrderVideoReportController.UploadVideoUrlRequest(null, 1, 1, null));
         assertEquals(400, resp.get("status"));
         verify(tradeInternalClient, never()).orderVideoReport(
-                anyString(), anyString(), anyInt(), anyInt(), anyList());
+                anyString(), anyString(), any(), any(), anyList());
     }
 
     @Test
     void uploadVideoUrlTradeFailureStillReturns200() {
         // 转发失败不让设备侧看到 5xx（防重试风暴），日志暴露补偿——与 downloadModelNotify 同策略
         doThrow(new IllegalStateException("trade down")).when(tradeInternalClient)
-                .orderVideoReport(anyString(), anyString(), anyInt(), anyInt(), anyList());
+                .orderVideoReport(anyString(), anyString(), org.mockito.ArgumentMatchers.nullable(Integer.class), org.mockito.ArgumentMatchers.nullable(Integer.class), anyList());
         Map<String, Object> resp = videoController.uploadVideoUrl(authedRequest(),
                 new OrderVideoReportController.UploadVideoUrlRequest("ORD123", 1, 1, List.of("u")));
         assertEquals(200, resp.get("status"));
@@ -176,12 +178,13 @@ class AliyunOssAndVideoReportControllerTest {
 
     @Test
     void replenishmentHistoryVideoFallsBackToTransactionIdAndDefaults() {
-        // setOrderNoVideo 同款报文习惯：无 orderNo 只有 transactionId；serial/videoQuantity 缺省回 1
+        // setOrderNoVideo 同款报文习惯：无 orderNo 只有 transactionId；
+        // serial/videoQuantity 缺省传 null（由 trade 内容去重分配新片，不默认 1 覆盖旧片）
         Map<String, Object> resp = videoController.replenishmentHistoryVideo(authedRequest(),
                 Map.of("transactionId", " 1792657421176609136722 "));
         assertEquals(200, resp.get("status"));
         verify(tradeInternalClient).orderVideoReport(eq(DEVICE_ID), eq("1792657421176609136722"),
-                eq(1), eq(1), eq(List.of()));
+                isNull(), isNull(), eq(List.of()));
     }
 
     @Test
@@ -189,17 +192,18 @@ class AliyunOssAndVideoReportControllerTest {
         Map<String, Object> resp = videoController.replenishmentHistoryVideo(authedRequest(),
                 Map.of("orderNo", "ORD9", "videoUrls", "http://oss/l.mp4 , http://oss/r.mp4"));
         assertEquals(200, resp.get("status"));
-        verify(tradeInternalClient).orderVideoReport(DEVICE_ID, "ORD9", 1, 1,
-                List.of("http://oss/l.mp4", "http://oss/r.mp4"));
+        verify(tradeInternalClient).orderVideoReport(eq(DEVICE_ID), eq("ORD9"), isNull(), isNull(),
+                eq(List.of("http://oss/l.mp4", "http://oss/r.mp4")));
     }
 
     @Test
     void replenishmentHistoryVideoJunkIntegersFallBackToDefaults() {
-        // 铁律固件不可信：serialNum="x" 不炸 500，回默认 1 照常落库
+        // 铁律固件不可信：serialNum="x" 不炸 500，非正整数/垃圾值归 null 交 trade 去重分配
         Map<String, Object> resp = videoController.replenishmentHistoryVideo(authedRequest(),
                 Map.of("orderNo", "ORD9", "serialNum", "x", "videoQuantity", "0"));
         assertEquals(200, resp.get("status"));
-        verify(tradeInternalClient).orderVideoReport(DEVICE_ID, "ORD9", 1, 1, List.of());
+        verify(tradeInternalClient).orderVideoReport(eq(DEVICE_ID), eq("ORD9"), isNull(), isNull(),
+                eq(List.of()));
     }
 
     @Test
@@ -208,13 +212,13 @@ class AliyunOssAndVideoReportControllerTest {
                 Map.of("serialNum", 1, "videoUrls", List.of("http://oss/a.mp4")));
         assertEquals(400, resp.get("status"));
         verify(tradeInternalClient, never()).orderVideoReport(
-                anyString(), anyString(), anyInt(), anyInt(), anyList());
+                anyString(), anyString(), any(), any(), anyList());
     }
 
     @Test
     void replenishmentHistoryVideoTradeFailureStillReturns200() {
         doThrow(new IllegalStateException("trade down")).when(tradeInternalClient)
-                .orderVideoReport(anyString(), anyString(), anyInt(), anyInt(), anyList());
+                .orderVideoReport(anyString(), anyString(), org.mockito.ArgumentMatchers.nullable(Integer.class), org.mockito.ArgumentMatchers.nullable(Integer.class), anyList());
         Map<String, Object> resp = videoController.replenishmentHistoryVideo(authedRequest(),
                 Map.of("orderNo", "ORD9"));
         assertEquals(200, resp.get("status"));
