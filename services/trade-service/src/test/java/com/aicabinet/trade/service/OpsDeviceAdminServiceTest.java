@@ -348,6 +348,22 @@ class OpsDeviceAdminServiceTest {
     }
 
     @Test
+    void updateDevice_maskedAlertContact_keepsExisting() {
+        // 脱敏车道：列表掩码被编辑表单原样回传时保原值，不把掩码写回库
+        DeviceInfo device = stubUpdateDevice();
+        device.setAlertContactName("李四");
+        device.setAlertContactPhone("13900139000");
+
+        var dto = service.updateDevice(10001L, "CAB-001",
+                alertContactPatch("李*", "139****9000"));
+
+        assertEquals("李四", device.getAlertContactName());
+        assertEquals("13900139000", device.getAlertContactPhone());
+        assertEquals("李四", dto.alertContactName());
+        assertEquals("13900139000", dto.alertContactPhone());
+    }
+
+    @Test
     void updateDevice_nullAlertContact_keepsExisting() {
         DeviceInfo device = stubUpdateDevice();
         device.setAlertContactName("李四");

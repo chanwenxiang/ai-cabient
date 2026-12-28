@@ -10,6 +10,7 @@ import com.aicabinet.trade.support.DisplayIds;
 import com.aicabinet.trade.support.MerchantPortalGuard;
 import com.aicabinet.trade.support.SkuDisplayNames;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -611,6 +612,21 @@ public class MerchantReplenishmentService {
                     // 键被其他设备占用：拒绝而非返回他人任务（既防误出库也防越权读）
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "clientRequestNo 已被其他设备的提交占用");
                 }
+                // 幂等键绑定操作人：同柜不同人复用同键不得回放他人任务（既吞掉本次意图、
+                // 也越权读到他人任务）。创建人以 notes 的 self-initiated 标记为准（改派不改变
+                // 创建人，合法重试不受改派影响）；标记缺失的存量任务退回 assignee 判据，
+                // 两者皆缺失才放行（V401 前存量行无从核对，不阻断其重试）。
+                Long creatorId = selfInitiatedCreatorId(original);
+                if (creatorId != null && !creatorId.equals(userId)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "clientRequestNo 已被其他操作人的提交占用，请重新提交生成新任务");
+                }
+                // 幂等键绑定提交明细：同键同柜但 SKU/数量已变不是重试，是新意图——
+                // 直接回放旧任务会静默吞掉改量（此前仅备货页前端指纹拦截，直连 API /
+                // 自主补货页无保护）。以原任务出库行聚合量为原始载荷真值核对，
+                // 不一致 fail-closed 409，引导换新键真提一次；原任务无出库行
+                // （存量/异常行）无从核对时不阻断回放。
+                assertReplayPayloadMatches(original, deviceId, body);
                 // R2-B1：回放只看 deviceId ⇒ 任务被**取消**后用同一键重提，会被回放成
                 // 「已生成（任务 xxx）」而实际什么都没建（前端整页假成功、商户以为已备货）。
                 // 取消态必须拒，让前端换新键真开一次。
@@ -688,7 +704,19 @@ public class MerchantReplenishmentService {
         task.setNotes("self-initiated by user " + userId);
         // V401：键为空时不写入（NULL 不受唯一索引约束，旧客户端行为不变）
         task.setClientRequestNo(clientRequestNo.isEmpty() ? null : clientRequestNo);
-        task = taskRepository.save(task);
+        try {
+            task = taskRepository.save(task);
+        } catch (DuplicateKeyException e) {
+            // 跨柜/跨人同键并发：设备锁只串行同柜，两柜同键可同时越过上面的按键查询，
+            // 最终由 V401 唯一索引 uk_replenishment_task_client_request_no 拦下。
+            // 转 409 明确拒绝（整单事务回滚、不记错柜），不得以 500 冒充系统错误
+            // 让前端按传输错误同键无限重试。仅带键时才可能是该索引冲突，无键原样抛出。
+            if (clientRequestNo.isEmpty()) {
+                throw e;
+            }
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "clientRequestNo 已被其他提交占用，请重新提交生成新任务");
+        }
 
         // 所有商品补货必须有仓库出库来源（采购/调拨等入库后再出库）；仓库无可用库存时禁止凭空生成补货任务。
         Long outboundId = warehouseService.tryCreateOutboundFromLines(
@@ -707,6 +735,56 @@ public class MerchantReplenishmentService {
                 String.valueOf(task.getTaskId()),
                 "device=" + deviceId + (outboundId != null ? ",outbound=" + outboundId : ",outbound=none"));
         return replenishmentService.getTaskDto(task.getTaskId());
+    }
+
+    /** 自主补货任务的创建人：notes 标记优先（改派不改创建人），缺失时退回 assignee。 */
+    private static Long selfInitiatedCreatorId(ReplenishmentTask task) {
+        String notes = task.getNotes();
+        String prefix = "self-initiated by user ";
+        if (notes != null && notes.startsWith(prefix)) {
+            try {
+                return Long.parseLong(notes.substring(prefix.length()).trim());
+            } catch (NumberFormatException ignored) {
+                // 标记损坏按缺失处理，落到 assignee 判据
+            }
+        }
+        return task.getAssigneeUserId();
+    }
+
+    /**
+     * 回放载荷核对：本次明细按 SKU 聚合后须与原任务出库行聚合量完全一致。
+     * 出库行是建单时 assertOutboundCoversRequest 核对过的原始载荷真值
+     * （分批拆行只影响行数、不影响聚合量）；原任务无出库/无出库行时无从核对，放行回放。
+     */
+    private void assertReplayPayloadMatches(ReplenishmentTask original, String deviceId,
+                                            MerchantSelfReplenishRequest body) {
+        if (original.getOutboundId() == null) {
+            return;
+        }
+        Map<String, Long> allocated = new LinkedHashMap<>();
+        for (WarehouseOutboundLine line : warehouseService
+                .outboundLinesForDevice(original.getOutboundId(), deviceId)) {
+            if (line == null || line.getSkuId() == null || line.getSkuId().isBlank()
+                    || line.getQuantity() <= 0) {
+                continue;
+            }
+            allocated.merge(line.getSkuId().trim(), (long) line.getQuantity(), Long::sum);
+        }
+        if (allocated.isEmpty()) {
+            return;
+        }
+        Map<String, Long> requested = new LinkedHashMap<>();
+        for (MerchantSelfReplenishLine line : body.lines()) {
+            if (line == null || line.skuId() == null || line.skuId().isBlank()) {
+                continue;
+            }
+            requested.merge(line.skuId().trim(),
+                    line.qty() == null ? 0L : line.qty().longValue(), Long::sum);
+        }
+        if (!allocated.equals(requested)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "本次提交明细与该 clientRequestNo 的原任务不一致，请重新提交生成新任务");
+        }
     }
 
     static String replenishmentDeviceLockKey(String deviceId) {

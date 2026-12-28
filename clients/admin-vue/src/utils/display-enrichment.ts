@@ -13,6 +13,7 @@
  * 运营既能认人认柜，也保留可复制核对的 id。
  */
 import { EMPTY_TEXT } from '@/utils/display';
+import { maskPhoneDisplay } from '@/utils/phone-mask';
 
 export interface EnrichedDisplay {
   primary: string;
@@ -60,7 +61,8 @@ export function enrichedUserDisplay(row: {
   userId?: unknown;
 }): EnrichedDisplay {
   const name = clean(row?.userName);
-  const phone = clean(row?.userPhone);
+  // 契约说后端已脱敏，但展示层不押注每个接口：原文也只上屏掩码（已脱敏幂等）。
+  const phone = maskPhoneDisplay(clean(row?.userPhone));
   const idText = clean(row?.userId);
   if (!name && !idText) return { primary: EMPTY_TEXT, secondary: phone };
   const primary = name || `用户${idText}`;

@@ -62,16 +62,27 @@ function ensureRuntimeConfig(): Promise<void> {
   if (runtimePromise) return runtimePromise;
   runtimePromise = (async () => {
     try {
-      const res = await fetch(`${import.meta.env.BASE_URL}runtime-config.json`, {
-        cache: 'no-store'
-      });
+      // 超时兜底：此前 fetch 无超时，网络黑洞时 loadAmap 永不返回，
+      // 大屏 ensureMapEngine 一直 await、Leaflet 降级与轮询定时器都起不来（地图整片空白）。
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 5000);
+      let res: Response;
+      try {
+        res = await fetch(`${import.meta.env.BASE_URL}runtime-config.json`, {
+          cache: 'no-store',
+          signal: ctrl.signal
+        });
+      } finally {
+        clearTimeout(timer);
+      }
       if (!res.ok) return;
       const json = (await res.json()) as RuntimeConfig;
       if (json && typeof json === 'object') {
         window.__APP_RUNTIME__ = { ...(window.__APP_RUNTIME__ ?? {}), ...json };
       }
     } catch {
-      /* 静默降级：无运行时配置时走构建时 env，再退回 Leaflet */
+      /* 静默降级：无运行时配置时走构建时 env，再退回 Leaflet；清缓存允许下次重试 */
+      runtimePromise = null;
     }
   })();
   return runtimePromise;
@@ -122,10 +133,12 @@ export async function loadAmap(): Promise<AmapNS | null> {
       await loadScript('https://webapi.amap.com/loader.js');
       const w = window as unknown as { AMapLoader?: AmapLoaderNS };
       if (!w.AMapLoader) throw new Error('高德 loader.js 加载失败');
-      return (await w.AMapLoader.load({
-        key: jsApiKey,
-        version: '2.0'
-      })) as AmapNS;
+      // AMapLoader.load 在 key 无效/域名未授权时可能永不 settle：超时后抛错走 Leaflet 降级
+      return (await withTimeout(
+        w.AMapLoader.load({ key: jsApiKey, version: '2.0' }),
+        10000,
+        '高德 JS API 加载超时'
+      )) as AmapNS;
     })();
     // 失败后允许重试（网络恢复 / key 修正）
     loaderPromise.catch(() => {
@@ -139,17 +152,60 @@ interface AmapLoaderNS {
   load: (opts: { key: string; version: string; plugins?: string[] }) => Promise<unknown>;
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    );
+  });
+}
+
 function loadScript(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const exist = document.querySelector(`script[src="${src}"]`);
+    const exist = document.querySelector<HTMLScriptElement>(`script[src="${src}"]`);
     if (exist) {
-      resolve();
+      // 此前见到同 src 标签就 resolve：脚本可能还在加载、甚至已失败，
+      // 随后 AMapLoader 不存在被误报/或竞态。已就绪才 resolve，否则挂监听等结果。
+      const w = window as unknown as { AMapLoader?: AmapLoaderNS };
+      if (w.AMapLoader) {
+        resolve();
+        return;
+      }
+      const timer = setTimeout(() => reject(new Error(`脚本加载超时：${src}`)), 10000);
+      exist.addEventListener('load', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      exist.addEventListener('error', () => {
+        clearTimeout(timer);
+        exist.remove();
+        reject(new Error(`脚本加载失败：${src}`));
+      });
       return;
     }
     const el = document.createElement('script');
     el.src = src;
-    el.onload = () => resolve();
-    el.onerror = () => reject(new Error(`脚本加载失败：${src}`));
+    const timer = setTimeout(() => {
+      el.remove();
+      reject(new Error(`脚本加载超时：${src}`));
+    }, 10000);
+    el.onload = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    el.onerror = () => {
+      clearTimeout(timer);
+      el.remove();
+      reject(new Error(`脚本加载失败：${src}`));
+    };
     document.head.appendChild(el);
   });
 }

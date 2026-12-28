@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildSaveTaxProfileBody,
+  canSaveTaxProfile,
   emptyTaxProfileForm,
   mapTaxProfileToForm,
   taxProfileFormError
@@ -82,5 +83,23 @@ describe('business-tax · M6c', () => {
       address: '',
       phone: '138'
     });
+  });
+});
+
+describe('canSaveTaxProfile（加载失败禁保存空表单）', () => {
+  const ok = {
+    merchantId: 'm1',
+    loadedMerchantId: 'm1',
+    loading: false,
+    saving: false,
+    loadFailed: false
+  };
+  it('成功加载当前商户后才可保存', () => {
+    expect(canSaveTaxProfile(ok)).toBe(true);
+    expect(canSaveTaxProfile({ ...ok, loadFailed: true })).toBe(false);
+    expect(canSaveTaxProfile({ ...ok, loadedMerchantId: '' })).toBe(false);
+    expect(canSaveTaxProfile({ ...ok, loadedMerchantId: 'm2' })).toBe(false);
+    expect(canSaveTaxProfile({ ...ok, loading: true })).toBe(false);
+    expect(canSaveTaxProfile({ ...ok, saving: true })).toBe(false);
   });
 });

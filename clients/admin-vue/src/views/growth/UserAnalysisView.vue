@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >用户分析<HelpTip
-                content="活跃 / 新增 / 复购 / 沉睡 / 客单价（基于订单数据，无额外埋点）。"
+                content="基于已支付类订单（PAID/COMPLETED/PARTIAL_REFUNDED/REFUNDED，含全额退款单），无额外埋点。窗口选择只影响「订单/营收/客单价」；活跃/新增/复购为固定近7/30天，沉睡恒为末单30-90天前。营收为订单金额毛额（不减退款），且不含无用户ID订单，与销售报表净营收不可直接对账。新增=窗口内首单用户（非注册），活跃=窗口内有单用户。姓名/手机为脱敏值，名单导出需报表导出权限。"
                 aria-label="用户分析说明"
             /></span>
           </div>
@@ -17,8 +17,19 @@
             <el-radio-button :value="30">近 30 天</el-radio-button>
             <el-radio-button :value="90">近 90 天</el-radio-button>
           </el-radio-group>
-          <el-button @click="onExportDormant">导出沉睡名单</el-button>
-          <el-button @click="onExportRepeat">导出复购榜</el-button>
+          <!-- 纯前端 CSV（后端无导出端点，数据来自已加载的 summary）：双码 AND 门禁对齐
+               安全路2 导出惯例——查看码 ops:user-analysis:view + 报表导出码 ops:report:export，
+               只持查看权不得批量导出沉睡名单（上限 1000 人）；姓名/手机后端已脱敏、前端再兜底。 -->
+          <el-button
+            v-hasPermi.all="['ops:user-analysis:view', 'ops:report:export']"
+            @click="onExportDormant"
+            >导出沉睡名单</el-button
+          >
+          <el-button
+            v-hasPermi.all="['ops:user-analysis:view', 'ops:report:export']"
+            @click="onExportRepeat"
+            >导出复购榜</el-button
+          >
           <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
         </div>
       </div>
@@ -26,45 +37,47 @@
 
     <div v-loading="loading" class="kpi-grid">
       <div class="kpi-card">
-        <text class="kpi-label">活跃用户</text>
+        <text class="kpi-label">活跃用户（近7天有单）</text>
         <text class="kpi-value">{{ s?.activeUsers7d ?? '暂无' }}</text>
-        <text class="kpi-sub">30 天 {{ s?.activeUsers30d ?? '暂无' }}</text>
+        <text class="kpi-sub">近30天 {{ s?.activeUsers30d ?? '暂无' }}（固定窗口）</text>
       </div>
       <div class="kpi-card">
-        <text class="kpi-label">新增用户</text>
+        <text class="kpi-label">首单用户（近7天）</text>
         <text class="kpi-value">{{ s?.newUsers7d ?? '暂无' }}</text>
-        <text class="kpi-sub">30 天 {{ s?.newUsers30d ?? '暂无' }}</text>
+        <text class="kpi-sub">近30天 {{ s?.newUsers30d ?? '暂无' }}（非注册数）</text>
       </div>
       <div class="kpi-card">
-        <text class="kpi-label">复购用户</text>
+        <text class="kpi-label">复购用户（近7天≥2单）</text>
         <text class="kpi-value">{{ s?.repeatBuyer7d ?? '暂无' }}</text>
-        <text class="kpi-sub">复购率 {{ pct(s?.repeatPurchaseRate7d) }}</text>
+        <text class="kpi-sub">复购率 {{ pct(s?.repeatPurchaseRate7d) }}（分母=近7天活跃）</text>
       </div>
       <div class="kpi-card">
-        <text class="kpi-label">沉睡用户(30-90天)</text>
+        <text class="kpi-label">沉睡用户（末单30-90天前）</text>
         <text class="kpi-value warn">{{ s?.dormantUsers30d ?? '暂无' }}</text>
-        <text class="kpi-sub">近 30 天无消费</text>
+        <text class="kpi-sub">不含90天以上未消费</text>
       </div>
       <div class="kpi-card">
-        <text class="kpi-label">累计用户</text>
+        <text class="kpi-label">累计有单用户</text>
         <text class="kpi-value">{{ s?.totalUsers ?? '暂无' }}</text>
-        <text class="kpi-sub">有订单用户</text>
+        <text class="kpi-sub">非注册用户总数</text>
       </div>
       <div class="kpi-card">
-        <text class="kpi-label">订单 / 营收</text>
+        <text class="kpi-label">近{{ days }}天订单 / 毛营收</text>
         <text class="kpi-value">{{ s?.totalOrders ?? '暂无' }}</text>
-        <text class="kpi-sub">{{ yuan(s?.totalRevenueCents) }}</text>
+        <text class="kpi-sub">{{ yuan(s?.totalRevenueCents) }}（不减退款）</text>
       </div>
       <div class="kpi-card">
-        <text class="kpi-label">客单价</text>
+        <text class="kpi-label">客单价（近{{ days }}天）</text>
         <text class="kpi-value">{{ yuan(s?.avgOrderValueCents) }}</text>
-        <text class="kpi-sub">窗口期平均</text>
+        <text class="kpi-sub">毛营收/订单，0单显暂无</text>
       </div>
     </div>
 
     <div class="split-grid">
       <el-card shadow="never" class="inner-card">
-        <template #header><span class="inner-title">复购用户 TOP10（按累计消费）</span></template>
+        <template #header
+          ><span class="inner-title">复购用户 TOP10（累计≥2单，按累计毛消费）</span></template
+        >
         <el-table :data="s?.topRepeatBuyers || []" size="small" empty-text="暂无数据">
           <el-table-column
             prop="userId"
@@ -73,12 +86,12 @@
             class-name="col-text"
             label-class-name="col-text"
           />
-          <el-table-column label="姓名/手机" min-width="120">
-            <template #default="{ row }">{{ row.name || row.phone || '暂无' }}</template>
+          <el-table-column label="姓名/手机（脱敏）" min-width="120">
+            <template #default="{ row }">{{ displayNamePhone(row) }}</template>
           </el-table-column>
           <el-table-column
             prop="orderCount"
-            label="订单数"
+            label="累计订单"
             width="80"
             align="center"
             class-name="col-status"
@@ -91,16 +104,10 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{
-              yuan(
-                row.totalSpentCents != null
-                  ? row.totalSpentCents
-                  : (yuanToCents(row.totalSpent ?? 0) ?? 0)
-              )
-            }}</template>
+            <template #default="{ row }">{{ yuan(spentCents(row)) }}</template>
           </el-table-column>
           <el-table-column
-            label="客单价"
+            label="累计客单（毛）"
             width="100"
             align="center"
             class-name="col-money"
@@ -114,7 +121,9 @@
       <el-card shadow="never" class="inner-card">
         <template #header>
           <div class="inner-head">
-            <span class="inner-title">沉睡用户（30-90 天未消费）</span>
+            <span class="inner-title"
+              >沉睡用户（末单30-90天前，名单最多1000人{{ dormantTruncText }}）</span
+            >
             <el-button
               v-if="canRecall"
               type="primary"
@@ -133,8 +142,8 @@
             class-name="col-text"
             label-class-name="col-text"
           />
-          <el-table-column label="姓名/手机" min-width="120">
-            <template #default="{ row }">{{ row.name || row.phone || '暂无' }}</template>
+          <el-table-column label="姓名/手机（脱敏）" min-width="120">
+            <template #default="{ row }">{{ displayNamePhone(row) }}</template>
           </el-table-column>
           <el-table-column
             prop="orderCount"
@@ -160,19 +169,25 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{
-              yuan(
-                row.totalSpentCents != null
-                  ? row.totalSpentCents
-                  : (yuanToCents(row.totalSpent ?? 0) ?? 0)
-              )
-            }}</template>
+            <template #default="{ row }">{{ yuan(spentCents(row)) }}</template>
           </el-table-column>
         </el-table>
       </el-card>
     </div>
 
     <el-dialog v-model="recallVisible" title="沉睡用户召回" destroy-on-close>
+      <InlineNotice
+        v-if="couponDefsFailed"
+        type="error"
+        :closable="false"
+        show-icon
+        title="优惠券列表加载失败，无法选择召回券（不是没有可用券）"
+        style="margin-bottom: 12px"
+      >
+        <el-button size="small" :loading="couponDefsLoading" @click="loadCouponDefs"
+          >重试加载</el-button
+        >
+      </InlineNotice>
       <el-form label-width="auto">
         <el-form-item label="召回优惠券" required>
           <el-select
@@ -180,6 +195,7 @@
             filterable
             placeholder="选择要发放的优惠券"
             style="width: 100%"
+            @change="newRecallRequestId"
           >
             <el-option
               v-for="c in couponDefs"
@@ -190,7 +206,12 @@
           </el-select>
         </el-form-item>
         <el-form-item label="目标人数">
-          <span>{{ s?.dormantUsers30d ?? 0 }} 人（30-90 天沉睡名单，最多 1000 人）</span>
+          <span
+            >{{
+              s?.dormantUsers30d ?? '未统计'
+            }}
+            人（末单30-90天前，最多发1000人；实际发放可能因对照组/冷却期少于目标人数）</span
+          >
         </el-form-item>
       </el-form>
       <template #footer>
@@ -198,7 +219,7 @@
         <el-button
           type="primary"
           :loading="recalling"
-          :disabled="!recallCouponDefId"
+          :disabled="!recallCouponDefId || couponDefsFailed || recalling"
           @click="doRecall"
           >确认发放并通知</el-button
         >
@@ -208,23 +229,26 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { yuanTextNone as yuan, centsToYuanFixed, yuanToCents } from '@/utils/display';
 import { computed, onMounted, ref } from 'vue';
 import { createLoadSeq } from '@/composables/createLoadSeq';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { Refresh } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import HelpTip from '@/components/HelpTip.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useListCsv } from '@/composables/useListCsv';
+import { maskNameDisplay, maskPhoneDisplay } from '@/utils/phone-mask';
 
 type Row = {
   userId: number;
   phone?: string;
   name?: string;
   orderCount: number;
-  totalSpentCents?: number;
+  totalSpentCents?: number | null;
+  totalSpent?: number | null;
   lastOrderAt?: number | null;
 };
 
@@ -234,12 +258,12 @@ type Summary = {
   newUsers7d: number;
   newUsers30d: number;
   repeatBuyer7d: number;
-  repeatPurchaseRate7d: number;
+  repeatPurchaseRate7d: number | null;
   dormantUsers30d: number;
   totalUsers: number;
   totalOrders: number;
   totalRevenueCents: number;
-  avgOrderValueCents: number;
+  avgOrderValueCents: number | null;
   topRepeatBuyers: Row[];
   dormantUsers: Row[];
 };
@@ -251,37 +275,71 @@ const couponDefs = ref<CouponDef[]>([]);
 const recallVisible = ref(false);
 const recalling = ref(false);
 const recallCouponDefId = ref<number | undefined>(undefined);
+const couponDefsFailed = ref(false);
+const couponDefsLoading = ref(false);
+/** 本次召回幂等键：后端 requestId 10 分钟去重；换券即换键，避免失败后改券被旧键拦截 */
+const recallRequestId = ref('');
+function newRecallRequestId() {
+  recallRequestId.value =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `recall-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
 const auth = useAuthStore();
 const canRecall = computed(
   () => auth.hasPerm('ops:user-analysis:view') && auth.hasPerm('ops:coupon:create')
 );
+/** 导出双码 AND（与按钮 v-hasPermi.all 同口径）：查看权 alone 不得批量导出名单。 */
+const canExport = computed(
+  () => auth.hasPerm('ops:user-analysis:view') && auth.hasPerm('ops:report:export')
+);
+/** 姓名/手机展示：后端已脱敏（幂等），旧后端回明文时前端兜底不原样上屏。 */
+function displayNamePhone(row: Row) {
+  return maskNameDisplay(row.name) || maskPhoneDisplay(row.phone) || '暂无';
+}
 
-const { onExport: onExportDormant } = useListCsv({
+const { onExport: exportDormantCsv } = useListCsv({
   filePrefix: '沉睡用户名单',
-  headers: ['用户ID', '姓名', '手机', '累计订单', '累计消费(元)', '上次消费'],
+  headers: ['用户ID', '姓名(脱敏)', '手机(脱敏)', '累计订单', '累计消费(元)', '上次消费'],
   toRows: () =>
     (s.value?.dormantUsers || []).map((r) => [
       r.userId,
-      r.name || '',
-      r.phone || '',
+      maskNameDisplay(r.name),
+      maskPhoneDisplay(r.phone),
       r.orderCount,
-      centsToYuanFixed(r.totalSpentCents ?? 0),
+      centsToYuanFixed(spentCents(r)),
       lastTime(r.lastOrderAt)
     ])
 });
 
-const { onExport: onExportRepeat } = useListCsv({
+const { onExport: exportRepeatCsv } = useListCsv({
   filePrefix: '复购用户TOP10',
-  headers: ['用户ID', '姓名', '手机', '累计订单', '累计消费(元)'],
+  headers: ['用户ID', '姓名(脱敏)', '手机(脱敏)', '累计订单', '累计消费(元)'],
   toRows: () =>
     (s.value?.topRepeatBuyers || []).map((r) => [
       r.userId,
-      r.name || '',
-      r.phone || '',
+      maskNameDisplay(r.name),
+      maskPhoneDisplay(r.phone),
       r.orderCount,
-      centsToYuanFixed(r.totalSpentCents ?? 0)
+      centsToYuanFixed(spentCents(r))
     ])
 });
+
+function onExportDormant() {
+  if (!canExport.value) {
+    ElMessage.warning('无导出权限（需报表导出权限）');
+    return;
+  }
+  void exportDormantCsv();
+}
+
+function onExportRepeat() {
+  if (!canExport.value) {
+    ElMessage.warning('无导出权限（需报表导出权限）');
+    return;
+  }
+  void exportRepeatCsv();
+}
 
 onMounted(async () => {
   await Promise.all([load(), loadCouponDefs()]);
@@ -307,36 +365,57 @@ async function load() {
     if (!loadSeq.isCurrent(seq)) return;
     ElMessage.error(e instanceof Error ? e.message : '加载失败');
   } finally {
-    loading.value = false;
+    if (loadSeq.isCurrent(seq)) loading.value = false;
   }
 }
 
 async function loadCouponDefs() {
+  if (couponDefsLoading.value) return;
+  couponDefsLoading.value = true;
   try {
     couponDefs.value =
       (await api.request<{ items: CouponDef[] }>(AdminEndpoints.couponDefinitionsCatalog, 'GET'))
         .items || [];
+    couponDefsFailed.value = false;
   } catch {
     couponDefs.value = [];
+    couponDefsFailed.value = true;
+  } finally {
+    couponDefsLoading.value = false;
   }
 }
 
 function openRecall() {
   recallCouponDefId.value = undefined;
+  newRecallRequestId();
+  if (couponDefsFailed.value || !couponDefs.value.length) void loadCouponDefs();
   recallVisible.value = true;
 }
 
 async function doRecall() {
-  if (!recallCouponDefId.value) return;
+  if (!recallCouponDefId.value || recalling.value || couponDefsFailed.value) return;
   recalling.value = true;
   try {
+    const def = couponDefs.value.find((c) => c.couponDefId === recallCouponDefId.value);
+    await ElMessageBox.confirm(
+      `确认向沉睡用户（目标 ${s.value?.dormantUsers30d ?? '未统计'} 人，最多1000人）发放「${def?.couponName || '所选优惠券'}」并通知？实际发放可能因对照组/冷却期少于目标人数，重复提交会被幂等拦截。`,
+      '沉睡召回二次确认',
+      { type: 'warning', confirmButtonText: '确认发放', cancelButtonText: '取消' }
+    );
+  } catch {
+    recalling.value = false;
+    return;
+  }
+  try {
+    if (!recallRequestId.value) newRecallRequestId();
     const result = await api.request<{ issuedCount: number; notifiedCount: number }>(
       AdminEndpoints.growthUserRecall,
       'POST',
-      { couponDefId: recallCouponDefId.value, days: days.value }
+      { couponDefId: recallCouponDefId.value, days: days.value, requestId: recallRequestId.value }
     );
     ElMessage.success(`已向 ${result.issuedCount} 位用户发券并通知 ${result.notifiedCount} 人`);
     recallVisible.value = false;
+    void load();
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '召回失败');
   } finally {
@@ -344,17 +423,29 @@ async function doRecall() {
   }
 }
 
-function pct(v?: number) {
-  if (v == null || !Number.isFinite(v)) return '暂无';
+function pct(v?: number | null) {
+  // 分母（近7天活跃）为 0 时复购率不存在：拦截旧后端假 0.0%
+  if (v == null || !Number.isFinite(v) || !((s.value?.activeUsers7d ?? 0) > 0)) return '暂无';
   return `${(v * 100).toFixed(1)}%`;
 }
-function avgTicket(row: { orderCount?: number; totalSpentCents?: number; totalSpent?: number }) {
+/** 累计消费（分）：两字段皆缺 ⇒ null 未统计，禁止假 ¥0。 */
+function spentCents(row: Row): number | null {
+  if (row.totalSpentCents != null && Number.isFinite(row.totalSpentCents)) {
+    return row.totalSpentCents;
+  }
+  if (row.totalSpent == null) return null;
+  return yuanToCents(row.totalSpent);
+}
+/** 沉睡名单截断明示：KPI 为全量，名单/导出最多 1000。 */
+const dormantTruncText = computed(() => {
+  const total = s.value?.dormantUsers30d;
+  const shown = s.value?.dormantUsers?.length ?? 0;
+  return total != null && total > shown ? `，当前仅列 ${shown}/${total}` : '';
+});
+function avgTicket(row: Row) {
   const n = Number(row.orderCount || 0);
-  if (n <= 0) return '暂无';
-  const cents =
-    row.totalSpentCents == null
-      ? (yuanToCents(row.totalSpent ?? 0) ?? 0)
-      : Number(row.totalSpentCents);
+  const cents = spentCents(row);
+  if (n <= 0 || cents == null) return '暂无';
   return yuan(Math.round(cents / n));
 }
 function lastTime(value?: string | number | null) {

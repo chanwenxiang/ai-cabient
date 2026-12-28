@@ -960,6 +960,95 @@ class PaymentServiceTest {
         verify(rechargeOrderRepository, never()).save(any());
     }
 
+    // ---- 充值幂等终态重放：同 key 命中终态单不得回 mock/收银台参数 ----
+
+    @Test
+    void createRechargePrepay_replayPaidAlipay_returnsPaidStatusWithoutMock() {
+        when(systemConfigService.getPositiveLimit(SystemConfigService.RECHARGE_MAX_CENTS, 500_000))
+                .thenReturn(500_000);
+        RechargeOrder order = paidOrder("R-PAID-ALI", 10001L, 500);
+        order.setChannel("ALIPAY");
+        when(rechargeOrderRepository.findByIdempotencyKey("idem-paid-ali"))
+                .thenReturn(Optional.of(order));
+
+        var resp = paymentService.createRechargePrepay(10001L, "ALIPAY", 500, "idem-paid-ali", "MINI_APP");
+
+        assertEquals("PAID", resp.debugInfo().get("status"));
+        assertNull(resp.alipayPay());
+        assertNull(resp.wxPay());
+        verify(rechargeOrderRepository, never()).save(any());
+        verifyNoInteractions(alipayPayClient);
+    }
+
+    @Test
+    void createRechargePrepay_replayPaidWechat_returnsPaidStatus() {
+        when(systemConfigService.getPositiveLimit(SystemConfigService.RECHARGE_MAX_CENTS, 500_000))
+                .thenReturn(500_000);
+        RechargeOrder order = paidOrder("R-PAID-WX", 10001L, 500);
+        when(rechargeOrderRepository.findByIdempotencyKey("idem-paid-wx"))
+                .thenReturn(Optional.of(order));
+
+        var resp = paymentService.createRechargePrepay(10001L, "WECHAT", 500, "idem-paid-wx");
+
+        assertEquals("PAID", resp.debugInfo().get("status"));
+        assertNull(resp.wxPay());
+        verify(rechargeOrderRepository, never()).save(any());
+    }
+
+    @Test
+    void createRechargePrepay_replayCancelled_rejectsWithTerminalConflict() {
+        when(systemConfigService.getPositiveLimit(SystemConfigService.RECHARGE_MAX_CENTS, 500_000))
+                .thenReturn(500_000);
+        RechargeOrder order = pendingOrder("R-CANCELLED", 10001L);
+        order.setChannel("ALIPAY");
+        order.setStatus("CANCELLED");
+        when(rechargeOrderRepository.findByIdempotencyKey("idem-cancelled"))
+                .thenReturn(Optional.of(order));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> paymentService.createRechargePrepay(10001L, "ALIPAY", 500, "idem-cancelled", "MINI_APP"));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(String.valueOf(ex.getReason()).contains("已取消或关闭"));
+    }
+
+    @Test
+    void createRechargePrepay_replayPendingAlipayNotConfiguredMockDisabled_failsClosed() {
+        securityProperties = new SecurityProperties(false);
+        paymentService = new PaymentService(
+                rechargeOrderRepository, userInfoRepository, userAccountRepository,
+                weChatPayProperties, securityProperties,
+                weChatPayClient, v3Signer, notifyService, alipayPayClient, alipayNotifyService,
+                balanceLedgerService, systemConfigService, notificationService, payScoreService,
+                distributedLockService, paymentOperationRepository, opsAlertDispatcher, memberService, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(paymentService, "self", paymentService);
+        when(systemConfigService.getPositiveLimit(SystemConfigService.RECHARGE_MAX_CENTS, 500_000))
+                .thenReturn(500_000);
+        RechargeOrder order = pendingOrder("R-ALI-NOCFG", 10001L);
+        order.setChannel("ALIPAY");
+        when(rechargeOrderRepository.findByIdempotencyKey("idem-ali-nocfg"))
+                .thenReturn(Optional.of(order));
+        when(alipayPayClient.isMiniConfigured()).thenReturn(false);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> paymentService.createRechargePrepay(10001L, "ALIPAY", 500, "idem-ali-nocfg", "MINI_APP"));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, ex.getStatusCode());
+    }
+
+    @Test
+    void insertPendingRechargeOrder_existingKeyOfOtherUser_rejects() {
+        RechargeOrder order = pendingOrder("R-OTHER", 99999L);
+        when(rechargeOrderRepository.findByIdempotencyKey("idem-other"))
+                .thenReturn(Optional.of(order));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> paymentService.insertPendingRechargeOrder(10001L, "WECHAT", 500, "idem-other"));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(rechargeOrderRepository, never()).save(any());
+    }
+
     // ---- F5 储值营销：充值赠送（recharge.bonus.percent，0=关闭） ----
 
     @Test

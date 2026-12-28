@@ -120,7 +120,13 @@
               >
                 <template #default="{ row }">
                   {{ yuan(row.channelFeeCents)
-                  }}{{ row.channelFeeSource === 'ACTUAL' ? '（实结）' : '（估）' }}
+                  }}{{
+                    row.channelFeeCents == null
+                      ? ''
+                      : row.channelFeeSource === 'ACTUAL'
+                        ? '（实结）'
+                        : '（估）'
+                  }}
                 </template>
               </el-table-column>
               <el-table-column
@@ -142,13 +148,14 @@
                 <template #default="{ row }">{{ yuan(row.pendingCents) }}</template>
               </el-table-column>
               <el-table-column
-                prop="orderCount"
                 label="笔数"
                 width="80"
                 align="center"
                 class-name="col-status"
                 label-class-name="col-status"
-              />
+              >
+                <template #default="{ row }">{{ reportCountText(row.orderCount) }}</template>
+              </el-table-column>
               <el-table-column
                 label="固化"
                 width="80"
@@ -321,7 +328,8 @@
 </template>
 
 <script setup lang="ts">
-import { centsToYuanDigits, yuanTextZero as yuan } from '@/utils/display';
+import { centsToYuanCsv, yuanText as yuan } from '@/utils/display';
+import { reportCountText } from '@/utils/report-metrics';
 import { computed, ref, watch } from 'vue';
 import PagePager from '@/components/PagePager.vue';
 import CrudTable from '@/components/CrudTable.vue';
@@ -480,15 +488,15 @@ const { onExport: exportBillsCsv } = useListCsv({
       row.bizDate,
       row.merchantId,
       row.merchantName,
-      centsToYuanDigits(row.orderPaidCents),
-      centsToYuanDigits(row.platformFeeCents),
+      centsToYuanCsv(row.orderPaidCents),
+      centsToYuanCsv(row.platformFeeCents),
       // R11-A-N9（拍板）：口径区分是有意的（channelFeeSource），但塞进金额列破坏
       // Excel 求和——拆两列：金额纯数字、口径文字（与其它 CSV 页同形）。
-      centsToYuanDigits(row.channelFeeCents),
-      row.channelFeeSource === 'ACTUAL' ? '实结' : '估算',
-      centsToYuanDigits(row.creditedCents),
-      centsToYuanDigits(row.pendingCents),
-      row.orderCount,
+      centsToYuanCsv(row.channelFeeCents),
+      row.channelFeeCents == null ? '' : row.channelFeeSource === 'ACTUAL' ? '实结' : '估算',
+      centsToYuanCsv(row.creditedCents),
+      centsToYuanCsv(row.pendingCents),
+      row.orderCount ?? '',
       row.solidified ? '已固化' : '实时'
     ])
 });
@@ -502,7 +510,7 @@ const { onExport: exportLedgerCsv } = useListCsv({
     pickLedger(displayLedger.value).map((row) => [
       dictLabel('fund_ledger_type', row.financialType),
       dictLabel('fund_direction', row.direction),
-      centsToYuanDigits(row.amountCents),
+      centsToYuanCsv(row.amountCents),
       row.orderId,
       row.deviceId,
       row.merchantName,

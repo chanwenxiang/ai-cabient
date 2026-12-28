@@ -133,8 +133,11 @@ public class OpsWorkbenchQueryService {
         OpsWorkbenchDto wb = workbench(operatorId);
         // 第15轮：异常计数带设备范围——此前域受限账号看到全平台 OPEN 数，
         // 与同屏已下推的 stats/workbench 口径混排。
-        long open = exceptionRepository.countByStatusAndDeviceIds(
-                "OPEN", merchantScopeService.allowedDeviceIds(operatorId));
+        // 口径=未关闭（OPEN+PROCESSING）：只算 OPEN 时全被领取后工作台报 0/运行正常，
+        // 已领取未解决（含已超时）从待办总数里消失。
+        long open = exceptionRepository.countByStatusesAndDeviceIds(
+                List.of("OPEN", "PROCESSING"),
+                merchantScopeService.allowedDeviceIds(operatorId));
         return new OpsDashboardBundleDto(stats, wb, open);
     }
 
@@ -270,9 +273,12 @@ public class OpsWorkbenchQueryService {
     }
 
     private void collectLedgerLowStockItems(List<String> deviceIds, List<OpsActionItemDto> items) {
-        if (deviceIds.isEmpty() || items.size() >= WORKBENCH_ITEM_CAP) {
+        // 上限按本类计数：此前用 items 总数判，争议/离线先填满 20 条时低库存明细整类消失，
+        // 与上方「缺货柜/SKU」计数对不上（有数无明细）。
+        if (deviceIds.isEmpty()) {
             return;
         }
+        int added = 0;
         List<DeviceSkuInventory> rows = inventoryRepository.findLowStockByDeviceIds(deviceIds);
         if (rows.isEmpty()) {
             return;
@@ -283,9 +289,10 @@ public class OpsWorkbenchQueryService {
             nameBySku.put(sku.getSkuId(), SkuDisplayNames.of(sku));
         }
         for (DeviceSkuInventory row : rows) {
-            if (items.size() >= WORKBENCH_ITEM_CAP) {
+            if (added >= WORKBENCH_ITEM_CAP) {
                 return;
             }
+            added++;
             String name = nameBySku.getOrDefault(row.getSkuId(), row.getSkuId());
             items.add(new OpsActionItemDto(
                     "LOW_STOCK",

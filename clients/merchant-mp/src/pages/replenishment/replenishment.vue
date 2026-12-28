@@ -408,6 +408,14 @@
 
           <ReplenishVideoSection v-if="showCheckSections" @open="openTaskVideos" />
 
+          <text
+            v-if="showCheckSections && selected?.status !== 'COMPLETED'"
+            class="door-tip door-tip--action"
+            role="button"
+            @click="retryReplenishInputType"
+            >{{ replenishModeHintText
+            }}{{ replenishInputType === 'UNKNOWN' && !detailIsPullOff ? '（点此重试）' : '' }}</text
+          >
           <ReplenishLinesSection
             v-if="showCheckSections"
             :lines="lines"
@@ -425,6 +433,8 @@
             :is-pull-off-type="isPullOffType"
             :input-mode="replenishInputType"
             :inventory-caps="inventoryCaps"
+            :inventory-caps-loaded="inventoryCapsLoaded"
+            :headroom-by-sku="headroomBySku"
             @set-qty="setLineQty"
             @scan-product="scanProduct"
           />
@@ -443,7 +453,7 @@
           :has-lines="!!lines.length"
           :submitting="submitting"
           :pull-off="detailIsPullOff"
-          @confirm-lines="confirmLinesAndComplete"
+          @confirm-lines="confirmLinesGuarded"
           @complete="completeTask"
         />
       </ReplenishDetailSheet>
@@ -500,7 +510,12 @@ import { useReplenishmentShell } from '@/composables/useReplenishmentShell';
 import { getPreferredDeviceId } from '@/utils/preferred-device';
 import { getSkipCheckInLocation, setSkipCheckInLocation } from '@/utils/checkin-location-pref';
 import { showDevTools } from '@/utils/runtime-flags';
-import { showSuccess } from '@/utils/notify';
+import { showError, showSuccess } from '@/utils/notify';
+import {
+  parseReplenishInputMode,
+  replenishModeHint,
+  type ReplenishInputMode
+} from '@/utils/replenish-input-mode';
 import { doorHeadroomForSku } from '@/utils/replenishment-headroom';
 import {
   groupTasksByRoute,
@@ -633,14 +648,20 @@ const {
 } = useReplenishmentDoorState();
 /** skuId -> { quantity, capacity }：开门柜补货上限数据源（台账），详情打开时加载 */
 const inventoryCaps = ref<Record<string, { quantity: number; capacity: number }>>({});
-const replenishInputType = ref<'ADD_QTY' | 'AFTER_QTY'>('ADD_QTY');
+const inventoryCapsLoaded = ref(false);
+/**
+ * 补货录入口径（P1）：初始 UNKNOWN，配置成功拉到合法枚举前暂停改量/确认；
+ * 拉取失败/非法值保持 UNKNOWN，绝不静默回落 ADD_QTY（商户配 AFTER_QTY 时
+ * 回落会把补后总量当补充量入账）。下架任务不受影响。
+ */
+const replenishInputType = ref<ReplenishInputMode>('UNKNOWN');
 
 async function syncReplenishInputType() {
   try {
     const cfg = await merchantApi.opsConfig();
-    replenishInputType.value = cfg?.replenishInputType === 'AFTER_QTY' ? 'AFTER_QTY' : 'ADD_QTY';
+    replenishInputType.value = parseReplenishInputMode(cfg?.replenishInputType);
   } catch {
-    replenishInputType.value = 'ADD_QTY';
+    replenishInputType.value = 'UNKNOWN';
   }
 }
 /**
@@ -680,6 +701,7 @@ const {
   detailLoading,
   submitting,
   inventoryCaps,
+  inventoryCapsLoaded,
   headroomBySku,
   focusTaskId,
   filterDeviceId,
@@ -818,6 +840,36 @@ const {
   headroomBySku,
   formatLineSummary
 });
+
+/** 数量口径提示（与行内换算同源）；UNKNOWN 时点横幅重试拉配置。 */
+const replenishModeHintText = computed(() =>
+  replenishModeHint(replenishInputType.value, detailIsPullOff.value)
+);
+function retryReplenishInputType() {
+  if (replenishInputType.value === 'UNKNOWN' && !detailIsPullOff.value) {
+    void syncReplenishInputType();
+  }
+}
+/**
+ * 确认清单前口径守卫（P1 fail-closed）：补货任务口径未确认时不提交，
+ * 避免按错误语义录入的数量落账；下架任务恒本次下架量，不受影响。
+ * 提交前再拉一次配置，若口径刚被改动，行内展示会随之切换供复核。
+ */
+async function confirmLinesGuarded() {
+  if (!detailIsPullOff.value) {
+    const before = replenishInputType.value;
+    await syncReplenishInputType();
+    if (replenishInputType.value === 'UNKNOWN') {
+      showError('补货输入口径未确认，已暂停确认清单，请检查网络后重试');
+      return;
+    }
+    if (before !== 'UNKNOWN' && before !== replenishInputType.value) {
+      showError('补货输入口径刚变更，请按新口径复核数量后再确认');
+      return;
+    }
+  }
+  await confirmLinesAndComplete();
+}
 
 /** R-08：门已开时按钮降级为「同步门状态」，不再重复下发开门指令导致必然 409。 */
 async function onDoorButtonClick() {

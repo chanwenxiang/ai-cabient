@@ -397,8 +397,32 @@ export function merchantLogin(
     { phoneNumber: phone, password, ...(captcha ?? {}) },
     false
   ).then(async (data) => {
+    // 已启用双因子：data.token 只是短时 challenge，不是会话，不得落库/拉字典，
+    // 交登录页输动态码后走 completeMerchantTwoFactor
+    if (data.twoFactorRequired) {
+      return data;
+    }
     applyLoginSession(data);
     // 首登强制改密：业务接口此时被服务端 403 拦，跳过字典预拉（改密重登后再加载），避免无谓失败请求
+    if (!data.mustChangePassword) {
+      await sharedLoadRuntimeDict({
+        getToken: getToken,
+        fetchRuntime: () => request(MerchantEndpoints.dictsRuntime, 'GET')
+      });
+    }
+    return data;
+  });
+}
+
+/** 双因子完成登录：动态码或后备码换正式会话（challenge 一次性，成功后服务端吊销）。 */
+export function completeMerchantTwoFactor(challengeToken: string, code: string, recovery: boolean) {
+  return request<LoginResponse>(
+    recovery ? AuthEndpoints.adminTwoFactorRecovery : AuthEndpoints.adminTwoFactorVerify,
+    'POST',
+    recovery ? { challengeToken, recoveryCode: code } : { challengeToken, code },
+    false
+  ).then(async (data) => {
+    applyLoginSession(data);
     if (!data.mustChangePassword) {
       await sharedLoadRuntimeDict({
         getToken: getToken,
@@ -686,6 +710,20 @@ export interface MerchantIncidentAlert {
   smsCount?: number;
 }
 
+/**
+ * 开门柜盘点提交请求：shared-types 的 MerchantDoorStocktakeRequest（OpenAPI 生成物）
+ * 尚未包含后端 DTO 已收的 deviceId/clientRequestNo/responsibleParty 三字段，
+ * 在此交叉声明补齐（与 MerchantDoorStocktakeRequest.java 同口径，均为可选：
+ * deviceId 防串柜绑定、clientRequestNo 提交意图幂等键、responsibleParty 盘亏责任方）。
+ * OpenAPI regen 后生成物带上三字段时删本交叉声明、直接用生成类型。
+ */
+export type MerchantDoorStocktakeSubmitRequest =
+  import('@aicabinet/shared-types').MerchantDoorStocktakeRequest & {
+    deviceId?: string;
+    clientRequestNo?: string;
+    responsibleParty?: 'MERCHANT' | 'SUPPLIER' | 'LOGISTICS' | 'NONE' | 'UNDETERMINED';
+  };
+
 export const merchantApi = {
   me: () => request<import('@aicabinet/shared-types').MerchantMe>(MerchantEndpoints.me),
   /** 提现实名状态（同一 user 账号；运营号段会返回业务错误，调用方需软失败） */
@@ -737,10 +775,7 @@ export const merchantApi = {
       'POST'
     ),
   /** 开门柜盘点提交：逐商品实盘覆盖式调账，返回逐行差值 */
-  submitDoorStocktake: (
-    id: string,
-    body: import('@aicabinet/shared-types').MerchantDoorStocktakeRequest
-  ) =>
+  submitDoorStocktake: (id: string, body: MerchantDoorStocktakeSubmitRequest) =>
     request<import('@aicabinet/shared-types').MerchantDoorStocktakeResult>(
       MerchantEndpoints.deviceDoorStocktake(id),
       'POST',
@@ -942,7 +977,9 @@ export const merchantApi = {
     }
     return {
       items: mergeExceptionRowsById(open.items, processing.items),
-      total: (open.total || 0) + (processing.total || 0)
+      total: (open.total || 0) + (processing.total || 0),
+      // 单侧失败保留另一侧时必须明示部分失败，页面据此提示+角标不下降
+      partialFailure: settled.some((r) => r.status === 'rejected')
     };
   },
   resolveInventoryException: (id: string, resolution: string) =>
@@ -1042,7 +1079,8 @@ export const merchantApi = {
     >(withQuery(MerchantEndpoints.revenueSplits, { page, size, status, from, to })),
   exportSettlementsUrl: (from: string, to: string) =>
     merchantAbsUrl(MerchantEndpoints.settlementsExport(from, to)),
-  exportOrdersUrl: (deviceId?: string) => merchantAbsUrl(MerchantEndpoints.ordersExport(deviceId)),
+  exportOrdersUrl: (deviceId?: string, merchantId?: string) =>
+    merchantAbsUrl(MerchantEndpoints.ordersExport(deviceId, merchantId)),
   exportDeviceReportsUrl: () => merchantAbsUrl(MerchantEndpoints.deviceReportsExport),
   // 2026-12-09：带 deviceId——导出与页面当前货柜保持一致（此前恒为全部柜）
   exportSalesReportsUrl: (dim = 'PRODUCT', fromDate?: string, toDate?: string, deviceId?: string) =>
@@ -1238,7 +1276,7 @@ export const merchantApi = {
   warehouseStocktakeUpdateLine: (
     stocktakeId: number,
     lineId: number,
-    body: { countedQty: number; notes?: string; diffReason?: string }
+    body: { countedQty: number | null; notes: string; diffReason: string | null }
   ) =>
     request<import('@aicabinet/shared-types').OpenApiStocktakeLineDto>(
       MerchantEndpoints.warehouseStocktakeLine(stocktakeId, lineId),
@@ -1448,6 +1486,13 @@ export const merchantApi = {
         /** 单据日期（创建时间，ISO 字符串） */
         createdAt?: string;
         receivedAt?: string;
+        /** 审批进度（后端 PurchaseOrderDto 同名字段；此前类型漏声明，页面无从展示） */
+        approvalCurrentNodeName?: string | null;
+        approvalPendingForMe?: boolean | null;
+        approvalPendingAssigneeNames?: string[] | null;
+        approvalSelfSubmitted?: boolean | null;
+        /** 审批驳回原因（REJECTED 时回填） */
+        approvalRejectReason?: string | null;
         lines?: {
           lineId?: number;
           skuId: string;
@@ -1462,6 +1507,7 @@ export const merchantApi = {
           returnedQty?: number;
           packQty?: number;
           batchNo?: string;
+          productionDate?: string;
           expiryDate?: string;
         }[];
       }[]

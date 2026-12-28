@@ -233,19 +233,21 @@ public class WarehouseStocktakeService {
         if (!line.getStocktakeId().equals(stocktakeId)) {
             throw badRequest("line does not belong to stocktake");
         }
-        int counted = request.countedQty();
-        if (counted < 0) {
+        // countedQty=null = 显式清空已保存实盘（回到未录入）：diff 归 0、状态回 PENDING、
+        // 原因清空；备注仍按本次传入保存（只改备注也要落库）。未录完 complete 拒绝。
+        Integer counted = request.countedQty();
+        if (counted != null && counted < 0) {
             throw badRequest("countedQty must be >= 0");
         }
         line.setCountedQty(counted);
-        line.setDiffQty(counted - line.getBookQty());
-        line.setStatus(line.getDiffQty() == 0 ? MATCHED : "DIFF");
+        line.setDiffQty(counted == null ? 0 : counted - line.getBookQty());
+        line.setStatus(counted == null ? "PENDING" : line.getDiffQty() == 0 ? MATCHED : "DIFF");
         line.setNotes(trimToNull(request.notes()));
         // 🔴 V312：录入时即落分类，并**在此处**校验方向一致性 ——
         //   这是最早的拦截点（录入时就能发现填反），比等到过账时再拦友好得多。
         //   方向填反时统计会把「货多了」算成「货少了」，报表上很难发现。
-        String diffReason = trimToNull(request.diffReason());
-        if (!StocktakeDiffReason.matchesDirection(line.getDiffQty(), diffReason)) {
+        String diffReason = counted == null ? null : trimToNull(request.diffReason());
+        if (counted != null && !StocktakeDiffReason.matchesDirection(line.getDiffQty(), diffReason)) {
             // MA-517：diff=0 时不得在文案里回显「盘盈/盘亏」与具体差值——盲盘下会泄露账面=实盘，
             // 且 0 被说成「盘盈」本身就是错的。
             String hint = line.getDiffQty() == 0
@@ -256,10 +258,9 @@ public class WarehouseStocktakeService {
                     "盘点差异原因与差异方向不匹配（" + hint + "）");
         }
         line.setDiffReason(diffReason);
-        lineRepository.save(line);
-        if (diffReason == null) {
-            lineRepository.clearDiffReason(line.getLineId());
-        }
+        // 显式全字段落库（含 null）：updateById 忽略 null，清空实盘/备注/原因会残留旧值。
+        lineRepository.updateLineFields(line.getLineId(), line.getCountedQty(), line.getDiffQty(),
+                line.getStatus(), line.getNotes(), line.getDiffReason());
 
         if (CabinetConstants.PROMOTION_STATUS_DRAFT.equals(st.getStatus())) {
             st.setStatus(STATUS_IN_PROGRESS);

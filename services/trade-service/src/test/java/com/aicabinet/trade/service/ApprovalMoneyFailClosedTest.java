@@ -81,7 +81,8 @@ class ApprovalMoneyFailClosedTest {
         when(instanceRepository.save(any(ApprovalInstance.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         // 审批人解析为空（该 PERM 没有成员）
-        when(permissionRepository.findUserIdsByPermCode(eq(permCode))).thenReturn(List.of());
+        when(permissionRepository.findUserIdsByPermCode(eq(permCode.toLowerCase(java.util.Locale.ROOT))))
+                .thenReturn(List.of());
     }
 
     @Test
@@ -176,7 +177,7 @@ class ApprovalMoneyFailClosedTest {
                 .thenAnswer(inv -> inv.getArgument(0));
         // start() 会用 instance.defId 回查定义读 no_self_approval 列
         when(definitionRepository.selectById(9L)).thenReturn(def);
-        when(permissionRepository.findUserIdsByPermCode(eq("OPS_CUSTOM"))).thenReturn(List.of());
+        when(permissionRepository.findUserIdsByPermCode(eq("ops_custom"))).thenReturn(List.of());
 
         assertThrows(ResponseStatusException.class,
                 () -> service.start("CUSTOM_FLOW", "77", 31L, "自定义资金流"));

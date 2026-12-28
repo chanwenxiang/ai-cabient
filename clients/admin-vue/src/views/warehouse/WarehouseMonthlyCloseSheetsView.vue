@@ -117,7 +117,7 @@
         width="150"
       >
         <template #default="{ row }">
-          {{ row.lossQty }} / {{ yuanTextZero(row.lossAmountCents) }}
+          {{ row.lossQty ?? '未统计' }} / {{ yuanText(row.lossAmountCents) }}
         </template>
       </el-table-column>
       <el-table-column
@@ -127,7 +127,7 @@
         width="150"
       >
         <template #default="{ row }">
-          {{ row.surplusQty }} / {{ yuanTextZero(row.surplusAmountCents) }}
+          {{ row.surplusQty ?? '未统计' }} / {{ yuanText(row.surplusAmountCents) }}
         </template>
       </el-table-column>
       <el-table-column
@@ -358,7 +358,7 @@
           >
             <template #default="{ row }">
               <span v-if="row.gapAmountCents == null" class="muted">未配成本</span>
-              <span v-else>{{ yuanTextZero(row.gapAmountCents) }}</span>
+              <span v-else>{{ yuanText(row.gapAmountCents) }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -502,7 +502,7 @@
             {{ disposeLine.skuId }}：{{ disposeLine.gapQty }} 件，
             {{
               disposeLine.gapAmountCents != null
-                ? yuanTextZero(disposeLine.gapAmountCents)
+                ? yuanText(disposeLine.gapAmountCents)
                 : '金额未配（成本未配置）'
             }}
           </span>
@@ -533,7 +533,7 @@ import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
-import { textOrNone, yuanTextZero } from '@/utils/display';
+import { textOrNone, yuanText } from '@/utils/display'; // 损益/差异金额缺失（成本未配）显未统计，不假 ¥0.00
 import { canVoidWarehouseCloseSheet } from '@/utils/void-entries';
 
 interface CloseSheetLine {
@@ -872,7 +872,7 @@ async function confirmDispose() {
   // 对照 ScheduledTaskView 的四处 confirm 都复述了任务名，这里补齐。
   const line = disposeLine.value;
   const amount =
-    line.gapAmountCents != null ? yuanTextZero(line.gapAmountCents) : '金额未配（成本未配置）';
+    line.gapAmountCents != null ? yuanText(line.gapAmountCents) : '金额未配（成本未配置）';
   const effect =
     disposeMode.value === 'CLAIM'
       ? `写入索赔台账（责任方：${disposeParty.value.trim()}）`

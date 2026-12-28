@@ -37,6 +37,13 @@ public class RepairTicketService {
     private static final String STATUS_CANCELLED = "CANCELLED";
     private static final String STATUS_NORMAL = "NORMAL";
 
+    /** 完成并解锁的结果词表（进 RepairTicketDto.unlockResult，前端按此提示）。 */
+    public static final String UNLOCK_UNLOCKED = "UNLOCKED";
+    public static final String UNLOCK_ALREADY_UNLOCKED = "ALREADY_UNLOCKED";
+    public static final String UNLOCK_SKIPPED_OTHER_OPEN = "SKIPPED_OTHER_OPEN_TICKETS";
+    public static final String UNLOCK_SKIPPED_DEVICE_NOT_FOUND = "SKIPPED_DEVICE_NOT_FOUND";
+    public static final String UNLOCK_NOT_REQUESTED = "NOT_REQUESTED";
+
 
     private static final Set<String> STATUSES = Set.of("OPEN", STATUS_IN_PROGRESS, "DONE", STATUS_CANCELLED);
     private static final Map<String, Set<String>> TRANSITIONS = Map.of(
@@ -181,6 +188,7 @@ public class RepairTicketService {
             // MA-114：remark VARCHAR(512)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "工单备注最长 512 字");
         }
+        requireFaultTypeAndAssigneeLength(faultType, assignee);
         RepairTicket ticket = new RepairTicket();
         ticket.setDeviceId(deviceId);
         displaySnapshotHelper.applyRepairSnapshot(ticket);
@@ -218,6 +226,7 @@ public class RepairTicketService {
             }
             ticket.setTitle(title.trim());
         }
+        requireFaultTypeAndAssigneeLength(faultType, assignee);
         if (faultType != null) ticket.setFaultType(trimToNull(faultType));
         if (assignee != null) ticket.setAssignee(trimToNull(assignee));
         if (priority != null && !priority.isBlank()) ticket.setPriority(normalizePriority(priority));
@@ -229,12 +238,14 @@ public class RepairTicketService {
         }
         ticket.setUpdatedAt(Instant.now());
         ticketMapper.updateById(ticket);
-        // R16-MA-175 家族：remark 清空后 updateById 跳 null ⇒ 旧值残留。补 wrapper。
-        if (ticket.getRemark() == null) {
-            ticketMapper.update(null, Wrappers.<RepairTicket>lambdaUpdate()
-                    .eq(RepairTicket::getTicketId, ticketId)
-                    .set(RepairTicket::getRemark, null));
-        }
+        // R16-MA-175 家族：可空列清空后 updateById 跳 null ⇒ 旧值残留、假成功。
+        // faultType/assignee/remark 一律显式 set 实体现值（含 null）：入参 null 表示
+        // 未提供时实体仍是库中旧值，set 同值无副作用；入参空串清空则真正落 null。
+        ticketMapper.update(null, Wrappers.<RepairTicket>lambdaUpdate()
+                .eq(RepairTicket::getTicketId, ticketId)
+                .set(RepairTicket::getFaultType, ticket.getFaultType())
+                .set(RepairTicket::getAssignee, ticket.getAssignee())
+                .set(RepairTicket::getRemark, ticket.getRemark()));
         appendEvent(ticketId, ticket.getStatus(), ticket.getStatus(), "UPDATE", operatorId, remark);
         return toDto(ticket);
     }
@@ -243,6 +254,7 @@ public class RepairTicketService {
     @Transactional
     public int batchAssign(Long operatorId, List<Long> ticketIds, String assignee) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPAIR_EDIT);
+        requireFaultTypeAndAssigneeLength(null, assignee);
         String name = trimToNull(assignee);
         if (name == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请填写指派人");
@@ -286,6 +298,10 @@ public class RepairTicketService {
                                        boolean unlockDevice) {
         RepairTicket ticket = requireTicketForUpdate(ticketId);
         merchantScopeService.requireDeviceAccess(operatorId, ticket.getDeviceId());
+        // remark 落工单 VARCHAR(512) 与事件表：超长此前到 DB 才 22001→500，流转前先 400
+        if (remark != null && remark.length() > 512) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "工单备注最长 512 字");
+        }
         String target = toStatus == null ? "" : toStatus.trim().toUpperCase(Locale.ROOT);
         if (!STATUSES.contains(target)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无效状态");
@@ -320,30 +336,44 @@ public class RepairTicketService {
                     "deviceId=" + ticket.getDeviceId() + ",from=" + from + ",reason=" + remark.trim());
         }
 
-        if ("DONE".equals(target) && unlockDevice) {
-            unlockAfterRepair(operatorId, ticket);
+        // 解锁结果必须回给前端：跳过解锁（他单未完/设备不存在）此前静默，
+        // 前端无条件提示「已完成并解锁」= 假成功，柜机实际还锁着没人知道。
+        String unlockResult = null;
+        if ("DONE".equals(target)) {
+            unlockResult = unlockDevice ? unlockAfterRepair(operatorId, ticket)
+                    : UNLOCK_NOT_REQUESTED;
         }
-        return toDto(ticket);
+        return toDto(ticket, unlockResult);
     }
 
-    private void unlockAfterRepair(Long operatorId, RepairTicket ticket) {
+    /** 返回解锁结果词表（见 UNLOCK_* 常量），供前端按实提示。 */
+    private String unlockAfterRepair(Long operatorId, RepairTicket ticket) {
         var device = deviceInfoMapper.selectById(ticket.getDeviceId());
         if (device == null) {
-            return;
+            log.info("skip unlock after repair device={} ticket={} reason=device-not-found",
+                    ticket.getDeviceId(), ticket.getTicketId());
+            return UNLOCK_SKIPPED_DEVICE_NOT_FOUND;
         }
         if (hasOtherOpenTickets(ticket.getDeviceId(), ticket.getTicketId())) {
             log.info("skip unlock after repair device={} ticket={} reason=other-open-repair-ticket",
                     ticket.getDeviceId(), ticket.getTicketId());
-            return;
+            return UNLOCK_SKIPPED_OTHER_OPEN;
         }
-        if (device.salesLockedEnabled()) {
+        boolean wasLocked = device.salesLockedEnabled();
+        if (wasLocked) {
             salesLockService.applySalesLock(operatorId, device, false,
                     "repair-done#" + ticket.getTicketId(), true);
         }
         opsExceptionService.resolveSystem("DEVICE_FAULT", ticket.getDeviceId(),
                 "维修工单 " + ticket.getTicketId() + " 完成并解锁");
-        opsExceptionService.resolveSystem("DEVICE_OFFLINE", ticket.getDeviceId(),
-                "维修工单 " + ticket.getTicketId() + " 完成");
+        // DEVICE_OFFLINE 只在设备确已恢复在线时销案：工单完成 ≠ 设备上线，
+        // 仍离线就销案会把离线告警吞掉、巡检侧再也看不到这台柜机。
+        if (com.aicabinet.common.constants.CabinetConstants.DEVICE_ONLINE
+                .equalsIgnoreCase(device.getOnlineStatus())) {
+            opsExceptionService.resolveSystem("DEVICE_OFFLINE", ticket.getDeviceId(),
+                    "维修工单 " + ticket.getTicketId() + " 完成且设备已恢复在线");
+        }
+        return wasLocked ? UNLOCK_UNLOCKED : UNLOCK_ALREADY_UNLOCKED;
     }
 
     /** 同设备是否还存在本工单之外的未完结维修工单。 */
@@ -406,6 +436,16 @@ public class RepairTicketService {
         }
     }
 
+    /** fault_type/assignee 均 VARCHAR(64)：超长到 DB 才 22001→500，写入前先 400。 */
+    private static void requireFaultTypeAndAssigneeLength(String faultType, String assignee) {
+        if (faultType != null && faultType.trim().length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "故障类型最长 64 字");
+        }
+        if (assignee != null && assignee.trim().length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "指派人最长 64 字");
+        }
+    }
+
     private void appendEvent(Long ticketId, String from, String to, String action, Long operatorId, String remark) {
         RepairTicketEvent event = new RepairTicketEvent();
         event.setTicketId(ticketId);
@@ -413,17 +453,31 @@ public class RepairTicketService {
         event.setToStatus(to);
         event.setAction(action);
         event.setOperatorId(operatorId);
-        event.setRemark(trimToNull(remark));
+        // 事件表 remark VARCHAR(255) 窄于工单表 512：事件只留摘要截断，
+        // 全文在工单 remark（取消理由另有 admin 审计），防 256-512 字备注整单 500。
+        String eventRemark = trimToNull(remark);
+        if (eventRemark != null && eventRemark.length() > 255) {
+            eventRemark = eventRemark.substring(0, 252) + "...";
+        }
+        event.setRemark(eventRemark);
         event.setCreatedAt(Instant.now());
         eventMapper.insert(event);
     }
 
     private RepairTicketDto toDto(RepairTicket t) {
+        return toDto(t, null);
+    }
+
+    private RepairTicketDto toDto(RepairTicket t, String unlockResult) {
+        Boolean deviceUnlocked = unlockResult == null ? null
+                : UNLOCK_UNLOCKED.equals(unlockResult)
+                        || UNLOCK_ALREADY_UNLOCKED.equals(unlockResult);
         return new RepairTicketDto(
                 t.getTicketId(), t.getDeviceId(), t.getDeviceName(), t.getMerchantId(), t.getMerchantName(),
                 t.getTitle(), t.getFaultType(), t.getStatus(),
                 t.getAssignee(), t.getPriority(), t.getRemark(), t.getCreatedBy(),
-                t.getCreatedAt(), t.getUpdatedAt(), t.getClosedAt());
+                t.getCreatedAt(), t.getUpdatedAt(), t.getClosedAt(),
+                unlockResult, deviceUnlocked);
     }
 
     private RepairTicketEventDto toEventDto(RepairTicketEvent e) {

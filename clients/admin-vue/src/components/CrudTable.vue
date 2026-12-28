@@ -1240,7 +1240,14 @@ const csvCtl = props.csv
     })
   : null;
 
-const canExport = computed(() => Boolean(csvCtl) && hasAnyPerm(props.csv?.exportPerm));
+// 空列表不展示导出（点了只会弹「暂无数据可导出」的死按钮）；跨页勾选仍可导出选中项。
+// 导入不随空列表隐藏——空表正是首次导入的场景。
+const canExport = computed(
+  () =>
+    Boolean(csvCtl) &&
+    hasAnyPerm(props.csv?.exportPerm) &&
+    (table.displayItems.length > 0 || table.hasSelection)
+);
 const canImport = computed(
   () => Boolean(csvCtl && props.csv?.onImportRows) && hasAnyPerm(props.csv?.importPerm)
 );

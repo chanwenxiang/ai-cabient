@@ -1147,6 +1147,8 @@ export interface SubmitFeedbackRequest {
   deviceId?: string;
   sessionId?: string;
   rating?: number;
+  /** 同草稿重试复用；后端须按 (userId, idempotencyKey) 去重，未认领前仅前端防重 */
+  idempotencyKey?: string;
 }
 
 export interface UserFeedbackDto {

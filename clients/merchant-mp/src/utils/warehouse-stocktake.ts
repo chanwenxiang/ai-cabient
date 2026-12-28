@@ -146,21 +146,28 @@ export function stocktakeLineStateClass(
 }
 
 export interface UpdateLineBody {
-  countedQty: number;
-  notes?: string;
-  diffReason?: string;
+  /** null = 显式清空已保存实盘（回到未录入），与「没传」严格区分。 */
+  countedQty: number | null;
+  /** 显式空串 = 清空备注；只改备注/原因时也必须随行保存。 */
+  notes: string;
+  /** null = 显式清空差异原因。 */
+  diffReason: string | null;
 }
 
 /**
  * 构造行录入体。非法输入（负数/非整数/超长备注）返回错误文案，页面据此提示。
- * diffReason 为空串归一为 undefined（= 未分类，不传）。
+ * countedQty=null 是合法的「清空实盘」意图（须显式落库），undefined 是调用方漏传、拒绝；
+ * 未录入行没有差异方向，原因一律归 null，避免残留原因与空实盘一起落库。
  */
 export function buildUpdateLineBody(
   countedQty: number | null | undefined,
   notes: string | undefined,
   diffReason: string | null | undefined
 ): { ok: true; body: UpdateLineBody } | { ok: false; error: string } {
-  if (countedQty == null || !Number.isInteger(countedQty) || countedQty < 0) {
+  if (
+    countedQty === undefined ||
+    (countedQty !== null && (!Number.isInteger(countedQty) || countedQty < 0))
+  ) {
     return { ok: false, error: '实盘数必须是不小于 0 的整数' };
   }
   const trimmedNotes = (notes ?? '').trim();
@@ -172,9 +179,91 @@ export function buildUpdateLineBody(
     ok: true,
     body: {
       countedQty,
-      notes: trimmedNotes || undefined,
-      diffReason: reason || undefined
+      notes: trimmedNotes,
+      diffReason: countedQty === null ? null : reason || null
     }
+  };
+}
+
+export interface StocktakeDraftRow {
+  lineId: number;
+  countedInput: string;
+  notesInput: string;
+  diffReason: string;
+}
+
+/** 行草稿指纹：实盘（含清空）/备注/原因任一变化都算改动，只改备注或原因也要保存。 */
+export function stocktakeRowDraftKey(row: Omit<StocktakeDraftRow, 'lineId'>): string {
+  return JSON.stringify([
+    String(row.countedInput ?? '').trim(),
+    String(row.notesInput ?? ''),
+    String(row.diffReason ?? '')
+  ]);
+}
+
+/** 与已保存基线不同的行（含已保存实盘被清空、仅备注/原因变化），供提交/刷新前逐行落库。 */
+export function changedStocktakeRows<T extends StocktakeDraftRow>(
+  rows: T[],
+  baseline: ReadonlyMap<number, string>
+): T[] {
+  return rows.filter((r) => baseline.get(r.lineId) !== stocktakeRowDraftKey(r));
+}
+
+export function unenteredStocktakeCount(rows: Pick<StocktakeDraftRow, 'countedInput'>[]): number {
+  return rows.filter((r) => String(r.countedInput ?? '').trim() === '').length;
+}
+
+/**
+ * 提交待复核门闩：未录完禁止提交（后端 complete 同样拒绝 null 行）。
+ * 明盘也不得在有未录入行时宣称「全部一致」。
+ */
+export function stocktakeSubmitGate(
+  total: number,
+  entered: number
+): {
+  ok: boolean;
+  unentered: number;
+  message: string;
+} {
+  const unentered = Math.max(0, total - entered);
+  return {
+    ok: unentered === 0,
+    unentered,
+    message: unentered ? `还有 ${unentered} 行未录入实盘，录完后再提交待复核` : ''
+  };
+}
+
+/** 实盘输入是否合法已录入：非空、整数、>=0。小数/负数/非数字不算已录入。 */
+export function isValidCountedInput(countedInput: string | number | null | undefined): boolean {
+  const raw = String(countedInput ?? '').trim();
+  if (raw === '') return false;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0;
+}
+
+/**
+ * 按行提交门闩：未录入与非法输入分别计数。
+ * 非法行（小数/负数）此前被 enteredCount 按「非空」算已录入、lineDiff 又归 null，
+ * 明盘确认文案会误称「与账面全部一致」，点确认后才在落库时报错。
+ */
+export function stocktakeSubmitGateForRows(rows: Pick<StocktakeDraftRow, 'countedInput'>[]): {
+  ok: boolean;
+  unentered: number;
+  invalid: number;
+  message: string;
+} {
+  const unentered = unenteredStocktakeCount(rows);
+  const invalid = rows.filter(
+    (r) => String(r.countedInput ?? '').trim() !== '' && !isValidCountedInput(r.countedInput)
+  ).length;
+  const parts: string[] = [];
+  if (unentered) parts.push(`还有 ${unentered} 行未录入实盘`);
+  if (invalid) parts.push(`有 ${invalid} 行实盘数不合法（须为不小于 0 的整数）`);
+  return {
+    ok: unentered === 0 && invalid === 0,
+    unentered,
+    invalid,
+    message: parts.length ? `${parts.join('，')}，修正后再提交待复核` : ''
   };
 }
 

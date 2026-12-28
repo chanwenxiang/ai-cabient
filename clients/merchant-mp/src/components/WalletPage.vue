@@ -47,12 +47,13 @@
               type="digit"
               maxlength="10"
               v-model="amountYuan"
+              :disabled="withdrawInputsLocked"
               placeholder="提现金额（元）"
               placeholder-class="amount-ph"
             />
             <!-- 第四轮 B13：全部提现一键填满可提现余额，不再手输精确余额 -->
             <text
-              v-if="Number(overview.availableCents ?? 0) > 0"
+              v-if="Number(overview.availableCents ?? 0) > 0 && !withdrawInputsLocked"
               role="button"
               class="withdraw-all"
               @click="fillAllWithdraw"
@@ -91,11 +92,18 @@
           <view v-if="withdrawPendingNotice" class="banner-info">
             <text>{{ withdrawPendingNotice }}</text>
           </view>
+          <!-- 结果未知锁定：金额/商户/收款账户不可改，只能原样重试（同幂等键）或刷新核对 -->
+          <view v-if="withdrawUnknownLocked" class="banner-info">
+            <text
+              >上一笔提现结果尚未确认，金额、商户与收款账户已锁定。请下拉刷新核对到账情况，或以原金额重试（复用同一单号，不会重复扣款）；确认前请勿改金额另提一笔。</text
+            >
+          </view>
           <!-- H53：绑定多商户时必须显式选择提现商户（后端未指定且多绑定返回 400「请指定提现商户」） -->
           <picker
             v-if="multiMerchant"
             :range="merchantOptions"
             range-key="label"
+            :disabled="withdrawInputsLocked"
             @change="onMerchantPick"
           >
             <view class="picker">提现商户：{{ selectedMerchantLabel }}</view>
@@ -105,6 +113,7 @@
             :range="payoutAccountOptions"
             range-key="label"
             :value="selectedPayoutAccountIndex"
+            :disabled="withdrawInputsLocked"
             @change="onPayoutAccountPick"
           >
             <view class="picker">提现方式：{{ selectedPayoutAccountLabel }}</view>
@@ -141,9 +150,17 @@
                   ? '—'
                   : `${fmtMoney(w.feeCents)}${Number(w.feeCents) === 0 ? '（免收）' : ''}`
               }}
-              · 到账
+              ·
               {{
-                fmtMoney(Math.max(0, Number(w.amountCents ?? 0) - Number(w.feeCents ?? 0)))
+                isWithdrawNoArrivalStatus(w.status)
+                  ? '未到账'
+                  : withdrawNetCents(w.status, w.amountCents, w.feeCents) != null
+                    ? `到账 ${fmtMoney(withdrawNetCents(w.status, w.amountCents, w.feeCents))}`
+                    : withdrawExpectedNetCents(w.status, w.amountCents, w.feeCents) != null
+                      ? `预计到账 ${fmtMoney(
+                          withdrawExpectedNetCents(w.status, w.amountCents, w.feeCents)
+                        )}`
+                      : '到账 —'
               }}</text
             >
             <text v-if="w.payoutRef || w.payoutMessage" class="row-sub"
@@ -155,9 +172,12 @@
               :class="{ fail: w.status === 'FAILED' || w.status === 'REJECTED' }"
               >备注 {{ w.reviewRemark }}</text
             >
-            <text v-if="w.paidAt || w.createdAt" class="row-sub">{{
-              formatTime(w.paidAt || w.createdAt)
-            }}</text>
+            <text v-if="w.paidAt || w.createdAt" class="row-sub"
+              >{{ w.status === 'PAID' && w.paidAt ? '到账于' : '申请于' }}
+              {{
+                formatTime(w.status === 'PAID' && w.paidAt ? w.paidAt : w.createdAt || w.paidAt)
+              }}</text
+            >
             <!-- MA-407 确认收款模式：渠道已锁资金、等用户在微信点确认。不给入口钱会吊在渠道，
                  24h 后微信自动退回（定时查单才落 FAILED 并解冻）——所以这里必须有按钮。
                  2026-12-17 按钮收敛：整块手写实心 .confirm-row → app-button primary（block 通栏）。
@@ -278,9 +298,12 @@ import {
 } from '@/utils/money-ui-contracts';
 import {
   canWithdrawMerchantWithdraw,
+  isWithdrawNoArrivalStatus,
   walletLedgerRefText,
   walletLedgerRemark,
-  walletLedgerTitle
+  walletLedgerTitle,
+  withdrawExpectedNetCents,
+  withdrawNetCents
 } from '@/utils/wallet-display';
 import {
   lineWithdrawFeeParams,
@@ -344,6 +367,14 @@ const payoutPending = computed(() =>
   isWithdrawPayoutPending((overview.value?.recentWithdraws || []) as { status?: string | null }[])
 );
 /**
+ * 提现输入锁定：提交在途 / 结果未知 / 已有在途单时，金额、商户、收款账户一律不可改。
+ * 否则切换商户/账户会清掉 pendingRequestNo，未知结果重试就变成第二笔（重复扣款）。
+ */
+const withdrawUnknownLocked = ref(false);
+const withdrawInputsLocked = computed(
+  () => submitting.value || withdrawUnknownLocked.value || payoutPending.value
+);
+/**
  * overview 只回最近 N 条提现单（后端 `MerchantWithdrawService` 硬编码 10）。
  * 「列表里没有在途单」≠「没有在途单」——被挤出窗口的未终态单看不见。
  * 清幂等键时必须区分「看全了」与「可能被截断」（见 load() 的三分支）。
@@ -386,6 +417,7 @@ const insufficientWithdrawHint = computed(
 
 /** 第四轮 B13：全部提现——把可提现余额（整数分）精确填入金额框 */
 function fillAllWithdraw() {
+  if (withdrawInputsLocked.value) return;
   const available = Number(overview.value?.availableCents ?? 0);
   if (!Number.isSafeInteger(available) || available <= 0) return;
   amountYuan.value = centsToYuanDigits(available);
@@ -419,6 +451,7 @@ const selectedMerchantLabel = computed(() => {
 });
 
 function onMerchantPick(e: { detail: { value: string | number } }) {
+  if (withdrawInputsLocked.value) return;
   const idx = Number(e.detail.value);
   const next = merchantOptions.value[idx]?.merchantId || '';
   if (!next || next === selectedMerchantId.value) return;
@@ -428,6 +461,10 @@ function onMerchantPick(e: { detail: { value: string | number } }) {
   // 清掉在途提现的幂等键（2026-10-23 第五轮审计 L-5）：requestNo 全局唯一，
   // 跨商户复用会撞旧商户的单 → 409「提现单号已被其它请求占用」且文案对商户费解
   pendingRequestNo = '';
+  pendingWithdrawCents = 0;
+  pendingMerchantId = '';
+  pendingPayoutAccountId = null;
+  withdrawUnknownLocked.value = false;
   void load();
 }
 
@@ -476,11 +513,16 @@ function syncDefaultPayoutAccount(data: unknown) {
 }
 
 function onPayoutAccountPick(e: { detail: { value: string | number } }) {
+  if (withdrawInputsLocked.value) return;
   const idx = Number(e.detail.value);
   const next = payoutAccountOptions.value[idx]?.accountId ?? null;
   if (next == null || next === selectedPayoutAccountId.value) return;
   selectedPayoutAccountId.value = next;
   pendingRequestNo = '';
+  pendingWithdrawCents = 0;
+  pendingMerchantId = '';
+  pendingPayoutAccountId = null;
+  withdrawUnknownLocked.value = false;
 }
 
 const displayName = computed(() => {
@@ -538,6 +580,8 @@ async function withdrawRequest(w: { requestId?: number | string; status?: string
     showError('当前账号没有提现权限，请联系管理员');
     return;
   }
+  // 确认框期间先占位：连点不得叠多个撤回确认框
+  withdrawingId.value = Number(w.requestId);
   const confirmed = await new Promise<boolean>((resolve) => {
     uni.showModal({
       title: '撤回提现',
@@ -548,8 +592,10 @@ async function withdrawRequest(w: { requestId?: number | string; status?: string
       fail: () => resolve(false)
     });
   });
-  if (!confirmed) return;
-  withdrawingId.value = Number(w.requestId);
+  if (!confirmed) {
+    withdrawingId.value = null;
+    return;
+  }
   try {
     await merchantApi.walletWithdrawWithdraw(w.requestId);
     showSuccess('提现已撤回，冻结已释放');
@@ -579,6 +625,7 @@ async function openConfirmPage(w: { requestId?: number | string }) {
   if (confirmingId.value != null || w.requestId == null) return;
   const requestId = Number(w.requestId);
   confirmingId.value = requestId;
+  let launched = false;
   try {
     const ticket = await fetchWithdrawConfirmTicket(w.requestId);
     // #ifdef MP-WEIXIN
@@ -591,16 +638,19 @@ async function openConfirmPage(w: { requestId?: number | string }) {
       showError('当前微信版本不支持确认收款，请升级微信后重试');
       return;
     }
+    launched = true;
     wx.requestMerchantTransfer({
       mchId: ticket.mchId,
       appId: ticket.appId,
       package: ticket.packageInfo,
       success: () => {
+        confirmingId.value = null;
         showSuccess('已确认收款，到账后本页自动更新');
         // 回调/查单可能略慢于用户点击，留 2s 再刷新一次，避免「点了还显示待确认」
         setTimeout(() => void load(), 2000);
       },
       fail: (r) => {
+        confirmingId.value = null;
         showError(
           r?.errMsg?.includes(':cancel')
             ? '已取消确认，24 小时内可再次确认收款'
@@ -616,7 +666,8 @@ async function openConfirmPage(w: { requestId?: number | string }) {
     showLongError(e, '获取确认信息失败');
     void load();
   } finally {
-    confirmingId.value = null;
+    // 已拉起微信确认页时门闩保持到 success/fail 回调，防半屏页上再叠一张
+    if (!launched) confirmingId.value = null;
   }
 }
 
@@ -675,7 +726,13 @@ async function load() {
     //   ② 列表不满 10 条 ⇒ 已经看全，确实没有本键 ⇒ 清；
     //   ③ 列表满 10 条且没命中 ⇒ 可能被挤出 ⇒ **保留键**，宁可让服务端回放旧单，
     //      也不能赌一个新键造成第二笔提现。
-    if (!payoutPending.value) {
+    if (payoutPending.value) {
+      // 在途单已可见 ⇒ 结果已知（单已建），未知锁定解除；输入仍由 payoutPending 锁定
+      const recent = (overview.value?.recentWithdraws || []) as { requestNo?: string | null }[];
+      if (pendingRequestNo && recent.some((w) => w.requestNo === pendingRequestNo)) {
+        withdrawUnknownLocked.value = false;
+      }
+    } else {
       const recent = (overview.value?.recentWithdraws || []) as { requestNo?: string | null }[];
       const matched = !!pendingRequestNo && recent.some((w) => w.requestNo === pendingRequestNo);
       const seenAll = recent.length < RECENT_WITHDRAW_LIMIT;
@@ -683,6 +740,9 @@ async function load() {
         withdrawPendingNotice.value = '';
         pendingRequestNo = '';
         pendingWithdrawCents = 0;
+        pendingMerchantId = '';
+        pendingPayoutAccountId = null;
+        withdrawUnknownLocked.value = false;
       }
     }
   } catch (e) {
@@ -708,8 +768,23 @@ function goRealname() {
 // 提现幂等键状态（接口层审计 H1）：跨提交持久——超时重试复用同键，语义见 submitWithdraw 内注释
 let pendingRequestNo = '';
 let pendingWithdrawCents = 0;
+/** 幂等键绑定的意图快照：金额/商户/收款账户任一变化都不是同一次重试 */
+let pendingMerchantId = '';
+let pendingPayoutAccountId: number | null = null;
 
 async function submitWithdraw() {
+  // 入口同步守卫+置位：原实现置位在 refreshMe/确认弹窗两个 await 之后，
+  // 在途可连点开多个确认面、改金额/商户/账户，第二个确认面生成第二笔。
+  if (submitting.value) return;
+  submitting.value = true;
+  try {
+    await submitWithdrawInner();
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function submitWithdrawInner() {
   // MA-543：权限判定前先确保 me 已就绪——线长钱包页不刷新 me，冷启动/弱网 me 为 null 时
   // hasPerm(null) 恒 false，有权限的线长被误拒「没有提现权限」。不可知时不放行。
   try {
@@ -732,6 +807,13 @@ async function submitWithdraw() {
   }
   const amountCents = yuanToCents(amountYuan.value);
   const available = Number(overview.value?.availableCents ?? 0);
+  // 结果未知原样重试：钱可能已被冻结导致可用下降，不能用可用余额把幂等回放挡在门外
+  const isUnknownRetry =
+    withdrawUnknownLocked.value &&
+    !!pendingRequestNo &&
+    pendingWithdrawCents === amountCents &&
+    pendingMerchantId === (selectedMerchantId.value || '') &&
+    pendingPayoutAccountId === (selectedPayoutAccountId.value ?? null);
   const amountErr = validateWalletWithdrawAmount({
     amountCents,
     availableCents: available,
@@ -741,11 +823,11 @@ async function submitWithdraw() {
     showError('请输入金额');
     return;
   }
-  if (amountErr === 'BELOW_MIN_AMOUNT') {
+  if (amountErr === 'BELOW_MIN_AMOUNT' && !isUnknownRetry) {
     showError(`最低提现 ${fmtMoney(minWithdrawCents.value ?? 0)}`);
     return;
   }
-  if (amountErr === 'EXCEEDS_AVAILABLE') {
+  if (amountErr === 'EXCEEDS_AVAILABLE' && !isUnknownRetry) {
     showError(`超出可提现余额（最多 ${fmtMoney(available)}）`);
     return;
   }
@@ -782,7 +864,6 @@ async function submitWithdraw() {
     });
   });
   if (!confirmed) return;
-  submitting.value = true;
   withdrawError.value = '';
   withdrawPendingNotice.value = '';
   try {
@@ -790,13 +871,24 @@ async function submitWithdraw() {
     // 接口层审计（2026-10-20）H1：requestNo 是后端幂等键，原实现每次点击重新生成——
     // 请求超时（结果未知）后重试会变成新的一笔，穿透后端去重造成重复扣减可提余额。
     // 改为：同金额的传输类失败重试复用同一 requestNo；成功或业务性失败后才换新。
-    if (!pendingRequestNo || pendingWithdrawCents !== amountCents) {
+    const intentChanged =
+      pendingWithdrawCents !== amountCents ||
+      pendingMerchantId !== (selectedMerchantId.value || '') ||
+      pendingPayoutAccountId !== (selectedPayoutAccountId.value ?? null);
+    if (!pendingRequestNo || intentChanged) {
+      if (pendingRequestNo && withdrawUnknownLocked.value) {
+        // 未知结果下改意图 = 第二笔：拒绝生成新键，先刷新核对上一笔
+        showError('上一笔提现结果尚未确认，请先下拉刷新核对，确认前不能改金额或账户另提');
+        return;
+      }
       pendingRequestNo = buildWalletWithdrawRequestNo({
         nowMs: Date.now(),
         randomSuffix: secureRandomToken(5)
       });
       // 此处校验已保证 amountCents 非 null（INVALID_AMOUNT 先拦）；?? 仅为类型收窄
       pendingWithdrawCents = amountCents ?? 0;
+      pendingMerchantId = selectedMerchantId.value || '';
+      pendingPayoutAccountId = selectedPayoutAccountId.value ?? null;
     }
     const body = buildWalletWithdrawBody({
       role: props.role,
@@ -813,6 +905,9 @@ async function submitWithdraw() {
     }
     pendingRequestNo = '';
     pendingWithdrawCents = 0;
+    pendingMerchantId = '';
+    pendingPayoutAccountId = null;
+    withdrawUnknownLocked.value = false;
     showSuccess('已提交');
     amountYuan.value = '';
     await load();
@@ -828,6 +923,7 @@ async function submitWithdraw() {
     });
     const msg = e instanceof Error ? e.message : '提交失败';
     if (kind === 'PAYOUT_PENDING') {
+      withdrawUnknownLocked.value = true;
       withdrawError.value = '';
       withdrawPendingNotice.value = msg;
       showSuccess('已提交，打款在途');
@@ -838,11 +934,15 @@ async function submitWithdraw() {
     if (kind === 'BUSINESS_REJECTED') {
       pendingRequestNo = '';
       pendingWithdrawCents = 0;
+      pendingMerchantId = '';
+      pendingPayoutAccountId = null;
+      withdrawUnknownLocked.value = false;
+    } else {
+      // 传输类/5xx 结果未知：锁定意图，只许原样重试或刷新核对
+      withdrawUnknownLocked.value = true;
     }
     withdrawError.value = msg;
     showError(msg);
-  } finally {
-    submitting.value = false;
   }
 }
 

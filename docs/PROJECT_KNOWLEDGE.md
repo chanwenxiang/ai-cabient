@@ -727,6 +727,14 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-27（财务五项：归集方向 / 押金真扣提示 / 打款模式未知 / 反馈脱敏星号绕过 / 月结调整错单）
+- **资金池归集方向**：后端 sweep 是出账（渠道账户→公司对公账户、取负），前端 HelpTip 却写「商户销售额转入」、确认框变动后余额按增加算、归集无上限可把台账写成负数。前端改方向文案/确认框 delta/归集上限，流水标签「归集出账」；后端 manualFlow 兜底归集与负调整不得把备付调成负数（打款流出不走此入口）。
+- **押金真扣提示**：登记押金后端恒 ONLINE 从商户余额真扣（可挂欠款），弹窗原像收据登记且无确认。弹窗加警示、提交二次确认（金额+真扣+线下勿重复登记）、备注占位改合同号、成功文案明示已扣款。
+- **打款模式未知**：商户/线长提现页原 `mockEnabled ? 记账 : 真实`，字段缺失默认显示真实出款、读取失败断言记账。抽 `utils/payout-mode.ts` 三态（仅严格 boolean 给确定标签），未知显「打款模式未知」且审核/批量/重试确认框明示。
+- **反馈脱敏星号绕过**：后端 maskContactInfo/PhoneMask/SensitiveMask(email/taxNo) 与前端 phone-mask/feedback-support 原「含 * 即原样返回」，`13800138000*` 可整串透传。幂等只认确切掩码形态，非确切先剥星号再脱敏，前后端同口径并补钉测。
+- **月结调整错单**：切单后旧 summary 仍挂页面（加载中/失败），申请/审批可能按旧单金额落新单。切单清旧 summary、回包单号校验、提交/审批/取消绑定 summary 单号快照，表头/弹窗/确认框带单号+商户+账期与调整后商户净额；候选缓存防远程搜索串单。
+- 未验证：未跑编译/单测/CI（PC 工具链由 WorkBuddy/DSH 执行）；admin 产物需重建。新增钉测：PlatformFundServiceTest、SensitiveMaskTest、UserFeedbackConcurrencyTest、payout-mode.test.ts、phone-mask/feedback-support 测试。
+
 ### 2026-12-27（CI 红灯收口：MA-498 语义恢复 / 状态枚举第 19 批登记 / 修复批登记）
 - **将邑 openDoubleDoorError 空 orderNo**：第 20 轮审查项 U-D9（c1a74420）改为「空 orderNo 只审计」并新增单测断言不调 `recentOpen`，与真机验证的 P1 修复 MA-498（DeviceAuthIT 两条用例）直接冲突；用户 2026-12-27 拍板恢复 MA-498——空 orderNo 反查 15s 最近 OPEN 会话并 `postOpenFailed(...,pullFailed=true)`，成功 `evict`、失败 `markPullFailed`；U-D9 单测改写为钉 MA-498 契约（`doubleDoorBlankOrderNoFailsRecentOpenSessionWithPullFailed`）。
 - **check-status-enum-parity 第 19 批**：V531/V534/V595/V596/V605/V608/V611/V621/V625/V626 的 13 个状态列 CHECK 最后定义落在未登记迁移（门禁 R9 红）；新增 `V651__status_enum_parity_register_batch19.sql` 同值域 NOT VALID 前向重建，登记 MIGRATIONS + `status-check-inventory.json`（81 列，maxPendingColumns 87−81=6）+ SysDictBootstrap/shared-dict 13 族（dist 重建）。

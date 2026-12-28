@@ -315,6 +315,22 @@ public class AdminDashboardService {
         return auditQueryService.listAuditLogs(operatorId, page, size, logIdAsc, action, targetType, mineOnly);
     }
 
+    public PageResult<AdminAuditLogDto> listAuditLogs(
+            Long operatorId,
+            int page,
+            int size,
+            boolean logIdAsc,
+            String action,
+            String targetType,
+            boolean mineOnly,
+            Long operatorFilterId,
+            String keyword,
+            Instant from,
+            Instant to) {
+        return auditQueryService.listAuditLogs(operatorId, page, size, logIdAsc, action, targetType,
+                mineOnly, operatorFilterId, keyword, from, to);
+    }
+
     public List<AdminAuditLogDto> listRecentAuditLogs(Long operatorId, int size, boolean mineOnly) {
         return auditQueryService.listRecentAuditLogs(operatorId, size, mineOnly);
     }

@@ -95,6 +95,12 @@ export const AdminEndpoints = {
   orderRemind: (orderId: string) => `${ops}/orders/${encodeURIComponent(orderId)}/remind`,
   orderCollect: (orderId: string) => `${ops}/orders/${encodeURIComponent(orderId)}/collect`,
   orderCancel: (orderId: string) => `${ops}/orders/${encodeURIComponent(orderId)}/cancel`,
+  /** 批量退款（V611）：按柜 + 时段预览/建批/执行/查批，权限 ops:order:refund */
+  batchRefundPreview: `${ops}/batch-refunds/preview`,
+  batchRefunds: `${ops}/batch-refunds`,
+  batchRefund: (batchId: string) => `${ops}/batch-refunds/${encodeURIComponent(batchId)}`,
+  batchRefundExecute: (batchId: string) =>
+    `${ops}/batch-refunds/${encodeURIComponent(batchId)}/execute`,
 
   /** 开门会话 */
   sessions: `${ops}/sessions`,
@@ -666,6 +672,8 @@ export const AdminEndpoints = {
     `${ops}/invoices/${encodeURIComponent(String(invoiceId))}/reject`,
   invoiceDeliver: (invoiceId: string | number) =>
     `${ops}/invoices/${encodeURIComponent(String(invoiceId))}/deliver`,
+  invoiceRedFlush: (invoiceId: string | number) =>
+    `${ops}/invoices/${encodeURIComponent(String(invoiceId))}/red-flush`,
   lineRoutes: `${ops}/line-routes`,
   lineRouteUpdate: (routeId: string | number) =>
     `${ops}/line-routes/${encodeURIComponent(String(routeId))}`,
@@ -863,6 +871,7 @@ export const AdminEndpoints = {
   scheduledTaskRun: (taskKey: string) =>
     `${ops}/scheduled-tasks/${encodeURIComponent(taskKey)}/run`,
   approvalsDefinitions: `${ops}/approvals/definitions`,
+  approvalsPreviewAssignees: `${ops}/approvals/definitions/preview-assignees`,
   approvalsDefinition: (defId: string | number) =>
     `${ops}/approvals/definitions/${encodeURIComponent(String(defId))}`,
   approvalsInbox: (limit = 15) => `${ops}/approvals/inbox?limit=${limit}`,
@@ -1231,6 +1240,8 @@ export const AdminEndpoints = {
       ? `${API_PREFIX}/ops/announcements?${query}`
       : `${API_PREFIX}/ops/announcements?${query.toString()}`,
   announcements: `${API_PREFIX}/ops/announcements`,
+  /** 公告 CSV 批量导入：整批事务（ops:announcement:import，已发布行另需 publish） */
+  announcementImport: `${API_PREFIX}/ops/announcements/import`,
   announcement: (announceId: string | number) =>
     `${API_PREFIX}/ops/announcements/${encodeURIComponent(String(announceId))}`,
   announcementPublish: (announceId: string | number) =>
@@ -1288,6 +1299,7 @@ export const ADMIN_ENDPOINT_PILOT_LITERALS = [
   '/api/v2/ops/admin/procurement',
   '/api/v2/ops/admin/fund',
   '/api/v2/ops/admin/balance-refunds',
+  '/api/v2/ops/admin/batch-refunds',
   '/api/v2/ops/admin/invoices',
   '/api/v2/ops/admin/line-managers',
   '/api/v2/ops/admin/line-withdraws',

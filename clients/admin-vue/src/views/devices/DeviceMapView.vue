@@ -96,7 +96,12 @@
           </div>
         </div>
         <el-empty
-          v-if="listHydrated && !loading && !filteredPoints.length"
+          v-if="loadFailed && !loading"
+          description="落点加载失败，请点刷新重试（不是暂无落点）"
+          :image-size="64"
+        />
+        <el-empty
+          v-else-if="listHydrated && !loading && !filteredPoints.length"
           description="暂无落点（需设备填写经纬度）"
           :image-size="64"
         />
@@ -140,6 +145,7 @@ const settings = useSettingsStore();
 const isDark = computed(() => settings.theme === 'dark');
 const loading = ref(false);
 const listHydrated = ref(false);
+const loadFailed = ref(false);
 /**
  * 默认「全部有坐标」（`ALL`）。
  *
@@ -206,16 +212,32 @@ function applyFilters() {
 
 async function load() {
   loading.value = true;
+  loadFailed.value = false;
   try {
     const q = new URLSearchParams();
     if (lifecycleStatus.value) q.set('lifecycleStatus', lifecycleStatus.value);
-    points.value = await api.request<MapPoint[]>(AdminEndpoints.devicesMapPoints(q), 'GET');
+    const rows = await api.request<MapPoint[]>(AdminEndpoints.devicesMapPoints(q), 'GET');
+    // 无效坐标此前直接进 Leaflet：NaN/越界会让 fitBounds 抛错或整图飞走且无提示
+    const valid = (rows || []).filter(
+      (p) =>
+        Number.isFinite(p.latitude) &&
+        Number.isFinite(p.longitude) &&
+        Math.abs(p.latitude) <= 90 &&
+        Math.abs(p.longitude) <= 180 &&
+        !(p.latitude === 0 && p.longitude === 0)
+    );
+    if (valid.length < (rows || []).length) {
+      tileHint.value = `${(rows || []).length - valid.length} 个点位坐标无效，未上图`;
+    }
+    points.value = valid;
+    listHydrated.value = true;
     await nextTick();
     renderMarkers();
   } catch (e) {
+    // 此前 finally 无条件 listHydrated=true，失败也显示「暂无落点」误导排查方向
+    loadFailed.value = true;
     ElMessage.error(e instanceof Error ? e.message : '加载失败，请重试');
   } finally {
-    listHydrated.value = true;
     loading.value = false;
   }
 }

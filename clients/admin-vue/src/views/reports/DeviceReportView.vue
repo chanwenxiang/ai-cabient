@@ -45,9 +45,12 @@
       <EChart
         :option="dailyRevenueOption"
         :loading="dailyRevenueLoading"
+        :error="dailyRevenueFailed ? '营收趋势加载失败' : ''"
         empty-text="暂无营收数据"
         :height="280"
+        @retry="fetchDailyRevenue"
       />
+      <div class="trend-coverage">{{ dailyRevenueCoverage }}</div>
     </div>
 
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
@@ -198,7 +201,7 @@
             label-class-name="col-status"
           />
           <el-table-column
-            label="累计营收"
+            label="累计营收（毛额）"
             min-width="108"
             align="center"
             class-name="col-money"
@@ -213,7 +216,9 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ yuanTextZero(row.avgOrderValueTotalCents) }}</template>
+            <template #default="{ row }">{{
+              avgOrderText(row.avgOrderValueTotalCents, row.orderTotal)
+            }}</template>
           </el-table-column>
           <el-table-column
             prop="orderToday"
@@ -224,7 +229,7 @@
             label-class-name="col-status"
           />
           <el-table-column
-            label="今日营收"
+            label="今日营收（毛额）"
             min-width="108"
             align="center"
             class-name="col-money"
@@ -239,7 +244,9 @@
             class-name="col-status"
             label-class-name="col-status"
           >
-            <template #default="{ row }">{{ yuanTextZero(row.avgOrderValueTodayCents) }}</template>
+            <template #default="{ row }">{{
+              avgOrderText(row.avgOrderValueTodayCents, row.orderToday)
+            }}</template>
           </el-table-column>
           <el-table-column
             prop="sessionTotal"
@@ -264,7 +271,8 @@
 </template>
 
 <script setup lang="ts">
-import { yuanText, yuanTextZero, centsToYuanNumber, salesLockReasonText } from '@/utils/display';
+import { yuanText, centsToYuanNumber, salesLockReasonText } from '@/utils/display';
+import { finiteOrNull, sumKnown, trendCoverageText } from '@/utils/report-metrics';
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { View } from '@element-plus/icons-vue';
@@ -304,7 +312,8 @@ interface DeviceReportRow {
 
 const route = useRoute();
 const { router, canAccessPath, goPath } = useNavAccess();
-const offlineTotal = ref(0);
+const offlineTotal = ref<number | null>(null);
+const offlineFailed = ref(false);
 const keyword = ref('');
 const deviceId = ref('');
 const onlineFilter = ref('');
@@ -337,17 +346,12 @@ const crud = useCrudTable<DeviceReportRow>({
   errorMessage: '加载失败'
 });
 
-const sum = computed(() =>
-  crud.items.reduce(
-    (acc, r) => ({
-      orderTotal: acc.orderTotal + (r.orderTotal || 0),
-      revenueTotal: acc.revenueTotal + (r.revenueTotalCents || 0),
-      revenueToday: acc.revenueToday + (r.revenueTodayCents || 0),
-      offline: acc.offline + (r.onlineStatus === 'OFFLINE' ? 1 : 0)
-    }),
-    { orderTotal: 0, revenueTotal: 0, revenueToday: 0, offline: 0 }
-  )
-);
+// 本页合计：任一行字段缺失 ⇒ 合计未统计，不以 0 顶替把合计报低
+const sum = computed(() => ({
+  orderTotal: sumKnown(crud.items.map((r) => r.orderTotal)),
+  revenueTotal: sumKnown(crud.items.map((r) => r.revenueTotalCents)),
+  revenueToday: sumKnown(crud.items.map((r) => r.revenueTodayCents))
+}));
 
 const pagePartial = computed(() => crud.total > crud.items.length);
 
@@ -363,29 +367,51 @@ interface DailyRevenueRow {
 const dailyRevenueRows = ref<DailyRevenueRow[]>([]);
 const dailyRevenueDays = ref<7 | 30 | 90>(7);
 const dailyRevenueLoading = ref(false);
+const dailyRevenueFailed = ref(false);
+let dailyRevenueSeq = 0;
 
 async function fetchDailyRevenue() {
+  const seq = ++dailyRevenueSeq;
   dailyRevenueLoading.value = true;
   try {
-    dailyRevenueRows.value = await api.request<DailyRevenueRow[]>(
+    const rows = await api.request<DailyRevenueRow[]>(
       AdminEndpoints.reportsDevicesDailyRevenue(
         deviceId.value || undefined,
         dailyRevenueDays.value
       ),
       'GET'
     );
+    if (seq !== dailyRevenueSeq) return;
+    dailyRevenueRows.value = rows || [];
+    dailyRevenueFailed.value = false;
   } catch {
+    if (seq !== dailyRevenueSeq) return;
+    // 失败 ≠ 暂无营收：保留错误态，不落假空
     dailyRevenueRows.value = [];
+    dailyRevenueFailed.value = true;
   } finally {
-    dailyRevenueLoading.value = false;
+    if (seq === dailyRevenueSeq) dailyRevenueLoading.value = false;
   }
 }
+
+const dailyRevenueCoverage = computed(() =>
+  dailyRevenueFailed.value
+    ? '趋势数据加载失败，未统计'
+    : trendCoverageText(
+        dailyRevenueRows.value.map((r) => r.date),
+        dailyRevenueDays.value
+      )
+);
 
 const dailyRevenueOption = computed<EChartsOption | null>(() => {
   const rows = dailyRevenueRows.value;
   if (!rows.length) return null;
   const byDate = new Map<string, number>();
-  for (const r of rows) byDate.set(r.date, (byDate.get(r.date) || 0) + r.revenueCents);
+  for (const r of rows) {
+    const v = finiteOrNull(r.revenueCents);
+    if (v == null) continue;
+    byDate.set(r.date, (byDate.get(r.date) || 0) + v);
+  }
   const labels = [...byDate.keys()].sort();
   return seriesOption({
     labels,
@@ -418,10 +444,19 @@ function deviceReportDeviceCountHint(ready: boolean) {
 
 function deviceReportOfflineHint(ready: boolean) {
   if (!ready) return UI_COPY.loading;
+  // 离线数是独立请求：失败/未回 ⇒ 未统计，绝不报「全部在线」
+  if (offlineFailed.value) return '离线数加载失败';
+  if (offlineTotal.value == null) return UI_COPY.loading;
   // MA-008：本页 KPI 跟随设备台账＝全量（含未投放/已退役柜）；运营工作台同名 KPI 只算投放柜。
-  // 两侧口径都是刻意的（不许顺手对齐），差别放在页头 HelpTip，避免运营误以为数据对不上。
   if (offlineTotal.value) return '点击筛选离线';
   return '全部在线';
+}
+
+/** 客单：订单为 0/缺失时客单不存在，显未统计而非 ¥0.00。 */
+function avgOrderText(avgCents?: number | null, orders?: number | null) {
+  const o = finiteOrNull(orders);
+  if (o == null || o <= 0) return '未统计';
+  return yuanText(avgCents);
 }
 
 function deviceReportClearOnlineFilter() {
@@ -452,19 +487,21 @@ const kpiTiles = computed(() => {
     },
     {
       label: '离线设备',
-      value: ready ? String(offlineTotal.value) : fallback,
+      value: !ready ? fallback : offlineTotal.value == null ? '未统计' : String(offlineTotal.value),
       accent: 'accent-amber',
       hint: offlineHint,
       action: ready ? deviceReportToggleOfflineFilter : undefined
     },
     {
-      label: '累计营收',
+      label: '累计营收（毛额）',
       value: ready ? yuanText(sum.value.revenueTotal) : fallback,
       accent: 'accent-violet',
-      hint: ready ? pageHint || `订单 ${sum.value.orderTotal}` : fallback
+      hint: ready
+        ? pageHint || `订单 ${sum.value.orderTotal == null ? '未统计' : sum.value.orderTotal}`
+        : fallback
     },
     {
-      label: '今日营收',
+      label: '今日营收（毛额）',
       value: ready ? yuanText(sum.value.revenueToday) : fallback,
       accent: 'accent-blue',
       hint: ready ? pageHint : fallback
@@ -487,11 +524,12 @@ const csvOptions: CrudCsvOptions = {
     '温度',
     '固件',
     '累计订单',
-    '累计营收',
+    '累计营收（毛额）',
     '累计客单',
     '今日订单',
-    '今日营收',
+    '今日营收（毛额）',
     '今日客单',
+    '近7日在线率%',
     '累计会话',
     '进行中'
   ],
@@ -510,12 +548,13 @@ const csvOptions: CrudCsvOptions = {
       row.firmwareVersion || '',
       row.orderTotal,
       `${yuanText(row.revenueTotalCents)}`,
-      `${yuanTextZero(row.avgOrderValueTotalCents)}`,
+      avgOrderText(row.avgOrderValueTotalCents, row.orderTotal),
       row.orderToday,
       `${yuanText(row.revenueTodayCents)}`,
-      `${yuanTextZero(row.avgOrderValueTodayCents)}`,
+      avgOrderText(row.avgOrderValueTodayCents, row.orderToday),
       row.sessionTotal,
-      row.sessionActive
+      row.sessionActive,
+      row.onlineRate7d == null ? '' : (row.onlineRate7d * 100).toFixed(1)
     ])
 };
 
@@ -543,9 +582,11 @@ async function loadOfflineTotal() {
   try {
     const q = new URLSearchParams({ online: 'OFFLINE', page: '0', size: '1' });
     const data = await api.request<{ total?: number }>(AdminEndpoints.reportsDevicesList(q), 'GET');
-    offlineTotal.value = Number(data.total) || 0;
+    offlineTotal.value = finiteOrNull(data.total);
+    offlineFailed.value = offlineTotal.value == null;
   } catch {
-    offlineTotal.value = 0;
+    offlineTotal.value = null;
+    offlineFailed.value = true;
   }
 }
 
@@ -621,6 +662,11 @@ onActivated(() => {
   margin-bottom: var(--space-2);
 }
 
+.trend-coverage {
+  margin-top: var(--space-2);
+  font-size: var(--admin-font-size-sm);
+  color: var(--layout-muted);
+}
 .trend-title {
   font-weight: 600;
   font-size: 14px;

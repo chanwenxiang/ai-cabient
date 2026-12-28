@@ -302,7 +302,7 @@
                 class-name="col-status"
                 label-class-name="col-status"
               >
-                <template #default="{ row }">{{ (row.shareBps / 100).toFixed(2) }}%</template>
+                <template #default="{ row }">{{ bpsText(row.shareBps) }}</template>
               </el-table-column>
               <el-table-column
                 label="月费基数"
@@ -320,7 +320,7 @@
                 class-name="col-status"
                 label-class-name="col-status"
               >
-                <template #default="{ row }">{{ yuanTextZero(row.amountCents) }}</template>
+                <template #default="{ row }">{{ yuanText(row.amountCents) }}</template>
               </el-table-column>
               <el-table-column
                 label="状态"
@@ -396,7 +396,7 @@
                 class-name="col-status"
                 label-class-name="col-status"
               >
-                <template #default="{ row }">{{ yuanTextZero(row.amountCents) }}</template>
+                <template #default="{ row }">{{ yuanText(row.amountCents) }}</template>
               </el-table-column>
               <el-table-column
                 label="状态"
@@ -536,7 +536,10 @@
             <el-input v-model="contractForm.landlordName" />
           </el-form-item>
           <el-form-item label="联系电话">
-            <el-input v-model="contractForm.landlordPhone" />
+            <el-input
+              v-model="contractForm.landlordPhone"
+              placeholder="脱敏显示时不改即保留原号码；改号填完整号码，清空填空"
+            />
           </el-form-item>
         </div>
         <div class="form-grid">
@@ -688,9 +691,7 @@
         <el-form-item label="场地"
           >{{ rentPayTarget?.siteName }} · {{ rentPayTarget?.billMonth }}</el-form-item
         >
-        <el-form-item label="应付金额">{{
-          yuanTextZero(rentPayTarget?.amountCents || 0)
-        }}</el-form-item>
+        <el-form-item label="应付金额">{{ yuanText(rentPayTarget?.amountCents) }}</el-form-item>
         <SettlementPayeePicker
           :model-value="rentPaySelection"
           :categories="['SITE']"
@@ -759,12 +760,12 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import {
+  bpsText,
   yuanToCents,
   yuanText,
-  yuanTextZero,
   centsToYuanFixed,
   centsToYuanNumber
-} from '@/utils/display';
+} from '@/utils/display'; // 租金/流量费缺失显未统计，不假 ¥0.00
 import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import AddressPicker from '@/components/AddressPicker.vue';
@@ -1520,7 +1521,7 @@ async function voidBill(row: SiteRentBillDto) {
     // §12 #94：原先正文只有「确认作废该账单？」——列表里一屏十几条账单，
     // 没有点位/设备/账期/金额就无法确认点的是哪一条，而作废不可恢复。
     await ElMessageBox.confirm(
-      `作废后不可恢复：点位 ${row.siteName || row.deviceId || '暂无'}｜${row.billMonth || '账期不明'} 场地租金 ${yuanTextZero(row.amountCents || 0)}（该笔应收不再计入对账）`,
+      `作废后不可恢复：点位 ${row.siteName || row.deviceId || '暂无'}｜${row.billMonth || '账期不明'} 场地租金 ${yuanText(row.amountCents)}（该笔应收不再计入对账）`,
       '作废账单',
       { type: 'warning', confirmButtonText: '确认作废', cancelButtonText: '取消' }
     );
@@ -1540,7 +1541,7 @@ async function markDataFeePaid(row: DeviceDataFeeBillDto) {
   try {
     // §12 #94：设备+账期已带，但缺金额——「标记已付」是确认一笔应收已结清的动作
     await ElMessageBox.confirm(
-      `确认将「${row.deviceName || row.deviceId} · ${row.billMonth}」流量费 ${yuanTextZero(row.amountCents || 0)} 标记已付？仅改台账，不会扣款。`,
+      `确认将「${row.deviceName || row.deviceId} · ${row.billMonth}」流量费 ${yuanText(row.amountCents)} 标记已付？仅改台账，不会扣款。`,
       '标记已付',
       { type: 'warning', confirmButtonText: '确认标记', cancelButtonText: '取消' }
     );
@@ -1560,7 +1561,7 @@ async function voidDataFeeBill(row: DeviceDataFeeBillDto) {
   try {
     // §12 #94：同场地租金的作废，必须能认出是哪一台柜、哪个账期、多少钱
     await ElMessageBox.confirm(
-      `作废后不可恢复：设备 ${row.deviceName || row.deviceId}｜${row.billMonth || '账期不明'} 流量费 ${yuanTextZero(row.amountCents || 0)}（该笔应收不再计入对账）`,
+      `作废后不可恢复：设备 ${row.deviceName || row.deviceId}｜${row.billMonth || '账期不明'} 流量费 ${yuanText(row.amountCents)}（该笔应收不再计入对账）`,
       '作废账单',
       { type: 'warning', confirmButtonText: '确认作废', cancelButtonText: '取消' }
     );

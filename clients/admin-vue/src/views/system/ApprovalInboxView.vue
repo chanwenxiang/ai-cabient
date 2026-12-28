@@ -307,13 +307,24 @@ async function enrichTask(task: ApprovalTask): Promise<string[]> {
     );
     const lines = detail?.lines || [];
     if (!detail || !lines.length) throw new Error('采购单明细为空');
+    // 任一行数量/单价缺失 ⇒ 合计未知，抛错阻断盲批，不把未知当 0 低估涉钱合计
+    if (
+      lines.some(
+        (l: AdminDynamicRow) =>
+          l.orderedQty == null ||
+          l.unitCostCents == null ||
+          !Number.isFinite(Number(l.orderedQty)) ||
+          !Number.isFinite(Number(l.unitCostCents))
+      )
+    ) {
+      throw new Error('采购单明细金额未统计');
+    }
     const totalCents = lines.reduce(
-      (sum: number, l: AdminDynamicRow) =>
-        sum + Number(l.orderedQty || 0) * Number(l.unitCostCents || 0),
+      (sum: number, l: AdminDynamicRow) => sum + Number(l.orderedQty) * Number(l.unitCostCents),
       0
     );
     const totalQty = lines.reduce(
-      (sum: number, l: AdminDynamicRow) => sum + Number(l.orderedQty || 0),
+      (sum: number, l: AdminDynamicRow) => sum + Number(l.orderedQty),
       0
     );
     task.amountCents = totalCents;
@@ -338,16 +349,22 @@ async function enrichTask(task: ApprovalTask): Promise<string[]> {
       'GET'
     );
     if (!rows?.length) throw new Error('库存调整明细为空');
-    const delta = rows.reduce((sum, r) => sum + Number(r.delta || 0), 0);
-    const totalCostCents = rows.reduce(
-      (sum, r) => sum + Math.abs(Number(r.delta || 0)) * Number(r.costCents || 0),
-      0
-    );
-    if (task.amountCents == null && totalCostCents > 0) task.amountCents = totalCostCents;
+    const deltaKnown = rows.every((r) => r.delta != null && Number.isFinite(Number(r.delta)));
+    const delta = deltaKnown ? rows.reduce((sum, r) => sum + Number(r.delta), 0) : null;
+    const costKnown =
+      deltaKnown && rows.every((r) => r.costCents != null && Number.isFinite(Number(r.costCents)));
+    const totalCostCents = costKnown
+      ? rows.reduce((sum, r) => sum + Math.abs(Number(r.delta)) * Number(r.costCents), 0)
+      : null;
+    // 成本/差异任一缺失 ⇒ 金额未知保持 null，不以部分合计冒充涉钱金额
+    if (task.amountCents == null && totalCostCents != null && totalCostCents > 0) {
+      task.amountCents = totalCostCents;
+    }
     const location = rows[0].warehouseId
       ? `仓库 ${rows[0].warehouseId}${rows[0].binId != null ? ` · 货位 ${rows[0].binId}` : ''}`
       : `设备 ${rows[0].deviceId || '-'}`;
-    task.amountText = `${delta >= 0 ? '盘盈' : '盘亏'} ${Math.abs(delta)} 件`;
+    task.amountText =
+      delta == null ? '差异未统计' : `${delta >= 0 ? '盘盈' : '盘亏'} ${Math.abs(delta)} 件`;
     task.keyFields = `${location} · ${rows.length} 个 SKU · 合计${task.amountText}`;
     task.detailLoaded = true;
     return rows.map(

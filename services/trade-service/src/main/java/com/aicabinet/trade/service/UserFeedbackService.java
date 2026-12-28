@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.common.dto.ReplyFeedbackRequest;
 import com.aicabinet.common.dto.SubmitFeedbackRequest;
+import org.springframework.dao.DuplicateKeyException;
 import com.aicabinet.common.dto.UserFeedbackDto;
 import com.aicabinet.trade.domain.UserFeedback;
 import com.aicabinet.trade.domain.UserFeedbackMessage;
@@ -67,6 +68,17 @@ public class UserFeedbackService {
         if (content.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "反馈内容不能为空");
         }
+        String idempotencyKey = body.idempotencyKey() == null ? null : body.idempotencyKey().trim();
+        if (idempotencyKey != null && idempotencyKey.isEmpty()) {
+            idempotencyKey = null;
+        }
+        if (idempotencyKey != null) {
+            UserFeedback existing = repository.findByUserIdAndIdempotencyKey(userId, idempotencyKey)
+                    .orElse(null);
+            if (existing != null) {
+                return toDto(existing, true);
+            }
+        }
         UserFeedback row = new UserFeedback();
         row.setUserId(userId);
         row.setFeedbackType(type);
@@ -74,6 +86,7 @@ public class UserFeedbackService {
         row.setContactInfo(sanitizeContactInfo(body.contactInfo()));
         row.setDeviceId(blankToNull(body.deviceId()));
         row.setSessionId(blankToNull(body.sessionId()));
+        row.setIdempotencyKey(idempotencyKey);
         row.setRating(body.rating());
         row.setStatus("PENDING");
         Instant now = Instant.now();
@@ -84,7 +97,16 @@ public class UserFeedbackService {
         String triage = CustomerServicePolicy.feedbackTriageCategory(type, content);
         row.setTriageCategory(triage);
         row.setRouteTo(CustomerServicePolicy.feedbackRouteTo(triage));
-        return toDto(repository.save(row), true);
+        try {
+            return toDto(repository.save(row), true);
+        } catch (DuplicateKeyException e) {
+            if (idempotencyKey == null) {
+                throw e;
+            }
+            UserFeedback existing = repository.findByUserIdAndIdempotencyKey(userId, idempotencyKey)
+                    .orElseThrow(() -> e);
+            return toDto(existing, true);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -103,21 +125,70 @@ public class UserFeedbackService {
         List<UserFeedback> rows = status == null || status.isBlank()
                 ? repository.findAllOrderByCreatedAtDesc()
                 : repository.findByStatusOrderByCreatedAtDesc(status.trim().toUpperCase());
-        // 运营列表不回传 contactInfo，避免历史 XSS 样例进入浏览器
+        // 运营侧 contactInfo 只下发脱敏值、sessionId 不下发（见 toDto）
         return rows.stream().map(f -> toDto(f, false)).toList();
     }
 
     @Transactional(readOnly = true)
     public PageResult<UserFeedbackDto> listPage(Long operatorId, String status, int page, int size) {
+        return listPage(operatorId, status, null, null, null, null, false, page, size);
+    }
+
+    /**
+     * 运营列表筛选：状态 / 关键词（内容或回复）/ 类型 / 创建日期区间 / 仅超期未处理。
+     * 日期接受 yyyy-MM-dd（按 Asia/Shanghai 自然日，结束日含全天）或带偏移的
+     * ISO 日期时间；类型不在已知集合内直接 400，不静默返回空列表误导运营。
+     */
+    @Transactional(readOnly = true)
+    public PageResult<UserFeedbackDto> listPage(Long operatorId, String status, String keyword,
+                                                String feedbackType, String createdFrom,
+                                                String createdTo, boolean overdueOnly,
+                                                int page, int size) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_FEEDBACK, PERM_OPS_FEEDBACK_REPLY);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
         String statusFilter = status == null || status.isBlank() ? null : status.trim().toUpperCase(Locale.ROOT);
-        Page<UserFeedback> result = repository.search(statusFilter, p, s);
+        String typeFilter = feedbackType == null || feedbackType.isBlank()
+                ? null : feedbackType.trim().toUpperCase(Locale.ROOT);
+        if (typeFilter != null && !FEEDBACK_TYPES.contains(typeFilter)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "反馈类型无效");
+        }
+        String keywordFilter = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        Instant from = parseDateBound(createdFrom, false);
+        Instant toExclusive = parseDateBound(createdTo, true);
+        if (from != null && toExclusive != null && !from.isBefore(toExclusive)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "日期区间无效");
+        }
+        Page<UserFeedback> result = repository.search(statusFilter, keywordFilter, typeFilter,
+                from, toExclusive, overdueOnly, Instant.now(), p, s);
         List<UserFeedbackDto> items = result.getRecords().stream().map(f -> toDto(f, false)).toList();
         return new PageResult<>(items, p, s, result.getTotal());
     }
 
+    /** 日期界解析：yyyy-MM-dd 按 Asia/Shanghai 自然日（结束界取次日零点作排他上界）。 */
+    static Instant parseDateBound(String value, boolean endOfDay) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String v = value.trim();
+        try {
+            if (v.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                java.time.LocalDate date = java.time.LocalDate.parse(v);
+                java.time.LocalDate bound = endOfDay ? date.plusDays(1) : date;
+                return bound.atStartOfDay(java.time.ZoneId.of("Asia/Shanghai")).toInstant();
+            }
+            return java.time.OffsetDateTime.parse(v).toInstant();
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "日期格式无效");
+        }
+    }
+
+    /**
+     * 回复用户（对外回复，不是运营内部备注）：回复写入 reply 列并追加消息行，
+     * 消费者「我的反馈」直接可见，且以回复全文发站内通知。系统无内部备注字段，
+     * 运营页文案必须按此口径提示，内部处理意见不得写进回复。
+     * 已处理（HANDLED）可再次调用追加新回复（旧回复不撤回）；已撤回拒绝。
+     */
     @Transactional
     public UserFeedbackDto reply(Long operatorId, Long feedbackId, ReplyFeedbackRequest body) {
         permissionService.requirePermission(operatorId, PERM_OPS_FEEDBACK_REPLY);
@@ -185,6 +256,13 @@ public class UserFeedbackService {
         runWithFeedbackLock(feedbackId, () -> {
             UserFeedback feedback = repository.findByIdForUpdate(feedbackId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "反馈不存在"));
+            // 物理删只许待处理（垃圾/误报）与已撤回：已处理已有用户可见回复与处理记录，
+            // 删掉会抹原文+回复+审计链；未知状态同样拒绝，避免新状态被误删。
+            // 已处理反馈的清理/个人信息删除诉求需另走保留策略拍板，不在此口子放行。
+            if (!"PENDING".equals(feedback.getStatus()) && !"WITHDRAWN".equals(feedback.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该反馈已处理或状态未知，不可删除（当前 " + feedback.getStatus() + "）");
+            }
             repository.deleteById(feedbackId);
             auditService.appendLog(operatorId, "USER_FEEDBACK_DELETE", "USER_FEEDBACK",
                     String.valueOf(feedbackId),
@@ -245,15 +323,22 @@ public class UserFeedbackService {
         }
     }
 
+    /**
+     * includeContact=true 为消费者本人视图（联系方式原文、会话 ID 本人可见）；
+     * false 为运营视图：联系方式只下发脱敏值（此前恒 null，运营页恒显「未留」，
+     * 分不清真未留还是被扣下；脱敏值同时避开历史 XSS 样例原文进浏览器），
+     * sessionId 原始会话标识运营页无展示必要，不下发。
+     */
     private UserFeedbackDto toDto(UserFeedback f, boolean includeContact) {
         return new UserFeedbackDto(
                 f.getFeedbackId(),
                 f.getUserId(),
                 f.getFeedbackType(),
                 f.getContent(),
-                includeContact ? sanitizeContactInfo(f.getContactInfo()) : null,
+                includeContact ? sanitizeContactInfo(f.getContactInfo())
+                        : maskContactInfo(f.getContactInfo()),
                 f.getDeviceId(),
-                f.getSessionId(),
+                includeContact ? f.getSessionId() : null,
                 f.getRating(),
                 f.getStatus(),
                 f.getHandlerId(),
@@ -267,6 +352,43 @@ public class UserFeedbackService {
         if (value == null) return null;
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /**
+     * 运营视图联系方式脱敏（与前端 maskFeedbackContact 同口径、幂等）：
+     * 11 位手机号前 3 后 4；邮箱保留域名；其余账号只留首尾各 1 字、短值整抹。
+     * 先过 sanitizeContactInfo，脚本样例直接 null 不下发。
+     */
+    static String maskContactInfo(String value) {
+        String v = sanitizeContactInfo(value);
+        if (v == null) {
+            return null;
+        }
+        // 🔴 幂等只认本函数产出的确切掩码形态（138****8000 / z****@域名 / w****3 / ****）。
+        // 原先「含 * 即原样返回」可被绕过：用户把联系方式填成 13800138000* 或
+        // zhangsan*@example.com，运营视图就拿到完整手机号/邮箱。非确切掩码先剥 * 再脱敏。
+        if (v.matches("1\\d{2}\\*{4}\\d{4}")
+                || v.matches(".\\*{4}@[^@\\s]+")
+                || v.matches(".\\*{4}.")
+                || "****".equals(v)) {
+            return v;
+        }
+        v = v.replace("*", "");
+        if (v.isBlank()) {
+            return "****";
+        }
+        String digits = v.replaceAll("[\\s-]", "").replaceFirst("^\\+?86(?=1\\d{10}$)", "");
+        if (digits.matches("1\\d{10}")) {
+            return digits.substring(0, 3) + "****" + digits.substring(7);
+        }
+        int at = v.indexOf('@');
+        if (at > 0 && at < v.length() - 1 && !v.contains(" ")) {
+            return v.substring(0, 1) + "****@" + v.substring(at + 1);
+        }
+        if (v.length() <= 4) {
+            return "****";
+        }
+        return v.substring(0, 1) + "****" + v.substring(v.length() - 1);
     }
 
     /** 拒绝明显脚本/事件载荷，避免入库与回传（OBS-020）。 */

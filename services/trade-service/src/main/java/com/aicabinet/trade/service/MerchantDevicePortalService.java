@@ -244,6 +244,30 @@ public class MerchantDevicePortalService {
         permissionService.requirePermission(userId, "merchant:slots:edit");
         merchantPortalGuard.requireAccess(userId);
         merchantFeaturePackService.requireDevicePack(userId, deviceId, MerchantFeaturePacks.FIELD);
+        if (request == null || request.lines() == null || request.lines().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "盘点明细不能为空");
+        }
+        // 防盘点串柜（P1）：草稿所属柜机必须与路径柜机一致。前端切柜后旧柜明细若被误带到
+        // 新柜提交，这里整单 409 fail-closed，绝不把 A 柜实盘覆盖式记到 B 柜台账。
+        if (request.deviceId() != null && !request.deviceId().isBlank()
+                && !deviceId.equals(request.deviceId().trim())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "盘点明细属于其他柜机，已拒绝提交，请重新扫码核对当前柜机后再盘点");
+        }
+        assertEvidenceBelongsToDevice(deviceId, request.photoEvidenceUrl());
+        String clientRequestNo = request.clientRequestNo() == null
+                ? "" : request.clientRequestNo().trim();
+        if (clientRequestNo.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "clientRequestNo 过长（最多 64 字符）");
+        }
+        // 盘亏责任方：DTO @Pattern 已拦 HTTP 入口，这里再兜一层（直调服务层/旧客户端带
+        // 空白或小写时归一，非法值整单 400，绝不静默丢弃或落脏值进事件 detail）。
+        String responsibleParty = normalizeResponsibleParty(request.responsibleParty());
+        String payloadFingerprint = clientRequestNo.isEmpty() ? null
+                : stocktakePayloadFingerprint(userId, deviceId, request);
+        if (!clientRequestNo.isEmpty()) {
+            assertNoPriorStocktakeSubmission(clientRequestNo, userId, deviceId, payloadFingerprint);
+        }
         if (!jiangyiDeviceDirectory.isJiangyi(deviceId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "仅开门柜支持按商品盘点");
         }
@@ -252,9 +276,6 @@ public class MerchantDevicePortalService {
                 java.time.Instant.now().minus(java.time.Duration.ofHours(4)))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "请先在柜机旁完成盘点开门并核对实物后再提交盘点调整");
-        }
-        if (request == null || request.lines() == null || request.lines().isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "盘点明细不能为空");
         }
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (MerchantDoorStocktakeRequest.StocktakeLine line : request.lines()) {
@@ -317,18 +338,121 @@ public class MerchantDevicePortalService {
                     "开门柜盘点盘盈（ref=" + refId + "）", request.photoEvidenceUrl(), refId, gainLines);
             pendingDocNo = gainResult == null ? null : gainResult.docNo();
         }
-        opsEventRepository.insert(newStocktakeEvent(deviceId, refId, results, pendingGainLines,
-                request.photoEvidenceUrl(), request.latitude(), request.longitude()));
+        try {
+            opsEventRepository.insert(newStocktakeEvent(deviceId, refId, results, pendingGainLines,
+                    request.photoEvidenceUrl(), request.latitude(), request.longitude(),
+                    clientRequestNo.isEmpty() ? null : clientRequestNo, userId, payloadFingerprint,
+                    responsibleParty));
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 并发同键（异柜/异人/同意图双提）越过预检后由 V652 唯一索引兜底：
+            // 整单事务回滚（含已调账行与盘盈单），转 409 明确拒绝，不以 500 冒充系统错误。
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该盘点提交已处理或 clientRequestNo 已被占用，请刷新台账核对后再提交");
+        }
         auditService.appendLog(userId, "MERCHANT_DEVICE_STOCKTAKE", "DEVICE", deviceId,
                 "ref=" + refId + "；即时调账行数=" + results.size()
                         + "；待审批盘盈行数=" + pendingGainLines.size()
-                        + (pendingDocNo != null ? "；调整单=" + pendingDocNo : ""));
+                        + (pendingDocNo != null ? "；调整单=" + pendingDocNo : "")
+                        + (responsibleParty != null ? "；盘亏责任方=" + responsibleParty : ""));
         return new MerchantDoorStocktakeResult(deviceId, refId, results, pendingDocNo, pendingGainLines);
     }
+
+    /**
+     * 凭证防串柜：柜机盘点凭证 URL 形如 .../devices/{deviceId}/stocktake-evidence/{fileId}，
+     * URL 里的柜机与提交柜机不一致（A 柜照片满足 B 柜「必须拍照」）整单 409。
+     * 非该形态的 URL（旧客户端/外部凭证）不在此拦截，仍由 requirePhotoEvidence 判非空。
+     */
+    private static void assertEvidenceBelongsToDevice(String deviceId, String evidenceUrl) {
+        if (evidenceUrl == null || evidenceUrl.isBlank()) {
+            return;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("/devices/([^/]+)/stocktake-evidence/")
+                .matcher(evidenceUrl.trim());
+        if (!m.find()) {
+            return;
+        }
+        String evidenceDeviceId = java.net.URLDecoder.decode(m.group(1),
+                java.nio.charset.StandardCharsets.UTF_8);
+        if (!deviceId.equals(evidenceDeviceId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "盘点凭证属于其他柜机，已拒绝提交，请在当前柜机重新拍照后再盘点");
+        }
+    }
+
+    /**
+     * 幂等预检：同键已落盘点事件 ⇒ 同一意图已处理（409 引导刷新核对，不重复调账）；
+     * 异柜/异人/异明细复用同键同样 409，绝不回放或串记。并发双提由 V652 唯一索引兜底。
+     */
+    private void assertNoPriorStocktakeSubmission(String clientRequestNo, Long userId,
+                                                  String deviceId, String payloadFingerprint) {
+        com.aicabinet.trade.domain.DeviceOpsEvent prior = opsEventRepository.selectOne(
+                Wrappers.<com.aicabinet.trade.domain.DeviceOpsEvent>lambdaQuery()
+                        .eq(com.aicabinet.trade.domain.DeviceOpsEvent::getStocktakeClientRequestNo,
+                                clientRequestNo)
+                        .last("LIMIT 1"));
+        if (prior == null) {
+            return;
+        }
+        boolean sameSubmission = deviceId.equals(prior.getDeviceId())
+                && userId != null && userId.equals(prior.getStocktakeOperatorId())
+                && payloadFingerprint != null
+                && payloadFingerprint.equals(prior.getStocktakePayloadFingerprint());
+        throw new ResponseStatusException(HttpStatus.CONFLICT, sameSubmission
+                ? "该盘点已提交，请刷新台账核对结果，不要重复提交"
+                : "clientRequestNo 已被其他柜机/操作人/明细的盘点占用，请重新提交生成新盘点");
+    }
+
+    /**
+     * 盘亏责任方归一与校验：取值集与商户小程序 RESPONSIBLE_PARTIES 逐字一致
+     * （MERCHANT/SUPPLIER/LOGISTICS/NONE/UNDETERMINED）。空/空白 ⇒ null（旧版客户端
+     * 未传，不在此强制盘亏必填——存量小程序不带此字段，强制会整单拒掉其盘亏提交，
+     * 是否收紧待产品拍板）；非空非法值 ⇒ 400，绝不静默丢弃。
+     */
+    private static String normalizeResponsibleParty(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String value = raw.trim().toUpperCase(java.util.Locale.ROOT);
+        switch (value) {
+            case "MERCHANT", "SUPPLIER", "LOGISTICS", "NONE", "UNDETERMINED" -> {
+                return value;
+            }
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "盘亏责任方取值不合法：" + raw.trim());
+        }
+    }
+
+    /** 明细指纹：柜机+操作人+逐行（SKU/实盘/台账快照/生产/到期）+凭证 URL+责任方，行序无关。 */
+    private static String stocktakePayloadFingerprint(Long userId, String deviceId,
+                                                      MerchantDoorStocktakeRequest request) {
+        List<String> rows = new java.util.ArrayList<>();
+        for (MerchantDoorStocktakeRequest.StocktakeLine line : request.lines()) {
+            rows.add(String.valueOf(line.skuId()) + ':' + line.countedQuantity() + ':'
+                    + line.expectedQuantity() + ':' + line.productionDate() + ':' + line.expiryDate());
+        }
+        java.util.Collections.sort(rows);
+        // 责任方进指纹：同键异责任方 = 异意图，须 409 而非当同一提交放过。
+        // 归一口径与落库一致（空归一为空串），避免传空白与未传算出两个指纹。
+        String responsibleParty = normalizeResponsibleParty(request.responsibleParty());
+        String material = deviceId + '|' + userId + '|' + String.join(";", rows) + '|'
+                + (request.photoEvidenceUrl() == null ? "" : request.photoEvidenceUrl().trim())
+                + '|' + (responsibleParty == null ? "" : responsibleParty);
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(material.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
     private com.aicabinet.trade.domain.DeviceOpsEvent newStocktakeEvent(
             String deviceId, String refId, List<MerchantDoorStocktakeResult.LineResult> results,
             List<MerchantDoorStocktakeResult.PendingGainLine> pendingGainLines,
-            String evidenceUrl, Double latitude, Double longitude) {
+            String evidenceUrl, Double latitude, Double longitude,
+            String clientRequestNo, Long operatorId, String payloadFingerprint,
+            String responsibleParty) {
         String location = latitude != null && longitude != null
                 ? "；定位 %.6f,%.6f".formatted(latitude, longitude)
                 : "";
@@ -351,11 +475,15 @@ public class MerchantDevicePortalService {
         // MA-516：凭证 URL 必须落进事件 detail —— 上传配额按「是否已被某次盘点引用」计，
         // 没有引用记录就分不清「历史凭证」与「只传不提交的孤儿」。
         e.setDetail(diffs
+                + (responsibleParty != null ? "；盘亏责任方=" + responsibleParty : "")
                 + (evidenceUrl != null && !evidenceUrl.isBlank()
                         ? "；凭证=有（" + evidenceUrl.trim() + "）"
                         : "；凭证=无")
                 + location);
         e.setCreatedAt(Instant.now());
+        e.setStocktakeClientRequestNo(clientRequestNo);
+        e.setStocktakeOperatorId(clientRequestNo == null ? null : operatorId);
+        e.setStocktakePayloadFingerprint(payloadFingerprint);
         return e;
     }
 
@@ -503,14 +631,14 @@ public class MerchantDevicePortalService {
             revenueTotal += r.revenueTotalCents();
             orderToday += r.orderToday();
             revenueToday += r.revenueTodayCents();
-            sb.append(csv(r.deviceName() == null || r.deviceName().isBlank()
+            sb.append(csvText(r.deviceName() == null || r.deviceName().isBlank()
                             ? r.deviceId() : r.deviceName())).append(',')
                     .append(csv(r.deviceId())).append(',')
                     .append(csv(onlineStatusLabel(r.onlineStatus()))).append(',')
                     .append(csv(r.routeCode())).append(',')
-                    .append(csv(r.address())).append(',')
+                    .append(csvText(r.address())).append(',')
                     .append(r.salesLocked() ? "是" : "否").append(',')
-                    .append(csv(DeviceSalesLockService.displayLockReason(r.salesLockReason()))).append(',')
+                    .append(csvText(DeviceSalesLockService.displayLockReason(r.salesLockReason()))).append(',')
                     .append(r.currentTempC() == null ? "" : r.currentTempC()).append(',')
                     .append(csv(r.firmwareVersion())).append(',')
                     .append(r.orderTotal());
@@ -674,6 +802,11 @@ public class MerchantDevicePortalService {
     private static String csv(String value) {
         // S3：统一走 CsvCells（原实现已有公式中和，补齐 \t\r 前缀覆盖）
         return com.aicabinet.trade.support.CsvCells.escape(value);
+    }
+
+    /** 自由文本列（柜机名/地址/锁机原因）：嵌入 PII 脱敏后再转义。 */
+    private static String csvText(String value) {
+        return com.aicabinet.trade.support.CsvCells.escapeFreeText(value);
     }
 
     /** 旧 gather/status 退场后的绑定态读面：仅返回 bound（采集锁已无生产者，恒 false）。 */

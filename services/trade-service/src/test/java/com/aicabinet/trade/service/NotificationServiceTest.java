@@ -574,4 +574,44 @@ class NotificationServiceTest {
                 ExternalNotificationDispatcher.appendSmsUnsubscribe("活动通知 回TD退订"));
         assertNull(ExternalNotificationDispatcher.appendSmsUnsubscribe(null));
     }
+
+    @Test
+    void notifyOpsInApp_repeatWithinBucket_usesSameInsertIgnoreKey() {
+        // 消息重复修复（lane D）：OPS 站内信此前 clientMsgId=null 普通 save，重试即重复行；
+        // 现在同桶内同文案键一致，靠 insertIgnore 唯一键只留一条。
+        NotificationService service = service();
+        long opsUserId = com.aicabinet.common.constants.CabinetConstants.OPERATOR_USER_ID_START + 1;
+
+        service.notifyOpsInApp(opsUserId, "柜机离线", "D1 已离线", "DEVICE", "D1");
+        service.notifyOpsInApp(opsUserId, "柜机离线", "D1 已离线", "DEVICE", "D1");
+
+        ArgumentCaptor<NotificationLog> captor = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(logRepository, times(2)).insertIgnore(captor.capture());
+        verify(logRepository, never()).save(any(NotificationLog.class));
+        String key = captor.getAllValues().get(0).getClientMsgId();
+        assertEquals(key, captor.getAllValues().get(1).getClientMsgId());
+        org.junit.jupiter.api.Assertions.assertTrue(key.startsWith("inapp:ops:"));
+        org.junit.jupiter.api.Assertions.assertTrue(key.length() <= 64, "键长超列宽: " + key);
+    }
+
+    @Test
+    void sendManual_duplicateWithinWindow_returnsExistingWithoutInsert() {
+        // 双击/超时重试：120 秒窗口内同收件人同文案命中既有行，不重复落库。
+        NotificationService service = service();
+        NotificationLog existing = new NotificationLog();
+        existing.setId(42L);
+        existing.setTitle("维护通知");
+        existing.setBody("今晚维护");
+        existing.setTemplateCode("OPS_MANUAL");
+        existing.setChannel("IN_APP");
+        existing.setAudience("CONSUMER");
+        existing.setUserId(100L);
+        when(logRepository.selectList(any())).thenReturn(java.util.List.of(existing));
+
+        var dto = service.sendManual(1L, new com.aicabinet.common.dto.AdminManualNotificationRequest(
+                "CONSUMER", 100L, null, "维护通知", "今晚维护", null, null));
+
+        assertEquals(42L, dto.id());
+        verify(logRepository, never()).save(any(NotificationLog.class));
+    }
 }

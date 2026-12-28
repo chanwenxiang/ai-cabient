@@ -5,6 +5,7 @@ import com.aicabinet.common.dto.PaymentPlatformBillLineDto;
 import com.aicabinet.common.dto.PaymentReconciliationDetailDto;
 import com.aicabinet.common.dto.PaymentReconciliationDto;
 import com.aicabinet.common.dto.PageResult;
+import com.aicabinet.common.util.SensitiveMask;
 import com.aicabinet.trade.domain.PaymentPlatformBillLine;
 import com.aicabinet.trade.domain.PaymentReconciliation;
 import com.aicabinet.trade.reconciliation.PlatformBillLine;
@@ -131,7 +132,7 @@ public class ReconciliationService {
         List<PaymentPlatformBillLineDto> lines = support.billLineRepository().findByReconId(reconId).stream()
                 .map(this::toLineDto)
                 .toList();
-        return new PaymentReconciliationDetailDto(toDto(recon), recon.getDetail(), lines);
+        return new PaymentReconciliationDetailDto(toDto(recon), maskDetailJson(recon.getDetail()), lines);
     }
 
     @Transactional
@@ -262,8 +263,36 @@ public class ReconciliationService {
         if (message == null || message.isBlank()) {
             return "(no message)";
         }
-        String s = message.trim();
+        // 异常消息可嵌渠道响应/账单预览/download_url（签名地址），落 detail/审计/告警前先脱敏再截断
+        String s = SensitiveMask.freeText(message.trim());
         return s.length() <= 300 ? s : s.substring(0, 300) + "…";
+    }
+
+    /**
+     * detail JSON 出口脱敏：只掩自由文本字段（error / platformBillMissingPreview，
+     * 存量行写入时未脱敏），计数与 ledgerOnlyOrderIds 等勾稽字段原样保留。
+     * 解析失败（历史脏数据）整串过 freeText，宁可多掩不透传原文。
+     */
+    private String maskDetailJson(String detail) {
+        if (detail == null || detail.isBlank()) {
+            return detail;
+        }
+        try {
+            var node = support.objectMapper().readTree(detail);
+            if (node.isObject()) {
+                var obj = (com.fasterxml.jackson.databind.node.ObjectNode) node;
+                for (String field : List.of("error", "platformBillMissingPreview")) {
+                    var v = obj.get(field);
+                    if (v != null && v.isTextual()) {
+                        obj.put(field, SensitiveMask.freeText(v.asText()));
+                    }
+                }
+                return support.objectMapper().writeValueAsString(obj);
+            }
+        } catch (Exception ignore) {
+            // 落到整串脱敏
+        }
+        return SensitiveMask.freeText(detail);
     }
 
     private PaymentReconciliation doReconcile(LocalDate date, String channel, PaymentReconciliation existing) {
@@ -549,8 +578,9 @@ public class ReconciliationService {
         return new PaymentPlatformBillLineDto(
                 line.getLineId(), line.getPlatformTradeNo(), line.getMerchantOrderNo(),
                 line.getAmountCents(), line.getTradeTime(), line.getTradeType(), line.isMatched(),
-                // WA-035：读侧把 JSONB 字符串字面量反解回 CSV 原文，运营肉眼比对不再见引号转义
-                PlatformBillLine.unwrapRawDetail(line.getRawDetail())
+                // WA-035：读侧把 JSONB 字符串字面量反解回 CSV 行供肉眼比对；原文含用户标识/
+                // 对方账户/备注 PII，下发前按形态脱敏（库内原值不动，单号有结构化列）
+                SensitiveMask.freeText(PlatformBillLine.unwrapRawDetail(line.getRawDetail()))
         );
     }
 

@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   blindReasonOptions,
   buildUpdateLineBody,
+  changedStocktakeRows,
+  stocktakeRowDraftKey,
+  isValidCountedInput,
+  stocktakeSubmitGate,
+  stocktakeSubmitGateForRows,
+  unenteredStocktakeCount,
   diffDirectionLabel,
   diffReasonLabel,
   diffReasonOptionsFor,
@@ -114,17 +120,21 @@ describe('lineDiff（未录入 ≠ 填 0）', () => {
 });
 
 describe('buildUpdateLineBody', () => {
-  it('负数/非整数拒绝', () => {
+  it('负数/非整数/漏传拒绝；null 是显式清空实盘、合法', () => {
     expect(buildUpdateLineBody(-1, '', null)).toMatchObject({ ok: false });
     expect(buildUpdateLineBody(1.5, '', null)).toMatchObject({ ok: false });
-    expect(buildUpdateLineBody(null, '', null)).toMatchObject({ ok: false });
+    expect(buildUpdateLineBody(undefined, '', null)).toMatchObject({ ok: false });
+    expect(buildUpdateLineBody(null, ' 复核中 ', 'NORMAL_SHRINKAGE')).toEqual({
+      ok: true,
+      body: { countedQty: null, notes: '复核中', diffReason: null }
+    });
   });
 
-  it('空备注/空原因归一为 undefined（= 未分类不传）', () => {
+  it('空备注/空原因显式发送（空串/null），让服务端真正清空', () => {
     const r = buildUpdateLineBody(7, '  ', '');
     expect(r).toEqual({
       ok: true,
-      body: { countedQty: 7, notes: undefined, diffReason: undefined }
+      body: { countedQty: 7, notes: '', diffReason: null }
     });
   });
 
@@ -215,5 +225,51 @@ describe('resolveWarehouseGate', () => {
     expect(gate.state).toBe('loading');
     expect(gate.nameText).toBe('加载中…');
     expect(gate.enabled).toBe(false);
+  });
+});
+
+describe('changedStocktakeRows / stocktakeSubmitGate（清空与未录完）', () => {
+  const saved = { lineId: 1, countedInput: '7', notesInput: '', diffReason: '' };
+  const baseline = new Map([[1, stocktakeRowDraftKey(saved)]]);
+
+  it('已保存实盘被清空算改动，必须落库 null', () => {
+    expect(changedStocktakeRows([{ ...saved, countedInput: '' }], baseline)).toHaveLength(1);
+  });
+
+  it('只改备注或只改原因也算改动', () => {
+    expect(changedStocktakeRows([{ ...saved, notesInput: '破损' }], baseline)).toHaveLength(1);
+    expect(
+      changedStocktakeRows([{ ...saved, diffReason: 'NORMAL_SHRINKAGE' }], baseline)
+    ).toHaveLength(1);
+    expect(changedStocktakeRows([saved], baseline)).toHaveLength(0);
+  });
+
+  it('未录入单独计数，未录完禁止提交', () => {
+    expect(
+      unenteredStocktakeCount([{ countedInput: '' }, { countedInput: '0' }, { countedInput: ' ' }])
+    ).toBe(2);
+    expect(stocktakeSubmitGate(3, 2)).toMatchObject({ ok: false, unentered: 1 });
+    expect(stocktakeSubmitGate(3, 3)).toMatchObject({ ok: true, unentered: 0 });
+  });
+
+  it('小数/负数/非数字不算已录入，确认文案不得称全部一致', () => {
+    expect(isValidCountedInput('0')).toBe(true);
+    expect(isValidCountedInput(' 7 ')).toBe(true);
+    for (const v of ['', ' ', '1.5', '-1', 'abc', null, undefined]) {
+      expect(isValidCountedInput(v)).toBe(false);
+    }
+    const gate = stocktakeSubmitGateForRows([
+      { countedInput: '7' },
+      { countedInput: '1.5' },
+      { countedInput: '' }
+    ]);
+    expect(gate).toMatchObject({ ok: false, unentered: 1, invalid: 1 });
+    expect(gate.message).toContain('未录入');
+    expect(gate.message).toContain('不合法');
+    expect(stocktakeSubmitGateForRows([{ countedInput: '0' }])).toMatchObject({
+      ok: true,
+      unentered: 0,
+      invalid: 0
+    });
   });
 });

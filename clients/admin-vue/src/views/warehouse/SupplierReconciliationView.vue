@@ -13,8 +13,7 @@ import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import HelpTip from '@/components/HelpTip.vue';
 import { useAuthStore } from '@/stores/auth';
-import { centsToYuanDigits } from '@aicabinet/shared-uni/format';
-import { yuanText } from '@/utils/display';
+import { centsToYuanCsv, yuanText } from '@/utils/display'; // CSV 金额缺失导空串，不用 centsToYuanDigits 默认假 0.00
 import { escapeCsvCell } from '@/utils/csv';
 
 interface SupplierOption {
@@ -55,6 +54,7 @@ const loading = ref(false);
 
 const suppliersLoading = ref(false);
 async function loadSuppliers() {
+  if (!canList.value) return;
   suppliersLoading.value = true;
   try {
     const data = await api.request<{ items: SupplierOption[] }>(
@@ -77,27 +77,52 @@ void loadSuppliers();
  * 🔴 结果**成功也不清空旧结果之外的状态**——查询失败时保留旧结果并提示，
  * 「接口挂了」和「查无数据」是两回事（照 claim-ledger 的失败不致盲先例）。
  */
+let generateSeq = 0;
 async function generate() {
+  if (loading.value) return;
   if (!supplierId.value || !month.value) {
     ElMessage.warning('请先选择供应商和对账月份');
     return;
   }
+  const now = new Date();
+  const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  if (month.value > currentMonth) {
+    ElMessage.warning('对账月份不能是未来月份');
+    return;
+  }
+  const seq = ++generateSeq;
+  const reqSupplierId = supplierId.value;
+  const reqMonth = month.value;
   loading.value = true;
   try {
-    const q = new URLSearchParams({ supplierId: supplierId.value, month: month.value });
-    result.value = await api.request<ReconciliationResult>(
+    const q = new URLSearchParams({ supplierId: reqSupplierId, month: reqMonth });
+    const fresh = await api.request<ReconciliationResult>(
       AdminEndpoints.supplierReconciliation(q),
       'GET'
     );
+    if (seq !== generateSeq) return;
+    result.value = fresh;
   } catch (e) {
+    if (seq !== generateSeq) return;
     ElMessage.error(e instanceof Error ? e.message : '生成对账单失败');
   } finally {
-    loading.value = false;
+    if (seq === generateSeq) loading.value = false;
   }
 }
 
+/** 换供应商/月份后旧对账单即失效：防把上一张单当当前选择导出外发 */
+function invalidateResult() {
+  generateSeq++;
+  loading.value = false;
+  result.value = null;
+}
+
 const hasAnyData = (r: ReconciliationResult) =>
-  r.openingCents !== 0 || r.receivedCents !== 0 || r.returnedCents !== 0 || r.paidCents !== 0;
+  r.openingCents !== 0 ||
+  r.receivedCents !== 0 ||
+  r.returnedCents !== 0 ||
+  r.paidCents !== 0 ||
+  r.closingCents !== 0;
 
 /**
  * 月份选择器回调。
@@ -107,6 +132,7 @@ const hasAnyData = (r: ReconciliationResult) =>
  */
 function onMonthChange(v: string | Date | null) {
   if (!v) return;
+  invalidateResult();
   if (typeof v === 'string') {
     month.value = v.slice(0, 7);
     return;
@@ -123,20 +149,24 @@ function onMonthChange(v: string | Date | null) {
 function exportCsv() {
   const r = result.value;
   if (!r) return;
+  if (r.supplierId !== supplierId.value || r.month !== month.value) {
+    ElMessage.warning('当前选择已变更，请重新生成对账单后再导出');
+    return;
+  }
   const rows: string[][] = [
     ['供应商月度对账单'],
     ['供应商', r.supplierName, r.supplierId],
     ['对账月份', r.month],
     [],
     ['项目', '金额（元）'],
-    ['期初余额', centsToYuanDigits(r.openingCents)],
-    ['本期新增应付（收货）', centsToYuanDigits(r.receivedCents)],
-    ['本期退货冲减', centsToYuanDigits(r.returnedCents)],
-    ['本期付款', centsToYuanDigits(r.paidCents)],
-    ['期末余额（应付供应商）', centsToYuanDigits(r.closingCents)],
+    ['期初余额', centsToYuanCsv(r.openingCents)],
+    ['本期新增应付（收货）', centsToYuanCsv(r.receivedCents)],
+    ['本期退货冲减', centsToYuanCsv(r.returnedCents)],
+    ['本期付款', centsToYuanCsv(r.paidCents)],
+    ['期末余额（应付供应商）', centsToYuanCsv(r.closingCents)],
     [],
-    ['流水推算当前余额', centsToYuanDigits(r.ledgerBalanceCents)],
-    ['系统应付主表当前余额', centsToYuanDigits(r.mainBalanceCents)],
+    ['流水推算当前余额', centsToYuanCsv(r.ledgerBalanceCents)],
+    ['系统应付主表当前余额', centsToYuanCsv(r.mainBalanceCents)],
     ['两套口径一致', r.ledgerConsistent ? '是' : '否（对账单不可信，需先排查）'],
     [],
     ['生成时间', new Date().toISOString()],
@@ -188,6 +218,7 @@ function exportCsv() {
             placeholder="选择供应商"
             style="width: 260px"
             data-testid="recon-supplier"
+            @change="invalidateResult"
           >
             <el-option
               v-for="s in suppliers"

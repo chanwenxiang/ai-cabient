@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, type UploadRequestOptions } from 'element-plus';
@@ -49,6 +50,8 @@ interface SkuOption {
 const queryBarCode = ref('');
 const stateLoading = ref(false);
 const state = ref<ProductState | null>(null);
+/** state 对应的条码：改条码即清旧状态，防旧商品状态挂在新条码下。 */
+const stateBarCode = ref('');
 
 /**
  * 按商品名搜平台商品（2026-11-10 用户反馈：查审核状态必须记 69 码太反人类）。
@@ -97,6 +100,10 @@ async function onPickSku(skuId: string) {
 // R2-A14：手改条码即视为「不再指向已选商品」，否则下拉里还挂着上一个 SKU，
 // 而查询用的是新条码（两个来源互相矛盾）。
 watch(queryBarCode, (v) => {
+  if (state.value && v.trim() !== stateBarCode.value) {
+    state.value = null;
+    stateBarCode.value = '';
+  }
   if (!pickedSkuId.value) return;
   const picked = skuOptions.value.find((s) => s.skuId === pickedSkuId.value);
   if (picked?.barcode && v !== picked.barcode) pickedSkuId.value = '';
@@ -143,7 +150,9 @@ watch(() => route.query, applyPrefillFromRoute, { immediate: true });
 const createLoading = ref(false);
 const mainImageUploading = ref(false);
 const categories = ref<Category[]>([]);
+const categoriesError = ref('');
 const policy = ref<Policy | null>(null);
+const policyError = ref('');
 
 const refreshText = ref('');
 const refreshLoading = ref(false);
@@ -170,11 +179,13 @@ async function loadState() {
   stateLoading.value = true;
   try {
     const data = await api.request<ProductState>(AdminEndpoints.jiangyiProductState(code), 'GET');
-    if (seq !== stateSeq) return;
+    if (seq !== stateSeq || code !== queryBarCode.value.trim()) return;
     state.value = data;
+    stateBarCode.value = code;
   } catch (e) {
-    if (seq !== stateSeq) return;
+    if (seq !== stateSeq || code !== queryBarCode.value.trim()) return;
     state.value = null;
+    stateBarCode.value = '';
     ElMessage.error(errorMessage(e, '查询状态失败'));
   } finally {
     if (seq === stateSeq) stateLoading.value = false;
@@ -247,6 +258,7 @@ async function doCreate() {
       }
     );
     state.value = res ?? null;
+    stateBarCode.value = res ? createForm.barCode.trim() : '';
     queryBarCode.value = createForm.barCode.trim();
     if (!res) {
       // 后端只在条码已挂接平台商品时返回状态快照；未挂接的新条码返回 null，不能解引用
@@ -270,12 +282,21 @@ async function doCreate() {
 }
 
 async function doRefresh() {
-  const codes = refreshText.value
-    .split(/[\s,，;；]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  if (refreshLoading.value) return;
+  const codes = [
+    ...new Set(
+      refreshText.value
+        .split(/[\s,，;；]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )
+  ];
   if (!codes.length) {
     ElMessage.warning('请输入至少一个条码');
+    return;
+  }
+  if (codes.length > 100) {
+    ElMessage.warning(`单次最多刷新 100 个条码（去重后 ${codes.length} 个），请分批提交`);
     return;
   }
   refreshLoading.value = true;
@@ -293,14 +314,21 @@ async function doRefresh() {
 }
 
 onMounted(async () => {
+  // 类目/策略分别加载：一个失败不连累另一个，失败显式提示而非静默空下拉/无说明
   try {
     categories.value = await api.request<Category[]>(
       AdminEndpoints.jiangyiProductCategories,
       'GET'
     );
+  } catch (e) {
+    categories.value = [];
+    categoriesError.value = errorMessage(e, '类目列表加载失败，建档类目暂不可选');
+  }
+  try {
     policy.value = await api.request<Policy>(AdminEndpoints.jiangyiCapturePolicy, 'GET');
-  } catch {
-    /* 只读参考，失败不阻断 */
+  } catch (e) {
+    policy.value = null;
+    policyError.value = errorMessage(e, '采集策略加载失败，拍摄张数以商户小程序提示为准');
   }
 });
 </script>
@@ -429,6 +457,13 @@ onMounted(async () => {
             /></el-form-item>
             <el-form-item label="品牌"><el-input v-model="createForm.brandName" /></el-form-item>
             <el-form-item label="类目">
+              <InlineNotice
+                v-if="categoriesError"
+                type="error"
+                :closable="false"
+                show-icon
+                :title="categoriesError"
+              />
               <el-select v-model="createForm.categoryId" placeholder="选择类目" clearable>
                 <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
               </el-select>
@@ -482,6 +517,13 @@ onMounted(async () => {
           <div v-if="policy" class="rules-hint">
             手机采集需 {{ policy.shotCount }} 张：{{ policy.shotHints.join('、') }}
           </div>
+          <InlineNotice
+            v-else-if="policyError"
+            type="warning"
+            :closable="false"
+            show-icon
+            :title="policyError"
+          />
         </el-card>
       </el-col>
     </el-row>

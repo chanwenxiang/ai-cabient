@@ -142,9 +142,19 @@ public class MediaAssetService {
         }
         asset.setStatus(STATUS_ACTIVE);
         asset.setUploadedBy(operatorId);
-        assetRepository.insert(asset);
-        auditService.appendLog(operatorId, "MEDIA_ASSET_UPLOAD", "MEDIA_ASSET",
-                String.valueOf(asset.getAssetId()), "title=" + asset.getTitle() + ",type=" + asset.getAssetType());
+        try {
+            assetRepository.insert(asset);
+            auditService.appendLog(operatorId, "MEDIA_ASSET_UPLOAD", "MEDIA_ASSET",
+                    String.valueOf(asset.getAssetId()), "title=" + asset.getTitle() + ",type=" + asset.getAssetType());
+        } catch (RuntimeException e) {
+            // 对象已入 MinIO 而元数据/审计落库失败：清理孤儿对象再抛（事务回滚管不到对象存储）
+            try {
+                minioVideoService.removeObject(storageUri);
+            } catch (Exception cleanup) {
+                log.warn("ad asset orphan cleanup failed uri={}", storageUri, cleanup);
+            }
+            throw e;
+        }
         return toDto(asset);
     }
 
@@ -156,7 +166,7 @@ public class MediaAssetService {
     private MediaAssetDto doUpdate(Long operatorId, Long assetId, UpsertMediaAssetRequest request) {
         MediaAsset asset = requireAssetForUpdate(assetId);
         asset.setTitle(safeTitle(request.title(), asset.getTitle()));
-        asset.setDurationSeconds(Math.max(0, request.durationSeconds()));
+        asset.setDurationSeconds(requireDurationSeconds(request.durationSeconds()));
         if (request.status() != null && !request.status().isBlank()) {
             // MA-084：status 落白名单——垃圾值静默从全部 ACTIVE 过滤面消失，超 16 字符 22001→500
             String status = request.status().trim().toUpperCase();
@@ -193,11 +203,28 @@ public class MediaAssetService {
         }
         assetRepository.deleteById(assetId);
         auditService.appendLog(operatorId, "MEDIA_ASSET_DELETE", "MEDIA_ASSET", String.valueOf(assetId), null);
-        // MinIO 对象尽力清理，失败不影响元数据删除结果
-        try {
-            minioVideoService.removeObject(asset.getStorageUri());
-        } catch (Exception e) {
-            log.warn("ad asset minio cleanup failed assetId={} uri={}", assetId, asset.getStorageUri(), e);
+        // MinIO 对象必须在事务提交后清理：此前事务内先删对象，若后续回滚则元数据复活
+        // 而对象已没，素材预览永久 404 且无从恢复。无事务时（单测直调）立即清理。
+        String storageUri = asset.getStorageUri();
+        Runnable cleanup = () -> {
+            try {
+                minioVideoService.removeObject(storageUri);
+            } catch (Exception e) {
+                log.warn("ad asset minio cleanup failed assetId={} uri={}", assetId, storageUri, e);
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(
+                            new org.springframework.transaction.support.TransactionSynchronization() {
+                                @Override
+                                public void afterCommit() {
+                                    cleanup.run();
+                                }
+                            });
+        } else {
+            cleanup.run();
         }
     }
 
@@ -255,8 +282,9 @@ public class MediaAssetService {
                 return t;
             }
             if ("H5".equals(t)) {
+                // 投放计划 linkUrl 仅小程序渠道跳转、不是 H5 素材通道，勿再指错路
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "H5 素材请使用投放计划外链，禁止上传可执行页面文件");
+                        "不支持 H5 素材上传（禁止上传可执行页面文件），仅支持图片/视频");
             }
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "素材类型仅支持 IMAGE 或 VIDEO");
         }
@@ -414,7 +442,17 @@ public class MediaAssetService {
         return !"qt  ".equals(brand);
     }
 
+    /** 与前端 el-input-number max=3600 对齐：此前后端不限，误填/直调可落天文数字时长卡死轮播。 */
+    private static int requireDurationSeconds(int durationSeconds) {
+        if (durationSeconds < 0 || durationSeconds > 3600) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "durationSeconds 须在 0-3600 之间");
+        }
+        return durationSeconds;
+    }
+
     private static int resolveDurationSeconds(int durationSeconds, String type) {
+        requireDurationSeconds(durationSeconds);
         if (durationSeconds > 0) {
             return durationSeconds;
         }

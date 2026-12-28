@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   adjustmentMeta,
   feeSettledLabel,
+  splitFailureReasonLabel,
   splitSettleMeta,
   tallyTimeLabel
 } from './list-meta-display';
@@ -43,5 +44,16 @@ describe('list-meta-display', () => {
     );
     expect(adjustmentMeta({ billNo: 'MB1' }, fmt)).toBe('账单 MB1');
     expect(adjustmentMeta({}, fmt)).toBe('');
+  });
+
+  it('分账失败原因映射：英文码不裸露，中文说明保留', () => {
+    expect(splitFailureReasonLabel('NOT_ENOUGH_BALANCE')).toBe('商户账户余额不足');
+    expect(splitFailureReasonLabel('NO_AUTH')).toContain('未授权');
+    expect(splitFailureReasonLabel('SOME_UNKNOWN_CODE')).toBe('分账失败，请核对微信收款账户后重试');
+    expect(splitFailureReasonLabel('接收方账户已注销，请联系运营')).toBe(
+      '接收方账户已注销，请联系运营'
+    );
+    expect(splitFailureReasonLabel('')).toBe('');
+    expect(splitFailureReasonLabel(null)).toBe('');
   });
 });

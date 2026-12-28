@@ -102,7 +102,7 @@
         :visible="detailVisible"
         :body-scroll="false"
         aria-label="争议详情"
-        @close="detailVisible = false"
+        @close="closeDetail"
       >
         <text class="detail-title">{{ statusText(detail?.status) }}</text>
         <text class="detail-reason">{{
@@ -329,7 +329,7 @@
             label="查看柜机"
             @click="goDeviceFromDetail"
           />
-          <app-button variant="ghost" label="关闭" @click="detailVisible = false" />
+          <app-button variant="ghost" label="关闭" @click="closeDetail" />
         </view>
       </AppSheet>
     </view>
@@ -506,6 +506,11 @@ function goQueueNext() {
 
 /** 队列模式下处理完一条后自动打开下一条；无下一条则关抽屉并提示处理完 */
 async function advanceQueueAfterHandled(handledTicketId?: string) {
+  // 串单守卫：抽屉已切到另一单时只刷新列表，不关/不顶掉当前单
+  if (detailVisible.value && detail.value?.ticketId !== handledTicketId) {
+    await load();
+    return;
+  }
   const next = nextDisputeInQueue(list.value, handledTicketId, isTerminalDispute);
   await load();
   if (next) {
@@ -625,7 +630,7 @@ async function fetchDisputesList(seq: number) {
   if (seq !== loadSeq) return;
   applyDisputesResponse(res);
   await handlePendingSessionId(seq);
-  await handlePendingTicketId();
+  await handlePendingTicketId(seq);
 }
 
 async function handlePendingSessionId(seq: number) {
@@ -660,7 +665,7 @@ async function handlePendingSessionId(seq: number) {
   }
 }
 
-async function handlePendingTicketId() {
+async function handlePendingTicketId(seq: number) {
   if (!pendingTicketId.value) return;
   const tid = pendingTicketId.value;
   pendingTicketId.value = '';
@@ -675,6 +680,9 @@ async function handlePendingTicketId() {
       row = undefined;
     }
   }
+  // 代际守卫：期间已切 Tab/刷新/手动打开另一单时，迟到的深链打开不得顶掉当前抽屉
+  if (seq !== loadSeq) return;
+  if (detailVisible.value && detail.value?.ticketId !== tid) return;
   if (row) onDetail(row);
 }
 
@@ -737,8 +745,21 @@ function formatTime(t?: string) {
   return formatDateTimeShort(t, '暂无');
 }
 
+function closeDetail() {
+  if (claiming.value || resolving.value) {
+    showError('当前工单处理中，请等待完成后再关闭');
+    return;
+  }
+  detailVisible.value = false;
+}
+
 async function onDetail(item: MerchantDisputeTicket | MerchantDisputeDetailView) {
   if (!item.ticketId) return;
+  // 认领/结案在途锁定当前单：关抽屉打开另一单会让回调串单（合并/关抽屉/队列推进错单）
+  if ((claiming.value || resolving.value) && item.ticketId !== detail.value?.ticketId) {
+    showError('当前工单处理中，请等待完成后再打开其他工单');
+    return;
+  }
   const seq = ++detailSeq;
   let apiSlice: Parameters<typeof mergeDisputeDetailRow>[1] = null;
   try {
@@ -770,10 +791,15 @@ async function onDetail(item: MerchantDisputeTicket | MerchantDisputeDetailView)
 
 async function claimFromDetail() {
   if (!canStartDisputeClaim({ ticketId: detail.value?.ticketId, claiming: claiming.value })) return;
+  const ticketId = detail.value!.ticketId!;
+  const snapshot = detail.value!;
   claiming.value = true;
   try {
-    const ticket = await merchantApi.disputeClaim(detail.value!.ticketId!);
-    detail.value = mergeClaimedDisputeDetail(detail.value!, ticket);
+    const ticket = await merchantApi.disputeClaim(ticketId);
+    // 回调只合并回捕获的那一单；抽屉已切单时不污染当前单
+    if (detail.value?.ticketId === ticketId) {
+      detail.value = mergeClaimedDisputeDetail(snapshot, ticket);
+    }
     showSuccess('已认领');
     await load();
   } catch (e) {
@@ -786,6 +812,21 @@ async function claimFromDetail() {
 async function resolveFromDetail(type: MerchantDisputeResolutionType) {
   if (!canStartDisputeResolve({ ticketId: detail.value?.ticketId, resolving: resolving.value }))
     return;
+  // 入口捕获 ticketId 并同步锁定：原 resolving 置位在确认弹窗 await 之后，
+  // 确认期间关抽屉打开另一单，提交的 handledTicketId 变成新单、body 却是旧单的。
+  const handledTicketId = detail.value!.ticketId!;
+  resolving.value = true;
+  try {
+    await resolveFromDetailInner(type, handledTicketId);
+  } finally {
+    resolving.value = false;
+  }
+}
+
+async function resolveFromDetailInner(
+  type: MerchantDisputeResolutionType,
+  handledTicketId: string
+) {
   // MA-513：先判门闩再弹确认（按钮已禁用，这里挡深链/竞态；未勾选不该先问「确认结案」再报错）
   // M-3：CONFIRM 必须把识别参考清单与金额摆到确认面，并显式回传 items（后端不再兜底猜清单）。
   const suggested = (detail.value?.suggestedItems || []).filter(
@@ -836,21 +877,18 @@ async function resolveFromDetail(type: MerchantDisputeResolutionType) {
     })
   });
   if (!ok) return;
-  resolving.value = true;
   try {
-    const handledTicketId = detail.value!.ticketId;
-    const res = await merchantApi.disputeResolve(handledTicketId!, body);
+    const res = await merchantApi.disputeResolve(handledTicketId, body);
     showSuccess(res.message || displayLabel('dispute_status', 'RESOLVED'));
     if (queueMode.value) {
       await advanceQueueAfterHandled(handledTicketId);
     } else {
-      detailVisible.value = false;
+      // 只关捕获的那一单的抽屉；已切单时不误关当前单
+      if (detail.value?.ticketId === handledTicketId) detailVisible.value = false;
       await load();
     }
   } catch (e) {
     showLongError(e, '结案失败');
-  } finally {
-    resolving.value = false;
   }
 }
 
@@ -927,7 +965,7 @@ async function onReply(
   try {
     await merchantApi.disputeReply(item.ticketId, body);
     showSuccess('已回复');
-    if (queueMode.value && detailVisible.value) {
+    if (queueMode.value && detailVisible.value && detail.value?.ticketId === item.ticketId) {
       await advanceQueueAfterHandled(item.ticketId);
     } else {
       await load();

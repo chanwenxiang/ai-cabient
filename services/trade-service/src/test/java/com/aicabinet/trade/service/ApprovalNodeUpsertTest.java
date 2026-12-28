@@ -60,6 +60,15 @@ class ApprovalNodeUpsertTest {
         // 某个 @SpringBootTest 之后执行才绿 —— 顺序依赖的假绿（单独跑必红）。
         TableInfoHelper.initTableInfo(
                 new MapperBuilderAssistant(new MybatisConfiguration(), ""), ApprovalDefinition.class);
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), ApprovalNode.class);
+        // 保存节点空命中拦截：既有用例的 PERM/ROLE 指派默认命中 1 人。
+        org.mockito.Mockito.lenient()
+                .when(permissionRepository.findUserIdsByPermCode(org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(List.of(100000001L));
+        org.mockito.Mockito.lenient()
+                .when(permissionRepository.findUserIdsByRoleKey(org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(List.of(100000001L));
         service = new ApprovalWorkflowService(
                 definitionRepository, nodeRepository, instanceRepository, taskRepository,
                 permissionRepository, userDepartmentRepository, userInfoMapper, notificationService,
@@ -269,6 +278,94 @@ class ApprovalNodeUpsertTest {
         ApprovalTask next = saved.getAllValues().get(1);
         assertEquals(2, next.getNodeSeq());
         assertEquals(22L, next.getAssigneeUserId());
+    }
+
+    /** 保存归一：PERM/ROLE 小写（种子口径）、DEPT 大写；此前一律大写导致命中 0 人。 */
+    @Test
+    void updateDefinition_normalizesAssigneeValueCase() {
+        ApprovalDefinition def = new ApprovalDefinition();
+        def.setDefId(3L);
+        def.setBizType("X");
+        def.setDefName("X");
+        def.setEnabled(true);
+        when(definitionRepository.selectById(3L)).thenReturn(def);
+        when(nodeRepository.findByDefIdOrderBySeqAsc(3L)).thenReturn(List.of());
+        when(userDepartmentRepository.findUserIdsByDeptKey("FINANCE"))
+                .thenReturn(List.of(100000001L));
+
+        service.updateDefinition(1L, 3L, new UpsertApprovalDefinitionRequest(
+                "X", true, false, null,
+                List.of(
+                        new ApprovalNodeDto(null, 1, "一审", "PERM", "OPS:Approval:List", "ANY"),
+                        new ApprovalNodeDto(null, 2, "二审", "ROLE", "Finance", "ALL"),
+                        new ApprovalNodeDto(null, 3, "三审", "DEPT", "finance", "ANY"))));
+
+        ArgumentCaptor<ApprovalNode> insertCaptor = ArgumentCaptor.forClass(ApprovalNode.class);
+        verify(nodeRepository, times(3)).insert(insertCaptor.capture());
+        List<ApprovalNode> inserted = insertCaptor.getAllValues();
+        assertEquals("ops:approval:list", inserted.get(0).getAssigneeValue());
+        assertEquals("finance", inserted.get(1).getAssigneeValue());
+        assertEquals("FINANCE", inserted.get(2).getAssigneeValue());
+    }
+
+    /** 空命中拦截：权限码写错命中 0 人不得落库。 */
+    @Test
+    void updateDefinition_zeroHitAssignee_rejected() {
+        ApprovalDefinition def = new ApprovalDefinition();
+        def.setDefId(3L);
+        def.setBizType("X");
+        def.setDefName("X");
+        def.setEnabled(true);
+        when(definitionRepository.selectById(3L)).thenReturn(def);
+        when(permissionRepository.findUserIdsByPermCode("ops:nope"))
+                .thenReturn(List.of());
+
+        var ex = org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.updateDefinition(1L, 3L, new UpsertApprovalDefinitionRequest(
+                        "X", true, false, null,
+                        List.of(new ApprovalNodeDto(null, 1, "一审", "PERM", "ops:nope", "ANY")))));
+        assertTrue(ex.getReason().contains("命中 0"));
+        verify(nodeRepository, never()).insert(any());
+    }
+
+    /** 重复 nodeId 拒绝：同一节点传两次会把另一节点误删且序号错位。 */
+    @Test
+    void updateDefinition_duplicateNodeId_rejected() {
+        ApprovalDefinition def = new ApprovalDefinition();
+        def.setDefId(3L);
+        def.setBizType("X");
+        def.setDefName("X");
+        def.setEnabled(true);
+        when(definitionRepository.selectById(3L)).thenReturn(def);
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.updateDefinition(1L, 3L, new UpsertApprovalDefinitionRequest(
+                        "X", true, false, null,
+                        List.of(
+                                new ApprovalNodeDto(10L, 1, "一审", "PERM", "ops:a", "ANY"),
+                                new ApprovalNodeDto(10L, 2, "二审", "PERM", "ops:b", "ANY")))));
+    }
+
+    /** 金额门槛保留：旧客户端不传门槛保存，存量 min 不得被清。 */
+    @Test
+    void updateDefinition_withoutThreshold_preservesExistingThreshold() {
+        ApprovalDefinition def = new ApprovalDefinition();
+        def.setDefId(9L);
+        def.setBizType("MERCHANT_WITHDRAW");
+        def.setDefName("提现审批");
+        def.setEnabled(true);
+        ApprovalNode tier = node(102L, 9L, 1, "大额复核", "PERM", "ops:approval:config");
+        tier.setMinAmountCents(50001L);
+        when(definitionRepository.selectById(9L)).thenReturn(def);
+        when(nodeRepository.findByDefIdOrderBySeqAsc(9L)).thenReturn(List.of(tier));
+
+        service.updateDefinition(1L, 9L, new UpsertApprovalDefinitionRequest(
+                "提现审批", true, true, null,
+                List.of(new ApprovalNodeDto(102L, 1, "大额复核", "PERM", "ops:approval:config", "ANY"))));
+
+        assertEquals(50001L, tier.getMinAmountCents());
     }
 
     private static ApprovalNode node(Long id, Long defId, int seq, String name, String type, String value) {

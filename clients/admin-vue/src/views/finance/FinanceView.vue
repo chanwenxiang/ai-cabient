@@ -60,10 +60,13 @@
 
       <div class="trend-toolbar">
         <div>
-          <span class="trend-title">趋势与商品</span>
-          <span class="header-hint">近 {{ days }} 天 · 净额对账口径</span>
-          <span v-if="stats.asOf" class="header-asof"
-            >· 数据时点 {{ formatDateTimeMinute(stats.asOf) }}</span
+          <span class="trend-title"
+            >趋势与商品<HelpTip :content="`趋势覆盖：${trendCoverage}`" aria-label="趋势覆盖说明"
+          /></span>
+          <span class="header-hint">近 {{ days }} 天 · {{ financeBasisLabel }}</span>
+          <span class="header-asof"
+            >· 数据时点
+            {{ reportAsOf ? formatDateTimeMinute(reportAsOf) : '未标注（后端未下发 asOf）' }}</span
           >
         </div>
         <el-radio-group v-model="days" size="default" @change="onDaysChange">
@@ -137,7 +140,11 @@
         </ChartPanel>
       </div>
 
-      <ChartPanel :title="`商品毛利排行 · 近 ${days} 天（净额对账）`" compact class="sku-panel">
+      <ChartPanel
+        :title="`商品毛利排行 Top20 · 近 ${days} 天（净额对账，仅前 20 条）`"
+        compact
+        class="sku-panel"
+      >
         <template #actions>
           <el-button v-if="canAccessPath('/skus')" link type="primary" @click="goPath('/skus')"
             >商品管理</el-button
@@ -171,7 +178,7 @@
                 class-name="col-status"
                 label-class-name="col-status"
               />
-              <el-table-column label="营收" min-width="110" align="center" class-name="col-money">
+              <el-table-column label="净营收" min-width="110" align="center" class-name="col-money">
                 <template #default="{ row }">{{ yuanText(row.revenueCents) }}</template>
               </el-table-column>
               <el-table-column label="成本" min-width="110" align="center" class-name="col-money">
@@ -210,11 +217,7 @@
                 label-class-name="col-money"
               >
                 <template #default="{ row }">
-                  {{
-                    Number(row.qtySold) > 0
-                      ? `¥${(Number(row.revenueCents || 0) / Number(row.qtySold) / 100).toFixed(2)}`
-                      : '暂无'
-                  }}
+                  {{ avgYuanText(row.revenueCents, row.qtySold) }}
                 </template>
               </el-table-column>
               <el-table-column
@@ -225,11 +228,7 @@
                 label-class-name="col-money"
               >
                 <template #default="{ row }">
-                  {{
-                    Number(row.qtySold) > 0
-                      ? `¥${(Number(row.cogsCents || 0) / Number(row.qtySold) / 100).toFixed(2)}`
-                      : '暂无'
-                  }}
+                  {{ avgYuanText(row.cogsCents, row.qtySold) }}
                 </template>
               </el-table-column>
             </CrudTable>
@@ -258,6 +257,13 @@ import { DONUT_PALETTE, seriesOption, type ChartKind, type EChartsOption } from 
 import { formatYuan, shortDate } from '@/utils/charts';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
+import {
+  avgCents,
+  basisLabel,
+  finiteOrNull,
+  reportCountText,
+  trendCoverageText
+} from '@/utils/report-metrics';
 
 interface FinanceStats {
   revenueTodayCents?: number;
@@ -308,6 +314,10 @@ const days = ref(parseDays(route.query.days));
 const chartKind = ref<ChartKind>('area');
 const stats = ref<FinanceStats>({});
 const daily = ref<FinanceDaily[]>([]);
+/** 报告级 basis/asOf（summary 内缺失时兜底，不硬编码冒充后端标注） */
+const reportBasis = ref<string | undefined>(undefined);
+const reportAsOf = ref<string | undefined>(undefined);
+const summaryKnown = ref(false);
 
 // 列表状态机统一交给 CrudTable：分页/排序/多选/竞态/空态全部内建。
 // 报告接口一次带回 KPI/趋势/榜单：fetchPage 内顺带分发 stats/daily；
@@ -322,6 +332,9 @@ const crud = useCrudTable<FinanceSku>({
         'GET'
       );
       stats.value = data.summary || {};
+      summaryKnown.value = !!data.summary;
+      reportBasis.value = data.basis || data.summary?.basis;
+      reportAsOf.value = data.asOf || data.summary?.asOf;
       daily.value = data.daily || [];
       // 榜单无服务端分页（后端上限 20 条），整表一页返回
       return data.topSkus || [];
@@ -337,16 +350,32 @@ const crud = useCrudTable<FinanceSku>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '商品毛利TOP',
   exportPerm: 'ops:finance:export',
-  headers: ['商品编号', '商品', '销量', '营收', '成本', '毛利', '毛利率'],
+  headers: [
+    '商品编号',
+    '商品',
+    '销量',
+    '净营收',
+    '成本',
+    '毛利',
+    '毛利率',
+    '统计天数',
+    '口径',
+    '数据时点',
+    '榜单范围'
+  ],
   toRows: (rows) =>
     rows.map((row) => [
       row.skuId,
       row.skuName,
-      row.qtySold,
-      centsToYuanFixed(row.revenueCents),
-      centsToYuanFixed(row.cogsCents),
-      centsToYuanFixed(row.grossMarginCents),
-      `${skuMarginRateDisplay(row)}`
+      finiteOrNull(row.qtySold) ?? '',
+      finiteOrNull(row.revenueCents) == null ? '' : centsToYuanFixed(row.revenueCents),
+      finiteOrNull(row.cogsCents) == null ? '' : centsToYuanFixed(row.cogsCents),
+      finiteOrNull(row.grossMarginCents) == null ? '' : centsToYuanFixed(row.grossMarginCents),
+      skuMarginRate(row) === '暂无' ? '' : `${skuMarginRate(row)}%`,
+      days.value,
+      basisLabel(reportBasis.value, '净额对账口径'),
+      reportAsOf.value || '',
+      'Top20'
     ])
 };
 
@@ -368,9 +397,26 @@ function onDaysChange() {
 
 /** 无营收时不展示假 0% 毛利率 */
 function skuMarginRate(row: FinanceSku): string {
-  if (!row.revenueCents) return '暂无';
-  return ((row.grossMarginCents / row.revenueCents) * 100).toFixed(1);
+  // 分母（净营收）≤0/缺失或毛利缺失 ⇒ 毛利率不存在，不显假 0%/负分母比率
+  const revenue = finiteOrNull(row.revenueCents);
+  const margin = finiteOrNull(row.grossMarginCents);
+  if (revenue == null || margin == null || revenue <= 0) return '暂无';
+  return ((margin / revenue) * 100).toFixed(1);
 }
+
+function avgYuanText(totalCents?: number | null, qty?: number | null) {
+  const v = avgCents(totalCents, qty);
+  return v == null ? '未统计' : `¥${(v / 100).toFixed(2)}`;
+}
+
+const financeBasisLabel = computed(() => basisLabel(reportBasis.value, '净额对账口径'));
+
+const trendCoverage = computed(() =>
+  trendCoverageText(
+    daily.value.map((d) => d.date),
+    days.value
+  )
+);
 
 function skuMarginRateDisplay(row: FinanceSku): string {
   const rate = skuMarginRate(row);
@@ -382,8 +428,8 @@ function kpiNavHint(ready: boolean, canNavigate: boolean, navigateLabel: string)
   return canNavigate ? navigateLabel : '今日快照';
 }
 
-function financeKpiMoney(ready: boolean, cents: number) {
-  return ready ? yuanText(cents) : '…';
+function financeKpiMoney(ready: boolean, cents?: number | null) {
+  return ready ? yuanText(summaryKnown.value ? cents : null) : '…';
 }
 
 type FinanceKpiTile = {
@@ -407,15 +453,15 @@ function buildFinanceKpiTiles(
   const ordersHint = kpiNavHint(ready, canOrders, '查看订单');
   return [
     {
-      label: '今日营收',
-      value: financeKpiMoney(ready, stats.value.revenueTodayCents || 0),
+      label: '今日净营收',
+      value: financeKpiMoney(ready, stats.value.revenueTodayCents),
       accent: 'accent-revenue',
       path: canAnalytics ? '/analytics' : undefined,
       hint: revenueHint
     },
     {
       label: '今日成本',
-      value: financeKpiMoney(ready, stats.value.cogsTodayCents || 0),
+      value: financeKpiMoney(ready, stats.value.cogsTodayCents),
       accent: 'accent-cost',
       hint: loadingHint
     },
@@ -437,7 +483,7 @@ function buildFinanceKpiTiles(
       // 后端 orderToday 已与营收同源（只计可计状态：已付/已完成/部分退款），叫「订单」会被
       // 当成「今天创建的全部单」，与订单列表对不上 ⇒ 标注为成交单。
       label: '今日成交单',
-      value: ready ? String(stats.value.orderToday || 0) : '…',
+      value: ready ? reportCountText(summaryKnown.value ? stats.value.orderToday : null) : '…',
       accent: 'accent-orders',
       path: canOrders ? '/orders' : undefined,
       hint: ordersHint
@@ -447,7 +493,7 @@ function buildFinanceKpiTiles(
       value:
         ready && stats.value.averageOrderValueTodayCents == null
           ? '未统计'
-          : financeKpiMoney(ready, stats.value.averageOrderValueTodayCents || 0),
+          : financeKpiMoney(ready, stats.value.averageOrderValueTodayCents),
       accent: 'accent-aov',
       hint: loadingHint
     }
@@ -457,7 +503,7 @@ function buildFinanceKpiTiles(
 const kpiTiles = computed(() => {
   const marginRate =
     stats.value.grossMarginRateToday == null ? null : stats.value.grossMarginRateToday * 100;
-  const marginCents = stats.value.grossMarginTodayCents || 0;
+  const marginCents = finiteOrNull(stats.value.grossMarginTodayCents) ?? Number.NaN;
   return buildFinanceKpiTiles(
     crud.hydrated,
     canAccessPath('/analytics'),
@@ -472,28 +518,30 @@ const snapshotTiles = computed(() => {
   const ready = crud.hydrated;
   return [
     {
-      label: '累计营收',
-      value: financeKpiMoney(ready, stats.value.revenueTotalCents || 0),
+      label: '累计净营收',
+      value: financeKpiMoney(ready, stats.value.revenueTotalCents),
       accent: 'accent-revenue'
     },
     {
       label: '累计成本',
-      value: financeKpiMoney(ready, stats.value.cogsTotalCents || 0),
+      value: financeKpiMoney(ready, stats.value.cogsTotalCents),
       accent: 'accent-cost'
     },
     {
       label: '累计毛利',
-      value: financeKpiMoney(ready, stats.value.grossMarginTotalCents || 0),
+      value: financeKpiMoney(ready, stats.value.grossMarginTotalCents),
       accent: 'accent-profit'
     },
     {
       label: '今日报废金额',
-      value: financeKpiMoney(ready, stats.value.writeOffTodayCents || 0),
+      value: financeKpiMoney(ready, stats.value.writeOffTodayCents),
       accent: 'accent-warn'
     },
     {
       label: '今日报废件数',
-      value: ready ? String(stats.value.writeOffTodayQty || 0) : '…',
+      value: ready
+        ? reportCountText(summaryKnown.value ? stats.value.writeOffTodayQty : null)
+        : '…',
       accent: 'accent-warn'
     }
   ];

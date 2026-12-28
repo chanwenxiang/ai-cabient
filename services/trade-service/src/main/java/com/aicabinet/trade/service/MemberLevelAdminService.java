@@ -98,7 +98,10 @@ public class MemberLevelAdminService {
         rule.setPointsRate(dto.pointsRate() == null ? BigDecimal.ONE : dto.pointsRate());
         rule.setPriceDiscountPct(dto.priceDiscountPct() == null ? BigDecimal.ZERO : dto.priceDiscountPct());
         rule.setSortorder(dto.sortOrder());
-        rule.setStatus(dto.status() == null ? CabinetConstants.PROMOTION_STATUS_ACTIVE : dto.status());
+        // requireLevelParams 只校验 trim+upper 后的值，此前落库却用原串："active"/" Active "
+        // 能过校验却以小写落库，读侧按 ACTIVE 精确匹配 ⇒ 静默死档；空白串同样落库失效。
+        // 与 setStatus 同口径归一：空→ACTIVE（同 null 默认），其余只落大写白名单值。
+        rule.setStatus(normalizeStatus(dto.status()));
         rule.setUpdatedAt(Instant.now());
         MemberLevelRuleDto saved = toDto(levelRuleRepository.save(rule));
         auditService.appendLog(operatorId, "MEMBER_LEVEL_UPSERT", "MEMBER_LEVEL",
@@ -125,8 +128,13 @@ public class MemberLevelAdminService {
         if (dto.minPoints() < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "minPoints 不能为负");
         }
-        if (dto.pointsRate() != null && dto.pointsRate().signum() < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "pointsRate 不能为负（负数=该档返积分恒 0 的死档）");
+        // 倍率上限：此前只拦负数，误填 100/1000（如把百分比当倍率）会让该档消费返分
+        // 放大百倍、积分负债失控且无任何拦截。封顶 10 倍（现行各档远低于此），超限须改代码评审。
+        if (dto.pointsRate() != null
+                && (dto.pointsRate().signum() < 0
+                    || dto.pointsRate().compareTo(BigDecimal.TEN) > 0)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "pointsRate 须在 0-10 之间（负数=该档返积分恒 0 的死档；超 10 多为误填百分比）");
         }
         if (dto.priceDiscountPct() != null
                 && (dto.priceDiscountPct().signum() < 0
@@ -141,12 +149,32 @@ public class MemberLevelAdminService {
         }
     }
 
+    /** status 归一：null/空白→ACTIVE；大小写不敏感只认 ACTIVE/INACTIVE，其余 400（不静默改 INACTIVE）。 */
+    static String normalizeStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return CabinetConstants.PROMOTION_STATUS_ACTIVE;
+        }
+        String normalized = status.trim().toUpperCase();
+        if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(normalized)
+                && !"INACTIVE".equals(normalized)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status 仅支持 ACTIVE/INACTIVE");
+        }
+        return normalized;
+    }
+
     @Transactional
     public MemberLevelRuleDto setStatus(Long operatorId, Long id, String status) {
         return runWithLevelIdLock(id, () -> {
             MemberLevelRule rule = levelRuleRepository.findByIdForUpdate(id)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "等级不存在"));
-            rule.setStatus(CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(status) ? CabinetConstants.PROMOTION_STATUS_ACTIVE : "INACTIVE");
+            // 未知状态词不得静默落 INACTIVE 并报成功（与 PointsRedeemService 同口径）
+            if (status == null || status.isBlank()
+                    || (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(status.trim())
+                        && !"INACTIVE".equalsIgnoreCase(status.trim()))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status 仅支持 ACTIVE/INACTIVE");
+            }
+            rule.setStatus(CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(status.trim())
+                    ? CabinetConstants.PROMOTION_STATUS_ACTIVE : "INACTIVE");
             rule.setUpdatedAt(Instant.now());
             MemberLevelRuleDto saved = toDto(levelRuleRepository.save(rule));
             auditService.appendLog(operatorId, "MEMBER_LEVEL_STATUS", "MEMBER_LEVEL",

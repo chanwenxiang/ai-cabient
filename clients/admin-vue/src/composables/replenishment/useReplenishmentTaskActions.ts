@@ -43,6 +43,8 @@ export function useReplenishmentTaskActions(deps: UseReplenishmentTaskActionsDep
   const cancelRouteLoading = ref<number | null>(null);
   const cancelTaskLoading = ref<number | null>(null);
   const cancellingNoOutbound = ref(false);
+  /** 确认框阶段也算在途：双击开两个确认框、先后确认会重复下发开门/取消 */
+  const confirming = ref(false);
 
   function deviceOnline(deviceId?: string) {
     if (!deviceId) return false;
@@ -88,6 +90,16 @@ export function useReplenishmentTaskActions(deps: UseReplenishmentTaskActionsDep
   );
 
   async function cancelEmptyRoute(row: ReplenishmentRouteRow) {
+    if (!row?.routeId || confirming.value || cancelRouteLoading.value != null) return;
+    confirming.value = true;
+    try {
+      await cancelEmptyRouteInner(row);
+    } finally {
+      confirming.value = false;
+    }
+  }
+
+  async function cancelEmptyRouteInner(row: ReplenishmentRouteRow) {
     if (!row?.routeId) return;
     const orphanCleanup = String(row.status || '') === 'CANCELLED';
     try {
@@ -136,6 +148,16 @@ export function useReplenishmentTaskActions(deps: UseReplenishmentTaskActionsDep
   });
 
   async function cancelNoOutboundTasks() {
+    if (confirming.value || cancellingNoOutbound.value) return;
+    confirming.value = true;
+    try {
+      await cancelNoOutboundTasksInner();
+    } finally {
+      confirming.value = false;
+    }
+  }
+
+  async function cancelNoOutboundTasksInner() {
     const ids = noOutboundTaskIds.value;
     if (!ids.length) return;
     try {
@@ -175,6 +197,16 @@ export function useReplenishmentTaskActions(deps: UseReplenishmentTaskActionsDep
   }
 
   async function cancelEmptyTask(task: ReplenishmentTaskRow) {
+    if (!task?.taskId || confirming.value || cancelTaskLoading.value != null) return;
+    confirming.value = true;
+    try {
+      await cancelEmptyTaskInner(task);
+    } finally {
+      confirming.value = false;
+    }
+  }
+
+  async function cancelEmptyTaskInner(task: ReplenishmentTaskRow) {
     if (!task?.taskId) return;
     try {
       await ElMessageBox.confirm(
@@ -200,6 +232,16 @@ export function useReplenishmentTaskActions(deps: UseReplenishmentTaskActionsDep
   }
 
   async function openRestockDoor(task: ReplenishmentTaskRow) {
+    if (confirming.value || openDoorLoading.value != null) return;
+    confirming.value = true;
+    try {
+      await openRestockDoorInner(task);
+    } finally {
+      confirming.value = false;
+    }
+  }
+
+  async function openRestockDoorInner(task: ReplenishmentTaskRow) {
     if (!task?.checkInAt) {
       ElMessage.warning('请先到店签到后再补货开门');
       return;

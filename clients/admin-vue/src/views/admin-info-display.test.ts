@@ -22,11 +22,12 @@ describe('admin 关键信息展示', () => {
     expect(orderSource).toContain('goods-thumb--empty');
   });
 
-  it('反馈列表展示联系方式与回复/处理，回复框回填已有回复', () => {
+  it('反馈列表展示联系方式与回复/处理，追加回复不回填旧回复（旧回复只读展示）', () => {
     expect(feedbackSource).toContain('row.contactInfo');
     expect(feedbackSource).toContain('row.reply');
     expect(feedbackSource).toContain('row.handlerId');
-    expect(feedbackSource).toContain('replyText.value = row.reply');
+    expect(feedbackSource).toContain("replyText.value = '';");
+    expect(feedbackSource).not.toContain('replyText.value = row.reply');
   });
 
   it('发票展示承诺交付/交付时间/抬头类型/红冲，空值有说明', () => {
@@ -34,7 +35,7 @@ describe('admin 关键信息展示', () => {
     expect(invoiceSource).toContain('row.deliveredAt');
     expect(invoiceSource).toContain('titleTypeLabel(row.titleType)');
     expect(invoiceSource).toContain('row.redFlushRefundCents');
-    expect(invoiceSource).toContain("row.taxNo || '未填'");
+    expect(invoiceSource).toContain("maskTaxNoDisplay(row.taxNo) || '未填'");
     expect(invoiceSource).not.toContain("{{ row.taxNo || '' }}");
   });
 

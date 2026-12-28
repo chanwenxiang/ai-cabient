@@ -47,7 +47,7 @@
         <text class="amount-label">实付金额</text>
         <text class="amount">{{ fmtMoney(order.totalAmountCents) }}</text>
         <text v-if="payChannelText" class="pay-channel">{{ payChannelText }}</text>
-        <text v-if="order.totalAmountCents <= 0" class="zero-hint">本次未取走商品，未产生扣款</text>
+        <text v-if="showZeroHint" class="zero-hint">本次未取走商品，未产生扣款</text>
       </view>
       <view
         v-if="order.balanceBeforeCents != null && order.balanceAfterCents != null"
@@ -334,6 +334,9 @@ import {
 import {
   buildOrderRefundBody,
   canRefundOnResultPage,
+  refundIntentFingerprint,
+  resolveRefundClientId,
+  resultOrderHeader,
   resultRefundConfirmContent
 } from '@/utils/money-ui-contracts';
 import {
@@ -447,35 +450,27 @@ function onAfterClosePopupTap() {
     openCampaignPath(target);
   }
 }
-const statusTone = computed(() => {
-  const s = (order.value?.status || '').toUpperCase();
-  if (s === 'DISPUTED') return 'warn';
-  if (s === 'REFUNDED' || s === 'PARTIAL_REFUNDED') return 'refund';
-  if (s === 'FAILED' || s === 'CANCELLED') return 'muted';
-  if (s === 'PENDING' || s === 'PROCESSING') return 'pending';
-  return 'ok';
-});
-const statusIcon = computed(() => {
-  const map: Record<string, string> = {
-    ok: '✓',
-    warn: '!',
-    refund: '↩',
-    muted: '无',
-    pending: '…'
-  };
-  return map[statusTone.value] || '✓';
-});
-const headerTitle = computed(() => {
-  const s = (order.value?.status || '').toUpperCase();
-  if (s === 'DISPUTED') return '账单审核中';
-  if (s === 'REFUNDED' || s === 'PARTIAL_REFUNDED') return '退款已处理';
-  if (s === 'PENDING' || s === 'PROCESSING') return '待支付';
-  if (s === 'FAILED' || s === 'CANCELLED') return '本次未完成';
-  return Number(order.value?.totalAmountCents ?? 0) > 0 ? '购物完成' : '感谢使用';
-});
+const orderHeader = computed(() =>
+  resultOrderHeader(order.value?.status, order.value?.totalAmountCents)
+);
+const statusTone = computed(() => orderHeader.value.tone);
+const statusIcon = computed(() => orderHeader.value.icon);
+const headerTitle = computed(() => orderHeader.value.title);
+/** 零元提示只对已知成功态成立，未知/失败状态不得宣称「未产生扣款」 */
+const showZeroHint = computed(
+  () => statusTone.value === 'ok' && Number(order.value?.totalAmountCents ?? 0) <= 0
+);
 // 模板直接引用（v-if="sessionId && …"）：必须是 ref，普通 let 赋值不触发重渲染
 const sessionId = ref('');
+/** 入口参数快照：重试/刷新/登录回跳都以它为准，加载失败时订单还没落页也不丢单号 */
+const entryOrderId = ref('');
+const entrySessionId = ref('');
 let loadedKey = '';
+/** 加载序号：入口切换/刷新竞态时只有最新一轮能写页面 */
+let loadSeq = 0;
+/** 全额退款幂等键 + 意图指纹（声明前置，bootstrap 入口切换时要清，防 TDZ） */
+const refundClientId = ref('');
+const refundClientFingerprint = ref('');
 const deviceId = ref('');
 const showDispute = ref(false);
 const refundMode = ref(false);
@@ -642,16 +637,10 @@ onUnload(() => {
 
 let pageShowCount = 0;
 onShow(() => {
-  // H5 同页换 query 时 onLoad 不重跑；微信 onShow 无入参，空 query 不得冲掉已有单号
+  // H5 同页换 query 时 onLoad 不重跑；微信 onShow 无入参，空 query 不得冲掉入口单号
   const merged = { ...readHashQuery(), ...currentPageOptions() };
-  if (!String(merged.sessionId || merged.orderId || '').trim()) {
-    if (sessionId.value || order.value?.orderId) {
-      merged.sessionId = sessionId.value;
-      merged.orderId = String(order.value?.orderId || '');
-    } else {
-      return;
-    }
-  }
+  const hasEntry = Boolean(String(merged.sessionId || merged.orderId || '').trim());
+  if (!hasEntry && !entryOrderId.value && !entrySessionId.value) return;
   pageShowCount += 1;
   // C-04：useAutoRefresh 每次 onShow 都会重置计时起点，本页的「已停止自动刷新」计时器必须同步重置，
   // 否则切后台再回来文案会说已停止、实际仍在轮询。
@@ -659,10 +648,12 @@ onShow(() => {
   // 首屏由 onLoad 负责（同刻再拉一次纯属重复请求）；此后每次回到本页都必须重新拉，
   // 否则会一直显示进页那一刻的快照 —— bootstrap 的 loadedKey 早退会把刷新整个挡掉。
   if (pageShowCount === 1) return;
-  const nextKey = `${String(merged.orderId || '').trim()}|${String(merged.sessionId || '').trim()}`;
-  if (nextKey !== loadedKey) {
-    void bootstrap(merged);
-    return;
+  if (hasEntry) {
+    const nextKey = `${String(merged.orderId || '').trim()}|${String(merged.sessionId || '').trim()}`;
+    if (nextKey !== loadedKey) {
+      void bootstrap(merged);
+      return;
+    }
   }
   void refreshQuietly();
 });
@@ -701,32 +692,60 @@ function readHashQuery(): Record<string, string> {
   // #endif
 }
 
-async function bootstrap(opts?: Record<string, string>) {
-  const nextSession = String(opts?.sessionId || sessionId.value || '').trim();
-  const nextOrder = String(opts?.orderId || order.value?.orderId || '').trim();
+async function bootstrap(opts?: Record<string, string>, force = false) {
+  // 显式入口参数只认本次传入，绝不回落旧单/旧会话（旧实现入口变了仍加载旧 orderId）；
+  // 无参调用（重试/手动刷新）用入口快照，加载失败订单未落页也不丢单号。
+  const nextOrder = opts ? String(opts.orderId || '').trim() : entryOrderId.value;
+  const nextSession = opts ? String(opts.sessionId || '').trim() : entrySessionId.value;
   const key = `${nextOrder}|${nextSession}`;
   if (!nextOrder && !nextSession) {
+    loadSeq += 1;
+    entryOrderId.value = '';
+    entrySessionId.value = '';
+    sessionId.value = '';
+    order.value = null;
+    deviceId.value = '';
     error.value = '找不到这笔账单';
     errorUnrecoverable.value = true;
     loading.value = false;
     return;
   }
-  if (key === loadedKey && (order.value || error.value)) return;
+  if (!force && key === loadedKey && (order.value || error.value)) return;
+  const entryChanged = key !== loadedKey;
   loadedKey = key;
+  entryOrderId.value = nextOrder;
+  entrySessionId.value = nextSession;
+  const seq = ++loadSeq;
+  if (entryChanged) {
+    // 入口变：清订单/柜机/会话/申诉与退款意图，旧柜残留不得带到新单
+    order.value = null;
+    deviceId.value = '';
+    statusLabel.value = '';
+    recognizing.value = false;
+    disputeFiled.value = false;
+    refundDone.value = false;
+    showDispute.value = false;
+    refundMode.value = false;
+    disputeReason.value = '';
+    selectedCategory.value = DEFAULT_DISPUTE_CATEGORY;
+    selectedChip.value = null;
+    evidence.value = [];
+    refundClientId.value = '';
+    refundClientFingerprint.value = '';
+    popupChecked = false;
+    afterClosePopup.value = null;
+    popupVisible.value = false;
+  }
   sessionId.value = nextSession;
-  order.value = null;
   error.value = '';
   errorUnrecoverable.value = false;
   needsLogin.value = false;
-  disputeFiled.value = false;
-  refundDone.value = false;
-  showDispute.value = false;
   loading.value = true;
   if (nextOrder) {
-    await loadByOrderId(nextOrder);
+    await loadByOrderId(nextOrder, seq);
     return;
   }
-  await loadBySession(nextSession);
+  await loadBySession(nextSession, seq);
 }
 
 /** 把订单快照写进视图状态（唯一入口，避免三处各自维护导致状态分叉） */
@@ -735,7 +754,12 @@ function applyOrderSnapshot(next: OrderDetailDto) {
   error.value = '';
   recognizing.value = false;
   statusLabel.value = orderStatusLabel(next?.status);
-  sessionId.value = next?.sessionId || sessionId.value;
+  if (next?.orderId) entryOrderId.value = String(next.orderId);
+  if (next?.sessionId) {
+    sessionId.value = next.sessionId;
+    entrySessionId.value = next.sessionId;
+  }
+  // deviceId 已在入口切换时清空；快照没带柜机时保留本入口会话查到的柜机，不串旧柜
   deviceId.value = next?.deviceId || deviceId.value;
   if (next?.status === 'DISPUTED') disputeFiled.value = true;
   if (next?.status === 'REFUNDED') {
@@ -748,7 +772,7 @@ function applyOrderSnapshot(next: OrderDetailDto) {
   }
 }
 
-async function loadBySession(sid: string) {
+async function loadBySession(sid: string, seq: number) {
   try {
     // A7 快赢（2026-12-24）：会话与会话订单两查并行（原串行多等一趟 RTT）。
     // 手写 settle 而非 Promise.allSettled，避开老基础库兼容风险；错误口径不变：
@@ -762,8 +786,12 @@ async function loadBySession(sid: string) {
       settle(consumerApi.getSession(sid)),
       settle(consumerApi.getSessionOrder(sid))
     ]);
+    if (seq !== loadSeq) return;
     if (sessResult.ok) deviceId.value = sessResult.value.deviceId || '';
     if (orderResult.ok && orderResult.value?.orderId) {
+      // 校验响应属于当前入口会话，迟到/串单响应不得落页
+      const respSession = String(orderResult.value.sessionId || '').trim();
+      if (respSession && respSession !== sid) return;
       applyOrderSnapshot(orderResult.value);
       return;
     }
@@ -789,26 +817,29 @@ async function loadBySession(sid: string) {
     // 后端识别/结算还没落单：不是错误，交给轮询跟进，别渲染成「加载失败」
     recognizing.value = true;
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
-async function loadByOrderId(oid: string) {
+async function loadByOrderId(oid: string, seq: number) {
   try {
-    applyOrderSnapshot(await consumerApi.getOrder(oid));
+    const next = await consumerApi.getOrder(oid);
+    if (seq !== loadSeq) return;
+    if (next?.orderId && String(next.orderId) !== oid) return;
+    applyOrderSnapshot(next);
   } catch (e) {
+    if (seq !== loadSeq) return;
     errorUnrecoverable.value = (e as { status?: number }).status === 404;
     needsLogin.value = (e as { status?: number }).status === 401;
     error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
-/** 错误态的「重试」：同一组参数重新走一遍 bootstrap（先清掉已加载标记，否则会被同键短路） */
+/** 错误态的「重试」：用入口快照强制重走 bootstrap（订单未落页也不丢单号） */
 function retryLoad() {
-  loadedKey = '';
-  void bootstrap();
+  void bootstrap(undefined, true);
 }
 
 /**
@@ -816,20 +847,33 @@ function retryLoad() {
  * 供「轮询」与「重新回到本页」使用 —— 后端的处理结果到了，页面自己跟上。
  */
 async function refreshQuietly() {
+  const seq = ++loadSeq;
+  const oid = String(entryOrderId.value || order.value?.orderId || '').trim();
+  const sid = String(entrySessionId.value || sessionId.value || '').trim();
   try {
-    const oid = String(order.value?.orderId || '').trim();
     if (oid) {
-      applyOrderSnapshot(await consumerApi.getOrder(oid));
+      const next = await consumerApi.getOrder(oid);
+      if (seq !== loadSeq) return;
+      if (next?.orderId && String(next.orderId) !== oid) return;
+      applyOrderSnapshot(next);
       return;
     }
-    if (!sessionId.value) return;
-    const found = await consumerApi.getSessionOrder(sessionId.value);
-    if (found?.orderId) applyOrderSnapshot(found);
+    if (!sid) return;
+    const found = await consumerApi.getSessionOrder(sid);
+    if (seq !== loadSeq) return;
+    if (found?.orderId) {
+      const respSession = String(found.sessionId || '').trim();
+      if (respSession && respSession !== sid) return;
+      applyOrderSnapshot(found);
+    }
   } catch (e) {
+    if (seq !== loadSeq) return;
+    // 已有订单快照时刷新失败保留订单（退款后回读失败尤其不能把订单打成错误态）；
+    // 入口单号仍在，下次轮询/手动刷新可继续跟进。
+    if (order.value) return;
     // C-09：仅会话单 404（订单尚未生成）视为「识别中」；401/5xx 必须落错误态，
     // 不能静默吞掉让用户长期停在「账单生成中」。
     const status = (e as { status?: number } | null)?.status;
-    const oid = String(order.value?.orderId || '').trim();
     if (!oid && status === 404) return;
     recognizing.value = false;
     errorUnrecoverable.value = status === 404;
@@ -859,6 +903,7 @@ function openRefund() {
 }
 
 function closeDispute() {
+  if (refundLoading.value || disputeLoading.value) return;
   showDispute.value = false;
 }
 
@@ -930,13 +975,8 @@ async function submitDispute() {
     );
     disputeFiled.value = true;
     showDispute.value = false;
-    // 刷新订单状态，让页头切到「争议中」而不是仍显示购物完成
-    loadedKey = '';
-    if (order.value?.orderId) {
-      await loadByOrderId(order.value.orderId);
-    } else if (sessionId.value) {
-      await loadBySession(sessionId.value);
-    }
+    // 刷新订单状态，让页头切到「争议中」而不是仍显示购物完成；失败保留现有订单
+    await refreshQuietly();
     showSuccess('申诉已提交');
   } catch (e) {
     showError(consumerAppealErrorMessage(e, '提交失败'));
@@ -952,63 +992,74 @@ async function submitDispute() {
  * 「响应丢失 → 用户看到失败 → 再点一次」缺客户端幂等保护（服务端状态守卫兜底，但口径不统一）。
  * 语义与订单详情页一致：同一订单的同一次退款意图复用同一个键（重试=同一意图），成功才清。
  */
-const refundClientId = ref('');
-const refundClientIdOrder = ref('');
-function ensureRefundClientId(oid: string) {
-  if (!refundClientId.value || refundClientIdOrder.value !== oid) {
-    refundClientId.value = `${oid}-${Date.now()}-${secureRandomToken(6)}`;
-    refundClientIdOrder.value = oid;
-  }
-  return refundClientId.value;
+function ensureRefundClientId(oid: string, fingerprint: string) {
+  const resolved = resolveRefundClientId(
+    refundClientId.value
+      ? { fingerprint: refundClientFingerprint.value, clientRefundId: refundClientId.value }
+      : null,
+    fingerprint,
+    () => `${oid}-${Date.now()}-${secureRandomToken(6)}`
+  );
+  refundClientId.value = resolved.clientRefundId;
+  refundClientFingerprint.value = fingerprint;
+  return resolved.clientRefundId;
 }
 
 async function submitRefund() {
-  const oid = order.value?.orderId;
-  const reason = disputeReason.value.trim();
-  if (!oid) {
-    showError('缺少订单编号');
-    return;
-  }
-  const formErr = validateAppealForm(reason, evidence.value, 'refund');
-  if (formErr) {
-    showError(formErr);
-    return;
-  }
-  const restoreInventory = inferRestoreInventory(reason, selectedChip.value);
-  const confirmed = await showConfirm({
-    title: '确认退款',
-    content: resultRefundConfirmContent(restoreInventory, {
-      // 退款额 = 服务端下发的当前净实付（结果页只有首次全额退，与上方实付卡片是同一个数），前端不自算
-      refundAmountCents: order.value?.totalAmountCents,
-      // 字典解析不出渠道（含 UNKNOWN）就不带括号，不在弹窗里写「未知」
-      payChannelLabel: order.value?.payChannel === 'UNKNOWN' ? '' : payChannelText.value
-    }),
-    confirmText: '确认退款'
-  });
-  if (!confirmed) return;
+  // 入口第一行同步占门闩，覆盖确认弹窗/请求全程，防连点并发退款
+  if (refundLoading.value) return;
   refundLoading.value = true;
   try {
+    const oid = order.value?.orderId;
+    const reason = disputeReason.value.trim();
+    if (!oid) {
+      showError('缺少订单编号');
+      return;
+    }
+    const formErr = validateAppealForm(reason, evidence.value, 'refund');
+    if (formErr) {
+      showError(formErr);
+      return;
+    }
+    const restoreInventory = inferRestoreInventory(reason, selectedChip.value);
+    const evidenceIds = evidenceFileIds(evidence.value);
+    const confirmed = await showConfirm({
+      title: '确认退款',
+      content: resultRefundConfirmContent(restoreInventory, {
+        // 退款额 = 服务端下发的当前净实付（结果页只有首次全额退，与上方实付卡片是同一个数），前端不自算
+        refundAmountCents: order.value?.totalAmountCents,
+        // 字典解析不出渠道（含 UNKNOWN）就不带括号，不在弹窗里写「未知」
+        payChannelLabel: order.value?.payChannel === 'UNKNOWN' ? '' : payChannelText.value
+      }),
+      confirmText: '确认退款'
+    });
+    if (!confirmed) return;
+    const fingerprint = refundIntentFingerprint({
+      orderId: oid,
+      scope: 'FULL',
+      lines: [],
+      reason,
+      restoreInventory
+    });
     const result = await consumerApi.refundOrder(
       oid,
       buildOrderRefundBody({
         reason,
-        evidenceFileIds: evidenceFileIds(evidence.value),
+        evidenceFileIds: evidenceIds,
         restoreInventory,
-        clientRefundId: ensureRefundClientId(oid)
+        clientRefundId: ensureRefundClientId(oid, fingerprint)
       })
     );
     // 🔴 2026-11-10 审计 P1-8：原实现只置本地标记不拉快照 ⇒ 页面显示「已退款」，
-    // 但 refundedCents/refundedAt 还是退款前的值：模板「退款」行不出现、「实付」仍是原额。
-    // 本页自动刷新只对非终态继续跑，退款后不会再自己更新，必须在这里回读一次。
+    // 但 refundedCents/refundedAt 还是退款前的值。回读失败保留现有订单（refreshQuietly 口径）。
     await refreshQuietly();
     // 退款成功 ⇒ 清幂等键：下一次退款是新意图
     refundClientId.value = '';
-    refundClientIdOrder.value = '';
+    refundClientFingerprint.value = '';
     refundDone.value = true;
     disputeFiled.value = true;
     showDispute.value = false;
     const nextStatus = String(order.value?.status || '');
-    // 快照跟上时用后端状态（部分退款要显示「部分退款」）；没跟上才用兜底文案，别让用户以为没成功
     statusLabel.value =
       nextStatus === 'REFUNDED' || nextStatus === 'PARTIAL_REFUNDED'
         ? orderStatusLabel(nextStatus)
@@ -1054,9 +1105,11 @@ function goOrders() {
  */
 function goLogin() {
   // A14 快赢（2026-12-24）：回跳带原参数，登录后回本页不丢 sessionId/orderId
+  const sid = entrySessionId.value || sessionId.value;
+  const oid = entryOrderId.value || order.value?.orderId || '';
   const qs = [
-    sessionId.value ? `sessionId=${encodeURIComponent(sessionId.value)}` : '',
-    order.value?.orderId ? `orderId=${encodeURIComponent(order.value.orderId)}` : ''
+    sid ? `sessionId=${encodeURIComponent(sid)}` : '',
+    oid ? `orderId=${encodeURIComponent(oid)}` : ''
   ]
     .filter(Boolean)
     .join('&');
@@ -1070,8 +1123,7 @@ function goLogin() {
 function manualRefresh() {
   pollExpired.value = false;
   startPollExpiryTimer();
-  loadedKey = '';
-  void bootstrap();
+  void bootstrap(undefined, true);
 }
 
 function goHelp() {
@@ -1102,6 +1154,9 @@ function goHelp() {
   background: linear-gradient(135deg, var(--info-soft), var(--white));
 }
 .status-header.tone-pending {
+  background: linear-gradient(135deg, var(--warning-soft), var(--white));
+}
+.status-header.tone-unknown {
   background: linear-gradient(135deg, var(--warning-soft), var(--white));
 }
 .status-header.tone-muted {

@@ -263,6 +263,15 @@
     },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseMonthlyCloseSheetService.java#voidSheet": {
       "why": "requireSheetForUpdate 即 sheetMapper.findByIdForUpdate 行锁内读改写（锁内判 DRAFT 后 updateById）"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/ApprovalWorkflowService.java#restartAfterApproved": {
+      "why": "锁内读改写：先 findByIdForUpdate 行锁并复核 APPROVED，再重置 PENDING/版本/节点并重建待办；同实例并发重开由行锁串行化"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/PointsRedeemService.java#adminUpsert": {
+      "why": "锁内定向更新：findByIdForUpdate 行锁读改写，只 set 表单可编辑列不写 redeemed_count，并发兑换计数不被覆盖"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/PointsRedeemService.java#adminSetStatus": {
+      "why": "锁内定向更新：findByIdForUpdate 行锁读改写，只 set status/updated_at，不覆盖并发兑换计数"
     }
   }
 }

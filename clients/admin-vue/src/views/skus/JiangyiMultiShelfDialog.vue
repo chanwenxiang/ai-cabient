@@ -32,6 +32,8 @@ interface SkuShelfCandidates {
   skuId: string;
   skuName: string;
   barCode: string | null;
+  /** 预览清单所属层（整柜清单恒为 1，后端拒绝其他层） */
+  floorNum: number;
   devices: DeviceCandidate[];
 }
 
@@ -87,6 +89,10 @@ let jobGeneration = 0;
 let jobBusy = false;
 let jobFailCount = 0;
 let activeJobId = '';
+/** 弹窗代次：关弹窗换 SKU 重开后，旧 POST/候选响应不得串到新弹窗。 */
+let dialogGeneration = 0;
+/** 一次提交意图的幂等键：双击/重试复用，选柜或层变化即换新意图清键。 */
+let submitIdempotencyKey = '';
 
 const eligibleCount = computed(() => candidates.value.filter((c) => c.eligible).length);
 const allEligibleSelected = computed(() => {
@@ -152,7 +158,7 @@ async function pollJob(gen: number) {
       AdminEndpoints.jiangyiShelfBatchJob(skuId.value, activeJobId),
       'GET'
     );
-    if (gen !== jobGeneration) return;
+    if (gen !== jobGeneration || job.skuId !== skuId.value) return;
     jobFailCount = 0;
     applyJobSnapshot(job);
   } catch (e) {
@@ -222,6 +228,8 @@ function startPollIfNeeded() {
 
 function open(payload: { skuId: string; skuName?: string | null }) {
   stopAllPolls();
+  dialogGeneration += 1;
+  submitIdempotencyKey = '';
   loadSeq += 1;
   skuId.value = payload.skuId;
   skuName.value = payload.skuName || payload.skuId;
@@ -239,14 +247,24 @@ function open(payload: { skuId: string; skuName?: string | null }) {
 
 async function loadCandidates() {
   const seq = ++loadSeq;
+  const gen = dialogGeneration;
+  const requestedSkuId = skuId.value;
+  const requestedFloor = floorNum.value;
   loading.value = true;
   loadError.value = '';
   try {
     const res = await api.request<SkuShelfCandidates>(
-      AdminEndpoints.jiangyiShelfCandidates(skuId.value),
+      `${AdminEndpoints.jiangyiShelfCandidates(requestedSkuId)}?floorNum=${requestedFloor}`,
       'GET'
     );
-    if (seq !== loadSeq) return;
+    if (seq !== loadSeq || gen !== dialogGeneration || requestedSkuId !== skuId.value) return;
+    if (res.skuId !== requestedSkuId || res.floorNum !== requestedFloor) {
+      candidates.value = [];
+      selectedIds.value = [];
+      confirmDelist.value = false;
+      loadError.value = '候选清单与当前商品/层号不一致，已拒绝展示，请刷新重试';
+      return;
+    }
     candidates.value = res.devices || [];
     selectedIds.value = [];
     barCode.value = res.barCode || '';
@@ -263,15 +281,27 @@ async function loadCandidates() {
 
 function toggleRow(row: DeviceCandidate, checked: boolean | string | number) {
   if (!row.eligible) return;
+  submitIdempotencyKey = '';
   selectedIds.value = checked
     ? [...selectedIds.value, row.deviceId]
     : selectedIds.value.filter((id) => id !== row.deviceId);
 }
 
 function toggleAll(checked: boolean | string | number) {
+  submitIdempotencyKey = '';
   selectedIds.value = checked
     ? candidates.value.filter((c) => c.eligible).map((c) => c.deviceId)
     : [];
+}
+
+/** 层号变更：旧层勾选/确认/结果全部作废并按新层重拉，防确认清单与真实层脱节。 */
+function onFloorChange() {
+  selectedIds.value = [];
+  confirmDelist.value = false;
+  results.value = [];
+  submitIdempotencyKey = '';
+  candidates.value = [];
+  void loadCandidates();
 }
 
 function escapeHtml(text: string) {
@@ -325,7 +355,12 @@ function confirmMessageHtml(ids: string[]) {
 
 async function doSubmit() {
   const ids = selectedIds.value.slice();
-  if (!ids.length || !confirmDelist.value || jobRunning.value) return;
+  if (!ids.length || !confirmDelist.value || jobRunning.value || submitting.value) return;
+  const gen = dialogGeneration;
+  const requestedSkuId = skuId.value;
+  const requestedFloor = floorNum.value;
+  // 确认框阶段就占住提交守卫，双击/连点不会开出第二个确认或第二个 job
+  submitting.value = true;
   try {
     await ElMessageBox.confirm(confirmMessageHtml(ids), '多柜同步上架确认', {
       type: 'warning',
@@ -334,9 +369,17 @@ async function doSubmit() {
       dangerouslyUseHTMLString: true
     });
   } catch {
+    submitting.value = false;
     return;
   }
-  submitting.value = true;
+  if (gen !== dialogGeneration || requestedSkuId !== skuId.value || !visible.value) {
+    submitting.value = false;
+    return;
+  }
+  if (!submitIdempotencyKey) {
+    submitIdempotencyKey =
+      globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
   stopPoll();
   stopJobPoll();
   activeJobId = '';
@@ -346,10 +389,24 @@ async function doSubmit() {
   // 前端每 1.5s 轮询任务快照逐台回显，避免 20 台串行外部调用撞 30s HTTP 超时丢失结果。
   try {
     const job = await api.request<BatchShelfJob>(
-      AdminEndpoints.jiangyiShelfBatch(skuId.value),
+      AdminEndpoints.jiangyiShelfBatch(requestedSkuId),
       'POST',
-      { deviceIds: ids, floorNum: floorNum.value, confirmDelist: true }
+      {
+        deviceIds: ids,
+        floorNum: requestedFloor,
+        confirmDelist: true,
+        idempotencyKey: submitIdempotencyKey
+      }
     );
+    // POST 在途关弹窗换 SKU 重开：旧响应只代表旧商品任务，不得串到新弹窗
+    if (
+      gen !== dialogGeneration ||
+      job.skuId !== requestedSkuId ||
+      skuId.value !== requestedSkuId
+    ) {
+      return;
+    }
+    submitIdempotencyKey = '';
     activeJobId = job.jobId;
     jobRunning.value = true;
     applyJobSnapshot(job);
@@ -357,11 +414,12 @@ async function doSubmit() {
       startJobPolling();
     }
   } catch (e) {
+    if (gen !== dialogGeneration) return;
     activeJobId = '';
     jobRunning.value = false;
     ElMessage.error(errorMessage(e, '多柜同步上架失败'));
   } finally {
-    submitting.value = false;
+    if (gen === dialogGeneration) submitting.value = false;
   }
 }
 
@@ -408,7 +466,8 @@ defineExpose({ open });
   >
     <div v-loading="loading" class="jy-multi">
       <div class="jy-multi-hint">
-        仅同步含该商品库存的已绑定将邑柜；提交按柜覆盖该层最终库存（未列出即下架）。手机采集一次即可。
+        仅同步含该商品库存的已绑定将邑柜；提交按柜覆盖该层最终库存（未列出即下架）。预览为整柜清单（库存无层维度），当前仅支持第
+        1 层，多层柜请勿用本入口覆盖其他层。手机采集一次即可。
       </div>
       <div class="jy-multi-toolbar">
         <span class="jy-multi-meta">
@@ -419,9 +478,11 @@ defineExpose({ open });
           <el-input-number
             v-model="floorNum"
             :min="1"
-            :max="10"
+            :max="1"
+            disabled
             size="small"
             controls-position="right"
+            @change="onFloorChange"
           />
           <el-button size="small" :loading="loading" @click="loadCandidates">刷新</el-button>
         </div>
@@ -479,7 +540,7 @@ defineExpose({ open });
           <el-button
             type="primary"
             :loading="submitting || jobRunning"
-            :disabled="!selectedIds.length || !confirmDelist || jobRunning"
+            :disabled="!selectedIds.length || !confirmDelist || jobRunning || submitting"
             @click="doSubmit"
           >
             同步上架到将邑（{{ selectedIds.length }}）

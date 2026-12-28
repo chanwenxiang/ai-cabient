@@ -27,7 +27,7 @@ public record AdminSessionDto(
         String preauthStatus,
         /** 开门→关门时长（毫秒），无关门则为 null */
         Long shoppingDurationMs,
-        /** 关门→会话更新（识别/结算）时长（毫秒） */
+        /** 关门→识别结果落库时长（毫秒）；无识别结果/无时间戳为 null（显暂无），不得用 updatedAt 兜底 */
         Long recognitionDurationMs,
         String deviceName
 ) {}

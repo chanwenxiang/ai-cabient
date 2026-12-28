@@ -841,7 +841,8 @@ public class LineWithdrawService {
                 request.getRequestNo(),
                 request.getManagerId(),
                 manager == null ? null : manager.getManagerName(),
-                manager == null ? null : manager.getPhone(),
+                // 脱敏车道：提现单 DTO（运营列表/本人列表同源）经理电话后端脱敏
+                manager == null ? null : com.aicabinet.common.util.PhoneMask.mask(manager.getPhone()),
                 request.getAmountCents(),
                 request.getStatus(),
                 request.getPayChannel(),

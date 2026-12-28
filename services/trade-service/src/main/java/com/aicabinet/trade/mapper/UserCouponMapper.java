@@ -197,6 +197,26 @@ public interface UserCouponMapper extends BaseTradeMapper<UserCoupon> {
     int insertWithSourceRefIgnoreConflict(UserCoupon coupon);
 
     /**
+     * 临期提醒定向 CAS：只写 reminded_at，且仅当券仍 UNUSED 且未提醒。
+     * 禁全字段 save——扫描快照在通知期间被核销/撤销后，save 会把 USED/REVOKED
+     * 状态、used_at/order_id 等旧值整行写回复活已核销券。
+     *
+     * @return 1=已标记；0=已被核销/撤销/提醒，调用方不得再写
+     */
+    default int markExpiryRemindedIfUnused(Long couponId, Instant at) {
+        if (couponId == null) {
+            return 0;
+        }
+        return update(
+                null,
+                Wrappers.<UserCoupon>lambdaUpdate()
+                        .eq(UserCoupon::getCouponId, couponId)
+                        .eq(UserCoupon::getStatus, "UNUSED")
+                        .isNull(UserCoupon::getRemindedAt)
+                        .set(UserCoupon::getRemindedAt, at));
+    }
+
+    /**
      * 将 USED 券原子恢复为 UNUSED（仅当当前仍为 USED 时生效），防并发/重复部分退重复退券。
      *
      * @return 影响行数，0 表示未改（已非 USED 或已被别人恢复）

@@ -67,6 +67,22 @@ public interface OpsExceptionMapper extends BaseTradeMapper<OpsException> {
         return c == null ? 0L : c;
     }
 
+    /** 未关闭计数（OPEN+PROCESSING，工作台「待处理异常」口径；已领取未解决也算待处理）。 */
+    default long countByStatusesAndDeviceIds(Collection<String> statuses,
+                                             Collection<String> deviceIds) {
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return 0L;
+        }
+        var query = Wrappers.<OpsException>lambdaQuery()
+                .in(OpsException::getStatus, statuses)
+                .eq(OpsException::getArchived, false);
+        if (deviceIds != null) {
+            query.in(OpsException::getDeviceId, deviceIds);
+        }
+        Long c = selectCount(query);
+        return c == null ? 0L : c;
+    }
+
     default Page<OpsException> findByStatusOrderByCreatedAtDesc(String status, Pageable pageable) {
     var mpPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<OpsException>(
             pageable.getPageNumber() + 1L, pageable.getPageSize());
@@ -90,22 +106,36 @@ public interface OpsExceptionMapper extends BaseTradeMapper<OpsException> {
 
     default Page<OpsException> findFiltered(String status, String severity, boolean overdueOnly,
                                             Boolean archived, Collection<String> deviceIds, Pageable pageable) {
+        return findFiltered(status, severity, null, overdueOnly, false, archived, deviceIds, pageable);
+    }
+
+    /** type=异常类型精确过滤；unresolvedOnly=仅未关闭（OPEN/PROCESSING）。 */
+    default Page<OpsException> findFiltered(String status, String severity, String type,
+                                            boolean overdueOnly, boolean unresolvedOnly,
+                                            Boolean archived, Collection<String> deviceIds,
+                                            Pageable pageable) {
     var mpPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<OpsException>(
             pageable.getPageNumber() + 1L, pageable.getPageSize());
     var query = Wrappers.<OpsException>lambdaQuery();
-    if (overdueOnly) {
-        Instant now = Instant.now();
+    if (overdueOnly || unresolvedOnly) {
+        // 超时口径与 DTO slaOverdue 同源：仅未关闭卡算超时。已解决/已关闭 + 仅超时
+        // 此前返回时限已过的结案卡，页面横幅却报「已超时 N 条」自相矛盾。
+        query.in(OpsException::getStatus, List.of("OPEN", "PROCESSING"));
         if (status != null && !status.isBlank()) {
             query.eq(OpsException::getStatus, status);
-        } else {
-            query.in(OpsException::getStatus, List.of("OPEN", "PROCESSING"));
         }
-        query.isNotNull(OpsException::getSlaDueAt).lt(OpsException::getSlaDueAt, now);
+        if (overdueOnly) {
+            query.isNotNull(OpsException::getSlaDueAt)
+                    .lt(OpsException::getSlaDueAt, Instant.now());
+        }
     } else if (status != null && !status.isBlank()) {
         query.eq(OpsException::getStatus, status);
     }
     if (severity != null && !severity.isBlank()) {
         query.eq(OpsException::getSeverity, severity);
+    }
+    if (type != null && !type.isBlank()) {
+        query.eq(OpsException::getExceptionType, type);
     }
     query.eq(OpsException::getArchived, Boolean.TRUE.equals(archived));
     if (deviceIds != null) {

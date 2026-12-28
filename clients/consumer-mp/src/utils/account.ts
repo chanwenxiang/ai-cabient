@@ -73,6 +73,14 @@ export function channelLabel(channel?: string | null): string {
   return '未知';
 }
 
+/** 账户余额口径是否可判（后端 availableCents 或 balanceCents 至少有一个——页面不得直读 balanceCents） */
+export function hasKnownAccountBalance(
+  acc?: Pick<AccountDto, 'availableCents' | 'balanceCents' | 'frozenCents'> | null
+): boolean {
+  if (!acc) return false;
+  return acc.availableCents != null || acc.balanceCents != null;
+}
+
 /** 可用余额口径：优先后端 availableCents，否则 balance - frozen（不钳制负值，便于暴露异常 C-21） */
 export function availableCents(
   acc?: Pick<AccountDto, 'balanceCents' | 'availableCents' | 'frozenCents'> | null

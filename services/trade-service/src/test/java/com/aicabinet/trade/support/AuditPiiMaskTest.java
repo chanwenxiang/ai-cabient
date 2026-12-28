@@ -64,6 +64,46 @@ class AuditPiiMaskTest {
     }
 
     @Test
+    void webhookAndApiKey_wholeMaskedInColumnAndFreeText() {
+        assertEquals("***", AuditPiiMask.maskColumnValue(
+                "ops_alert_webhook", "https://example.com/hook?token=abc123"));
+        assertEquals("***", AuditPiiMask.maskColumnValue("api_key", "sk-live-123456"));
+        assertEquals("***", AuditPiiMask.maskColumnValue("wechat_receiver_id", "receiver-123456"));
+        assertEquals("***", AuditPiiMask.maskColumnValue(
+                "license_image_url", "https://example.com/license/secret.png"));
+        String masked = AuditPiiMask.maskText(
+                "webhook_url=https://example.com/hook?token=abc123 api_key=sk-live-123456");
+        assertFalse(masked.contains("abc123"), masked);
+        assertFalse(masked.contains("sk-live-123456"), masked);
+        assertTrue(AuditPiiMask.isSensitiveColumn("alert_contact_email"));
+        assertTrue(AuditPiiMask.isSensitiveColumn("business_license_no"));
+    }
+
+    @Test
+    void rawDetailColumn_billLineMaskedInAudit() {
+        String masked = AuditPiiMask.maskColumnValue("raw_detail",
+                "`oAbCdEfGhIjKlMnOpQrStUv`,`SUCCESS`,`3.50`,`备注 13800138000`");
+        assertFalse(masked.contains("oAbCdEfGhIjKlMnOpQrStUv"), masked);
+        assertFalse(masked.contains("13800138000"), masked);
+        assertTrue(masked.contains("SUCCESS"), masked);
+        assertTrue(AuditPiiMask.isSensitiveColumn("raw_detail"));
+    }
+
+    @Test
+    void freeText_phoneVariantsLandlineGroupedCardMasked() {
+        String masked = AuditPiiMask.maskText(
+                "手机 +8613900000001 备用 138 0000 0002 座机 021-87654321 卡 6222-0212-3456-7890");
+        assertFalse(masked.contains("13900000001"), masked);
+        assertFalse(masked.contains("138 0000 0002"), masked);
+        assertFalse(masked.contains("87654321"), masked);
+        assertFalse(masked.contains("6222"), masked);
+        assertTrue(masked.contains("139****0001"), masked);
+        assertTrue(masked.contains("138****0002"), masked);
+        assertTrue(masked.contains("021-****4321"), masked);
+        assertTrue(masked.contains("****7890"), masked);
+    }
+
+    @Test
     void nullAndPlainText_unchanged() {
         assertEquals(null, AuditPiiMask.maskText(null));
         assertEquals("mode=硬删; pk=user_id", AuditPiiMask.maskText("mode=硬删; pk=user_id"));

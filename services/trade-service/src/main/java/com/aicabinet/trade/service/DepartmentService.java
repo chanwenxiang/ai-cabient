@@ -197,7 +197,8 @@ public class DepartmentService {
             if (u == null) {
                 displayName = String.valueOf(ud.getUserId());
             } else if (u.getName() == null || u.getName().isBlank()) {
-                displayName = u.getPhoneNumber();
+                // 脱敏车道：无姓名时展示名回落电话必须脱敏，不得把全号当姓名下发
+                displayName = com.aicabinet.common.util.PhoneMask.mask(u.getPhoneNumber());
             } else {
                 displayName = u.getName();
             }

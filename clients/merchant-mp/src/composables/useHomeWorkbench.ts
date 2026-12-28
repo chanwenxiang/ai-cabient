@@ -9,6 +9,7 @@ import { OPEN_EXCEPTIONS_HOME_MAX_PAGES } from '@/utils/exception-pages';
 import {
   canAccessNav,
   hasPack,
+  isMerchantMeFromServer,
   useMerchantMe,
   seedMerchantMeDisplayCache,
   peekMerchantMeCacheForDisplay
@@ -267,7 +268,16 @@ export function useHomeWorkbench() {
 
   async function fetchHomeProfile(seq: number, silent = false): Promise<MerchantMe | null> {
     hydrateFromCache();
-    if (silent && lastMePollAt && Date.now() - lastMePollAt < ME_POLL_MIN_INTERVAL_MS) {
+    // 节流只适用于「已有服务端权威资料」：首拉失败时 me 里只有去权展示缓存
+    // （permissions=[]），若仍按节流回缓存，轮询会拿空权限把整屏卡片刷没，
+    // 且 5 分钟内再也不会重试 profile——必须绕过节流真拉一次。
+    if (
+      silent &&
+      lastMePollAt &&
+      Date.now() - lastMePollAt < ME_POLL_MIN_INTERVAL_MS &&
+      me.value &&
+      isMerchantMeFromServer()
+    ) {
       return me.value;
     }
     lastMePollAt = Date.now();
@@ -279,6 +289,13 @@ export function useHomeWorkbench() {
       if (!isMerchantLoggedIn()) return null;
       seedMerchantMeDisplayCache(me);
       if (seq !== loadSeq) return null;
+      // 已有服务端权威资料时 profile 单点失败不许堵住整屏刷新：此前非静默路径直接
+      // throw，load() 在拉 dashboard 之前就退出，下拉/onShow 看起来「刷了但数字不变」。
+      // 回退旧资料继续拉 bundle，并把失败落到 error 横幅（可重试），下次 onShow 再补拉。
+      if (me.value && isMerchantMeFromServer()) {
+        if (!silent) error.value = '资料刷新失败，已显示上次资料';
+        return me.value;
+      }
       // MA-557：非静默首屏拉取失败必须让 load() 置 error——返回去权缓存会让所有 canXxx=false、
       // 卡片全消失，页面只剩页头且无错误态（用户分不清「没权限」和「网断了」）。
       if (!silent) throw e instanceof Error ? e : new Error('加载失败');
@@ -300,7 +317,7 @@ export function useHomeWorkbench() {
     // M4：首页只摘要 3 条待办，每状态最多 1 页，避免 OPEN+PROCESSING 各串行最多 3 页
     return softErr(
       merchantApi.openExceptions(100, { maxPages: OPEN_EXCEPTIONS_HOME_MAX_PAGES }),
-      { items: [], total: 0 },
+      { items: [], total: 0, partialFailure: false },
       '异常加载失败',
       { silent }
     );

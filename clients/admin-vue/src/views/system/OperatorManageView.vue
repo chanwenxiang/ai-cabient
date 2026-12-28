@@ -180,6 +180,25 @@
       class="dialog-wide"
       destroy-on-close
     >
+      <InlineNotice
+        v-if="(!form.userId && rolesLoadState !== 'ready') || deptsLoadState !== 'ready'"
+        :type="rolesLoadState === 'failed' || deptsLoadState === 'failed' ? 'error' : 'warning'"
+        :closable="false"
+        show-icon
+        :title="formAuxLoadTip"
+        style="margin-bottom: 12px"
+      >
+        <el-button
+          v-if="!form.userId && rolesLoadState === 'failed'"
+          link
+          type="primary"
+          @click="loadRoles"
+          >重新加载角色</el-button
+        >
+        <el-button v-if="deptsLoadState === 'failed'" link type="primary" @click="loadDepartments">
+          重新加载部门
+        </el-button>
+      </InlineNotice>
       <el-form label-width="auto" class="account-form" autocomplete="off">
         <div class="form-group-title">基本信息</div>
         <el-row :gutter="16">
@@ -205,7 +224,7 @@
           <el-col v-if="!form.userId" :span="12">
             <el-form-item label="密码">
               <p class="form-tip">
-                系统自动生成随机初始密码，保存后一次性展示（请转告本人）；首次登录须修改密码。
+                系统自动生成随机临时密码（无默认口令），保存后一次性展示并尝试短信下发；首次登录须修改密码。
               </p>
             </el-form-item>
           </el-col>
@@ -231,7 +250,7 @@
           <el-row :gutter="16" class="role-cols">
             <el-col :span="12">
               <div class="role-group-title">平台角色（可登后台；补货员另须绑商户登小程序）</div>
-              <el-checkbox-group v-model="form.roleIds">
+              <el-checkbox-group v-model="form.roleIds" :disabled="rolesLoadState !== 'ready'">
                 <el-checkbox
                   v-for="r in createOpsRoles"
                   :key="r.roleId"
@@ -245,7 +264,7 @@
             </el-col>
             <el-col :span="12">
               <div class="role-group-title">商户团队角色（须绑定商户，登补货/商户小程序）</div>
-              <el-checkbox-group v-model="form.roleIds">
+              <el-checkbox-group v-model="form.roleIds" :disabled="rolesLoadState !== 'ready'">
                 <el-checkbox
                   v-for="r in createMerchantRoles"
                   :key="r.roleId"
@@ -264,6 +283,7 @@
             <el-form-item label="所属部门">
               <el-select
                 v-model="form.deptIds"
+                :disabled="deptsLoadState !== 'ready'"
                 multiple
                 filterable
                 clearable
@@ -283,6 +303,7 @@
             <el-form-item label="主部门">
               <el-select
                 v-model="form.primaryDeptId"
+                :disabled="deptsLoadState !== 'ready'"
                 clearable
                 placeholder="可选，主要用于审批与组织归属"
                 style="width: 100%"
@@ -300,7 +321,9 @@
       </el-form>
       <template #footer>
         <el-button @click="formDlg = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="saveForm">保存</el-button>
+        <el-button type="primary" :loading="saving" :disabled="formSaveBlocked" @click="saveForm"
+          >保存</el-button
+        >
       </template>
     </el-dialog>
 
@@ -334,16 +357,32 @@
         title="请勿误绑超级管理员"
         description="超级管理员仅在下方单独列出。平台补货员与商户补货员共用小程序现场补货；保存角色后若涉及补货，请立即配置「商户范围」。"
       />
+      <InlineNotice
+        v-if="rolesLoadState !== 'ready'"
+        :type="rolesLoadState === 'failed' ? 'error' : 'warning'"
+        :closable="false"
+        show-icon
+        :title="
+          rolesLoadState === 'failed'
+            ? '角色列表加载失败：当前勾选不可见，为防误改该账号角色，加载成功前不可保存。'
+            : '角色列表加载中，加载完成前不可保存。'
+        "
+        style="margin-bottom: 12px"
+      >
+        <el-button v-if="rolesLoadState === 'failed'" link type="primary" @click="loadRoles">
+          重新加载
+        </el-button>
+      </InlineNotice>
       <el-row :gutter="16" class="role-cols">
         <el-col :span="12">
           <div class="role-group-title">平台角色</div>
-          <el-checkbox-group v-model="roleIds">
+          <el-checkbox-group v-model="roleIds" :disabled="rolesLoadState !== 'ready'">
             <el-checkbox
               v-for="r in assignOpsRoles"
               :key="r.roleId"
               :value="r.roleId"
               :title="r.roleKey"
-              style="display: block; margin: var(--space-2) 0"
+              class="assign-admin-role"
             >
               {{ r.roleName }}
             </el-checkbox>
@@ -351,34 +390,49 @@
         </el-col>
         <el-col :span="12">
           <div class="role-group-title">商户团队角色</div>
-          <el-checkbox-group v-model="roleIds">
+          <el-checkbox-group v-model="roleIds" :disabled="rolesLoadState !== 'ready'">
             <el-checkbox
               v-for="r in assignMerchantRoles"
               :key="r.roleId"
               :value="r.roleId"
               :title="r.roleKey"
-              style="display: block; margin: 8px 0"
+              class="role-checkbox"
             >
               {{ r.roleName }}
             </el-checkbox>
           </el-checkbox-group>
         </el-col>
       </el-row>
+      <el-empty
+        v-if="rolesLoadState === 'ready' && !activeRoles.length"
+        description="暂无可分配角色"
+        :image-size="64"
+      />
       <div v-if="canAssignAdminRole" class="role-group-title danger">超级管理员（谨慎）</div>
-      <el-checkbox-group v-if="canAssignAdminRole" v-model="roleIds">
+      <el-checkbox-group
+        v-if="canAssignAdminRole"
+        v-model="roleIds"
+        :disabled="rolesLoadState !== 'ready'"
+      >
         <el-checkbox
           v-for="r in assignAdminRoles"
           :key="r.roleId"
           :value="r.roleId"
           :title="r.roleKey"
-          style="display: block; margin: var(--space-2) 0"
+          class="assign-admin-role"
         >
           {{ r.roleName }}
         </el-checkbox>
       </el-checkbox-group>
       <template #footer>
         <el-button @click="roleDlg = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="saveRoles">保存</el-button>
+        <el-button
+          type="primary"
+          :loading="saving"
+          :disabled="rolesLoadState !== 'ready'"
+          @click="saveRoles"
+          >保存</el-button
+        >
       </template>
     </el-dialog>
 
@@ -396,6 +450,23 @@
             aria-label="数据范围说明"
           />
         </div>
+        <InlineNotice
+          v-if="merchantScopeState === 'failed'"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="`商户范围加载失败：${merchantScopeError || '请重试'}。为防误清空该账号商户范围，加载成功前不可保存。`"
+          style="margin-bottom: 12px"
+        >
+          <el-button
+            link
+            type="primary"
+            :disabled="!scopeTarget"
+            @click="scopeTarget && openMerchants(scopeTarget)"
+          >
+            重新加载
+          </el-button>
+        </InlineNotice>
         <!-- G2-11 ⑪：商户目录超 100 家后服务端截断曾静默少列；改为服务端关键字搜索 + total 提示 -->
         <div class="merchant-search-bar">
           <el-input
@@ -450,7 +521,7 @@
         <el-button
           type="primary"
           :loading="saving"
-          :disabled="merchantScopeLoading"
+          :disabled="merchantScopeLoading || merchantScopeState !== 'ready'"
           @click="saveMerchants"
           >保存</el-button
         >
@@ -466,7 +537,28 @@
             aria-label="人员货柜范围"
           />
         </div>
-        <el-radio-group v-model="deviceScopeMode" style="margin: var(--space-3) 0">
+        <InlineNotice
+          v-if="deviceScopeState === 'failed'"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="`货柜范围加载失败：${deviceScopeError || '请重试'}。为防误改成「全部货柜」，加载成功前不可保存。`"
+          style="margin-bottom: 12px"
+        >
+          <el-button
+            link
+            type="primary"
+            :disabled="!scopeTarget"
+            @click="scopeTarget && openDevices(scopeTarget)"
+          >
+            重新加载
+          </el-button>
+        </InlineNotice>
+        <el-radio-group
+          v-model="deviceScopeMode"
+          :disabled="deviceScopeState !== 'ready'"
+          style="margin: var(--space-3) 0"
+        >
           <el-radio value="ALL">全部货柜</el-radio>
           <el-radio value="DEVICE_IDS">勾选柜机</el-radio>
           <el-radio value="ROUTE">线路</el-radio>
@@ -508,7 +600,7 @@
         <el-button
           type="primary"
           :loading="saving"
-          :disabled="deviceScopeLoading"
+          :disabled="deviceScopeLoading || deviceScopeState !== 'ready'"
           @click="saveDevices"
           >保存</el-button
         >
@@ -518,6 +610,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -539,7 +632,6 @@ import { createLoadSeq } from '@/composables/createLoadSeq';
 import { useAuthStore } from '@/stores/auth';
 import type { PageResult } from '@aicabinet/shared-types';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
-import { softFallback } from '@/utils/soft-fallback';
 import { displayLabel } from '@aicabinet/shared-dict';
 
 const route = useRoute();
@@ -612,6 +704,25 @@ const merchantDlg = ref(false);
 const deviceDlg = ref(false);
 const merchantScopeLoading = ref(false);
 const deviceScopeLoading = ref(false);
+/**
+ * 辅助数据/范围编辑四态（loading / ready / failed，真空只在 ready 时成立）。
+ * 此前角色/部门下拉无状态：加载中/失败都显示为空组，保存照常提交；
+ * 商户/货柜范围只禁 loading 不禁 failed：失败后勾选为空/模式回 ALL，
+ * 点保存即清空商户范围、或把货柜范围放宽成全部。
+ */
+type AuxLoadState = 'loading' | 'ready' | 'failed';
+const rolesLoadState = ref<AuxLoadState>('loading');
+const deptsLoadState = ref<AuxLoadState>('loading');
+const merchantScopeState = ref<'idle' | AuxLoadState>('idle');
+const merchantScopeError = ref('');
+const deviceScopeState = ref<'idle' | AuxLoadState>('idle');
+const deviceScopeError = ref('');
+const scopeTarget = ref<OperatorRow | null>(null);
+/** 编辑打开时的部门快照：部门选项未就绪时只许原样提交，不许改部门 */
+const formDeptSnapshot = ref<{ deptIds: number[]; primaryDeptId: number | null }>({
+  deptIds: [],
+  primaryDeptId: null
+});
 const merchantIds = ref<string[]>([]);
 const merchantScopeOriginal = ref<string[]>([]);
 // G2-11 ⑪：商户范围对话框目录改为服务端搜索口径（size=100 + q 模糊匹配 + total 提示），
@@ -687,6 +798,32 @@ const activeDepartments = computed(() =>
 const primaryDeptOptions = computed(() =>
   activeDepartments.value.filter((d) => form.value.deptIds.includes(d.deptId))
 );
+const deptSelectionChanged = computed(() => {
+  const snap = formDeptSnapshot.value;
+  const cur = [...form.value.deptIds].sort((a, b) => a - b);
+  const orig = [...snap.deptIds].sort((a, b) => a - b);
+  return (
+    form.value.primaryDeptId !== snap.primaryDeptId ||
+    cur.length !== orig.length ||
+    cur.some((id, i) => id !== orig[i])
+  );
+});
+/** 新建必须等角色就绪（防建成无角色账号还以为没角色可选）；改部门必须等部门就绪 */
+const formSaveBlocked = computed(
+  () =>
+    (!form.value.userId && rolesLoadState.value !== 'ready') ||
+    (deptsLoadState.value !== 'ready' && (!form.value.userId || deptSelectionChanged.value))
+);
+const formAuxLoadTip = computed(() => {
+  const parts: string[] = [];
+  if (!form.value.userId && rolesLoadState.value !== 'ready') {
+    parts.push(rolesLoadState.value === 'failed' ? '角色列表加载失败' : '角色列表加载中');
+  }
+  if (deptsLoadState.value !== 'ready') {
+    parts.push(deptsLoadState.value === 'failed' ? '部门列表加载失败' : '部门列表加载中');
+  }
+  return `${parts.join('；')}。未加载成功前对应选项不可改${formSaveBlocked.value ? '，且不可保存' : '（部门未改动时可保存其它字段）'}。`;
+});
 
 const statusByLabel: Record<string, string> = {
   正常: 'ACTIVE',
@@ -700,59 +837,76 @@ const csvOptions: CrudCsvOptions = {
   filePrefix: '运营账号',
   exportPerm: 'ops:rbac:assign:export',
   importPerm: 'ops:rbac:assign:import',
-  headers: ['用户ID', '姓名', '手机号', '密码', '状态', '角色', '数据范围'],
+  // 无「密码」列：建号由服务端生成随机临时密码，模板里留密码列/示例口令只会误导填写者以为自设生效
+  headers: ['用户ID', '姓名', '手机号', '状态', '角色', '数据范围'],
   toRows: (rows) =>
     rows.map((row) => [
       row.userId,
       row.name,
       row.phoneNumber,
-      '',
       displayLabel('merchant_status', row.status || 'ACTIVE'),
       (row.roleNames || []).join('、') || '未分配',
       (row.merchantNames || row.merchantIds || []).length
         ? (row.merchantNames || row.merchantIds || []).join('、')
         : '未绑定商户'
     ]),
-  templateSample: [
-    '',
-    '张三',
-    '13900000099',
-    'Passw0rd',
-    displayLabel('merchant_status', 'ACTIVE'),
-    ''
-  ],
+  templateSample: ['', '张三', '13900000099', displayLabel('merchant_status', 'ACTIVE'), '', ''],
   onImportRows: async (rows) => {
+    // 角色名→ID 映射来自角色列表：未就绪时导入会把写了角色的行静默建成无角色账号
+    if (rolesLoadState.value !== 'ready') {
+      ElMessage.warning('角色列表尚未加载完成或加载失败，请刷新页面后再导入');
+      return 0;
+    }
     let ok = 0;
+    let smsSent = 0;
     const failures: string[] = [];
     const roleByName = new Map(activeRoles.value.map((r) => [r.roleName, r.roleId]));
     for (const row of rows) {
       const name = (row['姓名'] || row.name || '').trim();
       const phoneNumber = (row['手机号'] || row.phoneNumber || '').trim();
-      // 建号已改由服务端生成随机初始密码，CSV 不再需要密码列
+      // 建号由服务端生成随机临时密码（旧 CSV 的密码列会被忽略）；批量导入不回显明文，只统计短信派发
       if (!name || !/^1\d{10}$/.test(phoneNumber)) continue;
       const roleLabel = (row['角色'] || row.roleNames || '').trim();
-      const roleIds = roleLabel
+      const roleNames = roleLabel
         ? roleLabel
             .split(/[,，、]/)
             .map((s) => s.trim())
             .filter(Boolean)
-            .map((n) => roleByName.get(n))
-            .filter((id): id is number => id != null)
         : [];
+      const unknownRoles = roleNames.filter((n) => !roleByName.has(n));
+      if (unknownRoles.length) {
+        failures.push(`${phoneNumber}：未知角色「${unknownRoles.join('、')}」，已跳过该行`);
+        continue;
+      }
+      const roleIds = roleNames
+        .map((n) => roleByName.get(n))
+        .filter((id): id is number => id != null);
       // 🔴 逐行隔离：原实现中途失败就整批抛错 ⇒ 已建账号不报、列表也不刷新
       try {
-        await api.request(AdminEndpoints.rbacOperators, 'POST', {
-          name,
-          phoneNumber,
-          status: statusByLabel[row['状态'] || row.status] || 'ACTIVE',
-          roleIds
-        });
+        const created = await api.request<{ smsDispatched?: boolean | null }>(
+          AdminEndpoints.rbacOperators,
+          'POST',
+          {
+            name,
+            phoneNumber,
+            status: statusByLabel[row['状态'] || row.status] || 'ACTIVE',
+            roleIds
+          }
+        );
+        if (created?.smsDispatched === true) smsSent++;
         ok++;
       } catch (e) {
         failures.push(`${phoneNumber}：${e instanceof Error ? e.message : '导入失败'}`);
       }
     }
     await crud.load();
+    if (ok > smsSent) {
+      // 临时密码只存哈希、批量导入不回显：短信没发出的账号无人知晓口令，须逐个重置后转告
+      ElMessage.warning(
+        `${ok - smsSent} 个新账号的临时密码短信未发送（通道未开启/未配模板/发送失败），` +
+          '请由超级管理员逐个重置密码后转告本人；首次登录须修改密码。'
+      );
+    }
     if (failures.length) {
       ElMessage.warning(
         `已导入 ${ok} 条；${failures.length} 条失败（${failures.slice(0, 3).join('；')}${
@@ -829,30 +983,39 @@ function onAction({ key, row }: { key: string; row: OperatorRow }) {
 
 async function loadDepartments() {
   const seq = loadSeq.begin('loadDepartments');
-  const depts = await softFallback(
-    api.request<DeptRow[]>(AdminEndpoints.departments, 'GET'),
-    [] as DeptRow[],
-    '部门选项'
-  );
-  if (!loadSeq.isCurrent(seq, 'loadDepartments')) return;
-  departments.value = depts;
+  deptsLoadState.value = 'loading';
+  try {
+    const depts = await api.request<DeptRow[]>(AdminEndpoints.departments, 'GET');
+    if (!loadSeq.isCurrent(seq, 'loadDepartments')) return;
+    departments.value = depts || [];
+    deptsLoadState.value = 'ready';
+  } catch (e) {
+    if (!loadSeq.isCurrent(seq, 'loadDepartments')) return;
+    // 不再 softFallback 成 []：空部门与加载失败必须可区分，表单据此禁改/禁存
+    departments.value = [];
+    deptsLoadState.value = 'failed';
+    ElMessage.warning(`部门选项加载失败：${e instanceof Error ? e.message : '请稍后重试'}`);
+  }
 }
 
 async function loadRoles() {
   const seq = loadSeq.begin('loadRoles');
+  rolesLoadState.value = 'loading';
   try {
     const rows = await api.request<RoleRow[]>(AdminEndpoints.rbacRoles, 'GET');
     // R11-A-N2 同族：成功路径也须判代际
     if (!loadSeq.isCurrent(seq, 'loadRoles')) return;
-    roles.value = rows;
+    roles.value = rows || [];
+    rolesLoadState.value = 'ready';
   } catch (e) {
     if (!loadSeq.isCurrent(seq, 'loadRoles')) return;
     roles.value = [];
+    rolesLoadState.value = 'failed';
     ElMessage.error(e instanceof Error ? e.message : '加载角色失败');
   }
 }
 
-async function loadMerchants(q?: string) {
+async function loadMerchants(q?: string): Promise<boolean> {
   const seq = loadSeq.begin('loadMerchants');
   merchantCatalogLoading.value = true;
   try {
@@ -864,20 +1027,34 @@ async function loadMerchants(q?: string) {
       AdminEndpoints.merchantsCatalogPage(extra),
       'GET'
     );
-    if (!loadSeq.isCurrent(seq, 'loadMerchants')) return;
+    if (!loadSeq.isCurrent(seq, 'loadMerchants')) return false;
     merchants.value = data.items || [];
     merchantCatalogTotal.value = data.total ?? merchants.value.length;
-  } catch {
-    if (!loadSeq.isCurrent(seq, 'loadMerchants')) return;
+    return true;
+  } catch (e) {
+    if (!loadSeq.isCurrent(seq, 'loadMerchants')) return false;
     merchants.value = [];
     merchantCatalogTotal.value = null;
+    // 此前静默吞错：目录失败与「暂无商户」长得一模一样
+    ElMessage.warning(`商户目录加载失败：${e instanceof Error ? e.message : '请稍后重试'}`);
+    return false;
   } finally {
     if (loadSeq.isCurrent(seq, 'loadMerchants')) merchantCatalogLoading.value = false;
   }
 }
 
-function searchMerchantCatalog() {
-  void loadMerchants(merchantSearch.value);
+async function searchMerchantCatalog() {
+  const ok = await loadMerchants(merchantSearch.value);
+  // 目录搜索失败后列表为空不是「无商户」：对话框内进 failed 态禁保存，重新加载恢复
+  if (
+    !ok &&
+    !merchantCatalogLoading.value &&
+    merchantDlg.value &&
+    merchantScopeState.value === 'ready'
+  ) {
+    merchantScopeState.value = 'failed';
+    merchantScopeError.value = '商户目录加载失败';
+  }
 }
 
 function syncRouteQuery() {
@@ -907,6 +1084,9 @@ function resetFilter() {
 }
 
 function openCreate() {
+  if (rolesLoadState.value === 'failed') void loadRoles();
+  if (deptsLoadState.value === 'failed') void loadDepartments();
+  formDeptSnapshot.value = { deptIds: [], primaryDeptId: null };
   form.value = {
     userId: null,
     name: '',
@@ -921,6 +1101,11 @@ function openCreate() {
 }
 
 function openEdit(row: OperatorRow) {
+  if (deptsLoadState.value === 'failed') void loadDepartments();
+  formDeptSnapshot.value = {
+    deptIds: [...(row.deptIds || [])],
+    primaryDeptId: row.primaryDeptId ?? null
+  };
   form.value = {
     userId: row.userId,
     name: row.name || '',
@@ -1014,6 +1199,12 @@ async function submitResetPassword() {
 
 async function saveForm() {
   const f = form.value;
+  if (!auth.hasPerm(f.userId ? 'ops:rbac:assign:edit' : 'ops:rbac:assign:add')) {
+    return ElMessage.warning('当前账号无保存运营账号的权限');
+  }
+  if (formSaveBlocked.value) {
+    return ElMessage.warning('角色/部门尚未加载完成或加载失败，请重新加载后再保存');
+  }
   if (!f.name.trim()) return ElMessage.warning('请填写姓名');
   // 编辑：手机号留空=保持原号（列表只下发脱敏号）；填了就必须是合法 11 位（走换绑短信）
   const phoneTrimmed = f.phoneNumber.trim();
@@ -1052,24 +1243,25 @@ async function saveForm() {
       formDlg.value = false;
       await crud.load();
     } else {
-      const created = await api.request<{ operator: { userId: number }; tempPassword: string }>(
-        AdminEndpoints.rbacOperators,
-        'POST',
-        {
-          name: f.name.trim(),
-          phoneNumber: f.phoneNumber.trim(),
-          status: f.status,
-          roleIds: f.roleIds,
-          deptIds: f.deptIds,
-          primaryDeptId: f.primaryDeptId
-        }
-      );
+      const created = await api.request<{
+        operator: { userId: number };
+        tempPassword: string;
+        smsDispatched?: boolean | null;
+      }>(AdminEndpoints.rbacOperators, 'POST', {
+        name: f.name.trim(),
+        phoneNumber: f.phoneNumber.trim(),
+        status: f.status,
+        roleIds: f.roleIds,
+        deptIds: f.deptIds,
+        primaryDeptId: f.primaryDeptId
+      });
       formDlg.value = false;
       await crud.load();
       const newUserId = created?.operator?.userId;
-      // 一次性展示随机初始密码（服务端只存哈希；首次登录须改密）
+      // 一次性展示随机临时密码（服务端只存哈希；首次登录须改密），并如实报短信是否已派发
       await ElMessageBox.alert(
-        `初始密码：${created?.tempPassword || '（生成失败，请改用重置密码）'}\n请转告本人，首次登录须修改密码。`,
+        `临时密码：${created?.tempPassword || '（生成失败，请改用重置密码）'}\n` +
+          `${tempPasswordSmsText(created?.smsDispatched)}；首次登录须修改密码。`,
         '账号已创建',
         { type: 'success', confirmButtonText: '我已记录' }
       ).catch(() => {});
@@ -1100,6 +1292,7 @@ async function onDisable(row: OperatorRow) {
 }
 
 function openRoles(row: OperatorRow) {
+  if (rolesLoadState.value === 'failed') void loadRoles();
   currentUserId.value = row.userId;
   roleIds.value = [...(row.roleIds || [])];
   roleDlg.value = true;
@@ -1107,6 +1300,13 @@ function openRoles(row: OperatorRow) {
 
 async function saveRoles() {
   if (currentUserId.value == null) return;
+  if (!auth.hasPerm('ops:rbac:assign:role')) {
+    return ElMessage.warning('当前账号无分配角色的权限');
+  }
+  // fail-closed：角色列表未就绪时勾选不可见，保存等于盲改该账号角色
+  if (rolesLoadState.value !== 'ready') {
+    return ElMessage.warning('角色列表尚未加载完成或加载失败，请重新加载后再保存');
+  }
   const selected = new Set(roleIds.value);
   if (!canAssignAdminRole.value) {
     for (const r of assignAdminRoles.value) {
@@ -1158,6 +1358,8 @@ async function saveRoles() {
 }
 
 async function openMerchants(row: OperatorRow) {
+  const seq = loadSeq.begin('openMerchants');
+  scopeTarget.value = row;
   currentUserId.value = row.userId;
   merchantIds.value = [];
   merchantScopeOriginal.value = [];
@@ -1167,23 +1369,37 @@ async function openMerchants(row: OperatorRow) {
   merchantCatalogTotal.value = null;
   merchantDlg.value = true;
   merchantScopeLoading.value = true;
+  merchantScopeState.value = 'loading';
+  merchantScopeError.value = '';
   try {
-    if (needCatalogLoad) await loadMerchants();
+    if (needCatalogLoad && !(await loadMerchants())) {
+      throw new Error('商户目录加载失败');
+    }
+    if (!loadSeq.isCurrent(seq, 'openMerchants')) return;
     const data = await api.request<{ merchantIds: string[] }>(
       AdminEndpoints.rbacUserMerchants(row.userId),
       'GET'
     );
+    if (!loadSeq.isCurrent(seq, 'openMerchants')) return;
     merchantIds.value = [...(data.merchantIds || [])];
     merchantScopeOriginal.value = [...merchantIds.value];
+    merchantScopeState.value = 'ready';
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '加载商户范围失败');
+    if (!loadSeq.isCurrent(seq, 'openMerchants')) return;
+    merchantScopeState.value = 'failed';
+    merchantScopeError.value = e instanceof Error ? e.message : '加载商户范围失败';
+    ElMessage.error(merchantScopeError.value);
   } finally {
-    merchantScopeLoading.value = false;
+    if (loadSeq.isCurrent(seq, 'openMerchants')) merchantScopeLoading.value = false;
   }
 }
 
 async function saveMerchants() {
   if (currentUserId.value == null) return;
+  // fail-closed：范围未加载成功时 merchantIds=[]，保存即清空（二次确认也救不回误判）
+  if (merchantScopeState.value !== 'ready' || merchantScopeLoading.value) {
+    return ElMessage.warning('商户范围尚未加载完成或加载失败，请重新加载后再保存');
+  }
   // 授予范围不设摩擦，收窄/清空必须二次确认：一个 PUT 就能关掉整个门户，
   // 而「移除本账号绑定」不会回收其名下已建成员的绑定（实测孤儿授权仍在）。
   const before = merchantScopeOriginal.value;
@@ -1218,6 +1434,8 @@ async function saveMerchants() {
 }
 
 async function openDevices(row: OperatorRow) {
+  const seq = loadSeq.begin('openDevices');
+  scopeTarget.value = row;
   currentUserId.value = row.userId;
   deviceScopeMode.value = 'ALL';
   deviceIds.value = [];
@@ -1225,14 +1443,15 @@ async function openDevices(row: OperatorRow) {
   deviceScopeCandidates.value = null;
   deviceDlg.value = true;
   deviceScopeLoading.value = true;
+  deviceScopeState.value = 'loading';
+  deviceScopeError.value = '';
   try {
     if (!auth.hasPerm('ops:device:list')) {
+      // 无权限不是「全部货柜」：进 failed 态禁保存，此前保存会把范围放宽成 ALL
       allDevices.value = [];
-      deviceIds.value = [];
-      routeCodes.value = [];
-      deviceScopeMode.value = 'ALL';
-      deviceScopeCandidates.value = null;
-      ElMessage.warning('当前账号无设备列表权限，无法配置柜机范围');
+      deviceScopeState.value = 'failed';
+      deviceScopeError.value = '当前账号无设备列表权限，无法配置柜机范围';
+      ElMessage.warning(deviceScopeError.value);
       return;
     }
     if (!allDevices.value.length) {
@@ -1241,6 +1460,7 @@ async function openDevices(row: OperatorRow) {
         AdminEndpoints.devicesOptions,
         'GET'
       );
+      if (!loadSeq.isCurrent(seq, 'openDevices')) return;
       allDevices.value = (list.items || []).map((d) => ({
         deviceId: d.deviceId,
         deviceName: d.deviceName,
@@ -1253,21 +1473,30 @@ async function openDevices(row: OperatorRow) {
       routeCodes?: string[];
       allowedDeviceIds?: string[] | null;
     }>(AdminEndpoints.rbacUserDevices(row.userId), 'GET');
+    if (!loadSeq.isCurrent(seq, 'openDevices')) return;
     let mode = data.scopeMode || 'ALL';
     if (mode === 'PARTIAL') mode = 'DEVICE_IDS';
     deviceScopeMode.value = mode;
     deviceIds.value = [...(data.deviceIds || [])];
     routeCodes.value = [...(data.routeCodes || [])];
     deviceScopeCandidates.value = data.allowedDeviceIds ? new Set(data.allowedDeviceIds) : null;
+    deviceScopeState.value = 'ready';
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '加载货柜范围失败');
+    if (!loadSeq.isCurrent(seq, 'openDevices')) return;
+    deviceScopeState.value = 'failed';
+    deviceScopeError.value = e instanceof Error ? e.message : '加载货柜范围失败';
+    ElMessage.error(deviceScopeError.value);
   } finally {
-    deviceScopeLoading.value = false;
+    if (loadSeq.isCurrent(seq, 'openDevices')) deviceScopeLoading.value = false;
   }
 }
 
 async function saveDevices() {
   if (currentUserId.value == null) return;
+  // fail-closed：未加载成功时模式停在默认 ALL，保存即放宽该账号货柜范围
+  if (deviceScopeState.value !== 'ready' || deviceScopeLoading.value) {
+    return ElMessage.warning('货柜范围尚未加载完成或加载失败，请重新加载后再保存');
+  }
   saving.value = true;
   try {
     await api.request(AdminEndpoints.rbacUserDevices(currentUserId.value), 'PUT', {
@@ -1480,5 +1709,10 @@ onActivated(() => {
   font-size: var(--admin-font-size-table);
   font-weight: 600;
   color: var(--el-text-color-regular);
+}
+.assign-admin-role,
+.role-checkbox {
+  display: block;
+  margin: var(--space-2) 0;
 }
 </style>

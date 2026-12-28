@@ -67,6 +67,13 @@ interface DoorStocktakeApiResult {
 
 const { me, meFromServer, refresh: refreshMerchantMe } = useMerchantMe();
 const deviceId = ref('');
+/**
+ * 防盘点串柜（P1）：goods/goodsInputs/evidenceUrl 这份草稿所属的柜机。
+ * 只有台账成功加载后才绑定；切柜瞬间先清草稿再加载，加载失败/加载中草稿为空，
+ * 提交/开门/拍照一律核对 deviceId === loadedDeviceId，不一致 fail-closed。
+ * 此前 seq 守卫只防旧柜响应回写，不防「B 柜已选中、A 柜明细仍在屏上可提交」。
+ */
+const loadedDeviceId = ref('');
 const deviceName = ref('');
 const loading = ref(false);
 const opening = ref(false);
@@ -92,15 +99,16 @@ const persistedPendingDocNos = computed(() =>
 );
 
 const evidenceUrl = ref('');
-/** 盘亏责任方（后端必填，枚举与 admin 一致）；无盘亏行不传 */
+/** 盘亏责任方（有盘亏行前端必选，枚举与后端 DTO @Pattern 一致）；无盘亏行不传 */
 const RESPONSIBLE_PARTIES = [
   { value: 'MERCHANT', label: '商户' },
   { value: 'SUPPLIER', label: '供应商' },
   { value: 'LOGISTICS', label: '物流' },
   { value: 'NONE', label: '无责任方（自然损耗）' },
   { value: 'UNDETERMINED', label: '待认定' }
-];
-const responsibleParty = ref('');
+] as const;
+type ResponsibleParty = (typeof RESPONSIBLE_PARTIES)[number]['value'];
+const responsibleParty = ref<ResponsibleParty | ''>('');
 const responsiblePartyIndex = computed(() =>
   Math.max(
     0,
@@ -154,7 +162,13 @@ const pendingCount = computed(
     }).length
 );
 
-const showDock = computed(() => !!deviceId.value && isDoorCabinet.value && goods.value.length > 0);
+const showDock = computed(
+  () =>
+    !!deviceId.value &&
+    deviceId.value === loadedDeviceId.value &&
+    isDoorCabinet.value &&
+    goods.value.length > 0
+);
 
 /** B9 只看差异：差异行 + 未填/非法行（待处理行不能被过滤藏掉） */
 const diffOnly = ref(false);
@@ -218,6 +232,11 @@ onPullDownRefresh(() => {
 // AU-138：弃用页内正则（EG 改版前旧口径，剥前缀+贪婪抓数字段），改走 shared-uni 权威解析
 async function scanDevice() {
   if (scanning.value) return;
+  // 提交在途时切柜会让结果/刷新落到新柜头上；先等本次提交结束（提交本身已快照柜机）
+  if (submittingDoor.value) {
+    showError('盘点提交中，请等待结果后再切换柜机');
+    return;
+  }
   scanning.value = true;
   try {
     const id = await scanCabinetDeviceId();
@@ -243,6 +262,21 @@ async function loadDevice(autoOpen = false, keepResult = false, keepEvidence = f
   const stale = () => seq !== deviceLoadSeq || requestedDeviceId !== deviceId.value;
   loading.value = true;
   gatherError.value = null;
+  // 防串柜：换柜瞬间同步清掉旧柜草稿（明细/实盘/凭证/责任方/结果/柜名），不给
+  // 「新柜编号 + 旧柜明细」的展示与提交窗口；同柜刷新（下拉/提交后）不走这里。
+  // 加载失败时草稿保持为空、loadedDeviceId 不绑定，提交被守卫拦下，只能重试加载。
+  if (requestedDeviceId !== loadedDeviceId.value) {
+    loadedDeviceId.value = '';
+    goods.value = [];
+    goodsInputs.value = {};
+    deviceName.value = '';
+    isDoorCabinet.value = false;
+    responsibleParty.value = '';
+    evidenceUrl.value = '';
+    doorResult.value = null;
+    doorPendingResult.value = null;
+    doorPendingDocNo.value = '';
+  }
   if (!keepResult) {
     doorResult.value = null;
     doorPendingResult.value = null;
@@ -262,7 +296,8 @@ async function loadDevice(autoOpen = false, keepResult = false, keepEvidence = f
       if (stale()) return;
       // MA-519：后端读面对未绑定恒 200+bound:false；抛错只会是无权限(403)或网络类失败。
       // 403 如实报「无权限」，不再降级成 bound=false（否则渲染成「柜型不支持」误导商户）；
-      // 网络类失败提示可重试。两者都不落 bound、不清 goods，重试无需重新扫码。
+      // 网络类失败提示可重试。两者都不落 bound；换柜时旧草稿已在 loadDevice 入口清掉
+      // （防串柜），同柜重试不丢已填实盘，重试无需重新扫码。
       const status = (e as { status?: number })?.status;
       gatherError.value = status === 403 ? 'forbidden' : 'network';
       // MA-580：403 带的是服务端驳回文案（50 字级会被 toast 截成 19 字）⇒ 走 showLongError；
@@ -276,6 +311,8 @@ async function loadDevice(autoOpen = false, keepResult = false, keepEvidence = f
     if (!bound) {
       // 货道实盘随「开门柜去掉货道」退场：非将邑柜没有可用的盘点链路
       goods.value = [];
+      goodsInputs.value = {};
+      loadedDeviceId.value = requestedDeviceId;
       showError('该柜不支持在线盘点：仅智能识别柜支持按商品盘点');
       return;
     }
@@ -294,6 +331,8 @@ async function loadDevice(autoOpen = false, keepResult = false, keepEvidence = f
         pendingApprovalDocNo: g.pendingApprovalDocNo ?? null
       }));
     goods.value = rows;
+    // 台账与柜机在此刻绑定：此后 goods/inputs/evidence 只属于 requestedDeviceId
+    loadedDeviceId.value = requestedDeviceId;
     // 实盘预填台账数：覆盖式语义，没动到的行=无差异，提交时自动过滤
     const inputs: Record<string, string> = {};
     rows.forEach((g) => {
@@ -316,12 +355,20 @@ async function loadDevice(autoOpen = false, keepResult = false, keepEvidence = f
 /** 门禁式：扫码触发，直接开门不弹确认（开门不结算无资金影响，全程留痕）。 */
 async function executeOpenDoor() {
   if (opening.value) return;
+  // 防串柜：只开台账已绑定的柜机，且柜号在发起时快照，await 期间切柜不改开门对象
+  if (!deviceId.value || deviceId.value !== loadedDeviceId.value) {
+    showError('柜机信息尚未加载完成，请等待加载后再开门');
+    return;
+  }
+  const targetDeviceId = deviceId.value;
   opening.value = true;
   try {
-    await merchantApi.openStocktakeDoor(deviceId.value);
-    uni.showToast({ title: '门已开，请清点商品', icon: 'none' });
+    await merchantApi.openStocktakeDoor(targetDeviceId);
+    if (targetDeviceId === deviceId.value) {
+      uni.showToast({ title: '门已开，请清点商品', icon: 'none' });
+    }
   } catch (e) {
-    showLongError(e, '盘点开门失败');
+    if (targetDeviceId === deviceId.value) showLongError(e, '盘点开门失败');
   } finally {
     opening.value = false;
   }
@@ -342,6 +389,11 @@ function openDoor() {
 // ---- 凭证照（两分支共用） ----
 async function chooseEvidence() {
   if (uploadingEvidence.value) return;
+  if (!deviceId.value || deviceId.value !== loadedDeviceId.value) {
+    showError('柜机信息尚未加载完成，请等待加载后再拍照');
+    return;
+  }
+  const targetDeviceId = deviceId.value;
   // busy 从打开系统选图开始，一直覆盖到上传结束，不能只覆盖上传半程。
   uploadingEvidence.value = true;
   try {
@@ -352,21 +404,23 @@ async function chooseEvidence() {
       showError(chooseImageErrorMessage(chosen, '拍照'));
       return;
     }
-    await uploadEvidence(path);
+    await uploadEvidence(path, targetDeviceId);
   } finally {
     uploadingEvidence.value = false;
   }
 }
 
-async function uploadEvidence(path: string) {
+async function uploadEvidence(path: string, targetDeviceId: string) {
   try {
     // 5MB 预检（第四轮审计）：与补货证据同口径，避免大图直撞后端报原始错误
     await assertLocalImageSize(path);
-    const att = await merchantApi.uploadDeviceStocktakeEvidenceFile(deviceId.value, path);
+    // 防串柜：凭证挂到拍照时快照的柜机；上传期间已切柜则丢弃回写，不让 A 柜照片满足 B 柜必填
+    const att = await merchantApi.uploadDeviceStocktakeEvidenceFile(targetDeviceId, path);
+    if (targetDeviceId !== deviceId.value || targetDeviceId !== loadedDeviceId.value) return;
     evidenceUrl.value = att.url || '';
     showSuccess('凭证已上传');
   } catch (e) {
-    showLongError(e, '凭证上传失败');
+    if (targetDeviceId === deviceId.value) showLongError(e, '凭证上传失败');
   }
 }
 
@@ -393,8 +447,18 @@ function adjustQty(g: StocktakeGoodsRow, delta: number) {
 }
 
 // ---- 开门柜：批量提交实盘 ----
+// 幂等键（同自助补货契约）：同一提交意图一次一键，传输失败保留键重试；
+// 明细/柜机/凭证/责任方任一变化即新意图换新键，服务端再按柜+人+指纹核对。
+let stocktakeClientRequestNo = '';
+let stocktakeClientRequestFingerprint = '';
+
 async function submitDoorStocktake() {
   if (submittingDoor.value) return;
+  // 防串柜 fail-closed：草稿未绑定当前柜机（切柜加载中/加载失败）绝不提交
+  if (loading.value || !deviceId.value || deviceId.value !== loadedDeviceId.value) {
+    showError('柜机台账尚未加载完成，请等待加载或重新扫码后再提交');
+    return;
+  }
   /**
    * 🔴 2026-11-10 审计 P1-2'：输入框被清空时 `Number('') === 0`，原实现把它当成
    * 「实盘 0 且有差异」提交；后端 `InventoryLotService.stocktakeAdjust` 是覆盖式绝对值语义
@@ -456,35 +520,62 @@ async function submitDoorStocktake() {
     return l.countedQuantity - book > 0;
   });
   const blankHint = blankRows ? `；另有 ${blankRows} 行未填写，本次不调账` : '';
+  // 提交快照：柜机/凭证/责任方在此刻固化，弹窗与定位 await 期间切柜也不改提交对象
+  const snapshot = {
+    deviceId: deviceId.value,
+    evidenceUrl: evidenceUrl.value,
+    responsibleParty: responsibleParty.value
+  };
   uni.showModal({
     title: `提交盘点（${changed.length} 行）`,
-    content: `差值：${diffText}${blankHint}${evidenceUrl.value ? '（含凭证）' : ''}。${
+    content: `柜机：${deviceName.value || snapshot.deviceId}。差值：${diffText}${blankHint}${snapshot.evidenceUrl ? '（含凭证）' : ''}。${
       hasGain
         ? '盘亏即时调账；盘盈将提交调整单，平台审批通过后才入可售库存。'
         : '系统将按实盘调账。'
     }确认提交？`,
     success: (res) => {
-      if (res.confirm) void doSubmitDoor(changed);
+      if (res.confirm) void doSubmitDoor(changed, snapshot);
     }
   });
 }
 
 async function doSubmitDoor(
-  lines: { skuId: string; countedQuantity: number; expectedQuantity: number }[]
+  lines: { skuId: string; countedQuantity: number; expectedQuantity: number }[],
+  snapshot: { deviceId: string; evidenceUrl: string; responsibleParty: ResponsibleParty | '' }
 ) {
+  if (submittingDoor.value) return;
   submittingDoor.value = true;
   // 先抓品名：刷新台账后 goods 会被替换，结果区还要按品类展示 before→after
   const nameOf = new Map(goods.value.map((g) => [g.skuId, g.skuName || g.skuId]));
+  const fingerprint = JSON.stringify([
+    snapshot.deviceId,
+    snapshot.evidenceUrl,
+    snapshot.responsibleParty,
+    [...lines].sort((a, b) => a.skuId.localeCompare(b.skuId))
+  ]);
+  if (!stocktakeClientRequestNo || stocktakeClientRequestFingerprint !== fingerprint) {
+    stocktakeClientRequestNo = `DST-${Date.now().toString(36)}-${Math.random()
+      .toString(36)
+      .slice(2, 10)}`;
+    stocktakeClientRequestFingerprint = fingerprint;
+  }
   try {
     const location = await fetchLocation();
-    const result = (await merchantApi.submitDoorStocktake(deviceId.value, {
+    const result = (await merchantApi.submitDoorStocktake(snapshot.deviceId, {
       lines,
-      photoEvidenceUrl: evidenceUrl.value || undefined,
+      photoEvidenceUrl: snapshot.evidenceUrl || undefined,
       latitude: location?.latitude,
       longitude: location?.longitude,
-      // shared-types 生成类型待 regen，先以扩展字段透传（后端已收 responsibleParty）
-      ...(responsibleParty.value ? { responsibleParty: responsibleParty.value } : {})
-    } as never)) as unknown as DoorStocktakeApiResult;
+      // deviceId/clientRequestNo/responsibleParty 后端 DTO 已收，类型见 merchant-api
+      // 的 MerchantDoorStocktakeSubmitRequest 交叉声明（shared-types 待 OpenAPI regen）
+      deviceId: snapshot.deviceId,
+      clientRequestNo: stocktakeClientRequestNo,
+      ...(snapshot.responsibleParty ? { responsibleParty: snapshot.responsibleParty } : {})
+    })) as unknown as DoorStocktakeApiResult;
+    stocktakeClientRequestNo = '';
+    stocktakeClientRequestFingerprint = '';
+    // 提交期间已切柜：结果不回写新柜页面（账已记在快照柜机，服务端事件可查）
+    if (snapshot.deviceId !== deviceId.value) return;
     doorResult.value = (result.lines ?? []).map((r) => ({
       skuId: String(r.skuId ?? ''),
       skuName: nameOf.get(String(r.skuId ?? '')) || String(r.skuId ?? ''),
@@ -511,9 +602,16 @@ async function doSubmitDoor(
   } catch (e) {
     // 2026-12-15 审查 P2：台账已变化（409）⇒ 必须刷新最新账面，否则商户对着旧数字再提交还是 409
     const status = (e as { status?: number } | null)?.status;
+    // 有 HTTP 状态=服务端已明确裁决（业务拒绝/已提交），清键让下次成为新意图；
+    // 无状态=传输失败结果未知，保留键重试，服务端按同键核对防重复调账。
+    if (status != null) {
+      stocktakeClientRequestNo = '';
+      stocktakeClientRequestFingerprint = '';
+    }
+    if (snapshot.deviceId !== deviceId.value) return;
     if (status === 409) {
       await loadDevice(false, true);
-      showLongError(e, '台账已变化，已刷新最新账面，请重新核对后再提交');
+      showLongError(e, '台账已变化或该盘点已提交，已刷新最新账面，请重新核对后再提交');
     } else {
       showLongError(e, '盘点提交失败');
     }

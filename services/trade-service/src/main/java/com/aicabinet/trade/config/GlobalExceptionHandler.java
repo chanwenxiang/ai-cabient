@@ -312,7 +312,10 @@ public class GlobalExceptionHandler {
             HttpMediaTypeNotAcceptableException ex) {
         log.warn("media type not acceptable {} {}", RequestCorrelation.summary(),
                 AuditPiiMask.maskText(ex.getMessage()));
+        // 显式 JSON：Accept 本身不可协商时，若再走内容协商选转换器，错误体会被
+        // 吞成空 body（2026-12-27 实测 Accept: text/yaml → 406 空响应）。
         return withTrace(ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE)
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                 .body(ApiResponse.error(HttpStatus.NOT_ACCEPTABLE.value(), "不支持的响应格式")));
     }
 
@@ -365,7 +368,8 @@ public class GlobalExceptionHandler {
         String method = Objects.toString(ex.getMethod(), "UNKNOWN");
         log.warn("method not allowed {} {} {}", RequestCorrelation.summary(), method, ex.getMessage());
         // RFC 9110：405 必须带 Allow 头列出可用方法，此前丢弃，调用方无从自纠。
-        var builder = ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED);
+        var builder = ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON);
         if (ex.getSupportedHttpMethods() != null && !ex.getSupportedHttpMethods().isEmpty()) {
             builder.header(HttpHeaders.ALLOW, ex.getSupportedHttpMethods().stream()
                     .map(org.springframework.http.HttpMethod::name)

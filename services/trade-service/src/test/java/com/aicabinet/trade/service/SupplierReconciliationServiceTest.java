@@ -125,11 +125,15 @@ class SupplierReconciliationServiceTest {
                 w.getSqlSegment();
                 // MP 参数化后 SQL 片段里只有占位符 ⇒ 用 paramNameValuePairs 判类型，
                 // 用 sqlSelect 明文判口径（net_cents=期初/全量，sum_cents=单类型月内）
-                boolean hasReceive = w.getParamNameValuePairs().containsValue("RECEIVE");
-                boolean hasReturn = w.getParamNameValuePairs().containsValue("RETURN");
+                String params = String.valueOf(w.getParamNameValuePairs().values());
+                boolean hasReceive = params.contains("RECEIVE");
+                boolean hasReturn = params.contains("RETURN") && !hasReceive;
                 String select = String.valueOf(w.getSqlSelect());
                 if (select.contains("net_cents")) {
-                    return List.of(Map.of("net_cents", 20_000L));   // opening / ledger 全口径
+                    boolean beforeMonth = w.getParamNameValuePairs().values().stream()
+                            .anyMatch(v -> v instanceof java.time.Instant);
+                    // 月首前净应付 20000；全量净应付 27000（+本月收货10000−退货3000）
+                    return List.of(Map.of("net_cents", beforeMonth ? 20_000L : 27_000L));
                 }
                 if (hasReceive) {
                     return List.of(Map.of("sum_cents", 10_000L));
@@ -139,7 +143,19 @@ class SupplierReconciliationServiceTest {
                 }
                 return List.of(Map.of("sum_cents", 0L));
             });
-            when(paymentMapper.selectMaps(any())).thenReturn(List.of(Map.of("sum_cents", 15_000L)));
+            when(paymentMapper.selectMaps(any())).thenAnswer(inv -> {
+                var w = (com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<?>) inv.getArgument(0);
+                w.getSqlSegment();
+                long instants = w.getParamNameValuePairs().values().stream()
+                        .filter(v -> v instanceof java.time.Instant).count();
+                // 1 个界=月首前历史付款 8000；2 个界=本月付款 5000；0 个界=全量 13000
+                long v = instants == 1 ? 8_000L : instants == 2 ? 5_000L : 13_000L;
+                // 付款归月必须走 paid_at（回落 created_at），不得只按 created_at
+                org.junit.jupiter.api.Assertions.assertTrue(
+                        instants == 0 || w.getSqlSegment().contains("COALESCE(paid_at, created_at)"),
+                        w.getSqlSegment());
+                return List.of(Map.of("sum_cents", v));
+            });
             when(payableMapper.selectList(any())).thenReturn(List.of(payable(13_000L, 0L)));
 
             SupplierReconciliationDto dto = service.monthlyReconciliation(1L, "SUP-001", "2026-10");
@@ -147,14 +163,15 @@ class SupplierReconciliationServiceTest {
             assertEquals("SUP-001", dto.supplierId());
             assertEquals("供应商甲", dto.supplierName());
             assertEquals("2026-10", dto.month());
-            assertEquals(20_000L, dto.openingCents());
+            // 期初 = 月首前净应付 20000 − 月首前历史付款 8000（旧口径漏扣 ⇒ 虚高）
+            assertEquals(12_000L, dto.openingCents());
             assertEquals(10_000L, dto.receivedCents());
             assertEquals(3_000L, dto.returnedCents());
-            assertEquals(15_000L, dto.paidCents());
-            // 期末 = 20000 + 10000 − 3000 − 15000 = 12000
-            assertEquals(12_000L, dto.closingCents());
-            // 流水推算余额 = 20000 − 15000 = 5000；主表余额 13000 ⇒ 不一致（本例故意构造）
-            assertEquals(5_000L, dto.ledgerBalanceCents());
+            assertEquals(5_000L, dto.paidCents());
+            // 期末 = 12000 + 10000 − 3000 − 5000 = 14000
+            assertEquals(14_000L, dto.closingCents());
+            // 流水推算余额 = 27000 − 13000 = 14000；主表余额 13000 ⇒ 不一致（本例故意构造）
+            assertEquals(14_000L, dto.ledgerBalanceCents());
             assertEquals(13_000L, dto.mainBalanceCents());
             assertFalse(dto.ledgerConsistent(), "构造的数字不一致时必须亮红，对账单不可信");
         }
@@ -169,8 +186,14 @@ class SupplierReconciliationServiceTest {
                 }
                 return List.of(Map.of("sum_cents", 0L));
             });
-            // 全口径：entries 净额 20000，付款全量 8000 ⇒ 流水余额 12000；月内付款同为 8000（单月场景）
-            when(paymentMapper.selectMaps(any())).thenReturn(List.of(Map.of("sum_cents", 8_000L)));
+            // 月首前无付款、本月付款 8000、全量 8000 ⇒ 期初 20000、期末/流水余额 12000
+            when(paymentMapper.selectMaps(any())).thenAnswer(inv -> {
+                var w = (com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<?>) inv.getArgument(0);
+                w.getSqlSegment();
+                long instants = w.getParamNameValuePairs().values().stream()
+                        .filter(v -> v instanceof java.time.Instant).count();
+                return List.of(Map.of("sum_cents", instants == 1 ? 0L : 8_000L));
+            });
             when(payableMapper.selectList(any())).thenReturn(List.of(payable(20_000L, 8_000L)));
 
             SupplierReconciliationDto dto = service.monthlyReconciliation(1L, "SUP-001", "2026-10");
@@ -178,6 +201,71 @@ class SupplierReconciliationServiceTest {
             assertEquals(12_000L, dto.ledgerBalanceCents());
             assertEquals(12_000L, dto.mainBalanceCents());
             assertTrue(dto.ledgerConsistent(), "流水与主表一致时对账单可信");
+        }
+
+        /** 回归：上月收货 10000 且上月已付清，本月无发生 ⇒ 期初/期末必须为 0（旧口径虚高 10000）。 */
+        @Test
+        void previousMonthPaidInFull_openingAndClosingAreZero() {
+            when(entryMapper.selectMaps(any())).thenAnswer(inv -> {
+                var w = (com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<?>) inv.getArgument(0);
+                return String.valueOf(w.getSqlSelect()).contains("net_cents")
+                        ? List.of(Map.of("net_cents", 10_000L))
+                        : List.of(Map.of("sum_cents", 0L));
+            });
+            when(paymentMapper.selectMaps(any())).thenAnswer(inv -> {
+                var w = (com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<?>) inv.getArgument(0);
+                w.getSqlSegment();
+                long instants = w.getParamNameValuePairs().values().stream()
+                        .filter(v -> v instanceof java.time.Instant).count();
+                // 月首前付款 10000、本月付款 0、全量 10000
+                return List.of(Map.of("sum_cents", instants == 2 ? 0L : 10_000L));
+            });
+            when(payableMapper.selectList(any())).thenReturn(List.of(payable(10_000L, 10_000L)));
+
+            SupplierReconciliationDto dto = service.monthlyReconciliation(1L, "SUP-001", "2026-10");
+
+            assertEquals(0L, dto.openingCents(), "期初漏扣上月付款会虚高");
+            assertEquals(0L, dto.paidCents());
+            assertEquals(0L, dto.closingCents());
+            assertTrue(dto.ledgerConsistent());
+        }
+
+        /** 回归：V326 OPENING 快照落在本月时计入本期新增应付，且期初扣启用前历史付款。 */
+        @Test
+        void openingEntryInMonth_countsAsReceived() {
+            java.util.List<String> receivedParams = new java.util.ArrayList<>();
+            when(entryMapper.selectMaps(any())).thenAnswer(inv -> {
+                var w = (com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<?>) inv.getArgument(0);
+                w.getSqlSegment();
+                String params = String.valueOf(w.getParamNameValuePairs().values());
+                if (String.valueOf(w.getSqlSelect()).contains("net_cents")) {
+                    boolean beforeMonth = w.getParamNameValuePairs().values().stream()
+                            .anyMatch(v -> v instanceof java.time.Instant);
+                    return List.of(Map.of("net_cents", beforeMonth ? 0L : 20_000L));
+                }
+                if (params.contains("RECEIVE")) {
+                    receivedParams.add(params);
+                    return List.of(Map.of("sum_cents", 20_000L)); // 本月仅 OPENING 20000
+                }
+                return List.of(Map.of("sum_cents", 0L));
+            });
+            when(paymentMapper.selectMaps(any())).thenAnswer(inv -> {
+                var w = (com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<?>) inv.getArgument(0);
+                w.getSqlSegment();
+                long instants = w.getParamNameValuePairs().values().stream()
+                        .filter(v -> v instanceof java.time.Instant).count();
+                return List.of(Map.of("sum_cents", instants == 2 ? 0L : 8_000L));
+            });
+            when(payableMapper.selectList(any())).thenReturn(List.of(payable(20_000L, 8_000L)));
+
+            SupplierReconciliationDto dto = service.monthlyReconciliation(1L, "SUP-001", "2026-10");
+
+            assertTrue(receivedParams.stream().anyMatch(p -> p.contains("OPENING")),
+                    "本期新增应付查询必须包含 OPENING: " + receivedParams);
+            assertEquals(-8_000L, dto.openingCents());
+            assertEquals(20_000L, dto.receivedCents());
+            assertEquals(12_000L, dto.closingCents());
+            assertTrue(dto.ledgerConsistent());
         }
 
         @Test

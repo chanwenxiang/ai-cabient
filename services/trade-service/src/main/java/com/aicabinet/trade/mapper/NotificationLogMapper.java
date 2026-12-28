@@ -40,9 +40,14 @@ public interface NotificationLogMapper extends BaseTradeMapper<NotificationLog> 
     }
 
     default List<NotificationLog> findMerchantRecent(String merchantId, int limit) {
+        // 消息重复修复（lane D）：只展示 SENT 行——外部渠道 FAILED 行（每重试一轮一条）
+        // 此前与站内信混在商户消息中心重复出现，且 DTO 不带 status，商户把投递失败
+        // 当未读新消息。消费者侧靠 channel=IN_APP 已避开，商户侧保留外部 SENT 行
+        // （经营日报等无站内信行）但必须滤掉 FAILED。
         return selectList(Wrappers.<NotificationLog>lambdaQuery()
                 .eq(NotificationLog::getAudience, "MERCHANT")
                 .eq(NotificationLog::getMerchantId, merchantId)
+                .eq(NotificationLog::getStatus, "SENT")
                 .orderByDesc(NotificationLog::getCreatedAt)
                 .last("LIMIT " + Math.min(Math.max(limit, 1), 100)));
     }
@@ -86,6 +91,7 @@ public interface NotificationLogMapper extends BaseTradeMapper<NotificationLog> 
         Long c = selectCount(Wrappers.<NotificationLog>lambdaQuery()
                 .eq(NotificationLog::getAudience, "MERCHANT")
                 .eq(NotificationLog::getMerchantId, merchantId)
+                .eq(NotificationLog::getStatus, "SENT")
                 .isNull(NotificationLog::getReadAt));
         return c == null ? 0L : c;
     }

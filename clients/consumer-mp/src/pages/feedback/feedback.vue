@@ -91,8 +91,8 @@
       </view>
 
       <view v-else>
-        <view v-if="historyLoading" class="state">{{ UI_COPY.loading }}</view>
-        <view v-else-if="historyError" class="state">
+        <view v-if="historyLoading && !history.length" class="state">{{ UI_COPY.loading }}</view>
+        <view v-else-if="historyError && !history.length" class="state">
           <text class="err">{{ historyError }}</text>
           <app-button variant="ghost" label="重试" @click="loadHistory" />
         </view>
@@ -103,6 +103,10 @@
           hint="提交后可在这里查看处理进度与回复"
         />
         <view v-else class="history-list">
+          <view v-if="historyError" class="state">
+            <text class="err">刷新失败，当前显示的是上次数据</text>
+            <app-button variant="ghost" label="重试" @click="loadHistory" />
+          </view>
           <view v-for="item in history" :key="item.feedbackId" class="card history-card">
             <view class="history-head">
               <text class="history-type">{{ typeLabel(item.feedbackType) }}</text>
@@ -159,9 +163,17 @@
 <script setup lang="ts">
 import { onLoad, onShow } from '@dcloudio/uni-app';
 import { showConfirm, showError, showLongError, showSuccess } from '@/utils/notify';
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
-import { consumerApi, ensureConsumerAuth } from '@/utils/consumer-api';
+import { consumerApi, ensureConsumerAuth, getConsumerUserId } from '@/utils/consumer-api';
+import { secureRandomToken } from '@/utils/secure-id';
+import {
+  feedbackDraftKey,
+  feedbackFingerprint,
+  parseFeedbackDraft,
+  resolveFeedbackIdempotencyKey,
+  type FeedbackDraft
+} from '@/utils/feedback-draft';
 import { canWithdrawFeedback } from '@/utils/withdraw-entries';
 import { eventInputValue, readDomFieldValue, readDomTextarea } from '@/utils/form-bind';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
@@ -211,6 +223,65 @@ const historyLoading = ref(false);
 const historyError = ref('');
 const history = ref<UserFeedbackDto[]>([]);
 
+// 草稿按账号落盘：切页/杀进程回来不丢；换账号读不到上一账号草稿
+const draft = ref<FeedbackDraft | null>(null);
+let draftAccount = '';
+function newDraftKey() {
+  return `fb-${secureRandomToken(12)}`;
+}
+function persistDraft() {
+  const key = feedbackDraftKey(getConsumerUserId());
+  if (!key) return;
+  if (!content.value.trim() && !contactInfo.value.trim()) {
+    try {
+      uni.removeStorageSync(key);
+    } catch {
+      /* ignore */
+    }
+    draft.value = null;
+    return;
+  }
+  const next: FeedbackDraft = {
+    feedbackType: feedbackType.value,
+    content: content.value,
+    contactInfo: contactInfo.value,
+    deviceId: deviceId.value,
+    idempotencyKey: draft.value?.idempotencyKey || newDraftKey(),
+    attemptedFingerprint: draft.value?.attemptedFingerprint,
+    updatedAt: Date.now()
+  };
+  draft.value = next;
+  try {
+    uni.setStorageSync(key, JSON.stringify(next));
+  } catch {
+    /* 落盘失败只丢草稿恢复，不阻断填写 */
+  }
+}
+function restoreDraft() {
+  const uid = getConsumerUserId();
+  if (!uid || uid === draftAccount) return;
+  draftAccount = uid;
+  const key = feedbackDraftKey(uid);
+  let parsed: FeedbackDraft | null = null;
+  try {
+    parsed = parseFeedbackDraft(uni.getStorageSync(key));
+  } catch {
+    parsed = null;
+  }
+  draft.value = parsed;
+  if (parsed) {
+    feedbackType.value = parsed.feedbackType;
+    content.value = parsed.content;
+    contactInfo.value = parsed.contactInfo;
+    if (parsed.deviceId) deviceId.value = parsed.deviceId;
+  } else if (content.value || contactInfo.value) {
+    // 换到无草稿账号：清掉上一账号留在页面上的输入
+    content.value = '';
+    contactInfo.value = '';
+  }
+}
+watch([feedbackType, content, contactInfo, deviceId], () => persistDraft());
+
 const typeOptions = dictOptions('feedback_type');
 let isMpAlipay = false;
 // #ifdef MP-ALIPAY
@@ -229,6 +300,7 @@ onLoad((opts) => {
 });
 
 onShow(() => {
+  restoreDraft();
   void loadSupportContact();
   if (tab.value === 'mine') void loadHistory();
 });
@@ -308,7 +380,14 @@ async function submitRating(item: UserFeedbackDto, payload: { rating: number; co
     localRatings.value = { ...localRatings.value, [id]: payload };
     showSuccess('评价已提交');
   } catch (e) {
-    showLongError(e, '评价提交失败，请稍后重试');
+    // 评价失败先对账：请求可能已落库只是响应丢了，重拉列表确认再报错
+    await loadHistory();
+    const fresh = history.value.find((x) => feedbackKey(x) === id);
+    if (fresh && extractSatisfactionRating(fresh)) {
+      showSuccess('评价已提交');
+    } else {
+      showLongError(e, '评价提交失败，请稍后重试');
+    }
   } finally {
     ratingSubmittingId.value = '';
   }
@@ -417,7 +496,8 @@ async function loadHistory() {
     markUnreadReplies(list);
   } catch (e) {
     if (seq !== historySeq) return;
-    history.value = [];
+    // 有旧列表时保留并横幅提示，不整页打回错误态
+    if (!history.value.length) history.value = [];
     historyError.value = e instanceof Error ? e.message : '加载失败';
   } finally {
     if (seq === historySeq) historyLoading.value = false;
@@ -468,14 +548,42 @@ async function onSubmit() {
     let contact = contactInfo.value.trim();
     let device = deviceId.value.trim().toUpperCase();
     if (!contact) contact = readDomFieldValue('input');
+    persistDraft();
+    const fingerprint = feedbackFingerprint({
+      feedbackType: feedbackType.value,
+      content: text,
+      contactInfo: contact,
+      deviceId: device
+    });
+    const baseDraft: FeedbackDraft = draft.value || {
+      feedbackType: feedbackType.value,
+      content: text,
+      contactInfo: contact,
+      deviceId: device,
+      idempotencyKey: newDraftKey(),
+      updatedAt: Date.now()
+    };
+    const idempotencyKey = resolveFeedbackIdempotencyKey(baseDraft, fingerprint, newDraftKey);
+    draft.value = { ...baseDraft, idempotencyKey, attemptedFingerprint: fingerprint };
+    persistDraft();
     await consumerApi.submitFeedback({
       feedbackType: feedbackType.value,
       content: text,
       contactInfo: contact || undefined,
-      deviceId: device || undefined
+      deviceId: device || undefined,
+      idempotencyKey
     });
     showSuccess('已提交');
+    // 提交成功清草稿（含幂等键），下一条反馈是新草稿新键
+    draft.value = null;
+    try {
+      const key = feedbackDraftKey(getConsumerUserId());
+      if (key) uni.removeStorageSync(key);
+    } catch {
+      /* ignore */
+    }
     content.value = '';
+    contactInfo.value = '';
     tab.value = 'mine';
     await loadHistory();
   } catch (e) {

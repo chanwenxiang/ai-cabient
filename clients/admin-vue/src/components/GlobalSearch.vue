@@ -69,7 +69,7 @@
           class="result-item"
           :class="{ 'is-active': activeIndex === idx }"
           @mouseenter="activeIndex = idx"
-          @click="go(item.path)"
+          @click="go(item)"
         >
           <span class="result-title">
             <template v-for="(part, pi) in highlightParts(item.title)" :key="pi">
@@ -123,12 +123,13 @@ import { useRouter } from 'vue-router';
 import { Search } from '@element-plus/icons-vue';
 import type { ElInput } from 'element-plus';
 import { displayLabel } from '@aicabinet/shared-dict';
-import { searchNavItems } from '@/config/menu';
+import { searchNavItems, type NavItem } from '@/config/menu';
 import { useAuthStore } from '@/stores/auth';
 import { useNavAccess } from '@/composables/useNavAccess';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { adminDevWarn } from '@/utils/admin-dev-log';
+import { maskPhoneDisplay } from '@/utils/phone-mask';
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -229,7 +230,15 @@ function closePalette() {
   open.value = false;
 }
 
-function go(path: string) {
+function go(target: string | NavItem) {
+  const path = typeof target === 'string' ? target : target.path;
+  // 标了 searchKeywordQuery 的页（参数配置/告警规则）带词跳转首查定位：
+  // 搜「破窗」进参数页即出指路、搜 super_admin_phone 进告警页即过滤到该键，
+  // 不再落到无过滤列表让运营二次搜索。
+  const query =
+    typeof target !== 'string' && target.searchKeywordQuery && keyword.value.trim()
+      ? { keyword: keyword.value.trim() }
+      : undefined;
   rememberRecent(path);
   suppressOpenUntil = Date.now() + 250;
   open.value = false;
@@ -237,7 +246,8 @@ function go(path: string) {
   nextTick(() => {
     (document.activeElement as HTMLElement | null)?.blur?.();
   });
-  router.push(path);
+  if (query) router.push({ path, query });
+  else router.push(path);
 }
 
 function goRecord(hit: RecordHit) {
@@ -345,10 +355,12 @@ async function searchRecords(q: string, seq: number) {
       (items) =>
         items.map((u) => ({
           type: 'user',
-          title: String(u.phoneNumber || u.userId || ''),
+          // 标题脱敏（接口回原文也不上屏）；跳转 keyword 用 userId 精确查找——
+          // 用手机号会把明文写进 URL，且接口已脱敏时脱敏号在用户页会被当姓名搜而定位不到
+          title: maskPhoneDisplay(u.phoneNumber) || String(u.userId || ''),
           meta: `用户 ${u.userId || ''}`,
           path: '/users',
-          query: { keyword: String(u.phoneNumber || u.userId || '') }
+          query: { keyword: String(u.userId || '') }
         }))
     ),
     take<{ merchantId?: string; merchantName?: string }>(
@@ -404,7 +416,7 @@ function pickActive() {
     return;
   }
   const idx = Math.min(activeIndex.value, Math.max(flatCount.value - 1, 0));
-  if (idx < results.value.length) go(results.value[idx].path);
+  if (idx < results.value.length) go(results.value[idx]);
   else if (recordResults.value[idx - results.value.length])
     goRecord(recordResults.value[idx - results.value.length]);
 }

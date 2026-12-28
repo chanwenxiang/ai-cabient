@@ -322,4 +322,39 @@ class JiangyiOrderVideoServiceTest {
 
         assertTrue(service.upsertReport("ORD-GONE", "100000000001", 1, 1, List.of("a.mp4")));
     }
+
+    @Test
+    void upsertReport_noSessionButExistingRowOwnedByOtherDevice_isRejected() {
+        // 补货/无会话：存量行归属即判据，他柜不得覆盖
+        Mockito.when(sessionMapper.findById("ORD1")).thenReturn(Optional.empty());
+        Mockito.when(mapper.findByOrderNo("ORD1")).thenReturn(List.of(row("a.mp4")));
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.upsertReport("ORD1", "999999999999", 1, 1, List.of("evil.mp4")));
+        Mockito.verify(mapper, Mockito.never()).upsertReport(Mockito.anyString(),
+                Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void upsertReport_missingSerial_dedupesByContentAndAllocatesNextSerial() {
+        Mockito.when(sessionMapper.findById("ORD1"))
+                .thenReturn(Optional.of(sessionOf("ORD1", "100000000001")));
+        Mockito.when(mapper.findByOrderNo("ORD1")).thenReturn(List.of(row("a.mp4")));
+
+        // 同内容重报吸收，不默认片号 1 覆盖
+        assertFalse(service.upsertReport("ORD1", "100000000001", null, null, List.of("a.mp4")));
+        Mockito.verify(mapper, Mockito.never()).upsertReport(Mockito.anyString(),
+                Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+
+        // 新内容分配下一片号
+        Mockito.when(mapper.upsertReport(Mockito.eq("ORD1"), Mockito.eq("100000000001"),
+                Mockito.eq(2), Mockito.isNull(), Mockito.any(), Mockito.any())).thenReturn(true);
+        assertTrue(service.upsertReport("ORD1", "100000000001", null, null, List.of("b.mp4")));
+    }
+
+    @Test
+    void upsertReport_blankDevice_isRejected() {
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.upsertReport("ORD1", "unknown", 1, 1, List.of("a.mp4")));
+    }
 }

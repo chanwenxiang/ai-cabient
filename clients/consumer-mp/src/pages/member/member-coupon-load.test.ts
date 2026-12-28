@@ -35,11 +35,12 @@ describe('member/index.vue · 券列表不再全量拉（§7 P3）', () => {
     const body = script.slice(start, script.indexOf('\n}\n', start));
     expect(body).toContain('consumerApi.memberProfile()');
     expect(body).toContain('consumerApi.couponCount()');
-    expect(body).toContain('await Promise.all([');
+    expect(body).toContain('await Promise.allSettled([');
   });
 
-  it('券列表失败仍走 softFallback（不得静默空列表）', () => {
-    expect(script).toContain("softFallback(consumerApi.myCoupons('UNUSED'), [], '优惠券')");
+  it('券列表失败仍走 softFallback（回落 null 未知态，不得静默空列表/假 0 到期）', () => {
+    expect(script).toContain("softFallback(consumerApi.myCoupons('UNUSED'), null, '优惠券')");
+    expect(script).toContain('expireSoonUnknown.value = coupons === null;');
   });
 
   it('到期数判据未放宽：仍只数 UNUSED 且 7 天内到期', () => {

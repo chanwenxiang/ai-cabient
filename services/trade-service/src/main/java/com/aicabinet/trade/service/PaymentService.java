@@ -202,6 +202,13 @@ public class PaymentService {
                                                     int amountCents, String idempotencyKey) {
         RechargeOrder existing = rechargeOrderRepository.findByIdempotencyKey(idempotencyKey).orElse(null);
         if (existing != null) {
+            // 与 doCreateRechargePrepay 同判据：锁租约过期等竞态下不得把他人/异额/异渠道的单
+            // 当作本单返回（否则会按对方订单金额拉收银台、入账到对方）。
+            if (!existing.getUserId().equals(userId)
+                    || existing.getAmountCents() != amountCents
+                    || !existing.getChannel().equals(channel)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.INVALID_REQUEST);
+            }
             return existing;
         }
         RechargeOrder order = new RechargeOrder();
@@ -239,6 +246,20 @@ public class PaymentService {
     }
 
     private RechargePrepayResponse toPrepayResponse(RechargeOrder order, String payScene) {
+        // 充值幂等（终态重放）：同 key 重试命中已 PAID 单时必须明确回「已到账」，
+        // 不得再回 mock/收银台参数——旧实现支付宝终态一律回 mode=mock，前端随即调
+        // confirmMockRecharge（生产 mock 关闭 ⇒ 404 假失败；CANCELLED 单则撞状态闸），
+        // 微信 live 则抛 ORDER_NOT_PENDING 假失败。两者都会诱导用户换新 key 重复充值。
+        // debugInfo.status=PAID 是给新前端的判据（先于 mode 判断，不拉收银台、不调 mock 确认）；
+        // 旧前端拿到无签名 live 响应只会报错停下，不会重复扣款（滚动兼容 fail-closed）。
+        if ("PAID".equals(order.getStatus())) {
+            return new RechargePrepayResponse(order.getChannel(), order.getOrderId(), null, null,
+                    Map.of(ORDERID, order.getOrderId(), "mode", "live", "status", "PAID"));
+        }
+        if (!STATUS_PENDING.equals(order.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "充值订单已取消或关闭，请重新发起充值");
+        }
         if (PayChannels.ALIPAY.equals(order.getChannel())) {
             boolean mini = isMiniAppPayScene(payScene);
             // 幂等重放：小程序场景下同 key 重试必须先还回**同一笔** trade_no
@@ -257,6 +278,12 @@ public class PaymentService {
             if ((mini ? alipayPayClient.isMiniConfigured() : alipayPayClient.isConfigured())
                     && STATUS_PENDING.equals(order.getStatus())) {
                 return createAlipayPrepay(order, payScene);
+            }
+            // 与微信分支同口径：渠道未配置且 mock 关闭时 fail-closed，绝不回 mode=mock
+            // 诱导前端调 confirmMockRecharge（生产 404 假失败 / 体验环境误入账）。
+            if (!securityProperties.mockEnabled()) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                        ApiMessages.ALIPAY_MINI_NOT_CONFIGURED);
             }
             return new RechargePrepayResponse(order.getChannel(), order.getOrderId(), null,
                     new AlipayPayParams(order.getOrderId(), order.getAlipayTradeNo(), null, null),

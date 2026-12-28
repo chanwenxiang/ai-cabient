@@ -13,9 +13,21 @@ function setTabBadge(index: number, count: number) {
   }
 }
 
+/**
+ * 本次运行已对外发布的待办角标（模块级，跨 Tab 页共享）。
+ * 待办页首次加载若部分数据源失败，页面内 previousBadge 从 0 起算会把
+ * 首页已发布的角标因少报下调；以此为下限才不静默少报。
+ */
+let lastAlertsBadgeCount = 0;
+
+export function getLastAlertsTabBadge(): number {
+  return lastAlertsBadgeCount;
+}
+
 /** 待办未办结数 → 「待办」Tab（index 2）角标。 */
 export function setAlertsTabBadge(count: number) {
-  setTabBadge(2, count);
+  lastAlertsBadgeCount = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  setTabBadge(2, lastAlertsBadgeCount);
 }
 
 /**

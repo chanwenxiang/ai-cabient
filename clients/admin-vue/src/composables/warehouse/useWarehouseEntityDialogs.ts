@@ -2,7 +2,7 @@ import { computed, reactive, ref, type ComputedRef, type Ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
-import { yuanToCents, centsToYuanNumber, yuanTextZero } from '@/utils/display';
+import { yuanToCents, centsToYuanNumber, yuanText } from '@/utils/display';
 import { errorMessage } from '@/utils/error-message';
 import type { AdminDynamicRow } from '@/types/admin-dynamic-row';
 import type { PageResult } from '@aicabinet/shared-types';
@@ -313,7 +313,7 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
     try {
       await ElMessageBox.confirm(
         `确认登记付款：收款方 #${paymentForm.payeeId}／账户 #${paymentForm.payeeAccountId}｜` +
-          `金额 ${yuanTextZero(amountCents)}｜凭证号 ${paymentForm.voucherNo.trim()}？`,
+          `金额 ${yuanText(amountCents)}｜凭证号 ${paymentForm.voucherNo.trim()}？`,
         '确认付款登记',
         { type: 'warning', confirmButtonText: '确认付款', cancelButtonText: '取消' }
       );

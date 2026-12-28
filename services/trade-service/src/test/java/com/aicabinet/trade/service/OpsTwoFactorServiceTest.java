@@ -106,12 +106,12 @@ class OpsTwoFactorServiceTest {
 
     @Test
     void enroll_shouldGenerateSecretAndRecoveryCodes() {
-        UserInfo user = operator(false, null);
+        UserInfo user = stubStepUp(operator(false, null));
         when(userInfoRepository.findByIdForUpdate(OPERATOR_ID)).thenReturn(Optional.of(user));
         when(totpService.generateSecret()).thenReturn(SECRET);
         when(totpService.otpauthUri(SECRET, "13900000001")).thenReturn("otpauth://totp/x?secret=" + SECRET);
 
-        TwoFactorEnrollDto dto = service.enroll(OPERATOR_ID);
+        TwoFactorEnrollDto dto = service.enroll(OPERATOR_ID, "pw");
 
         assertEquals(SECRET, dto.secret());
         // V623：响应给明文供扫码，落库必须是密文且能解回同一 secret
@@ -270,9 +270,58 @@ class OpsTwoFactorServiceTest {
 
     @Test
     void enroll_shouldRejectWhenAlreadyEnabled() {
+        stubStepUp(operator(true, SECRET));
         when(userInfoRepository.findByIdForUpdate(OPERATOR_ID)).thenReturn(Optional.of(operator(true, SECRET)));
 
-        assertThrows(ResponseStatusException.class, () -> service.enroll(OPERATOR_ID));
+        assertThrows(ResponseStatusException.class, () -> service.enroll(OPERATOR_ID, "pw"));
+    }
+
+    @Test
+    void enroll_shouldRejectWrongPasswordWithoutIssuingSecret() {
+        UserInfo user = operator(false, null);
+        user.setPasswordHash("HASH");
+        when(userInfoRepository.findById(OPERATOR_ID)).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("bad", "HASH")).thenReturn(false);
+
+        assertThrows(ResponseStatusException.class, () -> service.enroll(OPERATOR_ID, "bad"));
+        verify(totpService, org.mockito.Mockito.never()).generateSecret();
+        verify(loginThrottleService).recordFailure("13900000001");
+    }
+
+    @Test
+    void verifyChallenge_expiredChallenge_unauthorizedNot500() {
+        when(jwtService.validateChallengeToken("CHAL"))
+                .thenThrow(new JwtService.InvalidSessionTokenException("expired"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.verifyChallenge("CHAL", "123456"));
+
+        assertEquals(org.springframework.http.HttpStatus.UNAUTHORIZED, ex.getStatusCode());
+    }
+
+    @Test
+    void verifyChallenge_success_revokesChallenge() {
+        UserInfo user = operator(true, SECRET);
+        when(jwtService.validateChallengeToken("CHAL")).thenReturn(OPERATOR_ID);
+        when(userInfoRepository.findById(OPERATOR_ID)).thenReturn(Optional.of(user));
+        when(totpService.verifyAndConsume(eq(SECRET), eq("123456"), any())).thenReturn(true);
+        when(authService.finalizeTwoFactorLogin(OPERATOR_ID))
+                .thenReturn(new LoginResponse("T", OPERATOR_ID, 3600, 1L, true, false, false));
+
+        service.verifyChallenge("CHAL", "123456");
+
+        verify(jwtService).revokeTokenQuietly("CHAL");
+    }
+
+    @Test
+    void verifyRecovery_notEnabled_rejected() {
+        when(jwtService.validateChallengeToken("CHAL")).thenReturn(OPERATOR_ID);
+        when(userInfoRepository.findByIdForUpdate(OPERATOR_ID))
+                .thenReturn(Optional.of(operator(false, SECRET)));
+
+        assertThrows(ResponseStatusException.class,
+                () -> service.verifyRecovery("CHAL", "ABCDE-FGHJK-LMNPQ"));
+        verify(authService, org.mockito.Mockito.never()).finalizeTwoFactorLogin(any());
     }
 
     private static String hmacSha256(String value) {

@@ -133,11 +133,12 @@ class SupplierPayableEntryLedgerTest {
         // 新建 payable：insert entry 必须发生在 save 之后（拿 BIGSERIAL 回填的 id）。
         // Mock 环境手动模拟 MyBatis-Plus 的 id 回填行为。
         when(payableRepository.findByPurchaseOrderIdForUpdate(any())).thenReturn(Optional.empty());
-        doAnswer(inv -> {
+        when(payableRepository.insertIfAbsent(any(SupplierPayable.class))).thenAnswer(inv -> {
             SupplierPayable p = inv.getArgument(0);
             p.setPayableId(9L);
-            return p;
-        }).when(payableRepository).save(any(SupplierPayable.class));
+            return 1;
+        });
+        doAnswer(inv -> inv.getArgument(0)).when(payableRepository).save(any(SupplierPayable.class));
 
         service.recordReceive(1L, order(), 5000L);
 

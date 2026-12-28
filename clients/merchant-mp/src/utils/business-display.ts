@@ -15,10 +15,16 @@ export function avgOrderText(
   avgCents?: number | null,
   orders?: number | null
 ): string {
-  const o = businessNum(orders);
-  if (o <= 0) return '';
-  const avg = businessNum(avgCents) || businessNum(revenueCents) / o;
-  return ` · 客单 ${fmtMoney(avg)}`;
+  if (orders == null || Number(orders) <= 0) return '';
+  const o = Number(orders);
+  // 客单与营收都缺失 ⇒ 未知，不假 ¥0.00
+  const avg =
+    avgCents != null && Number.isFinite(Number(avgCents))
+      ? Number(avgCents)
+      : revenueCents != null && Number.isFinite(Number(revenueCents))
+        ? Number(revenueCents) / o
+        : null;
+  return avg == null ? ' · 客单 未统计' : ` · 客单 ${fmtMoney(avg)}`;
 }
 
 export function formatChange(pct?: number | null): string {
@@ -36,14 +42,32 @@ export function marginRatePercent(
   revenueCents?: number | null,
   grossMarginCents?: number | null
 ): string {
-  const revenue = businessNum(revenueCents);
-  if (!revenue) return '暂无';
-  return `${((businessNum(grossMarginCents) / revenue) * 100).toFixed(1)}%`;
+  // 分母（营收）≤0/缺失或毛利缺失 ⇒ 毛利率不存在，显暂无而非假 0%/负分母比率
+  if (revenueCents == null || grossMarginCents == null) return '暂无';
+  const revenue = Number(revenueCents);
+  const margin = Number(grossMarginCents);
+  if (!Number.isFinite(revenue) || !Number.isFinite(margin) || revenue <= 0) return '暂无';
+  return `${((margin / revenue) * 100).toFixed(1)}%`;
+}
+
+/** 件均价文案：销量为 0/缺失或营收缺失 ⇒ 未统计（慢销榜 0 销量不再显 ¥0.00）。 */
+export function skuUnitPriceText(sku: {
+  qtySold?: number | null;
+  revenueCents?: number | null;
+}): string {
+  if (sku.qtySold == null || sku.revenueCents == null || Number(sku.qtySold) <= 0) return '未统计';
+  return fmtMoney(skuUnitPrice(sku));
+}
+
+/** 客单文案：订单为 0/缺失 ⇒ 未统计。 */
+export function avgOrderMoneyText(avgCents?: number | null, orderCount?: number | null): string {
+  if (avgCents == null || orderCount == null || Number(orderCount) <= 0) return '未统计';
+  return fmtMoney(avgCents);
 }
 
 export function skuTitleWithQty(name?: string | null, qty?: number | null): string {
   const n = (name || '').trim() || '商品';
-  return `${n} · ${businessNum(qty)}件`;
+  return qty == null || !Number.isFinite(Number(qty)) ? `${n} · 销量未统计` : `${n} · ${qty}件`;
 }
 
 export function settlementHelpText(): string {

@@ -268,3 +268,70 @@ export function validatePositiveCents(input: {
   }
   return null;
 }
+
+/**
+ * 退款意图指纹：订单/范围/行/数量/原因（+回库口径）任一变化 = 新意图、必须换幂等键；
+ * 同一意图响应丢失后重试指纹不变、复用原键，服务端按 clientRefundId 去重。
+ */
+export function refundIntentFingerprint(input: {
+  orderId: string;
+  scope: 'FULL' | 'PARTIAL';
+  lines?: { skuId: string; quantity: number }[];
+  reason: string;
+  restoreInventory?: boolean;
+}): string {
+  const lines = [...(input.lines || [])]
+    .filter((l) => l.skuId && Number(l.quantity) > 0)
+    .map((l) => [String(l.skuId), Math.trunc(Number(l.quantity))])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  return JSON.stringify([
+    String(input.orderId || ''),
+    input.scope,
+    lines,
+    String(input.reason || '').trim(),
+    input.restoreInventory == null ? null : input.restoreInventory
+  ]);
+}
+
+export type SavedRefundIntent = { fingerprint: string; clientRefundId: string } | null;
+
+/** 同指纹复用已保存键；指纹变化（或旧格式无指纹）一律新建，禁止跨意图复用。 */
+export function resolveRefundClientId(
+  saved: SavedRefundIntent,
+  fingerprint: string,
+  create: () => string
+): { clientRefundId: string; reused: boolean } {
+  if (saved?.clientRefundId && saved.fingerprint === fingerprint) {
+    return { clientRefundId: saved.clientRefundId, reused: true };
+  }
+  return { clientRefundId: create(), reused: false };
+}
+
+/**
+ * 结果页页头：只有已知成功态才包装成购物完成；未知状态明示待确认，
+ * 不得默认 ✓/购物完成（新状态上线或脏数据时误导用户以为已扣款成功）。
+ */
+export function resultOrderHeader(
+  status: string | null | undefined,
+  totalAmountCents?: number | null
+): {
+  tone: 'ok' | 'warn' | 'refund' | 'muted' | 'pending' | 'unknown';
+  icon: string;
+  title: string;
+} {
+  const s = String(status || '').toUpperCase();
+  if (s === 'DISPUTED') return { tone: 'warn', icon: '!', title: '账单审核中' };
+  if (s === 'REFUNDED' || s === 'PARTIAL_REFUNDED')
+    return { tone: 'refund', icon: '↩', title: '退款已处理' };
+  if (s === 'PENDING' || s === 'PROCESSING' || s === 'UNPAID')
+    return { tone: 'pending', icon: '…', title: '待支付' };
+  if (s === 'FAILED' || s === 'CANCELLED')
+    return { tone: 'muted', icon: '无', title: '本次未完成' };
+  if (s === 'PAID' || s === 'COMPLETED')
+    return {
+      tone: 'ok',
+      icon: '✓',
+      title: Number(totalAmountCents ?? 0) > 0 ? '购物完成' : '感谢使用'
+    };
+  return { tone: 'unknown', icon: '?', title: '订单状态待确认' };
+}

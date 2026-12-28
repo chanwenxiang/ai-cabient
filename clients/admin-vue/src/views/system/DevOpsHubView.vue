@@ -13,20 +13,39 @@
       <el-button :icon="Refresh" :loading="loading" @click="load">刷新状态</el-button>
     </div>
 
-    <el-row :gutter="16" class="tool-grid">
+    <el-empty
+      v-if="loadFailed"
+      description="运维工具信息加载失败，无法判断各工具状态（不是「工具未启动」），请重试"
+    >
+      <el-button size="small" @click="load">重试</el-button>
+    </el-empty>
+    <el-empty
+      v-else-if="!loading && tools.length === 0"
+      description="暂无运维工具：当前环境可能未配置或已关闭运维中心，请联系运维确认"
+    />
+
+    <el-row v-else :gutter="16" class="tool-grid">
       <el-col v-for="tool in tools" :key="tool.id" :xs="24" :sm="12" :md="8" :lg="6">
         <el-card shadow="hover" class="tool-card">
           <div class="tool-card-head">
             <span class="tool-name">{{ displayName(tool) }}</span>
             <el-tag :type="tool.online ? 'success' : 'info'" size="small">{{
-              tool.statusHint
+              tool.statusHint || (tool.online ? '在线' : '未检测到服务')
             }}</el-tag>
           </div>
-          <p class="tool-desc">{{ tool.description }}</p>
+          <p class="tool-desc">{{ tool.description || '暂无说明' }}</p>
           <div class="tool-actions">
-            <el-button v-if="tool.url" type="primary" link @click="openExternal(tool.url)">
+            <el-button
+              v-if="toolUrlReachable(tool)"
+              type="primary"
+              link
+              @click="openExternal(tool.url)"
+            >
               新窗口打开
             </el-button>
+            <span v-else-if="tool.id !== 'github'" class="tool-unreachable">
+              未配置远程入口（仅内网可达）
+            </span>
             <el-button
               v-if="tool.id === 'sonarqube'"
               v-hasPermi="['ops:devops:scan']"
@@ -62,10 +81,21 @@
         </div>
       </template>
       <div class="prom-query-grid">
-        <el-button v-for="q in promQueries" :key="q.label" @click="openPromQuery(q.expr)">
+        <el-button
+          v-for="q in promQueries"
+          :key="q.label"
+          :disabled="!prometheusUrl"
+          @click="openPromQuery(q.expr)"
+        >
           {{ q.label }}
         </el-button>
       </div>
+      <p v-if="loadFailed" class="hint prom-note">
+        运维工具信息加载失败，暂时无法判断 Prometheus 入口，请点上方刷新重试。
+      </p>
+      <p v-else-if="!loading && !prometheusUrl" class="hint prom-note">
+        Prometheus 未配置远程入口（仅内网可达），远程访问时查询按钮不可用；日常看图请用下方看板。
+      </p>
     </el-card>
 
     <el-card v-if="grafanaEmbedPath" ref="grafanaSection" class="grafana-panel" shadow="never">
@@ -73,7 +103,7 @@
         <div class="grafana-panel-head">
           <span>Grafana · AI Cabinet 运营概览</span>
           <HelpTip
-            content="同源嵌入；本地需先登录一次 Grafana（默认 admin/admin），其后 iframe 共用会话。"
+            content="同源嵌入；如提示登录，请使用运维开通的看板账号（后台不展示口令）。请从本页入口进入；若看板区显示后台首页而非看板，说明当前环境看板入口未配置或路由未生效，请联系运维，不要在框内重复登录。"
             aria-label="Grafana 嵌入说明"
           />
         </div>
@@ -92,7 +122,7 @@
         />
         <el-empty
           v-else
-          description="Grafana 未启动。请先运行 .\docker-up.ps1（Grafana 在全栈中）"
+          description="Grafana 未启动或未配置（仅内网部署时远程不可达），请联系运维确认看板服务与入口配置"
         />
       </div>
     </el-card>
@@ -166,12 +196,38 @@ const grafanaSection = ref<{ $el?: HTMLElement } | null>(null);
 const tools = computed(() => hub.value?.tools ?? []);
 const grafanaEmbedPath = computed(() => hub.value?.grafanaEmbedPath || '');
 const grafanaOnline = computed(() => tools.value.find((t) => t.id === 'grafana')?.online ?? false);
-const prometheusUrl = computed(
-  () => tools.value.find((t) => t.id === 'prometheus')?.url || 'http://localhost:9090'
-);
+const prometheusUrl = computed(() => {
+  const tool = tools.value.find((t) => t.id === 'prometheus');
+  // 不回退本机地址：远程访问后台时本机地址指向访问者自己的电脑，必错且暴露内部口径。
+  return tool && toolUrlReachable(tool) ? tool.url : '';
+});
 
 function displayName(tool: DevOpsTool) {
-  return NAME_ZH[tool.id] || tool.name;
+  // 未知工具不原样显示服务端英文名，统一中文兜底，避免内部代号直出。
+  return NAME_ZH[tool.id] || '其它运维工具';
+}
+
+function isLocalUrl(url: string) {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return (
+      host === 'localhost' ||
+      host === '::1' ||
+      host.startsWith('127.') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      host.endsWith('.local')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function toolUrlReachable(tool: DevOpsTool) {
+  if (!tool.url) return false;
+  const pageIsLocal = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+  return pageIsLocal || !isLocalUrl(tool.url);
 }
 
 /** 🔴 失败态：原实现无 catch ⇒ hub 为 null，页面把「接口 403/网络故障」说成「Grafana 未启动」 */
@@ -193,7 +249,7 @@ async function load() {
 async function triggerSonarScan() {
   try {
     await ElMessageBox.confirm(
-      '将通过 GitHub Actions 排队一次 Sonar 全量扫描（ai-cabinet-dev）。扫描需数分钟，期间可继续使用后台。',
+      '将排队一次代码质量全量扫描。扫描需数分钟，期间可继续使用后台。',
       '重跑 Sonar 扫描',
       { type: 'warning', confirmButtonText: '开始扫描', cancelButtonText: '取消' }
     );
@@ -205,7 +261,7 @@ async function triggerSonarScan() {
     const result = await api.request<SonarScanResult>(AdminEndpoints.devopsSonarScan, 'POST');
     ElMessage.success(
       result.accepted
-        ? `已提交 GitHub Actions「${result.jobName || 'sonar.yml'}」，完成后可在 SonarQube 查看`
+        ? '已提交代码质量扫描，完成后可在 SonarQube 查看'
         : result.message || '已提交扫描任务'
     );
     const actionsUrl = result.actionsUrl || result.queueUrl;
@@ -243,6 +299,10 @@ function openExternal(url: string) {
 }
 
 function openPromQuery(expr: string) {
+  if (!prometheusUrl.value) {
+    ElMessage.warning('Prometheus 未配置远程入口（仅内网可达），无法打开查询');
+    return;
+  }
   const base = prometheusUrl.value.replace(/\/$/, '');
   const url = `${base}/graph?g0.expr=${encodeURIComponent(expr)}&g0.tab=0&g0.range_input=1h`;
   openExternal(url);
@@ -311,6 +371,11 @@ onMounted(load);
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
+}
+
+.tool-unreachable {
+  color: var(--el-text-color-secondary);
+  font-size: var(--admin-font-size-table);
 }
 
 .grafana-panel-head {

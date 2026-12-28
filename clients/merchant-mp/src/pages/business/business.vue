@@ -52,6 +52,9 @@
         @retry="() => load()"
       />
       <template v-else>
+        <view v-if="partialNote" class="card"
+          ><text class="section-sub">{{ partialNote }}</text></view
+        >
         <view class="card">
           <!--
             主数字是毛利（不是营收）：改前卡面只写「近30天」，商户看到 ¥9.50 无从判断口径，
@@ -61,15 +64,21 @@
           <view class="hero">
             <text class="hero-kicker">近{{ days }}天毛利</text>
             <text class="hero-range">{{ periodRangeLabel }}</text>
-            <text class="hero-amount">{{ money(analytics.grossMarginCents) }}</text>
+            <text class="hero-amount">{{
+              analyticsKnown ? money(analytics.grossMarginCents) : '未统计'
+            }}</text>
             <view class="hero-metrics">
               <view class="hero-metric">
                 <text class="hero-metric-l">营收</text>
-                <text class="hero-metric-v">{{ money(analytics.revenueCents) }}</text>
+                <text class="hero-metric-v">{{
+                  analyticsKnown ? money(analytics.revenueCents) : '未统计'
+                }}</text>
               </view>
               <view class="hero-metric">
                 <text class="hero-metric-l">成本</text>
-                <text class="hero-metric-v">{{ money(analytics.cogsCents) }}</text>
+                <text class="hero-metric-v">{{
+                  analyticsKnown ? money(analytics.cogsCents) : '未统计'
+                }}</text>
               </view>
               <view class="hero-metric">
                 <view class="kpi-label-row">
@@ -80,16 +89,24 @@
               </view>
               <view class="hero-metric">
                 <text class="hero-metric-l">成交</text>
-                <text class="hero-metric-v"
-                  >{{ analytics.orderCount || 0 }} 单 · {{ analytics.itemQtySold || 0 }} 件</text
-                >
+                <text class="hero-metric-v">{{
+                  analyticsKnown
+                    ? `${analytics.orderCount ?? '未统计'} 单 · ${analytics.itemQtySold ?? '未统计'} 件`
+                    : '未统计'
+                }}</text>
               </view>
             </view>
             <view class="hero-meta">
               <!-- MA-034：两个数的分子本来就不同（客单取实付合计、件均取行原价），
                    不标注会让商户拿「营收 ÷ 单数」去核客单而算不平。 -->
-              <text>客单(实付) {{ money(analytics.avgOrderValueCents) }}</text>
-              <text>件均(原价) {{ money(analytics.avgUnitPriceCents) }}</text>
+              <text
+                >客单(实付)
+                {{ avgOrderMoneyText(analytics.avgOrderValueCents, analytics.orderCount) }}</text
+              >
+              <text
+                >件均(原价)
+                {{ analytics.itemQtySold ? money(analytics.avgUnitPriceCents) : '未统计' }}</text
+              >
             </view>
             <view v-if="hasRevenueChange || hasMarginChange" class="hero-meta">
               <text v-if="hasRevenueChange" :class="changeClass(analytics.revenueChangePct)"
@@ -106,14 +123,18 @@
                 <text class="kpi-label">全店待结算</text>
                 <help-tip label="待结算说明" @tap="explainSettlement" />
               </view>
-              <text class="kpi-value warn">{{ money(settlement.pendingAmountCents) }}</text>
+              <text class="kpi-value warn">{{
+                settlementKnown ? money(settlement.pendingAmountCents) : '未统计'
+              }}</text>
             </view>
             <view class="kpi-cell">
               <view class="kpi-label-row">
                 <text class="kpi-label">全店本月已结</text>
                 <help-tip label="已结说明" @tap="explainSettlement" />
               </view>
-              <text class="kpi-value">{{ money(settlement.settledMonthCents) }}</text>
+              <text class="kpi-value">{{
+                settlementKnown ? money(settlement.settledMonthCents) : '未统计'
+              }}</text>
             </view>
           </view>
           <view v-if="(analytics.stockoutSkuCount || 0) > 0" class="warn-strip">
@@ -161,6 +182,9 @@
             />
           </view>
           <!-- 2026-12-09：销售报表并入本页——构成图（≥2 项才出图，高度按条数自适应） -->
+          <text v-if="chartsEnabled && chartRows.length > chartRowCount" class="section-sub"
+            >构成图仅显示该指标 Top{{ chartRowCount }}（共 {{ chartRows.length }} 个商品）</text
+          >
           <view v-if="chartsEnabled && chartRowCount >= 2" class="chart-block">
             <view class="chart-metrics">
               <text
@@ -217,7 +241,7 @@
               >
               <text class="sku-rec"
                 >毛利 {{ money(sku.grossMarginCents) }} · 毛利率 {{ skuMarginRate(sku) }} · 件均
-                {{ money(skuUnitPrice(sku)) }}{{ sku.coverText ? ` · ${sku.coverText}` : '' }}</text
+                {{ skuUnitPriceText(sku) }}{{ sku.coverText ? ` · ${sku.coverText}` : '' }}</text
               >
             </view>
             <view class="sku-data">
@@ -306,7 +330,8 @@ import {
   settlementHelpText,
   skuMarginRate,
   skuTitleWithQty,
-  skuUnitPrice
+  skuUnitPriceText,
+  avgOrderMoneyText
 } from '@/utils/business-display';
 import {
   BUSINESS_BUNDLE_HARD_FAIL_MESSAGE,
@@ -369,9 +394,10 @@ const chartRows = computed(() =>
   (analytics.value.topSkus || []).map((sku) => ({
     dimKey: String(sku.skuId ?? ''),
     dimLabel: sku.skuName || '',
-    revenueCents: sku.revenueCents ?? 0,
-    marginCents: sku.grossMarginCents ?? 0,
-    qty: sku.qtySold ?? 0
+    // 缺失保留 null：图表层已按未知过滤，不以 0 顶替进图
+    revenueCents: sku.revenueCents ?? null,
+    marginCents: sku.grossMarginCents ?? null,
+    qty: sku.qtySold ?? null
     // topSkus 无 orderCount（商品维度不拆单数），图表「订单」指标在商品上恒 0
   }))
 );
@@ -465,6 +491,20 @@ function emptySettlement(): MerchantSettlementOverview {
   return { pendingAmountCents: 0, pendingSplitCount: 0, settledMonthCents: 0, failedSplitCount: 0 };
 }
 const aiInsight = ref<MerchantAiInsight | null>(null);
+/** 部分失败标记：从未成功 ⇒ 未统计；成功后刷新失败 ⇒ 旧值 + 过期提示，不假 0 */
+const analyticsKnown = ref(false);
+const settlementKnown = ref(false);
+const analyticsStale = ref(false);
+const settlementStale = ref(false);
+const insightFailed = ref(false);
+const partialNote = computed(() => {
+  const notes: string[] = [];
+  if (!analyticsKnown.value) notes.push('经营分析未统计（加载失败）');
+  else if (analyticsStale.value) notes.push('经营分析刷新失败，显示上次数据');
+  if (!settlementKnown.value) notes.push('结算金额未统计（加载失败）');
+  else if (settlementStale.value) notes.push('结算金额刷新失败，显示上次数据');
+  return notes.join(' · ');
+});
 const expirySummary = ref<MerchantExpirySummary | null>(null);
 const deviceReports = ref<OpenApiMerchantDeviceReportDto[]>([]);
 const selectedDeviceId = ref('');
@@ -488,10 +528,12 @@ const insightSummary = computed(() => {
   const text = (aiInsight.value?.insight || '').trim();
   if (text) return text.length > 60 ? `${text.slice(0, 60)}…` : text;
   if (insightRows.value.length) {
-    const slow = insightRows.value.filter((p) => (p.qtySold ?? 0) === 0).length;
+    const slow = insightRows.value.filter((p) => p.qtySold === 0).length; // 缺失≠无销量
     return `已分析 ${insightRows.value.length} 个在架商品${slow ? `，其中 ${slow} 个近${days.value}天无销量` : ''}，点开看依据`;
   }
-  return '暂无洞察数据，产生销售后自动生成畅销/慢销建议';
+  return insightFailed.value
+    ? '洞察数据加载失败，未统计'
+    : '暂无洞察数据，产生销售后自动生成畅销/慢销建议';
 });
 const rankMode = ref<'hot' | 'slow'>('hot');
 const rankSort = ref<RankSortKey>('revenue');
@@ -509,9 +551,9 @@ const rankSubText = computed(() =>
 type RankDisplayRow = {
   skuId: string;
   skuName: string;
-  qtySold: number;
-  revenueCents: number;
-  grossMarginCents: number;
+  qtySold: number | null;
+  revenueCents: number | null;
+  grossMarginCents: number | null;
   coverText?: string;
 };
 const rankRows = computed<RankDisplayRow[]>(() => {
@@ -520,9 +562,9 @@ const rankRows = computed<RankDisplayRow[]>(() => {
       insightRows.value.map((p) => ({
         skuId: p.skuId,
         skuName: p.skuName,
-        qtySold: p.qtySold ?? 0,
-        revenueCents: p.revenueCents ?? 0,
-        grossMarginCents: p.grossMarginCents ?? 0,
+        qtySold: p.qtySold ?? null,
+        revenueCents: p.revenueCents ?? null,
+        grossMarginCents: p.grossMarginCents ?? null,
         coverText:
           p.daysOfCover != null
             ? `库存 ${p.currentStock} · 覆盖 ${Math.round(p.daysOfCover)} 天`
@@ -534,16 +576,17 @@ const rankRows = computed<RankDisplayRow[]>(() => {
     (analytics.value.topSkus || []).map((s) => ({
       skuId: s.skuId,
       skuName: s.skuName,
-      qtySold: s.qtySold ?? 0,
-      revenueCents: s.revenueCents ?? 0,
-      grossMarginCents: s.grossMarginCents ?? 0
+      qtySold: s.qtySold ?? null,
+      revenueCents: s.revenueCents ?? null,
+      grossMarginCents: s.grossMarginCents ?? null
     })),
     rankSort.value
   );
 });
 /** 毛利标签：亏本/低毛利(<15%)/高毛利(≥30%)，与定价页同一条线。 */
 function rankTag(sku: RankDisplayRow) {
-  if (!sku.revenueCents) return rankMode.value === 'slow' && !sku.qtySold ? '无销量' : '';
+  if (sku.revenueCents == null || sku.grossMarginCents == null) return '';
+  if (!sku.revenueCents) return rankMode.value === 'slow' && sku.qtySold === 0 ? '无销量' : '';
   const rate = sku.grossMarginCents / sku.revenueCents;
   if (rate <= 0) return '亏本';
   if (rate < 0.15) return '低毛利';
@@ -599,6 +642,10 @@ function onCabinetPick(e: { detail?: { value?: string | number } }) {
   // MA-540：切货柜同样作废旧数据，避免上一货柜口径渲染在新货柜名下。
   analytics.value = emptyAnalytics();
   settlement.value = emptySettlement();
+  analyticsKnown.value = false;
+  settlementKnown.value = false;
+  analyticsStale.value = false;
+  settlementStale.value = false;
   void load(true);
 }
 
@@ -672,9 +719,14 @@ async function load(soft = false) {
       error.value = BUSINESS_BUNDLE_HARD_FAIL_MESSAGE;
       return;
     }
+    analyticsStale.value = !a && analyticsKnown.value;
+    settlementStale.value = !s && settlementKnown.value;
+    if (a) analyticsKnown.value = true;
+    if (s) settlementKnown.value = true;
     analytics.value = merged.analytics;
     settlement.value = merged.settlement;
     aiInsight.value = ai;
+    insightFailed.value = !ai;
     expirySummary.value = ex;
   } catch (e) {
     if (isStaleBusinessLoad(seq, loadSeq)) return;
@@ -691,6 +743,10 @@ function changeDays(value: number) {
   // 把上一周期的营收毛利渲染在新标签下。
   analytics.value = emptyAnalytics();
   settlement.value = emptySettlement();
+  analyticsKnown.value = false;
+  settlementKnown.value = false;
+  analyticsStale.value = false;
+  settlementStale.value = false;
   void load(true);
 }
 

@@ -62,3 +62,23 @@ export function buildSaveTaxProfileBody(
     phone: form.phone.trim()
   };
 }
+
+/**
+ * 保存门闩：档案未成功加载（loadFailed / 加载的商户与当前商户不一致）时禁止保存，
+ * 否则空表单会覆盖服务端已有税档；加载/保存中同样禁止。
+ */
+export function canSaveTaxProfile(input: {
+  merchantId: string;
+  loadedMerchantId: string;
+  loading: boolean;
+  saving: boolean;
+  loadFailed: boolean;
+}): boolean {
+  return Boolean(
+    input.merchantId &&
+    input.loadedMerchantId === input.merchantId &&
+    !input.loading &&
+    !input.saving &&
+    !input.loadFailed
+  );
+}

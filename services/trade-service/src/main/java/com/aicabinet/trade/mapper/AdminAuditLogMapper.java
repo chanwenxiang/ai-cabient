@@ -103,6 +103,25 @@ public interface AdminAuditLogMapper extends BaseTradeMapper<AdminAuditLog> {
             boolean logIdAsc,
             int page,
             int size) {
+        return searchPage(operatorId, action, targetType, null, null, null, logIdAsc, page, size);
+    }
+
+    /**
+     * 审计筛选全量形态：操作人 / 动作 / 对象类型 / 关键词 / 时间范围。
+     * keyword 匹配 detail、targetId、action（运营按单号或动作片段定位）；
+     * LIKE 元字符转义，避免 `%`/`_` 把关键词筛选放大成全表命中。
+     * from/to 为 [from, to) 半开区间，与全站时间筛选口径一致。page 为 0-based。
+     */
+    default Page<AdminAuditLog> searchPage(
+            Long operatorId,
+            String action,
+            String targetType,
+            String keyword,
+            Instant from,
+            Instant to,
+            boolean logIdAsc,
+            int page,
+            int size) {
         var q = Wrappers.<AdminAuditLog>lambdaQuery();
         if (operatorId != null) {
             q.eq(AdminAuditLog::getOperatorId, operatorId);
@@ -112,6 +131,18 @@ public interface AdminAuditLogMapper extends BaseTradeMapper<AdminAuditLog> {
         }
         if (targetType != null && !targetType.isBlank()) {
             q.eq(AdminAuditLog::getTargetType, targetType.trim());
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = escapeLike(keyword.trim());
+            q.and(w -> w.like(AdminAuditLog::getDetail, kw)
+                    .or().like(AdminAuditLog::getTargetId, kw)
+                    .or().like(AdminAuditLog::getAction, kw));
+        }
+        if (from != null) {
+            q.ge(AdminAuditLog::getCreatedAt, from);
+        }
+        if (to != null) {
+            q.lt(AdminAuditLog::getCreatedAt, to);
         }
         if (logIdAsc) {
             q.orderByAsc(AdminAuditLog::getLogId);
@@ -125,6 +156,11 @@ public interface AdminAuditLogMapper extends BaseTradeMapper<AdminAuditLog> {
                 result.getRecords(),
                 org.springframework.data.domain.PageRequest.of(page, size),
                 result.getTotal());
+    }
+
+    /** LIKE 元字符转义（PG 默认转义符为反斜杠）：关键词按字面匹配。 */
+    static String escapeLike(String value) {
+        return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
 }

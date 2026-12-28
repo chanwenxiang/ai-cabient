@@ -11,7 +11,9 @@
       <view class="card">
         <text class="section-title">多柜收入 / 毛利 / 订单 / 动销 / 覆盖对比</text>
         <text class="section-sub"
-          >近{{ days }}天 · {{ periodRangeLabel }} · 无成交的柜也列出（记 0）</text
+          >近{{ dataDays }}天 · {{ periodRangeLabel }} · 无成交的柜也列出（记 0）{{
+            days !== dataDays ? '（所选周期加载失败，仍显示上次周期数据）' : ''
+          }}</text
         >
         <view class="sort-row">
           <text
@@ -29,7 +31,8 @@
           >口径：柜间对比专用接口，与经营分析主数字同源（营收净额、退款按订单日归期，毛利=营收净额−同口径成本）；动销率=窗口内有销量在架
           SKU/在架 SKU，覆盖天数=当前库存/窗口日均件数，零销量时覆盖无法估算显示「—」。</text
         >
-        <text v-else class="meta note danger" role="alert"
+        <text class="meta note">条长按最高柜营收归一（非收入占比）。</text>
+        <text v-if="degraded" class="meta note danger" role="alert"
           >对比接口暂不可用，已降级为销售报表 CABINET
           维度聚合（口径与经营分析主数字不同）；动销率/覆盖天数无此指标，显示「—」不记 0。{{
             degradedReason
@@ -54,8 +57,8 @@
           <view class="cab-main">
             <text class="cab-name">{{ r.dimLabel || r.dimKey }}{{ statusSuffix(r) }}</text>
             <text class="meta"
-              >订单 {{ r.orderCount || 0 }} 单 · {{ r.qty || 0 }} 件 · 客单
-              {{ money(r.avgOrderCents) }}</text
+              >订单 {{ r.orderCount ?? '未统计' }} 单 · {{ r.qty ?? '未统计' }} 件 · 客单
+              {{ r.orderCount ? money(r.avgOrderCents) : '未统计' }}</text
             >
             <text class="meta"
               >{{ sellThroughText(r) }} ·
@@ -118,11 +121,11 @@ import { showError } from '@/utils/notify';
 interface CompareViewRow {
   dimKey: string;
   dimLabel: string;
-  orderCount: number;
-  qty: number;
-  revenueCents: number;
-  marginCents: number;
-  avgOrderCents: number;
+  orderCount: number | null;
+  qty: number | null;
+  revenueCents: number | null;
+  marginCents: number | null;
+  avgOrderCents: number | null;
   sellThroughRate: number | null;
   soldSkuCount?: number | null;
   onShelfSkuCount?: number | null;
@@ -136,10 +139,13 @@ const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const periods = [7, 30, 90];
 const periodTabs = periods.map((d) => ({ key: String(d), label: `近${d}天` }));
 const days = ref(30);
+/** 当前 rows 实际对应的周期；切周期失败时标题不得把旧数据标成新周期。 */
+const dataDays = ref(30);
 const loading = ref(true);
 const error = ref('');
 const degraded = ref(false);
 const degradedReason = ref('');
+const legacyDevicesFailed = ref(false);
 const rows = ref<CompareViewRow[]>([]);
 const sortKey = ref<CabinetSortKey>('revenue');
 const sortOptions: { value: CabinetSortKey; label: string }[] = [
@@ -150,10 +156,10 @@ const sortOptions: { value: CabinetSortKey; label: string }[] = [
   { value: 'sellThrough', label: '按动销' },
   { value: 'cover', label: '按覆盖' }
 ];
-const periodRangeLabel = computed(() => formatPeriodRangeLabel(days.value));
+const periodRangeLabel = computed(() => formatPeriodRangeLabel(dataDays.value));
 const sortedRows = computed(() => sortCabinetRows(rows.value, sortKey.value));
 const maxRevenue = computed(() => Math.max(1, ...rows.value.map((r) => r.revenueCents || 0)));
-const money = (cents?: number | null) => fmtMoney(cents ?? 0);
+const money = (cents?: number | null) => fmtMoney(cents);
 let loadSeq = 0;
 
 function barStyle(r: CompareViewRow) {
@@ -184,11 +190,11 @@ function fromDeviceCompare(list: MerchantDeviceCompareRow[]): CompareViewRow[] {
   return (list || []).map((r) => ({
     dimKey: r.deviceId,
     dimLabel: r.deviceName || r.deviceId,
-    orderCount: r.orderCount || 0,
-    qty: r.itemQty || 0,
-    revenueCents: r.revenueCents || 0,
-    marginCents: r.grossMarginCents || 0,
-    avgOrderCents: r.avgOrderCents ?? rowAov(r),
+    orderCount: r.orderCount ?? null,
+    qty: r.itemQty ?? null,
+    revenueCents: r.revenueCents ?? null,
+    marginCents: r.grossMarginCents ?? null,
+    avgOrderCents: r.avgOrderCents ?? (r.revenueCents != null && r.orderCount ? rowAov(r) : null),
     sellThroughRate: r.sellThroughRate ?? null,
     soldSkuCount: r.soldSkuCount ?? null,
     onShelfSkuCount: r.onShelfSkuCount ?? null,
@@ -199,11 +205,16 @@ function fromDeviceCompare(list: MerchantDeviceCompareRow[]): CompareViewRow[] {
   }));
 }
 async function loadLegacyFallback(): Promise<CompareViewRow[]> {
+  legacyDevicesFailed.value = false;
   const { fromDate, toDate } = reportDateRange(days.value);
   const [sales, devices] = await Promise.all([
     merchantApi.salesReports('CABINET', fromDate, toDate),
-    softFallback(merchantApi.devices(), [], '柜机列表')
+    // 柜列表失败 ≠ 无柜：null 时降级行只含有成交柜，须明示无成交柜可能未列出
+    softFallback(merchantApi.devices(), null, '柜机列表')
   ]);
+  if (devices === null) {
+    legacyDevicesFailed.value = true;
+  }
   return mergeCabinetSalesWithDevices(sales || [], devices || []).map((r) => ({
     dimKey: r.dimKey || '',
     dimLabel: r.dimLabel || r.dimKey || '',
@@ -244,10 +255,12 @@ async function load() {
       uni.navigateBack({ fail: () => uni.switchTab({ url: '/pages/home/home' }) });
       return;
     }
+    const requestedDays = days.value;
     try {
-      const list = await merchantApi.deviceCompare(days.value, backendSort(sortKey.value));
+      const list = await merchantApi.deviceCompare(requestedDays, backendSort(sortKey.value));
       if (seq !== loadSeq) return;
       rows.value = fromDeviceCompare(list || []);
+      dataDays.value = requestedDays;
       degraded.value = false;
       degradedReason.value = '';
     } catch (primary) {
@@ -256,8 +269,11 @@ async function load() {
       const fallbackRows = await loadLegacyFallback();
       if (seq !== loadSeq) return;
       rows.value = fallbackRows;
+      dataDays.value = requestedDays;
       degraded.value = true;
-      degradedReason.value = `（${reason}）`;
+      degradedReason.value =
+        `（${reason}）` +
+        (legacyDevicesFailed.value ? '（柜机列表加载失败，无成交的柜可能未列出）' : '');
     }
   } catch (e) {
     if (seq === loadSeq) error.value = e instanceof Error ? e.message : '加载失败';
@@ -267,7 +283,10 @@ async function load() {
 }
 onLoad((opts) => {
   const d = Number(opts?.days);
-  if (periods.includes(d)) days.value = d;
+  if (periods.includes(d)) {
+    days.value = d;
+    dataDays.value = d;
+  }
   void load();
 });
 onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));

@@ -651,13 +651,19 @@ public class AdminDashboardController {
             HttpServletRequest request,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size,
-            @RequestParam(name = "sortDir", defaultValue = "asc") String sortDir,
+            // 审计流水默认最新在前（desc）；显式 sortDir=asc 才升序
+            @RequestParam(name = "sortDir", defaultValue = "desc") String sortDir,
             @RequestParam(name = "action", required = false) String action,
             @RequestParam(name = "target", required = false) String target,
-            @RequestParam(name = "mine", defaultValue = "false") boolean mine) {
-        boolean logIdAsc = !"desc".equalsIgnoreCase(sortDir);
+            @RequestParam(name = "mine", defaultValue = "false") boolean mine,
+            @RequestParam(name = "operatorId", required = false) Long operatorFilterId,
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "from", required = false) Instant from,
+            @RequestParam(name = "to", required = false) Instant to) {
+        boolean logIdAsc = "asc".equalsIgnoreCase(sortDir);
         return ApiResponse.ok(adminService.listAuditLogs(
-                operatorId(request), page, size, logIdAsc, action, target, mine));
+                operatorId(request), page, size, logIdAsc, action, target, mine,
+                operatorFilterId, keyword, from, to));
     }
 
     @RequiresPermissions(value = {"ops:audit:recent", "ops:audit:list"}, logical = RequiresPermissions.Logical.OR)

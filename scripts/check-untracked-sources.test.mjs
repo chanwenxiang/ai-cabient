@@ -67,6 +67,18 @@ function check(name, cond, extra = '') {
     'ALLOW_UNTRACKED ⇒ warn（调用方据此退出 0）',
     judge(['a/b.ts'], { allowUntracked: true }).status === 'warn'
   );
+  const r2 = judge([
+    '审查报告-2026-12-27.md',
+    'infra/gateway/extra.conf',
+    'clients/merchant-mp/src/pages/team/team.page.css',
+    'clients/admin-vue/src/views/~OrderListView.vue.F12386B7.tmp',
+    'clients/admin-vue/src/views/ReconciliationView.vue~RF112be3b8.TMP'
+  ]);
+  check(
+    '.md/.conf/.css 与编辑器 tmp 残留 ⇒ 红（2026-12-27 补白名单）',
+    r2.status === 'red' && r2.hits.length === 5,
+    JSON.stringify(r2)
+  );
 }
 
 // ── 端到端：临时 git 仓库 ────────────────────────────────────────────────

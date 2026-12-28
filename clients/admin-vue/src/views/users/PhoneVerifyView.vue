@@ -18,7 +18,7 @@
 
     <el-form inline class="filter-bar filter-bar--responsive">
       <el-form-item label="手机号" class="filter-item-sm">
-        <el-input v-model="phone" clearable placeholder="模糊搜索" />
+        <el-input v-model="phone" clearable placeholder="完整号或脱敏号均可" />
       </el-form-item>
       <el-form-item label="渠道" class="filter-item-sm">
         <el-select v-model="channel" clearable placeholder="全部">
@@ -64,7 +64,10 @@
             align="center"
             class-name="col-status"
             label-class-name="col-status"
-          />
+          >
+            <!-- 展示层统一脱敏：接口已回掩码时幂等，接口若回原文也不明文上屏 -->
+            <template #default="{ row }">{{ maskPhoneDisplay(row.phone) || '—' }}</template>
+          </el-table-column>
           <el-table-column
             prop="userId"
             label="用户ID"
@@ -106,8 +109,13 @@
 
     <el-dialog v-model="dlg" :title="editingId ? '编辑手机验证' : '登记手机验证'" destroy-on-close>
       <el-form label-width="auto">
-        <el-form-item label="手机号" required>
-          <el-input v-model="form.phone" />
+        <el-form-item label="手机号" :required="!editingId">
+          <el-input
+            v-model="form.phone"
+            :placeholder="
+              editingId ? `当前 ${editingMaskedPhone}，留空表示不修改` : '填写完整手机号'
+            "
+          />
         </el-form-item>
         <el-form-item label="用户ID">
           <el-input v-model="form.userId" />
@@ -144,6 +152,10 @@ import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
+import { maskPhoneDisplay } from '@/utils/phone-mask';
+
+// 列表/导出只示脱敏号；row.phone 理论上已是后端掩码，这里再过一层防接口回原文。
+// 编辑时绝不把掩码预填进输入框当可编辑值（保存会覆盖库内原值），见 openEdit/save。
 
 interface PhoneVerifyRow {
   logId: number;
@@ -186,7 +198,7 @@ const csvOptions: CrudCsvOptions = {
   toRows: (rows) =>
     rows.map((row) => [
       row.logId,
-      row.phone || '',
+      maskPhoneDisplay(row.phone),
       row.userId ?? '',
       dictLabel('verify_channel', row.channel),
       merchantCell(row),
@@ -211,6 +223,8 @@ function onAction({ key, row }: { key: string; row: PhoneVerifyRow }) {
 
 const dlg = ref(false);
 const editingId = ref<number | null>(null);
+/** 编辑行当前脱敏号：仅作占位提示与「未改号」回传标记，不进输入框。 */
+const editingMaskedPhone = ref('');
 const form = reactive({ phone: '', userId: '', channel: 'SMS', merchantId: '' });
 
 function merchantCell(row: PhoneVerifyRow) {
@@ -228,6 +242,7 @@ function search() {
 
 function openCreate() {
   editingId.value = null;
+  editingMaskedPhone.value = '';
   form.phone = '';
   form.userId = '';
   form.channel = 'SMS';
@@ -237,7 +252,9 @@ function openCreate() {
 
 function openEdit(row: PhoneVerifyRow) {
   editingId.value = row.logId;
-  form.phone = row.phone || '';
+  // 不预填掩码（更不预填原文）：输入框留空=不改号，占位符示当前脱敏号。
+  editingMaskedPhone.value = maskPhoneDisplay(row.phone);
+  form.phone = '';
   form.userId = row.userId == null ? '' : String(row.userId);
   form.channel = row.channel || 'SMS';
   form.merchantId = row.merchantId || '';
@@ -245,10 +262,20 @@ function openEdit(row: PhoneVerifyRow) {
 }
 
 async function save() {
+  const typedPhone = form.phone.trim();
+  if (typedPhone.includes('*')) {
+    ElMessage.error('手机号不能是脱敏值，如需更换请填写完整手机号');
+    return;
+  }
+  if (!editingId.value && !typedPhone) {
+    ElMessage.error('请填写完整手机号');
+    return;
+  }
   saving.value = true;
   try {
     const body = {
-      phone: form.phone,
+      // 编辑留空 ⇒ 回传当前掩码作「未改号」标记，后端识别后保留库内原文，不覆盖。
+      phone: typedPhone || editingMaskedPhone.value,
       userId: form.userId ? Number(form.userId) : null,
       channel: form.channel,
       merchantId: form.merchantId || null

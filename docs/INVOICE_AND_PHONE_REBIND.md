@@ -9,6 +9,8 @@
 | `DELIVERED` | 已交付 | 运营确认票面已交付（未来由通道回执驱动） |
 | `REJECTED` | 已驳回 | 驳回后可重新申请 |
 | `RED_FLUSH_PENDING` | 订单已退款，发票待红冲 | 已开具/已交付后订单退款，待税控红冲 |
+| `RED_FLUSHED` | 已红冲，可按剩余金额重新申请开票 | V618 红冲终态；运营在开票申请页待红冲行点「确认红冲完成」（`POST /api/v2/ops/admin/invoices/{id}/red-flush`，`ops:invoice:edit`）登记，终态释放订单开票名额 |
+| `WITHDRAWN` | 已撤回 | 消费者撤回未受理申请（V643） |
 
 - 企业抬头（`title_type=ENTERPRISE`）强制纳税人识别号，格式 15–20 位数字或大写字母；个人抬头税号选填。
 - `promised_deliver_at` = 受理后第 5 个工作日 23:59:59（Asia/Shanghai，周一至周五；法定节假日历未接入，接入后只改 `InvoiceService.promisedDeliverAt`）。
@@ -23,7 +25,7 @@
 interface InvoiceTaxChannel {
     /** 开具：入参为已受理申请，返回通道票号与票面文件地址；失败抛异常保持 ISSUED 待重试。 */
     ChannelIssueResult issue(InvoiceRequest request);
-    /** 红冲：入参为 RED_FLUSH_PENDING 申请与退款金额，成功后置红冲终态（需新增状态）。 */
+    /** 红冲：入参为 RED_FLUSH_PENDING 申请与退款金额，成功后置 RED_FLUSHED 终态（V618 已有，现由运营人工确认登记）。 */
     ChannelIssueResult redFlush(InvoiceRequest request, int refundCents);
 }
 ```

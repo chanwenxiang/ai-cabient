@@ -158,8 +158,9 @@ public class OpsDeviceAdminService {
                 query.q(), query.online(), query.salesLocked(),
                 query.lifecycleStatus(), query.coopMode(), query.routeCode());
         List<AdminDeviceDto> filtered = devices.stream()
+                // 脱敏车道：列表面告警联系人姓名/电话后端脱敏，详情（getDevice）看全供编辑
                 .map(d -> toDeviceDto(d, sessionByDevice.get(d.getDeviceId()),
-                        replenishing.contains(d.getDeviceId()), jiangyiSnByDevice.get(d.getDeviceId())))
+                        replenishing.contains(d.getDeviceId()), jiangyiSnByDevice.get(d.getDeviceId()), true))
                 .filter(d -> matchesDeviceListFilters(d, filters))
                 .toList();
 
@@ -670,10 +671,11 @@ public class OpsDeviceAdminService {
         }
         // 柜级告警联系人：null=不改；空串=清除（清除走 updateDevice 里 wrapper 写 null）；
         // 非空电话须过格式校验（与商户 PATCH 同口径）
-        if (request.alertContactName() != null) {
+        // 脱敏车道：列表掩码被编辑表单原样回传时保原值（改号须填完整新值），空串仍清除
+        if (request.alertContactName() != null && !request.alertContactName().contains("*")) {
             device.setAlertContactName(AlertContactSupport.normalizeName(request.alertContactName()));
         }
-        if (request.alertContactPhone() != null) {
+        if (request.alertContactPhone() != null && !request.alertContactPhone().contains("*")) {
             device.setAlertContactPhone(AlertContactSupport.normalizePhone(request.alertContactPhone()));
         }
     }
@@ -744,6 +746,11 @@ public class OpsDeviceAdminService {
 
     private AdminDeviceDto toDeviceDto(DeviceInfo d, ShoppingSession active, boolean replenishmentInProgress,
                                        String jiangyiSn) {
+        return toDeviceDto(d, active, replenishmentInProgress, jiangyiSn, false);
+    }
+
+    private AdminDeviceDto toDeviceDto(DeviceInfo d, ShoppingSession active, boolean replenishmentInProgress,
+                                       String jiangyiSn, boolean maskAlertContact) {
         String merchantName = null;
         if (d.getMerchantId() != null) {
             merchantName = merchantRepository.findById(d.getMerchantId())
@@ -796,8 +803,12 @@ public class OpsDeviceAdminService {
                 d.getHomeWarehouseId(),
                 jiangyiSn,
                 ConsumerPreauthService.normalizeTier(d.getPreauthTier()),
-                d.getAlertContactName(),
-                d.getAlertContactPhone(),
+                maskAlertContact
+                        ? com.aicabinet.common.util.SensitiveMask.name(d.getAlertContactName())
+                        : d.getAlertContactName(),
+                maskAlertContact
+                        ? com.aicabinet.common.util.PhoneMask.mask(d.getAlertContactPhone())
+                        : d.getAlertContactPhone(),
                 homeWarehouseName,
                 d.getTempReportedAt()
         );

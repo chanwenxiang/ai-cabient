@@ -109,10 +109,12 @@
       </view>
     </AppSheet>
 
-    <view v-if="fieldNav.length" class="section-label">现场作业</view>
-    <view v-if="fieldNav.length" class="menu-list">
+    <!-- 重复入口收敛（2026-12-27）：补货/柜机/待办/经营/订单/钱包/定价只在工作台与
+         底部 Tab 出现，「我的」只列 MERCHANT_MINE_NAV 的其余工具（原更多+经营两组合并）。 -->
+    <view v-if="toolNav.length" class="section-label">经营工具</view>
+    <view v-if="toolNav.length" class="menu-list">
       <view
-        v-for="item in fieldNav"
+        v-for="item in toolNav"
         role="button"
         :key="item.key"
         class="menu-cell"
@@ -123,24 +125,9 @@
           <text class="menu-title">{{ item.title }}</text>
           <text v-if="item.desc" class="menu-desc">{{ item.desc }}</text>
         </view>
-        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
-      </view>
-    </view>
-
-    <view v-if="moreNav.length" class="section-label">更多功能</view>
-    <view v-if="moreNav.length" class="menu-list">
-      <view
-        v-for="item in moreNav"
-        role="button"
-        :key="item.key"
-        class="menu-cell"
-        @click="goNav(item)"
-      >
-        <image class="menu-icon" :src="menuIcon(item.icon)" mode="aspectFit" />
-        <view class="menu-text">
-          <text class="menu-title">{{ item.title }}</text>
-          <text v-if="item.desc" class="menu-desc">{{ item.desc }}</text>
-        </view>
+        <text v-if="item.key === 'messages' && messageUnreadCount > 0" class="menu-badge">
+          {{ messageUnreadCount > 99 ? '99+' : messageUnreadCount }}
+        </text>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
     </view>
@@ -205,24 +192,6 @@
       </view>
     </view>
 
-    <view v-if="bizNav.length" class="section-label">经营工具</view>
-    <view v-if="bizNav.length" class="menu-list">
-      <view
-        v-for="item in bizNav"
-        role="button"
-        :key="item.key"
-        class="menu-cell"
-        @click="goNav(item)"
-      >
-        <image class="menu-icon" :src="menuIcon(item.icon)" mode="aspectFit" />
-        <view class="menu-text">
-          <text class="menu-title">{{ item.title }}</text>
-          <text v-if="item.desc" class="menu-desc">{{ item.desc }}</text>
-        </view>
-        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
-      </view>
-    </view>
-
     <!-- CB-050 扩展：切换组织（绑定商户+下级树，前端上下文过滤；补货人员/管理员跨组织查看） -->
     <view class="section-label">当前组织</view>
     <view class="menu-list">
@@ -280,7 +249,7 @@
 </template>
 
 <script setup lang="ts">
-import { onShow } from '@dcloudio/uni-app';
+import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { computed, ref } from 'vue';
 import AppSheet from '@/components/AppSheet.vue';
 import OfflineBar from '@/components/OfflineBar.vue';
@@ -300,11 +269,8 @@ import {
 } from '@/composables/useMerchantMe';
 import type { OpenApiUpdateMerchantProfileRequest } from '@aicabinet/shared-types';
 import {
-  MERCHANT_BIZ_NAV,
   MERCHANT_DOCS_NAV,
-  MERCHANT_FIELD_NAV,
-  MERCHANT_MORE_NAV,
-  MERCHANT_MORE_NAV_KEYS,
+  MERCHANT_MINE_NAV,
   MERCHANT_TEAM_NAV,
   type MerchantNavItem
 } from '@/config/merchant-nav';
@@ -312,7 +278,8 @@ import { formatMerchantNames, merchantBindingState } from '@/utils/merchant-disp
 import { loadMerchantFlags, merchantServicePhone } from '@/utils/merchant-config';
 import { safeMakePhoneCall } from '@aicabinet/shared-uni/safe-uni-call';
 import { menuIcon } from '@/utils/menu-icon';
-import { getOrgFilter, setOrgFilter } from '@/utils/org-filter';
+import { getOrgFilter, reconcileOrgFilter, setOrgFilter } from '@/utils/org-filter';
+import { setMessagesTabBadge } from '@/utils/todo-badge';
 
 const { me, refresh: refreshMe } = useMerchantMe();
 const meName = ref('');
@@ -376,11 +343,20 @@ const profileSub = computed(() => {
   return bits.join(' · ');
 });
 
-const fieldNav = computed(() => MERCHANT_FIELD_NAV.filter((i) => canAccessNav(me.value, i)));
-const moreNav = computed(() => MERCHANT_MORE_NAV.filter((i) => canAccessNav(me.value, i)));
-const bizNav = computed(() =>
-  MERCHANT_BIZ_NAV.filter((i) => canAccessNav(me.value, i) && !MERCHANT_MORE_NAV_KEYS.has(i.key))
-);
+const toolNav = computed(() => MERCHANT_MINE_NAV.filter((i) => canAccessNav(me.value, i)));
+/** 消息中心未读数：入口徽标 + 「我的」Tab 角标同源（此前只有进消息页才设角标，进页前永远看不到未读） */
+const messageUnreadCount = ref(0);
+
+async function refreshMessageUnread() {
+  try {
+    const { count } = await merchantApi.notificationUnreadCount();
+    messageUnreadCount.value = Math.max(0, Number(count) || 0);
+  } catch {
+    // 计数失败保持上次值，不把未知误报成 0 清掉角标
+    return;
+  }
+  setMessagesTabBadge(messageUnreadCount.value);
+}
 const teamNav = computed(() => MERCHANT_TEAM_NAV.filter((i) => canAccessNav(me.value, i)));
 const docsNav = computed(() => MERCHANT_DOCS_NAV.filter((i) => canAccessNav(me.value, i)));
 
@@ -453,7 +429,7 @@ const meOrgName = ref('');
 const currentOrgName = computed(() => {
   if (!currentOrgId.value) return meOrgName.value || '全部组织';
   const hit = orgs.value.find((o) => o.merchantId === currentOrgId.value);
-  return hit ? hit.merchantName : currentOrgId.value;
+  return hit ? hit.merchantName : '所选组织';
 });
 const orgSwitchDesc = computed(() =>
   orgs.value.length > 1 ? '点击切换可见组织' : '仅可见当前组织'
@@ -492,11 +468,8 @@ function loadOrgContext() {
   }));
   orgs.value = list;
   meOrgName.value = list[0]?.merchantName || '';
-  // 所选组织不在可见树里（权限变化/换号）→ 自动清空，避免「切到看不见的组织」
-  if (currentOrgId.value && !list.some((o) => o.merchantId === currentOrgId.value)) {
-    currentOrgId.value = '';
-    setOrgFilter('');
-  }
+  // 所选组织不在可见树里（权限变化/换号）→ 自动清空；空集=不可知不清
+  currentOrgId.value = reconcileOrgFilter(list.map((o) => o.merchantId));
 }
 
 // ===== CB-018④：在线客服触点 =====
@@ -514,7 +487,7 @@ function onContactSupport() {
   safeMakePhoneCall(supportPhone.value);
 }
 
-onShow(async () => {
+async function loadMine() {
   if (!isMerchantLoggedIn()) {
     uni.reLaunch({ url: '/pages/login/login' });
     return;
@@ -539,8 +512,16 @@ onShow(async () => {
       : formatMerchantNames(profile?.merchants, '未绑定');
   phone.value = profile?.phoneNumber || '';
   loadSupportContacts();
+  void refreshMessageUnread();
   if (meOk) loadOrgContext();
+}
+
+// 「我的」是 tabBar 常驻页：切 Tab 回来与下拉都必须重拉资料/组织/客服配置，
+// 否则其它页改了组织或资料后这里仍是旧值（此前四 Tab 里唯独本页没声明下拉刷新）。
+onShow(() => {
+  void loadMine();
 });
+onPullDownRefresh(() => loadMine().finally(() => uni.stopPullDownRefresh()));
 
 async function onLogout() {
   const confirmed = await showConfirm({
@@ -552,6 +533,8 @@ async function onLogout() {
   // R15-K3：登出先尽力吊销服务端会话（补货员共用手机：登出后 JWT 不得继续有效/可续），
   // 本地清理在 logoutMerchantSession 内无条件收尾（吊销失败不阻塞）。
   await logoutMerchantSession();
+  messageUnreadCount.value = 0;
+  setMessagesTabBadge(0);
   uni.reLaunch({ url: '/pages/login/login' });
 }
 </script>
@@ -669,7 +652,7 @@ async function onLogout() {
   /*
    * 🔴 卡片自身必须带下边距，不能只靠 section-label 隔开：
    * ① 「退出登录」组前面没有 label（模板里它是裸的 menu-list）；
-   * ② 任何一组被 v-if 裁掉（fieldNav/bizNav 等为空）时，label 也会一起消失，
+   * ② 任何一组被 v-if 裁掉（toolNav/teamNav 等为空）时，label 也会一起消失，
    *    只剩相邻两张 menu-list 贴在一起。
    * 两条路径都会产生「两张卡片黏成一块」，所以间距放在**卡片**上而不是标签上。
    */
@@ -727,6 +710,18 @@ async function onLogout() {
   display: block;
   margin-top: 2rpx;
   line-height: 1.3;
+}
+.menu-badge {
+  flex-shrink: 0;
+  min-width: 36rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: var(--color-danger);
+  color: var(--white);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  text-align: center;
+  box-sizing: border-box;
 }
 .menu-arrow {
   color: var(--text-subtle);

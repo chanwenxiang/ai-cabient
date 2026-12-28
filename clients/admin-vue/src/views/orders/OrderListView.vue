@@ -12,6 +12,14 @@
           </div>
         </div>
         <div class="page-card-head__actions">
+          <el-button
+            v-hasPermi="['ops:order:refund']"
+            type="danger"
+            plain
+            data-testid="order-batch-refund-open"
+            @click="openBatchRefund"
+            >批量退款</el-button
+          >
           <el-dropdown v-hasPermi="['ops:order:export']" trigger="click" @command="onExportMode">
             <el-button>{{ crud.exportButtonLabel }}<span class="export-caret"> ▾</span></el-button>
             <template #dropdown>
@@ -208,14 +216,14 @@
           >
             <template #default="{ row }">
               <div class="amount-cell">
-                <span>¥{{ money(row.totalAmountCents) }}</span>
+                <span>{{ money(row.totalAmountCents) }}</span>
                 <small
                   v-if="Number(row.originalAmountCents || 0) > Number(row.totalAmountCents || 0)"
                   class="muted"
-                  >原 ¥{{ money(row.originalAmountCents) }}</small
+                  >原 {{ money(row.originalAmountCents) }}</small
                 >
                 <small v-if="Number(row.refundedCents || 0) > 0" class="muted refund-amt"
-                  >已退 ¥{{ money(row.refundedCents) }}</small
+                  >已退 {{ money(row.refundedCents) }}</small
                 >
               </div>
             </template>
@@ -229,7 +237,7 @@
           >
             <template #default="{ row }">
               <template v-if="orderDiscountCents(row) > 0">
-                <span class="discount">-¥{{ money(orderDiscountCents(row)) }}</span>
+                <span class="discount">{{ negMoney(orderDiscountCents(row)) }}</span>
                 <small v-if="Number(row.memberDiscountCents || 0) > 0" class="muted">含会员</small>
               </template>
               <span v-else class="muted">暂无</span>
@@ -580,28 +588,30 @@
             <el-descriptions-item label="状态">
               {{ dictLabel('order_status', detail.status) }}
             </el-descriptions-item>
-            <el-descriptions-item label="金额"
-              >¥{{ money(detail.totalAmountCents) }}</el-descriptions-item
-            >
-            <el-descriptions-item v-if="Number(detail.refundedCents || 0) > 0" label="已退金额"
-              >¥{{ money(detail.refundedCents) }}</el-descriptions-item
-            >
-            <el-descriptions-item v-if="Number(detail.originalAmountCents || 0) > 0" label="原价"
-              >¥{{ money(detail.originalAmountCents) }}</el-descriptions-item
-            >
-            <el-descriptions-item v-if="Number(detail.couponDiscountCents || 0) > 0" label="券优惠"
-              >-¥{{ money(detail.couponDiscountCents) }}</el-descriptions-item
+            <el-descriptions-item label="金额">{{
+              money(detail.totalAmountCents)
+            }}</el-descriptions-item>
+            <el-descriptions-item v-if="Number(detail.refundedCents || 0) > 0" label="已退金额">{{
+              money(detail.refundedCents)
+            }}</el-descriptions-item>
+            <el-descriptions-item v-if="Number(detail.originalAmountCents || 0) > 0" label="原价">{{
+              money(detail.originalAmountCents)
+            }}</el-descriptions-item>
+            <el-descriptions-item
+              v-if="Number(detail.couponDiscountCents || 0) > 0"
+              label="券优惠"
+              >{{ negMoney(detail.couponDiscountCents) }}</el-descriptions-item
             >
             <el-descriptions-item
               v-if="Number(detail.memberDiscountCents || 0) > 0"
               label="会员优惠"
-              >-¥{{ money(detail.memberDiscountCents) }}</el-descriptions-item
+              >{{ negMoney(detail.memberDiscountCents) }}</el-descriptions-item
             >
             <!-- MA-127：列表的优惠列一直含活动，明细却只列券/会员 ⇒ 同一单列表与明细对不平 -->
             <el-descriptions-item
               v-if="Number(detail.activityDiscountCents || 0) > 0"
               label="活动优惠"
-              >-¥{{ money(detail.activityDiscountCents) }}</el-descriptions-item
+              >{{ negMoney(detail.activityDiscountCents) }}</el-descriptions-item
             >
             <el-descriptions-item v-if="selectedOrderAmountDiffNote" label="差额说明">
               <span class="amount-diff">{{ selectedOrderAmountDiffNote }}</span>
@@ -748,7 +758,7 @@
               <template #default="{ row }"
                 >{{
                   row.unitPriceCents != null
-                    ? `¥${money(row.unitPriceCents)}${row.unit ? `/${row.unit}` : ''}`
+                    ? `${money(row.unitPriceCents)}${row.unit ? `/${row.unit}` : ''}`
                     : '暂无'
                 }}
               </template>
@@ -763,7 +773,7 @@
               <template #default="{ row }">
                 {{
                   (row.lineAmountCents ?? row.amountCents) != null
-                    ? `¥${money(row.lineAmountCents ?? row.amountCents)}`
+                    ? money(row.lineAmountCents ?? row.amountCents)
                     : '暂无'
                 }}
               </template>
@@ -858,12 +868,188 @@
       <template #footer>
         <!-- §12 #87：选完件数先把金额摆出来，别让运营在最后一步的确认框里才第一次看到钱 -->
         <div class="partial-estimate">
-          预估退款 ¥{{ money(partialEstimatedCents) }}（按单价×件数，实际以服务端按优惠分摊结算）
+          预估退款 {{ money(partialEstimatedCents) }}（按单价×件数，实际以服务端按优惠分摊结算）
         </div>
         <el-button @click="partialOpen = false">取消</el-button>
         <el-button type="danger" :loading="!!refundingId" @click="submitPartialRefund"
           >确认按行退款</el-button
         >
+      </template>
+    </el-dialog>
+
+    <!-- 批量退款（V611）：后端契约是按柜 + 时段筛选已付订单全额退剩余可退额，
+         不是勾选订单逐单挑；预览清单即本批范围，改任一条件须重新预览。 -->
+    <el-dialog
+      v-model="batchRefundOpen"
+      title="批量退款（按柜 + 时段）"
+      class="dialog-wide"
+      destroy-on-close
+      append-to-body
+    >
+      <InlineNotice
+        type="warning"
+        :closable="false"
+        show-icon
+        class="batch-refund-alert"
+        title="按设备 + 时间窗命中已付订单，逐单全额退剩余可退额；不能勾选挑单。先预览核对单数与总金额，再建批；若已启用审批流，建批后待审批通过才能执行。"
+      />
+      <el-form label-width="96px" class="batch-refund-form" :disabled="!!batchResult?.batchId">
+        <el-form-item label="设备 ID" required>
+          <el-input
+            v-model="batchForm.deviceId"
+            clearable
+            placeholder="柜机 deviceId（勾选同柜订单或带 deviceId 进入时自动预填）"
+            @input="invalidateBatchPreview"
+          />
+        </el-form-item>
+        <el-form-item label="时间窗" required>
+          <el-date-picker
+            v-model="batchForm.range"
+            type="datetimerange"
+            value-format="x"
+            :default-time="DEFAULT_DATETIME_RANGE_TIME"
+            start-placeholder="起（含）"
+            end-placeholder="止（不含）"
+            @change="invalidateBatchPreview"
+          />
+        </el-form-item>
+        <el-form-item label="退款原因" required>
+          <el-input
+            v-model="batchForm.reason"
+            type="textarea"
+            :rows="2"
+            maxlength="256"
+            show-word-limit
+            placeholder="退款原因（至少4字）"
+            @input="invalidateBatchPreview"
+          />
+        </el-form-item>
+        <el-form-item label="库存处理">
+          <el-select v-model="batchForm.restoreInventory" @change="invalidateBatchPreview">
+            <el-option label="按单笔策略自动推断" value="auto" />
+            <el-option label="退款并回库" value="true" />
+            <el-option label="仅退款不回库" value="false" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="责任方">
+          <el-select v-model="batchForm.responsibilityParty" @change="invalidateBatchPreview">
+            <el-option label="商户（默认）" value="MERCHANT" />
+            <el-option label="平台" value="PLATFORM" />
+            <el-option label="识别厂商" value="VENDOR" />
+            <el-option label="消费者" value="CONSUMER" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <div v-if="batchResult" class="batch-refund-result">
+        <el-descriptions :column="3" border size="small">
+          <el-descriptions-item label="批次状态">
+            <el-tag size="small" :type="batchStatusTagType(batchResult.status)">
+              {{ batchStatusLabel(batchResult.status) }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="命中订单"
+            >{{ batchResult.totalOrders }} 单</el-descriptions-item
+          >
+          <el-descriptions-item label="总金额">{{
+            money(batchResult.totalAmountCents)
+          }}</el-descriptions-item>
+          <el-descriptions-item v-if="batchResult.batchId" label="批次号">
+            {{ batchResult.batchId }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="batchResult.batchId" label="已退金额">
+            {{ money(batchResult.refundedCents) }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="batchResult.batchId" label="成功 / 失败">
+            {{ batchResult.successCount }} / {{ batchResult.failureCount }}
+          </el-descriptions-item>
+        </el-descriptions>
+        <InlineNotice
+          v-if="batchResult.exceedsCap"
+          type="error"
+          :closable="false"
+          show-icon
+          class="batch-refund-alert"
+          :title="`超出单批上限（最多 ${batchResult.maxOrders} 单 / ${money(batchResult.maxTotalCents)}），请缩小时间窗拆批，当前不可建批。`"
+        />
+        <InlineNotice
+          v-else-if="batchResult.status === 'PENDING_APPROVAL'"
+          type="info"
+          :closable="false"
+          show-icon
+          class="batch-refund-alert"
+          title="批次待审批：审批通过后点「执行」才会真正退款；未通过时执行会被服务端拒绝。"
+        />
+        <el-table
+          :data="batchResult.items || []"
+          size="small"
+          border
+          max-height="320"
+          empty-text="无命中订单"
+          class="batch-refund-items"
+        >
+          <el-table-column prop="orderId" label="订单号" min-width="150" />
+          <el-table-column
+            label="可退金额"
+            width="110"
+            align="center"
+            class-name="col-money"
+            label-class-name="col-money"
+          >
+            <template #default="{ row }">{{ money(row.amountCents) }}</template>
+          </el-table-column>
+          <el-table-column
+            label="已退"
+            width="110"
+            align="center"
+            class-name="col-money"
+            label-class-name="col-money"
+          >
+            <template #default="{ row }">{{ money(row.refundedCents) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="100" align="center" class-name="col-status">
+            <template #default="{ row }">{{ batchItemStatusLabel(row.status) }}</template>
+          </el-table-column>
+          <el-table-column prop="errorMessage" label="失败原因" min-width="160" />
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="batchRefundOpen = false">关闭</el-button>
+        <el-button
+          v-if="!batchResult?.batchId"
+          :loading="batchBusy === 'preview'"
+          :disabled="!!batchBusy"
+          @click="previewBatchRefund"
+        >
+          预览命中订单
+        </el-button>
+        <el-button
+          v-if="batchResult?.batchId"
+          :loading="batchBusy === 'refresh'"
+          :disabled="!!batchBusy"
+          @click="refreshBatchRefund"
+        >
+          刷新批次状态
+        </el-button>
+        <el-button
+          v-if="!batchResult?.batchId"
+          type="danger"
+          :loading="batchBusy === 'create'"
+          :disabled="!!batchBusy || !canCreateBatchRefund"
+          @click="createBatchRefund"
+        >
+          确认建批
+        </el-button>
+        <el-button
+          v-if="batchResult?.batchId && batchResult.status !== 'COMPLETED'"
+          type="danger"
+          :loading="batchBusy === 'execute'"
+          :disabled="!!batchBusy || batchResult.status === 'EXECUTING'"
+          @click="executeBatchRefund"
+        >
+          {{
+            batchResult.status === 'PENDING_APPROVAL' ? '执行（审批通过后）' : '执行 / 重试失败单'
+          }}
+        </el-button>
       </template>
     </el-dialog>
 
@@ -873,6 +1059,7 @@
 </template>
 
 <script setup lang="ts">
+import InlineNotice from '@/components/InlineNotice.vue';
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import {
@@ -904,7 +1091,8 @@ import type {
   OpenApiOrderReadModelAdmin,
   PageResult
 } from '@aicabinet/shared-types';
-import { centsToYuanDigits, displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
+import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
+import { centsToYuanCsv, yuanText } from '@/utils/display';
 import { csvFileName } from '@/utils/csv';
 import { DEFAULT_DATETIME_RANGE_TIME } from '@/utils/date-time-presets';
 import { orderAmountDiffNote } from '@/utils/dispute-amount-note';
@@ -1046,29 +1234,27 @@ const { onExport: exportSelectedCsv } = useListCsv({
     '创建时间'
   ],
   toRows: () =>
-    crud
-      .pickSelected(crud.items)
-      .map((row) => [
-        row.orderId,
-        row.sessionId,
-        enrichedUserDisplay(row).primary,
-        row.userPhone || '',
-        row.userId,
-        enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary,
-        enrichedNameDisplay(row.merchantDisplayName, row.merchantName, row.merchantId).primary,
-        displayBizNo(row.payTradeNo || row.paymentOperationId, ''),
-        displayLabel('order_status', row.status, '未知状态'),
-        paymentStatusLabel(row.status),
-        refundColumnLabel(row.status),
-        displayLabel('pay_channel', row.payChannel, '未知渠道'),
-        row.splitStatus ? displayLabel('split_status', row.splitStatus, '未知') : '',
-        row.inventoryDeducted ? '已扣' : '未扣',
-        row.lineSummary || '',
-        row.lineCount,
-        money(row.totalAmountCents),
-        Number(row.refundedCents || 0) > 0 ? money(row.refundedCents) : '',
-        formatDateTime(row.createdAt)
-      ])
+    crud.pickSelected(crud.items).map((row) => [
+      row.orderId,
+      row.sessionId,
+      enrichedUserDisplay(row).primary,
+      row.userPhone || '',
+      row.userId,
+      enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary,
+      enrichedNameDisplay(row.merchantDisplayName, row.merchantName, row.merchantId).primary,
+      displayBizNo(row.payTradeNo || row.paymentOperationId, ''),
+      displayLabel('order_status', row.status, '未知状态'),
+      paymentStatusLabel(row.status),
+      refundColumnLabel(row.status),
+      displayLabel('pay_channel', row.payChannel, '未知渠道'),
+      row.splitStatus ? displayLabel('split_status', row.splitStatus, '未知') : '',
+      row.inventoryDeducted ? '已扣' : '未扣',
+      row.lineSummary || '',
+      row.lineCount,
+      centsToYuanCsv(row.totalAmountCents), // CSV 缺失空串，不假 0.00
+      Number(row.refundedCents || 0) > 0 ? centsToYuanCsv(row.refundedCents) : '',
+      formatDateTime(row.createdAt)
+    ])
 });
 
 /** 全额退款后 total=0；「已退款」须仍可见（lessons #204） */
@@ -1140,9 +1326,13 @@ async function onExportMode(mode: string) {
   }
 }
 
-/** B 类金额（只出数字）：调用处模板自带字面 ¥，换算走共享整数拆分（见 lessons #304/#306） */
-function money(cents?: number) {
-  return centsToYuanDigits(cents);
+/** 金额展示自带 ¥；缺失显未统计（真实 0 仍 ¥0.00），模板不再自带 ¥ 前缀防假 0。 */
+function money(cents?: number | null) {
+  return yuanText(cents);
+}
+/** 优惠负额：缺失显未统计，不显 -¥0.00。 */
+function negMoney(cents?: number | null) {
+  return cents == null || !Number.isFinite(Number(cents)) ? '未统计' : `-${yuanText(cents)}`;
 }
 
 function orderDiscountCents(row: {
@@ -1363,9 +1553,14 @@ async function openDetail(row: OrderSummary) {
   }
 }
 
-function refundableCents(row: { totalAmountCents?: number; refundedCents?: number }) {
-  // 部分退款过的单还能全额退「剩余可退」，故不能直接拿 totalAmountCents 报数
-  return Math.max(0, Number(row.totalAmountCents || 0) - Number(row.refundedCents || 0));
+function refundableCents(row: {
+  totalAmountCents?: number | null;
+  refundedCents?: number | null;
+}): number | null {
+  // 部分退款过的单还能全额退「剩余可退」，故不能直接拿 totalAmountCents 报数；
+  // 订单额/已退任一缺失 ⇒ 可退未知（确认框显未统计），不假 ¥0.00
+  if (row.totalAmountCents == null || row.refundedCents == null) return null;
+  return Math.max(0, Number(row.totalAmountCents) - Number(row.refundedCents));
 }
 
 /**
@@ -1381,10 +1576,10 @@ async function promptRefundReason(row: {
   const orderId = row.orderId;
   const refunded = Number(row.refundedCents || 0);
   const refundable = refundableCents(row);
-  const amountText = `¥${money(refundable)}`;
+  const amountText = money(refundable);
   const detailText =
     refunded > 0
-      ? `本次退 ${amountText}（订单 ¥${money(row.totalAmountCents)}，已退 ¥${money(refunded)}）`
+      ? `本次退 ${amountText}（订单 ${money(row.totalAmountCents)}，已退 ${money(refunded)}）`
       : `全额 ${amountText}`;
   const { value } = await ElMessageBox.prompt(
     `将原路退回订单 ${displayBizNo(orderId)} 的${detailText}。\n` +
@@ -1413,7 +1608,7 @@ async function promptRefundInventoryRestore(row: {
   totalAmountCents?: number;
   refundedCents?: number;
 }): Promise<boolean | undefined> {
-  const amountText = `¥${money(refundableCents(row))}`;
+  const amountText = money(refundableCents(row));
   try {
     await ElMessageBox.confirm(
       `确认退款 ${amountText}（订单 ${displayBizNo(row.orderId)}，原路退回）？退款后不可撤销。\n` +
@@ -1574,7 +1769,7 @@ async function submitPartialRefund() {
   const confirmed = await confirmDanger({
     action: '按行退款',
     target: `订单 ${displayBizNo(partialOrderId.value)}（${lines.length} 个 SKU、${qtySum} 件）`,
-    amountText: `预估 ¥${money(estimatedCents)}（以服务端按优惠分摊后的结算额为准）`,
+    amountText: `预估 ${money(estimatedCents)}（以服务端按优惠分摊后的结算额为准）`,
     consequence: `将原路退回；其中回库 ${restoreQty} 件、仅退款不回库 ${qtySum - restoreQty} 件。`
   });
   if (!confirmed) return;
@@ -1598,6 +1793,245 @@ async function submitPartialRefund() {
   } finally {
     refundingId.value = '';
   }
+}
+
+type BatchRefundItem = {
+  orderId?: string;
+  amountCents?: number;
+  refundedCents?: number;
+  status?: string;
+  errorMessage?: string;
+};
+type BatchRefundResult = {
+  batchId?: string;
+  status?: string;
+  totalOrders?: number;
+  totalAmountCents?: number;
+  refundedCents?: number;
+  successCount?: number;
+  failureCount?: number;
+  exceedsCap?: boolean;
+  maxTotalCents?: number;
+  maxOrders?: number;
+  items?: BatchRefundItem[];
+};
+const batchRefundOpen = ref(false);
+const batchBusy = ref('');
+const batchResult = ref<BatchRefundResult | null>(null);
+const batchForm = ref({
+  deviceId: '',
+  range: null as [string, string] | null,
+  reason: '',
+  restoreInventory: 'auto',
+  responsibilityParty: 'MERCHANT'
+});
+/** 预览快照键 + 建批幂等键：条件一变即失效；同快照重试建批复用同一 clientBatchId 防重复建批 */
+const batchPreviewKey = ref('');
+const batchClientBatchId = ref('');
+let batchSequence = 0;
+
+const canCreateBatchRefund = computed(
+  () =>
+    !!batchResult.value &&
+    !batchResult.value.batchId &&
+    batchResult.value.status === 'PREVIEW' &&
+    !batchResult.value.exceedsCap &&
+    Number(batchResult.value.totalOrders || 0) > 0 &&
+    batchPreviewKey.value === batchFormKey()
+);
+
+function batchFormKey() {
+  const f = batchForm.value;
+  return JSON.stringify([
+    f.deviceId.trim(),
+    f.range?.[0] || '',
+    f.range?.[1] || '',
+    f.reason.trim(),
+    f.restoreInventory,
+    f.responsibilityParty
+  ]);
+}
+
+function invalidateBatchPreview() {
+  // 已建批后改条件不影响既有批次展示；未建批时预览与幂等键一并作废，防按旧清单建批
+  if (batchResult.value?.batchId) return;
+  batchResult.value = null;
+  batchPreviewKey.value = '';
+  batchClientBatchId.value = '';
+}
+
+function openBatchRefund() {
+  const selected = crud.pickSelected(crud.items);
+  const selectedDevices = [...new Set(selected.map((r) => r.deviceId).filter(Boolean))];
+  const routeDevice = typeof route.query.deviceId === 'string' ? route.query.deviceId : '';
+  batchForm.value = {
+    deviceId: selectedDevices.length === 1 ? String(selectedDevices[0]) : routeDevice,
+    range: createdRange.value ? [createdRange.value[0], createdRange.value[1]] : null,
+    reason: '',
+    restoreInventory: 'auto',
+    responsibilityParty: 'MERCHANT'
+  };
+  batchResult.value = null;
+  batchPreviewKey.value = '';
+  batchClientBatchId.value = '';
+  batchRefundOpen.value = true;
+}
+
+function buildBatchRefundBody(confirm: boolean) {
+  const f = batchForm.value;
+  const deviceId = f.deviceId.trim();
+  const reason = f.reason.trim();
+  if (!deviceId) throw new Error('请填写设备 ID');
+  if (!f.range?.[0] || !f.range?.[1]) throw new Error('请选择时间窗');
+  const fromMs = Number(f.range[0]);
+  const toMs = Number(f.range[1]);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) {
+    throw new Error('时间窗须为正区间（止须晚于起）');
+  }
+  if (toMs - fromMs > 31 * 24 * 60 * 60 * 1000) throw new Error('时间窗不能超过 31 天');
+  if (reason.length < 4) throw new Error('请填写至少4字退款原因');
+  return {
+    deviceId,
+    fromInclusive: new Date(fromMs).toISOString(),
+    toExclusive: new Date(toMs).toISOString(),
+    reason,
+    restoreInventory: f.restoreInventory === 'auto' ? undefined : f.restoreInventory === 'true',
+    responsibilityParty: f.responsibilityParty,
+    clientBatchId: batchClientBatchId.value || undefined,
+    confirm
+  };
+}
+
+async function previewBatchRefund() {
+  try {
+    const body = buildBatchRefundBody(false);
+    batchBusy.value = 'preview';
+    batchResult.value = await api.request<BatchRefundResult>(
+      AdminEndpoints.batchRefundPreview,
+      'POST',
+      body
+    );
+    batchPreviewKey.value = batchFormKey();
+    // 新预览 = 新建批意图，生成新幂等键；同预览内建批重试复用此键
+    batchClientBatchId.value = `batch-${Date.now()}-${++batchSequence}-${Math.random()
+      .toString(36)
+      .slice(2, 10)}`;
+    if (!Number(batchResult.value.totalOrders || 0)) {
+      ElMessage.warning('该柜该时段无可退的已付订单');
+    }
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '批量退款预览失败');
+  } finally {
+    batchBusy.value = '';
+  }
+}
+
+async function createBatchRefund() {
+  if (!canCreateBatchRefund.value || !batchResult.value) return;
+  const preview = batchResult.value;
+  const confirmed = await confirmDanger({
+    action: '批量退款建批',
+    target: `设备 ${batchForm.value.deviceId.trim()}（${preview.totalOrders} 单）`,
+    amountText: `${money(preview.totalAmountCents)}（逐单退剩余可退额）`,
+    consequence:
+      '建批后若启用审批流须审批通过再执行；未启用审批流则建批后点执行即逐单原路退款，不可撤销。'
+  });
+  if (!confirmed) return;
+  try {
+    batchBusy.value = 'create';
+    batchResult.value = await api.request<BatchRefundResult>(
+      AdminEndpoints.batchRefunds,
+      'POST',
+      buildBatchRefundBody(true)
+    );
+    ElMessage.success(
+      batchResult.value.status === 'PENDING_APPROVAL'
+        ? '批次已创建，待审批通过后执行'
+        : '批次已创建，可执行退款'
+    );
+  } catch (e) {
+    // 失败保留 clientBatchId：同条件重试命中服务端幂等回放，不重复建批
+    ElMessage.error(e instanceof Error ? e.message : '批量退款建批失败');
+  } finally {
+    batchBusy.value = '';
+  }
+}
+
+async function refreshBatchRefund() {
+  const batchId = batchResult.value?.batchId;
+  if (!batchId) return;
+  try {
+    batchBusy.value = 'refresh';
+    batchResult.value = await api.request<BatchRefundResult>(
+      AdminEndpoints.batchRefund(batchId),
+      'GET'
+    );
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '批次状态刷新失败');
+  } finally {
+    batchBusy.value = '';
+  }
+}
+
+async function executeBatchRefund() {
+  const current = batchResult.value;
+  if (!current?.batchId) return;
+  const confirmed = await confirmDanger({
+    action: current.status === 'PENDING_APPROVAL' ? '执行批量退款（须已审批通过）' : '执行批量退款',
+    target: `批次 ${current.batchId}（${current.totalOrders} 单）`,
+    amountText: `${money(current.totalAmountCents)}（已退 ${money(current.refundedCents)}）`,
+    consequence: '将逐单原路退款；已成功单自动跳过，失败单可同批重试，退款后不可撤销。'
+  });
+  if (!confirmed) return;
+  try {
+    batchBusy.value = 'execute';
+    batchResult.value = await api.request<BatchRefundResult>(
+      AdminEndpoints.batchRefundExecute(current.batchId),
+      'POST'
+    );
+    const r = batchResult.value;
+    if (r.status === 'COMPLETED') ElMessage.success('批量退款已完成');
+    else
+      ElMessage.warning(
+        `批量退款${batchStatusLabel(r.status)}：成功 ${r.successCount || 0} 单，失败 ${r.failureCount || 0} 单`
+      );
+    await crud.load();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '批量退款执行失败');
+    await refreshBatchRefund();
+  } finally {
+    batchBusy.value = '';
+  }
+}
+
+function batchStatusLabel(status?: string) {
+  const labels: Record<string, string> = {
+    PREVIEW: '预览（未建批）',
+    PENDING_APPROVAL: '待审批',
+    APPROVED: '已批准待执行',
+    EXECUTING: '执行中',
+    // eslint-disable-next-line local/no-hardcoded-status-label -- 批量退款批状态无共享字典族（后端枚举 PREVIEW…FAILED）
+    COMPLETED: '已完成',
+    PARTIAL_FAILED: '部分失败（可重试）',
+    FAILED: '失败（可重试）'
+  };
+  return labels[status || ''] || status || '未知状态';
+}
+
+function batchStatusTagType(status?: string) {
+  if (status === 'COMPLETED') return 'success';
+  if (status === 'FAILED' || status === 'PARTIAL_FAILED') return 'danger';
+  if (status === 'PENDING_APPROVAL' || status === 'EXECUTING') return 'warning';
+  return 'info';
+}
+
+function batchItemStatusLabel(status?: string) {
+  const labels: Record<string, string> = {
+    PENDING: '待执行',
+    SUCCESS: '成功',
+    FAILED: '失败'
+  };
+  return labels[status || ''] || status || '—';
 }
 
 async function remindOrder(row: { orderId: string }) {
@@ -2080,6 +2514,15 @@ onActivated(() => {
   margin-bottom: var(--space-3);
 }
 /* 确认框脚部的预估金额：单独一行左对齐（金额是这一段里最该被看见的信息，不跟按钮抢右对齐） */
+.batch-refund-alert {
+  margin-bottom: var(--space-3);
+}
+.batch-refund-form :deep(.el-date-editor) {
+  width: 100%;
+}
+.batch-refund-items {
+  margin-top: var(--space-3);
+}
 .partial-estimate {
   margin-bottom: 10px;
   text-align: left;

@@ -528,4 +528,50 @@ class OpsAlertDispatcherTest {
         assertFalse(body.getValue().contains("{count="));
     }
 
+    @Test
+    void trySend_emailEnabledButIncomplete_shouldReturnFalseNotUnconfiguredSuccess() {
+        when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "false"))
+                .thenReturn("true");
+        when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_SMTP_HOST, ""))
+                .thenReturn("");
+        when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_SMTP_PORT, "465"))
+                .thenReturn("465");
+        when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_USERNAME, ""))
+                .thenReturn("");
+        when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_PASSWORD, ""))
+                .thenReturn("");
+        when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_TO, ""))
+                .thenReturn("");
+
+        assertFalse(dispatcher.trySend("DEVICE_OFFLINE", "标题", "正文", Map.of()));
+        List<OpsAlertDispatcher.ChannelProbe> probes =
+                dispatcher.probeChannels("ALERT_CHANNEL_TEST", "标题", "正文");
+        assertEquals(1, probes.size());
+        assertFalse(probes.get(0).delivered());
+        assertTrue(probes.get(0).detail().contains("配置不完整"));
+    }
+
+    @Test
+    void channelStatus_invalidWebhookAndBadEmailPort_notReady() {
+        when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_FEISHU_WEBHOOK, ""))
+                .thenReturn("not-a-url");
+        when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "false"))
+                .thenReturn("true");
+        when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_SMTP_HOST, ""))
+                .thenReturn("smtp.example.com");
+        when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_SMTP_PORT, "465"))
+                .thenReturn("99999");
+        when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_USERNAME, ""))
+                .thenReturn("ops@example.com");
+        when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_PASSWORD, ""))
+                .thenReturn("secret");
+        when(systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_TO, ""))
+                .thenReturn("ops@example.com");
+
+        OpsAlertDispatcher.ChannelStatus status = dispatcher.channelStatus();
+        assertFalse(status.anyConfigured());
+        assertTrue(status.missing().contains("FEISHU"));
+        assertTrue(status.missing().contains("EMAIL"));
+    }
+
 }

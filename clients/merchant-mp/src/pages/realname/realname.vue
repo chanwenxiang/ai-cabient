@@ -15,6 +15,20 @@
         >
       </view>
 
+      <!-- 状态未知（加载中/接口失败）不得伪装未实名：已实名商户误入付费核验会重复计费 -->
+      <view v-else-if="verified === null" class="card">
+        <text class="card-title">{{ statusLoading ? '正在确认实名状态…' : '实名状态未知' }}</text>
+        <text class="card-desc">状态确认前不展示核验表单，避免已实名商户重复付费核验。</text>
+        <app-button
+          variant="outline"
+          :loading="statusLoading"
+          :disabled="statusLoading"
+          label="重试"
+          @click="loadVerifiedStatus"
+        />
+        <text v-if="err" class="err">{{ err }}</text>
+      </view>
+
       <view v-else-if="verified" class="card done-card">
         <text class="done-icon">✓</text>
         <text class="done-title">已完成实名</text>
@@ -62,7 +76,9 @@ import {
   getMerchantUserId
 } from '@/utils/merchant-api';
 
-const verified = ref(false);
+/** null = 状态未知（未加载/加载失败），确认未实名（false）前不展示付费核验入口。 */
+const verified = ref<boolean | null>(null);
+const statusLoading = ref(false);
 const realName = ref('');
 const idCard = ref('');
 const submitting = ref(false);
@@ -82,13 +98,23 @@ onLoad(async () => {
     opsAccount.value = true;
     return;
   }
+  await loadVerifiedStatus();
+});
+
+async function loadVerifiedStatus() {
+  if (statusLoading.value) return;
+  statusLoading.value = true;
+  err.value = '';
   try {
     const account = await merchantApi.account();
     verified.value = !!account?.verified;
   } catch (e) {
+    verified.value = null;
     err.value = e instanceof Error ? e.message : '加载实名状态失败';
+  } finally {
+    statusLoading.value = false;
   }
-});
+}
 
 /** 18 位身份证（末位 X/x）前端先拦一道，省一次注定失败的计费核验请求。 */
 function idCardFormatOk(v: string) {
@@ -96,7 +122,8 @@ function idCardFormatOk(v: string) {
 }
 
 async function onSubmit() {
-  if (submitting.value) return;
+  // 仅确认未实名才允许付费核验；未知/已实名一律拦截（防模板外调用绕过）。
+  if (submitting.value || verified.value !== false) return;
   const name = realName.value.trim();
   const id = idCard.value.trim().toUpperCase();
   if (name.length < 2) {

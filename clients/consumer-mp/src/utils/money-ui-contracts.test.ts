@@ -9,6 +9,9 @@ import {
   canRefundOnResultPage,
   DEFAULT_BALANCE_REFUND_REASON,
   refundConfirmContent,
+  refundIntentFingerprint,
+  resolveRefundClientId,
+  resultOrderHeader,
   resultRefundConfirmContent,
   validatePositiveCents
 } from './money-ui-contracts';
@@ -347,5 +350,57 @@ describe('money-ui-contracts · 充值 / 余额退', () => {
     expect(validatePositiveCents({ amountCents: 0 })).toBe('INVALID_AMOUNT');
     expect(validatePositiveCents({ amountCents: 100, maxCents: 50 })).toBe('EXCEEDS_MAX');
     expect(validatePositiveCents({ amountCents: 100, maxCents: 200 })).toBeNull();
+  });
+});
+
+describe('refundIntentFingerprint / resolveRefundClientId（幂等键绑意图）', () => {
+  const base = {
+    orderId: 'O1',
+    scope: 'PARTIAL' as const,
+    lines: [
+      { skuId: 'B', quantity: 1 },
+      { skuId: 'A', quantity: 2 }
+    ],
+    reason: '少拿一件'
+  };
+
+  it('行顺序不影响指纹；数量/原因/范围/订单变化都换指纹', () => {
+    const fp = refundIntentFingerprint(base);
+    expect(refundIntentFingerprint({ ...base, lines: [...base.lines].reverse() })).toBe(fp);
+    expect(refundIntentFingerprint({ ...base, lines: [{ skuId: 'A', quantity: 1 }] })).not.toBe(fp);
+    expect(refundIntentFingerprint({ ...base, reason: '拿错了' })).not.toBe(fp);
+    expect(refundIntentFingerprint({ ...base, scope: 'FULL', lines: [] })).not.toBe(fp);
+    expect(refundIntentFingerprint({ ...base, orderId: 'O2' })).not.toBe(fp);
+  });
+
+  it('同意图复用原键（响应丢失重试），异意图新建', () => {
+    const fp = refundIntentFingerprint(base);
+    const saved = { fingerprint: fp, clientRefundId: 'k-old' };
+    expect(resolveRefundClientId(saved, fp, () => 'k-new')).toEqual({
+      clientRefundId: 'k-old',
+      reused: true
+    });
+    expect(resolveRefundClientId(saved, fp + 'x', () => 'k-new')).toEqual({
+      clientRefundId: 'k-new',
+      reused: false
+    });
+    expect(resolveRefundClientId(null, fp, () => 'k-new').reused).toBe(false);
+  });
+});
+
+describe('resultOrderHeader（未知状态不包装成功）', () => {
+  it('已知成功态才显示购物完成', () => {
+    expect(resultOrderHeader('PAID', 100)).toMatchObject({ tone: 'ok', title: '购物完成' });
+    expect(resultOrderHeader('COMPLETED', 0)).toMatchObject({ tone: 'ok', title: '感谢使用' });
+  });
+
+  it('未知/空状态明示待确认，不给 ✓', () => {
+    expect(resultOrderHeader('SOME_NEW_STATUS', 100)).toEqual({
+      tone: 'unknown',
+      icon: '?',
+      title: '订单状态待确认'
+    });
+    expect(resultOrderHeader('', 100).tone).toBe('unknown');
+    expect(resultOrderHeader('UNPAID', 100).title).toBe('待支付');
   });
 });

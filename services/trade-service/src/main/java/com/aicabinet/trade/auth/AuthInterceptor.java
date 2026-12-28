@@ -37,6 +37,12 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        // CORS 预检不带凭据（浏览器规范），此前被本拦截器 401，跨域调用在预检阶段
+        // 就失败。预检只放行给框架的 PreFlight/OPTIONS 处理：handler 若是业务
+        // HandlerMethod（控制器方法会被真正执行）则不放行，仍走完整鉴权。
+        if (isCorsPreFlight(request) && !isBusinessHandler(handler)) {
+            return true;
+        }
         String auth = request.getHeader("Authorization");
         boolean viaCookie = false;
         if (auth == null || !auth.startsWith(BEARER)) {
@@ -86,6 +92,18 @@ public class AuthInterceptor implements HandlerInterceptor {
             return stripped.isEmpty() ? "/" : stripped;
         }
         return uri;
+    }
+
+    private static boolean isCorsPreFlight(HttpServletRequest request) {
+        return "OPTIONS".equalsIgnoreCase(request.getMethod())
+                && request.getHeader("Origin") != null
+                && request.getHeader("Access-Control-Request-Method") != null;
+    }
+
+    /** 业务控制器方法（非 Spring 框架内部 handler，如 PreFlightHandler）。 */
+    private static boolean isBusinessHandler(Object handler) {
+        return handler instanceof org.springframework.web.method.HandlerMethod handlerMethod
+                && !handlerMethod.getBeanType().getName().startsWith("org.springframework.");
     }
 
     private static boolean isStateChanging(String method) {

@@ -63,6 +63,7 @@ class OpsExceptionListVideoTest {
                 repairTicketService, sessionService, minioVideoService, jiangyiOrderVideoService);
         service = new OpsExceptionService(repository, permissionService, merchantScopeService, support,
                 distributedLockService, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         org.mockito.Mockito.lenient().when(merchantScopeService.allowedDeviceIds(10001L)).thenReturn(null);
         org.mockito.Mockito.lenient().when(merchantScopeService.isGlobalScope(10001L)).thenReturn(true);
     }
@@ -74,7 +75,7 @@ class OpsExceptionListVideoTest {
         item.setUserId(null);
         ShoppingSession session = session("S-LV-1", "ORD-LV-1", 10001L);
         session.setVideoUri("minio://videos/S-LV-1.mp4");
-        when(repository.findFiltered(any(), any(), anyBoolean(), any(), any(),
+        when(repository.findFiltered(any(), any(), any(), anyBoolean(), anyBoolean(), any(), any(),
                 any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(item), PageRequest.of(0, 20), 1));
         when(sessionRepository.findAllById(anyCollection())).thenReturn(List.of(session));
@@ -97,7 +98,7 @@ class OpsExceptionListVideoTest {
         OpsException item = openRecognitionException("EX-LV-JY", "S-LV-JY");
         ShoppingSession session = session("S-LV-JY", "ORD-LV-JY", 10001L);
         // 将邑单无 video_uri，但台账有可播分片
-        when(repository.findFiltered(any(), any(), anyBoolean(), any(), any(),
+        when(repository.findFiltered(any(), any(), any(), anyBoolean(), anyBoolean(), any(), any(),
                 any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(item), PageRequest.of(0, 20), 1));
         when(sessionRepository.findAllById(anyCollection())).thenReturn(List.of(session));

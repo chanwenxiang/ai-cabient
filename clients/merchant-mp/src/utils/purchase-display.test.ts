@@ -17,13 +17,25 @@ import {
   purchaseSelectedTotalCents,
   satellitePurchaseStatusLabel,
   satellitePurchaseSubmitHint,
-  satelliteReceiveHint
+  satelliteReceiveHint,
+  satellitePurchaseApprovalText,
+  satellitePurchaseRejectText,
+  matchesSatellitePurchaseFilter,
+  matchesPurchaseSkuKeyword,
+  purchaseLineRemainingQty,
+  purchaseOrderQtySummary,
+  purchaseOrderLineUnitLabel,
+  satelliteReceiveSubmittedLines,
+  satelliteReceiveMinExpiryDate
 } from './purchase-display';
 
 describe('purchase-display', () => {
   it('maps purchase status to Chinese without hash prefix', () => {
     expect(satellitePurchaseStatusLabel('PENDING_APPROVAL')).toBe('待审核');
     expect(satellitePurchaseStatusLabel('CREATED')).toBe('待收货');
+    // 未知状态原样露出，不冒充处理中
+    expect(satellitePurchaseStatusLabel('FOO')).toBe('未知状态（FOO）');
+    expect(satellitePurchaseStatusLabel('')).toBe('状态未知');
   });
 
   it('submit requires warehouse, supplier and selected qty', () => {
@@ -57,22 +69,29 @@ describe('purchase-display', () => {
 
   it('receive confirm needs batch, expiry and qty', () => {
     expect(
-      canConfirmSatelliteReceive([
-        { batchNo: '20261005', expiryDate: '2026-12-31', receivedQty: 2 }
-      ])
+      canConfirmSatelliteReceive(
+        [{ batchNo: '20261005', expiryDate: '2026-12-31', receivedQty: 2 }],
+        '2026-10-05'
+      )
     ).toBe(true);
     expect(
-      canConfirmSatelliteReceive([{ batchNo: '', expiryDate: '2026-12-31', receivedQty: 2 }])
+      canConfirmSatelliteReceive(
+        [{ batchNo: '', expiryDate: '2026-12-31', receivedQty: 2 }],
+        '2026-10-05'
+      )
     ).toBe(false);
   });
 
   it('receive confirm gates every line (audit P2-19) and rejects empty rows', () => {
     // 提交发全量行：单行批次被清空时整单必须拦下（原 some() 会放行）
     expect(
-      canConfirmSatelliteReceive([
-        { batchNo: 'B1', expiryDate: '2026-12-31', receivedQty: 2 },
-        { batchNo: '', expiryDate: '2026-12-31', receivedQty: 2 }
-      ])
+      canConfirmSatelliteReceive(
+        [
+          { batchNo: 'B1', expiryDate: '2026-12-31', receivedQty: 2 },
+          { batchNo: '', expiryDate: '2026-12-31', receivedQty: 2 }
+        ],
+        '2026-10-05'
+      )
     ).toBe(false);
     // 空行数组保持不可提交（every 对空数组为 true，需显式守卫）
     expect(canConfirmSatelliteReceive([])).toBe(false);
@@ -180,11 +199,14 @@ describe('purchase-display', () => {
         lines: [{ selected: true, qty: 1 }]
       })
     ).toBe('');
-    expect(satelliteReceiveHint([{ batchNo: '', expiryDate: '', receivedQty: 0 }])).toContain(
-      '补齐批次'
-    );
     expect(
-      satelliteReceiveHint([{ batchNo: 'B1', expiryDate: '2027-01-01', receivedQty: 1 }])
+      satelliteReceiveHint([{ batchNo: '', expiryDate: '', receivedQty: 1 }], '2026-10-05')
+    ).toContain('补齐批次');
+    expect(
+      satelliteReceiveHint(
+        [{ batchNo: 'B1', expiryDate: '2027-01-01', receivedQty: 1 }],
+        '2026-10-05'
+      )
     ).toBe('');
   });
 });
@@ -207,5 +229,122 @@ describe('批次2 采购撤回', () => {
     for (const status of ['PARTIAL_RECEIVED', 'RECEIVED', 'REJECTED', 'CANCELLED', '']) {
       expect(canWithdrawSatellitePurchase({ status, lines: [] })).toBe(false);
     }
+  });
+});
+
+describe('审批展示/列表筛选/收货行语义（2026-12-27 采购单 sweep）', () => {
+  it('待审核说清节点与待处理人，多人截断；未回填明说未同步', () => {
+    expect(
+      satellitePurchaseApprovalText({
+        status: 'PENDING_APPROVAL',
+        approvalCurrentNodeName: '财务审批',
+        approvalPendingAssigneeNames: ['张三', '李四', '王五'],
+        approvalSelfSubmitted: true
+      })
+    ).toBe('待审核 · 财务审批 · 待张三、李四等3人处理 · 您提交的单据');
+    expect(satellitePurchaseApprovalText({ status: 'PENDING_APPROVAL' })).toContain('未同步');
+    expect(
+      satellitePurchaseApprovalText({ status: 'PENDING_APPROVAL', approvalPendingForMe: true })
+    ).toContain('待您处理');
+    expect(satellitePurchaseApprovalText({ status: 'CREATED' })).toBe('');
+  });
+
+  it('已驳回给原因，缺失明说未同步', () => {
+    expect(
+      satellitePurchaseRejectText({ status: 'REJECTED', approvalRejectReason: '价格偏高' })
+    ).toBe('驳回原因：价格偏高');
+    expect(satellitePurchaseRejectText({ status: 'REJECTED' })).toContain('未同步');
+    expect(satellitePurchaseRejectText({ status: 'CREATED', approvalRejectReason: 'x' })).toBe('');
+  });
+
+  it('状态分组与关键词筛选（单号/供应商/商品/待处理人）', () => {
+    const order = {
+      purchaseOrderId: 42,
+      supplierName: '华润饮料',
+      warehouseName: '城东分仓',
+      status: 'PARTIAL_RECEIVED',
+      refNo: 'MP-1',
+      approvalPendingAssigneeNames: ['张三'],
+      lines: [{ skuId: 'SKU-9', skuName: '可乐' }]
+    };
+    expect(matchesSatellitePurchaseFilter(order, 'RECEIVABLE', '')).toBe(true);
+    expect(matchesSatellitePurchaseFilter(order, 'PENDING_APPROVAL', '')).toBe(false);
+    expect(matchesSatellitePurchaseFilter(order, 'ALL', '可乐')).toBe(true);
+    expect(matchesSatellitePurchaseFilter(order, 'ALL', '42')).toBe(true);
+    expect(matchesSatellitePurchaseFilter(order, 'ALL', '不存在')).toBe(false);
+    expect(matchesPurchaseSkuKeyword({ skuId: 'SKU-9', skuName: '可乐' }, 'sku-9')).toBe(true);
+    expect(matchesPurchaseSkuKeyword({ skuId: 'SKU-9', skuName: '可乐' }, '雪碧')).toBe(false);
+  });
+
+  it('待收/汇总/单位回落', () => {
+    const lines = [
+      { orderedQty: 5, alreadyReceived: 2, returnedQty: 1 },
+      { orderedQty: 3, receivedQty: 3 }
+    ];
+    expect(purchaseLineRemainingQty(lines[0])).toBe(3);
+    expect(purchaseOrderQtySummary(lines)).toEqual({
+      lineCount: 2,
+      orderedCases: 8,
+      receivedCases: 5,
+      remainingCases: 3,
+      returnedCases: 1
+    });
+    expect(purchaseOrderLineUnitLabel({ packQty: 24 })).toBe('罐');
+    expect(purchaseOrderLineUnitLabel({ packQty: 1 })).toBe('件');
+    expect(purchaseOrderLineUnitLabel({ unit: '瓶', packQty: 12 })).toBe('瓶');
+  });
+
+  it('整行未到保持已收数即不提交；临期 7 天内拦下并给下限', () => {
+    const lines = [
+      { batchNo: 'B1', expiryDate: '2027-02-01', receivedQty: 5, alreadyReceived: 0 },
+      // 整行未到：实收=已收=0，不提交，也不因批次为空拦整单
+      { batchNo: '', expiryDate: '', receivedQty: 0, alreadyReceived: 0 },
+      // 已收满行：不提交
+      { batchNo: '', expiryDate: '', receivedQty: 3, alreadyReceived: 3 }
+    ];
+    expect(satelliteReceiveSubmittedLines(lines)).toHaveLength(1);
+    expect(canConfirmSatelliteReceive(lines, '2026-12-27')).toBe(true);
+    // 全部保持已收数 = 无可入库增量，不可确认且提示说清
+    expect(
+      canConfirmSatelliteReceive(
+        [{ batchNo: 'B1', expiryDate: '2027-02-01', receivedQty: 0, alreadyReceived: 0 }],
+        '2026-12-27'
+      )
+    ).toBe(false);
+    expect(
+      satelliteReceiveHint(
+        [{ batchNo: 'B1', expiryDate: '2027-02-01', receivedQty: 0, alreadyReceived: 0 }],
+        '2026-12-27'
+      )
+    ).toContain('整行未到');
+    // 临期：2026-12-27 + 7 = 2027-01-03，之前到期拒收
+    expect(satelliteReceiveMinExpiryDate(new Date('2026-12-27T04:00:00Z'))).toBe('2027-01-03');
+    expect(
+      canConfirmSatelliteReceive(
+        [{ batchNo: 'B1', expiryDate: '2027-01-02', receivedQty: 1, alreadyReceived: 0 }],
+        '2026-12-27'
+      )
+    ).toBe(false);
+    expect(
+      satelliteReceiveHint(
+        [{ batchNo: 'B1', expiryDate: '2027-01-02', receivedQty: 1, alreadyReceived: 0 }],
+        '2026-12-27'
+      )
+    ).toContain('2027-01-03');
+    // 纯批次修正（无增量）不触发临期拦截
+    expect(
+      canConfirmSatelliteReceive(
+        [
+          {
+            batchNo: 'B2',
+            expiryDate: '2026-12-30',
+            receivedQty: 3,
+            alreadyReceived: 3,
+            batchEdited: true
+          }
+        ],
+        '2026-12-27'
+      )
+    ).toBe(true);
   });
 });

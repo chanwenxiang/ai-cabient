@@ -6,6 +6,7 @@ import com.aicabinet.common.enums.SessionState;
 import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.CabinetOrderLine;
 import com.aicabinet.trade.domain.OrderRevenueSplit;
+import com.aicabinet.trade.domain.RecognitionResult;
 import com.aicabinet.trade.domain.ShoppingSession;
 import com.aicabinet.trade.mapper.CabinetOrderLineMapper;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
@@ -323,10 +324,12 @@ public class OpsSessionOrderQueryService {
                 List<CabinetOrderLine> lines =
                         linesByOrderId.getOrDefault(o.getOrderId(), List.of());
                 if (lines.isEmpty()) {
+                    // 无订单行：数量/单价/行金额未知，留空列——此前导 0,0,0 假零，
+                    // 对账方会把缺行订单读成 0 元成交（未知金额不得导假 0）。
                     sb.append(csv(o.getOrderId())).append(',')
                             .append(csv(o.getDeviceId())).append(',')
                             .append(csv(o.getStatus())).append(',')
-                            .append(',').append(',').append("0,0,0,")
+                            .append(',').append(',').append(",,,,")
                             .append(csv(String.valueOf(o.getCreatedAt()))).append('\n');
                     continue;
                 }
@@ -335,7 +338,7 @@ public class OpsSessionOrderQueryService {
                             .append(csv(o.getDeviceId())).append(',')
                             .append(csv(o.getStatus())).append(',')
                             .append(csv(line.getSkuId())).append(',')
-                            .append(csv(line.getSkuName())).append(',')
+                            .append(csvText(line.getSkuName())).append(',')
                             .append(line.getQuantity()).append(',')
                             .append(line.getUnitPriceCents()).append(',')
                             .append(line.getLineAmountCents()).append(',')
@@ -370,7 +373,7 @@ public class OpsSessionOrderQueryService {
                     .append(csv(row.payTradeNo())).append(',')
                     .append(csv(row.paymentOperationId())).append(',')
                     .append(row.lineCount()).append(',')
-                    .append(csv(row.lineSummary())).append(',')
+                    .append(csvText(row.lineSummary())).append(',')
                     .append(row.inventoryDeducted()).append(',')
                     .append(row.couponDiscountCents()).append(',')
                     .append(row.memberDiscountCents()).append(',')
@@ -426,7 +429,7 @@ public class OpsSessionOrderQueryService {
                     .append(csv(DeviceValidationService.sessionKind(s))).append(',')
                     .append(csv(s.getEntryChannel())).append(',')
                     .append(csv(s.getOrderId())).append(',')
-                    .append(csv(s.getFailReason())).append(',')
+                    .append(csvText(s.getFailReason())).append(',')
                     .append(csv(String.valueOf(s.getOpenTime()))).append(',')
                     .append(csv(String.valueOf(s.getCloseTime()))).append(',')
                     .append(csv(String.valueOf(s.getCreatedAt()))).append(',')
@@ -443,6 +446,11 @@ public class OpsSessionOrderQueryService {
     private static String csv(String value) {
         // S3/审计 P1-7：统一走 CsvCells——补公式注入中和与 \r 覆盖（订单/开门记录导出，流量最大）
         return com.aicabinet.trade.support.CsvCells.escape(value);
+    }
+
+    /** 自由文本列（商品名/行摘要/失败原因）：嵌入 PII 脱敏后再转义。 */
+    private static String csvText(String value) {
+        return com.aicabinet.trade.support.CsvCells.escapeFreeText(value);
     }
 
     private record SessionQueryCriteria(
@@ -546,24 +554,50 @@ public class OpsSessionOrderQueryService {
     }
 
     /**
-     * 批量取识别结束时刻（识别结果落库 created_at），按会话归组取最早一行。
-     * 无识别结果行（未识别完/存量单/识别失败）不入表 ⇒ 时长 null，前端显暂无，不假算。
+     * 批量取识别结束时刻（识别结果落库 created_at），按会话归组取最早的有效行。
+     * 无识别结果行（未识别完/识别超时转争议/存量单无时间戳）不入表 ⇒ 时长 null，
+     * 前端显暂无，不假算。
      */
     private Map<String, Instant> loadRecognitionEndBySession(List<ShoppingSession> sessions) {
         if (recognitionResultRepository == null || sessions == null || sessions.isEmpty()) {
             return Map.of();
         }
-        List<String> sessionIds = sessions.stream()
-                .filter(s -> s.getCloseTime() != null && s.getSessionId() != null)
-                .map(ShoppingSession::getSessionId)
-                .distinct()
-                .toList();
-        if (sessionIds.isEmpty()) {
-            return Map.of();
+        Map<String, Instant> closeBySession = new java.util.HashMap<>();
+        for (ShoppingSession s : sessions) {
+            if (s.getCloseTime() != null && s.getSessionId() != null) {
+                closeBySession.putIfAbsent(s.getSessionId(), s.getCloseTime());
+            }
         }
+        if (closeBySession.isEmpty()) {
+            return new java.util.HashMap<>();
+        }
+        return pickRecognitionEnds(closeBySession,
+                recognitionResultRepository.findBySessionIds(closeBySession.keySet()));
+    }
+
+    /**
+     * 从识别结果行中按会话挑识别结束时刻：取不早于关门时刻的最早一行。
+     * <ul>
+     *   <li>V222 demo seed 行（{@code demo-rec-*} / {@code demo-v1}）剔除：其 created_at
+     *       是迁移执行时刻，不是识别事件，混入会给存量单算出数天假时长
+     *       （V344 仅 prod 清理，测试服仍在）。</li>
+     *   <li>早于关门的行（事件乱序/时钟异常/存量脏数据）不作结束时刻：若另有正常行
+     *       用正常行；只有这类行则不入表显暂无，不钳成 0 假装秒识别。</li>
+     *   <li>多行（重投竞态等）取最早有效行 = 首次采纳结果，迟到二次上报不拉长时长。</li>
+     * </ul>
+     */
+    static Map<String, Instant> pickRecognitionEnds(Map<String, Instant> closeBySession,
+                                                    List<RecognitionResult> rows) {
         Map<String, Instant> out = new java.util.HashMap<>();
-        for (var row : recognitionResultRepository.findBySessionIds(sessionIds)) {
-            if (row.getSessionId() == null || row.getCreatedAt() == null) {
+        if (closeBySession == null || rows == null) {
+            return out;
+        }
+        for (RecognitionResult row : rows) {
+            if (row.getSessionId() == null || row.getCreatedAt() == null || isDemoRecognition(row)) {
+                continue;
+            }
+            Instant close = closeBySession.get(row.getSessionId());
+            if (close == null || row.getCreatedAt().isBefore(close)) {
                 continue;
             }
             out.merge(row.getSessionId(), row.getCreatedAt(),
@@ -572,10 +606,25 @@ public class OpsSessionOrderQueryService {
         return out;
     }
 
+    /** V222 demo seed 识别行识别（与 V344 清理锚点同口径）。 */
+    static boolean isDemoRecognition(RecognitionResult row) {
+        return (row.getTaskId() != null && row.getTaskId().startsWith("demo-rec-"))
+                || "demo-v1".equals(row.getModelVersion());
+    }
+
     /**
-     * 识别时长（毫秒）= 识别结束 - 关门（识别开始）。任一时刻缺失或结束早于关门
+     * 识别时长（毫秒）= 识别结果落库时刻 - 关门时刻。起点与识别超时判定同锚
+     * （{@code SessionExpireService.resolveRecognizingAnchor} 优先 closeTime），
+     * 终点为平台采纳结果落库（{@code recognition_result.created_at}，列默认 NOW()
+     * 即结算事务时刻），不含其后扣款/争议等运维动作。任一时刻缺失或结束早于关门
      * （时钟/存量数据异常）返回 null 显暂无；严禁用当前时间或会话 updated_at 兜底，
-     * 那会让历史单的「识别时长」随年龄无限放大（实测 1608m33s）。
+     * 那会让历史单的「识别时长」随年龄无限放大（实测 1608m33s）。迟到识别（超时转
+     * 争议后才落库）如实显示大值，不钳制——那是真等待，靠前端 h/d 格式化呈现。
+     *
+     * <p>口径局限（将邑模式一）：固件无可用关门上报，closeTime 由 gateway 在识别
+     * 上报到达时合成（见 {@code DeviceReportController} 类注），故将邑单的本时长
+     * 实为「识别上报到达→结果落库」的平台处理耗时，厂商侧关门→识别的等待含在
+     * 购物时长里、无法从现有时间戳拆出；不得把将邑单的秒级值读成厂商识别速度。</p>
      */
     static Long recognitionDurationMs(Instant closeTime, Instant recognitionEnd) {
         if (closeTime == null || recognitionEnd == null || recognitionEnd.isBefore(closeTime)) {

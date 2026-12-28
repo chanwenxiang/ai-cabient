@@ -85,6 +85,20 @@ export function evaluateBundle(input) {
     );
   }
 
+  // 2b) 产物里不得有 demo 账号提示文案（VITE_DEMO_* 误带进生产包的指纹；
+  // 值本身已被内联、键名消失，只能按提示文案识别。2026-12-27 P1）
+  const demoOffenders = [];
+  for (const f of input.files) {
+    if (/体验账号：|体验验证码：/.test(f.src)) demoOffenders.push(f.rel);
+  }
+  if (demoOffenders.length) {
+    failures.push(
+      `产物里出现 demo 账号提示（${demoOffenders.length} 处），疑似 VITE_DEMO_* 误带进生产包`,
+      ...demoOffenders.slice(0, 5),
+      '清掉构建环境里的 VITE_DEMO_* 后重新构建（demo 值兼作短信万能码）'
+    );
+  }
+
   // 3) 产物配置（微信 project.config.json / 支付宝 mini.project.json）
   if (!input.config) {
     failures.push(

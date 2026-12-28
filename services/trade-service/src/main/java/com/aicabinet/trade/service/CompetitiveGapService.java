@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.*;
+import com.aicabinet.common.util.PhoneMask;
 import com.aicabinet.trade.config.SecurityProperties;
 import com.aicabinet.trade.domain.*;
 import com.aicabinet.trade.support.PagingSupport;
@@ -349,7 +350,18 @@ public class CompetitiveGapService {
             cfg.setTallyMode("INDEPENDENT"); // 首次建档默认值；已有值不动
         }
         cfg.setUseStockingList(body.useStockingList());
-        cfg.setReplenishInputType(nz(body.replenishInputType(), "ADD_QTY"));
+        // 补货录入口径（P1）：只认 ADD_QTY/AFTER_QTY，非法值 400 不落库；
+        // 未传保留现值（同上方 stockingType 模式），不得把已配的 AFTER_QTY 静默重置成 ADD_QTY。
+        if (body.replenishInputType() != null && !body.replenishInputType().isBlank()) {
+            String inputType = body.replenishInputType().trim();
+            if (!"ADD_QTY".equals(inputType) && !"AFTER_QTY".equals(inputType)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "补货输入方式只能是 ADD_QTY（本次补充量）或 AFTER_QTY（补后总量）");
+            }
+            cfg.setReplenishInputType(inputType);
+        } else if (cfg.getReplenishInputType() == null || cfg.getReplenishInputType().isBlank()) {
+            cfg.setReplenishInputType("ADD_QTY"); // 首次建档默认值；已有值不动
+        }
         cfg.setPhotoStocktake(body.photoStocktake());
         cfg.setPhotoReplenish(body.photoReplenish());
         cfg.setMaxInflightOrders(Math.max(0, Math.min(2, body.maxInflightOrders())));
@@ -752,7 +764,7 @@ public class CompetitiveGapService {
             refundOrders += r.refundOrderCount();
             net += r.netRevenueCents();
             sb.append(csv(r.dimKey())).append(',')
-                    .append(csv(r.dimLabel())).append(',')
+                    .append(csvText(r.dimLabel())).append(',')
                     .append(r.orderCount()).append(',')
                     .append(r.qty());
             appendYuanCents(sb, r.revenueCents());
@@ -786,6 +798,11 @@ public class CompetitiveGapService {
         return com.aicabinet.trade.support.CsvCells.escape(v);
     }
 
+    /** 自由文本列（维度名称：商户/柜机/品类名）：嵌入 PII 脱敏后再转义。 */
+    private static String csvText(String v) {
+        return com.aicabinet.trade.support.CsvCells.escapeFreeText(v);
+    }
+
     @Transactional(readOnly = true)
     public PageResult<PhoneVerifyLogDto> listPhoneVerify(Long operatorId, String phone, String channel,
                                                          int page, int size) {
@@ -814,7 +831,9 @@ public class CompetitiveGapService {
         String merchantId = log.getMerchantId();
         String merchantName = merchantId != null && !merchantId.isBlank()
                 ? merchantNames.get(merchantId) : null;
-        return new PhoneVerifyLogDto(log.getLogId(), log.getUserId(), log.getPhone(),
+        // 手机验证流水是审计面：列表/登记/编辑回包一律只回脱敏号，原文仅留在库内供精确检索，
+        // 不得随 DTO 明文外露到管理端表格与 CSV 导出（前端展示层再过 phone-mask 兜底）。
+        return new PhoneVerifyLogDto(log.getLogId(), log.getUserId(), PhoneMask.mask(log.getPhone()),
                 log.getChannel(), merchantId, merchantName, log.getVerifiedAt());
     }
 
@@ -824,6 +843,11 @@ public class CompetitiveGapService {
         permissionService.requirePermission(operatorId, PERM_OPS_PHONE_VERIFY_EDIT);
         if (body.phone() == null || body.phone().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "手机号不能为空");
+        }
+        if (body.phone().contains("*")) {
+            // 脱敏值不是手机号：登记时回传掩码会把流水写成不可检索的假号，直接拒绝。
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "手机号不能是脱敏值，请填写完整手机号");
         }
         PhoneVerifyLog log = new PhoneVerifyLog();
         log.setUserId(body.userId());
@@ -856,8 +880,18 @@ public class CompetitiveGapService {
         if (body.phone() == null || body.phone().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "手机号不能为空");
         }
+        String submittedPhone = body.phone().trim();
+        if (submittedPhone.contains("*")) {
+            // 列表只回脱敏号，编辑表单回传掩码是常态：与现值掩码一致 ⇒ 视为未改号，
+            // 保留库内原文，绝不能把掩码写回去覆盖原值；不一致的掩码无法还原，拒绝。
+            if (!submittedPhone.equals(PhoneMask.mask(log.getPhone()))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "手机号不能是脱敏值，如需更换请填写完整手机号");
+            }
+            submittedPhone = log.getPhone();
+        }
         log.setUserId(body.userId());
-        log.setPhone(body.phone().trim());
+        log.setPhone(submittedPhone);
         log.setChannel(body.channel() == null || body.channel().isBlank() ? log.getChannel() : body.channel().trim());
         log.setMerchantId(body.merchantId());
         phoneVerifyLogMapper.updateById(log);

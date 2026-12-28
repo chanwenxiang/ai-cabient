@@ -64,3 +64,23 @@ export function adjustmentMeta(
   if (clean(row.reviewedAt)) parts.push(`审批 ${formatTime(row.reviewedAt)}`);
   return parts.join(' · ');
 }
+
+/**
+ * 分账失败原因映射（2026-12-27 P2）：后端 failureReason 可能是英文码/渠道原文，
+ * 不裸露给商户。已知关键词映射成可行动文案；已是中文说明的原样保留；
+ * 其余未知英文串统一「分账失败，请核对微信收款账户后重试」。
+ */
+export function splitFailureReasonLabel(reason?: string | null): string {
+  const raw = clean(reason);
+  if (!raw) return '';
+  const upper = raw.toUpperCase();
+  if (/NOT_ENOUGH|INSUFFICIENT|余额不足|资金不足/.test(upper)) return '商户账户余额不足';
+  if (/NO_AUTH|UNAUTHORIZED|未授权|授权/.test(upper)) return '收款账户未授权，请重新开通免密收款';
+  if (/ACCOUNT.*(INVALID|NOT_EXIST|CLOSED)|账户.*(无效|不存在|关闭)/.test(upper))
+    return '收款账户无效，请核对微信收款账户';
+  if (/LIMIT|EXCEED|限额|超限/.test(upper)) return '超过分账限额，请稍后重试';
+  if (/TIMEOUT|NETWORK|超时|网络/.test(upper)) return '渠道超时，结果待确认，请稍后刷新';
+  if (/RECEIVER|分账接收方/.test(upper)) return '分账接收方异常，请联系运营核对';
+  if (/[\u4e00-\u9fff]/.test(raw) && !/^[A-Z][A-Z0-9_]*$/.test(raw)) return raw;
+  return '分账失败，请核对微信收款账户后重试';
+}

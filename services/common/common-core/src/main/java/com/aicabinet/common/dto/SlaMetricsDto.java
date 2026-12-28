@@ -14,8 +14,9 @@ import java.time.LocalDate;
  */
 public record SlaMetricsDto(
         LocalDate snapshotDate,
-        int doorOpenAttempts,
-        int doorOpenSuccess,
+        /** 无快照时为 null（未统计），与「快照日确实 0 次尝试」区分，禁止假 0/0。 */
+        Integer doorOpenAttempts,
+        Integer doorOpenSuccess,
         Double doorSuccessRate,
         Long avgRecognizeMs,
         Long p95RecognizeMs,

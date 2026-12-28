@@ -84,11 +84,9 @@
       </view>
     </view>
 
+    <!-- 重复入口收敛（2026-12-27）：订单/首页已在底部 Tab 常驻，本页不再重复；
+         已登录充值只留上方余额行一个入口，未登录无余额行才在快捷格保留。 -->
     <view class="quick-grid">
-      <view role="button" class="quick-item" aria-label="订单" @click="goOrders">
-        <image class="quick-icon" :src="menuIcon('orders')" mode="aspectFit" aria-hidden="true" />
-        <text class="quick-label">订单</text>
-      </view>
       <view role="button" class="quick-item" aria-label="优惠券" @click="goCoupons">
         <image class="quick-icon" :src="menuIcon('coupons')" mode="aspectFit" aria-hidden="true" />
         <text class="quick-label">优惠券</text>
@@ -97,8 +95,12 @@
         <image class="quick-icon" :src="menuIcon('member')" mode="aspectFit" aria-hidden="true" />
         <text class="quick-label">会员</text>
       </view>
+      <view role="button" class="quick-item" aria-label="积分中心" @click="goPoints">
+        <image class="quick-icon" :src="menuIcon('member')" mode="aspectFit" aria-hidden="true" />
+        <text class="quick-label">积分</text>
+      </view>
       <view
-        v-if="!rechargeUnavailable"
+        v-if="!authed && !rechargeUnavailable"
         role="button"
         class="quick-item"
         aria-label="充值"
@@ -113,27 +115,11 @@
          此前 13 项平铺一列显得分散。 -->
     <view class="menu-group-label">购物与资产</view>
     <view class="menu-list">
-      <view role="button" class="menu-cell" @click="goIndex">
-        <image class="menu-icon" :src="menuIcon('shopping')" mode="aspectFit" />
-        <view class="menu-text">
-          <text class="menu-title">开门购物</text>
-          <text class="menu-desc">扫码开门，取货即走</text>
-        </view>
-        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
-      </view>
       <view role="button" class="menu-cell" @click="goMarketing">
         <image class="menu-icon" :src="menuIcon('hot')" mode="aspectFit" />
         <view class="menu-text">
           <text class="menu-title">热门活动</text>
           <text class="menu-desc">满减 · 新客礼 · 限时活动</text>
-        </view>
-        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
-      </view>
-      <view role="button" class="menu-cell" @click="goPoints">
-        <image class="menu-icon" :src="menuIcon('member')" mode="aspectFit" />
-        <view class="menu-text">
-          <text class="menu-title">积分中心</text>
-          <text class="menu-desc">消费返积分 · 积分兑优惠券</text>
         </view>
         <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
       </view>
@@ -494,7 +480,12 @@ import {
   payReadyHint,
   resolveClientPreauthCents
 } from '@/utils/account';
-import { resumePendingRechargeIfAny, runAlipayRecharge, runWeChatRecharge } from '@/utils/recharge';
+import {
+  resumePendingRechargeIfAny,
+  runAlipayRecharge,
+  runMockRecharge,
+  runWeChatRecharge
+} from '@/utils/recharge';
 import { refreshMineTabBadge } from '@/utils/tab-badge';
 import { applyTabBarSkin } from '@/utils/tabbar-skin';
 import {
@@ -816,7 +807,12 @@ async function onUnsignPayContract() {
   try {
     account.value = await consumerApi.unsignPayContract();
     syncBalanceDisplay(account.value);
-    showSuccess(wasReady ? '免密支付已关闭' : '当前没有已开通的免密支付');
+    // lane B：以后端返回的刷新后账户为准，仍开通时不得报「已关闭」。
+    if (passwordFreeReady.value) {
+      showLongError('关闭未生效，请稍后重试', '关闭失败，请稍后重试');
+    } else {
+      showSuccess(wasReady ? '免密支付已关闭' : '当前没有已开通的免密支付');
+    }
   } catch (e) {
     showLongError(e, '关闭失败，请稍后重试');
   } finally {
@@ -962,8 +958,7 @@ async function onMockRecharge() {
   rechargeLoading.value = true;
   try {
     const key = mineRechargeIdempotencyKey('mock');
-    const prepay = await consumerApi.createMockRecharge(MINE_DEV_RECHARGE_CENTS, key);
-    await consumerApi.confirmMockRecharge(prepay.orderId);
+    await runMockRecharge(MINE_DEV_RECHARGE_CENTS, key);
     await refreshAccount();
     showSuccess('余额已到账');
   } catch (error) {
@@ -980,14 +975,6 @@ function goVerify() {
 
 function goLogin() {
   uni.navigateTo({ url: '/pages/login/login?redirect=' + encodeURIComponent('/pages/mine/mine') });
-}
-
-function goIndex() {
-  uni.switchTab({ url: '/pages/index/index' });
-}
-
-function goOrders() {
-  uni.switchTab({ url: '/pages/orders/orders' });
 }
 
 function goCoupons() {

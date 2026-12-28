@@ -179,8 +179,11 @@ public class MerchantSettlementBillAdjustmentService {
         adjustmentRepository.insert(row);
         appendAudit(row, "CREATE", operatorId, "创建调整单，待审批");
         // 定义缺失/停用/无处理人必须显式失败，不能留下永无审批入口的假待办。
-        approvalWorkflowService.startManual(operatorId == null ? SystemConfigService.SYSTEM_OPERATOR_ID : operatorId,
-                APPROVAL_BIZ_TYPE, String.valueOf(row.getAdjustmentId()),
+        // 业务内部发起走 startBusinessRequired，不能调后台手动入口 startManual
+        // （SETTLEMENT_BILL_ADJUSTMENT 属 SYSTEM_BIZ_TYPES，手动入口必 400）。
+        approvalWorkflowService.startBusinessRequired(APPROVAL_BIZ_TYPE,
+                String.valueOf(row.getAdjustmentId()),
+                operatorId == null ? SystemConfigService.SYSTEM_OPERATOR_ID : operatorId,
                 "月结调整 " + row.getAdjustmentNo() + " 商户=" + row.getMerchantId()
                         + " 调整=" + BigDecimal.valueOf(merchant, 2).toPlainString() + "元",
                 // 商户调整额绝对值登记审批金额（待办金额列展示，符号由 DTO 按标题还原）
@@ -210,6 +213,12 @@ public class MerchantSettlementBillAdjustmentService {
         if (Objects.equals(row.getRequestedBy(), operatorId)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "申请人不能审批自己的调整单");
         }
+        // 审批备注后端必填（前端必填只是体验闸，直调接口不得绕过留痕）：
+        // 通过/驳回都要写清依据，进审批流 + 双审计。trim 同时卡 500 字上限。
+        String reviewRemark = trim(remark);
+        if (reviewRemark == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "审批备注不能为空");
+        }
         String bizId = String.valueOf(row.getAdjustmentId());
         String before = approvalWorkflowService.instanceStatus(APPROVAL_BIZ_TYPE, bizId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "审批流未发起"));
@@ -217,24 +226,25 @@ public class MerchantSettlementBillAdjustmentService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "审批流已终结");
         }
         if (approve) {
-            approvalWorkflowService.completeApproved(operatorId, APPROVAL_BIZ_TYPE, bizId, trim(remark));
+            approvalWorkflowService.completeApproved(operatorId, APPROVAL_BIZ_TYPE, bizId, reviewRemark);
         } else {
-            approvalWorkflowService.completeRejected(operatorId, APPROVAL_BIZ_TYPE, bizId, trim(remark));
+            approvalWorkflowService.completeRejected(operatorId, APPROVAL_BIZ_TYPE, bizId, reviewRemark);
         }
         // 多节点流程中本节点通过不代表终审通过；只有实例终态才影响汇总。
+        // 返回的 Item.status 仍是 PENDING 时前端必须提示「本节点通过、未终审」。
         String after = approvalWorkflowService.instanceStatus(APPROVAL_BIZ_TYPE, bizId).orElseThrow();
         if ("APPROVED".equals(after) || "REJECTED".equals(after)) {
             row.setStatus(after);
             row.setReviewedBy(operatorId);
-            row.setReviewRemark(trim(remark));
+            row.setReviewRemark(reviewRemark);
             row.setReviewedAt(Instant.now());
             adjustmentRepository.updateById(row);
         }
         appendAudit(row, approve ? "APPROVE_NODE" : "REJECT", operatorId,
-                "审批结果=" + after + "；备注=" + trim(remark));
+                "审批结果=" + after + "；备注=" + reviewRemark);
         adminAuditService.appendLog(operatorId, "SETTLEMENT_BILL_ADJUSTMENT_REVIEW",
                 "MERCHANT_SETTLEMENT_BILL", row.getBillNo(), "adjustmentId=" + row.getAdjustmentId()
-                        + ";result=" + after + ";remark=" + trim(remark));
+                        + ";result=" + after + ";remark=" + reviewRemark);
         return toItem(adjustmentRepository.selectById(adjustmentId));
     }
 
@@ -360,7 +370,14 @@ public class MerchantSettlementBillAdjustmentService {
     }
 
     private void assertSameRequest(MerchantSettlementBillAdjustment row, CreateRequest request) {
-        if (!Objects.equals(row.getSourceId(), request.sourceId().trim())
+        // 2026-12-27 月结错单修复：幂等键唯一域是 (merchant_id, idempotency_key)，
+        // 不含账期。原校验不比 billNo/sourceType——同一商户同键换一张月结单
+        // （错月份）重放时静默返回旧账期的调整单，目标账期永不落调整（串单）。
+        // 回放必须与原请求同单、同来源，否则 409 让调用方换键重提。
+        if (!Objects.equals(row.getBillNo(), request.billNo().trim())
+                || !Objects.equals(row.getSourceType(),
+                        request.sourceType().trim().toUpperCase(java.util.Locale.ROOT))
+                || !Objects.equals(row.getSourceId(), request.sourceId().trim())
                 || !Objects.equals(row.getGrossDeltaCents(), request.grossDeltaCents())
                 || !Objects.equals(row.getPlatformDeltaCents(), request.platformDeltaCents())
                 || !Objects.equals(row.getMerchantDeltaCents(), request.merchantDeltaCents())

@@ -49,6 +49,8 @@ class CouponExpiryReminderSchedulerTest {
     void setUp() {
         scheduler = new CouponExpiryReminderScheduler(
                 couponRepository, definitionRepository, notificationService, null, taskService);
+        org.mockito.Mockito.lenient()
+                .when(couponRepository.markExpiryRemindedIfUnused(anyLong(), any())).thenReturn(1);
     }
 
     private static UserCoupon coupon(long couponId, long userId, Instant expireAt) {
@@ -96,7 +98,8 @@ class CouponExpiryReminderSchedulerTest {
 
         assertNull(first.getRemindedAt(), "发送失败不得标记已提醒（C13）");
         assertNotNull(second.getRemindedAt(), "另一用户必须照常标记已提醒");
-        verify(taskService).finish(eq("coupon-expiry-remind"), eq("SUCCESS"), anyString(), anyLong());
+        // 逐用户隔离但失败冒泡：台账记 FAILED（旧实现吞成 SUCCESS）
+        verify(taskService).finish(eq("coupon-expiry-remind"), eq("FAILED"), anyString(), anyLong());
     }
 
     /** scan/remind 不得再带事务：单条通知落库失败只影响单条。 */
@@ -139,5 +142,23 @@ class CouponExpiryReminderSchedulerTest {
         assertNotNull(a.getRemindedAt());
         assertNotNull(b.getRemindedAt());
         assertNotNull(c.getRemindedAt());
+        verify(couponRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    /** 回归：通知期间券被核销（CAS 返回 0）不得全字段 save 复活，也不得本地标记。 */
+    @Test
+    void remind_couponUsedDuringNotify_casLosesAndNeverSaves() {
+        Instant expireAt = Instant.now().plus(2, ChronoUnit.DAYS);
+        UserCoupon used = coupon(7L, 10001L, expireAt);
+        when(couponRepository.findByStatusAndExpireAtBetween(eq("UNUSED"), any(), any()))
+                .thenReturn(List.of(used));
+        when(couponRepository.markExpiryRemindedIfUnused(eq(7L), any())).thenReturn(0);
+
+        int[] outcome = scheduler.remindWithOutcome(3);
+
+        assertEquals(1, outcome[0], "通知已发出仍计提醒人数");
+        assertEquals(0, outcome[1], "CAS 抢输不是失败");
+        assertNull(used.getRemindedAt());
+        verify(couponRepository, org.mockito.Mockito.never()).save(any());
     }
 }

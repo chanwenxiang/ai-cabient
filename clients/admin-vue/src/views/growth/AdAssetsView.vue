@@ -34,7 +34,7 @@
           <input
             ref="fileInput"
             type="file"
-            accept="image/*,video/*"
+            accept=".jpg,.jpeg,.png,.webp,.gif,.mp4,.webm"
             class="hidden-input"
             @change="onPickFile"
           />
@@ -56,7 +56,6 @@
         <el-select v-model="uploadForm.assetType" style="width: 120px">
           <el-option label="图片" value="IMAGE" />
           <el-option label="视频" value="VIDEO" />
-          <el-option label="H5" value="H5" />
         </el-select>
         <el-input-number
           v-model="uploadForm.durationSeconds"
@@ -64,10 +63,16 @@
           :max="3600"
           placeholder="时长(秒)"
         />
+        <el-button @click="fileInput?.click()">选择文件</el-button>
+        <span v-if="selectedFile" class="muted">{{ selectedFile.name }}</span>
         <el-button type="primary" :loading="uploading" @click="doUpload">上传</el-button>
-        <el-button @click="uploadOpen = false">取消</el-button>
+        <el-button @click="cancelUpload">取消</el-button>
       </div>
-      <p class="muted">图片建议时长 10s；视频留 0 使用原始时长。文件不超过 50MB。</p>
+      <p class="muted">
+        先填标题/类型/时长，再选文件，最后点上传。图片 JPG/PNG/WEBP/GIF，视频 MP4/WEBM，不超过
+        50MB；图片建议时长 10s，视频留 0 使用原始时长。不支持上传 H5 页面文件（字典中的 H5
+        仅为历史数据展示）。
+      </p>
     </div>
 
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
@@ -276,6 +281,7 @@ const csvOptions: CrudCsvOptions = {
 };
 
 const fileInput = ref<HTMLInputElement | null>(null);
+const selectedFile = ref<File | null>(null);
 const uploadOpen = ref(false);
 const uploadForm = ref({ title: '', assetType: 'IMAGE', durationSeconds: 10 });
 const editVisible = ref(false);
@@ -303,15 +309,27 @@ function onAction({ key, row }: { key: string; row: MediaAssetDto }) {
 }
 
 function openUpload() {
+  // 此前点「上传素材」立刻弹文件框、选完即传，标题/类型/时长表单根本来不及填
+  // （永远以空标题+IMAGE+10s 上传，视频素材必被类型校验打回）。现只展开表单。
   uploadOpen.value = true;
   uploadForm.value = { title: '', assetType: 'IMAGE', durationSeconds: 10 };
-  fileInput.value?.click();
+  selectedFile.value = null;
+  if (fileInput.value) fileInput.value.value = '';
+}
+
+function cancelUpload() {
+  uploadOpen.value = false;
+  selectedFile.value = null;
+  if (fileInput.value) fileInput.value.value = '';
 }
 
 function onPickFile() {
   const file = fileInput.value?.files?.[0];
   if (!file) return;
-  void doUploadFile(file);
+  selectedFile.value = file;
+  if (!uploadForm.value.title.trim()) {
+    uploadForm.value.title = file.name.replace(/\.[^.]+$/, '');
+  }
 }
 
 function doUpload() {
@@ -319,7 +337,11 @@ function doUpload() {
     ElMessage.warning('请填写素材标题');
     return;
   }
-  fileInput.value?.click();
+  if (!selectedFile.value) {
+    ElMessage.warning('请先选择文件');
+    return;
+  }
+  void doUploadFile(selectedFile.value);
 }
 
 async function doUploadFile(file: File) {
@@ -348,6 +370,7 @@ async function doUploadFile(file: File) {
     }
     ElMessage.success('上传成功');
     uploadOpen.value = false;
+    selectedFile.value = null;
     await crud.load();
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '上传失败');
@@ -368,6 +391,11 @@ function openEdit(row: MediaAssetDto) {
 }
 
 async function saveEdit() {
+  // 后端 safeTitle 对空标题回退旧标题：不清前端拦就会「已保存」但标题没变，运营误判生效
+  if (!editForm.value.title.trim()) {
+    ElMessage.warning('请填写素材标题');
+    return;
+  }
   saving.value = true;
   try {
     await api.request(AdminEndpoints.adAsset(editForm.value.assetId), 'PUT', {
@@ -423,7 +451,9 @@ async function batchDelete() {
   );
   batchLoading.value = '';
   const ok = results.filter((r) => r.status === 'fulfilled').length;
-  ElMessage.success(`批量删除完成：成功 ${ok}，失败 ${targets.length - ok}`);
+  if (ok < targets.length)
+    ElMessage.warning(`批量删除完成：成功 ${ok}，失败 ${targets.length - ok}`);
+  else ElMessage.success(`批量删除完成：成功 ${ok}，失败 0`);
   await crud.load();
 }
 
@@ -445,7 +475,9 @@ async function batchDeactivate() {
   );
   batchLoading.value = '';
   const ok = results.filter((r) => r.status === 'fulfilled').length;
-  ElMessage.success(`批量停用完成：成功 ${ok}，失败 ${targets.length - ok}`);
+  if (ok < targets.length)
+    ElMessage.warning(`批量停用完成：成功 ${ok}，失败 ${targets.length - ok}`);
+  else ElMessage.success(`批量停用完成：成功 ${ok}，失败 0`);
   await crud.load();
 }
 

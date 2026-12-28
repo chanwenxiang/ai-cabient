@@ -105,9 +105,9 @@
       </empty-state>
       <view v-else class="msg-list">
         <view
-          v-for="m in visibleList"
+          v-for="(m, i) in visibleList"
           role="button"
-          :key="m.id"
+          :key="m.id ?? `anon-${i}`"
           class="msg-card wx-cell"
           :class="{ unread: !m.read }"
           hover-class="wx-cell-hover"
@@ -143,7 +143,7 @@
             收敛到「全部」档等于让用户在「未读」档看不到待支付账单。
         ⇒ 判定依据不是「都常显」，而是「这张卡是否属于当前档位的语义」。
       -->
-      <view v-if="filter === 'all'" class="card prefs-card">
+      <view v-if="filter === 'all' && prefs.length" class="card prefs-card">
         <text class="card-title">通知偏好</text>
         <text class="card-hint">关闭后对应类别的消息不再推送与提醒</text>
         <view v-for="p in prefs" :key="p.category" class="pref-row">
@@ -175,6 +175,12 @@ import {
   type NotifyPrefDto
 } from '@/utils/consumer-api';
 import { softFallback } from '@/utils/soft-fallback';
+import {
+  dedupeNotifications,
+  resolveConsumerMsgFilter,
+  type ConsumerMsgFilter
+} from '@/utils/message-list';
+import { refreshMineTabBadge } from '@/utils/tab-badge';
 import OfflinePill from '@/components/offline-pill.vue';
 import { loadConsumerFlags } from '@/utils/feature-flags';
 import {
@@ -211,8 +217,7 @@ isMpWeixin = true;
 const showSubscribeBanner = computed(
   () => isMpWeixin && subscribeEnabled.value && !!subscribeTemplateId.value && !subscribeAcked.value
 );
-type MsgFilter =
-  'all' | 'unread' | 'ORDER' | 'DISPUTE' | 'COUPON' | 'POINTS' | 'RECHARGE' | 'OTHER';
+type MsgFilter = ConsumerMsgFilter;
 const filter = ref<MsgFilter>('all');
 const filters: Array<{ key: MsgFilter; label: string }> = [
   { key: 'all', label: '全部' },
@@ -283,22 +288,19 @@ function filterCountSuffix(key: MsgFilter) {
 }
 
 function applyEntryQuery(opts?: Record<string, string | undefined>) {
-  const raw = String(opts?.filter || opts?.bizType || opts?.type || '')
-    .trim()
-    .toUpperCase();
-  if (!raw) {
-    // 无深链时恢复上次筛选（会话级记忆）
-    try {
-      const saved = String(uni.getStorageSync('consumer_messages_filter') || '');
-      const hitSaved = filters.find((f) => f.key === saved);
-      if (hitSaved) filter.value = hitSaved.key;
-    } catch {
-      /* ignore */
-    }
+  const hit = resolveConsumerMsgFilter(String(opts?.filter || opts?.bizType || opts?.type || ''));
+  if (hit) {
+    filter.value = hit;
     return;
   }
-  const hit = filters.find((f) => f.key === raw);
-  if (hit) filter.value = hit.key;
+  // 无深链（或深链值无法识别）时恢复上次筛选（会话级记忆）
+  try {
+    const saved = String(uni.getStorageSync('consumer_messages_filter') || '');
+    const hitSaved = filters.find((f) => f.key === saved);
+    if (hitSaved) filter.value = hitSaved.key;
+  } catch {
+    /* ignore */
+  }
 }
 
 // R10：声明必须先于 onLoad/onShow 注册 —— H5 端 onShow 可在 setup 期间同步触发，
@@ -332,15 +334,20 @@ async function load() {
    * `/member/notifications/official-account/status`，而本页是 `Promise.all` ——
    * 这一个请求失败会把整页消息中心拉成加载失败。声明一次 + 条件编译内赋值（vue-tsc 会因双声明报 TS2451）。
    */
-  let officialPromise: ReturnType<typeof consumerApi.wechatOfficialStatus> | Promise<null> =
-    Promise.resolve(null);
+  let officialPromise: Promise<Awaited<
+    ReturnType<typeof consumerApi.wechatOfficialStatus>
+  > | null> = Promise.resolve(null);
   // #ifdef MP-WEIXIN
-  officialPromise = consumerApi.wechatOfficialStatus();
+  // 服务号状态只是页头卡片：失败软回退，绝不能把消息列表一起拉成空/错误态
+  officialPromise = softFallback<Awaited<
+    ReturnType<typeof consumerApi.wechatOfficialStatus>
+  > | null>(consumerApi.wechatOfficialStatus(), null, '服务号状态');
   // #endif
   try {
     const [rows, prefList, cfg, pending, official] = await Promise.all([
       consumerApi.notifications(100),
-      consumerApi.notifyPrefs(),
+      // 通知偏好同理是页尾辅助区，失败只藏偏好卡（见模板 prefs.length 守卫）
+      softFallback(consumerApi.notifyPrefs(), [], '通知偏好'),
       // 2026-12-10 §22 P3：公开配置改走 loadConsumerFlags() 进程内缓存（命中即零请求；
       // 失败回空表 ⇒ 订阅横幅/服务号卡片按 fail-closed 不渲染，不会把整页拉成加载失败）
       loadConsumerFlags(),
@@ -348,7 +355,7 @@ async function load() {
       officialPromise
     ]);
     if (seq !== loadSeq) return;
-    list.value = rows;
+    list.value = dedupeNotifications(rows);
     prefs.value = prefList;
     subscribeEnabled.value = cfg?.wechatSubscribeEnabled === 'true';
     subscribeTemplateId.value = String(cfg?.wechatSubscribeTemplateId || '');
@@ -464,16 +471,26 @@ async function onPrefChange(p: NotifyPrefDto, ev: { detail?: { value?: boolean }
   }
 }
 
+let opening = false;
 async function onOpen(m: NotificationDto) {
-  if (!m.read && m.id != null) {
-    try {
-      await consumerApi.markNotificationRead(m.id);
-      m.read = true;
-    } catch {
-      /* 忽略已读失败 */
+  // 连点防重：标已读是 await，期间二次点击会重复标已读并重复 navigateTo 叠页
+  if (opening) return;
+  opening = true;
+  try {
+    if (!m.read && m.id != null) {
+      try {
+        await consumerApi.markNotificationRead(m.id);
+        m.read = true;
+        // 同步 tabBar 红点，不等回到「我的」onShow 才清
+        void refreshMineTabBadge();
+      } catch {
+        /* 忽略已读失败：保持未读，下次进页仍可见 */
+      }
     }
+    goByBiz(m);
+  } finally {
+    opening = false;
   }
-  goByBiz(m);
 }
 
 function goByBiz(m: NotificationDto) {

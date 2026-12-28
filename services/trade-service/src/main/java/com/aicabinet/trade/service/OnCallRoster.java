@@ -107,8 +107,14 @@ public final class OnCallRoster {
             return null;
         }
         String phone = text(node, "phone");
-        if (phone.isBlank()) {
-            return null;  // 没有可拨打的号码 ⇒ 该条目无意义
+        if (!phone.matches("1[3-9]\\d{9}")) {
+            // 脱敏号（138****1234）/占位符/乱填号码不可拨打：跳过该条目并留痕，
+            // 否则升级链会把电话打给一个不存在的号码且表面「已升级」。
+            if (!phone.isBlank()) {
+                log.warn("on-call entry phone is not a dialable mobile ({}); skipped",
+                        maskPhone(phone));
+            }
+            return null;
         }
         Set<Integer> days = new LinkedHashSet<>();
         JsonNode daysNode = node.get("days");

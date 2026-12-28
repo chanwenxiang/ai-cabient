@@ -50,6 +50,25 @@ public interface DeviceSkuInventoryMapper extends BaseTradeMapper<DeviceSkuInven
                 .last("LIMIT " + lim));
     }
 
+    /**
+     * 全量库存游标分页（复合主键 device_id+sku_id 升序）：调用方逐页聚合，
+     * 不得用 {@link #findAllLimit} 做全量统计——超上限静默截断会把尾部柜机
+     * 库存算成 0。lastDeviceId/lastSkuId 为上一页末行键，首行传 null。
+     */
+    default List<DeviceSkuInventory> findAllAfter(String lastDeviceId, String lastSkuId, int limit) {
+        int lim = Math.max(1, Math.min(limit, 5000));
+        var query = Wrappers.<DeviceSkuInventory>lambdaQuery()
+                .orderByAsc(DeviceSkuInventory::getDeviceId)
+                .orderByAsc(DeviceSkuInventory::getSkuId)
+                .last("LIMIT " + lim);
+        if (lastDeviceId != null) {
+            query.and(w -> w.gt(DeviceSkuInventory::getDeviceId, lastDeviceId)
+                    .or(o -> o.eq(DeviceSkuInventory::getDeviceId, lastDeviceId)
+                            .gt(DeviceSkuInventory::getSkuId, lastSkuId)));
+        }
+        return selectList(query);
+    }
+
         long countLowStock();
 
         List<DeviceSkuInventory> findLowStock();

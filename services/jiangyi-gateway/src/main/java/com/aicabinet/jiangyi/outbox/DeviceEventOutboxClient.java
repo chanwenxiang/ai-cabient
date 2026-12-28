@@ -59,6 +59,8 @@ public class DeviceEventOutboxClient {
      */
     public static final String TYPE_DOOR_EVENT = "DOOR_EVENT";
     public static final String TYPE_RECOGNIZE_TIMEOUT = "RECOGNIZE_TIMEOUT";
+    /** 录像上报转发失败本地重投：trade 无此 outbox 类型，flush 时直投 order-video-report。 */
+    public static final String TYPE_ORDER_VIDEO = "ORDER_VIDEO";
 
     private static final String KEY_STAGING_DUE = "jiangyi:outbox:staging:due";
     private static final String KEY_STAGING_PREFIX = "jiangyi:outbox:staging:";
@@ -179,6 +181,40 @@ public class DeviceEventOutboxClient {
         }
     }
 
+    /**
+     * 录像上报直发 trade 失败 → Redis 暂存重投（退避+超阈值运营告警，与门事件同通道）。
+     * 幂等键只用不可变元素（订单+片号+地址内容哈希）：同片重报同键吸收，地址更正换键不被吞。
+     * 返回是否已暂存；false 表示 Redis 也不可达，调用方须留失败标记日志（只剩日志兜底）。
+     */
+    public boolean enqueueOrderVideo(String deviceId, String orderNo, Integer serialNum,
+                                     Integer videoQuantity, java.util.List<String> videoUrls) {
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("deviceId", deviceId);
+            payload.put("orderNo", orderNo);
+            payload.put("serialNum", serialNum);
+            payload.put("videoQuantity", videoQuantity);
+            payload.put("videoUrls", videoUrls == null ? java.util.List.of() : videoUrls);
+            String bizKey = orderVideoBizKey(orderNo, serialNum, videoUrls);
+            boolean staged = stage(TYPE_ORDER_VIDEO, bizKey, orderNo, deviceId,
+                    objectMapper.writeValueAsString(payload), 1_000L);
+            log.warn("jiangyi outbox order-video staged={} bizKey={} orderNo={} serial={}",
+                    staged, bizKey, orderNo, serialNum);
+            return staged;
+        } catch (Exception e) {
+            log.error("jiangyi outbox order-video stage failed orderNo={} serial={}",
+                    orderNo, serialNum, e);
+            return false;
+        }
+    }
+
+    static String orderVideoBizKey(String orderNo, Integer serialNum,
+                                   java.util.List<String> videoUrls) {
+        String urls = videoUrls == null ? "" : String.join(",", videoUrls);
+        return TYPE_ORDER_VIDEO + ":" + bizScope(orderNo) + ":"
+                + (serialNum == null ? "auto" : serialNum) + ":" + sha256Hex16(urls);
+    }
+
     static String doorEventBizKey(String sessionId, DoorState doorState) {
         return TYPE_DOOR_EVENT + ":" + bizScope(sessionId) + ":" + doorState.name();
     }
@@ -190,7 +226,8 @@ public class DeviceEventOutboxClient {
     }
 
     private static boolean isLocalType(String eventType) {
-        return TYPE_DOOR_EVENT.equals(eventType) || TYPE_RECOGNIZE_TIMEOUT.equals(eventType);
+        return TYPE_DOOR_EVENT.equals(eventType) || TYPE_RECOGNIZE_TIMEOUT.equals(eventType)
+                || TYPE_ORDER_VIDEO.equals(eventType);
     }
 
     /** 入队 trade DB；失败暂存 Redis 待补入队。永不抛异常（不改变设备回包语义）。 */
@@ -207,8 +244,8 @@ public class DeviceEventOutboxClient {
         }
     }
 
-    private void stage(String eventType, String bizKey, String sessionId, String deviceId,
-                       String payloadJson, long delayMs) {
+    private boolean stage(String eventType, String bizKey, String sessionId, String deviceId,
+                          String payloadJson, long delayMs) {
         try {
             long now = System.currentTimeMillis();
             redis.execute(STAGE, java.util.List.of(stagingKey(bizKey), KEY_STAGING_DUE),
@@ -217,10 +254,12 @@ public class DeviceEventOutboxClient {
                     deviceId == null ? "" : deviceId,
                     String.valueOf(now), String.valueOf(STAGING_TTL.toMillis()),
                     String.valueOf(now + delayMs));
+            return true;
         } catch (Exception e) {
             // trade 与 Redis 双不可达：最后防线只剩日志 + watchdog 兜底（既有行为，不劣化）
             log.error("jiangyi outbox staging failed type={} bizKey={} — event only in log/watchdog",
                     eventType, bizKey, e);
+            return false;
         }
     }
 
@@ -326,6 +365,20 @@ public class DeviceEventOutboxClient {
                         payload.path("deviceId").asText(null),
                         DoorState.valueOf(payload.path("doorState").asText()),
                         payload.path("occurredAtMs").asLong(System.currentTimeMillis())));
+            } else if (TYPE_ORDER_VIDEO.equals(eventType)) {
+                java.util.List<String> urls = new java.util.ArrayList<>();
+                for (JsonNode node : payload.path("videoUrls")) {
+                    urls.add(node.isNull() ? "" : node.asText(""));
+                }
+                tradeInternalClient.orderVideoReport(
+                        payload.path("deviceId").asText(null),
+                        payload.path("orderNo").asText(null),
+                        payload.path("serialNum").isNull() || payload.path("serialNum").isMissingNode()
+                                ? null : payload.path("serialNum").asInt(),
+                        payload.path("videoQuantity").isNull()
+                                || payload.path("videoQuantity").isMissingNode()
+                                ? null : payload.path("videoQuantity").asInt(),
+                        urls);
             } else {
                 tradeInternalClient.recognizeTimeout(
                         payload.path("sessionId").asText(null),

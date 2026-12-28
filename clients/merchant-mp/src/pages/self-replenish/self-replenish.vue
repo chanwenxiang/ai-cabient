@@ -26,7 +26,7 @@
           <!-- MA-033：这句在「无明细」时是假话（下面紧跟着就是「该柜机暂无在架商品」），
                两句互相打脸 ⇒ 只在真有预填行时才显示。 -->
           <text v-if="draftLines.length" class="hint block-hint"
-            >已按缺货与销量建议预填数量，可直接调整</text
+            >已按缺货与销量建议预填数量，可直接调整；数量为本次补充量（最小单位，非补后总量，不受「按补后数量输入」设置影响）</text
           >
           <text v-if="warehouseStockFailed && draftLines.length" class="hint block-hint"
             >分仓库存读取失败，提交时由服务端校验可领数量</text
@@ -98,7 +98,7 @@
                 type="number"
                 inputmode="numeric"
                 :maxlength="qtyInputMaxLength"
-                aria-label="补货数量"
+                aria-label="本次补充量"
                 :value="qtyInputValue(line)"
                 @input="onQtyInput(line, $event)"
                 @blur="onQtyBlur(line)"
@@ -175,8 +175,8 @@ import {
   decidePrepResubmitWithRefresh,
   newSelfReplenishRequestNo,
   nextRequestNoAfterSubmit,
-  prepSubmitFingerprint,
   requestActionErrorMessage,
+  selfReplenishSubmitFingerprint,
   selectedReplenishLines,
   toWarehouseQtyMap,
   warehouseCapFor,
@@ -214,6 +214,8 @@ let clientRequestNo = '';
 // 2026-12-15 审查 P1-6：该键对应的明细指纹。超时保留键后若用户改了量再提，后端只校验设备
 // 不核对明细（MerchantReplenishmentService 回放分支直接返回原任务）⇒ 旧任务被回放、新数量静默丢失。
 let clientRequestNoFingerprint = '';
+/** 保留键属于哪个柜：换柜提交是新柜的新意图，旧键不得带过去复用。 */
+let clientRequestNoDeviceId = '';
 
 const selectedCount = computed(
   () => draftLines.value.filter((l) => l.selected && l.qty > 0).length
@@ -420,7 +422,14 @@ async function submit() {
     return;
   }
   const deviceId = selectedDeviceId.value;
-  const fingerprint = prepSubmitFingerprint(lines);
+  const fingerprint = selfReplenishSubmitFingerprint({ deviceId, notes: notes.value, lines });
+  // 保留键属于别的柜：本次是新柜的新意图，作废旧键按新键提交，不走同柜改量裁决
+  // （裁决查的是新柜最近任务，与旧柜那笔结果未知无关，会误拦或误放）。
+  if (clientRequestNo && clientRequestNoDeviceId && clientRequestNoDeviceId !== deviceId) {
+    clientRequestNo = '';
+    clientRequestNoFingerprint = '';
+    clientRequestNoDeviceId = '';
+  }
   // 2026-12-15 审查 P1-6：保留键 + 改了明细 = 上次结果未知且本次是新意图。
   // 直接复用旧键 ⇒ 后端回放旧任务、新数量被静默吞掉；直接换新键 ⇒ 上次若其实已建任务，
   // 就是重复建任务 + 重复扣分仓库存。按任务现状裁决：还在进行中就拦下让用户去任务页核对，
@@ -433,8 +442,8 @@ async function submit() {
     );
     if (verdict === 'block_changed_with_active_task') {
       showLongError(
-        '上次提交结果未知，且本次改了补货数量：请先到「补货任务」核对是否已生成任务，' +
-          '确认后再回来重新提交（避免新数量被旧任务覆盖）',
+        '上次提交结果未知，且本次改了补货明细或备注：请先到「补货任务」核对是否已生成任务，' +
+          '确认后再回来重新提交（避免新明细被旧任务覆盖）',
         '请先核对补货任务'
       );
       return;
@@ -447,6 +456,7 @@ async function submit() {
   // 不再重复出库；成功/业务失败清空 ⇒ 下次提交是新意图。对齐提现 requestNo 模式（2026-10-20）。
   if (!clientRequestNo) clientRequestNo = newSelfReplenishRequestNo();
   clientRequestNoFingerprint = fingerprint;
+  clientRequestNoDeviceId = deviceId;
   submitting.value = true;
   let outcome: 'success' | 'business_error' | 'transport_error' = 'business_error';
   try {
@@ -472,7 +482,10 @@ async function submit() {
     );
   } finally {
     clientRequestNo = nextRequestNoAfterSubmit(clientRequestNo, outcome);
-    if (!clientRequestNo) clientRequestNoFingerprint = '';
+    if (!clientRequestNo) {
+      clientRequestNoFingerprint = '';
+      clientRequestNoDeviceId = '';
+    }
     submitting.value = false;
   }
 }

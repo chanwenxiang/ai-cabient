@@ -93,7 +93,7 @@
         </div>
         <div class="bs-panel" style="flex: 1">
           <div class="bs-panel-title">
-            <i class="bs-arrow" />区域销售对比（今日）<i class="bs-title-line" />
+            <i class="bs-arrow" />区域销售对比（今日 · Top8 线路）<i class="bs-title-line" />
           </div>
           <div class="bs-panel-body">
             <EChart
@@ -112,6 +112,7 @@
         <div ref="mapRef" class="bs-map-canvas" />
         <div v-if="!hydrated" class="bs-map-loading">地图数据加载中…</div>
         <div v-else-if="!mappedPoints.length" class="bs-map-empty">暂无设备点位（含坐标）</div>
+        <div v-if="mapTileHint" class="bs-map-empty">{{ mapTileHint }}</div>
         <div class="bs-map-legend">
           <span
             ><i class="lg-dot lg-online" />点位{{ onlineLabel('ONLINE') }} {{ onlineCount }}</span
@@ -131,7 +132,7 @@
       <div class="bs-col">
         <div class="bs-panel" style="flex: 1.1">
           <div class="bs-panel-title">
-            <i class="bs-arrow" />点位销售排行（今日）<i class="bs-title-line" />
+            <i class="bs-arrow" />点位销售排行（今日 · Top5）<i class="bs-title-line" />
           </div>
           <div class="bs-panel-body bs-panel-body--list">
             <div
@@ -159,7 +160,7 @@
 
         <div class="bs-panel" style="flex: 1.15">
           <div class="bs-panel-title">
-            <i class="bs-arrow" />点位运营明细<i class="bs-title-line" />
+            <i class="bs-arrow" />点位运营明细（Top7）<i class="bs-title-line" />
           </div>
           <div class="bs-panel-body bs-panel-body--list">
             <div class="bs-table-head">
@@ -174,8 +175,10 @@
               @click="canDevice && goDevice(row.deviceId)"
             >
               <span class="bs-cell-name">{{ row.name }}</span>
-              <span class="bs-cell-num">{{ yuanShort(row.revenue) }}</span>
-              <span class="bs-cell-num">{{ row.orders }}</span>
+              <span class="bs-cell-num">{{
+                row.revenue == null ? '未统计' : yuanShort(row.revenue)
+              }}</span>
+              <span class="bs-cell-num">{{ row.orders ?? '未统计' }}</span>
               <span class="bs-cell-status" :class="row.online ? 'is-ok' : 'is-bad'">
                 <i />{{ row.online ? onlineLabel('ONLINE') : onlineLabel('OFFLINE') }}
               </span>
@@ -351,11 +354,22 @@ let amapNS: AmapNS | null = null;
 let amapMap: AmapMap | null = null;
 let amapInfoWindow: AmapInfoWindow | null = null;
 const amapMarkers: AmapMarkerLike[] = [];
+/** 底图全部瓦片源失败时的可见提示（此前静默空白，易误判为无点位）。 */
+const mapTileHint = ref('');
 
 /* ---------- KPI ---------- */
 /** 仅统计带经纬度的点位，避免与 KPI「全量货柜」在线率混读。 */
 const mappedPoints = computed(() =>
-  mapPoints.value.filter((p) => p.latitude != null && p.longitude != null)
+  mapPoints.value.filter(
+    (p) =>
+      p.latitude != null &&
+      p.longitude != null &&
+      Number.isFinite(p.latitude) &&
+      Number.isFinite(p.longitude) &&
+      Math.abs(p.latitude) <= 90 &&
+      Math.abs(p.longitude) <= 180 &&
+      !(p.latitude === 0 && p.longitude === 0)
+  )
 );
 const onlineCount = computed(
   () => mappedPoints.value.filter((p) => p.onlineStatus === 'ONLINE').length
@@ -377,8 +391,8 @@ const kpis = computed(() => [
     icon: KPI_ICONS.Monitor,
     tone: '#2dd4bf',
     label: '售货机总数',
-    value: String(stats.value?.deviceTotal ?? 0),
-    hint: `在售 ${workbench.value?.devicesOnSale ?? 0}`,
+    value: stats.value?.deviceTotal == null ? '未统计' : String(stats.value.deviceTotal),
+    hint: `在售 ${workbench.value?.devicesOnSale ?? '未统计'}`,
     to: routeTo('/devices?lifecycleStatus=DEPLOYED', 'ops:device:list')
   },
   {
@@ -393,8 +407,8 @@ const kpis = computed(() => [
     icon: KPI_ICONS.Tickets,
     tone: '#a78bfa',
     label: '今日订单',
-    value: String(stats.value?.orderToday ?? 0),
-    hint: `累计 ${stats.value?.orderTotal ?? 0}`,
+    value: stats.value?.orderToday == null ? '未统计' : String(stats.value.orderToday),
+    hint: `累计 ${stats.value?.orderTotal ?? '未统计'}`,
     to: routeTo('/sessions', 'ops:session:list')
   },
   {
@@ -410,15 +424,15 @@ const kpis = computed(() => [
     tone: '#fbbf24',
     label: '设备在线率',
     value: pct(sla.value?.deviceOnlineRate),
-    hint: `投放离线 ${workbench.value?.offlineDevices ?? 0}`,
+    hint: `投放离线 ${workbench.value?.offlineDevices ?? '未统计'}`,
     to: routeTo('/devices?online=OFFLINE', 'ops:device:list')
   },
   {
     icon: KPI_ICONS.Warning,
     tone: '#f87171',
     label: '待处理争议',
-    value: String(workbench.value?.openDisputes ?? 0),
-    hint: `逾期 ${workbench.value?.overdueDisputes ?? 0}`,
+    value: workbench.value?.openDisputes == null ? '未统计' : String(workbench.value.openDisputes),
+    hint: `逾期 ${workbench.value?.overdueDisputes ?? '未统计'}`,
     to: routeTo('/disputes?status=OPEN', 'ops:dispute')
   }
 ]);
@@ -537,7 +551,14 @@ const categoryParts = computed(() =>
     color: p.isOther ? DONUT_OTHER_COLOR : donutColor(i)
   }))
 );
-const categoryPanelTitle = computed(() => categoryTitle(categoryRows.value));
+const categoryTotal = ref<number | null>(null);
+const categoryPanelTitle = computed(() => {
+  const base = categoryTitle(categoryRows.value);
+  // 接口只取前 50 个品类：总数超过时占比分母仅含已取回品类，必须明示截断
+  return categoryTotal.value != null && categoryTotal.value > categoryRows.value.length
+    ? `${base} · 仅前 ${categoryRows.value.length}/${categoryTotal.value} 品类`
+    : base;
+});
 
 const categoryOption = computed<EChartsOption | null>(() => {
   const parts = categoryParts.value;
@@ -615,12 +636,12 @@ const detailRows = computed(() =>
       return {
         deviceId: p.deviceId,
         name: p.deviceName || p.deviceId,
-        revenue: rank?.revenueTodayCents ?? 0,
-        orders: rank?.orderToday ?? 0,
+        revenue: rank?.revenueTodayCents ?? null,
+        orders: rank?.orderToday ?? null,
         online: p.onlineStatus === 'ONLINE'
       };
     })
-    .sort((a, b) => b.revenue - a.revenue)
+    .sort((a, b) => (b.revenue ?? -1) - (a.revenue ?? -1))
     .slice(0, 7)
 );
 
@@ -750,7 +771,7 @@ function escapeHtml(v: string): string {
 }
 
 function renderMarkers() {
-  const pts = mapPoints.value.filter((p) => p.latitude != null && p.longitude != null);
+  const pts = mappedPoints.value;
   const maxRev = Math.max(1, ...deployedRanks.value.map((d) => d.revenueTodayCents));
   const revOf = rankByDevice.value;
   if (mapEngine === 'amap') {
@@ -864,23 +885,30 @@ function renderMarkersLeaflet(pts: MapPoint[], maxRev: number, revOf: Map<string
 async function ensureMapEngine() {
   const ns = await loadAmap().catch(() => null);
   if (ns && mapRef.value) {
-    mapEngine = 'amap';
-    amapNS = ns;
-    amapMap = new ns.Map(mapRef.value, {
-      // 深青蓝（暗色系）：`dark` 偏褐灰、路网对比低，在大屏上观感发闷；
-      // `blue` 保留深色底同时路网清晰，与面板青绿发光风格更搭（2026-09-22 实拍对比选定）。
-      mapStyle: 'amap://styles/blue',
-      viewMode: '2D',
-      zoom: 11,
-      center: [113.75, 23.02],
-      zooms: [3, 18]
-    });
-    amapInfoWindow = new ns.InfoWindow({
-      isCustom: true,
-      closeWhenClickMap: true,
-      offset: new ns.Pixel(0, -20)
-    });
-    return;
+    try {
+      amapMap = new ns.Map(mapRef.value, {
+        // 深青蓝（暗色系）：`dark` 偏褐灰、路网对比低，在大屏上观感发闷；
+        // `blue` 保留深色底同时路网清晰，与面板青绿发光风格更搭（2026-09-22 实拍对比选定）。
+        mapStyle: 'amap://styles/blue',
+        viewMode: '2D',
+        zoom: 11,
+        center: [113.75, 23.02],
+        zooms: [3, 18]
+      });
+      amapInfoWindow = new ns.InfoWindow({
+        isCustom: true,
+        closeWhenClickMap: true,
+        offset: new ns.Pixel(0, -20)
+      });
+      mapEngine = 'amap';
+      amapNS = ns;
+      return;
+    } catch {
+      // loader 成功但 Map 构造抛错（key 权限/容器异常）此前直接冒泡，
+      // onMounted 后续 renderMarkers/定时器全断。降级 Leaflet 继续。
+      amapMap = null;
+      amapNS = null;
+    }
   }
   mapEngine = 'leaflet';
   ensureLeafletMap();
@@ -923,7 +951,14 @@ function ensureLeafletMap() {
       errors += 1;
       if (!map || !map.hasLayer(layer) || errors < 6) return;
       map.removeLayer(layer);
-      attach(i + 1);
+      if (i + 1 < layers.length) {
+        attach(i + 1);
+      } else {
+        mapTileHint.value = '底图加载失败（点位仍在，请检查网络/地图服务）';
+      }
+    });
+    layer.on('tileload', () => {
+      mapTileHint.value = '';
     });
     layer.addTo(map);
   };
@@ -982,7 +1017,10 @@ async function load() {
           ),
           'GET'
         )
-        .then((r) => r?.items ?? []),
+        .then((r) => {
+          categoryTotal.value = r?.total ?? null;
+          return r?.items ?? [];
+        }),
       [] as CategoryRow[],
       '品类销售'
     ),

@@ -15,8 +15,14 @@
             <text class="label label--inline">收货仓</text>
             <text class="ctx-val">{{ warehouseName || '加载中…' }}</text>
           </view>
-          <text class="hint">只进您负责的分仓</text>
-          <picker :range="supplierLabels" :value="supplierIndex" @change="onSupplierPick">
+          <text class="hint"
+            >只进您负责的分仓<text v-if="warehouseAddress"> · {{ warehouseAddress }}</text></text
+          >
+          <view v-if="warehouseId && !suppliers.length" class="ctx-row ctx-row--pick">
+            <text class="label label--inline">供应商</text>
+            <text class="ctx-val">暂无可用供应商，请联系后台维护</text>
+          </view>
+          <picker v-else :range="supplierLabels" :value="supplierIndex" @change="onSupplierPick">
             <view class="ctx-row ctx-row--pick">
               <text class="label label--inline">供应商</text>
               <view class="ctx-pick">
@@ -29,10 +35,23 @@
 
         <view class="card">
           <text class="label">采购明细</text>
+          <input
+            v-if="skuLines.length"
+            class="input search-input"
+            :value="skuKeyword"
+            placeholder="搜索商品名称 / 编码"
+            confirm-type="search"
+            @input="skuKeyword = eventInput($event)"
+          />
           <view v-if="createLoading" class="empty-inline">{{ loadingLabel('商品') }}</view>
-          <view v-else-if="!skuLines.length" class="empty-inline">暂无可采购商品</view>
+          <view v-else-if="!skuLines.length" class="empty-inline"
+            >暂无可采购商品（目录未维护采购价的商品不在此列，请联系后台补录）</view
+          >
+          <view v-else-if="!filteredSkuLines.length" class="empty-inline"
+            >没有符合「{{ skuKeyword }}」的商品，换个关键词试试</view
+          >
           <view
-            v-for="line in skuLines"
+            v-for="line in filteredSkuLines"
             :key="line.skuId"
             role="button"
             class="line-row"
@@ -59,8 +78,12 @@
               <text class="sku-meta"
                 >{{ line.skuId
                 }}<text v-if="line.packQty > 1">
-                  · 1 件 = {{ line.packQty }}{{ line.unit }}</text
+                  · 1 件 = {{ line.packQty }}{{ purchaseOrderLineUnitLabel(line) }}</text
                 ></text
+              >
+              <text v-if="line.selected && line.qty > 0" class="sku-sub"
+                >已选 {{ line.qty }} 件 · 小计
+                {{ money(line.qty * line.catalogUnitCostCents) }}</text
               >
               <text v-if="isSuspectSingleUnitPurchaseCost(line)" class="sku-warn"
                 >⚠ {{ suspectSingleUnitPurchaseCostHint(line) }}</text
@@ -82,16 +105,30 @@
               <text role="button" class="qty-btn" @click="adjustQty(line, 1)">+</text>
             </view>
           </view>
+          <text v-if="skuLines.length >= 80" class="hint"
+            >目录较多，仅显示前 80 种可采购商品；搜不到的请联系后台确认采购价是否已维护</text
+          >
           <view v-if="selectedTotalCents > 0" class="total-row">
-            <text class="total-label">合计（{{ selectedCount }} 种）</text>
+            <text class="total-label">合计（{{ selectedCount }} 种 · {{ selectedCases }} 件）</text>
             <text class="total-amount">{{ money(selectedTotalCents) }}</text>
           </view>
+        </view>
+
+        <view class="card">
+          <text class="label">备注（选填）</text>
+          <input
+            class="input"
+            :value="purchaseNotes"
+            maxlength="200"
+            placeholder="如加急、指定批次，审批人可见"
+            @input="purchaseNotes = eventInput($event)"
+          />
         </view>
 
         <app-button
           variant="primary"
           block
-          :disabled="!canSubmit"
+          :disabled="!canSubmit || submitting"
           :loading="submitting"
           label="提交采购申请"
           @click="submit"
@@ -109,7 +146,29 @@
           title="暂无采购单"
           hint="提交后在这里查看审核进度"
         />
-        <view v-for="order in orders" :key="order.purchaseOrderId" class="card req-card">
+        <view v-if="orders.length && !listError" class="list-controls">
+          <input
+            class="input"
+            :value="listKeyword"
+            placeholder="搜索单号 / 供应商 / 商品 / 参考号"
+            confirm-type="search"
+            @input="listKeyword = eventInput($event)"
+          />
+          <app-underline-tabs
+            layout="scroll"
+            :items="listFilterTabs"
+            :value="listFilter"
+            @change="onListFilterTab"
+          />
+          <text v-if="orders.length >= 50" class="hint"
+            >仅显示最近 50 单，更早的单据请到后台查询</text
+          >
+        </view>
+        <view v-if="orders.length && !listError && !filteredOrders.length" class="card">
+          <empty-state title="无符合条件的采购单" hint="换个状态或关键词试试" />
+          <app-button block label="清除筛选" @click="clearListFilter" />
+        </view>
+        <view v-for="order in filteredOrders" :key="order.purchaseOrderId" class="card req-card">
           <view class="req-head">
             <text class="req-id">采购单 {{ order.purchaseOrderId }}</text>
             <text class="status" :class="statusClass(order.status)">{{
@@ -118,10 +177,28 @@
           </view>
           <text class="req-meta"
             >供应商 {{ order.supplierName || supplierName(order.supplierId)
-            }}<text v-if="order.createdAt">
-              · {{ formatDateTimeMinute(order.createdAt) }}</text
+            }}<text v-if="order.warehouseName || order.warehouseId">
+              · 收货仓 {{ order.warehouseName || order.warehouseId }}</text
+            ><text v-if="order.createdAt"> · 提交 {{ formatDateTimeMinute(order.createdAt) }}</text
+            ><text v-if="order.receivedAt">
+              · 收货 {{ formatDateTimeMinute(order.receivedAt) }}</text
             ></text
           >
+          <text v-if="satellitePurchaseApprovalText(order)" class="req-meta req-meta--approval">{{
+            satellitePurchaseApprovalText(order)
+          }}</text>
+          <text v-if="satellitePurchaseRejectText(order)" class="sku-warn">{{
+            satellitePurchaseRejectText(order)
+          }}</text>
+          <text v-if="order.refNo || order.notes" class="req-meta"
+            ><text v-if="order.refNo">参考号 {{ order.refNo }}</text
+            ><text v-if="order.notes">
+              {{ order.refNo ? ' · ' : '' }}备注 {{ order.notes }}</text
+            ></text
+          >
+          <text v-if="order.lines?.length" class="req-meta">{{
+            purchaseOrderQtySummaryText(order.lines)
+          }}</text>
           <view v-if="order.lines?.length" class="total-row total-row--order">
             <text class="total-label">单据总额</text>
             <text class="total-amount">{{ purchaseOrderTotalText(order.lines) }}</text>
@@ -149,15 +226,37 @@
                   <text class="sku-name">{{ line.skuName || line.skuId }}</text>
                   <text class="sku-meta"
                     >采购 {{ line.orderedQty }} 件 · 共 {{ purchaseLineTotalUnits(line)
-                    }}{{ line.unit || '罐' }} · 每件 {{ money(line.unitCostCents) }} · 行金额
-                    {{ purchaseLineAmountText(line) }}</text
+                    }}{{ purchaseOrderLineUnitLabel(line) }} ·
+                    {{
+                      line.unitCostCents && line.unitCostCents > 0
+                        ? `每件 ${money(line.unitCostCents)}`
+                        : '每件单价暂无'
+                    }}
+                    · 行金额 {{ purchaseLineAmountText(line) }}</text
                   >
                   <text class="sku-meta"
                     >{{ line.skuId
                     }}<text v-if="line.packQty && line.packQty > 1">
-                      · 1 件 = {{ line.packQty }}{{ line.unit || '罐' }}</text
+                      · 1 件 = {{ line.packQty }}{{ purchaseOrderLineUnitLabel(line) }}</text
                     ><text v-if="line.alreadyReceived"> · 已收 {{ line.alreadyReceived }} 件</text
+                    ><text v-if="purchaseLineRemainingQty(line) > 0">
+                      · 待收 {{ purchaseLineRemainingQty(line) }} 件</text
                     ><text v-if="line.returnedQty"> · 已退 {{ line.returnedQty }} 件</text></text
+                  >
+                  <text
+                    v-if="
+                      line.productionDate ||
+                      (!canReceiveSatellitePurchase(order.status) &&
+                        (line.batchNo || line.expiryDate))
+                    "
+                    class="sku-meta"
+                    ><text v-if="line.batchNo">批次 {{ line.batchNo }}</text
+                    ><text v-if="line.productionDate">
+                      {{ line.batchNo ? ' · ' : '' }}生产 {{ line.productionDate }}</text
+                    ><text v-if="line.expiryDate">
+                      {{ line.batchNo || line.productionDate ? ' · ' : '' }}到期
+                      {{ line.expiryDate }}</text
+                    ></text
                   >
                 </view>
                 <view
@@ -184,26 +283,32 @@
                 <input
                   class="input"
                   :value="line.batchNo"
-                  placeholder="批次"
+                  placeholder="批次号（必填）"
                   @input="line.batchNo = eventInput($event)"
                 />
-                <picker mode="date" :value="line.expiryDate" @change="onExpiryPick(line, $event)">
-                  <view class="picker">到期 {{ line.expiryDate || '请选择' }}</view>
+                <picker
+                  mode="date"
+                  :value="line.expiryDate"
+                  :start="minExpiryDate"
+                  @change="onExpiryPick(line, $event)"
+                >
+                  <view class="picker">到期日（必填）{{ line.expiryDate || '请选择' }}</view>
                 </picker>
               </template>
             </view>
           </view>
-          <!-- 语义说明（2026-10-23 审计 M6）：全部行保持默认=整单收货；
-               任一行调低=部分收货，只入库有增量的行，未调整的行不入库 -->
+          <!-- 语义说明（2026-12-27 收口）：只提交有增量/批次修正的行，
+               整行未到保持已收数即不入库，待收保留 -->
           <text v-if="canReceiveSatellitePurchase(order.status)" class="recv-hint"
-            >全部行保持默认即整单收货；只到了部分货时，把实收数调低，未调整的行不入库</text
+            >实收数是累计数（默认补齐待收）；整行未到的把实收数保持在已收数（未收过填
+            0），该行本次不入库、待收保留；到期日在 {{ minExpiryDate }} 之前的临期品会被拒收</text
           >
           <app-button
             v-if="canReceiveSatellitePurchase(order.status)"
             variant="primary"
             block
             :loading="receivingId === order.purchaseOrderId"
-            :disabled="!canConfirmSatelliteReceive(order.lines || [])"
+            :disabled="!canConfirmOrder(order) || withdrawingId === order.purchaseOrderId"
             label="货已到仓，确认收货"
             @click="receive(order)"
           />
@@ -211,16 +316,15 @@
           <app-button
             v-if="canWithdrawSatellitePurchase(order)"
             block
+            :disabled="receivingId === order.purchaseOrderId"
             :loading="withdrawingId === order.purchaseOrderId"
             label="撤回采购单"
             @click="withdrawOrder(order)"
           />
           <text
-            v-if="
-              canReceiveSatellitePurchase(order.status) && satelliteReceiveHint(order.lines || [])
-            "
+            v-if="canReceiveSatellitePurchase(order.status) && receiveHintFor(order)"
             class="hint"
-            >{{ satelliteReceiveHint(order.lines || []) }}</text
+            >{{ receiveHintFor(order) }}</text
           >
         </view>
       </view>
@@ -248,16 +352,26 @@ import {
   defaultSatelliteReceiveBatch,
   defaultSatelliteReceiveExpiry,
   isSuspectSingleUnitPurchaseCost,
+  matchesPurchaseSkuKeyword,
+  matchesSatellitePurchaseFilter,
   parsePurchaseQtyInput,
   purchaseCatalogPriceLabel,
   purchaseLineAmountText,
+  purchaseLineRemainingQty,
   purchaseLineTotalUnits,
+  purchaseOrderLineUnitLabel,
+  purchaseOrderQtySummary,
   purchaseOrderTotalText,
   purchaseSelectedTotalCents,
+  satellitePurchaseApprovalText,
+  satellitePurchaseRejectText,
   satellitePurchaseStatusLabel,
   satellitePurchaseSubmitHint,
   satelliteReceiveHint,
-  suspectSingleUnitPurchaseCostHint
+  satelliteReceiveMinExpiryDate,
+  satelliteReceiveSubmittedLines,
+  suspectSingleUnitPurchaseCostHint,
+  type SatellitePurchaseStatusFilter
 } from '@/utils/purchase-display';
 
 // 2026-12-07 修：app-underline-tabs 的 items 字段名是 key（其余 17 处页面都按 key 传），
@@ -297,11 +411,20 @@ async function ensurePurchaseAccess(): Promise<boolean> {
     listError.value = pageError.value;
     return false;
   }
-  return canView.value;
+  if (!canView.value) {
+    // 无权限不能落假空态（此前申请页空白、单据页「暂无采购单」，现场无从判断）
+    pageError.value = '当前账号无采购权限（merchant:replenishment:view），请联系管理员开通';
+    listError.value = pageError.value;
+    return false;
+  }
+  return true;
 }
 
 const warehouseId = ref('');
 const warehouseName = ref('');
+const warehouseAddress = ref('');
+const skuKeyword = ref('');
+const purchaseNotes = ref('');
 const pageError = ref('');
 const createLoading = ref(false);
 const submitting = ref(false);
@@ -335,7 +458,8 @@ type SkuLine = {
 };
 
 const suppliers = ref<SupplierRow[]>([]);
-const supplierIndex = ref(0);
+// -1 = 未选：此前默认自动选第一家，现场没注意就会下错供应商（提交确认再兜一层）
+const supplierIndex = ref(-1);
 const skuLines = ref<SkuLine[]>([]);
 const supplierLabels = computed(() => suppliers.value.map((s) => s.supplierName || s.supplierId));
 
@@ -351,6 +475,7 @@ type OrderLine = {
   /** 每件采购单价（整数分） */
   unitCostCents?: number;
   returnedQty?: number;
+  productionDate?: string;
   /** 件装数快照：采购数按「件」，收货入库按 件×packQty 换算 */
   packQty?: number;
   /** 服务端累计已收数（hydrate 时快照；后端对 ≤该值的目标静默无操作）。 */
@@ -359,17 +484,29 @@ type OrderLine = {
   expiryDate?: string;
 };
 
-const orders = ref<
-  {
-    purchaseOrderId: number;
-    supplierId: string;
-    supplierName?: string;
-    status: string;
-    createdAt?: string;
-    receivedAt?: string;
-    lines?: OrderLine[];
-  }[]
->([]);
+type PurchaseOrderRow = {
+  purchaseOrderId: number;
+  supplierId: string;
+  supplierName?: string;
+  warehouseId?: string;
+  warehouseName?: string;
+  status: string;
+  refNo?: string;
+  notes?: string;
+  createdAt?: string;
+  receivedAt?: string;
+  approvalCurrentNodeName?: string | null;
+  approvalPendingForMe?: boolean | null;
+  approvalPendingAssigneeNames?: string[] | null;
+  approvalSelfSubmitted?: boolean | null;
+  approvalRejectReason?: string | null;
+  lines?: OrderLine[];
+};
+const orders = ref<PurchaseOrderRow[]>([]);
+const listKeyword = ref('');
+const listFilter = ref<SatellitePurchaseStatusFilter>('ALL');
+/** 收货到期日下限（后端临期 7 天拒收），picker 与校验同口径 */
+const minExpiryDate = satelliteReceiveMinExpiryDate();
 const listLoading = ref(false);
 const listError = ref('');
 const receivingId = ref<number | null>(null);
@@ -378,6 +515,45 @@ const withdrawingId = ref<number | null>(null);
 /** 金额（分→¥）。采购页此前没有任何金额展示，2026-12-09 补。 */
 const money = (cents?: number | null) => fmtMoney(cents);
 const selectedCount = computed(() => skuLines.value.filter((l) => l.selected && l.qty > 0).length);
+const selectedCases = computed(() =>
+  skuLines.value.reduce((sum, l) => sum + (l.selected && l.qty > 0 ? l.qty : 0), 0)
+);
+const filteredSkuLines = computed(() =>
+  skuLines.value.filter((l) => matchesPurchaseSkuKeyword(l, skuKeyword.value))
+);
+const filteredOrders = computed(() =>
+  orders.value.filter((o) => matchesSatellitePurchaseFilter(o, listFilter.value, listKeyword.value))
+);
+function countListFilter(f: SatellitePurchaseStatusFilter) {
+  return orders.value.filter((o) => matchesSatellitePurchaseFilter(o, f, '')).length;
+}
+const listFilterTabs = computed(() => [
+  { key: 'ALL', label: `全部 ${countListFilter('ALL')}` },
+  { key: 'PENDING_APPROVAL', label: `待审核 ${countListFilter('PENDING_APPROVAL')}` },
+  { key: 'RECEIVABLE', label: `待收货 ${countListFilter('RECEIVABLE')}` },
+  { key: 'RECEIVED', label: `已收货 ${countListFilter('RECEIVED')}` },
+  { key: 'REJECTED', label: `已驳回 ${countListFilter('REJECTED')}` },
+  { key: 'CANCELLED', label: `已取消 ${countListFilter('CANCELLED')}` }
+]);
+
+function onListFilterTab(value: string) {
+  listFilter.value = value as SatellitePurchaseStatusFilter;
+}
+
+function clearListFilter() {
+  listFilter.value = 'ALL';
+  listKeyword.value = '';
+}
+
+/** 卡头数量进度：X 种 · 采购 Y 件 · 已收 A 件 · 待收 B 件（已退单列） */
+function purchaseOrderQtySummaryText(lines: OrderLine[]): string {
+  const q = purchaseOrderQtySummary(lines);
+  const parts = [`${q.lineCount} 种`, `采购 ${q.orderedCases} 件`];
+  if (q.receivedCases > 0) parts.push(`已收 ${q.receivedCases} 件`);
+  if (q.remainingCases > 0) parts.push(`待收 ${q.remainingCases} 件`);
+  if (q.returnedCases > 0) parts.push(`已退 ${q.returnedCases} 件`);
+  return parts.join(' · ');
+}
 const selectedTotalCents = computed(() => purchaseSelectedTotalCents(skuLines.value));
 
 const canSubmit = computed(() =>
@@ -489,10 +665,26 @@ function hydrateReceiveLines(
     const prev = prevByKey?.get(key);
     const prevOrig = receiveLineOriginals.get(key);
     if (prev && prevOrig) {
-      // MA-550：刷新/切页签保留用户已改字段；原快照不动（否则下次刷新丢失「已改」判据）
-      if (String(prev.batchNo || '') !== prevOrig.batchNo) hydrated.batchNo = prev.batchNo;
-      if (String(prev.expiryDate || '') !== prevOrig.expiryDate) {
-        hydrated.expiryDate = prev.expiryDate;
+      const prevEdited =
+        String(prev.batchNo || '') !== prevOrig.batchNo ||
+        String(prev.expiryDate || '') !== prevOrig.expiryDate;
+      const serverCaughtUp =
+        String(hydrated.batchNo || '') === String(prev.batchNo || '') &&
+        String(hydrated.expiryDate || '') === String(prev.expiryDate || '');
+      if (!prevEdited || serverCaughtUp) {
+        // 无未提交修正，或服务端已落到本地修正值（收货成功/他人已改成同值）：
+        // 快照重置为服务端当前值。原实现永不清除「已修正」标记，刷新后假有变更、
+        // 可反复重提旧批次覆盖他人后续修正。
+        receiveLineOriginals.set(key, {
+          batchNo: String(hydrated.batchNo || ''),
+          expiryDate: String(hydrated.expiryDate || '')
+        });
+      } else {
+        // MA-550：刷新/切页签保留用户已改字段；原快照不动（否则下次刷新丢失「已改」判据）
+        if (String(prev.batchNo || '') !== prevOrig.batchNo) hydrated.batchNo = prev.batchNo;
+        if (String(prev.expiryDate || '') !== prevOrig.expiryDate) {
+          hydrated.expiryDate = prev.expiryDate;
+        }
       }
       const def = Math.max(Number(hydrated.orderedQty) || 0, Number(hydrated.alreadyReceived) || 0);
       if (Number(prev.receivedQty) !== def) {
@@ -527,8 +719,9 @@ async function loadCreate() {
     if (seq !== createSeq) return;
     warehouseId.value = wh.warehouseId || '';
     warehouseName.value = wh.warehouseName || wh.warehouseId || '';
+    warehouseAddress.value = wh.address || '';
     suppliers.value = sup || [];
-    if (supplierIndex.value >= suppliers.value.length) supplierIndex.value = 0;
+    if (supplierIndex.value >= suppliers.value.length) supplierIndex.value = -1;
     // MA-550：刷新保留用户已选/已填数量（否则下拉/切页签即丢失，合计归零）
     const prev = new Map(skuLines.value.map((l) => [l.skuId, l]));
     skuLines.value = (skus || []).map((sku) => {
@@ -597,17 +790,18 @@ function supplierName(id: string) {
  * 供应商少发/运输破损时按实收入账，剩余量可后续再收。
  */
 function adjustReceivedQty(line: OrderLine, delta: number) {
-  // 下限=已收数（后端对 ≤已收 的目标静默无操作，UI 直接不允许调低到已收以下）。
-  const max = Math.max(1, line.orderedQty, line.alreadyReceived ?? 0);
-  const floor = Math.max(1, line.alreadyReceived ?? 0);
-  const current = Math.max(floor, Number(line.receivedQty) || line.orderedQty);
+  // 下限=已收数（未收过即 0）：整行未到时调到 0 表示本次不收该行；
+  // 后端对 ≤已收 的目标静默无操作，提交时这类行直接不发（见 receive）。
+  const max = Math.max(line.orderedQty, line.alreadyReceived ?? 0);
+  const floor = Math.max(0, line.alreadyReceived ?? 0);
+  const current = Math.max(floor, Number(line.receivedQty ?? line.orderedQty) || 0);
   line.receivedQty = Math.min(max, Math.max(floor, current + delta));
 }
 
 /** 第四轮 B8：实收数量直输，钳制口径与步进器一致（已收下限..采购上限） */
 function onReceivedQtyInput(line: OrderLine, e: unknown) {
-  const max = Math.max(1, line.orderedQty, line.alreadyReceived ?? 0);
-  const floor = Math.max(1, line.alreadyReceived ?? 0);
+  const max = Math.max(line.orderedQty, line.alreadyReceived ?? 0);
+  const floor = Math.max(0, line.alreadyReceived ?? 0);
   const raw = eventInput(e);
   const parsed = parsePurchaseQtyInput(raw, { min: floor, max });
   if (parsed == null) {
@@ -621,12 +815,29 @@ function onReceivedQtyInput(line: OrderLine, e: unknown) {
   line.receivedQty = parsed;
 }
 
+/** 本次提交行判定须带批次修正标记，与 receive 的 payload 过滤同口径。 */
+function annotatedReceiveLines(order: { lines?: OrderLine[] }) {
+  return (order.lines || []).map((line) => ({
+    ...line,
+    batchEdited: isReceiveLineBatchEdited(line)
+  }));
+}
+
+function canConfirmOrder(order: { lines?: OrderLine[] }): boolean {
+  return canConfirmSatelliteReceive(annotatedReceiveLines(order));
+}
+
+function receiveHintFor(order: { lines?: OrderLine[] }): string {
+  return satelliteReceiveHint(annotatedReceiveLines(order));
+}
+
 async function withdrawOrder(order: {
   purchaseOrderId: number;
   status: string;
   lines?: OrderLine[];
 }) {
-  if (withdrawingId.value || !canWithdrawSatellitePurchase(order)) return;
+  if (withdrawingId.value || receivingId.value || !canWithdrawSatellitePurchase(order)) return;
+  withdrawingId.value = order.purchaseOrderId;
   const confirmed = await new Promise<boolean>((resolve) => {
     uni.showModal({
       title: '撤回采购单',
@@ -637,8 +848,10 @@ async function withdrawOrder(order: {
       fail: () => resolve(false)
     });
   });
-  if (!confirmed) return;
-  withdrawingId.value = order.purchaseOrderId;
+  if (!confirmed) {
+    withdrawingId.value = null;
+    return;
+  }
   try {
     await merchantApi.withdrawSatellitePurchaseOrder(order.purchaseOrderId);
     showSuccess(`已撤回采购单 ${order.purchaseOrderId}`);
@@ -651,7 +864,7 @@ async function withdrawOrder(order: {
 }
 
 async function receive(order: { purchaseOrderId: number; lines?: OrderLine[] }) {
-  if (receivingId.value || !canConfirmSatelliteReceive(order.lines || [])) return;
+  if (receivingId.value || withdrawingId.value || !canConfirmOrder(order)) return;
   // 修复 2026-10-14：目标 ≤ 已收 时后端静默 return 0（无入库），此前却 toast 成功。
   const hasDelta = (order.lines || []).some(
     (line) =>
@@ -664,34 +877,54 @@ async function receive(order: { purchaseOrderId: number; lines?: OrderLine[] }) 
     showError('收货未变化：没有可入库的增量，也没有批次/效期修正');
     return;
   }
+  // 只提交本次有增量或批次/效期修正的行（2026-12-27 收口，替代整单/部分双模式）：
+  // - 整行未到（实收=已收，含 0）与已收满的行不发，后端只遍历请求 lines，待收保留；
+  // - 此前双模式下「只缺一行、其余全到」无从表达，且整单模式会把已收满行连同
+  //   hydrate 预填的默认批次/效期一并重发，有覆盖真实批次的风险；
+  // - 批次/效期修正行保留（后端 P1-1 对无增量行也落库修正），纯数量过滤会丢修正。
+  const payloadLines = satelliteReceiveSubmittedLines(annotatedReceiveLines(order));
+  const deltaCases = payloadLines.reduce(
+    (sum, l) => sum + Math.max(0, (Number(l.receivedQty) || 0) - (l.alreadyReceived ?? 0)),
+    0
+  );
+  const skippedKinds = (order.lines || []).length - payloadLines.length;
   receivingId.value = order.purchaseOrderId;
+  const confirmed = await new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: '确认收货',
+      content:
+        `采购单 ${order.purchaseOrderId}：本次入库 ${payloadLines.length} 种 · ${deltaCases} 件` +
+        (skippedKinds > 0 ? `；另有 ${skippedKinds} 种本次不入库，待收保留` : '') +
+        '。入库后库存与供应商应付同步记账，确认无误？',
+      confirmText: '确认收货',
+      cancelText: '再核对',
+      success: (res) => resolve(res.confirm === true),
+      fail: () => resolve(false)
+    });
+  });
+  if (!confirmed) {
+    receivingId.value = null;
+    return;
+  }
   try {
-    const lines = order.lines || [];
-    // 语义收口（2026-10-23 审计 M6/M4）：
-    // - 整单模式：所有行都保持默认（实收=剩余全量）→ 全量行提交，行为与旧版一致；
-    // - 部分模式：任一行被调低（实收 < 默认全额）→ 只提交「有增量」的行。
-    //   后端对请求里没有的行不收货（ProcurementService 只遍历请求 lines，@NotEmpty 仅要求 ≥1 行），
-    //   此前 A 行改 3、未调整的 B 行也按 5 全额入库的写穿场景由此消除。
-    // - 🔴 修正（第四轮回归）：有增量之外，「批次/效期被修正」的行也必须保留——
-    //   后端对数量无增量的行同样会持久化 batchNo/expiryDate（P1-1），
-    //   按纯数量过滤会把这类修正静默丢掉。
-    const defaultFull = (l: OrderLine) => Math.max(l.orderedQty, l.alreadyReceived ?? 0);
-    const partialMode = lines.some((l) => (Number(l.receivedQty) || 0) < defaultFull(l));
-    const payloadLines = partialMode
-      ? lines.filter(
-          (l) =>
-            (Number(l.receivedQty) || 0) > (l.alreadyReceived ?? 0) || isReceiveLineBatchEdited(l)
-        )
-      : lines;
     await merchantApi.receiveSatellitePurchaseOrder(order.purchaseOrderId, {
       lines: payloadLines.map((line) => ({
         lineId: line.lineId,
         skuId: line.skuId,
         batchNo: String(line.batchNo || '').trim(),
         expiryDate: String(line.expiryDate || '').trim(),
-        receivedQty: Math.max(1, Number(line.receivedQty) || line.orderedQty)
+        // submitted 行目标必 >0（有增量或批次修正且目标>0），不再钳到 1 误收整行缺货
+        receivedQty: Number(line.receivedQty) || line.orderedQty
       }))
     });
+    // 成功即把已提交行快照推进到提交值：随后的 loadOrders 若失败/服务端已规范化，
+    // 也不会把已落库修正继续判为「待提交变更」反复重提覆盖他人。
+    for (const line of payloadLines) {
+      receiveLineOriginals.set(receiveLineKey(line), {
+        batchNo: String(line.batchNo || '').trim(),
+        expiryDate: String(line.expiryDate || '').trim()
+      });
+    }
     showSuccess(`已收货 采购单 ${order.purchaseOrderId}`);
     await loadOrders();
   } catch (e) {
@@ -715,6 +948,30 @@ async function submit() {
       packQty: line.packQty
     }));
   submitting.value = true;
+  // 提交前确认：供应商/收货仓/件数/总额一屏说清，疑似单价录错时额外提醒
+  const suspectCount = skuLines.value.filter(
+    (l) => l.selected && l.qty > 0 && isSuspectSingleUnitPurchaseCost(l)
+  ).length;
+  const confirmed = await new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: '提交采购申请',
+      content:
+        `供应商 ${supplier.supplierName || supplier.supplierId} · 收货仓 ${warehouseName.value}\n` +
+        `${selectedCount.value} 种 · ${selectedCases.value} 件 · 合计 ${money(selectedTotalCents.value)}` +
+        (purchaseNotes.value.trim() ? `\n备注：${purchaseNotes.value.trim()}` : '') +
+        (suspectCount > 0
+          ? `\n⚠ ${suspectCount} 种商品采购价疑似按单件录入，请确认目录价无误`
+          : ''),
+      confirmText: '确认提交',
+      cancelText: '再核对',
+      success: (res) => resolve(res.confirm === true),
+      fail: () => resolve(false)
+    });
+  });
+  if (!confirmed) {
+    submitting.value = false;
+    return;
+  }
   try {
     // 键在第一次提交时生成，失败/超时重试沿用同一个（成功后才清）
     if (!submitRequestNo.value) submitRequestNo.value = newSubmitRequestNo();
@@ -722,10 +979,14 @@ async function submit() {
       supplierId: supplier.supplierId,
       warehouseId: warehouseId.value,
       refNo: submitRequestNo.value,
+      notes: purchaseNotes.value.trim() || undefined,
       lines
     });
-    showSuccess(`已提交采购单 ${created.purchaseOrderId}`);
+    showSuccess(
+      `已提交采购单 ${created.purchaseOrderId}，${satellitePurchaseStatusLabel(created.status)}`
+    );
     submitRequestNo.value = '';
+    purchaseNotes.value = '';
     skuLines.value.forEach((line) => {
       line.selected = false;
       line.qty = 0;

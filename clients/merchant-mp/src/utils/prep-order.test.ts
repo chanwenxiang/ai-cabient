@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  batchLockTargets,
   prepOrderGeneratedMs,
+  prepOrderStatusLabel,
+  prepTaskStatusLabel,
+  prunePickedPrepIds,
   sortByGeneratedAt,
   sortByGeneratedTime,
   taskTimeMs
@@ -91,5 +95,29 @@ describe('sortByGeneratedAt（备货单卡片，按单据生成时间）', () =>
     const input = [older, newer];
     sortByGeneratedAt(input, 'desc');
     expect(input).toEqual([older, newer]);
+  });
+});
+
+describe('prunePickedPrepIds / batchLockTargets（旧勾选裁剪）', () => {
+  const orders = [
+    { prepOrderId: 1, deviceId: 'D1', deviceName: '一号柜', status: 'DRAFT' },
+    { prepOrderId: 2, deviceId: 'D2', deviceName: '二号柜', status: 'LOCKED' },
+    { prepOrderId: 3, deviceId: 'D3', deviceName: '三号柜', status: 'DRAFT' }
+  ];
+  it('只保留当前仍为 DRAFT 的勾选，去重', () => {
+    expect(prunePickedPrepIds([1, 2, 3, 3, 99], orders)).toEqual([1, 3]);
+    expect(prunePickedPrepIds([1], [])).toEqual([]);
+  });
+  it('提交校验列出目标柜与失效 id', () => {
+    const r = batchLockTargets([3, 2], orders);
+    expect(r.targets.map((o) => o.deviceName)).toEqual(['三号柜']);
+    expect(r.staleIds).toEqual([2]);
+  });
+  it('未知状态不冒充待锁定/待开始', () => {
+    expect(prepOrderStatusLabel('DRAFT')).toBe('待锁定');
+    expect(prepOrderStatusLabel('WEIRD')).toBe('状态待确认');
+    expect(prepOrderStatusLabel(undefined)).toBe('状态待确认');
+    expect(prepTaskStatusLabel('PENDING')).toBe('待开始');
+    expect(prepTaskStatusLabel('WEIRD')).toBe('状态待确认');
   });
 });

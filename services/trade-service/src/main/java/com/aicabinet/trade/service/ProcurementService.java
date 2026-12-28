@@ -123,12 +123,27 @@ public class ProcurementService {
         Supplier supplier = supplierRepository.findById(supplierId).orElseGet(Supplier::new);
         supplier.setSupplierId(supplierId);
         supplier.setSupplierName(required(request.supplierName(), "supplierName"));
-        supplier.setContactName(trimToNull(request.contactName()));
-        supplier.setContactPhone(trimToNull(request.contactPhone()));
-        supplier.setStatus(request.status() != null && !request.status().isBlank()
-                ? request.status().trim().toUpperCase() : "ACTIVE");
-        supplier.setPaymentTermsDays(request.paymentTermsDays() != null ? request.paymentTermsDays() : 30);
-        supplier.setCreditLimitCents(request.creditLimitCents());
+        // 脱敏车道：列表 DTO 已后端脱敏，编辑表单回传掩码时保原值（同 SystemConfig
+        // 掩码占位口径），运营改号须填完整新值；空串仍表示清空。
+        supplier.setContactName(keepIfMasked(request.contactName(), supplier.getContactName()));
+        supplier.setContactPhone(keepIfMasked(request.contactPhone(), supplier.getContactPhone()));
+        // 状态白名单：非法值此前原样落库，采购按 ACTIVE 判可用即被静默停用。
+        // 未提供（null/空）保留存量，新建实体默认 ACTIVE。
+        if (request.status() != null && !request.status().isBlank()) {
+            String status = request.status().trim().toUpperCase();
+            if (!"ACTIVE".equals(status) && !"INACTIVE".equals(status)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "供应商状态仅支持 ACTIVE/INACTIVE");
+            }
+            supplier.setStatus(status);
+        }
+        // 未提供保留存量：CSV 导入不带账期/额度列，此前 null 把账期重置 30 天、额度清 null。
+        if (request.paymentTermsDays() != null) {
+            supplier.setPaymentTermsDays(request.paymentTermsDays());
+        } // 未提供：存量保留原账期，新建实体默认 30 天（Supplier 字段默认）
+        if (request.creditLimitCents() != null) {
+            supplier.setCreditLimitCents(request.creditLimitCents());
+        }
         // V612 证照字段；credentialGraceUntil 只读（迁移回填），入参忽略防自助续宽限。
         // 四字段全 null=旧调用方未提供（CSV/旧前端）→ 保留存量证照不误清；
         // 任一非 null（含空串）=表单整单提交，按提交值覆盖（空串/空日期=清空）。
@@ -137,10 +152,13 @@ public class ProcurementService {
                 || request.licenseValidUntil() != null
                 || request.licenseImageUrl() != null;
         if (credentialProvided) {
-            supplier.setBusinessLicenseNo(trimToNull(request.businessLicenseNo()));
-            supplier.setFoodBusinessLicenseNo(trimToNull(request.foodBusinessLicenseNo()));
+            supplier.setBusinessLicenseNo(
+                    keepIfMasked(request.businessLicenseNo(), supplier.getBusinessLicenseNo()));
+            supplier.setFoodBusinessLicenseNo(
+                    keepIfMasked(request.foodBusinessLicenseNo(), supplier.getFoodBusinessLicenseNo()));
             supplier.setLicenseValidUntil(request.licenseValidUntil());
-            supplier.setLicenseImageUrl(trimToNull(request.licenseImageUrl()));
+            supplier.setLicenseImageUrl(
+                    keepIfMasked(request.licenseImageUrl(), supplier.getLicenseImageUrl()));
         }
         Supplier saved = supplierRepository.save(supplier);
         // updateById 跳过 null：明确清空证照须显式 UPDATE 落库，否则旧证照号永不清。
@@ -324,9 +342,19 @@ public class ProcurementService {
     @Transactional(readOnly = true)
     public List<PurchaseOrderDto> listSatellitePurchaseOrders(Long operatorId) {
         Warehouse mine = requireOperatorManagedWarehouse(operatorId);
-        return purchaseOrderRepository.searchPage(null, mine.getWarehouseId(), false, false, 0, 50)
-                .getRecords().stream()
-                .map(this::toPurchaseDto)
+        List<PurchaseOrder> records = purchaseOrderRepository
+                .searchPage(null, mine.getWarehouseId(), false, false, 0, 50).getRecords();
+        // 2026-12-27 采购单 sweep：与运营分页列表同口径回填审批待办视图——
+        // 此前 map(this::toPurchaseDto) 传 view=null，节点/待处理人永远为空，
+        // 小程序待审核单只剩「待审核」三个字，提交人不知道卡在谁手里。
+        List<String> pendingBizIds = records.stream()
+                .filter(o -> PENDING_APPROVAL.equals(o.getStatus()))
+                .map(o -> String.valueOf(o.getPurchaseOrderId()))
+                .toList();
+        java.util.Map<String, ApprovalWorkflowService.ApprovalPendingView> pendingViews =
+                approvalWorkflowService.pendingViewsForBiz(BIZ_PURCHASE_ORDER, pendingBizIds, operatorId);
+        return records.stream()
+                .map(o -> toPurchaseDto(o, pendingViews.get(String.valueOf(o.getPurchaseOrderId()))))
                 .toList();
     }
 
@@ -1148,15 +1176,37 @@ public class ProcurementService {
         );
     }
 
+    /**
+     * 脱敏车道：供应商 DTO 一律后端脱敏（列表/卫星仓/保存回执同口径，与商户列表
+     * 一致），不再靠前端遮罩——此前 contactPhone/证照号/证照图 URL 明文下发，
+     * CSV 导出也随之落盘。编辑回传掩码由 {@link #keepIfMasked} 保原值。
+     */
     private SupplierDto toSupplierDto(Supplier supplier) {
         return new SupplierDto(
-                supplier.getSupplierId(), supplier.getSupplierName(), supplier.getContactName(),
-                supplier.getContactPhone(), supplier.getStatus(),
+                supplier.getSupplierId(), supplier.getSupplierName(),
+                com.aicabinet.common.util.SensitiveMask.name(supplier.getContactName()),
+                com.aicabinet.common.util.PhoneMask.mask(supplier.getContactPhone()),
+                supplier.getStatus(),
                 supplier.getPaymentTermsDays(), supplier.getCreditLimitCents(), supplier.getCreatedAt(),
-                supplier.getBusinessLicenseNo(), supplier.getFoodBusinessLicenseNo(),
-                supplier.getLicenseValidUntil(), supplier.getLicenseImageUrl(),
+                com.aicabinet.common.util.SensitiveMask.identifier(supplier.getBusinessLicenseNo()),
+                com.aicabinet.common.util.SensitiveMask.identifier(supplier.getFoodBusinessLicenseNo()),
+                supplier.getLicenseValidUntil(),
+                com.aicabinet.common.util.SensitiveMask.url(supplier.getLicenseImageUrl()),
                 supplier.getCredentialGraceUntil()
         );
+    }
+
+    /** 入参含掩码星号且存量非空 ⇒ 视为「未修改」保原值；无存量时拒绝掩码落库。 */
+    private static String keepIfMasked(String incoming, String existing) {
+        String trimmed = trimToNull(incoming);
+        if (trimmed != null && trimmed.contains("*")) {
+            if (existing != null && !existing.isBlank()) {
+                return existing;
+            }
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "脱敏值不能直接保存，请填写完整信息");
+        }
+        return trimmed;
     }
 
     private static String required(String value, String name) {

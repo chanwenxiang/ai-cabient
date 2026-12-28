@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.enums.SessionState;
 import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.CabinetOrderLine;
+import com.aicabinet.trade.domain.RecognitionResult;
 import com.aicabinet.trade.domain.ShoppingSession;
 import com.aicabinet.trade.mapper.CabinetOrderLineMapper;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
@@ -86,6 +87,48 @@ class OpsSessionOrderQueryServiceTest {
                 OpsSessionOrderQueryService.recognitionDurationMs(null, close));
         org.junit.jupiter.api.Assertions.assertNull(
                 OpsSessionOrderQueryService.recognitionDurationMs(close, close.minusSeconds(1)));
+        // 迟到识别跨天如实算（不钳制）：关门次日才落库 = 26h30m
+        assertEquals(26 * 3600_000L + 30 * 60_000L,
+                OpsSessionOrderQueryService.recognitionDurationMs(
+                        close, close.plusSeconds(26 * 3600 + 30 * 60)));
+        // 同刻落库 = 0（真零，不与缺失混淆）
+        assertEquals(0L, OpsSessionOrderQueryService.recognitionDurationMs(close, close));
+    }
+
+    /**
+     * 识别结束时刻挑选：demo seed 行与关门前脏行不得污染时长。
+     * V222 给无结果的已完成会话补 demo-rec-* 行（created_at=迁移时刻），
+     * V344 只清 prod——测试服存量单若混入会显数天假时长。
+     */
+    @Test
+    void pickRecognitionEnds_excludesDemoAndPreCloseRows() {
+        Instant close = Instant.parse("2026-12-20T02:00:00Z");
+        var closeBySession = java.util.Map.of("S-1", close, "S-2", close, "S-3", close);
+        var ends = OpsSessionOrderQueryService.pickRecognitionEnds(closeBySession, List.of(
+                // S-1：只有 demo 行 ⇒ 不入表（显暂无），不算迁移时刻假时长
+                recognitionRow("demo-rec-S-1", "S-1", "demo-v1", close.plusSeconds(3 * 24 * 3600)),
+                // S-2：关门前脏行 + 正常行 ⇒ 用正常行（15.6s），不被脏行拖成负值/暂无
+                recognitionRow("T-early", "S-2", "jiangyi-v1", close.minusSeconds(30)),
+                recognitionRow("T-real", "S-2", "jiangyi-v1", close.plusMillis(15_600)),
+                // S-3：两次落库取最早有效行，迟到二次上报不拉长
+                recognitionRow("T-late", "S-3", "jiangyi-v1", close.plusSeconds(3600)),
+                recognitionRow("T-first", "S-3", "jiangyi-v1", close.plusSeconds(20))));
+        org.junit.jupiter.api.Assertions.assertFalse(ends.containsKey("S-1"));
+        assertEquals(close.plusMillis(15_600), ends.get("S-2"));
+        assertEquals(close.plusSeconds(20), ends.get("S-3"));
+        // 无行/空入参 ⇒ 空表（全显暂无），不抛
+        assertTrue(OpsSessionOrderQueryService.pickRecognitionEnds(closeBySession, List.of()).isEmpty());
+        assertTrue(OpsSessionOrderQueryService.pickRecognitionEnds(null, null).isEmpty());
+    }
+
+    private static RecognitionResult recognitionRow(String taskId, String sessionId,
+                                                    String modelVersion, Instant createdAt) {
+        RecognitionResult row = new RecognitionResult();
+        row.setTaskId(taskId);
+        row.setSessionId(sessionId);
+        row.setModelVersion(modelVersion);
+        row.setCreatedAt(createdAt);
+        return row;
     }
 
     @Test

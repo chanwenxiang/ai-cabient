@@ -314,7 +314,7 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero as yuan, centsToYuanNumber, yuanToCents } from '@/utils/display';
+import { yuanText as yuan, centsToYuanNumber, yuanToCents } from '@/utils/display'; // 钱包/佣金缺失显未统计，不假 ¥0.00
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Box, Edit, Money, Tickets, User } from '@element-plus/icons-vue';

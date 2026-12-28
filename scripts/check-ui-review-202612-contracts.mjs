@@ -31,6 +31,7 @@ export const FILES = {
   merchantAlerts: 'clients/merchant-mp/src/pages/alerts/alerts.vue',
   merchantBills: 'clients/merchant-mp/src/pages/bills/bills.vue',
   merchantOrders: 'clients/merchant-mp/src/pages/orders/orders.vue',
+  merchantOrderExportScope: 'clients/merchant-mp/src/utils/merchant-p1-guards.ts',
   merchantOrderDetail: 'clients/merchant-mp/src/pages/order-detail/order-detail.vue',
   merchantTally: 'clients/merchant-mp/src/pages/tally-records/tally-records.vue',
   merchantDeviceDetail: 'clients/merchant-mp/src/pages/device-detail/device-detail.vue',
@@ -576,9 +577,10 @@ export function findUiReviewViolations(sources, trace) {
   const merchantOrders = src('merchantOrders');
   need(
     merchantOrders.includes('<scroll-view scroll-x :show-scrollbar="false" class="filter-aux">') &&
-      merchantOrders.includes('导出范围为所选柜机的全部订单，不受状态、时间、关键词筛选影响'),
+      merchantOrders.includes('{{ exportScopeText }}') &&
+      src('merchantOrderExportScope').includes('不受状态、时间、关键词筛选影响'),
     'MA-510',
-    '商户订单页筛选栏必须横向 scroll-view，导出说明必须是用户口径'
+    '商户订单页筛选栏必须横向 scroll-view，导出说明必须是用户口径（按所选柜机/组织动态生成且明示不受筛选影响）'
   );
   const merchantDeviceDetail = src('merchantDeviceDetail');
   need(

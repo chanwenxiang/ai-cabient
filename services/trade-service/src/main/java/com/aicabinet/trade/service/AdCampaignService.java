@@ -40,6 +40,7 @@ public class AdCampaignService {
     private static final Logger log = LoggerFactory.getLogger(AdCampaignService.class);
     private static final String AD_CAMPAIGN = "AD_CAMPAIGN";
     private static final String SPECIFIC = "SPECIFIC";
+    private static final String ALL = "ALL";
     /** V296/P3-6：投放端=消费者小程序轮播位（与柜机屏投放互不可见） */
     public static final String CHANNEL_MINI_PROGRAM = "MINI_PROGRAM";
     public static final String CHANNEL_CABINET_SCREEN = "CABINET_SCREEN";
@@ -122,9 +123,22 @@ public class AdCampaignService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "投放计划至少需要一个素材");
         }
         String scope = request.deviceScope() == null || request.deviceScope().isBlank()
-                ? "ALL" : request.deviceScope().trim().toUpperCase();
-        if (scope.equals(SPECIFIC)
-                && (request.deviceIds() == null || request.deviceIds().isEmpty())) {
+                ? ALL : request.deviceScope().trim().toUpperCase();
+        // deviceScope 白名单：非法值此前落库后下发侧按「非 SPECIFIC」当全设备投放，
+        // 拼写错误（如 SPECIFC）即把指定设备计划推到全部柜机。
+        if (!ALL.equals(scope) && !SPECIFIC.equals(scope)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "deviceScope 仅支持 ALL/SPECIFIC");
+        }
+        // 目标设备清单先归一（trim/去空/去重）：SPECIFIC 只传空白此前能过非空校验，
+        // 落库后变成零设备计划；域校验与落库必须用同一份归一清单。
+        List<String> targetDeviceIds = request.deviceIds() == null ? List.of()
+                : request.deviceIds().stream()
+                        .filter(d -> d != null && !d.isBlank())
+                        .map(String::trim)
+                        .distinct()
+                        .toList();
+        if (scope.equals(SPECIFIC) && targetDeviceIds.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "指定设备投放需要选择设备");
         }
         String channel = request.channel() == null || request.channel().isBlank()
@@ -132,6 +146,10 @@ public class AdCampaignService {
         if (!CHANNEL_CABINET_SCREEN.equals(channel) && !CHANNEL_MINI_PROGRAM.equals(channel)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "channel 仅支持 CABINET_SCREEN/MINI_PROGRAM");
         }
+        // P1 域绕过修复：ALL + deviceIds=[] 此前只遍历空清单即放行，非全局域运营
+        // 能把广告推到全部商户柜机。目标范围先过域闸（ALL 仅全局域、SPECIFIC 逐台子集），
+        // 再落库；编辑时还要过既有计划范围闸（见下方 requireOperatorCanOperateCampaign）。
+        requireOperatorCanWriteTargetScope(operatorId, scope, targetDeviceIds);
         String linkUrl = request.linkUrl() == null || request.linkUrl().isBlank()
                 ? null : request.linkUrl().trim();
         List<Long> assetIds = request.assetIds();
@@ -162,6 +180,9 @@ public class AdCampaignService {
         } else {
             campaign = campaignRepository.findByIdForUpdate(campaignId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
+            // 编辑双闸：既有计划范围（ALL/域外 SPECIFIC 仅全局域可动）+ 上方目标范围，
+            // 缺一都会让非全局域运营接管或扩散他域计划。
+            requireOperatorCanOperateCampaign(operatorId, campaign);
             campaign.setName(request.name().trim());
             campaign.setDeviceScope(scope);
             campaign.setChannel(channel);
@@ -178,16 +199,9 @@ public class AdCampaignService {
             }
         }
         replaceItems(campaign.getCampaignId(), request.assetIds());
-        // N-01 邻接（2026-11-17）：投放设备清单在 body 里，拦截器看不见 ⇒ 域受限运营
-        // 能把广告推到任意商户的柜机屏上（屏对着的是那家的消费者）。
-        // 越权一台即整体拒绝，不静默丢弃：悄悄裁剪会让运营以为「投放已生效」。
-        // operatorId == null 只可能来自内部任务（当前无此调用方，与 generateAll 的 null=不限同口径）。
-        if (operatorId != null && request.deviceIds() != null) {
-            for (String deviceId : request.deviceIds()) {
-                merchantScopeService.requireDeviceFilter(operatorId, deviceId);
-            }
-        }
-        replaceDevices(campaign.getCampaignId(), scope, request.deviceIds());
+        // 目标范围域闸已在落库前完成（requireOperatorCanWriteTargetScope）：
+        // 越权一台即整体拒绝，不静默丢弃——悄悄裁剪会让运营以为「投放已生效」。
+        replaceDevices(campaign.getCampaignId(), scope, targetDeviceIds);
         auditService.appendLog(operatorId, "AD_CAMPAIGN_UPSERT", AD_CAMPAIGN,
                 String.valueOf(campaign.getCampaignId()), NAME + campaign.getName());
         return toDto(campaign);
@@ -197,8 +211,13 @@ public class AdCampaignService {
     public AdCampaignDto launch(Long operatorId, Long campaignId) {
         return runWithCampaignLock(campaignId, () -> {
             AdCampaign campaign = requireCampaignForUpdate(campaignId);
+            requireOperatorCanOperateCampaign(operatorId, campaign);
             if (itemRepository.findByCampaignId(campaignId).isEmpty()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "投放计划没有素材，无法上线");
+            }
+            if (normalizeStoredScope(campaign.getDeviceScope()) == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "deviceScope 不合法（仅 ALL/SPECIFIC），请编辑修正后再上线");
             }
             campaign.setStatus("RUNNING");
             campaign.setUpdatedAt(Instant.now());
@@ -213,6 +232,7 @@ public class AdCampaignService {
     public AdCampaignDto stop(Long operatorId, Long campaignId) {
         return runWithCampaignLock(campaignId, () -> {
             AdCampaign campaign = requireCampaignForUpdate(campaignId);
+            requireOperatorCanOperateCampaign(operatorId, campaign);
             campaign.setStatus("STOPPED");
             campaign.setUpdatedAt(Instant.now());
             campaignRepository.updateById(campaign);
@@ -226,6 +246,7 @@ public class AdCampaignService {
     public void delete(Long operatorId, Long campaignId) {
         runWithCampaignLock(campaignId, () -> {
             AdCampaign campaign = requireCampaignForUpdate(campaignId);
+            requireOperatorCanOperateCampaign(operatorId, campaign);
             if ("RUNNING".equalsIgnoreCase(campaign.getStatus())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "投放中的计划请先停止再删除");
             }
@@ -246,7 +267,11 @@ public class AdCampaignService {
             if (CHANNEL_MINI_PROGRAM.equals(campaign.getChannel())) {
                 continue; // 小程序渠道不上柜机屏（V296/P3-6）
             }
-            if (SPECIFIC.equals(campaign.getDeviceScope())
+            String scope = normalizeStoredScope(campaign.getDeviceScope());
+            if (scope == null) {
+                continue; // 存量非法 deviceScope fail-closed：不下发（见 normalizeStoredScope）
+            }
+            if (SPECIFIC.equals(scope)
                     && deviceRepository.findByCampaignId(campaign.getCampaignId()).stream()
                     .noneMatch(d -> d.getDeviceId().equalsIgnoreCase(deviceId))) {
                 continue;
@@ -294,7 +319,11 @@ public class AdCampaignService {
             if (!CHANNEL_MINI_PROGRAM.equals(campaign.getChannel())) {
                 continue;
             }
-            if (SPECIFIC.equals(campaign.getDeviceScope())) {
+            String scope = normalizeStoredScope(campaign.getDeviceScope());
+            if (scope == null) {
+                continue; // 存量非法 deviceScope fail-closed：不出（见 normalizeStoredScope）
+            }
+            if (SPECIFIC.equals(scope)) {
                 if (deviceId == null || deviceId.isBlank()) {
                     continue;
                 }
@@ -363,9 +392,16 @@ public class AdCampaignService {
                     campaignId, campaign.getStatus());
             return;
         }
+        // 存量非法 deviceScope fail-closed：不下发的计划也不计曝光/点击（见 normalizeStoredScope）
+        String scope = normalizeStoredScope(campaign.getDeviceScope());
+        if (scope == null) {
+            log.debug("ad play event dropped: campaign {} has invalid deviceScope",
+                    campaignId);
+            return;
+        }
         // 设备范围只在「调用方报了柜机号」时校验：小程序侧 device_id 留空，没有柜可校
         if (deviceKey != null && !CHANNEL_MINI_PROGRAM.equals(campaign.getChannel())
-                && SPECIFIC.equals(campaign.getDeviceScope())
+                && SPECIFIC.equals(scope)
                 && deviceRepository.findByCampaignId(campaignId).stream()
                 .noneMatch(d -> d.getDeviceId().equalsIgnoreCase(deviceKey))) {
             log.debug("ad play event dropped: device {} not in campaign {} device scope",
@@ -441,6 +477,66 @@ public class AdCampaignService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "eventType 仅支持 IMPRESSION/COMPLETE/CLICK");
         }
         return type;
+    }
+
+    /**
+     * 存量 deviceScope 归一：仅 ALL/SPECIFIC 合法（大小写不敏感，兼容旧小写行）；
+     * 其余（含 null/空/拼写错误）返回 null，下发与曝光统计一律 fail-closed 不投放，
+     * 不得再按「非 SPECIFIC = 全设备」兜底。
+     */
+    static String normalizeStoredScope(String deviceScope) {
+        if (deviceScope == null || deviceScope.isBlank()) {
+            return null;
+        }
+        String scope = deviceScope.trim().toUpperCase();
+        return ALL.equals(scope) || SPECIFIC.equals(scope) ? scope : null;
+    }
+
+    /**
+     * 目标投放范围域闸（创建/编辑共用）：ALL 是全商户投放，只有全局域运营可写；
+     * SPECIFIC 必须逐台落在操作者数据范围内（子集校验，越权一台整体拒绝）。
+     * operatorId == null 只可能来自内部任务（当前无此调用方，与既有 null=不限同口径）。
+     */
+    private void requireOperatorCanWriteTargetScope(Long operatorId, String scope,
+                                                    List<String> deviceIds) {
+        if (operatorId == null) {
+            return;
+        }
+        if (ALL.equals(scope)) {
+            if (!merchantScopeService.isGlobalScope(operatorId)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "全部设备投放仅限全局域运营账号，请改为指定本域设备投放");
+            }
+            return;
+        }
+        for (String deviceId : deviceIds) {
+            merchantScopeService.requireDeviceAccess(operatorId, deviceId);
+        }
+    }
+
+    /**
+     * 既有计划域闸（编辑/上线/停止/删除共用）：按计划现有范围判定——
+     * ALL 与存量非法 scope 仅全局域可操作（非法值下发侧已 fail-closed，
+     * 修正/清理也归全局域）；SPECIFIC 须全部绑定设备都在操作者域内，
+     * 零绑定设备归属不明，非全局域一律 fail-closed 拒绝。
+     */
+    private void requireOperatorCanOperateCampaign(Long operatorId, AdCampaign campaign) {
+        if (operatorId == null || merchantScopeService.isGlobalScope(operatorId)) {
+            return;
+        }
+        String scope = normalizeStoredScope(campaign.getDeviceScope());
+        if (!SPECIFIC.equals(scope)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "全部设备投放计划仅限全局域运营账号操作");
+        }
+        List<AdCampaignDevice> devices = deviceRepository.findByCampaignId(campaign.getCampaignId());
+        if (devices.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "投放计划未绑定设备，无法判定数据范围，请联系全局域运营处理");
+        }
+        for (AdCampaignDevice device : devices) {
+            merchantScopeService.requireDeviceAccess(operatorId, device.getDeviceId());
+        }
     }
 
     private void replaceItems(Long campaignId, List<Long> assetIds) {

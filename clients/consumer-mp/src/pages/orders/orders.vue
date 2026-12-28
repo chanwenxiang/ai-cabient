@@ -401,7 +401,8 @@ const orders = ref<OrderSummary[]>([]);
 const disputes = ref<DisputeTicketDto[]>([]);
 const pageIndex = ref(0);
 const hasMore = ref(false);
-const ordersTotal = ref(0);
+/** page.total 缺失/非法时为 null（总数未知），不按 0 冒充没有更多。 */
+const ordersTotal = ref<number | null>(null);
 const PAGE_SIZE = 20;
 /** ensureConsumerAuth（boot+refresh+dicts）在轮询路径的节流窗口（接口层审计 高-1） */
 const AUTH_BOOTSTRAP_INTERVAL_MS = 60_000;
@@ -618,7 +619,9 @@ function resetFilters() {
 }
 
 function isZeroAmountOrder(order: OrderSummary) {
-  return Number(order.totalAmountCents ?? 0) <= 0;
+  // 金额缺失/非法≠零元单：未知金额不得被「隐藏零元单」过滤藏掉
+  const cents = order.totalAmountCents;
+  return cents != null && Number.isFinite(Number(cents)) && Number(cents) <= 0;
 }
 
 function matchesZeroFilter(order: OrderSummary) {
@@ -691,7 +694,9 @@ function onPayOrder(order: OrderSummary) {
 
 function matchesFilter(order: OrderSummary, value: OrderStatusFilter) {
   if (value === 'paid') return order.status === 'PAID' || order.status === 'COMPLETED';
-  if (value === 'pending') return order.status === 'PENDING' || order.status === 'PROCESSING';
+  // UNPAID 与 PENDING 同为待支付应付单（isPayable 同判据），必须进待支付档
+  if (value === 'pending')
+    return order.status === 'PENDING' || order.status === 'UNPAID' || order.status === 'PROCESSING';
   if (value === 'issue') return order.status === 'DISPUTED' || order.status === 'FAILED';
   if (value === 'refunded')
     return order.status === 'REFUNDED' || order.status === 'PARTIAL_REFUNDED';
@@ -713,7 +718,7 @@ function countBy(value: OrderStatusFilter) {
 /** Avoid showing partial page counts as if they were globals while more pages remain. */
 function filterCountSuffix(value: OrderStatusFilter) {
   if (hasMore.value) {
-    if (value === 'all' && timeRange.value === 'all' && ordersTotal.value > 0) {
+    if (value === 'all' && timeRange.value === 'all' && (ordersTotal.value ?? 0) > 0) {
       return ` ${ordersTotal.value}`;
     }
     // 未加载完时展示「至少 N+」，避免把部分计数当成全局
@@ -759,9 +764,11 @@ function discountCents(o: OrderSummary) {
   );
 }
 function showOriginal(o: OrderSummary) {
-  const origin = Number(o.originalAmountCents ?? 0);
-  const total = Number(o.totalAmountCents ?? 0);
-  return origin > total && origin > 0;
+  // 任一金额缺失/非法都不推断原价高于实付
+  if (o.originalAmountCents == null || o.totalAmountCents == null) return false;
+  const origin = Number(o.originalAmountCents);
+  const total = Number(o.totalAmountCents);
+  return Number.isFinite(origin) && Number.isFinite(total) && origin > total && origin > 0;
 }
 function refundCents(o: OrderSummary) {
   // M-6：只信服务端 refundedCents
@@ -801,7 +808,7 @@ function payChannelText(channel?: string) {
 }
 function chipClass(status?: string) {
   if (status === 'PAID' || status === 'COMPLETED') return 'paid';
-  if (status === 'PENDING' || status === 'PROCESSING') return 'pending';
+  if (status === 'PENDING' || status === 'UNPAID' || status === 'PROCESSING') return 'pending';
   if (status === 'DISPUTED' || status === 'FAILED') return 'disputed';
   if (status === 'REFUNDED' || status === 'PARTIAL_REFUNDED') return 'refunded';
   if (status === 'CANCELLED') return 'cancelled';
@@ -825,15 +832,30 @@ async function onAuth() {
   await load();
 }
 
+/** page.total 缺失/非法返回 null（总数未知），不按 0 判没有更多。 */
+function knownPageTotal(page: { total?: number | null }): number | null {
+  if (page.total == null || !Number.isFinite(Number(page.total)) || Number(page.total) < 0) {
+    return null;
+  }
+  return Number(page.total);
+}
+
+/**
+ * 是否还有下一页：total 已知按总数判；total 未知时只能按本页是否满页推断——
+ * 满页可能还有下一页（给加载更多，下一页为空再收口），不满页才是真没有更多。
+ */
+function hasMoreAfterPage(total: number | null, loadedCount: number, pageItemCount: number) {
+  if (total != null) return loadedCount < total;
+  return pageItemCount >= PAGE_SIZE;
+}
+
 async function load() {
   if (!orders.value.length && !disputes.value.length) loading.value = true;
   error.value = '';
   // 列表重置 ⇒ 自动续页计数也要归零（否则上一次筛选用完的上限会把本次钉死）
   autoPagedPages = 0;
   filterAutoCapped.value = false;
-  pageIndex.value = 0;
-  hasMore.value = false;
-  ordersTotal.value = 0;
+  // 分页状态只在刷新成功后重置：入口先清会在弱网失败时把已翻页列表的 hasMore/total 抹掉成死路
   // 接口层审计（2026-10-20）高-1：useAutoRefresh 每 10s 调 load，原实现每 tick 都跑
   // ensureConsumerAuth（server-boot+refresh+dicts 共 4-5 个请求，请求放大 5 倍）。
   // 改为 60s 节流：常规 tick 只发 2 个业务请求；401 自愈由 request 层单飞刷新兜底，
@@ -861,19 +883,24 @@ async function load() {
   // 已改为 seq 条件复位，迟到的那次会被跳过，不在此复位 loadingMore 将永真
   loadingMore.value = false;
   try {
-    const [page, mine] = await Promise.all([
+    // 独立落数：争议接口抖动不得拖死订单列表（原 Promise.all 全有全无）
+    const [pageRes, mineRes] = await Promise.allSettled([
       consumerApi.listOrders(0, PAGE_SIZE),
       consumerApi.listMyDisputes()
     ]);
     if (seq !== loadSeq) return;
+    if (pageRes.status === 'rejected') throw pageRes.reason;
+    const page = pageRes.value;
+    const mine = mineRes.status === 'fulfilled' ? mineRes.value : null;
     orders.value = page.items || [];
-    const total = Number(page.total ?? 0);
+    const total = knownPageTotal(page);
     ordersTotal.value = total;
-    hasMore.value = orders.value.length < total;
+    hasMore.value = hasMoreAfterPage(total, orders.value.length, orders.value.length);
     pageIndex.value = 0;
-    disputes.value = mine || [];
+    if (mine != null) disputes.value = mine || [];
+    else error.value = '争议记录刷新失败，当前显示可能不是最新';
     const lastSid = String(uni.getStorageSync('last_disputed_session_id') || '');
-    if (lastSid) {
+    if (mine != null && lastSid) {
       const ticket = disputes.value.find((d) => d.sessionId === lastSid);
       if (!ticket || ticket.status !== 'OPEN') {
         uni.removeStorageSync('last_disputed_session_id');
@@ -912,8 +939,10 @@ async function loadMore() {
     const appended = items.filter((o) => o.orderId && !seen.has(o.orderId));
     orders.value = orders.value.concat(appended);
     pageIndex.value = nextPage;
-    const total = Number(page.total ?? 0);
-    hasMore.value = orders.value.length < total && items.length >= PAGE_SIZE;
+    const total = knownPageTotal(page);
+    if (total != null) ordersTotal.value = total;
+    hasMore.value =
+      hasMoreAfterPage(total, orders.value.length, items.length) && items.length >= PAGE_SIZE;
   } catch (e) {
     if (seq !== loadSeq) return;
     showLongError(e, '加载失败');

@@ -5,7 +5,7 @@
     aria-label="关闭"
     class="order-appeal-mask"
     :class="surfaceClass"
-    @click="emit('close')"
+    @click="onClose"
   >
     <view role="button" class="order-appeal-panel" :class="surfaceClass" @click.stop>
       <text class="order-appeal-title" :class="surfaceClass">{{ title }}</text>
@@ -44,7 +44,7 @@
           :key="chip.label"
           class="reason-chip"
           :class="{ on: selectedLabel === chip.label }"
-          @click="emit('pick-chip', chip)"
+          @click="onPickChip(chip)"
           >{{ chip.label }}</view
         >
       </view>
@@ -56,7 +56,7 @@
           class="reason-clear"
           :class="surfaceClass"
           aria-label="清空申诉说明"
-          @click="emit('clear')"
+          @click="onClear"
           >清空</text
         >
       </view>
@@ -68,6 +68,7 @@
         maxlength="200"
         aria-label="申诉说明"
         placeholder="例如：我没有拿这个商品 / 数量不对…"
+        :disabled="busy"
         @input="onReasonInput"
       />
       <slot name="partial" />
@@ -92,7 +93,7 @@
               :class="surfaceClass"
               role="button"
               aria-label="删除证据图"
-              @click="emit('remove-evidence', idx)"
+              @click="onRemoveEvidence(idx)"
               >×</text
             >
             <text v-if="img.uploading" class="evidence-uploading" :class="surfaceClass"
@@ -105,24 +106,25 @@
             :class="surfaceClass"
             role="button"
             aria-label="添加证据图"
-            @click="emit('add-evidence')"
+            @click="onAddEvidence"
             >+</view
           >
         </view>
       </view>
-      <app-button
-        :loading="disputeLoading || refundLoading"
-        :disabled="disputeLoading || refundLoading"
-        :label="submitLabel"
-        @click="emit('submit')"
-      />
+      <app-button :loading="busy" :disabled="busy" :label="submitLabel" @click="onSubmit" />
       <!--
         2026-12-17 按钮收敛：order-appeal-cancel 手写 <text>（text-subtle 2.6:1）→ app-button text。
         · text 变体用 brand 色，对比度优于原 text-subtle。
         · 原 :class="surfaceClass" 的两态 margin 移到 wrapper（app-button margin:0 且隔离）。
       -->
       <view class="order-appeal-cancel-wrap" :class="surfaceClass">
-        <app-button variant="text" aria-label="取消申诉" label="取消" @click="emit('close')" />
+        <app-button
+          variant="text"
+          aria-label="取消申诉"
+          label="取消"
+          :disabled="busy"
+          @click="onClose"
+        />
       </view>
     </view>
   </view>
@@ -167,6 +169,38 @@ const emit = defineEmits<{
 }>();
 
 const reasonChips = DISPUTE_REASON_CHIPS;
+/**
+ * 提交同步门闩：父页 refundLoading/disputeLoading 是 prop、异步回流，
+ * 连点两下会在 prop 更新前 emit 两次。本地先占位；父页在入口同步置 loading，
+ * 本地门闩下一 tick 释放后由 busy(prop) 继续挡。校验失败父页不置 loading，
+ * 释放后可改完再提交。处理中同时锁关闭/改原因/改证据，防意图中途被改。
+ */
+const submitLatch = ref(false);
+const busy = computed(() => submitLatch.value || props.disputeLoading || props.refundLoading);
+function onSubmit() {
+  if (busy.value) return;
+  submitLatch.value = true;
+  emit('submit');
+  setTimeout(() => {
+    submitLatch.value = false;
+  }, 0);
+}
+function onClose() {
+  if (busy.value) return;
+  emit('close');
+}
+function onPickChip(chip: DisputeReasonChip) {
+  if (!busy.value) emit('pick-chip', chip);
+}
+function onClear() {
+  if (!busy.value) emit('clear');
+}
+function onAddEvidence() {
+  if (!busy.value) emit('add-evidence');
+}
+function onRemoveEvidence(idx: number) {
+  if (!busy.value) emit('remove-evidence', idx);
+}
 const surfaceClass = computed(() => `surface-${props.surface}`);
 const title = computed(() => appealPanelTitle(props.refundMode, props.surface));
 const subtitle = computed(() => appealPanelSubtitle(props.refundMode, props.surface));
@@ -207,11 +241,13 @@ function callSupport() {
 }
 
 function goFeedback() {
+  if (busy.value) return;
   emit('close');
   uni.navigateTo({ url: '/pages/feedback/feedback' });
 }
 
 function onReasonInput(e: unknown) {
+  if (busy.value) return;
   const detail = (e as { detail?: { value?: string } } | null)?.detail;
   emit('update:reason', detail?.value ?? '');
 }

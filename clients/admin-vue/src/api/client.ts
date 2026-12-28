@@ -252,8 +252,29 @@ export async function del<T = unknown>(path: string): Promise<{ data: T }> {
 /** 下载通道超时（毫秒）。与 MP 端下载口径一致：60s 内无完整响应即失败。 */
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 
-/** Download authenticated CSV/binary endpoints (not JSON ApiResponse). */
-export async function downloadAuthFile(path: string, fallbackName: string, retried = false) {
+/** 后端 ExportGuardAspect 的导出元信息响应头（行数/是否截断）。 */
+export interface ExportDownloadResult {
+  rows: number | null;
+  truncated: boolean;
+}
+
+export function parseExportHeaders(headers: {
+  get(name: string): string | null;
+}): ExportDownloadResult {
+  const rawRows = headers.get('X-Export-Rows');
+  const rows = rawRows != null && /^\d+$/.test(rawRows.trim()) ? Number(rawRows.trim()) : null;
+  return { rows, truncated: headers.get('X-Export-Truncated') === 'true' };
+}
+
+/**
+ * Download authenticated CSV/binary endpoints (not JSON ApiResponse).
+ * 返回导出元信息供调用方明示范围/截断；忽略返回值的旧调用方不受影响。
+ */
+export async function downloadAuthFile(
+  path: string,
+  fallbackName: string,
+  retried = false
+): Promise<ExportDownloadResult> {
   // P3-r19-8（2026-11-12）：原先无超时。连接建立后服务器零字节挂起时 fetch 永不 settle，
   // 调用方（DeviceDetailView 的 qrDownloading 等）只在 finally 复位 ⇒ 按钮永久转圈。
   const controller = new AbortController();
@@ -273,7 +294,7 @@ async function downloadAuthFileWithSignal(
   fallbackName: string,
   retried: boolean,
   controller: AbortController
-) {
+): Promise<ExportDownloadResult> {
   const res = await authFetch(`${getBaseUrl()}${path}`, { signal: controller.signal });
   if (res.status === 401 && !retried) {
     // R15-K6：与 mp 端下载通道同口径——401 先静默刷新重放一次；只有刷新端点明确拒绝
@@ -322,4 +343,5 @@ async function downloadAuthFileWithSignal(
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+  return parseExportHeaders(res.headers);
 }

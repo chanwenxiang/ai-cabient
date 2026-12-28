@@ -713,7 +713,9 @@ class ExternalNotificationDispatcherTest {
                 anyString(), eq(MiniAppTarget.CONSUMER), anyString(), eq(true))).thenReturn(true);
         doThrow(new IllegalStateException("sms gateway down")).when(smsSender)
                 .sendMessage(eq("13800138000"), anyString());
-        when(logRepository.selectCount(any())).thenReturn(0L, 0L, 1L, 0L);
+        // selectCount 调用序：轮1 微信 alreadySent=0、短信 alreadySent=0、FAILED 查重=0；
+        // 轮2 微信 alreadySent=1（已发跳过）、短信 alreadySent=0、FAILED 查重=1（已有行不重复落）
+        when(logRepository.selectCount(any())).thenReturn(0L, 0L, 0L, 1L, 0L, 1L);
 
         assertThrows(IllegalStateException.class, () -> dispatcher.dispatch(message()));
         assertThrows(IllegalStateException.class, () -> dispatcher.dispatch(message()));
@@ -846,5 +848,40 @@ class ExternalNotificationDispatcherTest {
         verify(weChatOfficialAccountClient).sendTemplateMessage(anyString(), anyString(), anyMap(),
                 anyString(), any(), anyString(), anyBoolean());
         verify(logRepository).save(any());
+    }
+
+    @Test
+    void dispatch_blankClientMsgId_savesResolvedKeySoAlreadySentCanMatchOnRetry() {
+        // 消息重复修复（lane D）：直发消息不带 clientMsgId 时，SENT 行必须存 resolved
+        // 哈希（与 alreadySent 查询同口径），否则重试永不命中、短信真重发。
+        ExternalNotificationDispatcher dispatcher = dispatcher(false, true);
+        when(userInfoRepository.findById(100L)).thenReturn(Optional.of(user(null, "13800138000")));
+        when(templateRepository.findByCode("order_paid"))
+                .thenReturn(Optional.of(template("IN_APP,SMS")));
+
+        dispatcher.dispatch(message());
+        dispatcher.dispatch(message());
+
+        ArgumentCaptor<NotificationLog> captor = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(logRepository, org.mockito.Mockito.times(2)).save(captor.capture());
+        String first = captor.getAllValues().get(0).getClientMsgId();
+        assertTrue(first != null && first.matches("[0-9a-f]{32}"), "resolved key 应为 32 位哈希: " + first);
+        assertEquals(first, captor.getAllValues().get(1).getClientMsgId());
+        assertEquals("SMS", captor.getAllValues().get(0).getChannel());
+    }
+
+    @Test
+    void dispatch_failedLogAlreadyExists_doesNotInsertDuplicateFailedRow() {
+        // 每重试一轮落一条 FAILED 会刷屏运营列表：同 resolved 键+渠道已有 FAILED 行则不重复落。
+        ExternalNotificationDispatcher dispatcher = dispatcher(true, false);
+        when(userInfoRepository.findById(100L)).thenReturn(Optional.of(user("openid-1", null)));
+        when(weChatMiniAppClient.sendSubscribeMessage(anyString(), anyString(), anyString(), anyMap(),
+                eq(MiniAppTarget.CONSUMER))).thenReturn(false);
+        // alreadySent=0（未成功过）→ 发送失败 → FAILED 查重=1（已有失败行）
+        when(logRepository.selectCount(any())).thenReturn(0L, 1L);
+
+        dispatcher.dispatch(message());
+
+        verify(logRepository, never()).save(any(NotificationLog.class));
     }
 }

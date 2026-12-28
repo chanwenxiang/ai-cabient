@@ -11,5 +11,6 @@ public record SubmitFeedbackRequest(
         @Size(max = 128) String contactInfo,
         @Size(max = 64) String deviceId,
         @Size(max = 32) String sessionId,
-        @Min(1) @Max(5) Integer rating
+        @Min(1) @Max(5) Integer rating,
+        @Size(max = 64) String idempotencyKey
 ) {}

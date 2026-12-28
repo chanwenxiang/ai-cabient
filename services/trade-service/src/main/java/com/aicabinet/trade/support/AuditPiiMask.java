@@ -28,7 +28,11 @@ public final class AuditPiiMask {
     /** 整值抹掉的列名子串：凭据与身份标识，尾号也不留。 */
     private static final java.util.List<String> SECRET_COLUMN_PATTERNS = java.util.List.of(
             "password", "passwd", "secret", "token", "credential", "salt", "pepper",
-            "open_id", "openid", "union_id", "cipher");
+            "open_id", "openid", "union_id", "cipher",
+            // 脱敏车道：与 SystemConfigService.isSensitiveKey / AdminDataManageService
+            // 凭据列判据对齐——webhook 地址本身含签名令牌、api_key 等此前会明文进审计。
+            "webhook", "api_key", "apikey", "access_key", "private_key",
+            "authorization", "cookie", "jwt", "totp", "signing", "receiver_id");
 
     private static final Set<String> SECRET_COLUMNS = Set.of(
             "code", "verification_code", "sms_code", "session_key",
@@ -52,9 +56,21 @@ public final class AuditPiiMask {
             "(?i)(?<![A-Za-z0-9_])(phone_number|contact_phone|alert_contact_phone|phone|mobile|"
                     + "open_id|wx_open_id|wx_merchant_open_id|wx_official_open_id|union_id|"
                     + "account_no|bank_account|tax_no|id_card|email|contact_email|alert_contact_email|"
-                    + "contact_info|nickname|avatar_url|"
-                    + "password|secret|token|code)\\s*=\\s*(?!\\()([^\\s,;\\]]+)");
-    private static final Pattern PHONE = Pattern.compile("(?<!\\d)1[3-9]\\d{9}(?!\\d)");
+                    + "contact_info|nickname|avatar_url|contact_name|alert_contact_name|legal_person|"
+                    + "business_license_no|food_business_license_no|license_image_url|business_license_url|"
+                    + "webhook|webhook_url|callback_url|notify_url|wechat_receiver_id|receiver_id|"
+                    + "password|passwd|secret|token|access_token|api_key|apikey|access_key|private_key|"
+                    + "authorization|cookie|jwt|totp_secret|signing_key|code)\\s*=\\s*(?!\\()([^\\s,;\\]]+)");
+    // 手机号变体：+86/86 前缀、空格/连字符分组（138 0000 0001）此前整段漏检，
+    // 与 SensitiveMask.freeText / PhoneMask 同口径；纯 11 位仍命中。
+    private static final Pattern PHONE = Pattern.compile(
+            "(?<!\\d)(?:\\+?86[ -]?)?1[3-9]\\d(?:[ -]?\\d{4}){2}(?!\\d)");
+    /** 座机：区号+分隔符+7/8 位（要求分隔符，避免误伤日期/编号串）。 */
+    private static final Pattern LANDLINE = Pattern.compile(
+            "(?<!\\d)(0\\d{2,3})[- ](\\d{7,8})(?!\\d)");
+    /** 分组银行卡：4-4-4-4（空格/连字符）此前按纯数字长串判据整段漏检。 */
+    private static final Pattern GROUPED_CARD = Pattern.compile(
+            "(?<!\\d)(?:\\d{4}[ -]){3}\\d{4}(?:[ -]\\d{1,3})?(?!\\d)");
     private static final Pattern ID_CARD = Pattern.compile("(?<!\\d)\\d{17}[\\dXx](?![\\dXx])");
     private static final Pattern EMAIL =
             Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
@@ -77,7 +93,11 @@ public final class AuditPiiMask {
                 // 第19轮A面：alert_contact_email 等 *_email 此前漏判（只认 email/contact_email 精确名）
                 || c.equals("email") || c.endsWith("_email")
                 || c.equals("address") || c.equals("contact_address")
-                || c.equals("business_license_url");
+                || c.equals("business_license_url") || c.equals("license_image_url")
+                || c.equals("business_license_no") || c.equals("food_business_license_no")
+                || c.equals("callback_url") || c.equals("notify_url")
+                // 对账账单原文整行（含用户标识/对方账户/备注 PII）进审计必须按形态脱敏
+                || c.equals("raw_detail");
     }
 
     /** 单列值脱敏：先按列名分级，非敏感列再按值形态兜底扫描。null 原样返回。 */
@@ -119,6 +139,16 @@ public final class AuditPiiMask {
             // 执照图 URL 含自增 fileId，是枚举入口，审计里只记形态不记编号
             return "***/business-licenses/***";
         }
+        if (c.equals("license_image_url") || c.equals("callback_url") || c.equals("notify_url")) {
+            // 证照图/回调地址可能含 fileId 或签名令牌，整值抹掉
+            return "***";
+        }
+        if (c.equals("business_license_no") || c.equals("food_business_license_no")) {
+            return SensitiveMask.identifier(s);
+        }
+        if (c.equals("raw_detail")) {
+            return SensitiveMask.freeText(s);
+        }
         return maskText(s);
     }
 
@@ -134,6 +164,12 @@ public final class AuditPiiMask {
         out = replaceAll(out, SENSITIVE_ASSIGNMENT,
                 m -> m.group(1) + "=" + maskAssignmentValue(m.group(1), m.group(2)));
         out = replaceAll(out, ID_CARD, m -> SensitiveMask.idCard(m.group()));
+        out = replaceAll(out, GROUPED_CARD, m -> {
+            String digits = m.group().replaceAll("\\D", "");
+            return "****" + digits.substring(digits.length() - 4);
+        });
+        out = replaceAll(out, LANDLINE,
+                m -> m.group(1) + "-****" + m.group(2).substring(m.group(2).length() - 4));
         out = replaceAll(out, PHONE, m -> PhoneMask.mask(m.group()));
         out = replaceAll(out, EMAIL, m -> maskEmail(m.group()));
         out = replaceAll(out, LONG_DIGITS, m -> SensitiveMask.bankCard(m.group()));
@@ -187,11 +223,7 @@ public final class AuditPiiMask {
     }
 
     private static String maskEmail(String email) {
-        int at = email.indexOf('@');
-        if (at <= 0) {
-            return "***";
-        }
-        return email.charAt(0) + "***" + email.substring(at);
+        return SensitiveMask.email(email);
     }
 
     private static String replaceAll(String text, Pattern pattern,

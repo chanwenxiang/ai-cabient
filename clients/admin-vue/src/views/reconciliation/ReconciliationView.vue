@@ -124,7 +124,11 @@
           </el-table-column>
           <el-table-column label="差额" width="110" class-name="col-text">
             <template #default="{ row }">
-              <span :class="{ 'is-mismatch': Number(row.diffCents ?? 0) !== 0 }">
+              <span
+                :class="{
+                  'is-mismatch': finiteOrNull(row.diffCents) != null && row.diffCents !== 0
+                }"
+              >
                 {{ formatCents(row.diffCents) }}
               </span>
             </template>
@@ -137,7 +141,7 @@
           >
             <template #default="{ row }">
               <span :class="{ 'is-mismatch': (row.unmatchedCount ?? 0) > 0 }">
-                {{ row.unmatchedCount ?? 0 }}
+                {{ reportCountText(row.unmatchedCount) }}
               </span>
             </template>
           </el-table-column>
@@ -217,7 +221,13 @@
               {{ formatCents(detail.summary?.ledgerTotal) }}
             </el-descriptions-item>
             <el-descriptions-item label="差额">
-              <span :class="{ 'is-mismatch': Number(detail.summary?.diffCents ?? 0) !== 0 }">
+              <span
+                :class="{
+                  'is-mismatch':
+                    finiteOrNull(detail.summary?.diffCents) != null &&
+                    detail.summary?.diffCents !== 0
+                }"
+              >
                 {{ formatCents(detail.summary?.diffCents) }}
               </span>
               <span v-if="amountOnlyMismatch" class="recon-diff-hint">
@@ -226,7 +236,7 @@
             </el-descriptions-item>
             <el-descriptions-item label="未匹配笔数">
               <span :class="{ 'is-mismatch': (detail.summary?.unmatchedCount ?? 0) > 0 }">
-                {{ detail.summary?.unmatchedCount ?? 0 }}
+                {{ reportCountText(detail.summary?.unmatchedCount) }}
               </span>
               <span class="recon-diff-hint">（渠道账单对不上商户单号的行数）</span>
             </el-descriptions-item>
@@ -268,7 +278,7 @@
               class-name="col-money"
               label-class-name="col-money"
             >
-              <template #default="{ row }">{{ yuanTextZero(row.amountCents) }}</template>
+              <template #default="{ row }">{{ yuanText(row.amountCents) }}</template>
             </el-table-column>
             <el-table-column
               label="交易类型"
@@ -307,14 +317,12 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <!-- WA-035：账单 CSV 原文（服务端已反解 JSONB 字符串字面量），供肉眼比对；
-                 截断提示走全局原生 title（table-cell-native-title），不用 EP 浮层 tooltip -->
-            <el-table-column
-              prop="rawDetail"
-              label="账单原文"
-              min-width="220"
-              class-name="col-text"
-            />
+            <!-- WA-035：账单 CSV 行（服务端反解 JSONB 后按形态脱敏）供肉眼比对金额/状态；
+                 原文含用户标识/对方账户/备注 PII，展示层再过 maskFreeTextDisplay 兜底，
+                 表格与全局原生 title 都只见掩码，不用 EP 浮层 tooltip -->
+            <el-table-column label="账单原文（已脱敏）" min-width="220" class-name="col-text">
+              <template #default="{ row }">{{ maskFreeTextDisplay(row.rawDetail) }}</template>
+            </el-table-column>
             <template #empty>
               <el-empty v-if="detailHydrated" description="无明细行" :image-size="48" />
             </template>
@@ -327,7 +335,9 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero } from '@/utils/display';
+import { yuanText } from '@/utils/display';
+import { finiteOrNull, reportCountText } from '@/utils/report-metrics';
+import { maskFreeTextDisplay } from '@/utils/phone-mask';
 import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { View } from '@element-plus/icons-vue';
@@ -371,7 +381,9 @@ const runForm = reactive({ date: '', channel: 'WECHAT' });
  * 这里对**完整数据集**（不是本页行）做过滤，`total` 取过滤后长度，跨页语义正确。
  */
 function matchesFilters(row: Row): boolean {
-  if (unmatchedOnly.value && Number(row.unmatchedCount ?? 0) <= 0) return false;
+  // 未匹配笔数缺失=未知，不能按 0 当已匹配过滤掉
+  if (unmatchedOnly.value && finiteOrNull(row.unmatchedCount) != null && row.unmatchedCount <= 0)
+    return false;
   if (statusFilter.value) {
     if (String(row.status || '').toUpperCase() !== String(statusFilter.value ?? '').toUpperCase())
       return false;
@@ -424,8 +436,8 @@ const csvOptions: CrudCsvOptions = {
       row.reconDate || '',
       dictLabel('pay_channel', row.channel),
       dictLabel('reconciliation_status', row.status),
-      row.diffCents ?? 0,
-      row.unmatchedCount ?? 0,
+      finiteOrNull(row.diffCents) ?? '',
+      finiteOrNull(row.unmatchedCount) ?? '',
       formatDateTime(row.createdAt)
     ])
 };
@@ -442,7 +454,10 @@ const mismatchBatchCount = computed(
   () =>
     crud.items.filter((row) => (row.unmatchedCount ?? 0) > 0 || row.status === 'MISMATCH').length
 );
-const matchedBatchCount = computed(() => crud.items.length - mismatchBatchCount.value);
+// 匹配数只数已确认为 0 未匹配且非差异的行；笔数缺失的行两边都不算，不假报匹配。
+const matchedBatchCount = computed(
+  () => crud.items.filter((row) => row.unmatchedCount === 0 && row.status !== 'MISMATCH').length
+);
 
 const visibleDetailLines = computed(() => {
   const lines = detail.value?.lines || [];
@@ -452,13 +467,11 @@ const visibleDetailLines = computed(() => {
 const amountOnlyMismatch = computed(() => {
   const s = detail.value?.summary;
   if (!s || s.status !== 'MISMATCH') return false;
-  return Number(s.diffCents ?? 0) !== 0 && Number(s.unmatchedCount ?? 0) === 0;
+  return finiteOrNull(s.diffCents) != null && s.diffCents !== 0 && s.unmatchedCount === 0;
 });
 
 function formatCents(cents: unknown) {
-  const n = Number(cents ?? 0);
-  if (!Number.isFinite(n)) return '¥0.00';
-  return yuanTextZero(n);
+  return yuanText(cents); // 缺失显未统计，真实 0 仍 ¥0.00
 }
 
 function localDate(offsetDays = 0) {

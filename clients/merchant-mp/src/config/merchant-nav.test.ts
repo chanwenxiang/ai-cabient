@@ -4,8 +4,10 @@ import {
   MERCHANT_BIZ_NAV,
   MERCHANT_DOCS_NAV,
   MERCHANT_FIELD_NAV,
+  MERCHANT_MINE_NAV,
   MERCHANT_MORE_NAV,
   MERCHANT_TEAM_NAV,
+  MERCHANT_WORKBENCH_NAV_KEYS,
   type MerchantNavItem,
   type MerchantPack
 } from './merchant-nav';
@@ -74,6 +76,22 @@ describe('merchant-nav 菜单完整性', () => {
       const fromBiz = MERCHANT_BIZ_NAV.find((i) => i.key === item.key);
       if (fromBiz) expect(item).toBe(fromBiz);
     }
+  });
+
+  it('重复入口收敛：「我的」清单与工作台/Tab 入口不重叠，工作台条目路由与权限保留', () => {
+    for (const item of MERCHANT_MINE_NAV) {
+      expect(MERCHANT_WORKBENCH_NAV_KEYS.has(item.key), `「我的」不应重复列 ${item.key}`).toBe(
+        false
+      );
+    }
+    const all = [...MERCHANT_FIELD_NAV, ...MERCHANT_BIZ_NAV];
+    for (const key of MERCHANT_WORKBENCH_NAV_KEYS) {
+      const item = all.find((i) => i.key === key);
+      expect(item, `工作台入口 ${key} 的配置条目必须保留`).toBeTruthy();
+      expect(item?.url).toMatch(/^\/pages\//);
+      expect(item?.perm).toBeTruthy();
+    }
+    expect(new Set(MERCHANT_MINE_NAV.map((i) => i.key)).size).toBe(MERCHANT_MINE_NAV.length);
   });
 
   it('每个菜单项的 icon 都有对应静态资产（menuIcon 动态拼接，删静态时 grep 看不见）', () => {

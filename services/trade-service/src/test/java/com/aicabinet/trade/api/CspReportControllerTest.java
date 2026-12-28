@@ -74,6 +74,27 @@ class CspReportControllerTest {
     }
 
     @Test
+    void rateLimitKey_usesRealIpBehindTrustedProxy_ignoresForgedFromPublicPeer() {
+        // 经网关：直连对端为私网反代，限流键取网关覆写的 X-Real-IP（真实客户端），
+        // 不再全站共用网关 IP 配额
+        MockHttpServletRequest viaGateway = request("{}");
+        viaGateway.setRemoteAddr("172.18.0.5");
+        viaGateway.addHeader("X-Real-IP", "203.0.113.9");
+        controller().report(viaGateway);
+        verify(rateLimitService).assertIpAllowed(
+                "csp_report", "203.0.113.9", CspReportController.MAX_REPORTS_PER_MINUTE,
+                "上报过于频繁");
+        // 直连公网伪造 X-Real-IP 不采信，仍按直连地址限流
+        MockHttpServletRequest forged = request("{}");
+        forged.setRemoteAddr("198.51.100.7");
+        forged.addHeader("X-Real-IP", "203.0.113.9");
+        controller().report(forged);
+        verify(rateLimitService).assertIpAllowed(
+                "csp_report", "198.51.100.7", CspReportController.MAX_REPORTS_PER_MINUTE,
+                "上报过于频繁");
+    }
+
+    @Test
     void rateLimited_propagates429() {
         doThrow(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "上报过于频繁"))
                 .when(rateLimitService)

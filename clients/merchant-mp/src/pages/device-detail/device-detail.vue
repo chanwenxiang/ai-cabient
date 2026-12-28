@@ -177,6 +177,7 @@
               compact
               variant="ghost"
               :loading="cmdBusy"
+              :disabled="!!cmdBusyReason"
               label="停售"
               @click="sendCmd('LOCK')"
             />
@@ -204,10 +205,14 @@
               :block="false"
               compact
               :loading="cmdBusy"
+              :disabled="!!cmdBusyReason"
               label="重启柜机"
               @click="sendCmd('REBOOT')"
             />
           </view>
+          <text v-if="cmdBusyReason" class="meta"
+            >当前{{ cmdBusyReason }}，已禁止停售与重启，待会话/补货结束后再操作</text
+          >
           <text v-if="salesLocked && !salesLockOwnedByMerchant" class="meta"
             >该柜机由平台锁定，商户无法恢复售卖；锁因处理后由运营解锁</text
           >
@@ -326,7 +331,7 @@
         <view v-if="canAnalytics && velocity.length" class="card" v-show="activeTab === 'overview'">
           <view class="row">
             <text class="section">商品动销 / 补货点</text>
-            <text class="meta">近 14 日</text>
+            <text class="meta">近 14 日 · 日均按有销量日算</text>
           </view>
           <view v-for="v in velocity" :key="v.skuId" class="velocity-row">
             <view class="velocity-main">
@@ -334,10 +339,14 @@
               <text class="meta">{{ v.skuId }}</text>
             </view>
             <view class="velocity-data">
-              <text>7日 {{ v.soldQty7d }}</text>
-              <text>14日 {{ v.soldQty14d }}</text>
-              <text>日均 {{ Number(v.avgDailySales).toFixed(1) }}</text>
-              <text class="rop">补货点 {{ v.ropPoint }}</text>
+              <text>7日 {{ v.soldQty7d == null ? '未统计' : `${v.soldQty7d} 件` }}</text>
+              <text>14日 {{ v.soldQty14d == null ? '未统计' : `${v.soldQty14d} 件` }}</text>
+              <!-- avgDailySales 分母是有销量天数（活跃天），非自然日：标裸「日均」会让商户
+                   拿 14日总量/14 核对而对不上；缺失时也不得 Number(null)=0.0 假零 -->
+              <text>有销量日均 {{ avgDailySalesText(v.avgDailySales) }}</text>
+              <text class="rop"
+                >补货点 {{ v.ropPoint == null ? '未统计' : `${v.ropPoint} 件` }}</text
+              >
             </view>
           </view>
         </view>
@@ -401,7 +410,12 @@ import { UI_COPY, onlineLabel } from '@aicabinet/shared-uni/ui-copy';
 import { centsToYuanDigits, formatDateTime } from '@aicabinet/shared-uni/format';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { menuIcon } from '@/utils/menu-icon';
-import { coverLevel, coverText } from '@/utils/pricing-insight';
+import { avgDailySalesText, coverLevel, coverText } from '@/utils/pricing-insight';
+import {
+  commandBlockedWhileBusy,
+  deviceBusyReason,
+  shouldBlockDuplicateCommand
+} from '@/utils/merchant-p1-guards';
 import AppConfirmDialog from '@/components/AppConfirmDialog.vue';
 import { useAppConfirmDialog } from '@/composables/useAppConfirmDialog';
 import type {
@@ -471,6 +485,12 @@ const summary = ref<import('@aicabinet/shared-types').OpenApiMerchantDeviceSales
   null
 );
 const cmdBusy = ref(false);
+/** 购物/补货中原因（空=空闲）：停售/重启在此期间禁止，恢复售卖放行 */
+const cmdBusyReason = computed(() =>
+  deviceBusyReason(activeSessionState.value, replenishmentInProgress.value)
+);
+/** 上次指令下发时刻：现契约无幂等键字段，前端以在途门闩+同指令冷却防重复下发 */
+let lastCmdDispatch: { command: string; at: number } | null = null;
 
 // 将邑绑定判定（开门柜判据，与盘点/补货同源）：非将邑柜 bound=false → 采集入口卡隐藏。
 // 旧采集模式（进出/学习进度）已随旧学习链退场，这里只读 bound。
@@ -710,6 +730,9 @@ function syncPreferredFlag() {
 }
 
 async function loadDeviceExtras(seq: number) {
+  // 每轮先复位：原 velocityLoaded 只置 true 永不复位，刷新失败时旧 true + 空表
+  // 会把全柜有货 SKU 误判滞销。失败/无权限一律回到「未取到」。
+  if (seq === loadSeq) velocityLoaded.value = false;
   // 「无权限=不展示」：无 analytics:view 时不发 velocity 请求（避免控制台 403 噪音）
   const allowVelocity = hasPerm(me.value, 'merchant:analytics:view');
   // 将邑绑定判定只读（canView 已在此处为真）；非将邑柜机接口回 404 → 软兜底隐藏采集入口
@@ -717,12 +740,9 @@ async function loadDeviceExtras(seq: number) {
     allowVelocity
       ? merchantApi
           .skuVelocity(deviceId.value)
-          .then((rows) => {
-            velocityLoaded.value = true;
-            return rows;
-          })
-          .catch(() => [] as MerchantSkuVelocity[])
-      : Promise.resolve([] as MerchantSkuVelocity[]),
+          .then((rows) => ({ rows, ok: true }))
+          .catch(() => ({ rows: [] as MerchantSkuVelocity[], ok: false }))
+      : Promise.resolve({ rows: [] as MerchantSkuVelocity[], ok: false }),
     softFallback(
       merchantApi.jiangyiGatherStatus(deviceId.value),
       {
@@ -754,7 +774,8 @@ async function loadDeviceExtras(seq: number) {
     )
   ]);
   if (seq !== loadSeq) return;
-  velocity.value = vel;
+  velocity.value = vel.rows;
+  velocityLoaded.value = vel.ok;
   faults.value = faultRows;
   jiangyiBound.value = !!gather.bound;
   const inventoryRows = (
@@ -780,26 +801,91 @@ async function loadDeviceExtras(seq: number) {
   syncPreferredFlag();
 }
 
-/** CB-050：设备控制指令（停售/恢复售卖/重启）。二次确认后下发，成功后整页刷新以服务端为准。 */
+/** 只刷会话/补货态（不走 loadDetail，避免冲掉设置页未保存表单）；失败或找不到柜机回 false。 */
+async function refreshCmdBusyState(): Promise<boolean> {
+  try {
+    const devices = await merchantApi.devices();
+    const currentRow = devices.find((d) => String(d.deviceId || '') === deviceId.value);
+    if (!currentRow) return false;
+    activeSessionState.value = String(currentRow.activeSessionState || '');
+    replenishmentInProgress.value = !!currentRow.replenishmentInProgress;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * CB-050：设备控制指令（停售/恢复售卖/重启）。二次确认后下发，成功后整页刷新以服务端为准。
+ * P1：购物/补货中禁止停售与重启（下发前刷新会话态，刷新失败 fail-closed）；
+ * 现契约无幂等键字段，以入口门闩（含确认期）+ 同指令冷却防重复下发，不臆造字段。
+ */
 async function sendCmd(command: 'LOCK' | 'UNLOCK' | 'REBOOT') {
   if (cmdBusy.value) return;
-  const copy: Record<string, { title: string; content: string }> = {
-    LOCK: { title: '停售锁机', content: '停售后消费者无法开门购物；补货不受影响。确认执行？' },
-    UNLOCK: { title: '恢复售卖', content: '恢复后消费者可正常开门购物。确认执行？' },
-    REBOOT: { title: '重启柜机', content: '重启期间柜机短暂离线，确认下发？' }
-  };
-  const c = copy[command];
-  // 停售锁机/重启为破坏性(影响营业或离线)→ danger;恢复售卖是正向恢复→ default
-  const tone = command === 'UNLOCK' ? 'default' : 'danger';
-  const ok = await askConfirm({
-    title: c.title,
-    content: c.content,
-    confirmText: '确认下发',
-    tone
-  });
-  if (!ok) return;
+  if (shouldBlockDuplicateCommand(lastCmdDispatch, command, Date.now())) {
+    showError('该指令刚下发，请勿重复下发，稍后再试');
+    return;
+  }
+  // 门闩在确认前就占住：原实现确认后才置位，连点可叠开确认框
   cmdBusy.value = true;
   try {
+    if (commandBlockedWhileBusy(command, cmdBusyReason.value)) {
+      showError(
+        `当前${cmdBusyReason.value}，已禁止${command === 'LOCK' ? '停售' : '重启'}，待结束后再操作`
+      );
+      return;
+    }
+    // 会话态可能已过期：确认前先刷新，停售/重启刷新失败则禁止（不知是否购物中）
+    const refreshed = await refreshCmdBusyState();
+    if (command !== 'UNLOCK' && !refreshed) {
+      showError('柜机状态未刷新成功，无法确认是否购物/补货中，已禁止下发，请重试');
+      return;
+    }
+    if (commandBlockedWhileBusy(command, cmdBusyReason.value)) {
+      showError(
+        `当前${cmdBusyReason.value}，已禁止${command === 'LOCK' ? '停售' : '重启'}，待结束后再操作`
+      );
+      return;
+    }
+    const busyNote = cmdBusyReason.value ? `当前${cmdBusyReason.value}。` : '';
+    const copy: Record<string, { title: string; content: string }> = {
+      LOCK: { title: '停售锁机', content: '停售后消费者无法开门购物；补货不受影响。确认执行？' },
+      UNLOCK: {
+        title: '恢复售卖',
+        content: `${busyNote}恢复后消费者可正常开门购物。确认执行？`
+      },
+      REBOOT: { title: '重启柜机', content: '重启期间柜机短暂离线，确认下发？' }
+    };
+    const c = copy[command];
+    // 停售锁机/重启为破坏性(影响营业或离线)→ danger;恢复售卖是正向恢复→ default
+    const tone = command === 'UNLOCK' ? 'default' : 'danger';
+    const ok = await askConfirm({
+      title: c.title,
+      content: c.content,
+      confirmText: '确认下发',
+      tone
+    });
+    if (!ok) return;
+    // 确认停留期间可能有人开门购物：停售/重启下发前再刷新复核一次
+    if (command !== 'UNLOCK') {
+      const refreshedAgain = await refreshCmdBusyState();
+      if (!refreshedAgain) {
+        showError('柜机状态未刷新成功，无法确认是否购物/补货中，已禁止下发，请重试');
+        return;
+      }
+      if (commandBlockedWhileBusy(command, cmdBusyReason.value)) {
+        showError(
+          `当前${cmdBusyReason.value}，已禁止${command === 'LOCK' ? '停售' : '重启'}，待结束后再操作`
+        );
+        return;
+      }
+    }
+    if (shouldBlockDuplicateCommand(lastCmdDispatch, command, Date.now())) {
+      showError('该指令刚下发，请勿重复下发，稍后再试');
+      return;
+    }
+    // 下发前记时刻：结果未知（网络失败）时冷却窗内也不许同指令重发，防服务端已收到
+    lastCmdDispatch = { command, at: Date.now() };
     const res = await merchantApi.deviceCommand(deviceId.value, {
       command,
       reason: 'merchant-portal'
@@ -848,6 +934,7 @@ function denyDeviceDetailAccess() {
 
 async function loadDetail() {
   const seq = ++loadSeq;
+  velocityLoaded.value = false;
   if (!(await refreshDeviceDetailMe(seq))) return;
   if (!canView.value) {
     denyDeviceDetailAccess();

@@ -83,19 +83,22 @@ describe('formatSalesMetric', () => {
 });
 
 describe('buildSalesChartOption', () => {
-  it('维度名与取值按行序一一对应（inverse 使首个维度显示在最上）', () => {
+  it('按当前指标降序（inverse 使最高维度显示在最上）', () => {
     const rows: SalesChartRow[] = [
       { dimKey: 'A', dimLabel: '甲', revenueCents: 100 },
       { dimKey: 'B', revenueCents: 200 }
     ];
     const option = buildSalesChartOption(rows, 'revenue');
-    expect(axisLabels(option)).toEqual(['甲', 'B']);
-    expect(seriesData(option)).toEqual([100, 200]);
+    expect(axisLabels(option)).toEqual(['B', '甲']);
+    expect(seriesData(option)).toEqual([200, 100]);
     expect((option.yAxis as { inverse?: boolean }).inverse).toBe(true);
   });
 
   it('缺 dimLabel 时回退 dimKey；两者都缺则空串（不产生 undefined 标签）', () => {
-    const option = buildSalesChartOption([{ dimKey: 'K' }, {}], 'revenue');
+    const option = buildSalesChartOption(
+      [{ dimKey: 'K', revenueCents: 0 }, { revenueCents: 0 }],
+      'revenue'
+    );
     expect(axisLabels(option)).toEqual(['K', '']);
   });
 
@@ -107,19 +110,24 @@ describe('buildSalesChartOption', () => {
     expect(axisLabels(buildSalesChartOption(rows, 'qty'))).toEqual(['A']);
   });
 
-  it(`最多只取前 ${SALES_CHART_MAX_ROWS} 条（与手写版 slice(0, 8) 一致）`, () => {
+  it(`最多只取该指标 Top ${SALES_CHART_MAX_ROWS} 条（先排序后截断）`, () => {
     const rows: SalesChartRow[] = Array.from({ length: SALES_CHART_MAX_ROWS + 5 }, (_, i) => ({
       dimKey: `S${i}`,
-      revenueCents: i
+      revenueCents: i,
+      qty: SALES_CHART_MAX_ROWS + 5 - i
     }));
     expect(seriesData(buildSalesChartOption(rows, 'revenue'))).toHaveLength(SALES_CHART_MAX_ROWS);
-    expect(seriesData(buildSalesChartOption(rows, 'revenue', 3))).toEqual([0, 1, 2]);
+    expect(seriesData(buildSalesChartOption(rows, 'revenue', 3))).toEqual([12, 11, 10]);
+    // 切销量指标时 Top3 是销量最高的三行，不是营收前三行
+    expect(seriesData(buildSalesChartOption(rows, 'qty', 3))).toEqual([13, 12, 11]);
   });
 
-  it('缺字段的行按 0 出条，不产生 NaN', () => {
-    expect(seriesData(buildSalesChartOption([{}, { revenueCents: null }], 'revenue'))).toEqual([
-      0, 0
-    ]);
+  it('指标缺失的行不进图（未知 ≠ 假 0 条），真实 0 保留', () => {
+    expect(
+      seriesData(
+        buildSalesChartOption([{}, { revenueCents: null }, { revenueCents: 0 }], 'revenue')
+      )
+    ).toEqual([0]);
   });
 
   it('空集合/非法集合不抛异常', () => {

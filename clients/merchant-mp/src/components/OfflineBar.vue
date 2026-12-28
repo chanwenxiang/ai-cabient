@@ -1,11 +1,10 @@
 <template>
   <!-- 2026-12-24 体验审查：断网不能只有 2.4s toast。离线期间常驻一条，
-       明确「看到的是旧数据、操作类按钮已禁用」，恢复后自动消失。 -->
+       明确「看到的是旧数据」。lane B：请求层/按钮并无全局离线禁用，
+       不得宣称「操作已暂停」——只提示恢复网络后再操作。 -->
   <view v-if="offline" class="offline-bar" role="alert">
     <text class="offline-dot" />
-    <text class="offline-text"
-      >当前离线，数据可能不是最新；开门/确认等操作已暂停，恢复网络后继续</text
-    >
+    <text class="offline-text">当前离线，数据可能不是最新；请恢复网络后再进行开门/确认等操作</text>
   </view>
 </template>
 

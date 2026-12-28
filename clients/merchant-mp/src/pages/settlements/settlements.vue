@@ -123,8 +123,9 @@
             </view>
             <text v-if="d.failedCount" class="device-fail">失败 {{ d.failedCount }} 笔</text>
           </view>
+          <!-- 加载失败时不显假空：失败原因已在顶部 banner 明示 -->
           <empty-state
-            v-if="!visibleDaily.length"
+            v-if="!visibleDaily.length && !loadError"
             compact
             icon="/static/menu/settlements.png"
             title="所选日期暂无结算数据"
@@ -170,8 +171,9 @@
                 : `计划 ${formatDateShort(b.settleAfter)}`
             }}</text>
           </view>
+          <!-- 批次加载失败时只显上方失败提示，不叠加「暂无结算批次」假空 -->
           <empty-state
-            v-if="!visibleBatches.length"
+            v-if="!visibleBatches.length && !batchWarn"
             compact
             icon="/static/menu/orders.png"
             title="暂无结算批次"
@@ -213,8 +215,9 @@
               >确认于 {{ formatBatchTime(b.confirmedAt) }}</text
             >
           </view>
+          <!-- 月度结算单加载失败时只显上方失败提示，不叠加假空 -->
           <empty-state
-            v-if="!bills.length"
+            v-if="!bills.length && !billsWarn"
             compact
             icon="/static/menu/orders.png"
             title="暂无月度结算单"
@@ -300,7 +303,8 @@ function billPeriodLabel(periodMonth?: string) {
 }
 
 function isZeroMoneyRow(row: { grossCents?: number | null; merchantCents?: number | null }) {
-  return Number(row.grossCents || 0) === 0 && Number(row.merchantCents || 0) === 0;
+  // 金额缺失≠零元行：未知行不得被「隐藏零元」默认过滤藏掉
+  return row.grossCents === 0 && row.merchantCents === 0;
 }
 
 /** 分金额展示；缺省/非法显示「暂无」，不冒充 ¥0.00 */
@@ -376,16 +380,31 @@ const visibleBatches = computed(() =>
   showZeroOrders.value ? batches.value : batches.value.filter((b) => !isZeroMoneyRow(b))
 );
 
+/** 求和：任一天字段缺失 ⇒ 合计未知（null 显暂无），不把未知当 0 低估区间合计。 */
+function sumKnownDays(
+  days: MerchantDailySettlement[],
+  pick: (d: MerchantDailySettlement) => number | null | undefined
+): number | null {
+  if (!days.length) return null;
+  let sum = 0;
+  for (const d of days) {
+    const v = pick(d);
+    if (v == null || !Number.isFinite(Number(v))) return null;
+    sum += Number(v);
+  }
+  return sum;
+}
+
 function summarizeDays(days: MerchantDailySettlement[]) {
-  const gross = days.reduce((s, d) => s + (d.grossCents || 0), 0);
-  const platform = days.reduce((s, d) => s + (d.platformCents || 0), 0);
-  const merchant = days.reduce((s, d) => s + (d.merchantCents || 0), 0);
-  const pending = days.reduce((s, d) => s + (d.pendingCents || 0), 0);
-  const settled = days.reduce((s, d) => s + (d.settledCents || 0), 0);
-  const voided = days.reduce((s, d) => s + (d.voidedCents || 0), 0);
-  const failedCents = days.reduce((s, d) => s + (d.failedCents || 0), 0);
-  const orders = days.reduce((s, d) => s + (d.orderCount || 0), 0);
-  const failed = days.reduce((s, d) => s + (d.failedCount || 0), 0);
+  const gross = sumKnownDays(days, (d) => d.grossCents);
+  const platform = sumKnownDays(days, (d) => d.platformCents);
+  const merchant = sumKnownDays(days, (d) => d.merchantCents);
+  const pending = sumKnownDays(days, (d) => d.pendingCents);
+  const settled = sumKnownDays(days, (d) => d.settledCents);
+  const voided = sumKnownDays(days, (d) => d.voidedCents);
+  const failedCents = sumKnownDays(days, (d) => d.failedCents);
+  const orders = sumKnownDays(days, (d) => d.orderCount);
+  const failed = sumKnownDays(days, (d) => d.failedCount);
   return {
     gross: money(gross),
     platformFee: money(platform),
@@ -394,8 +413,10 @@ function summarizeDays(days: MerchantDailySettlement[]) {
     settled: money(settled),
     voided: money(voided),
     failedCents: money(failedCents),
-    avgOrder: orders > 0 ? money(Math.round(gross / orders)) : money(0),
-    failedOrders: String(failed)
+    // 客单：订单为 0/缺失或营收缺失 ⇒ 未统计，不假 ¥0.00
+    avgOrder:
+      orders != null && orders > 0 && gross != null ? money(Math.round(gross / orders)) : '未统计',
+    failedOrders: failed == null ? '未统计' : String(failed)
   };
 }
 
@@ -409,24 +430,44 @@ const batchWarn = ref('');
 const billsWarn = ref('');
 let loadSeq = 0;
 
+/** 整组清空三块数据：区间已变/日汇总失败时，旧 batches/bills 不得顶新区间展示。 */
+function clearSettlementData() {
+  daily.value = [];
+  batches.value = [];
+  bills.value = [];
+  batchWarn.value = '';
+  billsWarn.value = '';
+}
+
 function onStartDate(e: unknown) {
   const ev = e as { detail?: { value?: string }; target?: { value?: string } };
   const v = String(ev?.detail?.value ?? ev?.target?.value ?? '').trim();
-  if (v) startDate.value = v;
+  if (v && v !== startDate.value) {
+    startDate.value = v;
+    clearSettlementData();
+  }
   void load();
 }
 
 function onEndDate(e: unknown) {
   const ev = e as { detail?: { value?: string }; target?: { value?: string } };
   const v = String(ev?.detail?.value ?? ev?.target?.value ?? '').trim();
-  if (v) endDate.value = v;
+  if (v && v !== endDate.value) {
+    endDate.value = v;
+    clearSettlementData();
+  }
   void load();
 }
 
 function applyRangePreset(kind: '7d' | 'month') {
-  endDate.value = dateISO(new Date());
-  startDate.value =
+  const nextEnd = dateISO(new Date());
+  const nextStart =
     kind === 'month' ? monthStartISO() : dateISO(new Date(Date.now() - 6 * 86400000));
+  if (nextStart !== startDate.value || nextEnd !== endDate.value) {
+    startDate.value = nextStart;
+    endDate.value = nextEnd;
+    clearSettlementData();
+  }
   void load();
 }
 
@@ -471,9 +512,7 @@ useAutoRefresh({
 
 function applyInvalidSettlementRange() {
   loadError.value = '开始日期不能晚于结束日期';
-  daily.value = [];
-  batches.value = [];
-  bills.value = [];
+  clearSettlementData();
   loading.value = false;
 }
 
@@ -483,8 +522,8 @@ function applySettlementResponses(
   billsRes: PromiseSettledResult<MerchantSettlementBillDto[]>
 ) {
   if (daysRes.status === 'rejected') {
-    // MA-524：日汇总失败时清空旧区间数据，避免错误态下仍展示上一次的区间/汇总
-    daily.value = [];
+    // 日汇总失败整组清空：只清 daily 会让旧 batches/bills 顶在新区间标题下冒充新数据
+    clearSettlementData();
     throw daysRes.reason instanceof Error ? daysRes.reason : new Error('结算数据加载失败');
   }
 
@@ -495,16 +534,22 @@ function applySettlementResponses(
     batches.value = batchRes.value || [];
   } else {
     batches.value = [];
-    batchWarn.value =
-      batchRes.reason instanceof Error ? batchRes.reason.message : '结算批次加载失败';
+    batchWarn.value = `结算批次加载失败${
+      batchRes.reason instanceof Error && batchRes.reason.message
+        ? `：${batchRes.reason.message}`
+        : ''
+    }，请重试`;
   }
 
   if (billsRes.status === 'fulfilled') {
     bills.value = billsRes.value || [];
   } else {
     bills.value = [];
-    billsWarn.value =
-      billsRes.reason instanceof Error ? billsRes.reason.message : '月度结算单加载失败';
+    billsWarn.value = `月度结算单加载失败${
+      billsRes.reason instanceof Error && billsRes.reason.message
+        ? `：${billsRes.reason.message}`
+        : ''
+    }，请重试`;
   }
 }
 

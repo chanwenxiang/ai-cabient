@@ -153,12 +153,13 @@ import { AdminEndpoints } from '@/api/endpoints';
 import HelpTip from '@/components/HelpTip.vue';
 import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
-import { yuanTextZero as yuan } from '@/utils/display';
+import { centsToYuanCsv, yuanText as yuan } from '@/utils/display';
+import { maskPhoneDisplay } from '@/utils/phone-mask';
 import { enrichedUserDisplay } from '@/utils/display-enrichment';
 import { REFUNDABLE_RECHARGE_STATUSES, canRefundRechargeStatus } from '@/utils/money-ui-contracts';
 import { useAuthStore } from '@/stores/auth';
 import type { PageResult } from '@aicabinet/shared-types';
-import { centsToYuanDigits, displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
+import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
 
 const route = useRoute();
 const router = useRouter();
@@ -192,9 +193,9 @@ const csvOptions: CrudCsvOptions = {
     rows.map((row) => [
       row.orderId,
       enrichedUserDisplay(row).primary,
-      row.userPhone || '',
+      maskPhoneDisplay(String(row.userPhone || '')),
       row.userId,
-      centsToYuanDigits(Number(row.amountCents) || 0),
+      centsToYuanCsv(row.amountCents),
       displayLabel('pay_channel', String(row.channel || ''), '未知'),
       displayLabel('recharge_status', String(row.status || ''), '未知状态'),
       formatDateTime(String(row.createdAt || ''))
@@ -236,7 +237,7 @@ async function refundRecharge(row: Record<string, unknown>) {
   if (!orderId) return;
   // §12 #88：标题原先只有 orderId —— 行里明明有 amountCents，
   // 而这是原路退真金白银的入口，确认面必须让运营看到「退哪一单、退多少钱、给谁」。
-  const amountText = yuan(Number(row.amountCents) || 0);
+  const amountText = yuan(row.amountCents); // 缺失显未统计，不假 ¥0.00 让运营盲退
   const channelText = displayLabel('pay_channel', String(row.channel || ''), '未知渠道');
   try {
     const { value } = await ElMessageBox.prompt(

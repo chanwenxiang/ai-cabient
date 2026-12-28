@@ -99,11 +99,17 @@ public class MerchantOnboardingService {
     @Transactional
     public MerchantPaymentOnboardingDto review(Long operatorId, long onboardingId, boolean approve, String remark) {
         permissionService.requireAnyPermission(operatorId, "ops:merchant:onboard:list", "ops:merchant:onboard:edit");
-        MerchantPaymentOnboarding row = onboardingMapper.findByIdForUpdate(onboardingId)
+        // 先无锁读商户/渠道定分布式锁键，进锁后再 FOR UPDATE 复读：与 upsert 同序
+        // （分布式锁 → 行锁），避免 review 先持行锁等分布式锁、upsert 持分布式锁等行锁的互等。
+        MerchantPaymentOnboarding snapshot = onboardingMapper.findById(onboardingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "进件记录不存在"));
-        merchantScopeService.requireMerchantAccess(operatorId, row.getMerchantId());
-        return runWithOnboardingLock(row.getMerchantId(), row.getChannel(),
-                () -> doReview(operatorId, row, approve, remark));
+        merchantScopeService.requireMerchantAccess(operatorId, snapshot.getMerchantId());
+        return runWithOnboardingLock(snapshot.getMerchantId(), snapshot.getChannel(), () -> {
+            MerchantPaymentOnboarding row = onboardingMapper.findByIdForUpdate(onboardingId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "进件记录不存在"));
+            merchantScopeService.requireMerchantAccess(operatorId, row.getMerchantId());
+            return doReview(operatorId, row, approve, remark);
+        });
     }
 
     private MerchantPaymentOnboardingDto doReview(Long operatorId, MerchantPaymentOnboarding row,
@@ -151,16 +157,30 @@ public class MerchantOnboardingService {
         }
         String status = normalizeOnboardingStatus(req.status());
         MerchantPaymentOnboarding row = loadOrCreateOnboarding(onboardingId, mid, channel);
-        String previousStatus = row.getStatus();
-        assertUpsertStatusTransition(previousStatus, status, row.getOnboardingId());
+        String previousStatus = row.getOnboardingId() == null ? null : row.getStatus();
+        boolean externalChanged = row.getOnboardingId() != null
+                && (!java.util.Objects.equals(blankToNull(row.getExternalMchId()), blankToNull(req.externalMchId()))
+                || !java.util.Objects.equals(blankToNull(row.getExternalRef()), blankToNull(req.externalRef())));
+        assertUpsertStatusTransition(previousStatus, status, row.getOnboardingId(), externalChanged);
         applyOnboardingFields(row, mid, channel, status, req);
         if (row.getOnboardingId() == null) {
             onboardingMapper.insert(row);
         } else {
-            onboardingMapper.updateById(row);
+            // updateById 忽略 null 字段：清外部商户号/外部单号/备注会假成功、旧号仍在库里。
+            // 显式 set 全部可编辑字段（含 null）保证换号/清号真实落库。
+            onboardingMapper.update(null,
+                    com.baomidou.mybatisplus.core.toolkit.Wrappers.<MerchantPaymentOnboarding>lambdaUpdate()
+                            .eq(MerchantPaymentOnboarding::getOnboardingId, row.getOnboardingId())
+                            .set(MerchantPaymentOnboarding::getStatus, row.getStatus())
+                            .set(MerchantPaymentOnboarding::getExternalMchId, row.getExternalMchId())
+                            .set(MerchantPaymentOnboarding::getExternalRef, row.getExternalRef())
+                            .set(MerchantPaymentOnboarding::getNote, row.getNote())
+                            .set(MerchantPaymentOnboarding::getLastSyncedAt, row.getLastSyncedAt())
+                            .set(MerchantPaymentOnboarding::getUpdatedAt, row.getUpdatedAt()));
         }
         maybeStartOnboardingApproval(operatorId, mid, channel, status, previousStatus, row);
-        auditService.appendLog(operatorId, "MERCHANT_ONBOARD_UPSERT", MERCHANT, mid, channel + ":" + status);
+        auditService.appendLog(operatorId, "MERCHANT_ONBOARD_UPSERT", MERCHANT, mid,
+                channel + ":" + status + (externalChanged ? ":EXTERNAL_CHANGED" : ""));
         return toDto(row, merchantName(mid));
     }
 
@@ -176,8 +196,14 @@ public class MerchantOnboardingService {
 
     private MerchantPaymentOnboarding loadOrCreateOnboarding(Long onboardingId, String mid, String channel) {
         if (onboardingId != null) {
-            return onboardingMapper.findByIdForUpdate(onboardingId)
+            MerchantPaymentOnboarding row = onboardingMapper.findByIdForUpdate(onboardingId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "进件记录不存在"));
+            // 进件记录的商户/渠道是身份字段，不可借更新接口改挂到别的商户/渠道（串号）；
+            // 前端编辑时本就禁用这两项，后端必须同口径 fail-closed。
+            if (!mid.equals(row.getMerchantId()) || !channel.equals(row.getChannel())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "进件记录的商户/渠道不可变更");
+            }
+            return row;
         }
         MerchantPaymentOnboarding row = onboardingMapper.findByMerchantAndChannelForUpdate(mid, channel)
                 .orElseGet(MerchantPaymentOnboarding::new);
@@ -187,15 +213,43 @@ public class MerchantOnboardingService {
         return row;
     }
 
-    private void assertUpsertStatusTransition(String previousStatus, String status, Long onboardingId) {
-        if (SUBMITTED.equals(previousStatus) && !SUBMITTED.equals(status)) {
+    private void assertUpsertStatusTransition(String previousStatus, String status, Long onboardingId,
+                                              boolean externalChanged) {
+        boolean approvalEnabled = approvalWorkflowService.isDefinitionEnabled(BIZ_MERCHANT_ONBOARD);
+        // 审批中冻结整行（含外部商户号/外部单号/备注）：审批人看到的快照不得被提交后改号掉包。
+        if (SUBMITTED.equals(previousStatus)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "审批中的进件请通过审批操作处理");
         }
-        boolean approvalEnabled = approvalWorkflowService.isDefinitionEnabled(BIZ_MERCHANT_ONBOARD);
-        if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(status) && approvalEnabled) {
+        if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(previousStatus)) {
+            // 已生效进件不许借更新接口降级/停用：降到草稿再改号重提会撞上旧 APPROVED 实例，
+            // 形成无新审批的假生效。停用流程未定版前 fail-closed（待产品拍板）。
+            if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(status)
+                    && !SUBMITTED.equals(status)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "已生效进件不可直接改为草稿/驳回；换号请提交审批");
+            }
+            // 换号（外部商户号或外部单号变更）必须重新走审批：保持 ACTIVE 直接改号等于
+            // 拿旧号的批准给新号生效。审批流停用时维持既有「可直接生效」口径。
+            if (externalChanged && approvalEnabled
+                    && CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(status)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "已生效进件换号须重新提交审批（状态选「提交审批」）");
+            }
+            if (!externalChanged && SUBMITTED.equals(status)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "已生效进件无变更无需重复提交审批");
+            }
+        }
+        if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(status) && approvalEnabled
+                && !CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(previousStatus)) {
             String bizId = onboardingId == null ? null : String.valueOf(onboardingId);
             if (bizId == null || !approvalWorkflowService.isInstanceApproved(BIZ_MERCHANT_ONBOARD, bizId)) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "进件须审批通过后方可生效");
+            }
+            // 实例虽已批准，但批准后又在草稿/驳回态改过号：旧批准不覆盖新号，须重新提交。
+            if (externalChanged) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "外部商户号已变更，须重新提交审批后方可生效");
             }
         }
     }
@@ -222,18 +276,19 @@ public class MerchantOnboardingService {
         }
         String bizId = String.valueOf(row.getOnboardingId());
         String approvalStatus = approvalWorkflowService.instanceStatus(BIZ_MERCHANT_ONBOARD, bizId).orElse(null);
-        boolean canRestart = previousStatus == null
-                || CabinetConstants.PROMOTION_STATUS_DRAFT.equals(previousStatus)
-                || STATUS_REJECTED.equals(previousStatus)
-                || (SUBMITTED.equals(previousStatus) && approvalStatus == null);
-        if (canRestart && !"PENDING".equals(approvalStatus) && !"APPROVED".equals(approvalStatus)) {
-            String merchantName = merchantName(mid);
-            approvalWorkflowService.start(
-                    BIZ_MERCHANT_ONBOARD,
-                    bizId,
-                    operatorId,
-                    "商户进件 " + merchantName + " · " + channelLabel(channel));
+        String title = "商户进件 " + merchantName(mid) + " · " + channelLabel(channel);
+        if ("PENDING".equals(approvalStatus)) {
+            // 本行刚从非 SUBMITTED 转入提交，却已有进行中的审批实例（存量不一致状态）：
+            // 字段已改而审批快照是旧的，fail-closed 回滚整笔，禁止掉包。
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该进件已有审批进行中，请先处理审批");
         }
+        if ("APPROVED".equals(approvalStatus)) {
+            // 第二轮提交（已生效换号，或存量草稿带着旧批准）：start 对 APPROVED 是 no-op，
+            // 必须显式重开一轮，否则旧批准会被当成新号的批准直接生效。
+            approvalWorkflowService.restartAfterApproved(BIZ_MERCHANT_ONBOARD, bizId, operatorId, title);
+            return;
+        }
+        approvalWorkflowService.start(BIZ_MERCHANT_ONBOARD, bizId, operatorId, title);
     }
 
     @Transactional(readOnly = true)
@@ -242,6 +297,7 @@ public class MerchantOnboardingService {
         return Map.of(
                 "mockEnabled", mock,
                 "registryOnly", true,
+                "approvalEnabled", approvalWorkflowService.isDefinitionEnabled(BIZ_MERCHANT_ONBOARD),
                 "wechatPayLive", weChatPayProperties.isConfigured() && !mock,
                 "alipayPayLive", alipayProperties.isConfigured() && !mock,
                 "payScoreLive", payScoreProperties.liveChargeEnabled() && !mock,

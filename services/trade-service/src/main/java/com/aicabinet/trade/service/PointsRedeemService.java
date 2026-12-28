@@ -257,19 +257,25 @@ public class PointsRedeemService {
                 return existing.get();
             }
         }
-        PointsRedeemItem item = redeemItemRepository.findById(itemId)
+        // 行锁读兑换项（锁序：会员行 → 兑换项行；运营改项只锁兑换项行，无环）：
+        // 此前普通读 + tryClaimStock 原子扣库存，运营并发改 pointsCost/perUserLimit/
+        // couponDefId 时本笔仍按旧快照扣分发券，tryClaimStock 只复检 status/库存。
+        PointsRedeemItem item = redeemItemRepository.findByIdForUpdate(itemId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "兑换商品不存在"));
         if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(item.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该兑换已下架");
         }
         int cost = item.getPointsCost() == null ? 0 : item.getPointsCost();
-        if (cost < 0) {
+        // 存量 0/负分行同样 fail-closed：0 分 = 免费发券，负分 = 兑换倒增积分。
+        if (cost <= 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "兑换积分配置异常");
         }
         if (nz(member.getAvailablePoints()) < cost) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "积分不足");
         }
-        int perUserLimit = item.getPerUserLimit() == null ? 0 : item.getPerUserLimit();
+        // null = 默认 3 次（与 adminUpsert 新建默认、admin 列表标注一致）；0 才是不限。
+        // 旧判定 null→0 让存量 null 行实际不限，与界面「默认 3」相悖。
+        int perUserLimit = item.getPerUserLimit() == null ? 3 : item.getPerUserLimit();
         if (perUserLimit > 0 && pointsLogRepository
                 .countRedeemsByMemberAndItem(member.getMemberId(), itemId) >= perUserLimit) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -330,13 +336,19 @@ public class PointsRedeemService {
      */
     @Transactional
     public PointsRedeemItemDto adminUpsert(Long operatorId, PointsRedeemItemDto dto) {
-        // CONCURRENCY: 运营后台低频配置写入，按 itemId 单行 save + 审计；积分/库存的实际扣减在兑换路径
-        // 由用户维度分布式锁串行（本方法不改用户积分/库存余额）。
         requireRedeemParams(dto);
+        // 并发覆盖修复：此前普通读 + 全字段 save(updateById)，与兑换 tryClaimStock 并发时
+        // 会把已递增的 redeemed_count 写回读时旧值（已兑库存复活、可超兑），两名运营
+        // 并发编辑也后写覆盖先写。现行锁读（与兑换同锁）+ 定向更新（不写 redeemed_count）。
         PointsRedeemItem item = dto.itemId() != null
-                ? redeemItemRepository.findById(dto.itemId())
+                ? redeemItemRepository.findByIdForUpdate(dto.itemId())
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "兑换项不存在"))
                 : new PointsRedeemItem();
+        if (dto.itemId() != null && dto.stockTotal() < nz(item.getRedeemedCount())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "stockTotal 不能小于已兑换数 " + nz(item.getRedeemedCount())
+                            + "（库存口径会倒挂；如需停兑请下架）");
+        }
         item.setTitle(dto.title());
         item.setSubtitle(dto.subtitle());
         item.setCoverEmoji(dto.coverEmoji() == null ? "🎁" : dto.coverEmoji());
@@ -349,12 +361,32 @@ public class PointsRedeemService {
         item.setSortOrder(dto.sortOrder());
         item.setStatus(requireRedeemStatus(dto.status()));
         item.setUpdatedAt(Instant.now());
-        PointsRedeemItem saved = redeemItemRepository.save(item);
+        PointsRedeemItem saved;
+        if (dto.itemId() == null) {
+            saved = redeemItemRepository.save(item);
+        } else {
+            redeemItemRepository.update(null,
+                    com.baomidou.mybatisplus.core.toolkit.Wrappers.<PointsRedeemItem>lambdaUpdate()
+                            .eq(PointsRedeemItem::getItemId, item.getItemId())
+                            .set(PointsRedeemItem::getTitle, item.getTitle())
+                            .set(PointsRedeemItem::getSubtitle, item.getSubtitle())
+                            .set(PointsRedeemItem::getCoverEmoji, item.getCoverEmoji())
+                            .set(PointsRedeemItem::getPointsCost, item.getPointsCost())
+                            .set(PointsRedeemItem::getCouponDefId, item.getCouponDefId())
+                            .set(PointsRedeemItem::getStockTotal, item.getStockTotal())
+                            .set(PointsRedeemItem::getPerUserLimit, item.getPerUserLimit())
+                            .set(PointsRedeemItem::getSortOrder, item.getSortOrder())
+                            .set(PointsRedeemItem::getStatus, item.getStatus())
+                            .set(PointsRedeemItem::getUpdatedAt, item.getUpdatedAt()));
+            saved = item;
+        }
         auditService.appendLog(operatorId, "POINTS_REDEEM_UPSERT", "POINTS_REDEEM_ITEM",
                 String.valueOf(saved.getItemId()),
                 "title=" + saved.getTitle() + ",pointsCost=" + saved.getPointsCost()
                         + ",couponDefId=" + saved.getCouponDefId()
-                        + ",stockTotal=" + saved.getStockTotal() + ",status=" + saved.getStatus());
+                        + ",stockTotal=" + saved.getStockTotal()
+                        + ",perUserLimit=" + saved.getPerUserLimit()
+                        + ",status=" + saved.getStatus());
         return toDto(saved);
     }
 
@@ -367,13 +399,13 @@ public class PointsRedeemService {
         if (dto.title() == null || dto.title().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "title 必填");
         }
-        if (dto.pointsCost() < 0) {
+        if (dto.pointsCost() <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "pointsCost 不得为负（负数会让兑换时倒增积分 = 持续铸分）");
+                    "pointsCost 必须大于 0（0 分免费发券、负数兑换时倒增积分 = 持续铸分）");
         }
-        if (dto.perUserLimit() != null && dto.perUserLimit() < 0) {
+        if (dto.perUserLimit() != null && (dto.perUserLimit() < 0 || dto.perUserLimit() > 9999)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "perUserLimit 不得为负（0 表示不限）");
+                    "perUserLimit 不得为负且不得超过 9999（0 表示不限）");
         }
         if (dto.stockTotal() < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "stockTotal 不得为负");
@@ -385,9 +417,18 @@ public class PointsRedeemService {
             // 列本就 NOT NULL（V163），缺它只会撞成没有字段名的泛化 409
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "couponDefId 必填（兑换发放的券模板）");
         }
-        CouponDefinition def = couponDefinitionRepository.findById(dto.couponDefId()).orElse(null);
+        requireActiveCouponDef(dto.couponDefId());
+    }
+
+    /**
+     * 券模板在架校验（adminUpsert 与 adminSetStatus 切 ACTIVE 共用）：
+     * 模板不存在/已停用时兑换项不得上架，否则用户端展示可兑、一点兑换就失败。
+     */
+    private void requireActiveCouponDef(Long couponDefId) {
+        CouponDefinition def = couponDefId == null ? null
+                : couponDefinitionRepository.findById(couponDefId).orElse(null);
         if (def == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "券模板不存在：" + dto.couponDefId());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "券模板不存在：" + couponDefId);
         }
         if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(def.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -412,12 +453,27 @@ public class PointsRedeemService {
         if (status == null || status.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status 只能是 ACTIVE/INACTIVE");
         }
-        PointsRedeemItem item = redeemItemRepository.findById(itemId)
+        // 同 adminUpsert：行锁 + 只更新 status/updated_at，全字段 save 会覆盖并发已兑计数。
+        PointsRedeemItem item = redeemItemRepository.findByIdForUpdate(itemId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "兑换项不存在"));
         // 批次1假状态修复：未知状态词此前静默落 INACTIVE 并报成功，运营以为已上架。
-        item.setStatus(requireRedeemStatus(status));
+        String targetStatus = requireRedeemStatus(status);
+        if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(targetStatus)) {
+            // 切上架与 adminUpsert 同闸：券模板须仍 ACTIVE，且存量 0/负分行不得上架免费兑。
+            requireActiveCouponDef(item.getCouponDefId());
+            if (nz(item.getPointsCost()) <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "pointsCost 必须大于 0，请先修正兑换积分再上架");
+            }
+        }
+        item.setStatus(targetStatus);
         item.setUpdatedAt(Instant.now());
-        PointsRedeemItem saved = redeemItemRepository.save(item);
+        redeemItemRepository.update(null,
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<PointsRedeemItem>lambdaUpdate()
+                        .eq(PointsRedeemItem::getItemId, item.getItemId())
+                        .set(PointsRedeemItem::getStatus, item.getStatus())
+                        .set(PointsRedeemItem::getUpdatedAt, item.getUpdatedAt()));
+        PointsRedeemItem saved = item;
         auditService.appendLog(operatorId, "POINTS_REDEEM_STATUS", "POINTS_REDEEM_ITEM",
                 String.valueOf(saved.getItemId()), "status=" + saved.getStatus());
         return toDto(saved);

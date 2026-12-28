@@ -47,10 +47,49 @@ export function escapeCsvCell(value: unknown): string {
   return s;
 }
 
+/**
+ * 前端 CSV 落盘兜底：脱敏单元格中嵌入的手机号/邮箱/身份证/税号（统一社会信用代码），
+ * 后端 DTO 已脱敏是主防线，这里防某个列表接口漏脱敏、或备注/原因/名称等自由文本
+ * 里嵌了联系方式就整表落盘。此前只认整格形态，自由文本嵌入 PII 原样导出。
+ * 两侧须非数字/字母数字，条码/订单号等更长编码串不误伤；与后端
+ * CsvCells.escapeFreeText 同口径（税号前4后4、身份证前3后4、手机前3后4）。
+ */
+export function maskCsvPiiCell(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  return (
+    value
+      .replace(
+        /(?<![0-9A-Za-z])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![0-9A-Za-z])/g,
+        (m) => `${m[0]}***${m.slice(m.indexOf('@'))}`
+      )
+      .replace(/(?<!\d)\d{17}[\dXx](?![\dXx])/g, (m) => `${m.slice(0, 3)}***********${m.slice(-4)}`)
+      // 税号大小写一并判：自由文本手写小写税号此前整段漏检（与后端 CsvCells 同口径）
+      .replace(
+        /(?<![0-9A-Za-z])(?=[0-9A-HJ-NPQRTUWXYa-hj-npqrtuwxy]*[A-HJ-NPQRTUWXYa-hj-npqrtuwxy])[0-9][0-9A-HJ-NPQRTUWXYa-hj-npqrtuwxy]{17}(?![0-9A-Za-z])/g,
+        (m) => `${m.slice(0, 4)}****${m.slice(-4)}`
+      )
+      // 分组银行卡 4-4-4-4（空格/连字符）：纯数字长串不 blanket 掩（单号勾稽），分组形态才判
+      .replace(/(?<!\d)(?:\d{4}[ -]){3}\d{4}(?:[ -]\d{1,3})?(?!\d)/g, (m) => {
+        const digits = m.replace(/\D/g, '');
+        return `****${digits.slice(-4)}`;
+      })
+      // 座机：区号+分隔符+7/8 位，保留区号与尾 4
+      .replace(
+        /(?<!\d)(0\d{2,3})[- ](\d{7,8})(?!\d)/g,
+        (_m, area: string, num: string) => `${area}-****${num.slice(-4)}`
+      )
+      // 手机号变体：+86/86 前缀、空格/连字符分组此前整段漏检
+      .replace(/(?<!\d)(?:\+?86[ -]?)?1[3-9]\d(?:[ -]?\d{4}){2}(?!\d)/g, (m) => {
+        const digits = m.replace(/\D/g, '').replace(/^86(?=1\d{10}$)/, '');
+        return `${digits.slice(0, 3)}****${digits.slice(-4)}`;
+      })
+  );
+}
+
 export function toCsv(headers: string[], rows: Array<Array<unknown>>): string {
   const lines = [headers.map(escapeCsvCell).join(',')];
   for (const row of rows) {
-    lines.push(row.map(escapeCsvCell).join(','));
+    lines.push(row.map((cell) => escapeCsvCell(maskCsvPiiCell(cell))).join(','));
   }
   return `\uFEFF${lines.join('\n')}`;
 }

@@ -63,6 +63,9 @@
             {{ item.label }} <strong>{{ item.count }}</strong>
           </el-button>
         </template>
+        <span v-else-if="todayBandUnknown" class="today-band__ok"
+          >待办数据未统计（部分接口加载失败），不能确认运行正常</span
+        >
         <span v-else class="today-band__ok">暂无待办，运行正常</span>
       </div>
 
@@ -89,7 +92,7 @@
             <div class="stat-hint">
               <template v-if="!listHydrated">{{ kpiPendingLabel }}</template>
               <template v-else>
-                停售 {{ workbench?.devicesSalesLocked ?? 0 }}
+                停售 {{ workbench ? (workbench.devicesSalesLocked ?? '未统计') : '未统计' }}
                 <template v-if="canAccessPath('/devices')"> · 查看设备</template>
               </template>
             </div>
@@ -103,7 +106,7 @@
             :tabindex="canAccessPath('/devices') ? 0 : undefined"
             :aria-label="
               canAccessPath('/devices')
-                ? `设备在线率 ${listHydrated ? onlineRate.toFixed(1) + '%' : kpiPendingShort}`
+                ? `设备在线率 ${listHydrated ? (onlineRate == null ? '未统计' : onlineRate.toFixed(1) + '%') : kpiPendingShort}`
                 : undefined
             "
             @click="goDevicesByOnlineRate"
@@ -112,14 +115,23 @@
           >
             <div class="stat-label">投放柜在线率</div>
             <div class="stat-value">
-              {{ statsFailed ? '—' : listHydrated ? `${onlineRate.toFixed(1)}%` : '…' }}
+              {{
+                statsFailed
+                  ? '—'
+                  : listHydrated
+                    ? onlineRate == null
+                      ? '未统计'
+                      : `${onlineRate.toFixed(1)}%`
+                    : '…'
+              }}
             </div>
             <div class="stat-hint">
               <template v-if="statsFailed">设备统计加载失败</template>
               <template v-else-if="statsNoPerm">当前账号无统计权限</template>
               <template v-else-if="!listHydrated">{{ kpiPendingLabel }}</template>
               <template v-else>
-                {{ stats.deviceOnline || 0 }} / {{ stats.deviceTotal || 0 }} 台
+                {{ stats.deviceOnline ?? '未统计' }} /
+                {{ stats.deviceTotal ?? '未统计' }} 台（投放柜）
                 <template v-if="canAccessPath('/devices')">
                   · {{ (workbench?.offlineDevices || 0) > 0 ? '查看离线' : '查看设备' }}
                 </template>
@@ -135,7 +147,7 @@
             :tabindex="canAccessPath('/finance') ? 0 : undefined"
             :aria-label="
               canAccessPath('/finance')
-                ? `今日营收 ${listHydrated ? yuanTextZero(stats.revenueTodayCents) : kpiPendingShort}`
+                ? `今日营收 ${listHydrated ? yuanText(stats.revenueTodayCents) : kpiPendingShort}`
                 : undefined
             "
             @click="goPath('/finance')"
@@ -144,7 +156,7 @@
           >
             <div class="stat-label">今日营收</div>
             <div class="stat-value">
-              {{ statsFailed ? '—' : listHydrated ? yuanTextZero(stats.revenueTodayCents) : '…' }}
+              {{ statsFailed ? '—' : listHydrated ? yuanText(stats.revenueTodayCents) : '…' }}
             </div>
             <div class="stat-hint">
               <template v-if="statsFailed">营收统计加载失败</template>
@@ -204,7 +216,7 @@
               </div>
               <!-- 分区内每项已报数、顶部带已报总数，分区头不再叠一个合计角标 -->
               <el-tag
-                v-if="listHydrated && zone.total === 0"
+                v-if="listHydrated && zone.total === 0 && !todayBandUnknown"
                 type="success"
                 size="small"
                 effect="plain"
@@ -264,7 +276,8 @@
 
       <div class="table-toolbar">
         <span class="table-meta"
-          >待处理明细 {{ listHydrated ? sortedActions.length : '…' }} 条（按严重程度排序）</span
+          >待处理明细 {{ listHydrated ? sortedActions.length : '…' }} 条（按严重程度排序；
+          明细为重点抽样，单类/总量有上限，分类总数以上方计数为准）</span
         >
         <el-radio-group v-model="severityFilter" size="small">
           <el-radio-button value="all">全部</el-radio-button>
@@ -318,7 +331,7 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero } from '@/utils/display';
+import { yuanText } from '@/utils/display';
 import { computed, onMounted, ref, watch, type ComponentPublicInstance } from 'vue';
 import { Refresh, Right } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
@@ -356,6 +369,8 @@ interface OpsActionItem {
   skuId?: string;
   /** 与 shared-types OpsWorkbench.actionItems 对齐（补货未上柜超时的 taskId 是出库单号，可能为 string） */
   taskId?: number | string;
+  createdAt?: string;
+  dueAt?: string;
 }
 
 type QuickLink = TodayBandLink;
@@ -377,6 +392,9 @@ const workbenchFailed = ref(false);
 const statsFailed = ref(false);
 const exceptionCountFailed = ref(false);
 const statsNoPerm = ref(false);
+/** workbench/进件计数部分失败：待办总数不完整，禁止报「运行正常」 */
+const workbenchMissing = ref(false);
+const onboardFailed = ref(false);
 const exceptionNoPerm = ref(false);
 const kpiPendingLabel = computed(() =>
   workbenchFailed.value ? '加载失败，请点右上「刷新」重试' : UI_COPY.loading
@@ -399,7 +417,7 @@ const quickLinks = computed<QuickLink[]>(() => [
     label: '异常中心',
     count: openExceptionCount.value,
     path: '/exceptions',
-    query: { status: 'OPEN' }
+    query: { status: 'UNRESOLVED' }
   },
   {
     label: '待审争议',
@@ -520,7 +538,7 @@ const workZones = computed(() => {
       total: fulfill.reduce((s, i) => s + i.count, 0),
       extraPath: '/exceptions',
       extraLabel: '异常中心',
-      extraQuery: { status: 'OPEN' }
+      extraQuery: { status: 'UNRESOLVED' }
     },
     {
       key: 'device',
@@ -577,8 +595,15 @@ function canHandleAction(row: OpsActionItem) {
   return canAccessPath(actionTargetPath(row));
 }
 
-const onlineRate = computed(() =>
-  stats.value.deviceTotal ? ((stats.value.deviceOnline || 0) / stats.value.deviceTotal) * 100 : 0
+const onlineRate = computed<number | null>(() => {
+  const total = stats.value.deviceTotal;
+  const online = stats.value.deviceOnline;
+  // 分母为 0（无投放柜）/字段缺失 ⇒ 在线率不存在，显未统计而非假 0.0%
+  if (total == null || online == null || total <= 0 || online > total) return null;
+  return (online / total) * 100;
+});
+const todayBandUnknown = computed(
+  () => workbenchMissing.value || onboardFailed.value || exceptionCountFailed.value
 );
 
 /**
@@ -621,12 +646,28 @@ const filteredActions = computed(() => {
 });
 
 const queueEmptyText = computed(() => {
-  return filteredActions.value.length ? '暂无明细项' : '运行正常，暂无待处理异常';
+  if (filteredActions.value.length) return '暂无明细项';
+  return workbenchMissing.value
+    ? '待办明细未统计（工作台接口加载失败）'
+    : '运行正常，暂无待处理异常';
 });
 
 /** 行主键：告警行无唯一 id，用业务字段拼装（本表无多选，仅保证行渲染稳定） */
 function queueRowKey(row: OpsActionItem): string {
-  return [row.type, row.deviceId, row.sessionId, row.ticketId, row.skuId, row.taskId, row.title]
+  // 对账/分账行无设备/工单 id 且标题相同，只拼业务字段会撞 key（行复用/渲染错位），
+  // 详情（含日期/订单号）+ 时间一并入 key。
+  return [
+    row.type,
+    row.deviceId,
+    row.sessionId,
+    row.ticketId,
+    row.skuId,
+    row.taskId,
+    row.title,
+    row.detail,
+    row.createdAt,
+    row.dueAt
+  ]
     .map((part) => part ?? '')
     .join('|');
 }
@@ -718,7 +759,7 @@ function goUrgentActions() {
 }
 
 function goExceptions() {
-  goPath('/exceptions', { status: 'OPEN' });
+  goPath('/exceptions', { status: 'UNRESOLVED' });
 }
 
 function goDevicesByOnlineRate() {
@@ -810,7 +851,12 @@ async function fetchWorkbenchBundle() {
       api.request<OpsWorkbench>(AdminEndpoints.workbench, 'GET').catch(() => null),
       canAccessPath('/exceptions')
         ? api
-            .request<PageResult<{ exceptionId: string }>>(AdminEndpoints.exceptionsOpenCount, 'GET')
+            .request<PageResult<{ exceptionId: string }>>(
+              AdminEndpoints.exceptionsList(
+                new URLSearchParams({ unresolved: '1', page: '0', size: '1' })
+              ),
+              'GET'
+            )
             .catch((e: { status?: number }) => {
               exStatus = e?.status ?? null;
               return null;
@@ -824,6 +870,7 @@ async function fetchWorkbenchBundle() {
 async function loadOnboardPending() {
   if (!canAccessPath('/merchant-onboarding')) {
     onboardPending.value = 0;
+    onboardFailed.value = false;
     return;
   }
   try {
@@ -832,8 +879,10 @@ async function loadOnboardPending() {
     >(AdminEndpoints.merchantOnboardingSubmittedCount, 'GET');
     const pageData = normalizeListPage(data);
     onboardPending.value = pageData.total;
+    onboardFailed.value = false;
   } catch {
     onboardPending.value = 0;
+    onboardFailed.value = true;
   }
 }
 
@@ -867,6 +916,7 @@ async function load(opts?: { silent?: boolean }) {
     exceptionCountFailed.value = !ex && exStatus !== 403 && canAccessPath('/exceptions');
     exceptionNoPerm.value = exStatus === 403 || !canAccessPath('/exceptions');
     workbench.value = wb;
+    workbenchMissing.value = !wb;
     openExceptionCount.value = ex?.total || 0;
     landed = true;
     workbenchFailed.value = false;

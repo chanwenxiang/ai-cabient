@@ -292,7 +292,7 @@ import {
 } from '@/utils/consumer-api';
 import { loadConsumerFlags } from '@/utils/feature-flags';
 import { eventInputValue, readDomFieldValue, readDomPassword } from '@/utils/form-bind';
-import { isDevBuild, showDevTools } from '@/utils/runtime-flags';
+import { isDevBuild, isDevBuildStatic, showDevTools } from '@/utils/runtime-flags';
 import loginBgUrl from '@/static/bg-cooler.jpg';
 
 const { showPrivacy, refreshPrivacyGate, onPrivacyAccepted, onPrivacyDeclined } =
@@ -323,12 +323,17 @@ const authSubtitle = computed(() =>
     : '微信授权即可开门购物；手机号仅作备用验证'
 );
 const isDev = showDevTools();
-const demoPhone = String(import.meta.env.VITE_DEMO_PHONE || '').trim();
-const demoPassword = String(import.meta.env.VITE_DEMO_PASSWORD || '').trim();
+// 2026-12-27 P1：demo 账号/万能码只许 dev 构建读取——用可静态折叠的 isDevBuildStatic
+// （不含 String/toLowerCase 调用），生产构建 Rollup 死代码消除，连「体验账号：」模板字面量
+// 也不进包；构建门禁 validate-miniapp-env 另在 production 发现非空 VITE_DEMO_* 直接失败。
+const demoPhone = isDevBuildStatic ? String(import.meta.env.VITE_DEMO_PHONE || '').trim() : '';
+const demoPassword = isDevBuildStatic
+  ? String(import.meta.env.VITE_DEMO_PASSWORD || '').trim()
+  : '';
 // 演示账号主路径是短信万能码；密码页仍可选手动切。避免 H5 默认停在密码导致「获取验证码」不可见。
 const mode = ref<'password' | 'sms'>('sms');
 const demoHint = computed(() => {
-  if (!isDev) return '';
+  if (!isDevBuildStatic) return '';
   if (mode.value === 'password' && demoPhone && demoPassword) {
     return `体验账号：${demoPhone} / ${demoPassword}`;
   }
@@ -357,6 +362,8 @@ const wxMode = ref(false);
 const err = ref('');
 const focusField = ref('');
 const codeCooldown = ref(0);
+/** 验证码绑定的手机号：改号即清码+重置冷却，旧号的码不得用到新号上 */
+const codePhone = ref('');
 const loginPadStyle = ref({ paddingTop: getBelowCapsulePadPx(10) + 'px' });
 function refreshLoginPad() {
   loginPadStyle.value = { paddingTop: getBelowCapsulePadPx(10) + 'px' };
@@ -398,6 +405,15 @@ function clearCodeTimer() {
     codeTimer = null;
   }
 }
+
+watch(phone, (next) => {
+  if (codePhone.value && next.trim() !== codePhone.value) {
+    code.value = '';
+    codePhone.value = '';
+    codeCooldown.value = 0;
+    clearCodeTimer();
+  }
+});
 
 onLoad((opts) => {
   refreshLoginPad();
@@ -617,6 +633,8 @@ async function onSendCode() {
       smsCaptchaRequired.value ? captchaId.value : undefined,
       smsCaptchaRequired.value ? captchaCode.value.trim() : undefined
     );
+    codePhone.value = phoneNum;
+    code.value = '';
     clearCodeTimer();
     codeCooldown.value = 60;
     codeTimer = setInterval(() => {
@@ -672,6 +690,15 @@ function validateLoginCredentials(): boolean {
     return true;
   }
   let sms = code.value.trim();
+  if (codePhone.value && phone.value.trim() !== codePhone.value) {
+    err.value = '手机号已变更，请重新获取验证码';
+    code.value = '';
+    codePhone.value = '';
+    codeCooldown.value = 0;
+    clearCodeTimer();
+    focusInput('code');
+    return false;
+  }
   if (!sms) {
     err.value = '请输入验证码';
     focusInput('code');

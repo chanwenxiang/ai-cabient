@@ -34,7 +34,7 @@
         <el-input
           v-model="keyword"
           clearable
-          placeholder="分组 / 配置键 / 说明"
+          placeholder="分组 / 配置键 / 说明（超管电话、值班也可搜）"
           @keyup.enter="search"
           @clear="search"
         />
@@ -44,6 +44,18 @@
         <el-button @click="reset">重置</el-button>
       </el-form-item>
     </el-form>
+
+    <div v-if="emptySearchHint" class="empty-search-hint">
+      {{ emptySearchHint }}
+      <el-button
+        v-if="emptySearchTargetKey && canEdit"
+        link
+        type="primary"
+        @click="openCreateForKey(emptySearchTargetKey)"
+        >新增该配置</el-button
+      >
+      <el-button link type="primary" @click="reset">清空关键词</el-button>
+    </div>
 
     <div class="table-scroll">
       <div class="table-scroll-inner">
@@ -91,9 +103,9 @@
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              <template v-if="row.configKey.endsWith('_enabled')">
-                <el-tag :type="row.configValue === 'true' ? 'success' : 'info'" size="small">
-                  {{ row.configValue === 'true' ? '开' : '关' }}
+              <template v-if="isBooleanKey(row.configKey)">
+                <el-tag :type="isTrueValue(row.configValue) ? 'success' : 'info'" size="small">
+                  {{ isTrueValue(row.configValue) ? '开' : '关' }}
                 </el-tag>
               </template>
               <span v-else>{{ displayValue(row) }}</span>
@@ -125,13 +137,14 @@
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="分组" required>
-              <el-select v-model="form.group" filterable style="width: 100%" :disabled="creating">
-                <el-option
-                  v-for="g in Object.keys(BUILTIN_GROUPS)"
-                  :key="g"
-                  :label="g"
-                  :value="g"
-                />
+              <!-- 内置键分组固定不可改（此前可改但保存不落库，假保存）；自定义键改组会真落库 -->
+              <el-select
+                v-model="form.group"
+                filterable
+                style="width: 100%"
+                :disabled="creating || !!builtinGroupOf(form.configKey)"
+              >
+                <el-option v-for="g in groupOptions" :key="g" :label="g" :value="g" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -169,7 +182,7 @@
           <el-col :span="24">
             <el-form-item label="当前值" required>
               <el-switch
-                v-if="form.configKey.endsWith('_enabled')"
+                v-if="isBooleanKey(form.configKey)"
                 v-model="formEnabled"
                 active-text="开"
                 inactive-text="关"
@@ -182,9 +195,15 @@
                 :placeholder="
                   isSecretKey(form.configKey)
                     ? '已配置时显示掩码 ******，保持不变即不修改；输入新值覆盖'
-                    : isPhoneKey(form.configKey)
-                      ? '已配置时显示脱敏号（如 138****1234），保持不变即不修改；改号请填完整手机号'
-                      : '请输入'
+                    : form.configKey === 'ops.alert.oncall_roster'
+                      ? 'JSON 数组，如 [{&quot;name&quot;:&quot;张三&quot;,&quot;phone&quot;:&quot;13800000000&quot;,&quot;days&quot;:[1,2,3,4,5],&quot;startHour&quot;:9,&quot;endHour&quot;:18}]；已配置时号码脱敏，保持不变即不修改，改动请填完整号码；清空填 []'
+                      : isPhoneKey(form.configKey)
+                        ? '已配置时显示脱敏号（如 138****1234），保持不变即不修改；改号请填完整手机号；清空表示不回落'
+                        : form.configKey === 'ops.exception.alert.low_severity_mode'
+                          ? 'DIGEST=摘要聚合 / OFF=不发 / IMMEDIATE=即时'
+                          : form.configKey === 'ops.alert.escalation_types'
+                            ? '英文大写告警类型码、英文逗号分隔；留空=全部类型都升级'
+                            : '请输入（渠道/联系方式类清空表示停用该渠道）'
                 "
               />
             </el-form-item>
@@ -205,7 +224,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { Delete, EditPen } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -216,7 +235,12 @@ import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components
 import { useCrudTable, type CrudPageParams } from '@/composables/useCrudTable';
 import { useAuthStore } from '@/stores/auth';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
-import { ALERT_GROUP_META_KEY, isAlertOwnedConfigKey } from '@/utils/alert-config-keys';
+import {
+  ALERT_GROUP_META_KEY,
+  alertSearchTargetKey,
+  isAlertOwnedConfigKey,
+  matchesAlertKeySearch
+} from '@/utils/alert-config-keys';
 
 interface SystemConfigRow {
   configKey: string;
@@ -265,9 +289,14 @@ const BUILTIN_GROUPS: Record<string, string[]> = {
     'ops.alert.escalation_types',
     'ops.alert.oncall_roster',
     'ops.alert.super_admin_phone',
-    'ops.alert.escalation_phone_webhook',
-    'ops.alert.escalation_sms_webhook',
-    'ops.alert.escalation_sms_aliyun_template'
+    'ops.alert.escalation_phone_webhook'
+  ],
+  异常卡告警: [
+    'ops.exception.alert.enabled',
+    'ops.exception.alert.low_severity_mode',
+    'ops.exception.sla.reminder_minutes',
+    'ops.exception.sla.remind_interval_hours',
+    'ops.exception.backlog.threshold'
   ],
   卡点扫描: [
     'ops.scan.door_open_minutes',
@@ -280,6 +309,12 @@ const BUILTIN_GROUPS: Record<string, string[]> = {
     'recharge.pending.auto_cancel_minutes'
   ]
 };
+
+/** 已退役键：短信升级级已删（CB-102），存量行不再展示，避免填了以为生效。 */
+const LEGACY_HIDDEN_KEYS = new Set([
+  'ops.alert.escalation_sms_webhook',
+  'ops.alert.escalation_sms_aliyun_template'
+]);
 
 const CUSTOM_GROUP_PREFIX = '自定义';
 const GROUP_META_KEY = ALERT_GROUP_META_KEY;
@@ -310,8 +345,11 @@ const ALERT_KEY_LABELS: Record<string, string> = {
   'ops.alert.oncall_roster': '值班人员名单（为空时 P0 回落超管手机号）',
   'ops.alert.super_admin_phone': '超管回落手机号（值班表为空时 P0 打此号）',
   'ops.alert.escalation_phone_webhook': '电话升级通道地址',
-  'ops.alert.escalation_sms_webhook': '短信升级网关地址',
-  'ops.alert.escalation_sms_aliyun_template': '短信升级阿里云模板 CODE',
+  'ops.exception.alert.enabled': '异常卡告警开关',
+  'ops.exception.alert.low_severity_mode': '低级异常告警模式',
+  'ops.exception.sla.reminder_minutes': '异常卡临期提醒提前量',
+  'ops.exception.sla.remind_interval_hours': '异常卡超时催办间隔',
+  'ops.exception.backlog.threshold': '异常卡积压告警阈值（0=关闭）',
   'ops.scan.door_open_minutes': '开门超时阈值',
   'ops.scan.recognition_stuck_minutes': '识别卡住阈值',
   'ops.scan.settlement_stuck_minutes': '结算卡住阈值',
@@ -333,6 +371,8 @@ const route = useRoute();
 const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 /** 全量派生规则（未做关键词过滤），供「新增」白名单键排除已存在键使用 */
 const rows = ref<RuleRow[]>([]);
+/** 首查是否已落地：空结果指路只在查完后出现，避免加载中误报「未配置」 */
+const listLoaded = ref(false);
 const customGroupMap = ref<Record<string, string>>({});
 
 // 列表状态机统一交给 CrudTable：分页 / 多选 / 竞态 / 空态 / CSV / 刷新全部内建。
@@ -363,25 +403,23 @@ async function fetchPage(params: CrudPageParams) {
     }
   }
   for (const row of all) {
-    if (seen.has(row.configKey) || !isAlertRelated(row.configKey)) continue;
+    if (seen.has(row.configKey) || LEGACY_HIDDEN_KEYS.has(row.configKey)) continue;
+    if (!isAlertRelated(row.configKey)) continue;
     out.push({ ...row, group: resolveGroup(row.configKey) });
   }
   rows.value = out;
+  listLoaded.value = true;
 
-  const kw = keyword.value.trim().toLowerCase();
+  // 别名口径与参数页指路单源（alert-config-keys）：搜超管电话/值班电话/值班能命中
+  // 超管回落手机号与值班名单，不再因中文名不含连续口语词过滤成 0 条。
+  const kw = keyword.value.trim();
   const filtered = kw
-    ? out.filter(
-        (row) =>
-          String(row.group || '')
-            .toLowerCase()
-            .includes(kw) ||
-          String(row.configKey || '')
-            .toLowerCase()
-            .includes(kw) ||
-          String(row.description || '')
-            .toLowerCase()
-            .includes(kw) ||
-          alertKeyLabel(row.configKey).toLowerCase().includes(kw)
+    ? out.filter((row) =>
+        matchesAlertKeySearch(
+          row.configKey,
+          kw,
+          `${row.group || ''} ${row.description || ''} ${alertKeyLabel(row.configKey)}`
+        )
       )
     : out;
   const start = params.page * params.size;
@@ -404,7 +442,12 @@ const csvOptions: CrudCsvOptions = {
       r.group,
       r.configKey,
       r.description || '',
-      displayValue(r),
+      // CSV 不导出邮箱原值（列表可见是运营需要，导出文件易外流）
+      r.configKey === 'ops.alert.email.to' || r.configKey === 'ops.alert.email.username'
+        ? r.valueSet || String(r.configValue ?? '').trim()
+          ? '已配置（掩码）'
+          : '暂无'
+        : displayValue(r),
       r.updatedAt ? formatDateTime(r.updatedAt) : ''
     ])
 };
@@ -423,10 +466,15 @@ const canDelete = computed(() => auth.hasPerm('ops:config:delete'));
 const showActionColumn = computed(() => canEdit.value || canDelete.value);
 
 const formEnabled = computed({
-  get: () => form.configValue === 'true',
+  get: () => isTrueValue(form.configValue),
   set: (v: boolean) => {
     form.configValue = String(v);
   }
+});
+
+const groupOptions = computed(() => {
+  const groups = Object.keys(BUILTIN_GROUPS);
+  return form.group && !groups.includes(form.group) ? [...groups, form.group] : groups;
 });
 
 const allBuiltinKeys = computed(() => Object.values(BUILTIN_GROUPS).flat());
@@ -434,6 +482,24 @@ const allBuiltinKeys = computed(() => Object.values(BUILTIN_GROUPS).flat());
 const creatableBuiltinKeys = computed(() => {
   const existing = new Set(rows.value.map((r) => r.configKey));
   return allBuiltinKeys.value.filter((k) => !existing.has(k));
+});
+
+/**
+ * 搜索 0 条时指路而非只剩「暂无告警规则」：目标键是白名单键但尚未配置时明说可新增，
+ * 其余情况提示换词/清空。关键词来自参数页/全局搜索跳转时尤其不能落到空白页。
+ */
+const emptySearchTargetKey = computed(() => {
+  const target = alertSearchTargetKey(keyword.value);
+  return target && creatableBuiltinKeys.value.includes(target) ? target : '';
+});
+const emptySearchHint = computed(() => {
+  if (!keyword.value.trim() || !listLoaded.value || crud.loading || crud.total > 0) return '';
+  if (emptySearchTargetKey.value) {
+    return `配置键 ${emptySearchTargetKey.value}（${alertKeyLabel(
+      emptySearchTargetKey.value
+    )}）尚未配置，列表中暂无此行。`;
+  }
+  return `未找到与「${keyword.value.trim()}」匹配的告警规则，可换配置键/中文名再搜，或清空关键词看全部。`;
 });
 
 function onCreateKeyChange(key: string) {
@@ -465,6 +531,18 @@ function isAlertRelated(key: string): boolean {
  * 此前把 *_phone 当密钥回填 ******，后端不认该占位（phone 非 sensitive），
  * 保存把字面量 ****** 覆盖落库，值班回落号码失效。
  */
+/** 布尔开关键：_enabled/.enabled 后缀 + auto_blacklist（此前后两者是自由文本，拼错静默关）。 */
+function isBooleanKey(key: string) {
+  return key.endsWith('_enabled') || key.endsWith('.enabled') || key.endsWith('auto_blacklist');
+}
+
+function isTrueValue(value: unknown) {
+  const v = String(value ?? '')
+    .trim()
+    .toLowerCase();
+  return v === 'true' || v === '1';
+}
+
 function isSecretKey(key: string) {
   return /secret|password|token|webhook/.test(key);
 }
@@ -481,13 +559,16 @@ function displayValue(row: RuleRow) {
   if (isSecretKey(row.configKey)) {
     return (row.valueSet ?? Boolean(v)) ? '已配置（掩码）' : '暂无';
   }
+  if (isBooleanKey(row.configKey)) return isTrueValue(v) ? '开' : '关';
   if (!v) return '暂无';
   return v;
 }
 
 function ruleUnitHint(key: string) {
-  if (key.endsWith('_enabled')) return '开关';
+  if (isBooleanKey(key)) return '开关';
   if (key.includes('webhook')) return 'URL';
+  if (key.endsWith('smtp_port')) return '端口';
+  if (key.endsWith('backlog.threshold')) return '张';
   if (key.includes('minutes')) return '分钟';
   if (key.includes('hours')) return '小时';
   if (key.endsWith('_c') || key.includes('temp')) return '℃';
@@ -524,30 +605,63 @@ function reset() {
   void crud.search();
 }
 
+// 已在本页时再从全局搜索/参数页带词跳来：同步关键词重查（此前只读首查 query，
+// 二次跳转仍停留在旧过滤结果，看起来像搜不到）。
+watch(
+  () => route.query.keyword,
+  (value) => {
+    const next = typeof value === 'string' ? value : '';
+    if (next !== keyword.value) {
+      keyword.value = next;
+      void crud.search();
+    }
+  }
+);
+
 async function batchDelete() {
-  const targets = crud.pickSelected(crud.displayItems).filter((r) => isCustomKey(r.configKey));
+  const selected = crud.pickSelected(crud.displayItems);
+  const targets = selected.filter((r) => isCustomKey(r.configKey));
+  const skippedBuiltin = selected.length - targets.length;
   if (!targets.length) {
     ElMessage.warning('请先勾选自定义告警规则（内置键不可批量删除）');
     return;
   }
   try {
-    await ElMessageBox.confirm(`确认删除选中的 ${targets.length} 条自定义规则？`, '批量删除', {
-      type: 'warning'
-    });
+    await ElMessageBox.confirm(
+      `确认删除选中的 ${targets.length} 条自定义规则？${
+        skippedBuiltin ? `另有 ${skippedBuiltin} 条内置键不可删，将跳过。` : ''
+      }`,
+      '批量删除',
+      { type: 'warning' }
+    );
   } catch {
     return;
   }
   batchLoading.value = true;
-  const results = await Promise.allSettled(
-    targets.map(async (row) => {
+  // 串行删除 + 分组映射只落一次：此前并行各自基于同一 customGroupMap 写回，后写覆盖先写，
+  // 已删键的分组映射会复活。
+  const results: PromiseSettledResult<void>[] = [];
+  const deletedKeys: string[] = [];
+  for (const row of targets) {
+    try {
       await api.request(AdminEndpoints.systemConfig(row.configKey), 'DELETE');
-      if (customGroupMap.value[row.configKey]) {
-        const next = { ...customGroupMap.value };
-        delete next[row.configKey];
-        await persistCustomGroups(next);
-      }
-    })
-  );
+      deletedKeys.push(row.configKey);
+      results.push({ status: 'fulfilled', value: undefined });
+    } catch (reason) {
+      results.push({ status: 'rejected', reason });
+    }
+  }
+  if (deletedKeys.some((k) => customGroupMap.value[k])) {
+    const next = { ...customGroupMap.value };
+    for (const k of deletedKeys) delete next[k];
+    try {
+      await persistCustomGroups(next);
+    } catch (e) {
+      ElMessage.warning(
+        `规则已删除，但自定义分组映射更新失败：${e instanceof Error ? e.message : '未知错误'}`
+      );
+    }
+  }
   batchLoading.value = false;
   // 🔴 部分失败此前只报条数、原因全丢
   const failures = results.flatMap((r, i) =>
@@ -583,14 +697,19 @@ async function persistCustomGroups(next: Record<string, string>) {
 }
 
 function openCreate() {
+  openCreateForKey(creatableBuiltinKeys.value[0] || '');
+}
+
+/** 空结果指路「新增该配置」：预选目标白名单键，不让运营在下拉里再找一遍。 */
+function openCreateForKey(key: string) {
   if (!creatableBuiltinKeys.value.length) {
     ElMessage.info('白名单键均已存在，请直接编辑列表项');
     return;
   }
   creating.value = true;
-  const first = creatableBuiltinKeys.value[0];
-  form.configKey = first;
-  form.group = builtinGroupOf(first) || '告警渠道';
+  const target = creatableBuiltinKeys.value.includes(key) ? key : creatableBuiltinKeys.value[0];
+  form.configKey = target;
+  form.group = builtinGroupOf(target) || '告警渠道';
   form.configValue = '';
   form.description = '';
   dialogVisible.value = true;
@@ -620,24 +739,45 @@ async function save() {
     ElMessage.warning('仅允许白名单键；自定义键不会被调度读取');
     return;
   }
-  if (!configValue && !configKey.endsWith('_enabled')) {
+  // 渠道/联系方式/模式类可清空停用（后端空串=关闭/回落默认）；阈值类清空会回落默认，
+  // 仍要求填值，避免误清后以为阈值还在。
+  const clearable =
+    isSecretKey(configKey) ||
+    isPhoneKey(configKey) ||
+    configKey.includes('.email.') ||
+    configKey === 'ops.alert.escalation_types' ||
+    configKey === 'ops.exception.alert.low_severity_mode';
+  if (!configValue && !isBooleanKey(configKey) && !clearable) {
     ElMessage.warning('请填写当前值');
     return;
   }
-  let value: string;
-  if (configKey.endsWith('_enabled')) {
-    value = configValue === 'true' ? 'true' : 'false';
-  } else {
-    value = configValue;
-  }
-  // 🔴 自动处置类键（超时自动关单 / 离线自动解锁等）保存即对线上订单与设备生效，此前无二次确认
-  const isAutoAction =
-    /auto_/.test(configKey) || (configKey.endsWith('_enabled') && value === 'true');
-  if (isAutoAction) {
+  const value = isBooleanKey(configKey)
+    ? isTrueValue(configValue)
+      ? 'true'
+      : 'false'
+    : configValue;
+  const existing = rows.value.find((r) => r.configKey === configKey);
+  const wasSet = existing
+    ? (existing.valueSet ?? Boolean(String(existing.configValue ?? '').trim()))
+    : false;
+  // 🔴 自动处置类键保存即对线上订单与设备生效；关升级链/邮件/异常告警、清空已配渠道
+  // 同样是「告警变哑」的高风险动作，一律二次确认（此前关开关/清渠道无确认且清不了）。
+  const disablingAlert =
+    ([
+      'ops.alert.escalation_enabled',
+      'ops.alert.email.enabled',
+      'ops.exception.alert.enabled'
+    ].includes(configKey) &&
+      value === 'false') ||
+    (!value && wasSet && clearable);
+  const isAutoAction = /auto_/.test(configKey) || (isBooleanKey(configKey) && value === 'true');
+  if (isAutoAction || disablingAlert) {
     try {
       await ElMessageBox.confirm(
-        `即将把「${configKey}」设为 ${value || '空'}。这是自动处置类配置，保存后立即对线上订单/设备生效，确认保存？`,
-        '确认自动处置配置',
+        disablingAlert
+          ? `即将${value ? '关闭' : '清空'}「${alertKeyLabel(configKey)}」（${configKey}）。保存后该告警渠道/升级链立即停用，确认保存？`
+          : `即将把「${configKey}」设为 ${value || '空'}。这是自动处置类配置，保存后立即对线上订单/设备生效，确认保存？`,
+        disablingAlert ? '确认停用告警' : '确认自动处置配置',
         { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消' }
       );
     } catch {
@@ -648,9 +788,13 @@ async function save() {
   try {
     await api.request(AdminEndpoints.systemConfigs, 'PUT', {
       configKey,
-      configValue: value || (configKey.endsWith('_enabled') ? 'false' : ''),
+      configValue: value,
       description: form.description.trim()
     });
+    // 自定义键改分组真落库（内置键分组固定，控件已禁用）
+    if (!builtinGroupOf(configKey) && customGroupMap.value[configKey] !== form.group) {
+      await persistCustomGroups({ ...customGroupMap.value, [configKey]: form.group });
+    }
     ElMessage.success('已保存并生效');
     dialogVisible.value = false;
     await crud.load();
@@ -699,16 +843,34 @@ async function onTestAlertChannels() {
       {}
     );
     if (!probes.length) {
-      ElMessage.warning('没有已配置的告警渠道：请先填写对应渠道的 Webhook URL 并保存');
+      ElMessage.warning(
+        '没有已配置的告警渠道（飞书/钉钉/企微/通用回调/邮件均未配）：请先填写并保存，告警目前只写站内日志'
+      );
       return;
     }
+    const channelLabels: Record<string, string> = {
+      FEISHU: '飞书',
+      DINGTALK: '钉钉',
+      WECOM: '企业微信',
+      WEBHOOK: '通用回调',
+      EMAIL: '邮件'
+    };
     const lines = probes.map(
-      (p) => `${p.channel}：${p.delivered ? '已投递' : `投递失败 —— ${p.detail || '未返回原因'}`}`
+      (p) =>
+        `${channelLabels[p.channel] || p.channel}：${
+          p.delivered ? '已投递' : `投递失败 —— ${p.detail || '未返回原因'}`
+        }`
     );
+    // 未配置渠道后端不试发，必须明示，不能把「已配的都通」读成「全部渠道就绪」
+    const probed = new Set(probes.map((p) => p.channel));
+    for (const [code, label] of Object.entries(channelLabels)) {
+      if (!probed.has(code)) lines.push(`${label}：未配置（未试发）`);
+    }
+    lines.push('注：争议 SLA 通知地址、电话升级通道不在本次试发范围内。');
     const allOk = probes.every((p) => p.delivered);
     await ElMessageBox.alert(
       `<div style="line-height:1.9">${lines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}</div>`,
-      allOk ? '测试发送：全部成功' : '测试发送：存在失败',
+      allOk ? '测试发送：已配置渠道全部成功' : '测试发送：存在失败',
       { dangerouslyUseHTMLString: true, confirmButtonText: '知道了' }
     );
   } catch (e) {
@@ -728,6 +890,17 @@ function escapeHtml(s: string) {
 </script>
 
 <style scoped>
+/* 搜索 0 条指路（替代只剩空表）：与参数页 reviewer-warning 同色系 */
+.empty-search-hint {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
 .form-group-title {
   margin: var(--space-1) 0 var(--space-3);
   font-weight: 600;

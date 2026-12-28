@@ -86,4 +86,36 @@ class JiangyiOrderVideoMapperTest {
 
         verify(mapper).insert(Mockito.argThat(row -> "".equals(row.getVideoUrls())));
     }
+
+    @Test
+    void emptyReportDoesNotEraseExistingPlayableUrls() {
+        JiangyiOrderVideo existing = new JiangyiOrderVideo();
+        existing.setId(7L);
+        existing.setOrderNo("ORD123");
+        existing.setDeviceId("D1");
+        existing.setSerialNum(1);
+        existing.setVideoQuantity(2);
+        existing.setVideoUrls("http://oss/a.mp4");
+        doReturn(existing).when(mapper).selectOne(any());
+        doReturn(1).when(mapper).updateById(any(JiangyiOrderVideo.class));
+
+        mapper.upsertReport("ORD123", "D1", 1, null, List.of(), now);
+
+        verify(mapper).updateById(Mockito.argThat(row ->
+                "http://oss/a.mp4".equals(row.getVideoUrls())
+                        && row.getVideoQuantity() == 2
+                        && "D1".equals(row.getDeviceId())));
+    }
+
+    @Test
+    void nullUrlElementKeepsPositionWithoutNpe() {
+        doReturn(null).when(mapper).selectOne(any());
+        doReturn(1).when(mapper).insert(any(JiangyiOrderVideo.class));
+
+        mapper.upsertReport("ORD123", "D1", 1, 1,
+                java.util.Arrays.asList("http://oss/a.mp4", null), now);
+
+        verify(mapper).insert(Mockito.argThat(row ->
+                "http://oss/a.mp4,".equals(row.getVideoUrls())));
+    }
 }

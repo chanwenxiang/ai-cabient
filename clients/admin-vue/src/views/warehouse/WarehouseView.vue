@@ -108,13 +108,13 @@
             >
             <el-button
               v-if="canImportMaster"
-              v-hasPermi="['ops:warehouse:edit', 'ops:warehouse:import', 'ops:replenishment:edit']"
+              v-hasPermi="importPerms"
               @click="onDownloadImportTemplate"
               >导入模板</el-button
             >
             <el-button
               v-if="canImportMaster"
-              v-hasPermi="['ops:warehouse:edit', 'ops:warehouse:import', 'ops:replenishment:edit']"
+              v-hasPermi="importPerms"
               :loading="importing"
               @click="triggerImport"
               >导入</el-button
@@ -870,6 +870,7 @@ import { useAuthStore } from '@/stores/auth';
 import { NAV_ITEMS } from '@/config/menu';
 import type { AdminDynamicRow } from '@/types/admin-dynamic-row';
 import { yuanText } from '@/utils/display';
+import { sumKnown } from '@/utils/report-metrics';
 import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
 
 const loadSeq = createLoadSeq();
@@ -904,6 +905,14 @@ const canEdit = computed(() => {
   return canWarehouseEdit.value;
 });
 const canImportMaster = computed(() => tab.value === 'warehouses' || tab.value === 'suppliers');
+// 导入按钮权限按 tab 分：仓库导入后端认 warehouse:edit/import、replenishment:edit，
+// 供应商导入走供应商 PUT 后端只认 procurement:edit——此前两 tab 同码，
+// 有仓权限没采购权限的人在供应商 tab 看得见按钮却逐行 403。
+const importPerms = computed(() =>
+  tab.value === 'suppliers'
+    ? ['ops:procurement:edit']
+    : ['ops:warehouse:edit', 'ops:warehouse:import', 'ops:replenishment:edit']
+);
 const selectedKeys = ref<Array<string | number>>([]);
 /** V313 仓库侧报损对话框（命令式 open，见 openWriteOff）。 */
 const writeOffDialogRef = ref<InstanceType<typeof WarehouseWriteOffDialog> | null>(null);
@@ -1525,8 +1534,9 @@ const pagedMovements = computed(() => movements.value);
 const payableSummaryText = computed(() => {
   const rows = payableSummary.value;
   if (!rows.length) return '暂无未结清应付账款';
-  const total = rows.reduce((s, r) => s + (Number(r.totalBalanceCents) || 0), 0);
-  const overdue = rows.reduce((s, r) => s + (Number(r.overdueBalanceCents) || 0), 0);
+  // 任一家余额缺失 ⇒ 合计未知显未统计，不把未知当 0 低估应付
+  const total = sumKnown(rows.map((r) => r.totalBalanceCents));
+  const overdue = sumKnown(rows.map((r) => r.overdueBalanceCents));
   return `共 ${rows.length} 家供应商有欠款，未付合计 ${yuanText(total)}，其中逾期 ${yuanText(overdue)}`;
 });
 

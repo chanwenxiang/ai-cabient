@@ -123,6 +123,10 @@ public class InvoiceService {
                         "税号应为 15-20 位数字或大写字母");
             }
         }
+        // 掩码回传防覆盖：脱敏邮箱可能仍通过邮箱格式校验，禁止当原文存下
+        if (body.email() != null && body.email().contains("*")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "邮箱含脱敏掩码，请填写完整邮箱");
+        }
         InvoiceRequest row = new InvoiceRequest();
         row.setOrderId(orderId);
         row.setUserId(userId);
@@ -149,7 +153,11 @@ public class InvoiceService {
     @Transactional(readOnly = true)
     public List<InvoiceRequestDto> listForOps(Long operatorId, String status) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_INVOICE_LIST, PERM_OPS_FINANCE_VIEW);
-        return invoiceRepository.findByStatusOrderByCreatedAtDesc(status, 100).stream().map(this::toDto).toList();
+        // 脱敏车道：运营侧税号+邮箱后端脱敏（仅本人 listMine/申请回执保留全值）；
+        // 此前只脱邮箱、税号原文下发，前端掩码只是遮显示，接口响应与前端关键词
+        // 子串过滤都是可逐字枚举税号原文的 oracle（P1 开票 oracle）。
+        return invoiceRepository.findByStatusOrderByCreatedAtDesc(status, 100).stream()
+                .map(r -> toDto(r, true)).toList();
     }
 
     @Transactional(readOnly = true)
@@ -158,7 +166,8 @@ public class InvoiceService {
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
         Page<InvoiceRequest> result = invoiceRepository.search(status, p, s);
-        return new PageResult<>(result.getRecords().stream().map(this::toDto).toList(), p, s, result.getTotal());
+        return new PageResult<>(result.getRecords().stream().map(r -> toDto(r, true)).toList(),
+                p, s, result.getTotal());
     }
 
     /**
@@ -194,7 +203,8 @@ public class InvoiceService {
             // MA-092：开票是财务凭证动作，此前零留痕
             auditService.appendLog(operatorId, "INVOICE_ISSUE", "INVOICE_REQUEST",
                     String.valueOf(invoiceId), "order=" + row.getOrderId() + ",status=ISSUED");
-            return toDto(row);
+            // 运营动作回执同样脱敏：否则点一次「受理开具」即可拿到税号/邮箱全值，绕过列表脱敏
+            return toDto(row, true);
         });
     }
 
@@ -214,7 +224,7 @@ public class InvoiceService {
             invoiceRepository.updateById(row);
             auditService.appendLog(operatorId, "INVOICE_DELIVER", "INVOICE_REQUEST",
                     String.valueOf(invoiceId), "order=" + row.getOrderId() + ",status=DELIVERED");
-            return toDto(row);
+            return toDto(row, true); // 运营回执脱敏，同 issue
         });
     }
 
@@ -238,7 +248,7 @@ public class InvoiceService {
             invoiceRepository.updateById(row);
             auditService.appendLog(operatorId, "INVOICE_RED_FLUSH", "INVOICE_REQUEST",
                     String.valueOf(invoiceId), "order=" + row.getOrderId() + ",status=RED_FLUSHED");
-            return toDto(row);
+            return toDto(row, true); // 运营回执脱敏，同 issue
         });
     }
 
@@ -263,7 +273,7 @@ public class InvoiceService {
             auditService.appendLog(operatorId, "INVOICE_REJECT", "INVOICE_REQUEST",
                     String.valueOf(invoiceId),
                     "order=" + row.getOrderId() + ",reason=" + row.getRejectReason());
-            return toDto(row);
+            return toDto(row, true); // 运营回执脱敏，同 issue
         });
     }
 
@@ -319,6 +329,13 @@ public class InvoiceService {
 
     private MerchantTaxProfileDto doSaveTaxProfile(Long userId, MerchantTaxProfileDto body, String merchantId) {
         requireMerchantScope(userId, merchantId);
+        // 掩码回传防覆盖：任一敏感字段含掩码星号即拒绝，禁止把脱敏值写回覆盖原文
+        // （运营侧税档已脱敏下发，未来任何表单回填都不得把掩码当原文保存）。
+        if (containsMask(body.taxNo()) || containsMask(body.bankAccount())
+                || containsMask(body.phone())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "税号/银行账号/电话含脱敏掩码，请填写完整信息后再保存");
+        }
         MerchantTaxProfile p = taxProfileRepository.findByIdForUpdate(merchantId).orElse(null);
         boolean insert = p == null;
         if (insert) {
@@ -393,9 +410,18 @@ public class InvoiceService {
     }
 
     private InvoiceRequestDto toDto(InvoiceRequest r) {
+        return toDto(r, false);
+    }
+
+    /** @param maskSensitive 运营侧（列表/动作回执）税号+邮箱一并脱敏；本人视图保留全值。 */
+    private InvoiceRequestDto toDto(InvoiceRequest r, boolean maskSensitive) {
         return new InvoiceRequestDto(
-                r.getInvoiceId(), r.getOrderId(), r.getUserId(), r.getTitle(), r.getTaxNo(),
-                r.getEmail(), r.getAmountCents(), r.getStatus(), r.getRejectReason(),
+                r.getInvoiceId(), r.getOrderId(), r.getUserId(), r.getTitle(),
+                maskSensitive ? com.aicabinet.common.util.SensitiveMask.taxNo(r.getTaxNo())
+                        : r.getTaxNo(),
+                maskSensitive ? com.aicabinet.common.util.SensitiveMask.email(r.getEmail())
+                        : r.getEmail(),
+                r.getAmountCents(), r.getStatus(), r.getRejectReason(),
                 r.getCreatedAt(), r.getIssuedAt(), r.getTitleType(), r.getPromisedDeliverAt(),
                 PROMISE_WORKING_DAYS, r.getDeliveredAt(), statusLabel(r.getStatus()),
                 r.getRedFlushRefundCents());
@@ -447,17 +473,24 @@ public class InvoiceService {
         return toTaxDto(p, false);
     }
 
-    /** @param maskSensitive 运营侧查看他人税档时脱敏银行卡/电话 */
+    /** @param maskSensitive 运营侧查看他人税档时脱敏税号/银行卡/电话（商户本人视图保留全值） */
     private static MerchantTaxProfileDto toTaxDto(MerchantTaxProfile p, boolean maskSensitive) {
         String bank = p.getBankAccount();
         String phone = p.getPhone();
+        String taxNo = p.getTaxNo();
         if (maskSensitive) {
             bank = com.aicabinet.common.util.SensitiveMask.bankCard(bank);
             phone = com.aicabinet.common.util.PhoneMask.mask(phone);
+            // 此前只脱银行卡/电话，运营凭任一订单号即可拿到商户税号全值
+            taxNo = com.aicabinet.common.util.SensitiveMask.taxNo(taxNo);
         }
         return new MerchantTaxProfileDto(
-                p.getMerchantId(), p.getCompanyName(), p.getTaxNo(),
+                p.getMerchantId(), p.getCompanyName(), taxNo,
                 p.getAddress(), p.getBankName(), bank, phone);
+    }
+
+    private static boolean containsMask(String s) {
+        return s != null && s.contains("*");
     }
 
     private static String blankToNull(String s) {

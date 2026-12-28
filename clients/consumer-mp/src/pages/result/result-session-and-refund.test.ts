@@ -25,7 +25,8 @@ describe('result.vue · §22 修复', () => {
 
   it('🔴 submitRefund 带 clientRefundId，成功才清键', () => {
     expect(script).toContain('function ensureRefundClientId(');
-    expect(script).toContain('clientRefundId: ensureRefundClientId(oid)');
+    expect(script).toContain('clientRefundId: ensureRefundClientId(oid, fingerprint)');
+    expect(script).toContain('resolveRefundClientId(');
     expect(script).toContain("refundClientId.value = '';");
     // 幂等键随机源来自 secure-id（断言写成 from 形态，避开门禁 J「死导入」对 import 语句的正则）
     expect(script).toContain("from '@/utils/secure-id'");

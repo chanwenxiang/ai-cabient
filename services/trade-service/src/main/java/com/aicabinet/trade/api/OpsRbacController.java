@@ -47,9 +47,12 @@ public class OpsRbacController {
         return ApiResponse.ok(opsTwoFactorService.status(operatorId(request)));
     }
 
-    @GetMapping("/rbac/me/two-factor/enroll")
-    public ApiResponse<TwoFactorEnrollDto> enrollTwoFactor(HttpServletRequest request) {
-        return ApiResponse.ok(opsTwoFactorService.enroll(operatorId(request)));
+    // 绑定有副作用（下发密钥、作废旧后备码）且须验当前密码：POST，不再用 GET
+    // authz: self-service —— 双因子绑定是本人账号操作：operatorId 只取登录态，服务层校验当前密码后才下发密钥
+    @PostMapping("/rbac/me/two-factor/enroll")
+    public ApiResponse<TwoFactorEnrollDto> enrollTwoFactor(HttpServletRequest request,
+                                                           @Valid @RequestBody TwoFactorEnrollRequest body) {
+        return ApiResponse.ok(opsTwoFactorService.enroll(operatorId(request), body.password()));
     }
 
     @PostMapping("/rbac/me/two-factor/confirm")

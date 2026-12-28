@@ -23,16 +23,57 @@
       <view class="login-spacer" />
 
       <view class="form-card">
-        <text class="title">{{ mustChangeMode ? '修改初始密码' : '登录' }}</text>
+        <text class="title">
+          {{ mustChangeMode ? '修改初始密码' : twoFactorMode ? '双因子验证' : '登录' }}
+        </text>
         <text class="subtitle">
           {{
             mustChangeMode
-              ? '你正在使用系统下发的临时密码，首次登录须修改后才能使用'
-              : '补货员与商户运营共用入口'
+              ? '你正在使用临时密码（管理员设置或系统下发），须修改后才能使用'
+              : twoFactorMode
+                ? usingRecovery
+                  ? '请输入 8 个后备码之一（形如 XXXXX-XXXXX-XXXXX）'
+                  : '请打开身份验证器 App，输入当前 6 位动态码'
+                : '补货员与商户运营共用入口'
           }}
         </text>
 
-        <view v-if="!mustChangeMode">
+        <view v-if="twoFactorMode">
+          <view class="field">
+            <text class="field-label">{{ usingRecovery ? '后备码' : '动态码' }}</text>
+            <input
+              v-model="twoFactorCode"
+              class="input"
+              maxlength="20"
+              aria-label="双因子验证码"
+              autocomplete="one-time-code"
+              :placeholder="usingRecovery ? 'XXXXX-XXXXX-XXXXX' : '6 位动态码'"
+              placeholder-class="ph"
+              confirm-type="go"
+              data-testid="login-2fa-code"
+              @confirm="onSubmitTwoFactor"
+            />
+          </view>
+          <app-button
+            class="login-submit"
+            data-testid="login-2fa-submit"
+            size="md"
+            shape="pill"
+            :loading="loading"
+            :disabled="loading"
+            :label="loading ? '验证中…' : '验证并登录'"
+            @click="onSubmitTwoFactor"
+          />
+          <text v-if="err" class="err" data-testid="login-2fa-error">{{ err }}</text>
+          <view class="pw-label-row">
+            <text class="link" role="button" @click="toggleRecovery">
+              {{ usingRecovery ? '改用动态码' : '使用后备码登录' }}
+            </text>
+            <text class="link" role="button" @click="backToPassword">返回密码登录</text>
+          </view>
+        </view>
+
+        <view v-else-if="!mustChangeMode">
           <view class="field">
             <text class="field-label">手机号</text>
             <input
@@ -199,12 +240,13 @@ import { ref } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import {
   merchantLogin,
+  completeMerchantTwoFactor,
   merchantApi,
   isMerchantLoggedIn,
   changeMerchantPassword,
   clearSession
 } from '@/utils/merchant-api';
-import { showDevTools } from '@/utils/runtime-flags';
+import { isDevBuildStatic } from '@/utils/runtime-flags';
 import PrivacyConsentModal from '@aicabinet/shared-uni/components/privacy-consent-modal.vue';
 import { usePrivacyConsentModal } from '@aicabinet/shared-uni/use-privacy-consent';
 import loginBgUrl from '@/static/bg-vending-night.jpg';
@@ -222,7 +264,7 @@ onShow(async () => {
   // 都面对登录框重新输密码（2026-10-27 实测：刷新链本身 200 成功，用户却被留在本页）。
   // 隐私弹窗未同意时留在本页先过闸；登出（clearSession）后无 token 照常停在本页。
   // 首登强制改密态：登录成功后 token 已落库但尚未改密，不能被这里直接带进工作台
-  if (isMerchantLoggedIn() && !mustChangeMode.value && !showPrivacy.value) {
+  if (isMerchantLoggedIn() && !mustChangeMode.value && !twoFactorMode.value && !showPrivacy.value) {
     uni.switchTab({ url: '/pages/home/home' });
   }
 });
@@ -264,11 +306,14 @@ function clearStoredPassword() {
 }
 clearStoredPassword();
 
-const isDev = showDevTools();
-const demoPhone = String(import.meta.env.VITE_DEMO_PHONE || '').trim();
-const demoPassword = String(import.meta.env.VITE_DEMO_PASSWORD || '').trim();
+// demo 提示用 isDevBuildStatic 让生产构建整段死代码消除（体验账号模板字面量不进发布包）
+const isDev = isDevBuildStatic;
+const demoPhone = isDevBuildStatic ? String(import.meta.env.VITE_DEMO_PHONE || '').trim() : '';
+const demoPassword = isDevBuildStatic
+  ? String(import.meta.env.VITE_DEMO_PASSWORD || '').trim()
+  : '';
 const demoHint =
-  isDev && demoPhone && demoPassword ? `体验账号：${demoPhone} / ${demoPassword}` : '';
+  isDevBuildStatic && demoPhone && demoPassword ? `体验账号：${demoPhone} / ${demoPassword}` : '';
 
 const phone = ref(isDev && demoPhone ? demoPhone : '');
 const password = ref(isDev && demoPassword ? demoPassword : '');
@@ -286,6 +331,11 @@ const focusField = ref('');
 
 /** 首登强制改密：临时密码登录后切到改密态（内联，复用内存里的临时密码作旧密码）。 */
 const mustChangeMode = ref(false);
+/** 双因子：密码通过后切动态码态，challenge 只存内存（不落 storage） */
+const twoFactorMode = ref(false);
+const twoFactorCode = ref('');
+const usingRecovery = ref(false);
+let twoFactorChallenge = '';
 const newPwd = ref('');
 const confirmPwd = ref('');
 const mcErr = ref('');
@@ -344,6 +394,15 @@ async function onLogin() {
     );
     captchaRequired.value = false;
     pwFailCount = 0;
+    if (data.twoFactorRequired) {
+      // 密码已通过：token 是短时 challenge，输动态码后才算登录
+      twoFactorChallenge = data.token;
+      twoFactorMode.value = true;
+      twoFactorCode.value = '';
+      usingRecovery.value = false;
+      err.value = '';
+      return;
+    }
     persistCredentials();
     if (data.mustChangePassword) {
       // 首登强制改密：切到改密态，临时密码留在内存作旧密码
@@ -367,6 +426,57 @@ async function onLogin() {
     }
     err.value = msg;
     focusInput(captchaRequired.value ? 'captcha' : 'password');
+  } finally {
+    loading.value = false;
+  }
+}
+
+function toggleRecovery() {
+  usingRecovery.value = !usingRecovery.value;
+  twoFactorCode.value = '';
+  err.value = '';
+}
+
+function backToPassword() {
+  twoFactorMode.value = false;
+  twoFactorCode.value = '';
+  usingRecovery.value = false;
+  twoFactorChallenge = '';
+  err.value = '';
+}
+
+async function onSubmitTwoFactor() {
+  if (loading.value) return;
+  const code = twoFactorCode.value.replace(/\s/g, '');
+  if (!code) {
+    err.value = usingRecovery.value ? '请输入后备码' : '请输入动态码';
+    return;
+  }
+  if (!twoFactorChallenge) {
+    err.value = '登录状态已失效，请重新登录';
+    backToPassword();
+    return;
+  }
+  loading.value = true;
+  err.value = '';
+  try {
+    const data = await completeMerchantTwoFactor(twoFactorChallenge, code, usingRecovery.value);
+    twoFactorChallenge = '';
+    twoFactorMode.value = false;
+    twoFactorCode.value = '';
+    persistCredentials();
+    if (data.mustChangePassword) {
+      mustChangeMode.value = true;
+      newPwd.value = '';
+      confirmPwd.value = '';
+      mcErr.value = '';
+      return;
+    }
+    await finishLoginFlow();
+    uni.switchTab({ url: '/pages/home/home' });
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '验证失败';
+    twoFactorCode.value = '';
   } finally {
     loading.value = false;
   }

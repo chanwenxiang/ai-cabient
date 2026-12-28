@@ -133,7 +133,17 @@ const BUDGET = {
   //   ② 最大 route DeviceDetailView 135.5KB（≤150）、leaflet 179.7（≤220）、echarts-vendor
   //      510.3（≤600）、ui-vendor 1076.8（≤1200）、index 123.0（≤138）均未越界，无第三方整包误引入；
   //   ③ 无素材 base64 内联、无跨 chunk 重复模块；按惯例抬额，不删功能压体积。
-  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3800)
+  // 2026-12-27 第十二次校准（3856.3KB，越界 56.3KB = +1.48%）：第20轮审查修复批次
+  //   （含 prettier 统一格式、InlineNotice 组件替换新增 el-alert 与 admin 产物重建）后总额相对上一版已提交产物 3768.2KB 增 88.1KB。
+  //   ① 逐 chunk 拆解（按去哈希名对比，无单页暴涨）：OrderListView +9.9、OperatorManageView +5.7、
+  //      FeedbackView +4.4、AnnouncementsView +3.6、AlertRuleView +3.4、ApprovalConfigView +3.2、
+  //      CouponsView +3.2、UserAnalysisView +2.7、alert-config-keys +2.4、VisionMappingView +2.3、
+  //      AuditLogView +2.2、PrintView +2.1、DepartmentManageView +1.8、SettlementBillAdjustmentsView +1.7、
+  //      新 chunk phone-mask +1.7 / report-metrics +1.7 等，均为第20轮修复的真实功能增量；
+  //   ② 最大 route DeviceDetailView 135.7KB（≤150）、leaflet 179.7（≤220）、echarts-vendor
+  //      510.3（≤600）、ui-vendor 1051.6（≤1200）、index 124.5（≤138）均未越界，无第三方整包误引入；
+  //   ③ 无素材 base64 内联、无跨 chunk 重复模块；按惯例抬额到 3900（≈1.2% 余量），不删功能压体积。
+  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 3900)
 };
 
 function kb(bytes) {

@@ -62,13 +62,15 @@ export function validateAdAssetFile(
     // 第19轮C面：此前无 MIME 无扩展名直接放行，与 validateImageFile 口径不一致
     return { ok: false, message: '无法识别文件类型' };
   }
+  // MIME 与扩展名都在时须同族：此前只查其一，image/png + .mp4 这类改名文件前端放行、
+  // 到后端魔数校验才失败（报错与所选类型对不上，运营难排查）。
   if (assetType === 'IMAGE') {
-    if ((mime && !IMAGE_MIME.has(mime)) || (!mime && ext && !IMAGE_EXT.has(ext))) {
+    if ((mime && !IMAGE_MIME.has(mime)) || (ext && !IMAGE_EXT.has(ext))) {
       return { ok: false, message: '图片素材仅支持 JPG / PNG / WEBP / GIF' };
     }
     return { ok: true };
   }
-  if ((mime && !VIDEO_MIME.has(mime)) || (!mime && ext && !VIDEO_EXT.has(ext))) {
+  if ((mime && !VIDEO_MIME.has(mime)) || (ext && !VIDEO_EXT.has(ext))) {
     return { ok: false, message: '视频素材仅支持 MP4 / WEBM' };
   }
   return { ok: true };

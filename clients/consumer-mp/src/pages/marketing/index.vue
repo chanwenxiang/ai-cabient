@@ -96,9 +96,11 @@
               </view>
               <text
                 class="campaign-cta app-link-chevron"
-                :class="{ muted: c.claimed || !c.claimable || claimingId === c.id }"
+                :class="{
+                  muted: c.claimed || !c.claimable || isClaimLocked(claimingIds, c.id ?? 0)
+                }"
               >
-                {{ claimingId === c.id ? '领取中…' : displayCta(c) }}
+                {{ isClaimLocked(claimingIds, c.id ?? 0) ? '领取中…' : displayCta(c) }}
               </text>
             </view>
           </view>
@@ -109,7 +111,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
+import { isClaimLocked, releaseClaimLock, tryAcquireClaimLock } from '@/utils/campaign-claim-lock';
 
 /**
  * 支付宝端撑满：page 高度不参与百分比链，scoped acss 的
@@ -198,7 +201,8 @@ const loadError = ref('');
 const couponCount = ref<number | null>(null);
 const authed = ref(false);
 const loading = ref(false);
-const claimingId = ref<number | null>(null);
+// 按活动 id 分别上锁：跨券连点互不冲锁、互不解锁（单槽 claimingId 会双发）
+const claimingIds = reactive(new Set<number>());
 
 const couponEntrySub = computed(() =>
   authed.value && couponCount.value != null
@@ -297,10 +301,11 @@ async function onCampaignClick(c: MarketingCampaignDto) {
     openPath(c.ctaPath || '/pages/coupons/coupons');
     return;
   }
-  if (claimingId.value === c.id) return;
-  if (!(await requireConsumerAuth('领取活动需先完成登录', '/pages/marketing/index'))) return;
-  claimingId.value = c.id;
+  // 同步上锁必须在任何 await 之前，且按活动 id 分别上锁：
+  // 单槽锁会被跨券连点覆盖、先完成者的 finally 又无条件解锁，双发领券。
+  if (!tryAcquireClaimLock(claimingIds, c.id)) return;
   try {
+    if (!(await requireConsumerAuth('领取活动需先完成登录', '/pages/marketing/index'))) return;
     const coupon = await consumerApi.claimCampaign(c.id);
     const name = coupon?.couponName || '优惠券';
     showSuccess(`已领取 ${name}`);
@@ -324,7 +329,8 @@ async function onCampaignClick(c: MarketingCampaignDto) {
       c.ctaLabel = '查看券包';
     }
   } finally {
-    claimingId.value = null;
+    // 只释放自己这张券的锁，不影响其它在途领取
+    releaseClaimLock(claimingIds, c.id);
   }
 }
 

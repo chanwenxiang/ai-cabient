@@ -264,6 +264,45 @@ class ProcurementServiceTest {
         assertEquals(120, options.get(0).unitCostCents());
     }
 
+    @Test
+    void listSatellitePurchaseOrders_pendingApproval_carriesApprovalView() {
+        // 2026-12-27 采购单 sweep：卫星列表此前不回填审批待办视图，
+        // 小程序待审核单看不到节点/待处理人（运营分页列表一直有）。
+        com.aicabinet.trade.domain.Warehouse mine = new com.aicabinet.trade.domain.Warehouse();
+        mine.setWarehouseId("WH-MINE");
+        mine.setManagerUserId(40L);
+        mine.setStatus("ACTIVE");
+        when(warehouseRepository.findFirstActiveByManagerUserId(40L))
+                .thenReturn(java.util.Optional.of(mine));
+
+        PurchaseOrder pending = new PurchaseOrder();
+        pending.setPurchaseOrderId(88L);
+        pending.setSupplierId("SUP-1");
+        pending.setWarehouseId("WH-MINE");
+        pending.setStatus("PENDING_APPROVAL");
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<PurchaseOrder>(1, 50);
+        page.setRecords(List.of(pending));
+        page.setTotal(1);
+        when(purchaseOrderRepository.searchPage(null, "WH-MINE", false, false, 0, 50))
+                .thenReturn(page);
+        when(purchaseOrderLineRepository.findByPurchaseOrderIdOrderByLineIdAsc(88L))
+                .thenReturn(List.of());
+        when(approvalWorkflowService.pendingViewsForBiz(
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.eq(List.of("88")),
+                org.mockito.ArgumentMatchers.eq(40L)))
+                .thenReturn(java.util.Map.of("88",
+                        new ApprovalWorkflowService.ApprovalPendingView(
+                                "财务审批", false, List.of("张三"), 40L, true)));
+
+        var orders = service.listSatellitePurchaseOrders(40L);
+
+        assertEquals(1, orders.size());
+        assertEquals("财务审批", orders.get(0).approvalCurrentNodeName());
+        assertEquals(List.of("张三"), orders.get(0).approvalPendingAssigneeNames());
+        assertEquals(Boolean.TRUE, orders.get(0).approvalSelfSubmitted());
+    }
+
     /**
      * R2-B14：客户端幂等键（refNo=MP-xxx）命中同仓既有单时**必须回放**，不得再建一张。
      *
@@ -822,5 +861,53 @@ class ProcurementServiceTest {
 
         assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
         assertTrue(ex.getReason().contains("作废"));
+    }
+
+    private com.aicabinet.trade.domain.Supplier existingSupplier() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                com.aicabinet.trade.domain.Supplier.class);
+        var supplier = new com.aicabinet.trade.domain.Supplier();
+        supplier.setSupplierId("SUP-1");
+        supplier.setSupplierName("旧名");
+        supplier.setStatus("INACTIVE");
+        supplier.setPaymentTermsDays(60);
+        supplier.setCreditLimitCents(500_000L);
+        when(supplierRepository.findById("SUP-1")).thenReturn(Optional.of(supplier));
+        org.mockito.Mockito.lenient().when(supplierRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        return supplier;
+    }
+
+    private static com.aicabinet.common.dto.SupplierDto supplierRequest(
+            String status, Integer paymentTermsDays, Long creditLimitCents) {
+        return new com.aicabinet.common.dto.SupplierDto(
+                "SUP-1", "新名", null, null, status, paymentTermsDays, creditLimitCents,
+                null, null, null, null, null, null);
+    }
+
+    @Test
+    void upsertSupplier_csvStyleOmittedTerms_keepsExisting() {
+        var supplier = existingSupplier();
+
+        // CSV 导入形态：不带账期/额度/状态（null），不得重置账期 30、清额度、复活状态
+        var dto = service.upsertSupplier(1L, supplierRequest(null, null, null));
+
+        assertEquals(60, supplier.getPaymentTermsDays());
+        assertEquals(500_000L, supplier.getCreditLimitCents());
+        assertEquals("INACTIVE", supplier.getStatus());
+        assertEquals(60, dto.paymentTermsDays());
+        assertEquals(500_000L, dto.creditLimitCents());
+    }
+
+    @Test
+    void upsertSupplier_invalidStatus_badRequest() {
+        existingSupplier();
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.upsertSupplier(1L, supplierRequest("ENABLED", null, null)));
+
+        assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(supplierRepository, org.mockito.Mockito.never()).save(any());
     }
 }

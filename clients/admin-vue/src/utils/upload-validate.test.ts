@@ -42,6 +42,11 @@ describe('validateAdAssetFile', () => {
     expect(r.ok).toBe(false);
   });
 
+  it('rejects mime/extension mismatch', () => {
+    expect(validateAdAssetFile(fakeFile('a.mp4', 'image/png', 1024), 'IMAGE').ok).toBe(false);
+    expect(validateAdAssetFile(fakeFile('a.png', 'video/mp4', 1024), 'VIDEO').ok).toBe(false);
+  });
+
   it('rejects over 50MB', () => {
     const r = validateAdAssetFile(fakeFile('a.mp4', 'video/mp4', AD_ASSET_MAX_BYTES + 1), 'VIDEO');
     expect(r.ok).toBe(false);

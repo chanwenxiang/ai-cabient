@@ -485,30 +485,21 @@
                   <div class="sku-card-price-row">
                     <template v-if="pricingRowFor(card.skuId)">
                       <template v-if="canEditPricing">
-                        <el-input-number
+                        <!-- 🔴 覆盖价字符串草稿：数值型 model 的浮点元值曾把 1 分回填成
+                             0.009999999776482582 露在框里；回填走 centsToYuanInput 整数拆分
+                             （1 分恒为 0.01），写回走 yuanToCents，限价提交时按分校验。 -->
+                        <el-input
                           :model-value="
-                            pricingRowFor(card.skuId)?.overridePriceCents == null
-                              ? undefined
-                              : centsToYuanNumber(pricingRowFor(card.skuId)?.overridePriceCents)
+                            cardPriceDraft[card.skuId] ??
+                            centsToYuanInput(pricingRowFor(card.skuId)?.overridePriceCents)
                           "
-                          :min="
-                            pricingRowFor(card.skuId)?.minPriceCents == null
-                              ? undefined
-                              : centsToYuanNumber(pricingRowFor(card.skuId)?.minPriceCents)
-                          "
-                          :max="
-                            pricingRowFor(card.skuId)?.maxPriceCents == null
-                              ? undefined
-                              : centsToYuanNumber(pricingRowFor(card.skuId)?.maxPriceCents)
-                          "
-                          :precision="2"
-                          :step="0.5"
-                          :controls="false"
+                          inputmode="decimal"
                           size="small"
                           class="sku-price-input"
                           placeholder="覆盖价（元）"
                           :disabled="pricingSaving[card.skuId] === 'price'"
-                          @change="(v: number | undefined) => onCardPriceChange(card.skuId, v)"
+                          @update:model-value="(v: string) => (cardPriceDraft[card.skuId] = v)"
+                          @change="(v: string) => onCardPriceChange(card.skuId, v)"
                         />
                         <span class="sku-price-unit">元</span>
                         <span class="sku-price-base">
@@ -831,7 +822,7 @@
 </template>
 
 <script setup lang="ts">
-import { yuanText as yuan, yuanToCents, centsToYuanNumber } from '@/utils/display';
+import { yuanText as yuan, yuanToCents, centsToYuanInput } from '@/utils/display';
 import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue';
 import { createLoadSeq } from '@/composables/createLoadSeq';
 import { useRoute } from 'vue-router';
@@ -1177,13 +1168,23 @@ function pricingRowFor(skuId: string) {
   return pricingRows.value.find((r) => r.skuId === skuId);
 }
 
-async function onCardPriceChange(skuId: string, v: number | undefined) {
+/** 覆盖价字符串草稿（skuId → 元文本）；无草稿时回填整数分拆分的元文本。 */
+const cardPriceDraft = ref<Record<string, string>>({});
+
+async function onCardPriceChange(skuId: string, raw: string) {
   const row = pricingRowFor(skuId);
+  const text = raw.trim();
   // 清空输入不等于恢复基准——恢复走显式「恢复基准」按钮（语义见 CB-037）
-  if (!row || v == null) return;
-  const cents = yuanToCents(v);
-  if (cents == null) return;
+  const cents = text === '' ? null : yuanToCents(text);
+  if (!row || cents == null || cents < row.minPriceCents || cents > row.maxPriceCents) {
+    if (row && text !== '') {
+      ElMessage.warning(`覆盖价须在 ${yuan(row.minPriceCents)} ~ ${yuan(row.maxPriceCents)} 之间`);
+    }
+    delete cardPriceDraft.value[skuId];
+    return;
+  }
   await savePricingRow(row, cents);
+  delete cardPriceDraft.value[skuId];
 }
 
 async function onCardPriceReset(skuId: string) {

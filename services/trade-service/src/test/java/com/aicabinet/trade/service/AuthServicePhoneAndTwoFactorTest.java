@@ -221,9 +221,6 @@ class AuthServicePhoneAndTwoFactorTest {
         operator.setTotpEnabled(true);
         when(userInfoRepository.findByPhoneNumber(PHONE)).thenReturn(Optional.of(operator));
         when(smsCodeService.verifyCode(PHONE, "123456")).thenReturn(true);
-        when(jwtService.createToken(eq(operator.getUserId()), eq(CabinetConstants.ACCOUNT_TYPE_OPERATOR), any(), anyBoolean()))
-                .thenReturn("session-token");
-        when(jwtService.getExpirationSeconds()).thenReturn(3600L);
         when(userInfoRepository.findById(operator.getUserId())).thenReturn(Optional.of(operator));
         when(jwtService.createTwoFactorChallengeToken(operator.getUserId())).thenReturn("challenge");
 
@@ -233,6 +230,7 @@ class AuthServicePhoneAndTwoFactorTest {
         assertEquals(operator.getUserId(), response.userId());
         assertTrue(response.twoFactorRequired());
         verify(jwtService).createTwoFactorChallengeToken(operator.getUserId());
+        verify(jwtService, never()).createToken(anyLong(), anyString(), any(), anyBoolean());
     }
 
     @Test
@@ -360,6 +358,39 @@ class AuthServicePhoneAndTwoFactorTest {
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
         assertEquals("wx100", user.getPhoneNumber());
         verify(userInfoRepository, never()).save(user);
+    }
+
+    @Test
+    void smsLogin_operatorAccount_forbidden_noTotpBypass() {
+        UserInfo operator = operatorUser();
+        operator.setTotpEnabled(true);
+        when(userInfoRepository.findByPhoneNumber(PHONE)).thenReturn(Optional.of(operator));
+        when(smsCodeService.verifyCode(PHONE, "123456")).thenReturn(true);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.login(new LoginRequest(PHONE, "123456", null)));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(jwtService, never()).createToken(anyLong(), anyString(), any(), anyBoolean());
+    }
+
+    @Test
+    void wxLogin_operatorPhone_forbidden_noTotpBypass() {
+        UserInfo operator = operatorUser();
+        operator.setTotpEnabled(true);
+        when(distributedLockService.tryLock(AuthService.wxOpenIdLockKey(OPEN_ID), 60L, 5L)).thenReturn(true);
+        when(userInfoRepository.findByWxOpenId(OPEN_ID)).thenReturn(Optional.empty());
+        when(userInfoRepository.findByPhoneNumber(PHONE)).thenReturn(Optional.of(operator));
+        when(userInfoRepository.findByIdForUpdate(operator.getUserId())).thenReturn(Optional.of(operator));
+        when(weChatMiniAppClient.code2Session("wx-code", MiniAppTarget.CONSUMER))
+                .thenReturn(new WeChatMiniAppClient.Code2SessionResult(OPEN_ID, "sess"));
+        when(weChatMiniAppClient.getPhoneNumber("phone-code", MiniAppTarget.CONSUMER)).thenReturn(PHONE);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.wxLogin(new WxLoginRequest("wx-code", null, "phone-code")));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(jwtService, never()).createToken(anyLong(), anyString(), any(), anyBoolean());
     }
 
     private UserInfo operatorUser() {

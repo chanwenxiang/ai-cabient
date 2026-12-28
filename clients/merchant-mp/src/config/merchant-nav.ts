@@ -208,6 +208,27 @@ export const MERCHANT_MORE_NAV: MerchantNavItem[] = [
 
 export const MERCHANT_MORE_NAV_KEYS = new Set(MERCHANT_MORE_NAV.map((i) => i.key));
 
+/**
+ * 重复入口收敛（2026-12-27）：以下入口只在工作台快捷格 / 底部 Tab 出现，
+ * 「我的」不再重复列一份。条目本身（路由 + perm + pack）保留在 FIELD/BIZ
+ * 配置里供工作台 canAccessNav 同源裁剪，删的只是「我的」的第二份入口。
+ */
+export const MERCHANT_WORKBENCH_NAV_KEYS = new Set([
+  'replenishment',
+  'devices',
+  'alerts',
+  'business',
+  'orders',
+  'wallet',
+  'pricing'
+]);
+
+/** 「我的」经营工具合并清单：原「更多功能」+「经营工具」两组并一，剔除工作台/Tab 已有入口 */
+export const MERCHANT_MINE_NAV: MerchantNavItem[] = [
+  ...MERCHANT_MORE_NAV,
+  ...MERCHANT_BIZ_NAV.filter((i) => !MERCHANT_MORE_NAV_KEYS.has(i.key))
+].filter((i) => !MERCHANT_WORKBENCH_NAV_KEYS.has(i.key));
+
 export const MERCHANT_TEAM_NAV: MerchantNavItem[] = [
   {
     key: 'team',

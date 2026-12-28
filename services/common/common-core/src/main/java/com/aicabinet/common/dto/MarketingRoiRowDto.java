@@ -12,5 +12,6 @@ public record MarketingRoiRowDto(
         long orderCount,
         long orderRevenueCents,
         long discountCents,
-        double redeemRate
+        /** 发券（领取）为 0 时为 null（未统计），禁止假 0.0%。 */
+        Double redeemRate
 ) {}

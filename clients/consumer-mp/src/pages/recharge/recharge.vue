@@ -133,8 +133,15 @@
       </view>
       <!-- #endif -->
 
+      <view v-if="configLoadFailed" class="channel-hint">
+        <text>充值配置加载失败，暂无法确认是否开通在线充值。</text>
+        <text role="button" class="cleanup" @click="retryLoadConfig">点击重试</text>
+      </view>
+      <view v-else-if="!configLoaded" class="channel-hint">
+        <text>正在加载充值配置…</text>
+      </view>
       <view
-        v-if="
+        v-else-if="
           !wechatPayLive && !wechatRechargeEnabled && !alipayPayLive && !(devTools && mockEnabled)
         "
         class="channel-hint"
@@ -173,7 +180,26 @@
             pendingCount ? `清理 ${pendingCount} 笔待支付` : '清理待支付'
           }}</text>
         </view>
-        <view v-if="recordsLoading" class="empty">{{ UI_COPY.loading }}</view>
+        <view v-if="recordsLoading && !visibleRecords.length" class="empty">
+          {{ UI_COPY.loading }}
+        </view>
+        <empty-state
+          v-else-if="recordsLoadFailed && !visibleRecords.length"
+          compact
+          title="充值记录加载失败"
+          hint="暂无法确认是否有充值记录，请重试"
+        />
+        <view
+          v-if="recordsLoadFailed && !visibleRecords.length"
+          role="button"
+          class="empty cleanup"
+          @click="loadRecords()"
+        >
+          点击重试
+        </view>
+        <view v-else-if="recordsLoadFailed && visibleRecords.length" class="list-caption">
+          记录刷新失败，以下为上次加载的记录
+        </view>
         <empty-state
           v-else-if="!visibleRecords.length"
           compact
@@ -256,6 +282,14 @@
         </view>
         <text v-if="refundError" class="custom-error">{{ refundError }}</text>
         <text v-if="refundLimitHint" class="refund-hint">{{ refundLimitHint }}</text>
+        <text
+          v-if="refundLoadFailed"
+          role="button"
+          class="refund-hint refund-hint--action"
+          @click="loadRefundRequests()"
+        >
+          退余额申请加载失败，暂无法确认申请记录，点击重试
+        </text>
         <view v-if="refundRequests.length" class="refund-list">
           <view v-for="r in visibleRefundRequests" :key="r.requestId" class="refund-item">
             <view>
@@ -317,7 +351,12 @@ import {
   type RechargeIntent
 } from '@/utils/open-funnel';
 import { consumerApi, ensureConsumerAuth } from '@/utils/consumer-api';
-import { resumePendingRechargeIfAny, runAlipayRecharge, runWeChatRecharge } from '@/utils/recharge';
+import {
+  resumePendingRechargeIfAny,
+  runAlipayRecharge,
+  runMockRecharge,
+  runWeChatRecharge
+} from '@/utils/recharge';
 import { secureRandomToken } from '@/utils/secure-id';
 import {
   displayBizNo,
@@ -326,7 +365,7 @@ import {
   yuanToCents
 } from '@aicabinet/shared-uni/format';
 import { displayLabel } from '@aicabinet/shared-dict';
-import { loadConsumerFlags } from '@/utils/feature-flags';
+import { hasLoadedConsumerFlags, loadConsumerFlags } from '@/utils/feature-flags';
 import {
   BALANCE_REFUND_UNAVAILABLE_HINT,
   balanceRefundMode,
@@ -391,6 +430,10 @@ const subscribeTmplId = ref('');
 const mockEnabled = ref(false);
 /** 公开配置是否已取到：未取到前不下「未开通」结论，避免入口闪隐。 */
 const configLoaded = ref(false);
+/** 配置从未成功取到（接口失败）：显未知+重试，与真「未开通」区分。 */
+const configLoadFailed = ref(false);
+const recordsLoadFailed = ref(false);
+const refundLoadFailed = ref(false);
 const rechargeAvailable = computed(() =>
   isRechargeAvailable(
     {
@@ -529,9 +572,10 @@ async function loadRefundRequests(seq = pageSeq) {
     const list = (await consumerApi.listBalanceRefunds()) || [];
     if (seq !== pageSeq) return;
     refundRequests.value = list;
+    refundLoadFailed.value = false;
   } catch {
     if (seq !== pageSeq) return;
-    refundRequests.value = [];
+    refundLoadFailed.value = true;
   }
 }
 
@@ -648,12 +692,16 @@ function resolveRefundMinCents(raw: string | undefined): number | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
-async function loadConfig(seq = pageSeq) {
+async function retryLoadConfig() {
+  await loadConfig(pageSeq, true);
+}
+
+async function loadConfig(seq = pageSeq, bypassFailureCache = false) {
   // 2026-12-10 §22 P3：改走 loadConsumerFlags() 共享缓存（命中即零请求；失败回空表 ⇒
   // 各字段回落默认，fail-closed 与原 catch 分支同口径）
   // 2026-12-11 审阅 P2：本页读的是资金口径（限额/开关/payLive），必须**每次进入都取新鲜值**
   // ——运营止血（关微信充值）或调限额后不重启小程序也要生效。force 自带 10s 节流。
-  const cfg = await loadConsumerFlags({ force: true });
+  const cfg = await loadConsumerFlags({ force: true, bypassFailureCache });
   if (seq !== pageSeq) return;
   mockEnabled.value = resolveMockEnabled(cfg?.mockEnabled);
   rechargeMaxCents.value = resolveLimitCents(cfg?.rechargeMaxCents, 500_000);
@@ -679,7 +727,9 @@ async function loadConfig(seq = pageSeq) {
   wechatPayLive.value = false;
   wechatRechargeEnabled.value = false;
   // #endif
-  configLoaded.value = true;
+  // loadConsumerFlags 失败回空表：只有曾成功取到才算已加载，否则未知态（不下未开通结论）。
+  configLoaded.value = hasLoadedConsumerFlags();
+  configLoadFailed.value = !configLoaded.value;
 }
 
 /**
@@ -736,7 +786,7 @@ async function loadBalance(seq = pageSeq) {
   } catch {
     if (seq !== pageSeq) return;
     balanceYuan.value = '--';
-    frozenYuan.value = '¥0.00';
+    frozenYuan.value = '—';
   }
 }
 
@@ -746,9 +796,11 @@ async function loadRecords(seq = pageSeq) {
     const data = await consumerApi.listRecharges(0, 20);
     if (seq !== pageSeq) return;
     records.value = data?.items ?? [];
+    recordsLoadFailed.value = false;
   } catch {
     if (seq !== pageSeq) return;
-    records.value = [];
+    // 失败≠暂无记录：保留上次记录并显失败态，不清空伪装真空态。
+    recordsLoadFailed.value = true;
   } finally {
     if (seq === pageSeq) recordsLoading.value = false;
   }
@@ -866,12 +918,7 @@ async function onRecharge() {
   loading.value = true;
   try {
     const key = `recharge-${Date.now()}-${secureRandomToken(6)}`;
-    const prepay = await consumerApi.createMockRecharge(
-      selectedAmountCents.value,
-      key,
-      isMpAlipay ? 'ALIPAY' : 'WECHAT'
-    );
-    await consumerApi.confirmMockRecharge(prepay.orderId);
+    await runMockRecharge(selectedAmountCents.value, key, isMpAlipay ? 'ALIPAY' : 'WECHAT');
     showSuccess('充值成功');
     await loadBalance();
     await loadRecords();

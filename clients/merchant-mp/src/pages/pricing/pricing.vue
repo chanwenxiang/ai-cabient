@@ -139,7 +139,7 @@
                   class="input"
                   type="digit"
                   :placeholder="pricePlaceholder(p)"
-                  :disabled="savingKey === draftKey(p)"
+                  :disabled="savingKeys.has(draftKey(p))"
                   @blur="savePrice(p)"
                 />
               </view>
@@ -150,13 +150,28 @@
                 :class="marginClass(previewPriceCents(p), p)"
                 >{{ previewText(p) }}</text
               >
-              <text v-if="canEdit" class="price-hint">{{
-                savingKey === draftKey(p)
-                  ? '保存中…'
-                  : p.overridePriceCents != null
-                    ? '已覆盖 · 清空恢复基准'
-                    : '输入新价后离开保存'
-              }}</text>
+              <text
+                v-if="canEdit"
+                class="price-hint"
+                :class="{ 'margin-loss': isDraftConflict(p) }"
+                >{{
+                  savingKeys.has(draftKey(p))
+                    ? '保存中…'
+                    : isDraftConflict(p)
+                      ? '他人已改价，草稿未提交'
+                      : p.overridePriceCents != null
+                        ? '已覆盖 · 清空恢复基准'
+                        : '输入新价后离开保存'
+                }}</text
+              >
+              <text
+                v-if="canEdit && isDraftConflict(p)"
+                role="button"
+                class="conflict-discard"
+                :aria-label="`放弃 ${p.skuName} 的价格草稿`"
+                @click="discardDraft(p)"
+                >放弃草稿</text
+              >
             </view>
           </view>
           <empty-state
@@ -171,15 +186,11 @@
           :visible="historyVisible"
           :body-scroll="false"
           aria-label="调价历史"
-          @close="historyVisible = false"
+          @close="closeHistory"
         >
           <view class="dialog-head">
             <text class="dialog-title">调价历史</text>
-            <text
-              class="dialog-close"
-              role="button"
-              aria-label="关闭"
-              @click="historyVisible = false"
+            <text class="dialog-close" role="button" aria-label="关闭" @click="closeHistory"
               >×</text
             >
           </view>
@@ -201,6 +212,17 @@
           </scroll-view>
         </AppSheet>
       </template>
+      <!-- 批量清空恢复基准 / 低于成本的强确认（明示条数与后果） -->
+      <AppConfirmDialog
+        :visible="confirmDialog.visible"
+        :title="confirmDialog.title"
+        :content="confirmDialog.content"
+        :confirm-text="confirmDialog.confirmText"
+        :cancel-text="confirmDialog.cancelText"
+        :tone="confirmDialog.tone"
+        @confirm="resolveConfirm(true)"
+        @cancel="resolveConfirm(false)"
+      />
     </view>
   </view>
 </template>
@@ -235,6 +257,13 @@ import {
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
+import AppConfirmDialog from '@/components/AppConfirmDialog.vue';
+import { useAppConfirmDialog } from '@/composables/useAppConfirmDialog';
+import {
+  assessBatchPricing,
+  draftVersionConflict,
+  resolveDraftBaseline
+} from '@/utils/merchant-p1-guards';
 import type { MerchantSkuPriceChange, MerchantSkuPricing } from '@aicabinet/shared-types';
 
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
@@ -269,7 +298,11 @@ function clearKeyword() {
   persistFilterMemory();
 }
 const gated = ref(false);
-const savingKey = ref('');
+/** 按行保存门闩集合：单槽 savingKey 会被并发另一行覆盖/清掉，串行失效 */
+const savingKeys = ref<Set<string>>(new Set());
+/** 草稿基线版本（key=deviceId::skuId）：刷新保留草稿时沿用产生时版本，防借新版本绕乐观锁 */
+const draftBaseVersion = ref<Record<string, number>>({});
+const { confirmDialog, askConfirm, resolveConfirm } = useAppConfirmDialog();
 const historyVisible = ref(false);
 const historyLoading = ref(false);
 const history = ref<MerchantSkuPriceChange[]>([]);
@@ -387,7 +420,7 @@ const batchMarginWarning = computed(() => {
   if (loss) parts.push(`${loss} 条亏本`);
   if (low) parts.push(`${low} 条${marginLevelLabel('low')}`);
   if (unknown) parts.push(`${unknown} 条成本未录无法判断`);
-  return parts.length ? `统一价预览：${parts.join(' · ')}（只警示，不拦截保存）` : '';
+  return parts.length ? `统一价预览：${parts.join(' · ')}（低于成本保存前会再次确认）` : '';
 });
 
 function pricePlaceholder(p: MerchantSkuPricing) {
@@ -412,22 +445,54 @@ function historyCabinet(h: MerchantSkuPriceChange) {
   return hit?.deviceName || h.deviceId;
 }
 
+let historySeq = 0;
+
+function closeHistory() {
+  historySeq += 1;
+  historyVisible.value = false;
+  historyLoading.value = false;
+}
+
 async function openHistory() {
   if (historyVisible.value) return;
+  const seq = ++historySeq;
+  const deviceIdSnapshot = selectedDeviceId.value || '';
   historyVisible.value = true;
   historyLoading.value = true;
   try {
-    history.value = (await merchantApi.pricingHistory(selectedDeviceId.value || undefined)) || [];
+    const rows = (await merchantApi.pricingHistory(deviceIdSnapshot || undefined)) || [];
+    // 代际+快照校验：关闭重开/切柜后迟到的旧柜历史不得顶掉当前抽屉，
+    // 且只保留与快照柜机一致的行（无 deviceId 的行无法归属，保留展示）。
+    if (seq !== historySeq || selectedDeviceId.value !== deviceIdSnapshot) return;
+    history.value = deviceIdSnapshot
+      ? rows.filter((h) => !h.deviceId || h.deviceId === deviceIdSnapshot)
+      : rows;
   } catch (e) {
+    if (seq !== historySeq) return;
     history.value = [];
     showLongError(e, '加载历史失败');
   } finally {
-    historyLoading.value = false;
+    if (seq === historySeq) historyLoading.value = false;
   }
 }
 
 function draftValueFor(p: MerchantSkuPricing) {
   return p.overridePriceCents == null ? '' : centsToYuanDigits(p.overridePriceCents);
+}
+
+/** 草稿与服务端不一致且基线版本已落后于当前行版本 = 他人已改价，禁止提交旧草稿 */
+function isDraftConflict(p: MerchantSkuPricing) {
+  const key = draftKey(p);
+  const raw = (draft.value[key] || '').trim();
+  if (raw === draftValueFor(p)) return false;
+  return draftVersionConflict(draftBaseVersion.value[key], p.priceVersion);
+}
+
+/** 冲突草稿的出口：放弃草稿回到服务端现价并重置基线（否则冲突行永远无法再改价） */
+function discardDraft(p: MerchantSkuPricing) {
+  const key = draftKey(p);
+  draft.value = { ...draft.value, [key]: draftValueFor(p) };
+  draftBaseVersion.value = { ...draftBaseVersion.value, [key]: p.priceVersion ?? 0 };
 }
 
 onShow(() => {
@@ -558,14 +623,39 @@ async function fetchPricingRows(seq: number) {
 }
 
 function applyPricingRows(list: MerchantSkuPricing[]) {
+  // 未保存草稿（与旧行服务端值不同，含非法草稿）跨刷新保留：
+  // 原实现整表重置 draft，切柜/回前台刷新静默冲掉草稿。
+  const prevByKey = new Map(rows.value.map((p) => [draftKey(p), p]));
   rows.value = list;
   const next: Record<string, string> = {};
+  const nextBase: Record<string, number> = {};
   const alive = new Set<string>();
+  let conflictCount = 0;
   for (const p of list) {
-    next[draftKey(p)] = draftValueFor(p);
-    alive.add(draftKey(p));
+    const key = draftKey(p);
+    const prev = prevByKey.get(key);
+    const prevDraft = draft.value[key];
+    // 草稿已与新服务端值一致时不再算保留（他人改成同价/自己已落库），基线重置到新版本
+    const preserved =
+      !!prev &&
+      prevDraft != null &&
+      prevDraft.trim() !== draftValueFor(prev) &&
+      prevDraft.trim() !== draftValueFor(p);
+    next[key] = preserved ? (prevDraft as string) : draftValueFor(p);
+    nextBase[key] = resolveDraftBaseline({
+      preserved,
+      previousBaseVersion: draftBaseVersion.value[key],
+      previousVersion: prev?.priceVersion,
+      currentVersion: p.priceVersion
+    });
+    if (preserved && draftVersionConflict(nextBase[key], p.priceVersion)) conflictCount += 1;
+    alive.add(key);
   }
   draft.value = next;
+  draftBaseVersion.value = nextBase;
+  if (conflictCount > 0) {
+    showError(`有 ${conflictCount} 条价格草稿与他人最新改价冲突，草稿未提交，请放弃草稿后重新填写`);
+  }
   // 勾选只保留仍在列表里的行（切柜机后旧勾选不串到新列表）
   selectedKeys.value = Object.fromEntries(
     Object.entries(selectedKeys.value).filter(([key, on]) => on && alive.has(key))
@@ -581,69 +671,107 @@ function finishPricingLoad(seq: number) {
   if (again) void load(again === 'soft');
 }
 
-function onDevicePick(e: { detail: { value: string } }) {
+async function onDevicePick(e: { detail: { value: string } }) {
   const idx = Number(e.detail.value);
-  selectedDeviceId.value = deviceOptions.value[idx]?.deviceId || '';
+  const nextDeviceId = deviceOptions.value[idx]?.deviceId || '';
+  if (nextDeviceId === selectedDeviceId.value) return;
+  if (batchSaving.value) {
+    showError('批量调价进行中，请等完成后再切换柜机');
+    return;
+  }
+  // 切柜前先落草稿； 有草稿保存失败/非法时阻止切换并明示（原直接切柜静默冲草稿）
+  const flushed = await flushPendingDrafts();
+  if (!flushed) {
+    showError('有价格草稿未保存，已阻止切换柜机，请修正或保存后再切换');
+    return;
+  }
+  selectedDeviceId.value = nextDeviceId;
   persistFilterMemory();
   void load(false);
 }
 
-let draftFlushInFlight: Promise<void> | null = null;
+let draftFlushInFlight: Promise<boolean> | null = null;
 
-/** R-16：把尚未失焦提交的草稿按行落库（隐藏/离开页面/切回时调用）。 */
-async function flushPendingDrafts(): Promise<void> {
+/**
+ * R-16：把尚未失焦提交的草稿按行落库（隐藏/离开页面/切回/切柜前调用）。
+ * 返回是否全部落库；非法/失败草稿保留并明示（原 silent 吞掉，用户以为已保存）。
+ */
+async function flushPendingDrafts(): Promise<boolean> {
+  // 批量保存/确认在途时不逐行 flush（行门闩被批量占用会误报失败）；草稿保留，回页再 flush
+  if (batchSaving.value) return true;
   if (draftFlushInFlight) return draftFlushInFlight;
   draftFlushInFlight = (async () => {
+    let failed = 0;
     for (const p of [...rows.value]) {
       const key = draftKey(p);
       const raw = (draft.value[key] || '').trim();
       if (raw === draftValueFor(p)) continue;
-      await savePrice(p, true);
+      if (!(await savePrice(p, true))) failed += 1;
     }
+    if (failed > 0) {
+      showError(`有 ${failed} 条价格草稿未保存（价格无效或保存失败），草稿已保留，请修正后再试`);
+    }
+    return failed === 0;
   })().finally(() => {
     draftFlushInFlight = null;
   });
   return draftFlushInFlight;
 }
 
-async function savePrice(p: MerchantSkuPricing, silent = false) {
-  if (!canEdit.value || !p.deviceId) return;
+async function savePrice(p: MerchantSkuPricing, silent = false): Promise<boolean> {
+  if (!canEdit.value || !p.deviceId) return false;
   const key = draftKey(p);
-  if (savingKey.value === key) return;
+  if (savingKeys.value.has(key) || batchSaving.value) return false;
   const raw = (draft.value[key] || '').trim();
   const prev = draftValueFor(p);
   // 值未变化先早退（修复 2026-10-14：否则残留非法草稿时每次失焦都重复弹错）。
-  if (raw === prev) return;
+  if (raw === prev) return true;
+  // 基线版本落后 = 草稿产生后他人已改价：禁止借新 priceVersion 提交旧草稿绕乐观锁
+  if (isDraftConflict(p)) {
+    if (!silent) showError('他人已修改该价格，草稿未提交，请放弃草稿后重新填写');
+    return false;
+  }
   const priceCents = raw === '' ? null : yuanToCents(raw);
   if (raw !== '' && (priceCents == null || priceCents < 0)) {
     if (!silent) showError('价格无效');
-    return;
+    return false;
+  }
+  // 0 元价前端拦截（原 <0 才拦，0 元可直达服务端）；恢复基准价请清空，不要填 0
+  if (priceCents === 0) {
+    if (!silent) showError('价格不能为 0 元；如需恢复基准价请清空价格框');
+    return false;
   }
   // 后端 SkuPriceBounds 恒回解析后的界（运行时不会为 null；类型可空仅为兼容旧 DTO）。
   if (p.minPriceCents != null && priceCents != null && priceCents < p.minPriceCents) {
     if (!silent) showError(`不低于 ${fmtMoney(p.minPriceCents)}`);
-    return;
+    return false;
   }
   if (p.maxPriceCents != null && priceCents != null && priceCents > p.maxPriceCents) {
     if (!silent) showError(`不高于 ${fmtMoney(p.maxPriceCents)}`);
-    return;
+    return false;
   }
 
-  savingKey.value = key;
+  savingKeys.value = new Set(savingKeys.value).add(key);
   try {
     const updated = await merchantApi.updatePricing(p.skuId, {
       deviceId: p.deviceId,
       priceCents,
-      expectedVersion: p.priceVersion ?? 0
+      // 提交草稿基线版本而非行上最新版本（无基线记录时才回落当前版本）
+      expectedVersion: draftBaseVersion.value[key] ?? p.priceVersion ?? 0
     });
     const idx = rows.value.findIndex((r) => draftKey(r) === key);
     if (idx >= 0) {
       rows.value[idx] = { ...rows.value[idx], ...updated };
       draft.value[key] = draftValueFor(rows.value[idx]);
+      draftBaseVersion.value = {
+        ...draftBaseVersion.value,
+        [key]: rows.value[idx].priceVersion ?? 0
+      };
     }
     if (!silent) showSuccess('已更新');
+    return true;
   } catch (e) {
-    draft.value[key] = prev;
+    // 保存失败保留草稿（原回滚到 prev，用户输入静默丢失）；错误已明示，可修正后重试
     const err = e as { status?: number; message?: string };
     const isConflict = err?.status === 409;
     // MA-580：409 冲突是固定短文案（toast 即可）；其余走服务端消息，长度不可控 ⇒ showLongError
@@ -652,9 +780,12 @@ async function savePrice(p: MerchantSkuPricing, silent = false) {
     if (isConflict) {
       void load(false);
     }
+    return false;
   } finally {
-    // 只清自己的槽（审计 M7）：快速连改两行时，A 的 finally 不能把正在保存中的 B 行门闩一并清掉
-    if (savingKey.value === key) savingKey.value = '';
+    // 只删自己行的门闩：并发保存多行互不覆盖、互不清槽
+    const nextSaving = new Set(savingKeys.value);
+    nextSaving.delete(key);
+    savingKeys.value = nextSaving;
   }
 }
 /**
@@ -671,8 +802,35 @@ async function saveBatch() {
     return;
   }
   const targets = [...selectedRows.value];
+  if (targets.some((p) => savingKeys.value.has(draftKey(p)))) {
+    showError('有已选行正在保存，请等保存完成后再批量调价');
+    return;
+  }
+  const assessment = assessBatchPricing(priceCents, targets);
+  // 0 元统一价拦截（原前端放行）；恢复基准价走空价 + 下方强确认
+  if (assessment.zeroBlocked) {
+    showError('统一价不能为 0 元；如需批量恢复基准价请清空统一价');
+    return;
+  }
+  const conflictCount = targets.filter((p) => isDraftConflict(p)).length;
+  // 先占批量门闩再弹确认：确认期间连点不得重复开框/重复提交，行内保存也被 batchSaving 拦住
   batchSaving.value = true;
+  // 确认期即锁已选行输入，防确认期间改草稿又被批量结果覆盖
+  savingKeys.value = new Set([...savingKeys.value, ...targets.map((p) => draftKey(p))]);
   try {
+    if (assessment.needsConfirm || conflictCount > 0) {
+      const extra =
+        conflictCount > 0
+          ? `另有 ${conflictCount} 条存在他人改价冲突的未提交草稿，批量保存将覆盖其现价并清掉草稿。`
+          : '';
+      const ok = await askConfirm({
+        title: assessment.needsConfirm ? assessment.confirmTitle : '确认批量调价',
+        content: [assessment.confirmContent, extra].filter(Boolean).join('\n'),
+        confirmText: '确认批量保存',
+        tone: 'danger'
+      });
+      if (!ok) return;
+    }
     const result = await merchantApi.batchUpdatePricing(
       targets.map((p) => ({
         deviceId: p.deviceId,
@@ -690,6 +848,10 @@ async function saveBatch() {
         if (idx >= 0) {
           rows.value[idx] = { ...rows.value[idx], ...item.pricing };
           draft.value[key] = draftValueFor(rows.value[idx]);
+          draftBaseVersion.value = {
+            ...draftBaseVersion.value,
+            [key]: rows.value[idx].priceVersion ?? 0
+          };
         }
         nextSelected[key] = false;
       } else if (!firstFailure) {
@@ -697,19 +859,26 @@ async function saveBatch() {
       }
     }
     selectedKeys.value = nextSelected;
-    if (result.failureCount > 0) {
+    // 未回结果的行按失败计：计数缺失/结果截断不得假报全成功
+    const returned = (result.results || []).length;
+    const successCount = (result.results || []).filter((i) => i.success && i.pricing).length;
+    const failureCount = Math.max(Number(result.failureCount) || 0, targets.length - successCount);
+    if (failureCount > 0) {
       showLongError(
-        `成功 ${result.successCount} 条，失败 ${result.failureCount} 条：${firstFailure}（失败行已保留勾选）`,
+        `成功 ${successCount} 条，失败 ${failureCount} 条：${firstFailure || (returned < targets.length ? '部分行未返回结果，请刷新核对' : '部分保存失败')}（失败行已保留勾选）`,
         '批量调价部分失败'
       );
     } else {
       batchPriceYuan.value = '';
-      showSuccess(`已批量更新 ${result.successCount} 条`);
+      showSuccess(`已批量更新 ${successCount} 条`);
     }
   } catch (e) {
     showLongError(e, '批量保存失败');
   } finally {
     batchSaving.value = false;
+    const nextSaving = new Set(savingKeys.value);
+    for (const p of targets) nextSaving.delete(draftKey(p));
+    savingKeys.value = nextSaving;
   }
 }
 </script>
@@ -991,6 +1160,16 @@ async function saveBatch() {
   font-size: 20rpx;
   color: var(--text-subtle);
   line-height: 1.3;
+}
+.conflict-discard {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  color: var(--brand);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
 }
 /* 第六轮路B定价洞察 */
 .meta.insight {

@@ -28,15 +28,19 @@ public interface RecognitionResultMapper extends BaseTradeMapper<RecognitionResu
 
     /**
      * 按会话批量取识别结果（开门记录列表算识别时长用，一次 IN 查询防 N+1）。
-     * 只取 session_id/created_at 两列：created_at 即识别结果落库时刻（识别结束），
-     * 不得拿会话 updated_at 代替——它会被后续退款/争议等运维动作刷新而虚增时长。
+     * created_at 即识别结果落库时刻（识别结束），不得拿会话 updated_at 代替——
+     * 它会被后续退款/争议等运维动作刷新而虚增时长。task_id/model_version 一并取回，
+     * 供调用方剔除 V222 demo seed 行（{@code demo-rec-*} / {@code demo-v1}）：
+     * 那类行的 created_at 是迁移执行时刻而非识别事件，混入会算出数天假时长
+     * （V344 只在 prod 清理，dev/uat 测试服仍保留）。
      */
     default List<RecognitionResult> findBySessionIds(Collection<String> sessionIds) {
         if (sessionIds == null || sessionIds.isEmpty()) {
             return List.of();
         }
         return selectList(Wrappers.<RecognitionResult>lambdaQuery()
-                .select(RecognitionResult::getSessionId, RecognitionResult::getCreatedAt)
+                .select(RecognitionResult::getTaskId, RecognitionResult::getSessionId,
+                        RecognitionResult::getModelVersion, RecognitionResult::getCreatedAt)
                 .in(RecognitionResult::getSessionId, sessionIds));
     }
 

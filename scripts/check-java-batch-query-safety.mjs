@@ -32,12 +32,8 @@ const TAG = '[check-java-batch-query-safety]';
  */
 const R1_READONLY_ALLOWLIST = new Map([
   [
-    'services/trade-service/src/main/java/com/aicabinet/trade/service/OpsSessionOrderQueryService.java:554',
+    'services/trade-service/src/main/java/com/aicabinet/trade/service/OpsSessionOrderQueryService.java:563',
     'loadRecognitionEndBySession 空分支只读返回；唯一调用方 :144 用 s.getSessionId() 取键（ShoppingSession 主键恒非空），无 put/merge 写入'
-  ],
-  [
-    'services/trade-service/src/main/java/com/aicabinet/trade/service/OpsSessionOrderQueryService.java:562',
-    '同上：sessionIds 为空分支只读返回空 Map，调用方只用非空 sessionId 取键'
   ]
 ]);
 

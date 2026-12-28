@@ -18,7 +18,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-admin-banner-ratchet]';
 const PRINT_ONLY = process.argv.includes('--print');
-export const BASELINE = 44;
+// 2026-12-27 round-20：新增错误/校验态提示改走 InlineNotice 组件（非常驻说明横幅）
+// 后 el-alert 实测 43（44→43 棘轮下调）。
+export const BASELINE = 43;
 const VIEWS_DIR = join(root, 'clients/admin-vue/src/views');
 const ALERT_RE = /<el-alert\b/g;
 

@@ -20,6 +20,45 @@ function readEnvFile(file) {
 const packageDir = process.cwd();
 const production = readEnvFile(join(packageDir, '.env.production'));
 const local = readEnvFile(join(packageDir, '.env.production.local'));
+
+// 2026-12-27 P1：production 构建发现 VITE_DEMO_* 非空直接失败（只报键名不报值）。
+// demo 账号兼作短信万能码，误带进生产包等于把万能码发给所有人；
+// Vite production 会加载 .env/.env.local/.env.production/.env.production.local，逐个查。
+{
+  const demoKeys = ['VITE_DEMO_PHONE', 'VITE_DEMO_PASSWORD'];
+  const sources = [
+    ['build environment', process.env],
+    ['.env', readEnvFile(join(packageDir, '.env'))],
+    ['.env.local', readEnvFile(join(packageDir, '.env.local'))],
+    ['.env.production', production],
+    ['.env.production.local', local]
+  ];
+  const offenders = [];
+  for (const [label, values] of sources) {
+    for (const key of demoKeys) {
+      if (String(values[key] || '').trim()) offenders.push(`${key} (${label})`);
+    }
+  }
+  // 任意 VITE_DEMO_* 前缀（未来新增 demo 变量）同样拦
+  for (const [label, values] of sources) {
+    for (const key of Object.keys(values)) {
+      if (
+        key.startsWith('VITE_DEMO_') &&
+        !demoKeys.includes(key) &&
+        String(values[key] || '').trim()
+      ) {
+        offenders.push(`${key} (${label})`);
+      }
+    }
+  }
+  if (offenders.length) {
+    console.error(
+      `Production mini-program build must not carry demo credentials: ${offenders.join(', ')} is set. ` +
+        'Remove VITE_DEMO_* from the production environment (demo values double as an SMS master code).'
+    );
+    process.exit(1);
+  }
+}
 const apiBaseUrl =
   process.env.VITE_API_BASE_URL || local.VITE_API_BASE_URL || production.VITE_API_BASE_URL || '';
 

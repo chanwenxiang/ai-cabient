@@ -353,12 +353,12 @@ public class OpsGapFeaturesController {
         for (StockHealthRowDto r : rows) {
             sb.append(csv(r.dimension())).append(',')
                     .append(csv(r.deviceId())).append(',')
-                    .append(csv(r.deviceName())).append(',')
+                    .append(csvText(r.deviceName())).append(',')
                     .append(csv(r.merchantId())).append(',')
                     .append(csv(r.routeCode())).append(',')
                     .append(csv(r.lifecycleStatus())).append(',')
                     .append(csv(r.skuId())).append(',')
-                    .append(csv(r.skuName())).append(',')
+                    .append(csvText(r.skuName())).append(',')
                     .append(r.quantity()).append(',')
                     .append(r.capacity()).append(',')
                     .append(r.lowThreshold() == null ? "" : r.lowThreshold()).append(',')
@@ -380,5 +380,10 @@ public class OpsGapFeaturesController {
     private static String csv(String value) {
         // S3/审计 P1-7：统一走 CsvCells——补公式注入中和（=+-@/TAB/CR 前缀在 Excel 中可执行）
         return com.aicabinet.trade.support.CsvCells.escape(value);
+    }
+
+    /** 自由文本列（柜机/商品名）：嵌入 PII 脱敏后再转义。 */
+    private static String csvText(String value) {
+        return com.aicabinet.trade.support.CsvCells.escapeFreeText(value);
     }
 }

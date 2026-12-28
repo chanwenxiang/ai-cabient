@@ -16,6 +16,11 @@ export interface NavItem {
    * 声明 `perms` 后，任一权限即可进入；页面内再按实际 403 显式提示。
    */
   perms?: string[];
+  /**
+   * 全局搜索命中本页时把搜索词带进 ?keyword=（页面首查即定位，如搜破窗进参数页、
+   * 搜 super_admin_phone 进告警页）；侧栏跳转不带词。仅认 route.query.keyword 的页可标。
+   */
+  searchKeywordQuery?: boolean;
 }
 
 /** 侧栏 / 菜单管理共用的一级分类顺序 */
@@ -585,14 +590,49 @@ const BASE_NAV: NavItem[] = [
     title: '参数配置',
     group: '系统管理',
     perm: 'ops:config:list',
-    keywords: ['系统', '参数', '配置', 'config', 'settings']
+    // 破窗/危险配置复核入口在本页复核卡（不在菜单里单列）：全局搜这些词必须能找到本页，
+    // 否则紧急时搜「破窗」无结果（2026-12-27 实测）。超管电话/值班归告警页，不在此抢词。
+    keywords: [
+      '系统',
+      '参数',
+      '配置',
+      'config',
+      'settings',
+      '破窗',
+      'break-glass',
+      'breakglass',
+      '危险配置',
+      '双人复核',
+      '复核'
+    ],
+    searchKeywordQuery: true
   },
   {
     path: '/alert-rules',
     title: '告警规则',
     group: '系统管理',
     perm: 'ops:config:list',
-    keywords: ['系统', '告警', '规则', 'SLA', '阈值', '卡点']
+    // 告警族键只在本页维护：搜键名/口语词（super_admin_phone、超管电话、值班）直达本页定位，
+    // 不让运营先去参数页搜到 0 条再猜（别名口径与 utils/alert-config-keys 一致）。
+    keywords: [
+      '系统',
+      '告警',
+      '规则',
+      'SLA',
+      '阈值',
+      '卡点',
+      'super_admin_phone',
+      'ops.alert.super_admin_phone',
+      '超管电话',
+      '超管手机号',
+      '值班',
+      '值班表',
+      'oncall',
+      'oncall_roster',
+      '告警升级',
+      '升级链'
+    ],
+    searchKeywordQuery: true
   },
   {
     path: '/scheduled-tasks',
@@ -689,14 +729,19 @@ export function findNavByPath(path: string) {
 }
 
 export function searchNavItems(query: string, canAccess?: (item: NavItem) => boolean): NavItem[] {
-  const q = query.trim().toLowerCase();
+  // 空格/连字符/下划线不敏感：break glass、break-glass、super admin phone 都能命中
+  const normalize = (text: string) =>
+    text
+      .trim()
+      .toLowerCase()
+      .replace(/[\s\-_]+/g, '');
+  const q = normalize(query);
   const base = canAccess ? NAV_ITEMS.filter(canAccess) : NAV_ITEMS;
   if (!q) return base;
   return base.filter((item) => {
     const hay = [item.title, item.group, item.path, ...(item.keywords || [])]
       .filter(Boolean)
-      .join(' ')
-      .toLowerCase();
-    return hay.includes(q);
+      .join(' ');
+    return normalize(hay).includes(q);
   });
 }

@@ -54,7 +54,7 @@
             <!-- MA-299（拍板）：流量费是商户级日扣费用（merchant_fee_ledger 无 device 维度），
                  按柜机筛选时该项不按销售额分摊，显示「商户级」而非误导性的 0。 -->
             <text class="kpi-value">{{
-              deviceIndex > 0 && bill.dataFeeBasis === 'MERCHANT'
+              selectedDeviceId && bill.dataFeeBasis === 'MERCHANT'
                 ? '商户级'
                 : money(bill.dataFeeCents)
             }}</text>
@@ -79,7 +79,7 @@
           </view>
         </view>
         <view class="bill-note">
-          <text v-if="deviceIndex > 0 && bill.dataFeeBasis === 'MERCHANT'"
+          <text v-if="selectedDeviceId && bill.dataFeeBasis === 'MERCHANT'"
             >单柜视图利润额未扣商户级流量费（不按柜机分摊），全量视图已扣。</text
           >
           <text v-else>利润额 = 销售额（已净退款）− 商品成本 − 流量费 − 商户承担券成本</text>
@@ -180,8 +180,18 @@ function currentMonth() {
 }
 
 const month = ref(currentMonth());
-const deviceIndex = ref(0);
+/**
+ * 选中设备存 deviceId（'' = 全部设备），下标只做 picker 派生展示。
+ * 原按下标存选中：设备列表刷新后顺序/增减变化，下标会串到另一台柜机，
+ * 标题与账单口径静默换柜。
+ */
+const selectedDeviceId = ref('');
 const devices = ref<Array<{ deviceId: string; deviceName?: string }>>([]);
+const deviceIndex = computed(() => {
+  if (!selectedDeviceId.value) return 0;
+  const idx = devices.value.findIndex((d) => d.deviceId === selectedDeviceId.value);
+  return idx >= 0 ? idx + 1 : 0;
+});
 const deviceLabels = computed(() => [
   '全部设备',
   ...devices.value.map((d) => d.deviceName || d.deviceId)
@@ -205,10 +215,9 @@ const focusDayMiss = computed(
     !bill.value.days.some((d) => d.day === focusDay.value)
 );
 
-/** 金额展示（分→元）；非法值回落 0.00 避免模板 NaN */
+/** 金额展示（分→元）走 fmtMoney 口径：缺失/非法显「暂无」，不假 ¥0.00。 */
 function money(cents?: number | null) {
-  const n = Number(cents);
-  return fmtMoney(Number.isFinite(n) ? n : 0);
+  return fmtMoney(cents);
 }
 
 /** 2026-12-09：进入结算明细页（费用 / 调整记录两个 tab）。 */
@@ -225,7 +234,8 @@ function onMonthChange(e: { detail: { value: string } }) {
 }
 
 function onDeviceChange(e: { detail: { value: number } }) {
-  deviceIndex.value = Number(e.detail.value) || 0;
+  const idx = Number(e.detail.value) || 0;
+  selectedDeviceId.value = idx > 0 ? (devices.value[idx - 1]?.deviceId ?? '') : '';
   bill.value = null;
   void load();
 }
@@ -236,11 +246,14 @@ async function loadDevices() {
       (d): d is typeof d & { deviceId: string } => !!d.deviceId
     );
   } catch {
-    // MA-563：列表失败保留旧 devices——清空会让已选单柜下标越界回落「全部设备」，口径静默变化
+    // MA-563：列表失败保留旧 devices 与已选 deviceId，口径不静默变化
+    return;
   }
-  // 设备列表晚于账单到达时，当前选中的"单台"下标可能越界，回落全部设备
-  if (deviceIndex.value > devices.value.length) {
-    deviceIndex.value = 0;
+  // 刷新后按 deviceId 校验：选中柜已不在列表（被移除/解绑）才回落全部设备并重拉，
+  // 顺序变化只影响派生下标，不串柜。
+  if (selectedDeviceId.value && !devices.value.some((d) => d.deviceId === selectedDeviceId.value)) {
+    selectedDeviceId.value = '';
+    bill.value = null;
     void load();
   }
 }
@@ -281,8 +294,7 @@ async function load() {
   loading.value = true;
   loadError.value = '';
   try {
-    const deviceId =
-      deviceIndex.value > 0 ? devices.value[deviceIndex.value - 1]?.deviceId : undefined;
+    const deviceId = selectedDeviceId.value || undefined;
     const data = await merchantApi.monthlyBill(month.value, deviceId);
     if (seq !== loadSeq) return;
     // 2026-12-14 用户要求：按日明细最近的一天排最前（后端按升序返回，展示层倒排）。

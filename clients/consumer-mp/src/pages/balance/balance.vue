@@ -78,20 +78,23 @@ import type { AccountDto, BalanceTransactionDto } from '@aicabinet/shared-types'
 import { formatDateTimeMinute, fmtMoney, displayBizNo } from '@aicabinet/shared-uni/format';
 import OfflinePill from '@/components/offline-pill.vue';
 import { consumerApi, ensureConsumerAuth, isConsumerLoggedIn } from '@/utils/consumer-api';
-import { availableCents } from '@/utils/account';
+import { availableCents, hasKnownAccountBalance } from '@/utils/account';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 
 const PAGE_SIZE = 20;
 const loading = ref(false);
 const balanceYuan = ref('—');
-const frozenYuan = ref('¥0.00');
+const frozenYuan = ref('暂无'); // 加载前/失败未知，不假 ¥0.00
 const account = ref<AccountDto | null>(null);
 /** 账面总额（可用+冻结）：门禁 R1 禁页面直读账面字段，用唯一可用口径入口派生还原。 */
 const totalCents = computed<number | null>(() => {
   const acc = account.value;
-  if (!acc) return null;
-  const frozen = Number(acc.frozenCents ?? 0);
-  return availableCents(acc) + (Number.isFinite(frozen) && frozen > 0 ? frozen : 0);
+  // 可用与冻结任一未知 ⇒ 总余额未知，不把未知当 0 低估
+  if (!acc || acc.frozenCents == null) return null;
+  if (!hasKnownAccountBalance(acc)) return null;
+  const frozen = Number(acc.frozenCents);
+  if (!Number.isFinite(frozen)) return null;
+  return availableCents(acc) + Math.max(0, frozen);
 });
 const transactions = ref<BalanceTransactionDto[]>([]);
 const loadError = ref('');
@@ -163,14 +166,17 @@ async function loadAccount() {
     const acc = await consumerApi.account();
     if (seq !== accountSeq) return;
     account.value = acc;
-    balanceYuan.value = fmtMoney(availableCents(acc));
-    const frozen = Number(acc?.frozenCents ?? 0);
-    frozenYuan.value = fmtMoney(Number.isFinite(frozen) ? frozen : 0);
+    balanceYuan.value = !hasKnownAccountBalance(acc) ? '暂无' : fmtMoney(availableCents(acc));
+    frozenYuan.value = fmtMoney(acc?.frozenCents); // 缺失显暂无，不假 ¥0.00
     accountLoadFailed.value = false;
   } catch {
     if (seq !== accountSeq) return;
+    if (account.value) {
+      accountLoadFailed.value = true;
+      return;
+    }
     balanceYuan.value = '—';
-    frozenYuan.value = '¥0.00';
+    frozenYuan.value = '暂无';
     // 2026-12-10 §21 P3：失败不再静默 —— 余额区给一行提示（不用 toast，避免 8s 轮询刷屏）
     accountLoadFailed.value = true;
   } finally {
@@ -203,7 +209,9 @@ function loadTransactions(reset = true): Promise<void> {
       // 已被更新的请求（onShow / 下拉 的 reset）取代 ⇒ 整拍丢弃，不改列表也不改页码
       if (seq !== txSeq) return;
       const items = data.items || [];
-      const total = Number(data.total ?? items.length);
+      const totalKnown =
+        data.total != null && Number.isFinite(Number(data.total)) && Number(data.total) >= 0;
+      const total = totalKnown ? Number(data.total) : null;
       if (reset) {
         transactions.value = items;
       } else {
@@ -213,9 +221,9 @@ function loadTransactions(reset = true): Promise<void> {
         );
       }
       page.value = nextPage;
+      // total 未知时满页只能推断可能还有下一页（原按 items.length 当 total，满页也判无更多=翻页死路）
       hasMore.value =
-        items.length >= PAGE_SIZE &&
-        transactions.value.length < Math.max(total, transactions.value.length);
+        items.length >= PAGE_SIZE && (total == null || transactions.value.length < total);
     })
     .catch((e) => {
       if (seq !== txSeq) return;
@@ -266,8 +274,9 @@ function formatTransactionTime(value?: string) {
   return formatDateTimeMinute(value, '暂无');
 }
 
-function formatTransactionAmount(type?: string, cents?: number) {
-  const amount = cents || 0;
+function formatTransactionAmount(type?: string, cents?: number | null) {
+  if (cents == null || !Number.isFinite(Number(cents))) return '暂无';
+  const amount = Number(cents);
   const signed = fmtMoney(Math.abs(amount));
   if (isHoldType(type)) return signed;
   if (amount > 0) return `+${signed}`;

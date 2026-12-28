@@ -195,7 +195,28 @@ class WarehouseStocktakeServiceTest {
         service.updateLine(1L, 1L, 1L, new UpdateStocktakeLineRequest(10, null, null));
 
         assertNull(line.getDiffReason());
-        verify(lineRepository).clearDiffReason(1L);
+        // 显式全字段更新（含 null 原因），不再靠 updateById + 单独清原因
+        verify(lineRepository).updateLineFields(1L, 10, 0, "MATCHED", null, null);
+    }
+
+    @Test
+    void updateLine_shouldExplicitlyClearCountedQtyAndKeepNotes() {
+        WarehouseStocktake st = stocktake("IN_PROGRESS");
+        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        line.setDiffReason("NORMAL_SHRINKAGE");
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(lineRepository.findById(1L)).thenReturn(Optional.of(line));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
+        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+
+        var dto = service.updateLine(1L, 1L, 1L,
+                new UpdateStocktakeLineRequest(null, "复核中", "NORMAL_SHRINKAGE"));
+
+        assertNull(dto.countedQty());
+        assertEquals(0, dto.diffQty());
+        assertEquals("PENDING", dto.status());
+        assertNull(line.getDiffReason());
+        verify(lineRepository).updateLineFields(1L, null, 0, "PENDING", "复核中", null);
     }
 
     @Test

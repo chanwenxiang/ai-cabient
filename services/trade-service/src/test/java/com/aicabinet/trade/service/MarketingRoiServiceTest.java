@@ -15,6 +15,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -130,7 +131,8 @@ class MarketingRoiServiceTest {
 
         assertEquals(1, rows.size());
         assertEquals(0, rows.get(0).claimedCount());
-        assertEquals(0.0, rows.get(0).redeemRate(), 1e-9);
+        // 发券 0 时核销率不存在 ⇒ null 未统计，禁止假 0.0%
+        assertNull(rows.get(0).redeemRate());
     }
 
     private MarketingRoiService newRoiService() {
@@ -166,6 +168,7 @@ class MarketingRoiServiceTest {
         row.put("subject_kind", "ACTIVITY");
         row.put("subject_id", 1L);
         row.put("exposure_count", 10L);
+        row.put("attributed_exposure_count", 8L);
         row.put("exposure_users", 4L);
         row.put("click_count", 2L);
         row.put("unattributed_count", 6L);
@@ -190,8 +193,8 @@ class MarketingRoiServiceTest {
 
         assertEquals(1, out.size());
         var r = out.get(0);
-        // 人均 = 曝光 / 已归因人数（10/4），未归因那 6 行不进分母
-        assertEquals(2.5, r.exposurePerUser(), 1e-9);
+        // 人均 = 已归因曝光 / 已归因人数（8/4）；分子含未归因的 10/4=2.5 为抬高假值
+        assertEquals(2.0, r.exposurePerUser(), 1e-9);
         assertEquals(5L, r.maxExposurePerUser());
         assertEquals(6L, r.unattributedCount());
         assertEquals("POPUP_BEFORE_OPEN", r.position());
@@ -209,6 +212,7 @@ class MarketingRoiServiceTest {
         row.put("subject_kind", "AD_CAMPAIGN");
         row.put("subject_id", 7L);
         row.put("exposure_count", 9L);
+        row.put("attributed_exposure_count", 0L);
         row.put("exposure_users", 0L);
         row.put("click_count", 0L);
         row.put("unattributed_count", 9L);
@@ -218,9 +222,9 @@ class MarketingRoiServiceTest {
                 .thenReturn(List.of());
 
         var r = service.placements(30).get(0);
-        // 全部未归因 ⇒ 人均必须记 0 而不是 9/0 的 NaN/Infinity，否则前端列会炸
-        assertEquals(0.0, r.exposurePerUser(), 1e-9);
-        assertEquals(0L, r.maxExposurePerUser());
+        // 全部未归因 ⇒ 人均/峰值无样本记 null 未统计，禁止假 0
+        assertNull(r.exposurePerUser());
+        assertNull(r.maxExposurePerUser());
     }
 
     /** 窗口下限由 7 天放宽到 1 天：选「今天」时起点必须是今天 00:00（上海时区），而不是 7 天前。 */

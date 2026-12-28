@@ -68,9 +68,9 @@
 
         <app-button
           aria-label="提交报修"
-          :loading="submitting"
-          :disabled="submitting"
-          :label="submitting ? '提交中…' : '提交报修'"
+          :loading="submitting && !submitted"
+          :disabled="submitting || submitted"
+          :label="submitted ? '已提交' : submitting ? '提交中…' : '提交报修'"
           @click="onSubmit"
         />
         <text v-if="err" class="err">{{ err }}</text>
@@ -109,6 +109,10 @@ const issueType = ref('DOOR_OPEN');
 const description = ref('');
 const contactPhone = ref('');
 const submitting = ref(false);
+/** 成功后锁死本页提交（直至返回）：后端 DeviceFaultReportRequest 无幂等键字段，
+ *  原先 finally 在 navigateBack 前 800ms 窗口内先解锁，连点可重复报修（2026-12-27 P1）。
+ *  残留：杀进程重进仍可再报同柜同类故障，需后端补幂等键/窗口去重才根治。 */
+const submitted = ref(false);
 const err = ref('');
 
 /** 选项来自字典 device_fault_issue（运营可在后台字典管理调整） */
@@ -166,7 +170,7 @@ function onSubmit() {
     err.value = '联系电话需为11位手机号';
     return;
   }
-  if (submitting.value) return;
+  if (submitting.value || submitted.value) return;
   submitting.value = true;
   err.value = '';
   ensureConsumerAuth()
@@ -184,12 +188,14 @@ function onSubmit() {
           description: description.value.trim() || undefined,
           contactPhone: phone || undefined
         });
+        submitted.value = true;
         showSuccess(res.message || '已提交');
         setTimeout(() => uni.navigateBack(), 800);
       } catch (e) {
         err.value = e instanceof Error ? e.message : '提交失败';
       } finally {
-        submitting.value = false;
+        // 成功后不解锁：保持禁用直至页面返回，堵住 800ms 窗口内重复提交。
+        if (!submitted.value) submitting.value = false;
       }
     })
     .catch((e) => {

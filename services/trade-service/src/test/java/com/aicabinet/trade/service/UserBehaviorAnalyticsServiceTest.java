@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.UserBehaviorSummaryDto;
 import com.aicabinet.trade.domain.CabinetOrder;
+import com.aicabinet.trade.domain.UserInfo;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.UserInfoMapper;
 import org.junit.jupiter.api.Test;
@@ -14,6 +15,9 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -131,5 +135,63 @@ class UserBehaviorAnalyticsServiceTest {
         assertEquals(1, s.activeUsers30d()); // 修复前：31（90 天窗口活跃全部计入「30 天」）
         assertEquals(30, s.dormantUsers30d());
         assertEquals(30, s.dormantUsers().size()); // 修复前：截 20
+    }
+
+    /** 窗口订单与累计聚合同一白名单：CANCELLED/FAILED/PENDING 不得算已支付。 */
+    @Test
+    void isPaidStatus_whitelistOnly() {
+        assertTrue(UserBehaviorAnalyticsService.isPaidStatus("PAID"));
+        assertTrue(UserBehaviorAnalyticsService.isPaidStatus("completed"));
+        assertTrue(UserBehaviorAnalyticsService.isPaidStatus("PARTIAL_REFUNDED"));
+        assertTrue(UserBehaviorAnalyticsService.isPaidStatus("REFUNDED"));
+        assertFalse(UserBehaviorAnalyticsService.isPaidStatus("PENDING"));
+        assertFalse(UserBehaviorAnalyticsService.isPaidStatus("CANCELLED"));
+        assertFalse(UserBehaviorAnalyticsService.isPaidStatus("FAILED"));
+        assertFalse(UserBehaviorAnalyticsService.isPaidStatus(null));
+    }
+
+    /** 出口脱敏：复购榜与沉睡名单的手机号/姓名不得明文进 DTO（页面与 CSV 导出共用此出口）。 */
+    @Test
+    void summary_rows_maskPhoneAndName() {
+        UserBehaviorAnalyticsService service =
+                new UserBehaviorAnalyticsService(orderRepository, userInfoRepository);
+        Instant now = Instant.now();
+        Instant d45 = now.minus(45, ChronoUnit.DAYS);
+        List<Object[]> userAgg = List.of(
+                new Object[]{1L, 3L, 6000L, now.minus(2, ChronoUnit.DAYS), now},
+                new Object[]{3L, 1L, 600L, d45, d45});
+        when(orderRepository.findByCreatedAtAfter(any())).thenReturn(List.of());
+        when(orderRepository.aggregatePaidOrdersByUser()).thenReturn(userAgg);
+        when(userInfoRepository.findById(any(Long.class))).thenAnswer(inv -> {
+            UserInfo info = new UserInfo();
+            info.setUserId(inv.getArgument(0));
+            info.setPhoneNumber("13800138000");
+            info.setName("张三丰");
+            return java.util.Optional.of(info);
+        });
+
+        UserBehaviorSummaryDto s = service.summary(30);
+
+        assertEquals(1, s.topRepeatBuyers().size());
+        assertEquals("138****8000", s.topRepeatBuyers().get(0).phone());
+        assertEquals("张**", s.topRepeatBuyers().get(0).name());
+        assertEquals(1, s.dormantUsers().size());
+        assertEquals("138****8000", s.dormantUsers().get(0).phone());
+        assertEquals("张**", s.dormantUsers().get(0).name());
+    }
+
+    /** 无样本：客单价/复购率 null 未统计，禁止假 ¥0 / 假 0.0%。 */
+    @Test
+    void summary_empty_noSampleRatesAreNull() {
+        UserBehaviorAnalyticsService service =
+                new UserBehaviorAnalyticsService(orderRepository, userInfoRepository);
+        when(orderRepository.findByCreatedAtAfter(any())).thenReturn(List.of());
+        when(orderRepository.aggregatePaidOrdersByUser()).thenReturn(List.of());
+
+        UserBehaviorSummaryDto s = service.summary(30);
+
+        assertEquals(0, s.totalOrders());
+        assertNull(s.avgOrderValueCents());
+        assertNull(s.repeatPurchaseRate7d());
     }
 }

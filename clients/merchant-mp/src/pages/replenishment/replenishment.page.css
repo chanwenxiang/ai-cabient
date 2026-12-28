@@ -583,6 +583,13 @@
   font-size: var(--font-size-sm);
   line-height: 1.4;
 }
+.door-tip--action {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 88rpx;
+  box-sizing: border-box;
+}
 .evidence-badge {
   color: var(--brand);
   font-weight: 650;

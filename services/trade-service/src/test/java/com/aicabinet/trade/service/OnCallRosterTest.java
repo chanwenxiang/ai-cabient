@@ -139,4 +139,14 @@ class OnCallRosterTest {
         assertEquals("138****0000", entry.name());
         assertFalse(entry.name().contains("13800000000"));
     }
+
+    @Test
+    void maskedOrInvalidPhone_isSkipped() {
+        assertTrue(OnCallRoster.parse(
+                "[{\"name\":\"张三\",\"phone\":\"138****0000\",\"startHour\":0,\"endHour\":24}]")
+                .isEmpty());
+        assertTrue(OnCallRoster.parse(
+                "[{\"name\":\"张三\",\"phone\":\"abc\",\"startHour\":0,\"endHour\":24}]")
+                .isEmpty());
+    }
 }

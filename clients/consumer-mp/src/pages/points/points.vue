@@ -22,13 +22,7 @@
           <view class="summary-meta">
             <view class="meta-row">
               <text class="meta-label">当前等级</text>
-              <text class="meta-value">{{
-                summary?.levelName ||
-                (summary?.levelCode && !/^[A-Z0-9_]+$/.test(String(summary.levelCode))
-                  ? summary.levelCode
-                  : '') ||
-                (summary ? '普通会员' : '—')
-              }}</text>
+              <text class="meta-value">{{ levelText }}</text>
             </view>
             <view class="meta-row">
               <text class="meta-label">积分倍率</text>
@@ -101,7 +95,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
+import { displayLabel } from '@aicabinet/shared-dict';
 import { showError } from '@/utils/notify';
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
 import OfflinePill from '@/components/offline-pill.vue';
@@ -117,6 +112,14 @@ const loading = ref(false);
 const loadError = ref('');
 const summary = ref<MemberPointsSummaryDto | null>(null);
 const logs = ref<MemberPointsLogDto[]>([]);
+/** 未知等级不伪装普通会员：levelName 优先，其次字典 member_level，未知显等级未知 */
+const levelText = computed(() => {
+  const s = summary.value;
+  if (!s) return '—';
+  if (s.levelName?.trim()) return s.levelName;
+  if (s.levelCode) return displayLabel('member_level', String(s.levelCode), '等级未知');
+  return '等级未知';
+});
 
 onShow(async () => {
   if (!(await ensureConsumerAuth())) {
@@ -140,17 +143,24 @@ async function load() {
   if (!summary.value) loading.value = true;
   loadError.value = '';
   try {
-    const [s, list] = await Promise.all([
+    // 独立落数：一边失败不拖死另一边（原 Promise.all 全有全无）
+    const [sRes, listRes] = await Promise.allSettled([
       consumerApi.memberPoints(),
       consumerApi.memberPointsLog(100)
     ]);
     if (seq !== loadSeq) return;
-    summary.value = s;
-    logs.value = list;
+    const errors: string[] = [];
+    if (sRes.status === 'fulfilled') summary.value = sRes.value;
+    else errors.push(sRes.reason instanceof Error ? sRes.reason.message : '积分汇总加载失败');
+    if (listRes.status === 'fulfilled') logs.value = listRes.value;
+    else errors.push(listRes.reason instanceof Error ? listRes.reason.message : '积分明细加载失败');
+    if (errors.length) {
+      loadError.value = errors.join('；');
+      if (summary.value || logs.value.length) showError('部分数据刷新失败，当前显示可能不是最新');
+    }
   } catch (e) {
     if (seq !== loadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
-    // 去双报：无数据时只留 error-state；已有数据刷新失败才 toast
     if (summary.value) showError(loadError.value);
   } finally {
     if (seq === loadSeq) loading.value = false;

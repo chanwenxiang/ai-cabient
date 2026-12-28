@@ -21,10 +21,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -61,7 +64,12 @@ public class JiangyiMultiShelfService {
     private static final Logger log = LoggerFactory.getLogger(JiangyiMultiShelfService.class);
 
     public static final int MAX_DEVICES = 20;
-    private static final int MAX_FLOOR = 10;
+    /**
+     * 预览/候选清单的层号：库存台账无层字段，preview 是整柜清单而非按层清单。
+     * 在按层库存数据源落地前只允许提交到第 1 层——任选 2–10 层会把整柜清单覆盖到
+     * 另一层、整层误下架，且 confirmDelist 清单与真实层无关（fail-closed）。
+     */
+    static final int PREVIEW_FLOOR = 1;
     private static final int MAX_RETAINED_JOBS = 50;
     private static final long JOB_TTL_MILLIS = TimeUnit.HOURS.toMillis(2);
     /** B-2：单柜厂商接口调用上限（超时即标记该柜失败，不阻塞后续柜机/其他任务）。 */
@@ -97,6 +105,8 @@ public class JiangyiMultiShelfService {
     private final Executor deviceCallExecutor;
     private final long deviceCallTimeoutMs;
     private final JiangyiMultiShelfJobMapper jobMapper;
+    /** 幂等入队锁：同 idempotencyKey 并发双击/重试只建一个 job。 */
+    private final Object submitLock = new Object();
     private final Map<String, ShelfJobState> jobs = new ConcurrentHashMap<>();
 
     @Autowired
@@ -188,7 +198,8 @@ public class JiangyiMultiShelfService {
                                   boolean eligible, String skipReason, int previewLineCount,
                                   List<JiangyiRestockService.SkippedSku> skippedItems) {}
 
-    public record SkuShelfCandidates(String skuId, String skuName, String barCode,
+    /** floorNum 为预览清单所属层（整柜清单恒为 {@link #PREVIEW_FLOOR}），前端据此锁定层号。 */
+    public record SkuShelfCandidates(String skuId, String skuName, String barCode, int floorNum,
                                      List<DeviceCandidate> devices) {}
 
     public record BatchDeviceResult(String deviceId, String deviceName, String status, String historyNo,
@@ -203,6 +214,12 @@ public class JiangyiMultiShelfService {
      * 候选摘要含逐柜可上架结论、未纳入清单（可能下架）的 skipped 明细。
      */
     public SkuShelfCandidates candidates(Long operatorId, String skuId) {
+        return candidates(operatorId, skuId, PREVIEW_FLOOR);
+    }
+
+    /** 按层取候选：预览清单无层维度，非预览层直接拒绝，不给「清单与层无关」的确认机会。 */
+    public SkuShelfCandidates candidates(Long operatorId, String skuId, Integer floorNum) {
+        requirePreviewFloor(floorNum);
         SkuCatalog sku = requireSku(skuId);
         Map<String, JiangyiDevice> bound = new LinkedHashMap<>();
         for (JiangyiDevice device : jiangyiDeviceMapper.listBound()) {
@@ -222,7 +239,8 @@ public class JiangyiMultiShelfService {
             inventoryByDevice.putIfAbsent(inventory.getDeviceId(), inventory);
         }
         if (inventoryByDevice.isEmpty()) {
-            return new SkuShelfCandidates(sku.getSkuId(), sku.getSkuName(), sku.getBarcode(), List.of());
+            return new SkuShelfCandidates(sku.getSkuId(), sku.getSkuName(), sku.getBarcode(),
+                    PREVIEW_FLOOR, List.of());
         }
         Map<String, DeviceInfo> infoById = new HashMap<>();
         for (DeviceInfo info : deviceInfoMapper.findByDeviceIdIn(inventoryByDevice.keySet())) {
@@ -246,7 +264,8 @@ public class JiangyiMultiShelfService {
                     summary.containsTarget() ? null : summary.skipReason(), summary.lineCount(),
                     summary.skippedItems() == null ? List.of() : summary.skippedItems()));
         }
-        return new SkuShelfCandidates(sku.getSkuId(), sku.getSkuName(), sku.getBarcode(), List.copyOf(out));
+        return new SkuShelfCandidates(sku.getSkuId(), sku.getSkuName(), sku.getBarcode(),
+                PREVIEW_FLOOR, List.copyOf(out));
     }
 
     /**
@@ -255,11 +274,23 @@ public class JiangyiMultiShelfService {
      */
     public BatchShelfJob startShelfBatch(Long operatorId, String skuId, List<String> rawDeviceIds,
                                          Integer floorNum, boolean confirmDelist) {
+        return startShelfBatch(operatorId, skuId, rawDeviceIds, floorNum, confirmDelist, null);
+    }
+
+    /**
+     * 带幂等键启动：前端一次提交意图生成一个键，双击/网络重试同键只建一个 job 并回同一快照；
+     * 同键换柜集/层/SKU 属键复用冲突，409 拒绝。无键（旧调用方）保持随机 jobId。
+     * 幂等窗口与任务保留期一致（终态 TTL/上限回收后同键可再建，前端每次新意图换新键）。
+     */
+    public BatchShelfJob startShelfBatch(Long operatorId, String skuId, List<String> rawDeviceIds,
+                                         Integer floorNum, boolean confirmDelist,
+                                         String idempotencyKey) {
         SkuCatalog sku = requireSku(skuId);
         List<String> deviceIds = normalizeDevices(rawDeviceIds);
-        int floor = floorNum == null ? 1 : floorNum;
-        if (floor < 1 || floor > MAX_FLOOR) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "层号须在 1–" + MAX_FLOOR + " 之间");
+        int floor = requirePreviewFloor(floorNum);
+        String idemKey = idempotencyKey == null ? "" : idempotencyKey.trim();
+        if (idemKey.length() > 128) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "幂等键过长");
         }
         if (!confirmDelist) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -273,8 +304,24 @@ public class JiangyiMultiShelfService {
         for (DeviceInfo info : deviceInfoMapper.findByDeviceIdIn(deviceIds)) {
             names.put(info.getDeviceId(), info.getDeviceName());
         }
+        synchronized (submitLock) {
+            return enqueueShelfJob(operatorId, sku, skuId, floor, deviceIds, names, idemKey);
+        }
+    }
+
+    private BatchShelfJob enqueueShelfJob(Long operatorId, SkuCatalog sku, String skuId, int floor,
+                                          List<String> deviceIds, Map<String, String> names,
+                                          String idemKey) {
         pruneJobs();
-        String jobId = UUID.randomUUID().toString().replace("-", "");
+        String jobId = idemKey.isEmpty()
+                ? UUID.randomUUID().toString().replace("-", "")
+                : idempotentJobId(operatorId, skuId, idemKey);
+        if (!idemKey.isEmpty()) {
+            BatchShelfJob existing = existingIdempotentJob(jobId, operatorId, skuId, floor, deviceIds);
+            if (existing != null) {
+                return existing;
+            }
+        }
         ShelfJobState state = new ShelfJobState(jobId, operatorId, sku, floor, deviceIds, names);
         jobs.put(jobId, state);
         auditService.appendLog(operatorId, "JIANGYI_MULTI_SHELF_SUBMIT", "JIANGYI_SKU", skuId,
@@ -297,6 +344,68 @@ public class JiangyiMultiShelfService {
                     "多柜同步任务队列不可用，请稍后重试");
         }
         return state.snapshot;
+    }
+
+    /** 层一致校验：预览清单是整柜清单（无层维度），只允许提交到预览层，其余层拒绝。 */
+    private static int requirePreviewFloor(Integer floorNum) {
+        int floor = floorNum == null ? PREVIEW_FLOOR : floorNum;
+        if (floor != PREVIEW_FLOOR) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "多柜同步预览为整柜清单（库存无层维度），仅支持第 " + PREVIEW_FLOOR
+                            + " 层；第 " + floor + " 层须待按层库存数据源落地后开放，避免整层误下架");
+        }
+        return floor;
+    }
+
+    /** jobId 由（操作人, SKU, 幂等键）派生：同键重试落到同一任务行，无需新增幂等列。 */
+    private static String idempotentJobId(Long operatorId, String skuId, String idempotencyKey) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest((operatorId + "|" + skuId + "|" + idempotencyKey)
+                            .getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest).substring(0, 32);
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 不可用", e);
+        }
+    }
+
+    /**
+     * 同幂等键已有任务则回其快照（进程内优先，其次持久化行，覆盖重启/跨实例）；
+     * 柜集/层/操作人/SKU 任一不一致即键复用冲突 409，不静默串单。
+     */
+    private BatchShelfJob existingIdempotentJob(String jobId, Long operatorId, String skuId,
+                                                int floor, List<String> deviceIds) {
+        ShelfJobState inMemory = jobs.get(jobId);
+        if (inMemory != null) {
+            boolean sameOwner = inMemory.operatorId == null ? operatorId == null
+                    : inMemory.operatorId.equals(operatorId);
+            if (!sameOwner || !inMemory.skuId.equals(skuId) || inMemory.floorNum != floor
+                    || !new java.util.HashSet<>(inMemory.deviceIds)
+                            .equals(new java.util.HashSet<>(deviceIds))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "幂等键已被另一多柜同步请求使用，请刷新后重新提交");
+            }
+            return inMemory.snapshot;
+        }
+        if (jobMapper != null) {
+            JobView view = loadJobView(jobId);
+            if (view != null) {
+                BatchShelfJob snap = view.snapshot();
+                boolean sameOwner = view.operatorId() == null ? operatorId == null
+                        : view.operatorId().equals(operatorId);
+                java.util.Set<String> snapDevices = new java.util.HashSet<>();
+                for (BatchDeviceResult r : snap.devices()) {
+                    snapDevices.add(r.deviceId());
+                }
+                if (!sameOwner || !snap.skuId().equals(skuId) || snap.floorNum() != floor
+                        || !snapDevices.equals(new java.util.HashSet<>(deviceIds))) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "幂等键已被另一多柜同步请求使用，请刷新后重新提交");
+                }
+                return snap;
+            }
+        }
+        return null;
     }
 
     /** 查询任务快照：仅任务发起人可查看；任务不存在/已过期/跨操作人统一 404。 */

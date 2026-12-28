@@ -126,11 +126,10 @@ const canRetry = computed(() => !!orderId.value || !!taskId.value);
 const backLabel = computed(() => (isTaskMode.value ? '返回补货任务' : '返回订单详情'));
 
 const metaLine = computed(() => {
-  const parts: string[] = [];
-  if (orderId.value) parts.push(`订单 ${orderId.value}`);
-  if (taskId.value) parts.push(`补货任务 ${taskId.value}`);
-  if (deviceId.value) parts.push(`柜机 ${deviceId.value}`);
-  return parts.join(' · ');
+  // 不裸 ID：订单/任务/柜机编号对商户无意义，只说明录像归属类型
+  if (taskId.value) return '补货任务录像';
+  if (orderId.value) return '订单购物录像';
+  return '';
 });
 
 async function loadPlaylist() {
@@ -255,13 +254,18 @@ onLoad(async (opts) => {
 });
 
 function goBack() {
-  if (isTaskMode.value) {
-    uni.navigateBack();
-    return;
-  }
-  if (!orderId.value) return;
-  uni.navigateTo({
-    url: `/pages/order-detail/order-detail?orderId=${encodeURIComponent(orderId.value)}`
+  // 返回一律 navigateBack 回来源页，不再 navigateTo 叠一层新详情页（栈越叠越深）
+  uni.navigateBack({
+    fail: () => {
+      if (!isTaskMode.value && orderId.value) {
+        uni.redirectTo({
+          url: `/pages/order-detail/order-detail?orderId=${encodeURIComponent(orderId.value)}`,
+          fail: () => uni.switchTab({ url: '/pages/home/home' })
+        });
+        return;
+      }
+      uni.switchTab({ url: '/pages/home/home' });
+    }
   });
 }
 </script>

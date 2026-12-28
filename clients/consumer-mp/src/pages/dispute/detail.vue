@@ -562,32 +562,76 @@ function applyFoundTicket(found: DisputeTicketDto) {
   void loadOrderContext(found);
 }
 
-/** C-14：订单优惠/渠道在争议期间不会变，同一 orderId 只拉一次，避免轮询每 8s 重复请求。 */
+/**
+ * C-14：订单优惠/渠道在争议期间不会变，同一 orderId 只拉一次，避免轮询每 8s 重复请求。
+ * 但「是否展示退款渠道」随工单状态变（结案后才出现）——原先只拉一次且按首次状态判展示，
+ * OPEN 时拉过、结案后同 orderId 直接 return，退款渠道行永远不出现。
+ * 现缓存 payChannel，每次 applyFoundTicket 都按当前工单状态重判展示，不重复请求。
+ */
 let orderContextOrderId = '';
+let orderContextLoaded = false;
+let orderContextInFlight = false;
+let orderContextSeq = 0;
+let orderContextPayChannel: string | undefined;
+
+function refreshRefundChannelText(found: DisputeTicketDto) {
+  if (!shouldShowConsumerRefundChannel(found)) {
+    refundChannelText.value = '';
+    return;
+  }
+  const ch = displayLabel('pay_channel', orderContextPayChannel, '');
+  refundChannelText.value = ch ? `原路退回 · ${ch}` : '原支付渠道 / 账户余额';
+}
+
 /** 一次 getOrder 同时喂「优惠拆解」与「退款渠道」两个口径（原先是两次请求）。 */
 async function loadOrderContext(found: DisputeTicketDto) {
   const orderId = found.orderId;
-  if (!orderId || orderId === orderContextOrderId) return;
+  if (!orderId) {
+    refundChannelText.value = '';
+    return;
+  }
+  if (orderId === orderContextOrderId && orderContextLoaded) {
+    // 已拉过订单：只按当前（可能刚结案的）工单状态重判退款渠道展示
+    refreshRefundChannelText(found);
+    return;
+  }
+  if (orderId === orderContextOrderId && orderContextInFlight) {
+    // 在途请求完成时按 ticket.value 的最新状态判展示，这里不重复发请求
+    return;
+  }
+  const seq = ++orderContextSeq;
   orderContextOrderId = orderId;
+  orderContextLoaded = false;
+  orderContextInFlight = true;
+  orderContextPayChannel = undefined;
   orderDiscount.value = {};
   refundChannelText.value = '';
-  const showChannel = shouldShowConsumerRefundChannel(found);
   try {
     const order = await consumerApi.getOrder(orderId);
+    if (seq !== orderContextSeq) return;
     orderDiscount.value = {
       memberDiscountCents:
         order?.memberDiscountCents == null ? undefined : Number(order.memberDiscountCents),
       couponDiscountCents:
         order?.couponDiscountCents == null ? undefined : Number(order.couponDiscountCents)
     };
-    if (showChannel) {
-      const ch = displayLabel('pay_channel', order?.payChannel, '');
-      refundChannelText.value = ch ? `原路退回 · ${ch}` : '原支付渠道 / 账户余额';
-    }
+    orderContextPayChannel = order?.payChannel;
+    orderContextLoaded = true;
+    // 用最新工单状态判展示：在途期间结案时 found 已过期，ticket.value 才是当前态
+    refreshRefundChannelText(
+      ticket.value && ticket.value.orderId === orderId ? ticket.value : found
+    );
   } catch {
+    if (seq !== orderContextSeq) return;
     orderContextOrderId = '';
+    orderContextLoaded = false;
     orderDiscount.value = {};
-    if (showChannel) refundChannelText.value = '原支付渠道 / 账户余额';
+    const latest = ticket.value && ticket.value.orderId === orderId ? ticket.value : found;
+    if (shouldShowConsumerRefundChannel(latest)) {
+      refundChannelText.value = '原支付渠道 / 账户余额';
+    }
+  } finally {
+    if (seq === orderContextSeq) orderContextInFlight = false;
   }
 }
 
@@ -694,8 +738,10 @@ async function hydrateEvidencePreviews() {
 }
 
 function fmtLine(line: OrderLineDto) {
-  const cents = line.lineAmountCents ?? 0;
-  return fmtMoney(cents);
+  // 行金额缺失/非法显未统计，不假 ¥0.00（fmtMoney 缺失口径为「暂无」，此处明示未统计）
+  const cents = line.lineAmountCents;
+  if (cents == null || !Number.isFinite(Number(cents))) return '金额未统计';
+  return fmtMoney(Number(cents));
 }
 
 function idDisplay(id?: string) {
@@ -743,7 +789,10 @@ async function submitRating(payload: { rating: number; comment: string }) {
     showSuccess('评价已提交');
     void reload();
   } catch (e) {
-    showLongError(e, '评价提交失败，请稍后重试');
+    // 结果未知先对账：服务端已收则按已评价收口，不诱导重复提交
+    await reload();
+    if (existingRating.value) showSuccess('评价已提交');
+    else showLongError(e, '评价提交失败，请稍后重试');
   } finally {
     ratingSubmitting.value = false;
   }

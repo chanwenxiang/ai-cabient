@@ -38,8 +38,8 @@ assert(
 // 3) 真实仓面：BASELINE 必须**恰好等于**当前实测横幅数。
 //    这条是 MA-283 的核心——旧实现 BASELINE=52 而实测 49，等于送 3 个免费名额；
 //    且只判单向，横幅删到 45 时基线仍挂 52，又能加回来。当前基线已随实测下调到 44
-//    （2026-12-10：DeviceKpiView / MerchantWithdrawView / ObservabilityView 的失败态
-//    与「Grafana 未启动」提示由 el-alert 改为 el-empty，与仓库既有空态写法一致，净减 1）。
+//    （2026-12-27 round-20：新增的错误/校验态提示改走 components/InlineNotice.vue，
+//    实测 43，基线随 44→43 同步下调）。
 function walk(dir, out = []) {
   let entries;
   try {

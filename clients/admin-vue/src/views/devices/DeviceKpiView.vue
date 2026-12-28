@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >设备可用性<HelpTip
-                content="默认当天实时口径；选择日期后查询该日快照。"
+                content="单日口径：事件计数为该日创建的异常/审计记录。设备总数为全部台账（含未投放/已退役，与工作台投放柜数不可直接比）；历史日无快照时重算，设备总数取当前台账。自动锁机实为故障异常数，平均时长为异常处置时长（后端未下发样本数）。人工介入率=人工解锁/(自动+人工解锁)。"
                 aria-label="设备可用性统计口径"
             /></span>
           </div>
@@ -39,35 +39,35 @@
         <div class="kpi-value">{{ row?.kpiDate || date || '暂无' }}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">设备总数</div>
-        <div class="kpi-value">{{ countText(row?.deviceTotal) }}</div>
+        <div class="kpi-label">设备总数（全部台账）</div>
+        <div class="kpi-value">{{ reportCountText(row?.deviceTotal) }}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">离线事件</div>
-        <div class="kpi-value">{{ countText(row?.offlineEvents) }}</div>
+        <div class="kpi-label">离线异常事件（当日）</div>
+        <div class="kpi-value">{{ reportCountText(row?.offlineEvents) }}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">自动锁机</div>
-        <div class="kpi-value">{{ countText(row?.autoLockCount) }}</div>
+        <div class="kpi-label">故障异常（原自动锁机）</div>
+        <div class="kpi-value">{{ reportCountText(row?.autoLockCount) }}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">自动解锁</div>
-        <div class="kpi-value">{{ countText(row?.autoUnlockCount) }}</div>
+        <div class="kpi-value">{{ reportCountText(row?.autoUnlockCount) }}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">人工解锁</div>
-        <div class="kpi-value">{{ countText(row?.manualUnlockCount) }}</div>
+        <div class="kpi-value">{{ reportCountText(row?.manualUnlockCount) }}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">平均锁定时长</div>
+        <div class="kpi-label">故障异常平均处置时长</div>
         <div class="kpi-value">{{ hoursText(row?.avgLockHours, '暂无样本') }}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">平均恢复时长</div>
+        <div class="kpi-label">离线异常平均处置时长</div>
         <div class="kpi-value">{{ hoursText(row?.avgRecoverHours, '暂无样本') }}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">人工介入率</div>
+        <div class="kpi-label">人工介入率（人工/全部解锁）</div>
         <div class="kpi-value">{{ interventionRateText }}</div>
       </div>
     </div>
@@ -75,7 +75,7 @@
     <!-- 趋势档位只作用于图表：顶部日期选择器与上方单日卡片口径不变 -->
     <div v-if="!loadFailed" class="trend-card">
       <div class="trend-head">
-        <span class="trend-title">离线 / 锁机趋势</span>
+        <span class="trend-title">离线异常 / 故障异常趋势（每日计数）</span>
         <el-radio-group v-model="trendRange" size="small" @change="loadTrend">
           <el-radio-button value="current">当前</el-radio-button>
           <el-radio-button value="7d">7 天</el-radio-button>
@@ -102,8 +102,10 @@ import { AdminEndpoints } from '@/api/endpoints';
 import EChart from '@/components/EChart.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { DEVICE_KPI_EVENT_COLORS, seriesOption, type EChartsOption } from '@/utils/echarts';
-import { countText, hoursText, rateText } from '@/utils/display';
+import { hoursText, rateText } from '@/utils/display';
 import { trendDates, trendSeriesValues, type TrendRange } from '@/utils/device-kpi-trend';
+
+import { reportCountText } from '@/utils/report-metrics';
 
 interface DeviceKpiRow {
   kpiDate: string;
@@ -131,9 +133,13 @@ const row = ref<DeviceKpiRow | null>(null);
 const interventionRateText = computed(() => {
   const r = row.value;
   if (!r) return '…';
-  const auto = Number(r.autoUnlockCount) || 0;
-  const manual = Number(r.manualUnlockCount) || 0;
-  if (auto + manual <= 0) return '无解锁';
+  // 计数缺失/非有限 ⇒ 未统计，不能兜 0 后报「无解锁」
+  if (!Number.isFinite(r.autoUnlockCount) || !Number.isFinite(r.manualUnlockCount)) {
+    return '未统计';
+  }
+  const auto = Number(r.autoUnlockCount);
+  const manual = Number(r.manualUnlockCount);
+  if (auto + manual <= 0) return '无解锁样本';
   if (r.manualInterventionRate != null) {
     return rateText(r.manualInterventionRate, { unit: 'ratio', digits: 1 });
   }
@@ -162,7 +168,7 @@ const trendOption = computed<EChartsOption | null>(() => {
         color: DEVICE_KPI_EVENT_COLORS.offlineEvents
       },
       {
-        name: '自动锁机',
+        name: '故障异常',
         values: trendSeriesValues(labels, rows, 'autoLockCount'),
         color: DEVICE_KPI_EVENT_COLORS.autoLockCount
       }

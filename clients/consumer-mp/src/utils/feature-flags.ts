@@ -45,6 +45,8 @@ function enabled(raw: unknown): boolean {
 /** 拉取并缓存公开配置（TTL 内命中；`force` 供支付页强制刷新，10s 内仍复用）。失败不入正缓存，仅 30s 负缓存窗口内免重试。 */
 export async function loadConsumerFlags(opts?: {
   force?: boolean;
+  /** 用户点「重试」时绕过 30s 负缓存，立即真重试（仅显式重试入口传）。 */
+  bypassFailureCache?: boolean;
 }): Promise<Record<string, string>> {
   const now = Date.now();
   if (cache) {
@@ -52,7 +54,8 @@ export async function loadConsumerFlags(opts?: {
     const fresh = opts?.force ? age < FORCE_MIN_INTERVAL_MS : age < CACHE_TTL_MS;
     if (fresh) return cache;
   }
-  if (lastFailureAt && now - lastFailureAt < FAILURE_RETRY_MS) return cache ?? {};
+  if (!opts?.bypassFailureCache && lastFailureAt && now - lastFailureAt < FAILURE_RETRY_MS)
+    return cache ?? {};
   if (inflight) return inflight;
   inflight = consumerApi
     .consumerPublicConfig()
@@ -70,6 +73,15 @@ export async function loadConsumerFlags(opts?: {
       inflight = null;
     });
   return inflight;
+}
+
+/**
+ * 是否曾成功取到过公开配置。false = 配置状态未知（从未成功/首拉失败），
+ * 调用方不得据空表下「未开通」结论，只能显未知+重试（2026-12-27 P1）。
+ * 成功回空表也算已加载（cache 非 null），与失败回空表可区分。
+ */
+export function hasLoadedConsumerFlags(): boolean {
+  return cache !== null;
 }
 
 /**

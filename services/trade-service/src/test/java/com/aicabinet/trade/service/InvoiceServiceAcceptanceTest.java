@@ -1,8 +1,11 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.CreateInvoiceRequest;
+import com.aicabinet.common.dto.MerchantTaxProfileDto;
 import com.aicabinet.trade.domain.CabinetOrder;
+import com.aicabinet.trade.domain.DeviceInfo;
 import com.aicabinet.trade.domain.InvoiceRequest;
+import com.aicabinet.trade.domain.MerchantTaxProfile;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.InvoiceRequestMapper;
@@ -18,7 +21,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -261,5 +266,103 @@ class InvoiceServiceAcceptanceTest {
         when(invoiceRepository.findByIdForUpdate(22L)).thenReturn(Optional.of(row));
         assertThrows(ResponseStatusException.class, () -> service.confirmRedFlush(1L, 22L));
         assertEquals("ISSUED", row.getStatus());
+    }
+
+    private InvoiceRequest sensitiveRow(long id, String status) {
+        InvoiceRequest row = new InvoiceRequest();
+        row.setInvoiceId(id);
+        row.setOrderId("O-S" + id);
+        row.setUserId(10001L);
+        row.setTitle("甲公司");
+        row.setTaxNo("91310000MA1FL0000X");
+        row.setEmail("zhangsan@example.com");
+        row.setAmountCents(5000);
+        row.setStatus(status);
+        return row;
+    }
+
+    /** P1 开票 oracle：运营列表税号+邮箱必须后端脱敏，不能只靠前端遮显示。 */
+    @Test
+    void listForOpsPage_masksTaxNoAndEmail() {
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<InvoiceRequest>(1, 20);
+        page.setRecords(List.of(sensitiveRow(30L, "PENDING")));
+        page.setTotal(1);
+        when(invoiceRepository.search(null, 0, 20)).thenReturn(page);
+
+        var dto = service.listForOpsPage(1L, null, 0, 20).items().get(0);
+
+        assertEquals("9131****000X", dto.taxNo());
+        assertEquals("z***@example.com", dto.email());
+    }
+
+    /** P1 开票 oracle：运营动作回执同样脱敏，点「受理开具」拿不到全值。 */
+    @Test
+    void issue_receiptMasksTaxNoAndEmail() {
+        InvoiceRequest row = sensitiveRow(31L, "PENDING");
+        when(distributedLockService.tryLock(InvoiceService.invoiceRequestLockKey(31L), 60L, 5L))
+                .thenReturn(true);
+        when(invoiceRepository.findByIdForUpdate(31L)).thenReturn(Optional.of(row));
+        when(orderRepository.findById("O-S31")).thenReturn(Optional.empty());
+
+        var dto = service.issue(1L, 31L);
+
+        assertEquals("ISSUED", dto.status());
+        assertEquals("9131****000X", dto.taxNo());
+        assertEquals("z***@example.com", dto.email());
+    }
+
+    /** P1 开票 oracle：运营按订单查商户税档，税号/银行卡/电话一并脱敏。 */
+    @Test
+    void taxProfileForOrder_masksTaxNoBankAndPhone() {
+        CabinetOrder order = paidOrder("O-T1");
+        order.setDeviceId("DEV-T1");
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("DEV-T1");
+        device.setMerchantId("M-T1");
+        MerchantTaxProfile profile = new MerchantTaxProfile();
+        profile.setMerchantId("M-T1");
+        profile.setCompanyName("甲公司");
+        profile.setTaxNo("91310000MA1FL0000X");
+        profile.setBankAccount("6222021234567890");
+        profile.setPhone("13900000001");
+        when(orderRepository.findById("O-T1")).thenReturn(Optional.of(order));
+        when(deviceRepository.findById("DEV-T1")).thenReturn(Optional.of(device));
+        when(taxProfileRepository.selectById("M-T1")).thenReturn(profile);
+
+        var dto = service.taxProfileForOrder(1L, "O-T1");
+
+        assertEquals("9131****000X", dto.taxNo());
+        assertEquals("****7890", dto.bankAccount());
+        assertEquals("139****0001", dto.phone());
+    }
+
+    /** 掩码回传防覆盖：脱敏邮箱不得作为申请邮箱存下。 */
+    @Test
+    void apply_maskedEmail_rejectedAndNothingWritten() {
+        stubApply("O-M1");
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.applyByConsumer(10001L, "O-M1",
+                        new CreateInvoiceRequest("张三", null, "z***@example.com", "PERSONAL")));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(invoiceRepository, never()).insert(any(InvoiceRequest.class));
+    }
+
+    /** 掩码回传防覆盖：税档保存含掩码的银行卡/电话/税号一律拒绝且不落库。 */
+    @Test
+    void saveTaxProfile_maskedSensitiveValue_rejectedAndNothingWritten() {
+        when(distributedLockService.tryLock(InvoiceService.taxProfileLockKey("M-T2"), 60L, 5L))
+                .thenReturn(true);
+        when(merchantScopeService.allowedMerchantIds(7L)).thenReturn(Set.of("M-T2"));
+
+        var maskedBank = new MerchantTaxProfileDto("M-T2", "甲公司", "91310000MA1FL0000X",
+                null, null, "****7890", null);
+        assertThrows(ResponseStatusException.class, () -> service.saveTaxProfile(7L, maskedBank));
+
+        var maskedPhone = new MerchantTaxProfileDto("M-T2", "甲公司", "91310000MA1FL0000X",
+                null, null, null, "139****0001");
+        assertThrows(ResponseStatusException.class, () -> service.saveTaxProfile(7L, maskedPhone));
+
+        verify(taxProfileRepository, never()).insert(any(MerchantTaxProfile.class));
+        verify(taxProfileRepository, never()).update(any(), any());
     }
 }

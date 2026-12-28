@@ -78,11 +78,14 @@ class RepairTicketUnlockGateTest {
         // 同设备还有另一张 OPEN 工单
         when(ticketMapper.selectCount(any())).thenReturn(1L);
 
-        service.transition(9L, 1L, "DONE", "修好了", true);
+        var result = service.transition(9L, 1L, "DONE", "修好了", true);
 
         verify(salesLockService, never()).applySalesLock(anyLong(), any(), anyBoolean(), anyString(), anyBoolean());
         verify(opsExceptionService, never()).resolveSystem(anyString(), anyString(), anyString());
         assertEquals("DONE", done.getStatus(), "自身工单照常完结");
+        // 跳过解锁必须如实回给前端，不得再假报「已完成并解锁」
+        assertEquals(RepairTicketService.UNLOCK_SKIPPED_OTHER_OPEN, result.unlockResult());
+        assertEquals(Boolean.FALSE, result.deviceUnlocked());
     }
 
     @Test
@@ -95,9 +98,80 @@ class RepairTicketUnlockGateTest {
         when(salesLockService.applySalesLock(eq(9L), eq(device), eq(false), anyString(), eq(true)))
                 .thenReturn("LOCAL-test");
 
-        service.transition(9L, 2L, "DONE", "修好了", true);
+        var result = service.transition(9L, 2L, "DONE", "修好了", true);
 
         verify(salesLockService).applySalesLock(eq(9L), eq(device), eq(false), anyString(), eq(true));
         verify(opsExceptionService).resolveSystem(eq("DEVICE_FAULT"), eq("DEV-H29B"), anyString());
+        // 设备未恢复在线（onlineStatus 未置 ONLINE）不得销 DEVICE_OFFLINE 案
+        verify(opsExceptionService, never()).resolveSystem(eq("DEVICE_OFFLINE"), anyString(), anyString());
+        assertEquals(RepairTicketService.UNLOCK_UNLOCKED, result.unlockResult());
+        assertEquals(Boolean.TRUE, result.deviceUnlocked());
+    }
+
+    @Test
+    void doneWithUnlock_deviceBackOnline_resolvesOfflineException() {
+        RepairTicket done = ticket(3L, "DEV-ONLINE", "IN_PROGRESS");
+        when(ticketMapper.findByIdForUpdate(3L)).thenReturn(Optional.of(done));
+        DeviceInfo device = lockedDevice("DEV-ONLINE");
+        device.setOnlineStatus("ONLINE");
+        when(deviceInfoMapper.selectById("DEV-ONLINE")).thenReturn(device);
+        when(ticketMapper.selectCount(any())).thenReturn(0L);
+        when(salesLockService.applySalesLock(eq(9L), eq(device), eq(false), anyString(), eq(true)))
+                .thenReturn("LOCAL-test");
+
+        var result = service.transition(9L, 3L, "DONE", "修好了", true);
+
+        verify(opsExceptionService).resolveSystem(eq("DEVICE_OFFLINE"), eq("DEV-ONLINE"), anyString());
+        assertEquals(RepairTicketService.UNLOCK_UNLOCKED, result.unlockResult());
+    }
+
+    @Test
+    void doneWithUnlock_deviceStillOffline_keepsOfflineException() {
+        RepairTicket done = ticket(4L, "DEV-OFFLINE", "IN_PROGRESS");
+        when(ticketMapper.findByIdForUpdate(4L)).thenReturn(Optional.of(done));
+        DeviceInfo device = lockedDevice("DEV-OFFLINE");
+        device.setOnlineStatus("OFFLINE");
+        when(deviceInfoMapper.selectById("DEV-OFFLINE")).thenReturn(device);
+        when(ticketMapper.selectCount(any())).thenReturn(0L);
+        when(salesLockService.applySalesLock(eq(9L), eq(device), eq(false), anyString(), eq(true)))
+                .thenReturn("LOCAL-test");
+
+        service.transition(9L, 4L, "DONE", "修好了", true);
+
+        verify(opsExceptionService).resolveSystem(eq("DEVICE_FAULT"), eq("DEV-OFFLINE"), anyString());
+        verify(opsExceptionService, never()).resolveSystem(eq("DEVICE_OFFLINE"), anyString(), anyString());
+    }
+
+    @Test
+    void doneWithUnlock_deviceNotFound_reportsSkippedNotSuccess() {
+        RepairTicket done = ticket(5L, "DEV-GONE", "IN_PROGRESS");
+        when(ticketMapper.findByIdForUpdate(5L)).thenReturn(Optional.of(done));
+        when(deviceInfoMapper.selectById("DEV-GONE")).thenReturn(null);
+
+        var result = service.transition(9L, 5L, "DONE", "修好了", true);
+
+        assertEquals("DONE", done.getStatus());
+        assertEquals(RepairTicketService.UNLOCK_SKIPPED_DEVICE_NOT_FOUND, result.unlockResult());
+        assertEquals(Boolean.FALSE, result.deviceUnlocked());
+        verify(salesLockService, never()).applySalesLock(anyLong(), any(), anyBoolean(), anyString(), anyBoolean());
+        verify(opsExceptionService, never()).resolveSystem(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void doneWithUnlock_deviceNotLocked_reportsAlreadyUnlocked() {
+        RepairTicket done = ticket(6L, "DEV-FREE", "IN_PROGRESS");
+        when(ticketMapper.findByIdForUpdate(6L)).thenReturn(Optional.of(done));
+        DeviceInfo device = new DeviceInfo();
+        device.setDeviceId("DEV-FREE");
+        device.setSalesLocked(false);
+        device.setOnlineStatus("ONLINE");
+        when(deviceInfoMapper.selectById("DEV-FREE")).thenReturn(device);
+        when(ticketMapper.selectCount(any())).thenReturn(0L);
+
+        var result = service.transition(9L, 6L, "DONE", "修好了", true);
+
+        assertEquals(RepairTicketService.UNLOCK_ALREADY_UNLOCKED, result.unlockResult());
+        assertEquals(Boolean.TRUE, result.deviceUnlocked());
+        verify(salesLockService, never()).applySalesLock(anyLong(), any(), anyBoolean(), anyString(), anyBoolean());
     }
 }

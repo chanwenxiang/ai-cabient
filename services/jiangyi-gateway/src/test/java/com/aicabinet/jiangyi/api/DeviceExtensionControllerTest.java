@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真机补齐的设备面扩展端点单测（getFloorByDevice / getDeviceSellProductClassIds）。
  * <p>核心契约：补货表<b>空表也回 200+products:[]</b>（固件只按 {@code "status":200} 判成功，
  * 回 666/503 会把「没有在售商品」和「拉取失败」混成同一个 onFailed 分支），
- * 仅 trade 不可达回 503；整型字段缺失一律回 0（固件侧是 Java int，null 属未定义行为）。</p>
+ * 仅 trade 不可达回 503；价格/库存未知整行剔除不补 0，thirdPid 缺失回 0。</p>
  */
 class DeviceExtensionControllerTest {
 
@@ -67,15 +67,20 @@ class DeviceExtensionControllerTest {
     }
 
     @Test
-    void nullIntegersBecomeZeroNotNull() {
+    void unknownPriceOrStockRowIsDroppedNotZeroFilled() {
+        // 价格/库存未知整行剔除 fail-closed，不补 0 下发
         Mockito.when(trade.listFloorGoods(DEVICE_ID)).thenReturn(List.of(
-                new FloorGoodsView(7, null, "可乐", null, null)));
+                new FloorGoodsView(7, null, "可乐", null, 5),
+                new FloorGoodsView(8, null, "雪碧", 300, null),
+                new FloorGoodsView(9, null, "芬达", 0, 5),
+                new FloorGoodsView(10, 100010, "美年达", 300, 0)));
 
-        Map<String, Object> row = products(controller.getFloorByDevice(authedRequest())).get(0);
+        List<Map<String, Object>> rows = products(controller.getFloorByDevice(authedRequest()));
 
-        assertEquals(0, row.get("thirdPid"));
-        assertEquals(0, row.get("salePrice"));
-        assertEquals(0, row.get("stock"));
+        assertEquals(1, rows.size());
+        assertEquals(10, rows.get(0).get("classId"));
+        assertEquals(300, rows.get(0).get("salePrice"));
+        assertEquals(0, rows.get(0).get("stock"));
     }
 
     @Test

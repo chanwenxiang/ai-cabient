@@ -280,7 +280,9 @@
           <el-form-item label="文件校验码" required>
             <el-input
               v-model="form.checksumSha256"
-              placeholder="64 位十六进制；柜机下载后用于校验固件是否完整"
+              :maxlength="64"
+              show-word-limit
+              placeholder="必填，64 位十六进制；柜机下载后用于校验固件是否完整"
             />
           </el-form-item>
         </el-col>
@@ -337,7 +339,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, h, onMounted, reactive, ref } from 'vue';
 import { CircleClose, Refresh } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
@@ -560,21 +562,52 @@ function openPublish() {
 }
 
 async function publish() {
-  if (!form.appVersion.trim() || !form.downloadUrl.trim()) {
-    ElMessage.warning('请填写版本号与下载地址');
+  const appVersion = form.appVersion.trim();
+  const channel = form.channel.trim() || 'stable';
+  const downloadUrl = form.downloadUrl.trim();
+  const checksumSha256 = form.checksumSha256.trim().toLowerCase();
+  if (!appVersion) {
+    ElMessage.warning('请填写版本号');
     return;
   }
-  // H09：发布即时对设备端生效（status:'PUBLISHED'），与下架同级危险操作，需二次确认
+  // 与后端 OtaService 同口径 fail-closed：下载地址须 https、校验码必填 64 位十六进制，
+  // 不能只靠表单 required 标记——此前校验码可空提交，直到后端 400 才暴露。
+  let parsedUrl: URL | null = null;
+  try {
+    parsedUrl = new URL(downloadUrl);
+  } catch {
+    parsedUrl = null;
+  }
+  if (!parsedUrl || parsedUrl.protocol !== 'https:' || !parsedUrl.hostname || parsedUrl.username) {
+    ElMessage.warning('下载地址必填且须为 https:// 开头的公网地址（不得内嵌账号口令）');
+    return;
+  }
+  if (!/^[0-9a-f]{64}$/.test(checksumSha256)) {
+    ElMessage.warning('文件校验码必填且须为 64 位十六进制（SHA-256）');
+    return;
+  }
+  // H09：发布即时对设备端生效（status:'PUBLISHED'），与下架同级危险操作，需二次确认；
+  // 确认框必须展示下载地址与完整校验码供人工核对，推错包是全车队事故。
   const scopeText = form.deviceAllowlist.length
     ? `指定 ${form.deviceAllowlist.length} 台设备`
     : form.grayPercent < 100
       ? `灰度 ${form.grayPercent}%`
       : '全量设备';
+  const confirmLines = [
+    `版本：${appVersion}（${channelLabel(channel)}）`,
+    `发布范围：${scopeText} · 强制升级${form.mandatory ? '开' : '关'}`,
+    ...(form.minVersion.trim() ? [`最低兼容版本：${form.minVersion.trim()}`] : []),
+    `下载地址：${downloadUrl}`,
+    `文件校验码（SHA-256）：${checksumSha256}`,
+    '发布后设备端将立即收到更新，请逐项核对无误后再确认。'
+  ];
   try {
     await ElMessageBox.confirm(
-      `确认发布版本 ${form.appVersion.trim()}（${form.channel.trim() || 'stable'} · ${scopeText}· 强制${
-        form.mandatory ? '开' : '关'
-      }）？发布后设备端将立即收到更新。`,
+      h(
+        'div',
+        { style: 'word-break: break-all; line-height: 1.7' },
+        confirmLines.map((line) => h('div', line))
+      ),
       '发布版本',
       {
         type: 'warning',
@@ -588,10 +621,10 @@ async function publish() {
   saving.value = true;
   try {
     await api.request(AdminEndpoints.otaReleases, 'POST', {
-      appVersion: form.appVersion.trim(),
-      channel: form.channel.trim() || 'stable',
-      downloadUrl: form.downloadUrl.trim(),
-      checksumSha256: form.checksumSha256.trim() || undefined,
+      appVersion,
+      channel,
+      downloadUrl,
+      checksumSha256,
       releaseNotes: form.releaseNotes.trim() || undefined,
       mandatory: form.mandatory,
       minVersion: form.minVersion.trim() || undefined,

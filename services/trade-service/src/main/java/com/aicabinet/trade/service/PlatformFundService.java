@@ -341,6 +341,14 @@ public class PlatformFundService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "账户已停用，不能登记充值/归集/调账；请先启用账户");
         }
+        // 归集是出账（渠道账户 → 公司对公账户，sweep 取负）、负调整是差错扣减：
+        // 两者都不得把备付台账写成负数——负余额会让 gatePayout 的校验基准失效。
+        // 前端有同口径拦截，这里是后端兜底（直调 API 同样拦）。打款流出不走 manualFlow，不受影响。
+        if (amountCents < 0 && account.getBalanceCents() + amountCents < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "登记后备付余额不能为负（当前 " + account.getBalanceCents()
+                            + " 分，本次变动 " + amountCents + " 分）");
+        }
         boolean recorded;
         try {
             recorded = recordFlow(account, flowType, amountCents, FLOW_REF_OPS_MANUAL, no, operatorId, remark);

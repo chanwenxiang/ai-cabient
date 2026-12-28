@@ -74,6 +74,14 @@
       >
     </view>
 
+    <view v-if="partialFailureText" class="partial-bar">
+      <text class="partial-text">{{ partialFailureText }}</text>
+      <text role="button" class="partial-retry" aria-label="重试加载待办" @click="load">重试</text>
+    </view>
+    <view v-if="exceptionsTruncationText" class="partial-bar">
+      <text class="partial-text">{{ exceptionsTruncationText }}</text>
+    </view>
+
     <list-skeleton v-if="loading && !items.length" :rows="3" label="待办" />
     <error-state v-else-if="error && !items.length" :title="error" @retry="load" />
     <view v-else>
@@ -125,7 +133,9 @@
           <app-button
             v-if="canResolveInventory && a.exceptionId && isInventoryException(a.type)"
             class="resolve-row"
-            label="完成库存核对"
+            :label="resolvingInventory ? '处理中…' : '完成库存核对'"
+            :loading="resolvingInventory"
+            :disabled="resolvingInventory"
             @click.stop="resolveInventory(a)"
           />
         </view>
@@ -163,14 +173,17 @@ import { getPreferredDeviceId } from '@/utils/preferred-device';
 import { getOrgFilter } from '@/utils/org-filter';
 import { orgDeviceScope, keepRowsInOrg } from '@/utils/org-scope';
 import { promptText } from '@/utils/text-prompt';
-import { setAlertsTabBadge } from '@/utils/todo-badge';
+import { getLastAlertsTabBadge, setAlertsTabBadge } from '@/utils/todo-badge';
 import { consumeAlertsKpiHandoff } from '@/utils/alerts-kpi-handoff';
 import {
   countTodoCategories,
   matchTodoKpiCategory,
   mergeTodoItems,
   sortTodoItems,
+  todoBadgeAfterLoad,
   todoBadgeCount,
+  todoExceptionsTruncationText,
+  todoPartialFailureText,
   type TodoKpiKey
 } from '@/utils/todo-list';
 import { formatDateTimeShort, sanitizeNotifyTitle } from '@aicabinet/shared-uni/format';
@@ -207,6 +220,12 @@ type AlertRow = {
 };
 const items = ref<AlertRow[]>([]);
 let loadSeq = 0;
+/** 部分数据源失败明示（逐源点名）；空串=四源全成功 */
+const partialFailureText = ref('');
+/** 异常待办超过单次 100 条上限的截断明示 */
+const exceptionsTruncationText = ref('');
+/** 上次已对外发布的角标数：部分失败时角标不得因少报而下降 */
+let lastBadgeCount = 0;
 /** 已暂不显示（本地隐藏、未过期）的待办条数：>0 时页面顶部展示「恢复显示」。 */
 const dismissedCount = ref(0);
 
@@ -330,7 +349,8 @@ function confirmDeleteTodo(a: AlertRow) {
       dismissTodoItem(key);
       items.value = items.value.filter((i) => todoItemKey(i) !== key);
       dismissedCount.value = countDismissedTodos();
-      setAlertsTabBadge(todoBadgeCount(items.value));
+      lastBadgeCount = todoBadgeCount(items.value);
+      setAlertsTabBadge(lastBadgeCount);
       swipeKey.value = '';
       swipeOffset.value = 0;
       showSuccess('已暂不显示');
@@ -531,18 +551,20 @@ async function load() {
   // MA-554：轮询路径必须静默（auto-refresh 契约）——原 softFallback 未传 silent，弱网停在待办页
   // 每 10s 弹错误 toast；改为静默 src，并统计是否四源全失败（全失败不能落假空态抹角标）。
   let anyOk = false;
-  const src = async <T,>(p: Promise<T>, fb: T): Promise<T> => {
+  const failedLabels: string[] = [];
+  const src = async <T,>(label: string, p: Promise<T>, fb: T): Promise<T> => {
     try {
       const v = await p;
       anyOk = true;
       return v;
     } catch {
+      failedLabels.push(label);
       return fb;
     }
   };
   try {
     const [wb, exceptionPage, expiryRows, deviceRows] = await Promise.all([
-      src(merchantApi.workbench(), {
+      src('工作台待办', merchantApi.workbench(), {
         offlineDevices: 0,
         openDisputes: 0,
         lowStockItems: 0,
@@ -556,10 +578,14 @@ async function load() {
           exceptionId?: string;
         }[]
       }),
-      src(merchantApi.openExceptions(100), { items: [], total: 0 }),
-      src(merchantApi.expiryAlerts(), []),
+      src('异常待办', merchantApi.openExceptions(100), {
+        items: [],
+        total: 0,
+        partialFailure: false
+      }),
+      src('临期提醒', merchantApi.expiryAlerts(), []),
       // F1-UX：柜名映射——待办卡与筛选 chips 显示柜机名称而非 12 位编码
-      src(merchantApi.devices(), [])
+      src('柜机信息', merchantApi.devices(), [])
     ]);
     const nameMap: Record<string, string> = {};
     for (const d of deviceRows || []) {
@@ -570,8 +596,18 @@ async function load() {
     // MA-554：四源全失败 ⇒ 保留旧 items、置 error、不调 setAlertsTabBadge（否则对外宣称「没有待办」）
     if (!anyOk) {
       error.value = '待办数据加载失败，请检查网络后重试';
+      partialFailureText.value = todoPartialFailureText(failedLabels);
       return;
     }
+    if ((exceptionPage as { partialFailure?: boolean }).partialFailure) {
+      failedLabels.push('异常待办（部分）');
+    }
+    partialFailureText.value = todoPartialFailureText(failedLabels);
+    // 截断与部分失败是两件事：异常源部分失败时 total 仍可能大于已取条数，两条提示都要明示
+    exceptionsTruncationText.value = todoExceptionsTruncationText(
+      Number(exceptionPage.total ?? 0),
+      (exceptionPage.items || []).length
+    );
     deviceNames.value = nameMap;
     const deduped = mergeTodoItems({
       exceptions: exceptionPage.items || [],
@@ -595,14 +631,35 @@ async function load() {
     const dedupedInOrg = filterDismissedTodos(keepRowsInOrg(deduped, scope, (a) => a.deviceId));
     items.value = dedupedInOrg;
     dismissedCount.value = countDismissedTodos();
-    // Tab 徽标走与首页同一函数（MA-030：此前两处各自算，出现同屏「60 vs 58」）
-    setAlertsTabBadge(todoBadgeCount(dedupedInOrg));
+    // Tab 徽标走与首页同一函数（MA-030：此前两处各自算，出现同屏「60 vs 58」）；
+    // 部分失败时计数是下限，角标不因少报下降。
+    // previousBadge 取跨页共享的已发布角标：首页在待办页创建后更新过角标时，本地旧值会误判下限
+    lastBadgeCount = todoBadgeAfterLoad({
+      previousBadge: getLastAlertsTabBadge(),
+      computedBadge: todoBadgeCount(dedupedInOrg),
+      partialFailure: failedLabels.length > 0
+    });
+    setAlertsTabBadge(lastBadgeCount);
   } catch (e) {
     if (seq !== loadSeq) return;
     error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
+}
+
+let navigating = false;
+function navigateOnce(url: string) {
+  if (navigating) return;
+  navigating = true;
+  uni.navigateTo({
+    url,
+    complete: () => {
+      setTimeout(() => {
+        navigating = false;
+      }, 600);
+    }
+  });
 }
 
 function handleItem(item: {
@@ -611,44 +668,39 @@ function handleItem(item: {
   ticketId?: string;
   exceptionId?: string;
 }) {
+  if (navigating) return;
   const type = String(item.type || '').toUpperCase();
   const canDisputes = hasPerm(me.value, 'merchant:disputes:list');
   if (type === 'DISPUTE') {
     // 「无权限=看不见」：无争议权限时改走柜机详情（补货员可处理柜端）
     if (!canDisputes) {
       if (item.deviceId) {
-        uni.navigateTo({
-          url: `/pages/device-detail/device-detail?id=${encodeURIComponent(item.deviceId)}`
-        });
+        navigateOnce(`/pages/device-detail/device-detail?id=${encodeURIComponent(item.deviceId)}`);
       }
       return;
     }
     // MA-570：透传 ticketId 深链到该工单（原丢参 → 落到默认列表，目标工单可能在第 2 页后）
-    uni.navigateTo({
-      url: item.ticketId
+    navigateOnce(
+      item.ticketId
         ? `/pages/disputes/disputes?ticketId=${encodeURIComponent(item.ticketId)}`
         : '/pages/disputes/disputes'
-    });
+    );
     return;
   }
   if (type.startsWith('RECOGNITION')) {
     // 识别存疑：有柜机则看柜机详情；无柜机且有争议权限才进争议列表
     if (item.deviceId) {
-      uni.navigateTo({
-        url: `/pages/device-detail/device-detail?id=${encodeURIComponent(item.deviceId)}`
-      });
+      navigateOnce(`/pages/device-detail/device-detail?id=${encodeURIComponent(item.deviceId)}`);
       return;
     }
     if (canDisputes) {
-      uni.navigateTo({ url: '/pages/disputes/disputes' });
+      navigateOnce('/pages/disputes/disputes');
     }
     return;
   }
   if (type === 'EXPIRY') {
     if (item.deviceId) {
-      uni.navigateTo({
-        url: `/pages/device-detail/device-detail?id=${encodeURIComponent(item.deviceId)}`
-      });
+      navigateOnce(`/pages/device-detail/device-detail?id=${encodeURIComponent(item.deviceId)}`);
       return;
     }
     showError('临期商品下架由运营安排，请联系运营');
@@ -656,18 +708,16 @@ function handleItem(item: {
   }
   if (type === 'REPLENISHMENT' || type === 'REPLENISHMENT_REQUIRED') {
     const q = item.deviceId ? `?deviceId=${encodeURIComponent(item.deviceId)}` : '';
-    uni.navigateTo({ url: `/pages/replenishment/replenishment${q}` });
+    navigateOnce(`/pages/replenishment/replenishment${q}`);
     return;
   }
   if (type === 'LOW_STOCK') {
     const q = item.deviceId ? `?deviceId=${encodeURIComponent(item.deviceId)}` : '';
-    uni.navigateTo({ url: `/pages/self-replenish/self-replenish${q}` });
+    navigateOnce(`/pages/self-replenish/self-replenish${q}`);
     return;
   }
   if (item.deviceId) {
-    uni.navigateTo({
-      url: `/pages/device-detail/device-detail?id=${encodeURIComponent(item.deviceId)}`
-    });
+    navigateOnce(`/pages/device-detail/device-detail?id=${encodeURIComponent(item.deviceId)}`);
     return;
   }
   showError('暂无跳转目标');
@@ -688,39 +738,39 @@ function isInventoryException(type: string) {
   );
 }
 
-// 修复 2026-10-23：处理库存异常 POST 在途守卫（promptText 只挡弹窗期，
-// 确认后在途再点会重开弹窗二次提交同一条异常）。
-let resolvingInventory = false;
+// 处理库存异常入口同步占门闩（覆盖填写弹窗+POST 全程）：
+// 旧实现确认后才置位，弹窗期连点/多卡并发可重复提交同一条异常。
+const resolvingInventory = ref(false);
 async function resolveInventory(item: { exceptionId?: string; deviceId?: string }) {
-  if (!item.exceptionId) return;
-  if (resolvingInventory) return;
+  if (!item.exceptionId || resolvingInventory.value) return;
   if (!canResolveInventory.value) {
     showError('无库存处理权限');
     return;
   }
-  const resolution = await promptText({
-    title: '确认完成库存核对',
-    hint: '请填写盘点结果或补货说明，便于后台留痕',
-    placeholder: '填写盘点结果或补货说明',
-    required: true,
-    requiredMessage: '必须填写处理结果',
-    maxLength: 200,
-    testId: 'inventory-resolve-prompt'
-  });
-  if (resolution == null) return;
-  resolvingInventory = true;
+  resolvingInventory.value = true;
   try {
-    await merchantApi.resolveInventoryException(item.exceptionId!, resolution);
+    const resolution = await promptText({
+      title: '确认完成库存核对',
+      hint: '请填写盘点结果或补货说明，便于后台留痕',
+      placeholder: '填写盘点结果或补货说明',
+      required: true,
+      requiredMessage: '必须填写处理结果',
+      maxLength: 200,
+      testId: 'inventory-resolve-prompt'
+    });
+    if (resolution == null) return;
+    await merchantApi.resolveInventoryException(item.exceptionId, resolution);
     showSuccess('库存异常已处理');
     await load();
   } catch (e) {
     showLongError(e, '处理失败');
   } finally {
-    resolvingInventory = false;
+    resolvingInventory.value = false;
   }
 }
 
 onShow(() => {
+  navigating = false;
   // 2026-12-14：工作台「库存偏低 / 临期提醒」经 storage 交接预选类别（读后即删，不污染下次切 Tab）
   const kpi = consumeAlertsKpiHandoff();
   if (kpi) categoryFilter.value = kpi;
@@ -821,6 +871,31 @@ useAutoRefresh({
   display: block;
 }
 /* 无 page-body：卡片水平 gutter 由 swipe 容器承担（对齐 M02） */
+.partial-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin: 0 var(--page-gutter) 12rpx;
+  padding: 12rpx 20rpx;
+  border-radius: var(--radius-card);
+  background: var(--warning-soft);
+}
+.partial-text {
+  flex: 1;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+.partial-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--brand);
+}
 .dismissed-bar {
   display: flex;
   align-items: center;

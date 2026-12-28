@@ -124,7 +124,7 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero as yuan, centsToYuanDigits } from '@/utils/display';
+import { yuanText as yuan, centsToYuanCsv } from '@/utils/display';
 import { ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Check, CircleClose } from '@element-plus/icons-vue';
@@ -196,7 +196,7 @@ const csvOptions: CrudCsvOptions = {
       r.merchantId,
       r.feeDate,
       feeTypeText(r.feeType),
-      centsToYuanDigits(r.amountCents),
+      centsToYuanCsv(r.amountCents),
       feeStatusLabel(r.status),
       r.settledAt ? formatDateTime(r.settledAt) : '',
       r.remark || ''
@@ -316,7 +316,7 @@ async function submitRerun(): Promise<void> {
       'POST'
     );
     ElMessage.success(
-      `${rerunDate.value} 重跑完成，本轮实扣 ${yuan(res?.chargedCents ?? 0)}（幂等，已扣过的不重扣）`
+      `${rerunDate.value} 重跑完成，本轮实扣 ${yuan(res?.chargedCents)}（幂等，已扣过的不重扣）`
     );
     rerunVisible.value = false;
     await crud.load();

@@ -3,11 +3,14 @@
     <div class="no-print toolbar">
       <span class="toolbar-title">{{ pageTitle }}</span>
       <span class="toolbar-actions">
-        <button type="button" class="toolbar-btn primary" @click="doPrint">打印</button>
+        <button type="button" class="toolbar-btn primary" :disabled="!canPrint" @click="doPrint">
+          打印
+        </button>
         <button type="button" class="toolbar-btn" @click="closeWindow">关闭</button>
       </span>
     </div>
 
+    <div v-if="missingTip" class="no-print missing-tip" role="alert">{{ missingTip }}</div>
     <div v-if="loading" class="no-print loading">单据{{ UI_COPY.loading }}</div>
 
     <div v-else class="print-sheet">
@@ -143,6 +146,8 @@ const route = useRoute();
 const loading = ref(true);
 /** 打印数据加载失败（与「确实没有可打印内容」区分） */
 const loadFailed = ref(false);
+/** 参照数据缺失提示（名称只能显示 ID / 标签缺失）：非空时不自动打印，防静默缺失落纸。 */
+const missingTip = ref('');
 const outbound = ref<Row | null>(null);
 const purchase = ref<Row | null>(null);
 const labels = ref<Row[]>([]);
@@ -191,6 +196,9 @@ function hasPrintableData(): boolean {
   return false;
 }
 
+/** 打印门控：加载中/失败/无数据不可打印；缺参照提示时允许人工确认后手动打印。 */
+const canPrint = computed(() => !loading.value && !loadFailed.value && hasPrintableData());
+
 function scheduleAutoPrint() {
   stampPrintTime();
   nextTick(() => {
@@ -208,13 +216,60 @@ async function fetchAllSkus(): Promise<Row[]> {
     );
     const items = r?.items ?? [];
     out.push(...items);
-    if (items.length === 0 || (r?.total != null && out.length >= r.total)) break;
+    if (items.length === 0 || (r?.total != null && out.length >= r.total)) return out;
+    if (page === 19) {
+      // 20 页上限仍未取满：此前静默返回截断目录，超出部分标签/名称无声缺失
+      throw new Error(`商品目录超过 ${out.length} 条，打印数据不完整，请缩小打印范围`);
+    }
   }
   return out;
 }
 
+function collectMissingRefs(): string[] {
+  const missing: string[] = [];
+  // 参照行存在但名称为空同样算缺失：单据上只能显示编号，须提示人工确认
+  const has = (rows: Row[], key: string, nameField: string, id: unknown) =>
+    id == null ||
+    id === '' ||
+    rows.some((r) => String(r[key]) === String(id) && String(r[nameField] ?? '').trim() !== '');
+  if (mode.value === 'picking' && outbound.value) {
+    if (!has(warehouses.value, 'warehouseId', 'warehouseName', outbound.value.warehouseId))
+      missing.push(`仓库 ${outbound.value.warehouseId}`);
+    for (const line of outbound.value.lines || []) {
+      if (!line.deviceName && !has(devices.value, 'deviceId', 'deviceName', line.deviceId))
+        missing.push(`设备 ${line.deviceId}`);
+      if (!has(skus.value, 'skuId', 'skuName', line.skuId)) missing.push(`商品 ${line.skuId}`);
+    }
+    if (!(outbound.value.lines || []).length) missing.push('拣货明细为空');
+  }
+  if (mode.value === 'purchase' && purchase.value) {
+    if (!has(suppliers.value, 'supplierId', 'supplierName', purchase.value.supplierId))
+      missing.push(`供应商 ${purchase.value.supplierId}`);
+    if (!has(warehouses.value, 'warehouseId', 'warehouseName', purchase.value.warehouseId))
+      missing.push(`仓库 ${purchase.value.warehouseId}`);
+    for (const line of purchase.value.lines || []) {
+      if (!has(skus.value, 'skuId', 'skuName', line.skuId)) missing.push(`商品 ${line.skuId}`);
+    }
+    if (!(purchase.value.lines || []).length) missing.push('采购明细为空');
+  }
+  return [...new Set(missing)];
+}
+
+let loadSeq = 0;
 async function load() {
+  const seq = ++loadSeq;
   let ok = false;
+  loading.value = true;
+  loadFailed.value = false;
+  missingTip.value = '';
+  // 重试先清旧单/参照：失败时不残留上一单可误打印
+  outbound.value = null;
+  purchase.value = null;
+  labels.value = [];
+  warehouses.value = [];
+  devices.value = [];
+  skus.value = [];
+  suppliers.value = [];
   try {
     if (mode.value === 'picking') {
       const outboundId = queryString(route.query.outboundId);
@@ -267,22 +322,52 @@ async function load() {
           .map((s) => s.trim())
           .filter(Boolean)
       );
-      const rows = await softFallback(fetchAllSkus(), [] as Row[], '商品目录');
+      if (!ids.size) throw new Error('缺少要打印的商品 ID');
+      // 标签模式商品目录是主体数据：此前 softFallback 失败回 []，界面显示「暂无打印内容」
+      // 与真没数据无从区分。现失败走 loadFailed，缺失 ID 逐个点名且不自动打印。
+      const rows = await fetchAllSkus();
       labels.value = rows.filter((r) => ids.has(String(r.skuId)));
+      const found = new Set(labels.value.map((r) => String(r.skuId)));
+      const missingIds = [...ids].filter((id) => !found.has(id));
+      const unnamedIds = labels.value
+        .filter((r) => !String(r.skuName ?? '').trim())
+        .map((r) => String(r.skuId));
+      const tips: string[] = [];
+      if (missingIds.length) {
+        tips.push(
+          `以下商品未找到、标签未生成（共 ${missingIds.length} 个）：${missingIds.join('、')}`
+        );
+      }
+      if (unnamedIds.length) {
+        tips.push(`以下商品缺名称、标签只能显示编号：${unnamedIds.join('、')}`);
+      }
+      if (tips.length) {
+        missingTip.value = `${tips.join('；')}。请核对后重试，或确认无误再手动打印。`;
+      }
+    } else {
+      throw new Error(`未知打印类型：${mode.value || '(空)'}`);
     }
-    ok = hasPrintableData();
+    if (seq !== loadSeq) return;
+    const missingRefs = collectMissingRefs();
+    if (missingRefs.length && !missingTip.value) {
+      missingTip.value = `以下参照数据未加载到，单据上只能显示编号（或明细为空）：${missingRefs.join('、')}。请重试加载，或确认无误再手动打印。`;
+    }
+    ok = hasPrintableData() && !missingTip.value;
   } catch (e) {
     // 🔴 失败此前只写开发日志，界面显示「暂无打印内容」——拣货单是仓库实操凭据，
     // 403/500 会被当成「这单没货」
-    loadFailed.value = true;
+    if (seq === loadSeq) loadFailed.value = true;
     adminDevError('打印数据加载失败', e);
   } finally {
-    loading.value = false;
-    if (ok) scheduleAutoPrint();
+    if (seq === loadSeq) {
+      loading.value = false;
+      if (ok) scheduleAutoPrint();
+    }
   }
 }
 
 function doPrint() {
+  if (!canPrint.value) return;
   stampPrintTime();
   globalThis.print();
 }
@@ -329,6 +414,15 @@ onMounted(load);
   background: #2563eb;
   border-color: #2563eb;
   color: #fff;
+}
+.missing-tip {
+  margin: var(--space-4) auto 0;
+  max-width: 720px;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-warning);
+  border-radius: 6px;
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
 }
 .loading,
 .empty-tip {

@@ -8,6 +8,8 @@ import com.aicabinet.trade.auth.SettlementDeviceCredentialInterceptor;
 import com.aicabinet.trade.service.DeviceHttpCredentialService;
 import com.aicabinet.trade.service.DeviceSettlementCredentialService;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.converter.HttpMessageConverter;
+import org.springframework.http.converter.yaml.MappingJackson2YamlHttpMessageConverter;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -128,6 +130,19 @@ public class WebConfig implements WebMvcConfigurer {
                 .order(10);
     }
 
+    /**
+     * 只保留 JSON 内容协商：springdoc 传递依赖带入 jackson-dataformat-yaml 后，
+     * Boot 自动注册 YAML 转换器，{@code Accept: application/yaml} 即可让全部
+     * API（含 401）以 YAML 返回、YAML 请求体也可进 @RequestBody
+     * （2026-12-27 未登录实测）。三端客户端只用 JSON，YAML 面纯属多余攻击/
+     * 缓存变体面（Vary 已由 ApiResponseHeadersFilter 补 Accept，此处源头关闭）。
+     * OpenAPI regen 走 /v3/api-docs 的 JSON，不受影响。
+     */
+    @Override
+    public void extendMessageConverters(List<HttpMessageConverter<?>> converters) {
+        converters.removeIf(MappingJackson2YamlHttpMessageConverter.class::isInstance);
+    }
+
     @Override
     public void addCorsMappings(CorsRegistry registry) {
         if (corsProperties.allowedOrigins() == null || corsProperties.allowedOrigins().isEmpty()) {
@@ -141,6 +156,12 @@ public class WebConfig implements WebMvcConfigurer {
         if (origins.length == 0) {
             return;
         }
+        // 异域口径（2026-12-27 复测评估，刻意不统一成同一状态码）：已配置
+        // allowedOrigins 时 /api/** 带异域
+        // Origin 的实际请求被 DefaultCorsProcessor 403（fail-closed）；
+        // /actuator/health 不在本映射内，异域 Origin 仍 200 但无 ACAO 头，浏览器
+        // 读不到响应体，外部探针（非浏览器）不受影响。把 health 纳入 CORS 映射
+        // 反而会让带 Origin 的探活被 403 误杀，故保持现状，勿「统一」掉。
         registry.addMapping("/api/**")
                 .allowedOrigins(origins)
                 .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")

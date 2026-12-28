@@ -63,6 +63,8 @@ class MerchantListMaskingTest {
         merchant.setAlertContactPhone("13800000002");
         merchant.setWechatReceiverId("receiver-123456");
         merchant.setLegalPerson("张三丰");
+        merchant.setContactName("李四海");
+        merchant.setAlertContactName("王五洲");
         merchant.setBusinessLicenseUrl("https://example.com/license/secret.png");
         merchant.setStatus("ACTIVE");
     }
@@ -79,6 +81,8 @@ class MerchantListMaskingTest {
         assertEquals("138****0002", dto.alertContactPhone());
         assertEquals("rec****3456", dto.wechatReceiverId());
         assertEquals("张**", dto.legalPerson());
+        assertEquals("李**", dto.contactName());
+        assertEquals("王**", dto.alertContactName());
         assertEquals("***", dto.businessLicenseUrl());
     }
 
@@ -92,6 +96,8 @@ class MerchantListMaskingTest {
         assertEquals("13900000001", dto.contactPhone());
         assertEquals("receiver-123456", dto.wechatReceiverId());
         assertEquals("张三丰", dto.legalPerson());
+        assertEquals("李四海", dto.contactName());
+        assertEquals("王五洲", dto.alertContactName());
         assertEquals("https://example.com/license/secret.png", dto.businessLicenseUrl());
     }
 

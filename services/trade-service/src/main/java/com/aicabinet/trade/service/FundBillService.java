@@ -450,7 +450,7 @@ public class FundBillService {
         for (FundDailyBillDto d : self.listDailyBills(operatorId, fromDate, toDate)) {
             sb.append(d.bizDate()).append(',')
                     .append(csv(d.merchantId())).append(',')
-                    .append(csv(d.merchantName())).append(',')
+                    .append(csvText(d.merchantName())).append(',')
                     .append(d.orderPaidCents()).append(',')
                     .append(d.platformFeeCents()).append(',')
                     .append(d.channelFeeCents()).append(',')
@@ -649,6 +649,11 @@ public class FundBillService {
     private static String csv(String v) {
         // S3/审计 P1-7：统一走 CsvCells——原实现仅防逗号，补引号/换行包裹与公式注入中和
         return com.aicabinet.trade.support.CsvCells.escape(v);
+    }
+
+    /** 自由文本列（商户名）：嵌入 PII 脱敏后再转义。 */
+    private static String csvText(String v) {
+        return com.aicabinet.trade.support.CsvCells.escapeFreeText(v);
     }
 
     private static long sumScoped(Set<String> deviceIds,

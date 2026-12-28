@@ -138,7 +138,7 @@ class ApprovalPassRuleAllTest {
         mine.setStatus("APPROVED");
         ApprovalTask last = task(2L, 22L);
         when(taskRepository.findByInstanceIdAndNodeSeq(10L, 1)).thenReturn(List.of(mine, last));
-        when(permissionRepository.findUserIdsByPermCode("OPS_APPROVAL")).thenReturn(List.of(33L));
+        when(permissionRepository.findUserIdsByPermCode("ops_approval")).thenReturn(List.of(33L));
         when(instanceRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         service.completeApproved(22L, "MERCHANT_WITHDRAW", "77", "ok");
@@ -262,7 +262,7 @@ class ApprovalPassRuleAllTest {
         old.setFinishedAt(java.time.Instant.now());
         when(instanceRepository.findByBizTypeAndBizId("MERCHANT_WITHDRAW", "77")).thenReturn(Optional.of(old));
         when(instanceRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(old));
-        when(permissionRepository.findUserIdsByPermCode("OPS_APPROVAL")).thenReturn(List.of(11L, 12L));
+        when(permissionRepository.findUserIdsByPermCode("ops_approval")).thenReturn(List.of(11L, 12L));
 
         service.start("MERCHANT_WITHDRAW", "77", 11L, "重提");
 

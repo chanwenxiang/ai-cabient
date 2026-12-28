@@ -151,6 +151,85 @@ public class AnnouncementService {
         return a;
     }
 
+    /** CSV 批量导入行（rowNo 为 CSV 行号，仅用于报错定位，可空）。 */
+    public record ImportItem(Integer rowNo, String title, String content,
+                             String targetScope, String priority, String status) {
+    }
+
+    /**
+     * 公告 CSV 批量导入（2026-12-27）：此前前端逐行 create(+publish)，中途失败前几行已落库、
+     * 重试整文件重复建公告。改为整批一个事务：先全量校验（任一行不合法整批拒绝、零写入），
+     * 再逐行落库；已发布行要求调用方另有 publish 权限（canPublish 由控制器按权限码判定）。
+     * 与单条 create 不同，导入行 targetScope/priority/status 必须显式给出且在白名单内，
+     * 不做 ALL/NORMAL/草稿静默回落。残留：响应丢失（已提交但前端未收到）时重试仍会重复，
+     * 无幂等键存储前无法根除，前端已提示先刷新核对。
+     */
+    @Transactional
+    public List<Announcement> importBatch(List<ImportItem> items, Long operatorId, boolean canPublish) {
+        if (items == null || items.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "导入行不能为空");
+        }
+        if (items.size() > 5000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单批导入不能超过 5000 行，请拆分后导入");
+        }
+        for (int i = 0; i < items.size(); i++) {
+            ImportItem item = items.get(i);
+            String at = "第 " + (item != null && item.rowNo() != null ? item.rowNo() : i + 1) + " 行：";
+            if (item == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, at + "行数据为空");
+            }
+            try {
+                requireAnnouncementFields(item.title(), item.content(), item.targetScope(), item.priority());
+            } catch (ResponseStatusException e) {
+                throw new ResponseStatusException(e.getStatusCode(), at + e.getReason());
+            }
+            if (item.targetScope() == null || item.targetScope().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, at + "targetScope 不能为空（导入不默认全部用户）");
+            }
+            if (item.priority() == null || item.priority().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, at + "priority 不能为空（导入不默认普通）");
+            }
+            String status = item.status() == null ? "" : item.status().trim().toUpperCase(Locale.ROOT);
+            if (!"DRAFT".equals(status) && !STATUS_PUBLISHED.equals(status)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        at + "status 仅支持 DRAFT/PUBLISHED（导入不默认草稿）");
+            }
+            if (STATUS_PUBLISHED.equals(status) && !canPublish) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        at + "已发布行需要发布权限（ops:announcement:publish）");
+            }
+        }
+        Instant now = Instant.now();
+        List<Announcement> created = new java.util.ArrayList<>(items.size());
+        for (ImportItem item : items) {
+            Announcement a = new Announcement();
+            a.setTitle(item.title().trim());
+            a.setContent(item.content());
+            a.setAnnounceType("SYSTEM");
+            a.setTargetScope(item.targetScope().trim().toUpperCase(Locale.ROOT));
+            a.setPriority(item.priority().trim().toUpperCase(Locale.ROOT));
+            boolean publish = STATUS_PUBLISHED.equals(item.status().trim().toUpperCase(Locale.ROOT));
+            a.setStatus(publish ? STATUS_PUBLISHED : "DRAFT");
+            if (publish) {
+                a.setPublishAt(now);
+            }
+            a.setOperatorId(operatorId);
+            repository.save(a);
+            auditService.appendLog(operatorId, "ANNOUNCEMENT_CREATE", "ANNOUNCEMENT",
+                    String.valueOf(a.getAnnounceId()),
+                    "title=" + a.getTitle() + ",targetScope=" + a.getTargetScope()
+                            + ",priority=" + a.getPriority() + ",status=" + a.getStatus()
+                            + ",source=CSV_IMPORT");
+            if (publish) {
+                auditService.appendLog(operatorId, "ANNOUNCEMENT_PUBLISH", "ANNOUNCEMENT",
+                        String.valueOf(a.getAnnounceId()), "title=" + a.getTitle() + ",source=CSV_IMPORT");
+            }
+            created.add(a);
+        }
+        log.info("announcement import batch created={} operatorId={}", created.size(), operatorId);
+        return created;
+    }
+
     /** MA-122：标题 ≤256 / targetScope 与 priority 白名单（列宽 256/32/8，超限是 22001→500）。 */
     private void requireAnnouncementFields(String title, String content, String targetScope, String priority) {
         if (title == null || title.isBlank()) {

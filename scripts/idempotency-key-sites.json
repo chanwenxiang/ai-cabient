@@ -11,9 +11,10 @@
       "identifier": "clientMsgId",
       "allowed": [
         "NotificationDispatchOutboxService.idempotencyKey(",
-        "refundClientMsgId("
+        "refundClientMsgId(",
+        "inAppOpsClientMsgId("
       ],
-      "why": "同列 varchar(64)。两条构造腿都是 SHA-256 十六进制定长（32 位）：idempotencyKey 回落哈希、refundClientMsgId 取前 16 字节；另一分支 requestedClientMsgId 与 draft.clientMsgId() 是透传，其长度由调用方保证。改成明文拼接即重演 MA-616。"
+      "why": "同列 varchar(64)。两条构造腿都是 SHA-256 十六进制定长（32 位）：idempotencyKey 回落哈希、refundClientMsgId 取前 16 字节；另一分支 requestedClientMsgId 与 draft.clientMsgId() 是透传，其长度由调用方保证。改成明文拼接即重演 MA-616。 2026-12-27：notifyOpsInApp 运营站内信幂等键收口到 inAppOpsClientMsgId（固定前缀 + sha256 32 hex + 分钟桶 ≤ 53 字符 < 64）。"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalNotificationDispatcher.java",

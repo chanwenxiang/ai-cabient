@@ -190,9 +190,14 @@ public class OpsAlertDispatcher {
                 anyDelivered = true;
             }
         }
-        // 邮件渠道（2026-10-20）：与 webhook 类渠道并存；enabled + host/user/pass/to 齐全才参与
-        if (tryEmail(type, title, message, extra)) {
+        // 邮件渠道（2026-10-20）：与 webhook 类渠道并存；enabled + host/user/pass/to 齐全才参与。
+        // 已开启但配置不完整/投递失败也算「已配置未送达」：此前 tryEmail 一律回 false，
+        // 邮件是唯一渠道时 trySend 会误报成功（!anyConfigured），掩盖告警没发出去。
+        EmailOutcome email = tryEmail(type, title, message, extra);
+        if (email.configured()) {
             anyConfigured = true;
+        }
+        if (email.delivered()) {
             anyDelivered = true;
         }
         if (extraUrls != null) {
@@ -208,11 +213,16 @@ public class OpsAlertDispatcher {
         return new Fanout(anyConfigured, anyDelivered);
     }
 
-    /** 邮件渠道尝试：enabled 且四项配置齐全才发；成功返回 true，失败记日志返回 false（不拖累其他渠道）。 */
-    private boolean tryEmail(String type, String title, String message, Map<String, Object> extra) {
+    /** 邮件渠道一次尝试的两个事实：是否已开启（算已配置）、是否真送达。 */
+    private record EmailOutcome(boolean configured, boolean delivered) {
+    }
+
+    /** 邮件渠道尝试：enabled 且四项配置齐全才发；失败记日志不抛（不拖累其他渠道）。 */
+    private EmailOutcome tryEmail(String type, String title, String message,
+                                  Map<String, Object> extra) {
         if (!"true".equalsIgnoreCase(systemConfigService.getValue(
                 SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "false"))) {
-            return false;
+            return new EmailOutcome(false, false);
         }
         String host = systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_SMTP_HOST, "");
         String user = systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_USERNAME, "");
@@ -224,20 +234,24 @@ public class OpsAlertDispatcher {
                     SystemConfigService.OPS_ALERT_EMAIL_SMTP_PORT, "465").trim());
         } catch (NumberFormatException e) {
             log.warn("ops alert email skipped: bad port config");
-            return false;
+            return new EmailOutcome(true, false);
+        }
+        if (port < 1 || port > 65535) {
+            log.warn("ops alert email skipped: port out of range {}", port);
+            return new EmailOutcome(true, false);
         }
         List<String> to = java.util.Arrays.stream(toRaw.split(","))
                 .map(String::trim).filter(s -> !s.isEmpty()).toList();
         if (host.isBlank() || user.isBlank() || pass.isBlank() || to.isEmpty()) {
             log.warn("ops alert email skipped: incomplete config (host/username/password/to)");
-            return false;
+            return new EmailOutcome(true, false);
         }
         try {
             // 第11轮 SSRF：SMTP host 同为系统参数可写，内网/环回字面目标拒绝连接。
             OutboundUrlGuard.requirePublicHostSyntax(host);
         } catch (IllegalArgumentException e) {
             log.warn("ops alert email skipped: smtp host rejected: {}", e.getMessage());
-            return false;
+            return new EmailOutcome(true, false);
         }
         // 2026-11-19：标题去掉机器告警码（SCHEDULED_TASK_STALE 之类），正文附加数据用中文逐行
         // 渲染，不再把 Map.toString()（{count=2, staleTasks=[...]}）直接拼进邮件给人看。
@@ -246,10 +260,10 @@ public class OpsAlertDispatcher {
         try {
             smtpAlertMailer.send(host, port, user, pass, to,
                     "【AI柜运营告警】" + title, body);
-            return true;
+            return new EmailOutcome(true, true);
         } catch (Exception e) {
             log.warn("ops alert email failed type={}: {}", type, e.toString());
-            return false;
+            return new EmailOutcome(true, false);
         }
     }
 
@@ -375,6 +389,14 @@ public class OpsAlertDispatcher {
             // 值班表为空/无人当班：回落超管手机号（运营台系统参数 ops.alert.super_admin_phone）。
             // 未配回落号仍 fail-closed：宁可不升级，也不半夜打给一个不在班／不存在的人。
             String fallbackPhone = systemConfigService.getValue(KEY_SUPER_ADMIN_PHONE, "");
+            if (fallbackPhone != null && !fallbackPhone.isBlank()
+                    && !fallbackPhone.trim().matches("1[3-9]\\d{9}")) {
+                // 存量坏值/脱敏号：打不通还报已升级比不升级更误导，fail-closed 并留痕
+                log.warn("ops alert escalation skipped (super-admin fallback phone is not a "
+                        + "dialable mobile: {}) type={}",
+                        OnCallRoster.maskPhone(fallbackPhone.trim()), type);
+                return EscalationOutcome.NO_ONCALL;
+            }
             if (fallbackPhone == null || fallbackPhone.isBlank()) {
                 log.warn("ops alert escalation skipped (no on-call person at now, "
                         + "no super-admin fallback phone configured) type={}", type);
@@ -409,7 +431,8 @@ public class OpsAlertDispatcher {
         if (configured == null || configured.isBlank()) {
             return true;
         }
-        for (String candidate : configured.split(",")) {
+        // 存量配置容错：中文逗号/顿号/分号/空白分隔也认（写侧已要求英文逗号）
+        for (String candidate : configured.split("[,，、;；\\s]+")) {
             if (candidate.trim().equals(type)) {
                 return true;
             }
@@ -535,7 +558,7 @@ public class OpsAlertDispatcher {
         List<ChannelState> states = new ArrayList<>();
         for (Channel channel : CHANNELS) {
             String url = systemConfigService.getValue(channel.configKey(), "");
-            states.add(new ChannelState(channel.name(), url != null && !url.isBlank()));
+            states.add(new ChannelState(channel.name(), webhookUsable(url)));
         }
         states.add(new ChannelState("EMAIL", emailConfigured()));
         List<String> configured = states.stream().filter(ChannelState::configured)
@@ -545,14 +568,42 @@ public class OpsAlertDispatcher {
         return new ChannelStatus(!configured.isEmpty(), configured, missing);
     }
 
-    /** 邮件渠道没有 URL：判据 = enabled 且主机/账号/密码/收件人四项齐全（与 tryEmail 同口径）。 */
+    /** Webhook 是否可用：非空、非掩码占位且过公网 URL 语法校验（坏值不报已就绪）。 */
+    static boolean webhookUsable(String url) {
+        if (url == null || url.isBlank()
+                || SystemConfigService.MASKED_VALUE.equals(url.trim())) {
+            return false;
+        }
+        try {
+            OutboundUrlGuard.requirePublicHttpUrlSyntax(url.trim());
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /** 邮件渠道没有 URL：判据 = enabled 且主机/账号/密码/收件人/端口齐全合法（与 tryEmail 同口径）。 */
     private boolean emailConfigured() {
         if (!"true".equalsIgnoreCase(systemConfigService.getValue(
                 SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "false"))) {
             return false;
         }
-        return !systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_SMTP_HOST, "").isBlank()
-                && !systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_USERNAME, "").isBlank()
+        String host = systemConfigService.getValue(
+                SystemConfigService.OPS_ALERT_EMAIL_SMTP_HOST, "");
+        if (host.isBlank()) {
+            return false;
+        }
+        try {
+            OutboundUrlGuard.requirePublicHostSyntax(host);
+            int port = Integer.parseInt(systemConfigService.getValue(
+                    SystemConfigService.OPS_ALERT_EMAIL_SMTP_PORT, "465").trim());
+            if (port < 1 || port > 65535) {
+                return false;
+            }
+        } catch (RuntimeException e) {
+            return false;
+        }
+        return !systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_USERNAME, "").isBlank()
                 && !systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_PASSWORD, "").isBlank()
                 && !systemConfigService.getValue(SystemConfigService.OPS_ALERT_EMAIL_TO, "").isBlank();
     }
@@ -579,9 +630,14 @@ public class OpsAlertDispatcher {
         // 邮件渠道没有 URL，不在 CHANNELS 里；测试发送必须也覆盖它，否则「已配置邮箱却返回空」会被误读成没配上。
         if ("true".equalsIgnoreCase(systemConfigService.getValue(
                 SystemConfigService.OPS_ALERT_EMAIL_ENABLED, "false"))) {
-            boolean delivered = tryEmail(type, title, message, Map.of());
-            probes.add(new ChannelProbe("EMAIL", delivered,
-                    delivered ? null : "SMTP 投递失败（端口仅支持 465 SSL；详见服务日志）"));
+            if (!emailConfigured()) {
+                probes.add(new ChannelProbe("EMAIL", false,
+                        "邮件告警已开启但配置不完整/不合法（SMTP 主机/端口/账号/密码/收件人）"));
+            } else {
+                boolean delivered = tryEmail(type, title, message, Map.of()).delivered();
+                probes.add(new ChannelProbe("EMAIL", delivered,
+                        delivered ? null : "SMTP 投递失败（仅支持 SSL 直连，如 465；详见服务日志）"));
+            }
         }
         return probes;
     }

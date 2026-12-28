@@ -251,12 +251,25 @@ public class ApprovalController {
         return ApiResponse.ok(approvalWorkflowService.createDefinition(operatorId(request), body));
     }
 
+    /** 节点指派命中预览：编辑时实时查命中人数/姓名，空命中保存会被服务层拦截。 */
+    @RequiresPermissions("ops:approval:config")
+    @PostMapping("/definitions/preview-assignees")
+    public ApiResponse<Map<String, Object>> previewAssignees(
+            HttpServletRequest request,
+            @RequestBody(required = false) Map<String, String> body) {
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
+        }
+        return ApiResponse.ok(approvalWorkflowService.previewAssignees(
+                operatorId(request), body.get("assigneeType"), body.get("assigneeValue")));
+    }
+
     @RequiresPermissions("ops:approval:config")
     @PutMapping("/definitions/{defId}")
     public ApiResponse<ApprovalDefinitionDto> updateDefinition(
             HttpServletRequest request,
             @PathVariable Long defId,
-            @RequestBody UpsertApprovalDefinitionRequest body) {
+            @Valid @RequestBody UpsertApprovalDefinitionRequest body) {
         return ApiResponse.ok(approvalWorkflowService.updateDefinition(operatorId(request), defId, body));
     }
 
@@ -270,6 +283,8 @@ public class ApprovalController {
     /**
      * R9 拍板：后台手动发起审批——「新建审批流定义」零代码即可用（选定义+填业务单号直接建实例）。
      * 定义缺失/禁用/无节点 fail-loud 400；同单已有进行中实例 409。
+     * 🔴 仅限非资金自定义类型：资金/系统 bizType 与禁自审定义服务层 400 拒绝
+     * （防预造实例绕过业务单据/归属/金额校验），须从对应业务页面提交。
      */
     @RequiresPermissions("ops:approval:config")
     @PostMapping("/instances")

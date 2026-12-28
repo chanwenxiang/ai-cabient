@@ -85,13 +85,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
-import { hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
+import { getMerchantUserId, hasPerm, isMerchantLoggedIn, merchantApi } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import {
   buildOnboardingTasks,
   onboardingProgress,
   ONBOARDING_PROGRESS_KEY,
   ONBOARDING_SETTLEMENT_VISITED_KEY,
+  onboardingAccountKey,
   type OnboardingSignals,
   type OnboardingTask
 } from '@/utils/pricing-insight';
@@ -137,10 +138,15 @@ function toggleFaq(i: number) {
 function go(url: string) {
   uni.navigateTo({ url });
 }
+function accountKey(base: string): string {
+  return onboardingAccountKey(base, getMerchantUserId());
+}
 function goTask(t: OnboardingTask) {
   if (t.key === 'settlement') {
     try {
-      uni.setStorageSync(ONBOARDING_SETTLEMENT_VISITED_KEY, '1');
+      const key = accountKey(ONBOARDING_SETTLEMENT_VISITED_KEY);
+      if (key) uni.setStorageSync(key, '1');
+      uni.removeStorageSync(ONBOARDING_SETTLEMENT_VISITED_KEY);
     } catch {
       /* 存储失败不阻塞跳转，下次进来仍可点 */
     }
@@ -209,15 +215,24 @@ async function load() {
     );
     await Promise.all(jobs);
     try {
-      signals.settlementVisited = uni.getStorageSync(ONBOARDING_SETTLEMENT_VISITED_KEY) === '1';
+      const key = accountKey(ONBOARDING_SETTLEMENT_VISITED_KEY);
+      signals.settlementVisited = !!key && uni.getStorageSync(key) === '1';
     } catch {
       signals.settlementVisited = false;
     }
     tasks.value = buildOnboardingTasks(signals);
-    try {
-      uni.setStorageSync(ONBOARDING_PROGRESS_KEY, JSON.stringify(onboardingProgress(tasks.value)));
-    } catch {
-      /* home 入口读不到缓存时仍显示入口，不影响本页 */
+    // 部分失败不覆盖进度缓存：未知项按未完成算出的进度会把已完成洗掉，
+    // home 入口读到倒退进度。全部信号可知时才落盘（按账号隔离）。
+    if (unknownCount.value === 0) {
+      try {
+        const key = accountKey(ONBOARDING_PROGRESS_KEY);
+        if (key) {
+          uni.setStorageSync(key, JSON.stringify(onboardingProgress(tasks.value)));
+        }
+        uni.removeStorageSync(ONBOARDING_PROGRESS_KEY);
+      } catch {
+        /* home 入口读不到缓存时仍显示入口，不影响本页 */
+      }
     }
   } finally {
     loading.value = false;

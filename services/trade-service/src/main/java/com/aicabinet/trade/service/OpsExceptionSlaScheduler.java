@@ -99,7 +99,9 @@ public class OpsExceptionSlaScheduler {
     @Transactional
     public ScanOutcome scanOne(String exceptionId, Instant now) {
         OpsException item = repository.findByIdForUpdate(exceptionId).orElse(null);
-        if (item == null || "RESOLVED".equals(item.getStatus())) {
+        if (item == null || !("OPEN".equals(item.getStatus())
+                || "PROCESSING".equals(item.getStatus()))
+                || Boolean.TRUE.equals(item.getArchived())) {
             return ScanOutcome.NONE;
         }
         int reminderMinutes = Math.max(0, systemConfigService.getInt(
@@ -108,29 +110,35 @@ public class OpsExceptionSlaScheduler {
                 SystemConfigService.OPS_EXCEPTION_SLA_REMIND_INTERVAL_HOURS, 4));
         Decision decision = decide(item, now, reminderMinutes, chaseHours);
         boolean dirty = false;
-        if (decision.remind()) {
+        boolean remindedSent = false;
+        boolean chasedSent = false;
+        // 提醒/催办时间戳只在真外发时落：告警开关关/渠道未配时此前也标记已提醒，
+        // 之后配好渠道也不会补发，等于提醒被静默吞掉。
+        if (decision.remind() && alert("OPS_EXCEPTION_SLA_REMINDER", item, "SLA 临期提醒")) {
             item.setSlaReminderAt(now);
             dirty = true;
-            alert("OPS_EXCEPTION_SLA_REMINDER", item, "SLA 临期提醒");
+            remindedSent = true;
         }
         if (decision.escalate()) {
             OpsExceptionSeverity from = OpsExceptionSeverity.normalize(item.getSeverity());
             item.setSeverity(from.escalated().name());
             item.setSlaEscalatedAt(now);
+            dirty = true;
+            if (alert("OPS_EXCEPTION_SLA_ESCALATED", item,
+                    "SLA 超时升级 " + from.name() + "→" + item.getSeverity())) {
+                item.setLastRemindedAt(now);
+            }
+        } else if (decision.chase()
+                && alert("OPS_EXCEPTION_SLA_CHASE", item, "SLA 超时催办")) {
             item.setLastRemindedAt(now);
             dirty = true;
-            alert("OPS_EXCEPTION_SLA_ESCALATED", item,
-                    "SLA 超时升级 " + from.name() + "→" + item.getSeverity());
-        } else if (decision.chase()) {
-            item.setLastRemindedAt(now);
-            dirty = true;
-            alert("OPS_EXCEPTION_SLA_CHASE", item, "SLA 超时催办");
+            chasedSent = true;
         }
         if (dirty) {
             repository.save(item);
         }
-        return new ScanOutcome(decision.remind() ? 1 : 0,
-                decision.escalate() ? 1 : 0, decision.chase() ? 1 : 0);
+        return new ScanOutcome(remindedSent ? 1 : 0,
+                decision.escalate() ? 1 : 0, chasedSent ? 1 : 0);
     }
 
     /** 纯判定：临期（未提醒）/ 超时升级（未升级）/ 周期催办（已升级且距上次催办 ≥ 间隔）。 */
@@ -159,6 +167,10 @@ public class OpsExceptionSlaScheduler {
         if (!systemConfigService.getBoolean(SystemConfigService.OPS_EXCEPTION_ALERT_ENABLED, true)) {
             return 0;
         }
+        if (!channelReady()) {
+            // 渠道未配时不标记 lastAlertedAt，配好后仍可补发摘要
+            return 0;
+        }
         List<OpsException> pending = repository.findOpenUnalertedLowSeverity(SCAN_BATCH);
         if (pending.isEmpty()) {
             return 0;
@@ -167,7 +179,9 @@ public class OpsExceptionSlaScheduler {
                 i -> i.getExceptionType() + "/" + i.getSeverity(), Collectors.counting()));
         String message = byType.entrySet().stream()
                 .map(e -> e.getKey() + " ×" + e.getValue())
-                .collect(Collectors.joining("，"));
+                .collect(Collectors.joining("，"))
+                + (pending.size() >= SCAN_BATCH
+                        ? "（单批上限 " + SCAN_BATCH + " 张，可能还有未纳入摘要的卡）" : "");
         for (OpsException item : pending) {
             item.setLastAlertedAt(now);
             repository.save(item);
@@ -194,6 +208,9 @@ public class OpsExceptionSlaScheduler {
                 && lastBacklogAlertAt.plus(chaseHours, ChronoUnit.HOURS).isAfter(now)) {
             return false;
         }
+        if (!channelReady()) {
+            return false;
+        }
         lastBacklogAlertAt = now;
         alertDispatcher.sendAfterCommit("OPS_EXCEPTION_BACKLOG",
                 "【异常卡积压】未关闭 " + open + " 张，超过阈值 " + threshold,
@@ -202,9 +219,15 @@ public class OpsExceptionSlaScheduler {
         return true;
     }
 
-    private void alert(String type, OpsException item, String label) {
-        if (!systemConfigService.getBoolean(SystemConfigService.OPS_EXCEPTION_ALERT_ENABLED, true)) {
-            return;
+    private boolean channelReady() {
+        OpsAlertDispatcher.ChannelStatus status = alertDispatcher.channelStatus();
+        return status == null || status.anyConfigured();
+    }
+
+    private boolean alert(String type, OpsException item, String label) {
+        if (!systemConfigService.getBoolean(SystemConfigService.OPS_EXCEPTION_ALERT_ENABLED, true)
+                || !channelReady()) {
+            return false;
         }
         alertDispatcher.sendAfterCommit(type,
                 "【" + label + "】" + item.getTitle(),
@@ -214,6 +237,7 @@ public class OpsExceptionSlaScheduler {
                         + " 出现次数=" + item.getOccurrenceCount(),
                 Map.of("dedupKey", String.valueOf(item.getDedupKey()),
                         "exceptionId", item.getExceptionId()));
+        return true;
     }
 
     record Decision(boolean remind, boolean escalate, boolean chase) {

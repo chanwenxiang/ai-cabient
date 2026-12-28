@@ -14,6 +14,7 @@ import {
   prepSubmitFingerprint,
   requestActionErrorMessage,
   selectedReplenishLines,
+  selfReplenishSubmitFingerprint,
   shouldBlockPrepResubmit,
   takePrepRequestNo,
   toWarehouseQtyMap,
@@ -175,6 +176,21 @@ describe('self-replenish-submit', () => {
     ).not.toBe(prepSubmitFingerprint(a));
     // 空明细有确定指纹（整柜全 0 的柜在页面层已剔除，这里只钉函数行为）
     expect(prepSubmitFingerprint([])).toBe('');
+  });
+
+  it('自助补货指纹含柜号与备注：换柜同明细/改备注都是新意图', () => {
+    const lines = [{ skuId: 'S1', qty: 3 }];
+    const base = selfReplenishSubmitFingerprint({ deviceId: 'D1', notes: '', lines });
+    expect(selfReplenishSubmitFingerprint({ deviceId: 'D1', notes: ' ', lines })).toBe(base);
+    expect(selfReplenishSubmitFingerprint({ deviceId: 'D2', notes: '', lines })).not.toBe(base);
+    expect(selfReplenishSubmitFingerprint({ deviceId: 'D1', notes: '加急', lines })).not.toBe(base);
+    expect(
+      selfReplenishSubmitFingerprint({
+        deviceId: 'D1',
+        notes: '',
+        lines: [{ skuId: 'S1', qty: 4 }]
+      })
+    ).not.toBe(base);
   });
 
   // R2-B1 残留（2026-11-10）：「改量重提」的拦截只在**那张任务还活着**时成立。

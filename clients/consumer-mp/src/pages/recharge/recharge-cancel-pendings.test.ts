@@ -40,13 +40,17 @@ describe('recharge.vue · §22 修复', () => {
     expect(script).toContain('const seq = ++pageSeq;');
     expect(script).toContain('if (seq !== pageSeq) return;');
     expect(script).toContain('if (seq === pageSeq) recordsLoading.value = false;');
-    expect(script).toContain('async function loadConfig(seq = pageSeq)');
+    expect(script).toContain(
+      'async function loadConfig(seq = pageSeq, bypassFailureCache = false)'
+    );
   });
 
   it('公开配置走 loadConsumerFlags() 且支付页强制取新鲜值，不再直打 consumerPublicConfig()', () => {
-    expect(script).toContain("import { loadConsumerFlags } from '@/utils/feature-flags'");
+    expect(script).toContain(
+      "hasLoadedConsumerFlags, loadConsumerFlags } from '@/utils/feature-flags'"
+    );
     // 2026-12-11 审阅 P2：资金字段（限额/payLive/开关）不能吃进程级旧缓存 ⇒ 本页必须 force
-    expect(script).toContain('await loadConsumerFlags({ force: true })');
+    expect(script).toContain('await loadConsumerFlags({ force: true, bypassFailureCache })');
     expect(script).not.toContain('consumerApi.consumerPublicConfig(');
   });
 });

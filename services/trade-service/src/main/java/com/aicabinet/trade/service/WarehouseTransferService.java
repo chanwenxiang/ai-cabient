@@ -524,22 +524,31 @@ public class WarehouseTransferService {
                         WarehouseTransferInTransit::getTransferId));
         int hit = 0;
         for (var entry : byTransfer.entrySet()) {
-            hit += entry.getValue().size();
+            // 先定向 CAS 标记（只写 overdue_alerted_at/updated_at + 状态/在途量条件），
+            // 扫描期间已被收货结清的行 CAS 返回 0：不计命中、不落异常卡，
+            // 更不全字段 updateById 覆盖收货刚写的 received/loss/returned/status。
+            java.util.List<WarehouseTransferInTransit> marked = new java.util.ArrayList<>();
+            for (WarehouseTransferInTransit t : entry.getValue()) {
+                if (inTransitMapper.markOverdueAlertedIfStillInTransit(t.getTransitId(), now) == 1) {
+                    t.setOverdueAlertedAt(now);
+                    t.setUpdatedAt(now);
+                    marked.add(t);
+                }
+            }
+            if (marked.isEmpty()) {
+                continue;
+            }
+            hit += marked.size();
             if (opsExceptionService != null) {
-                int qty = entry.getValue().stream()
+                int qty = marked.stream()
                         .mapToInt(WarehouseTransferInTransit::inTransitQty).sum();
                 opsExceptionService.report("TRANSFER_IN_TRANSIT_OVERDUE", "HIGH",
                         new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
                         "transfer:" + entry.getKey(),
                         "调拨在途超时未收货（超72h）",
                         "transferId=" + entry.getKey() + " 在途量=" + qty
-                                + " 明细行=" + entry.getValue().size()
+                                + " 明细行=" + marked.size()
                                 + "，请核实收货/退回/损耗登记");
-            }
-            for (WarehouseTransferInTransit t : entry.getValue()) {
-                t.setOverdueAlertedAt(now);
-                t.setUpdatedAt(now);
-                inTransitMapper.updateById(t);
             }
         }
         return hit;

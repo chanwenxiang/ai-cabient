@@ -50,7 +50,7 @@ describe('A14 401 登录回跳带原参数', () => {
   it('requireConsumerAuth 合并当前页参数，结果页 goLogin 带 session/order', () => {
     expect(api).toContain('function withCurrentPageParams(redirect: string)');
     expect(api).toContain('withCurrentPageParams(redirect)');
-    expect(result).toContain('sessionId=${encodeURIComponent(sessionId.value)}');
-    expect(result).toContain('orderId=${encodeURIComponent(order.value.orderId)}');
+    expect(result).toContain('sessionId=${encodeURIComponent(sid)}');
+    expect(result).toContain('orderId=${encodeURIComponent(oid)}');
   });
 });

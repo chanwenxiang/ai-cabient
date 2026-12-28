@@ -3,6 +3,7 @@ import systemConfigSource from './SystemConfigView.vue?raw';
 import alertRuleSource from './AlertRuleView.vue?raw';
 import sessionSource from '../sessions/SessionListView.vue?raw';
 import staffSource from '../growth/ReplenishmentStaffView.vue?raw';
+import globalSearchSource from '@/components/GlobalSearch.vue?raw';
 
 /**
  * 运营反馈五组的可发现性/假数据回归：
@@ -27,11 +28,35 @@ describe('config discoverability (super_admin_phone / break-glass)', () => {
     expect(systemConfigSource).toContain('breakGlassSearchHint');
     expect(systemConfigSource).toContain('onBreakGlassChangeRequest');
   });
+
+  it('break-glass button stays super-admin + own request + no reviewer gated', () => {
+    expect(systemConfigSource).toContain('String(row.requesterId) === auth.userId');
+    expect(systemConfigSource).toContain('auth.isSuperAdmin &&');
+    expect(systemConfigSource).toContain('reviewerWarning');
+    // 普通账号搜破窗不被指到不可见的卡，明说仅超管可见
+    expect(systemConfigSource).toContain('仅超级管理员可见');
+    expect(systemConfigSource).toContain('scrollToBreakGlassCard');
+  });
+
+  it('alert jump carries target key, alert page alias-filters and guides empty results', () => {
+    expect(systemConfigSource).toContain('alertSearchTarget.value || keyword.value.trim()');
+    expect(alertRuleSource).toContain('matchesAlertKeySearch');
+    expect(alertRuleSource).toContain('emptySearchHint');
+    expect(alertRuleSource).toContain('openCreateForKey');
+    expect(alertRuleSource).toContain('尚未配置');
+    // 已在告警页时带词二次跳转也要重查
+    expect(alertRuleSource).toContain('route.query.keyword');
+  });
+
+  it('global search carries keyword into config pages', () => {
+    expect(globalSearchSource).toContain('searchKeywordQuery');
+    expect(globalSearchSource).toContain('{ keyword: keyword.value.trim() }');
+  });
 });
 
 describe('no fake durations / masked phone', () => {
   it('session recognition duration shows 暂无 without end time', () => {
-    expect(sessionSource).toContain("formatDurationMs(row.recognitionDurationMs) || '暂无'");
+    expect(sessionSource).toContain("durationMsText(row.recognitionDurationMs) || '暂无'");
   });
 
   it('replenishment staff masks phone and does not fake zero avg duration', () => {

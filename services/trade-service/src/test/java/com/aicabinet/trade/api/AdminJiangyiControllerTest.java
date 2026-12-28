@@ -272,11 +272,11 @@ class AdminJiangyiControllerTest {
     void shelfCandidatesDelegatesWithOperator() {
         var http = mock(jakarta.servlet.http.HttpServletRequest.class);
         when(http.getAttribute(com.aicabinet.trade.auth.AuthInterceptor.ATTR_USER_ID)).thenReturn(7L);
-        when(multiShelfService.candidates(7L, "100014")).thenReturn(
+        when(multiShelfService.candidates(7L, "100014", null)).thenReturn(
                 new com.aicabinet.trade.service.JiangyiMultiShelfService.SkuShelfCandidates(
-                        "100014", "矿富泉", "6970000000014", List.of()));
+                        "100014", "矿富泉", "6970000000014", 1, List.of()));
 
-        var result = controller().shelfCandidates(http, "100014");
+        var result = controller().shelfCandidates(http, "100014", null);
 
         assertEquals("100014", result.data().skuId());
         assertEquals(0, result.data().devices().size());
@@ -286,16 +286,16 @@ class AdminJiangyiControllerTest {
     void shelfBatchDelegatesConfirmDelistAsBoolean() {
         var http = mock(jakarta.servlet.http.HttpServletRequest.class);
         when(http.getAttribute(com.aicabinet.trade.auth.AuthInterceptor.ATTR_USER_ID)).thenReturn(7L);
-        when(multiShelfService.startShelfBatch(7L, "100014", List.of("D-A"), 1, true)).thenReturn(
+        when(multiShelfService.startShelfBatch(7L, "100014", List.of("D-A"), 1, true, "idem-1")).thenReturn(
                 new com.aicabinet.trade.service.JiangyiMultiShelfService.BatchShelfJob(
                         "job-1", "100014", "矿富泉", "6970000000014", 1, 1, "RUNNING", List.of()));
 
         var result = controller().shelfBatch(http, "100014",
-                new AdminJiangyiController.ShelfBatchRequest(List.of("D-A"), 1, true));
+                new AdminJiangyiController.ShelfBatchRequest(List.of("D-A"), 1, true, "idem-1"));
 
         assertEquals("job-1", result.data().jobId());
         assertEquals(1, result.data().requestedDevices());
-        verify(multiShelfService).startShelfBatch(7L, "100014", List.of("D-A"), 1, true);
+        verify(multiShelfService).startShelfBatch(7L, "100014", List.of("D-A"), 1, true, "idem-1");
     }
 
     @Test

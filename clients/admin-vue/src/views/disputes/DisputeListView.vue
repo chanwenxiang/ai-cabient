@@ -737,9 +737,7 @@
                       }}</template>
                     </el-table-column>
                     <el-table-column label="金额" width="110" align="center" class-name="col-money">
-                      <template #default="{ row }">{{
-                        row.amountCents != null ? yuanTextZero(row.amountCents) : '—'
-                      }}</template>
+                      <template #default="{ row }">{{ yuanText(row.amountCents) }}</template>
                     </el-table-column>
                     <el-table-column label="状态" width="110" align="center" class-name="col-text">
                       <template #default="{ row }">{{ paymentStatusLabel(row.status) }}</template>
@@ -804,9 +802,7 @@
                       }}</template>
                     </el-table-column>
                     <el-table-column label="金额" width="100" align="center" class-name="col-money">
-                      <template #default="{ row }">{{
-                        row.amountCents != null ? yuanTextZero(row.amountCents) : '—'
-                      }}</template>
+                      <template #default="{ row }">{{ yuanText(row.amountCents) }}</template>
                     </el-table-column>
                     <el-table-column
                       label="创建时间"
@@ -922,7 +918,7 @@
                   <el-option
                     v-for="sku in skus"
                     :key="sku.skuId"
-                    :label="`${sku.skuName}（${yuanTextZero(sku.priceCents)}）`"
+                    :label="`${sku.skuName}（${yuanText(sku.priceCents)}）`"
                     :value="sku.skuId"
                   />
                 </el-select>
@@ -1002,7 +998,7 @@
 </template>
 
 <script setup lang="ts">
-import { yuanTextZero, centsToYuanFixed } from '@/utils/display';
+import { yuanText, centsToYuanFixed } from '@/utils/display'; // 金额/价格缺失显未统计，不假 ¥0.00
 import { computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {

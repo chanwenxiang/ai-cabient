@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { yuanTextZero as yuan } from '@/utils/display';
+import { yuanText as yuan } from '@/utils/display';
+import { maskEmailDisplay, maskTaxNoDisplay } from '@/utils/phone-mask';
 import { computed, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { CircleCheck, CircleClose } from '@element-plus/icons-vue';
+import { CircleCheck, CircleClose, RefreshLeft } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import { useAuthStore } from '@/stores/auth';
@@ -46,10 +47,17 @@ const keyword = ref('');
 const appliedKeyword = ref('');
 const statusTab = ref(localStorage.getItem('ops_invoice_status_tab') ?? '');
 const batchLoading = ref<'issue' | 'reject' | ''>('');
+/** 红冲确认进行中的申请号：防双击重复提交（后端终态后重复确认返回 409）。 */
+const redFlushingId = ref<number | null>(null);
 
 const canEdit = computed(() => auth.hasPerm('ops:invoice:edit'));
 
-/** 关键词为纯前端过滤（后端无该参数）：原 displayRows 计算属性前移到取数处，total 仍取服务端值 */
+/**
+ * 关键词为纯前端过滤（后端无该参数）：原 displayRows 计算属性前移到取数处，total 仍取服务端值。
+ * P1 开票 oracle：税号/邮箱/手机号**不参与搜索**——后端已脱敏下发，但对掩码值做子串
+ * 匹配仍是逐字枚举通道且会误导运营以为能按原文查；只保留申请号/订单/用户/抬头维度
+ * （与输入框 placeholder 明示口径一致）。
+ */
 function filterByKeyword(rows: InvoiceRow[], kwRaw: string): InvoiceRow[] {
   const kw = kwRaw.trim().toLowerCase();
   if (!kw) return rows;
@@ -64,14 +72,7 @@ function filterByKeyword(rows: InvoiceRow[], kwRaw: string): InvoiceRow[] {
       String(row.userName || '')
         .toLowerCase()
         .includes(kw) ||
-      String(row.userPhone || '').includes(kw) ||
       String(row.title || '')
-        .toLowerCase()
-        .includes(kw) ||
-      String(row.taxNo || '')
-        .toLowerCase()
-        .includes(kw) ||
-      String(row.email || '')
         .toLowerCase()
         .includes(kw)
   );
@@ -103,6 +104,8 @@ const statusOptions = [
   { value: 'ISSUED', label: '开具已受理交付中' },
   { value: 'DELIVERED', label: '已交付' },
   { value: 'RED_FLUSH_PENDING', label: '待红冲' },
+  { value: 'RED_FLUSHED', label: '已红冲' },
+  { value: 'WITHDRAWN', label: '已撤回' },
   { value: 'REJECTED', label: '已驳回' }
 ];
 
@@ -116,6 +119,10 @@ function statusLabel(s?: string) {
       return '已交付';
     case 'RED_FLUSH_PENDING':
       return '待红冲';
+    case 'RED_FLUSHED':
+      return '已红冲';
+    case 'WITHDRAWN':
+      return '已撤回';
     case 'REJECTED':
       return '已驳回';
     default:
@@ -166,6 +173,18 @@ function rowActions(row: InvoiceRow): CrudRowAction[] {
         icon: CircleCheck,
         type: 'success',
         perm: 'ops:invoice:edit'
+      }
+    ];
+  }
+  if (row.status === 'RED_FLUSH_PENDING') {
+    return [
+      {
+        key: 'redFlush',
+        label: '确认红冲完成',
+        icon: RefreshLeft,
+        type: 'danger',
+        perm: 'ops:invoice:edit',
+        disabled: redFlushingId.value === row.invoiceId
       }
     ];
   }
@@ -221,6 +240,36 @@ async function onRowAction(key: string, row: InvoiceRow) {
       await crud.load();
     } catch (e) {
       ElMessage.error(errorMessage(e, '确认交付失败'));
+    }
+    return;
+  }
+  if (key === 'redFlush') {
+    if (redFlushingId.value != null) return;
+    redFlushingId.value = row.invoiceId;
+    try {
+      const refundText =
+        row.redFlushRefundCents != null ? `，红冲退款 ${yuan(row.redFlushRefundCents)}` : '';
+      try {
+        await ElMessageBox.confirm(
+          `确认订单 ${displayBizNo(row.orderId)} 的发票（金额 ${yuan(row.amountCents)}${refundText}）已在税控侧红冲/作废完成？\n` +
+            '（税控通道未接入：本操作只登记红冲终态，不自动向税控发起红冲、不动资金；确认后不可撤销，用户可按剩余金额重新申请开票）',
+          '确认红冲完成',
+          { type: 'warning', confirmButtonText: '确认红冲完成' }
+        );
+      } catch {
+        return;
+      }
+      try {
+        await api.request(AdminEndpoints.invoiceRedFlush(row.invoiceId), 'POST');
+        ElMessage.success('已确认红冲完成，用户可按剩余金额重新申请开票');
+        await crud.load();
+      } catch (e) {
+        ElMessage.error(errorMessage(e, '确认红冲失败'));
+        // 状态可能已被他人推进（如重复确认 409），刷新与服务端对齐
+        await crud.load();
+      }
+    } finally {
+      redFlushingId.value = null;
     }
     return;
   }
@@ -345,7 +394,7 @@ function onStatusChange() {
           <div class="page-card-head__title">
             <span class="title"
               >开票申请<HelpTip
-                content="受理语义：PENDING=已受理待开具，受理开具→ISSUED=交付处理中（不生成税控 PDF、不发邮件），票面交付后点「确认交付」→DELIVERED；承诺受理后 5 个工作日内交付，超期自动建运营异常卡。已开具后订单退款自动标记待红冲并建卡。企业抬头强制税号。仅已支付/已完成/部分退款订单可申请；同一订单同时只允许一张有效申请，驳回后可重新申请。"
+                content="受理语义：PENDING=已受理待开具，受理开具→ISSUED=交付处理中（不生成税控 PDF、不发邮件），票面交付后点「确认交付」→DELIVERED；承诺受理后 5 个工作日内交付，超期自动建运营异常卡。已开具后订单退款自动标记待红冲并建卡，税控侧红冲/作废完成后在待红冲行点「确认红冲完成」登记终态（税控未接入，本页不自动发起红冲），之后用户可按剩余金额重新申请。企业抬头强制税号。仅已支付/已完成/部分退款订单可申请；同一订单同时只允许一张有效申请，驳回后可重新申请。"
                 aria-label="开票申请口径"
             /></span>
           </div>
@@ -457,11 +506,11 @@ function onStatusChange() {
             </template>
           </el-table-column>
           <el-table-column label="税号" width="140">
-            <template #default="{ row }">{{ row.taxNo || '未填' }}</template>
+            <template #default="{ row }">{{ maskTaxNoDisplay(row.taxNo) || '未填' }}</template>
           </el-table-column>
           <el-table-column label="邮箱" min-width="140" class-name="col-text">
             <template #default="{ row }">
-              <span class="cell-ellipsis" :title="row.email || ''">{{ row.email || '未填' }}</span>
+              <span class="cell-ellipsis">{{ maskEmailDisplay(row.email) || '未填' }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -473,7 +522,7 @@ function onStatusChange() {
           >
             <template #default="{ row }">
               <div>{{ yuan(row.amountCents) }}</div>
-              <div v-if="row.redFlushRefundCents" class="muted">
+              <div v-if="row.redFlushRefundCents != null" class="muted">
                 红冲退款 {{ yuan(row.redFlushRefundCents) }}
               </div>
             </template>

@@ -111,12 +111,41 @@ public class MerchantSettlementBillService {
     }
 
     /**
+     * 账期未结束不得定版（2026-12-27 月结错单修复）：本月单只是滚动快照
+     * （调度每日重建刷新），未到月末就 CONFIRMED 会冻结半月金额——此后本月
+     * 新增分账被 upsert 的 CONFIRMED 冻结挡住、只能靠漂移异常+调整单补，
+     * 正是「12 月未到月底已生成定版单」的错单形态。作废同理：VOIDED 是永久
+     * 墓碑，本月作废会挡住本月剩余天数的自动出账。两者一律等账期结束
+     * （Asia/Shanghai 日历月进入次月）后才可操作；商户中途退场需提前结账/
+     * 作废的口径未拍板前 fail-closed，不开后门。
+     */
+    static void requirePeriodEnded(YearMonth period, String action) {
+        if (period == null) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "月结单账期缺失，不可" + action);
+        }
+        YearMonth current = YearMonth.now(ZONE);
+        if (!period.isBefore(current)) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "账期 " + period + " 尚未结束（本月为滚动快照），不可" + action
+                            + "；请于次月账期结束后操作");
+        }
+    }
+
+    /**
      * 重建某账期月的全部商户结算单（幂等，整月覆盖）。
      *
      * @return 写入行数（insert + update，不含删除的陈旧行）
      */
     @Transactional
     public int rebuildMonth(YearMonth month) {
+        // 未来账期不生成（2026-12-27 月结错单修复）：调度只重建本月+历史未确认月，
+        // 未来月出现分账只可能是时钟漂移/脏数据，生成未来月结单即错月份单据。
+        // 本月允许（滚动快照），定版由 requirePeriodEnded 挡。
+        if (month == null || month.isAfter(YearMonth.now(ZONE))) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "不可重建未来账期的月结单：" + month);
+        }
         String lockKey = settlementBillLockKey(month);
         if (!distributedLockService.tryLock(lockKey, LOCK_LEASE_SECONDS, 5)) {
             log.warn("settlement bill rebuild lock busy month={}", month);
@@ -255,7 +284,13 @@ public class MerchantSettlementBillService {
             throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
                     "月结单已作废，不可确认");
         }
+        if (bill.getPeriodMonth() == null) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "月结单账期缺失，不可确认");
+        }
         YearMonth period = YearMonth.from(bill.getPeriodMonth());
+        // 未到月末不得定版：本月滚动快照确认后金额冻结，剩余天数分账进不了单（错单）。
+        requirePeriodEnded(period, "确认定版");
         return withLock(settlementBillLockKey(period), () -> doConfirm(operatorId, billNo.trim(),
                 expectedMerchantCents, period));
     }
@@ -269,6 +304,9 @@ public class MerchantSettlementBillService {
         if ("CONFIRMED".equalsIgnoreCase(bill.getStatus())) {
             return bill;
         }
+        // 锁内按重读行再验账期：防锁外读到的账期与锁内行不一致时串单定版。
+        requirePeriodEnded(bill.getPeriodMonth() == null ? null
+                : YearMonth.from(bill.getPeriodMonth()), "确认定版");
         if (bill.getMerchantCents() != expectedMerchantCents) {
             throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
                     "月结金额已变动（当前商户分成 " + bill.getMerchantCents() + " 分），请刷新后重新确认");
@@ -280,7 +318,10 @@ public class MerchantSettlementBillService {
                 .eq(MerchantSettlementBill::getMerchantId, bill.getMerchantId())
                 .eq(MerchantSettlementBill::getPeriodMonth, bill.getPeriodMonth())
                 // 状态 CAS：并发确认/重建插队时只有一方能改（MyBatis-Plus 的 wrapper 仅作 WHERE）
-                .eq(MerchantSettlementBill::getStatus, "PENDING"));
+                .eq(MerchantSettlementBill::getStatus, "PENDING")
+                // 金额 CAS：二次确认金额进 WHERE，锁租约失效/重建插队改额时 0 行→409，
+                // 不允许照着已被刷新掉的旧数字签字（读后校验与 UPDATE 之间无窗口）。
+                .eq(MerchantSettlementBill::getMerchantCents, expectedMerchantCents));
         if (updated <= 0) {
             throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
                     "月结单已被并发确认或重建，请刷新后重试");
@@ -322,7 +363,13 @@ public class MerchantSettlementBillService {
             throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
                     "已确认月结单不可作废，差异请走月结调整单");
         }
+        if (bill.getPeriodMonth() == null) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "月结单账期缺失，不可作废");
+        }
         YearMonth period = YearMonth.from(bill.getPeriodMonth());
+        // 未到月末不得作废：VOIDED 永久墓碑会挡住本月剩余天数自动出账（错单）。
+        requirePeriodEnded(period, "作废");
         return withLock(settlementBillLockKey(period), () -> {
             MerchantSettlementBill current = billRepository.selectList(
                     Wrappers.<MerchantSettlementBill>lambdaQuery()
@@ -332,6 +379,9 @@ public class MerchantSettlementBillService {
             if ("VOIDED".equalsIgnoreCase(current.getStatus())) {
                 return current;
             }
+            // 锁内按重读行再验账期（同 confirm，防串单）。
+            requirePeriodEnded(current.getPeriodMonth() == null ? null
+                    : YearMonth.from(current.getPeriodMonth()), "作废");
             MerchantSettlementBill patch = new MerchantSettlementBill();
             patch.setStatus("VOIDED");
             int updated = billRepository.update(patch, Wrappers.<MerchantSettlementBill>lambdaQuery()

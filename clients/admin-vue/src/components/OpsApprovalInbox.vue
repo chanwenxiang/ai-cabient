@@ -630,11 +630,23 @@ async function inlineReview(task: ApprovalTask, approve: boolean) {
       );
       const lines = detail?.lines || [];
       if (!detail || !lines.length) throw new Error('明细为空');
+      // 任一行数量/单价缺失 ⇒ 合计未知，抛错不低估采购金额
+      if (
+        lines.some(
+          (l) =>
+            l.orderedQty == null ||
+            l.unitCostCents == null ||
+            !Number.isFinite(Number(l.orderedQty)) ||
+            !Number.isFinite(Number(l.unitCostCents))
+        )
+      ) {
+        throw new Error('采购单明细金额未统计');
+      }
       const totalCents = lines.reduce(
-        (sum, l) => sum + Number(l.orderedQty || 0) * Number(l.unitCostCents || 0),
+        (sum, l) => sum + Number(l.orderedQty) * Number(l.unitCostCents),
         0
       );
-      const totalQty = lines.reduce((sum, l) => sum + Number(l.orderedQty || 0), 0);
+      const totalQty = lines.reduce((sum, l) => sum + Number(l.orderedQty), 0);
       detailLines.push(
         `供应商：${detail.supplierName || detail.supplierId || '-'} · 仓库：${detail.warehouseName || detail.warehouseId || '-'}`
       );

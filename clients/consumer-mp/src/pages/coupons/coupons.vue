@@ -30,6 +30,10 @@
         </view>
       </empty-state>
       <view v-else>
+        <view v-if="loadError" class="refresh-banner">
+          <text>刷新失败，当前显示的是上次数据</text>
+          <text role="button" class="refresh-retry" @click="load">重试</text>
+        </view>
         <view
           v-for="c in list"
           :key="c.couponId"
@@ -55,10 +59,7 @@
               }}</text>
             </view>
             <text class="coupon-name">{{ c.couponName }}</text>
-            <text v-if="(c.minSpendCents ?? 0) > 0" class="coupon-limit"
-              >满{{ fmtMoney(c.minSpendCents) }}可用</text
-            >
-            <text v-else class="coupon-limit">无门槛</text>
+            <text class="coupon-limit">{{ minSpendText(c) }}</text>
             <text v-if="c.status === 'USED' && c.usedAt" class="coupon-expire"
               >使用于 {{ formatTime(c.usedAt) }}</text
             >
@@ -162,6 +163,10 @@ const emptyHint = computed(() =>
 // R11-C-N3：onShow 与切 tab 的 load 可并发——旧 tab 的响应晚到会覆盖新 tab 列表
 //（tab 高亮与内容错位）。声明先于 onShow 注册（TDZ 同科）。
 let couponLoadSeq = 0;
+/** 当前 list 实际对应的 tab；切 tab 失败时旧 tab 列表不得顶新 tab 高亮展示。 */
+let loadedTab: string | null = null;
+/** onLoad 恢复筛选会触发 watch：鉴权完成前不发请求，避免未登录先打接口再跳登录的竞态。 */
+let authReady = false;
 
 onShow(async () => {
   // A10：清掉旧版「优先使用」的残留指定，结算统一自动择优
@@ -174,9 +179,12 @@ onShow(async () => {
     });
     return;
   }
+  authReady = true;
   await load();
 });
-watch(activeTab, () => load());
+watch(activeTab, () => {
+  if (authReady) void load();
+});
 
 async function load() {
   const seq = ++couponLoadSeq;
@@ -187,12 +195,16 @@ async function load() {
     const rows = await consumerApi.myCoupons(requestedTab || undefined);
     if (seq !== couponLoadSeq) return;
     list.value = rows;
+    loadedTab = requestedTab;
   } catch (e) {
-    // 切 tab 失败必须提示：旧 tab 数据留着渲染会让「tab 高亮」与「列表内容」错位（审计 M4）。
-    // 但初次加载失败时页面已渲染持久 error-state（含重试），同一错误不再弹 toast（审计 B2）。
     if (seq !== couponLoadSeq) return;
     loadError.value = e instanceof Error ? e.message : '加载失败';
-    if (list.value.length) showError(loadError.value);
+    if (loadedTab !== requestedTab) {
+      // 切 tab 失败：清旧 tab 列表走 error-state，禁止 tab 高亮与内容错位（审计 M4）
+      list.value = [];
+    } else if (list.value.length) {
+      showError(loadError.value);
+    }
   } finally {
     if (seq === couponLoadSeq) loading.value = false;
   }
@@ -202,9 +214,20 @@ function typeText(t?: string) {
   return displayLabel('coupon_type', t || '', '优惠券');
 }
 
+/** 门槛缺失/非法≠无门槛：显式 0 才无门槛，未知以结算为准。 */
+function minSpendText(c: CouponDto) {
+  const cents = c.minSpendCents;
+  if (cents == null || !Number.isFinite(Number(cents)) || Number(cents) < 0) {
+    return '门槛以结算为准';
+  }
+  return Number(cents) > 0 ? `满${fmtMoney(Number(cents))}可用` : '无门槛';
+}
+
 function deviceScopeText(scope?: string) {
-  const s = String(scope || 'ALL').toUpperCase();
-  if (s === 'ALL' || !s) return '全柜可用';
+  // 缺失≠全柜可用：未知范围只能说以结算为准，显式 ALL 才显全柜可用
+  if (!scope || !String(scope).trim()) return '适用柜机以结算为准';
+  const s = String(scope).trim().toUpperCase();
+  if (s === 'ALL') return '全柜可用';
   if (s === 'SELECTED' || s === 'DEVICE' || s === 'DEVICES') return '指定柜机可用';
   return `适用范围 ${scope}`;
 }
@@ -244,6 +267,27 @@ function goMarketing() {
   text-align: center;
   padding: 80rpx var(--page-gutter);
   color: var(--text-muted);
+}
+.refresh-banner {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  margin-bottom: var(--gap-sm);
+  padding: 12rpx var(--gap-sm);
+  border-radius: var(--radius-tag);
+  background: var(--warning-soft);
+  color: var(--color-warning);
+  font-size: 24rpx;
+}
+.refresh-retry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-weight: 600;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  text-align: right;
+  box-sizing: border-box;
 }
 .coupon-card {
   display: flex;

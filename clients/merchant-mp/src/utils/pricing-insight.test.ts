@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  avgDailySalesText,
   buildOnboardingTasks,
   cabinetCoverText,
   sellThroughText,
@@ -37,6 +38,18 @@ describe('pricing-insight · 第六轮路B', () => {
     expect(coverLevel({ quantity: 10, avgDailySales: 2, shelfLifeDays: 30 })).toBe('ok');
     expect(coverText({ quantity: 5, avgDailySales: 0 })).toContain('滞销');
     expect(coverText({ quantity: 60, avgDailySales: 1, shelfLifeDays: 30 })).toContain('超保质期');
+    // 覆盖分母是有销量日均，文案须标注口径，不能让商户按自然日均核对
+    expect(coverText({ quantity: 10, avgDailySales: 2 })).toBe('覆盖 5.0 天（按有销量日）');
+  });
+
+  it('有销量日均：缺失不假 0/NaN，未统计不判滞销', () => {
+    expect(avgDailySalesText(2)).toBe('2.0 件');
+    expect(avgDailySalesText(0)).toBe('0.0 件');
+    expect(avgDailySalesText(null)).toBe('未统计');
+    expect(avgDailySalesText(undefined)).toBe('未统计');
+    expect(avgDailySalesText(Number.NaN)).toBe('未统计');
+    expect(coverLevel({ quantity: 5, avgDailySales: null })).toBe('unknown');
+    expect(coverText({ quantity: 5, avgDailySales: null })).toContain('动销未统计');
   });
 
   it('榜单：毛利额/毛利率排序与慢销升序', () => {

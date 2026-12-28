@@ -19,6 +19,10 @@
         <app-button label="查看我的订单" @click="goOrders" />
       </empty-state>
       <view v-else>
+        <view v-if="error" class="refresh-banner">
+          <text>刷新失败，当前显示的是上次数据</text>
+          <text role="button" class="refresh-retry" @click="load">重试</text>
+        </view>
         <view
           v-for="inv in invoices"
           :key="inv.invoiceId"
@@ -113,6 +117,7 @@ async function load() {
     invoices.value = rows || [];
   } catch (e) {
     if (seq !== loadSeq) return;
+    // 有旧列表保留 + 横幅；无旧列表才整页错误态（模板按 invoices.length 分流）
     error.value = e instanceof Error ? e.message : '发票列表加载失败，请重试';
   } finally {
     if (seq === loadSeq) loading.value = false;
@@ -135,8 +140,14 @@ async function onWithdraw(inv: InvoiceRow) {
     showSuccess('开票申请已撤回');
     await load();
   } catch (e) {
-    showLongError(e, '撤回失败');
+    // 撤回结果未知先对账：重拉列表看状态是否已变，不直接报失败诱导重复撤回
     await load();
+    const fresh = invoices.value.find((x) => x.invoiceId === inv.invoiceId);
+    if (!fresh || !canWithdrawInvoice(fresh.status)) {
+      showSuccess('开票申请已撤回');
+    } else {
+      showLongError(e, '撤回失败');
+    }
   } finally {
     withdrawingId.value = null;
   }
@@ -180,6 +191,27 @@ onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
   box-sizing: border-box;
 }
 /* 可点发票卡显式 min-height：触控热区短边 ≥88rpx 可证（touch-target 门禁） */
+.refresh-banner {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  margin-bottom: var(--gap-sm);
+  padding: 12rpx var(--gap-sm);
+  border-radius: var(--radius-tag);
+  background: var(--warning-soft);
+  color: var(--color-warning);
+  font-size: 24rpx;
+}
+.refresh-retry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-weight: 600;
+  min-width: 88rpx;
+  min-height: 88rpx;
+  text-align: right;
+  box-sizing: border-box;
+}
 .invoice-card {
   min-height: 88rpx;
 }

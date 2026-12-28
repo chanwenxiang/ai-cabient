@@ -1,13 +1,12 @@
 package com.aicabinet.common.dto;
 
-import jakarta.validation.constraints.NotNull;
-
 /**
  * V312：录入盘点实盘数。
  *
- * @param countedQty 实盘数量
- * @param notes 备注（自由文本）
- * @param diffReason
+ * @param countedQty 实盘数量；{@code null} = 显式清空已保存实盘、回到未录入
+ *                   （商户端清空输入框后保存）。未录完的行 complete 仍拒绝提交。
+ * @param notes 备注（自由文本）；空/null = 清空备注
+ * @param diffReason 差异原因；空/null = 清空分类，未录入行一律清空
  *        V312 新增 —— 盘点差异原因分类（见 {@code StocktakeDiffReason}）。
  *        <p>🔴 <b>刻意不设为必填</b>：强制填写会让人为了过校验而随便选一个，
  *        那比「没有分类」更坏 —— 假数据会让「某仓反复盘亏」这类异常模式彻底看不出来。
@@ -16,7 +15,7 @@ import jakarta.validation.constraints.NotNull;
  *        因为方向填反时统计会把「货多了」算成「货少了」，报表上很难发现。
  */
 public record UpdateStocktakeLineRequest(
-        @NotNull Integer countedQty,
+        Integer countedQty,
         String notes,
         String diffReason
 ) {}
