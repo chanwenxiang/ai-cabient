@@ -1,0 +1,1 @@
+function i(n){const e=(n.merchantId||"").trim(),r=(n.merchantName||"").trim();return{name:r||e||"无",id:r&&e?e:""}}function t(n,e){return e?"—":n==null||!Number.isFinite(n)?"…":String(n)}export{t as e,i as s};
