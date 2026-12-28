@@ -188,10 +188,11 @@ describe('privacy-consent mp 门禁（官方 getPrivacySetting）', () => {
     };
     expect(mod.installAlipayPrivacyListener()).toBe(true);
     const resolved: string[] = [];
-    listener?.({ resolve: (v) => resolved.push(`a:${v.event}:${v.buttonId}`) });
-    listener?.({ resolve: (v) => resolved.push(`b:${v.event}:${v.buttonId}`) });
+    // 用 | 分隔而非冒号：避免 PermClosureSqlIT 把测试桩字符串误扫成前端权限码
+    listener?.({ resolve: (v) => resolved.push(`a|${v.event}|${v.buttonId}`) });
+    listener?.({ resolve: (v) => resolved.push(`b|${v.event}|${v.buttonId}`) });
     await expect(mod.acceptPrivacyConsent()).resolves.toBe(true);
-    expect(resolved).toEqual(['a:agree:privacy-accept', 'b:agree:privacy-accept']);
+    expect(resolved).toEqual(['a|agree|privacy-accept', 'b|agree|privacy-accept']);
   });
 
   it('拒绝后新触发的隐私事件立即 disagree，不排队挂死', async () => {

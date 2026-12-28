@@ -164,7 +164,7 @@ class CloseClaimAndExpiryTaskRowLockSqlIT {
 
     // ---------- 播种 ----------
 
-    /** APPROVED 单 + 一行盘亏（gap_qty=-2、gap_amount=-200 分）待处置。 */
+    /** APPROVED 单 + 一行盘亏（gap_qty=-2、gap_amount=200 分无符号金额）待处置。 */
     private long seedApprovedSheetWithGapLine() {
         String yearMonth = "2099-0" + (System.nanoTime() % 9 + 1);
         WarehouseMonthlyCloseSheet sheet = new WarehouseMonthlyCloseSheet();
@@ -197,7 +197,8 @@ class CloseClaimAndExpiryTaskRowLockSqlIT {
         line.setExpectedQty(10);
         line.setCountedQty(8);
         line.setGapQty(-2);
-        line.setGapAmountCents(-200L);
+        // gap_amount_cents 与生产口径一致：无符号正金额（unitPrice * abs(gapQty)）
+        line.setGapAmountCents(200L);
         line.setGapDisposition(WarehouseMonthlyCloseLine.DISP_PENDING);
         line.setUnitPriceCents(100L);
         lineMapper.insert(line);
