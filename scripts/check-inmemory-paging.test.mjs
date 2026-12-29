@@ -202,11 +202,13 @@ function main() {
     });
     expectFinding(fixture, '锚点失效', '分页方法锚点', { minPageMethods: 99 });
 
-    // 9) 真仓：10 处 ↔ 10 条，方法数锚点满足（批 3b 后 9 处；批次B CabinetMonthlyPnlService#list 登记后 9→10）
+    // 9) 真仓：7 处 ↔ 7 条，方法数锚点满足（批 3b 后 9 处；批次B CabinetMonthlyPnlService#list 登记后 9→10；
+    //    2026-12-29 三项分页下推修复落地：CompetitiveGapService#salesReportPage、
+    //    OpsDeviceAdminService#deviceReports、CabinetMonthlyPnlService#list，10→7）
     const live = checkProject(ROOT);
     assert(live.ok, `真仓应绿，实际 ${JSON.stringify(live.findings)}`);
-    assert(live.hits.length === 10, `真仓应有 10 处内存分页，实际 ${live.hits.length}`);
-    assert(live.allowlistCount === 10, `真仓应有 10 条清单，实际 ${live.allowlistCount}`);
+    assert(live.hits.length === 7, `真仓应有 7 处内存分页，实际 ${live.hits.length}`);
+    assert(live.allowlistCount === 7, `真仓应有 7 条清单，实际 ${live.allowlistCount}`);
     assert(live.pageMethods >= 60, `真仓分页方法数 ${live.pageMethods} 低于锚点`);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
