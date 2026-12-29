@@ -12,10 +12,24 @@
  * 极易误报。而 mp-alipay 编译产物的 `.axml`（页面模板）与 `app.json`（标题）就是
  * **支付宝端最终会展示/被机审扫描的内容**，直接扫产物零误报、零漏报。
  *
- * 为什么只扫 .axml + app.json，不扫 .js：.js 里的「微信」几乎全是三元/if 分支的
- * **死字符串**（如 `isMpAlipay ? 支付宝文案 : 微信文案`，微信文案在支付宝端运行时永不
- * 执行），机审基于页面截图/标题扫描，不扫 .js 文本；全清会破坏双端代码。故只钉
- * 「用户可见/机审可见」的 .axml 模板与 app.json 标题。
+ * .js 扫描口径（2026-12-29 外部审查 A8 扩面）：朴素全扫「微信」会因双端三元
+ * 死字符串误报红，故 .js 只钉**高危短语**（微信原路退回/微信支付分/服务号/
+ * 不做支付宝），且两类上下文豁免并在判据里明示边界：
+ *   a. 字典数据条目（`WECHAT: '微信'`、`PAYSCORE: '微信支付分'`）——共享字典
+ *      本体进包是既定事实，渲染收口在 pay-channel-label，字典条目本身不渲染；
+ *   b. 平台守卫**死分支**（A-8 二修：旧「命中前 400 字符内有 isMpAlipay/
+ *      entryChannel 即豁免」是假豁免——无关赋值、entryChannel 渠道判据、
+ *      甚至 `isMpAlipay ? '微信支付分'` 这种支付宝端**活分支**都被放过）。
+ *      现只认同一语句段（上一个 `;` 之后）内方向明确的死分支形态：
+ *      `isMpAlipay ? … : '短语'`、`!isMpAlipay ? '短语'`、
+ *      `if (!isMpAlipay) …'短语'` 及 platform==='alipay' / !=='alipay' 同构式。
+ *      entryChannel 不是平台守卫（渠道值运行时可为 WECHAT），不再豁免——
+ *      渠道文案须条件编译排除或走 pay-channel-label。
+ * 无守卫、无条件出现的高危短语（新写死文案/字典直渲染）即红。
+ * 另扫产物全部 .json（A-8：页面级 defaultTitle 在 pages 下各页面 .json，
+ * 旧版只扫顶层 app.json，标题泄漏是盲区；A-10 即此面）。
+ * 另扫源码：消费者端禁止直调 displayLabel/dictLabel('pay_channel', …)
+ * （字典驱动渲染竞品标签，A2），必须走 utils/pay-channel-label。
  *
  * 判据：
  *   1. .axml 里出现「微信 | 支付分 | 服务号」——支付宝端模板泄漏微信竞品字样；
@@ -43,6 +57,33 @@ const DEFAULT_DIST = join(ROOT, 'clients', 'consumer-mp', 'dist', 'build', 'mp-a
 
 // 竞品/历史死文案：支付宝端模板与标题一律禁止
 const LEAK_RE = /微信|支付分|服务号|不做支付宝/;
+
+// A8：.js 高危短语（无条件出现即红；字典条目/平台守卫死分支豁免，见文件头）
+const JS_LEAK_RE = /微信原路退回|微信支付分|服务号|不做支付宝/g;
+const JS_DICT_ENTRY_RE = /(WECHAT|PAYSCORE)\s*:\s*["'`][^"'`]*$/;
+// A-8 二修：守卫豁免只认同语句段内方向明确的死分支（段尾即命中短语起点）。
+// 活分支（isMpAlipay ? '微信支付分'）与无关守卫提及都不匹配 ⇒ 照常判红。
+const JS_DEAD_BRANCH_RES = [
+  // isMpAlipay ? <支付宝文案> : '短语'（命中在 else 分支，支付宝端不可达）
+  /\b(?:isMpAlipay|isAlipay)\s*\?[^?:;]*:[^?:;]*$/,
+  // !isMpAlipay ? '短语'（命中在 then 分支）
+  /!\s*\b(?:isMpAlipay|isAlipay)\s*\?[^?:;]*$/,
+  // if (!isMpAlipay) …'短语'
+  /\bif\s*\(\s*!\s*(?:isMpAlipay|isAlipay)\s*\)[^;]*$/,
+  // platform === 'alipay' ? … : '短语' / platform !== 'alipay' ? '短语'
+  /\bplatform\s*===?\s*['"]alipay['"]\s*\?[^?:;]*:[^?:;]*$/,
+  /\bplatform\s*!==?\s*['"]alipay['"]\s*\?[^?:;]*$/
+];
+
+function isGuardedDeadBranch(text, matchIndex) {
+  // 同语句段：上一个分号之后到命中处（上限 400 字符防跨函数误认）
+  const segStart = Math.max(text.lastIndexOf(';', matchIndex - 1) + 1, matchIndex - 400, 0);
+  const segment = text.slice(segStart, matchIndex);
+  return JS_DEAD_BRANCH_RES.some((re) => re.test(segment));
+}
+
+// A8/A2：源码禁止字典直渲染支付渠道（必须走 pay-channel-label 收口）
+const SOURCE_BANNED_RE = /\b(?:displayLabel|dictLabel)\(\s*['"]pay_channel['"]/;
 
 // 防空扫阈值：正常 mp-alipay 产物有几十个 .axml，少于 8 视为产物残缺
 const MIN_AXML = 8;
@@ -78,11 +119,21 @@ function lineOf(text, index) {
  */
 export function checkLeak(input) {
   const problems = [];
-  const { axmls, appJson, hasDist } = input;
+  const { axmls, appJson, hasDist, jsFiles = [], jsonFiles = [], sourceFiles = [] } = input;
+
+  // A8 源码面：无产物（CI）也要查——字典直渲染是源码缺陷，不依赖构建。
+  for (const { rel, text } of sourceFiles) {
+    const m = SOURCE_BANNED_RE.exec(text);
+    if (m) {
+      problems.push(
+        `${rel}:${lineOf(text, m.index)} 字典直渲染 pay_channel（支付宝端会渲染竞品标签）——改走 utils/pay-channel-label 的 payChannelLabel`
+      );
+    }
+  }
 
   if (!hasDist) {
-    // 无产物：聚合链里跳过（调用方决定是否记绿），纯函数返回空即可。
-    return [];
+    // 无产物：产物面跳过（调用方决定是否记绿），源码面问题照常返回。
+    return problems;
   }
 
   if (axmls.length < MIN_AXML) {
@@ -109,6 +160,33 @@ export function checkLeak(input) {
     }
   }
 
+  // A-8 产物 .json 面：页面级 defaultTitle 等标题在 pages/**/*.json，
+  // 与 app.json 同为机审标题面，全量扫（app.json 已在上方单扫，此处跳过防重复报）。
+  for (const { rel, text } of jsonFiles) {
+    if (rel === 'app.json' || rel.endsWith('/app.json')) continue;
+    const m = LEAK_RE.exec(text);
+    if (m) {
+      problems.push(
+        `${rel}:${lineOf(text, m.index)} 页面标题（defaultTitle）泄漏竞品字样「${m[0]}」——机审会扫页面 json 标题，须按端分流标题`
+      );
+    }
+  }
+
+  // A8 产物 .js 面：高危短语无条件出现即红；字典条目/守卫死分支豁免（边界见文件头）。
+  for (const { rel, text } of jsFiles) {
+    JS_LEAK_RE.lastIndex = 0;
+    let m;
+    while ((m = JS_LEAK_RE.exec(text)) !== null) {
+      const window = text.slice(Math.max(0, m.index - 400), m.index);
+      if (JS_DICT_ENTRY_RE.test(window)) continue;
+      if (isGuardedDeadBranch(text, m.index)) continue;
+      problems.push(
+        `${rel}:${lineOf(text, m.index)} 支付宝端 JS 无条件泄漏高危短语「${m[0]}」——须条件编译排除、平台守卫分流或中性化文案`
+      );
+      break; // 每文件报首处即可，避免压缩包刷屏
+    }
+  }
+
   return problems;
 }
 
@@ -121,8 +199,24 @@ function main() {
     console.error(`${TAG} FAIL: 显式传入的产物目录不存在 app.json：${distDir}`);
     process.exit(1);
   }
+  // A8 源码面恒查（CI 无产物也查字典直渲染）；产物面无产物才跳过。
+  const srcDir = join(ROOT, 'clients', 'consumer-mp', 'src');
+  const sourceFiles = walk(srcDir, /\.(vue|ts)$/)
+    .filter((p) => !/\.test\.ts$/.test(p) && !p.endsWith('pay-channel-label.ts'))
+    .map((p) => ({
+      rel: relative(ROOT, p).replaceAll('\\', '/'),
+      text: readFileSync(p, 'utf8')
+    }));
+
   if (!arg && !hasDist) {
-    console.log(`${TAG} SKIP：无 mp-alipay 产物（CI 不构建小程序，跳过；本地构建后此门禁才生效）`);
+    const problems = checkLeak({ axmls: [], appJson: null, hasDist: false, sourceFiles });
+    if (problems.length) {
+      console.error(`${TAG} FAIL:\n  ${problems.join('\n  ')}\n`);
+      process.exit(1);
+    }
+    console.log(
+      `${TAG} SKIP 产物面：无 mp-alipay 产物（CI 不构建小程序）；源码面 ${sourceFiles.length} 文件零字典直渲染`
+    );
     return;
   }
 
@@ -130,15 +224,33 @@ function main() {
     rel: relative(ROOT, p).replaceAll('\\', '/'),
     text: readFileSync(p, 'utf8')
   }));
+  const jsFiles = walk(distDir, /\.js$/).map((p) => ({
+    rel: relative(ROOT, p).replaceAll('\\', '/'),
+    text: readFileSync(p, 'utf8')
+  }));
+  // A-8：页面级 .json（defaultTitle）与 app.json 同扫
+  const jsonFiles = walk(distDir, /\.json$/).map((p) => ({
+    rel: relative(distDir, p).replaceAll('\\', '/'),
+    text: readFileSync(p, 'utf8')
+  }));
   const appJsonPath = join(distDir, 'app.json');
   const appJson = existsSync(appJsonPath) ? readFileSync(appJsonPath, 'utf8') : null;
 
-  const problems = checkLeak({ axmls: axmlFiles, appJson, hasDist: true });
+  const problems = checkLeak({
+    axmls: axmlFiles,
+    appJson,
+    hasDist: true,
+    jsFiles,
+    jsonFiles,
+    sourceFiles
+  });
   if (problems.length) {
     console.error(`${TAG} FAIL:\n  ${problems.join('\n  ')}\n`);
     process.exit(1);
   }
-  console.log(`${TAG} OK：mp-alipay 产物 ${axmlFiles.length} 个 .axml + app.json 零竞品字样泄漏`);
+  console.log(
+    `${TAG} OK：mp-alipay 产物 ${axmlFiles.length} 个 .axml + ${jsFiles.length} 个 .js + 页面 .json（defaultTitle）零竞品字样泄漏，源码零字典直渲染`
+  );
 }
 
 // 被测试 import 时不执行主流程

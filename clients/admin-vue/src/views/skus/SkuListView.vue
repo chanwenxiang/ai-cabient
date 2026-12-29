@@ -1150,6 +1150,7 @@ const form = reactive({
   // 会无条件写入 weightGrams，不回传会把存量值置空；本项目无称重/运费链路，该字段无消费方。
   weightGrams: undefined as number | undefined,
   status: 'ACTIVE',
+  statusAtLoad: undefined as string | undefined,
   imageUrl: '',
   description: '',
   // preserve vision fields on update
@@ -1308,6 +1309,8 @@ function toUpsertBody(row: SkuCatalog, status: string): UpsertSkuRequest {
     spec: row.spec,
     unit: row.unit || '件',
     status,
+    // 状态 CAS：带读到行时的原状态，期间被召回/下架则服务端 409，不整行复活
+    expectedStatus: row.status || undefined,
     shelfLifeDays: row.shelfLifeDays,
     nearExpiryDays: row.nearExpiryDays,
     blockSaleDaysBeforeExpiry: row.blockSaleDaysBeforeExpiry,
@@ -1666,6 +1669,7 @@ function openEdit(row?: SkuCatalog) {
     form.weightGrams = row.weightGrams;
     // 原值回填：DISABLED（禁售）此前会被折成 ACTIVE，编辑保存即把禁售商品重新上架
     form.status = row.status ?? 'ACTIVE';
+    form.statusAtLoad = row.status ?? undefined;
     form.imageUrl = row.imageUrl || '';
     form.description = row.description || '';
     form.visionEnabled = row.visionEnabled ?? true;
@@ -1704,6 +1708,7 @@ function openEdit(row?: SkuCatalog) {
     form.category = '';
     form.weightGrams = undefined;
     form.status = 'ACTIVE';
+    form.statusAtLoad = undefined;
     form.imageUrl = '';
     form.description = '';
     form.visionEnabled = true;
@@ -1928,6 +1933,7 @@ async function saveEdit() {
       category: normalizeCategoryToCode(form.category) ?? '',
       weightGrams: form.weightGrams,
       status: form.status,
+      expectedStatus: form.existing ? form.statusAtLoad : undefined,
       imageUrl: form.imageUrl.trim(),
       description: form.description.trim(),
       // 清空语义：表单清空成本/限价时发 0（后端清除哨兵），发 undefined 会被

@@ -401,4 +401,40 @@ public interface DeviceInfoMapper extends BaseTradeMapper<DeviceInfo> {
                                           @Param("minLon") Double minLon,
                                           @Param("maxLon") Double maxLon);
 
+    /**
+     * 7-3 柜机营收报表分页：范围/关键词/在线状态/排序下推 SQL（LIMIT + COUNT）。
+     * allowedDeviceIds：null=全局不限，空集=空页（fail-closed，不查全表）。
+     * keyword 与旧内存口径一致：device_id/device_name 子串、大小写不敏感、通配符转义。
+     * page 为 0-based。
+     */
+    default com.baomidou.mybatisplus.extension.plugins.pagination.Page<DeviceInfo> searchReportPage(
+            Collection<String> allowedDeviceIds, String keyword, String online, String deviceId,
+            boolean ascending, int page, int size) {
+        if (allowedDeviceIds != null && allowedDeviceIds.isEmpty()) {
+            return new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(page + 1L, size, 0);
+        }
+        var q = Wrappers.<DeviceInfo>lambdaQuery();
+        if (allowedDeviceIds != null) {
+            q.in(DeviceInfo::getDeviceId, allowedDeviceIds);
+        }
+        if (deviceId != null && !deviceId.isBlank()) {
+            q.eq(DeviceInfo::getDeviceId, deviceId.trim());
+        }
+        if (online != null && !online.isBlank()) {
+            q.apply("UPPER(online_status) = {0}", online.trim().toUpperCase());
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim()
+                    .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            q.and(w -> w.apply("device_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("device_name ILIKE {0} ESCAPE '\\'", like));
+        }
+        if (ascending) {
+            q.orderByAsc(DeviceInfo::getDeviceId);
+        } else {
+            q.orderByDesc(DeviceInfo::getDeviceId);
+        }
+        return selectPage(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(page + 1L, size), q);
+    }
+
 }

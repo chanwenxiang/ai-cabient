@@ -85,6 +85,10 @@ public class WarehouseService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.aicabinet.trade.support.DisplayEnrichmentService displayEnrichmentService;
 
+    /** V658 非自营仓归属商户存在性校验（可选注入，不改构造器签名；生产环境必注入）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MerchantMapper merchantRepository;
+
     private com.aicabinet.trade.support.DisplayEnrichmentService display() {
         return displayEnrichmentService != null ? displayEnrichmentService
                 : com.aicabinet.trade.support.DisplayEnrichmentService.fallback();
@@ -2586,7 +2590,10 @@ public class WarehouseService {
                 w.getStatus(),
                 w.getCreatedAt(),
                 w.getManagerUserId(),
-                managerDtosOf(w.getWarehouseId()));
+                managerDtosOf(w.getWarehouseId()),
+                w.getOperationMode(),
+                w.getMerchantId(),
+                w.getLineLeaderUserId());
     }
 
     /**
@@ -2673,6 +2680,7 @@ public class WarehouseService {
      *                       空列表 = 清空；顺序有意义——**第一位即主责人**，
      *                       同步写入派生列 {@code warehouse.manager_user_id}（月结/外部导入仍读它）。
      */
+    /** 兼容旧调用方（CSV 导入等）：不改 V658 经营模式/归属配置。 */
     @Transactional
     public WarehouseDto upsertWarehouse(
             Long operatorId,
@@ -2681,6 +2689,26 @@ public class WarehouseService {
             String address,
             String status,
             List<Long> managerUserIds) {
+        return upsertWarehouse(operatorId, warehouseId, warehouseName, address, status,
+                managerUserIds, null, null, null);
+    }
+
+    /**
+     * @param operationMode    V658 经营模式 DIRECT/NON_DIRECT；null=不改，空串=清空为未配置
+     * @param merchantId       非自营归属商户；null=不改，空串=清空
+     * @param lineLeaderUserId 直营线长；null=不改，{@code <=0}=清空
+     */
+    @Transactional
+    public WarehouseDto upsertWarehouse(
+            Long operatorId,
+            String warehouseId,
+            String warehouseName,
+            String address,
+            String status,
+            List<Long> managerUserIds,
+            String operationMode,
+            String merchantId,
+            Long lineLeaderUserId) {
         if (warehouseName == null || warehouseName.isBlank()) {
             throw badRequest("warehouseName required");
         }
@@ -2726,10 +2754,22 @@ public class WarehouseService {
             // 主责人派生列：列表第一位。权限判据一律读 warehouse_manager，不读这一列。
             warehouse.setManagerUserId(nextManagers.isEmpty() ? null : nextManagers.get(0));
         }
+        String previousOwnership = ownershipAuditValue(warehouse);
+        applyOwnershipConfig(warehouse, operationMode, merchantId, lineLeaderUserId);
         if (creating || warehouse.getCreatedAt() == null) {
             warehouse.setCreatedAt(Instant.now());
         }
         warehouseRepository.save(warehouse);
+        String nextOwnership = ownershipAuditValue(warehouse);
+        if (!nextOwnership.equals(previousOwnership)) {
+            // 经营模式决定盘亏谁承担，变更必须留痕（同负责人变更口径）
+            auditService.appendLog(
+                    operatorId,
+                    "WAREHOUSE_OWNERSHIP",
+                    AUDIT_TARGET_WAREHOUSE,
+                    id,
+                    "ownership=" + previousOwnership + "->" + nextOwnership);
+        }
         // 负责人集合落库必须在 warehouse 保存之后（warehouse_manager.warehouse_id 有外键）
         if (nextManagers != null && !nextManagers.equals(previousManagers)) {
             syncManagers(id, nextManagers);
@@ -2759,6 +2799,68 @@ public class WarehouseService {
             }
         }
         return List.copyOf(uniq);
+    }
+
+    /**
+     * V658 经营模式/归属配置应用与校验（盘亏责任方自动判定判据，写错=损失转嫁错方）：
+     * 三入参各自 null=不改；最终组合必须自洽——DIRECT 须有线长且无商户，
+     * NON_DIRECT 须有商户且无线长，未配置三列皆空。只校验本次新绑定的线长/商户
+     * 存在性（重复保存已绑值不被账号后停用误伤，同负责人 CB-070 口径）。
+     */
+    private void applyOwnershipConfig(Warehouse warehouse, String operationMode,
+                                      String merchantId, Long lineLeaderUserId) {
+        String mode = operationMode == null ? warehouse.getOperationMode()
+                : operationMode.isBlank() ? null : operationMode.trim().toUpperCase(java.util.Locale.ROOT);
+        if (mode != null && !"DIRECT".equals(mode) && !"NON_DIRECT".equals(mode)) {
+            throw badRequest("经营模式只支持 DIRECT（直营）/ NON_DIRECT（非自营）: " + operationMode);
+        }
+        String merchant = merchantId == null ? warehouse.getMerchantId()
+                : merchantId.isBlank() ? null : merchantId.trim();
+        Long leader = lineLeaderUserId == null ? warehouse.getLineLeaderUserId()
+                : lineLeaderUserId <= 0L ? null : lineLeaderUserId;
+        if ("DIRECT".equals(mode)) {
+            if (leader == null) {
+                throw badRequest("直营仓必须绑定线长（盘亏由线长承担），请在仓库编辑里选择线长");
+            }
+            if (merchant != null) {
+                throw badRequest("直营仓不应绑定归属商户，请清空商户后再保存");
+            }
+            if (!leader.equals(warehouse.getLineLeaderUserId())) {
+                UserInfo candidate = userInfoRepository.selectById(leader);
+                if (candidate == null) {
+                    throw badRequest("线长用户编号 " + leader + " 不存在，请到「运营账号管理」核对后重选");
+                }
+                if (candidate.getStatus() != null && !"ACTIVE".equalsIgnoreCase(candidate.getStatus())) {
+                    throw badRequest("线长「" + describeManagerUser(leader) + "」账号已停用，请先启用或改指他人");
+                }
+            }
+        } else if ("NON_DIRECT".equals(mode)) {
+            if (merchant == null) {
+                throw badRequest("非自营仓必须绑定归属商户（盘亏由商户承担），请填写商户编号");
+            }
+            if (leader != null) {
+                throw badRequest("非自营仓不应绑定线长，请清空线长后再保存");
+            }
+            if (!merchant.equals(warehouse.getMerchantId()) && merchantRepository != null
+                    && merchantRepository.findById(merchant).isEmpty()) {
+                throw badRequest("归属商户编号 " + merchant + " 不存在，请到「商户管理」核对后重填");
+            }
+        } else if (merchant != null || leader != null) {
+            throw badRequest("未配置经营模式时不能单独绑定商户/线长，请先选择直营或非自营");
+        }
+        warehouse.setOperationMode(mode);
+        warehouse.setMerchantId(merchant);
+        warehouse.setLineLeaderUserId(leader);
+    }
+
+    /** 经营模式审计值形态：{@code DIRECT/leader=42} / {@code NON_DIRECT/merchant=M1} / {@code UNCONFIGURED}。 */
+    private static String ownershipAuditValue(Warehouse warehouse) {
+        if (warehouse.getOperationMode() == null) {
+            return "UNCONFIGURED";
+        }
+        return warehouse.getOperationMode()
+                + "/merchant=" + warehouse.getMerchantId()
+                + "/leader=" + warehouse.getLineLeaderUserId();
     }
 
     /**

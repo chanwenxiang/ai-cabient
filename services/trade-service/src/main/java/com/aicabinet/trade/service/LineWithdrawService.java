@@ -476,6 +476,26 @@ public class LineWithdrawService {
     }
 
     public LineWithdrawRequestDto executePayout(long requestId) {
+        // 备付 gate（与商户提现同池）：此前线长打款不走 gatePayout，备付不足/账户停用
+        // 照样出款，渠道 NOT_ENOUGH 才暴露。状态闸在前，拦截时保留原状态可充值后重试。
+        LineWithdrawRequest pending = requireRequest(requestId);
+        if (!Set.of(STATUS_APPROVED, "FAILED").contains(pending.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "当前状态不可打款");
+        }
+        if (platformFundService != null) {
+            long fee = pending.getFeeCents() == null ? 0L : pending.getFeeCents();
+            long amount = pending.getAmountCents() == null ? 0L : pending.getAmountCents();
+            long netCents = Math.max(0L, amount - fee);
+            Optional<String> blocked = platformFundService.gateLinePayout(
+                    pending.getPayChannel(), netCents, requestId);
+            if (blocked.isPresent()) {
+                auditService.appendLog(null, "LINE_WITHDRAW_PAYOUT_BLOCKED", BIZ_LINE_WITHDRAW,
+                        String.valueOf(requestId),
+                        "备付不足跳过打款（保留原状态，充值登记后重试）；金额(分)=" + netCents
+                                + "；原因=" + blocked.get());
+                return toDto(requireRequest(requestId));
+            }
+        }
         LineWithdrawRequest paying = self.markPaying(requestId);
         LineManager manager = lineManagerService.requireManager(paying.getManagerId());
         PayoutAccount account;

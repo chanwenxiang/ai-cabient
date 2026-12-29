@@ -270,7 +270,6 @@ import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
-import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import { canVoidMachinePayeeBill } from '@/utils/void-entries';
 import SettlementPayeePicker from '@/components/SettlementPayeePicker.vue';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
@@ -323,7 +322,7 @@ function billStatusText(status: string): string {
 }
 
 // 列表状态机统一交给 CrudTable（防回潮门禁：新页面禁裸 el-table）。
-// 后端 list 无分页参数 ⇒ fetchPage 拉全量后按页切片，排序/分页在本页收敛。
+// 服务端分页（billId 降序），不再全量拉回切片。
 const crud = useCrudTable<MachinePayeeBill>({
   rowKey: (r) => r.billId,
   sort: { prop: 'billId', mode: 'local', defaultDir: 'desc' },
@@ -331,19 +330,13 @@ const crud = useCrudTable<MachinePayeeBill>({
     const q = new URLSearchParams();
     if (filterMonth.value) q.set('billMonth', filterMonth.value);
     if (filterStatus.value) q.set('status', filterStatus.value);
-    const all = await api.request<MachinePayeeBill[]>(
+    q.set('page', String(params.page));
+    q.set('size', String(params.size));
+    const r = await api.request<{ items: MachinePayeeBill[]; total: number }>(
       `${AdminEndpoints.machinePayeeBills}?${q.toString()}`,
       'GET'
     );
-    // 🔴 先排序再切片：CrudTable 的 local 排序只作用于本页，原「先切片后排序」⇒ 跨页顺序断裂
-    //（第 1 页 20→1、第 2 页 40→21，工具条却写着「按账单编号 降序」）
-    const sorted = sortByPrimaryKey(
-      all,
-      (params.sortProp ?? 'billId') as keyof MachinePayeeBill,
-      params.sortDir ?? 'desc'
-    );
-    const start = params.page * params.size;
-    return { items: sorted.slice(start, start + params.size), total: all.length };
+    return { items: r.items || [], total: r.total ?? 0 };
   }
 });
 

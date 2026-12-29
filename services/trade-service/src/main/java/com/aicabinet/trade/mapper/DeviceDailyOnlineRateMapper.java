@@ -63,9 +63,24 @@ public interface DeviceDailyOnlineRateMapper extends BaseTradeMapper<DeviceDaily
      * 只给下界会把今天的半成品快照（若任务改时点写入）也算进来变成 8 天。
      */
     default Map<String, Double> avgRateByDeviceBetween(LocalDate fromDate, LocalDate toDate) {
-        List<DeviceDailyOnlineRate> rows = selectList(Wrappers.<DeviceDailyOnlineRate>lambdaQuery()
+        return avgRate(selectList(Wrappers.<DeviceDailyOnlineRate>lambdaQuery()
                 .ge(DeviceDailyOnlineRate::getKpiDate, fromDate)
-                .le(DeviceDailyOnlineRate::getKpiDate, toDate));
+                .le(DeviceDailyOnlineRate::getKpiDate, toDate)));
+    }
+
+    /** 7-3：只取本页柜机的近 7 日在线率，不再全平台预取。deviceIds 空集回空表。 */
+    default Map<String, Double> avgRateByDeviceBetweenForDevices(
+            java.util.Collection<String> deviceIds, LocalDate fromDate, LocalDate toDate) {
+        if (deviceIds == null || deviceIds.isEmpty()) {
+            return Map.of();
+        }
+        return avgRate(selectList(Wrappers.<DeviceDailyOnlineRate>lambdaQuery()
+                .in(DeviceDailyOnlineRate::getDeviceId, deviceIds)
+                .ge(DeviceDailyOnlineRate::getKpiDate, fromDate)
+                .le(DeviceDailyOnlineRate::getKpiDate, toDate)));
+    }
+
+    private static Map<String, Double> avgRate(List<DeviceDailyOnlineRate> rows) {
         Map<String, double[]> acc = new HashMap<>();
         for (DeviceDailyOnlineRate r : rows) {
             if (r.getDeviceId() == null || r.getRate() == null) {

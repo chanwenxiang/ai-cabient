@@ -182,8 +182,14 @@ public class OpsExceptionController {
     }
     private boolean alreadyProcessed(OpsExceptionDetailDto detail, String idempotencyKey) {
         String marker = com.aicabinet.trade.service.OpsExceptionService.IDEMPOTENCY_MARKER + idempotencyKey;
+        // 只认成功动作的标记：重试尝试（OPS_EXCEPTION_RETRY）在执行前就落标记，
+        // 执行失败后同 key 重放此前直接 200 回现有结果、永不重跑。存量尝试标记
+        // 同样是 OPS_EXCEPTION_RETRY 动作，一并被此过滤排除。
         return detail.actions().stream().anyMatch(action -> action.detail() != null
-                && action.detail().contains(marker));
+                && action.detail().contains(marker)
+                && ("OPS_EXCEPTION_RETRY_SUCCESS".equals(action.action())
+                        || "OPS_EXCEPTION_CANCEL_SESSION".equals(action.action())
+                        || "OPS_EXCEPTION_MANUAL_RESOLVE".equals(action.action())));
     }
     @RequiresPermissions("ops:exception:handle")
     @PostMapping("/{id}/resolve") public ApiResponse<DisplayEnrichedDtos.ExceptionEnriched> resolve(HttpServletRequest request,

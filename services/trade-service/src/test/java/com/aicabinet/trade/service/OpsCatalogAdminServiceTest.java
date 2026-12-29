@@ -195,7 +195,7 @@ class OpsCatalogAdminServiceTest {
         existing.setSkuId("311");
         existing.setSkuName("旧名");
         existing.setOperationScope("DIRECT");
-        when(skuCatalogRepository.findById("311")).thenReturn(java.util.Optional.of(existing));
+        when(skuCatalogRepository.findByIdForUpdate("311")).thenReturn(java.util.Optional.of(existing));
         when(skuCatalogRepository.existsByBarcode(null, "311")).thenReturn(false);
         when(skuCatalogRepository.existsByNameAndSpec("新名", null, "311")).thenReturn(false);
         when(skuCatalogRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -218,6 +218,59 @@ class OpsCatalogAdminServiceTest {
         assertEquals(null, captor.getValue().getOperationScope());
     }
 
+    /** stale 行整行回写：读到 ACTIVE、期间被召回 INACTIVE，调价回写不得复活。 */
+    @Test
+    void updateSku_staleExpectedStatusConflicts() {
+        SkuCatalog existing = new SkuCatalog();
+        existing.setSkuId("100017");
+        existing.setSkuName("可乐");
+        existing.setStatus("INACTIVE");
+        existing.setOffShelfMode("RECALL");
+        when(skuCatalogRepository.findByIdForUpdate("100017"))
+                .thenReturn(java.util.Optional.of(existing));
+        UpsertSkuRequest req = new UpsertSkuRequest(
+                "100017", "可乐", 399, 500, true,
+                null, null, null, null, "ACTIVE",
+                null, null, null, null, null, null,
+                null, null, null, null, null,
+                null, null, null, "件", 1, null, null, null,
+                java.util.List.of(new com.aicabinet.common.dto.SkuSceneLimitItem("OFFICE", 5)),
+                null, null, null, "ACTIVE");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.updateSku(10001L, "100017", req));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(skuCatalogRepository, never()).save(any());
+        assertEquals("INACTIVE", existing.getStatus());
+    }
+
+    /** 外部82条 2-1：未带 expectedStatus 的整行回写不得复活召回商品。 */
+    @Test
+    void updateSku_recalledWithoutExpectedStatusCannotRevive() {
+        SkuCatalog existing = new SkuCatalog();
+        existing.setSkuId("100017");
+        existing.setSkuName("可乐");
+        existing.setStatus("INACTIVE");
+        existing.setOffShelfMode("RECALL");
+        when(skuCatalogRepository.findByIdForUpdate("100017"))
+                .thenReturn(java.util.Optional.of(existing));
+        UpsertSkuRequest req = new UpsertSkuRequest(
+                "100017", "可乐", 399, 500, true,
+                null, null, null, null, "ACTIVE",
+                null, null, null, null, null, null,
+                null, null, null, null, null,
+                null, null, null, "件", 1, null, null, null,
+                java.util.List.of(new com.aicabinet.common.dto.SkuSceneLimitItem("OFFICE", 5)));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.updateSku(10001L, "100017", req));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(skuCatalogRepository, never()).save(any());
+        assertEquals("INACTIVE", existing.getStatus());
+    }
+
     /** MA-R1：下架（status 变化）此前审计 detail 完全无痕——100016-18 何时下架全靠猜。 */
     @Test
     void updateSku_statusChangeRecordedInAuditDetail() {
@@ -226,7 +279,7 @@ class OpsCatalogAdminServiceTest {
         existing.setSkuName("可乐330");
         existing.setStatus("ACTIVE");
         existing.setPriceCents(350);
-        when(skuCatalogRepository.findById("100016")).thenReturn(java.util.Optional.of(existing));
+        when(skuCatalogRepository.findByIdForUpdate("100016")).thenReturn(java.util.Optional.of(existing));
         when(skuCatalogRepository.existsByBarcode(null, "100016")).thenReturn(false);
         when(skuCatalogRepository.existsByNameAndSpec("可乐330", null, "100016")).thenReturn(false);
         when(skuCatalogRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -267,7 +320,7 @@ class OpsCatalogAdminServiceTest {
         existing.setStatus("ACTIVE");
         existing.setPriceCents(350);
         existing.setImageUrl("/api/v2/media/sku-images/100");
-        when(skuCatalogRepository.findById("100016")).thenReturn(java.util.Optional.of(existing));
+        when(skuCatalogRepository.findByIdForUpdate("100016")).thenReturn(java.util.Optional.of(existing));
         when(skuCatalogRepository.existsByBarcode(null, "100016")).thenReturn(false);
         when(skuCatalogRepository.existsByNameAndSpec("可乐330", null, "100016")).thenReturn(false);
         // SKU-A 仍引用同一 URL（sha 去重共享 fileId）
@@ -297,7 +350,7 @@ class OpsCatalogAdminServiceTest {
         existing.setStatus("ACTIVE");
         existing.setPriceCents(350);
         existing.setImageUrl("/api/v2/media/sku-images/100");
-        when(skuCatalogRepository.findById("100016")).thenReturn(java.util.Optional.of(existing));
+        when(skuCatalogRepository.findByIdForUpdate("100016")).thenReturn(java.util.Optional.of(existing));
         when(skuCatalogRepository.existsByBarcode(null, "100016")).thenReturn(false);
         when(skuCatalogRepository.existsByNameAndSpec("可乐330", null, "100016")).thenReturn(false);
         when(skuCatalogRepository.existsByImageUrl("/api/v2/media/sku-images/100", null)).thenReturn(false);

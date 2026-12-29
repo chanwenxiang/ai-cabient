@@ -119,7 +119,11 @@
             />
           </view>
           <!-- #endif -->
-          <view v-if="devTools && mockRechargeEnabled" class="btn-slot">
+          <!-- A6：支付宝端已有支付宝充值按钮时不重复列体验按钮 -->
+          <view
+            v-if="devTools && mockRechargeEnabled && !(isMpAlipay && alipayRechargeEnabled)"
+            class="btn-slot"
+          >
             <app-button
               variant="soft"
               :loading="busy"
@@ -344,6 +348,18 @@ isMpAlipay = true;
 // #endif
 
 const payDesc = computed(() => {
+  // A-2（2026-12-29）：支付宝包条件编译整段分流——此前 fallback 与 WECHAT 分支的
+  // 「微信支付分」文案靠 entryChannel 运行时判据在支付宝端不可达，但字符串仍进
+  // mp-alipay 产物 JS（机审/泄漏门禁面）；改条件编译后支付宝包内不存在该文案。
+  // #ifdef MP-ALIPAY
+  // 支付未开通时不引导充值死路（与 balanceInsufficientText 同口径）
+  return isRechargeAvailable({ alipayPayLive: String(alipayPayLive.value) }, 'alipay', {
+    devMockAvailable: devTools && (mockRechargeEnabled.value || alipayRechargeEnabled.value)
+  })
+    ? '支付宝免密（芝麻先享）暂未开通；可用余额充足时可预授权开门，不足请先充值或联系现场运营。'
+    : '支付宝免密（芝麻先享）暂未开通，在线充值暂未开通、敬请期待；可用余额充足时可预授权开门，不足请联系客服或现场运营协助。';
+  // #endif
+  // #ifndef MP-ALIPAY
   const c = entryChannel.value;
   // 🔴 微信支付分品牌规范（CB-067 /《微信支付分合作品牌线上应用规范》）：微信侧文案不得出现
   // 「免确认」「无需每次确认」等表述（易被判定为对授权机制的误导）；统一走「先享后付」系口径。
@@ -352,18 +368,11 @@ const payDesc = computed(() => {
       ? '推荐开通微信支付分：先享后付，关门后自动按实际取货金额扣款。'
       : '微信支付分开通暂未开放；当前使用账户余额预授权开门，关门后按实际取货金额扣款。';
   if (c === 'ALIPAY' && !isMpWeixin) {
-    // 支付宝端签约入口已收窄（§22 P3 / §15）：不再「推荐开通」，如实说明
-    if (!isMpAlipay) {
-      return '支付宝免密（芝麻先享）暂未开通；当前使用账户余额预授权开门，关门后按实际取货金额扣款。';
-    }
-    // 支付未开通时不引导充值死路（与 balanceInsufficientText 同口径）
-    return isRechargeAvailable({ alipayPayLive: String(alipayPayLive.value) }, 'alipay', {
-      devMockAvailable: devTools && (mockRechargeEnabled.value || alipayRechargeEnabled.value)
-    })
-      ? '支付宝免密（芝麻先享）暂未开通；可用余额充足时可预授权开门，不足请先充值或联系现场运营。'
-      : '支付宝免密（芝麻先享）暂未开通，在线充值暂未开通、敬请期待；可用余额充足时可预授权开门，不足请联系客服或现场运营协助。';
+    // 非支付宝端（H5）选支付宝渠道：签约入口已收窄（§22 P3 / §15），如实说明
+    return '支付宝免密（芝麻先享）暂未开通；当前使用账户余额预授权开门，关门后按实际取货金额扣款。';
   }
   return '可开通微信支付分先享后付，或使用账户余额预授权开门（支付宝免密暂未开通）。';
+  // #endif
 });
 const showWechatSign = computed(
   () => payScoreSignEnabled.value && (!entryChannel.value || entryChannel.value === 'WECHAT')
@@ -608,7 +617,7 @@ async function onMockRecharge() {
   err.value = '';
   try {
     const cents = quickRechargeCents.value;
-    await runMockRecharge(cents, rechargeKey('mock', cents));
+    await runMockRecharge(cents, rechargeKey('mock', cents), isMpAlipay ? 'ALIPAY' : 'WECHAT');
     rechargeKeys.delete(`mock:${cents}`);
     await refreshAccountAfterRecharge('余额已到账');
   } catch (error) {

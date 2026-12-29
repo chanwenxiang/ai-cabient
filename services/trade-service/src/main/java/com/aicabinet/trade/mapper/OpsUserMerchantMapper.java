@@ -14,6 +14,14 @@ public interface OpsUserMerchantMapper extends BaseTradeMapper<OpsUserMerchant> 
         return selectList(Wrappers.<OpsUserMerchant>lambdaQuery().eq(OpsUserMerchant::getUserId, userId));
     }
 
+    /** 外部82条 8-2：账号列表整页批量取商户绑定，消除逐账号 N+1。 */
+    default List<OpsUserMerchant> findByIdUserIdIn(Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<OpsUserMerchant>lambdaQuery().in(OpsUserMerchant::getUserId, userIds));
+    }
+
     default void deleteByIdUserId(Long userId) {
         delete(Wrappers.<OpsUserMerchant>lambdaQuery().eq(OpsUserMerchant::getUserId, userId));
     }

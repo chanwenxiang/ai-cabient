@@ -209,7 +209,8 @@ public class SiteRentBillService {
                     && !"EXPIRING".equalsIgnoreCase(c.getStatus())) {
                 continue;
             }
-            if (billMapper.countNonVoidByContractAndMonth(c.getContractId(), month) > 0) {
+            if (billMapper.countNonVoidByContractAndMonth(c.getContractId(), month) > 0
+                    && billMapper.countVoidByContractAndMonth(c.getContractId(), month) == 0) {
                 continue;
             }
             attempted++;
@@ -338,9 +339,6 @@ public class SiteRentBillService {
         if (operatorId != null) {
             merchantScopeService.requireDeviceAccess(operatorId, contract.getDeviceId());
         }
-        if (billMapper.countNonVoidByContractAndMonth(contractId, month) > 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "该合同 " + month + " 账期已出账");
-        }
         // §10#70（DB 兜底方案，**刻意不落地**——V277 已把 site_rent_bill 的唯一键降级为普通索引，
         // 而已应用迁移禁重写（铁律 50 / Flyway checksum）。防重现在由「Redis 锁在事务外层 +
         // 事务内行锁重查」承担，DB 层唯一约束留待后续新迁移补齐）：
@@ -379,6 +377,12 @@ public class SiteRentBillService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "该合同分账规则在本账期（" + month + "）无一生效，请检查规则生效期/状态");
         }
+        // 4-1：出账按整月分摊、不按天折算。旧版只判规则与账期有交集就整月计入：
+        // 月中切换两期各 100% 时交集子集合计 200% 必失败且报错误导；旧规则
+        // 60%（至月中）+新规则 40%（自月中）又能凑满 100% 静默整月错分。
+        // 按天折算口径（固定额是否折算、快照份额如何记）未定案前 fail-closed：
+        // 参与本账期的规则须整月覆盖，月中起止明确报错，不产生错账。
+        requireRulesCoverWholeMonth(rules, month, monthStart, monthEnd);
         if (!rules.isEmpty()) {
             int effectiveBps = rules.stream().mapToInt(r -> Math.max(0, r.getShareBps())).sum();
             if (effectiveBps != CabinetConstants.SHARE_BPS_FULL) {
@@ -390,6 +394,41 @@ public class SiteRentBillService {
         }
 
         List<AllocationLine> lines = allocate(baseFee, rules);
+        // 作废后重出：此前任一非作废账单存在即整合同 409，单方作废后永远补不出该方账单。
+        // 现按方补出缺失行；存量非作废行必须与当前分摊逐方一致（规则/月费已变则须全作废重出，
+        // 不能新旧口径混在一期）。全部已出齐仍 409 防重复。
+        List<SiteRentBill> existing = billMapper.findByContractAndMonth(contractId, month);
+        if (existing == null) existing = List.of();
+        java.util.Map<String, SiteRentBill> nonVoidByParty = new java.util.HashMap<>();
+        for (SiteRentBill b : existing) {
+            if (!CabinetConstants.FEE_BILL_STATUS_VOID.equals(b.getStatus())) {
+                nonVoidByParty.put(partyKey(b.getPartyType(), b.getPartyId()), b);
+            }
+        }
+        if (!nonVoidByParty.isEmpty()) {
+            java.util.Map<String, AllocationLine> allocByParty = new java.util.HashMap<>();
+            for (AllocationLine l : lines) {
+                allocByParty.put(partyKey(l.partyType(), l.partyId()), l);
+            }
+            for (var e : nonVoidByParty.entrySet()) {
+                AllocationLine l = allocByParty.get(e.getKey());
+                SiteRentBill b = e.getValue();
+                if (l == null || b.getAmountCents() != l.amountCents()
+                        || b.getShareBps() != l.shareBps() || b.getFixedCents() != l.fixedCents()
+                        || b.getBaseFeeCents() != baseFee) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "该合同 " + month + " 已有账单与当前分账规则/月费不一致，"
+                                    + "请先作废本期全部未付账单再重新出账");
+                }
+            }
+            lines = lines.stream()
+                    .filter(l -> !nonVoidByParty.containsKey(partyKey(l.partyType(), l.partyId())))
+                    .toList();
+            if (lines.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该合同 " + month + " 账期已出账");
+            }
+        }
         Instant now = Instant.now();
         List<SiteRentBillDto> out = new ArrayList<>();
         for (AllocationLine line : lines) {
@@ -462,6 +501,11 @@ public class SiteRentBillService {
      * <p><b>UI 文案</b>：{@code OrgSitesView} 分账规则弹窗已同步为
      * 「先从场地月费扣除各方固定金额，剩余部分按份额拆分…<b>分账合计恒等于场地月费</b>」。
      */
+    private static String partyKey(String partyType, String partyId) {
+        return (partyType == null ? "" : partyType.trim().toUpperCase())
+                + "|" + (partyId == null ? "" : partyId.trim());
+    }
+
     static List<AllocationLine> allocate(int baseFeeCents, List<SiteRentSplitRule> rules) {
         int base = Math.max(0, baseFeeCents);
         // H30(c)：仅 ACTIVE 规则参与分摊——INACTIVE 规则不占份额，余额也不会被并入首条 ACTIVE 规则
@@ -521,6 +565,30 @@ public class SiteRentBillService {
     static boolean isActiveRule(SiteRentSplitRule r) {
         return r != null && (r.getStatus() == null || r.getStatus().isBlank()
                 || CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(r.getStatus().trim()));
+    }
+
+    /**
+     * 4-1：参与本账期的 ACTIVE 规则须整月覆盖（生效起 ≤ 月初或不限、生效止 ≥ 月末或不限）。
+     * 月中起止 ⇒ 400 明示，不按交集整月计入（错分）也不静默按天折算（口径未定案）。
+     * 包可见供单测。
+     */
+    static void requireRulesCoverWholeMonth(List<SiteRentSplitRule> rules, String month,
+                                            LocalDate monthStart, LocalDate monthEnd) {
+        for (SiteRentSplitRule r : rules) {
+            boolean startsMidMonth = r.getEffectiveFrom() != null
+                    && r.getEffectiveFrom().isAfter(monthStart)
+                    && !r.getEffectiveFrom().isAfter(monthEnd);
+            boolean endsMidMonth = r.getEffectiveTo() != null
+                    && r.getEffectiveTo().isBefore(monthEnd)
+                    && !r.getEffectiveTo().isBefore(monthStart);
+            if (startsMidMonth || endsMidMonth) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "该合同分账规则在账期（" + month + "）内"
+                                + (startsMidMonth ? "自 " + r.getEffectiveFrom() + " 起生效" : "至 " + r.getEffectiveTo() + " 止失效")
+                                + "，租金按整月出账不按天折算，无法整月分摊；"
+                                + "请将分账切换日对齐到月初/月末后重新出账");
+            }
+        }
     }
 
     static boolean isEffectiveInMonth(SiteRentSplitRule r, LocalDate monthStart, LocalDate monthEnd) {

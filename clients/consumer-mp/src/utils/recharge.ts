@@ -269,10 +269,15 @@ async function doResumePendingRecharge(): Promise<boolean> {
       forgetPendingRecharge(orderId);
       return false;
     }
-    // 登录失效：pending 保留（重新登录后进页恢复接着确认），不弹干扰 toast
+    // W-12：403=当前账号无权查此单（多为换号残留的他人单），清脏 pending 防持续轮询；
+    // 401 登录失效才保留（重新登录后进页恢复接着确认）。
     const status = e instanceof Error ? (e as RechargeQueryError).status : undefined;
     const code = e instanceof Error ? String((e as RechargeQueryError).code || '') : '';
-    if (status === 401 || status === 403 || /UNAUTHORIZED|FORBIDDEN/i.test(code)) {
+    if (status === 403 || /FORBIDDEN/i.test(code)) {
+      forgetPendingRecharge(orderId);
+      return false;
+    }
+    if (status === 401 || /UNAUTHORIZED/i.test(code)) {
       return false;
     }
     // 开发阶段：避免反复弹错误；仅保留一次轻提示并可手动清理
@@ -636,7 +641,9 @@ export async function runAlipayRecharge(
 export async function runMockRecharge(
   amountCents: number,
   idempotencyKey: string,
-  channel: 'WECHAT' | 'ALIPAY' = 'WECHAT'
+  // A5：渠道必填、无默认值——原默认 WECHAT 使支付宝端 dev 体验充值落成微信渠道
+  // 充值腿，后续退余额分配/记录渠道全错位。调用方按本端平台显式传。
+  channel: 'WECHAT' | 'ALIPAY'
 ): Promise<{ orderId: string }> {
   const key = resolveRechargeAttemptKey(channel, amountCents, idempotencyKey);
   try {

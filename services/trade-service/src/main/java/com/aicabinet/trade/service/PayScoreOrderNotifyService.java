@@ -132,11 +132,12 @@ public class PayScoreOrderNotifyService {
                 : cabinetOrderMapper.selectById(po.getOrderId());
         // R20-P2-5（2026-11-12）：订单态**只进不退**，两条判据任一命中即整段忽略（不写库、不催缴、不记欠款）：
         //   ① 本地已收 DONE（钱已到账）⇒ 迟到的 USER_PAYING/EXPIRED/REVOKED 属于异步补偿投递；
-        //   ② 订单本身已 PAID ⇒ 即使快照因历史脏数据不是 DONE，实收也是权威。
+        //   ② 订单已 PAID **且有实收流水证据**（W-1 补强：PAID 状态本身不是证据——
+        //      历史误置 PAID 而一分未收时，迟到失败回调若被忽略，欠款永不催缴/不拦开门；
+        //      无证据时失败事件照常记欠款并落 HIGH 异常交人工核对，不擅自改订单状态）。
         // 早退必须放在 setOrderState 之前：否则 DONE 会被倒退成 EXPIRED，查单与对账据此误判。
         if (DUNNING_STATES.contains(state)) {
-            String paidEvidence = "DONE".equals(po.getOrderState()) ? "payscoreState=DONE"
-                    : (order != null && "PAID".equals(order.getStatus()) ? "orderStatus=PAID" : null);
+            String paidEvidence = paidEvidence(po.getOrderState(), order);
             if (paidEvidence != null) {
                 log.warn("wechat payscore order {} late state={} ignored ({}), no dunning",
                         po.getOutOrderNo(), state, paidEvidence);
@@ -155,6 +156,11 @@ public class PayScoreOrderNotifyService {
             }
             case "EXPIRED", "REVOKED" -> {
                 if (order != null) {
+                    // W-1：订单误置 PAID 又无实收证据时，失败回调不被忽略（上方已放行），
+                    // 欠款照记；订单状态不擅自回退，落 HIGH 交人工核对是否改回待支付。
+                    if (paidWithoutEvidence(order)) {
+                        reportPaidWithoutEvidence(po, order, state);
+                    }
                     unpaidDunningService.recordUnpaidAndEscalate(order.getUserId());
                     log.warn("wechat payscore order {} state={} escalated userId={}",
                             outOrderNo, state, order.getUserId());
@@ -190,8 +196,8 @@ public class PayScoreOrderNotifyService {
                 return false;
             }
             if (DUNNING_STATES.contains(nextState)) {
-                String paidEvidence = "DONE".equals(fromState) ? "payscoreState=DONE"
-                        : (order != null && "PAID".equals(order.getStatus()) ? "orderStatus=PAID" : null);
+                // W-1：与入口同口径——PAID 须带实收流水证据才算已收（见 paidEvidence）。
+                String paidEvidence = paidEvidence(fromState, order);
                 if (paidEvidence != null) {
                     log.warn("wechat payscore order {} late state={} ignored ({}), no dunning",
                             po.getOutOrderNo(), nextState, paidEvidence);
@@ -336,6 +342,50 @@ int grossCents = paymentOperationMapper.chargedCompletedCents(order.getOrderId()
         }
         unpaidDunningService.onUnpaidCleared(order.getUserId());
         log.info("wechat payscore order PAID order={} amount={} tradeNo={}", order.getOrderId(), amount, tradeNo);
+    }
+
+    /**
+     * W-1 已收证据（整数分）：支付分状态 DONE，或订单 PAID 且已完成扣款毛额覆盖应付
+     * （毛额口径：已收后部分退款不否定「钱到过账」，迟到失败事件仍应忽略）。
+     * 仅 PAID 状态、无流水覆盖 ⇒ 不是证据，返回 null 让失败事件照常记欠款。
+     */
+    private String paidEvidence(String payScoreState, CabinetOrder order) {
+        if ("DONE".equals(payScoreState)) {
+            return "payscoreState=DONE";
+        }
+        if (order != null && "PAID".equals(order.getStatus())
+                && (order.getTotalAmountCents() <= 0
+                || paymentOperationMapper.chargedCompletedCents(order.getOrderId())
+                >= order.getTotalAmountCents())) {
+            return "orderStatus=PAID+chargedEvidence";
+        }
+        return null;
+    }
+
+    private boolean paidWithoutEvidence(CabinetOrder order) {
+        return "PAID".equals(order.getStatus()) && order.getTotalAmountCents() > 0
+                && paymentOperationMapper.chargedCompletedCents(order.getOrderId())
+                < order.getTotalAmountCents();
+    }
+
+    private void reportPaidWithoutEvidence(PayScoreOrder po, CabinetOrder order, String state) {
+        String detail = "orderId=" + order.getOrderId() + " outOrderNo=" + po.getOutOrderNo()
+                + " payScoreState=" + state + " totalCents=" + order.getTotalAmountCents()
+                + " chargedCents=" + paymentOperationMapper.chargedCompletedCents(order.getOrderId())
+                + " 订单已 PAID 但无实收流水证据且支付分扣款失败，已记欠款催缴；"
+                + "请人工核对渠道扣款事实，确认未收时将订单改回待支付";
+        log.error("wechat payscore {} on PAID order without charged evidence: {}", state, detail);
+        if (opsExceptionService == null) {
+            return;
+        }
+        try {
+            opsExceptionService.report("PAYSCORE_FAILED_BUT_ORDER_PAID_NO_EVIDENCE", "HIGH",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                            order.getDeviceId(), order.getSessionId(), order.getOrderId(), order.getUserId()),
+                    "支付分扣款失败但订单已置已支付且无实收证据", detail);
+        } catch (Exception e) {
+            log.warn("ops exception report failed order={}", order.getOrderId(), e);
+        }
     }
 
     private static String firstNonBlank(String a, String b) {

@@ -23,6 +23,7 @@ import org.springframework.web.server.ResponseStatusException;
 class WriteOffClaimLedgerServiceTest {
 
     @Mock private InventoryWriteOffMapper writeOffMapper;
+    @Mock private MerchantScopeService merchantScopeService;
 
     @Test
     void listClaimsConvertsZeroBasedPageAndClampsSize() {
@@ -30,9 +31,10 @@ class WriteOffClaimLedgerServiceTest {
         empty.setRecords(List.of());
         empty.setTotal(0);
         when(writeOffMapper.selectPage(any(), any())).thenReturn(empty);
-        var service = new WriteOffClaimLedgerService(writeOffMapper);
+        var service = new WriteOffClaimLedgerService(writeOffMapper, merchantScopeService);
 
-        var result = service.listClaims(null, null, null, 88L, 1, 500);
+        when(merchantScopeService.pushdownDeviceIds(7L, null)).thenReturn(null);
+        var result = service.listClaims(7L, null, null, null, 88L, 1, 500);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Page<InventoryWriteOff>> captor = ArgumentCaptor.forClass(Page.class);
@@ -45,10 +47,23 @@ class WriteOffClaimLedgerServiceTest {
 
     @Test
     void listClaimsRejectsInvertedDateRange() {
-        var service = new WriteOffClaimLedgerService(writeOffMapper);
+        var service = new WriteOffClaimLedgerService(writeOffMapper, merchantScopeService);
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service.listClaims(null, LocalDate.of(2026, 12, 2),
                         LocalDate.of(2026, 12, 1), 0, 20));
         assertEquals(400, e.getStatusCode().value());
+    }
+
+    @Test
+    void listClaimsEmptyDeviceScopeReturnsEmptyWithoutQuery() {
+        when(merchantScopeService.pushdownDeviceIds(7L, null)).thenReturn(java.util.Set.of());
+        var service = new WriteOffClaimLedgerService(writeOffMapper, merchantScopeService);
+
+        var result = service.listClaims(7L, null, null, null, null, 0, 20);
+
+        assertEquals(0L, result.total());
+        org.mockito.Mockito.verify(writeOffMapper, org.mockito.Mockito.never())
+                .selectPage(any(), any());
+        assertEquals(List.of(), service.sumByParty(7L, null, null));
     }
 }

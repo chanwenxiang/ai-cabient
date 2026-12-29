@@ -4,6 +4,7 @@ import com.aicabinet.common.dto.ApiResponse;
 import com.aicabinet.common.dto.JiangyiBindingViewDto;
 import com.aicabinet.common.dto.JiangyiClassMappingDto;
 import com.aicabinet.common.dto.JiangyiDeviceDto;
+import com.aicabinet.common.dto.PromotionSkuOptionDto;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
 import com.aicabinet.trade.domain.DeviceFaultOrder;
@@ -11,6 +12,7 @@ import com.aicabinet.trade.domain.JiangyiClassMapping;
 import com.aicabinet.trade.domain.JiangyiDevice;
 import com.aicabinet.trade.domain.JiangyiModelDeployment;
 import com.aicabinet.trade.service.AdminAuditService;
+import com.aicabinet.trade.service.PromotionSkuOptionService;
 import com.aicabinet.trade.service.JiangyiClassMappingService;
 import com.aicabinet.trade.service.DeviceFaultOrderService;
 import com.aicabinet.trade.service.JiangyiDeviceOpsService;
@@ -64,6 +66,7 @@ public class AdminJiangyiController {
     private final JiangyiCabinetCaptureService jiangyiCabinetCaptureService;
     private final JiangyiMultiShelfService jiangyiMultiShelfService;
     private final AdminAuditService auditService;
+    private final PromotionSkuOptionService skuOptionService;
 
     public AdminJiangyiController(JiangyiOnboardingService jiangyiOnboardingService,
                                   JiangyiClassMappingService jiangyiClassMappingService,
@@ -76,7 +79,8 @@ public class AdminJiangyiController {
                                   JiangyiRestockService jiangyiRestockService,
                                   JiangyiCabinetCaptureService jiangyiCabinetCaptureService,
                                   JiangyiMultiShelfService jiangyiMultiShelfService,
-                                  AdminAuditService auditService) {
+                                  AdminAuditService auditService,
+                                  PromotionSkuOptionService skuOptionService) {
         this.jiangyiOnboardingService = jiangyiOnboardingService;
         this.jiangyiClassMappingService = jiangyiClassMappingService;
         this.jiangyiModelSyncService = jiangyiModelSyncService;
@@ -89,6 +93,7 @@ public class AdminJiangyiController {
         this.jiangyiCabinetCaptureService = jiangyiCabinetCaptureService;
         this.jiangyiMultiShelfService = jiangyiMultiShelfService;
         this.auditService = auditService;
+        this.skuOptionService = skuOptionService;
     }
 
     /**
@@ -102,6 +107,17 @@ public class AdminJiangyiController {
      * （对象键 videoUrls 不出网，只回片数统计）；看视频走 {@code ops:device:video} 的
      * play-url 端点（CB-029 授权分离在此闭环）。</p>
      */
+    /**
+     * 识别映射挂接 SKU 下拉（精简字段）：原先取商品管理端点 /skus（要 ops:sku:list 等），
+     * 只有柜机权限（ops:device:list/edit）的角色打开识别映射页下拉必 403、挂不了 SKU。
+     * 与营销选品同口径：本域权限 + 只回 skuId/skuName/priceCents/status，不外露采购成本。
+     */
+    @RequiresPermissions("ops:device:list")
+    @GetMapping("/jiangyi/sku-options")
+    public ApiResponse<List<PromotionSkuOptionDto>> skuOptions(HttpServletRequest request) {
+        return ApiResponse.ok(skuOptionService.listOptions());
+    }
+
     @RequiresPermissions("ops:device:list")
     @GetMapping("/jiangyi/order-videos/by-order")
     public ApiResponse<List<JiangyiOrderVideoService.VideoListItem>> orderVideosByOrder(

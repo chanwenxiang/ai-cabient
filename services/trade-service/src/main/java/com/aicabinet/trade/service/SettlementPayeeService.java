@@ -67,25 +67,68 @@ public class SettlementPayeeService {
         if (category != null && !category.isBlank()) requireOne(category, CATEGORIES, "category");
         if (status != null && !status.isBlank()) requireOne(status, STATUSES, "status");
         merchantScopeService.requireDeviceFilter(operatorId, deviceId);
-        Set<String> allowedDeviceIds = merchantScopeService.allowedDeviceIds(operatorId);
-        List<SettlementPayee> payees = payeeMapper.search(normalize(category), normalize(status), keyword);
-        Set<Long> contractIds = payees.stream()
-                .filter(p -> "SITE".equals(p.getCategory()))
-                .map(SettlementPayee::getSiteContractId)
-                .filter(id -> id != null)
-                .collect(java.util.stream.Collectors.toSet());
-        Map<Long, String> contractDevices = contractIds.isEmpty() ? Map.of()
-                : siteContractMapper.selectBatchIds(contractIds).stream()
-                        .collect(java.util.stream.Collectors.toMap(com.aicabinet.trade.domain.SiteContract::getContractId, com.aicabinet.trade.domain.SiteContract::getDeviceId, (a, b) -> a, java.util.HashMap::new));
-        return payees.stream()
-                .filter(p -> supplierId == null || supplierId.isBlank()
-                        || supplierId.trim().equals(p.getSupplierId()))
-                .filter(p -> siteContractId == null || siteContractId.equals(p.getSiteContractId()))
-                .filter(p -> deviceId == null || deviceId.isBlank()
-                        || deviceId.equals(boundDeviceId(p, contractDevices)))
-                .filter(p -> withinDeviceScope(p, allowedDeviceIds, contractDevices))
-                .map(this::toDto)
-                .toList();
+        // 5-3：过滤/范围下推 SQL（选择器按主体取全量仍走此路，但不再全表拉回内存过滤）
+        return toDtos(payeeMapper.searchFiltered(normalize(category), normalize(status), keyword,
+                supplierId, siteContractId, deviceId,
+                merchantScopeService.allowedDeviceIds(operatorId), false));
+    }
+
+    /**
+     * 分页列表（wire page 0 起）：SQL 过滤/范围/分页后只为本页批量查账户。
+     */
+    @Transactional(readOnly = true)
+    public com.aicabinet.common.dto.PageResult<SettlementPayeeDto> listPage(
+            Long operatorId, String category, String status, String keyword,
+            String supplierId, Long siteContractId, String deviceId, int page, int size) {
+        return listPage(operatorId, category, status, keyword, supplierId, siteContractId,
+                deviceId, page, size, null);
+    }
+
+    /**
+     * 分页 + 排序（5-3）：sortDir 只认 asc，其余降序；过滤/范围/排序/分页
+     * 全部下推 SQL（LIMIT + COUNT），跨页一致（此前前端 local 排序只排当前页、
+     * 后端全量内存过滤 subList）。
+     */
+    @Transactional(readOnly = true)
+    public com.aicabinet.common.dto.PageResult<SettlementPayeeDto> listPage(
+            Long operatorId, String category, String status, String keyword,
+            String supplierId, Long siteContractId, String deviceId, int page, int size,
+            String sortDir) {
+        permissionService.requirePermission(operatorId, "ops:settlement:view");
+        if (category != null && !category.isBlank()) requireOne(category, CATEGORIES, "category");
+        if (status != null && !status.isBlank()) requireOne(status, STATUSES, "status");
+        merchantScopeService.requireDeviceFilter(operatorId, deviceId);
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
+        // 5-3：过滤/范围/排序/分页下推 SQL（LIMIT + COUNT），不再全量内存过滤切片
+        var result = payeeMapper.searchPage(normalize(category), normalize(status), keyword,
+                supplierId, siteContractId, deviceId,
+                merchantScopeService.allowedDeviceIds(operatorId),
+                "asc".equalsIgnoreCase(sortDir == null ? "" : sortDir.trim()),
+                safePage, safeSize);
+        return new com.aicabinet.common.dto.PageResult<>(
+                toDtos(result.getRecords()), safePage, safeSize, result.getTotal());
+    }
+
+    /** 批量组 DTO：账户一次 IN 查询分组，不再逐收款方查账户（N+1）。 */
+    private List<SettlementPayeeDto> toDtos(List<SettlementPayee> payees) {
+        if (payees.isEmpty()) {
+            return List.of();
+        }
+        List<Long> ids = payees.stream().map(SettlementPayee::getPayeeId).toList();
+        Map<Long, List<SettlementPayeeAccountDto>> accountsByPayee =
+                accountMapper.findByPayeeIds(ids).stream()
+                        .collect(java.util.stream.Collectors.groupingBy(
+                                SettlementPayeeAccount::getPayeeId,
+                                java.util.stream.Collectors.mapping(
+                                        SettlementPayeeService::toAccountDto,
+                                        java.util.stream.Collectors.toList())));
+        return payees.stream().map(p -> new SettlementPayeeDto(
+                p.getPayeeId(), p.getPayeeType(), p.getCategory(), p.getPayeeName(),
+                p.getSupplierId(), p.getSiteContractId(), p.getDeviceId(),
+                p.getContactName(), p.getContactPhone(), p.getStatus(), p.getRemark(),
+                p.getCreatedAt(), p.getUpdatedAt(),
+                accountsByPayee.getOrDefault(p.getPayeeId(), List.of()))).toList();
     }
 
     @Transactional
@@ -114,6 +157,9 @@ public class SettlementPayeeService {
         String previousSupplierId = payee.getSupplierId();
         Long previousSiteContractId = payee.getSiteContractId();
         String previousDeviceId = payee.getDeviceId();
+        String previousName = payee.getPayeeName();
+        String previousContactName = payee.getContactName();
+        String previousContactPhone = payee.getContactPhone();
         apply(payee, request, operatorId);
         if (request.status() == null || request.status().isBlank()) {
             payee.setStatus(previousStatus);
@@ -143,7 +189,17 @@ public class SettlementPayeeService {
                     });
         }
         auditService.appendLog(operatorId, "SETTLEMENT_PAYEE_UPDATE", "SETTLEMENT_PAYEE",
-                String.valueOf(payeeId), "status=" + payee.getStatus());
+                String.valueOf(payeeId),
+                "name=" + previousName + "->" + payee.getPayeeName()
+                        + ",type=" + previousType + "->" + payee.getPayeeType()
+                        + ",category=" + previousCategory + "->" + payee.getCategory()
+                        + ",supplierId=" + previousSupplierId + "->" + payee.getSupplierId()
+                        + ",siteContractId=" + previousSiteContractId + "->" + payee.getSiteContractId()
+                        + ",deviceId=" + previousDeviceId + "->" + payee.getDeviceId()
+                        + ",contactName=" + previousContactName + "->" + payee.getContactName()
+                        + ",contactPhone=" + com.aicabinet.common.util.PhoneMask.mask(previousContactPhone)
+                        + "->" + com.aicabinet.common.util.PhoneMask.mask(payee.getContactPhone())
+                        + ",status=" + previousStatus + "->" + payee.getStatus());
         return toDto(payee);
     }
 
@@ -337,26 +393,6 @@ public class SettlementPayeeService {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "收款方绑定的场地合同不存在"));
             merchantScopeService.requireDeviceAccess(operatorId, contract.getDeviceId());
         }
-    }
-
-    private static String boundDeviceId(SettlementPayee payee, Map<Long, String> contractDevices) {
-        if ("OPERATOR".equals(payee.getCategory())) {
-            return payee.getDeviceId();
-        }
-        if ("SITE".equals(payee.getCategory())) {
-            return contractDevices.get(payee.getSiteContractId());
-        }
-        return null;
-    }
-
-    private static boolean withinDeviceScope(SettlementPayee payee, Set<String> allowedDeviceIds,
-                                              Map<Long, String> contractDevices) {
-        if (allowedDeviceIds == null || (!"OPERATOR".equals(payee.getCategory())
-                && !"SITE".equals(payee.getCategory()))) {
-            return true;
-        }
-        String deviceId = boundDeviceId(payee, contractDevices);
-        return deviceId != null && allowedDeviceIds.contains(deviceId);
     }
 
     private void validateBinding(SettlementPayee payee) {

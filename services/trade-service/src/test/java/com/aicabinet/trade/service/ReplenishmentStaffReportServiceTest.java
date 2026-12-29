@@ -157,4 +157,35 @@ class ReplenishmentStaffReportServiceTest {
         assertEquals(1, rows.size());
         assertEquals(100000007L, rows.get(0).userId());
     }
+
+    @Test
+    void report_resolvesSelfInitiatedNotesWithMerchantRemark_m6() {
+        // M-6：标记首行 + 换行商户备注，旧锚尾正则匹配不上 ⇒ 归属全灭
+        ReplenishmentStaffReportService service =
+                new ReplenishmentStaffReportService(taskRepository, userInfoRepository);
+        Instant now = Instant.now();
+        ReplenishmentTask task = task(null, "PENDING", now.minus(10, ChronoUnit.MINUTES), null, null);
+        task.setNotes("self-initiated by user 100000007\n备注：多带两箱水");
+        when(taskRepository.findByCreatedAtAfter(any())).thenReturn(List.of(task));
+        when(taskRepository.findByCompletedAtAfter(any())).thenReturn(List.of());
+
+        List<ReplenishmentStaffRowDto> rows = service.report(30);
+
+        assertEquals(1, rows.size());
+        assertEquals(100000007L, rows.get(0).userId());
+    }
+
+    @Test
+    void displayNotes_stripsSelfInitiatedMarker_m6() {
+        // M-6 读侧：内部标记 + userId 不得下发，只留商户备注正文
+        assertEquals("多带两箱水",
+                ReplenishmentService.displayNotes("self-initiated by user 100000007\n备注：多带两箱水"));
+        org.junit.jupiter.api.Assertions.assertNull(
+                ReplenishmentService.displayNotes("self-initiated by user 100000007"));
+        assertEquals("备货单 #9 锁定生成；多带水",
+                ReplenishmentService.displayNotes(
+                        "self-initiated by user 42\n备注：备货单 #9 锁定生成；多带水"));
+        assertEquals("普通备注", ReplenishmentService.displayNotes("普通备注"));
+        org.junit.jupiter.api.Assertions.assertNull(ReplenishmentService.displayNotes(null));
+    }
 }

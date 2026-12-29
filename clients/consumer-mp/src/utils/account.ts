@@ -168,6 +168,22 @@ export function isPayReady(
   return preauthCents <= 0 || availableCents(acc) >= preauthCents;
 }
 
+/**
+ * 本端渠道免密是否已开通（A9）：passwordFreeReady 是跨渠道口径
+ * （任一渠道开通即 true），支付宝端仅开通微信支付分的用户不得显「免密已开通」
+ * 也不得给本端关闭入口。channel 为空（H5 等）才回落跨渠道口径。
+ */
+export function isPasswordFreeReadyForChannel(
+  acc?: Pick<AccountDto, 'passwordFreeReady' | 'payscoreEnabled' | 'alipayAgreementEnabled'> | null,
+  entryChannel?: string | null
+): boolean {
+  if (!acc) return false;
+  const channel = normalizeEntryChannel(entryChannel);
+  if (channel === 'WECHAT') return !!acc.payscoreEnabled;
+  if (channel === 'ALIPAY') return !!acc.alipayAgreementEnabled;
+  return !!acc.passwordFreeReady;
+}
+
 export function payReadyHint(
   acc?: Pick<
     AccountDto,
@@ -188,11 +204,13 @@ export function payReadyHint(
   // 旧分支会把免密未就绪的未实名用户误导去实名。
   const needYuan = preauthYuanLabel(preauthCents);
   const channel = normalizeEntryChannel(entryChannel);
+  // #ifndef MP-ALIPAY
   if (channel === 'WECHAT') {
     if (acc.payscoreEnabled) return '已开通微信支付分，购物后自动扣款';
     if (availableCents(acc) >= preauthCents) return `可用余额可预授权开门（约 ¥${needYuan}）`;
     return `请开通微信支付分（推荐），或充值可用余额至 ¥${needYuan} 以上`;
   }
+  // #endif
   if (channel === 'ALIPAY') {
     if (acc.alipayAgreementEnabled) return '已开通支付宝免密，购物后自动扣款';
     if (availableCents(acc) >= preauthCents) return `可用余额可预授权开门（约 ¥${needYuan}）`;

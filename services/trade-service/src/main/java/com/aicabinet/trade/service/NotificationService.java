@@ -573,18 +573,58 @@ public class NotificationService {
     }
 
     private void doMarkConsumerAllRead(Long userId) {
-        List<NotificationLog> unread = logRepository.findConsumerRecent(userId, 100).stream()
-                .filter(n -> n.getReadAt() == null)
-                .toList();
-        for (NotificationLog n : unread) {
-            n.setReadAt(Instant.now());
-            logRepository.save(n);
-        }
+        // W-6：旧实现只标最近100条，与全量未读计数口径不一致，「全部已读」后
+        // 角标仍剩旧未读。改一条批量 UPDATE 全量置已读（与 countUnread 同条件）。
+        logRepository.markConsumerAllRead(userId, Instant.now());
     }
 
     @Transactional(readOnly = true)
     public List<NotificationDto> merchantNotifications(String merchantId, int limit) {
-        return logRepository.findMerchantRecent(merchantId, limit).stream().map(this::toDto).toList();
+        return merchantNotifications(java.util.List.of(merchantId), null, limit);
+    }
+
+    /**
+     * M5+M13：消息按组织范围聚合（merchantIds=所选组织或全部绑定商户），
+     * 已读按人判定：存量共享 read_at 非空或本人有 merchant_notification_read 行。
+     * userId 为 null 时只认存量共享已读（旧调用方兼容）。
+     */
+    @Transactional(readOnly = true)
+    public List<NotificationDto> merchantNotifications(java.util.Collection<String> merchantIds,
+                                                       Long userId, int limit) {
+        List<NotificationLog> rows = logRepository.findMerchantRecentIn(merchantIds, limit);
+        if (userId == null || rows.isEmpty()) {
+            return rows.stream().map(this::toDto).toList();
+        }
+        java.util.Map<Long, Instant> readAtById = new java.util.HashMap<>();
+        List<Long> ids = rows.stream().map(NotificationLog::getId).toList();
+        for (java.util.Map<String, Object> row : logRepository.findMerchantReadRows(userId, ids)) {
+            Object nid = row.get("notification_id");
+            Object readAt = row.get("read_at");
+            if (nid instanceof Number num) {
+                readAtById.put(num.longValue(), toInstantOrNull(readAt));
+            }
+        }
+        return rows.stream().map(n -> {
+            Instant perUserReadAt = readAtById.get(n.getId());
+            boolean read = n.getReadAt() != null || readAtById.containsKey(n.getId());
+            Instant readAt = n.getReadAt() != null ? n.getReadAt() : perUserReadAt;
+            return new NotificationDto(n.getId(), n.getTitle(), n.getBody(), n.getTemplateCode(),
+                    n.getChannel(), n.getAudience(), n.getBizType(), n.getBizId(), read, readAt,
+                    n.getCreatedAt(), n.getUserId(), n.getMerchantId(), null, n.getStatus());
+        }).toList();
+    }
+
+    private static Instant toInstantOrNull(Object value) {
+        if (value instanceof java.sql.Timestamp ts) {
+            return ts.toInstant();
+        }
+        if (value instanceof java.time.OffsetDateTime odt) {
+            return odt.toInstant();
+        }
+        if (value instanceof Instant instant) {
+            return instant;
+        }
+        return null;
     }
 
     @Transactional(readOnly = true)
@@ -592,20 +632,50 @@ public class NotificationService {
         return logRepository.countUnreadMerchant(merchantId);
     }
 
+    /** M5+M13：组织范围内本人未读数（存量共享已读 + 本人已读行双口径）。 */
+    @Transactional(readOnly = true)
+    public long merchantUnreadCount(java.util.Collection<String> merchantIds, Long userId) {
+        if (merchantIds == null || merchantIds.isEmpty()) {
+            return 0L;
+        }
+        if (userId == null) {
+            long total = 0;
+            for (String merchantId : merchantIds) {
+                total += logRepository.countUnreadMerchant(merchantId);
+            }
+            return total;
+        }
+        return logRepository.countUnreadMerchantForUser(merchantIds, userId);
+    }
+
     @Transactional
     public void markMerchantRead(String merchantId, Long id) {
+        markMerchantRead(java.util.List.of(merchantId), null, id);
+    }
+
+    /**
+     * M13：标记已读只写本人行，不再写共享 read_at——一个成员点开不再替全商户已读。
+     * userId 为 null 的旧调用方保持存量共享写口径（兼容测试/内部调用）。
+     */
+    @Transactional
+    public void markMerchantRead(java.util.Collection<String> merchantIds, Long userId, Long id) {
         runWithNotificationLogLock(id, () -> {
-            doMarkMerchantRead(merchantId, id);
+            doMarkMerchantRead(merchantIds, userId, id);
             return null;
         });
     }
 
-    private void doMarkMerchantRead(String merchantId, Long id) {
+    private void doMarkMerchantRead(java.util.Collection<String> merchantIds, Long userId, Long id) {
         NotificationLog logEntry = logRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
-        if (logEntry.getMerchantId() == null || !logEntry.getMerchantId().equals(merchantId)
+        if (logEntry.getMerchantId() == null || merchantIds == null
+                || !merchantIds.contains(logEntry.getMerchantId())
                 || !MERCHANT.equals(logEntry.getAudience())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作该消息");
+        }
+        if (userId != null) {
+            logRepository.insertMerchantRead(id, userId);
+            return;
         }
         if (logEntry.getReadAt() == null) {
             logEntry.setReadAt(Instant.now());

@@ -4,7 +4,6 @@ import com.aicabinet.common.dto.*;
 import com.aicabinet.common.util.PhoneMask;
 import com.aicabinet.trade.config.SecurityProperties;
 import com.aicabinet.trade.domain.*;
-import com.aicabinet.trade.support.PagingSupport;
 import com.aicabinet.trade.mapper.*;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.springframework.http.HttpStatus;
@@ -37,7 +36,9 @@ public class CompetitiveGapService {
     private static final String LIMIT_2000 = "LIMIT 2000";
     private static final String PRODUCT = "PRODUCT";
     private static final String DEVICE = "DEVICE";
-    private static final String UNCATEGORY_LABEL = "未分类";
+    /** 7-5：销售报表全量列表维度行数上限（分页/导出分块拉取不受此限）。
+     *  列表查询只取上限+1 行判超限，超限 fail-closed 提示收窄范围，不静默截断冒充全量。 */
+    static final int SALES_REPORT_MAX_ROWS = 20_000;
 
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
@@ -641,18 +642,32 @@ public class CompetitiveGapService {
             // 指定柜机不在可见范围内：空报表（不泄漏该柜是否存在/有无销售）
             return List.of();
         }
-        String dimension = dim == null ? PRODUCT : dim.trim().toUpperCase();
+        String dimension = normalizeSalesDimension(dim, true);
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return List.of();
+        }
+        // 7-5：全量列表/导出也走统一 SQL 分组，只取上限+1 行判超限，
+        // 不再把全窗口维度行拉进 JVM 归并（品类维原先还全表扫 sku_catalog）。
+        List<java.util.LinkedHashMap<String, Object>> rows = lineMapper.selectSalesReportGrouped(
+                deviceIds, start, end, SALES_REPORT_STATUSES,
+                CommissionBaseCalc.COUNTABLE_STATUSES, dimension, "DEFAULT", false,
+                SALES_REPORT_MAX_ROWS + 1, 0L);
+        if (!rows.isEmpty() && salesNum(rows.get(0), "total_rows") > SALES_REPORT_MAX_ROWS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "销售报表维度行数超过 " + SALES_REPORT_MAX_ROWS
+                            + " 行，请收窄日期范围或指定柜机后重试");
+        }
+        return rows.stream().map(CompetitiveGapService::toSalesRow).toList();
+    }
 
-        return switch (dimension) {
-            case "CABINET", DEVICE -> aggregateByDevice(deviceIds, start, end);
-            case "MERCHANT" -> aggregateByMerchant(deviceIds, start, end);
-            case "CHANNEL", "PAY_CHANNEL" -> aggregateByChannel(deviceIds, start, end);
-            case "MARGIN" -> sortByMargin(aggregateByProduct(deviceIds, start, end));
-            case "CATEGORY" -> aggregateByCategory(deviceIds, start, end);
-            case PRODUCT, "SKU" -> aggregateByProduct(deviceIds, start, end);
-            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "dim 支持 PRODUCT/SKU/CABINET/MERCHANT/CHANNEL/MARGIN/CATEGORY");
-        };
+    /** 7-5 行数上限守卫（包可见供单测）：超限 400，不截断。 */
+    static List<SalesReportRowDto> requireSalesReportRowCap(List<SalesReportRowDto> rows) {
+        if (rows != null && rows.size() > SALES_REPORT_MAX_ROWS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "销售报表维度行数超过 " + SALES_REPORT_MAX_ROWS
+                            + " 行，请收窄日期范围或指定柜机后重试");
+        }
+        return rows;
     }
 
     @Transactional(readOnly = true)
@@ -665,24 +680,121 @@ public class CompetitiveGapService {
     public SalesReportPageDto salesReportPage(Long operatorId, String dim, String fromDate,
                                               String toDate, String deviceId, String sortBy,
                                               String sortDir, int page, int size) {
-        List<SalesReportRowDto> all = sortSalesRows(
-                self.salesReport(operatorId, dim, fromDate, toDate, deviceId), sortBy, sortDir);
-        // 合计订单数/退款单数必须去重：商品/品类维行求和会把多商品订单重复计数，
-        // KPI「订单数」与订单列表对不上（金额/销量可加总，订单数不可）。
-        long[] distinctCounts = salesReportDistinctOrderCounts(operatorId, fromDate, toDate, deviceId);
-        SalesReportSummaryDto summary = SalesReportSummaryDto.from(all)
-                .withOrderCounts(distinctCounts[0], distinctCounts[1]);
+        // 7-5 真 SQL 分页：权限/日期窗/范围/维度校验与 salesReport 同门同序，
+        // 分组/排序/LIMIT/OFFSET/窗口合计全下推，不再每页把全窗口聚合拉进 JVM 切片。
+        permissionService.requireAnyPermission(operatorId, "ops:sales-report:list", "ops:analytics:view", "ops:finance:view");
+        LocalDate[] range = salesReportRange(fromDate, toDate);
+        Instant start = range[0].atStartOfDay(ZONE).toInstant();
+        Instant end = range[1].plusDays(1).atStartOfDay(ZONE).toInstant();
+        Set<String> deviceIds = scopedSalesDeviceIds(operatorId, deviceId);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        int from = PagingSupport.offset(p, s, all.size());
         // 批次3：口径标识+数据时点随包下发（净额对账，与实付口径导出区分）
         Instant asOf = Instant.now();
         String basis = com.aicabinet.common.dto.ReportBasis.NET_PAID_FALLBACK_TOTAL_MINUS_REFUND;
-        if (from >= all.size()) {
-            return new SalesReportPageDto(List.of(), p, s, all.size(), summary, basis, asOf);
+        if (deviceIds != null && deviceIds.isEmpty()
+                && deviceId != null && !deviceId.isBlank()) {
+            // 指定柜机不在可见范围内：空报表（不泄漏该柜是否存在/有无销售），同 salesReport
+            return new SalesReportPageDto(List.of(), p, s, 0,
+                    new SalesReportSummaryDto(0, 0, 0, 0, 0, 0, 0, 0, 0), basis, asOf);
         }
-        int to = Math.min(from + s, all.size());
-        return new SalesReportPageDto(all.subList(from, to), p, s, all.size(), summary, basis, asOf);
+        String dimension = normalizeSalesDimension(dim, true);
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return new SalesReportPageDto(List.of(), p, s, 0,
+                    new SalesReportSummaryDto(0, 0, 0, 0, 0, 0, 0, 0, 0), basis, asOf);
+        }
+        String[] sort = normalizeSalesSort(sortBy, sortDir);
+        long offset = (long) p * s;
+        List<java.util.LinkedHashMap<String, Object>> rows = lineMapper.selectSalesReportGrouped(
+                deviceIds, start, end, SALES_REPORT_STATUSES,
+                CommissionBaseCalc.COUNTABLE_STATUSES, dimension, sort[0],
+                Boolean.parseBoolean(sort[1]), s, offset);
+        java.util.Map<String, Object> totals;
+        if (!rows.isEmpty()) {
+            totals = rows.get(0);
+        } else if (offset == 0) {
+            totals = java.util.Map.of();
+        } else {
+            // 空页无窗口合计行，补一次同口径合计查询（total/summary 不能假 0）
+            List<java.util.LinkedHashMap<String, Object>> totalRows =
+                    lineMapper.selectSalesReportTotals(deviceIds, start, end,
+                            SALES_REPORT_STATUSES, CommissionBaseCalc.COUNTABLE_STATUSES,
+                            dimension);
+            totals = totalRows.isEmpty() ? java.util.Map.of() : totalRows.get(0);
+        }
+        // 合计订单数/退款单数必须去重：商品/品类维行求和会把多商品订单重复计数，
+        // KPI「订单数」与订单列表对不上（金额/销量可加总，订单数不可）。
+        long[] distinctCounts = lineMapper.salesReportOrderCounts(
+                deviceIds, start, end, SALES_REPORT_STATUSES);
+        long totalRevenue = salesNum(totals, "total_revenue_cents");
+        long totalRefunded = salesNum(totals, "total_refunded_cents");
+        SalesReportSummaryDto summary = new SalesReportSummaryDto(
+                salesNum(totals, "total_rows"), distinctCounts[0],
+                salesNum(totals, "total_qty"), totalRevenue, totalRefunded,
+                distinctCounts[1],
+                // 净额不钳 0，同 SalesReportSummaryDto.from：退款>营收时合计净额为负可勾稽
+                totalRevenue - totalRefunded,
+                salesNum(totals, "total_cogs_cents"),
+                salesNum(totals, "total_margin_cents"));
+        return new SalesReportPageDto(
+                rows.stream().map(CompetitiveGapService::toSalesRow).toList(),
+                p, s, salesNum(totals, "total_rows"), summary, basis, asOf);
+    }
+
+    /** 维度白名单归一（下推 SQL 的固定分支键，禁止原始参数进 SQL）。 */
+    private static String normalizeSalesDimension(String dim, boolean ops) {
+        String dimension = dim == null ? PRODUCT : dim.trim().toUpperCase();
+        return switch (dimension) {
+            case "CABINET", DEVICE -> DEVICE;
+            case "CHANNEL", "PAY_CHANNEL" -> ops ? "CHANNEL" : invalidSalesDimension(ops);
+            case "MERCHANT" -> ops ? "MERCHANT" : invalidSalesDimension(ops);
+            case "MARGIN" -> "MARGIN";
+            case "CATEGORY" -> "CATEGORY";
+            case PRODUCT, "SKU" -> PRODUCT;
+            default -> invalidSalesDimension(ops);
+        };
+    }
+
+    private static String invalidSalesDimension(boolean ops) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ops
+                ? "dim 支持 PRODUCT/SKU/CABINET/MERCHANT/CHANNEL/MARGIN/CATEGORY"
+                : "商户报表 dim 支持 PRODUCT/CABINET/MARGIN/CATEGORY");
+    }
+
+    /** 表头排序白名单：营收/退款/毛利；未指定或非法保持聚合默认顺序（同原 sortSalesRows）。 */
+    private static String[] normalizeSalesSort(String sortBy, String sortDir) {
+        if (sortBy == null || sortBy.isBlank()) {
+            return new String[]{"DEFAULT", "false"};
+        }
+        String key = switch (sortBy.trim().toUpperCase()) {
+            case "REVENUE", "REVENUECENTS" -> "REVENUE";
+            case "REFUND", "REFUNDED", "REFUNDEDCENTS" -> "REFUND";
+            case "MARGIN", "MARGINCENTS" -> "MARGIN";
+            default -> "DEFAULT";
+        };
+        return new String[]{key, String.valueOf("asc".equalsIgnoreCase(sortDir))};
+    }
+
+    private static long salesNum(java.util.Map<String, Object> row, String key) {
+        Object v = row == null ? null : row.get(key);
+        return v instanceof Number n ? n.longValue() : 0L;
+    }
+
+    private static SalesReportRowDto toSalesRow(java.util.Map<String, Object> row) {
+        Object key = row.get("dim_key");
+        Object label = row.get("dim_label");
+        return new SalesReportRowDto(
+                key == null ? "null" : String.valueOf(key),
+                // 商品维名称 MAX(sku_name) 可为 null，原内存路径 String.valueOf 给 "null"，
+                // 页面/导出保持一致不悄悄改名（其余维 SQL 已 COALESCE 标签）
+                label == null ? "null" : String.valueOf(label),
+                salesNum(row, "order_count"),
+                salesNum(row, "qty"),
+                salesNum(row, "revenue_cents"),
+                salesNum(row, "cogs_cents"),
+                salesNum(row, "margin_cents"),
+                salesNum(row, "refunded_cents"),
+                salesNum(row, "refund_order_count"));
     }
 
     /**
@@ -751,12 +863,45 @@ public class CompetitiveGapService {
                 SALES_REPORT_STATUSES);
     }
 
-    /** 导出行：与页面同筛选同排序（原导出丢 sortBy/sortDir，导出顺序与页面不一致）。 */
+    /**
+     * 导出行：与页面同筛选同排序（排序下推 SQL，与分页同序）。
+     * 7-5 修正：此前经 salesReport 全量列表，维度行 &gt;20000 直接 400 导出不了；
+     * 现按 5000 行分块分页拉取直至 total_rows，不设 20000 硬顶（维度行数由
+     * SKU/柜机/商户基数决定，调用方本就组装整份 CSV）。全量列表接口的上限不变。
+     */
     @Transactional(readOnly = true)
     public List<SalesReportRowDto> salesReportExportRows(Long operatorId, String dim, String fromDate,
                                                          String toDate, String deviceId,
                                                          String sortBy, String sortDir) {
-        return sortSalesRows(self.salesReport(operatorId, dim, fromDate, toDate, deviceId), sortBy, sortDir);
+        permissionService.requireAnyPermission(operatorId, "ops:sales-report:list", "ops:analytics:view", "ops:finance:view");
+        LocalDate[] range = salesReportRange(fromDate, toDate);
+        Instant start = range[0].atStartOfDay(ZONE).toInstant();
+        Instant end = range[1].plusDays(1).atStartOfDay(ZONE).toInstant();
+        Set<String> deviceIds = scopedSalesDeviceIds(operatorId, deviceId);
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return List.of();
+        }
+        String dimension = normalizeSalesDimension(dim, true);
+        String[] sort = normalizeSalesSort(sortBy, sortDir);
+        final int chunk = 5_000;
+        List<SalesReportRowDto> out = new java.util.ArrayList<>();
+        long offset = 0;
+        while (true) {
+            List<java.util.LinkedHashMap<String, Object>> rows = lineMapper.selectSalesReportGrouped(
+                    deviceIds, start, end, SALES_REPORT_STATUSES,
+                    CommissionBaseCalc.COUNTABLE_STATUSES, dimension, sort[0],
+                    Boolean.parseBoolean(sort[1]), chunk, offset);
+            if (rows.isEmpty()) {
+                break;
+            }
+            rows.forEach(r -> out.add(toSalesRow(r)));
+            long totalRows = salesNum(rows.get(0), "total_rows");
+            offset += rows.size();
+            if (rows.size() < chunk || (totalRows > 0 && offset >= totalRows)) {
+                break;
+            }
+        }
+        return out;
     }
 
     /** 商户可读子集：商品 / 货柜 / 毛利（不含跨商户 MERCHANT 维）。 */
@@ -767,64 +912,20 @@ public class CompetitiveGapService {
         Instant start = range[0].atStartOfDay(ZONE).toInstant();
         Instant end = range[1].plusDays(1).atStartOfDay(ZONE).toInstant();
         Set<String> scoped = deviceIds == null ? Set.of() : deviceIds;
-        String dimension = dim == null ? PRODUCT : dim.trim().toUpperCase();
-        return switch (dimension) {
-            case "CABINET", DEVICE -> aggregateByDevice(scoped, start, end);
-            case "MARGIN" -> sortByMargin(aggregateByProduct(scoped, start, end));
-            case "CATEGORY" -> aggregateByCategory(scoped, start, end);
-            case PRODUCT, "SKU" -> aggregateByProduct(scoped, start, end);
-            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "商户报表 dim 支持 PRODUCT/CABINET/MARGIN/CATEGORY");
-        };
-    }
-
-    private static List<SalesReportRowDto> sortByMargin(List<SalesReportRowDto> rows) {
-        // 次序键 dimKey：毛利并列时跨页请求顺序稳定，防分页重复/漏行
-        return rows.stream()
-                .sorted(java.util.Comparator.comparingLong(SalesReportRowDto::marginCents).reversed()
-                        .thenComparing(r -> r.dimKey() == null ? "" : r.dimKey()))
-                .toList();
-    }
-
-    /** 表头排序：营收 / 退款 / 毛利；未指定时保持聚合默认顺序。 */
-    private static List<SalesReportRowDto> sortSalesRows(List<SalesReportRowDto> rows, String sortBy,
-                                                         String sortDir) {
-        if (rows == null || rows.isEmpty() || sortBy == null || sortBy.isBlank()) {
-            return rows;
+        String dimension = normalizeSalesDimension(dim, false);
+        if (scoped.isEmpty()) {
+            return List.of();
         }
-        String key = sortBy.trim().toUpperCase();
-        java.util.Comparator<SalesReportRowDto> cmp = switch (key) {
-            case "REVENUE", "REVENUECENTS" -> java.util.Comparator.comparingLong(SalesReportRowDto::revenueCents);
-            case "REFUND", "REFUNDED", "REFUNDEDCENTS" ->
-                    java.util.Comparator.comparingLong(SalesReportRowDto::refundedCents);
-            case "MARGIN", "MARGINCENTS" -> java.util.Comparator.comparingLong(SalesReportRowDto::marginCents);
-            default -> null;
-        };
-        if (cmp == null) {
-            return rows;
+        List<java.util.LinkedHashMap<String, Object>> rows = lineMapper.selectSalesReportGrouped(
+                scoped, start, end, SALES_REPORT_STATUSES,
+                CommissionBaseCalc.COUNTABLE_STATUSES, dimension, "DEFAULT", false,
+                SALES_REPORT_MAX_ROWS + 1, 0L);
+        if (!rows.isEmpty() && salesNum(rows.get(0), "total_rows") > SALES_REPORT_MAX_ROWS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "销售报表维度行数超过 " + SALES_REPORT_MAX_ROWS
+                            + " 行，请收窄日期范围或指定柜机后重试");
         }
-        boolean asc = "asc".equalsIgnoreCase(sortDir);
-        if (!asc) {
-            cmp = cmp.reversed();
-        }
-        // 次序键 dimKey 恒升序：并列行跨页顺序稳定（原仅主键，商户/品类维 HashMap 顺序随机）
-        cmp = cmp.thenComparing(r -> r.dimKey() == null ? "" : r.dimKey());
-        return rows.stream().sorted(cmp).toList();
-    }
-
-    private static String payChannelLabel(String code) {
-        if (code == null || code.isBlank()) {
-            return "未知";
-        }
-        return switch (code.trim().toUpperCase()) {
-            case "WECHAT" -> "微信";
-            case "ALIPAY" -> "支付宝";
-            case "BALANCE" -> "余额";
-            case "PAYSCORE" -> "支付分";
-            case "MOCK" -> "Mock";
-            case "UNKNOWN" -> "未知";
-            default -> code.trim().toUpperCase();
-        };
+        return rows.stream().map(CompetitiveGapService::toSalesRow).toList();
     }
 
     /** 短信/渠道验证成功后写入审计流水（无运营权限校验）。 */
@@ -989,7 +1090,7 @@ public class CompetitiveGapService {
     public PhoneVerifyLogDto recordPhoneVerify(Long operatorId, PhoneVerifyLogDto body) {
         // 批次 Q：写侧原本只按读码（list/user:list）上闸，真正的门只剩控制器注解
         permissionService.requirePermission(operatorId, PERM_OPS_PHONE_VERIFY_EDIT);
-        if (body.phone() == null || body.phone().isBlank()) {
+        if (body == null || body.phone() == null || body.phone().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "手机号不能为空");
         }
         if (body.phone().contains("*")) {
@@ -1016,17 +1117,14 @@ public class CompetitiveGapService {
     @Transactional
     public PhoneVerifyLogDto updatePhoneVerify(Long operatorId, Long logId, PhoneVerifyLogDto body) {
         permissionService.requirePermission(operatorId, PERM_OPS_PHONE_VERIFY_EDIT);
-        PhoneVerifyLogDto dto = runWithPhoneVerifyLogLock(logId, () -> doUpdatePhoneVerify(logId, body));
-        auditService.appendLog(operatorId, "PHONE_VERIFY_UPDATE", "PHONE_VERIFY",
-                String.valueOf(logId), "userId=" + dto.userId() + " channel=" + dto.channel()
-                        + " merchant=" + dto.merchantId());
-        return dto;
+        // 审计在 doUpdate 内写（before 只有行锁内读到的现值才准，改挂 userId 必须留原挂靠）
+        return runWithPhoneVerifyLogLock(logId, () -> doUpdatePhoneVerify(operatorId, logId, body));
     }
 
-    private PhoneVerifyLogDto doUpdatePhoneVerify(Long logId, PhoneVerifyLogDto body) {
+    private PhoneVerifyLogDto doUpdatePhoneVerify(Long operatorId, Long logId, PhoneVerifyLogDto body) {
         PhoneVerifyLog log = phoneVerifyLogMapper.findByIdForUpdate(logId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "验证记录不存在"));
-        if (body.phone() == null || body.phone().isBlank()) {
+        if (body == null || body.phone() == null || body.phone().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "手机号不能为空");
         }
         String submittedPhone = body.phone().trim();
@@ -1041,6 +1139,10 @@ public class CompetitiveGapService {
         } else {
             submittedPhone = normalizePhoneVerifyPhone(submittedPhone);
         }
+        Long previousUserId = log.getUserId();
+        String previousPhone = log.getPhone();
+        String previousChannel = log.getChannel();
+        String previousMerchantId = log.getMerchantId();
         log.setUserId(normalizePhoneVerifyUserId(body.userId()));
         log.setPhone(submittedPhone);
         log.setChannel(normalizePhoneVerifyChannel(body.channel(), log.getChannel()));
@@ -1054,6 +1156,12 @@ public class CompetitiveGapService {
                     .set(log.getMerchantId() == null, PhoneVerifyLog::getMerchantId, null)
                     .set(log.getUserId() == null, PhoneVerifyLog::getUserId, null));
         }
+        auditService.appendLog(operatorId, "PHONE_VERIFY_UPDATE", "PHONE_VERIFY",
+                String.valueOf(logId),
+                "userId=" + previousUserId + "->" + log.getUserId()
+                        + " phone=" + PhoneMask.mask(previousPhone) + "->" + PhoneMask.mask(log.getPhone())
+                        + " channel=" + previousChannel + "->" + log.getChannel()
+                        + " merchant=" + previousMerchantId + "->" + log.getMerchantId());
         return toPhoneVerifyDto(log, merchantNamesForLogs(List.of(log)));
     }
 
@@ -1185,194 +1293,6 @@ public class CompetitiveGapService {
         }
     }
 
-    private List<SalesReportRowDto> aggregateByProduct(Set<String> deviceIds, Instant start, Instant end) {
-        List<Object[]> rows;
-        if (deviceIds == null) {
-            rows = lineMapper.skuBreakdownBetween(
-                    start, end, SALES_REPORT_STATUSES, CommissionBaseCalc.COUNTABLE_STATUSES);
-        } else if (deviceIds.isEmpty()) {
-            rows = List.of();
-        } else {
-            rows = lineMapper.skuBreakdownByDevicesBetween(
-                    deviceIds, start, end, SALES_REPORT_STATUSES, CommissionBaseCalc.COUNTABLE_STATUSES);
-        }
-        List<SalesReportRowDto> out = new ArrayList<>();
-        for (Object[] row : rows) {
-            long qty = ((Number) row[2]).longValue();
-            long revenue = ((Number) row[3]).longValue();
-            long cogs = ((Number) row[4]).longValue();
-            long orderCount = row.length > 5 && row[5] instanceof Number ? ((Number) row[5]).longValue() : 0L;
-            long refunded = row.length > 6 && row[6] instanceof Number ? ((Number) row[6]).longValue() : 0L;
-            long refundOrders = row.length > 7 && row[7] instanceof Number ? ((Number) row[7]).longValue() : 0L;
-            out.add(new SalesReportRowDto(
-                    String.valueOf(row[0]),
-                    String.valueOf(row[1]),
-                    orderCount,
-                    qty,
-                    revenue,
-                    cogs,
-                    marginCents(revenue, refunded, cogs),
-                    refunded,
-                    refundOrders
-            ));
-        }
-        return out;
-    }
-
-    /**
-     * MA-658：毛利按净额口径 = 净营收（营收−实际退款）− 成本，与财务毛利/对账口径一致。
-     * 净额不钳 0（同 SalesReportRowDto.netRevenueCents）：退款>营收时毛利如实更负，
-     * 钳 0 会让行毛利与「净营收−成本」勾稽不上、合计毛利与合计净额−合计成本对不上。
-     */
-    private static long marginCents(long revenue, long refunded, long cogs) {
-        return revenue - Math.max(0L, refunded) - cogs;
-    }
-
-    /** 营收降序 + dimKey 次序键：并列行跨页顺序稳定，防分页重复/漏行。 */
-    private static java.util.Comparator<SalesReportRowDto> byRevenueDescThenKey() {
-        return java.util.Comparator.comparingLong(SalesReportRowDto::revenueCents).reversed()
-                .thenComparing(r -> r.dimKey() == null ? "" : r.dimKey());
-    }
-
-    /** 品类维：商品行按 sku_catalog.category 归并（目录缺失或未填时归入「未分类」）。
-     * category 存的是 category_code 字典值（如「1」），报表面不能裸显字典码——
-     * 与消费者目录（DeviceCatalogService.displayCategory）同一翻译口径：字典命中的翻成
-     * 中文标签，未收录的历史自由文本（饮料/零食）原样透出。 */
-    private List<SalesReportRowDto> aggregateByCategory(Set<String> deviceIds, Instant start, Instant end) {
-        Map<String, String> categoryLabels = sysDictService.labelMapOf("category_code");
-        Map<String, String> skuCategory = skuCatalogMapper.findAllByOrderBySkuIdAsc().stream()
-                .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> categoryLabel(s.getCategory(), categoryLabels),
-                        (a, b) -> a, java.util.HashMap::new));
-        Map<String, Agg> map = new HashMap<>();
-        for (SalesReportRowDto r : aggregateByProduct(deviceIds, start, end)) {
-            String cat = skuCategory.getOrDefault(r.dimKey(), UNCATEGORY_LABEL);
-            Agg a = map.computeIfAbsent(cat, k -> new Agg());
-            a.orderCount += r.orderCount();
-            a.qty += r.qty();
-            a.revenue += r.revenueCents();
-            a.cogs += r.cogsCents();
-            a.refunded += r.refundedCents();
-            a.refundOrders += r.refundOrderCount();
-        }
-        return map.entrySet().stream()
-                .map(e -> new SalesReportRowDto(e.getKey(), e.getKey(), e.getValue().orderCount,
-                        e.getValue().qty, e.getValue().revenue, e.getValue().cogs,
-                        marginCents(e.getValue().revenue, e.getValue().refunded, e.getValue().cogs),
-                        e.getValue().refunded, e.getValue().refundOrders))
-                .sorted(byRevenueDescThenKey())
-                .toList();
-    }
-
-    /** 品类展示值：空=未分类；字典码翻成中文标签；字典未收录的历史自由文本原样返回。 */
-    private static String categoryLabel(String raw, Map<String, String> categoryLabels) {
-        if (raw == null || raw.isBlank()) {
-            return UNCATEGORY_LABEL;
-        }
-        return categoryLabels.getOrDefault(raw.trim().toUpperCase(), raw);
-    }
-
-    private List<SalesReportRowDto> aggregateByDevice(Set<String> deviceIds, Instant start, Instant end) {
-        if (deviceIds != null && deviceIds.isEmpty()) {
-            return List.of();
-        }
-        List<Object[]> rows = lineMapper.deviceBreakdownBetween(
-                deviceIds, start, end, SALES_REPORT_STATUSES, CommissionBaseCalc.COUNTABLE_STATUSES);
-        Map<String, String> names = deviceInfoMapper.findByDeviceIdIn(
-                        rows.stream().map(r -> String.valueOf(r[0])).collect(Collectors.toSet())).stream()
-                .collect(Collectors.toMap(DeviceInfo::getDeviceId, DeviceInfo::getDeviceName, (a, b) -> a, java.util.HashMap::new));
-        return rows.stream()
-                .map(r -> {
-                    String did = String.valueOf(r[0]);
-                    long qty = ((Number) r[1]).longValue();
-                    long revenue = ((Number) r[2]).longValue();
-                    long cogs = ((Number) r[3]).longValue();
-                    long orderCount = ((Number) r[4]).longValue();
-                    long refunded = r.length > 5 && r[5] instanceof Number ? ((Number) r[5]).longValue() : 0L;
-                    long refundOrders = r.length > 6 && r[6] instanceof Number ? ((Number) r[6]).longValue() : 0L;
-                    return new SalesReportRowDto(
-                            did, names.getOrDefault(did, did),
-                            orderCount, qty, revenue, cogs,
-                            marginCents(revenue, refunded, cogs), refunded, refundOrders);
-                })
-                .sorted(byRevenueDescThenKey())
-                .toList();
-    }
-
-    private List<SalesReportRowDto> aggregateByChannel(Set<String> deviceIds, Instant start, Instant end) {
-        if (deviceIds != null && deviceIds.isEmpty()) {
-            return List.of();
-        }
-        List<Object[]> rows = lineMapper.channelBreakdownBetween(
-                deviceIds, start, end, SALES_REPORT_STATUSES, CommissionBaseCalc.COUNTABLE_STATUSES);
-        return rows.stream()
-                .map(r -> {
-                    String channel = String.valueOf(r[0]);
-                    long qty = ((Number) r[1]).longValue();
-                    long revenue = ((Number) r[2]).longValue();
-                    long cogs = ((Number) r[3]).longValue();
-                    long orderCount = ((Number) r[4]).longValue();
-                    long refunded = r.length > 5 && r[5] instanceof Number ? ((Number) r[5]).longValue() : 0L;
-                    long refundOrders = r.length > 6 && r[6] instanceof Number ? ((Number) r[6]).longValue() : 0L;
-                    return new SalesReportRowDto(
-                            channel, payChannelLabel(channel),
-                            orderCount, qty, revenue, cogs,
-                            marginCents(revenue, refunded, cogs), refunded, refundOrders);
-                })
-                .sorted(byRevenueDescThenKey())
-                .toList();
-    }
-
-    private List<SalesReportRowDto> aggregateByMerchant(Set<String> deviceIds, Instant start, Instant end) {
-        if (deviceIds != null && deviceIds.isEmpty()) {
-            return List.of();
-        }
-        List<Object[]> deviceRows = lineMapper.deviceBreakdownBetween(
-                deviceIds, start, end, SALES_REPORT_STATUSES, CommissionBaseCalc.COUNTABLE_STATUSES);
-        // 只查实际有销售的柜机的商户归属：原全平台分支 selectList LIMIT 2000 静默截断，
-        // 第 2001 台起的柜机全部落入「(未绑定)」把多个商户的营收并成一行且无任何提示。
-        Set<String> soldDeviceIds = deviceRows.stream()
-                .map(r -> String.valueOf(r[0]))
-                .filter(did -> deviceIds == null || deviceIds.contains(did))
-                .collect(Collectors.toSet());
-        List<DeviceInfo> devices = soldDeviceIds.isEmpty()
-                ? List.of() : deviceInfoMapper.findByDeviceIdIn(soldDeviceIds);
-        Map<String, String> deviceMerchant = devices.stream()
-                .collect(Collectors.toMap(DeviceInfo::getDeviceId,
-                        d -> d.getMerchantId() == null ? "" : d.getMerchantId(), (a, b) -> a, java.util.HashMap::new));
-        Map<String, Agg> map = new HashMap<>();
-        for (Object[] r : deviceRows) {
-            String did = String.valueOf(r[0]);
-            if (deviceIds != null && !deviceIds.contains(did)) {
-                continue;
-            }
-            String mid = deviceMerchant.getOrDefault(did, "");
-            Agg a = map.computeIfAbsent(mid, k -> new Agg());
-            a.orderCount += ((Number) r[4]).longValue();
-            a.qty += ((Number) r[1]).longValue();
-            a.revenue += ((Number) r[2]).longValue();
-            a.cogs += ((Number) r[3]).longValue();
-            a.refunded += r.length > 5 && r[5] instanceof Number ? ((Number) r[5]).longValue() : 0L;
-            a.refundOrders += r.length > 6 && r[6] instanceof Number ? ((Number) r[6]).longValue() : 0L;
-        }
-        Set<String> merchantIds = map.keySet().stream()
-                .filter(id -> id != null && !id.isBlank())
-                .collect(Collectors.toSet());
-        Map<String, String> names = merchantIds.isEmpty()
-                ? Map.of()
-                : merchantMapper.findAllById(merchantIds).stream()
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
-        return map.entrySet().stream()
-                .map(e -> new SalesReportRowDto(
-                        e.getKey(),
-                        names.getOrDefault(e.getKey(), e.getKey().isBlank() ? "(未绑定)" : e.getKey()),
-                        e.getValue().orderCount, e.getValue().qty, e.getValue().revenue,
-                        e.getValue().cogs,
-                        marginCents(e.getValue().revenue, e.getValue().refunded, e.getValue().cogs),
-                        e.getValue().refunded, e.getValue().refundOrders))
-                .sorted(byRevenueDescThenKey())
-                .toList();
-    }
-
     private static String requireMaxLen(String value, int maxLen, String label) {
         if (value != null && value.length() > maxLen) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -1410,10 +1330,6 @@ public class CompetitiveGapService {
                 true, "ADD_QTY", false, false, 0);
     }
 
-    private static String nz(String v, String def) {
-        return v == null || v.isBlank() ? def : v.trim();
-    }
-
     private static String onlineStatusLabel(String status) {
         if (status == null || status.isBlank()) {
             return "未知";
@@ -1425,12 +1341,4 @@ public class CompetitiveGapService {
         };
     }
 
-    private static class Agg {
-        long orderCount;
-        long qty;
-        long revenue;
-        long cogs;
-        long refunded;
-        long refundOrders;
-    }
 }

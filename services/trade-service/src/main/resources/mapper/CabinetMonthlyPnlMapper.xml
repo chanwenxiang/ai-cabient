@@ -3,145 +3,226 @@
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.aicabinet.trade.mapper.CabinetMonthlyPnlMapper">
 
-  <!-- 单柜月度 P&L 只读聚合（2026-12-24）。月份窗 [start,end) 由服务层按 Asia/Shanghai
-       YearMonth 换算成 Instant 下推；租金/数据费按 bill_month 字符串对月。
-       净额/COGS 公式与 CabinetOrderMapper.sumNetRevenue、CabinetOrderLineMapper.sumCogsCountable
-       逐字同源，只是多一层 device_id 分组；状态集由调用方传同源常量，禁止本地另写。 -->
+  <!-- 单柜月度 P&L（2026-12-24；7-6 公式/排序/分页 SQL 化）。
+       月份窗 [start,end) 由服务层按 Asia/Shanghai YearMonth 换算成 Instant 下推；
+       租金/数据费按 bill_month 字符串对月。净额/COGS 公式与
+       CabinetOrderMapper.sumNetRevenue、CabinetOrderLineMapper.sumCogsCountable
+       逐字同源，只是多一层 device_id 分组；状态集由调用方传同源常量，禁止本地另写。
+       deviceIds=null 不限；空集调用方短路（此处对空集不加 IN）。
+       基表 device_info 排除逻辑删除，与 MerchantScopeService.allowedDevices /
+       findAllOrderByDeviceIdAsc 的 MyBatis-Plus 口径一致。 -->
 
-  <select id="selectOrderAgg" resultType="java.util.LinkedHashMap">
-    SELECT o.device_id AS c0,
-           CAST(COUNT(*) AS bigint) AS c1,
-           CAST(COALESCE(SUM(GREATEST(
-             CASE WHEN COALESCE(o.paid_amount_cents, 0) &gt; 0
-                  THEN o.paid_amount_cents
-                  ELSE GREATEST(COALESCE(o.total_amount_cents, 0), 0)
-             END - GREATEST(COALESCE(o.refunded_cents, 0), 0), 0)), 0) AS bigint) AS c2
-    FROM cabinet_order o
-    WHERE UPPER(o.status) IN
-    <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
-    AND o.device_id IN
-    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
-    AND o.created_at &gt;= #{start}
-    AND o.created_at &lt; #{end}
-    GROUP BY o.device_id
-  </select>
+  <sql id="pnlDeviceFilter">
+    <if test="deviceIds != null and deviceIds.size() &gt; 0">
+      AND ${alias}.device_id IN
+      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    </if>
+  </sql>
 
-  <!-- COGS 沿用财务口径：部分退款单成本不按退款比例冲减（与 sumCogsCountable 一致，继承口径）。
-       c2 单独暴露有 unit_cost 的件数，服务层算成本覆盖率，缺成本不再静默当 0 成本。 -->
-  <select id="selectLineAgg" resultType="java.util.LinkedHashMap">
-    SELECT o.device_id AS c0,
-           CAST(COALESCE(SUM(COALESCE(l.quantity, 0)), 0) AS bigint) AS c1,
-           CAST(COALESCE(SUM(CASE WHEN l.unit_cost_cents IS NOT NULL
-                                  THEN COALESCE(l.quantity, 0) ELSE 0 END), 0) AS bigint) AS c2,
-           CAST(COALESCE(SUM(COALESCE(l.quantity, 0) * COALESCE(l.unit_cost_cents, 0)), 0) AS bigint) AS c3
-    FROM cabinet_order_line l
-    JOIN cabinet_order o ON l.order_id = o.order_id
-    WHERE UPPER(o.status) IN
-    <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
-    AND o.device_id IN
-    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
-    AND o.created_at &gt;= #{start}
-    AND o.created_at &lt; #{end}
-    GROUP BY o.device_id
-  </select>
-
-  <!-- 商户分账收益口径：status 集传 RevenueSplitStatuses.EARNED（P1-38，冲正行金额保留、
-       漏排状态谓词即虚高）。按分账行 created_at（应计月）归月。 -->
-  <select id="selectSplitAgg" resultType="java.util.LinkedHashMap">
-    SELECT s.device_id AS c0,
-           CAST(COALESCE(SUM(s.merchant_cents), 0) AS bigint) AS c1
-    FROM order_revenue_split s
-    WHERE s.status IN
-    <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
-    AND s.device_id IN
-    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
-    AND s.created_at &gt;= #{start}
-    AND s.created_at &lt; #{end}
-    GROUP BY s.device_id
-  </select>
-
-  <!-- 点位租金应付：当月全部非 VOID 账单合计（含分摊到各 party 的行，合计即该柜当月租金总额）。 -->
-  <select id="selectRentAgg" resultType="java.util.LinkedHashMap">
-    SELECT b.device_id AS c0,
-           CAST(COALESCE(SUM(b.amount_cents), 0) AS bigint) AS c1,
-           CAST(COUNT(*) AS bigint) AS c2
-    FROM site_rent_bill b
-    WHERE b.bill_month = #{billMonth}
-    AND UPPER(COALESCE(b.status, '')) &lt;&gt; 'VOID'
-    AND b.device_id IN
-    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
-    GROUP BY b.device_id
-  </select>
-
-  <!-- 数据费账单：向商户收取的流量费月账单（备查行，不进 P&L 扣减，见 DTO 注释）。 -->
-  <select id="selectDataFeeAgg" resultType="java.util.LinkedHashMap">
-    SELECT b.device_id AS c0,
-           CAST(COALESCE(SUM(b.amount_cents), 0) AS bigint) AS c1,
-           CAST(COUNT(*) AS bigint) AS c2
-    FROM device_data_fee_bill b
-    WHERE b.bill_month = #{billMonth}
-    AND UPPER(COALESCE(b.status, '')) &lt;&gt; 'VOID'
-    AND b.device_id IN
-    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
-    GROUP BY b.device_id
-  </select>
-
-  <!-- 货损成本：柜侧报损（device_id 非空；仓库侧报损不摊单柜）。cost_cents 为空的单数单列 c3。 -->
-  <select id="selectWriteOffAgg" resultType="java.util.LinkedHashMap">
-    SELECT w.device_id AS c0,
-           CAST(COALESCE(SUM(w.cost_cents), 0) AS bigint) AS c1,
-           CAST(COALESCE(SUM(COALESCE(w.quantity, 0)), 0) AS bigint) AS c2,
-           CAST(COALESCE(SUM(CASE WHEN w.cost_cents IS NULL THEN 1 ELSE 0 END), 0) AS bigint) AS c3
-    FROM inventory_write_off w
-    WHERE w.device_id IN
-    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
-    AND w.created_at &gt;= #{start}
-    AND w.created_at &lt; #{end}
-    GROUP BY w.device_id
-  </select>
-
-  <!-- 补货里程：路线总里程 total_distance_m 按路线内 distinct 完成柜机数均摊。
-       分摊分母取该路线全部完成任务的柜机数（路线只执行一次，不按月截断）；
-       同柜同路线多任务只摊一份（pairs 去重）。无路线或路线里程为空/0 的任务计入未知数。 -->
-  <select id="selectMileageAgg" resultType="java.util.LinkedHashMap">
-    WITH completed AS (
+  <sql id="pnlBase">
+    WITH order_agg AS (
+      SELECT o.device_id AS device_id,
+             CAST(COUNT(*) AS bigint) AS order_count,
+             CAST(COALESCE(SUM(GREATEST(
+               CASE WHEN COALESCE(o.paid_amount_cents, 0) &gt; 0
+                    THEN o.paid_amount_cents
+                    ELSE GREATEST(COALESCE(o.total_amount_cents, 0), 0)
+               END - GREATEST(COALESCE(o.refunded_cents, 0), 0), 0)), 0) AS bigint) AS net_revenue_cents
+      FROM cabinet_order o
+      WHERE UPPER(o.status) IN
+      <foreach collection="countableStatuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+      <include refid="pnlDeviceFilter"><property name="alias" value="o"/></include>
+      AND o.created_at &gt;= #{start}
+      AND o.created_at &lt; #{end}
+      GROUP BY o.device_id
+    ),
+    <!-- COGS 沿用财务口径：部分退款单成本不按退款比例冲减（与 sumCogsCountable 一致）。
+         cost_known_qty 单独暴露有 unit_cost 的件数，服务层算成本覆盖率。 -->
+    line_agg AS (
+      SELECT o.device_id AS device_id,
+             CAST(COALESCE(SUM(COALESCE(l.quantity, 0)), 0) AS bigint) AS sold_qty,
+             CAST(COALESCE(SUM(CASE WHEN l.unit_cost_cents IS NOT NULL
+                                    THEN COALESCE(l.quantity, 0) ELSE 0 END), 0) AS bigint) AS cost_known_qty,
+             CAST(COALESCE(SUM(COALESCE(l.quantity, 0) * COALESCE(l.unit_cost_cents, 0)), 0) AS bigint) AS cogs_cents
+      FROM cabinet_order_line l
+      JOIN cabinet_order o ON l.order_id = o.order_id
+      WHERE UPPER(o.status) IN
+      <foreach collection="countableStatuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+      <include refid="pnlDeviceFilter"><property name="alias" value="o"/></include>
+      AND o.created_at &gt;= #{start}
+      AND o.created_at &lt; #{end}
+      GROUP BY o.device_id
+    ),
+    <!-- 商户分账收益口径：status 集传 RevenueSplitStatuses.EARNED（P1-38）。
+         按分账行 created_at（应计月）归月。 -->
+    split_agg AS (
+      SELECT s.device_id AS device_id,
+             CAST(COALESCE(SUM(s.merchant_cents), 0) AS bigint) AS merchant_split_cents
+      FROM order_revenue_split s
+      WHERE s.status IN
+      <foreach collection="splitStatuses" item="__sp" open="(" separator="," close=")">#{__sp}</foreach>
+      <include refid="pnlDeviceFilter"><property name="alias" value="s"/></include>
+      AND s.created_at &gt;= #{start}
+      AND s.created_at &lt; #{end}
+      GROUP BY s.device_id
+    ),
+    <!-- 点位租金应付：当月全部非 VOID 账单合计（含分摊到各 party 的行）。 -->
+    rent_agg AS (
+      SELECT b.device_id AS device_id,
+             CAST(COALESCE(SUM(b.amount_cents), 0) AS bigint) AS site_rent_cents,
+             CAST(COUNT(*) AS bigint) AS rent_bill_count
+      FROM site_rent_bill b
+      WHERE b.bill_month = #{billMonth}
+      AND UPPER(COALESCE(b.status, '')) &lt;&gt; 'VOID'
+      <include refid="pnlDeviceFilter"><property name="alias" value="b"/></include>
+      GROUP BY b.device_id
+    ),
+    <if test="includeDataFee">
+    <!-- 数据费账单：向商户收取的流量费月账单（备查行，不进 P&L 扣减）。 -->
+    data_fee_agg AS (
+      SELECT b.device_id AS device_id,
+             CAST(COALESCE(SUM(b.amount_cents), 0) AS bigint) AS data_fee_billed_cents,
+             CAST(COUNT(*) AS bigint) AS data_fee_bill_count
+      FROM device_data_fee_bill b
+      WHERE b.bill_month = #{billMonth}
+      AND UPPER(COALESCE(b.status, '')) &lt;&gt; 'VOID'
+      <include refid="pnlDeviceFilter"><property name="alias" value="b"/></include>
+      GROUP BY b.device_id
+    ),
+    </if>
+    <!-- 货损成本：柜侧报损（device_id 非空；仓库侧报损不摊单柜）。 -->
+    write_off_agg AS (
+      SELECT w.device_id AS device_id,
+             CAST(COALESCE(SUM(w.cost_cents), 0) AS bigint) AS write_off_cost_cents,
+             CAST(COALESCE(SUM(COALESCE(w.quantity, 0)), 0) AS bigint) AS write_off_qty,
+             CAST(COALESCE(SUM(CASE WHEN w.cost_cents IS NULL THEN 1 ELSE 0 END), 0) AS bigint) AS write_off_cost_missing_count
+      FROM inventory_write_off w
+      WHERE w.created_at &gt;= #{start}
+      AND w.created_at &lt; #{end}
+      <include refid="pnlDeviceFilter"><property name="alias" value="w"/></include>
+      GROUP BY w.device_id
+    ),
+    <!-- 补货里程：路线总里程 total_distance_m 按路线内 distinct 完成柜机数均摊。
+         分摊分母取该路线全部完成任务的柜机数（不按月截断）；同柜同路线多任务只摊一份。
+         无路线或路线里程为空/0 的任务计入未知数。mileage_meters 保持原口径：
+         分摊米数求和后向零截断到整数米（CAST bigint），再折钱四舍五入到分。 -->
+    mileage_completed AS (
       SELECT t.task_id, t.route_id, t.device_id
       FROM replenishment_task t
       WHERE UPPER(COALESCE(t.status, '')) = 'COMPLETED'
       AND t.completed_at &gt;= #{start}
       AND t.completed_at &lt; #{end}
-      AND t.device_id IN
-      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+      <include refid="pnlDeviceFilter"><property name="alias" value="t"/></include>
     ),
-    route_devices AS (
+    mileage_route_devices AS (
       SELECT t.route_id, COUNT(DISTINCT t.device_id) AS dc
       FROM replenishment_task t
       WHERE t.route_id IS NOT NULL
       AND UPPER(COALESCE(t.status, '')) = 'COMPLETED'
       GROUP BY t.route_id
     ),
-    pairs AS (
+    mileage_pairs AS (
       SELECT DISTINCT c.route_id, c.device_id
-      FROM completed c
+      FROM mileage_completed c
       WHERE c.route_id IS NOT NULL
     ),
-    meters AS (
+    mileage_meters AS (
       SELECT p.device_id AS device_id,
              COALESCE(SUM(CASE WHEN r.total_distance_m &gt; 0
                                THEN r.total_distance_m::numeric / rd.dc ELSE 0 END), 0) AS m
-      FROM pairs p
+      FROM mileage_pairs p
       LEFT JOIN replenishment_route r ON r.route_id = p.route_id
-      LEFT JOIN route_devices rd ON rd.route_id = p.route_id
+      LEFT JOIN mileage_route_devices rd ON rd.route_id = p.route_id
       GROUP BY p.device_id
+    ),
+    mileage_agg AS (
+      SELECT c.device_id AS device_id,
+             CAST(COUNT(*) AS bigint) AS replenishment_task_count,
+             CAST(COALESCE(SUM(CASE WHEN r.total_distance_m IS NULL OR r.total_distance_m &lt;= 0
+                                    THEN 1 ELSE 0 END), 0) AS bigint) AS mileage_unknown_task_count,
+             CAST(COALESCE(MAX(mm.m), 0) AS bigint) AS mileage_meters
+      FROM mileage_completed c
+      LEFT JOIN replenishment_route r ON r.route_id = c.route_id
+      LEFT JOIN mileage_meters mm ON mm.device_id = c.device_id
+      GROUP BY c.device_id
     )
-    SELECT c.device_id AS c0,
-           CAST(COUNT(*) AS bigint) AS c1,
-           CAST(COALESCE(SUM(CASE WHEN r.total_distance_m IS NULL OR r.total_distance_m &lt;= 0
-                                  THEN 1 ELSE 0 END), 0) AS bigint) AS c2,
-           CAST(COALESCE(MAX(m.m), 0) AS bigint) AS c3
-    FROM completed c
-    LEFT JOIN replenishment_route r ON r.route_id = c.route_id
-    LEFT JOIN meters m ON m.device_id = c.device_id
-    GROUP BY c.device_id
+    SELECT d.device_id AS device_id,
+           d.device_name AS device_name,
+           d.merchant_id AS merchant_id,
+           CAST(COALESCE(oa.order_count, 0) AS bigint) AS order_count,
+           CAST(COALESCE(oa.net_revenue_cents, 0) AS bigint) AS net_revenue_cents,
+           CAST(COALESCE(la.cogs_cents, 0) AS bigint) AS cogs_cents,
+           CAST(COALESCE(la.sold_qty, 0) AS bigint) AS sold_qty,
+           CAST(COALESCE(la.cost_known_qty, 0) AS bigint) AS cost_known_qty,
+           CAST(COALESCE(sa.merchant_split_cents, 0) AS bigint) AS merchant_split_cents,
+           CAST(COALESCE(ra.site_rent_cents, 0) AS bigint) AS site_rent_cents,
+           CAST(COALESCE(ra.rent_bill_count, 0) AS bigint) AS rent_bill_count,
+           CAST(COALESCE(wa.write_off_cost_cents, 0) AS bigint) AS write_off_cost_cents,
+           CAST(COALESCE(wa.write_off_qty, 0) AS bigint) AS write_off_qty,
+           CAST(COALESCE(wa.write_off_cost_missing_count, 0) AS bigint) AS write_off_cost_missing_count,
+           CAST(COALESCE(ma.replenishment_task_count, 0) AS bigint) AS replenishment_task_count,
+           CAST(COALESCE(ma.mileage_meters, 0) AS bigint) AS mileage_meters,
+           CAST(COALESCE(ma.mileage_unknown_task_count, 0) AS bigint) AS mileage_unknown_task_count,
+           <!-- 里程折钱：单价未配（null）返回 null 不折钱；已配按米×分/公里四舍五入到分
+                （同原 Java Math.round，米数非负时 ROUND 半上等价）。 -->
+           CASE WHEN CAST(#{centsPerKm} AS bigint) IS NULL THEN NULL
+                ELSE CAST(ROUND(COALESCE(ma.mileage_meters, 0) * CAST(#{centsPerKm} AS bigint) / 1000.0) AS bigint)
+           END AS mileage_cost_cents,
+    <if test="includeDataFee">
+           CAST(COALESCE(dfa.data_fee_billed_cents, 0) AS bigint) AS data_fee_billed_cents,
+           CAST(COALESCE(dfa.data_fee_bill_count, 0) AS bigint) AS data_fee_bill_count,
+    </if>
+    <if test="!includeDataFee">
+           CAST(0 AS bigint) AS data_fee_billed_cents,
+           CAST(0 AS bigint) AS data_fee_bill_count,
+    </if>
+           <!-- P&L 公式（7-6 SQL 化）：(净额 − COGS) − 分账 − 租金 − 货损 − 里程折钱；
+                数据费是向商户收取项，只备查不扣减。 -->
+           CAST((COALESCE(oa.net_revenue_cents, 0) - COALESCE(la.cogs_cents, 0))
+                - COALESCE(sa.merchant_split_cents, 0)
+                - COALESCE(ra.site_rent_cents, 0)
+                - COALESCE(wa.write_off_cost_cents, 0)
+                - CASE WHEN CAST(#{centsPerKm} AS bigint) IS NULL THEN 0
+                       ELSE CAST(ROUND(COALESCE(ma.mileage_meters, 0) * CAST(#{centsPerKm} AS bigint) / 1000.0) AS bigint)
+                  END AS bigint) AS pnl_cents
+    FROM device_info d
+    LEFT JOIN order_agg oa ON oa.device_id = d.device_id
+    LEFT JOIN line_agg la ON la.device_id = d.device_id
+    LEFT JOIN split_agg sa ON sa.device_id = d.device_id
+    LEFT JOIN rent_agg ra ON ra.device_id = d.device_id
+    <if test="includeDataFee">
+    LEFT JOIN data_fee_agg dfa ON dfa.device_id = d.device_id
+    </if>
+    LEFT JOIN write_off_agg wa ON wa.device_id = d.device_id
+    LEFT JOIN mileage_agg ma ON ma.device_id = d.device_id
+    WHERE COALESCE(d.is_deleted, false) = false
+    <include refid="pnlDeviceFilter"><property name="alias" value="d"/></include>
+  </sql>
+
+  <!-- 列表/单柜/预警：pnl 升序（最差在前）+ device_id 次序键，分页下推；
+       total_rows 窗口总数（空页无行，调用方走 selectPnlCount 补）。 -->
+  <select id="selectPnlRows" resultType="java.util.LinkedHashMap">
+    SELECT b.*, CAST(COUNT(*) OVER () AS bigint) AS total_rows
+    FROM (
+      <include refid="pnlBase"/>
+    ) b
+    ORDER BY b.pnl_cents ASC, b.device_id ASC
+    <if test="limit != null">
+      LIMIT #{limit} OFFSET #{offset}
+    </if>
+  </select>
+
+  <select id="selectPnlCents" resultType="java.util.LinkedHashMap">
+    SELECT b.device_id AS c0, b.pnl_cents AS c1
+    FROM (
+      <include refid="pnlBase"/>
+    ) b
+  </select>
+
+  <select id="selectPnlCount" resultType="long">
+    SELECT COUNT(*)
+    FROM device_info d
+    WHERE COALESCE(d.is_deleted, false) = false
+    <include refid="pnlDeviceFilter"><property name="alias" value="d"/></include>
   </select>
 </mapper>

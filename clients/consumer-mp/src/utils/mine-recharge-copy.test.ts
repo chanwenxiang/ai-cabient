@@ -20,6 +20,9 @@ describe('mine-recharge-copy · C7', () => {
   it('支付宝确认文案随 mock 切换', () => {
     expect(mineAlipayRechargeConfirm(true).confirmText).toBe('确认到账');
     expect(mineAlipayRechargeConfirm(false).confirmText).toBe('去支付');
+    // A6：小程序内是 my.tradePay 拉起收银台，不是跳转外部支付页
+    expect(mineAlipayRechargeConfirm(false).content).toContain('拉起支付宝收银台');
+    expect(mineAlipayRechargeConfirm(false).content).not.toContain('跳转');
   });
 
   it('余额 mock 确认与幂等键前缀', () => {

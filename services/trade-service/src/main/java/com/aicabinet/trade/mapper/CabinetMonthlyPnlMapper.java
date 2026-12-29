@@ -8,60 +8,49 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 /**
- * 单柜月度 P&amp;L 只读聚合（2026-12-24）。全部按 device_id 分组一次取回，禁止逐柜 N+1。
- * 返回行沿用仓内 c0/c1/... 列约定（见 CabinetOrderMapper.selectRevenueDailyByDeviceSince）。
+ * 单柜月度 P&amp;L 只读聚合（2026-12-24；7-6 公式/排序/分页 SQL 化）。
+ *
+ * <p>一条查询完成各分项聚合 + P&amp;L 公式
+ * （销售毛利 − 商户分账 − 点位租金 − 货损 − 里程折钱）+ pnl 升序排序 + 分页，
+ * 不再把全量柜机行拉进 JVM 组装排序切片。返回行列名见 XML（device_id 起，
+ * 金额整数分，total_rows 为窗口总数）。
  *
  * <p>状态集必须由调用方传入同源常量：订单传 CommissionBaseCalc.COUNTABLE_STATUSES，
  * 分账传 RevenueSplitStatuses.EARNED，禁止在本文件另写状态清单（P1-24/P1-38 教训）。
- * deviceIds 由调用方先过 MerchantScopeService 范围解析后下推，恒为非空集合。</p>
+ * deviceIds=null 不限范围（全局/预警全平台）；空集由调用方短路
+ * （XML 对空集不加 IN，直调空集会变成全平台，禁止）。
+ * centsPerKm=null 表示里程单价未配，只报米数不折钱（mileage_cost_cents 为 null）。</p>
  */
 @Mapper
 public interface CabinetMonthlyPnlMapper {
 
-    /** c0=deviceId, c1=可计订单数, c2=成交净额(分)。净额公式与 CabinetOrderMapper.sumNetRevenue 逐字同源。 */
-    List<LinkedHashMap<String, Object>> selectOrderAgg(
-            @Param("deviceIds") Collection<String> deviceIds,
-            @Param("start") Instant start,
-            @Param("end") Instant end,
-            @Param("statuses") Collection<String> statuses);
-
-    /** c0=deviceId, c1=售出件数, c2=有成本件数, c3=COGS(分)。COGS 公式与 sumCogsCountable 同源。 */
-    List<LinkedHashMap<String, Object>> selectLineAgg(
-            @Param("deviceIds") Collection<String> deviceIds,
-            @Param("start") Instant start,
-            @Param("end") Instant end,
-            @Param("statuses") Collection<String> statuses);
-
-    /** c0=deviceId, c1=商户分账(分，收益口径)。 */
-    List<LinkedHashMap<String, Object>> selectSplitAgg(
-            @Param("deviceIds") Collection<String> deviceIds,
-            @Param("start") Instant start,
-            @Param("end") Instant end,
-            @Param("statuses") Collection<String> statuses);
-
-    /** c0=deviceId, c1=点位租金应付合计(分), c2=非 VOID 账单数。 */
-    List<LinkedHashMap<String, Object>> selectRentAgg(
-            @Param("deviceIds") Collection<String> deviceIds,
-            @Param("billMonth") String billMonth);
-
-    /** c0=deviceId, c1=数据费账单合计(分，向商户收取、备查), c2=非 VOID 账单数。 */
-    List<LinkedHashMap<String, Object>> selectDataFeeAgg(
-            @Param("deviceIds") Collection<String> deviceIds,
-            @Param("billMonth") String billMonth);
-
-    /** c0=deviceId, c1=货损成本合计(分), c2=货损件数, c3=cost_cents 为空的报损单数。 */
-    List<LinkedHashMap<String, Object>> selectWriteOffAgg(
-            @Param("deviceIds") Collection<String> deviceIds,
-            @Param("start") Instant start,
-            @Param("end") Instant end);
-
     /**
-     * c0=deviceId, c1=当月完成补货任务数, c2=里程未知任务数, c3=分摊里程(米)。
-     * 里程源 = replenishment_route.total_distance_m（路线总里程），按路线内完成任务的
-     * distinct 柜机数均摊到单柜；同柜同路线多任务只摊一份。无路线/路线无里程的任务计入 c2。
+     * 单柜 P&amp;L 行（pnl_cents 升序、device_id 次序键），limit=null 不分页（预警全量）。
+     * 含当月零活动柜（device_info 左连接，租金-only 亏损也要可见）。
      */
-    List<LinkedHashMap<String, Object>> selectMileageAgg(
+    List<LinkedHashMap<String, Object>> selectPnlRows(
             @Param("deviceIds") Collection<String> deviceIds,
             @Param("start") Instant start,
-            @Param("end") Instant end);
+            @Param("end") Instant end,
+            @Param("billMonth") String billMonth,
+            @Param("countableStatuses") Collection<String> countableStatuses,
+            @Param("splitStatuses") Collection<String> splitStatuses,
+            @Param("centsPerKm") Integer centsPerKm,
+            @Param("includeDataFee") boolean includeDataFee,
+            @Param("limit") Integer limit,
+            @Param("offset") long offset);
+
+    /** 历史月连续负月回溯：只取 device_id/pnl_cents（c0/c1），公式同 {@link #selectPnlRows}。 */
+    List<LinkedHashMap<String, Object>> selectPnlCents(
+            @Param("deviceIds") Collection<String> deviceIds,
+            @Param("start") Instant start,
+            @Param("end") Instant end,
+            @Param("billMonth") String billMonth,
+            @Param("countableStatuses") Collection<String> countableStatuses,
+            @Param("splitStatuses") Collection<String> splitStatuses,
+            @Param("centsPerKm") Integer centsPerKm,
+            @Param("includeDataFee") boolean includeDataFee);
+
+    /** 空页补总数：范围内柜机数（与 selectPnlRows 的 device_info 基表同口径）。 */
+    long selectPnlCount(@Param("deviceIds") Collection<String> deviceIds);
 }

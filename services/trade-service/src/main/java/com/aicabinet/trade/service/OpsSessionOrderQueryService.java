@@ -289,18 +289,14 @@ public class OpsSessionOrderQueryService {
     private void cancelShoppingSessionAsDispute(Long operatorId, ShoppingSession session) {
         String sessionId = session.getSessionId();
         String reason = "运营尝试取消购物中会话，转人工核验是否已取货";
-        try {
-            consumerPreauthService.releaseIfFrozen(session);
-        } catch (Exception e) {
-            log.error("ops cancel 释放预授权失败，继续转争议 sessionId={}", sessionId, e);
-        }
+        // 禁止 catch 内层 @Transactional(REQUIRED) 降级：内层失败已把共享事务标
+        // rollback-only，catch 后继续提交必 UnexpectedRollbackException 500，且状态/
+        // 预授权/工单三者不一致。释放或建单失败就整体回滚、会话仍 SHOPPING，运营可重试；
+        // createTimeoutTicket 对已有工单幂等，重试安全。
+        consumerPreauthService.releaseIfFrozen(session);
         session.setFailReason(reason);
         sessionService.transition(session, SessionState.DISPUTED);
-        try {
-            disputeService.createTimeoutTicket(session, reason);
-        } catch (Exception ticketEx) {
-            log.warn("ops cancel 转争议建单失败 sessionId={}", sessionId, ticketEx);
-        }
+        disputeService.createTimeoutTicket(session, reason);
         auditService.appendLog(operatorId, "SESSION_CANCEL_TO_DISPUTE", "SESSION", sessionId,
                 "device=" + session.getDeviceId() + " 购物中取消转争议（R20-7）：" + reason);
         log.warn("ops cancel shopping session converted to dispute session={} device={} operator={}",

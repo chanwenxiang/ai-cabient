@@ -44,12 +44,12 @@ npm run build:mp-weixin  # 构建
 
 ```bash
 npm run dev:mp-alipay        # 开发（watch，产物 dist/dev/mp-alipay）
-npm run build:mp-alipay:dev  # dev 构建（产物 dist/build/mp-alipay，appid 可为 touristappid，仅模拟器）
-npm run build:mp-alipay      # release 构建（同目录；缺支付宝 appid 直接失败，不发游客包）
+npm run build:mp-alipay:dev  # dev 构建（产物 dist/build/mp-alipay，注入已确认真实端 appid）
+npm run build:mp-alipay      # release 构建（同目录；env 配异值 appid 直接失败，不发游客包/错账号包）
 ```
 
 - 用支付宝小程序开发者工具导入 **`dist/build/mp-alipay`**（或 dev 的 `dist/dev/mp-alipay`）。
-- `src/manifest.json` 的 `mp-alipay.appid` 故意留空：真 appid 由构建期环境变量 `MP_ALIPAY_APPID_CONSUMER`（或 `MP_ALIPAY_APPID`，可放客户端 `.env.*.local`，不进仓）经 `scripts/inject-alipay-mp-env.mjs` 注入产物 `mini.project.json`，release 同时强制 `setting.urlCheck=true`。
+- `src/manifest.json` 的 `mp-alipay.appid=2021007118617439`（2026-12-29 用户确认归消费者真实端，公开标识非密钥；已弃用壳历史共用同值，release 覆盖壳为预期、不再要求 ACK）。`scripts/inject-alipay-mp-env.mjs` 未配 `MP_ALIPAY_APPID_CONSUMER`/`MP_ALIPAY_APPID` 时回落该值注入产物 `mini.project.json`，release 配了异值则 fail-closed，并强制 `setting.urlCheck=true`。
 - 构建链内嵌门禁：`clean-alipay-mp-static-excludes`（删微信专属 `static/payscore` + `static/share-card.jpg`）、`check-mp-scoped-hash`、`check-alipay-mp-leak`（axml/app.json 不得出现微信/支付分/服务号字样）、`check-mp-release-bundle`（release 标记/回环基址/urlCheck/appid）。CI 无条件跑 `build:mp-alipay:dev` 编译门，secrets 齐备时跑 release 门。
 - 包体积口径（支付宝官方）：主包与单个分包各 ≤2MB、分包总和 ≤8MB。`pages.json` 主包 6 页 + 分包 15 个 root（支付宝端），静态图主要在主包 `static/`（两张背景图约 184KB）。
 - 权限/隐私声明不在代码仓内：`manifest.json`/`pages.json` 未声明 `permission`/`requiredPrivateInfos`（那是微信口径）；支付宝端实际用到的相机（扫码）、相册/相机（申诉选图）、用户标识（授权登录）须在支付宝开放平台后台按实际调用申报隐私与权限，隐私政策实体与文案以 `pages/policy/detail.vue` 内置稿 + 后端 `public-legal.json` 的 `policiesAlipay` 为准（两处同改）。

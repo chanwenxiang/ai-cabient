@@ -222,6 +222,7 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
     }
 
     List<LinkedHashMap<String, Object>> selectSkuBreakdownBetween(
+            @Param("deviceIds") Collection<String> deviceIds,
             @Param("start") Instant start, @Param("end") Instant end,
             @Param("statuses") Collection<String> statuses,
             @Param("cogsStatuses") Collection<String> cogsStatuses);
@@ -229,8 +230,39 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
     default List<Object[]> skuBreakdownBetween(Instant start, Instant end, Collection<String> statuses,
                                                Collection<String> cogsStatuses) {
         return ColumnMapRows.toObjectRows(
-                selectSkuBreakdownBetween(start, end, statuses, cogsStatuses), 8);
+                selectSkuBreakdownBetween(null, start, end, statuses, cogsStatuses), 8);
     }
+
+    /**
+     * 7-5 销售报表真 SQL 分页：分组/排序/分页/窗口合计全下推，返回本页行 + total_* 合计列。
+     *
+     * <p>dimension/sortKey 必须由服务层白名单归一（PRODUCT/MARGIN/DEVICE/CHANNEL/
+     * CATEGORY/MERCHANT 与 REVENUE/REFUND/MARGIN/DEFAULT），XML 只做固定分支选择。
+     * deviceIds=null 不限范围；空集由调用方短路（片段对空集不加 IN，直调空集=全平台）。
+     * 行列：dim_key/dim_label/order_count/qty/revenue_cents/cogs_cents/margin_cents/
+     * refunded_cents/refund_order_count + total_rows/total_qty/total_revenue_cents/
+     * total_cogs_cents/total_refunded_cents/total_margin_cents，金额整数分。</p>
+     */
+    List<LinkedHashMap<String, Object>> selectSalesReportGrouped(
+            @Param("deviceIds") Collection<String> deviceIds,
+            @Param("start") Instant start,
+            @Param("end") Instant end,
+            @Param("statuses") Collection<String> statuses,
+            @Param("cogsStatuses") Collection<String> cogsStatuses,
+            @Param("dimension") String dimension,
+            @Param("sortKey") String sortKey,
+            @Param("sortAsc") boolean sortAsc,
+            @Param("limit") int limit,
+            @Param("offset") long offset);
+
+    /** 7-5 空页补合计：同 {@link #selectSalesReportGrouped} 分组口径，恒返回一行 total_*。 */
+    List<LinkedHashMap<String, Object>> selectSalesReportTotals(
+            @Param("deviceIds") Collection<String> deviceIds,
+            @Param("start") Instant start,
+            @Param("end") Instant end,
+            @Param("statuses") Collection<String> statuses,
+            @Param("cogsStatuses") Collection<String> cogsStatuses,
+            @Param("dimension") String dimension);
 
     List<LinkedHashMap<String, Object>> selectSkuBreakdownByDevicesSince(
             @Param("deviceIds") Collection<String> deviceIds, @Param("since") Instant since);
@@ -327,6 +359,12 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
      * PENDING 单与全额退款单的行成本也算进毛利分母（货退回/未收款但成本照扣），与净额营收
      * 相减必然低估毛利。时间窗/deviceIds 语义同 CabinetOrderMapper.sumNetRevenue。
      */
+    /** 7-4：COGS 按日聚合（c0=Asia/Shanghai 日, c1=COGS 分），口径同 sumCogsCountable。 */
+    List<LinkedHashMap<String, Object>> selectCogsDailyCountable(
+            @Param("deviceIds") Collection<String> deviceIds,
+            @Param("start") Instant start, @Param("end") Instant end,
+            @Param("statuses") Collection<String> statuses);
+
     long sumCogsCountable(@Param("deviceIds") Collection<String> deviceIds,
                           @Param("start") Instant start,
                           @Param("end") Instant end,

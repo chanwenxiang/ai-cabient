@@ -761,4 +761,46 @@ class DeviceRentalServiceTest {
         assertThat(created).hasSize(2);
         verify(merchantScopeService, never()).allowedDeviceIds(any());
     }
+
+    /** 外部82条 4-2：作废行占唯一键，重出账须 CAS 复活原行（新金额/清 paidAt·lockAt），不 insert。 */
+    @Test
+    void generateBill_afterVoid_revivesVoidRowWithCurrentRent() {
+        when(deviceMapper.findById("D1")).thenReturn(Optional.of(rentalDevice("D1", 35_000L)));
+        DeviceRentalBill voided = new DeviceRentalBill();
+        voided.setBillId(42L);
+        voided.setDeviceId("D1");
+        voided.setBillMonth("2026-10");
+        voided.setAmountCents(30_000L);
+        voided.setStatus(com.aicabinet.common.constants.CabinetConstants.FEE_BILL_STATUS_VOID);
+        voided.setPaidAt(Instant.parse("2026-10-05T00:00:00Z"));
+        voided.setLockAt(Instant.parse("2026-10-06T00:00:00Z"));
+        when(billMapper.findByDeviceAndMonth("D1", "2026-10")).thenReturn(List.of(voided));
+        when(billMapper.update(org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.<com.baomidou.mybatisplus.core.conditions.Wrapper<DeviceRentalBill>>any()))
+                .thenReturn(1);
+
+        DeviceRentalBill revived = service.generateBill(9L, "D1", "2026-10");
+
+        assertThat(revived.getBillId()).isEqualTo(42L);
+        assertThat(revived.getStatus())
+                .isEqualTo(com.aicabinet.common.constants.CabinetConstants.FEE_BILL_STATUS_UNPAID);
+        assertThat(revived.getAmountCents()).isEqualTo(35_000L);
+        assertThat(revived.getPaidAt()).isNull();
+        assertThat(revived.getLockAt()).isNull();
+        verify(billMapper, never()).insert(any(DeviceRentalBill.class));
+    }
+
+    /** 外部82条 4-2：整批一柜失败只跳该柜，其余柜照常出账（不整批回滚）。 */
+    @Test
+    void generateAll_oneDeviceFails_othersStillBilled() {
+        DeviceInfo bad = rentalDevice("CAB-BAD", 30_000L);
+        DeviceInfo good = rentalDevice("CAB-GOOD", 30_000L);
+        when(deviceMapper.selectList(any())).thenReturn(List.of(bad, good));
+        when(deviceMapper.findById("CAB-BAD")).thenReturn(Optional.empty());
+        when(deviceMapper.findById("CAB-GOOD")).thenReturn(Optional.of(good));
+
+        List<DeviceRentalBill> created = service.generateAll(null, "2026-10");
+
+        assertThat(created).extracting(DeviceRentalBill::getDeviceId).containsExactly("CAB-GOOD");
+    }
 }

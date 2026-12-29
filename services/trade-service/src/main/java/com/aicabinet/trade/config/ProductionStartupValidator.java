@@ -40,6 +40,8 @@ public class ProductionStartupValidator {
     private final LineWithdrawProperties lineWithdrawProperties;
     private final MerchantWithdrawProperties merchantWithdrawProperties;
     private final IdentityVerifyProperties identityVerifyProperties;
+    private final AlipayProperties alipayProperties;
+    private final AlipayMiniProperties alipayMiniProperties;
 
     public ProductionStartupValidator(Environment environment,
                                       SecurityProperties securityProperties,
@@ -56,7 +58,9 @@ public class ProductionStartupValidator {
                                       CheckoutProperties checkoutProperties,
                                       LineWithdrawProperties lineWithdrawProperties,
                                       MerchantWithdrawProperties merchantWithdrawProperties,
-                                      IdentityVerifyProperties identityVerifyProperties) {
+                                      IdentityVerifyProperties identityVerifyProperties,
+                                      AlipayProperties alipayProperties,
+                                      AlipayMiniProperties alipayMiniProperties) {
         this.environment = environment;
         this.securityProperties = securityProperties;
         this.stagingProperties = stagingProperties;
@@ -73,6 +77,8 @@ public class ProductionStartupValidator {
         this.lineWithdrawProperties = lineWithdrawProperties;
         this.merchantWithdrawProperties = merchantWithdrawProperties;
         this.identityVerifyProperties = identityVerifyProperties;
+        this.alipayProperties = alipayProperties;
+        this.alipayMiniProperties = alipayMiniProperties;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -132,6 +138,24 @@ public class ProductionStartupValidator {
             log.info("CHECKOUT_BALANCE_ONLY=true — settlement uses wallet balance only (no live WeChat charge required).");
         }
         warnDevDemoSecrets();
+        warnAlipayIncompleteInNonStrict();
+    }
+
+    /** A-1：dev/test 开了支付宝却配不全时告警，避免误以为授权可用（mock 建档除外）。 */
+    private void warnAlipayIncompleteInNonStrict() {
+        if (securityProperties.mockEnabled()) {
+            return;
+        }
+        if (alipayProperties.enabled() && !alipayProperties.isConfigured()) {
+            log.warn("ALIPAY_ENABLED=true 但支付宝配置不全（appId/私钥/网关/三份证书路径）——"
+                    + "支付宝授权暂未开通，登录页只走手机号验证码；补齐前不要对外宣称支付宝登录可用");
+        } else if (alipayProperties.enabled() && !alipayProperties.certificateFilesPresent()) {
+            log.warn("ALIPAY_ENABLED=true 但证书文件缺失/不可读：{}——支付宝授权暂未开通，"
+                    + "登录页只走手机号验证码", alipayProperties.missingCertificateConfigItems());
+        }
+        if (alipayMiniProperties.enabled() && !alipayMiniProperties.isConfigured()) {
+            log.warn("ALIPAY_MP_ENABLED=true 但 ALIPAY_MP_APP_ID 未配——支付宝小程序支付 fail-closed");
+        }
     }
 
     private void rejectMockFlagsInStrictProfile() {
@@ -174,6 +198,9 @@ public class ProductionStartupValidator {
         }
         // soak 环境同样禁止空 CIDR：内网接口不能仅靠可猜 key
         requireInternalApiCidr("Staging");
+        // A-1：staging 此前完全跳过支付宝校验，证书未配也无启动信号；
+        // soak 环境不硬拒启动，但必须醒目告警（入口按 alipayAuthLive=false 隐藏）。
+        validateAlipayConfig(false);
         validateReconciliationConfig(false);
     }
 
@@ -202,6 +229,7 @@ public class ProductionStartupValidator {
             log.warn("WECHAT_MINIAPP_ENABLED=false —— 小程序微信登录/订阅消息显式关闭；"
                     + "消费者登录走手机号+短信验证码通道");
         }
+        validateAlipayConfig(true);
         validatePayScoreConfig();
         validateProfitSharingConfig();
         // F1（收敛计划 2026-11-17）：生产必须开启对账调度。
@@ -251,6 +279,64 @@ public class ProductionStartupValidator {
                 throw new IllegalStateException(msg);
             }
             log.warn("Staging: {}", msg);
+        }
+    }
+
+    /**
+     * A11：生产校验此前完全不查支付宝——证书未配也能带病启动，新用户授权必 503
+     * 且无启动期信号。镜像微信分档：enabled=true 但凭据/证书不全硬拒绝；
+     * 显式关闭降级醒目 WARN；小程序支付开启时主应用证书同样必需
+     * （trade.create 签名走主应用私钥/证书）。
+     */
+    private void validateAlipayConfig(boolean strict) {
+        if (alipayProperties.enabled() && !alipayProperties.isConfigured()) {
+            String msg = "Alipay configuration incomplete (ALIPAY_APP_ID/ALIPAY_PRIVATE_KEY/"
+                    + "ALIPAY_GATEWAY/ALIPAY_CERT_PATH/ALIPAY_ALIPAY_PUBLIC_CERT_PATH/"
+                    + "ALIPAY_ROOT_CERT_PATH) when ALIPAY_ENABLED=true —— 支付宝授权暂未开通，"
+                    + "新用户只能走手机号验证码登录";
+            if (strict) {
+                throw new IllegalStateException("Production requires " + msg);
+            }
+            log.warn("Staging: {}", msg);
+        }
+        // A-1：路径非空但文件不存在/不可读（挂载缺失、路径写错）同样是未开通，
+        // 只报配置项名、不读不回显证书内容。
+        if (alipayProperties.enabled() && alipayProperties.isConfigured()
+                && !alipayProperties.certificateFilesPresent()) {
+            String msg = "Alipay certificate files missing/unreadable for "
+                    + alipayProperties.missingCertificateConfigItems()
+                    + " when ALIPAY_ENABLED=true —— 支付宝授权暂未开通，"
+                    + "新用户只能走手机号验证码登录；请运维确认证书挂载与路径配置项";
+            if (strict) {
+                throw new IllegalStateException("Production requires " + msg);
+            }
+            log.warn("Staging: {}", msg);
+        }
+        if (!alipayProperties.enabled()) {
+            log.warn("ALIPAY_ENABLED=false —— 支付宝授权/支付显式关闭；支付宝端新用户只能走"
+                    + "手机号验证码登录，充值/免密不可用；开通前必须补齐证书并置 true，届时恢复硬校验");
+        }
+        if (alipayMiniProperties.enabled() && !alipayMiniProperties.isConfigured()) {
+            String msg = "Alipay MiniApp configuration (ALIPAY_MP_APP_ID) "
+                    + "when ALIPAY_MP_ENABLED=true";
+            if (strict) {
+                throw new IllegalStateException("Production requires " + msg);
+            }
+            log.warn("Staging: {} —— 支付宝小程序支付 fail-closed", msg);
+        }
+        if (alipayMiniProperties.enabled()
+                && (!alipayProperties.isConfigured() || !alipayProperties.certificateFilesPresent())) {
+            String msg = "ALIPAY_MP_ENABLED=true requires Alipay main-app configuration "
+                    + "(ALIPAY_ENABLED=true with private key and readable certificate files) "
+                    + "for mini-program trade.create signing";
+            if (strict) {
+                throw new IllegalStateException(msg);
+            }
+            log.warn("Staging: {} —— 支付宝小程序支付 fail-closed", msg);
+        }
+        if (!alipayMiniProperties.enabled()) {
+            log.warn("ALIPAY_MP_ENABLED=false —— 支付宝小程序支付显式关闭；小程序内充值/结算"
+                    + "fail-closed，仅余额可用");
         }
     }
 

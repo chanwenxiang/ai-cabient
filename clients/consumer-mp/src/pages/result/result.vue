@@ -329,7 +329,7 @@ import {
   showSubscribeFeedback
 } from '@/utils/notify';
 import { computed, ref } from 'vue';
-import { displayLabel } from '@aicabinet/shared-dict';
+import { currentPayChannelLabelPlatform, payChannelLabel } from '@/utils/pay-channel-label';
 import { consumerApi, type MarketingPopup } from '@/utils/consumer-api';
 import { loadConsumerFlags } from '@/utils/feature-flags';
 import { secureRandomToken } from '@/utils/secure-id';
@@ -565,7 +565,7 @@ function onPayNow() {
 const payChannelText = computed(() => {
   const ch = String(order.value?.payChannel || '').toUpperCase();
   if (!ch) return '';
-  return displayLabel('pay_channel', ch, '');
+  return payChannelLabel(ch, '');
 });
 
 const discountHint = computed(() => {
@@ -601,7 +601,9 @@ const discountUnusedText = computed(() =>
     couponDiscountCents: order.value?.couponDiscountCents
   })
 );
-const refundHintText = computed(() => refundChannelHint(order.value?.payChannel));
+const refundHintText = computed(() =>
+  refundChannelHint(order.value?.payChannel, currentPayChannelLabelPlatform())
+);
 
 function formatPayTime(t?: string) {
   return formatDateTimeMinute(t, '暂无');

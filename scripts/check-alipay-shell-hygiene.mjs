@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /**
- * 门禁：支付宝壳小程序（clients/alipay-mp-shell）审核载体卫生。
+ * 门禁：支付宝壳小程序（clients/alipay-mp-shell，已弃用残留）卫生。
+ * 壳不用了（2026-12-29 用户口径），本门禁不是发布前置，而是残留防改活：
+ * 文件删除确认前，防死绑定/品牌泄漏/网络面悄悄回来；整目录删除时同步删本门禁。
  *
  * 背景（2026-12-15 审查）：`check-alipay-mp-leak` 只扫 consumer-mp 的 mp-alipay 构建产物，
  * 而 `clients/alipay-mp-shell`（芝麻先享审核载体，独立静态工程）完全没有门禁：
@@ -14,7 +16,9 @@
  *   R2 品牌泄漏：.axml / .json / 去注释后的 .js/.acss 出现「微信/WeChat/支付分/服务号/不做支付宝」判红；
  *   R3 网络面与 urlCheck：任何 .js 出现网络 API（my.request/my.httpRequest/fetch/XHR 等）
  *      时，mini.project.json 的 setting.urlCheck 必须为 true；
- *   R4 防空扫：扫描文件数 / .axml 数低于下限判红（路径改错时不能静默绿）。
+ *   R4 防空扫：扫描文件数 / .axml 数低于下限判红（路径改错时不能静默绿）；
+ *   R5 死绑定（A3）：.axml 的 onTap/onChange 等事件处理名必须在同页 .js 的
+ *      Page({…}) 里有对应方法——客服电话 callService 曾只绑模板无实现，点击无反应。
  *
  *   node scripts/check-alipay-shell-hygiene.mjs
  */
@@ -113,6 +117,27 @@ export function evaluateHygiene(files) {
       `检测到网络请求面（${networkHits.join(' / ')}），但 mini.project.json setting.urlCheck 不是 true` +
         '——上线前必须开启域名校验（README 已明示当前 false 仅限无网络静态壳）'
     );
+  }
+
+  // R5 死绑定：axml 事件处理名须在同页 js 有方法实现
+  for (const rel of rels) {
+    if (!rel.endsWith('.axml')) continue;
+    const jsRel = rel.replace(/\.axml$/, '.js');
+    const jsText = files[jsRel] ? stripJsComments(files[jsRel]) : '';
+    const handlerRe =
+      /\bon(?:Tap|Change|Input|Submit|Focus|Blur|Confirm|Cancel)="([A-Za-z_$][\w$]*)"/g;
+    let hm;
+    while ((hm = handlerRe.exec(files[rel])) !== null) {
+      const name = hm[1];
+      const implRe = new RegExp(
+        `\\b${name}\\s*(?:\\([^)]*\\)\\s*\\{|:\\s*(?:async\\s*)?(?:function|\\())`
+      );
+      if (!implRe.test(jsText)) {
+        problems.push(
+          `${rel}:${lineOf(files[rel], hm.index)} 事件处理「${name}」在 ${jsRel} 无实现（死绑定，点击无反应）`
+        );
+      }
+    }
   }
 
   const axmlCount = rels.filter((r) => r.endsWith('.axml')).length;

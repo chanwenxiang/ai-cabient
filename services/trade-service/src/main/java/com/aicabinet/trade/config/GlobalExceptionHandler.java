@@ -34,10 +34,12 @@ public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
     public static final String TRACE_HEADER = "X-Trace-Id";
 
-    /** 判定「这段 5xx 文本是内部诊断而非业务话术」的特征串（小写比对）。 */
+    /** 判定「这段 5xx 文本是内部诊断而非业务话术」的特征串（小写比对，W-9 含内部服务名）。 */
     private static final List<String> SERVER_DETAIL_MARKERS = List.of(
             "### the error may", "### sql:", "### cause:", "sql state [", "nested exception",
-            "org.springframework", "java.sql", "mapper.java", "cause: ", "stacktrace");
+            "org.springframework", "java.sql", "mapper.java", "cause: ", "stacktrace",
+            "device-service", "trade-service", "jiangyi-gateway", "com.aicabinet",
+            "java.lang.", "nullpointerexception");
 
     /**
      * MA-037/MA-038 教训：DB 约束/完整性冲突此前直接冒成 **500「系统繁忙」**，
@@ -357,9 +359,29 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
-    public ResponseEntity<ApiResponse<Void>> handleNoResource(NoResourceFoundException ex) {
+    public ResponseEntity<ApiResponse<Void>> handleNoResource(NoResourceFoundException ex,
+                                                              jakarta.servlet.http.HttpServletRequest request) {
+        // M22（外部82条）：已下线商户接口此前落入通用无权限/不存在报文，旧版小程序
+        // 无从判断是没权限还是功能退场。已知退场路径（将邑 gather 采集链、货道面）
+        // 明确 410 Gone + 升级指引；其余未知路径仍 404。
+        String uri = request == null ? "" : String.valueOf(request.getRequestURI());
+        if (isRetiredMerchantPath(uri)) {
+            return withTrace(ResponseEntity.status(HttpStatus.GONE)
+                    .body(ApiResponse.error(HttpStatus.GONE.value(),
+                            "该接口已下线，请升级小程序后使用新入口")));
+        }
         return withTrace(ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(ApiResponse.error(HttpStatus.NOT_FOUND.value(), "资源不存在")));
+    }
+
+    /** 已退场的商户端路径族（gather 采集链仅 status 兼容入口保留、货道写面已摘除）。 */
+    static boolean isRetiredMerchantPath(String uri) {
+        if (uri == null) {
+            return false;
+        }
+        return uri.matches(".*/api/v2/merchant/devices/[^/]+/jiangyi/gather/(?!status$).*")
+                || uri.matches(".*/api/v2/merchant/devices/[^/]+/slots(/.*)?$")
+                || uri.matches(".*/api/v2/merchant/slots(/.*)?$");
     }
 
     /** OBS-026：不支持的 HTTP 方法应返回 405，避免落入通用 500「系统繁忙」。 */

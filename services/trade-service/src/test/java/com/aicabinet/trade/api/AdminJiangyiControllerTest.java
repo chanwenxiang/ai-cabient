@@ -52,6 +52,7 @@ class AdminJiangyiControllerTest {
     @Mock private com.aicabinet.trade.service.JiangyiCabinetCaptureService cabinetCaptureService;
     @Mock private com.aicabinet.trade.service.JiangyiMultiShelfService multiShelfService;
     @Mock private com.aicabinet.trade.service.AdminAuditService auditService;
+    @Mock private com.aicabinet.trade.service.PromotionSkuOptionService skuOptionService;
 
     private static jakarta.servlet.http.HttpServletRequest req() {
         return org.mockito.Mockito.mock(jakarta.servlet.http.HttpServletRequest.class);
@@ -61,7 +62,7 @@ class AdminJiangyiControllerTest {
         return new AdminJiangyiController(onboardingService, mappingService,
                 modelSyncService, orderVideoService, deviceOpsService,
                 mappingReviewService, flowSummaryService, deviceFaultOrderService,
-                restockService, cabinetCaptureService, multiShelfService, auditService);
+                restockService, cabinetCaptureService, multiShelfService, auditService, skuOptionService);
     }
 
     private JiangyiDevice boundDevice() {
@@ -310,5 +311,16 @@ class AdminJiangyiControllerTest {
 
         assertEquals("COMPLETED", result.data().status());
         verify(multiShelfService).getShelfJob(7L, "100014", "job-1");
+    }
+
+    @Test
+    void skuOptionsDelegatesToMinimalOptionService() {
+        var dto = new com.aicabinet.common.dto.PromotionSkuOptionDto("SKU-1", "水", 200, "ACTIVE");
+        org.mockito.Mockito.when(skuOptionService.listOptions()).thenReturn(java.util.List.of(dto));
+
+        var result = controller().skuOptions(req()).data();
+
+        assertEquals(1, result.size());
+        assertEquals("SKU-1", result.get(0).skuId());
     }
 }

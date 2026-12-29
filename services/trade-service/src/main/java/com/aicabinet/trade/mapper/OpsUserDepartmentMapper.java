@@ -21,6 +21,15 @@ public interface OpsUserDepartmentMapper extends BaseTradeMapper<OpsUserDepartme
                 .eq(OpsUserDepartment::getUserId, userId));
     }
 
+    /** 外部82条 8-2：账号列表整页批量取部门绑定，消除逐账号 N+1。 */
+    default List<OpsUserDepartment> findByUserIdIn(java.util.Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<OpsUserDepartment>lambdaQuery()
+                .in(OpsUserDepartment::getUserId, userIds));
+    }
+
     default void deleteByDeptId(Long deptId) {
         delete(Wrappers.<OpsUserDepartment>lambdaQuery().eq(OpsUserDepartment::getDeptId, deptId));
     }

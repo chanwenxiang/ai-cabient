@@ -642,10 +642,13 @@ public class MerchantReplenishmentService {
             // 旧客户端兼容：同设备+同用户+self-initiated notes 在窗口期内已有 PENDING 任务
             // ⇒ 视为超时重试，幂等返回原任务。runWithDeviceLock 已按设备串行化，查询无并发竞态。
             String selfNotes = "self-initiated by user " + userId;
-            List<ReplenishmentTask> recentSelf = taskRepository.findByDeviceIdAndNotesAndCreatedAtSince(
-                    deviceId, selfNotes, Instant.now().minusSeconds(90));
+            // M6：notes 现带商户备注（标记 + 换行备注），去重改前缀查 + 创建人精确核对。
+            List<ReplenishmentTask> recentSelf = taskRepository
+                    .findByDeviceIdAndNotesPrefixAndCreatedAtSince(
+                            deviceId, selfNotes, Instant.now().minusSeconds(90));
             ReplenishmentTask duplicate = recentSelf.stream()
                     .filter(t -> "PENDING".equals(t.getStatus()))
+                    .filter(t -> userId.equals(selfInitiatedCreatorId(t)))
                     .findFirst()
                     .orElse(null);
             if (duplicate != null) {
@@ -701,7 +704,9 @@ public class MerchantReplenishmentService {
         task.setDeviceId(deviceId);
         task.setStatus("PENDING");
         task.setAssigneeUserId(userId);
-        task.setNotes("self-initiated by user " + userId);
+        // M6：商户备注此前被服务端丢弃（DTO 有 notes、落库只写标记）——补货员在现场
+        // 看不到「多带两箱水」这类备注。标记保留在首行（创建人/去重判据），备注附后。
+        task.setNotes(selfInitiatedNotes(userId, body.notes()));
         // V401：键为空时不写入（NULL 不受唯一索引约束，旧客户端行为不变）
         task.setClientRequestNo(clientRequestNo.isEmpty() ? null : clientRequestNo);
         try {
@@ -737,15 +742,36 @@ public class MerchantReplenishmentService {
         return replenishmentService.getTaskDto(task.getTaskId());
     }
 
+    /** M6：任务 notes = 创建人标记首行 + 商户备注（限长 200，防超长文本撑爆列/列表）。 */
+    static String selfInitiatedNotes(Long userId, String remark) {
+        String marker = "self-initiated by user " + userId;
+        if (remark == null || remark.isBlank()) {
+            return marker;
+        }
+        String trimmed = remark.trim();
+        if (trimmed.length() > 200) {
+            trimmed = trimmed.substring(0, 200);
+        }
+        return marker + "\n备注：" + trimmed;
+    }
+
     /** 自主补货任务的创建人：notes 标记优先（改派不改创建人），缺失时退回 assignee。 */
     private static Long selfInitiatedCreatorId(ReplenishmentTask task) {
         String notes = task.getNotes();
         String prefix = "self-initiated by user ";
         if (notes != null && notes.startsWith(prefix)) {
-            try {
-                return Long.parseLong(notes.substring(prefix.length()).trim());
-            } catch (NumberFormatException ignored) {
-                // 标记损坏按缺失处理，落到 assignee 判据
+            // M6：标记后可能带换行备注，只取首行数字段解析。
+            String rest = notes.substring(prefix.length()).trim();
+            int end = 0;
+            while (end < rest.length() && Character.isDigit(rest.charAt(end))) {
+                end++;
+            }
+            if (end > 0) {
+                try {
+                    return Long.parseLong(rest.substring(0, end));
+                } catch (NumberFormatException ignored) {
+                    // 标记损坏按缺失处理，落到 assignee 判据
+                }
             }
         }
         return task.getAssigneeUserId();

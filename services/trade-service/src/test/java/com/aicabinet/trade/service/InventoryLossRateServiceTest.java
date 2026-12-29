@@ -63,6 +63,21 @@ class InventoryLossRateServiceTest {
     }
 
     @Test
+    void monthlyLossRate_emptyDeviceScopeReturnsEmptyWithoutQuery() {
+        var lossMapper = org.mockito.Mockito.mock(
+                com.aicabinet.trade.mapper.InventoryLossRateMapper.class);
+        var deviceMapper = org.mockito.Mockito.mock(
+                com.aicabinet.trade.mapper.DeviceInfoMapper.class);
+        var scope = org.mockito.Mockito.mock(MerchantScopeService.class);
+        org.mockito.Mockito.when(scope.pushdownDeviceIds(7L, null))
+                .thenReturn(java.util.Set.of());
+        var service = new InventoryLossRateService(lossMapper, deviceMapper, scope);
+
+        assertEquals(List.of(), service.monthlyLossRate(7L, "2026-12", "DEVICE"));
+        org.mockito.Mockito.verifyNoInteractions(lossMapper);
+    }
+
+    @Test
     void parseMonth_rejectsBadFormat() {
         assertEquals("2026-12", InventoryLossRateService.parseMonth("2026-12").toString());
         assertThrows(ResponseStatusException.class,

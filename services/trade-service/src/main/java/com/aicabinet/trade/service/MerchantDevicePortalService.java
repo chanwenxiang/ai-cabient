@@ -507,6 +507,13 @@ public class MerchantDevicePortalService {
         DeviceInfo device = deviceRepository.findByIdForUpdate(deviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.DEVICE_NOT_FOUND));
 
+        // M8（外部82条）：温控是平台运营参数——设备指令白名单明示 SET_TEMP 不开放商户、
+        // 前端目标温度入口已下线（2026-10-28 拍板），settings PATCH 不再落库/下发
+        // targetTempC。M-8 修正：旧版小程序改名/改联系人时仍回传 targetTempC，
+        // 整单拒绝会连带打断改名——改为忽略该字段、其余字段照常落库，响应以
+        // tempCommandSent=false + message 明示未改温（不静默冒充已设置）。
+        boolean tempIgnored = request.targetTempC() != null
+                && !request.targetTempC().equals(device.getTargetTempC());
         applyDeviceSettingFields(device, request);
         deviceRepository.save(device);
         // R12-MA-169：显式清列——updateById 跳 null，清空后无法落库（M01 家族）。
@@ -524,7 +531,10 @@ public class MerchantDevicePortalService {
                     .set(clearAlertName, DeviceInfo::getAlertContactName, null)
                     .set(clearAlertPhone, DeviceInfo::getAlertContactPhone, null));
         }
-        TempCommandResult tempResult = dispatchTargetTempIfRequested(device, request.targetTempC());
+        // M8：商户不再下发温控；带了异值 targetTempC 时明示忽略（旧版小程序兼容）
+        TempCommandResult tempResult = tempIgnored
+                ? new TempCommandResult(false, "目标温度为平台运营参数，本次未修改，请联系平台调整")
+                : TempCommandResult.none();
         auditService.appendLog(userId, "MERCHANT_DEVICE_SETTINGS", "DEVICE", deviceId,
                 "名称：" + device.getDeviceName());
         return toDeviceSettings(device, tempResult.sent(), tempResult.message());
@@ -541,37 +551,10 @@ public class MerchantDevicePortalService {
             // 非空电话须过格式校验（与运营 PATCH 同口径）；空串归一 null 表示清除
             device.setAlertContactPhone(AlertContactSupport.normalizePhone(request.alertContactPhone()));
         }
-        if (request.targetTempC() != null) {
-            int temp = request.targetTempC();
-            if (temp < -30 || temp > 30) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "目标温度应在 -30°C ~ 30°C 之间");
-            }
-            device.setTargetTempC(temp);
-        }
+        // M8：targetTempC 为平台运营参数，此处不落库（入口忽略并在响应明示）。
         if (request.opsRemark() != null) {
             device.setOpsRemark(blankToNull(request.opsRemark()));
         }
-    }
-
-    private TempCommandResult dispatchTargetTempIfRequested(DeviceInfo device, Integer targetTempC) {
-        if (targetTempC == null) {
-            return TempCommandResult.none();
-        }
-        if (CabinetConstants.DEVICE_ONLINE.equalsIgnoreCase(device.getOnlineStatus())) {
-            try {
-                deviceServiceClient.requestSetTargetTemp(device.getDeviceId(), targetTempC);
-                return new TempCommandResult(true, "已向柜机下发目标温度 " + targetTempC + "°C");
-            } catch (Exception ex) {
-                // WA-050：DeviceServiceClient 对将邑柜抛的 501 +「该柜型不支持…」是准确的路由级
-                // 拒绝（MA-403 同款），原样上抛，不能套「device-service 在线」笼统文案——
-                // 那会把「通道不对」误报成「服务挂了」，把商户/运维的排查引向错误方向。
-                if (ex instanceof ResponseStatusException rse) {
-                    throw rse;
-                }
-                return new TempCommandResult(false, "设置已保存，柜机指令下发失败（请确认 device-service 在线）");
-            }
-        }
-        return new TempCommandResult(false, "设置已保存，柜机离线时将在上线后手动同步");
     }
 
     private record TempCommandResult(Boolean sent, String message) {
@@ -827,6 +810,26 @@ public class MerchantDevicePortalService {
     /** 旧 gather/status 退场后的绑定态读面：仅返回 bound（采集锁已无生产者，恒 false）。 */
     public MerchantGatherStatusDto jiangyiBindingStatus(Long userId, String deviceId) {
         merchantPortalGuard.requireAccess(userId);
+        // M9 同类：绑定态此前不验柜机范围，任意商户可探测任意 deviceId 是否将邑柜。
+        merchantFeaturePackService.requireDevicePack(userId, deviceId, MerchantFeaturePacks.FIELD);
         return new MerchantGatherStatusDto(jiangyiDeviceDirectory.isJiangyi(deviceId), false);
+    }
+
+    /**
+     * M9（外部82条）：将邑商品采集（查状态/传图/提交）归属门。此前三入口只验权限码、
+     * 不验归属：任意商户可按任意条码探测采集状态，且 §7.5 首次查询有建采集任务的
+     * 厂商侧写副作用。采集是为自家将邑柜备商品——要求账号 FIELD 范围内至少有一台
+     * 将邑开门柜；无将邑柜的商户一律 403（新商品未入柜的合法采集不受影响）。
+     */
+    @Transactional(readOnly = true)
+    public void requireJiangyiCaptureAccess(Long userId) {
+        merchantPortalGuard.requireAccess(userId);
+        boolean hasJiangyiDevice = merchantFeaturePackService
+                .allowedDevicesForPack(userId, MerchantFeaturePacks.FIELD).stream()
+                .anyMatch(d -> jiangyiDeviceDirectory.isJiangyi(d.getDeviceId()));
+        if (!hasJiangyiDevice) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "当前账号范围内没有将邑开门柜，不能使用商品采集");
+        }
     }
 }

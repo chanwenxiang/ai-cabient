@@ -21,6 +21,20 @@ public interface InventoryWriteOffMapper extends BaseTradeMapper<InventoryWriteO
 
         long sumCostCentsByDeviceIdsBetween( @Param("deviceIds") Collection<String> deviceIds, @Param("start") Instant start, @Param("end") Instant end);
 
+        /** 7-4：报损成本按日聚合（deviceIds=null 不限；空集调用方短路）。返回 day/total_cents 行。 */
+        default java.util.List<java.util.Map<String, Object>> sumCostCentsDailyBetween(
+                Collection<String> deviceIds, Instant start, Instant end) {
+            var q = com.baomidou.mybatisplus.core.toolkit.Wrappers.<InventoryWriteOff>query()
+                    .select("DATE(timezone('Asia/Shanghai', created_at)) AS day",
+                            "COALESCE(SUM(cost_cents), 0) AS total_cents")
+                    .ge("created_at", start).lt("created_at", end)
+                    .groupBy("DATE(timezone('Asia/Shanghai', created_at))");
+            if (deviceIds != null) {
+                q.in("device_id", deviceIds);
+            }
+            return selectMaps(q);
+        }
+
         /** V600 防拆单：某操作人当日已落账报损成本合计（分）。 */
         default long sumCostCentsByOperatorBetween(Long operatorId, Instant start, Instant end) {
             if (operatorId == null) {

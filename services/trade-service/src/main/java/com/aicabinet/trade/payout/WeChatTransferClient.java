@@ -121,6 +121,122 @@ public class WeChatTransferClient {
         }
     }
 
+    public static final String AUTH_CLOSED = "CLOSED";
+    /** 本地合成态：微信侧查无此授权单（从未发起或记录已过期清理），非渠道原值。 */
+    public static final String AUTH_NOT_FOUND = "NOT_FOUND";
+
+    public record AuthorizationStatus(String outAuthorizationNo, String state, String closeReason) {}
+
+    /**
+     * W-7：商户单号查询授权结果（官方 4014399423，
+     * GET /v3/fund-app/mch-transfer/user-confirm-authorization/out-authorization-no/{no}）。
+     * state：WAIT_USER_CONFIRM / TAKING_EFFECT / CLOSED；查无单据返回 NOT_FOUND，
+     * 其它失败抛 AuthorizationRejected 带错误码，不伪装未开通。
+     */
+    public AuthorizationStatus queryAuthorization(String outAuthorizationNo) {
+        String path = "/v3/fund-app/mch-transfer/user-confirm-authorization/out-authorization-no/"
+                + outAuthorizationNo;
+        WeChatPayV3Client.HttpResult result;
+        try {
+            result = v3.getWithStatus(path);
+        } catch (RuntimeException e) {
+            // 网络/签名异常不是状态证据：统一成带码失败，上层明示查询失败不假报。
+            throw new AuthorizationRejected(0, "CHANNEL_UNREACHABLE", e.getMessage());
+        }
+        if (result.is2xx()) {
+            AuthorizationStatus status = toAuthorizationStatus(outAuthorizationNo, result.body());
+            // W-7 fail-closed：2xx 但 state 缺失/未知不是「未开通」证据，抛错让上层
+            // 明示查询失败，不得把空状态透传给前端猜（猜成已关闭/已开通都假报）。
+            if (!isKnownAuthState(status.state())) {
+                log.warn("wechat transfer authorization query unknown state={} outAuthorizationNo={}",
+                        status.state(), outAuthorizationNo);
+                throw new AuthorizationRejected(result.status(), "UNKNOWN_STATE",
+                        "授权状态未知：" + status.state());
+            }
+            return status;
+        }
+        if (result.status() == 404 || "NOT_FOUND".equals(result.code())) {
+            return new AuthorizationStatus(outAuthorizationNo, AUTH_NOT_FOUND, null);
+        }
+        log.warn("wechat transfer authorization query failed: outAuthorizationNo={}, status={}, code={}",
+                outAuthorizationNo, result.status(), result.code());
+        throw new AuthorizationRejected(result.status(), result.code(), result.message());
+    }
+
+    /**
+     * W-7：解除免确认收款授权（POST .../out-authorization-no/{no}/close，无请求体参数，
+     * 单号在路径）。返回解除后的授权状态；失败抛 AuthorizationRejected，不假报已解约。
+     */
+    public AuthorizationStatus closeAuthorization(String outAuthorizationNo) {
+        String path = "/v3/fund-app/mch-transfer/user-confirm-authorization/out-authorization-no/"
+                + outAuthorizationNo + "/close";
+        WeChatPayV3Client.HttpResult result;
+        try {
+            result = v3.postWithStatus(path, Map.of());
+        } catch (RuntimeException e) {
+            // 应答丢失时渠道可能已解除：回查确认 CLOSED 才报已解约，否则明确未确认。
+            AuthorizationStatus current = queryQuietly(outAuthorizationNo);
+            if (current != null && isClosedState(current.state())) {
+                return current;
+            }
+            throw new AuthorizationRejected(0, "CHANNEL_UNREACHABLE", e.getMessage());
+        }
+        if (!result.is2xx()) {
+            // W-7 幂等：重复解约/授权本就不存在时渠道可能报错——回查确认已是
+            // CLOSED/NOT_FOUND 才按已解约返回；回查仍生效或查不清，一律抛原错不假报。
+            AuthorizationStatus current = queryQuietly(outAuthorizationNo);
+            if (current != null && isClosedState(current.state())) {
+                log.info("wechat transfer authorization close idempotent: outAuthorizationNo={} state={}",
+                        outAuthorizationNo, current.state());
+                return current;
+            }
+            log.warn("wechat transfer authorization close failed: outAuthorizationNo={}, status={}, code={}",
+                    outAuthorizationNo, result.status(), result.code());
+            throw new AuthorizationRejected(result.status(), result.code(), result.message());
+        }
+        AuthorizationStatus status = toAuthorizationStatus(outAuthorizationNo, result.body());
+        // 应答缺 state 时不编造 CLOSED：回查一次以渠道状态为准。
+        if (status.state() == null || status.state().isBlank()) {
+            status = queryAuthorization(outAuthorizationNo);
+        }
+        // W-7 fail-closed：close 应答/回查不是 CLOSED（或查无授权）就不是已解约，
+        // 抛错让上层明示未解除；重试解约走上方幂等回查，不会重复生效。
+        if (!isClosedState(status.state())) {
+            log.warn("wechat transfer authorization close not confirmed: outAuthorizationNo={} state={}",
+                    outAuthorizationNo, status.state());
+            throw new AuthorizationRejected(result.status(), "CLOSE_NOT_CONFIRMED",
+                    "解除后授权状态仍为 " + status.state());
+        }
+        return status;
+    }
+
+    private AuthorizationStatus queryQuietly(String outAuthorizationNo) {
+        try {
+            return queryAuthorization(outAuthorizationNo);
+        } catch (RuntimeException e) {
+            log.warn("wechat transfer authorization requery failed: outAuthorizationNo={} err={}",
+                    outAuthorizationNo, e.getMessage());
+            return null;
+        }
+    }
+
+    public static boolean isKnownAuthState(String state) {
+        return AUTH_WAIT.equals(state) || AUTH_EFFECTIVE.equals(state) || AUTH_CLOSED.equals(state);
+    }
+
+    public static boolean isClosedState(String state) {
+        return AUTH_CLOSED.equals(state) || AUTH_NOT_FOUND.equals(state);
+    }
+
+    private static AuthorizationStatus toAuthorizationStatus(String outAuthorizationNo, JsonNode resp) {
+        if (resp == null) {
+            return new AuthorizationStatus(outAuthorizationNo, null, null);
+        }
+        String closeReason = resp.path("close_info").path("close_reason").asText(null);
+        return new AuthorizationStatus(outAuthorizationNo,
+                resp.path("state").asText(null), closeReason);
+    }
+
     /**
      * 用户授权后转账。outAuthorizationNo 用商户侧授权单号（与 authorization_id 二选一）。
      *

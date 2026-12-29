@@ -507,9 +507,14 @@ describe('recharge attempt 幂等键生命周期', () => {
       .mockResolvedValueOnce({ orderId: 'R-M1', debugInfo: { mode: 'mock' } })
       .mockResolvedValueOnce({ orderId: 'R-M1', debugInfo: { mode: 'live', status: 'PAID' } });
     H.confirmMockRecharge.mockRejectedValueOnce(new Error('请求超时，请稍后重试'));
-    await expect(mod.runMockRecharge(2000, 'mock-fresh-1')).rejects.toThrow('请求超时');
-    await expect(mod.runMockRecharge(2000, 'mock-fresh-2')).resolves.toEqual({ orderId: 'R-M1' });
+    await expect(mod.runMockRecharge(2000, 'mock-fresh-1', 'ALIPAY')).rejects.toThrow('请求超时');
+    await expect(mod.runMockRecharge(2000, 'mock-fresh-2', 'ALIPAY')).resolves.toEqual({
+      orderId: 'R-M1'
+    });
     expect(H.createMockRecharge.mock.calls[1][1]).toBe('mock-fresh-1');
+    // A5：渠道显式透传，不得默认落微信渠道腿
+    expect(H.createMockRecharge.mock.calls[0][2]).toBe('ALIPAY');
+    expect(H.createMockRecharge.mock.calls[1][2]).toBe('ALIPAY');
     expect(H.confirmMockRecharge).toHaveBeenCalledTimes(1);
   });
 });

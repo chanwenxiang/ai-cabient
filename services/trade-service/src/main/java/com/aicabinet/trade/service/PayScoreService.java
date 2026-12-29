@@ -438,8 +438,9 @@ public class PayScoreService {
         List<Map<String, Object>> postDiscounts = discount > 0
                 ? List.of(Map.of("name", "优惠", "amount", -discount))
                 : null;
+        com.fasterxml.jackson.databind.JsonNode completeResp;
         try {
-            weChatPayScoreClient.completeServiceOrder(sessionId, postPayments, postDiscounts,
+            completeResp = weChatPayScoreClient.completeServiceOrder(sessionId, postPayments, postDiscounts,
                     order.getTotalAmountCents(), po.getServiceStartTime(), java.time.Instant.now());
         } catch (RuntimeException e) {
             // 第三轮P0-1：完结超时/响应丢失=结果未知。先独立事务落 UNKNOWN 供查单补偿，
@@ -449,6 +450,27 @@ public class PayScoreService {
                         sessionId, order.getOrderId(), order.getTotalAmountCents());
             }
             throw e;
+        }
+        // W-1 只认返回状态：完结应答若已是终态失败（EXPIRED/REVOKED）或仍未完结
+        // （CREATED/DOING），不得本地记 USER_PAYING 假装扣款进行中——按结果未知
+        // 落 UNKNOWN 交查单对账喂回状态机（记欠款/催缴），本次明确失败。
+        // DONE/USER_PAYING/空/未知态一律只记 USER_PAYING：DONE 也须等回调/查单
+        // 落 CHARGE 流水后才算实收，不凭完结应答直接置已付。
+        String returnedState = completeResp == null ? ""
+                : completeResp.path("collection").path("state").asText("");
+        if (returnedState.isBlank() && completeResp != null) {
+            returnedState = completeResp.path("state").asText("");
+        }
+        if ("EXPIRED".equals(returnedState) || "REVOKED".equals(returnedState)
+                || "CREATED".equals(returnedState) || "DOING".equals(returnedState)) {
+            log.warn("wechat payscore complete returned state={} session={} order={}",
+                    returnedState, sessionId, order.getOrderId());
+            if (payScoreReconcileService != null) {
+                payScoreReconcileService.markCompleteUnknown(
+                        sessionId, order.getOrderId(), order.getTotalAmountCents());
+            }
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
+                    "微信支付分扣款未成功（" + returnedState + "），订单保持待支付，可改用余额补缴");
         }
         po.setOrderState("USER_PAYING");
         po.setOrderId(order.getOrderId());
@@ -742,8 +764,11 @@ public class PayScoreService {
             return new ContractCancelResult(false, java.util.List.of());
         }
         if (!securityProperties.mockEnabled()) {
+            // W-7 fail-closed 明示：渠道未接时明确说「未解约」，并引导去渠道设置关闭，
+            // 绝不让用户误以为点过按钮就已解除（本地清列而渠道仍可扣款更糟）。
             throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED,
-                    "渠道侧解约接口未接入；为避免本地已解约而渠道仍可扣款，暂不提供自助解约");
+                    "免密支付尚未解除：渠道侧解约接口未接入，暂不能在本页关闭；"
+                            + "请在微信支付设置（支付分/免密支付）或支付宝支付设置中关闭授权");
         }
         java.util.List<String> cancelled = new java.util.ArrayList<>();
         if (wechatSigned) {

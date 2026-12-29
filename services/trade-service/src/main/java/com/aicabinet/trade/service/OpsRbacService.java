@@ -535,8 +535,11 @@ public class OpsRbacService {
                 CabinetConstants.OPERATOR_USER_ID_START,
                 phone,
                 pageable);
+        // 外部82条 8-2：整页关系批量预载（角色/商户/部门各 2 查询），
+        // 此前逐账号 toOperatorDto 每人 3+3N 查询，页大小 100 时 N+1 显著。
+        OperatorRelations relations = preloadOperatorRelations(users.getContent());
         List<OpsOperatorDto> items = users.getContent().stream()
-                .map(this::toOperatorDto)
+                .map(user -> toOperatorDto(user, relations))
                 .toList();
         return new PageResult<>(items, users.getNumber(), users.getSize(), users.getTotalElements());
     }
@@ -604,7 +607,12 @@ public class OpsRbacService {
         String phone = request.phoneNumber() == null || request.phoneNumber().isBlank()
                 ? user.getPhoneNumber()
                 : normalizePhone(request.phoneNumber());
-        if (!phone.equals(user.getPhoneNumber())) {
+        boolean phoneChanged = !phone.equals(user.getPhoneNumber());
+        if (phoneChanged) {
+            // 外部82条 8-1：换绑先验操作者本人当前密码（与改密同口径），再验新号短信；
+            // 只验新号短信时持 assign:edit 者可把他人号换到自己号码再找回密码接管。
+            // 先验密码后验短信，密码错不烧短信验证码。
+            verifyActorCurrentPassword(operatorId, userId, user, request.currentPassword());
             // C14：换绑手机号必须先校验发往新号码的短信验证码
             verifyPhoneChangeSmsCode(phone, request.phoneSmsCode());
         }
@@ -628,6 +636,10 @@ public class OpsRbacService {
             }
             if (INACTIVE.equals(status)) bumpUserEpochQuietly(userId);
             user.setStatus(status);
+        }
+        if (phoneChanged && !userId.equals(operatorId)) {
+            // 他人手机号被换绑：作废其全部旧会话（与重置密码同口径），防旧会话继续操作。
+            bumpUserEpochQuietly(userId);
         }
         userInfoRepository.save(user);
         if (request.deptIds() != null || request.primaryDeptId() != null) {
@@ -1139,6 +1151,9 @@ public class OpsRbacService {
         UserInfo user = userInfoRepository.findByIdForUpdate(operatorId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
         if (!phone.equals(user.getPhoneNumber())) {
+            // 外部82条 8-1：自助换绑先验本人当前密码（与改密同口径）再验新号短信；
+            // 只验新号短信时盗用会话即可换绑到攻击者号码再找回密码接管。
+            verifyActorCurrentPassword(operatorId, operatorId, user, request.currentPassword());
             // C14：换绑手机号必须先校验发往新号码的短信验证码
             verifyPhoneChangeSmsCode(phone, request.phoneSmsCode());
         }
@@ -1194,6 +1209,26 @@ public class OpsRbacService {
         smsCodeService.sendCode(normalizePhone(phoneNumber));
     }
 
+    /**
+     * 外部82条 8-1：换绑手机号的密码步进校验。验的是**操作者本人**当前密码
+     * （管理员改他人号验管理员自己的，不是要目标账号密码），与自助改密同口径：
+     * 缺失/哈希缺失/不匹配一律 400 fail-closed，不落任何密码材料。
+     */
+    private void verifyActorCurrentPassword(Long actorId, Long targetUserId,
+                                            UserInfo targetUser, String currentPassword) {
+        if (currentPassword == null || currentPassword.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "换绑手机号需提供当前登录密码");
+        }
+        UserInfo actor = actorId != null && actorId.equals(targetUserId)
+                ? targetUser
+                : userInfoRepository.findById(actorId).orElse(null);
+        String hash = actor == null ? null : actor.getPasswordHash();
+        if (hash == null || hash.isBlank() || !passwordEncoder.matches(currentPassword, hash)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前登录密码错误");
+        }
+    }
+
     /** C14：校验发往新手机号的短信验证码；缺失或不匹配抛业务异常。 */
     private void verifyPhoneChangeSmsCode(String newPhone, String smsCode) {
         if (smsCode == null || smsCode.isBlank()) {
@@ -1230,6 +1265,125 @@ public class OpsRbacService {
                 .orElse(null);
         String primaryDeptName = primaryDeptId == null ? null
                 : departmentRepository.findById(primaryDeptId).map(OpsDepartment::getDeptName).orElse(null);
+        return buildOperatorDto(user, roleNames, roleIds, merchantIds, merchantNames,
+                deptIds, deptNames, primaryDeptId, primaryDeptName);
+    }
+
+    /** 整页预载的关系快照（外部82条 8-2）；缺失名称的回退口径与逐账号版一致。 */
+    private record OperatorRelations(
+            Map<Long, List<Long>> roleIdsByUser,
+            Map<Long, String> roleNameById,
+            Map<Long, List<String>> merchantIdsByUser,
+            Map<String, String> merchantNameById,
+            Map<Long, List<OpsUserDepartment>> deptLinksByUser,
+            Map<Long, String> deptNameById) {}
+
+    private OperatorRelations preloadOperatorRelations(List<UserInfo> users) {
+        List<Long> userIds = users.stream().map(UserInfo::getUserId).filter(Objects::nonNull).toList();
+        Map<Long, List<Long>> roleIdsByUser = new HashMap<>();
+        List<OpsUserRole> roleLinks = userIds.isEmpty() ? List.of()
+                : userRoleRepository.findByIdUserIdIn(userIds);
+        if (roleLinks != null) {
+            for (OpsUserRole link : roleLinks) {
+                if (link.getUserId() != null && link.getId() != null) {
+                    roleIdsByUser.computeIfAbsent(link.getUserId(), k -> new ArrayList<>())
+                            .add(link.getId().getRoleId());
+                }
+            }
+        }
+        Map<Long, String> roleNameById = new HashMap<>();
+        Set<Long> roleIds = new java.util.LinkedHashSet<>();
+        roleIdsByUser.values().forEach(roleIds::addAll);
+        if (!roleIds.isEmpty()) {
+            List<OpsRole> roles = roleRepository.selectBatchIds(roleIds);
+            if (roles != null) {
+                for (OpsRole role : roles) {
+                    roleNameById.put(role.getRoleId(), role.getRoleName());
+                }
+            }
+        }
+        Map<Long, List<String>> merchantIdsByUser = new HashMap<>();
+        List<OpsUserMerchant> merchantLinks = userIds.isEmpty() ? List.of()
+                : userMerchantRepository.findByIdUserIdIn(userIds);
+        if (merchantLinks != null) {
+            for (OpsUserMerchant link : merchantLinks) {
+                if (link.getUserId() != null && link.getId() != null) {
+                    merchantIdsByUser.computeIfAbsent(link.getUserId(), k -> new ArrayList<>())
+                            .add(link.getId().getMerchantId());
+                }
+            }
+        }
+        Map<String, String> merchantNameById = new HashMap<>();
+        Set<String> merchantIds = new java.util.LinkedHashSet<>();
+        merchantIdsByUser.values().forEach(merchantIds::addAll);
+        if (!merchantIds.isEmpty() && merchantRepository != null) {
+            List<Merchant> merchants = merchantRepository.selectBatchIds(merchantIds);
+            if (merchants != null) {
+                for (Merchant merchant : merchants) {
+                    merchantNameById.put(merchant.getMerchantId(), merchant.getMerchantName());
+                }
+            }
+        }
+        Map<Long, List<OpsUserDepartment>> deptLinksByUser = new HashMap<>();
+        List<OpsUserDepartment> deptLinks = userIds.isEmpty() ? List.of()
+                : userDepartmentRepository.findByUserIdIn(userIds);
+        if (deptLinks != null) {
+            for (OpsUserDepartment link : deptLinks) {
+                if (link.getUserId() != null) {
+                    deptLinksByUser.computeIfAbsent(link.getUserId(), k -> new ArrayList<>()).add(link);
+                }
+            }
+        }
+        Map<Long, String> deptNameById = new HashMap<>();
+        Set<Long> deptIds = new java.util.LinkedHashSet<>();
+        deptLinksByUser.values().forEach(links -> links.forEach(l -> deptIds.add(l.getDeptId())));
+        deptIds.remove(null);
+        if (!deptIds.isEmpty()) {
+            List<OpsDepartment> departments = departmentRepository.selectBatchIds(deptIds);
+            if (departments != null) {
+                for (OpsDepartment department : departments) {
+                    deptNameById.put(department.getDeptId(), department.getDeptName());
+                }
+            }
+        }
+        return new OperatorRelations(roleIdsByUser, roleNameById, merchantIdsByUser,
+                merchantNameById, deptLinksByUser, deptNameById);
+    }
+
+    private OpsOperatorDto toOperatorDto(UserInfo user, OperatorRelations relations) {
+        List<Long> roleIds = relations.roleIdsByUser().getOrDefault(user.getUserId(), List.of());
+        List<String> roleNames = roleIds.stream()
+                .filter(relations.roleNameById()::containsKey)
+                .map(relations.roleNameById()::get)
+                .toList();
+        List<String> merchantIds = relations.merchantIdsByUser().getOrDefault(user.getUserId(), List.of());
+        List<String> merchantNames = merchantIds.stream()
+                .map(id -> {
+                    String name = relations.merchantNameById().get(id);
+                    return name == null || name.isBlank() ? id : name;
+                })
+                .toList();
+        List<OpsUserDepartment> deptLinks = relations.deptLinksByUser()
+                .getOrDefault(user.getUserId(), List.of());
+        List<Long> deptIds = deptLinks.stream().map(OpsUserDepartment::getDeptId).toList();
+        List<String> deptNames = deptIds.stream()
+                .map(id -> relations.deptNameById().getOrDefault(id, String.valueOf(id)))
+                .toList();
+        Long primaryDeptId = deptLinks.stream()
+                .filter(ud -> Boolean.TRUE.equals(ud.getIsPrimary()))
+                .map(OpsUserDepartment::getDeptId)
+                .findFirst()
+                .orElse(null);
+        String primaryDeptName = primaryDeptId == null ? null
+                : relations.deptNameById().get(primaryDeptId);
+        return buildOperatorDto(user, roleNames, roleIds, merchantIds, merchantNames,
+                deptIds, deptNames, primaryDeptId, primaryDeptName);
+    }
+
+    private OpsOperatorDto buildOperatorDto(UserInfo user, List<String> roleNames, List<Long> roleIds,
+                                           List<String> merchantIds, List<String> merchantNames,
+                                           List<Long> deptIds, List<String> deptNames,
+                                           Long primaryDeptId, String primaryDeptName) {
         return new OpsOperatorDto(
                 user.getUserId(),
                 PhoneMask.mask(user.getPhoneNumber()),

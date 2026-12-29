@@ -209,6 +209,15 @@
             换绑手机号须校验发往<strong>新号码</strong>的短信验证码（C14）；号码未变则无需验证码。
           </p>
         </el-form-item>
+        <el-form-item v-if="phoneChanged" label="当前密码" required>
+          <el-input
+            v-model="editForm.currentPassword"
+            type="password"
+            show-password
+            autocomplete="current-password"
+            placeholder="换绑须输入当前登录密码"
+          />
+        </el-form-item>
         <el-form-item label="邮箱">
           <el-input
             v-model="editForm.email"
@@ -292,7 +301,8 @@ const editForm = reactive({
   phoneNumber: '',
   email: '',
   avatarUrl: '',
-  phoneSmsCode: ''
+  phoneSmsCode: '',
+  currentPassword: ''
 });
 const originalPhone = ref('');
 const smsSending = ref(false);
@@ -435,6 +445,7 @@ function openEditDialog() {
   editForm.email = auth.email || '';
   editForm.avatarUrl = auth.avatarUrl || '';
   editForm.phoneSmsCode = '';
+  editForm.currentPassword = '';
   originalPhone.value = editForm.phoneNumber;
   editVisible.value = true;
 }
@@ -531,6 +542,10 @@ async function submitProfile() {
     ElMessage.warning('换绑手机号需填写发往新号码的 6 位短信验证码');
     return;
   }
+  if (phoneChanged.value && !editForm.currentPassword) {
+    ElMessage.warning('换绑手机号需输入当前登录密码');
+    return;
+  }
   editSaving.value = true;
   try {
     await auth.updateProfile({
@@ -538,11 +553,13 @@ async function submitProfile() {
       phoneNumber,
       email: email ?? null,
       avatarUrl: editForm.avatarUrl.trim() ?? null,
-      phoneSmsCode: phoneChanged.value ? phoneSmsCode : null
+      phoneSmsCode: phoneChanged.value ? phoneSmsCode : null,
+      currentPassword: phoneChanged.value ? editForm.currentPassword : null
     });
     ElMessage.success(phoneChanged.value ? '手机号已换绑' : '资料已保存');
     originalPhone.value = phoneNumber;
     editForm.phoneSmsCode = '';
+    editForm.currentPassword = '';
     editVisible.value = false;
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '保存失败');

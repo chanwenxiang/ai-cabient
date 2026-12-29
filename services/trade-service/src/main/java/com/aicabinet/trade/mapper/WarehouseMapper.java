@@ -64,7 +64,8 @@ public interface WarehouseMapper extends BaseTradeMapper<Warehouse> {
     }
 
     @Select("""
-            SELECT w.warehouse_id, w.warehouse_name, w.address, w.status, w.created_at, w.manager_user_id
+            SELECT w.warehouse_id, w.warehouse_name, w.address, w.status, w.created_at, w.manager_user_id,
+                   w.operation_mode, w.merchant_id, w.line_leader_user_id
             FROM warehouse w
             JOIN warehouse_manager m ON m.warehouse_id = w.warehouse_id
             WHERE m.user_id = #{userId}
@@ -79,7 +80,8 @@ public interface WarehouseMapper extends BaseTradeMapper<Warehouse> {
     }
 
     @Select("""
-            SELECT w.warehouse_id, w.warehouse_name, w.address, w.status, w.created_at, w.manager_user_id
+            SELECT w.warehouse_id, w.warehouse_name, w.address, w.status, w.created_at, w.manager_user_id,
+                   w.operation_mode, w.merchant_id, w.line_leader_user_id
             FROM warehouse w
             JOIN warehouse_manager m ON m.warehouse_id = w.warehouse_id
             WHERE m.user_id = #{userId}

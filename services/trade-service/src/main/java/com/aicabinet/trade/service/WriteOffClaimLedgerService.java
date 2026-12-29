@@ -35,9 +35,17 @@ import java.util.List;
 public class WriteOffClaimLedgerService {
 
     private final InventoryWriteOffMapper writeOffMapper;
+    private final MerchantScopeService merchantScopeService;
 
-    public WriteOffClaimLedgerService(InventoryWriteOffMapper writeOffMapper) {
+    public WriteOffClaimLedgerService(InventoryWriteOffMapper writeOffMapper,
+                                      MerchantScopeService merchantScopeService) {
         this.writeOffMapper = writeOffMapper;
+        this.merchantScopeService = merchantScopeService;
+    }
+
+    /** 设备范围下推集合：null=不限（全局），空=无可见柜机（直接空结果，仓库侧行亦不外露）。 */
+    private java.util.Collection<String> scopedDeviceIds(Long operatorId) {
+        return merchantScopeService.pushdownDeviceIds(operatorId, null);
     }
 
     /**
@@ -54,7 +62,7 @@ public class WriteOffClaimLedgerService {
      */
     @Transactional(readOnly = true)
     public PageResult<WriteOffDto> listClaims(String party, LocalDate from, LocalDate to, int page, int size) {
-        return listClaims(party, from, to, null, page, size);
+        return listClaims(null, party, from, to, null, page, size);
     }
 
     /**
@@ -64,7 +72,20 @@ public class WriteOffClaimLedgerService {
     @Transactional(readOnly = true)
     public PageResult<WriteOffDto> listClaims(String party, LocalDate from, LocalDate to,
                                               Long writeOffId, int page, int size) {
+        return listClaims(null, party, from, to, writeOffId, page, size);
+    }
+
+    /** 带操作人设备范围的台账（控制器入口）：范围下推到查询，空参数不能绕过。 */
+    @Transactional(readOnly = true)
+    public PageResult<WriteOffDto> listClaims(Long operatorId, String party, LocalDate from, LocalDate to,
+                                              Long writeOffId, int page, int size) {
         requireDateRange(from, to);
+        java.util.Collection<String> deviceIds = scopedDeviceIds(operatorId);
+        int safePage0 = Math.max(page, 0);
+        int safeSize0 = Math.min(Math.max(size, 1), 100);
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return new PageResult<>(List.of(), safePage0, safeSize0, 0L);
+        }
         String partyFilter = party == null || party.isBlank() ? null : party.trim();
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
@@ -78,6 +99,7 @@ public class WriteOffClaimLedgerService {
                 .gt(InventoryWriteOff::getClaimAmountCents, 0L)
                 .eq(partyFilter != null, InventoryWriteOff::getResponsibleParty, partyFilter)
                 .eq(writeOffId != null, InventoryWriteOff::getWriteOffId, writeOffId)
+                .in(deviceIds != null, InventoryWriteOff::getDeviceId, deviceIds)
                 .ge(from != null, InventoryWriteOff::getCreatedAt, from == null ? null : from.atStartOfDay(ScheduleZones.ZONE).toInstant())
                 // to 含端点 = [to, to+1) 左闭右开；原 le(to+1 00:00) 会把次日零点整的记录误纳。
                 .lt(to != null, InventoryWriteOff::getCreatedAt, to == null ? null : to.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant())
@@ -104,7 +126,17 @@ public class WriteOffClaimLedgerService {
      */
     @Transactional(readOnly = true)
     public List<java.util.Map<String, Object>> sumByParty(LocalDate from, LocalDate to) {
+        return sumByParty(null, from, to);
+    }
+
+    /** 带操作人设备范围的汇总（与台账同一下推口径，汇总不能比台账多看）。 */
+    @Transactional(readOnly = true)
+    public List<java.util.Map<String, Object>> sumByParty(Long operatorId, LocalDate from, LocalDate to) {
         requireDateRange(from, to);
+        java.util.Collection<String> deviceIds = scopedDeviceIds(operatorId);
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return List.of();
+        }
         return writeOffMapper.selectMaps(Wrappers.<InventoryWriteOff>query()
                 .select("responsible_party",
                         "SUM(claim_amount_cents) AS claim_cents",
@@ -114,6 +146,7 @@ public class WriteOffClaimLedgerService {
                 .notIn("responsible_party", "NONE", "UNDETERMINED")
                 .isNotNull("claim_amount_cents")
                 .gt("claim_amount_cents", 0L)
+                .in(deviceIds != null, "device_id", deviceIds)
                 .ge(from != null, "created_at", from == null ? null : from.atStartOfDay(ScheduleZones.ZONE).toInstant())
                 .lt(to != null, "created_at", to == null ? null : to.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant())
                 .groupBy("responsible_party")

@@ -34,6 +34,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -131,13 +132,20 @@ public class AuthService {
         sendSmsCode(phoneNumber, null);
     }
 
-    /** 第五轮路A：带来源 IP 发码（全局/IP 短信配额计数）。 */
+    /**
+     * 第五轮路A：带来源 IP 发码（全局/IP 短信配额计数）。
+     *
+     * <p>A-1（2026-12-29）：不再 {@code requireExistingUser}——支付宝授权未开通时
+     * 前端降级到手机号验证码登录，新用户此前在发码一步就被拒、整端无注册路径。
+     * 防刷不靠「未注册拒发」：SmsCodeService 60s 冷却 + 每小时上限 + IP 配额，
+     * 且登录失败累计达阈值后 AuthController 要求图形验证码。注册只在
+     * {@link #login} 验码通过（证明手机号归属）后发生，发码本身不建档。
+     */
     public void sendSmsCode(String phoneNumber, String clientIp) {
         String phone = normalizePhone(phoneNumber);
         if (!phone.matches(V_1_D_10)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_PHONE);
         }
-        requireExistingUser(phone);
         smsCodeService.sendCode(phone, clientIp);
     }
 
@@ -164,9 +172,14 @@ public class AuthService {
         smsCodeService.sendCode(phone, clientIp);
     }
 
-    @Transactional
+    /**
+     * 消费者短信登录（A-1：未注册手机号验码通过即建档，支付宝新用户降级路径）。
+     * 本方法不加 {@code @Transactional}：注册建档走锁内 REQUIRES_NEW 先提交再放锁
+     * （phone_number 无唯一约束，锁必须覆盖提交才防并发双建档）；存量账号路径
+     * 只读 + 审计旁路，无事务依赖。运营入口 {@link #adminLogin} 不注册、照旧拒未注册号。
+     */
     public LoginResponse login(LoginRequest request) {
-        UserInfo user = verifySmsLoginUser(request);
+        UserInfo user = verifySmsLoginUser(request, true);
         // 与 loginByPassword 的 P0-1 同类：消费者短信口不得给运营账号签会话，
         // 否则运营号凭短信码绕过 TOTP 直接拿到全权 token，2FA 形同虚设。
         if (OperatorAuth.isOperator(user)) {
@@ -178,18 +191,73 @@ public class AuthService {
 
     /** 短信码校验共用段（消费者 login 与运营 adminLogin）：只验码、不签 token。 */
     private UserInfo verifySmsLoginUser(LoginRequest request) {
+        return verifySmsLoginUser(request, false);
+    }
+
+    /**
+     * @param registerIfAbsent 仅消费者入口为 true：未注册号验码通过后建消费者档
+     *                         （A-1）；运营入口为 false，未注册照旧按凭证无效拒绝
+     *                         且不建档（防运营号段被短信自助注册污染）。
+     */
+    private UserInfo verifySmsLoginUser(LoginRequest request, boolean registerIfAbsent) {
         String phone = normalizePhone(request.phoneNumber());
         String code = normalizeCode(request.code());
         if (!phone.matches(V_1_D_10)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_PHONE);
         }
-        UserInfo user = requireExistingUser(phone);
+        var existing = userInfoRepository.findByPhoneNumber(phone);
+        if (existing.isEmpty()) {
+            if (!registerIfAbsent) {
+                // 运营入口：与改前同形（凭证无效 + 计入限流），不泄漏账号存在性
+                return requireExistingUser(phone);
+            }
+            // 新用户：先验码证明手机号归属，再建档；码错与存量账号同形拒绝
+            if (!smsCodeService.verifyCode(phone, code)) {
+                throwLockedOr(phone, ApiMessages.INVALID_CODE);
+            }
+            loginThrottleService.clearFailures(phone);
+            UserInfo created = runWithLock(smsRegisterLockKey(phone), "登录处理中，请稍后重试",
+                    () -> self.createSmsConsumerIfAbsent(phone));
+            auditPhoneVerify(created.getUserId(), phone, "SMS");
+            return created;
+        }
+        UserInfo user = existing.get();
         requireLoginable(user);
         if (!smsCodeService.verifyCode(phone, code)) {
             throwLockedOr(phone, ApiMessages.INVALID_CODE);
         }
         loginThrottleService.clearFailures(phone);
         auditPhoneVerify(user.getUserId(), phone, "SMS");
+        return user;
+    }
+
+    /**
+     * A-1：短信注册建档（锁内调用）。REQUIRES_NEW 使建档在放锁前提交——
+     * phone_number 无唯一约束，并发同号注册只能靠「锁覆盖提交 + 锁内复查」防双档。
+     * 复查命中存量（并发先建/封禁/注销号）时走存量闸门，不另建新档绕过封禁。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public UserInfo createSmsConsumerIfAbsent(String phone) {
+        var existing = userInfoRepository.findAllByPhoneNumber(phone);
+        if (!existing.isEmpty()) {
+            UserInfo user = existing.get(0);
+            requireLoginable(user);
+            requireConsumerLogin(user);
+            return user;
+        }
+        Long userId = userInfoRepository.nextConsumerUserId(CabinetConstants.OPERATOR_USER_ID_START);
+        UserInfo user = new UserInfo();
+        user.setUserId(userId);
+        user.setAccountType(CabinetConstants.ACCOUNT_TYPE_CONSUMER);
+        user.setPhoneNumber(phone);
+        user.setName("手机用户");
+        user.setVerified(false);
+        userInfoRepository.save(user);
+
+        UserAccount account = new UserAccount();
+        account.setUserId(userId);
+        account.setBalanceCents(0);
+        userAccountRepository.save(account);
         return user;
     }
 
@@ -850,6 +918,10 @@ public class AuthService {
 
     static String alipayUserLockKey(String alipayUserId) {
         return "auth:alipay:" + alipayUserId;
+    }
+
+    static String smsRegisterLockKey(String phone) {
+        return "auth:sms-register:" + phone;
     }
 
     private <T> T runWithWxOpenIdLock(String openId, Supplier<T> action) {

@@ -388,6 +388,13 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
     return c == null ? 0 : c;
     }
 
+    default long countByCreatedAtBetween(java.time.Instant since, java.time.Instant until) {
+        Long c = selectCount(Wrappers.<ShoppingSession>lambdaQuery()
+                .ge(ShoppingSession::getCreatedAt, since)
+                .lt(ShoppingSession::getCreatedAt, until));
+        return c == null ? 0 : c;
+    }
+
     default long countByDeviceId(String deviceId) {
     Long c = selectCount(Wrappers.<ShoppingSession>lambdaQuery().eq(ShoppingSession::getDeviceId, deviceId));
     return c == null ? 0 : c;
@@ -467,6 +474,18 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
     default long countByDeviceIdInAndCreatedAtAfter(Collection<String> deviceIds, java.time.Instant since) {
     Long c = selectCount(Wrappers.<ShoppingSession>lambdaQuery().in(ShoppingSession::getDeviceId, deviceIds).ge(ShoppingSession::getCreatedAt, since));
     return c == null ? 0 : c;
+    }
+
+    default long countByDeviceIdInAndCreatedAtBetween(
+            Collection<String> deviceIds, java.time.Instant since, java.time.Instant until) {
+        if (deviceIds == null || deviceIds.isEmpty()) {
+            return 0;
+        }
+        Long c = selectCount(Wrappers.<ShoppingSession>lambdaQuery()
+                .in(ShoppingSession::getDeviceId, deviceIds)
+                .ge(ShoppingSession::getCreatedAt, since)
+                .lt(ShoppingSession::getCreatedAt, until));
+        return c == null ? 0 : c;
     }
 
     default long countByDeviceIdInAndState(Collection<String> deviceIds, SessionState state) {
@@ -715,6 +734,27 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
             """)
     List<java.util.Map<String, Object>> countOpensGroupByDeviceSince(@Param("since") java.time.Instant since);
 
+    /** 外部82条 7-3：柜机报表整页会话总数一次 group-by，禁止逐台 count。 */
+    @org.apache.ibatis.annotations.Select({"<script>",
+            "SELECT device_id AS device_id, COUNT(*) AS total_count FROM shopping_session",
+            "WHERE device_id IN",
+            "<foreach collection='deviceIds' item='did' open='(' separator=',' close=')'>#{did}</foreach>",
+            "GROUP BY device_id",
+            "</script>"})
+    List<java.util.Map<String, Object>> countGroupByDeviceIds(
+            @Param("deviceIds") Collection<String> deviceIds);
+
+    /** 外部82条 7-7：客流开门按柜聚合带 until 上界（窗口 [since, until)）。 */
+    @org.apache.ibatis.annotations.Select("""
+            SELECT device_id AS device_id, COUNT(*) AS opens
+            FROM shopping_session
+            WHERE created_at >= #{since} AND created_at < #{until}
+              AND device_id IS NOT NULL
+            GROUP BY device_id
+            """)
+    List<java.util.Map<String, Object>> countOpensGroupByDeviceBetween(
+            @Param("since") java.time.Instant since, @Param("until") java.time.Instant until);
+
     /**
      * 按柜机聚合进行中会话数（设备报表「进行中」列）。此前报表拉活跃会话列表（原固定上限截断）
      * 再按柜机判存在：同柜多会话只报 1，超 2000 条的柜机假报 0。分组计数无截断、报真实条数。
@@ -730,5 +770,21 @@ public interface ShoppingSessionMapper extends BaseTradeMapper<ShoppingSession> 
             """)
     List<java.util.Map<String, Object>> countActiveGroupByDevice(
             @Param("states") java.util.Collection<String> states);
+
+    /** 7-3：只聚合本页柜机的进行中会话数，不再全平台预取后内存取用。deviceIds 须非空。 */
+    @org.apache.ibatis.annotations.Select("""
+            <script>
+            SELECT device_id AS device_id, COUNT(*) AS active_count
+            FROM shopping_session
+            WHERE device_id IN
+            <foreach collection="deviceIds" item="did" open="(" separator="," close=")">#{did}</foreach>
+              AND state IN
+            <foreach collection="states" item="st" open="(" separator="," close=")">#{st}</foreach>
+            GROUP BY device_id
+            </script>
+            """)
+    List<java.util.Map<String, Object>> countActiveGroupByDeviceIds(
+            @Param("states") java.util.Collection<String> states,
+            @Param("deviceIds") java.util.Collection<String> deviceIds);
 
 }

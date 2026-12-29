@@ -162,6 +162,24 @@ class OpsSessionOrderQueryServiceTest {
         assertEquals(ApiMessages.SESSION_FINISHED, ex.getReason());
     }
 
+    /** 购物中取消：内层释放失败不得 catch 降级（rollback-only 必 500），须上抛整体回滚。 */
+    @Test
+    void cancelSession_shopping_releaseFailurePropagates() {
+        ShoppingSession session = new ShoppingSession();
+        session.setSessionId("S-3");
+        session.setDeviceId("CAB-001");
+        session.setState(SessionState.SHOPPING);
+        when(sessionRepository.findById("S-3")).thenReturn(Optional.of(session));
+        org.mockito.Mockito.doThrow(new IllegalStateException("release failed"))
+                .when(consumerPreauthService).releaseIfFrozen(session);
+
+        assertThrows(IllegalStateException.class, () -> service.cancelSession(10001L, "S-3"));
+
+        assertEquals(SessionState.SHOPPING, session.getState());
+        verify(disputeService, never()).createTimeoutTicket(any(), anyString());
+        verify(auditService, never()).appendLog(any(), anyString(), anyString(), anyString(), anyString());
+    }
+
     /** 购物时长关门早于开门 ⇒ null 显暂无，不钳 0 伪装秒关门；同刻真零保留。 */
     @Test
     void shoppingDurationMs_closeBeforeOpenIsNull() {

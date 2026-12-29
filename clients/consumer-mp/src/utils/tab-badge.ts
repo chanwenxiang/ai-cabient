@@ -5,16 +5,19 @@
  * 策略：登录态下拉 /member/notifications/unread-count，**「我的」tab 只亮纯红点**
  * （2026-12-09 用户拍板：未读数字归属「消息中心」入口，tabBar 上挂 26 这种数字
  * 没有语义位置——数字移到「我的」页消息中心菜单行的 badge）；本函数返回 count
- * 供页面消费。未登录/请求失败静默清除。onShow 触发，switchTab 切页即刷新。
+ * 供页面消费。未登录清除；请求失败保留上次红点/计数（W-14）。onShow 触发。
  */
-import { consumerApi, isConsumerLoggedIn } from '@/utils/consumer-api';
+import { consumerApi, getConsumerUserId, isConsumerLoggedIn } from '@/utils/consumer-api';
 
 /** pages.json tabBar 顺序：0=首页(购物) 1=订单 2=我的 */
 const MINE_TAB_INDEX = 2;
 let inflight: Promise<number> | null = null;
+let lastKnownUnread = 0;
+/** 上次计数归属用户：换号后失败保留不得把上一账号未读串给新账号（W-14）。 */
+let lastKnownUserId = '';
 
 /**
- * @returns 未读数（未登录/请求失败返回 0）
+ * @returns 未读数（未登录返回 0；请求失败保留同账号上次计数，W-14）
  *
  * 🔴 2026-12-10 审查 §14 P3：原先并发调用直接 `return 0`（`refreshing` 闩），
  * 而 `mine.vue` 用返回值渲染消息中心未读数 ⇒ 首页 onShow 刚发起刷新、用户立刻切到「我的」时，
@@ -30,13 +33,23 @@ export function refreshMineTabBadge(): Promise<number> {
 }
 
 async function runRefresh(): Promise<number> {
+  const userId = getConsumerUserId();
+  if (userId !== lastKnownUserId) {
+    lastKnownUnread = 0;
+    lastKnownUserId = userId;
+  }
   try {
     if (!isConsumerLoggedIn()) {
+      lastKnownUnread = 0;
+      lastKnownUserId = '';
       uni.hideTabBarRedDot({ index: MINE_TAB_INDEX });
       return 0;
     }
     const { count } = await consumerApi.notificationUnreadCount();
     const n = Number(count) || 0;
+    // 请求期间换号：结果属旧账号，不落计数也不点红点
+    if (getConsumerUserId() !== userId) return lastKnownUnread;
+    lastKnownUnread = n;
     if (n > 0) {
       uni.showTabBarRedDot({ index: MINE_TAB_INDEX });
     } else {
@@ -44,12 +57,7 @@ async function runRefresh(): Promise<number> {
     }
     return n;
   } catch {
-    /* 角标是提示性 UI，任何失败静默清除即可，不影响功能 */
-    try {
-      uni.hideTabBarRedDot({ index: MINE_TAB_INDEX });
-    } catch {
-      /* ignore */
-    }
-    return 0;
+    // W-14：请求失败不等于未读为 0——保留上次红点与计数，不静默清掉。
+    return lastKnownUnread;
   }
 }

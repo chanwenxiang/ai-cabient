@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.common.dto.FinanceMarginLockDto;
 import com.aicabinet.common.dto.FinanceReportDto;
 import com.aicabinet.common.dto.FinanceSkuDto;
 import com.aicabinet.common.dto.FinanceStatsDto;
@@ -137,5 +138,65 @@ class FinanceReportServiceTest {
         assertEquals(100L, sku.grossMarginCents());
         verify(lines).financeSkuBreakdownSince(any(), eq(CommissionBaseCalc.COUNTABLE_STATUSES));
         verify(lines, never()).skuBreakdownSince(any());
+        // 7-4：固化快照区间一次取回，不逐日点查
+        verify(fundBill).marginLocksBetween(eq(7L), any(), any());
+        verify(fundBill, never()).marginForDay(any(), any());
+    }
+
+    /**
+     * 7-4：毛利日报区间三聚合（净额/COGS/报损按 Asia/Shanghai 日分组）+ 固化快照区间
+     * 各一次取回，不再逐日循环查询；已固化日以快照覆盖实时聚合，今日走实时口径。
+     */
+    @Test
+    void report_dailyUsesRangeAggregatesAndLockedSnapshot() {
+        CabinetOrderMapper orders = mock(CabinetOrderMapper.class);
+        CabinetOrderLineMapper lines = mock(CabinetOrderLineMapper.class);
+        InventoryWriteOffMapper writeOffs = mock(InventoryWriteOffMapper.class);
+        MerchantScopeService scope = mock(MerchantScopeService.class);
+        FundBillService fundBill = mock(FundBillService.class);
+        FinanceReportService self = mock(FinanceReportService.class);
+        when(scope.allowedDeviceIds(7L)).thenReturn(null);
+        when(self.stats(7L)).thenReturn(new FinanceStatsDto(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        java.time.LocalDate yesterday = today.minusDays(1);
+        var netYesterday = new java.util.LinkedHashMap<String, Object>();
+        netYesterday.put("c0", java.sql.Date.valueOf(yesterday));
+        netYesterday.put("c2", 999L);
+        var netToday = new java.util.LinkedHashMap<String, Object>();
+        netToday.put("c0", java.sql.Date.valueOf(today));
+        netToday.put("c2", 1_000L);
+        when(orders.selectNetDailyTrend(any(), any(), any(),
+                eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
+                .thenReturn(List.of(netYesterday, netToday));
+        var cogsToday = new java.util.LinkedHashMap<String, Object>();
+        cogsToday.put("c0", java.sql.Date.valueOf(today));
+        cogsToday.put("c1", 600L);
+        when(lines.selectCogsDailyCountable(any(), any(), any(),
+                eq(CommissionBaseCalc.COUNTABLE_STATUSES))).thenReturn(List.of(cogsToday));
+        when(writeOffs.sumCostCentsDailyBetween(any(), any(), any())).thenReturn(List.of(
+                java.util.Map.of("day", java.sql.Date.valueOf(today), "total_cents", 50L)));
+        when(fundBill.marginLocksBetween(eq(7L), any(), any())).thenReturn(java.util.Map.of(
+                yesterday, new FinanceMarginLockDto(yesterday.toString(),
+                        2_000L, 1_200L, 800L, 70L, 5L, null, null, true)));
+
+        FinanceReportDto report =
+                new FinanceReportService(orders, lines, writeOffs, scope, fundBill, self).report(7L, 3);
+
+        assertEquals(3, report.daily().size());
+        // 前天无数据零行；昨天固化快照覆盖实时 999；今天实时 1000-600=400，报损 50
+        assertEquals(0L, report.daily().get(0).revenueCents());
+        assertEquals(2_000L, report.daily().get(1).revenueCents());
+        assertEquals(800L, report.daily().get(1).grossMarginCents());
+        assertEquals(70L, report.daily().get(1).writeOffCents());
+        assertEquals(1_000L, report.daily().get(2).revenueCents());
+        assertEquals(400L, report.daily().get(2).grossMarginCents());
+        assertEquals(50L, report.daily().get(2).writeOffCents());
+        verify(orders).selectNetDailyTrend(any(), any(), any(),
+                eq(CommissionBaseCalc.COUNTABLE_STATUSES));
+        verify(lines).selectCogsDailyCountable(any(), any(), any(),
+                eq(CommissionBaseCalc.COUNTABLE_STATUSES));
+        verify(writeOffs).sumCostCentsDailyBetween(any(), any(), any());
+        verify(fundBill).marginLocksBetween(eq(7L), any(), any());
+        verify(fundBill, never()).marginForDay(any(), any());
     }
 }

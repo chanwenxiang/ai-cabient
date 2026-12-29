@@ -50,15 +50,29 @@
         "titleBarColor": "#0b1220"
       }
     },
+    // A10：标题与页内 app-nav-bar 同口径——支付宝端免密暂未开通，不得承诺「开通」
+    // #ifdef MP-ALIPAY
     {
       "path": "pages/verify/verify",
       "style": {
-        "navigationBarTitleText": "开通支付",
+        "navigationBarTitleText": "支付宝免密暂未开通",
         "navigationStyle": "custom",
         "transparentTitle": "always",
         "titlePenetrate": "YES"
       }
     },
+    // #endif
+    // #ifndef MP-ALIPAY
+    {
+      "path": "pages/verify/verify",
+      "style": {
+        "navigationBarTitleText": "开通免密支付",
+        "navigationStyle": "custom",
+        "transparentTitle": "always",
+        "titlePenetrate": "YES"
+      }
+    },
+    // #endif
     {
       "path": "pages/result/result",
       "style": {

@@ -7,11 +7,11 @@
         <!-- 2026-11-10 重排：eyebrow「现场补货」+ title「补货任务」与导航栏标题三重重复，删标题只留数字与流程提示 -->
         <view class="stats">
           <view class="stat">
-            <text class="stat-value">{{ pendingCount }}</text>
+            <text class="stat-value">{{ pendingCountText }}</text>
             <text class="stat-label">待处理</text>
           </view>
           <view class="stat">
-            <text class="stat-value">{{ completedCount }}</text>
+            <text class="stat-value">{{ completedCountText }}</text>
             <text class="stat-label">已完成</text>
           </view>
           <view class="stat">
@@ -51,7 +51,8 @@
         </view>
       </view>
 
-      <view v-if="!loading && pendingCount === 0 && !loadError" class="idle-tip">
+      <!-- M-18：还有未加载页时首屏 pending=0 不代表无待办，空态须等全部加载完 -->
+      <view v-if="!loading && pendingCount === 0 && !hasMoreTasks && !loadError" class="idle-tip">
         <text class="idle-title">{{
           lowStockList.length ? '今日暂无系统派发的补货任务' : '今日暂无待补货任务'
         }}</text>
@@ -568,6 +569,8 @@ const {
   tasks,
   pendingCount,
   completedCount,
+  pendingCountText,
+  completedCountText,
   evidenceCountOf,
   lineSummaryOf,
   syncTaskInList,

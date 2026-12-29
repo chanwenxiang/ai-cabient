@@ -29,6 +29,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -390,6 +391,52 @@ class AuthServicePhoneAndTwoFactorTest {
                 () -> service.wxLogin(new WxLoginRequest("wx-code", null, "phone-code")));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(jwtService, never()).createToken(anyLong(), anyString(), any(), anyBoolean());
+    }
+
+    // ---- A-1（2026-12-29）：支付宝新用户降级短信登录须有注册路径 ----
+
+    @Test
+    void sendSmsCode_unregisteredPhone_sendsCode_a1() {
+        // 改前 requireExistingUser 在发码一步拒未注册号，降级路径是死胡同
+        service.sendSmsCode(PHONE);
+        verify(smsCodeService).sendCode(PHONE, null);
+    }
+
+    @Test
+    void smsLogin_unregisteredPhone_registersConsumer_a1() {
+        when(userInfoRepository.findByPhoneNumber(PHONE)).thenReturn(Optional.empty());
+        when(smsCodeService.verifyCode(PHONE, "123456")).thenReturn(true);
+        when(distributedLockService.tryLock(AuthService.smsRegisterLockKey(PHONE), 60L, 5L))
+                .thenReturn(true);
+        when(userInfoRepository.findAllByPhoneNumber(PHONE)).thenReturn(List.of());
+        when(userInfoRepository.nextConsumerUserId(anyLong())).thenReturn(123L);
+        when(jwtService.createToken(eq(123L), eq(CabinetConstants.ACCOUNT_TYPE_CONSUMER), any(),
+                anyBoolean())).thenReturn("token");
+        when(jwtService.getExpirationSeconds()).thenReturn(3600L);
+
+        LoginResponse response = service.login(new LoginRequest(PHONE, "123456", null));
+
+        assertEquals(123L, response.userId());
+        org.mockito.ArgumentCaptor<UserInfo> captor =
+                org.mockito.ArgumentCaptor.forClass(UserInfo.class);
+        verify(userInfoRepository).save(captor.capture());
+        assertEquals(PHONE, captor.getValue().getPhoneNumber());
+        assertEquals(CabinetConstants.ACCOUNT_TYPE_CONSUMER, captor.getValue().getAccountType());
+        verify(userAccountRepository).save(any());
+    }
+
+    @Test
+    void adminLogin_unregisteredPhone_stillRejectedNoRegister_a1() {
+        // 运营入口不注册：未注册号照旧凭证无效，且绝不建档
+        when(userInfoRepository.findByPhoneNumber(PHONE)).thenReturn(Optional.empty());
+        when(loginThrottleService.recordFailure(PHONE)).thenReturn(Optional.empty());
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.adminLogin(new LoginRequest(PHONE, "123456", null)));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(userInfoRepository, never()).save(any());
         verify(jwtService, never()).createToken(anyLong(), anyString(), any(), anyBoolean());
     }
 

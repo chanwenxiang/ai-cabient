@@ -117,9 +117,8 @@
         <view>
           <text class="level-name">{{ lv.levelName }}</text>
           <text class="level-range"
-            >累计消费 {{ formatYuan(lv.minSpent) }} }}{{
-              lv.maxSpent != null ? ' - ' + formatYuan(Number(lv.maxSpent)) : '+'
-            }}</text
+            >累计消费 {{ formatYuan(lv.minSpent)
+            }}{{ lv.maxSpent != null ? ' - ' + formatYuan(Number(lv.maxSpent)) : '+' }}</text
           >
           <text v-if="lv.pointsRate != null" class="level-rate"
             >积分倍率 ¥1 = {{ lv.pointsRate }} 分</text

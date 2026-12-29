@@ -32,6 +32,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -62,6 +65,25 @@ public class ApprovalWorkflowService {
     private static final Logger log = LoggerFactory.getLogger(ApprovalWorkflowService.class);
     private static final Set<String> ASSIGNEE_TYPES = Set.of("PERM", "ROLE", "DEPT", "USER");
     private static final Set<String> PASS_RULES = Set.of("ANY", "ALL");
+
+    /**
+     * 外部82条 8-3 全量快照：发起（start/重提/重开）时把定义字段与全部节点
+     * 序列化进 approval_instance.definition_snapshot_json，在途推进/驳回/
+     * 补发/节点名展示只读快照——定义热改（增删/重排节点、改指派/会签/金额
+     * 门槛、开关禁自审）只影响此后新发起的单，不再改变在途单的流程。
+     * 存量实例快照为 null（迁移回填前的在途单、滚动期旧副本新建单）时
+     * 回退现行定义兼容，且有此类在途单时改定义仍 fail-closed 拦截
+     * （见 updateDefinition）；快照非空但损坏一律 409 fail-loud，
+     * 绝不静默回退现行定义把热改影响重新引入在途单。
+     */
+    static final int DEFINITION_SNAPSHOT_VERSION = 1;
+    private static final ObjectMapper SNAPSHOT_MAPPER = new ObjectMapper();
+
+    /** 定义快照解码结果：定义字段 + 按 seq 升序的节点计划。 */
+    record DefinitionSnapshot(Long defId, String bizType, String defName, Boolean enabled,
+                              Boolean noSelfApproval, String remark,
+                              List<ApprovalNode> nodes) {
+    }
 
     /**
      * N2（2026-12-18 审查）：资金 / 承诺类审批的 bizType 集合。
@@ -255,6 +277,13 @@ public class ApprovalWorkflowService {
             log.debug("approval definition missing/disabled bizType={}", bizType);
             return;
         }
+        // 外部82条 8-3：锁定义行再读节点，与 updateDefinition 串行化——改定义要么在
+        // 本实例落库前完成（本单按新定义发起），要么等本事务提交后被在途判定拦下。
+        def = lockDefinition(def);
+        if (Boolean.FALSE.equals(def.getEnabled())) {
+            log.debug("approval definition disabled after lock bizType={}", bizType);
+            return;
+        }
         List<ApprovalNode> nodes = nodeRepository.findByDefIdOrderBySeqAsc(def.getDefId());
         if (nodes.isEmpty()) {
             log.warn("approval definition has no nodes bizType={}", bizType);
@@ -262,6 +291,8 @@ public class ApprovalWorkflowService {
         }
         Long effectiveAmountCents = effectiveAmountCents(type, id, submitterId, gradingAmountCents);
         ApprovalNode first = firstApplicableNode(nodes, effectiveAmountCents);
+        // 8-3：本轮提交的定义全量快照（新单/重提落库，在途幂等重入不覆盖）。
+        String definitionSnapshotJson = encodeDefinitionSnapshot(def, nodes);
         String resolvedTitle = title != null && !title.isBlank() ? title.trim() : type + " " + id;
 
         ApprovalInstance existing = instanceRepository.findByBizTypeAndBizId(type, id).orElse(null);
@@ -293,6 +324,8 @@ public class ApprovalWorkflowService {
             locked.setSignedAmountCents(signedAmountCents);
             locked.setEffectiveAmountCents(effectiveAmountCents);
             locked.setSelfApprovedSingleMode(false);
+            // 重提即新一轮提交：按重提时现行定义重新快照，此后推进只读新快照。
+            locked.setDefinitionSnapshotJson(definitionSnapshotJson);
             if (first == null) {
                 // 金额低于全部节点门槛：小额自过（见 start 金额重载注释）
                 locked.setStatus(STATUS_APPROVED);
@@ -314,7 +347,8 @@ public class ApprovalWorkflowService {
                             .set(ApprovalInstance::getFinishedAt, null)
                             .set(ApprovalInstance::getAmountCents, gradingAmountCents)
                             .set(ApprovalInstance::getSignedAmountCents, signedAmountCents)
-                            .set(ApprovalInstance::getEffectiveAmountCents, effectiveAmountCents));
+                            .set(ApprovalInstance::getEffectiveAmountCents, effectiveAmountCents)
+                            .set(ApprovalInstance::getDefinitionSnapshotJson, definitionSnapshotJson));
             createTasksForNode(locked, first);
             return;
         }
@@ -329,6 +363,7 @@ public class ApprovalWorkflowService {
         instance.setSignedAmountCents(signedAmountCents);
         instance.setEffectiveAmountCents(effectiveAmountCents);
         instance.setSelfApprovedSingleMode(false);
+        instance.setDefinitionSnapshotJson(definitionSnapshotJson);
         if (first == null) {
             instance.setStatus(STATUS_APPROVED);
             instance.setCurrentNodeSeq(nodes.get(0).getSeq());
@@ -620,6 +655,12 @@ public class ApprovalWorkflowService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "审批定义已停用：" + type + "，请联系管理员配置后再提交");
         }
+        // 外部82条 8-3：同 start，锁定义行后读节点，与改定义串行化。
+        def = lockDefinition(def);
+        if (Boolean.FALSE.equals(def.getEnabled())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批定义已停用：" + type + "，请联系管理员配置后再提交");
+        }
         List<ApprovalNode> nodes = nodeRepository.findByDefIdOrderBySeqAsc(def.getDefId());
         if (nodes.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -631,6 +672,8 @@ public class ApprovalWorkflowService {
             return false;
         }
         ApprovalNode first = firstApplicableNode(nodes, null);
+        // 重开即新一轮：按现行定义重新快照，覆盖已批准轮次的旧快照。
+        String definitionSnapshotJson = encodeDefinitionSnapshot(def, nodes);
         skipOpenTasks(locked.getInstanceId());
         locked.setDefId(def.getDefId());
         locked.setTitle(title != null && !title.isBlank() ? title.trim() : type + " " + id);
@@ -641,6 +684,7 @@ public class ApprovalWorkflowService {
         locked.setSignedAmountCents(null);
         locked.setEffectiveAmountCents(null);
         locked.setSelfApprovedSingleMode(false);
+        locked.setDefinitionSnapshotJson(definitionSnapshotJson);
         locked.setCurrentNodeSeq(first.getSeq());
         locked.setRemark(null);
         locked.setFinishedAt(null);
@@ -653,7 +697,8 @@ public class ApprovalWorkflowService {
                         .set(ApprovalInstance::getFinishedAt, null)
                         .set(ApprovalInstance::getAmountCents, null)
                         .set(ApprovalInstance::getSignedAmountCents, null)
-                        .set(ApprovalInstance::getEffectiveAmountCents, null));
+                        .set(ApprovalInstance::getEffectiveAmountCents, null)
+                        .set(ApprovalInstance::getDefinitionSnapshotJson, definitionSnapshotJson));
         createTasksForNode(locked, first);
         auditService.appendLog(submitterId, "APPROVAL_INSTANCE_RESTART_AFTER_APPROVED",
                 "APPROVAL_INSTANCE", String.valueOf(locked.getInstanceId()),
@@ -692,17 +737,19 @@ public class ApprovalWorkflowService {
         if (!STATUS_PENDING.equals(instance.getStatus())) {
             return;
         }
-        List<ApprovalNode> nodes = nodeRepository.findByDefIdOrderBySeqAsc(instance.getDefId());
+        // 8-3：推进只读发起时快照节点（passRule/下一节点/金额门槛/指派），
+        // 定义热改不影响在途单；无快照存量单回退现行定义（见 nodesForInstance）。
+        List<ApprovalNode> nodes = nodesForInstance(instance);
         Integer currentSeq = instance.getCurrentNodeSeq();
-        // 定义在途被改（节点删除/重排）后当前序号可能无对应节点：此前 orElse(末节点)
+        // 当前序号无对应节点（存量单定义被改删节点、或快照损坏）：此前 orElse(末节点)
         // 会按错误节点的 passRule 推进、节点全删时更直接越界 500。fail-loud 409，
-        // 由管理员恢复节点配置或转派后重试，绝不按错节点放行资金单。
+        // 绝不按错节点放行资金单。
         ApprovalNode current = nodes.stream()
                 .filter(n -> currentSeq != null && currentSeq.equals(n.getSeq()))
                 .findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
-                        "审批流配置已变更，当前节点（序号 " + currentSeq
-                                + "）不存在，请联系管理员恢复节点配置后重试"));
+                        "审批实例节点计划异常，当前节点（序号 " + currentSeq
+                                + "）不存在，请联系管理员核查审批流配置后重试"));
 
         List<ApprovalTask> currentTasks = taskRepository.findByInstanceIdAndNodeSeq(
                 instance.getInstanceId(), current.getSeq());
@@ -1233,7 +1280,7 @@ public class ApprovalWorkflowService {
         }
         java.util.Map<String, ApprovalPendingView> out = new java.util.HashMap<>();
         for (ApprovalInstance instance : instances) {
-            String nodeName = resolveNodeName(instance.getDefId(), instance.getCurrentNodeSeq());
+            String nodeName = resolveNodeName(instance, instance.getCurrentNodeSeq());
             List<Long> assigneeIds = assigneesByBiz.getOrDefault(instance.getBizId(), List.of());
             boolean forMe = viewerUserId != null && assigneeIds.contains(viewerUserId);
             List<String> names = assigneeIds.stream()
@@ -1403,13 +1450,54 @@ public class ApprovalWorkflowService {
         if (req == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
         }
-        ApprovalDefinition def = definitionRepository.selectById(defId);
+        // 外部82条 8-3：锁定义行与发起实例串行化，在途判定在锁内做，
+        // 并发发起要么先落库被计数看到、要么等改定义提交后按新定义发起。
+        ApprovalDefinition def = definitionRepository.findByIdForUpdate(defId)
+                .orElseGet(() -> definitionRepository.selectById(defId));
         if (def == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "审批定义不存在");
         }
         // 节点先全量校验（含空命中拦截）再改定义，避免校验失败时靠事务回滚兜底。
         if (req.nodes() != null) {
             validateNodeDtos(req.nodes());
+        }
+        long inFlight = instanceRepository.countPendingByDefId(defId);
+        // 8-3 全量快照后：带快照的在途单推进只读快照，热改定义只影响新单，
+        // 不再拦截；仅无快照存量在途单（迁移回填漏网/滚动期旧副本新建单）
+        // 推进仍回退现行定义，对其保留 fail-closed 拦截直至处理完毕。
+        long legacyInFlight = inFlight == 0 ? 0
+                : instanceRepository.countPendingWithoutSnapshotByDefId(defId);
+        if (legacyInFlight > 0) {
+            // 无快照在途实例推进会重读当前节点：热改节点（增删/重排/改指派/
+            // 改会签规则/改金额门槛）会让在途单按新流程走、甚至跳过复核节点。
+            // fail-closed：拒绝结构性变更与放宽禁自审；名称/备注/启停、
+            // 收紧禁自审、与现行完全一致的节点保存（前端整表回传）仍可改。
+            if (req.nodes() != null && nodePlanDiffers(defId, req.nodes())) {
+                // 8-3 审计：拒绝也留痕（独立事务，409 回滚不吞审计），记影响在途单数。
+                auditService.appendLogIndependent(operatorId,
+                        "APPROVAL_DEF_UPDATE_REJECTED_IN_FLIGHT", APPROVAL_DEF,
+                        String.valueOf(defId),
+                        "bizType=" + def.getBizType() + ",pendingInstances=" + inFlight
+                                + ",legacyPendingWithoutSnapshot=" + legacyInFlight
+                                + ",change=nodes");
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该审批流有 " + legacyInFlight + " 笔无快照存量在途审批，暂不可修改审批节点"
+                                + "（在途单按发起时流程推进）；请待在途单处理完毕或取消后重试，"
+                                + "名称/备注/启停仍可修改");
+            }
+            if (Boolean.TRUE.equals(def.getNoSelfApproval())
+                    && Boolean.FALSE.equals(req.noSelfApproval())
+                    && !MONEY_BIZ_TYPES.contains(def.getBizType())) {
+                auditService.appendLogIndependent(operatorId,
+                        "APPROVAL_DEF_UPDATE_REJECTED_IN_FLIGHT", APPROVAL_DEF,
+                        String.valueOf(defId),
+                        "bizType=" + def.getBizType() + ",pendingInstances=" + inFlight
+                                + ",legacyPendingWithoutSnapshot=" + legacyInFlight
+                                + ",change=noSelfApprovalOff");
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该审批流有 " + legacyInFlight + " 笔无快照存量在途审批，暂不可关闭禁自审"
+                                + "（会放宽在途单自审口径）；请待在途单处理完毕后重试");
+            }
         }
         if (req.defName() != null) {
             // 此前传空名静默保留旧名，前端却报「已保存」；空名明确拒绝。
@@ -1444,16 +1532,18 @@ public class ApprovalWorkflowService {
         if (req.nodes() != null) {
             replaceNodes(defId, req.nodes());
         }
-        // 太松收口（最小版）：改定义时若有在途单，警告留痕——在途实例按新节点继续
-        // 推进（尚无版本冻结），运营须知晓影响面；冻结版本列为后续项。
-        long inFlight = instanceRepository.countPendingByDefId(defId);
+        // 外部82条 8-3：带快照在途单按发起时快照推进，本次修改只影响新发起单；
+        // 无快照存量在途单的结构性变更已在上方 fail-closed 拦截。仍留痕知晓影响面。
         if (inFlight > 0) {
-            log.warn("approval definition updated with in-flight instances defId={} bizType={} pending={}",
-                    defId, def.getBizType(), inFlight);
+            log.warn("approval definition updated with in-flight instances defId={} bizType={} pending={} legacyWithoutSnapshot={}",
+                    defId, def.getBizType(), inFlight, legacyInFlight);
             auditService.appendLog(operatorId, "APPROVAL_DEF_UPDATE_IN_FLIGHT_WARNING", APPROVAL_DEF,
                     String.valueOf(defId),
                     "bizType=" + def.getBizType() + ",pendingInstances=" + inFlight
-                            + ",warning=in-flight instances follow new definition (no version freeze)");
+                            + ",legacyPendingWithoutSnapshot=" + legacyInFlight
+                            + ",enabled=" + def.getEnabled()
+                            + ",noSelfApproval=" + def.getNoSelfApproval()
+                            + ",warning=in-flight instances follow start-time definition snapshot; change applies to new instances only");
         }
         auditService.appendLog(operatorId, "APPROVAL_DEF_UPDATE", APPROVAL_DEF,
                 String.valueOf(defId), def.getBizType() + ",pendingInstances=" + inFlight);
@@ -1474,6 +1564,65 @@ public class ApprovalWorkflowService {
         definitionRepository.deleteById(defId);
         auditService.appendLog(operatorId, "APPROVAL_DEF_DELETE", APPROVAL_DEF,
                 String.valueOf(defId), def.getBizType());
+    }
+
+    /**
+     * 外部82条 8-3：锁定义行（调用方须在事务内）。行不存在时回退入参定义——
+     * 生产路径定义刚查到必然存在，回退仅为单测 mock 未 stub 行锁查询时不误伤。
+     */
+    private ApprovalDefinition lockDefinition(ApprovalDefinition def) {
+        if (def == null || def.getDefId() == null) {
+            return def;
+        }
+        return definitionRepository.findByIdForUpdate(def.getDefId()).orElse(def);
+    }
+
+    /**
+     * 外部82条 8-3：入参节点计划与现行节点是否结构不同。比对口径与落库归一一致：
+     * 顺序按入参 seq 升序归一 1..n、指派值归一、passRule 缺省 ANY、金额门槛两侧
+     * 都 null 时保留被更新节点（按 nodeId 匹配）的存量门槛。完全一致返回 false，
+     * 前端整表回传保存不被在途拦截误伤。
+     */
+    private boolean nodePlanDiffers(Long defId, List<ApprovalNodeDto> nodes) {
+        List<ApprovalNode> current = nodeRepository.findByDefIdOrderBySeqAsc(defId);
+        if (current == null) {
+            current = List.of();
+        }
+        if (current.size() != nodes.size()) {
+            return true;
+        }
+        Map<Long, ApprovalNode> existingById = current.stream()
+                .filter(n -> n.getNodeId() != null)
+                .collect(Collectors.toMap(ApprovalNode::getNodeId, n -> n, (a, b) -> a));
+        List<ApprovalNodeDto> sorted = new ArrayList<>(nodes);
+        sorted.sort(Comparator.comparing(n -> n.seq() == null ? Integer.MAX_VALUE : n.seq()));
+        for (int i = 0; i < sorted.size(); i++) {
+            ApprovalNodeDto dto = sorted.get(i);
+            ApprovalNode cur = current.get(i);
+            if (cur.getSeq() == null || cur.getSeq() != i + 1) {
+                return true;
+            }
+            String assigneeType = dto.assigneeType().trim().toUpperCase(Locale.ROOT);
+            String passRule = dto.passRule() == null || dto.passRule().isBlank()
+                    ? "ANY" : dto.passRule().trim().toUpperCase(Locale.ROOT);
+            ApprovalNode matched = dto.nodeId() == null ? null : existingById.get(dto.nodeId());
+            Long min = dto.minAmountCents();
+            Long max = dto.maxAmountCents();
+            if (min == null && max == null && matched != null) {
+                min = matched.getMinAmountCents();
+                max = matched.getMaxAmountCents();
+            }
+            if (!Objects.equals(cur.getNodeName(), dto.nodeName().trim())
+                    || !Objects.equals(cur.getAssigneeType(), assigneeType)
+                    || !Objects.equals(cur.getAssigneeValue(),
+                            normalizeAssigneeValue(assigneeType, dto.assigneeValue()))
+                    || !Objects.equals(normalizePassRule(cur.getPassRule()), passRule)
+                    || !Objects.equals(cur.getMinAmountCents(), min)
+                    || !Objects.equals(cur.getMaxAmountCents(), max)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void replaceNodes(Long defId, List<ApprovalNodeDto> nodes) {
@@ -1717,13 +1866,138 @@ public class ApprovalWorkflowService {
                 instanceRepository.countPendingByDefId(def.getDefId()));
     }
 
-    /** 读定义列 no_self_approval；缺定义/未设一律按 false（不阻断），由 MONEY_BIZ_TYPES 兜资金类。 */
+    /**
+     * 禁自审判定：优先读实例发起时快照的 noSelfApproval（定义事后开关不改变
+     * 在途单口径——关掉禁自审不得放宽已在途单、打开也不追溯卡死已在途知会单）；
+     * 无快照存量单回退现行定义列；缺定义/未设按 false，由 MONEY_BIZ_TYPES 兜资金类。
+     * 快照损坏时 decode 抛 409 fail-loud，不回退现行定义。
+     */
     private boolean isNoSelfApprovalEnabled(ApprovalInstance instance) {
-        if (instance == null || instance.getDefId() == null) {
+        if (instance == null) {
+            return false;
+        }
+        DefinitionSnapshot snapshot = snapshotOf(instance);
+        if (snapshot != null) {
+            return Boolean.TRUE.equals(snapshot.noSelfApproval());
+        }
+        if (instance.getDefId() == null) {
             return false;
         }
         ApprovalDefinition def = definitionRepository.selectById(instance.getDefId());
         return def != null && Boolean.TRUE.equals(def.getNoSelfApproval());
+    }
+
+    /** 实例快照（无快照返回 null 走存量兼容；损坏抛 409）。 */
+    private DefinitionSnapshot snapshotOf(ApprovalInstance instance) {
+        if (instance == null || instance.getDefinitionSnapshotJson() == null
+                || instance.getDefinitionSnapshotJson().isBlank()) {
+            return null;
+        }
+        return decodeDefinitionSnapshot(instance.getDefinitionSnapshotJson());
+    }
+
+    /**
+     * 在途实例的节点计划：有快照只读快照节点，无快照存量单回退现行定义节点。
+     * 快照节点为空视为损坏 409，绝不回退现行定义。
+     */
+    private List<ApprovalNode> nodesForInstance(ApprovalInstance instance) {
+        DefinitionSnapshot snapshot = snapshotOf(instance);
+        if (snapshot == null) {
+            List<ApprovalNode> live = nodeRepository.findByDefIdOrderBySeqAsc(instance.getDefId());
+            return live == null ? List.of() : live;
+        }
+        if (snapshot.nodes() == null || snapshot.nodes().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批实例定义快照无节点（instanceId=" + instance.getInstanceId()
+                            + "），请联系管理员核查后重试");
+        }
+        return snapshot.nodes();
+    }
+
+    /** 定义全量快照编码：定义字段 + 全部节点（指派/会签/金额门槛），金额整数分。 */
+    static String encodeDefinitionSnapshot(ApprovalDefinition def, List<ApprovalNode> nodes) {
+        java.util.Map<String, Object> root = new java.util.LinkedHashMap<>();
+        root.put("version", DEFINITION_SNAPSHOT_VERSION);
+        root.put("defId", def.getDefId());
+        root.put("bizType", def.getBizType());
+        root.put("defName", def.getDefName());
+        root.put("enabled", def.getEnabled());
+        root.put("noSelfApproval", def.getNoSelfApproval());
+        root.put("remark", def.getRemark());
+        List<java.util.Map<String, Object>> nodeMaps = new ArrayList<>();
+        for (ApprovalNode node : nodes) {
+            java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("nodeId", node.getNodeId());
+            m.put("seq", node.getSeq());
+            m.put("nodeName", node.getNodeName());
+            m.put("assigneeType", node.getAssigneeType());
+            m.put("assigneeValue", node.getAssigneeValue());
+            m.put("passRule", node.getPassRule());
+            m.put("minAmountCents", node.getMinAmountCents());
+            m.put("maxAmountCents", node.getMaxAmountCents());
+            nodeMaps.add(m);
+        }
+        root.put("nodes", nodeMaps);
+        try {
+            return SNAPSHOT_MAPPER.writeValueAsString(root);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("审批定义快照编码失败 bizType=" + def.getBizType(), e);
+        }
+    }
+
+    /**
+     * 定义快照解码：版本不符/结构损坏一律 409 fail-loud（调用方不得回退现行定义）。
+     * 节点按 seq 升序返回；seq 缺失视为损坏。
+     */
+    static DefinitionSnapshot decodeDefinitionSnapshot(String json) {
+        JsonNode root;
+        try {
+            root = SNAPSHOT_MAPPER.readTree(json);
+        } catch (JsonProcessingException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批实例定义快照损坏，请联系管理员核查后重试");
+        }
+        if (root == null || !root.isObject()
+                || root.path("version").asInt(-1) != DEFINITION_SNAPSHOT_VERSION
+                || !root.path("nodes").isArray()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批实例定义快照版本/结构不支持，请联系管理员核查后重试");
+        }
+        List<ApprovalNode> nodes = new ArrayList<>();
+        for (JsonNode n : root.path("nodes")) {
+            if (!n.isObject() || !n.path("seq").isIntegralNumber()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "审批实例定义快照节点损坏，请联系管理员核查后重试");
+            }
+            ApprovalNode node = new ApprovalNode();
+            node.setNodeId(n.path("nodeId").isIntegralNumber() ? n.path("nodeId").asLong() : null);
+            node.setDefId(root.path("defId").isIntegralNumber() ? root.path("defId").asLong() : null);
+            node.setSeq(n.path("seq").asInt());
+            node.setNodeName(textOrNull(n, "nodeName"));
+            node.setAssigneeType(textOrNull(n, "assigneeType"));
+            node.setAssigneeValue(textOrNull(n, "assigneeValue"));
+            String passRule = textOrNull(n, "passRule");
+            node.setPassRule(passRule == null || passRule.isBlank() ? "ANY" : passRule);
+            node.setMinAmountCents(n.path("minAmountCents").isIntegralNumber()
+                    ? n.path("minAmountCents").asLong() : null);
+            node.setMaxAmountCents(n.path("maxAmountCents").isIntegralNumber()
+                    ? n.path("maxAmountCents").asLong() : null);
+            nodes.add(node);
+        }
+        nodes.sort(Comparator.comparing(ApprovalNode::getSeq));
+        return new DefinitionSnapshot(
+                root.path("defId").isIntegralNumber() ? root.path("defId").asLong() : null,
+                textOrNull(root, "bizType"),
+                textOrNull(root, "defName"),
+                root.path("enabled").isBoolean() ? root.path("enabled").asBoolean() : null,
+                root.path("noSelfApproval").isBoolean() ? root.path("noSelfApproval").asBoolean() : null,
+                textOrNull(root, "remark"),
+                nodes);
+    }
+
+    private static String textOrNull(JsonNode node, String field) {
+        JsonNode v = node.path(field);
+        return v.isTextual() ? v.asText() : null;
     }
 
     private void createTasksForNode(ApprovalInstance instance, ApprovalNode node) {
@@ -1892,9 +2166,18 @@ public class ApprovalWorkflowService {
             // （单人模式除外）与已在同节点待办中的人。
             Set<Long> alreadyAssignee = new LinkedHashSet<>(otherValidAssignees);
             Long target = null;
-            ApprovalNode node = nodeRepository.findByDefIdAndSeq(
-                            instance.getDefId(), instance.getCurrentNodeSeq()).stream()
-                    .findFirst().orElse(null);
+            // 8-3：补发按发起时快照节点的指派重解析，定义热改不改在途补发目标；
+            // 无快照存量单回退现行定义。快照损坏只跳过本单，不中断整批扫描。
+            ApprovalNode node;
+            try {
+                node = nodesForInstance(instance).stream()
+                        .filter(n -> instance.getCurrentNodeSeq().equals(n.getSeq()))
+                        .findFirst().orElse(null);
+            } catch (ResponseStatusException e) {
+                log.warn("repair assignees skipped, snapshot broken instanceId={} reason={}",
+                        instance.getInstanceId(), e.getReason());
+                continue;
+            }
             if (node != null) {
                 for (Long candidate : resolveAssignees(node)) {
                     if (isValidOperator(candidate)
@@ -2297,7 +2580,7 @@ public class ApprovalWorkflowService {
         String instanceStatus = instance != null ? instance.getStatus() : "";
         String currentNodeName = null;
         if (instance != null && STATUS_PENDING.equals(instance.getStatus())) {
-            currentNodeName = resolveNodeName(instance.getDefId(), instance.getCurrentNodeSeq());
+            currentNodeName = resolveNodeName(instance, instance.getCurrentNodeSeq());
         }
         String myStatus = task.getStatus() != null ? task.getStatus() : "";
         String myNode = task.getNodeName() != null ? task.getNodeName() : "";
@@ -2319,6 +2602,27 @@ public class ApprovalWorkflowService {
                 actedAt,
                 displayAmountCents(instance),
                 instance != null && Boolean.TRUE.equals(instance.getSelfApprovedSingleMode()));
+    }
+
+    /** 当前节点名展示：有快照读快照节点名（定义改名不串在途展示），无快照回退现行定义；快照损坏不阻断列表展示。 */
+    private String resolveNodeName(ApprovalInstance instance, Integer nodeSeq) {
+        if (instance == null || nodeSeq == null) {
+            return null;
+        }
+        try {
+            DefinitionSnapshot snapshot = snapshotOf(instance);
+            if (snapshot != null) {
+                return snapshot.nodes().stream()
+                        .filter(n -> nodeSeq.equals(n.getSeq()))
+                        .findFirst()
+                        .map(ApprovalNode::getNodeName)
+                        .orElse(null);
+            }
+        } catch (ResponseStatusException e) {
+            log.warn("resolve node name snapshot broken instanceId={}", instance.getInstanceId());
+            return null;
+        }
+        return resolveNodeName(instance.getDefId(), nodeSeq);
     }
 
     private String resolveNodeName(Long defId, Integer nodeSeq) {

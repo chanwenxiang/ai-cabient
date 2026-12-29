@@ -7,6 +7,8 @@ import java.util.Optional;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
 
@@ -107,6 +109,14 @@ public interface NotificationLogMapper extends BaseTradeMapper<NotificationLog> 
         return c == null ? 0L : c;
     }
 
+    /** W-6：全部已读必须与 countUnreadConsumer 同口径全量更新，不受最近100条列表上限。 */
+    @Update("""
+            UPDATE notification_log SET read_at = #{readAt}
+            WHERE audience = 'CONSUMER' AND channel = 'IN_APP'
+              AND user_id = #{userId} AND read_at IS NULL
+            """)
+    int markConsumerAllRead(@Param("userId") Long userId, @Param("readAt") java.time.Instant readAt);
+
     default long countUnreadConsumer(Long userId) {
         Long c = selectCount(Wrappers.<NotificationLog>lambdaQuery()
                 .eq(NotificationLog::getAudience, "CONSUMER")
@@ -124,6 +134,58 @@ public interface NotificationLogMapper extends BaseTradeMapper<NotificationLog> 
                 .isNull(NotificationLog::getReadAt));
         return c == null ? 0L : c;
     }
+
+    /** M5：多商户聚合消息列表（组织上下文为空=全部绑定商户），口径同 findMerchantRecent。 */
+    default List<NotificationLog> findMerchantRecentIn(java.util.Collection<String> merchantIds, int limit) {
+        if (merchantIds == null || merchantIds.isEmpty()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<NotificationLog>lambdaQuery()
+                .eq(NotificationLog::getAudience, "MERCHANT")
+                .in(NotificationLog::getMerchantId, merchantIds)
+                .eq(NotificationLog::getStatus, "SENT")
+                .orderByDesc(NotificationLog::getCreatedAt)
+                .orderByDesc(NotificationLog::getId)
+                .last("LIMIT " + Math.min(Math.max(limit, 1), 100)));
+    }
+
+    /**
+     * M13：按人未读数——存量共享 read_at 非空视为已读（历史口径保留），
+     * 且本人无 merchant_notification_read 行才算未读。
+     */
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM notification_log n
+            WHERE n.audience = 'MERCHANT' AND n.status = 'SENT'
+              AND n.merchant_id IN
+              <foreach collection="merchantIds" item="mid" open="(" separator="," close=")">#{mid}</foreach>
+              AND n.read_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM merchant_notification_read r
+                              WHERE r.notification_id = n.id AND r.user_id = #{userId})
+            </script>
+            """)
+    long countUnreadMerchantForUser(@Param("merchantIds") java.util.Collection<String> merchantIds,
+                                    @Param("userId") Long userId);
+
+    /** M13：本人对这批消息的已读行（notification_id -> read_at 原始值）。 */
+    @Select("""
+            <script>
+            SELECT notification_id, read_at FROM merchant_notification_read
+            WHERE user_id = #{userId} AND notification_id IN
+            <foreach collection="notificationIds" item="nid" open="(" separator="," close=")">#{nid}</foreach>
+            </script>
+            """)
+    List<java.util.Map<String, Object>> findMerchantReadRows(
+            @Param("userId") Long userId,
+            @Param("notificationIds") java.util.Collection<Long> notificationIds);
+
+    /** M13：写本人已读行，重复标记幂等。 */
+    @Insert("""
+            INSERT INTO merchant_notification_read (notification_id, user_id, read_at)
+            VALUES (#{notificationId}, #{userId}, now())
+            ON CONFLICT (notification_id, user_id) DO NOTHING
+            """)
+    int insertMerchantRead(@Param("notificationId") Long notificationId, @Param("userId") Long userId);
 
     default List<NotificationLog> findOpsRecent(Long userId, int limit) {
         return selectList(Wrappers.<NotificationLog>lambdaQuery()

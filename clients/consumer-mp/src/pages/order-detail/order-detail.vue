@@ -451,6 +451,7 @@ import { invoiceFormError } from '@/utils/invoice-form';
 import { discountUnusedHint, refundChannelHint } from '@/utils/bill-copy';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { displayLabel } from '@aicabinet/shared-dict';
+import { currentPayChannelLabelPlatform, payChannelLabel } from '@/utils/pay-channel-label';
 import { consumerApi } from '@/utils/consumer-api';
 import {
   emptyDisplay,
@@ -561,7 +562,9 @@ const discountHintText = computed(() =>
   })
 );
 /** 退款进度：明示渠道 + 预计到账（原支付渠道推导，见 bill-copy） */
-const refundHintText = computed(() => refundChannelHint(order.value?.payChannel));
+const refundHintText = computed(() =>
+  refundChannelHint(order.value?.payChannel, currentPayChannelLabelPlatform())
+);
 const loading = ref(true);
 const error = ref('');
 /** 已有订单快照时刷新失败的横幅（原先静默保留旧状态，用户以为是最新） */
@@ -1196,13 +1199,13 @@ const statusDetail = computed(() => {
 const payChannelText = computed(() => {
   const ch = order.value?.payChannel;
   if (!ch) return '未记录';
-  return displayLabel('pay_channel', ch, '未知渠道');
+  return payChannelLabel(ch, '未知渠道');
 });
 
 /** 退款确认弹窗里复述的「支付方式」标签：字典解析不出（含 UNKNOWN）就不带括号，不写「未知」 */
 const refundRouteLabel = computed(() => {
   const ch = order.value?.payChannel;
-  return ch && ch !== 'UNKNOWN' ? displayLabel('pay_channel', ch, '') : '';
+  return ch && ch !== 'UNKNOWN' ? payChannelLabel(ch, '') : '';
 });
 
 /**
@@ -1283,11 +1286,19 @@ async function submitPay(channel: string | null) {
   paying.value = true;
   lastPayChannel = channel;
   try {
-    await consumerApi.payOrder(oid, channel || undefined);
+    const payResult = await consumerApi.payOrder(oid, channel || undefined);
     if (orderId.value !== oid) return;
     showPayChannel.value = false;
-    payFailureMessage.value = '';
-    showSuccess('支付成功');
+    const payStatus = String(payResult?.status || '').toUpperCase();
+    if (payStatus === 'PAID' || payStatus === 'COMPLETED' || payStatus === 'DISPUTED') {
+      payFailureMessage.value = '';
+      showSuccess('支付成功');
+    } else if (payStatus === 'PENDING' || payStatus === 'PROCESSING') {
+      payFailureMessage.value = '';
+      showSuccess('支付已受理，确认到账后自动更新');
+    } else {
+      payFailureMessage.value = '支付结果待确认，请稍后刷新订单查看';
+    }
     await reload();
   } catch (e) {
     if (orderId.value !== oid) return;
@@ -1420,7 +1431,7 @@ function orderRefundConfirmContent(
     lineCount,
     // 全额 = 服务端净实付；按行 = MA-512 服务端只读预估（与写侧同口径，前端不自算）；
     // 预估失败时 estimatedCents 为 null ⇒ 降级为「不写金额」文案。
-    refundAmountCents: isPartial ? estimatedCents : order.value?.totalAmountCents,
+    refundAmountCents: estimatedCents,
     payChannelLabel: refundRouteLabel.value
   });
 }
@@ -1457,7 +1468,8 @@ async function submitRefund() {
     const evidenceIds = evidenceFileIds(evidence.value);
     // MA-512：按行分支先取服务端预估金额（与写侧同口径）。失败不阻塞退款，只降级为不写金额。
     let estimatedCents: number | null = null;
-    if (isPartial) {
+    // W-10：全额也走服务端预估（净实收剩余），不再拿订单总额冒充到账额。
+    {
       try {
         const estimate = await consumerApi.estimateRefund(oid, {
           reason,
@@ -1467,7 +1479,7 @@ async function submitRefund() {
         });
         estimatedCents = estimate?.refundCents ?? null;
       } catch (e) {
-        console.warn('按行退款预估失败，确认弹窗降级为不写金额', e);
+        console.warn('退款预估失败，确认弹窗降级为不写金额', e);
       }
     }
     const confirmed = await showConfirm({

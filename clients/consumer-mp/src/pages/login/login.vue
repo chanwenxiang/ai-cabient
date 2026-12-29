@@ -50,7 +50,9 @@
         </button>
         <!-- #endif -->
         <!-- #ifndef MP-WEIXIN -->
+        <!-- A1：支付宝授权已确认未开通时不展示必失败的授权按钮，手机号表单已展开 -->
         <view
+          v-if="!alipayAuthUnavailable"
           class="btn-wx"
           role="button"
           data-testid="login-wx"
@@ -240,6 +242,8 @@
               @click="onLogin"
             />
           </view>
+          <!-- A-1：未注册手机号验码通过即自动建档（支付宝新用户降级路径），须明示 -->
+          <text v-if="mode === 'sms'" class="dev-hint">未注册的手机号验证后将自动创建账号</text>
           <text v-if="isDev && demoHint" class="dev-hint">{{ demoHint }}</text>
         </view>
 
@@ -317,10 +321,18 @@ let isMpAlipay = false;
 isMpAlipay = true;
 // #endif
 const wxBtnLabel = computed(() => (isMpAlipay ? '支付宝授权登录' : '微信授权登录'));
+/**
+ * A1：后端 alipayAuthLive=false（证书未配/授权未开通）时授权必失败，
+ * 登录页直接展开手机号验证码降级路径并改文案，新用户不撞死胡同。
+ * 配置未拉到/拉取失败时保持未知（false），不误伤已开通环境。
+ */
+const alipayAuthUnavailable = ref(false);
 /** 平台文案：支付宝端不能出现「微信授权」字样（跨端混用会被支付宝审核驳回）。 */
 const authSubtitle = computed(() =>
   isMpAlipay
-    ? '支付宝授权即可开门购物；手机号仅作备用验证'
+    ? alipayAuthUnavailable.value
+      ? '支付宝授权暂未开通，请用手机号验证码登录'
+      : '支付宝授权即可开门购物；手机号仅作备用验证'
     : '微信授权即可开门购物；手机号仅作备用验证'
 );
 const isDev = showDevTools();
@@ -419,6 +431,17 @@ watch(phone, (next) => {
 onLoad((opts) => {
   refreshLoginPad();
   if (opts?.redirect) redirect.value = decodeRedirectParam(String(opts.redirect));
+  // A1：支付宝授权未开通时直接展开手机号表单（降级路径前置，不等用户撞失败）
+  if (isMpAlipay) {
+    void loadConsumerFlags()
+      .then((cfg) => {
+        if (cfg && cfg.alipayAuthLive === 'false') {
+          alipayAuthUnavailable.value = true;
+          showPhoneForm.value = true;
+        }
+      })
+      .catch(() => {});
+  }
 });
 
 /** 已登录时不应停留在 login URL（IMP-004） */
@@ -576,7 +599,7 @@ async function runMiniProgramWxLogin() {
 }
 
 async function onWxLogin() {
-  if (loading.value) return;
+  if (loading.value || alipayAuthUnavailable.value) return;
   if (await tryH5WechatOauth()) return;
   await runMiniProgramWxLogin();
 }

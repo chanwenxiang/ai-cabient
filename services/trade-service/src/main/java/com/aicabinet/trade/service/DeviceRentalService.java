@@ -13,9 +13,11 @@ import com.aicabinet.trade.mapper.DeviceRentalDepositMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -79,6 +81,14 @@ public class DeviceRentalService {
      * 按「功能码 + 数据范围」双闸补齐，成本为零。
      */
     private final MerchantScopeService merchantScopeService;
+
+    /**
+     * 自代理（外部82条 4-2）：单柜出账走 REQUIRES_NEW 独立事务，整批一柜冲突只回滚
+     * 该柜、不连带整批。字段注入避免改构造器签名（测试直构时为 null，回退 this 直调）。
+     */
+    @Autowired(required = false)
+    @Lazy
+    private DeviceRentalService self;
 
     public DeviceRentalService(DeviceRentalDepositMapper depositMapper,
                                DeviceRentalDepositEventMapper depositEventMapper,
@@ -568,19 +578,33 @@ public class DeviceRentalService {
         return new PageResult<>(result.getRecords(), p, s, result.getTotal());
     }
 
-    /** 单柜出账（仅 RENTAL 且 rentCents>0；账期 ≥ 起租账期）。 */
-    @Transactional
+    /**
+     * 单柜出账（仅 RENTAL 且 rentCents>0；账期 ≥ 起租账期）。
+     *
+     * <p>外部82条 4-2：本方法不挂事务——分布式锁在事务外获取，落账经自代理
+     * REQUIRES_NEW 独立事务（锁内提交），避免锁在事务内、整批共事务一柜冲突全回滚。</p>
+     */
     public DeviceRentalBill generateBill(Long operatorId, String deviceId, String billMonth) {
         permissionService.requirePermission(operatorId, "ops:rental:manage");
         // N-05（2026-11-17）：出账是**写**，deviceId 来自 body ⇒ 拦截器看不见，
         // 此前只有功能权限、没有数据范围：域受限运营可给任意商户的柜机造出租金账单。
         merchantScopeService.requireDeviceAccess(operatorId, deviceId);
         String month = monthResolver.resolve(billMonth);
-        return runWithLock(deviceId, month, () -> doGenerateOne(operatorId, deviceId, month));
+        return runWithLock(deviceId, month, () -> generateOneInNewTx(operatorId, deviceId, month));
     }
 
-    /** 全量出账（手动）。 */
-    @Transactional
+    /** 单柜出账独立事务入口（整批隔离：一柜失败只回滚该柜）。 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public DeviceRentalBill doGenerateOneInNewTx(Long operatorId, String deviceId, String month) {
+        return doGenerateOne(operatorId, deviceId, month);
+    }
+
+    private DeviceRentalBill generateOneInNewTx(Long operatorId, String deviceId, String month) {
+        DeviceRentalService proxy = self != null ? self : this;
+        return proxy.doGenerateOneInNewTx(operatorId, deviceId, month);
+    }
+
+    /** 全量出账（手动）。不挂整批事务：逐柜 REQUIRES_NEW + 逐柜捕获，见 generateAllInternal。 */
     public List<DeviceRentalBill> generateAll(Long operatorId, String billMonth) {
         permissionService.requirePermission(operatorId, "ops:rental:manage");
         return generateAllInternal(operatorId, monthResolver.resolve(billMonth));
@@ -659,10 +683,58 @@ public class DeviceRentalService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "账期 " + month + " 早于起租账期 " + device.getRentStartYm());
         }
+        // 外部82条 4-2：作废行占 (device_id, bill_month) 唯一键，此前一律 insert ⇒
+        // 作废后重出账必撞唯一键、整批回滚。改为：非 VOID 已存在 409；仅 VOID 存在时
+        // CAS 复活该行（金额按当前月租快照、清 paidAt/lockAt），不新增行。
         if (billMapper.countNonVoidByDeviceAndMonth(deviceId, month) > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该柜机 " + month + " 租金已出账");
         }
+        List<DeviceRentalBill> existing = billMapper.findByDeviceAndMonth(deviceId, month);
+        if (existing == null) {
+            existing = List.of();
+        }
+        DeviceRentalBill voidBill = null;
+        for (DeviceRentalBill row : existing) {
+            if (!CabinetConstants.FEE_BILL_STATUS_VOID.equals(row.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "该柜机 " + month + " 租金已出账");
+            }
+            voidBill = row;
+        }
         Instant now = Instant.now(clock);
+        if (voidBill != null) {
+            String remark = "作废后重出账：由设备租赁月租（分/月）快照生成；线下收款人工标记，不自动扣款";
+            // CAS 只许 VOID→UNPAID；显式 set 清 paidAt/lockAt（updateById 跳 null 清不掉）。
+            int updated = billMapper.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers
+                    .<DeviceRentalBill>lambdaUpdate()
+                    .eq(DeviceRentalBill::getBillId, voidBill.getBillId())
+                    .eq(DeviceRentalBill::getStatus, CabinetConstants.FEE_BILL_STATUS_VOID)
+                    .set(DeviceRentalBill::getStatus, CabinetConstants.FEE_BILL_STATUS_UNPAID)
+                    .set(DeviceRentalBill::getDeviceName, device.getDeviceName())
+                    .set(DeviceRentalBill::getMerchantId, device.getMerchantId())
+                    .set(DeviceRentalBill::getAmountCents, rent)
+                    .set(DeviceRentalBill::getRemark, remark)
+                    .set(DeviceRentalBill::getPaidAt, null)
+                    .set(DeviceRentalBill::getLockAt, null)
+                    .set(DeviceRentalBill::getUpdatedAt, now));
+            if (updated == 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该柜机 " + month + " 租金账单状态已变更，请刷新后重试");
+            }
+            voidBill.setStatus(CabinetConstants.FEE_BILL_STATUS_UNPAID);
+            voidBill.setDeviceName(device.getDeviceName());
+            voidBill.setMerchantId(device.getMerchantId());
+            voidBill.setAmountCents(rent);
+            voidBill.setRemark(remark);
+            voidBill.setPaidAt(null);
+            voidBill.setLockAt(null);
+            voidBill.setUpdatedAt(now);
+            if (operatorId != null) {
+                auditService.appendLog(operatorId, "DEVICE_RENTAL_BILL_GEN", "DEVICE", deviceId,
+                        "month=" + month + " amount=" + rent + " reissuedAfterVoid=true billId="
+                                + voidBill.getBillId());
+            }
+            return voidBill;
+        }
         DeviceRentalBill bill = new DeviceRentalBill();
         bill.setDeviceId(deviceId);
         bill.setDeviceName(device.getDeviceName());
@@ -682,6 +754,7 @@ public class DeviceRentalService {
 
     private List<DeviceRentalBill> generateAllInternal(Long operatorId, String month) {
         List<DeviceRentalBill> created = new ArrayList<>();
+        int failed = 0;
         // N-05（2026-11-17）：全量出账必须按数据范围收窄。原来直接遍历
         // deviceMapper.selectList(null)，域受限运营点一次「全量出账」就会给**全平台**柜机
         // 造出租金账单（跨商户写）。null = 不限（全局账号 / 内部任务），空集 = 一台都不出。
@@ -700,10 +773,20 @@ public class DeviceRentalService {
             if (billMapper.countNonVoidByDeviceAndMonth(device.getDeviceId(), month) > 0) {
                 continue;
             }
-            created.add(runWithLock(device.getDeviceId(), month,
-                    () -> doGenerateOne(operatorId, device.getDeviceId(), month)));
+            // 外部82条 4-2：逐柜独立事务 + 逐柜捕获。此前整批共一事务，一柜唯一键冲突
+            // （如 VOID 行占键）整批回滚、其余柜也出不了账；现失败只跳该柜并留痕，
+            // 已成功柜的账单保留（幂等重跑只补失败柜）。
+            try {
+                created.add(runWithLock(device.getDeviceId(), month,
+                        () -> generateOneInNewTx(operatorId, device.getDeviceId(), month)));
+            } catch (Exception e) {
+                failed++;
+                log.error("rental bill generation failed deviceId={} month={} operatorId={}",
+                        device.getDeviceId(), month, operatorId, e);
+            }
         }
-        log.info("rental bills generated month={} count={} operatorId={}", month, created.size(), operatorId);
+        log.info("rental bills generated month={} count={} failed={} operatorId={}",
+                month, created.size(), failed, operatorId); 
         return created;
     }
 

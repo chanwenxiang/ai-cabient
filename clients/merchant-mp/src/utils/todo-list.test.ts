@@ -8,7 +8,8 @@ import {
   todoBadgeAfterLoad,
   todoBadgeCount,
   todoExceptionsTruncationText,
-  todoPartialFailureText
+  todoPartialFailureText,
+  todoWorkbenchTruncationText
 } from './todo-list';
 import type {
   TodoKpiKey,
@@ -602,10 +603,58 @@ describe('部分失败/截断/角标（不静默少报）', () => {
     );
   });
 
-  it('100 条截断明示，未截断不提示', () => {
-    expect(todoExceptionsTruncationText(137, 100)).toContain('共 137 条');
-    expect(todoExceptionsTruncationText(137, 100)).toContain('前 100 条');
-    expect(todoExceptionsTruncationText(100, 100)).toBe('');
+  it('M-18 封顶截断明示最近 N 条与已加载口径，未截断不提示', () => {
+    const text = todoExceptionsTruncationText(900, 600, { canLoadMore: true });
+    expect(text).toContain('共 900 条');
+    expect(text).toContain('仅加载最近 600 条');
+    expect(text).toContain('只统计已加载条目');
+    expect(text).toContain('加载更多');
+    expect(todoExceptionsTruncationText(900, 600)).toContain('已达单次加载上限');
+    expect(todoExceptionsTruncationText(600, 600)).toBe('');
     expect(todoExceptionsTruncationText(0, 0)).toBe('');
+    expect(todoExceptionsTruncationText(Number.NaN, 0)).toBe('');
+  });
+
+  it('M-18 工作台/临期封顶按服务端总数逐类点名，未封顶不提示', () => {
+    const actionItems = [
+      ...Array.from({ length: 50 }, () => ({ type: 'DISPUTE' })),
+      { type: 'DEVICE_OFFLINE' },
+      { type: 'LOW_STOCK' }
+    ];
+    const text = todoWorkbenchTruncationText({
+      openDisputes: 80,
+      offlineDevices: 1,
+      lowStockItems: 3,
+      expiryAlerts: 700,
+      actionItems,
+      expiryRowsShown: 500
+    });
+    expect(text).toContain('待审核争议共 80 条、仅加载 50 条');
+    expect(text).toContain('库存偏低共 3 条、仅加载 1 条');
+    expect(text).toContain('临期提醒共 700 条、仅加载 500 条');
+    expect(text).not.toContain('离线柜机');
+    expect(
+      todoWorkbenchTruncationText({
+        openDisputes: 1,
+        offlineDevices: 1,
+        lowStockItems: 1,
+        expiryAlerts: 0,
+        actionItems: [{ type: 'DISPUTE' }, { type: 'DEVICE_OFFLINE' }, { type: 'LOW_STOCK' }],
+        expiryRowsShown: 0
+      })
+    ).toBe('');
+    // 计数缺失（源失败）不臆测截断
+    expect(todoWorkbenchTruncationText({ actionItems: [] })).toBe('');
+    // 离线柜被异常源补齐时不误报工作台封顶（按柜机并集）
+    expect(
+      todoWorkbenchTruncationText({
+        offlineDevices: 2,
+        actionItems: [{ type: 'DEVICE_OFFLINE', deviceId: 'D1' }],
+        exceptionItems: [
+          { type: 'DEVICE_OFFLINE', deviceId: 'D1' },
+          { type: 'DEVICE_OFFLINE', deviceId: 'D2' }
+        ]
+      })
+    ).toBe('');
   });
 });

@@ -301,6 +301,7 @@ import {
 } from '@/utils/dispute-copy';
 import { fetchEvidenceLocalPath } from '@/utils/dispute-evidence';
 import { displayLabel } from '@aicabinet/shared-dict';
+import { payChannelLabel } from '@/utils/pay-channel-label';
 import {
   emptyDisplay,
   displayBizNo,
@@ -645,7 +646,7 @@ function refreshRefundChannelText(found: DisputeTicketDto) {
     refundChannelText.value = '';
     return;
   }
-  const ch = displayLabel('pay_channel', orderContextPayChannel, '');
+  const ch = payChannelLabel(orderContextPayChannel, '');
   refundChannelText.value = ch ? `原路退回 · ${ch}` : '原支付渠道 / 账户余额';
 }
 

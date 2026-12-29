@@ -68,7 +68,10 @@ public record UpsertSkuRequest(
         /** V612 生产许可证号（SC 编号）；存量可空，空串=清空 */
         String productionLicenseNo,
         /** V612 产地；存量可空，空串=清空 */
-        String originPlace
+        String originPlace,
+        /** 状态 CAS：调用方读到行时的 status；与库中不一致判 409，防 stale 行整行回写复活召回/下架商品。null=不校验（存量调用方）。 */
+        @Pattern(regexp = "ACTIVE|INACTIVE|DISABLED", message = "expectedStatus must be ACTIVE, INACTIVE or DISABLED")
+        String expectedStatus
 ) {
     public UpsertSkuRequest {
         // 部分更新语义：null/缺省 = 不改存量（新建时由 SkuCatalog 字段默认值兜底）。
@@ -99,6 +102,6 @@ public record UpsertSkuRequest(
                 nearExpiryPriceCents, minChargeConfidence, yoloClassName,
                 visionEnrollmentStatus, detectionMinConfidence, referenceImageUrlsJson,
                 skuCode, brand, spec, unit, packQty, operationScope, maxPriceCents,
-                minPriceCents, sceneLimits, null, null, null);
+                minPriceCents, sceneLimits, null, null, null, null);
     }
 }

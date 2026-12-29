@@ -109,6 +109,16 @@ public interface MemberMapper extends BaseTradeMapper<Member> {
                 .last("LIMIT " + Math.max(1, Math.min(limit, 500))));
     }
 
+    /** 等级改码迁移：member_level 与 benefit_level 同步改新码，防权益按旧码查不到规则失效。 */
+    @Update("""
+            UPDATE member
+               SET member_level = CASE WHEN member_level = #{oldCode} THEN #{newCode} ELSE member_level END,
+                   benefit_level = CASE WHEN benefit_level = #{oldCode} THEN #{newCode} ELSE benefit_level END,
+                   updated_at = NOW()
+             WHERE member_level = #{oldCode} OR benefit_level = #{oldCode}
+            """)
+    int renameLevelCode(@Param("oldCode") String oldCode, @Param("newCode") String newCode);
+
     default long countSettledByInvitedBy(Long inviterUserId) {
         Long count = selectCount(Wrappers.<Member>lambdaQuery()
                 .eq(Member::getInvitedBy, inviterUserId)

@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <el-card class="page-card report-page" shadow="never">
     <template #header>
       <div class="page-card-head">
@@ -223,6 +223,7 @@ import { displayLabel } from '@aicabinet/shared-dict';
 import { textOrNone, yuanText as yuan, yuanToCents, centsToYuanFixed } from '@/utils/display'; // 余额缺失显未统计，不假 ¥0.00
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { maskNameDisplay, maskPhoneDisplay } from '@/utils/phone-mask';
+import { USER_LIST_EXPORT_HEADERS } from '@/utils/user-list-export';
 
 interface UserRow {
   userId: number;
@@ -318,17 +319,20 @@ const crud = useCrudTable<UserRow>({
 const csvOptions: CrudCsvOptions = {
   filePrefix: '用户余额',
   exportPerm: 'ops:user:export',
-  headers: ['用户ID', '手机号(脱敏)', '姓名', '昵称', '角色', '实名', '余额', '注册时间'],
+  headers: [...USER_LIST_EXPORT_HEADERS],
   toRows: (rows) =>
     rows.map((row) => [
       row.userId,
-      phoneText(row),
       // CSV 落盘姓名脱敏（与手机号同口径），页面展示仍供运营核对
       userNameText(row) === '暂无' ? '暂无' : maskNameDisplay(userNameText(row)),
       row.nickname ?? '',
+      phoneText(row),
       roleLabel(row.role),
-      row.verified == null ? '未统计' : row.verified ? '已实名' : '未实名',
       centsToYuanFixed(row.balanceCents),
+      row.verified == null ? '未统计' : row.verified ? '已实名' : '未实名',
+      memberLevelLabel(row.memberLevel),
+      row.availablePoints ?? '未统计',
+      row.blacklisted ? '已拉黑' : '暂无',
       formatDateTime(row.createdAt)
     ])
 };

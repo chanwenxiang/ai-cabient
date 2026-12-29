@@ -104,4 +104,40 @@ class OpsExceptionJiangyiRetryGuardTest {
         verify(service).recordAction(5L, "EX-1", "OPS_EXCEPTION_RETRY", "KEY-1", "运营重试");
         verify(sessionService).retryForOperations("S-1");
     }
+
+    private static OpsExceptionDetailDto detailWithAction(String action, String actionDetail) {
+        OpsExceptionDetailDto base = detail(LEGACY_DEVICE);
+        return new OpsExceptionDetailDto(base.exception(), List.of(
+                new com.aicabinet.common.dto.OpsExceptionActionDto(
+                        1L, 5L, action, actionDetail, java.time.Instant.now())));
+    }
+
+    /** 上次重试失败只留尝试标记：同 key 重放必须重跑，不能 200 回现有结果。 */
+    @Test
+    void retryAttemptMarker_sameKeyReruns() {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(5L);
+        when(service.detail(5L, "EX-1")).thenReturn(detailWithAction(
+                "OPS_EXCEPTION_RETRY", "idempotencyKey=KEY-1；运营重试"));
+        when(jiangyiDeviceDirectory.isJiangyi(LEGACY_DEVICE)).thenReturn(false);
+        when(sessionService.retryForOperations("S-1")).thenReturn(new SessionDto(
+                "S-1", 10001L, LEGACY_DEVICE, SessionState.DISPUTED,
+                null, null, null, null, null, null));
+
+        controller.retry(request, "EX-1", body());
+
+        verify(sessionService).retryForOperations("S-1");
+    }
+
+    /** 已成功标记：同 key 重放直接回现有结果，不重复执行。 */
+    @Test
+    void retrySuccessMarker_sameKeyReplays() {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(5L);
+        when(service.detail(5L, "EX-1")).thenReturn(detailWithAction(
+                "OPS_EXCEPTION_RETRY_SUCCESS", "idempotencyKey=KEY-1；结果：重试成功"));
+
+        controller.retry(request, "EX-1", body());
+
+        verifyNoInteractions(sessionService);
+        verify(service, never()).recordAction(any(), anyString(), anyString(), anyString(), anyString());
+    }
 }

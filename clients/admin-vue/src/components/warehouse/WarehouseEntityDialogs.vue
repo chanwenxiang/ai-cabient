@@ -47,6 +47,39 @@
           主责人：{{ warehouseManagerName(warehouseForm.managerUserIds[0]) }}
         </div>
       </el-form-item>
+      <!-- V658 经营模式决定盘亏责任方自动判定：直营→线长承担，非自营→商户承担 -->
+      <el-form-item label="经营模式">
+        <el-radio-group v-model="warehouseForm.operationMode">
+          <el-radio value="">未配置</el-radio>
+          <el-radio value="DIRECT">直营</el-radio>
+          <el-radio value="NON_DIRECT">非自营</el-radio>
+        </el-radio-group>
+        <div class="form-hint">配置后仓库盘亏过账自动判定责任方；未配置须在盘点过账时显式申报</div>
+      </el-form-item>
+      <el-form-item v-if="warehouseForm.operationMode === 'DIRECT'" label="线长" required>
+        <el-select
+          v-model="warehouseForm.lineLeaderUserId"
+          filterable
+          clearable
+          placeholder="选择线长（盘亏承担人）"
+          :loading="managerLoading"
+          style="width: 100%"
+        >
+          <el-option
+            v-for="op in managerOptions"
+            :key="op.userId"
+            :label="managerOptionLabel(op)"
+            :value="op.userId"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item v-if="warehouseForm.operationMode === 'NON_DIRECT'" label="归属商户" required>
+        <el-input
+          v-model="warehouseForm.merchantId"
+          maxlength="64"
+          placeholder="商户编号（盘亏承担商户）"
+        />
+      </el-form-item>
     </el-form>
     <template #footer>
       <el-button data-testid="warehouse-dialog-cancel" @click.stop="warehouseDialog = false"

@@ -28,6 +28,7 @@ import {
   mergeTodoItems,
   todoBadgeAfterLoad,
   todoBadgeCount,
+  todoWorkbenchTruncationText,
   summarizeTodoItems,
   type TodoSourceException,
   type TodoSourceExpiry,
@@ -325,7 +326,7 @@ export function useHomeWorkbench() {
   async function fetchHomeExceptions(silent?: boolean) {
     if (!canAlerts.value) return { items: [], total: 0 };
     const round = aggRound;
-    // M4：首页只摘要 3 条待办，每状态最多 1 页，避免 OPEN+PROCESSING 各串行最多 3 页
+    // M18：首页与待办页同分页预算（每状态最多 3 页），角标/优先待办不再首屏少报
     return softErr(
       merchantApi.openExceptions(100, { maxPages: OPEN_EXCEPTIONS_HOME_MAX_PAGES }),
       { items: [], total: 0, partialFailure: false, truncated: false },
@@ -476,8 +477,23 @@ export function useHomeWorkbench() {
         aggFailed.exceptions ||
         aggFailed.expiry ||
         !!exceptionPage.partialFailure ||
-        // 首页每状态只拉 1 页：异常超 100 条时计数是下限，角标不得低于待办页已发布值
-        !!exceptionPage.truncated
+        // 异常超分页预算（每状态 300 条）时计数是下限，角标不得低于已发布值
+        !!exceptionPage.truncated ||
+        // M-18：工作台/临期明细封顶（每类 50/合计 100/临期 500）同样是下限，
+        // 与待办页同口径托底，避免首页角标低于待办页已加载口径
+        (!aggFailed.workbench &&
+          !!todoWorkbenchTruncationText({
+            openDisputes: workbench.openDisputes,
+            offlineDevices: workbench.offlineDevices,
+            lowStockItems: workbench.lowStockItems,
+            expiryAlerts: workbench.expiryAlerts,
+            actionItems: workbench.actionItems || [],
+            exceptionItems: (exceptionPage.items || []).map((a) => ({
+              type: a.exceptionType,
+              deviceId: a.deviceId
+            })),
+            expiryRowsShown: aggFailed.expiry ? null : (expiryRows || []).length
+          }))
     });
     pendingCount.value = badge;
     setAlertsTabBadge(badge);

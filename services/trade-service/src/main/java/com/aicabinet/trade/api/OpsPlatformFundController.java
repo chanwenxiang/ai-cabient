@@ -78,9 +78,7 @@ public class OpsPlatformFundController {
         String requestNo = str(body.get(REQUESTNO));
         PlatformFundAccount after = platformFundService.recharge(
                 accountId, amt, operatorId, str(body.get("remark")), requestNo);
-        auditService.appendLog(operatorId, "PLATFORM_FUND_RECHARGE", BIZ_PLATFORM_FUND,
-                String.valueOf(accountId),
-                "金额=" + amt + "分 余额=" + after.getBalanceCents() + "分 requestNo=" + requestNo);
+        // 资金审计在服务层首次落账时写，幂等回放不重复记
         return ApiResponse.ok(after);
     }
 
@@ -94,9 +92,7 @@ public class OpsPlatformFundController {
         String requestNo = str(body.get(REQUESTNO));
         PlatformFundAccount after = platformFundService.sweep(
                 accountId, amt, operatorId, str(body.get("remark")), requestNo);
-        auditService.appendLog(operatorId, "PLATFORM_FUND_SWEEP", BIZ_PLATFORM_FUND,
-                String.valueOf(accountId),
-                "归集=" + amt + "分 余额=" + after.getBalanceCents() + "分 requestNo=" + requestNo);
+        // 资金审计在服务层写：首次落账 PLATFORM_FUND_*，幂等回放 *_REPLAY
         return ApiResponse.ok(after);
     }
 
@@ -110,9 +106,7 @@ public class OpsPlatformFundController {
         String requestNo = str(body.get(REQUESTNO));
         PlatformFundAccount after = platformFundService.adjust(
                 accountId, amt, operatorId, str(body.get("remark")), requestNo);
-        auditService.appendLog(operatorId, "PLATFORM_FUND_ADJUST", BIZ_PLATFORM_FUND,
-                String.valueOf(accountId),
-                "调整=" + amt + "分 余额=" + after.getBalanceCents() + "分 requestNo=" + requestNo);
+        // 资金审计在服务层写：首次落账 PLATFORM_FUND_*，幂等回放 *_REPLAY
         return ApiResponse.ok(after);
     }
 

@@ -808,6 +808,62 @@ class WarehouseServiceTest {
                         "manager_user_id=[]->[42(补货负责人)]");
     }
 
+    /** V658：直营仓绑线长落库并记经营模式变更审计（盘亏自动判定判据）。 */
+    @Test
+    void upsertWarehouse_directModeBindsLineLeader() {
+        Warehouse existing = existingWarehouse();
+        when(warehouseRepository.findById("WH-001")).thenReturn(Optional.of(existing));
+        when(warehouseRepository.save(any(Warehouse.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(userInfoRepository.selectById(42L)).thenReturn(new UserInfo());
+
+        var dto = warehouseService.upsertWarehouse(
+                UPSERT_OPERATOR, "WH-001", "主仓库", "addr", "ACTIVE", null,
+                "DIRECT", "", 42L);
+
+        assertEquals("DIRECT", dto.operationMode());
+        assertEquals(42L, dto.lineLeaderUserId());
+        assertEquals(null, dto.merchantId());
+        verify(auditService).appendLog(UPSERT_OPERATOR, "WAREHOUSE_OWNERSHIP", "WAREHOUSE",
+                "WH-001", "ownership=UNCONFIGURED->DIRECT/merchant=null/leader=42");
+    }
+
+    /** V658：直营缺线长 / 非自营缺商户 / 模式与绑定矛盾一律拒绝且不落库。 */
+    @Test
+    void upsertWarehouse_ownershipConfigMustBeConsistent() {
+        Warehouse existing = existingWarehouse();
+        when(warehouseRepository.findById("WH-001")).thenReturn(Optional.of(existing));
+
+        assertThrows(ResponseStatusException.class, () -> warehouseService.upsertWarehouse(
+                UPSERT_OPERATOR, "WH-001", "主仓库", "addr", "ACTIVE", null,
+                "DIRECT", "", 0L));
+        assertThrows(ResponseStatusException.class, () -> warehouseService.upsertWarehouse(
+                UPSERT_OPERATOR, "WH-001", "主仓库", "addr", "ACTIVE", null,
+                "NON_DIRECT", "", 0L));
+        assertThrows(ResponseStatusException.class, () -> warehouseService.upsertWarehouse(
+                UPSERT_OPERATOR, "WH-001", "主仓库", "addr", "ACTIVE", null,
+                "DIRECT", "M-001", 42L));
+        assertThrows(ResponseStatusException.class, () -> warehouseService.upsertWarehouse(
+                UPSERT_OPERATOR, "WH-001", "主仓库", "addr", "ACTIVE", null,
+                "FRANCHISE", "", 0L));
+        verify(warehouseRepository, never()).save(any(Warehouse.class));
+    }
+
+    /** V658：非自营绑商户落库（商户存在性校验在生产注入 MerchantMapper 时执行）。 */
+    @Test
+    void upsertWarehouse_nonDirectModeBindsMerchant() {
+        Warehouse existing = existingWarehouse();
+        when(warehouseRepository.findById("WH-001")).thenReturn(Optional.of(existing));
+        when(warehouseRepository.save(any(Warehouse.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var dto = warehouseService.upsertWarehouse(
+                UPSERT_OPERATOR, "WH-001", "主仓库", "addr", "ACTIVE", null,
+                "NON_DIRECT", "M-001", 0L);
+
+        assertEquals("NON_DIRECT", dto.operationMode());
+        assertEquals("M-001", dto.merchantId());
+        assertEquals(null, dto.lineLeaderUserId());
+    }
+
     /** CB-070：重复保存同一个人（改名称/地址）不重新校验被授权人——否则账号后来被停用就会挡住无关编辑。 */
     @Test
     void upsertWarehouse_skipsManagerValidation_whenManagerUnchanged() {

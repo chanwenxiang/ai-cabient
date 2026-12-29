@@ -52,6 +52,7 @@ class WarehouseStocktakeServiceTest {
     @Mock private WarehouseService warehouseService;
     @Mock private ApprovalWorkflowService approvalWorkflowService;
     @Mock private DistributedLockService distributedLockService;
+    @Mock private com.aicabinet.trade.mapper.InventoryWriteOffMapper writeOffRepository;
 
     private WarehouseStocktakeService service;
 
@@ -60,7 +61,7 @@ class WarehouseStocktakeServiceTest {
         service = new WarehouseStocktakeService(permissionService, stocktakeRepository,
                 lineRepository, warehouseRepository, inventoryRepository,
                 binRepository, binStockRepository, skuCatalogRepository,
-                warehouseService, approvalWorkflowService, distributedLockService, null);
+                warehouseService, approvalWorkflowService, distributedLockService, writeOffRepository, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         lenient().when(distributedLockService.tryLock(any(), eq(60L), eq(5L))).thenReturn(true);
         org.mockito.Mockito.lenient().when(warehouseService.pushdownWarehouseIds(org.mockito.ArgumentMatchers.any())).thenReturn(null);
@@ -264,6 +265,17 @@ class WarehouseStocktakeServiceTest {
         assertEquals("ADJUSTED", line.getStatus());
         assertEquals("ADJUSTED", st.getStatus());
         assertEquals(0, dto.diffLineCount());
+        // 仓库盘亏落 write_off：未申报责任方 UNDETERMINED 待判定（不进待索赔），
+        // 索赔额先按成本 3×1000 分落账、分类 SHRINKAGE，认定后即进清单
+        org.mockito.ArgumentCaptor<com.aicabinet.trade.domain.InventoryWriteOff> wo =
+                org.mockito.ArgumentCaptor.forClass(com.aicabinet.trade.domain.InventoryWriteOff.class);
+        verify(writeOffRepository).insert(wo.capture());
+        assertEquals("WH-001", wo.getValue().getWarehouseId());
+        assertEquals(3, wo.getValue().getQuantity());
+        assertEquals("UNDETERMINED", wo.getValue().getResponsibleParty());
+        assertEquals(3000, wo.getValue().getCostCents());
+        assertEquals(3000L, wo.getValue().getClaimAmountCents());
+        assertEquals("SHRINKAGE", wo.getValue().getReasonCategory());
     }
 
     @Test
@@ -273,6 +285,135 @@ class WarehouseStocktakeServiceTest {
 
         assertThrows(ResponseStatusException.class,
                 () -> service.adjust(1L, 1L, new AdjustStocktakeRequest(List.of(1L))));
+    }
+
+    /** 3-2：申报直营线长责任方 ⇒ write_off 责任方 LINE_LEADER、索赔额=成本，进待索赔口径。 */
+    @Test
+    void adjust_declaredLineLeaderPartyLandsOnWriteOff() {
+        WarehouseStocktake st = stocktake("COMPLETED");
+        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
+        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+
+        service.adjust(1L, 1L, new AdjustStocktakeRequest(null, null, "line_leader"));
+
+        org.mockito.ArgumentCaptor<com.aicabinet.trade.domain.InventoryWriteOff> wo =
+                org.mockito.ArgumentCaptor.forClass(com.aicabinet.trade.domain.InventoryWriteOff.class);
+        verify(writeOffRepository).insert(wo.capture());
+        assertEquals("LINE_LEADER", wo.getValue().getResponsibleParty());
+        assertEquals(3000L, wo.getValue().getClaimAmountCents());
+    }
+
+    /** V658：直营仓未申报 ⇒ 自动判定线长承担，write_off 带线长编号可追溯。 */
+    @Test
+    void adjust_directWarehouseAutoDeterminesLineLeader() {
+        WarehouseStocktake st = stocktake("COMPLETED");
+        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        Warehouse wh = warehouse();
+        wh.setOperationMode("DIRECT");
+        wh.setLineLeaderUserId(42L);
+        when(warehouseRepository.findById("WH-001")).thenReturn(Optional.of(wh));
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
+        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+
+        var dto = service.adjust(1L, 1L, null);
+
+        org.mockito.ArgumentCaptor<com.aicabinet.trade.domain.InventoryWriteOff> wo =
+                org.mockito.ArgumentCaptor.forClass(com.aicabinet.trade.domain.InventoryWriteOff.class);
+        verify(writeOffRepository).insert(wo.capture());
+        assertEquals("LINE_LEADER", wo.getValue().getResponsibleParty());
+        assertTrue(wo.getValue().getReason().contains("lineLeaderUserId=42"));
+        assertEquals("LINE_LEADER", dto.autoLossResponsibleParty());
+        assertEquals(42L, dto.lossLineLeaderUserId());
+    }
+
+    /** V658：非自营仓未申报 ⇒ 自动判定商户承担，write_off 带商户编号。 */
+    @Test
+    void adjust_nonDirectWarehouseAutoDeterminesMerchant() {
+        WarehouseStocktake st = stocktake("COMPLETED");
+        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        Warehouse wh = warehouse();
+        wh.setOperationMode("NON_DIRECT");
+        wh.setMerchantId("M-001");
+        when(warehouseRepository.findById("WH-001")).thenReturn(Optional.of(wh));
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
+        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+
+        var dto = service.adjust(1L, 1L, new AdjustStocktakeRequest(null, null, "MERCHANT"));
+
+        org.mockito.ArgumentCaptor<com.aicabinet.trade.domain.InventoryWriteOff> wo =
+                org.mockito.ArgumentCaptor.forClass(com.aicabinet.trade.domain.InventoryWriteOff.class);
+        verify(writeOffRepository).insert(wo.capture());
+        assertEquals("MERCHANT", wo.getValue().getResponsibleParty());
+        assertTrue(wo.getValue().getReason().contains("merchantId=M-001"));
+        assertEquals("M-001", dto.lossMerchantId());
+    }
+
+    /** V658：申报与自动判定冲突 ⇒ 400，库存不动、不发起审批（防损失转嫁）。 */
+    @Test
+    void adjust_declaredPartyConflictingWithAutoRejected() {
+        WarehouseStocktake st = stocktake("COMPLETED");
+        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        Warehouse wh = warehouse();
+        wh.setOperationMode("DIRECT");
+        wh.setLineLeaderUserId(42L);
+        when(warehouseRepository.findById("WH-001")).thenReturn(Optional.of(wh));
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.adjust(1L, 1L, new AdjustStocktakeRequest(null, null, "MERCHANT")));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(warehouseService, org.mockito.Mockito.never())
+                .adjustStocktake(org.mockito.ArgumentMatchers.any());
+        verify(approvalWorkflowService, org.mockito.Mockito.never())
+                .startRequiredNewTx(any(), any(), any(), any(), any());
+        verify(writeOffRepository, org.mockito.Mockito.never()).insert(any());
+    }
+
+    /** 3-2：盘亏行无原因且过账未补录 ⇒ 400，库存不动、不发起审批。 */
+    @Test
+    void adjust_lossWithoutReasonRejectedBeforeApproval() {
+        WarehouseStocktake st = stocktake("COMPLETED");
+        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        line.setDiffReason(null);
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.adjust(1L, 1L, new AdjustStocktakeRequest(null, null, "MERCHANT")));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(warehouseService, org.mockito.Mockito.never())
+                .adjustStocktake(org.mockito.ArgumentMatchers.any());
+        verify(approvalWorkflowService, org.mockito.Mockito.never())
+                .startRequiredNewTx(any(), any(), any(), any(), any());
+    }
+
+    /** 3-2：责任方未知值 400 不静默落库；补录原因可救存量无原因行。 */
+    @Test
+    void adjust_unknownPartyRejectedAndDeclaredReasonBackfills() {
+        assertThrows(ResponseStatusException.class,
+                () -> WarehouseStocktakeService.normalizeLossResponsibleParty("SUPPLIER"));
+        assertEquals("MERCHANT", WarehouseStocktakeService.normalizeLossResponsibleParty(" merchant "));
+        assertEquals("UNDETERMINED", WarehouseStocktakeService.normalizeLossResponsibleParty(null));
+
+        WarehouseStocktake st = stocktake("COMPLETED");
+        WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, 7, "DIFF");
+        line.setDiffReason(null);
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of(line));
+        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+
+        service.adjust(1L, 1L,
+                new AdjustStocktakeRequest(null, "SUSPECTED_THEFT", "MERCHANT"));
+
+        assertEquals("SUSPECTED_THEFT", line.getDiffReason());
+        assertEquals("ADJUSTED", st.getStatus());
     }
 
     // ── V636：盘点差异金额审批（替代 P1-29 无条件第二人过账）──
@@ -530,20 +671,23 @@ class WarehouseStocktakeServiceTest {
         l.setBookQty(book);
         l.setCountedQty(counted);
         l.setDiffQty(counted == null ? 0 : counted - book);
+        // 3-2：盘亏过账强制原因，夹具默认给合法盘亏/盘盈分类
+        l.setDiffReason(l.getDiffQty() < 0 ? "NORMAL_SHRINKAGE"
+                : l.getDiffQty() > 0 ? "MISENTRY_GAIN" : null);
         l.setStatus(status);
         return l;
     }
 
     /**
      * P1-29（2026-12-05）：合并动作「完成并过账」已下线——同一账号自审自批，且失败时整事务回滚
-     * 会让用户以为「完成也没生效」。现在只回一个可解释的 403 + 正确操作路径。
+     * 会让用户以为「完成也没生效」。现在只回 410 Gone（M-22：永久下线非权限不足）+ 正确操作路径。
      */
     @Test
     void completeAndAdjust_isOfflineForDualReview() {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.completeAndAdjust(1L, 1L));
 
-        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        assertEquals(HttpStatus.GONE, ex.getStatusCode());
         assertTrue(String.valueOf(ex.getReason()).contains("复盘调整"), String.valueOf(ex.getReason()));
         // 不得产生任何副作用
         verify(warehouseService, org.mockito.Mockito.never())

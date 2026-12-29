@@ -3,7 +3,6 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.dto.CabinetMonthlyPnlDto;
 import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.trade.domain.DeviceInfo;
-import com.aicabinet.trade.support.PagingSupport;
 import com.aicabinet.trade.domain.RevenueSplitStatuses;
 import com.aicabinet.trade.mapper.CabinetMonthlyPnlMapper;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
@@ -12,10 +11,11 @@ import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -72,18 +72,27 @@ public class CabinetMonthlyPnlService {
     @Transactional(readOnly = true)
     public PageResult<CabinetMonthlyPnlDto> list(Long operatorId, String month, int page, int size) {
         YearMonth ym = resolveMonth(month);
-        List<DeviceInfo> devices = merchantScopeService.allowedDevices(operatorId);
-        if (devices.isEmpty()) {
-            return new PageResult<>(List.of(), Math.max(page, 1), clampSize(size), 0);
-        }
-        List<CabinetMonthlyPnlDto> rows = rowsWithStreak(devices, ym);
-        rows.sort(Comparator.comparingLong(CabinetMonthlyPnlDto::pnlCents)
-                .thenComparing(CabinetMonthlyPnlDto::deviceId));
+        // 7-6：范围以 deviceIds 下推（null=全局不限，空集=无可见柜），
+        // 公式/排序/LIMIT/OFFSET 全在 SQL，不再物化全量柜机行进 JVM 组装切片。
+        Set<String> deviceIds = merchantScopeService.allowedDeviceIds(operatorId);
         int p = Math.max(page, 1);
         int s = clampSize(size);
-        int from = PagingSupport.offsetOneBased(p, s, rows.size());
-        int to = Math.min(from + s, rows.size());
-        return new PageResult<>(rows.subList(from, to), p, s, rows.size());
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return new PageResult<>(List.of(), p, s, 0);
+        }
+        Integer centsPerKm = mileageCentsPerKm();
+        long offset = (long) (p - 1) * s;
+        List<RowData> rows = pnlRows(deviceIds, ym, centsPerKm, s, offset);
+        long total;
+        if (!rows.isEmpty()) {
+            total = rows.get(0).totalRows;
+        } else if (offset == 0) {
+            total = 0;
+        } else {
+            // 空页无窗口总数行，补一次同口径计数（total 不能假 0）
+            total = pnlMapper.selectPnlCount(deviceIds);
+        }
+        return new PageResult<>(rowsWithStreak(rows, ym, centsPerKm), p, s, total);
     }
 
     /** 单柜：先过设备范围（越权 403，不静默空表），柜不存在 404。 */
@@ -96,7 +105,12 @@ public class CabinetMonthlyPnlService {
         if (found.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "柜机不存在: " + dev);
         }
-        return rowsWithStreak(found, ym).get(0);
+        Integer centsPerKm = mileageCentsPerKm();
+        List<RowData> rows = pnlRows(List.of(dev), ym, centsPerKm, 1, 0L);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "柜机不存在: " + dev);
+        }
+        return rowsWithStreak(rows, ym, centsPerKm).get(0);
     }
 
     public record AlertEvaluation(int devicesChecked, int alertsOpen, int alertsResolved) {}
@@ -109,11 +123,14 @@ public class CabinetMonthlyPnlService {
      * 不阻塞其余柜机（report/resolveSystem 各自带事务）。</p>
      */
     public AlertEvaluation evaluateNegativeStreakAlerts(YearMonth month) {
-        List<DeviceInfo> devices = deviceMapper.findAllOrderByDeviceIdAsc();
-        if (devices.isEmpty()) {
+        // 预警须逐柜开/关卡，全量行不可避免；但公式 SQL 化后一月一查询，
+        // 不再全平台柜机 × 3 月 × 7 聚合分块重算（历史月只回溯仍为负的子集）。
+        Integer centsPerKm = mileageCentsPerKm();
+        List<RowData> current = pnlRows(null, month, centsPerKm, null, 0L);
+        if (current.isEmpty()) {
             return new AlertEvaluation(0, 0, 0);
         }
-        List<CabinetMonthlyPnlDto> rows = rowsWithStreak(devices, month);
+        List<CabinetMonthlyPnlDto> rows = rowsWithStreak(current, month, centsPerKm);
         int open = 0;
         int resolved = 0;
         for (CabinetMonthlyPnlDto row : rows) {
@@ -180,108 +197,60 @@ public class CabinetMonthlyPnlService {
         return streak;
     }
 
-    /** 里程折钱：单价未配（null）返回 null 表示不折钱；已配按米×分/公里四舍五入到分。 */
-    static Long mileageCostCents(long mileageMeters, Integer centsPerKm) {
-        if (centsPerKm == null) {
-            return null;
-        }
-        return Math.round(mileageMeters * (double) centsPerKm / 1000.0);
+    private Integer mileageCentsPerKm() {
+        int perKm = systemConfigService.getInt(MILEAGE_CENTS_PER_KM_KEY, 0);
+        return perKm > 0 ? perKm : null;
     }
 
-    private List<CabinetMonthlyPnlDto> rowsWithStreak(List<DeviceInfo> devices, YearMonth ym) {
-        Map<String, RowData> current = computeMonth(devices, ym);
-        Map<String, Long> prev1 = pnlByDevice(devices, ym.minusMonths(1));
-        Map<String, Long> prev2 = pnlByDevice(devices, ym.minusMonths(2));
+    private List<RowData> pnlRows(Collection<String> deviceIds, YearMonth ym,
+                                  Integer centsPerKm, Integer limit, long offset) {
+        Instant start = ym.atDay(1).atStartOfDay(ZONE).toInstant();
+        Instant end = ym.plusMonths(1).atDay(1).atStartOfDay(ZONE).toInstant();
+        return pnlMapper.selectPnlRows(deviceIds, start, end, ym.toString(),
+                        CommissionBaseCalc.COUNTABLE_STATUSES, RevenueSplitStatuses.EARNED,
+                        centsPerKm, true, limit, offset)
+                .stream().map(row -> RowData.from(row, centsPerKm)).toList();
+    }
+
+    private List<CabinetMonthlyPnlDto> rowsWithStreak(List<RowData> current, YearMonth ym,
+                                                      Integer centsPerKm) {
+        // 连续负月遇非负即停：当月非负的柜 streak=0 不必回溯；前一月非负的柜
+        // 不必再查前二月。列表页只回溯本页负柜，口径不变。
+        List<String> negativeCurrent = current.stream()
+                .filter(r -> r.pnlCents < 0).map(r -> r.deviceId).toList();
+        Map<String, Long> prev1 = negativeCurrent.isEmpty() ? Map.of()
+                : pnlByDevice(negativeCurrent, ym.minusMonths(1), centsPerKm);
+        List<String> negativePrev1 = negativeCurrent.stream()
+                .filter(id -> prev1.getOrDefault(id, 0L) < 0).toList();
+        Map<String, Long> prev2 = negativePrev1.isEmpty() ? Map.of()
+                : pnlByDevice(negativePrev1, ym.minusMonths(2), centsPerKm);
         boolean partial = ym.equals(YearMonth.now(ZONE));
-        List<CabinetMonthlyPnlDto> out = new ArrayList<>(devices.size());
-        for (DeviceInfo device : devices) {
-            RowData row = current.get(device.getDeviceId());
+        List<CabinetMonthlyPnlDto> out = new ArrayList<>(current.size());
+        for (RowData row : current) {
             int streak = consecutiveNegativeMonths(List.of(
                     row.pnlCents,
-                    prev1.getOrDefault(device.getDeviceId(), 0L),
-                    prev2.getOrDefault(device.getDeviceId(), 0L)));
+                    prev1.getOrDefault(row.deviceId, 0L),
+                    prev2.getOrDefault(row.deviceId, 0L)));
             out.add(row.toDto(ym, streak, partial));
         }
         return out;
     }
 
-    private Map<String, Long> pnlByDevice(List<DeviceInfo> devices, YearMonth ym) {
-        Map<String, Long> out = new LinkedHashMap<>();
-        computeMonth(devices, ym).forEach((id, row) -> out.put(id, row.pnlCents));
-        return out;
-    }
-
-    private Map<String, RowData> computeMonth(List<DeviceInfo> devices, YearMonth ym) {
-        List<String> deviceIds = devices.stream().map(DeviceInfo::getDeviceId).toList();
+    private Map<String, Long> pnlByDevice(List<String> deviceIds, YearMonth ym,
+                                          Integer centsPerKm) {
         Instant start = ym.atDay(1).atStartOfDay(ZONE).toInstant();
         Instant end = ym.plusMonths(1).atDay(1).atStartOfDay(ZONE).toInstant();
-        Map<String, RowData> rows = new LinkedHashMap<>();
-        for (DeviceInfo device : devices) {
-            rows.put(device.getDeviceId(), new RowData(device));
-        }
-        for (var r : pnlMapper.selectOrderAgg(deviceIds, start, end, CommissionBaseCalc.COUNTABLE_STATUSES)) {
-            RowData row = rows.get(str(r, "c0"));
-            if (row != null) {
-                row.orderCount = num(r, "c1");
-                row.netRevenueCents = num(r, "c2");
+        Map<String, Long> out = new LinkedHashMap<>();
+        // 历史月只取 pnlCents：数据费是备查行、不进 P&L 公式，跳过该聚合。
+        for (var r : pnlMapper.selectPnlCents(deviceIds, start, end, ym.toString(),
+                CommissionBaseCalc.COUNTABLE_STATUSES, RevenueSplitStatuses.EARNED,
+                centsPerKm, false)) {
+            String id = str(r, "c0");
+            if (id != null) {
+                out.put(id, num(r, "c1"));
             }
         }
-        for (var r : pnlMapper.selectLineAgg(deviceIds, start, end, CommissionBaseCalc.COUNTABLE_STATUSES)) {
-            RowData row = rows.get(str(r, "c0"));
-            if (row != null) {
-                row.soldQty = num(r, "c1");
-                row.costKnownQty = num(r, "c2");
-                row.cogsCents = num(r, "c3");
-            }
-        }
-        for (var r : pnlMapper.selectSplitAgg(deviceIds, start, end, RevenueSplitStatuses.EARNED)) {
-            RowData row = rows.get(str(r, "c0"));
-            if (row != null) {
-                row.merchantSplitCents = num(r, "c1");
-            }
-        }
-        for (var r : pnlMapper.selectRentAgg(deviceIds, ym.toString())) {
-            RowData row = rows.get(str(r, "c0"));
-            if (row != null) {
-                row.siteRentCents = num(r, "c1");
-                row.rentBillCount = num(r, "c2");
-            }
-        }
-        for (var r : pnlMapper.selectDataFeeAgg(deviceIds, ym.toString())) {
-            RowData row = rows.get(str(r, "c0"));
-            if (row != null) {
-                row.dataFeeBilledCents = num(r, "c1");
-                row.dataFeeBillCount = num(r, "c2");
-            }
-        }
-        for (var r : pnlMapper.selectWriteOffAgg(deviceIds, start, end)) {
-            RowData row = rows.get(str(r, "c0"));
-            if (row != null) {
-                row.writeOffCostCents = num(r, "c1");
-                row.writeOffQty = num(r, "c2");
-                row.writeOffCostMissingCount = num(r, "c3");
-            }
-        }
-        for (var r : pnlMapper.selectMileageAgg(deviceIds, start, end)) {
-            RowData row = rows.get(str(r, "c0"));
-            if (row != null) {
-                row.replenishmentTaskCount = num(r, "c1");
-                row.mileageUnknownTaskCount = num(r, "c2");
-                row.mileageMeters = num(r, "c3");
-            }
-        }
-        int perKm = systemConfigService.getInt(MILEAGE_CENTS_PER_KM_KEY, 0);
-        Integer centsPerKm = perKm > 0 ? perKm : null;
-        for (RowData row : rows.values()) {
-            row.mileageCentsPerKm = centsPerKm;
-            row.mileageCostCents = mileageCostCents(row.mileageMeters, centsPerKm);
-            row.pnlCents = (row.netRevenueCents - row.cogsCents)
-                    - row.merchantSplitCents
-                    - row.siteRentCents
-                    - row.writeOffCostCents
-                    - (row.mileageCostCents == null ? 0 : row.mileageCostCents);
-        }
-        return rows;
+        return out;
     }
 
     private static int clampSize(int size) {
@@ -299,7 +268,10 @@ public class CabinetMonthlyPnlService {
     }
 
     private static final class RowData {
-        final DeviceInfo device;
+        final String deviceId;
+        final String deviceName;
+        final String merchantId;
+        long totalRows;
         long orderCount;
         long netRevenueCents;
         long cogsCents;
@@ -320,8 +292,37 @@ public class CabinetMonthlyPnlService {
         long dataFeeBillCount;
         long pnlCents;
 
-        RowData(DeviceInfo device) {
-            this.device = device;
+        RowData(String deviceId, String deviceName, String merchantId) {
+            this.deviceId = deviceId;
+            this.deviceName = deviceName;
+            this.merchantId = merchantId;
+        }
+
+        static RowData from(Map<String, Object> r, Integer centsPerKm) {
+            RowData row = new RowData(str(r, "device_id"), str(r, "device_name"),
+                    str(r, "merchant_id"));
+            row.totalRows = num(r, "total_rows");
+            row.orderCount = num(r, "order_count");
+            row.netRevenueCents = num(r, "net_revenue_cents");
+            row.cogsCents = num(r, "cogs_cents");
+            row.soldQty = num(r, "sold_qty");
+            row.costKnownQty = num(r, "cost_known_qty");
+            row.merchantSplitCents = num(r, "merchant_split_cents");
+            row.siteRentCents = num(r, "site_rent_cents");
+            row.rentBillCount = num(r, "rent_bill_count");
+            row.writeOffCostCents = num(r, "write_off_cost_cents");
+            row.writeOffQty = num(r, "write_off_qty");
+            row.writeOffCostMissingCount = num(r, "write_off_cost_missing_count");
+            row.replenishmentTaskCount = num(r, "replenishment_task_count");
+            row.mileageMeters = num(r, "mileage_meters");
+            row.mileageUnknownTaskCount = num(r, "mileage_unknown_task_count");
+            row.mileageCentsPerKm = centsPerKm;
+            Object mileageCost = r.get("mileage_cost_cents");
+            row.mileageCostCents = mileageCost instanceof Number n ? n.longValue() : null;
+            row.dataFeeBilledCents = num(r, "data_fee_billed_cents");
+            row.dataFeeBillCount = num(r, "data_fee_bill_count");
+            row.pnlCents = num(r, "pnl_cents");
+            return row;
         }
 
         CabinetMonthlyPnlDto toDto(YearMonth ym, int streak, boolean partialMonth) {
@@ -350,8 +351,8 @@ public class CabinetMonthlyPnlService {
             // 数据费账单是向商户收取项（备查不扣减）；平台实际 SIM/流量成本无数据源。
             missing.add("SIM_CARRIER_COST_NO_SOURCE");
             return new CabinetMonthlyPnlDto(
-                    ym.toString(), ZONE.getId(), device.getDeviceId(), device.getDeviceName(),
-                    device.getMerchantId(), orderCount, netRevenueCents, cogsCents,
+                    ym.toString(), ZONE.getId(), deviceId, deviceName,
+                    merchantId, orderCount, netRevenueCents, cogsCents,
                     netRevenueCents - cogsCents, soldQty, costKnownQty, coverageBps,
                     merchantSplitCents, siteRentCents, rentBillCount,
                     writeOffCostCents, writeOffQty, writeOffCostMissingCount,

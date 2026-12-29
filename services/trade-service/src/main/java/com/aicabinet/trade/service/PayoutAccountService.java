@@ -117,6 +117,7 @@ public class PayoutAccountService {
     }
 
     public List<PayoutAccount> listByOwner(String ownerType, String ownerId) {
+        validateOwner(ownerType, ownerId);
         return accountMapper.findByOwner(ownerType, ownerId);
     }
 
@@ -342,6 +343,9 @@ public class PayoutAccountService {
     }
 
     private PayoutAccount requireOwned(String ownerType, String ownerId, long accountId) {
+        if (isBlank(ownerType) || isBlank(ownerId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ownerType 与 ownerId 必填");
+        }
         PayoutAccount account = accountMapper.findByAccountId(accountId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款账户不存在"));
         if (!ownerType.equals(account.getOwnerType()) || !ownerId.trim().equals(account.getOwnerId())) {

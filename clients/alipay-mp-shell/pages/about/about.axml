@@ -26,7 +26,8 @@
 
   <view class="card">
     <view class="card-title">联系我们</view>
-    <view class="row"><text class="label">客服电话</text><text class="val phone" onTap="callService">4000182992 点击拨打</text></view>
+    <!-- A-3：壳已弃用（2026-12-29 用户口径）。原 callService 死绑定与「点击拨打」假承诺已去除，号码仅展示；不补拨号函数、不恢复绑定，整目录删除待用户确认。 -->
+    <view class="row"><text class="label">客服电话</text><text class="val phone">4000182992</text></view>
     <view class="row"><text class="label">运营主体</text><text class="val">深圳前海易购科创智能设备有限公司</text></view>
   </view>
 </view>

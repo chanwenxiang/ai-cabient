@@ -37,11 +37,14 @@ public class InventoryLossRateService {
 
     private final InventoryLossRateMapper lossRateMapper;
     private final DeviceInfoMapper deviceInfoMapper;
+    private final MerchantScopeService merchantScopeService;
 
     public InventoryLossRateService(InventoryLossRateMapper lossRateMapper,
-                                    DeviceInfoMapper deviceInfoMapper) {
+                                    DeviceInfoMapper deviceInfoMapper,
+                                    MerchantScopeService merchantScopeService) {
         this.lossRateMapper = lossRateMapper;
         this.deviceInfoMapper = deviceInfoMapper;
+        this.merchantScopeService = merchantScopeService;
     }
 
     /**
@@ -50,6 +53,25 @@ public class InventoryLossRateService {
      */
     @Transactional(readOnly = true)
     public List<InventoryLossRateRowDto> monthlyLossRate(String month, String groupBy) {
+        return monthlyLossRate(null, month, groupBy);
+    }
+
+    /** 带操作人设备范围：分子分母同一下推集合，空范围直接空报表。 */
+    @Transactional(readOnly = true)
+    public List<InventoryLossRateRowDto> monthlyLossRate(Long operatorId, String month, String groupBy) {
+        java.util.Collection<String> deviceIds =
+                merchantScopeService.pushdownDeviceIds(operatorId, null);
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            // 仍校验 month/groupBy 合法性，避免空范围掩盖参数错误
+            parseMonth(month);
+            String g = groupBy == null || groupBy.isBlank() ? GROUP_DEVICE
+                    : groupBy.trim().toUpperCase(Locale.ROOT);
+            if (!GROUP_DEVICE.equals(g) && !GROUP_OPERATOR.equals(g)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "groupBy 必须是 DEVICE 或 OPERATOR");
+            }
+            return List.of();
+        }
         YearMonth ym = parseMonth(month);
         String group = groupBy == null || groupBy.isBlank()
                 ? GROUP_DEVICE : groupBy.trim().toUpperCase(Locale.ROOT);
@@ -60,23 +82,23 @@ public class InventoryLossRateService {
         Instant from = ym.atDay(1).atStartOfDay(ZONE).toInstant();
         Instant to = ym.plusMonths(1).atDay(1).atStartOfDay(ZONE).toInstant();
         if (GROUP_OPERATOR.equals(group)) {
-            List<Map<String, Object>> writeOffs = nullToEmpty(lossRateMapper.writeOffByOperator(from, to));
-            List<Map<String, Object>> totals = nullToEmpty(lossRateMapper.outboundTotal(from, to));
+            List<Map<String, Object>> writeOffs = nullToEmpty(lossRateMapper.writeOffByOperator(from, to, deviceIds));
+            List<Map<String, Object>> totals = nullToEmpty(lossRateMapper.outboundTotal(from, to, deviceIds));
             return mergeOperatorRows(ym.format(MONTH_FMT), writeOffs,
                     totals.isEmpty() ? Map.of() : totals.get(0));
         }
-        List<Map<String, Object>> writeOffs = nullToEmpty(lossRateMapper.writeOffByDevice(from, to));
-        List<Map<String, Object>> outbound = nullToEmpty(lossRateMapper.outboundByDevice(from, to));
+        List<Map<String, Object>> writeOffs = nullToEmpty(lossRateMapper.writeOffByDevice(from, to, deviceIds));
+        List<Map<String, Object>> outbound = nullToEmpty(lossRateMapper.outboundByDevice(from, to, deviceIds));
         Map<String, String> deviceNames = new LinkedHashMap<>();
-        List<String> deviceIds = new ArrayList<>();
+        List<String> rowDeviceIds = new ArrayList<>();
         for (Map<String, Object> r : writeOffs) {
-            addDeviceId(deviceIds, r.get("device_id"));
+            addDeviceId(rowDeviceIds, r.get("device_id"));
         }
         for (Map<String, Object> r : outbound) {
-            addDeviceId(deviceIds, r.get("device_id"));
+            addDeviceId(rowDeviceIds, r.get("device_id"));
         }
-        if (!deviceIds.isEmpty()) {
-            for (DeviceInfo d : deviceInfoMapper.selectBatchIds(deviceIds)) {
+        if (!rowDeviceIds.isEmpty()) {
+            for (DeviceInfo d : deviceInfoMapper.selectBatchIds(rowDeviceIds)) {
                 deviceNames.put(d.getDeviceId(), d.getDeviceName());
             }
         }

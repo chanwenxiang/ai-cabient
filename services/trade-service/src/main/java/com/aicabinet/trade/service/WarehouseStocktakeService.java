@@ -2,18 +2,22 @@ package com.aicabinet.trade.service;
 import com.aicabinet.common.constants.CabinetConstants;
 
 import com.aicabinet.common.constants.StocktakeDiffReason;
+import com.aicabinet.common.constants.WriteOffReasonCategory;
 import com.aicabinet.common.dto.AdjustStocktakeRequest;
 import com.aicabinet.common.dto.CreateStocktakeRequest;
 import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.common.dto.StocktakeDto;
 import com.aicabinet.common.dto.StocktakeLineDto;
 import com.aicabinet.common.dto.UpdateStocktakeLineRequest;
+import com.aicabinet.trade.domain.InventoryWriteOff;
 import com.aicabinet.trade.domain.SkuCatalog;
+import com.aicabinet.trade.domain.Warehouse;
 import com.aicabinet.trade.domain.WarehouseInventory;
 import com.aicabinet.trade.domain.WarehouseBin;
 import com.aicabinet.trade.domain.WarehouseBinStock;
 import com.aicabinet.trade.domain.WarehouseStocktake;
 import com.aicabinet.trade.domain.WarehouseStocktakeLine;
+import com.aicabinet.trade.mapper.InventoryWriteOffMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.mapper.WarehouseBinMapper;
 import com.aicabinet.trade.mapper.WarehouseBinStockMapper;
@@ -49,6 +53,10 @@ public class WarehouseStocktakeService {
     public static final String BIZ_STOCKTAKE_DIFF = "WAREHOUSE_STOCKTAKE_DIFF";
     private static final String STATUS_IN_PROGRESS = "IN_PROGRESS";
     private static final String ADJUSTED = "ADJUSTED";
+    /** 外部82条 3-2 盘亏责任方（用户口径）：直营线长承担 / 非自营商户承担。 */
+    static final String PARTY_LINE_LEADER = "LINE_LEADER";
+    static final String PARTY_MERCHANT = "MERCHANT";
+    static final String PARTY_UNDETERMINED = "UNDETERMINED";
     private static final String MATCHED = "MATCHED";
     /** 单号日期口径 = 北京时间自然日（铁律 72：日期语义用 LocalDate.now(zone)，不用 Instant.now(zone)）。 */
     private static final java.time.ZoneId BIZ_ZONE = java.time.ZoneId.of("Asia/Shanghai");
@@ -66,6 +74,7 @@ public class WarehouseStocktakeService {
     private final WarehouseService warehouseService;
     private final ApprovalWorkflowService approvalWorkflowService;
     private final DistributedLockService distributedLockService;
+    private final InventoryWriteOffMapper writeOffRepository;
     private final WarehouseStocktakeService self;
 
     public WarehouseStocktakeService(PermissionService permissionService,
@@ -79,6 +88,7 @@ public class WarehouseStocktakeService {
                                      WarehouseService warehouseService,
                                      ApprovalWorkflowService approvalWorkflowService,
                                      DistributedLockService distributedLockService,
+                                     InventoryWriteOffMapper writeOffRepository,
                                      @Lazy WarehouseStocktakeService self) {
         this.permissionService = permissionService;
         this.stocktakeRepository = stocktakeRepository;
@@ -91,6 +101,7 @@ public class WarehouseStocktakeService {
         this.warehouseService = warehouseService;
         this.approvalWorkflowService = approvalWorkflowService;
         this.distributedLockService = distributedLockService;
+        this.writeOffRepository = writeOffRepository;
         this.self = self;
     }
 
@@ -317,13 +328,14 @@ public class WarehouseStocktakeService {
      * P1-29（2026-12-05）：合并动作已**下线**——「完成」与「过账」由同一账号在一次请求里走完，
      * 等于自审自批，且失败时整事务回滚会让用户以为「完成也没生效」，成因不透明。
      *
-     * <p>现在只保留签名给旧客户端一个可解释的 403（附正确操作路径）：
+     * <p>现在只保留签名给旧客户端一个可解释的 410 Gone（M-22：动作已永久下线，
+     * 不是权限不足，403 会误导客户端去查授权；附正确操作路径）：
      * 先「完成盘点」→ 再「复盘调整」过账（V636：差异 ≤¥500 小额自过，
      * >¥500 先走经理审批、批准后再过账，见 {@link #doAdjust}）。
      */
     @Transactional
     public StocktakeDto completeAndAdjust(Long operatorId, Long stocktakeId) {
-        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+        throw new ResponseStatusException(HttpStatus.GONE,
                 "「完成并过账」已下线：盘点差异直接改库存且不可逆——"
                         + "请先「完成盘点」，再执行「复盘调整」过账（大额差异须先经经理审批）");
     }
@@ -355,7 +367,29 @@ public class WarehouseStocktakeService {
         //   金额按整单未过账差异计而非本次勾选行，防分批勾选拆单绕大额审批；审批
         //   实例以 stocktakeId 为 bizId，批准后分批过账共用同一次批准。
         //   先预校验本次行可过账（方向/货位），再发起审批，避免为不可过账单建待办。
+        // 外部82条 3-2 + V658：盘亏过账强制原因+责任方口径（审批发起前 fail-closed，
+        // 不为不可过账单建待办）。仓库已配置经营模式时自动判定（直营→线长 /
+        // 非自营→商户），运营申报与自动判定冲突即 400（防转嫁）；未配置仓认
+        // 显式申报（LINE_LEADER/MERCHANT），未申报记 UNDETERMINED 待判定——
+        // 不按仓库名/负责人等弱信号猜测谁承担损失。
+        Warehouse lossWarehouse = warehouseRepository.findById(st.getWarehouseId()).orElse(null);
+        String lossResponsibleParty = resolveLossResponsibleParty(lossWarehouse,
+                request == null ? null : request.lossResponsibleParty());
+        String declaredLossReason = request == null ? null : trimToNull(request.lossDiffReason());
+        if (declaredLossReason != null
+                && !StocktakeDiffReason.matchesDirection(-1, declaredLossReason)) {
+            throw badRequest("盘亏差异原因分类不合法: " + declaredLossReason);
+        }
         for (WarehouseStocktakeLine line : toAdjust) {
+            if (line.getDiffQty() < 0
+                    && (line.getDiffReason() == null || line.getDiffReason().isBlank())) {
+                if (declaredLossReason == null) {
+                    throw badRequest("盘亏行 " + line.getLineId()
+                            + " 未填写差异原因，补录原因后才能过账");
+                }
+                // 存量已完成单行不可再编辑：过账请求补录原因落到行上再过账。
+                line.setDiffReason(declaredLossReason);
+            }
             if (!StocktakeDiffReason.matchesDirection(line.getDiffQty(), line.getDiffReason())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "盘点差异原因与差异方向不匹配（行" + line.getLineId()
@@ -392,12 +426,21 @@ public class WarehouseStocktakeService {
         // 快照 bookQty（expectedBookQty），不等整笔 409 重走盘点/审批——否则审批后
         // 入库放大实际差异可绕过已批准金额。校验在 adjustStocktake 内与扣加同临界区。
         for (WarehouseStocktakeLine line : toAdjust) {
+            // 盘亏成本须在扣减前取（扣后批次剩余成本已分摊变化）
+            Long lossCostCents = line.getDiffQty() < 0
+                    ? warehouseService.resolveBatchCostCents(st.getWarehouseId(), line.getSkuId(),
+                            line.getBatchNo(), -line.getDiffQty())
+                    : null;
             warehouseService.adjustStocktake(new WarehouseService.StocktakeAdjustCommand(
                     st.getWarehouseId(),
                     new WarehouseService.LotSpec(line.getSkuId(), line.getBatchNo(),
                             line.getProductionDate(), line.getExpiryDate()),
                     line.getCountedQty(), line.getBinId(), operatorId, st.getStocktakeId(),
                     line.getDiffReason(), line.getBookQty()));
+            if (line.getDiffQty() < 0) {
+                recordStocktakeLossWriteOff(operatorId, st, line, lossCostCents,
+                        lossResponsibleParty, lossWarehouse);
+            }
             line.setStatus(ADJUSTED);
             line.setAdjustedAt(Instant.now());
             lineRepository.save(line);
@@ -416,6 +459,83 @@ public class WarehouseStocktakeService {
         }
         stocktakeRepository.save(st);
         return toDto(st);
+    }
+
+    /** 责任方归一：只认 LINE_LEADER/MERCHANT，未申报 UNDETERMINED，其余 400 不静默落库。 */
+    static String normalizeLossResponsibleParty(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return PARTY_UNDETERMINED;
+        }
+        String party = raw.trim().toUpperCase(Locale.ROOT);
+        if (!PARTY_LINE_LEADER.equals(party) && !PARTY_MERCHANT.equals(party)) {
+            throw badRequest("盘亏责任方只支持 LINE_LEADER（直营线长）/ MERCHANT（非自营商户）: " + raw);
+        }
+        return party;
+    }
+
+    /** V658 按仓库经营模式自动判定的盘亏责任方；未配置/仓库缺失返回 null（不猜测）。 */
+    static String autoLossResponsibleParty(Warehouse warehouse) {
+        if (warehouse == null || warehouse.getOperationMode() == null) {
+            return null;
+        }
+        return switch (warehouse.getOperationMode().trim().toUpperCase(Locale.ROOT)) {
+            case "DIRECT" -> PARTY_LINE_LEADER;
+            case "NON_DIRECT" -> PARTY_MERCHANT;
+            default -> null;
+        };
+    }
+
+    /**
+     * 盘亏责任方最终判定：已配置仓以自动判定为准，申报冲突 400（防把损失转嫁另一方，
+     * 须先改仓库经营模式配置并留审计）；未配置仓认显式申报，未申报 UNDETERMINED。
+     */
+    static String resolveLossResponsibleParty(Warehouse warehouse, String declaredRaw) {
+        String auto = autoLossResponsibleParty(warehouse);
+        if (auto == null) {
+            return normalizeLossResponsibleParty(declaredRaw);
+        }
+        if (declaredRaw != null && !declaredRaw.isBlank()) {
+            String declared = normalizeLossResponsibleParty(declaredRaw);
+            if (!auto.equals(declared)) {
+                throw badRequest("盘亏责任方与仓库经营模式自动判定冲突：该仓为"
+                        + (PARTY_LINE_LEADER.equals(auto) ? "直营（线长承担）" : "非自营（商户承担）")
+                        + "，申报为 " + declared + "；如经营模式配置有误，请先在仓库编辑里更正");
+            }
+        }
+        return auto;
+    }
+
+    /**
+     * 仓库盘亏落 write_off 台账（外部82条 3-2）：责任方按用户口径
+     * LINE_LEADER（直营线长）/MERCHANT（非自营商户）显式申报，未申报记
+     * UNDETERMINED 待判定不进待索赔清单；reasonCategory=SHRINKAGE，
+     * diffReason 记入 reason 文本可追溯。同事务落账，行 ADJUSTED 防重复记。
+     */
+    private void recordStocktakeLossWriteOff(Long operatorId, WarehouseStocktake st,
+                                             WarehouseStocktakeLine line, Long lossCostCents,
+                                             String responsibleParty, Warehouse warehouse) {
+        InventoryWriteOff wo = new InventoryWriteOff();
+        wo.setWarehouseId(st.getWarehouseId());
+        wo.setBinId(line.getBinId());
+        wo.setSkuId(line.getSkuId());
+        wo.setBatchNo(line.getBatchNo());
+        wo.setQuantity(-line.getDiffQty());
+        wo.setReason("仓库盘点盘亏 stocktakeId=" + st.getStocktakeId()
+                + " stocktakeNo=" + st.getStocktakeNo()
+                + " diffReason=" + line.getDiffReason()
+                + " operationMode=" + (warehouse == null ? null : warehouse.getOperationMode())
+                + " merchantId=" + (warehouse == null ? null : warehouse.getMerchantId())
+                + " lineLeaderUserId=" + (warehouse == null ? null : warehouse.getLineLeaderUserId()));
+        wo.setReasonCategory(WriteOffReasonCategory.SHRINKAGE);
+        wo.setResponsibleParty(responsibleParty);
+        wo.setCostCents(lossCostCents == null ? null
+                : (int) Math.min(lossCostCents, Integer.MAX_VALUE));
+        // 待索赔台账口径对齐：已申报责任方且索赔额>0 进清单；UNDETERMINED 不进，
+        // 但索赔额先按盘亏成本（整数分）落账，认定后无需补金额。成本未知留空不臆造。
+        wo.setClaimAmountCents(lossCostCents);
+        wo.setOperatorId(operatorId);
+        wo.setCreatedAt(Instant.now());
+        writeOffRepository.insert(wo);
     }
 
     /**
@@ -587,9 +707,9 @@ public class WarehouseStocktakeService {
     private StocktakeDto toDto(WarehouseStocktake st) {
         List<StocktakeLineDto> lines = lineRepository.findByStocktakeIdOrderByLineIdAsc(st.getStocktakeId())
                 .stream().map(this::toLineDto).toList();
-        String warehouseName = warehouseRepository.findById(st.getWarehouseId())
-                .map(w -> w.getWarehouseName())
-                .orElse(st.getWarehouseId());
+        Warehouse warehouse = warehouseRepository.findById(st.getWarehouseId()).orElse(null);
+        String warehouseName = warehouse == null ? st.getWarehouseId() : warehouse.getWarehouseName();
+        String autoParty = autoLossResponsibleParty(warehouse);
         return new StocktakeDto(
                 st.getStocktakeId(),
                 st.getStocktakeNo(),
@@ -606,7 +726,11 @@ public class WarehouseStocktakeService {
                 st.getCreatedAt(),
                 st.getStartedAt(),
                 st.getCompletedAt(),
-                lines);
+                lines,
+                warehouse == null ? null : warehouse.getOperationMode(),
+                autoParty,
+                PARTY_MERCHANT.equals(autoParty) ? warehouse.getMerchantId() : null,
+                PARTY_LINE_LEADER.equals(autoParty) ? warehouse.getLineLeaderUserId() : null);
     }
 
     private StocktakeLineDto toLineDto(WarehouseStocktakeLine line) {

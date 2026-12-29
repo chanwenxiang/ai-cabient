@@ -63,6 +63,20 @@ describe('verify.vue · 支付宝端不暴露签约按钮（§14 P2，芝麻先�
     expect(script).not.toContain('softFallback(');
   });
 
+  it('A-10：pages.json 支付宝端 verify 标题与页内标题同为暂未开通', () => {
+    const pagesJson = readFileSync(new URL('../../pages.json', import.meta.url), 'utf8');
+    const alipayBlock = pagesJson.match(
+      /\/\/ #ifdef MP-ALIPAY[\s\S]*?pages\/verify\/verify[\s\S]*?\/\/ #endif/
+    )?.[0];
+    expect(alipayBlock).toContain('"navigationBarTitleText": "支付宝免密暂未开通"');
+    expect(alipayBlock).not.toContain('开通支付');
+    const nonAlipayBlock = pagesJson.match(
+      /\/\/ #ifndef MP-ALIPAY[\s\S]*?pages\/verify\/verify[\s\S]*?\/\/ #endif/
+    )?.[0];
+    expect(nonAlipayBlock).toContain('"navigationBarTitleText": "开通免密支付"');
+    expect(template).toContain('title="支付宝免密暂未开通"');
+  });
+
   it('pending 兜底文案与「未开通」事实一致', () => {
     expect(script).toContain('支付宝免密暂未开通');
     expect(script).not.toContain('支付宝免密暂未开放');

@@ -175,4 +175,43 @@
       AND o.created_at &lt; #{end}
     </if>
   </select>
+  <!-- 7-2：趋势/渠道净额聚合（口径同 sumNetRevenue，状态集由调用方传 COUNTABLE_STATUSES） -->
+  <select id="selectNetDailyTrend" resultType="java.util.LinkedHashMap">
+    SELECT DATE(timezone('Asia/Shanghai', o.created_at)) AS c0,
+           COUNT(*) AS c1,
+           COALESCE(SUM(GREATEST(
+             CASE WHEN COALESCE(o.paid_amount_cents, 0) &gt; 0
+                  THEN o.paid_amount_cents
+                  ELSE GREATEST(COALESCE(o.total_amount_cents, 0), 0)
+             END - GREATEST(COALESCE(o.refunded_cents, 0), 0), 0)), 0) AS c2
+    FROM cabinet_order o
+    WHERE UPPER(o.status) IN
+    <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+    AND o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
+    <if test="deviceIds != null">
+      AND o.device_id IN
+      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    </if>
+    GROUP BY DATE(timezone('Asia/Shanghai', o.created_at))
+    ORDER BY c0 ASC
+  </select>
+
+  <select id="selectNetByPayChannel" resultType="java.util.LinkedHashMap">
+    SELECT o.pay_channel AS c0,
+           COUNT(*) AS c1,
+           COALESCE(SUM(GREATEST(
+             CASE WHEN COALESCE(o.paid_amount_cents, 0) &gt; 0
+                  THEN o.paid_amount_cents
+                  ELSE GREATEST(COALESCE(o.total_amount_cents, 0), 0)
+             END - GREATEST(COALESCE(o.refunded_cents, 0), 0), 0)), 0) AS c2
+    FROM cabinet_order o
+    WHERE UPPER(o.status) IN
+    <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+    AND o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
+    <if test="deviceIds != null">
+      AND o.device_id IN
+      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    </if>
+    GROUP BY o.pay_channel
+  </select>
 </mapper>

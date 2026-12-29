@@ -57,6 +57,19 @@ public interface ApprovalInstanceMapper extends BaseTradeMapper<ApprovalInstance
     }
 
     /**
+     * 外部82条 8-3：无定义快照的存量在途（PENDING）实例数。带快照在途单
+     * 推进只读快照、改定义不影响；仅此类存量单推进仍回退现行定义，
+     * 改定义结构性变更对其保留 fail-closed 拦截（见 updateDefinition）。
+     */
+    default long countPendingWithoutSnapshotByDefId(Long defId) {
+        Long c = selectCount(Wrappers.<ApprovalInstance>lambdaQuery()
+                .eq(ApprovalInstance::getDefId, defId)
+                .eq(ApprovalInstance::getStatus, "PENDING")
+                .isNull(ApprovalInstance::getDefinitionSnapshotJson));
+        return c == null ? 0L : c;
+    }
+
+    /**
      * 日累计防拆单/拆行事务锁：同 bizType + 同提交人串行化「读当日累计 → 建实例」，
      * 防两笔并发各自读到旧累计双双小额自过。必须由调用方事务包裹；xact 锁随
      * 提交/回滚自动释放（写法同 PaymentOperationMapper.lockChannelFeeDay）。

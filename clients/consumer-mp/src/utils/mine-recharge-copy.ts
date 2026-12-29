@@ -28,7 +28,7 @@ export function mineAlipayRechargeConfirm(isMock: boolean): ConfirmCopy {
     title: '支付宝充值',
     content: isMock
       ? `将充值 ${MINE_DEV_RECHARGE_YUAN_LABEL} 到余额（体验到账，不会真实扣款）。`
-      : `将跳转支付宝支付页充值 ${MINE_DEV_RECHARGE_YUAN_LABEL}。`,
+      : `将拉起支付宝收银台充值 ${MINE_DEV_RECHARGE_YUAN_LABEL}，支付后自动到账。`,
     confirmText: isMock ? '确认到账' : '去支付'
   };
 }

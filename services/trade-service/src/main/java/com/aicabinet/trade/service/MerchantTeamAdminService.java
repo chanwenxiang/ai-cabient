@@ -240,7 +240,8 @@ public class MerchantTeamAdminService {
 
     @Transactional
     public MerchantUserDto enableTeamUser(Long operatorId, Long targetUserId) {
-        permissionService.requirePermission(operatorId, MERCHANT_USERS_EDIT);
+        // M16：与停用同权限（merchant:users:disable），防低权限成员复活被停用账号。
+        permissionService.requirePermission(operatorId, "merchant:users:disable");
         merchantPortalGuard.requireAccess(operatorId);
         return runWithTeamUserLock(targetUserId, () -> doEnableTeamUser(operatorId, targetUserId));
     }
@@ -305,6 +306,19 @@ public class MerchantTeamAdminService {
                 userId, MerchantFeaturePacks.TEAM);
         if (merchants == null || merchants.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该商户未开通对应功能包");
+        }
+        // M15（外部82条）：邀请此前把新成员绑定到邀请人全部 TEAM 商户——在 A 店邀请的
+        // 店员自动获得 B/C 店全部数据范围。收窄到邀请商户：传 merchantId 校验归属只绑它；
+        // 未传且多商户拒绝并引导先切组织；单商户绑它（旧客户端兼容）。
+        String inviteMerchantId = request.merchantId() == null ? null : request.merchantId().trim();
+        if (inviteMerchantId != null && !inviteMerchantId.isEmpty()) {
+            if (!merchants.contains(inviteMerchantId)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权为该商户邀请成员");
+            }
+            merchants = Set.of(inviteMerchantId);
+        } else if (merchants.size() > 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "当前账号绑定多个商户，请先切换到要邀请成员的组织再邀请");
         }
         long newUserId = operatorUserIdAllocator.nextId();
 

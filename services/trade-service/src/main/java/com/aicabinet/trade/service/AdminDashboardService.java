@@ -561,17 +561,35 @@ public class AdminDashboardService {
                 inv.getLowThreshold(), inv.getUpdatedAt(), inv.getVersion(), inv.getLastRestockQty(),
                 null, null, null, pendingApprovalDocNo != null, pendingApprovalDocNo);
     }
-    /** CB-051：下架=删除柜×商品库存行（补货/盘点历史不受影响）。 */
+    /** CB-051：下架=删除柜×商品库存行（补货/盘点历史不受影响）。在柜数量或批次剩余 >0 时拒绝：
+     *  直接删行会让实物货无账、批次成本悬空；须先编辑库存清零（责任方/审批）或下架回收处置。 */
     @Transactional
     public void removeDeviceSkuInventory(Long operatorId, String deviceId, String skuId) {
+        merchantScopeService.requireDeviceAccess(operatorId, deviceId);
         inventoryAdjustmentService.requireNoPendingGain(deviceId, skuId);
         if (deviceRepository.selectById(deviceId) == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "柜机不存在");
         }
+        DeviceSkuInventory inv = inventoryRepository
+                .findById(new DeviceSkuInventoryId(deviceId, skuId)).orElse(null);
+        int quantity = inv == null ? 0 : Math.max(0, inv.getQuantity());
+        int lotRemaining = inventoryLotService.remainingLotQuantity(deviceId, skuId);
+        if (quantity > 0 || lotRemaining > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该商品本柜仍有库存（账面 " + quantity + " 件、批次剩余 " + lotRemaining
+                            + " 件），不能直接下架删台账；请先编辑库存清零（选责任方，超阈值走审批）"
+                            + "或完成下架回收后再清除");
+        }
+        // 条件删除 quantity=0：检查与删除之间并发补货/销售回库时 0 行，不删有货的台账
         int removed = inventoryRepository.delete(
                 Wrappers.<DeviceSkuInventory>lambdaQuery()
                         .eq(DeviceSkuInventory::getDeviceId, deviceId)
-                        .eq(DeviceSkuInventory::getSkuId, skuId));
+                        .eq(DeviceSkuInventory::getSkuId, skuId)
+                        .eq(DeviceSkuInventory::getQuantity, 0));
+        if (inv != null && removed == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "库存已被并发修改，请刷新后重试");
+        }
         if (removed > 0) {
             auditService.appendLog(operatorId, "DEVICE_SKU_INVENTORY_REMOVE", "DEVICE", deviceId,
                     "skuId=" + skuId);

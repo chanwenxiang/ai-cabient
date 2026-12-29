@@ -114,8 +114,28 @@ public class FinanceReportService {
         Set<String> deviceIds = merchantScopeService.allowedDeviceIds(operatorId);
         List<FinanceDailyDto> daily = new ArrayList<>();
         LocalDate today = LocalDate.now(ZONE);
+        // 7-4：区间三聚合 + 固化快照各一次取回，不再逐日查询（原 90 天约
+        // 1+90+270 次往返，现 stats + 3 聚合 + 1 固化区间 + 1 SKU 聚合）。
+        // 窗口上限 90 天（上方 clamp）；已固化日以固化快照覆盖，口径不变。
+        LocalDate fromDay = today.minusDays(window - 1L);
+        java.util.Map<LocalDate, long[]> dailyAgg = dailyAggregates(deviceIds, fromDay, today);
+        java.util.Map<LocalDate, FinanceMarginLockDto> lockedDays =
+                fundBillService.marginLocksBetween(operatorId, fromDay, today.minusDays(1));
+        if (lockedDays == null) {
+            lockedDays = java.util.Map.of();
+        }
         for (int i = window - 1; i >= 0; i--) {
-            daily.add(buildDailyFinance(operatorId, deviceIds, today.minusDays(i), today));
+            LocalDate day = today.minusDays(i);
+            if (!day.equals(today)) {
+                FinanceMarginLockDto locked = lockedDays.get(day);
+                if (locked != null && locked.locked()) {
+                    daily.add(new FinanceDailyDto(day.toString(), locked.revenueCents(),
+                            locked.cogsCents(), locked.marginCents(), locked.writeOffCents()));
+                    continue;
+                }
+            }
+            long[] agg = dailyAgg.getOrDefault(day, new long[]{0, 0, 0});
+            daily.add(new FinanceDailyDto(day.toString(), agg[0], agg[1], agg[0] - agg[1], agg[2]));
         }
         Instant sinceSkus = today.minusDays(window - 1L).atStartOfDay(ZONE).toInstant();
         Collection<String> statuses = CommissionBaseCalc.COUNTABLE_STATUSES;
@@ -148,50 +168,36 @@ public class FinanceReportService {
                 Instant.now());
     }
 
-    private FinanceDailyDto buildDailyFinance(Long operatorId, Set<String> deviceIds,
-                                              LocalDate day, LocalDate today) {
-        if (!day.equals(today)) {
-            FinanceMarginLockDto locked = fundBillService.marginForDay(operatorId, day);
-            if (locked != null && locked.locked()) {
-                return new FinanceDailyDto(
-                        day.toString(),
-                        locked.revenueCents(),
-                        locked.cogsCents(),
-                        locked.marginCents(),
-                        locked.writeOffCents()
-                );
-            }
+    private java.util.Map<LocalDate, long[]> dailyAggregates(
+            Set<String> deviceIds, LocalDate from, LocalDate to) {
+        java.util.Map<LocalDate, long[]> out = new java.util.HashMap<>();
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return out;
         }
-        Instant start = day.atStartOfDay(ZONE).toInstant();
-        Instant end = day.plusDays(1).atStartOfDay(ZONE).toInstant();
-        long revenue = sumDailyRevenue(deviceIds, start, end);
-        long cogs = sumDailyCogs(deviceIds, start, end);
-        long writeOff = sumDailyWriteOff(deviceIds, start, end);
-        return new FinanceDailyDto(day.toString(), revenue, cogs, revenue - cogs, writeOff);
-    }
-
-    private long sumDailyRevenue(Set<String> deviceIds, Instant start, Instant end) {
-        // P1-24：净额口径（同 stats/固化，状态集合同源 CommissionBaseCalc.COUNTABLE_STATUSES）
+        Instant start = from.atStartOfDay(ZONE).toInstant();
+        Instant end = to.plusDays(1).atStartOfDay(ZONE).toInstant();
         Collection<String> statuses = CommissionBaseCalc.COUNTABLE_STATUSES;
-        if (deviceIds == null) {
-            return orderRepository.sumNetRevenue(null, start, end, statuses);
+        for (var row : orderRepository.selectNetDailyTrend(deviceIds, start, end, statuses)) {
+            out.computeIfAbsent(toLocalDate(row.get("c0")), k -> new long[3])[0] =
+                    ((Number) row.get("c2")).longValue();
         }
-        return deviceIds.isEmpty() ? 0 : orderRepository.sumNetRevenue(deviceIds, start, end, statuses);
+        for (var row : lineRepository.selectCogsDailyCountable(deviceIds, start, end, statuses)) {
+            out.computeIfAbsent(toLocalDate(row.get("c0")), k -> new long[3])[1] =
+                    ((Number) row.get("c1")).longValue();
+        }
+        for (var row : writeOffRepository.sumCostCentsDailyBetween(deviceIds, start, end)) {
+            Object total = row.get("total_cents");
+            out.computeIfAbsent(toLocalDate(row.get("day")), k -> new long[3])[2] =
+                    total instanceof Number n ? n.longValue() : 0L;
+        }
+        return out;
     }
 
-    private long sumDailyCogs(Set<String> deviceIds, Instant start, Instant end) {
-        Collection<String> statuses = CommissionBaseCalc.COUNTABLE_STATUSES;
-        if (deviceIds == null) {
-            return lineRepository.sumCogsCountable(null, start, end, statuses);
+    private static LocalDate toLocalDate(Object value) {
+        if (value instanceof java.sql.Date d) {
+            return d.toLocalDate();
         }
-        return deviceIds.isEmpty() ? 0 : lineRepository.sumCogsCountable(deviceIds, start, end, statuses);
-    }
-
-    private long sumDailyWriteOff(Set<String> deviceIds, Instant start, Instant end) {
-        if (deviceIds == null) {
-            return writeOffRepository.sumCostCentsBetween(start, end);
-        }
-        return deviceIds.isEmpty() ? 0 : writeOffRepository.sumCostCentsByDeviceIdsBetween(deviceIds, start, end);
+        return LocalDate.parse(String.valueOf(value));
     }
 
     private static FinanceStatsDto emptyStats() {

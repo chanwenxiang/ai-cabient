@@ -165,6 +165,8 @@ export const AdminEndpoints = {
   deviceJiangyi: (deviceId: string) => `${ops}/devices/${encodeURIComponent(deviceId)}/jiangyi`,
   /** 租户级 setDomain（2026-10-20）：全局配置，一次覆盖租户下全部柜子（系统参数设置用） */
   jiangyiTenantDomain: `${ops}/jiangyi/tenant-domain`,
+  /** 外部82条 2-4：识别映射页 SKU 下拉走设备权限码端点，纯设备角色不再 403。 */
+  jiangyiSkuOptions: `${ops}/jiangyi/sku-options`,
   deviceJiangyiRegister: (deviceId: string) =>
     `${ops}/devices/${encodeURIComponent(deviceId)}/jiangyi/register`,
   deviceJiangyiBind: (deviceId: string) =>

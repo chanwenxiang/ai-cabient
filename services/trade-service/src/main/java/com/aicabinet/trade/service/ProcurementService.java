@@ -249,6 +249,8 @@ public class ProcurementService {
      */
     @Transactional
     public PurchaseOrderDto createSatellitePurchaseOrder(Long operatorId, CreatePurchaseOrderRequest request) {
+        // M7：写操作对齐补货写权限（此前仅仓管归属 + 控制器 view，只读角色可下单）。
+        permissionService.requirePermission(operatorId, "merchant:replenishment:request");
         Warehouse mine = requireOperatorManagedWarehouse(operatorId);
         if (request.warehouseId() != null && !request.warehouseId().isBlank()
                 && !mine.getWarehouseId().equals(request.warehouseId().trim())) {
@@ -317,6 +319,7 @@ public class ProcurementService {
     @Transactional
     public PurchaseOrderDto receiveSatellitePurchaseOrder(
             Long operatorId, Long purchaseOrderId, ReceivePurchaseOrderRequest request) {
+        permissionService.requirePermission(operatorId, "merchant:replenishment:request");
         Warehouse mine = requireOperatorManagedWarehouse(operatorId);
         return runWithPurchaseOrderLock(purchaseOrderId, () -> {
             PurchaseOrder order = purchaseOrderRepository.findByIdForUpdate(purchaseOrderId)
@@ -537,6 +540,7 @@ public class ProcurementService {
      */
     @Transactional
     public PurchaseOrderDto withdrawSatellitePurchaseOrder(Long operatorId, Long purchaseOrderId) {
+        permissionService.requirePermission(operatorId, "merchant:replenishment:request");
         Warehouse mine = requireOperatorManagedWarehouse(operatorId);
         return runWithPurchaseOrderLock(purchaseOrderId, () -> {
             PurchaseOrder order = purchaseOrderRepository.findByIdForUpdate(purchaseOrderId)

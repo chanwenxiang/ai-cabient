@@ -222,6 +222,7 @@ const officialBusy = ref(false);
 const officialExpanded = ref(false);
 /** 待支付数未知为 null（接口失败），不按 0 笔冒充无待办。 */
 const pendingCount = ref<number | null>(null);
+const totalUnread = ref<number | null>(null);
 const prefsLoadFailed = ref(false);
 const loadError = ref('');
 /** H5 无 requestSubscribeMessage，勿展示「去开启」入口（同 M-P2-14）。编译期平台判定，替代已弃用的 getSystemInfoSync().uniPlatform 运行时探测。 */
@@ -294,9 +295,12 @@ const emptyTitle = computed(() => {
 
 /** 分类角标：业务类优先展示未读数（·N），无未读时展示总数。 */
 function filterCountSuffix(key: MsgFilter) {
-  if (key === 'all') return list.value.length ? ` ${list.value.length}` : '';
+  if (key === 'all') {
+    if (!list.value.length) return '';
+    return list.value.length >= 100 ? ' 100+' : ` ${list.value.length}`;
+  }
   if (key === 'unread') {
-    const n = list.value.filter((m) => !m.read).length;
+    const n = totalUnread.value ?? list.value.filter((m) => !m.read).length;
     return n ? ` ${n}` : '';
   }
   const unreadN = list.value.filter((m) => !m.read && matchBizFilter(m, key)).length;
@@ -365,7 +369,7 @@ async function load() {
   > | null>(consumerApi.wechatOfficialStatus(), null, '服务号状态');
   // #endif
   try {
-    const [rows, prefList, cfg, pending, official] = await Promise.all([
+    const [rows, prefList, cfg, pending, official, unread] = await Promise.all([
       consumerApi.notifications(100),
       // 通知偏好同理是页尾辅助区，失败只藏偏好卡（见模板 prefs.length 守卫）
       softFallback(consumerApi.notifyPrefs(), null, '通知偏好'),
@@ -373,7 +377,8 @@ async function load() {
       // 失败回空表 ⇒ 订阅横幅/服务号卡片按 fail-closed 不渲染，不会把整页拉成加载失败）
       loadConsumerFlags(),
       softFallback(consumerApi.pendingOrderCount(), null, '待支付数'),
-      officialPromise
+      officialPromise,
+      softFallback(consumerApi.notificationUnreadCount(), null, '未读总数')
     ]);
     if (seq !== loadSeq) return;
     list.value = dedupeNotifications(rows);
@@ -387,6 +392,10 @@ async function load() {
     pendingCount.value =
       pending != null && Number.isFinite(Number(pending.count)) && Number(pending.count) >= 0
         ? Number(pending.count)
+        : null;
+    totalUnread.value =
+      unread != null && Number.isFinite(Number(unread.count)) && Number(unread.count) >= 0
+        ? Number(unread.count)
         : null;
   } catch (e) {
     if (seq !== loadSeq) return;
@@ -512,6 +521,7 @@ async function onOpen(m: NotificationDto) {
       try {
         await consumerApi.markNotificationRead(m.id);
         m.read = true;
+        if (totalUnread.value != null && totalUnread.value > 0) totalUnread.value -= 1;
         // 同步 tabBar 红点，不等回到「我的」onShow 才清
         void refreshMineTabBadge();
       } catch {

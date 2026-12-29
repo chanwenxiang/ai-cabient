@@ -27,4 +27,11 @@ describe('bill-copy', () => {
     expect(refundChannelHint('')).toContain('原支付渠道');
     expect(refundChannelHint('WECHAT')).toContain('1-7 个工作日');
   });
+
+  it('A2：支付宝端历史微信单退款提示不渲染竞品品牌', () => {
+    const hint = refundChannelHint('WECHAT', 'alipay');
+    expect(hint).toContain('原支付渠道原路退回');
+    expect(hint).not.toContain('微信');
+    expect(refundChannelHint('ALIPAY', 'alipay')).toContain('支付宝原路退回');
+  });
 });

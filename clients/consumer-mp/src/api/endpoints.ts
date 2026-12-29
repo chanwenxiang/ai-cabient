@@ -48,6 +48,7 @@ export const ConsumerEndpoints = {
   alipayAgreementSign: `${API_PREFIX}/account/alipay-agreement/sign`,
   /** MA-407：微信免确认收款授权（商家转账提现） */
   wechatPayoutAuthorization: `${API_PREFIX}/payout/wechat/authorization`,
+  wechatPayoutAuthorizationClose: `${API_PREFIX}/payout/wechat/authorization/close`,
   payContractUnsign: `${API_PREFIX}/account/pay-contract/unsign`,
   accountDelete: `${API_PREFIX}/account/delete-account`,
   /** A5 首次绑定手机号（须登录态，占位号账号） */
@@ -102,9 +103,6 @@ export const ConsumerEndpoints = {
   /** 第六轮售后：争议结案满意度评价（后端并行新增 /consumer 前缀口径） */
   disputeRating: (ticketId: string) =>
     `${API_PREFIX}/consumer/disputes/${encodeURIComponent(ticketId)}/rating`,
-  /** 评价口 404 时的兼容回退（既有争议前缀）；仅 404/405 时用，见 consumer-api。 */
-  disputeRatingLegacy: (ticketId: string) =>
-    `${API_PREFIX}/disputes/${encodeURIComponent(ticketId)}/rating`,
   /** 柜机 */
   deviceStatus: (deviceId: string) =>
     `${API_PREFIX}/devices/${encodeURIComponent(deviceId)}/status`,

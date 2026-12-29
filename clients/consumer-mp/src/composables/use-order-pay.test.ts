@@ -67,7 +67,7 @@ describe('useOrderPay · 待支付单补缴', () => {
   it('开关关闭 ⇒ 直接补缴（不传渠道，由服务端自动决策），成功后回调 onPaid', async () => {
     const { useOrderPay } = await importModule();
     const onPaid = vi.fn();
-    H.payOrder.mockResolvedValueOnce({ orderId: 'O-1' });
+    H.payOrder.mockResolvedValueOnce({ orderId: 'O-1', status: 'PAID' });
 
     const { payNow, paying } = useOrderPay();
     await payNow('O-1', { onPaid });
@@ -95,7 +95,7 @@ describe('useOrderPay · 待支付单补缴', () => {
     const { useOrderPay } = await importModule();
     H.payChannelSelectEnabled.mockReturnValue(true);
     H.account.mockResolvedValueOnce(accountDto());
-    H.payOrder.mockResolvedValueOnce({ orderId: 'O-3' });
+    H.payOrder.mockResolvedValueOnce({ orderId: 'O-3', status: 'PAID' });
 
     const { payNow } = useOrderPay();
     await payNow('O-3');
@@ -107,7 +107,7 @@ describe('useOrderPay · 待支付单补缴', () => {
     const { useOrderPay } = await importModule();
     H.payChannelSelectEnabled.mockReturnValue(true);
     H.account.mockRejectedValueOnce(new Error('network'));
-    H.payOrder.mockResolvedValueOnce({ orderId: 'O-4' });
+    H.payOrder.mockResolvedValueOnce({ orderId: 'O-4', status: 'PAID' });
 
     const { payNow } = useOrderPay();
     await payNow('O-4');
@@ -134,7 +134,7 @@ describe('useOrderPay · 待支付单补缴', () => {
     // 换渠道选项已补拉（余额 + 微信免密），失败恢复不绕道详情页
     await vi.waitFor(() => expect(payChannelOptions.value.length).toBe(2));
     // 重试成功 ⇒ 清恢复态并回调 onPaid（A1 自动续开靠它）
-    H.payOrder.mockResolvedValueOnce({ orderId: 'O-5' });
+    H.payOrder.mockResolvedValueOnce({ orderId: 'O-5', status: 'PAID' });
     expect(await retryPay()).toBe(true);
     expect(payFailure.value).toBeNull();
     expect(onPaid).toHaveBeenCalledTimes(1);
@@ -151,7 +151,7 @@ describe('useOrderPay · 待支付单补缴', () => {
     expect(showChannelSheet.value).toBe(true);
     expect(H.payOrder).not.toHaveBeenCalled();
 
-    H.payOrder.mockResolvedValueOnce({ orderId: 'O-11' });
+    H.payOrder.mockResolvedValueOnce({ orderId: 'O-11', status: 'PAID' });
     expect(await payWithChannel('WECHAT')).toBe(true);
     expect(H.payOrder).toHaveBeenCalledWith('O-11', 'WECHAT');
     expect(showChannelSheet.value).toBe(false);
@@ -228,7 +228,7 @@ describe('useOrderPay · 待支付单补缴', () => {
     const { payNow } = useOrderPay();
     const first = payNow('O-6');
     await payNow('O-6');
-    release({ orderId: 'O-6' });
+    release({ orderId: 'O-6', status: 'PAID' });
     await first;
 
     expect(H.payOrder).toHaveBeenCalledTimes(1);
@@ -236,7 +236,7 @@ describe('useOrderPay · 待支付单补缴', () => {
 
   it('多单补缴：onPaid 内续缴下一单不得撞 paying 守卫被静默跳过', async () => {
     const { useOrderPay } = await importModule();
-    H.payOrder.mockResolvedValue({});
+    H.payOrder.mockResolvedValue({ status: 'PAID' });
     const api = useOrderPay();
     const onPaid = vi.fn(async () => {
       await api.payNow('O-12b');
@@ -253,7 +253,7 @@ describe('useOrderPay · 待支付单补缴', () => {
     const { useOrderPay } = await importModule();
     let releaseFlags: (v: unknown) => void = () => {};
     H.loadConsumerFlags.mockImplementationOnce(() => new Promise((r) => (releaseFlags = r)));
-    H.payOrder.mockResolvedValueOnce({ orderId: 'O-13' });
+    H.payOrder.mockResolvedValueOnce({ orderId: 'O-13', status: 'PAID' });
 
     const { payNow } = useOrderPay();
     const first = payNow('O-13');
@@ -262,5 +262,16 @@ describe('useOrderPay · 待支付单补缴', () => {
     expect(await first).toBe(true);
 
     expect(H.payOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('W-3：2xx 但订单仍 PENDING（支付分 ASYNC）⇒ 报已受理、不回调 onPaid、不报支付成功', async () => {
+    const { useOrderPay } = await importModule();
+    const onPaid = vi.fn();
+    H.payOrder.mockResolvedValueOnce({ orderId: 'O-14', status: 'PENDING' });
+    const { payNow } = useOrderPay();
+    expect(await payNow('O-14', { onPaid })).toBe(false);
+    expect(onPaid).not.toHaveBeenCalled();
+    expect(H.showSuccess).toHaveBeenCalledWith('支付已受理，确认到账后自动更新');
+    expect(H.showSuccess).not.toHaveBeenCalledWith('支付成功');
   });
 });

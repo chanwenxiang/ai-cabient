@@ -449,6 +449,10 @@ public class AdminDataManageService {
             Map.entry("line_promo_task", Set.of("bounty_cents")),
             Map.entry("machine_position_config", Set.of("electric_amount_cents")),
             Map.entry("device_sku_price", Set.of("price_cents")),
+            // V658 经营模式/归属决定盘亏谁承担：通用通道直改可绕过互斥校验与变更审计，
+            // 唯一写入口是仓库编辑接口（WarehouseService#applyOwnershipConfig）
+            Map.entry("warehouse", Set.of(
+                    "operation_mode", "merchant_id", "line_leader_user_id")),
             Map.entry("merchant", Set.of("min_settle_amount_cents",
                     "exit_debt_cents", "exit_deposit_balance_cents", "exit_net_cents",
                     "exit_wallet_balance_cents", "exit_wallet_frozen_cents")));

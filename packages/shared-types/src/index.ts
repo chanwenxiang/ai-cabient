@@ -638,6 +638,8 @@ export interface UpsertSkuRequest {
   productionLicenseNo?: string;
   /** V612 产地；空串=清空，缺省=不改 */
   originPlace?: string;
+  /** 状态 CAS：读到行时的 status，库中已变（如被召回）服务端 409，防整行回写复活 */
+  expectedStatus?: string;
   /** 只读；写入时服务端忽略 */
   skuCode?: number;
 }

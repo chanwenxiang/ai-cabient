@@ -37,10 +37,13 @@ public class OpsMachinePayeeBillController {
     @Operation(summary = "账单列表（按账期/状态）")
     @GetMapping
     @RequiresPermissions("ops:device:list")
-    public ApiResponse<List<MachinePayeeBill>> list(HttpServletRequest request,
-                                             @RequestParam(required = false) String billMonth,
-                                             @RequestParam(required = false) String status) {
-        return ApiResponse.ok(billService.listBills(operatorId(request), billMonth, status));
+    public ApiResponse<com.aicabinet.common.dto.PageResult<MachinePayeeBill>> list(
+            HttpServletRequest request,
+            @RequestParam(required = false) String billMonth,
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.ok(billService.listBillsPage(operatorId(request), billMonth, status, page, size));
     }
 
     @Operation(summary = "手动出账（指定账期，幂等）")

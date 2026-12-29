@@ -58,6 +58,9 @@ public class OpsPayoutAccountController {
     @PostMapping
     public ApiResponse<PayoutAccountDto> create(HttpServletRequest request,
                                                 @Valid @RequestBody PayoutAccountCreateRequest body) {
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ownerType 与 ownerId 必填");
+        }
         Long operator = operator(request);
         requireOwnerPermission(operator, body.ownerType(), body.ownerId(), true);
         PayoutAccount account = payoutAccountService.create(body.ownerType(), body.ownerId(),
@@ -76,6 +79,9 @@ public class OpsPayoutAccountController {
     public ApiResponse<Void> setDefault(HttpServletRequest request,
                                         @PathVariable long accountId,
                                         @RequestBody PayoutAccountCreateRequest body) {
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ownerType 与 ownerId 必填");
+        }
         Long operator = operator(request);
         requireOwnerPermission(operator, body.ownerType(), body.ownerId(), true);
         payoutAccountService.setDefault(body.ownerType(), body.ownerId(), accountId);
@@ -88,6 +94,9 @@ public class OpsPayoutAccountController {
     public ApiResponse<Void> disable(HttpServletRequest request,
                                      @PathVariable long accountId,
                                      @RequestBody PayoutAccountCreateRequest body) {
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ownerType 与 ownerId 必填");
+        }
         Long operator = operator(request);
         requireOwnerPermission(operator, body.ownerType(), body.ownerId(), true);
         payoutAccountService.disable(body.ownerType(), body.ownerId(), accountId, operator);
@@ -114,6 +123,9 @@ public class OpsPayoutAccountController {
      * 只能停在功能码粒度；这是与商户域<b>有意不同</b>，不是漏改。
      */
     private void requireOwnerPermission(Long operatorId, String ownerType, String ownerId, boolean write) {
+        if (ownerType == null || ownerType.isBlank() || ownerId == null || ownerId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ownerType 与 ownerId 必填");
+        }
         if (PayoutConstants.PAYEE_OWNER_LINE_MANAGER.equals(ownerType)) {
             permissionService.requirePermission(operatorId, "ops:line-manager:edit");
         } else if (PayoutConstants.PAYEE_OWNER_MERCHANT.equals(ownerType)) {

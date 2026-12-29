@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.YearMonth;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.web.server.ResponseStatusException;
@@ -18,8 +19,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -43,48 +47,75 @@ class CabinetMonthlyPnlServiceTest {
         return d;
     }
 
-    private static LinkedHashMap<String, Object> row(Object... kv) {
-        var map = new LinkedHashMap<String, Object>();
-        for (int i = 0; i < kv.length; i += 2) {
-            map.put((String) kv[i], kv[i + 1]);
-        }
-        return map;
+    /** 7-6 SQL 行：分项 + 公式结果 pnl_cents + 窗口 total_rows，金额整数分。 */
+    private static LinkedHashMap<String, Object> pnlRow(String deviceId, long pnlCents,
+                                                        long totalRows) {
+        var row = new LinkedHashMap<String, Object>();
+        row.put("device_id", deviceId);
+        row.put("device_name", deviceId + "-name");
+        row.put("merchant_id", "M-1");
+        row.put("order_count", 0L);
+        row.put("net_revenue_cents", 0L);
+        row.put("cogs_cents", 0L);
+        row.put("sold_qty", 0L);
+        row.put("cost_known_qty", 0L);
+        row.put("merchant_split_cents", 0L);
+        row.put("site_rent_cents", 0L);
+        row.put("rent_bill_count", 1L);
+        row.put("write_off_cost_cents", 0L);
+        row.put("write_off_qty", 0L);
+        row.put("write_off_cost_missing_count", 0L);
+        row.put("replenishment_task_count", 0L);
+        row.put("mileage_meters", 0L);
+        row.put("mileage_unknown_task_count", 0L);
+        row.put("mileage_cost_cents", null);
+        row.put("data_fee_billed_cents", 0L);
+        row.put("data_fee_bill_count", 0L);
+        row.put("pnl_cents", pnlCents);
+        row.put("total_rows", totalRows);
+        return row;
     }
 
-    private void stubEmptyAggs() {
-        when(mapper.selectOrderAgg(any(), any(), any(), any())).thenReturn(List.of());
-        when(mapper.selectLineAgg(any(), any(), any(), any())).thenReturn(List.of());
-        when(mapper.selectSplitAgg(any(), any(), any(), any())).thenReturn(List.of());
-        when(mapper.selectRentAgg(any(), anyString())).thenReturn(List.of());
-        when(mapper.selectDataFeeAgg(any(), anyString())).thenReturn(List.of());
-        when(mapper.selectWriteOffAgg(any(), any(), any())).thenReturn(List.of());
-        when(mapper.selectMileageAgg(any(), any(), any())).thenReturn(List.of());
+    private static LinkedHashMap<String, Object> centsRow(String deviceId, long pnlCents) {
+        var row = new LinkedHashMap<String, Object>();
+        row.put("c0", deviceId);
+        row.put("c1", pnlCents);
+        return row;
+    }
+
+    private void stubPnlRows(List<LinkedHashMap<String, Object>> rows) {
+        when(mapper.selectPnlRows(any(), any(), any(), anyString(), any(), any(),
+                any(), anyBoolean(), any(), anyLong())).thenReturn(rows);
     }
 
     /**
-     * 公式：(净额 100000 − COGS 60000) − 分账 10000 − 租金 5000 − 货损 1000 = 24000。
+     * 公式在 SQL：(净额 100000 − COGS 60000) − 分账 10000 − 租金 5000 − 货损 1000 = 24000。
      * 里程单价未配只报米数不折钱；数据费 3000 是向商户收取项，只备查不扣减；
      * 成本覆盖率 80/100 件 = 8000bps 必须暴露并进 missingItems。
+     * 状态集必须同源下推（eq 精确比对，本地另写清单会在此露馅）。
      */
     @Test
     void list_appliesFormulaCoverageAndMissingItems() {
-        stubEmptyAggs();
-        when(scope.allowedDevices(7L)).thenReturn(List.of(device("CAB-1")));
-        when(mapper.selectOrderAgg(any(), any(), any(), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
-                .thenReturn(List.of(row("c0", "CAB-1", "c1", 50L, "c2", 100_000L)));
-        when(mapper.selectLineAgg(any(), any(), any(), eq(CommissionBaseCalc.COUNTABLE_STATUSES)))
-                .thenReturn(List.of(row("c0", "CAB-1", "c1", 100L, "c2", 80L, "c3", 60_000L)));
-        // 分账状态集必须同源 RevenueSplitStatuses.EARNED，本地另写清单会在此 eq 处露馅
-        when(mapper.selectSplitAgg(any(), any(), any(), eq(RevenueSplitStatuses.EARNED)))
-                .thenReturn(List.of(row("c0", "CAB-1", "c1", 10_000L)));
-        when(mapper.selectRentAgg(any(), anyString()))
-                .thenReturn(List.of(row("c0", "CAB-1", "c1", 5_000L, "c2", 1L)));
-        when(mapper.selectDataFeeAgg(any(), anyString()))
-                .thenReturn(List.of(row("c0", "CAB-1", "c1", 3_000L, "c2", 1L)));
-        when(mapper.selectWriteOffAgg(any(), any(), any()))
-                .thenReturn(List.of(row("c0", "CAB-1", "c1", 1_000L, "c2", 2L, "c3", 1L)));
-        when(mapper.selectMileageAgg(any(), any(), any()))
-                .thenReturn(List.of(row("c0", "CAB-1", "c1", 4L, "c2", 1L, "c3", 12_000L)));
+        when(scope.allowedDeviceIds(7L)).thenReturn(Set.of("CAB-1"));
+        var row = pnlRow("CAB-1", 24_000L, 1L);
+        row.put("order_count", 50L);
+        row.put("net_revenue_cents", 100_000L);
+        row.put("cogs_cents", 60_000L);
+        row.put("sold_qty", 100L);
+        row.put("cost_known_qty", 80L);
+        row.put("merchant_split_cents", 10_000L);
+        row.put("site_rent_cents", 5_000L);
+        row.put("data_fee_billed_cents", 3_000L);
+        row.put("data_fee_bill_count", 1L);
+        row.put("write_off_cost_cents", 1_000L);
+        row.put("write_off_qty", 2L);
+        row.put("write_off_cost_missing_count", 1L);
+        row.put("replenishment_task_count", 4L);
+        row.put("mileage_meters", 12_000L);
+        row.put("mileage_unknown_task_count", 1L);
+        when(mapper.selectPnlRows(eq(Set.of("CAB-1")), any(), any(), eq("2026-11"),
+                eq(CommissionBaseCalc.COUNTABLE_STATUSES), eq(RevenueSplitStatuses.EARNED),
+                isNull(), eq(true), eq(50), eq(0L))).thenReturn(List.of(row));
         when(config.getInt(CabinetMonthlyPnlService.MILEAGE_CENTS_PER_KM_KEY, 0)).thenReturn(0);
 
         CabinetMonthlyPnlDto dto = service.list(7L, "2026-11", 1, 50).items().get(0);
@@ -105,15 +136,18 @@ class CabinetMonthlyPnlServiceTest {
         assertTrue(dto.missingItems().contains("SIM_CARRIER_COST_NO_SOURCE"));
     }
 
-    /** 里程单价已配（150 分/km）时折钱扣减：10000 米 → 1500 分。 */
+    /** 里程单价已配（150 分/km）时下推 SQL 折钱：10000 米 → 1500 分，pnl 已扣减。 */
     @Test
     void list_subtractsMileageCostWhenUnitPriceConfigured() {
-        stubEmptyAggs();
-        when(scope.allowedDevices(7L)).thenReturn(List.of(device("CAB-1")));
-        when(mapper.selectOrderAgg(any(), any(), any(), any()))
-                .thenReturn(List.of(row("c0", "CAB-1", "c1", 1L, "c2", 10_000L)));
-        when(mapper.selectMileageAgg(any(), any(), any()))
-                .thenReturn(List.of(row("c0", "CAB-1", "c1", 2L, "c2", 0L, "c3", 10_000L)));
+        when(scope.allowedDeviceIds(7L)).thenReturn(Set.of("CAB-1"));
+        var row = pnlRow("CAB-1", 8_500L, 1L);
+        row.put("order_count", 1L);
+        row.put("net_revenue_cents", 10_000L);
+        row.put("replenishment_task_count", 2L);
+        row.put("mileage_meters", 10_000L);
+        row.put("mileage_cost_cents", 1_500L);
+        when(mapper.selectPnlRows(any(), any(), any(), anyString(), any(), any(),
+                eq(150), anyBoolean(), any(), anyLong())).thenReturn(List.of(row));
         when(config.getInt(CabinetMonthlyPnlService.MILEAGE_CENTS_PER_KM_KEY, 0)).thenReturn(150);
 
         CabinetMonthlyPnlDto dto = service.list(7L, "2026-11", 1, 50).items().get(0);
@@ -126,15 +160,15 @@ class CabinetMonthlyPnlServiceTest {
     /** 月窗按 Asia/Shanghai：2026-11 的 start 应为 2026-10-31T16:00:00Z。 */
     @Test
     void list_monthWindowUsesShanghaiTimezone() {
-        stubEmptyAggs();
-        when(scope.allowedDevices(7L)).thenReturn(List.of(device("CAB-1")));
+        when(scope.allowedDeviceIds(7L)).thenReturn(Set.of("CAB-1"));
+        stubPnlRows(List.of(pnlRow("CAB-1", 0L, 1L)));
 
         service.list(7L, "2026-11", 1, 50);
 
         ArgumentCaptor<Instant> starts = ArgumentCaptor.forClass(Instant.class);
-        verify(mapper, org.mockito.Mockito.atLeastOnce())
-                .selectOrderAgg(any(), starts.capture(), any(), any());
-        assertTrue(starts.getAllValues().contains(Instant.parse("2026-10-31T16:00:00Z")));
+        verify(mapper).selectPnlRows(any(), starts.capture(), any(), anyString(),
+                any(), any(), any(), anyBoolean(), any(), anyLong());
+        assertEquals(Instant.parse("2026-10-31T16:00:00Z"), starts.getValue());
     }
 
     @Test
@@ -149,18 +183,14 @@ class CabinetMonthlyPnlServiceTest {
     /**
      * 连续 3 月为负开异常卡（dedupScope=deviceId 同柜去重）；已恢复且有未关卡的柜自动关卡；
      * 已恢复且无卡的柜不调用 resolveSystem（不刷审计）。
+     * 历史月只回溯当月为负的子集（CAB-NEG），CAB-OK 不进回溯查询。
      */
     @Test
     void evaluateAlerts_opensForStreakAndResolvesOnRecovery() {
-        stubEmptyAggs();
-        when(deviceMapper.findAllOrderByDeviceIdAsc())
-                .thenReturn(List.of(device("CAB-NEG"), device("CAB-OK")));
-        // 两柜每月租金 1000；CAB-OK 每月净额 5000 为正，CAB-NEG 无销售每月 -1000
-        when(mapper.selectRentAgg(any(), anyString())).thenReturn(List.of(
-                row("c0", "CAB-NEG", "c1", 1_000L, "c2", 1L),
-                row("c0", "CAB-OK", "c1", 1_000L, "c2", 1L)));
-        when(mapper.selectOrderAgg(any(), any(), any(), any()))
-                .thenReturn(List.of(row("c0", "CAB-OK", "c1", 10L, "c2", 5_000L)));
+        stubPnlRows(List.of(pnlRow("CAB-NEG", -1_000L, 2L), pnlRow("CAB-OK", 4_000L, 2L)));
+        when(mapper.selectPnlCents(eq(List.of("CAB-NEG")), any(), any(), anyString(),
+                any(), any(), any(), eq(false)))
+                .thenReturn(List.of(centsRow("CAB-NEG", -1_000L)));
         when(exceptions.hasOpen(CabinetMonthlyPnlService.EXCEPTION_TYPE, "CAB-OK")).thenReturn(true);
 
         var result = service.evaluateNegativeStreakAlerts(YearMonth.of(2026, 11));
@@ -174,6 +204,9 @@ class CabinetMonthlyPnlServiceTest {
                 anyString(), anyString());
         verify(exceptions).resolveSystem(eq(CabinetMonthlyPnlService.EXCEPTION_TYPE),
                 eq("CAB-OK"), anyString());
+        // 全平台预警 deviceIds=null 下推，不物化全量柜机清单
+        verify(mapper).selectPnlRows(isNull(), any(), any(), eq("2026-11"),
+                any(), any(), any(), eq(true), isNull(), eq(0L));
     }
 
     @Test
@@ -183,13 +216,76 @@ class CabinetMonthlyPnlServiceTest {
         assertThrows(ResponseStatusException.class, () -> service.list(7L, "Nov", 1, 50));
     }
 
+    /** 当月 P&L 非负时连续负月为 0，不回溯前两月。 */
+    @Test
+    void list_nonNegativeCurrentMonth_skipsHistoryAggregation() {
+        when(scope.allowedDeviceIds(7L)).thenReturn(Set.of("CAB-1"));
+        stubPnlRows(List.of(pnlRow("CAB-1", 10_000L, 1L)));
+
+        CabinetMonthlyPnlDto dto = service.list(7L, "2026-11", 1, 50).items().get(0);
+
+        assertEquals(0, dto.consecutiveNegativeMonths());
+        verify(mapper, never()).selectPnlCents(any(), any(), any(), anyString(),
+                any(), any(), any(), anyBoolean());
+    }
+
+    /** 7-6 真分页：LIMIT/OFFSET 下推、total 取窗口总数、连续负月只回溯本页负柜。 */
+    @Test
+    void list_paginatesInSqlAndStreakOnlyPageNegatives() {
+        when(scope.allowedDeviceIds(7L)).thenReturn(null);
+        stubPnlRows(List.of(pnlRow("CAB-3", -500L, 5L), pnlRow("CAB-4", 100L, 5L)));
+        when(mapper.selectPnlCents(eq(List.of("CAB-3")), any(), any(), anyString(),
+                any(), any(), any(), eq(false)))
+                .thenReturn(List.of(centsRow("CAB-3", -100L)));
+
+        var page = service.list(7L, "2026-11", 2, 2);
+
+        assertEquals(5, page.total());
+        assertEquals(2, page.items().size());
+        assertEquals(2, page.items().get(0).consecutiveNegativeMonths());
+        verify(mapper).selectPnlRows(isNull(), any(), any(), eq("2026-11"),
+                any(), any(), any(), eq(true), eq(2), eq(2L));
+    }
+
+    /** 空页（offset 越界）total 走 selectPnlCount 补，不假 0。 */
+    @Test
+    void list_emptyPageTotalFromCountQuery() {
+        when(scope.allowedDeviceIds(7L)).thenReturn(Set.of("CAB-1"));
+        stubPnlRows(List.of());
+        when(mapper.selectPnlCount(Set.of("CAB-1"))).thenReturn(1L);
+
+        var page = service.list(7L, "2026-11", 3, 50);
+
+        assertEquals(0, page.items().size());
+        assertEquals(1, page.total());
+    }
+
     @Test
     void list_emptyScopeReturnsEmptyWithoutAggregating() {
-        when(scope.allowedDevices(8L)).thenReturn(List.of());
+        when(scope.allowedDeviceIds(8L)).thenReturn(Set.of());
 
         var page = service.list(8L, "2026-11", 1, 50);
 
         assertEquals(0, page.total());
-        verify(mapper, never()).selectOrderAgg(any(), any(), any(), any());
+        verify(mapper, never()).selectPnlRows(any(), any(), any(), anyString(),
+                any(), any(), any(), anyBoolean(), any(), anyLong());
+    }
+
+    /** 单柜：范围校验后同公式查询取一行，柜不存在 404。 */
+    @Test
+    void single_returnsRowAnd404WhenMissing() {
+        when(deviceMapper.findByDeviceIdIn(List.of("CAB-1"))).thenReturn(List.of(device("CAB-1")));
+        stubPnlRows(List.of(pnlRow("CAB-1", -100L, 1L)));
+        when(mapper.selectPnlCents(any(), any(), any(), anyString(),
+                any(), any(), any(), eq(false))).thenReturn(List.of());
+
+        CabinetMonthlyPnlDto dto = service.single(7L, "CAB-1", "2026-11");
+        assertEquals(-100L, dto.pnlCents());
+        assertEquals(1, dto.consecutiveNegativeMonths());
+        verify(scope).requireDeviceAccess(7L, "CAB-1");
+
+        when(deviceMapper.findByDeviceIdIn(List.of("CAB-X"))).thenReturn(List.of());
+        assertThrows(ResponseStatusException.class,
+                () -> service.single(7L, "CAB-X", "2026-11"));
     }
 }

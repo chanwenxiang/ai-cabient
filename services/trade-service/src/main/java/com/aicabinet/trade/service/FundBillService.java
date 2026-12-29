@@ -633,6 +633,24 @@ public class FundBillService {
                 .orElse(null);
     }
 
+    /**
+     * 外部82条 7-4：区间固化快照一次取回（替代逐日 marginForDay 点查 +
+     * 逐日 isGlobalScope 范围查询，90 天窗口约 180 次往返）。
+     * 范围守卫与 marginForDay 同口径：受限范围返回空 Map（调用方落实时聚合），
+     * 全局范围只返回已固化日，未固化日不在 Map 内。区间倒置返回空。
+     */
+    @Transactional(readOnly = true)
+    public Map<LocalDate, FinanceMarginLockDto> marginLocksBetween(
+            Long operatorId, LocalDate from, LocalDate to) {
+        if (from == null || to == null || from.isAfter(to)
+                || !merchantScopeService.isGlobalScope(operatorId)) {
+            return Map.of();
+        }
+        return marginLockMapper.findByBizDateBetween(from, to).stream()
+                .collect(Collectors.toMap(FinanceMarginDailyLock::getBizDate,
+                        l -> toLockDto(l, true), (a, b) -> a, HashMap::new));
+    }
+
     private FundLedgerEntryDto entry(OrderRevenueSplit s, String type, String dir, long amount,
                                      Map<String, String> merchantNames) {
         return new FundLedgerEntryDto(

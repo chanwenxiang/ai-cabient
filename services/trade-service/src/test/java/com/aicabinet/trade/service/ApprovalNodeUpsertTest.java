@@ -368,6 +368,119 @@ class ApprovalNodeUpsertTest {
         assertEquals(50001L, tier.getMinAmountCents());
     }
 
+    /** 外部82条 8-3：有无快照存量在途单时热改节点结构 fail-closed 409，不落库。 */
+    @Test
+    void updateDefinition_inFlight_nodeChangeRejected() {
+        ApprovalDefinition def = new ApprovalDefinition();
+        def.setDefId(9L);
+        def.setBizType("MERCHANT_ONBOARD");
+        def.setDefName("入驻审批");
+        def.setEnabled(true);
+        when(definitionRepository.selectById(9L)).thenReturn(def);
+        when(instanceRepository.countPendingByDefId(9L)).thenReturn(2L);
+        when(instanceRepository.countPendingWithoutSnapshotByDefId(9L)).thenReturn(2L);
+        when(nodeRepository.findByDefIdOrderBySeqAsc(9L)).thenReturn(List.of(
+                node(101L, 9L, 1, "一审", "PERM", "ops:approval:list"),
+                node(102L, 9L, 2, "二审", "PERM", "ops:approval:config")));
+
+        var ex = org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.updateDefinition(1L, 9L, new UpsertApprovalDefinitionRequest(
+                        "入驻审批", true, false, null,
+                        List.of(new ApprovalNodeDto(101L, 1, "一审", "PERM",
+                                "ops:approval:list", "ANY")))));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("在途审批"));
+        // 8-3：拒绝独立审计记影响在途单数（409 回滚不吞）
+        verify(auditService).appendLogIndependent(eq(1L),
+                eq("APPROVAL_DEF_UPDATE_REJECTED_IN_FLIGHT"),
+                org.mockito.ArgumentMatchers.anyString(), eq("9"),
+                org.mockito.ArgumentMatchers.contains("pendingInstances=2"));
+        verify(definitionRepository, never()).updateById(any());
+        verify(nodeRepository, never()).deleteById(org.mockito.ArgumentMatchers.<Long>any());
+    }
+
+    /** 外部82条 8-3：有在途单时同构节点整表回传 + 改名仍可保存，不误伤前端。 */
+    @Test
+    void updateDefinition_inFlight_identicalNodesAllowed() {
+        ApprovalDefinition def = new ApprovalDefinition();
+        def.setDefId(9L);
+        def.setBizType("MERCHANT_ONBOARD");
+        def.setDefName("入驻审批");
+        def.setEnabled(true);
+        when(definitionRepository.selectById(9L)).thenReturn(def);
+        when(instanceRepository.countPendingByDefId(9L)).thenReturn(1L);
+        when(nodeRepository.findByDefIdOrderBySeqAsc(9L)).thenReturn(List.of(
+                node(101L, 9L, 1, "一审", "PERM", "ops:approval:list")));
+
+        service.updateDefinition(1L, 9L, new UpsertApprovalDefinitionRequest(
+                "入驻审批（改名）", true, false, null,
+                List.of(new ApprovalNodeDto(101L, 1, "一审", "PERM", "ops:approval:list", "ANY"))));
+
+        assertEquals("入驻审批（改名）", def.getDefName());
+        // 8-3：在途期允许变更审计记影响单数
+        verify(auditService).appendLog(eq(1L),
+                eq("APPROVAL_DEF_UPDATE_IN_FLIGHT_WARNING"),
+                org.mockito.ArgumentMatchers.anyString(), eq("9"),
+                org.mockito.ArgumentMatchers.contains("pendingInstances=1"));
+    }
+
+    /** 外部82条 8-3：有无快照存量在途单时关闭禁自审（放宽在途口径）fail-closed 409。
+     *  用自定义类型：资金类（MERCHANT_ONBOARD 等）禁自审本就强制不可关，不走此拦截。 */
+    @Test
+    void updateDefinition_inFlight_looseningNoSelfApprovalRejected() {
+        ApprovalDefinition def = new ApprovalDefinition();
+        def.setDefId(9L);
+        def.setBizType("CUSTOM_FLOW");
+        def.setDefName("入驻审批");
+        def.setEnabled(true);
+        def.setNoSelfApproval(true);
+        when(definitionRepository.selectById(9L)).thenReturn(def);
+        when(instanceRepository.countPendingByDefId(9L)).thenReturn(1L);
+        when(instanceRepository.countPendingWithoutSnapshotByDefId(9L)).thenReturn(1L);
+
+        var ex = org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.updateDefinition(1L, 9L, new UpsertApprovalDefinitionRequest(
+                        "入驻审批", true, false, null, null)));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("禁自审"));
+        verify(auditService).appendLogIndependent(eq(1L),
+                eq("APPROVAL_DEF_UPDATE_REJECTED_IN_FLIGHT"),
+                org.mockito.ArgumentMatchers.anyString(), eq("9"),
+                org.mockito.ArgumentMatchers.contains("change=noSelfApprovalOff"));
+    }
+
+    /** 外部82条 8-3 全量快照：在途单全部带快照时热改节点放行（在途按快照推进，热改只影响新单）。 */
+    @Test
+    void updateDefinition_inFlightAllSnapshot_nodeChangeAllowed() {
+        ApprovalDefinition def = new ApprovalDefinition();
+        def.setDefId(9L);
+        def.setBizType("CUSTOM_FLOW");
+        def.setDefName("自定义审批");
+        def.setEnabled(true);
+        when(definitionRepository.selectById(9L)).thenReturn(def);
+        when(instanceRepository.countPendingByDefId(9L)).thenReturn(2L);
+        when(instanceRepository.countPendingWithoutSnapshotByDefId(9L)).thenReturn(0L);
+        when(nodeRepository.findByDefIdOrderBySeqAsc(9L)).thenReturn(List.of(
+                node(101L, 9L, 1, "一审", "PERM", "ops:approval:list"),
+                node(102L, 9L, 2, "二审", "PERM", "ops:approval:config")));
+
+        service.updateDefinition(1L, 9L, new UpsertApprovalDefinitionRequest(
+                "自定义审批", true, false, null,
+                List.of(new ApprovalNodeDto(101L, 1, "一审改", "PERM",
+                        "ops:approval:list", "ANY"))));
+
+        // 结构变更落库（删二审节点），且在途警告审计记 legacy=0
+        verify(nodeRepository).deleteById(102L);
+        verify(auditService).appendLog(eq(1L),
+                eq("APPROVAL_DEF_UPDATE_IN_FLIGHT_WARNING"),
+                org.mockito.ArgumentMatchers.anyString(), eq("9"),
+                org.mockito.ArgumentMatchers.contains("legacyPendingWithoutSnapshot=0"));
+    }
+
     private static ApprovalNode node(Long id, Long defId, int seq, String name, String type, String value) {
         ApprovalNode n = new ApprovalNode();
         n.setNodeId(id);

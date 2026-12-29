@@ -184,11 +184,17 @@
         >
         <el-button :loading="saving" @click="emit('cancelStocktake')">取消盘点</el-button>
       </template>
+      <el-tag
+        v-if="canEdit && stocktakeDetail.status === 'COMPLETED' && hasLossLines && autoParty"
+        type="info"
+      >
+        盘亏责任方（系统判定）：{{ autoPartyText }}
+      </el-tag>
       <el-select
-        v-if="canEdit && stocktakeDetail.status === 'COMPLETED' && hasLossLines"
+        v-if="canEdit && stocktakeDetail.status === 'COMPLETED' && hasLossLines && !autoParty"
         v-model="responsibleParty"
         placeholder="盘亏责任方（必填）"
-        style="width: 200px"
+        style="width: 220px"
       >
         <el-option
           v-for="p in RESPONSIBLE_PARTIES"
@@ -196,6 +202,14 @@
           :label="p.label"
           :value="p.value"
         />
+      </el-select>
+      <el-select
+        v-if="canEdit && stocktakeDetail.status === 'COMPLETED' && hasLossWithoutReason"
+        v-model="lossDiffReason"
+        placeholder="盘亏原因补录（必填）"
+        style="width: 200px"
+      >
+        <el-option v-for="o in LOSS_REASONS" :key="o.value" :label="o.label" :value="o.value" />
       </el-select>
       <el-button
         v-if="
@@ -217,14 +231,14 @@ import { computed, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import type { WarehouseStocktakeRow } from '@/composables/warehouse/useWarehouseStocktakes';
 
+// 用户口径：直营线长承担 / 非自营商户承担。仓库已配置经营模式时后端自动判定
+// （stocktakeDetail.autoLossResponsibleParty），未配置才让运营在此显式申报。
 const RESPONSIBLE_PARTIES = [
-  { value: 'MERCHANT', label: '商户' },
-  { value: 'SUPPLIER', label: '供应商' },
-  { value: 'LOGISTICS', label: '物流' },
-  { value: 'NONE', label: '无责任方（自然损耗）' },
-  { value: 'UNDETERMINED', label: '待认定' }
+  { value: 'LINE_LEADER', label: '直营线长承担' },
+  { value: 'MERCHANT', label: '非自营商户承担' }
 ];
 const responsibleParty = ref('');
+const lossDiffReason = ref('');
 const props = defineProps<{
   stocktakeDialog: boolean;
   stocktakeDetailDialog: boolean;
@@ -240,11 +254,12 @@ const props = defineProps<{
   canWarehouseEdit?: boolean;
 }>();
 const canEdit = computed(() => props.canWarehouseEdit !== false);
-// 责任方选择不跨单残留
+// 责任方/原因选择不跨单残留
 watch(
   () => props.stocktakeDetail.stocktakeId,
   () => {
     responsibleParty.value = '';
+    lossDiffReason.value = '';
   }
 );
 const LOSS_REASONS = [
@@ -285,19 +300,48 @@ const emit = defineEmits<{
   saveStocktakeLines: [];
   completeStocktake: [];
   cancelStocktake: [];
-  adjustStocktake: [responsibleParty?: string];
+  adjustStocktake: [responsibleParty?: string, lossDiffReason?: string];
 }>();
 const hasLossLines = computed(() =>
-  ((props.stocktakeDetail.lines || []) as Array<{ diffQty?: number }>).some(
-    (l) => Number(l.diffQty ?? 0) < 0
+  ((props.stocktakeDetail.lines || []) as Array<{ diffQty?: number; status?: string }>).some(
+    (l) => Number(l.diffQty ?? 0) < 0 && l.status !== 'ADJUSTED'
   )
 );
+const hasLossWithoutReason = computed(() =>
+  (
+    (props.stocktakeDetail.lines || []) as Array<{
+      diffQty?: number;
+      status?: string;
+      diffReason?: string | null;
+    }>
+  ).some((l) => Number(l.diffQty ?? 0) < 0 && l.status !== 'ADJUSTED' && !l.diffReason)
+);
+const autoParty = computed(() => String(props.stocktakeDetail.autoLossResponsibleParty || ''));
+const autoPartyText = computed(() => {
+  if (autoParty.value === 'LINE_LEADER') {
+    const id = props.stocktakeDetail.lossLineLeaderUserId;
+    return `直营线长承担${id ? `（线长 ${id}）` : ''}`;
+  }
+  if (autoParty.value === 'MERCHANT') {
+    const id = props.stocktakeDetail.lossMerchantId;
+    return `非自营商户承担${id ? `（商户 ${id}）` : ''}`;
+  }
+  return autoParty.value;
+});
 function onAdjust() {
-  if (hasLossLines.value && !responsibleParty.value) {
-    ElMessage.warning('存在盘亏行，必须选择责任方（可填待认定）');
+  if (hasLossLines.value && !autoParty.value && !responsibleParty.value) {
+    ElMessage.warning('存在盘亏行且仓库未配置经营模式，必须申报责任方（直营线长/非自营商户）');
     return;
   }
-  emit('adjustStocktake', responsibleParty.value || undefined);
+  if (hasLossWithoutReason.value && !lossDiffReason.value) {
+    ElMessage.warning('存在未填写差异原因的盘亏行，必须补录盘亏原因后才能过账');
+    return;
+  }
+  emit(
+    'adjustStocktake',
+    autoParty.value || responsibleParty.value || undefined,
+    lossDiffReason.value || undefined
+  );
 }
 </script>
 

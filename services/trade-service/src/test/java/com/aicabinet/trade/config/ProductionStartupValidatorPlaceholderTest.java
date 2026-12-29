@@ -79,7 +79,8 @@ class ProductionStartupValidatorPlaceholderTest {
                 environment, securityProperties, stagingProperties, internalApiProperties, authProperties,
                 weChatPayProperties, weChatMiniAppProperties, minioProperties, corsProperties,
                 profitSharingProperties, payScoreProperties, reconciliationProperties, checkoutProperties,
-                lineWithdrawProperties, merchantWithdrawProperties, identityVerifyProperties);
+                lineWithdrawProperties, merchantWithdrawProperties, identityVerifyProperties,
+                mock(AlipayProperties.class), mock(AlipayMiniProperties.class));
     }
 
     @Test

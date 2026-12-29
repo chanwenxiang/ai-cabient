@@ -48,6 +48,22 @@ public class MerchantFeeLedgerService {
      * 以为该商户没有费用）；不指名则全局账号不过滤、域受限账号按 allowedMerchantIds 下推。
      */
     public List<MerchantFeeLedger> list(Long operatorId, String merchantId, String status, String feeType) {
+        return listPage(operatorId, merchantId, status, feeType, 0, 100).items();
+    }
+
+    /** 服务端分页（wire page 0 起，范围下推不变）。 */
+    public com.aicabinet.common.dto.PageResult<MerchantFeeLedger> listPage(
+            Long operatorId, String merchantId, String status, String feeType, int page, int size) {
+        return listPage(operatorId, merchantId, status, feeType, page, size, null);
+    }
+
+    /**
+     * 服务端分页 + 服务端排序（5-2 修正）：sortDir 只认 asc，其余降序；
+     * 排序在 SQL 内完成，跨页顺序一致（此前前端 local 排序只排当前页）。
+     */
+    public com.aicabinet.common.dto.PageResult<MerchantFeeLedger> listPage(
+            Long operatorId, String merchantId, String status, String feeType, int page, int size,
+            String sortDir) {
         String mid = merchantId == null || merchantId.isBlank() ? null : merchantId.trim();
         String normalizedStatus = status == null || status.isBlank() ? null
                 : status.trim().toUpperCase(java.util.Locale.ROOT);
@@ -60,20 +76,31 @@ public class MerchantFeeLedgerService {
         var wrapper = Wrappers.<MerchantFeeLedger>lambdaQuery()
                 .eq(mid != null, MerchantFeeLedger::getMerchantId, mid)
                 .eq(normalizedStatus != null, MerchantFeeLedger::getStatus, normalizedStatus)
-                .eq(normalizedFeeType != null, MerchantFeeLedger::getFeeType, normalizedFeeType)
-                .orderByDesc(MerchantFeeLedger::getLedgerId);
+                .eq(normalizedFeeType != null, MerchantFeeLedger::getFeeType, normalizedFeeType);
+        if ("asc".equalsIgnoreCase(sortDir == null ? "" : sortDir.trim())) {
+            wrapper.orderByAsc(MerchantFeeLedger::getLedgerId);
+        } else {
+            wrapper.orderByDesc(MerchantFeeLedger::getLedgerId);
+        }
         if (mid != null) {
             merchantScopeService.requireMerchantAccess(operatorId, mid);
         } else if (!merchantScopeService.isGlobalScope(operatorId)) {
             Set<String> allowed = merchantScopeService.allowedMerchantIds(operatorId);
             if (allowed.isEmpty()) {
-                return List.of();
+                int p0 = Math.max(page, 0);
+                int s0 = Math.min(Math.max(size, 1), 100);
+                return new com.aicabinet.common.dto.PageResult<>(List.of(), p0, s0, 0L);
             }
             wrapper.in(MerchantFeeLedger::getMerchantId, allowed);
         }
-        List<MerchantFeeLedger> rows = feeLedgerMapper.selectList(wrapper);
-        enrichNames(rows);
-        return rows;
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
+        var result = feeLedgerMapper.selectPage(
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(safePage + 1L, safeSize),
+                wrapper);
+        enrichNames(result.getRecords());
+        return new com.aicabinet.common.dto.PageResult<>(
+                result.getRecords(), safePage, safeSize, result.getTotal());
     }
 
     /** 批次2 纯 ID 回填：费用台账补柜名/商户名，运营列表不再只见编号。 */

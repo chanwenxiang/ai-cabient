@@ -125,6 +125,19 @@ public interface ReplenishmentTaskMapper extends BaseTradeMapper<ReplenishmentTa
                 .orderByDesc(ReplenishmentTask::getTaskId));
     }
 
+    /**
+     * M6：notes 带商户备注后不再与标记精确相等，90s 去重改前缀匹配
+     * （调用方再按 selfInitiatedCreatorId 精确核对创建人，防 userId 前缀串号）。
+     */
+    default List<ReplenishmentTask> findByDeviceIdAndNotesPrefixAndCreatedAtSince(
+            String deviceId, String notesPrefix, Instant since) {
+        return selectList(Wrappers.<ReplenishmentTask>lambdaQuery()
+                .eq(ReplenishmentTask::getDeviceId, deviceId)
+                .likeRight(ReplenishmentTask::getNotes, notesPrefix)
+                .ge(ReplenishmentTask::getCreatedAt, since)
+                .orderByDesc(ReplenishmentTask::getTaskId));
+    }
+
     /** 自主补货 clientRequestNo 幂等重放（V401）：按键查原任务，命中即返回不重复出库。 */
     default Optional<ReplenishmentTask> findByClientRequestNo(String clientRequestNo) {
         return Optional.ofNullable(selectOne(Wrappers.<ReplenishmentTask>lambdaQuery()

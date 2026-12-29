@@ -7,6 +7,7 @@ import {
   canUsePayoutAuthorization,
   channelLabel,
   detectRuntimeEntryChannel,
+  isPasswordFreeReadyForChannel,
   isPayReady,
   normalizeEntryChannel,
   parsePreauthCents,
@@ -219,6 +220,17 @@ describe('isPayReady', () => {
   it('未登录返回 false', () => {
     expect(isPayReady(null)).toBe(false);
     expect(isPayReady(undefined)).toBe(false);
+  });
+
+  it('A9：免密已开通按本端渠道判，跨渠道 passwordFreeReady 不误报', () => {
+    const wechatOnly = acc({ passwordFreeReady: true, payscoreEnabled: true });
+    expect(isPasswordFreeReadyForChannel(wechatOnly, 'ALIPAY')).toBe(false);
+    expect(isPasswordFreeReadyForChannel(wechatOnly, 'WECHAT')).toBe(true);
+    const alipayOnly = acc({ passwordFreeReady: true, alipayAgreementEnabled: true });
+    expect(isPasswordFreeReadyForChannel(alipayOnly, 'WECHAT')).toBe(false);
+    expect(isPasswordFreeReadyForChannel(alipayOnly, 'ALIPAY')).toBe(true);
+    expect(isPasswordFreeReadyForChannel(alipayOnly, null)).toBe(true);
+    expect(isPasswordFreeReadyForChannel(null, 'ALIPAY')).toBe(false);
   });
 
   it('F-02：支付宝未开免密且余额不足时提示联系现场运营，不再写「推荐开通」', () => {

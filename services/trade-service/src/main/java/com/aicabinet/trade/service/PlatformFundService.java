@@ -346,7 +346,8 @@ public class PlatformFundService {
         // 回放判定先于记账：命中同键即不落第二笔流水。
         var replay = flowMapper.findByRefTypeAndRefId(FLOW_REF_OPS_MANUAL, no);
         if (replay.isPresent()) {
-            return replayManual(accountId, flowType, amountCents, replay.get(), account);
+            return replayManual(accountId, flowType, amountCents, replay.get(), account,
+                    operatorId, no);
         }
         if (!"ACTIVE".equals(account.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -378,9 +379,20 @@ public class PlatformFundService {
             PlatformFundFlow existing = flowMapper.findByRefTypeAndRefId(FLOW_REF_OPS_MANUAL, no)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
                             "该 requestNo 幂等状态冲突，请更换 requestNo 后重试"));
-            return replayManual(accountId, flowType, amountCents, existing, account);
+            return replayManual(accountId, flowType, amountCents, existing, account,
+                    operatorId, no);
         }
-        return accountMapper.findById(accountId).orElse(account);
+        PlatformFundAccount after = accountMapper.findById(accountId).orElse(account);
+        // 资金审计：首次落账写 PLATFORM_FUND_*；幂等回放写 *_REPLAY（见 replayManual），
+        // 事后能分清一笔记账与多次重试，不再像充值几次。
+        if (auditService != null) {
+            String action = manualFundAction(flowType);
+            auditService.appendLog(operatorId, action, "PLATFORM_FUND_ACCOUNT",
+                    String.valueOf(accountId),
+                    "金额=" + amountCents + "分 余额=" + after.getBalanceCents()
+                            + "分 requestNo=" + no);
+        }
+        return after;
     }
 
     /**
@@ -388,7 +400,8 @@ public class PlatformFundService {
      * 同键换账户、换动作或改金额都不是重放，必须 409，不能静默当回放吞掉。
      */
     private PlatformFundAccount replayManual(long accountId, String flowType, long amountCents,
-                                             PlatformFundFlow existing, PlatformFundAccount fallback) {
+                                             PlatformFundFlow existing, PlatformFundAccount fallback,
+                                             Long operatorId, String requestNo) {
         boolean sameIntent = Long.valueOf(accountId).equals(existing.getAccountId())
                 && flowType.equals(existing.getFlowType())
                 && existing.getAmountCents() == amountCents;
@@ -396,7 +409,22 @@ public class PlatformFundService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "该 requestNo 已用于另一笔资金登记（账户/动作/金额不一致），请重新发起并更换 requestNo");
         }
+        // 5-6：回放不落第二笔流水，但写 *_REPLAY 审计留痕（谁何时重试了哪笔），
+        // 与首次落账的 PLATFORM_FUND_* 区分，事后分得清一笔两笔。
+        if (auditService != null) {
+            auditService.appendLog(operatorId, manualFundAction(flowType) + "_REPLAY",
+                    "PLATFORM_FUND_ACCOUNT", String.valueOf(accountId),
+                    "金额=" + amountCents + "分 requestNo=" + requestNo + "（幂等回放，未重复记账）");
+        }
         return accountMapper.findById(accountId).orElse(fallback);
+    }
+
+    private static String manualFundAction(String flowType) {
+        return switch (flowType) {
+            case PlatformFundFlow.TYPE_RECHARGE -> "PLATFORM_FUND_RECHARGE";
+            case PlatformFundFlow.TYPE_SWEEP -> "PLATFORM_FUND_SWEEP";
+            default -> "PLATFORM_FUND_ADJUST";
+        };
     }
 
     /**
@@ -443,6 +471,17 @@ public class PlatformFundService {
      * @return 空表示放行；非空为跳过打款的原因文案（单据保持原状态，可充值后重试）
      */
     public Optional<String> gatePayout(String channel, long netCents, Long excludeRequestId) {
+        return gatePayoutInternal(channel, netCents, excludeRequestId, null);
+    }
+
+    /** 线长提现备付校验（与商户侧同一资金池；在途含两侧，排除自身单避免双计）。 */
+    public Optional<String> gateLinePayout(String channel, long netCents, Long excludeLineRequestId) {
+        return gatePayoutInternal(channel, netCents, null, excludeLineRequestId);
+    }
+
+    private Optional<String> gatePayoutInternal(String channel, long netCents,
+                                                Long excludeMerchantRequestId,
+                                                Long excludeLineRequestId) {
         String ch = channel == null ? "" : channel.trim();
         PlatformFundAccount account = findAccount(channel).orElse(null);
         if (account == null) {
@@ -464,7 +503,7 @@ public class PlatformFundService {
         }
         // 在途单的 pay_channel 存规范值（WECHAT/ALIPAY/BANK）；入参可能是中文渠道名，
         // 直接拿原样查会把在途算成 0、备付校验虚高放行。
-        long pending = pendingNetByChannel(canonicalChannel(ch), excludeRequestId);
+        long pending = pendingNetByChannel(canonicalChannel(ch), excludeMerchantRequestId, excludeLineRequestId);
         long available = account.getBalanceCents() - pending;
         if (available >= netCents) {
             return Optional.empty();
@@ -562,10 +601,11 @@ public class PlatformFundService {
     }
 
     /** 在途待付（商户侧 + 线长侧）；线长侧未注入时退回商户侧口径。 */
-    private long pendingNetByChannel(String channel, Long excludeRequestId) {
-        long pending = withdrawMapper.sumNetPendingByChannel(channel, excludeRequestId);
+    private long pendingNetByChannel(String channel, Long excludeMerchantRequestId,
+                                     Long excludeLineRequestId) {
+        long pending = withdrawMapper.sumNetPendingByChannel(channel, excludeMerchantRequestId);
         if (lineWithdrawMapper != null) {
-            pending += lineWithdrawMapper.sumNetPendingByChannel(channel, null);
+            pending += lineWithdrawMapper.sumNetPendingByChannel(channel, excludeLineRequestId);
         }
         return pending;
     }
@@ -624,7 +664,7 @@ public class PlatformFundService {
             if (!"ACTIVE".equals(account.getStatus())) {
                 continue;
             }
-            long pending = pendingNetByChannel(canonicalChannel(account.getChannel()), null);
+            long pending = pendingNetByChannel(canonicalChannel(account.getChannel()), null, null);
             long need = pending + bufferCents;
             if (account.getBalanceCents() < need) {
                 alertDispatcher.trySend(ALERT_PLAN, "备付金缺口",

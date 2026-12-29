@@ -1305,6 +1305,8 @@ const showPayScoreTag = computed(() => {
   const channel = entryChannel.value;
   if (channel === 'WECHAT') return !!acc.payscoreEnabled;
   if (channel === 'ALIPAY') return false;
+  // A2：渠道未解析时支付宝包内不得挂竞品品牌标签
+  if (isMpAlipay) return false;
   return !!acc.payscoreEnabled;
 });
 
@@ -1316,12 +1318,18 @@ const cartPayChannelText = computed(() => {
   const acc = prepAccount.value;
   if (!acc) return '账户余额';
   // C-07：与 showPayScoreTag 同口径，先看本次入口渠道，避免支付宝端把微信支付分当自己的支付方式。
+  // #ifndef MP-ALIPAY
   if (entryChannel.value === 'WECHAT') return acc.payscoreEnabled ? '微信支付分' : '账户余额';
+  // #endif
   if (entryChannel.value === 'ALIPAY') {
     return acc.alipayAgreementEnabled ? '支付宝先享后付' : '账户余额';
   }
-  if (acc.payscoreEnabled) return '微信支付分';
+  // A2：渠道未解析时支付宝包内不得渲染竞品品牌支付方式（字面量条件编译排除，不进支付宝包）
+  // #ifndef MP-ALIPAY
+  if (acc.payscoreEnabled && !isMpAlipay) return '微信支付分';
+  // #endif
   if (acc.alipayAgreementEnabled) return '支付宝先享后付';
+  if (acc.payscoreEnabled && isMpAlipay) return '账户余额';
   return '账户余额';
 });
 

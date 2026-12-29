@@ -27,14 +27,33 @@ describe('money-ui-contracts · 订单退款', () => {
     expect(canRefundOrderStatus(undefined)).toBe(false);
   });
 
-  it('退款请求体含 reason + restoreInventory', () => {
-    expect(buildOrderRefundBody({ reason: '错识别', restoreInventory: true })).toEqual({
+  it('退款请求体含 reason + restoreInventory + responsibilityParty + reasonCode', () => {
+    expect(
+      buildOrderRefundBody({
+        reason: '错识别',
+        restoreInventory: true,
+        responsibilityParty: 'PLATFORM',
+        reasonCode: 'MISRECOGNITION'
+      })
+    ).toEqual({
       reason: '错识别',
-      restoreInventory: true
+      restoreInventory: true,
+      responsibilityParty: 'PLATFORM',
+      reasonCode: 'MISRECOGNITION'
     });
-    expect(buildOrderRefundBody({ reason: '仅退款', restoreInventory: false })).toEqual({
-      reason: '仅退款',
-      restoreInventory: false
+    // 破损强制不回库：显式 restoreInventory=true 也被归一化为 false
+    expect(
+      buildOrderRefundBody({
+        reason: '商品破损',
+        restoreInventory: true,
+        responsibilityParty: 'MERCHANT',
+        reasonCode: 'DAMAGED'
+      })
+    ).toEqual({
+      reason: '商品破损',
+      restoreInventory: false,
+      responsibilityParty: 'MERCHANT',
+      reasonCode: 'DAMAGED'
     });
   });
 
@@ -46,49 +65,75 @@ describe('money-ui-contracts · 订单退款', () => {
 describe('money-ui-contracts · 争议结案', () => {
   it('ADJUST/CONFIRM 带 items；KEEP/WAIVE 强制空 items', () => {
     const items = [{ skuId: 'S1', quantity: 1 }];
+    const party = { responsibilityParty: 'PLATFORM', reasonCode: 'MISRECOGNITION' } as const;
     expect(
-      buildDisputeResolveBody({ resolutionType: 'ADJUST', restoreInventory: true, items })
+      buildDisputeResolveBody({ resolutionType: 'ADJUST', restoreInventory: true, items, ...party })
     ).toEqual({
       resolutionType: 'ADJUST',
       restoreInventory: true,
-      items
+      items,
+      ...party
     });
-    expect(buildDisputeResolveBody({ resolutionType: 'CONFIRM', items })).toEqual({
+    expect(buildDisputeResolveBody({ resolutionType: 'CONFIRM', items, ...party })).toEqual({
       resolutionType: 'CONFIRM',
       restoreInventory: undefined,
-      items
+      items,
+      ...party
     });
     expect(
       buildDisputeResolveBody({
         resolutionType: 'KEEP',
-        items: [{ skuId: 'ignored', quantity: 9 }]
+        items: [{ skuId: 'ignored', quantity: 9 }],
+        responsibilityParty: 'CONSUMER',
+        reasonCode: 'OTHER'
       })
     ).toEqual({
       resolutionType: 'KEEP',
       restoreInventory: undefined,
-      items: []
+      items: [],
+      responsibilityParty: 'CONSUMER',
+      reasonCode: 'OTHER'
     });
-    expect(buildDisputeResolveBody({ resolutionType: 'WAIVE', restoreInventory: false })).toEqual({
+    // 过期强制不回库
+    expect(
+      buildDisputeResolveBody({
+        resolutionType: 'WAIVE',
+        restoreInventory: true,
+        responsibilityParty: 'MERCHANT',
+        reasonCode: 'EXPIRED'
+      })
+    ).toEqual({
       resolutionType: 'WAIVE',
       restoreInventory: false,
-      items: []
+      items: [],
+      responsibilityParty: 'MERCHANT',
+      reasonCode: 'EXPIRED'
     });
   });
 
   it('驳回理由字段名对齐后端 ResolveDisputeRequest.rejectReason（非 reason）', () => {
+    const party = { responsibilityParty: 'CONSUMER', reasonCode: 'OTHER' } as const;
     expect(
-      buildDisputeResolveBody({ resolutionType: 'KEEP', rejectReason: '  经核实维持原账单  ' })
+      buildDisputeResolveBody({
+        resolutionType: 'KEEP',
+        rejectReason: '  经核实维持原账单  ',
+        ...party
+      })
     ).toEqual({
       resolutionType: 'KEEP',
       restoreInventory: undefined,
       items: [],
+      ...party,
       rejectReason: '经核实维持原账单'
     });
     // 空/纯空白不下发，避免空串覆盖后端默认文案
-    expect(buildDisputeResolveBody({ resolutionType: 'KEEP', rejectReason: '   ' })).toEqual({
+    expect(
+      buildDisputeResolveBody({ resolutionType: 'KEEP', rejectReason: '   ', ...party })
+    ).toEqual({
       resolutionType: 'KEEP',
       restoreInventory: undefined,
-      items: []
+      items: [],
+      ...party
     });
   });
 

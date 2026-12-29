@@ -2,7 +2,9 @@ package com.aicabinet.trade.api;
 
 import com.aicabinet.common.dto.ApiResponse;
 import com.aicabinet.common.dto.InventoryLossRateRowDto;
+import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
+import jakarta.servlet.http.HttpServletRequest;
 import com.aicabinet.trade.service.InventoryLossRateService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -31,8 +33,10 @@ public class InventoryLossRateController {
     @RequiresPermissions("ops:replenishment:edit")
     @GetMapping("/inventory/write-off/loss-rate")
     public ApiResponse<List<InventoryLossRateRowDto>> lossRate(
+            HttpServletRequest request,
             @RequestParam(required = false) String month,
             @RequestParam(required = false) String groupBy) {
-        return ApiResponse.ok(lossRateService.monthlyLossRate(month, groupBy));
+        Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(lossRateService.monthlyLossRate(operatorId, month, groupBy));
     }
 }

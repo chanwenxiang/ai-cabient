@@ -17,6 +17,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
@@ -264,14 +266,39 @@ public class ConsumerMarketingService {
 
     @Transactional
     public CouponDto claimCampaign(Long userId, Long activityId) {
+        return claimCampaign(userId, activityId, null);
+    }
+
+    /**
+     * W-4（外部82条）：限领 &gt;1 也要有幂等。客户端为「一次领券意图」生成
+     * {@code idempotencyKey}，超时重试复用同一键 ⇒ 同一意图只发一张；
+     * 成功后再领下一张必须换新键（前端清键）。无键的老客户端保持计数闸旧行为。
+     */
+    @Transactional
+    public CouponDto claimCampaign(Long userId, Long activityId, String idempotencyKey) {
         if (userId == null || userId <= 0) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "请先登录");
         }
+        String claimKey = normalizeClaimIdempotencyKey(idempotencyKey);
         apiRateLimitService.assertCouponClaimAllowed(userId);
-        return runWithCampaignClaimLock(userId, activityId, () -> doClaimCampaign(userId, activityId));
+        return runWithCampaignClaimLock(userId, activityId,
+                () -> doClaimCampaign(userId, activityId, claimKey));
     }
 
-    private CouponDto doClaimCampaign(Long userId, Long activityId) {
+    static String normalizeClaimIdempotencyKey(String key) {
+        if (key == null || key.isBlank()) {
+            return null;
+        }
+        String trimmed = key.trim();
+        // source_ref 列宽 VARCHAR(64)：CAMPAIGN:{activity}:{user}:{key} 必须装得下，
+        // 键限 32 位安全字符，超限明确 400，不截断（截断会让不同意图撞键）。
+        if (!trimmed.matches("[A-Za-z0-9_-]{8,32}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "领券幂等键不合法");
+        }
+        return trimmed;
+    }
+
+    private CouponDto doClaimCampaign(Long userId, Long activityId, String claimKey) {
         // 不锁活动行：发券内部锁序为「券定义 → 活动预算」，此处先锁活动再发券
         // 与运营发券（定义 → 活动）构成 AB-BA 死锁。同用户并发由 claim 分布式锁串行，
         // 预算/配额由发券侧行锁兜底；活动状态为读校验，停用竞态窗口与原实现等价量级。
@@ -304,8 +331,14 @@ public class ConsumerMarketingService {
         int limit = Math.max(1, activity.getUserLimit());
         long claimed = userCouponRepository.countByUserIdAndCouponDefId(userId, def.getCouponDefId());
         // 限领 1 张时用确定性 sourceRef 幂等：响应丢失后重试返回已领券，不报「已领取」；
-        // 限领 >1 需客户端幂等键区分「再领一张」与重试，暂保持计数闸（见残留）。
-        String sourceRef = limit == 1 ? "CAMPAIGN:" + activityId + ":" + userId : null;
+        // 限领 >1 用客户端幂等键区分「再领一张」与重试（W-4）；无键老客户端只有计数闸。
+        String sourceRef = campaignSourceRef(limit, activityId, userId, claimKey);
+        if (sourceRef != null) {
+            var existing = couponService.findIssuedBySourceRef(userId, sourceRef);
+            if (existing.isPresent()) {
+                return existing.get();
+            }
+        }
         if (claimed >= limit) {
             if (sourceRef != null) {
                 var existing = couponService.findIssuedBySourceRef(userId, sourceRef);
@@ -320,6 +353,21 @@ public class ConsumerMarketingService {
                 : couponService.issueToUser(userId, def.getCouponDefId());
     }
 
+    static String campaignSourceRef(int limit, Long activityId, Long userId, String claimKey) {
+        String ref;
+        if (limit == 1) {
+            ref = "CAMPAIGN:" + activityId + ":" + userId;
+        } else if (claimKey == null) {
+            return null;
+        } else {
+            ref = "CAMPAIGN:" + activityId + ":" + userId + ":" + claimKey;
+        }
+        if (ref.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "领券幂等键过长");
+        }
+        return ref;
+    }
+
     static String campaignClaimLockKey(long userId, long activityId) {
         return "marketing:claim:" + userId + ":" + activityId;
     }
@@ -329,14 +377,29 @@ public class ConsumerMarketingService {
         if (!distributedLockService.tryLock(lockKey, 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "领券处理中，请稍后重试");
         }
+        boolean unlockAfterTx = false;
         try {
-            return action.get();
+            T result = action.get();
+            // W-4/6-1：锁在 @Transactional 内取，finally 解锁早于提交时并发第二笔
+            // 计数读不到未提交券 ⇒ 限领可超发。解锁延到事务完成（提交/回滚后）。
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        distributedLockService.unlock(lockKey);
+                    }
+                });
+                unlockAfterTx = true;
+            }
+            return result;
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "领券失败，请稍后重试", e);
         } finally {
-            distributedLockService.unlock(lockKey);
+            if (!unlockAfterTx) {
+                distributedLockService.unlock(lockKey);
+            }
         }
     }
 

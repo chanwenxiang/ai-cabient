@@ -304,10 +304,15 @@ class PlatformFundServiceTest {
         when(flowMapper.findByRefTypeAndRefId(PlatformFundService.FLOW_REF_OPS_MANUAL, "REQ-REPLAY"))
                 .thenReturn(Optional.of(existing));
 
+        AdminAuditService auditService = mock(AdminAuditService.class);
+        service.setAuditService(auditService);
         service.recharge(1L, 2_500L, 77L, "财务充值", "REQ-REPLAY");
 
         verify(accountMapper, never()).adjustBalance(anyLong(), anyLong());
         verify(flowMapper, never()).insert(any(PlatformFundFlow.class));
+        // 5-6：回放写 *_REPLAY 审计留痕，与首次落账动作区分
+        verify(auditService).appendLog(eq(77L), eq("PLATFORM_FUND_RECHARGE_REPLAY"),
+                eq("PLATFORM_FUND_ACCOUNT"), eq("1"), contains("REQ-REPLAY"));
     }
 
     /** 同键异额必须 409（CB-089），不得静默回放旧金额。 */

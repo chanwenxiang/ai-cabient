@@ -8,15 +8,10 @@
         提交走与 C 端同源的 /api/v2/account/verify，写的是当前登录用户的 user.verified；
         姓名 + 完整证件号只发权威库二要素核验，本地不落证件号。
       -->
-      <view v-if="opsAccount" class="card">
-        <text class="card-title">无需实名认证</text>
-        <text class="card-desc"
-          >当前为运营/团队子账号，不参与商户提现打款，实名由商户主账号办理。如需提现请使用商户主账号登录。</text
-        >
-      </view>
-
+      <!-- M14：商户主账号即运营号段（≥1亿），此前按号段隐藏表单判「无需实名」，
+           与提现要求申请人实名构成死循环。实名入口不再按号段区分。 -->
       <!-- 状态未知（加载中/接口失败）不得伪装未实名：已实名商户误入付费核验会重复计费 -->
-      <view v-else-if="verified === null" class="card">
+      <view v-if="verified === null" class="card">
         <text class="card-title">{{ statusLoading ? '正在确认实名状态…' : '实名状态未知' }}</text>
         <text class="card-desc">状态确认前不展示核验表单，避免已实名商户重复付费核验。</text>
         <app-button
@@ -69,12 +64,7 @@
 import { onLoad } from '@dcloudio/uni-app';
 import { ref } from 'vue';
 import { showSuccess } from '@/utils/notify';
-import {
-  merchantApi,
-  handleUnauthorized,
-  isMerchantLoggedIn,
-  getMerchantUserId
-} from '@/utils/merchant-api';
+import { merchantApi, handleUnauthorized, isMerchantLoggedIn } from '@/utils/merchant-api';
 
 /** null = 状态未知（未加载/加载失败），确认未实名（false）前不展示付费核验入口。 */
 const verified = ref<boolean | null>(null);
@@ -83,19 +73,9 @@ const realName = ref('');
 const idCard = ref('');
 const submitting = ref(false);
 const err = ref('');
-// MA-533：运营/团队子账号（userId ≥ 1 亿，与后端 CabinetConstants.OPERATOR_USER_ID_START 对齐）
-// 走实名接口必然 400「请求参数无效」——隐藏表单给明确说明，不发注定失败的请求。
-const OPERATOR_USER_ID_START = 100_000_000;
-const opsAccount = ref(false);
-
 onLoad(async () => {
   if (!isMerchantLoggedIn()) {
     handleUnauthorized();
-    return;
-  }
-  const uid = getMerchantUserId();
-  if (uid != null && uid >= OPERATOR_USER_ID_START) {
-    opsAccount.value = true;
     return;
   }
   await loadVerifiedStatus();

@@ -228,9 +228,28 @@ public class MachinePayeeBillService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "billMonth 须为 YYYY-MM");
             }
         }
+        return listBillsPage(operatorId, billMonth, status, 0, 100).items();
+    }
+
+    /** 服务端分页（wire page 0 起）：此前全量拉回前端切片，账单随月份无限增长。 */
+    public com.aicabinet.common.dto.PageResult<MachinePayeeBill> listBillsPage(
+            Long operatorId, String billMonth, String status, int page, int size) {
+        if (status != null && !status.isBlank()
+                && !Set.of("PENDING", "SETTLED", "VOID").contains(status.trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status 不在机器账单状态词表内");
+        }
+        if (billMonth != null && !billMonth.isBlank()) {
+            try {
+                YearMonth.parse(billMonth.trim());
+            } catch (RuntimeException e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "billMonth 须为 YYYY-MM");
+            }
+        }
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
         Set<String> allowed = merchantScopeService.allowedDeviceIds(operatorId);
         if (allowed != null && allowed.isEmpty()) {
-            return List.of();
+            return new com.aicabinet.common.dto.PageResult<>(List.of(), safePage, safeSize, 0L);
         }
         var query = Wrappers.<MachinePayeeBill>lambdaQuery()
                 .eq(billMonth != null && !billMonth.isBlank(), MachinePayeeBill::getBillMonth, billMonth)
@@ -239,9 +258,14 @@ public class MachinePayeeBillService {
         if (allowed != null) {
             query.in(MachinePayeeBill::getDeviceId, allowed);
         }
+        var p = billMapper.selectPage(
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(safePage + 1L, safeSize),
+                query);
         // 列表面电话脱敏（配置编辑面另走 config()）；明文只在出账快照列里供线下联系核对时经配置查看
-        return billMapper.selectList(query).stream().peek(b ->
-                b.setPayeePhone(com.aicabinet.common.util.PhoneMask.mask(b.getPayeePhone()))).toList();
+        p.getRecords().forEach(b ->
+                b.setPayeePhone(com.aicabinet.common.util.PhoneMask.mask(b.getPayeePhone())));
+        return new com.aicabinet.common.dto.PageResult<>(
+                p.getRecords(), safePage, safeSize, p.getTotal());
     }
 
     /**

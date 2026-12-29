@@ -53,6 +53,13 @@ public interface SiteRentBillMapper extends BaseTradeMapper<SiteRentBill> {
         return selectPage(new Page<>(page, size), q);
     }
 
+    default long countVoidByContractAndMonth(Long contractId, String billMonth) {
+        return selectCount(Wrappers.<SiteRentBill>lambdaQuery()
+                .eq(SiteRentBill::getContractId, contractId)
+                .eq(SiteRentBill::getBillMonth, billMonth)
+                .eq(SiteRentBill::getStatus, "VOID"));
+    }
+
     default long countNonVoidByContractAndMonth(Long contractId, String billMonth) {
         return selectCount(Wrappers.<SiteRentBill>lambdaQuery()
                 .eq(SiteRentBill::getContractId, contractId)

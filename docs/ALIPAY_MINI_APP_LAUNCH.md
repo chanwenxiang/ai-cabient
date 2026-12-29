@@ -1,5 +1,9 @@
 # 支付宝小程序（消费者端）上线清单
 
+> 🔴 **壳小程序已弃用（2026-12-29 用户口径：支付宝壳不用了）**：`clients/alipay-mp-shell`
+> 不是发布物/审核载体/守约页，勿提交审核或发布；文件保留待删除确认。
+> 唯一发布路径是 consumer-mp mp-alipay。文中涉及壳的段落均为历史追溯。
+
 > 状态：**代码侧已接通**（2026-11-19，MA-363/364）；**平台侧 1、3 项已完成**（2026-11-20 用户确认）。
 > 本文只列「还差什么」，按「谁能做」分组：平台侧（必须你在支付宝后台点）→ 部署侧 → 验收。
 >
@@ -29,7 +33,7 @@
 | 环节 | 实现 | 复核方式 |
 | --- | --- | --- |
 | 编译通路 | `@dcloudio/uni-mp-alipay` 同版本平台包 + `manifest.json` 的 `mp-alipay` 节点 | `pnpm --filter @aicabinet/consumer-mp build:mp-alipay:dev` |
-| appid 注入 | `scripts/inject-alipay-mp-env.mjs`：release 缺 `MP_ALIPAY_APPID` 直接失败（避免 `touristappid` 包） | 不配变量跑 `build:mp-alipay` 应红 |
+| appid 注入 | `scripts/inject-alipay-mp-env.mjs`：未配 env 回落已确认真实端 appid `2021007118617439`，release 配异值直接失败 | 配异值跑 `build:mp-alipay` 应红；不配应注入已确认值 |
 | 静默登录 | `my.getAuthCode(scopes=auth_base)` → `POST /api/v2/auth/alipay/login`（服务端 `alipay.system.oauth.token` 换 user_id 建档） | 真机扫码后应直接进首页 |
 | 小程序内支付 | `alipay.trade.create`（`buyer_id` + `product_code=JSAPI_PAY`）→ 客户端 `my.tradePay({tradeNO})` → 轮询到账 | 充值 1 元，看钱包余额 |
 | 落地页分流 | `/o/{deviceId}`：支付宝 UA → 先小程序承接页（`alipays://`），未配小程序才回落 H5/引导页 | `curl -A AlipayClient https://<域名>/o/<柜机号>` |
@@ -44,7 +48,7 @@
 > 柜机 2026-11-21 上电，之后走第四节验收。
 
 1. ✅ **确认小程序应用与 appid** —— **已完成（2026-11-20）**
-   现有 `clients/alipay-mp-shell/mini.project.json` 里的 `2021007118617439` 已确认是**小程序**应用。
+   `2021007118617439` 已确认是**小程序**应用，且 2026-12-29 用户确认归消费者真实端 mp-alipay（壳已弃用不用，见第三节 appid 口径）。
    注意网页应用 `2021007112617393`（wap 支付）与它**不能互换**：`trade.create` 只认小程序应用的 app_id。
 
 2. **签约「小程序支付」产品** —— ⛔ **暂搁置（2026-11-19）**
@@ -122,14 +126,15 @@ ALIPAY_NOTIFY_URL=https://<域名>/api/v2/payment/alipay/notify
 > 🔴 **appid 口径（2026-12-22 审查 F-01 / B-4）**：
 > - 小程序 `my.getAuthCode` 的 code 必须用**小程序应用** `ALIPAY_MP_APP_ID` 换 user_id；
 >   `AlipayOauthClient` 在 `ALIPAY_MP_ENABLED=true` 且 `ALIPAY_MP_APP_ID` 非空时已优先使用小程序 app_id（未配才回退 `ALIPAY_APP_ID`）。上线前仍须核对部署环境这两个值，不要再把 `ALIPAY_APP_ID` 写成小程序 appid。
-> - 审核壳 `clients/alipay-mp-shell` 与消费者真实支付宝端**共用同一个 appid `2021007118617439`**；
->   一个 appid 只有一条线上版本线，真实端一发布就会覆盖壳，壳的芝麻先享守约页（`pages/orders/orders`）会失效。
->   上线顺序必须二选一：① 给真实端单独申请小程序 appid；② 先把守约页并入真实端再下线壳。**禁止在未处理前直接发布真实端覆盖壳。**
+> - 已弃用壳 `clients/alipay-mp-shell` 与消费者真实支付宝端历史上**共用同一个 appid `2021007118617439`**；
+>   2026-12-29 用户确认该 appid 归真实端、壳不用了：真实端发布覆盖壳线上版本为预期，
+>   `inject-alipay-mp-env.mjs` 不再要求 ACK、不再同 appid 拦截；manifest 已写该 appid，
+>   env 未配时注入回落该值，release 配异值 fail-closed。壳目录删除仍待确认，删除时同步移除残留门禁。
 
-客户端（`clients/consumer-mp/.env.production.local`）：
+客户端 appid 无需再配 env（可选覆盖须与已确认值一致）：
 
 ```
-MP_ALIPAY_APPID=2021007118617439
+# MP_ALIPAY_APPID=2021007118617439  # 可选；不配自动回落已确认值
 ```
 
 然后：

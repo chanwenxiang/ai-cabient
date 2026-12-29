@@ -6,7 +6,7 @@ import { loadRuntimeDict as sharedLoadRuntimeDict } from '@aicabinet/shared-uni/
 import { localizeApiMessage } from '@aicabinet/shared-uni/format';
 import { withQuery } from '@aicabinet/shared-uni/query';
 import { clearPreferredDeviceId } from '@/utils/preferred-device';
-import { setOrgFilter } from '@/utils/org-filter';
+import { getOrgFilter, setOrgFilter } from '@/utils/org-filter';
 import {
   mpRequest,
   createMpApiError,
@@ -939,11 +939,13 @@ export const merchantApi = {
     password: string;
     displayName?: string;
     roleKey?: string;
+    merchantId?: string;
   }) =>
     request<import('@aicabinet/shared-types').MerchantUserDto>(
       MerchantEndpoints.teamUsers,
       'POST',
-      body
+      // M15：邀请只绑当前组织商户（未切组织且多商户时后端 400 引导先切换）
+      { ...body, merchantId: body.merchantId ?? (getOrgFilter() || undefined) }
     ),
   updateTeamUser: (userId: number, body: { displayName?: string; roleKey?: string }) =>
     request<import('@aicabinet/shared-types').MerchantUserDto>(
@@ -1049,8 +1051,13 @@ export const merchantApi = {
       const reason = settled[0].reason;
       throw reason instanceof Error ? reason : new Error('异常列表加载失败');
     }
+    const mergedItems = mergeExceptionRowsById(open.items, processing.items);
     return {
-      items: mergeExceptionRowsById(open.items, processing.items),
+      items: mergedItems,
+      // M-18 诚实口径：total=服务端两状态总数，shown=去重后实际已加载条数，
+      // truncated=分页预算封顶。页面据此明示「仅显示最近 shown 条（共 total）」。
+      shown: mergedItems.length,
+      statusTotals: { OPEN: open.total || 0, PROCESSING: processing.total || 0 },
       total: (open.total || 0) + (processing.total || 0),
       // 单侧失败保留另一侧时必须明示部分失败，页面据此提示+角标不下降
       partialFailure:
@@ -1238,7 +1245,11 @@ export const merchantApi = {
   /** 保存（全量）：改确认值 / 加品 / 批量移除 */
   savePrepOrderItems: (
     id: number | string,
-    body: import('@aicabinet/shared-types').OpenApiMerchantPrepOrderSaveRequest
+    // M21/M-6：expectedItemsVersion 明细乐观令牌、remark 备货备注（生成类型待 openapi 同步，先拓宽）
+    body: import('@aicabinet/shared-types').OpenApiMerchantPrepOrderSaveRequest & {
+      expectedItemsVersion?: string;
+      remark?: string;
+    }
   ) =>
     request<import('@aicabinet/shared-types').OpenApiMerchantPrepOrderDetailDto>(
       MerchantEndpoints.prepOrderItems(id),
@@ -1483,10 +1494,17 @@ export const merchantApi = {
       MerchantEndpoints.disputeClaim(ticketId),
       'POST'
     ),
+  // M5：消息范围跟随当前组织（getOrgFilter 空=全部绑定商户聚合，后端校验归属）
   notifications: (limit = 50) =>
-    request<OpenApiNotificationDto[]>(MerchantEndpoints.notifications(limit)),
+    request<OpenApiNotificationDto[]>(
+      MerchantEndpoints.notifications(limit, getOrgFilter() || undefined)
+    ),
   notificationUnreadCount: () =>
-    request<{ count: number }>(MerchantEndpoints.notificationsUnreadCount),
+    request<{ count: number }>(
+      MerchantEndpoints.notificationsUnreadCount(getOrgFilter() || undefined)
+    ),
+  // M5 补：标记已读不带组织过滤——列表拉取后切组织再点旧消息不应误 403；
+  // 后端仍以全部绑定商户集校验归属，范围不放大。
   markNotificationRead: (id: number) =>
     request<void>(MerchantEndpoints.notificationRead(id), 'POST'),
   /** 费用明细（租金/流量费逐条，只读最近 200 条）。 */

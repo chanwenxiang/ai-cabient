@@ -7,6 +7,7 @@ import com.aicabinet.trade.config.WeChatPayProperties;
 import com.aicabinet.trade.service.AdminAuditService;
 import com.aicabinet.trade.service.WeChatPayoutAuthorizationService;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -59,6 +60,32 @@ public class WechatPayoutAuthorizationController {
         return ApiResponse.ok(new WechatPayoutAuthResponse(
                 result.outAuthorizationNo(), result.packageInfo(), result.state(),
                 wxPayProperties.mchId()));
+    }
+
+    /**
+     * W-7：查询本人授权状态。authz: self-service —— userId 来自登录态，
+     * openid/授权单号服务端反查，前端不能指定他人单号。
+     * state：WAIT_USER_CONFIRM 待确认 / TAKING_EFFECT 已生效 / CLOSED 已关闭 /
+     * NOT_FOUND 微信侧无此授权（未开通）。
+     */
+    @GetMapping("/authorization")
+    public ApiResponse<WechatPayoutAuthResponse> authorizationStatus(HttpServletRequest request) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        var result = authorizationService.queryAuthorization(userId);
+        return ApiResponse.ok(new WechatPayoutAuthResponse(
+                result.outAuthorizationNo(), null, result.state(), wxPayProperties.mchId()));
+    }
+
+    /** W-7：解除本人授权（解约）。authz: self-service，同查询口径；留痕审计。 */
+    @PostMapping("/authorization/close")
+    public ApiResponse<WechatPayoutAuthResponse> closeAuthorization(HttpServletRequest request) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        var result = authorizationService.closeAuthorization(userId);
+        auditService.appendLog(userId, "WECHAT_PAYOUT_AUTHORIZE_CLOSE", "PAYOUT_AUTHORIZATION",
+                result.outAuthorizationNo(),
+                "解除微信免确认收款授权 state=" + result.state());
+        return ApiResponse.ok(new WechatPayoutAuthResponse(
+                result.outAuthorizationNo(), null, result.state(), wxPayProperties.mchId()));
     }
 
     public record AuthorizationRequest(String displayName) {}

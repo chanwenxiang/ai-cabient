@@ -57,11 +57,45 @@ class ProductionStartupValidatorPaymentModeTest {
         assertThatCode(v::validateProductionConfig).doesNotThrowAnyException();
     }
 
-    /** 全部其余凭据均为「合法生产值」，只让微信三件套/身份核验按参数变化。 */
+    // A11：支付宝同档分级——enabled 但证书不全硬拒绝；小程序开但主应用未配硬拒绝；
+    // 显式关闭放行（WARN）。
+    @Test
+    void prodAlipayEnabledButUnconfiguredThrows() {
+        ProductionStartupValidator v = build(false, false, false, false, true, true, false, false, false);
+        assertThatThrownBy(v::validateProductionConfig)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Alipay configuration");
+    }
+
+    @Test
+    void prodAlipayMpEnabledWithoutMainAppThrows() {
+        ProductionStartupValidator v = build(false, false, false, false, true, false, false, true, true);
+        assertThatThrownBy(v::validateProductionConfig)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ALIPAY_MP_ENABLED=true requires Alipay main-app");
+    }
+
+    @Test
+    void prodAlipayExplicitlyDisabledPasses() {
+        ProductionStartupValidator v = build(false, false, false, false, true, false, false, false, false);
+        assertThatCode(v::validateProductionConfig).doesNotThrowAnyException();
+    }
+
     private static ProductionStartupValidator build(
             boolean payEnabled, boolean payConfigured,
             boolean miniappEnabled, boolean miniappConfigured,
             boolean identityConfigured) {
+        return build(payEnabled, payConfigured, miniappEnabled, miniappConfigured,
+                identityConfigured, false, false, false, false);
+    }
+
+    /** 全部其余凭据均为「合法生产值」，只让微信/支付宝开关与身份核验按参数变化。 */
+    private static ProductionStartupValidator build(
+            boolean payEnabled, boolean payConfigured,
+            boolean miniappEnabled, boolean miniappConfigured,
+            boolean identityConfigured,
+            boolean alipayEnabled, boolean alipayConfigured,
+            boolean alipayMpEnabled, boolean alipayMpConfigured) {
         Environment environment = mock(Environment.class);
         when(environment.getActiveProfiles()).thenReturn(new String[] {"prod"});
         when(environment.getProperty("spring.datasource.password", "")).thenReturn("prod-db-password-not-default");
@@ -125,6 +159,14 @@ class ProductionStartupValidatorPaymentModeTest {
         IdentityVerifyProperties identityVerifyProperties = mock(IdentityVerifyProperties.class);
         when(identityVerifyProperties.isConfigured()).thenReturn(identityConfigured);
 
+        AlipayProperties alipayProperties = mock(AlipayProperties.class);
+        when(alipayProperties.enabled()).thenReturn(alipayEnabled);
+        when(alipayProperties.isConfigured()).thenReturn(alipayEnabled && alipayConfigured);
+
+        AlipayMiniProperties alipayMiniProperties = mock(AlipayMiniProperties.class);
+        when(alipayMiniProperties.enabled()).thenReturn(alipayMpEnabled);
+        when(alipayMiniProperties.isConfigured()).thenReturn(alipayMpEnabled && alipayMpConfigured);
+
         return new ProductionStartupValidator(
                 environment,
                 securityProperties,
@@ -141,6 +183,8 @@ class ProductionStartupValidatorPaymentModeTest {
                 checkoutProperties,
                 lineWithdrawProperties,
                 merchantWithdrawProperties,
-                identityVerifyProperties);
+                identityVerifyProperties,
+                alipayProperties,
+                alipayMiniProperties);
     }
 }

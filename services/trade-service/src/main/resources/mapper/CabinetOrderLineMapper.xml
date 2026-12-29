@@ -117,84 +117,13 @@
        成本只计可计状态（statuses 由调用方传 CommissionBaseCalc.COUNTABLE_STATUSES）。
        旧式用 total_amount_cents 当分摊分母：券/优惠后 total 小于行金额合计时比例被放大成 1，
        退款额变成行金额 600 而实际只退 410（W2 B9 实测）。 -->
-  <select id="selectSkuBreakdownBetween" resultType="java.util.LinkedHashMap">
-    WITH order_lines AS (
-      SELECT l.id, l.order_id, l.sku_id, l.sku_name,
-             COALESCE(l.quantity, 0) AS quantity,
-             COALESCE(l.line_amount_cents, 0) AS line_amount_cents,
-             COALESCE(l.unit_cost_cents, 0) AS unit_cost_cents,
-             CASE WHEN COALESCE(o.paid_amount_cents, 0) &gt; 0
-                  THEN o.paid_amount_cents
-                  ELSE GREATEST(COALESCE(o.total_amount_cents, 0), 0) END AS order_gross,
-             GREATEST(COALESCE(o.refunded_cents, 0), 0) AS order_refunded,
-             CASE WHEN UPPER(o.status) IN
-                  <foreach collection="cogsStatuses" item="__cst" open="(" separator="," close=")">#{__cst}</foreach>
-                  THEN 1 ELSE 0 END AS countable,
-             SUM(COALESCE(l.line_amount_cents, 0)) OVER (PARTITION BY l.order_id) AS order_line_total,
-             ROW_NUMBER() OVER (PARTITION BY l.order_id ORDER BY l.id) AS rn,
-             COUNT(*) OVER (PARTITION BY l.order_id) AS line_cnt
-      FROM cabinet_order_line l
-      JOIN cabinet_order o ON o.order_id = l.order_id
-      WHERE o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
-        AND UPPER(o.status) IN
-        <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
-    ),
-    alloc AS (
-      SELECT ol.*,
-             CASE WHEN ol.order_line_total &gt; 0
-                  THEN (CAST(ol.order_gross AS bigint) * ol.line_amount_cents) / ol.order_line_total
-                  ELSE 0 END AS rev_alloc,
-             CASE WHEN ol.order_line_total &gt; 0
-                  THEN (CAST(ol.order_refunded AS bigint) * ol.line_amount_cents) / ol.order_line_total
-                  ELSE 0 END AS ref_alloc
-      FROM order_lines ol
-    ),
-    allocated AS (
-      SELECT a.*,
-             CASE WHEN a.order_line_total &gt; 0
-                  THEN a.rev_alloc + CASE WHEN a.rn = a.line_cnt
-                                           THEN a.order_gross - SUM(a.rev_alloc) OVER (PARTITION BY a.order_id)
-                                           ELSE 0 END
-                  WHEN a.rn = 1 THEN a.order_gross
-                  ELSE 0 END AS rev_cents,
-             CASE WHEN a.order_line_total &gt; 0
-                  THEN a.ref_alloc + CASE WHEN a.rn = a.line_cnt
-                                           THEN a.order_refunded - SUM(a.ref_alloc) OVER (PARTITION BY a.order_id)
-                                           ELSE 0 END
-                  WHEN a.rn = 1 THEN a.order_refunded
-                  ELSE 0 END AS ref_cents
-      FROM alloc a
-    )
-    <!-- 只按 sku_id 分组：商品改名后历史行 sku_name 快照不同，按 (id,name) 分组会把同一
-         SKU 拆成多行（dimKey 重复、前端 row-key/勾选冲突、行数虚增）；名称取 MAX 仅作展示。
-         ORDER BY 带 sku_id 次序键：营收并列时跨页请求顺序稳定，防分页重复/漏行。 -->
-    SELECT sku_id AS c0, MAX(sku_name) AS c1,
-           COALESCE(SUM(quantity), 0) AS c2,
-           COALESCE(SUM(rev_cents), 0) AS c3,
-           COALESCE(SUM(CASE WHEN countable = 1 THEN quantity * unit_cost_cents ELSE 0 END), 0) AS c4,
-           COUNT(DISTINCT order_id) AS c5,
-           COALESCE(SUM(ref_cents), 0) AS c6,
-           COUNT(DISTINCT CASE WHEN order_refunded &gt; 0 THEN order_id END) AS c7
-    FROM allocated
-    GROUP BY sku_id
-    ORDER BY COALESCE(SUM(rev_cents), 0) DESC, sku_id ASC
-  </select>
-
-  <select id="selectSkuBreakdownByDevicesSince" resultType="java.util.LinkedHashMap">
-    SELECT l.sku_id AS c0, l.sku_name AS c1,
-           COALESCE(SUM(l.quantity), 0) AS c2,
-           COALESCE(SUM(l.line_amount_cents), 0) AS c3,
-           COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0) AS c4,
-           COUNT(DISTINCT o.order_id) AS c5
-    FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
-    WHERE o.device_id IN
-    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
-    AND o.created_at &gt;= #{since}
-    GROUP BY l.sku_id, l.sku_name
-    ORDER BY SUM(l.line_amount_cents) DESC
-  </select>
-
-  <select id="selectSkuBreakdownByDevicesBetween" resultType="java.util.LinkedHashMap">
+  <!-- 7-5 销售报表统一分组片段：各维输出同形列
+       (dim_key, dim_label, order_count, qty, revenue_cents, cogs_cents,
+        refunded_cents, refund_order_count)，金额整数分。
+       参数契约：deviceIds=null 不限范围；空集由调用方短路（片段对空集不加 IN，
+       直调空集会变成全平台，禁止）。statuses=销售报表状态集（含 REFUNDED），
+       cogsStatuses=CommissionBaseCalc.COUNTABLE_STATUSES，均由调用方传同源常量。 -->
+  <sql id="salesReportSkuGrouped">
     WITH order_lines AS (
       SELECT l.id, l.order_id, l.sku_id, l.sku_name,
              COALESCE(l.quantity, 0) AS quantity,
@@ -246,20 +175,20 @@
                   ELSE 0 END AS ref_cents
       FROM alloc a
     )
-    <!-- 同 selectSkuBreakdownBetween：只按 sku_id 分组防改名拆行，次序键保分页稳定 -->
-    SELECT sku_id AS c0, MAX(sku_name) AS c1,
-           COALESCE(SUM(quantity), 0) AS c2,
-           COALESCE(SUM(rev_cents), 0) AS c3,
-           COALESCE(SUM(CASE WHEN countable = 1 THEN quantity * unit_cost_cents ELSE 0 END), 0) AS c4,
-           COUNT(DISTINCT order_id) AS c5,
-           COALESCE(SUM(ref_cents), 0) AS c6,
-           COUNT(DISTINCT CASE WHEN order_refunded &gt; 0 THEN order_id END) AS c7
+    <!-- 只按 sku_id 分组：商品改名后历史行 sku_name 快照不同，按 (id,name) 分组会把同一
+         SKU 拆成多行（dimKey 重复、前端 row-key/勾选冲突、行数虚增）；名称取 MAX 仅作展示。 -->
+    SELECT sku_id AS dim_key, MAX(sku_name) AS dim_label,
+           CAST(COUNT(DISTINCT order_id) AS bigint) AS order_count,
+           CAST(COALESCE(SUM(quantity), 0) AS bigint) AS qty,
+           CAST(COALESCE(SUM(rev_cents), 0) AS bigint) AS revenue_cents,
+           CAST(COALESCE(SUM(CASE WHEN countable = 1 THEN quantity * unit_cost_cents ELSE 0 END), 0) AS bigint) AS cogs_cents,
+           CAST(COALESCE(SUM(ref_cents), 0) AS bigint) AS refunded_cents,
+           CAST(COUNT(DISTINCT CASE WHEN order_refunded &gt; 0 THEN order_id END) AS bigint) AS refund_order_count
     FROM allocated
     GROUP BY sku_id
-    ORDER BY COALESCE(SUM(rev_cents), 0) DESC, sku_id ASC
-  </select>
+  </sql>
 
-  <select id="selectDeviceBreakdownBetween" resultType="java.util.LinkedHashMap">
+  <sql id="salesReportDeviceGrouped">
     WITH order_lines AS (
       SELECT o.order_id, o.device_id,
              COALESCE(l.quantity, 0) AS quantity,
@@ -290,20 +219,21 @@
       FROM order_lines
       GROUP BY order_id, device_id
     )
-    SELECT device_id AS c0,
-           COALESCE(SUM(qty), 0) AS c1,
-           COALESCE(SUM(gross), 0) AS c2,
-           COALESCE(SUM(cogs), 0) AS c3,
-           COUNT(*) AS c4,
-           COALESCE(SUM(refunded), 0) AS c5,
-           COUNT(*) FILTER (WHERE refunded &gt; 0) AS c6
-    FROM order_agg
-    GROUP BY device_id
-    ORDER BY COALESCE(SUM(gross), 0) DESC, device_id ASC
-  </select>
+    SELECT oa.device_id AS dim_key,
+           COALESCE(MAX(d.device_name), oa.device_id) AS dim_label,
+           CAST(COUNT(*) AS bigint) AS order_count,
+           CAST(COALESCE(SUM(oa.qty), 0) AS bigint) AS qty,
+           CAST(COALESCE(SUM(oa.gross), 0) AS bigint) AS revenue_cents,
+           CAST(COALESCE(SUM(oa.cogs), 0) AS bigint) AS cogs_cents,
+           CAST(COALESCE(SUM(oa.refunded), 0) AS bigint) AS refunded_cents,
+           CAST(COUNT(*) FILTER (WHERE oa.refunded &gt; 0) AS bigint) AS refund_order_count
+    FROM order_agg oa
+    LEFT JOIN device_info d ON d.device_id = oa.device_id
+         AND COALESCE(d.is_deleted, false) = false
+    GROUP BY oa.device_id
+  </sql>
 
-  <!-- 按支付渠道汇总；MA-658 与货柜维同口径（实付/应收 − 实际退款，成本只计可计状态） -->
-  <select id="selectChannelBreakdownBetween" resultType="java.util.LinkedHashMap">
+  <sql id="salesReportChannelGrouped">
     WITH order_lines AS (
       SELECT o.order_id,
              UPPER(COALESCE(NULLIF(TRIM(o.pay_channel), ''), 'UNKNOWN')) AS pay_channel,
@@ -335,16 +265,200 @@
       FROM order_lines
       GROUP BY order_id, pay_channel
     )
-    SELECT pay_channel AS c0,
-           COALESCE(SUM(qty), 0) AS c1,
-           COALESCE(SUM(gross), 0) AS c2,
-           COALESCE(SUM(cogs), 0) AS c3,
-           COUNT(*) AS c4,
-           COALESCE(SUM(refunded), 0) AS c5,
-           COUNT(*) FILTER (WHERE refunded &gt; 0) AS c6
+    SELECT pay_channel AS dim_key,
+           CASE pay_channel
+             WHEN 'WECHAT' THEN '微信'
+             WHEN 'ALIPAY' THEN '支付宝'
+             WHEN 'BALANCE' THEN '余额'
+             WHEN 'PAYSCORE' THEN '支付分'
+             WHEN 'MOCK' THEN 'Mock'
+             WHEN 'UNKNOWN' THEN '未知'
+             ELSE pay_channel END AS dim_label,
+           CAST(COUNT(*) AS bigint) AS order_count,
+           CAST(COALESCE(SUM(qty), 0) AS bigint) AS qty,
+           CAST(COALESCE(SUM(gross), 0) AS bigint) AS revenue_cents,
+           CAST(COALESCE(SUM(cogs), 0) AS bigint) AS cogs_cents,
+           CAST(COALESCE(SUM(refunded), 0) AS bigint) AS refunded_cents,
+           CAST(COUNT(*) FILTER (WHERE refunded &gt; 0) AS bigint) AS refund_order_count
     FROM order_agg
     GROUP BY pay_channel
-    ORDER BY COALESCE(SUM(gross), 0) DESC, pay_channel ASC
+  </sql>
+
+  <!-- 品类维：商品分组行按 sku_catalog.category 归并（目录缺失/已删/未填归「未分类」）。
+       category 存 category_code 字典值：字典命中翻中文标签，未收录历史自由文本原样透出
+       （与原 Java categoryLabel 同口径：lookup 键 UPPER(TRIM(raw))，miss 返回 raw 原文；
+       字典取 sort_order/dict_value 首个非空标签，同 labelMapOf putIfAbsent）。
+       order_count/refund_order_count 是商品行计数之和（多商品同品类单重复计），
+       与原内存归并一致，合计订单数另走去重查询覆盖。 -->
+  <sql id="salesReportCategoryGrouped">
+    SELECT labelled.category_label AS dim_key,
+           labelled.category_label AS dim_label,
+           CAST(COALESCE(SUM(labelled.order_count), 0) AS bigint) AS order_count,
+           CAST(COALESCE(SUM(labelled.qty), 0) AS bigint) AS qty,
+           CAST(COALESCE(SUM(labelled.revenue_cents), 0) AS bigint) AS revenue_cents,
+           CAST(COALESCE(SUM(labelled.cogs_cents), 0) AS bigint) AS cogs_cents,
+           CAST(COALESCE(SUM(labelled.refunded_cents), 0) AS bigint) AS refunded_cents,
+           CAST(COALESCE(SUM(labelled.refund_order_count), 0) AS bigint) AS refund_order_count
+    FROM (
+      SELECT g.*,
+             CASE WHEN cat.category IS NULL OR TRIM(cat.category) = '' THEN '未分类'
+                  ELSE COALESCE(
+                    (SELECT dd.dict_label FROM sys_dict_data dd
+                     WHERE dd.dict_type = 'category_code'
+                       AND dd.dict_value = UPPER(TRIM(cat.category))
+                       AND dd.dict_label IS NOT NULL AND TRIM(dd.dict_label) &lt;&gt; ''
+                     ORDER BY dd.sort_order ASC, dd.dict_value ASC
+                     LIMIT 1),
+                    cat.category)
+             END AS category_label
+      FROM (
+        <include refid="salesReportSkuGrouped"/>
+      ) g
+      LEFT JOIN sku_catalog cat ON cat.sku_id = g.dim_key
+           AND COALESCE(cat.is_deleted, false) = false
+    ) labelled
+    GROUP BY labelled.category_label
+  </sql>
+
+  <!-- 商户维：柜机分组行按 device_info.merchant_id 归并；柜机缺失/已删/商户为空落 ''（未绑定），
+       商户已删或查无此户时标签回落商户 ID。与原内存归并同口径。 -->
+  <sql id="salesReportMerchantGrouped">
+    SELECT COALESCE(d.merchant_id, '') AS dim_key,
+           COALESCE(MAX(m.merchant_name),
+                    CASE WHEN COALESCE(MAX(d.merchant_id), '') = '' THEN '(未绑定)'
+                         ELSE MAX(d.merchant_id) END) AS dim_label,
+           CAST(COALESCE(SUM(g.order_count), 0) AS bigint) AS order_count,
+           CAST(COALESCE(SUM(g.qty), 0) AS bigint) AS qty,
+           CAST(COALESCE(SUM(g.revenue_cents), 0) AS bigint) AS revenue_cents,
+           CAST(COALESCE(SUM(g.cogs_cents), 0) AS bigint) AS cogs_cents,
+           CAST(COALESCE(SUM(g.refunded_cents), 0) AS bigint) AS refunded_cents,
+           CAST(COALESCE(SUM(g.refund_order_count), 0) AS bigint) AS refund_order_count
+    FROM (
+      <include refid="salesReportDeviceGrouped"/>
+    ) g
+    LEFT JOIN device_info d ON d.device_id = g.dim_key
+         AND COALESCE(d.is_deleted, false) = false
+    LEFT JOIN merchant m ON m.merchant_id = d.merchant_id
+         AND COALESCE(m.is_deleted, false) = false
+    GROUP BY COALESCE(d.merchant_id, '')
+  </sql>
+
+  <sql id="salesReportGroupedByDimension">
+    <choose>
+      <when test="dimension == 'DEVICE'"><include refid="salesReportDeviceGrouped"/></when>
+      <when test="dimension == 'CHANNEL'"><include refid="salesReportChannelGrouped"/></when>
+      <when test="dimension == 'CATEGORY'"><include refid="salesReportCategoryGrouped"/></when>
+      <when test="dimension == 'MERCHANT'"><include refid="salesReportMerchantGrouped"/></when>
+      <otherwise><include refid="salesReportSkuGrouped"/></otherwise>
+    </choose>
+  </sql>
+
+  <!-- 7-5 真 SQL 分页：排序/分页/合计全下推。dimension/sortKey 由服务层白名单归一后下推，
+       本文件只做固定分支选择，禁止把原始请求参数拼进 SQL。
+       默认序：MARGIN 维毛利降序，其余营收降序；显式排序营收/退款/毛利；
+       次序键 dim_key 恒升序（并列行跨页稳定，与原内存排序一致）。
+       毛利 = 营收 − MAX(退款,0) − 成本（同原 marginCents，不钳净额）。
+       total_* 为窗口合计（全量非本页）；空页（offset 越界）无行带合计，
+       调用方改走 selectSalesReportTotals 补合计。 -->
+  <select id="selectSalesReportGrouped" resultType="java.util.LinkedHashMap">
+    SELECT g.dim_key AS dim_key, g.dim_label AS dim_label,
+           g.order_count AS order_count, g.qty AS qty,
+           g.revenue_cents AS revenue_cents, g.cogs_cents AS cogs_cents,
+           CAST(g.revenue_cents - GREATEST(g.refunded_cents, 0) - g.cogs_cents AS bigint) AS margin_cents,
+           g.refunded_cents AS refunded_cents,
+           g.refund_order_count AS refund_order_count,
+           CAST(COUNT(*) OVER () AS bigint) AS total_rows,
+           CAST(COALESCE(SUM(g.qty) OVER (), 0) AS bigint) AS total_qty,
+           CAST(COALESCE(SUM(g.revenue_cents) OVER (), 0) AS bigint) AS total_revenue_cents,
+           CAST(COALESCE(SUM(g.cogs_cents) OVER (), 0) AS bigint) AS total_cogs_cents,
+           CAST(COALESCE(SUM(g.refunded_cents) OVER (), 0) AS bigint) AS total_refunded_cents,
+           CAST(COALESCE(SUM(g.revenue_cents - GREATEST(g.refunded_cents, 0) - g.cogs_cents) OVER (), 0) AS bigint) AS total_margin_cents
+    FROM (
+      <include refid="salesReportGroupedByDimension"/>
+    ) g
+    ORDER BY
+    <choose>
+      <when test="sortKey == 'REVENUE'">g.revenue_cents</when>
+      <when test="sortKey == 'REFUND'">g.refunded_cents</when>
+      <when test="sortKey == 'MARGIN'">g.revenue_cents - GREATEST(g.refunded_cents, 0) - g.cogs_cents</when>
+      <when test="dimension == 'MARGIN'">g.revenue_cents - GREATEST(g.refunded_cents, 0) - g.cogs_cents</when>
+      <otherwise>g.revenue_cents</otherwise>
+    </choose>
+    <choose>
+      <when test="sortKey == 'REVENUE' or sortKey == 'REFUND' or sortKey == 'MARGIN'">
+        <choose><when test="sortAsc">ASC</when><otherwise>DESC</otherwise></choose>
+      </when>
+      <otherwise>DESC</otherwise>
+    </choose>
+    , g.dim_key ASC
+    LIMIT #{limit} OFFSET #{offset}
+  </select>
+
+  <!-- 空页补合计（同分组口径，恒返回一行）。 -->
+  <select id="selectSalesReportTotals" resultType="java.util.LinkedHashMap">
+    SELECT CAST(COUNT(*) AS bigint) AS total_rows,
+           CAST(COALESCE(SUM(g.qty), 0) AS bigint) AS total_qty,
+           CAST(COALESCE(SUM(g.revenue_cents), 0) AS bigint) AS total_revenue_cents,
+           CAST(COALESCE(SUM(g.cogs_cents), 0) AS bigint) AS total_cogs_cents,
+           CAST(COALESCE(SUM(g.refunded_cents), 0) AS bigint) AS total_refunded_cents,
+           CAST(COALESCE(SUM(g.revenue_cents - GREATEST(g.refunded_cents, 0) - g.cogs_cents), 0) AS bigint) AS total_margin_cents
+    FROM (
+      <include refid="salesReportGroupedByDimension"/>
+    ) g
+  </select>
+
+  <select id="selectSkuBreakdownBetween" resultType="java.util.LinkedHashMap">
+    SELECT dim_key AS c0, dim_label AS c1, qty AS c2, revenue_cents AS c3,
+           cogs_cents AS c4, order_count AS c5, refunded_cents AS c6,
+           refund_order_count AS c7
+    FROM (
+      <include refid="salesReportSkuGrouped"/>
+    ) g
+    ORDER BY revenue_cents DESC, dim_key ASC
+  </select>
+
+  <select id="selectSkuBreakdownByDevicesSince" resultType="java.util.LinkedHashMap">
+    SELECT l.sku_id AS c0, l.sku_name AS c1,
+           COALESCE(SUM(l.quantity), 0) AS c2,
+           COALESCE(SUM(l.line_amount_cents), 0) AS c3,
+           COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0) AS c4,
+           COUNT(DISTINCT o.order_id) AS c5
+    FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
+    WHERE o.device_id IN
+    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    AND o.created_at &gt;= #{since}
+    GROUP BY l.sku_id, l.sku_name
+    ORDER BY SUM(l.line_amount_cents) DESC
+  </select>
+
+  <select id="selectSkuBreakdownByDevicesBetween" resultType="java.util.LinkedHashMap">
+    SELECT dim_key AS c0, dim_label AS c1, qty AS c2, revenue_cents AS c3,
+           cogs_cents AS c4, order_count AS c5, refunded_cents AS c6,
+           refund_order_count AS c7
+    FROM (
+      <include refid="salesReportSkuGrouped"/>
+    ) g
+    ORDER BY revenue_cents DESC, dim_key ASC
+  </select>
+
+  <select id="selectDeviceBreakdownBetween" resultType="java.util.LinkedHashMap">
+    SELECT dim_key AS c0, qty AS c1, revenue_cents AS c2, cogs_cents AS c3,
+           order_count AS c4, refunded_cents AS c5, refund_order_count AS c6
+    FROM (
+      <include refid="salesReportDeviceGrouped"/>
+    ) g
+    ORDER BY revenue_cents DESC, dim_key ASC
+  </select>
+
+  <!-- 按支付渠道汇总；MA-658 与货柜维同口径（实付/应收 − 实际退款，成本只计可计状态） -->
+  <!-- 按支付渠道汇总；MA-658 与货柜维同口径（实付/应收 − 实际退款，成本只计可计状态） -->
+  <select id="selectChannelBreakdownBetween" resultType="java.util.LinkedHashMap">
+    SELECT dim_key AS c0, qty AS c1, revenue_cents AS c2, cogs_cents AS c3,
+           order_count AS c4, refunded_cents AS c5, refund_order_count AS c6
+    FROM (
+      <include refid="salesReportChannelGrouped"/>
+    ) g
+    ORDER BY revenue_cents DESC, dim_key ASC
   </select>
 
   <select id="sumCogsByDeviceIdsSince" resultType="long">
@@ -555,6 +669,7 @@
     FROM allocated
     GROUP BY sku_id
     ORDER BY COALESCE(SUM(net_cents), 0) - COALESCE(SUM(quantity * unit_cost_cents), 0) DESC, sku_id ASC
+    LIMIT 20
   </select>
 
   <select id="selectFinanceSkuBreakdownByDevicesSince" resultType="java.util.LinkedHashMap">
@@ -596,7 +711,7 @@
                   ELSE 0 END AS net_cents
       FROM alloc a
     )
-    <!-- 同 selectFinanceSkuBreakdownSince：按毛利排序、只按 sku_id 分组 -->
+    <!-- 同 selectFinanceSkuBreakdownSince：按毛利排序、只按 sku_id 分组、Top20 LIMIT -->
     SELECT sku_id AS c0, MAX(sku_name) AS c1,
            COALESCE(SUM(quantity), 0) AS c2,
            COALESCE(SUM(net_cents), 0) AS c3,
@@ -605,6 +720,7 @@
     FROM allocated
     GROUP BY sku_id
     ORDER BY COALESCE(SUM(net_cents), 0) - COALESCE(SUM(quantity * unit_cost_cents), 0) DESC, sku_id ASC
+    LIMIT 20
   </select>
 
   <!-- 销售报表合计去重订单数：与各维 breakdown 同宇宙（join 行/同状态集/同窗/同设备范围），
@@ -621,5 +737,18 @@
       AND o.device_id IN
       <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
     </if>
+  </select>
+  <select id="selectCogsDailyCountable" resultType="java.util.LinkedHashMap">
+    SELECT DATE(timezone('Asia/Shanghai', o.created_at)) AS c0,
+           COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0) AS c1
+    FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
+    WHERE UPPER(o.status) IN
+    <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+    AND o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
+    <if test="deviceIds != null">
+      AND o.device_id IN
+      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    </if>
+    GROUP BY DATE(timezone('Asia/Shanghai', o.created_at))
   </select>
 </mapper>

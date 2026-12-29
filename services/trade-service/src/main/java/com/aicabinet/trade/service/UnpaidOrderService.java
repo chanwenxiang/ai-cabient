@@ -274,8 +274,11 @@ public class UnpaidOrderService {
             if (!prepared.netCovered()) {
                 chargeAndFinalize(prepared, null);
             }
-            auditService.appendLog(operatorId, "ORDER_COLLECT_UNPAID", ORDER, orderId, "运营代收");
-            return settlementService.getOrderBySession(prepared.order().getSessionId());
+            OrderReadModel result = settlementService.getOrderBySession(prepared.order().getSessionId());
+            // W-1：ASYNC 腿返回时仍 PENDING，审计必须写真实状态，不能记成已代收。
+            auditService.appendLog(operatorId, "ORDER_COLLECT_UNPAID", ORDER, orderId,
+                    "运营代收，订单状态=" + (result == null ? "未知" : result.status()));
+            return result;
         });
     }
 
@@ -830,6 +833,34 @@ public class UnpaidOrderService {
         } else if (channelLeg) {
             orderPaymentService.chargeOrderWithPlan(order, requestedChannel, plan);
             finalized = requiresNewTx.execute(status -> finalizeCollected(order.getOrderId()));
+        } else if (plan != null && plan.leg() == OrderPaymentService.ChargeLeg.ASYNC) {
+            // W-1（外部82条，fail-closed）：支付分 ASYNC 腿只是「完结支付分单、等微信
+            // 异步扣款回调」，此刻一分钱未实收。旧代码落 else 无条件 finalizeCollected
+            // 置 PAID+冻结实收+记分账，迟到的 USER_PAYING/EXPIRED/REVOKED 回调又因
+            // 「订单已 PAID」被当已收证据忽略 ⇒ 欠款既不催缴也不拦开门。现只发起完结、
+            // 订单保持 PENDING（chargeOrder 内已置），不置 PAID/不分账/不核销券/
+            // 不发已支付通知；DONE 回调走既有收口改 PAID，失败回调订单仍 PENDING，
+            // 催缴与欠款闸继续生效。不猜渠道语义：未确认实收前一律不按已收处理。
+            orderPaymentService.chargeOrder(order, requestedChannel);
+            // W-1 补强：prepare 与 charge 之间支付分单状态可能已变（完结失败/已取消），
+            // chargeOrder 会回落同步扣款（余额/渠道）并真实落账——此时钱已到账却留
+            // PENDING 会让欠款闸误拦、催缴误发。只认实收证据：净实收覆盖应付才收口；
+            // 证据不足（真 ASYNC 等回调）保持 PENDING 返回，绝不 finalize 置 PAID。
+            int netCents = orderPaymentService.netCompletedCents(order.getOrderId());
+            if (order.getTotalAmountCents() > 0 && netCents < order.getTotalAmountCents()) {
+                log.info("collect async payscore leg kept PENDING order={} net={} total={}",
+                        order.getOrderId(), netCents, order.getTotalAmountCents());
+                return;
+            }
+            CabinetOrder current = orderRepository.findById(order.getOrderId()).orElse(order);
+            if ("PAID".equals(current.getStatus())) {
+                // DONE 回调已抢先落账+善后（分账/通知），本次不重复收口。
+                log.info("collect async leg already PAID by callback order={}", order.getOrderId());
+                return;
+            }
+            log.info("collect async leg fell back to synchronous charge, finalizing order={} net={}",
+                    order.getOrderId(), netCents);
+            finalized = requiresNewTx.execute(status -> finalizeCollected(order.getOrderId()));
         } else {
             orderPaymentService.chargeOrder(order, requestedChannel);
             finalized = requiresNewTx.execute(status -> finalizeCollected(order.getOrderId()));
@@ -880,6 +911,34 @@ public class UnpaidOrderService {
         // 且已移出本事务（见 markUsedAfterCollect）。
         CabinetOrder order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND));
+        // W-1 补强（fail-closed）：finalize 是置 PAID 的唯一收口，必须自带证据断言，
+        // 不能只靠调用方腿判定——prepare 与 charge 之间状态会变（COMPLETED 腿的流水
+        // 被冲正、渠道回落 ASYNC 等），旧实现无条件置 PAID+冻结+分账，迟到失败回调
+        // 再被「已 PAID」当已收证据忽略，欠款既不催缴也不拦开门。
+        // 证据口径（整数分）：净实收（COMPLETED 扣款−退款）覆盖应付，或支付分单
+        // 状态=DONE 且实收金额覆盖应付（二者任一）；零元单无需证据。
+        // 状态机：只允许 PENDING→PAID（已 PAID 幂等重入收口痕迹），终态不得复活。
+        if (!STATUS_PENDING.equals(order.getStatus()) && !"PAID".equals(order.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "订单状态 " + order.getStatus() + " 不可收口为已支付");
+        }
+        if (order.getTotalAmountCents() > 0) {
+            int netCents = orderPaymentService.netCompletedCents(orderId);
+            // 已 PAID 重入（对账补痕迹）用毛额证据：部分退款后净额 < 应付不否定到账事实，
+            // 否则对账每轮抛错、痕迹永不收口；PENDING 首次置 PAID 必须净额覆盖。
+            boolean grossEvidence = netCents < order.getTotalAmountCents()
+                    && "PAID".equals(order.getStatus())
+                    && orderPaymentService.chargedCompletedCents(orderId)
+                    >= order.getTotalAmountCents();
+            if (netCents < order.getTotalAmountCents() && !grossEvidence
+                    && !hasPayScoreDoneEvidence(order)) {
+                log.warn("finalizeCollected refused without paid evidence order={} net={} total={}",
+                        orderId, netCents, order.getTotalAmountCents());
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "实收证据不足（净实收 " + netCents + " 分 < 应付 "
+                                + order.getTotalAmountCents() + " 分），订单保持待支付");
+            }
+        }
         order.setStatus("PAID");
         // F-9（CB-057）：补扣成功 ⇒ 冻结实收毛额（含此前的开门冲抵行）
         orderPaymentService.freezePaidAmount(order);
@@ -905,6 +964,17 @@ public class UnpaidOrderService {
         // 最后才终结痕迹：前面任一步失败 ⇒ 痕迹保留，reconciler 可重试
         orderPaymentService.finalizeChargePending(orderId, order.getPayTradeNo());
         return order;
+    }
+
+    /** W-1：支付分终态证据——状态 DONE 且渠道实收金额（整数分）覆盖应付。 */
+    private boolean hasPayScoreDoneEvidence(CabinetOrder order) {
+        var rows = payScoreOrderMapper.findByOrderId(order.getOrderId());
+        if (rows == null || rows.isEmpty()) {
+            return false;
+        }
+        return rows.stream().anyMatch(po -> "DONE".equals(po.getOrderState())
+                && po.getActualAmountCents() != null
+                && po.getActualAmountCents() >= order.getTotalAmountCents());
     }
 
     /**

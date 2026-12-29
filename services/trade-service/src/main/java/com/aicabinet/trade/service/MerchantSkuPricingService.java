@@ -459,6 +459,9 @@ public class MerchantSkuPricingService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SKU_NOT_FOUND));
         DeviceInfo device = deviceRepository.findById(deviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.DEVICE_NOT_FOUND));
+        // M2：入口 any-商户开关只作早失败；落库前按该柜所属商户复核开关，
+        // 防多商户账号借已开启商户的开关改未开启商户柜机的价（批量逐条同此路径）。
+        merchantSelfServiceGate.requirePricingEditForMerchant(userId, device.getMerchantId());
 
         Integer newPrice = request.priceCents();
         DeviceSkuPriceId priceId = new DeviceSkuPriceId(deviceId, skuId);

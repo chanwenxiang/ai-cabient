@@ -242,6 +242,8 @@ export const useAuthStore = defineStore('auth', () => {
     email?: string | null;
     avatarUrl?: string | null;
     phoneSmsCode?: string | null;
+    /** 外部82条 8-1：换绑手机号须当前登录密码步进校验，号码未变不传。 */
+    currentPassword?: string | null;
   }) {
     const me = await api.request<{
       userId: number | string;
@@ -259,7 +261,8 @@ export const useAuthStore = defineStore('auth', () => {
       phoneNumber: payload.phoneNumber,
       email: payload.email || null,
       avatarUrl: payload.avatarUrl || null,
-      phoneSmsCode: payload.phoneSmsCode || null
+      phoneSmsCode: payload.phoneSmsCode || null,
+      currentPassword: payload.currentPassword || null
     });
     profile.value = {
       userId: String(me.userId),

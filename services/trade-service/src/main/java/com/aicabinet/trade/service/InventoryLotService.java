@@ -131,6 +131,15 @@ public class InventoryLotService {
         return lotRepository.sumSellableQuantity(deviceId, skuId);
     }
 
+    /** 全部批次剩余（含 BLOCKED/过期未处置）：下架删台账前判残留，可售口径会漏掉冻结批次。 */
+    public int remainingLotQuantity(String deviceId, String skuId) {
+        if (deviceId == null || deviceId.isBlank() || skuId == null || skuId.isBlank()) {
+            return 0;
+        }
+        return lotRepository.findByDeviceIdAndSkuIdOrderByExpiryDateAsc(deviceId.trim(), skuId)
+                .stream().mapToInt(lot -> Math.max(0, lot.getQuantity())).sum();
+    }
+
     /**
      * 柜机批次成本估值（第10轮批次3）：指定批次剩余成本精确分摊优先；无批次号时
      * 按 FEFO 顺序逐批分摊（任一批次成本未知且需动用 ⇒ 整体未知）；批次成本缺席

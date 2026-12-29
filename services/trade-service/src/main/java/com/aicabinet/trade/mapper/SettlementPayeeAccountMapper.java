@@ -24,6 +24,16 @@ public interface SettlementPayeeAccountMapper extends BaseTradeMapper<Settlement
                 .orderByAsc(SettlementPayeeAccount::getAccountId));
     }
 
+    default List<SettlementPayeeAccount> findByPayeeIds(java.util.Collection<Long> payeeIds) {
+        if (payeeIds == null || payeeIds.isEmpty()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<SettlementPayeeAccount>lambdaQuery()
+                .in(SettlementPayeeAccount::getPayeeId, payeeIds)
+                .orderByDesc(SettlementPayeeAccount::getIsDefault)
+                .orderByAsc(SettlementPayeeAccount::getAccountId));
+    }
+
     default Optional<SettlementPayeeAccount> findDefault(Long payeeId) {
         return Optional.ofNullable(selectOne(Wrappers.<SettlementPayeeAccount>lambdaQuery()
                 .eq(SettlementPayeeAccount::getPayeeId, payeeId)

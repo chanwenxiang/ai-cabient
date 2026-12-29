@@ -110,4 +110,19 @@ assert(evaluateHygiene(goodFiles()).length === 0, '合规静态壳应放行');
   );
 }
 
+// 7) A-3 死绑定：axml 绑 callService 但同页 js 无实现必须红（壳已弃用，不补拨号）
+{
+  const f = goodFiles();
+  f['pages/about/about.axml'] = '<view onTap="callService">客服电话 点击拨打</view>';
+  const p = evaluateHygiene(f);
+  assert(
+    p.some((x) => x.includes('callService') && x.includes('死绑定')),
+    'callService 死绑定必须红'
+  );
+  const ok = goodFiles();
+  ok['pages/orders/orders.axml'] = '<view onTap="goAbout">了解</view>';
+  ok['pages/orders/orders.js'] = 'Page({ goAbout() {} });';
+  assert(evaluateHygiene(ok).length === 0, '有实现的处理函数应放行');
+}
+
 console.log(`${TAG} OK：${checks} 项断言全过`);

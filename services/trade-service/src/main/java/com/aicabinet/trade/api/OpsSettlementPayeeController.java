@@ -36,13 +36,21 @@ public class OpsSettlementPayeeController {
     @Operation(summary = "收款方列表（含掩码账户）")
     @GetMapping
     @RequiresPermissions("ops:settlement:view")
-    public ApiResponse<List<SettlementPayeeDto>> list(HttpServletRequest request,
-                                                      @RequestParam(required = false) String category,
-                                                      @RequestParam(required = false) String status,
-                                                      @RequestParam(required = false) String keyword,
-                                                      @RequestParam(required = false) String supplierId,
-                                                      @RequestParam(required = false) Long siteContractId,
-                                                      @RequestParam(required = false) String deviceId) {
+    public ApiResponse<?> list(HttpServletRequest request,
+                               @RequestParam(required = false) String category,
+                               @RequestParam(required = false) String status,
+                               @RequestParam(required = false) String keyword,
+                               @RequestParam(required = false) String supplierId,
+                               @RequestParam(required = false) Long siteContractId,
+                               @RequestParam(required = false) String deviceId,
+                               @RequestParam(required = false) Integer page,
+                               @RequestParam(required = false) Integer size,
+                               @RequestParam(required = false) String sortDir) {
+        // 带 page 走服务端分页（管理页）；不带保持数组（收款方选择器按主体过滤取全量）
+        if (page != null) {
+            return ApiResponse.ok(service.listPage(operatorId(request), category, status, keyword,
+                    supplierId, siteContractId, deviceId, page, size == null ? 20 : size, sortDir));
+        }
         return ApiResponse.ok(service.list(operatorId(request), category, status, keyword,
                 supplierId, siteContractId, deviceId));
     }

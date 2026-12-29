@@ -387,6 +387,7 @@ import {
 import { cleanLineSummary, firstProductName, thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { displayLabel } from '@aicabinet/shared-dict';
+import { payChannelLabel } from '@/utils/pay-channel-label';
 import { showDisputeResolvedToast, showLongError } from '@/utils/notify';
 import { useOrderPay } from '@/composables/use-order-pay';
 import PayChannelSheet from '@/components/pay-channel-sheet.vue';
@@ -842,7 +843,7 @@ function statusLabel(status?: string) {
   return orderStatusLabel(status);
 }
 function payChannelText(channel?: string) {
-  return displayLabel('pay_channel', channel, '未知渠道');
+  return payChannelLabel(channel, '未知渠道');
 }
 function chipClass(status?: string) {
   if (status === 'PAID' || status === 'COMPLETED') return 'paid';

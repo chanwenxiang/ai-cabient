@@ -98,7 +98,11 @@
         ⚠️ 生产构建下本按钮**不渲染**（`isDevBuild=false` ⇒ `devTools=false`），
            不是漏删入口 —— 见 packages/shared-uni/src/runtime-flags.ts:10-16。
       -->
-      <view v-if="devTools && mockEnabled" class="btn-slot mock-recharge">
+      <!-- A6：支付宝端已有支付宝充值按钮时不重复列体验按钮（同额同结果） -->
+      <view
+        v-if="devTools && mockEnabled && !(isMpAlipay && alipayRechargeEnabled)"
+        class="btn-slot mock-recharge"
+      >
         <app-button
           :disabled="!selectedAmountCents || loading"
           :loading="loading"
@@ -270,17 +274,11 @@
       </view>
       <view v-else-if="!isMpAlipay || alipayPayLive" class="refund-entry">
         <text class="refund-title">申请退余额</text>
-        <!-- #ifdef MP-ALIPAY -->
+        <!-- A7：后端按可退充值腿逐笔分配（跨渠道），文案不得承诺只退本端渠道 -->
         <text class="refund-hint"
-          >仅可退回仍对应支付宝充值的可用余额；审核通过后原路退回，一般 1–7 个工作日到账。</text
+          >仅可退回仍对应本人充值的可用余额；审核通过后按原充值渠道逐笔原路退回（可能退回原充值账户），一般
+          1–7 个工作日到账。</text
         >
-        <!-- #endif -->
-        <!-- #ifndef MP-ALIPAY -->
-        <text class="refund-hint"
-          >仅可退回仍对应微信/支付宝充值的可用余额；审核通过后原路退回，一般 1–7
-          个工作日到账。</text
-        >
-        <!-- #endif -->
         <view class="refund-row">
           <input
             class="refund-input"
@@ -386,6 +384,7 @@ import {
   yuanToCents
 } from '@aicabinet/shared-uni/format';
 import { displayLabel } from '@aicabinet/shared-dict';
+import { payChannelLabel } from '@/utils/pay-channel-label';
 import { hasLoadedConsumerFlags, loadConsumerFlags } from '@/utils/feature-flags';
 import {
   BALANCE_REFUND_UNAVAILABLE_HINT,
@@ -667,7 +666,8 @@ async function onApplyRefund() {
   const amountSnapshot = refundAmountCents.value;
   const confirmed = await showConfirm({
     title: '提交退余额申请',
-    content: `申请退回 ${fmtMoney(amountSnapshot)}。审核通过后原路退回${isMpAlipay ? '支付宝' : '微信/支付宝'}充值，申请中金额将冻结。`,
+    // A7：分配按可退充值腿跨渠道逐笔进行，不得承诺只退本端渠道
+    content: `申请退回 ${fmtMoney(amountSnapshot)}。审核通过后按原充值渠道逐笔原路退回（可能退回原充值账户），申请中金额将冻结。`,
     confirmText: '提交'
   });
   if (!confirmed) {
@@ -913,7 +913,7 @@ function statusText(s: string) {
 }
 
 function channelText(channel?: string) {
-  return displayLabel('pay_channel', channel, '未知渠道');
+  return payChannelLabel(channel, '未知渠道');
 }
 
 async function cancelOne(orderId: string) {

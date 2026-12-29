@@ -76,7 +76,11 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
     address: '',
     status: 'ACTIVE',
     // V412：负责人是集合，顺序即主责人（第一位同步进派名列）
-    managerUserIds: [] as number[]
+    managerUserIds: [] as number[],
+    // V658 经营模式：''=未配置 / DIRECT=直营（绑线长）/ NON_DIRECT=非自营（绑商户）
+    operationMode: '',
+    merchantId: '',
+    lineLeaderUserId: null as number | null
   });
   const managerOptions = ref<
     { userId: number; name?: string; phoneNumber?: string; status?: string }[]
@@ -195,7 +199,10 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
       address: row?.address || '',
       status: row?.status || 'ACTIVE',
       // 整表替换（不 splice）：否则上一行的负责人会残留到这一行
-      managerUserIds: managerIdsOf(row)
+      managerUserIds: managerIdsOf(row),
+      operationMode: row?.operationMode || '',
+      merchantId: row?.merchantId || '',
+      lineLeaderUserId: Number(row?.lineLeaderUserId) > 0 ? Number(row?.lineLeaderUserId) : null
     });
     warehouseDialog.value = true;
     void loadManagerOptions();
@@ -208,6 +215,12 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
     if (warehouseForm.editing && !warehouseForm.warehouseId.trim()) {
       return ElMessage.warning('缺少仓库编号');
     }
+    if (warehouseForm.operationMode === 'DIRECT' && !warehouseForm.lineLeaderUserId) {
+      return ElMessage.warning('直营仓必须选择线长（盘亏由线长承担）');
+    }
+    if (warehouseForm.operationMode === 'NON_DIRECT' && !warehouseForm.merchantId.trim()) {
+      return ElMessage.warning('非自营仓必须填写归属商户编号（盘亏由商户承担）');
+    }
     deps.saving.value = true;
     try {
       const idPath = warehouseForm.editing ? warehouseForm.warehouseId.trim() : 'new';
@@ -217,7 +230,14 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
         status: warehouseForm.status,
         // 🔴 传集合而不是派名列：后端按「非 null 即覆盖」处理，空数组 = 清空负责人。
         // 不传 managerUserId——它只是兼容字段，两个都给会以集合为准，容易看错。
-        managerUserIds: warehouseForm.managerUserIds.map((id) => Number(id)).filter((id) => id > 0)
+        managerUserIds: warehouseForm.managerUserIds.map((id) => Number(id)).filter((id) => id > 0),
+        // V658 经营模式整表发送（''/0 = 清空）：与模式不匹配的绑定一并清空，
+        // 后端互斥校验兜底（直营无商户、非自营无线长）
+        operationMode: warehouseForm.operationMode || '',
+        merchantId:
+          warehouseForm.operationMode === 'NON_DIRECT' ? warehouseForm.merchantId.trim() : '',
+        lineLeaderUserId:
+          warehouseForm.operationMode === 'DIRECT' ? Number(warehouseForm.lineLeaderUserId) || 0 : 0
       });
       warehouseDialog.value = false;
       ElMessage.success(warehouseForm.editing ? '仓库已保存' : '仓库已创建（编号由系统分配）');

@@ -1311,6 +1311,11 @@ public class SystemConfigService {
         map.put("wechatRechargeEnabled", String.valueOf(wechatOk));
         map.put("wechatPayLive", String.valueOf(weChatPayProperties.isConfigured()));
         map.put("alipayPayLive", String.valueOf(alipayMiniLive));
+        // A1：支付宝授权登录可用性与小程序支付分开下发——证书未配时 oauth 必 503，
+        // 登录页据此直接展开手机号验证码降级路径，新用户不撞死胡同。
+        // mock 环境 oauth 走 mock 建档，同样算可用。
+        map.put("alipayAuthLive",
+                String.valueOf(alipayProperties.isConfigured() || securityProperties.mockEnabled()));
         // 支付分开门: 显式开启或 mock 时前端展示一键开通
         map.put("payScoreSignEnabled",
                 String.valueOf(payScoreProperties.enabled() || securityProperties.mockEnabled()));

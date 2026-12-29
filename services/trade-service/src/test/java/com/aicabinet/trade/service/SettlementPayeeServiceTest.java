@@ -32,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -60,31 +61,40 @@ class SettlementPayeeServiceTest {
                 new PayoutFieldCipher(new PayoutEncryptionProperties(key)), permissionService, auditService);
     }
 
+    /** 5-3：范围集合原样下推 SQL（mapper 内 OPERATOR 直判、SITE 经合同子查询），不再全量内存过滤。 */
     @Test
-    void list_withoutDeviceFilter_excludesOutOfScopeBoundPayees() {
+    void list_withoutDeviceFilter_pushesScopeToSql() {
         SettlementPayee operatorIn = payee(1L, "COMPANY", "OPERATOR", "ACTIVE");
         operatorIn.setDeviceId("CAB-IN");
-        SettlementPayee operatorOut = payee(2L, "COMPANY", "OPERATOR", "ACTIVE");
-        operatorOut.setDeviceId("CAB-OUT");
         SettlementPayee siteIn = payee(3L, "COMPANY", "SITE", "ACTIVE");
         siteIn.setSiteContractId(10L);
-        SettlementPayee siteOut = payee(4L, "COMPANY", "SITE", "ACTIVE");
-        siteOut.setSiteContractId(20L);
         SettlementPayee supplier = payee(5L, "COMPANY", "SUPPLIER", "ACTIVE");
         supplier.setSupplierId("SUP-A");
-        when(payeeMapper.search(any(), any(), any())).thenReturn(List.of(operatorIn, operatorOut, siteIn, siteOut, supplier));
         when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(java.util.Set.of("CAB-IN"));
-        com.aicabinet.trade.domain.SiteContract inContract = new com.aicabinet.trade.domain.SiteContract();
-        inContract.setContractId(10L);
-        inContract.setDeviceId("CAB-IN");
-        com.aicabinet.trade.domain.SiteContract outContract = new com.aicabinet.trade.domain.SiteContract();
-        outContract.setContractId(20L);
-        outContract.setDeviceId("CAB-OUT");
-        when(siteContractMapper.selectBatchIds(any())).thenReturn(List.of(inContract, outContract));
+        when(payeeMapper.searchFiltered(any(), any(), any(), any(), any(), any(),
+                eq(java.util.Set.of("CAB-IN")), eq(false)))
+                .thenReturn(List.of(operatorIn, siteIn, supplier));
 
         List<SettlementPayeeDto> result = service.list(1L, null, null, null, null, null, null);
 
         assertEquals(List.of(1L, 3L, 5L), result.stream().map(SettlementPayeeDto::payeeId).toList());
+        verify(siteContractMapper, never()).selectBatchIds(any());
+    }
+
+    /** 5-3：分页走 SQL LIMIT/COUNT（searchPage），sortDir=asc 透传升序。 */
+    @Test
+    void listPage_usesSqlPageAndSortDir() {
+        SettlementPayee a = payee(1L, "COMPANY", "SUPPLIER", "ACTIVE");
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<SettlementPayee>(1, 20, 41);
+        page.setRecords(List.of(a));
+        when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
+        when(payeeMapper.searchPage(any(), any(), any(), any(), any(), any(), any(),
+                eq(true), eq(0), eq(20))).thenReturn(page);
+
+        var result = service.listPage(1L, null, null, null, null, null, null, 0, 20, "asc");
+
+        assertEquals(41L, result.total());
+        assertEquals(List.of(1L), result.items().stream().map(SettlementPayeeDto::payeeId).toList());
     }
 
     @Test
@@ -210,7 +220,7 @@ class SettlementPayeeServiceTest {
                 () -> service.list(1L, null, null, null, null, null, "CAB-OTHER"));
 
         assertEquals(HttpStatus.FORBIDDEN, error.getStatusCode());
-        verify(payeeMapper, never()).search(any(), any(), any());
+        verify(payeeMapper, never()).searchFiltered(any(), any(), any(), any(), any(), any(), any(), eq(false));
     }
 
     @Test
@@ -345,7 +355,7 @@ class SettlementPayeeServiceTest {
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
                 () -> service.list(1L, "BAD", null, null, null, null, null));
         assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
-        verify(payeeMapper, never()).search(any(), any(), any());
+        verify(payeeMapper, never()).searchFiltered(any(), any(), any(), any(), any(), any(), any(), eq(false));
     }
 
     @Test

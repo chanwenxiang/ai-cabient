@@ -157,4 +157,25 @@ class InventoryLotServiceTest {
         assertEquals(2, service.availableSellableQuantity("CAB-MIXED", "SKU-A"),
                 "SKU-A 一旦有批次，可售量必须切到批次汇总而不是裸库存");
     }
+
+    @Test
+    void remainingLotQuantity_includesBlockedLots() {
+        DeviceSkuLot blocked = new DeviceSkuLot();
+        blocked.setLotId("L-BLOCKED");
+        blocked.setDeviceId("CAB-MIXED");
+        blocked.setSkuId("SKU-A");
+        blocked.setBatchNo("B-BLOCKED");
+        blocked.setQuantity(3);
+        blocked.setStatus("BLOCKED");
+        lots.put("B-BLOCKED", blocked);
+        DeviceSkuLot depleted = new DeviceSkuLot();
+        depleted.setLotId("L-EMPTY");
+        depleted.setDeviceId("CAB-MIXED");
+        depleted.setSkuId("SKU-A");
+        depleted.setBatchNo("B-EMPTY");
+        depleted.setQuantity(0);
+        lots.put("B-EMPTY", depleted);
+
+        assertEquals(3, service.remainingLotQuantity("CAB-MIXED", "SKU-A"));
+    }
 }

@@ -328,6 +328,8 @@ public class MerchantPortalController {
     @RequiresPermissions("merchant:devices:detail")
     @GetMapping("/skus/jiangyi-capture/{barCode}/state")
     public ApiResponse<JiangyiSkuJiangyiLink> jiangyiProductState(@PathVariable String barCode) {
+        // M9：查状态有建任务副作用，先验采集归属（FIELD 范围内须有将邑柜）。
+        merchantPortalService.requireJiangyiCaptureAccess(currentUserId());
         return ApiResponse.ok(jiangyiProductStateService.check(barCode).orElse(null));
     }
 
@@ -338,6 +340,7 @@ public class MerchantPortalController {
     public ApiResponse<String> uploadJiangyiCapturePhoto(
             @PathVariable String barCode,
             @RequestPart("file") MultipartFile file) {
+        merchantPortalService.requireJiangyiCaptureAccess(currentUserId());
         try {
             return ApiResponse.ok(jiangyiPhoneCaptureService.uploadPhoto(
                     new JiangyiPhoneCaptureService.Photo(
@@ -353,6 +356,7 @@ public class MerchantPortalController {
     public ApiResponse<JiangyiSkuJiangyiLink> submitJiangyiPhoneCapture(
             @PathVariable String barCode,
             @Valid @RequestBody JiangyiCaptureSubmitRequest body) {
+        merchantPortalService.requireJiangyiCaptureAccess(currentUserId());
         JiangyiSkuJiangyiLink link = jiangyiPhoneCaptureService.submitByUrls(barCode, body.imageUrls()).orElse(null);
         // 该方法无 HttpServletRequest 形态（避免 openapi 形状波动），从请求上下文取操作者
         auditService.appendLog(currentUserId(), "MERCHANT_JIANGYI_PHONE_CAPTURE_SUBMIT", "JIANGYI_CAPTURE",
@@ -479,7 +483,9 @@ public class MerchantPortalController {
         return ApiResponse.ok(procurementService.listSatellitePurchaseOrders(userId(request)));
     }
 
-    @RequiresPermissions("merchant:replenishment:view")
+    // M7：采购下单/收货/撤单是写操作，此前只挂 view——只读角色也能下单收货。
+    // 与同域补货写权限对齐 merchant:replenishment:request（读接口仍 view）。
+    @RequiresPermissions("merchant:replenishment:request")
     @PostMapping("/satellite-purchase/orders")
     public ApiResponse<PurchaseOrderDto> createSatellitePurchaseOrder(
             HttpServletRequest request,
@@ -487,7 +493,7 @@ public class MerchantPortalController {
         return ApiResponse.ok(procurementService.createSatellitePurchaseOrder(userId(request), body));
     }
 
-    @RequiresPermissions("merchant:replenishment:view")
+    @RequiresPermissions("merchant:replenishment:request")
     @PostMapping("/satellite-purchase/orders/{purchaseOrderId}/receive")
     public ApiResponse<PurchaseOrderDto> receiveSatellitePurchaseOrder(
             HttpServletRequest request,
@@ -497,7 +503,7 @@ public class MerchantPortalController {
                 procurementService.receiveSatellitePurchaseOrder(userId(request), purchaseOrderId, body));
     }
 
-    @RequiresPermissions("merchant:replenishment:view")
+    @RequiresPermissions("merchant:replenishment:request")
     @PostMapping("/satellite-purchase/orders/{purchaseOrderId}/withdraw")
     public ApiResponse<PurchaseOrderDto> withdrawSatellitePurchaseOrder(
             HttpServletRequest request,
@@ -684,8 +690,10 @@ public class MerchantPortalController {
     @GetMapping(value = "/orders/export", produces = "text/csv")
     public ResponseEntity<byte[]> exportOrders(
             HttpServletRequest request,
-            @RequestParam(name = "deviceId", required = false) String deviceId) {
-        byte[] csv = support.merchantFinanceService().exportOrdersCsv(userId(request), deviceId);
+            @RequestParam(name = "deviceId", required = false) String deviceId,
+            @RequestParam(name = "merchantId", required = false) String merchantId) {
+        // M1：前端导出 URL 本就带 merchantId（组织上下文），后端此前不接该参、导出范围大于列表。
+        byte[] csv = merchantPortalService.exportOrdersCsv(userId(request), deviceId, merchantId);
         return csvAttachment("merchant-orders.csv", csv);
     }
 
@@ -1097,7 +1105,9 @@ public class MerchantPortalController {
         return ApiResponse.ok(merchantPortalService.disableTeamUser(userId(request), targetUserId));
     }
 
-    @RequiresPermissions("merchant:users:edit")
+    // M16：启用与停用同为账号状态开关，权限对齐 merchant:users:disable——
+    // 此前 enable 只需 edit，被停用账号可由低权限成员重新启用，停用形同虚设。
+    @RequiresPermissions("merchant:users:disable")
     @PostMapping("/team/users/{targetUserId}/enable")
     public ApiResponse<MerchantUserDto> enableTeamUser(
             HttpServletRequest request, @PathVariable long targetUserId) {

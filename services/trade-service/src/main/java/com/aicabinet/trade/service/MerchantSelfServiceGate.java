@@ -37,4 +37,24 @@ public class MerchantSelfServiceGate {
         }
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "平台未开启商户自助改价");
     }
+
+    /**
+     * M2（外部82条）：改价开关是**商户级**开关，必须按目标柜机所属商户判定。
+     * 此前入口 {@link #requirePricingEdit} 任一绑定商户开启即放行，多商户账号可借
+     * A 商户的开关改 B 商户（未开启）柜机的价。单条落库路径以柜机 merchantId 复核。
+     */
+    @Transactional(readOnly = true)
+    public void requirePricingEditForMerchant(Long userId, String merchantId) {
+        if (merchantId == null || merchantId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该柜机未绑定商户，不能自助改价");
+        }
+        Set<String> merchantIds = merchantScopeService.allowedMerchantIds(userId);
+        if (merchantIds == null || !merchantIds.contains(merchantId.trim())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.PERMISSION_DENIED);
+        }
+        Merchant merchant = merchantRepository.findById(merchantId.trim()).orElse(null);
+        if (merchant == null || !merchant.isAllowMerchantPricingEdit()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "平台未开启该商户自助改价");
+        }
+    }
 }

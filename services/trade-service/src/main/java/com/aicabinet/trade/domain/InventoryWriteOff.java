@@ -40,7 +40,8 @@ public class InventoryWriteOff {
     private String reasonCategory;
 
     /**
-     * V311：责任方（MERCHANT / SUPPLIER / LOGISTICS / NONE / UNDETERMINED）。
+     * V311：责任方（MERCHANT / SUPPLIER / LOGISTICS / NONE / UNDETERMINED；
+     * 仓库盘亏另有 LINE_LEADER=直营线长，见 WarehouseStocktakeService 3-2）。
      *
      * <p>🔴 <b>null ≠ {@code NONE}</b>：null = <b>尚未认定</b>（没人查过），
      * {@code NONE} = 已认定「无责任方」（查过了，是自然损耗）。

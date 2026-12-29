@@ -158,6 +158,30 @@ class SiteRentBillServiceTest {
                 contract(null, "2026-04-01"), LocalDate.of(2026, 4, 1), LocalDate.of(2026, 4, 30)));
     }
 
+    /** 4-1：月中切换不得按整月交集计入（两期各 100% 交集合计 200%、60+40 静默错分）。 */
+    @Test
+    void wholeMonth_midMonthSwitchRejected() {
+        SiteRentSplitRule oldRule = rule(CabinetConstants.RENT_PARTY_LANDLORD, null, 10000, 0);
+        oldRule.setEffectiveTo(LocalDate.of(2026, 4, 15));
+        SiteRentSplitRule newRule = rule(CabinetConstants.RENT_PARTY_PLATFORM, null, 10000, 0);
+        newRule.setEffectiveFrom(LocalDate.of(2026, 4, 16));
+        var ex = assertThrows(ResponseStatusException.class, () ->
+                SiteRentBillService.requireRulesCoverWholeMonth(
+                        List.of(oldRule, newRule), "2026-04",
+                        LocalDate.of(2026, 4, 1), LocalDate.of(2026, 4, 30)));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
+
+    @Test
+    void wholeMonth_monthAlignedRulesAccepted() {
+        SiteRentSplitRule a = rule(CabinetConstants.RENT_PARTY_LANDLORD, null, 6000, 0);
+        a.setEffectiveFrom(LocalDate.of(2026, 4, 1));
+        a.setEffectiveTo(LocalDate.of(2026, 4, 30));
+        SiteRentSplitRule b = rule(CabinetConstants.RENT_PARTY_PLATFORM, null, 4000, 0);
+        SiteRentBillService.requireRulesCoverWholeMonth(
+                List.of(a, b), "2026-04", LocalDate.of(2026, 4, 1), LocalDate.of(2026, 4, 30));
+    }
+
     private static SiteContract contract(String start, String end) {
         SiteContract c = new SiteContract();
         c.setStartDate(start == null ? null : LocalDate.parse(start));

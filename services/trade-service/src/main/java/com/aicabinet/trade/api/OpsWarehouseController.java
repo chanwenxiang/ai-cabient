@@ -227,7 +227,8 @@ public class OpsWarehouseController {
 
 
     // --- 仓库主数据 / 进出库 / 在途 ---
-    @RequiresPermissions(value = {"ops:warehouse:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
+    // 采购建单/打印采购单要选/显示仓库名，采购角色此前必 403 只能显示仓库编号
+    @RequiresPermissions(value = {"ops:warehouse:list", "ops:replenishment:list", "ops:procurement:list"}, logical = RequiresPermissions.Logical.OR)
     @GetMapping("/warehouse/list")
     public ApiResponse<PageResult<WarehouseDto>> warehouses(
             HttpServletRequest request,

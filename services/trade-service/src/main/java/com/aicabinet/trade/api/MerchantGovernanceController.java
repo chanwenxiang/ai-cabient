@@ -43,8 +43,19 @@ public class MerchantGovernanceController {
     public ApiResponse<MerchantGovernanceService.GovernanceView> reviewQualification(
             HttpServletRequest request, @PathVariable String merchantId,
             @RequestBody(required = false) Map<String, Object> body) {
-        boolean approve = body != null && (Boolean.TRUE.equals(body.get("approve"))
-                || "true".equalsIgnoreCase(String.valueOf(body.get("approve"))));
+        // approve 缺省/非法此前当驳回：漏传字段就把商户资质驳掉。必须显式 true/false。
+        Object approveRaw = body == null ? null : body.get("approve");
+        boolean approve;
+        if (Boolean.TRUE.equals(approveRaw) || "true".equalsIgnoreCase(String.valueOf(approveRaw))) {
+            approve = true;
+        } else if (Boolean.FALSE.equals(approveRaw)
+                || "false".equalsIgnoreCase(String.valueOf(approveRaw))) {
+            approve = false;
+        } else {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "approve 必填且须为 true（通过）或 false（驳回）");
+        }
         Object reason = body == null ? null
                 : (body.get("rejectReason") != null ? body.get("rejectReason") : body.get("reason"));
         return ApiResponse.ok(governanceService.reviewQualification(

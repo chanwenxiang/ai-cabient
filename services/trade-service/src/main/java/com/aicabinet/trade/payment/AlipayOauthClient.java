@@ -37,7 +37,9 @@ public class AlipayOauthClient {
             return code.startsWith("mock_") ? code : "mock_alipay_" + code;
         }
         if (!openApiClient.isConfigured()) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "支付宝未配置");
+            // A1：不外露证书/配置细节，给新用户明确降级路径
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "支付宝授权暂未开通，请使用手机号验证码登录");
         }
         try {
             // F-01：小程序 my.getAuthCode 的 code 由小程序应用签发，必须用小程序 app_id 换 token；

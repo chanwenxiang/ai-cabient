@@ -27,13 +27,85 @@ export function canRefundRechargeStatus(status?: string | null): boolean {
   return status === 'PAID' || status === 'SUCCESS';
 }
 
-export function buildOrderRefundBody(input: { reason: string; restoreInventory: boolean }): {
+/** 退款责任方（后端 RefundResponsibility）：PLATFORM/VENDOR 不冲商户钱包，进平台成本台账。 */
+export const REFUND_RESPONSIBILITY_OPTIONS = [
+  { label: '商户', value: 'MERCHANT' },
+  { label: '平台', value: 'PLATFORM' },
+  { label: '识别厂商', value: 'VENDOR' },
+  { label: '消费者', value: 'CONSUMER' }
+] as const;
+export type RefundResponsibilityParty = (typeof REFUND_RESPONSIBILITY_OPTIONS)[number]['value'];
+
+/** 退款原因代码（后端 RefundReasonCode）：是否回库以代码映射为准，破损/过期等强制不回库。 */
+export const REFUND_REASON_CODE_OPTIONS = [
+  { label: '其他（按回库开关）', value: 'OTHER', neverRestore: false, restoreInventory: null },
+  { label: '未拿走/空拿（回库）', value: 'NOT_TAKEN', neverRestore: false, restoreInventory: true },
+  {
+    label: '识别有误（回库）',
+    value: 'MISRECOGNITION',
+    neverRestore: false,
+    restoreInventory: true
+  },
+  {
+    label: '多扣/重复扣款（回库）',
+    value: 'OVERCHARGE',
+    neverRestore: false,
+    restoreInventory: true
+  },
+  {
+    label: '已拿走仅退款（不回库）',
+    value: 'KEPT_GOODS',
+    neverRestore: false,
+    restoreInventory: false
+  },
+  {
+    label: '破损/损坏（强制不回库）',
+    value: 'DAMAGED',
+    neverRestore: true,
+    restoreInventory: false
+  },
+  {
+    label: '过期/临期不可售（强制不回库）',
+    value: 'EXPIRED',
+    neverRestore: true,
+    restoreInventory: false
+  },
+  {
+    label: '变质/质量问题（强制不回库）',
+    value: 'SPOILED',
+    neverRestore: true,
+    restoreInventory: false
+  },
+  {
+    label: '异物（强制不回库）',
+    value: 'FOREIGN_OBJECT',
+    neverRestore: true,
+    restoreInventory: false
+  }
+] as const;
+export type RefundReasonCode = (typeof REFUND_REASON_CODE_OPTIONS)[number]['value'];
+
+export function refundReasonNeverRestore(code?: string | null): boolean {
+  return REFUND_REASON_CODE_OPTIONS.some((o) => o.value === code && o.neverRestore);
+}
+
+export function buildOrderRefundBody(input: {
   reason: string;
   restoreInventory: boolean;
+  responsibilityParty: RefundResponsibilityParty;
+  reasonCode: RefundReasonCode;
+}): {
+  reason: string;
+  restoreInventory: boolean;
+  responsibilityParty: RefundResponsibilityParty;
+  reasonCode: RefundReasonCode;
 } {
   return {
     reason: input.reason,
-    restoreInventory: input.restoreInventory
+    // 破损/过期等强制不回库：前端先归一化，与后端 RefundInventoryPolicy 同口径
+    restoreInventory: refundReasonNeverRestore(input.reasonCode) ? false : input.restoreInventory,
+    responsibilityParty: input.responsibilityParty,
+    reasonCode: input.reasonCode
   };
 }
 
@@ -53,6 +125,10 @@ export function buildDisputeResolveBody<TItem>(input: {
    * 填了才下发，避免空串覆盖后端默认文案。勿改回 `reason`——后端 DTO 无此字段，会被忽略致 KEEP 必 400。
    */
   rejectReason?: string;
+  /** V605 责任方：不下发则后端默认 MERCHANT，平台责任会误冲商户钱包，必须显式下发。 */
+  responsibilityParty: RefundResponsibilityParty;
+  /** C15 原因代码：破损/过期强制不回库，不下发则回库开关可把问题货回库。 */
+  reasonCode: RefundReasonCode;
 }): {
   resolutionType: DisputeResolutionType;
   restoreInventory?: boolean;
@@ -60,14 +136,18 @@ export function buildDisputeResolveBody<TItem>(input: {
   videoReviewed?: boolean;
   noVideoAck?: boolean;
   rejectReason?: string;
+  responsibilityParty: RefundResponsibilityParty;
+  reasonCode: RefundReasonCode;
 } {
   const needsItems = input.resolutionType === 'ADJUST' || input.resolutionType === 'CONFIRM';
   return {
     resolutionType: input.resolutionType,
-    restoreInventory: input.restoreInventory,
+    restoreInventory: refundReasonNeverRestore(input.reasonCode) ? false : input.restoreInventory,
     items: needsItems ? (input.items ?? []) : [],
     videoReviewed: input.videoReviewed,
     noVideoAck: input.noVideoAck,
+    responsibilityParty: input.responsibilityParty,
+    reasonCode: input.reasonCode,
     ...(input.rejectReason?.trim() ? { rejectReason: input.rejectReason.trim() } : {})
   };
 }

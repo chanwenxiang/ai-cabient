@@ -383,6 +383,8 @@ class UnpaidOrderConcurrencyTest {
                 OrderPaymentService.orderPaymentLockKey("O-OK"), 60L, 5L))
                 .thenReturn(true);
         when(orderRepository.findByIdForUpdate("O-OK")).thenReturn(Optional.of(order));
+        // W-1：prepare 读净额 0，扣款落账后 finalize 证据断言读净额 500（覆盖应付）
+        when(orderPaymentService.netCompletedCents("O-OK")).thenReturn(0, 500);
         when(orderLineRepository.findByOrderId("O-OK")).thenReturn(java.util.List.of());
         when(couponService.selectBestCoupon(eq(10001L), eq(500), any())).thenReturn(java.util.Optional.empty());
         when(settlementService.getOrderBySession("S-1")).thenReturn(null);
@@ -418,7 +420,7 @@ class UnpaidOrderConcurrencyTest {
                 OrderPaymentService.orderPaymentLockKey("O-ACT"), 60L, 5L))
                 .thenReturn(true);
         when(orderRepository.findByIdForUpdate("O-ACT")).thenReturn(Optional.of(order));
-        when(orderPaymentService.netCompletedCents("O-ACT")).thenReturn(0);
+        when(orderPaymentService.netCompletedCents("O-ACT")).thenReturn(0, 1026); // W-1 finalize 证据
         when(settlementService.getOrderBySession("S-ACT")).thenReturn(null);
 
         service.collectByUser(10001L, "O-ACT", null);
@@ -467,6 +469,7 @@ class UnpaidOrderConcurrencyTest {
             TrackingTxManager.SAVE_IN_TX.compareAndSet(null, TrackingTxManager.ACTIVE.get());
             return null;
         });
+        when(orderPaymentService.netCompletedCents("O-R")).thenReturn(0, 100); // W-1 finalize 证据
         when(orderPaymentService.resolveChargePlan(any(), any())).thenReturn(
                 OrderPaymentService.ChargePlan.of(OrderPaymentService.ChargeLeg.CHANNEL, "WECHAT"));
         org.mockito.Mockito.doAnswer(inv -> {
@@ -514,6 +517,7 @@ class UnpaidOrderConcurrencyTest {
         when(orderPaymentService.hasChargePending("O-R")).thenReturn(true);
         when(orderRepository.findById("O-R")).thenReturn(Optional.of(order));
         when(orderRepository.findByIdForUpdate("O-R")).thenReturn(Optional.of(order));
+        when(orderPaymentService.netCompletedCents("O-R")).thenReturn(100); // W-1 finalize 证据
 
         boolean ok = service.reconcileChargePending("O-R", 100, "WECHAT", 40, "TXN-R");
 
@@ -567,7 +571,7 @@ class UnpaidOrderConcurrencyTest {
                 .thenReturn(true);
         when(orderRepository.findByIdForUpdate("O-NET-PART")).thenReturn(Optional.of(order));
         // 净额 200（F1 竞态保留的冲抵），差额 150 由 chargeOrder 净额口径补扣
-        when(orderPaymentService.netCompletedCents("O-NET-PART")).thenReturn(200);
+        when(orderPaymentService.netCompletedCents("O-NET-PART")).thenReturn(200, 350); // 差额落账后净额覆盖
         when(couponService.selectBestCoupon(eq(10001L), eq(350), any())).thenReturn(java.util.Optional.empty());
 
         service.collectByUser(10001L, "O-NET-PART", null);
@@ -575,5 +579,71 @@ class UnpaidOrderConcurrencyTest {
         assertEquals("PAID", order.getStatus());
         org.mockito.Mockito.verify(orderPaymentService, org.mockito.Mockito.times(1))
                 .chargeOrder(order, null);
+    }
+
+    private CabinetOrder asyncOrder(String orderId) {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId(orderId);
+        order.setUserId(10001L);
+        order.setStatus("PENDING");
+        order.setSessionId("S-" + orderId);
+        order.setTotalAmountCents(350);
+        when(distributedLockService.tryLock(
+                OrderPaymentService.orderPaymentLockKey(orderId), 60L, 5L)).thenReturn(true);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(orderPaymentService.resolveChargePlan(any(), any())).thenReturn(
+                OrderPaymentService.ChargePlan.of(OrderPaymentService.ChargeLeg.ASYNC));
+        return order;
+    }
+
+    /** W-1：支付分 ASYNC 腿无实收证据 ⇒ 保持 PENDING，不置 PAID/不分账，等 DONE 回调。 */
+    @Test
+    void collectByUser_asyncPayScoreLeg_keepsPendingWithoutFinalize() {
+        CabinetOrder order = asyncOrder("O-ASYNC");
+        when(orderPaymentService.netCompletedCents("O-ASYNC")).thenReturn(0);
+
+        service.collectByUser(10001L, "O-ASYNC", null);
+
+        assertEquals("PENDING", order.getStatus());
+        verify(orderPaymentService, times(1)).chargeOrder(order, null);
+        verify(revenueSplitService, never()).recordSplit(any());
+    }
+
+    /** W-1：ASYNC 腿回落同步扣款且净实收覆盖应付 ⇒ 收口 PAID（钱到账不留欠款态）。 */
+    @Test
+    void collectByUser_asyncLegFellBackToSyncCharge_finalizesPaid() {
+        CabinetOrder order = asyncOrder("O-ASYNC-SYNC");
+        when(orderPaymentService.netCompletedCents("O-ASYNC-SYNC")).thenReturn(0, 350, 350);
+        when(orderRepository.findById("O-ASYNC-SYNC")).thenReturn(Optional.of(order));
+
+        service.collectByUser(10001L, "O-ASYNC-SYNC", null);
+
+        assertEquals("PAID", order.getStatus());
+        verify(revenueSplitService, times(1)).recordSplit(order);
+    }
+
+    /** W-1：渠道腿扣款未落账（净实收不足且无支付分 DONE 证据）⇒ finalize 拒绝置 PAID。 */
+    @Test
+    void collectByUser_channelLegWithoutPaidEvidence_refusesPaid() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-NOEVID");
+        order.setUserId(10001L);
+        order.setStatus("PENDING");
+        order.setSessionId("S-NOEVID");
+        order.setTotalAmountCents(350);
+        when(distributedLockService.tryLock(
+                OrderPaymentService.orderPaymentLockKey("O-NOEVID"), 60L, 5L)).thenReturn(true);
+        when(orderRepository.findByIdForUpdate("O-NOEVID")).thenReturn(Optional.of(order));
+        when(orderPaymentService.netCompletedCents("O-NOEVID")).thenReturn(0);
+        when(orderPaymentService.resolveChargePlan(any(), any())).thenReturn(
+                OrderPaymentService.ChargePlan.of(OrderPaymentService.ChargeLeg.CHANNEL, "WECHAT"));
+        when(payScoreOrderMapper.findByOrderId("O-NOEVID")).thenReturn(List.of());
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.collectByUser(10001L, "O-NOEVID", null));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("PENDING", order.getStatus());
+        verify(revenueSplitService, never()).recordSplit(any());
     }
 }

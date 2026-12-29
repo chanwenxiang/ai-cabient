@@ -10,7 +10,6 @@ import { useAuthStore } from '@/stores/auth';
 import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
-import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import { isMaskedDisplayValue, maskPhoneDisplay } from '@/utils/phone-mask';
 import type {
   SettlementPayee,
@@ -26,21 +25,20 @@ const saving = ref(false);
 
 const crud = useCrudTable<SettlementPayee>({
   rowKey: (row) => row.payeeId,
-  sort: { prop: 'payeeId', mode: 'local', defaultDir: 'desc' },
+  sort: { prop: 'payeeId', mode: 'server', defaultDir: 'desc' },
   fetchPage: async (params) => {
     const query = new URLSearchParams();
     if (category.value) query.set('category', category.value);
     if (status.value) query.set('status', status.value);
     if (keyword.value.trim()) query.set('keyword', keyword.value.trim());
-    const all = await api.request<SettlementPayee[]>(SettlementPayeeEndpoints.list(query), 'GET');
-    // 🔴 先排序再切片：local 排序只作用于本页，原「先切片后排序」⇒ 跨页顺序断裂
-    const sorted = sortByPrimaryKey(
-      all,
-      (params.sortProp ?? 'payeeId') as keyof SettlementPayee,
-      params.sortDir ?? 'desc'
+    query.set('page', String(params.page));
+    query.set('size', String(params.size));
+    if (params.sortDir) query.set('sortDir', params.sortDir);
+    const r = await api.request<{ items: SettlementPayee[]; total: number }>(
+      SettlementPayeeEndpoints.list(query),
+      'GET'
     );
-    const start = params.page * params.size;
-    return { items: sorted.slice(start, start + params.size), total: all.length };
+    return { items: r.items || [], total: r.total ?? 0 };
   },
   errorMessage: '收款方加载失败，请重试'
 });

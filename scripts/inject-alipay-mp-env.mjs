@@ -2,17 +2,17 @@
 /**
  * 支付宝小程序 appid **构建期注入点**（与 `inject-miniapp-env.mjs` 同思路）。
  *
- * 为什么不能写进 `src/manifest.json`：
- *   - appid 是账号资产，不该硬编码进仓库（消费者微信端当年就吃过这个亏：
- *     `project.config.json` 里躺着一个假 appid，校验脚本分辨不出来 ⇒「校验」假绿）；
- *   - manifest 里的 mp-alipay.appid 留空时，uni 会把产物写成支付宝的
- *     **touristappid**（游客模式：能编译、能模拟器预览，但**不能真机预览/上传**）。
- *     这个值不会报错，只会让人误以为「构建成功 = 可发布」。
+ * A-4（2026-12-29 用户确认）：`2021007118617439` 是消费者真实端 mp-alipay 的
+ * appid（公开标识、非密钥），已写入 `src/manifest.json` 的 mp-alipay.appid；
+ * 已弃用壳 `clients/alipay-mp-shell` 历史上共用同一 appid，壳不用了，真实端
+ * release 覆盖壳线上版本为预期，**不再要求 ACK、不得再被同 appid 误拦**。
  *
- * 做法：只改构建产物 `dist/{build,dev}/mp-alipay/mini.project.json`（已被 .gitignore 忽略），
- * 不动源码。release 缺 appid 直接 exit 1 —— 宁可在 CI 红，也不要发出一个游客包。
+ * 做法：改构建产物 `dist/{build,dev}/mp-alipay/mini.project.json`（已被 .gitignore 忽略）。
+ * 环境变量未配时回落已确认 appid（不再发 touristappid 游客包，也不因缺 secret
+ * 拦 release）；release 若 env 显式配了**其它** appid 则 fail-closed，防误填
+ * 网页应用/壳外账号发布到错误小程序。
  *
- * 环境变量（优先级从高到低）：
+ * 环境变量（优先级从高到低，缺省回落已确认 appid）：
  *   MP_ALIPAY_APPID_CONSUMER / MP_ALIPAY_APPID
  *
  * 用法（clients/consumer-mp 下）：
@@ -51,6 +51,31 @@ function readEnvFile(file) {
 }
 
 const packageDir = process.cwd();
+
+/** 消费者真实端 mp-alipay 已确认 appid（2026-12-29 用户确认；公开标识，非密钥）。 */
+const CONFIRMED_CONSUMER_ALIPAY_APPID = '2021007118617439';
+
+/**
+ * A-4：壳（clients/alipay-mp-shell）已弃用且不用了，壳残留 app_id 与真实端
+ * 相同是历史共用；用户已确认该 appid 归真实端，release 直接放行（覆盖壳为
+ * 预期），不再要求 ALIPAY_SHELL_DEPRECATED_ACK。反之 release 显式配了其它
+ * appid 必须 fail-closed，防误填网页应用 appid 发布到错误账号。
+ */
+function assertReleaseAppId(appId) {
+  if (mode !== 'release') return;
+  if (appId === CONFIRMED_CONSUMER_ALIPAY_APPID) {
+    console.log(
+      '[inject-alipay-mp-env] appid 已确认归消费者真实端；已弃用壳同 appid 不再拦截，发布覆盖壳为预期。'
+    );
+    return;
+  }
+  console.error(
+    `[inject-alipay-mp-env] release appid 与已确认消费者真实端 appid 不一致：${appId || '(空)'}。\n` +
+      '  请核对 MP_ALIPAY_APPID_CONSUMER / MP_ALIPAY_APPID，勿填网页应用或其它小程序 appid；\n' +
+      '  不配则自动回落已确认 appid。'
+  );
+  process.exit(1);
+}
 // 按 mode 隔离 env 文件：release 只读 production（development 里有 appid 也不能
 // 冒充 release appid 静默注入）；dev 先 development、缺失才回落 production
 // （单 appid 部署的真机 dev 包仍可用，但优先级不被 production 覆盖）。
@@ -70,8 +95,10 @@ const rawAppId =
   trim(process.env.MP_ALIPAY_APPID) ||
   trim(fileEnv.MP_ALIPAY_APPID_CONSUMER) ||
   trim(fileEnv.MP_ALIPAY_APPID);
-// touristappid 是 uni 在 appid 为空时写的游客占位值，误填进 env 时不得当真 appid 注入
-const appId = rawAppId === 'touristappid' ? '' : rawAppId;
+// touristappid 是 uni 在 appid 为空时写的游客占位值，误填进 env 时不得当真 appid 注入；
+// 未配 env 时回落已确认真实端 appid（公开标识），release 不再因缺 secret 被拦。
+const appId = rawAppId && rawAppId !== 'touristappid' ? rawAppId : CONFIRMED_CONSUMER_ALIPAY_APPID;
+assertReleaseAppId(appId); // A-4：已确认 appid 直接放行，异值 release fail-closed
 
 // uni 的 `build` 恒写 dist/build（`--mode development` 也不改目录），`uni -p` watch 写 dist/dev。
 // 两种都扫：以实际存在的那份为准，避免「构建成功、注入找不到文件」。
@@ -88,21 +115,7 @@ if (existing.length === 0) {
   process.exit(2);
 }
 
-if (!appId) {
-  if (mode === 'release') {
-    console.error(
-      '[inject-alipay-mp-env] 缺少 MP_ALIPAY_APPID（或 MP_ALIPAY_APPID_CONSUMER）。\n' +
-        '  release 包不能带 touristappid —— 支付宝开发者工具无法真机预览/上传。\n' +
-        '  请在客户端环境文件里配消费者支付宝小程序 appid 后重跑。'
-    );
-    process.exit(1);
-  }
-  // dev 无 appid 不直接退出：仍要做下面的 format 2 归一化与 usePrivacyCheck 注入，
-  // 否则 dev 产物用支付宝开发者工具打开仍会踩 format 1 的 TypeError（见下注释）。
-  console.warn(
-    '[inject-alipay-mp-env] dev 模式未配 appid：保留 touristappid（模拟器可用，真机不可用）'
-  );
-}
+// appId 恒非空：env 未配/误填 touristappid 时已回落已确认真实端 appid。
 
 for (const file of existing) {
   const raw = readFileSync(file, 'utf8');

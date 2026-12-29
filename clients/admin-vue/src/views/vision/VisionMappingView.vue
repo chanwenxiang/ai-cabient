@@ -1646,7 +1646,7 @@ async function toggleStatus(row: JiangyiClassMappingRow) {
 async function loadSkus() {
   try {
     const data = await api.request<SkuOption[] | { items?: SkuOption[] }>(
-      AdminEndpoints.skusCatalogPage,
+      AdminEndpoints.jiangyiSkuOptions,
       'GET'
     );
     skuOptions.value = Array.isArray(data) ? data : data.items || [];

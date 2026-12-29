@@ -17,11 +17,89 @@ const busy = ref(false);
 const message = ref('');
 const success = ref(false);
 /**
- * 授权状态：unknown=未查/查不到，pending=已拉起待微信确认，authorized=后端明确已开通。
- * 后端暂无授权状态查询接口（只有 POST 发起），onShow 无法对账——残留见汇报，
- * 不编造接口；仅当发起响应 state 明确已开通时禁用按钮。
+ * 授权状态：unknown=未查/查不到，pending=待微信确认，authorized=已生效，closed=已关闭/未开通。
+ * W-7：onShow 走后端 GET 查询对账（渠道状态为准），已生效时本页可解除授权；
+ * 查询失败保持 unknown，不假报已开通/未开通。
  */
-const authState = ref<'unknown' | 'pending' | 'authorized'>('unknown');
+const authState = ref<'unknown' | 'pending' | 'authorized' | 'closed'>('unknown');
+const closing = ref(false);
+
+async function loadAuthStatus() {
+  try {
+    const res = await consumerApi.wechatPayoutAuthorizationStatus();
+    const state = String(res.state || '')
+      .trim()
+      .toUpperCase();
+    if (state === 'TAKING_EFFECT') {
+      authState.value = 'authorized';
+      success.value = true;
+      message.value = '免密收款已开通';
+    } else if (state === 'WAIT_USER_CONFIRM') {
+      authState.value = 'pending';
+      success.value = false;
+      message.value = '授权待确认，请在微信中完成确认';
+    } else if (state === 'CLOSED' || state === 'NOT_FOUND') {
+      authState.value = 'closed';
+      success.value = false;
+      message.value = state === 'CLOSED' ? '免密收款授权已关闭，可重新开通' : '';
+    } else {
+      // W-7：未知/空状态不保留上次结论（旧的「已开通」不得冒充本次查询结果）
+      authState.value = 'unknown';
+      success.value = false;
+      message.value = '授权状态待确认，请稍后刷新本页查看';
+    }
+  } catch {
+    /* W-7：查询失败清掉旧结论，不假报已开通/未开通/已解除 */
+    authState.value = 'unknown';
+    success.value = false;
+    message.value = '授权状态查询失败，请稍后刷新本页查看';
+  }
+}
+
+async function onCloseAuthorization() {
+  if (closing.value || (authState.value !== 'authorized' && authState.value !== 'pending')) return;
+  const confirmed = await new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: '解除免密收款授权',
+      content: '解除后提现需逐笔在微信确认收款，确定解除吗？',
+      confirmText: '解除授权',
+      cancelText: '保留',
+      success: (r) => resolve(!!r.confirm),
+      fail: () => resolve(false)
+    });
+  });
+  if (!confirmed) return;
+  closing.value = true;
+  try {
+    const res = await consumerApi.closeWechatPayoutAuthorization();
+    const state = String(res.state || '')
+      .trim()
+      .toUpperCase();
+    // W-7 只认返回状态：CLOSED=已解除，NOT_FOUND=微信侧查无有效授权；
+    // 其余一律不报已解除，回查渠道状态为准。
+    if (state === 'CLOSED' || state === 'NOT_FOUND') {
+      authState.value = 'closed';
+      success.value = false;
+      message.value = state === 'CLOSED' ? '免密收款授权已解除' : '未查询到有效的免密收款授权';
+    } else {
+      await loadAuthStatus();
+      if (authState.value !== 'closed') {
+        message.value = '解除结果待确认，暂未确认已解除；请稍后刷新本页，或在微信支付设置中关闭';
+      }
+    }
+  } catch (e) {
+    // 解除请求失败可能渠道已生效但应答丢失：回查一次，只认回查状态。
+    await loadAuthStatus();
+    if (authState.value !== 'closed') {
+      const detail = e instanceof Error ? e.message : '解除失败，请稍后重试';
+      message.value = detail.includes('微信支付设置')
+        ? detail
+        : `${detail}；如需立即关闭，可在微信支付设置中关闭授权`;
+    }
+  } finally {
+    closing.value = false;
+  }
+}
 
 async function onAuthorize() {
   if (busy.value || authState.value === 'authorized') return;
@@ -31,7 +109,7 @@ async function onAuthorize() {
   try {
     const res = await consumerApi.requestWechatPayoutAuthorization();
     // 状态须整词命中：子串匹配会把 UNAUTHORIZED / INACTIVE 误判为已开通。
-    if (/^(AUTHORIZED|ACTIVE|ENABLED)$/i.test(String(res.state || '').trim())) {
+    if (/^(AUTHORIZED|ACTIVE|ENABLED|TAKING_EFFECT)$/i.test(String(res.state || '').trim())) {
       authState.value = 'authorized';
       success.value = true;
       message.value = '免密收款已开通，无需重复授权';
@@ -118,7 +196,9 @@ onShow(async () => {
         '/pages/login/login?redirect=' +
         encodeURIComponent('/pages/payout-authorization/authorization')
     });
+    return;
   }
+  await loadAuthStatus();
 });
 </script>
 
@@ -142,7 +222,7 @@ onShow(async () => {
       <view class="intro-card">
         <text class="intro-title">开通后，提现到账更快</text>
         <text class="intro-desc"
-          >授权一次后，商户提现时无需每次再到微信点确认，审核通过即打到你的微信零钱。你可以随时在微信支付设置里关闭。</text
+          >授权一次后，商户提现时无需每次再到微信点确认，审核通过即打到你的微信零钱。开通后可在本页尝试解除授权（以微信返回状态为准），也可在微信支付设置里关闭。</text
         >
       </view>
 
@@ -167,6 +247,16 @@ onShow(async () => {
                 : '开通免密收款'
         "
         @click="onAuthorize"
+      />
+
+      <app-button
+        v-if="authState === 'authorized' || authState === 'pending'"
+        variant="ghost"
+        block
+        :disabled="closing"
+        :loading="closing"
+        :label="closing ? '解除中…' : '解除免密收款授权'"
+        @click="onCloseAuthorization"
       />
 
       <text v-if="message" class="hint" :class="{ ok: success }">{{ message }}</text>

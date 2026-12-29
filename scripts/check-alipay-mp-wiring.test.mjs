@@ -55,7 +55,8 @@ function baseSources() {
     qrcode: read('packages/shared-uni/src/qrcode.ts'),
     indexPage: read(`${consumer}/src/pages/index/index.vue`),
     entryOptions: read(`${consumer}/src/utils/entry-options.ts`),
-    cleanScript: read('scripts/clean-alipay-mp-static-excludes.mjs')
+    cleanScript: read('scripts/clean-alipay-mp-static-excludes.mjs'),
+    injectScript: read('scripts/inject-alipay-mp-env.mjs')
   };
 }
 
@@ -228,6 +229,28 @@ function expectFail(sources, fragment, label) {
   const s = baseSources();
   s.recharge = s.recharge.replace(/'6004'/g, "'600X'");
   expectFail(s, '6004', 'tradePay 丢 6004 结果未知分类');
+}
+
+// —— ⑩ A-4 已确认 appid / 壳 ACK 不得回潮 ——
+{
+  const s = baseSources();
+  const manifest = JSON.parse(s.manifest);
+  manifest['mp-alipay'].appid = '';
+  s.manifest = JSON.stringify(manifest);
+  expectFail(s, '已确认消费者真实端 appid', 'manifest mp-alipay.appid 清空');
+}
+{
+  const s = baseSources();
+  s.injectScript = s.injectScript.replace(
+    "CONFIRMED_CONSUMER_ALIPAY_APPID = '2021007118617439'",
+    "CONFIRMED_CONSUMER_ALIPAY_APPID = ''"
+  );
+  expectFail(s, '已确认真实端 appid 回落常量', '注入脚本丢已确认 appid 回落');
+}
+{
+  const s = baseSources();
+  s.injectScript += '\nconst ack = process.env.ALIPAY_SHELL_DEPRECATED_ACK;\n';
+  expectFail(s, '仍以壳 ACK 环境变量拦 release', '壳 ACK 拦截回潮');
 }
 
 console.log(`✅ ${TAG} 通过（${checks} 条断言）`);

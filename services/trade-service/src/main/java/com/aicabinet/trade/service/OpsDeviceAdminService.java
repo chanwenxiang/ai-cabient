@@ -274,77 +274,85 @@ public class OpsDeviceAdminService {
         permissionService.requirePermission(operatorId, "ops:report:device");
         Instant todayStart = LocalDate.now(REPORT_ZONE)
                 .atStartOfDay(REPORT_ZONE).toInstant();
-        // 进行中会话真实条数（分组计数）；旧版拉列表 LIMIT 2000 判存在，同柜多会话报 1、超限假 0
-        Map<String, Long> activeByDevice = new java.util.HashMap<>();
-        for (Map<String, Object> row : sessionRepository.countActiveGroupByDevice(
-                ACTIVE_STATES.stream().map(SessionState::name).toList())) {
-            if (row.get("device_id") != null && row.get("active_count") instanceof Number n) {
-                activeByDevice.put(String.valueOf(row.get("device_id")), n.longValue());
-            }
-        }
-
-        String kw = keyword == null ? "" : keyword.trim().toLowerCase();
-        String onlineNorm = online == null || online.isBlank() ? null : online.trim().toUpperCase();
-        String deviceFilter = deviceId == null || deviceId.isBlank() ? null : deviceId.trim();
-
-        Map<String, String> merchantNames = merchantRepository.findAll().stream()
-                .collect(Collectors.toMap(
-                        Merchant::getMerchantId,
-                        m -> m.getMerchantName() == null ? "" : m.getMerchantName(),
-                        (a, b) -> a, java.util.HashMap::new));
-
-        // CB-018 ②：近 7 日在线率一次批量取（device_daily_online_rate，快照日=每日 01:10 落昨日），
-        // 避免逐设备查询；无样本的设备 onlineRate7d=null（前端显示 —）
-        Map<String, Double> onlineRate7d = java.util.Optional.ofNullable(
-                        onlineRateRepository.avgRateByDeviceBetween(
-                                LocalDate.now(REPORT_ZONE).minusDays(7),
-                                LocalDate.now(REPORT_ZONE).minusDays(1)))
-                .orElse(Map.of());
-
-        // 服务端全量排序后再分页；前端本地排序只排当前页，跨页顺序是假的
-        Comparator<AdminDeviceReportDto> byDeviceId = Comparator.comparing(
-                AdminDeviceReportDto::deviceId, Comparator.nullsLast(String::compareTo));
-        List<AdminDeviceReportDto> filtered = merchantScopeService.allowedDevices(operatorId).stream()
-                .filter(d -> matchesDeviceReportFilter(d, deviceFilter, onlineNorm, kw))
-                .map(d -> toDeviceReportDto(d, todayStart, activeByDevice, merchantNames, onlineRate7d))
-                .sorted("desc".equalsIgnoreCase(sortDir) ? byDeviceId.reversed() : byDeviceId)
-                .toList();
-
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        long total = filtered.size();
-        int from = PagingSupport.offset(p, s, filtered.size());
-        int to = Math.min(from + s, filtered.size());
-        return new PageResult<>(filtered.subList(from, to), p, s, total);
-    }
-
-    private static boolean matchesDeviceReportFilter(DeviceInfo d, String deviceFilter, String onlineNorm, String kw) {
-        if (deviceFilter != null && !deviceFilter.equals(d.getDeviceId())) {
-            return false;
+        // 7-3：范围/过滤/排序/分页下推 SQL（LIMIT + COUNT），不再 allowedDevices
+        // 全量内存排序 subList；进行中会话/商户名/近7日在线率也只预取本页
+        // （此前三者全平台预取，域受限账号也要扫全表）。
+        var reportPage = deviceRepository.searchReportPage(
+                merchantScopeService.allowedDeviceIds(operatorId), keyword, online, deviceId,
+                !"desc".equalsIgnoreCase(sortDir == null ? "" : sortDir.trim()), p, s);
+        List<DeviceInfo> pageDevices = reportPage.getRecords();
+        long total = reportPage.getTotal();
+        Map<String, Long> activeByDevice = new java.util.HashMap<>();
+        Map<String, String> merchantNames = Map.of();
+        Map<String, Double> onlineRate7d = Map.of();
+        Map<String, long[]> orderAgg = new java.util.HashMap<>();
+        Map<String, Long> sessionTotals = new java.util.HashMap<>();
+        if (!pageDevices.isEmpty()) {
+            List<String> pageIds = pageDevices.stream().map(DeviceInfo::getDeviceId).toList();
+            // 进行中会话真实条数（分组计数）；旧版拉列表 LIMIT 2000 判存在，同柜多会话报 1、超限假 0
+            for (Map<String, Object> row : sessionRepository.countActiveGroupByDeviceIds(
+                    ACTIVE_STATES.stream().map(SessionState::name).toList(), pageIds)) {
+                if (row.get("device_id") != null && row.get("active_count") instanceof Number n) {
+                    activeByDevice.put(String.valueOf(row.get("device_id")), n.longValue());
+                }
+            }
+            List<String> pageMerchantIds = pageDevices.stream()
+                    .map(DeviceInfo::getMerchantId)
+                    .filter(id -> id != null && !id.isBlank())
+                    .distinct()
+                    .toList();
+            if (!pageMerchantIds.isEmpty()) {
+                merchantNames = merchantRepository.selectBatchIds(pageMerchantIds).stream()
+                        .collect(Collectors.toMap(
+                                Merchant::getMerchantId,
+                                m -> m.getMerchantName() == null ? "" : m.getMerchantName(),
+                                (a, b) -> a, java.util.HashMap::new));
+            }
+            // CB-018 ②：近 7 日在线率（device_daily_online_rate，快照日=每日 01:10 落昨日）；
+            // 无样本的设备 onlineRate7d=null（前端显示 —）
+            onlineRate7d = java.util.Optional.ofNullable(
+                            onlineRateRepository.avgRateByDeviceBetweenForDevices(pageIds,
+                                    LocalDate.now(REPORT_ZONE).minusDays(7),
+                                    LocalDate.now(REPORT_ZONE).minusDays(1)))
+                    .orElse(Map.of());
+            for (var row : orderRepository.selectDeviceReportOrderAgg(pageIds, todayStart)) {
+                orderAgg.put(String.valueOf(row.get("c0")), new long[]{
+                        ((Number) row.get("c1")).longValue(),
+                        ((Number) row.get("c2")).longValue(),
+                        ((Number) row.get("c3")).longValue(),
+                        ((Number) row.get("c4")).longValue()});
+            }
+            for (var row : sessionRepository.countGroupByDeviceIds(pageIds)) {
+                if (row.get("device_id") != null && row.get("total_count") instanceof Number n) {
+                    sessionTotals.put(String.valueOf(row.get("device_id")), n.longValue());
+                }
+            }
         }
-        if (onlineNorm != null
-                && !onlineNorm.equalsIgnoreCase(d.getOnlineStatus() == null ? "" : d.getOnlineStatus())) {
-            return false;
-        }
-        if (kw.isEmpty()) {
-            return true;
-        }
-        String id = d.getDeviceId() == null ? "" : d.getDeviceId().toLowerCase();
-        String name = d.getDeviceName() == null ? "" : d.getDeviceName().toLowerCase();
-        return id.contains(kw) || name.contains(kw);
+        // merchantNames/onlineRate7d 上方被重新赋值，非 effectively final，lambda 捕获须落 final 副本
+        final Map<String, String> namesForDto = merchantNames;
+        final Map<String, Double> rate7ForDto = onlineRate7d;
+        List<AdminDeviceReportDto> items = pageDevices.stream()
+                .map(d -> toDeviceReportDto(d, activeByDevice, namesForDto, rate7ForDto,
+                        orderAgg.getOrDefault(d.getDeviceId(), new long[4]),
+                        sessionTotals.getOrDefault(d.getDeviceId(), 0L)))
+                .toList();
+        return new PageResult<>(items, p, s, total);
     }
 
     private AdminDeviceReportDto toDeviceReportDto(
             DeviceInfo d,
-            Instant todayStart,
             Map<String, Long> activeByDevice,
             Map<String, String> merchantNames,
-            Map<String, Double> onlineRate7d) {
+            Map<String, Double> onlineRate7d,
+            long[] orderAgg,
+            long sessionTotal) {
         String id = d.getDeviceId();
-        long orderTotal = orderRepository.countByDeviceId(id);
-        long revenueTotal = orderRepository.sumAmountByDeviceId(id);
-        long orderToday = orderRepository.countByDeviceIdAndCreatedAtAfter(id, todayStart);
-        long revenueToday = orderRepository.sumAmountByDeviceIdSince(id, todayStart);
+        long orderTotal = orderAgg[0];
+        long revenueTotal = orderAgg[1];
+        long orderToday = orderAgg[2];
+        long revenueToday = orderAgg[3];
         String merchantId = d.getMerchantId();
         String merchantName = merchantId == null ? null : merchantNames.get(merchantId);
         if (merchantName != null && merchantName.isBlank()) {
@@ -358,7 +366,7 @@ public class OpsDeviceAdminService {
                 revenueTotal,
                 orderToday,
                 revenueToday,
-                sessionRepository.countByDeviceId(id),
+                sessionTotal,
                 activeByDevice.getOrDefault(id, 0L),
                 merchantId,
                 merchantName,
@@ -499,13 +507,17 @@ public class OpsDeviceAdminService {
         device.setImei(null);
         device.setOnlineStatus("OFFLINE");
         device.setOnlineSince(null);
-        // M01：updateById 忽略 null 列，imei/online_since 清列须 wrapper 显式 set(null)
-        deviceRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers.<DeviceInfo>lambdaUpdate()
-                .eq(DeviceInfo::getDeviceId, deviceId)
-                .set(DeviceInfo::getImei, null));
-        deviceRepository.clearOnlineSince(deviceId);
         device.markHeartbeatReceived();
-        deviceRepository.save(device);
+        // 外部82条 2-3：指定列更新，不整行 save——只写本动作负责的列
+        // （imei 清空/离线/online_since 清空/心跳锚点），不回写 sales_locked、
+        // 温控、信号等派生字段，避免覆盖并发心跳/自动锁机。
+        deviceRepository.update(null, Wrappers.<DeviceInfo>lambdaUpdate()
+                .eq(DeviceInfo::getDeviceId, deviceId)
+                .set(DeviceInfo::getImei, null)
+                .set(DeviceInfo::getOnlineStatus, "OFFLINE")
+                .set(DeviceInfo::getOnlineSince, null)
+                .set(DeviceInfo::getLastHeartbeatAt, device.getLastHeartbeatAt())
+                .set(DeviceInfo::getUpdatedAt, device.getUpdatedAt()));
         auditService.appendLog(operatorId, "DEVICE_RESET_HARDWARE", "DEVICE", deviceId, "cleared imei for rebind");
         return toDeviceDto(device, null, replenishingDeviceIds().contains(deviceId));
     }
@@ -545,10 +557,12 @@ public class OpsDeviceAdminService {
 
     @Transactional
     public AdminDeviceDto updateDevice(Long operatorId, String deviceId, UpdateDeviceRequest request) {
-        // CONCURRENCY: 设备主数据（低频运营单点写）整行 save 末写生效；资金相关的 refundPolicy/
-        // homeWarehouse/scene 清理走条件 lambdaUpdate(...eq(deviceId))；本批仅增告警联系人字段。
+        // CONCURRENCY（外部82条 2-3）：行锁读 + 指定列更新。整行 save 会把
+        // online_status/sales_locked/心跳/温控/信号等派生字段按读时旧值回写，
+        // 覆盖并发心跳与自动锁机；下方 wrapper 只写本接口可编辑的主数据列，
+        // 派生字段一律不进 SET。行锁保留，防主数据并发互盖。
         permissionService.requirePermission(operatorId, "ops:device:edit");
-        DeviceInfo device = deviceRepository.findById(deviceId)
+        DeviceInfo device = deviceRepository.findByIdForUpdate(deviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.DEVICE_NOT_FOUND));
         merchantScopeService.requireDeviceAccess(operatorId, deviceId);
         String previousScene = device.getSceneType();
@@ -562,48 +576,46 @@ public class OpsDeviceAdminService {
             }
         }
         RefundPolicyPatch refundPatch = applyUpdateDeviceFields(operatorId, device, request);
-        boolean clearHomeWarehouse = applyHomeWarehouse(device, request.homeWarehouseId(), true);
+        applyHomeWarehouse(device, request.homeWarehouseId(), true); // 清除走下方 wrapper set(null)
         // 投放场景清除需 wrapper 显式写 null：MP 默认字段策略不把 null 上库（同 homeWarehouseId 坑）
         boolean clearSceneType = request.sceneType() != null && request.sceneType().isBlank();
         Instant now = Instant.now();
         device.setUpdatedAt(now);
-        deviceRepository.save(device);
         if (refundPatch.touch()) {
-            deviceRepository.update(null, Wrappers.<DeviceInfo>lambdaUpdate()
-                    .eq(DeviceInfo::getDeviceId, deviceId)
-                    .set(DeviceInfo::getRefundPolicy, refundPatch.stored())
-                    .set(DeviceInfo::getUpdatedAt, now));
             device.setRefundPolicy(refundPatch.stored());
-            device.setUpdatedAt(now);
-        }
-        if (clearHomeWarehouse) {
-            deviceRepository.update(null, Wrappers.<DeviceInfo>lambdaUpdate()
-                    .eq(DeviceInfo::getDeviceId, deviceId)
-                    .set(DeviceInfo::getHomeWarehouseId, null)
-                    .set(DeviceInfo::getUpdatedAt, now));
-            device.setHomeWarehouseId(null);
-            device.setUpdatedAt(now);
         }
         if (clearSceneType) {
-            deviceRepository.update(null, Wrappers.<DeviceInfo>lambdaUpdate()
-                    .eq(DeviceInfo::getDeviceId, deviceId)
-                    .set(DeviceInfo::getSceneType, null)
-                    .set(DeviceInfo::getUpdatedAt, now));
             device.setSceneType(null);
-            device.setUpdatedAt(now);
         }
-        // 告警联系人清除同理：save(updateById) 跳 null，空串清列必须 wrapper 显式写 null，
-        // 否则库里旧值还在、刷新即「复活」（商户 PATCH 同款缺陷）
-        boolean clearAlertName = request.alertContactName() != null && device.getAlertContactName() == null;
-        boolean clearAlertPhone = request.alertContactPhone() != null && device.getAlertContactPhone() == null;
-        if (clearAlertName || clearAlertPhone) {
-            deviceRepository.update(null, Wrappers.<DeviceInfo>lambdaUpdate()
-                    .eq(DeviceInfo::getDeviceId, deviceId)
-                    .set(clearAlertName, DeviceInfo::getAlertContactName, null)
-                    .set(clearAlertPhone, DeviceInfo::getAlertContactPhone, null)
-                    .set(DeviceInfo::getUpdatedAt, now));
-            device.setUpdatedAt(now);
-        }
+        // 指定列更新（2-3）：只写 applyUpdateDeviceFields/applyHomeWarehouse
+        // 可触达的主数据列（含显式清 null：scene/homeWarehouse/refundPolicy/
+        // 告警联系人等，wrapper set(null) 真落库）。未传字段在 device 上保留
+        // 行锁读现值，回写同值无害；派生字段（onlineStatus/onlineSince/
+        // lastOfflineAt/lastHeartbeatAt/salesLocked 及锁机原因/温控/信号/
+        // 门磁/电源/imei/lifecycle/merchantId/deployedAt）不在 SET 内。
+        deviceRepository.update(null, Wrappers.<DeviceInfo>lambdaUpdate()
+                .eq(DeviceInfo::getDeviceId, deviceId)
+                .set(DeviceInfo::getDeviceName, device.getDeviceName())
+                .set(DeviceInfo::getDeviceType, device.getDeviceType())
+                .set(DeviceInfo::getSceneType, device.getSceneType())
+                .set(DeviceInfo::getRefundPolicy, device.getRefundPolicy())
+                .set(DeviceInfo::getAssetOwner, device.getAssetOwner())
+                .set(DeviceInfo::getCoopMode, device.getCoopMode())
+                .set(DeviceInfo::getPreauthTier, device.getPreauthTier())
+                .set(DeviceInfo::getDepositCents, device.getDepositCents())
+                .set(DeviceInfo::getDataFeeCents, device.getDataFeeCents())
+                .set(DeviceInfo::getRentCents, device.getRentCents())
+                .set(DeviceInfo::getRentStartYm, device.getRentStartYm())
+                .set(DeviceInfo::getOpsTags, device.getOpsTags())
+                .set(DeviceInfo::getRouteCode, device.getRouteCode())
+                .set(DeviceInfo::getLifecycleRemark, device.getLifecycleRemark())
+                .set(DeviceInfo::getLatitude, device.getLatitude())
+                .set(DeviceInfo::getLongitude, device.getLongitude())
+                .set(DeviceInfo::getAddress, device.getAddress())
+                .set(DeviceInfo::getAlertContactName, device.getAlertContactName())
+                .set(DeviceInfo::getAlertContactPhone, device.getAlertContactPhone())
+                .set(DeviceInfo::getHomeWarehouseId, device.getHomeWarehouseId())
+                .set(DeviceInfo::getUpdatedAt, now));
         auditService.appendLog(operatorId, "DEVICE_UPDATE", "DEVICE", deviceId,
                 device.getDeviceName() + "; refundPolicy=" + device.getRefundPolicy());
         DeviceInfo fresh = deviceRepository.findById(deviceId).orElse(device);

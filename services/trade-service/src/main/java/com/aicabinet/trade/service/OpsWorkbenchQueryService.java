@@ -146,6 +146,11 @@ public class OpsWorkbenchQueryService {
         return new OpsDashboardBundleDto(stats, wb, open);
     }
 
+    /**
+     * 7-1 口径：revenueToday/Total 为毛额 GMV（sumTotalAmount*，不过滤状态、不扣退款，
+     * 见 CabinetOrderMapper.xml 文件头声明）；趋势/财务为净额。前端展示必须标毛/净，
+     * 不得拿本 KPI 与净额趋势对平，也不得把毛额复制成对账口径。
+     */
     public AdminStatsDto stats(Long operatorId) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_DASHBOARD_VIEW, PERM_OPS_ANALYTICS_VIEW);
         // 第14轮：自然日窗口统一 MetricsDictionary.ZONE（Asia/Shanghai），

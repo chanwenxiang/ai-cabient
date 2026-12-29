@@ -37,7 +37,9 @@ class ProductionStartupValidatorXxlTokenTest {
                 mock(CheckoutProperties.class),
                 mock(LineWithdrawProperties.class),
                 mock(MerchantWithdrawProperties.class),
-                mock(IdentityVerifyProperties.class));
+                mock(IdentityVerifyProperties.class),
+                mock(AlipayProperties.class),
+                mock(AlipayMiniProperties.class));
     }
 
     @Test

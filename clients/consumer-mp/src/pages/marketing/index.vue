@@ -313,6 +313,26 @@ function displayCta(c: MarketingCampaignDto) {
   return c.ctaLabel || '立即领取';
 }
 
+function claimIntentKey(activityId: number): string {
+  const storageKey = 'campaign_claim_intent:' + activityId;
+  try {
+    const saved = String(uni.getStorageSync(storageKey) || '');
+    if (/^[A-Za-z0-9_-]{8,32}$/.test(saved)) return saved;
+    const fresh = Date.now().toString(36) + Math.random().toString(36).slice(2, 14);
+    uni.setStorageSync(storageKey, fresh);
+    return fresh;
+  } catch {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 14);
+  }
+}
+function clearClaimIntent(activityId: number) {
+  try {
+    uni.removeStorageSync('campaign_claim_intent:' + activityId);
+  } catch {
+    /* ignore */
+  }
+}
+
 async function onCampaignClick(c: MarketingCampaignDto) {
   if (!c?.id) return;
   if (String(c.type || '').toUpperCase() === 'POINTS') {
@@ -331,7 +351,8 @@ async function onCampaignClick(c: MarketingCampaignDto) {
       '/pages/marketing/index' +
       (locateCampaignId.value ? `?campaignId=${locateCampaignId.value}` : '');
     if (!(await requireConsumerAuth('领取活动需先完成登录', redirect))) return;
-    const coupon = await consumerApi.claimCampaign(c.id);
+    const coupon = await consumerApi.claimCampaign(c.id, claimIntentKey(c.id));
+    clearClaimIntent(c.id);
     const name = coupon?.couponName || '优惠券';
     showSuccess(`已领取 ${name}`);
     c.claimed = true;
@@ -345,6 +366,10 @@ async function onCampaignClick(c: MarketingCampaignDto) {
     // A10 快赢（2026-12-24）：领券成功留在当前页提示，不强制跳券包；
     // 按钮已变「查看券包」，想看的人自己点。
   } catch (e) {
+    const status = (e as { status?: unknown } | null)?.status;
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      clearClaimIntent(c.id);
+    }
     const msg = e instanceof Error ? e.message : '领取失败';
     showError(msg);
     if (String(msg).includes('已领取')) {

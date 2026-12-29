@@ -13,6 +13,13 @@ public interface ApprovalDefinitionMapper extends BaseTradeMapper<ApprovalDefini
                 .orderByAsc(ApprovalDefinition::getBizType));
     }
 
+    /** 外部82条 8-3：定义行锁，串行化「改定义」与「发起实例」，在途判定不被并发发起绕过。 */
+    default Optional<ApprovalDefinition> findByIdForUpdate(Long defId) {
+        return Optional.ofNullable(selectOne(Wrappers.<ApprovalDefinition>lambdaQuery()
+                .eq(ApprovalDefinition::getDefId, defId)
+                .last("FOR UPDATE")));
+    }
+
     default Optional<ApprovalDefinition> findByBizType(String bizType) {
         return selectList(Wrappers.<ApprovalDefinition>lambdaQuery()
                 .eq(ApprovalDefinition::getBizType, bizType)

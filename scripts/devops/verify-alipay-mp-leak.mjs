@@ -34,23 +34,43 @@ function buildCleanTree() {
   for (let i = 0; i < 8; i += 1) {
     mk(`pages/p${i}/p${i}.axml`, `<view class="page">支付宝端内容 ${i}</view>\n`);
   }
+  // A8 豁免边界基线：字典条目 + 平台守卫死分支不得误报红
+  mk(
+    'common/vendor.js',
+    `const DICT={pay_channel:{WECHAT:'微信',PAYSCORE:'微信支付分'}};` +
+      `const label=isMpAlipay?'免密支付':'微信支付分';\n`
+  );
+  // A-8 基线：干净的页面级 defaultTitle 不得误报红
+  mk('pages/p0/p0.json', JSON.stringify({ defaultTitle: '订单' }));
 }
 
 /** 读取沙箱当前产物树的 axml 内容 + app.json。 */
 function sandboxAxmls() {
   const axmls = [];
+  const jsFiles = [];
+  const jsonFiles = [];
+  const sourceFiles = [];
   (function walk(dir) {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const p = join(dir, e.name);
       if (e.isDirectory()) walk(p);
       else if (e.name.endsWith('.axml')) {
         axmls.push({ rel: basename(p), text: readFileSync(p, 'utf8') });
+      } else if (e.name.endsWith('.js')) {
+        jsFiles.push({ rel: basename(p), text: readFileSync(p, 'utf8') });
+      } else if (e.name.endsWith('.json') && e.name !== 'app.json') {
+        jsonFiles.push({ rel: basename(p), text: readFileSync(p, 'utf8') });
+      } else if (e.name.endsWith('.vue') || e.name.endsWith('.ts')) {
+        sourceFiles.push({ rel: basename(p), text: readFileSync(p, 'utf8') });
       }
     }
   })(SANDBOX);
   const appJsonPath = join(SANDBOX, 'app.json');
   return {
     axmls,
+    jsFiles,
+    jsonFiles,
+    sourceFiles,
     appJson: existsSync(appJsonPath) ? readFileSync(appJsonPath, 'utf8') : null,
     hasDist: true
   };
@@ -106,6 +126,44 @@ const INJECTS = [
       );
     },
     expect: '不做支付宝'
+  },
+  {
+    name: '产物 JS 无条件泄漏「微信原路退回」',
+    inject: () => {
+      mk('pages/p0/p0.js', `const hint = '退款渠道：微信原路退回';\n`);
+    },
+    expect: '微信原路退回'
+  },
+  {
+    name: '源码字典直渲染 pay_channel',
+    inject: () => {
+      mk('src/bad.vue', `<script>displayLabel('pay_channel', ch, '')</script>\n`);
+    },
+    expect: 'pay_channel'
+  },
+  {
+    name: '页面 json defaultTitle 泄漏「微信支付分」（A-8）',
+    inject: () => {
+      mk('pages/p1/p1.json', JSON.stringify({ defaultTitle: '开通微信支付分' }));
+    },
+    expect: 'defaultTitle'
+  },
+  {
+    name: '产物 JS 无关守卫提及不豁免（A-8 旧 400 字符窗口假豁免）',
+    inject: () => {
+      mk(
+        'pages/p0/p0.js',
+        `let isMpAlipay=false;isMpAlipay=true;const hint='可开通微信支付分先享后付';\n`
+      );
+    },
+    expect: '微信支付分'
+  },
+  {
+    name: '产物 JS 守卫活分支不豁免（A-8 isMpAlipay 时正渲染）',
+    inject: () => {
+      mk('pages/p0/p0.js', `const hint=isMpAlipay?'微信支付分':'免密支付';\n`);
+    },
+    expect: '微信支付分'
   },
   {
     name: 'app.json 标题泄漏竞品字样',

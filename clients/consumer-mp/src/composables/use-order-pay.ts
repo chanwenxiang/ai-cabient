@@ -108,8 +108,32 @@ export function useOrderPay() {
     paying.value = true;
     let paid = false;
     try {
-      if (channel) await consumerApi.payOrder(orderId, channel);
-      else await consumerApi.payOrder(orderId);
+      const result = channel
+        ? await consumerApi.payOrder(orderId, channel)
+        : await consumerApi.payOrder(orderId);
+      // W-3：2xx 不等于已支付——支付分 ASYNC 腿返回时订单仍 PENDING（等渠道
+      // 异步扣款回调）。只认返回状态：PAID/COMPLETED/DISPUTED 才报成功并回调
+      // onPaid；PENDING 报「已受理」且不续开柜；其它/缺失状态按未确认处理，
+      // 落失败恢复态供查单/重试，绝不假成功。
+      const status = String(result?.status || '').toUpperCase();
+      if (!PAID_OR_POST_PAID.has(status)) {
+        showChannelSheet.value = false;
+        if (status === 'PENDING' || status === 'PROCESSING') {
+          payFailure.value = null;
+          showSuccess('支付已受理，确认到账后自动更新');
+          pendingOnPaid = undefined;
+          pendingOrderId = '';
+          return false;
+        }
+        payFailure.value = {
+          orderId,
+          message: '支付结果待确认，请稍后在订单中查看',
+          channel
+        };
+        showChannelSheet.value = true;
+        if (!account.value) void loadAccountForChannels();
+        return false;
+      }
       showChannelSheet.value = false;
       payFailure.value = null;
       showSuccess('支付成功');

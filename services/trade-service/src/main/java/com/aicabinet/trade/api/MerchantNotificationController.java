@@ -37,29 +37,55 @@ public class MerchantNotificationController {
     @GetMapping
     public ApiResponse<List<NotificationDto>> list(
             HttpServletRequest request,
-            @RequestParam(defaultValue = "50") int limit) {
-        return ApiResponse.ok(notificationService.merchantNotifications(merchantId(request), limit));
+            @RequestParam(defaultValue = "50") int limit,
+            @RequestParam(required = false) String merchantId) {
+        return ApiResponse.ok(notificationService.merchantNotifications(
+                merchantIds(request, merchantId), userId(request), limit));
     }
 
     @RequiresPermissions("merchant:portal:access")
     @GetMapping("/unread-count")
-    public ApiResponse<Map<String, Long>> unreadCount(HttpServletRequest request) {
-        return ApiResponse.ok(Map.of("count", notificationService.merchantUnreadCount(merchantId(request))));
+    public ApiResponse<Map<String, Long>> unreadCount(
+            HttpServletRequest request,
+            @RequestParam(required = false) String merchantId) {
+        return ApiResponse.ok(Map.of("count", notificationService.merchantUnreadCount(
+                merchantIds(request, merchantId), userId(request))));
     }
 
     @RequiresPermissions("merchant:portal:access")
     @PostMapping("/{id}/read")
-    public ApiResponse<Void> markRead(HttpServletRequest request, @PathVariable Long id) {
-        notificationService.markMerchantRead(merchantId(request), id);
+    public ApiResponse<Void> markRead(HttpServletRequest request, @PathVariable Long id,
+                                      @RequestParam(required = false) String merchantId) {
+        notificationService.markMerchantRead(merchantIds(request, merchantId), userId(request), id);
         return ApiResponse.ok(null);
     }
 
-    private String merchantId(HttpServletRequest request) {
-        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
-        MerchantMeDto me = merchantPortalService.getMe(userId);
+    private Long userId(HttpServletRequest request) {
+        return (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+    }
+
+    /**
+     * M5：消息范围跟随组织上下文——传 merchantId 只看该商户（须在绑定集内），
+     * 不传聚合全部绑定商户。此前固定取 merchants.get(0)，多商户账号在其他组织
+     * 视图看到的仍是第一个商户的消息、其余商户消息永远看不到。
+     */
+    private List<String> merchantIds(HttpServletRequest request, String merchantId) {
+        MerchantMeDto me = merchantPortalService.getMe(userId(request));
         if (me == null || me.merchants() == null || me.merchants().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "未绑定商户");
         }
-        return me.merchants().get(0).merchantId();
+        List<String> bound = me.merchants().stream()
+                .map(com.aicabinet.common.dto.MerchantDto::merchantId)
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .toList();
+        if (merchantId == null || merchantId.isBlank()) {
+            return bound;
+        }
+        String wanted = merchantId.trim();
+        if (!bound.contains(wanted)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权查看该商户消息");
+        }
+        return List.of(wanted);
     }
 }

@@ -83,7 +83,10 @@ public class OpsWarehouseAdminService {
                 body.warehouseName(),
                 body.address(),
                 body.status(),
-                body.resolvedManagerUserIds());
+                body.resolvedManagerUserIds(),
+                body.operationMode(),
+                body.merchantId(),
+                body.lineLeaderUserId());
     }
 
     public List<WarehouseInventoryDto> warehouseInventory(Long operatorId, String warehouseId) {

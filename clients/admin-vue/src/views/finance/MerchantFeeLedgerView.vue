@@ -138,7 +138,6 @@ import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
-import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import { canVoidMerchantFeeLedger } from '@/utils/void-entries';
@@ -165,27 +164,23 @@ function feeTypeText(t: string): string {
   return t === 'REN' ? '租金' : t === 'DATA' ? '流量费' : t;
 }
 
-// 后端 list 无分页 ⇒ 拉全量后本页切片（与机器账单页同法，防回潮门禁要求走 CrudTable）。
+// 服务端分页 + 服务端排序（ledgerId，跨页一致；local 只排当前页）。
 const crud = useCrudTable<MerchantFeeLedgerRow>({
   rowKey: (r) => r.ledgerId,
-  sort: { prop: 'ledgerId', mode: 'local', defaultDir: 'desc' },
+  sort: { prop: 'ledgerId', mode: 'server', defaultDir: 'desc' },
   fetchPage: async (params) => {
     const q = new URLSearchParams();
     if (filterMerchantId.value.trim()) q.set('merchantId', filterMerchantId.value.trim());
     if (filterStatus.value) q.set('status', filterStatus.value);
     if (filterFeeType.value) q.set('feeType', filterFeeType.value);
-    const all = await api.request<MerchantFeeLedgerRow[]>(
+    q.set('page', String(params.page));
+    q.set('size', String(params.size));
+    if (params.sortDir) q.set('sortDir', params.sortDir);
+    const r = await api.request<{ items: MerchantFeeLedgerRow[]; total: number }>(
       `${AdminEndpoints.merchantFeeLedgers}?${q.toString()}`,
       'GET'
     );
-    // 🔴 先排序再切片：local 排序只作用于本页，原「先切片后排序」⇒ 跨页顺序断裂
-    const sorted = sortByPrimaryKey(
-      all,
-      (params.sortProp ?? 'ledgerId') as keyof MerchantFeeLedgerRow,
-      params.sortDir ?? 'desc'
-    );
-    const start = params.page * params.size;
-    return { items: sorted.slice(start, start + params.size), total: all.length };
+    return { items: r.items || [], total: r.total ?? 0 };
   }
 });
 

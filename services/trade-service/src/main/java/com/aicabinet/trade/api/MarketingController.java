@@ -110,12 +110,17 @@ public class MarketingController {
         return ApiResponse.ok(marketingService.activeCampaigns(resolveOptionalUserId(request)));
     }
 
+    public record ClaimCampaignRequest(String idempotencyKey) {}
+
     @PostMapping("/campaigns/{id}/claim")
     public ApiResponse<CouponDto> claim(
             HttpServletRequest request,
-            @PathVariable("id") Long id) {
+            @PathVariable("id") Long id,
+            @RequestBody(required = false) ClaimCampaignRequest body) {
         Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
-        return ApiResponse.ok(marketingService.claimCampaign(userId, id));
+        // W-4：一次领券意图一个幂等键，超时重试复用同键；老客户端无 body 兼容。
+        return ApiResponse.ok(marketingService.claimCampaign(userId, id,
+                body == null ? null : body.idempotencyKey()));
     }
 
     /** 公开接口上的可选登录：有 token 则解析；无效/缺失则按游客，不 401。 */

@@ -227,7 +227,7 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
     await reloadStocktakeDetailSafely();
   }
 
-  async function adjustStocktakeAction(responsibleParty?: string) {
+  async function adjustStocktakeAction(responsibleParty?: string, lossDiffReason?: string) {
     const id = stocktakeDetail.value.stocktakeId;
     const diffLines = Number(stocktakeDetail.value.diffLineCount ?? 0);
     if (
@@ -243,8 +243,12 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
     try {
       // 后端契约：大额差异未批准时 409 并说明已发起审批（错误提示即转审批告知），
       // 成功返回 StocktakeDto；此前期待 pendingApproval 字段永远拿不到。
+      // 后端契约字段名是 lossResponsibleParty/lossDiffReason（此前发 responsibleParty
+      // 后端收不到、责任方恒 UNDETERMINED）。已配置经营模式的仓后端自动判定，
+      // 此处申报值与自动判定一致才过，冲突后端 400。
       await api.request(AdminEndpoints.warehouseStocktakeAdjust(id), 'POST', {
-        responsibleParty
+        lossResponsibleParty: responsibleParty,
+        lossDiffReason
       });
     } catch (e) {
       ElMessage.error(errorMessage(e, '调整失败'));

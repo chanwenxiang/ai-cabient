@@ -1,9 +1,9 @@
 {
   "format": 2,
   "compileType": "mini",
-  "projectName": "yigou-zhima-shell",
+  "projectName": "yigou-zhima-shell-DEPRECATED-DO-NOT-PUBLISH",
   "app_id": "2021007118617439",
-  "description": "易购智能柜 · 芝麻先享守约服务载体小程序（取货扣款说明/守约说明，未接真实订单）",
+  "description": "已弃用残留（壳不用了，勿发布）：app_id 历史共用，现已确认归消费者真实端 mp-alipay",
   "setting": {
     "es6": true,
     "minified": true,

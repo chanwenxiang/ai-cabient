@@ -182,11 +182,9 @@
             v-if="
               manageUser &&
               !manageUser.self &&
-              (manageUser.status === 'ACTIVE'
+              (manageUser.status === 'ACTIVE' || manageUser.status === 'INACTIVE'
                 ? canDisable
-                : manageUser.status === 'INACTIVE'
-                  ? canEdit
-                  : false)
+                : false)
             "
             class="section"
           >

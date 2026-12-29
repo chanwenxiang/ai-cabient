@@ -112,7 +112,8 @@
             <div class="label-name">{{ sku.skuName || sku.skuId }}</div>
             <div class="label-row">
               <span>SKU {{ sku.skuId }}</span>
-              <span>¥{{ money(sku.priceCents) }}</span>
+              <span v-if="sku.priceCents != null">¥{{ money(sku.priceCents) }}</span
+              ><span v-else>价格未知</span>
             </div>
             <div v-if="sku.barcode" class="label-barcode">{{ sku.barcode }}</div>
             <div v-else class="label-barcode muted">无条码</div>
@@ -323,26 +324,39 @@ async function load() {
           .filter(Boolean)
       );
       if (!ids.size) throw new Error('缺少要打印的商品 ID');
-      // 标签模式商品目录是主体数据：此前 softFallback 失败回 []，界面显示「暂无打印内容」
-      // 与真没数据无从区分。现失败走 loadFailed，缺失 ID 逐个点名且不自动打印。
-      const rows = await fetchAllSkus();
-      labels.value = rows.filter((r) => ids.has(String(r.skuId)));
-      const found = new Set(labels.value.map((r) => String(r.skuId)));
-      const missingIds = [...ids].filter((id) => !found.has(id));
-      const unnamedIds = labels.value
-        .filter((r) => !String(r.skuName ?? '').trim())
-        .map((r) => String(r.skuId));
-      const tips: string[] = [];
-      if (missingIds.length) {
-        tips.push(
-          `以下商品未找到、标签未生成（共 ${missingIds.length} 个）：${missingIds.join('、')}`
-        );
+      // 标签模式商品目录是主体数据，但目录加载失败（权限/网络）不应整页硬失败：
+      // ID 已在 URL 里，降级为编号标签 + 明确提示不自动打印，人工确认后可手动打印。
+      let rows: Row[] = [];
+      let catalogFailed = false;
+      try {
+        rows = await fetchAllSkus();
+      } catch (e) {
+        catalogFailed = true;
+        adminDevError('标签模式商品目录加载失败，降级编号标签', e);
       }
-      if (unnamedIds.length) {
-        tips.push(`以下商品缺名称、标签只能显示编号：${unnamedIds.join('、')}`);
-      }
-      if (tips.length) {
-        missingTip.value = `${tips.join('；')}。请核对后重试，或确认无误再手动打印。`;
+      if (catalogFailed) {
+        labels.value = [...ids].map((skuId) => ({ skuId }));
+        missingTip.value =
+          '商品目录加载失败（可能是权限不足），标签只能显示商品编号、无名称价格条码。请核对权限后重试，或确认无误再手动打印。';
+      } else {
+        labels.value = rows.filter((r) => ids.has(String(r.skuId)));
+        const found = new Set(labels.value.map((r) => String(r.skuId)));
+        const missingIds = [...ids].filter((id) => !found.has(id));
+        const unnamedIds = labels.value
+          .filter((r) => !String(r.skuName ?? '').trim())
+          .map((r) => String(r.skuId));
+        const tips: string[] = [];
+        if (missingIds.length) {
+          tips.push(
+            `以下商品未找到、标签未生成（共 ${missingIds.length} 个）：${missingIds.join('、')}`
+          );
+        }
+        if (unnamedIds.length) {
+          tips.push(`以下商品缺名称、标签只能显示编号：${unnamedIds.join('、')}`);
+        }
+        if (tips.length) {
+          missingTip.value = `${tips.join('；')}。请核对后重试，或确认无误再手动打印。`;
+        }
       }
     } else {
       throw new Error(`未知打印类型：${mode.value || '(空)'}`);

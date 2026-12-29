@@ -409,8 +409,74 @@ export function todoBadgeAfterLoad(input: {
     : input.computedBadge;
 }
 
-/** 异常待办单次上限截断明示：total 超过已取条数时必须说清只显示了前 N 条。 */
-export function todoExceptionsTruncationText(total: number, shown: number): string {
-  if (!Number.isFinite(total) || total <= shown) return '';
-  return `异常待办共 ${total} 条，此处只显示前 ${shown} 条，其余请处理后刷新查看`;
+/**
+ * 异常待办封顶截断明示（M-18）：服务端按状态（OPEN/PROCESSING）下推筛选、
+ * 按创建时间倒序分页，total 为服务端总数。total 超过已取条数时必须说清
+ * 只显示最近 N 条，且四卡/角标/柜机·类别筛选都只是已加载口径，不得假装全量。
+ */
+export function todoExceptionsTruncationText(
+  total: number,
+  shown: number,
+  options?: { canLoadMore?: boolean }
+): string {
+  if (!Number.isFinite(total) || !Number.isFinite(shown) || total <= shown) return '';
+  const tail = options?.canLoadMore
+    ? '可点「加载更多」继续加载'
+    : '已达单次加载上限，请先处理后刷新查看其余待办';
+  return (
+    `异常待办共 ${total} 条，仅加载最近 ${shown} 条；` +
+    `上方四卡、角标与柜机/类别筛选只统计已加载条目，${tail}`
+  );
+}
+
+/**
+ * 工作台/临期源封顶检测（M-18）：后端 actionItems 每类封顶 50、合计封顶 100，
+ * 临期明细封顶 500，均不回 truncated；但工作台四计数是服务端总数，
+ * 可与已取明细逐类比对。任一类总数大于已取条数即截断，逐类点名明示，
+ * 禁止把封顶后的四卡/角标当全量。计数缺失（源失败/旧后端）不臆测截断。
+ * expiryRowsShown=null 表示临期源失败或未知，此时只用工作台 EXPIRY 明细比对。
+ */
+export function todoWorkbenchTruncationText(input: {
+  openDisputes?: number | null;
+  offlineDevices?: number | null;
+  lowStockItems?: number | null;
+  expiryAlerts?: number | null;
+  actionItems?: Array<{ type?: string; deviceId?: string }> | null;
+  /** 异常源同类条目可补齐工作台封顶（如离线柜机），比对须按柜机取并集防误报 */
+  exceptionItems?: Array<{ type?: string; deviceId?: string }> | null;
+  expiryRowsShown?: number | null;
+}): string {
+  const items = input.actionItems || [];
+  const shownOf = (type: string) =>
+    items.filter((a) => String(a.type || '').toUpperCase() === type).length;
+  const shownDevicesOf = (type: string) => {
+    const devices = new Set<string>();
+    let anonymous = 0;
+    for (const a of [...items, ...(input.exceptionItems || [])]) {
+      if (String(a.type || '').toUpperCase() !== type) continue;
+      const d = deviceKey(a.deviceId);
+      if (d) devices.add(d);
+      else anonymous += 1;
+    }
+    return devices.size + anonymous;
+  };
+  const parts: string[] = [];
+  const check = (label: string, total: number | null | undefined, shown: number) => {
+    if (total == null || !Number.isFinite(total) || total <= shown) return;
+    parts.push(`${label}共 ${total} 条、仅加载 ${shown} 条`);
+  };
+  check('待审核争议', input.openDisputes, shownOf('DISPUTE'));
+  // 离线以柜机为粒度：工作台封顶漏掉的柜可能已由异常源补齐，按柜机并集比对
+  check('离线柜机', input.offlineDevices, shownDevicesOf('DEVICE_OFFLINE'));
+  check('库存偏低', input.lowStockItems, shownOf('LOW_STOCK'));
+  // 临期明细源有行时合并逻辑以它为准（丢弃工作台汇总 EXPIRY），故优先按明细行数比对
+  const expiryShown =
+    input.expiryRowsShown != null &&
+    Number.isFinite(input.expiryRowsShown) &&
+    input.expiryRowsShown > 0
+      ? input.expiryRowsShown
+      : shownOf('EXPIRY');
+  check('临期提醒', input.expiryAlerts, expiryShown);
+  if (!parts.length) return '';
+  return `部分待办明细已封顶（${parts.join('；')}），四卡与角标只统计已加载条目，请先处理后刷新查看其余待办`;
 }

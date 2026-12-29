@@ -24,8 +24,11 @@ import java.util.Map;
 public class ReplenishmentStaffReportService {
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    // M-6：notes 现为标记首行 + 可选换行商户备注（selfInitiatedNotes），
+    // 旧锚尾 $ 只认纯标记，带备注任务归属解析全灭——放行标记后换行尾巴。
     private static final java.util.regex.Pattern SELF_INITIATED_NOTES =
-            java.util.regex.Pattern.compile("^self-initiated by user\\s+(\\d+)$");
+            java.util.regex.Pattern.compile(
+                    "^self-initiated by user\\s+(\\d+)(?:\\R.*)?$", java.util.regex.Pattern.DOTALL);
 
     private final ReplenishmentTaskMapper taskRepository;
     private final UserInfoMapper userInfoRepository;
@@ -92,7 +95,7 @@ public class ReplenishmentStaffReportService {
 
     /**
      * MA-658：自助补货历史任务（如任务 1119）assignee_user_id 为空，但创建时 notes 固定写入
-     * {@code self-initiated by user <userId>}；按操作人兜底归属，新任务则由 selfInitiateTask 直接写 assignee。
+     * {@code self-initiated by user <userId>}（M-6 后可带换行商户备注）；按操作人兜底归属，新任务则由 selfInitiateTask 直接写 assignee。
      */
     static Long resolveOperatorId(ReplenishmentTask task) {
         if (task == null) {

@@ -276,7 +276,8 @@ verify(cabinetOrderMapper, never()).markPaidFromPayScore(any(), any(),
     }
 
     /**
-     * 第二层判据：即便快照因历史脏数据不是 DONE，只要**订单实收** PAID，迟到欠款事件也不得催缴。
+     * 第二层判据：即便快照因历史脏数据不是 DONE，只要订单 PAID **且有实收流水证据**
+     * （W-1：已完成扣款毛额覆盖应付），迟到欠款事件也不得催缴。
      */
     @Test
     void revokedEvent_whenOrderAlreadyPaid_doesNotEscalate() {
@@ -284,6 +285,7 @@ verify(cabinetOrderMapper, never()).markPaidFromPayScore(any(), any(),
         CabinetOrder o = order("PAID");
         when(payScoreOrderMapper.selectList(any())).thenReturn(List.of(po));
         when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
+        when(paymentOperationMapper.chargedCompletedCents("1792659779535535992400")).thenReturn(350);
 
         var event = new ObjectMapper().createObjectNode()
                 .put("out_order_no", "1792659000000000000001")
@@ -292,6 +294,30 @@ verify(cabinetOrderMapper, never()).markPaidFromPayScore(any(), any(),
 
         verify(unpaidDunningService, never()).recordUnpaidAndEscalate(any());
         assertEquals("PAID", o.getStatus());
+    }
+
+    /**
+     * W-1：订单误置 PAID 但无实收流水证据时，迟到失败回调不得被当已收忽略——
+     * 照常记欠款升级催缴并落 HIGH 异常（订单状态不擅自回退，交人工核对）。
+     */
+    @Test
+    void expiredEvent_whenOrderPaidWithoutEvidence_escalatesAndReports() {
+        PayScoreOrder po = po("USER_PAYING", "1792659779535535992400");
+        CabinetOrder o = order("PAID");
+        when(payScoreOrderMapper.selectList(any())).thenReturn(List.of(po));
+        when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
+        when(paymentOperationMapper.chargedCompletedCents("1792659779535535992400")).thenReturn(0);
+
+        var event = new ObjectMapper().createObjectNode()
+                .put("out_order_no", "1792659000000000000001")
+                .put("state", "EXPIRED");
+        service.handleOrderNotify(event);
+
+        verify(unpaidDunningService).recordUnpaidAndEscalate(10002L);
+        verify(opsExceptionService).report(
+                eq("PAYSCORE_FAILED_BUT_ORDER_PAID_NO_EVIDENCE"), eq("HIGH"), any(), any(), any());
+        assertEquals("EXPIRED", po.getOrderState());
+        assertEquals("PAID", o.getStatus(), "不擅自回退订单状态，交人工核对");
     }
 
     // ── MA-275：订单态 CAS —— 并发通知不得把 DONE 覆盖回催缴态 ──────────────────

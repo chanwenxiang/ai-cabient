@@ -27,6 +27,8 @@
  *   7. 启动参数同时认微信 `q` 与支付宝 `qrCode`（两个字段不同名，且 qrCode 分支要兜底 ALIPAY）；
  *   8. 首页必须用 `uni.getLaunchOptionsSync()` 兜底取启动参数（支付宝的码值**不进**页面 onLoad）；
  *   9. 防空转：任一目标文件缺失 ⇒ 红（改名/移目录时不许静默绿）；
+ *  14. A-4：manifest mp-alipay.appid 与注入脚本已确认 appid 一致
+ *      （2026-12-29 用户确认归真实端；已弃用壳同 appid 不得再拦 release）；
  *  10. CI 门禁：build:mp-alipay 与 build:mp-alipay:dev 都内嵌产物级
  *      check-alipay-mp-leak + check-mp-scoped-hash（带 dist/build/mp-alipay 路径，
  *      严格档），且 ci.yml mini-programs 无条件跑 build:mp-alipay:dev 编译门
@@ -135,7 +137,8 @@ export function checkWiring(sources) {
     'qrcode',
     'indexPage',
     'entryOptions',
-    'cleanScript'
+    'cleanScript',
+    'injectScript'
   ]) {
     if (typeof sources[rel] !== 'string') missing.push(rel);
   }
@@ -155,6 +158,25 @@ export function checkWiring(sources) {
   }
   // 11) 支付宝隐私功能开关（2026-12-28）：app.json usePrivacyCheck 不为 true 时
   // 隐私功能整体不启用，getPrivacySetting/onNeedPrivacyAuthorization 接入全是摆设。
+  // 14) A-4 已确认 appid：manifest 与注入回落值必须同为真实端 appid，
+  // 且注入脚本不得再以 ACK 环境变量拦同 appid release（壳已弃用不用）。
+  const CONFIRMED_ALIPAY_APPID = '2021007118617439';
+  if (manifest && manifest['mp-alipay']?.appid !== CONFIRMED_ALIPAY_APPID) {
+    fail(
+      'manifest.json mp-alipay.appid 不是已确认消费者真实端 appid（A-4）：dev/watch 与产物会落 touristappid 或错误账号'
+    );
+  }
+  const injectScript = maskComments(sources.injectScript);
+  if (!injectScript.includes(`CONFIRMED_CONSUMER_ALIPAY_APPID = '${CONFIRMED_ALIPAY_APPID}'`)) {
+    fail(
+      'inject-alipay-mp-env 缺已确认真实端 appid 回落常量（A-4）：缺 env 时 release 又会被拦/发游客包'
+    );
+  }
+  if (/process\.env\.(ALIPAY_SHELL_DEPRECATED_ACK|ALLOW_SHARED_ALIPAY_APPID)/.test(injectScript)) {
+    fail(
+      'inject-alipay-mp-env 仍以壳 ACK 环境变量拦 release（A-4）：壳已弃用、appid 已确认归真实端'
+    );
+  }
   if (manifest && manifest['mp-alipay']?.usePrivacyCheck !== true) {
     fail(
       'manifest.json mp-alipay 缺 usePrivacyCheck=true：支付宝隐私功能不启用，隐私弹窗链路真机不生效'
@@ -321,7 +343,8 @@ function main() {
     qrcode: readSource('packages/shared-uni/src/qrcode.ts'),
     indexPage: readSource(`${consumer}/src/pages/index/index.vue`),
     entryOptions: readSource(`${consumer}/src/utils/entry-options.ts`),
-    cleanScript: readSource('scripts/clean-alipay-mp-static-excludes.mjs')
+    cleanScript: readSource('scripts/clean-alipay-mp-static-excludes.mjs'),
+    injectScript: readSource('scripts/inject-alipay-mp-env.mjs')
   });
 
   if (failures.length > 0) {

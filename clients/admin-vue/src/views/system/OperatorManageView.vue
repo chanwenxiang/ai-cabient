@@ -235,6 +235,17 @@
               </div>
             </el-form-item>
           </el-col>
+          <el-col v-if="form.userId && form.phoneNumber" :span="12">
+            <el-form-item label="您的当前密码" required>
+              <el-input
+                v-model="form.currentPassword"
+                type="password"
+                show-password
+                autocomplete="current-password"
+                placeholder="换绑须输入操作者本人登录密码"
+              />
+            </el-form-item>
+          </el-col>
           <el-col v-if="!form.userId" :span="12">
             <el-form-item label="密码">
               <p class="form-tip">
@@ -788,7 +799,8 @@ const form = ref({
   roleIds: [] as number[],
   deptIds: [] as number[],
   primaryDeptId: null as number | null,
-  phoneSmsCode: ''
+  phoneSmsCode: '',
+  currentPassword: ''
 });
 const phoneSmsSending = ref(false);
 
@@ -1129,7 +1141,8 @@ function openCreate() {
     roleIds: [],
     deptIds: [],
     primaryDeptId: null,
-    phoneSmsCode: ''
+    phoneSmsCode: '',
+    currentPassword: ''
   };
   formDlg.value = true;
 }
@@ -1150,7 +1163,8 @@ function openEdit(row: OperatorRow) {
     roleIds: [],
     deptIds: [...(row.deptIds || [])],
     primaryDeptId: row.primaryDeptId ?? null,
-    phoneSmsCode: ''
+    phoneSmsCode: '',
+    currentPassword: ''
   };
   formDlg.value = true;
 }
@@ -1263,6 +1277,8 @@ async function saveForm() {
   if (!f.userId && !phoneTrimmed) return ElMessage.warning('请填写正确手机号');
   if (f.userId && phoneTrimmed && !f.phoneSmsCode.trim())
     return ElMessage.warning('换绑手机号须填写新手机号收到的验证码');
+  if (f.userId && phoneTrimmed && !f.currentPassword)
+    return ElMessage.warning('换绑手机号须输入您本人的当前登录密码');
   if (f.primaryDeptId != null && !f.deptIds.includes(f.primaryDeptId)) {
     return ElMessage.warning('主部门必须包含在所属部门中');
   }
@@ -1285,7 +1301,13 @@ async function saveForm() {
     if (f.userId) {
       await api.request(AdminEndpoints.rbacOperator(f.userId), 'PUT', {
         name: f.name.trim(),
-        ...(phoneTrimmed ? { phoneNumber: phoneTrimmed, phoneSmsCode: f.phoneSmsCode.trim() } : {}),
+        ...(phoneTrimmed
+          ? {
+              phoneNumber: phoneTrimmed,
+              phoneSmsCode: f.phoneSmsCode.trim(),
+              currentPassword: f.currentPassword
+            }
+          : {}),
         status: f.status,
         deptIds: f.deptIds,
         primaryDeptId: f.primaryDeptId

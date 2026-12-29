@@ -141,6 +141,8 @@ class ProductionStartupValidatorCookieStageTest {
                 checkoutProperties,
                 lineWithdrawProperties,
                 merchantWithdrawProperties,
-                identityVerifyProperties);
+                identityVerifyProperties,
+                mock(AlipayProperties.class),
+                mock(AlipayMiniProperties.class));
     }
 }

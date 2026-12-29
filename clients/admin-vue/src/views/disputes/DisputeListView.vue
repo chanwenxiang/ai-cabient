@@ -960,6 +960,26 @@
               placeholder="维持原账单（驳回/拒绝）时必须填写理由；其他裁决可填处理说明"
             />
           </div>
+          <div class="resolve-reason">
+            <div class="items-title">责任方 / 原因代码（免单退款成本归属与回库判定）</div>
+            <el-select v-model="resolveResponsibilityParty" aria-label="责任方">
+              <el-option
+                v-for="o in REFUND_RESPONSIBILITY_OPTIONS"
+                :key="o.value"
+                :label="`责任方：${o.label}`"
+                :value="o.value"
+              />
+            </el-select>
+            <el-select v-model="resolveReasonCode" aria-label="原因代码">
+              <el-option
+                v-for="o in REFUND_REASON_CODE_OPTIONS"
+                :key="o.value"
+                :label="o.label"
+                :value="o.value"
+              />
+            </el-select>
+            <span class="muted"> 平台/识别厂商责任不冲商户钱包；破损/过期等强制不回库 </span>
+          </div>
           <div class="workbench-settle-actions">
             <el-button
               v-hasPermi="['ops:dispute:resolve']"
@@ -1031,7 +1051,11 @@ import { disputeAmountDiffNote } from '@/utils/dispute-amount-note';
 import {
   buildDisputeResolveBody,
   buildDisputeVideoAck,
-  type DisputeResolutionType
+  REFUND_REASON_CODE_OPTIONS,
+  REFUND_RESPONSIBILITY_OPTIONS,
+  type DisputeResolutionType,
+  type RefundReasonCode,
+  type RefundResponsibilityParty
 } from '@/utils/money-ui-contracts';
 import type { DisputeTicketDto, OrderLineDto, PageResult } from '@aicabinet/shared-types';
 import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
@@ -1120,6 +1144,8 @@ const relatedError = ref('');
 const replyText = ref('');
 const replySending = ref(false);
 const resolveReason = ref('');
+const resolveResponsibilityParty = ref<RefundResponsibilityParty>('MERCHANT');
+const resolveReasonCode = ref<RefundReasonCode>('OTHER');
 const approvalFeedback = ref('');
 let detailSeq = 0;
 
@@ -1997,7 +2023,9 @@ async function submitDisputeResolve(
       videoReviewed: videoAck?.videoReviewed,
       noVideoAck: videoAck?.noVideoAck,
       // 对齐后端 ResolveDisputeRequest.rejectReason（勿用 reason，后端无此字段）
-      rejectReason: resolveReason.value
+      rejectReason: resolveReason.value,
+      responsibilityParty: resolveResponsibilityParty.value,
+      reasonCode: resolveReasonCode.value
     })
   );
   applyResolvedTicket(result);
@@ -2050,9 +2078,17 @@ async function resolveSelected(resolutionType: DisputeResolutionType) {
   if (!(await confirmResolveAction(resolutionType, action))) return;
   let restoreInventory: boolean | undefined;
   if (resolutionType === 'WAIVE') {
-    const choice = await collectWaiveRestoreInventory();
-    if (choice === undefined) return;
-    restoreInventory = choice;
+    const mapped = REFUND_REASON_CODE_OPTIONS.find(
+      (o) => o.value === resolveReasonCode.value
+    )?.restoreInventory;
+    if (mapped != null) {
+      // 原因代码已有回库结论（含破损/过期强制不回库），不再弹与之冲突的回库选择
+      restoreInventory = mapped;
+    } else {
+      const choice = await collectWaiveRestoreInventory();
+      if (choice === undefined) return;
+      restoreInventory = choice;
+    }
   }
   resolving.value = true;
   approvalFeedback.value = '';

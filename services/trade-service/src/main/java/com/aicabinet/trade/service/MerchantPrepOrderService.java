@@ -360,8 +360,32 @@ public class MerchantPrepOrderService {
         PrepOrder order = requireOrderForUpdate(userId, prepOrderId);
         requireDraft(order);
 
-        Map<String, PrepOrderItem> existing = loadItems(Set.of(prepOrderId))
-                .getOrDefault(prepOrderId, List.of()).stream()
+        // M-6：备货备注此前无写入口（remark 列只读、锁定也不带入任务），商户现场
+        // 备注在备货路径静默丢失。null=不改存量（旧客户端），空串=清空，限长 200
+        // 与任务 notes 备注同口径。只更新 remark 列，不整行回写。
+        if (req != null && req.remark() != null) {
+            String remark = req.remark().trim();
+            if (remark.length() > 200) {
+                remark = remark.substring(0, 200);
+            }
+            prepOrderMapper.update(null, new UpdateWrapper<PrepOrder>()
+                    .eq("prep_order_id", prepOrderId)
+                    .set("remark", remark.isEmpty() ? null : remark));
+            order.setRemark(remark.isEmpty() ? null : remark);
+        }
+
+        List<PrepOrderItem> currentItems = loadItems(Set.of(prepOrderId))
+                .getOrDefault(prepOrderId, List.of());
+        // M21（外部82条）：全量替换保存此前无并发保护——两人基于同一旧快照先后保存，
+        // 后者静默覆盖/删掉前者的改量（行锁只串行事务，不防旧快照）。带期望令牌时
+        // 与当前明细哈希比对，不一致 409 引导刷新；不带令牌的旧客户端保持兼容。
+        if (req != null && req.expectedItemsVersion() != null
+                && !req.expectedItemsVersion().isBlank()
+                && !req.expectedItemsVersion().trim().equals(itemsVersion(currentItems))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "备货单已被他人修改，请刷新后重新核对再保存");
+        }
+        Map<String, PrepOrderItem> existing = currentItems.stream()
                 .collect(Collectors.toMap(PrepOrderItem::getSkuId, i -> i, (a, b) -> a, LinkedHashMap::new));
         // 同 skuId 多次出现取最后一条（前端步进器连续点也可能重复提交）
         Map<String, MerchantPrepOrderItemUpdate> incoming = new LinkedHashMap<>();
@@ -466,11 +490,16 @@ public class MerchantPrepOrderService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "这些商品已从柜机下架，请先在详情里移除后再锁定：" + String.join("、", offShelf));
         }
+        // M-6：备货备注带入任务 notes（此前只写「备货单 #id 锁定生成」，
+        // 商户备注到补货员现场就丢了）；无备注保持原文案。
+        String taskNotes = "备货单 #" + prepOrderId + " 锁定生成"
+                + (order.getRemark() == null || order.getRemark().isBlank()
+                        ? "" : "；" + order.getRemark().trim());
         ReplenishmentTaskDto task = merchantReplenishmentService.selfInitiateTask(
                 userId,
                 new MerchantSelfReplenishRequest(
                         order.getDeviceId(),
-                        "备货单 #" + prepOrderId + " 锁定生成",
+                        taskNotes,
                         lines,
                         LOCK_REQUEST_PREFIX + prepOrderId));
         // 🔴 状态突变必须 CAS（纪律 6）：读-判-写在并发重复锁定时会把「已锁定」覆盖回
@@ -691,6 +720,27 @@ public class MerchantPrepOrderService {
                 suggestUnits,
                 confirmUnits,
                 unchecked,
-                itemDtos);
+                itemDtos,
+                itemsVersion(items));
+    }
+
+    /** M21：明细版本令牌——skuId:confirmQty:checked 排序后 SHA-256 前 16 位十六进制。 */
+    static String itemsVersion(List<PrepOrderItem> items) {
+        String canonical = items.stream()
+                .sorted(Comparator.comparing(PrepOrderItem::getSkuId,
+                        Comparator.nullsFirst(Comparator.naturalOrder())))
+                .map(i -> i.getSkuId() + ":" + i.getConfirmQty() + ":" + (i.isChecked() ? 1 : 0))
+                .collect(Collectors.joining(";"));
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) {
+                hex.append(String.format("%02x", digest[i]));
+            }
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
 }

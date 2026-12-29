@@ -64,6 +64,7 @@ class OpsRbacServiceGuardTest {
     @Mock private OpsRolePermissionMapper rolePermissionRepository;
     @Mock private OpsUserRoleMapper userRoleRepository;
     @Mock private OpsUserMerchantMapper userMerchantRepository;
+    @Mock private com.aicabinet.trade.mapper.MerchantMapper merchantRepository;
     @Mock private PermissionService permissionService;
     @Mock private MerchantScopeService merchantScopeService;
     @Mock private UserInfoMapper userInfoRepository;
@@ -72,6 +73,7 @@ class OpsRbacServiceGuardTest {
     @Mock private OpsDepartmentMapper departmentRepository;
     @Mock private AdminAuditService auditService;
     @Mock private SmsCodeService smsCodeService;
+    @Mock private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
     private OpsRbacService service;
 
@@ -82,8 +84,8 @@ class OpsRbacServiceGuardTest {
         // lenient：sendPhoneChangeCode 用 requireOperator，不经过 requirePermission
         org.mockito.Mockito.lenient().doNothing().when(permissionService).requirePermission(anyLong(), anyString());
         service = new OpsRbacService(roleRepository, permissionRepository, rolePermissionRepository,
-                userRoleRepository, userMerchantRepository, null, permissionService, merchantScopeService,
-                userInfoRepository, null, null, null, distributedLockService, null,
+                userRoleRepository, userMerchantRepository, merchantRepository, permissionService, merchantScopeService,
+                userInfoRepository, null, null, passwordEncoder, distributedLockService, null,
                 userDepartmentRepository, departmentRepository, null, auditService, smsCodeService, null);
     }
 
@@ -109,6 +111,7 @@ class OpsRbacServiceGuardTest {
         UserInfo user = new UserInfo();
         user.setUserId(userId);
         user.setPhoneNumber(phone);
+        user.setPasswordHash("hash-" + userId); 
         user.setName("运营");
         user.setStatus("ACTIVE");
         user.setAccountType("OPERATOR");
@@ -260,24 +263,57 @@ class OpsRbacServiceGuardTest {
     void updateMyProfile_phoneChangedWithoutSmsCode_rejected() {
         allowLock(OpsRbacService.opsOperatorLockKey(ACTOR));
         when(userInfoRepository.findByIdForUpdate(ACTOR)).thenReturn(Optional.of(operator(ACTOR, "13900000001")));
+        when(passwordEncoder.matches("actor-pass", "hash-" + ACTOR)).thenReturn(true);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.updateMyProfile(ACTOR, new UpdateOpsMeRequest(
-                        "13900000002", "新名字", null, null, null)));
+                        "13900000002", "新名字", null, null, null, "actor-pass")));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         assertEquals("换绑手机号需提供短信验证码", ex.getReason());
+    }
+
+    /** 外部82条 8-1：只验新号短信不够——缺当前密码直接拒绝，且不烧短信验证码。 */
+    @Test
+    void updateMyProfile_phoneChangedWithoutCurrentPassword_rejected() {
+        allowLock(OpsRbacService.opsOperatorLockKey(ACTOR));
+        when(userInfoRepository.findByIdForUpdate(ACTOR)).thenReturn(Optional.of(operator(ACTOR, "13900000001")));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.updateMyProfile(ACTOR, new UpdateOpsMeRequest(
+                        "13900000002", "新名字", null, null, "123456")));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertEquals("换绑手机号需提供当前登录密码", ex.getReason());
+        verify(smsCodeService, never()).verifyCode(anyString(), anyString());
+    }
+
+    /** 外部82条 8-1：当前密码错误拒绝换绑，短信验证码不被消费。 */
+    @Test
+    void updateMyProfile_phoneChangedWithWrongCurrentPassword_rejected() {
+        allowLock(OpsRbacService.opsOperatorLockKey(ACTOR));
+        when(userInfoRepository.findByIdForUpdate(ACTOR)).thenReturn(Optional.of(operator(ACTOR, "13900000001")));
+        when(passwordEncoder.matches("wrong-pass", "hash-" + ACTOR)).thenReturn(false);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.updateMyProfile(ACTOR, new UpdateOpsMeRequest(
+                        "13900000002", "新名字", null, null, "123456", "wrong-pass")));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertEquals("当前登录密码错误", ex.getReason());
+        verify(smsCodeService, never()).verifyCode(anyString(), anyString());
     }
 
     @Test
     void updateMyProfile_phoneChangedWithWrongSmsCode_rejected() {
         allowLock(OpsRbacService.opsOperatorLockKey(ACTOR));
         when(userInfoRepository.findByIdForUpdate(ACTOR)).thenReturn(Optional.of(operator(ACTOR, "13900000001")));
+        when(passwordEncoder.matches("actor-pass", "hash-" + ACTOR)).thenReturn(true);
         when(smsCodeService.verifyCode("13900000002", "000000")).thenReturn(false);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.updateMyProfile(ACTOR, new UpdateOpsMeRequest(
-                        "13900000002", "新名字", null, null, "000000")));
+                        "13900000002", "新名字", null, null, "000000", "actor-pass")));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
     }
@@ -304,12 +340,15 @@ class OpsRbacServiceGuardTest {
         UserInfo user = operator(TARGET, "13900000001");
         org.mockito.Mockito.lenient().when(userInfoRepository.existsById(TARGET)).thenReturn(true);
         when(userInfoRepository.findByIdForUpdate(TARGET)).thenReturn(Optional.of(user));
+        // 外部82条 8-1：验操作者本人密码（ACTOR），不是目标账号密码
+        when(userInfoRepository.findById(ACTOR)).thenReturn(Optional.of(operator(ACTOR, "13900000009")));
+        when(passwordEncoder.matches("actor-pass", "hash-" + ACTOR)).thenReturn(true);
         when(smsCodeService.verifyCode("13900000002", "123456")).thenReturn(true);
         when(userInfoRepository.findByPhoneNumber("13900000002")).thenReturn(Optional.empty());
         stubOperatorDtoLookups();
 
         OpsOperatorDto dto = service.updateOperator(ACTOR, TARGET, new UpdateOpsOperatorRequest(
-                "13900000002", "新名字", null, null, null, "123456"));
+                "13900000002", "新名字", null, null, null, "123456", "actor-pass"));
 
         assertEquals("新名字", dto.name());
         verify(userInfoRepository).save(user);
@@ -340,6 +379,45 @@ class OpsRbacServiceGuardTest {
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         verify(distributedLockService, never()).tryLock(anyString(), anyLong(), anyLong());
         verify(userInfoRepository, never()).save(any());
+    }
+
+    /** 外部82条 8-2：账号列表整页批量取关系，不再逐账号查角色/商户/部门。 */
+    @Test
+    void listOperators_batchPreloadsRelations() {
+        UserInfo u1 = operator(ACTOR, "13900000001");
+        UserInfo u2 = operator(TARGET, "13900000002");
+        var page = new org.springframework.data.domain.PageImpl<>(List.of(u1, u2),
+                org.springframework.data.domain.PageRequest.of(0, 20), 2);
+        when(userInfoRepository.findOperatorsOrderByUserIdDesc(anyString(), anyLong(), any(), any()))
+                .thenReturn(page);
+        when(userRoleRepository.findByIdUserIdIn(any())).thenReturn(List.of(
+                new OpsUserRole(ACTOR, 1L), new OpsUserRole(TARGET, 1L)));
+        OpsRole admin = role(1L, "admin");
+        admin.setRoleName("超级管理员");
+        when(roleRepository.selectBatchIds(any())).thenReturn(List.of(admin));
+        when(userMerchantRepository.findByIdUserIdIn(any())).thenReturn(List.of(
+                new com.aicabinet.trade.domain.OpsUserMerchant(ACTOR, "M1")));
+        com.aicabinet.trade.domain.Merchant merchant = new com.aicabinet.trade.domain.Merchant();
+        merchant.setMerchantId("M1");
+        merchant.setMerchantName("商户一");
+        when(merchantRepository.selectBatchIds(any())).thenReturn(List.of(merchant));
+        when(userDepartmentRepository.findByUserIdIn(any())).thenReturn(List.of(
+                new com.aicabinet.trade.domain.OpsUserDepartment(ACTOR, 7L, true)));
+        com.aicabinet.trade.domain.OpsDepartment dept = new com.aicabinet.trade.domain.OpsDepartment();
+        dept.setDeptId(7L);
+        dept.setDeptName("运营部");
+        when(departmentRepository.selectBatchIds(any())).thenReturn(List.of(dept));
+
+        var result = service.listOperators(ACTOR, 0, 20, null);
+
+        assertEquals(2, result.items().size());
+        assertEquals(List.of("超级管理员"), result.items().get(0).roleNames());
+        assertEquals(List.of("商户一"), result.items().get(0).merchantNames());
+        assertEquals("运营部", result.items().get(0).primaryDeptName());
+        assertEquals(List.of(), result.items().get(1).merchantIds());
+        verify(userRoleRepository, never()).findByIdUserId(anyLong());
+        verify(userMerchantRepository, never()).findByIdUserId(anyLong());
+        verify(userDepartmentRepository, never()).findByUserId(anyLong());
     }
 
     private void stubOperatorDtoLookups() {

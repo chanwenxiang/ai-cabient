@@ -385,6 +385,9 @@ const modeTabs = [
 const mode = ref<'create' | 'list'>('create');
 const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const canView = computed(() => hasPerm(me.value, 'merchant:replenishment:view'));
+// M7：下单/收货/撤单对齐写权限 merchant:replenishment:request（后端同口径），
+// 只有 view 的只读角色可看单据、不可写，避免点完才吃 403。
+const canWrite = computed(() => hasPerm(me.value, 'merchant:replenishment:request'));
 
 /**
  * 请求序号守卫：R2-B3 —— 申请/单据**各自一个**序号（原共用一个 loadSeq：
@@ -848,6 +851,10 @@ async function withdrawOrder(order: {
   status: string;
   lines?: OrderLine[];
 }) {
+  if (!canWrite.value) {
+    showError('当前账号无采购写权限（merchant:replenishment:request），请联系管理员开通');
+    return;
+  }
   if (withdrawingId.value || receivingId.value || !canWithdrawSatellitePurchase(order)) return;
   withdrawingId.value = order.purchaseOrderId;
   const confirmed = await new Promise<boolean>((resolve) => {
@@ -876,6 +883,10 @@ async function withdrawOrder(order: {
 }
 
 async function receive(order: { purchaseOrderId: number; lines?: OrderLine[] }) {
+  if (!canWrite.value) {
+    showError('当前账号无采购写权限（merchant:replenishment:request），请联系管理员开通');
+    return;
+  }
   if (receivingId.value || withdrawingId.value || !canConfirmOrder(order)) return;
   // 修复 2026-10-14：目标 ≤ 已收 时后端静默 return 0（无入库），此前却 toast 成功。
   const hasDelta = (order.lines || []).some(
@@ -947,6 +958,10 @@ async function receive(order: { purchaseOrderId: number; lines?: OrderLine[] }) 
 }
 
 async function submit() {
+  if (!canWrite.value) {
+    showError('当前账号无采购写权限（merchant:replenishment:request），请联系管理员开通');
+    return;
+  }
   if (!canSubmit.value || submitting.value) return;
   const supplier = suppliers.value[supplierIndex.value];
   const lines = skuLines.value

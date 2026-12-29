@@ -155,7 +155,7 @@ public class OrderService {
     /**
      * MA-512：按行退款预估（只读）。归属校验复用 getMyOrder 的「查不到即 404」范式（防 IDOR），
      * 金额走 settlementService 与写侧同一方法（铁律 51）——前端仅展示，实际金额以退款接口为准。
-     * 空行集按 0 处理（前端按行分支保证 lines 非空，后端不替前端做业务假设）。
+     * 空行集 = 全额退款预估（净实收剩余，W-10）。
      */
     @Transactional(readOnly = true)
     public RefundEstimateDto estimateMyRefund(Long userId, String orderId, OrderRefundRequest request) {
@@ -165,6 +165,13 @@ public class OrderService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND);
         }
         List<OrderRefundRequest.PartialRefundLine> lines = request == null ? null : request.lines();
+        if (lines == null || lines.isEmpty()) {
+            // W-10：全额退款预估 = 净实收剩余（charged - refunded，与全额退写侧
+            // netCompletedCents 同口径）。前端确认弹窗此前拿 totalAmountCents，
+            // 部分退款/争议退后总额大于实际到账额。
+            return new RefundEstimateDto(Math.max(0,
+                    orderPaymentService.netCompletedCents(order.getOrderId())));
+        }
         return new RefundEstimateDto(settlementService.estimatePartialRefundCents(order, lines));
     }
 

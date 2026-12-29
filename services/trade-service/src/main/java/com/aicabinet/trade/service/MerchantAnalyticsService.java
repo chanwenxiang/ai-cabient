@@ -314,16 +314,32 @@ public class MerchantAnalyticsService {
         return rows;
     }
 
-    /** 单柜当前可售库存总量（批次账本柜走可售口径，与 skuPerformance 同源）。 */
+    /**
+     * M4（外部82条）：库存口径必须**按 SKU** 判台账，不能按柜一刀切。柜内任一 SKU
+     * 有批次行时旧判据把全柜切到可售批次口径，未入批次账的 SKU（汇总台账有量）
+     * 被读成 0，柜间对比/商品表现/缺货估损整柜少报。与定价面同判据：SKU 在
+     * {@code lotLedgerSkuIds} 内走可售批次，否则走汇总台账 quantity。
+     */
+    private int effectiveStockQty(String deviceId, String skuId, int bookQty,
+                                  Map<String, Set<String>> lotSkusByDevice,
+                                  Map<String, Map<String, Integer>> sellableByDevice) {
+        Set<String> lotSkus = lotSkusByDevice.computeIfAbsent(
+                deviceId, inventoryLotService::lotLedgerSkuIds);
+        if (!lotSkus.contains(skuId)) {
+            return bookQty;
+        }
+        return sellableByDevice.computeIfAbsent(deviceId, inventoryLotService::sellableQtyBySku)
+                .getOrDefault(skuId, 0);
+    }
+
+    /** 单柜当前可售库存总量（按 SKU 判台账，与 skuPerformance 同源）。 */
     private long stockQtyOf(String deviceId) {
-        boolean ledger = inventoryLotService.deviceUsesLotLedger(deviceId);
-        Map<String, Integer> sellable = ledger
-                ? inventoryLotService.sellableQtyBySku(deviceId) : Map.of();
+        Map<String, Set<String>> lotSkusByDevice = new HashMap<>();
+        Map<String, Map<String, Integer>> sellableByDevice = new HashMap<>();
         long total = 0;
         for (var inv : inventoryRepository.findByIdDeviceIdIn(Set.of(deviceId))) {
-            int qty = ledger
-                    ? sellable.getOrDefault(inv.getId().getSkuId(), 0)
-                    : inv.getQuantity();
+            int qty = effectiveStockQty(deviceId, inv.getId().getSkuId(), inv.getQuantity(),
+                    lotSkusByDevice, sellableByDevice);
             if (qty > 0) {
                 total += qty;
             }
@@ -379,16 +395,13 @@ public class MerchantAnalyticsService {
             sales.put(skuId, new long[]{toLong(row[2]), toLong(row[3]), toLong(row[4])});
         }
         Map<String, Long> stock = new HashMap<>();
-        Map<String, Boolean> ledgerByDevice = new HashMap<>();
+        Map<String, Set<String>> lotSkusByDevice = new HashMap<>();
         Map<String, Map<String, Integer>> sellableByDevice = new HashMap<>();
         for (var inv : inventoryRepository.findByIdDeviceIdIn(deviceIds)) {
             String invDeviceId = inv.getId().getDeviceId();
             String skuId = inv.getId().getSkuId();
-            boolean ledger = ledgerByDevice.computeIfAbsent(invDeviceId, inventoryLotService::deviceUsesLotLedger);
-            int qty = ledger
-                    ? sellableByDevice.computeIfAbsent(invDeviceId, inventoryLotService::sellableQtyBySku)
-                            .getOrDefault(skuId, 0)
-                    : inv.getQuantity();
+            int qty = effectiveStockQty(invDeviceId, skuId, inv.getQuantity(),
+                    lotSkusByDevice, sellableByDevice);
             stock.merge(skuId, (long) qty, Long::sum);
         }
         Set<String> skuIds = currentCabinetSkuIds(deviceIds);
@@ -467,7 +480,7 @@ public class MerchantAnalyticsService {
             return Set.of();
         }
         Set<String> skuIds = new HashSet<>();
-        Map<String, Boolean> ledgerByDevice = new HashMap<>();
+        Map<String, Set<String>> lotSkusByDevice = new HashMap<>();
         Map<String, Map<String, Integer>> sellableByDevice = new HashMap<>();
         for (var inv : inventoryRepository.findByIdDeviceIdIn(deviceIds)) {
             if (inv.getId() == null || inv.getId().getSkuId() == null) {
@@ -475,11 +488,8 @@ public class MerchantAnalyticsService {
             }
             String invDeviceId = inv.getId().getDeviceId();
             String skuId = inv.getId().getSkuId();
-            boolean ledger = ledgerByDevice.computeIfAbsent(invDeviceId, inventoryLotService::deviceUsesLotLedger);
-            int qty = ledger
-                    ? sellableByDevice.computeIfAbsent(invDeviceId, inventoryLotService::sellableQtyBySku)
-                            .getOrDefault(skuId, 0)
-                    : inv.getQuantity();
+            int qty = effectiveStockQty(invDeviceId, skuId, inv.getQuantity(),
+                    lotSkusByDevice, sellableByDevice);
             if (qty > 0) {
                 skuIds.add(skuId);
             }
@@ -551,16 +561,13 @@ public class MerchantAnalyticsService {
             sales.put(skuId, new long[]{toLong(row[2]), toLong(row[3]), toLong(row[4])});
         }
         Map<String, Long> stock = new HashMap<>();
-        Map<String, Boolean> ledgerByDevice = new HashMap<>();
+        Map<String, Set<String>> lotSkusByDevice = new HashMap<>();
         Map<String, Map<String, Integer>> sellableByDevice = new HashMap<>();
         for (var inv : inventoryRepository.findByIdDeviceIdIn(deviceIds)) {
             String deviceId = inv.getId().getDeviceId();
             String skuId = inv.getId().getSkuId();
-            boolean ledger = ledgerByDevice.computeIfAbsent(deviceId, inventoryLotService::deviceUsesLotLedger);
-            int qty = ledger
-                    ? sellableByDevice.computeIfAbsent(deviceId, inventoryLotService::sellableQtyBySku)
-                            .getOrDefault(skuId, 0)
-                    : inv.getQuantity();
+            int qty = effectiveStockQty(deviceId, skuId, inv.getQuantity(),
+                    lotSkusByDevice, sellableByDevice);
             stock.merge(skuId, (long) qty, Long::sum);
         }
         int oosCount = 0;

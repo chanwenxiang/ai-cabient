@@ -1,12 +1,11 @@
 <!--
   占位态：本页未接真实订单（2026-12-24 核实）。静态说明页，无订单数据、
   无假订单展示、无网络请求；文案如实引导到支付宝账单 / 信用服务查扣款记录。
-  本壳定位是芝麻先享审核载体 + 守约链接承接页（见 ../../README.md），仓库
-  门禁 check-alipay-shell-gate 明文禁止壳内网络调用与真实订单渲染：接入
-  真实订单属新能力归属决策，须先重评并同步改门禁、重新过审评估，不得悄悄
-  把占位壳改成业务端。
-  缺口清单（上线前若对外宣称订单查询 / 去支付，必须逐项替换本占位并真机
-  验证；若仅作审核载体，文案不得宣称本页可查订单明细）：
+  本壳已弃用（2026-12-29 用户口径：壳不用了，见 ../../README.md），不是
+  发布物/审核载体/守约页，勿提交审核或发布；文件保留待删除确认。残留门禁
+  check-alipay-shell-gate 禁止壳内网络调用与真实订单渲染，防残留被悄悄改活；
+  真实订单能力只在 consumer-mp mp-alipay，不得把占位壳改成业务端。
+  历史缺口清单（仅追溯，勿按此接入）：
   1. 身份：需支付宝静默授权 authCode 调 POST /api/v2/auth/alipay/login 换
      消费者会话（现有消费者端即此链路）；且须确认本壳应用下授权的用户身份
      与实际购物链路订单归属为同一用户，未确认前接了也可能查不到单或串户。
@@ -50,7 +49,8 @@
   <view class="foot-card">
     <view class="foot-row">
       <text class="foot-label">客服电话</text>
-      <text class="foot-value foot-phone" onTap="callService">4000182992 点击拨打</text>
+      <!-- A-3：壳已弃用，同 about 页去死绑定与「点击拨打」，号码仅展示，不补拨号函数 -->
+      <text class="foot-value foot-phone">4000182992</text>
     </view>
     <view class="foot-row">
       <text class="foot-label">运营主体</text>

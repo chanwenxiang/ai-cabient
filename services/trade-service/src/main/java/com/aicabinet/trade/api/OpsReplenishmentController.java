@@ -305,7 +305,8 @@ public class OpsReplenishmentController {
             @RequestParam(name = "writeOffId", required = false) Long writeOffId,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
-        return ApiResponse.ok(writeOffClaimLedgerService.listClaims(party, from, to, writeOffId, page, size));
+        return ApiResponse.ok(writeOffClaimLedgerService.listClaims(
+                operatorId(request), party, from, to, writeOffId, page, size));
     }
 
     /**
@@ -317,7 +318,7 @@ public class OpsReplenishmentController {
             HttpServletRequest request,
             @RequestParam(name = "from", required = false) LocalDate from,
             @RequestParam(name = "to", required = false) LocalDate to) {
-        return ApiResponse.ok(writeOffClaimLedgerService.sumByParty(from, to));
+        return ApiResponse.ok(writeOffClaimLedgerService.sumByParty(operatorId(request), from, to));
     }
 
     @RequiresPermissions("ops:replenishment:edit")

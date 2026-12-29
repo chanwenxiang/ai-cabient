@@ -125,6 +125,21 @@
           </view>
         </view>
 
+        <!-- M-6：备货备注，锁定后带入补货任务给现场补货员看 -->
+        <view v-if="editable || remark" class="card remark-card">
+          <text class="list-title">备货备注</text>
+          <textarea
+            v-if="editable"
+            v-model="remark"
+            class="remark-input"
+            maxlength="200"
+            placeholder="如：多带两箱水、优先补冷柜（锁定后补货员可见）"
+            aria-label="备货备注"
+            @blur="scheduleAutoSave"
+          />
+          <text v-else class="meta">{{ remark }}</text>
+        </view>
+
         <block v-if="editable">
           <!-- B5：保存按钮多余（锁定本就先保存）——改自动保存，状态见上方提示 -->
           <app-button :loading="locking" label="锁定备货单（生成补货任务）" @click="lock" />
@@ -345,6 +360,8 @@ const detail = ref<OpenApiMerchantPrepOrderDetailDto | null>(null);
 const loadError = ref('');
 const qtyResetNonce = ref(0);
 const rows = ref<PrepRow[]>([]);
+/** M-6：备货备注，保存落库、锁定带入补货任务 notes 给现场补货员 */
+const remark = ref('');
 let prepOrderId = '';
 
 /** 添加商品（CB-104）：候选 = 本柜可售 SKU（定价接口），排除已在明细里的 */
@@ -517,6 +534,7 @@ async function load() {
     }
     detail.value = await merchantApi.prepOrderDetail(prepOrderId);
     rows.value = toRows(detail.value);
+    remark.value = detail.value.remark || '';
   } catch (e) {
     detail.value = null;
     loadError.value = e instanceof Error ? e.message : '加载失败，请重试';
@@ -626,7 +644,11 @@ async function save(silent = false) {
         skuId: r.skuId,
         confirmQty: r.confirmQty,
         checked: r.checked
-      }))
+      })),
+      // M21：回传明细版本令牌，他人已改则后端 409 而非静默覆盖
+      expectedItemsVersion: (detail.value as { itemsVersion?: string } | null)?.itemsVersion,
+      // M-6：备货备注随保存落库（空串=清空）
+      remark: remark.value
     });
     detail.value = saved;
     saveSucceeded = true;
@@ -697,13 +719,15 @@ async function lock() {
     return;
   }
   try {
-    // 先保存再锁：锁定后后端不再接受改量，避免「改了没存」被丢
+    // 先保存再锁：锁定后后端不再接受改量，避免「改了没存」被丢（备注同理，M-6）
     detail.value = await merchantApi.savePrepOrderItems(prepOrderId, {
       items: rows.value.map((r) => ({
         skuId: r.skuId,
         confirmQty: r.confirmQty,
         checked: r.checked
-      }))
+      })),
+      expectedItemsVersion: (detail.value as { itemsVersion?: string } | null)?.itemsVersion,
+      remark: remark.value
     });
     detail.value = await merchantApi.lockPrepOrder(prepOrderId);
     rows.value = toRows(detail.value);
@@ -815,6 +839,22 @@ function cancelOrder() {
 .meta {
   font-size: var(--font-size-sm);
   color: var(--text-subtle);
+}
+.remark-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+}
+.remark-input {
+  width: 100%;
+  min-height: 96rpx;
+  box-sizing: border-box;
+  padding: var(--gap-sm);
+  border: 1rpx solid var(--color-border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--page-bg);
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
 }
 .warn-line {
   font-size: var(--font-size-sm);

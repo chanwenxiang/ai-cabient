@@ -169,7 +169,7 @@ public class OpsCatalogAdminService {
     @Transactional
     public int recallSku(Long operatorId, String skuId, String reason) {
         permissionService.requirePermission(operatorId, "ops:sku:edit");
-        SkuCatalog sku = skuCatalogRepository.findById(skuId)
+        SkuCatalog sku = skuCatalogRepository.findByIdForUpdate(skuId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, ApiMessages.SKU_NOT_FOUND));
         // 重复召回会重复生成回收任务（通知有幂等键、任务没有）：已召回且仍停售直接拒绝，
@@ -281,8 +281,27 @@ public class OpsCatalogAdminService {
     @Transactional
     public SkuCatalogDto updateSku(Long operatorId, String skuId, UpsertSkuRequest request) {
         permissionService.requirePermission(operatorId, "ops:sku:edit");
-        SkuCatalog sku = skuCatalogRepository.findById(skuId)
+        // 行锁读：与 recallSku 串行，expectedStatus CAS 检查后到 save 前状态不再被并发改掉
+        SkuCatalog sku = skuCatalogRepository.findByIdForUpdate(skuId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SKU_NOT_FOUND));
+        // 状态 CAS：行内调价/批量上下架整行回写 stale status 会复活已被召回/下架的商品。
+        if (request.expectedStatus() != null && !request.expectedStatus().isBlank()
+                && !request.expectedStatus().trim().equalsIgnoreCase(
+                        sku.getStatus() == null ? "" : sku.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "商品状态已变更（当前 " + sku.getStatus() + "），请刷新后重试");
+        }
+        // 外部82条 2-1 加固：召回态复活必须显式确认当前状态。未带 expectedStatus 的
+        // 整行回写（旧客户端/CSV 导入）把 RECALL 商品改回 ACTIVE 一律 409 fail-closed；
+        // 有意重新上架走编辑页（带 expectedStatus=当前 INACTIVE）即可。
+        if ((request.expectedStatus() == null || request.expectedStatus().isBlank())
+                && "RECALL".equals(sku.getOffShelfMode())
+                && !"ACTIVE".equalsIgnoreCase(sku.getStatus() == null ? "" : sku.getStatus())
+                && request.status() != null
+                && "ACTIVE".equalsIgnoreCase(request.status().trim())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "商品处于召回下架状态，重新上架须刷新后在编辑页确认当前状态再保存");
+        }
         String oldImageUrl = sku.getImageUrl();
         // 审计留痕取改前值：status 变化（上下架）此前完全无痕（MA-R1 下架无留痕），先存快照
         String beforeStatus = sku.getStatus();

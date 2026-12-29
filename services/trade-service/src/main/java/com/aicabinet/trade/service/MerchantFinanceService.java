@@ -184,10 +184,22 @@ public class MerchantFinanceService {
 
     @Transactional(readOnly = true)
     public byte[] exportOrdersCsv(Long userId, String deviceId) {
+        return exportOrdersCsv(userId, deviceId, null);
+    }
+
+    /**
+     * M1（外部82条）：订单导出必须与列表同范围——列表按所选组织 merchantId 收窄到该商户
+     * 设备集，导出此前忽略 merchantId，多商户账号在单组织视图导出却拿到全部商户订单。
+     * restrictDeviceIds 由调用方按 merchantId 的设备集算好传入，与 BIZ 包范围取交集。
+     */
+    @Transactional(readOnly = true)
+    public byte[] exportOrdersCsv(Long userId, String deviceId,
+                                  java.util.Collection<String> restrictDeviceIds) {
         permissionService.requirePermission(userId, "merchant:reports:export");
         merchantPortalGuard.requireAccess(userId);
         Pageable pageable = PageRequest.of(0, EXPORT_LIMIT, Sort.by(Sort.Direction.DESC, "createdAt"));
-        Page<CabinetOrder> page = queryOrders(userId, deviceId, null, null, null, null, false, pageable);
+        Page<CabinetOrder> page = queryOrders(userId, deviceId, null, null, null, null, false,
+                restrictDeviceIds, pageable);
         Map<String, Integer> qtyByOrder = orderLineRepository.sumQuantityByOrderIds(
                 page.getContent().stream().map(CabinetOrder::getOrderId).toList());
         // 第六轮路C 对账中文化：中文表头、金额元+分并存、柜名补充编号、状态中文、合计行、截断标记。
@@ -247,11 +259,9 @@ public class MerchantFinanceService {
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
                 .filter(m -> merchantIds.contains(m.getMerchantId()))
                 .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
-        List<RevenueSplitDto> recentFailures = splitRepository
-                .findTop5ByMerchantIdInAndStatusInOrderByCreatedAtDesc(merchantIds, FAILED_SPLIT_STATUSES)
-                .stream()
-                .map(s -> toSplitDto(s, merchantNames.get(s.getMerchantId())))
-                .toList();
+        List<RevenueSplitDto> recentFailures = toSplitDtos(splitRepository
+                .findTop5ByMerchantIdInAndStatusInOrderByCreatedAtDesc(merchantIds, FAILED_SPLIT_STATUSES),
+                merchantNames);
         return new MerchantSettlementOverviewDto(
                 pendingAmount, pendingCount, settledMonth, failedCount,
                 buildProfitSharingStatus(), recentFailures);
@@ -310,13 +320,14 @@ public class MerchantFinanceService {
             Long userId, String fromMonth, String toMonth) {
         permissionService.requirePermission(userId, MERCHANT_SETTLEMENTS_VIEW);
         merchantPortalGuard.requireAccess(userId);
+        // M12：月份先验——无范围时非法月份也须 400，不得被空结果静默吞掉。
+        java.time.LocalDate from = parseMonthOrNull(fromMonth);
+        java.time.LocalDate to = parseMonthOrNull(toMonth);
         Set<String> merchantIds = merchantFeaturePackService.allowedMerchantIdsForPack(
                 userId, MerchantFeaturePacks.BIZ);
         if (merchantIds == null || merchantIds.isEmpty()) {
             return new com.aicabinet.common.dto.PageResult<>(List.of(), 1, 200, 0);
         }
-        java.time.LocalDate from = parseMonthOrNull(fromMonth);
-        java.time.LocalDate to = parseMonthOrNull(toMonth);
         // 2026-12-09 复审 #29：同费用明细——返回 total，前端才能区分「恰好 200 条」与「被截断」。
         long total = settlementBillAdjustmentRepository.selectCount(
                 com.baomidou.mybatisplus.core.toolkit.Wrappers
@@ -354,7 +365,10 @@ public class MerchantFinanceService {
         return new com.aicabinet.common.dto.PageResult<>(items, 1, 200, total);
     }
 
-    /** 月份入参容错：接受 yyyy-MM 或 yyyy-MM-dd，非法返回 null（= 不过滤）。 */
+    /**
+     * 月份入参：接受 yyyy-MM 或 yyyy-MM-dd，空=不过滤。
+     * M12：非空非法月份一律 400——此前静默回落 null=不过滤，商户以为在看某月、实际全量。
+     */
     private static java.time.LocalDate parseMonthOrNull(String month) {
         if (month == null || month.isBlank()) {
             return null;
@@ -363,7 +377,7 @@ public class MerchantFinanceService {
         try {
             return v.length() <= 7 ? java.time.LocalDate.parse(v + "-01") : java.time.LocalDate.parse(v);
         } catch (java.time.format.DateTimeParseException e) {
-            return null;
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "月份格式应为 yyyy-MM");
         }
     }
 
@@ -371,13 +385,14 @@ public class MerchantFinanceService {
     public List<MerchantDailySettlementDto> listDailySettlements(Long userId, String fromDate, String toDate) {
         permissionService.requirePermission(userId, MERCHANT_SETTLEMENTS_VIEW);
         merchantPortalGuard.requireAccess(userId);
+        // M11：日期先验——无范围时非法日期也须 400，不得被空结果静默吞掉。
+        Instant from = parseDateStart(fromDate != null ? fromDate : LocalDate.now(ScheduleZones.ZONE).minusDays(30).toString());
+        Instant to = parseDateEnd(toDate != null ? toDate : LocalDate.now(ScheduleZones.ZONE).toString());
         Set<String> merchantIds = merchantFeaturePackService.allowedMerchantIdsForPack(
                 userId, MerchantFeaturePacks.BIZ);
         if (merchantIds == null || merchantIds.isEmpty()) {
             return List.of();
         }
-        Instant from = parseDateStart(fromDate != null ? fromDate : LocalDate.now(ScheduleZones.ZONE).minusDays(30).toString());
-        Instant to = parseDateEnd(toDate != null ? toDate : LocalDate.now(ScheduleZones.ZONE).toString());
         return splitRepository.aggregateDailyByMerchants(merchantIds, from, to).stream()
                 .map(this::toDailySettlement)
                 .toList();
@@ -402,10 +417,15 @@ public class MerchantFinanceService {
     public MerchantMonthlyBillDto getMonthlyBill(Long userId, String month, String deviceId) {
         permissionService.requirePermission(userId, MERCHANT_SETTLEMENTS_VIEW);
         merchantPortalGuard.requireAccess(userId);
+        // M12：月份格式先验——非法月份一律 400，不因无数据范围被 emptyBill 静默回落当月。
+        YearMonth requestedMonth = parseBillMonth(month);
         Set<String> merchantIds = merchantFeaturePackService.allowedMerchantIdsForPack(
                 userId, MerchantFeaturePacks.BIZ);
         if (merchantIds == null || merchantIds.isEmpty()) {
-            return emptyBill(month, deviceId);
+            // M10（外部82条）：无 BIZ 范围此前回全 0 账单，商户把「没开通/没绑定」误读成
+            // 「本月没生意」。无范围 fail-closed 403，与其它结算入口的权限语义一致。
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "当前账号未绑定已开通经营功能的商户，无法查看月账单");
         }
         String normalizedDeviceId = (deviceId == null || deviceId.isBlank()) ? null : deviceId.trim();
         if (normalizedDeviceId != null) {
@@ -414,14 +434,15 @@ public class MerchantFinanceService {
         Collection<String> deviceScope = merchantFeaturePackService.intersectDeviceFilterForPack(
                 userId, normalizedDeviceId, MerchantFeaturePacks.BIZ);
         if (deviceScope != null && deviceScope.isEmpty()) {
-            return emptyBill(month, deviceId);
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "当前账号数据范围内没有可查看账单的货柜");
         }
         // 设备过滤口径：指定设备⇒单元素集合；未指定但功能包限定设备⇒集合过滤；否则 null=全部
         Collection<String> deviceFilter = normalizedDeviceId != null
                 ? List.of(normalizedDeviceId)
                 : (deviceScope != null ? deviceScope : null);
 
-        YearMonth ym = parseBillMonth(month);
+        YearMonth ym = requestedMonth;
         Instant start = ym.atDay(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
         Instant end = ym.plusMonths(1).atDay(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
 
@@ -572,29 +593,18 @@ public class MerchantFinanceService {
         }
     }
 
-    private static MerchantMonthlyBillDto emptyBill(String month, String deviceId) {
-        YearMonth ym = YearMonth.now(ScheduleZones.ZONE);
-        try {
-            ym = parseBillMonth(month);
-        } catch (ResponseStatusException ignored) {
-            // 无数据范围时格式异常同样回落当月，避免空态接口报错
-        }
-        return new MerchantMonthlyBillDto(ym.toString(),
-                deviceId == null || deviceId.isBlank() ? null : deviceId.trim(),
-                null, 0, 0, 0, 0, 0, 0, 0, 0, "NONE", 0, 0, List.of());
-    }
-
     @Transactional(readOnly = true)
     public List<MerchantSettlementBatchDto> listSettlementBatches(Long userId, String fromDate, String toDate) {
         permissionService.requirePermission(userId, MERCHANT_SETTLEMENTS_VIEW);
         merchantPortalGuard.requireAccess(userId);
+        // M11：日期先验——无范围时非法日期也须 400，不得被空结果静默吞掉。
+        Instant from = parseDateStart(fromDate != null ? fromDate : LocalDate.now(ScheduleZones.ZONE).minusDays(90).toString());
+        Instant to = parseDateEnd(toDate != null ? toDate : LocalDate.now(ScheduleZones.ZONE).toString());
         Set<String> merchantIds = merchantFeaturePackService.allowedMerchantIdsForPack(
                 userId, MerchantFeaturePacks.BIZ);
         if (merchantIds == null || merchantIds.isEmpty()) {
             return List.of();
         }
-        Instant from = parseDateStart(fromDate != null ? fromDate : LocalDate.now(ScheduleZones.ZONE).minusDays(90).toString());
-        Instant to = parseDateEnd(toDate != null ? toDate : LocalDate.now(ScheduleZones.ZONE).toString());
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
                 .filter(m -> merchantIds.contains(m.getMerchantId()))
                 .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
@@ -613,14 +623,15 @@ public class MerchantFinanceService {
     public List<MerchantSettlementBillDto> listMonthlySettlementBills(Long userId, String fromMonth, String toMonth) {
         permissionService.requirePermission(userId, MERCHANT_SETTLEMENTS_VIEW);
         merchantPortalGuard.requireAccess(userId);
+        // M12：月份先验——无范围时非法月份也须 400，不得被空结果静默吞掉。
+        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        YearMonth from = parseYearMonthOrDefault(fromMonth, YearMonth.now(zone).minusMonths(11));
+        YearMonth to = parseYearMonthOrDefault(toMonth, YearMonth.now(zone));
         Set<String> merchantIds = merchantFeaturePackService.allowedMerchantIdsForPack(
                 userId, MerchantFeaturePacks.BIZ);
         if (merchantIds == null || merchantIds.isEmpty()) {
             return List.of();
         }
-        ZoneId zone = ZoneId.of("Asia/Shanghai");
-        YearMonth from = parseYearMonthOrDefault(fromMonth, YearMonth.now(zone).minusMonths(11));
-        YearMonth to = parseYearMonthOrDefault(toMonth, YearMonth.now(zone));
         if (to.isBefore(from)) {
             YearMonth tmp = from;
             from = to;
@@ -646,7 +657,8 @@ public class MerchantFinanceService {
         try {
             return YearMonth.parse(raw.trim());
         } catch (Exception e) {
-            return fallback;
+            // M12：非空非法月份不得静默回落默认区间（商户看到的账期与所选不一致）。
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "月份格式应为 yyyy-MM");
         }
     }
 
@@ -683,10 +695,8 @@ public class MerchantFinanceService {
         Map<String, String> merchantNames = merchantRepository.findAll().stream()
                 .filter(m -> merchantIds.contains(m.getMerchantId()))
                 .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
-        return splitRepository.findByMerchantIdInAndSettlementBatchNoOrderByCreatedAtDesc(
-                        merchantIds, batchNo.trim()).stream()
-                .map(s -> toSplitDto(s, merchantNames.get(s.getMerchantId())))
-                .toList();
+        return toSplitDtos(splitRepository.findByMerchantIdInAndSettlementBatchNoOrderByCreatedAtDesc(
+                        merchantIds, batchNo.trim()), merchantNames);
     }
 
     @Transactional(readOnly = true)
@@ -745,9 +755,7 @@ public class MerchantFinanceService {
                 .filter(m -> allowed.contains(m.getMerchantId()))
                 .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
         return new PageResult<>(
-                result.getContent().stream()
-                        .map(s -> toSplitDto(s, merchantNames.get(s.getMerchantId())))
-                        .toList(),
+                toSplitDtos(result.getContent(), merchantNames),
                 result.getNumber(), result.getSize(), result.getTotalElements()
         );
     }
@@ -821,8 +829,13 @@ public class MerchantFinanceService {
         if (snapshotMerchantId != null && !snapshotMerchantId.isBlank()) {
             merchantFeaturePackService.requireMerchantPack(
                     userId, snapshotMerchantId, MerchantFeaturePacks.BIZ);
+            // M-3 修正：有快照时归属以快照为准，只再验货柜收窄范围（DEVICE_IDS/ROUTE）。
+            // 此前叠加 requireDevicePack 按柜机当前归属判定，柜机解绑/转租后原商户
+            // 读自己历史单详情/录像被 403；新商户则已被快照归属挡住。
+            merchantFeaturePackService.requireDeviceCabinetScopeOnly(userId, order.getDeviceId());
             return;
         }
+        // 无快照旧数据：回退当前柜机功能包 + 货柜范围（M3 原口径）。
         merchantFeaturePackService.requireDevicePack(
                 userId, order.getDeviceId(), MerchantFeaturePacks.BIZ);
     }
@@ -874,14 +887,32 @@ public class MerchantFinanceService {
                 pageable);
     }
 
-    private RevenueSplitDto toSplitDto(OrderRevenueSplit s, String merchantName) {
-        String deviceName = null;
-        if (s.getOrderId() != null && !s.getOrderId().isBlank()) {
-            deviceName = orderRepository.findById(s.getOrderId())
-                    .map(CabinetOrder::getDeviceName)
-                    .filter(n -> n != null && !n.isBlank())
-                    .orElse(null);
+    /**
+     * M17：分账列表柜名批量回填——此前逐行 findById 订单（N+1，一页 100 条=100 次查询）。
+     * 一次 selectBatchIds 取全部订单柜名，口径与逐行版一致（查不到/柜名空回落 null）。
+     */
+    private List<RevenueSplitDto> toSplitDtos(List<OrderRevenueSplit> splits,
+                                              Map<String, String> merchantNames) {
+        List<String> orderIds = splits.stream()
+                .map(OrderRevenueSplit::getOrderId)
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .toList();
+        Map<String, String> deviceNameByOrder = new java.util.HashMap<>();
+        if (!orderIds.isEmpty()) {
+            for (CabinetOrder o : orderRepository.selectBatchIds(orderIds)) {
+                if (o.getDeviceName() != null && !o.getDeviceName().isBlank()) {
+                    deviceNameByOrder.put(o.getOrderId(), o.getDeviceName());
+                }
+            }
         }
+        return splits.stream()
+                .map(s -> toSplitDto(s, merchantNames.get(s.getMerchantId()),
+                        deviceNameByOrder.get(s.getOrderId())))
+                .toList();
+    }
+
+    private RevenueSplitDto toSplitDto(OrderRevenueSplit s, String merchantName, String deviceName) {
         return new RevenueSplitDto(
                 s.getSplitId(), s.getOrderId(), s.getMerchantId(), merchantName,
                 s.getDeviceId(), s.getGrossCents(), s.getPlatformCents(),
@@ -1041,18 +1072,27 @@ public class MerchantFinanceService {
         return com.aicabinet.trade.support.CsvCells.escapeFreeText(value);
     }
 
+    /** M11：非法日期是客户端参数错误，统一 400，不得让 DateTimeParseException 冒成 500。 */
+    private static LocalDate parseDateParam(String date) {
+        try {
+            return LocalDate.parse(date.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "日期格式应为 yyyy-MM-dd");
+        }
+    }
+
     private static Instant parseDateStart(String date) {
         if (date == null || date.isBlank()) {
             return null;
         }
-        return LocalDate.parse(date.trim()).atStartOfDay(ScheduleZones.ZONE).toInstant();
+        return parseDateParam(date).atStartOfDay(ScheduleZones.ZONE).toInstant();
     }
 
     private static Instant parseDateEnd(String date) {
         if (date == null || date.isBlank()) {
             return null;
         }
-        return LocalDate.parse(date.trim()).plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
+        return parseDateParam(date).plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant();
     }
 
     private static Instant resolveSplitRangeStart(String fromDate) {

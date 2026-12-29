@@ -617,6 +617,18 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
      * 否则恰在 00:00:00 的订单漏计而开门计入，转化率分母分子错位。
      * 调用方传 CommissionBaseCalc.COUNTABLE_STATUSES，禁止本地另写清单。
      */
+    /** 7-7：带 until 上界版（未来日期行不得进客流窗口）。 */
+    default List<CabinetOrder> findByStatusInAndCreatedAtBetween(
+            java.util.Collection<String> statuses, Instant since, Instant until) {
+        if (statuses == null || statuses.isEmpty()) {
+            return List.of();
+        }
+        return selectList(Wrappers.<CabinetOrder>lambdaQuery()
+                .in(CabinetOrder::getStatus, statuses)
+                .ge(CabinetOrder::getCreatedAt, since)
+                .lt(CabinetOrder::getCreatedAt, until));
+    }
+
     default List<CabinetOrder> findByStatusInAndCreatedAtGe(
             java.util.Collection<String> statuses, Instant since) {
         if (statuses == null || statuses.isEmpty()) {
@@ -650,6 +662,32 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
                        @Param("statuses") Collection<String> statuses);
 
     /** 平台口径的可计订单数（状态集合同 {@link #sumNetRevenue}，客单价分母与营收同口径）。 */
+    /** 7-2：趋势按日净额聚合下推（c0=Asia/Shanghai 日, c1=可计单数, c2=净额分），不再全量订单入 JVM。 */
+    List<java.util.LinkedHashMap<String, Object>> selectNetDailyTrend(
+            @Param("deviceIds") Collection<String> deviceIds,
+            @Param("start") Instant start, @Param("end") Instant end,
+            @Param("statuses") Collection<String> statuses);
+
+    /** 渠道净额聚合下推（c0=pay_channel 原值, c1=可计单数, c2=净额分）。 */
+    List<java.util.LinkedHashMap<String, Object>> selectNetByPayChannel(
+            @Param("deviceIds") Collection<String> deviceIds,
+            @Param("start") Instant start, @Param("end") Instant end,
+            @Param("statuses") Collection<String> statuses);
+
+    /** 7-3：柜机报表订单聚合批量（毛额口径同 sumAmountByDeviceId；c0=device,c1=累计单,c2=累计额,c3=今日单,c4=今日额）。 */
+    @Select({"<script>",
+            "SELECT device_id AS c0, COUNT(*) AS c1,",
+            "COALESCE(SUM(total_amount_cents),0) AS c2,",
+            "SUM(CASE WHEN created_at >= #{todayStart} THEN 1 ELSE 0 END) AS c3,",
+            "COALESCE(SUM(CASE WHEN created_at >= #{todayStart} THEN total_amount_cents ELSE 0 END),0) AS c4",
+            "FROM cabinet_order WHERE device_id IN",
+            "<foreach collection='deviceIds' item='did' open='(' separator=',' close=')'>#{did}</foreach>",
+            "GROUP BY device_id",
+            "</script>"})
+    List<java.util.LinkedHashMap<String, Object>> selectDeviceReportOrderAgg(
+            @Param("deviceIds") Collection<String> deviceIds,
+            @Param("todayStart") Instant todayStart);
+
     long countCountable(@Param("deviceIds") Collection<String> deviceIds,
                         @Param("start") Instant start,
                         @Param("end") Instant end,

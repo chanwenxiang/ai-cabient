@@ -195,6 +195,23 @@ public class MerchantFeaturePackService {
         }
     }
 
+    /**
+     * 只验货柜收窄范围（DEVICE_IDS/ROUTE 偏好），不验柜机当前归属商户/功能包。
+     * 历史单据（订单快照 merchantId 已验归属）用：柜机解绑/转租后原商户仍可读
+     * 自己历史单详情/录像，但账号被收窄到部分柜机时范围外柜机仍 403（M-3）。
+     */
+    @Transactional(readOnly = true)
+    public void requireDeviceCabinetScopeOnly(Long userId, String deviceId) {
+        if (deviceId == null || deviceId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.PERMISSION_DENIED);
+        }
+        Set<String> scoped = merchantScopeService.intersectDeviceCabinetScope(
+                userId, Set.of(deviceId.trim()));
+        if (scoped != null && !scoped.contains(deviceId.trim())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.PERMISSION_DENIED);
+        }
+    }
+
     @Transactional(readOnly = true)
     public void requireMerchantPack(Long userId, String merchantId, String pack) {
         merchantScopeService.requireMerchantAccess(userId, merchantId);

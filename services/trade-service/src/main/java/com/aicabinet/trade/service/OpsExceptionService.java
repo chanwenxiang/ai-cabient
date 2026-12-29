@@ -35,8 +35,10 @@ import java.util.Set;
 public class OpsExceptionService {
     private static final Logger log = LoggerFactory.getLogger(OpsExceptionService.class);
     private static final String OPS_EXCEPTION = "OPS_EXCEPTION";
-    /** 审计明细里的幂等标记：写入侧与控制器 alreadyProcessed 必须共用同一格式（MA-112）。 */
+    /** 审计明细里的幂等成功标记：仅成功落账后写入，控制器回放判定只认它（MA-112）。 */
     public static final String IDEMPOTENCY_MARKER = "idempotencyKey=";
+    /** 尝试标记：动作执行前留痕，失败后同 key 必须能重跑，绝不能当已处理回放 200。 */
+    public static final String IDEMPOTENCY_ATTEMPT_MARKER = "idempotencyAttemptKey=";
     private static final String PROCESSING = "PROCESSING";
     private static final String STATUS_RESOLVED = "RESOLVED";
     /** 离线超时自动锁机产生的故障标题；设备恢复在线且未锁机/解锁后应自动关闭，避免商户待办滞后。 */
@@ -717,7 +719,7 @@ public class OpsExceptionService {
             item.setStatus(PROCESSING);
             repository.save(item);
             support.auditService().appendLog(operatorId, action, OPS_EXCEPTION, exceptionId,
-                    IDEMPOTENCY_MARKER + idempotencyKey + "；" + trim(detail));
+                    IDEMPOTENCY_ATTEMPT_MARKER + idempotencyKey + "；" + trim(detail));
             return toDto(item);
         });
     }

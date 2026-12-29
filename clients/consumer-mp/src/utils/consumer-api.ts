@@ -27,7 +27,6 @@ import {
   wxLoginBody
 } from '@/utils/consumer-auth-session';
 import { AuthEndpoints, ConsumerEndpoints } from '@/api/endpoints';
-import { detectRuntimeEntryChannel } from '@/utils/account';
 import { clearOpenAttempt, getOrCreateOpenAttempt } from '@/utils/consumer-open-attempt';
 import { buildBearerDownloadHeader, classifyDownloadResult } from '@/utils/consumer-download';
 import {
@@ -163,6 +162,13 @@ function downloadAuthedFileOnce(url: string, timeoutMs: number): Promise<string>
       }
     });
   });
+}
+
+export function clearPendingRechargeStorage() {
+  const pendingId = String(uni.getStorageSync('pending_recharge_order_id') || '');
+  uni.removeStorageSync('pending_recharge_order_id');
+  uni.removeStorageSync('pending_recharge_attempt');
+  if (pendingId) uni.removeStorageSync('recharge_resume_soft_' + pendingId);
 }
 
 export function clearConsumerSession() {
@@ -833,6 +839,7 @@ export async function logoutConsumerSession() {
     /* 吊销失败仍清本地，避免卡在坏会话 */
   } finally {
     clearConsumerSession();
+    clearPendingRechargeStorage();
     markConsumerExplicitLogout();
   }
 }
@@ -848,6 +855,7 @@ export async function deleteConsumerAccount() {
   // 改为仅在请求成功后清理；失败把服务端守卫文案（409 message）抛给 showError 直出。
   await request<void>(ConsumerEndpoints.accountDelete, 'POST', null, true);
   clearConsumerSession();
+  clearPendingRechargeStorage();
   markConsumerExplicitLogout();
 }
 
@@ -895,7 +903,8 @@ export const consumerApi = {
   createMockRecharge: (
     amountCents: number,
     idempotencyKey: string,
-    channel: 'WECHAT' | 'ALIPAY' = detectRuntimeEntryChannel() || 'WECHAT'
+    // A5：渠道必填——探测不到时默认微信会让支付宝端 dev 充值落错渠道腿
+    channel: 'WECHAT' | 'ALIPAY'
   ) =>
     request<import('@aicabinet/shared-types').RechargePrepayResponse>(
       ConsumerEndpoints.rechargePrepay,
@@ -952,6 +961,16 @@ export const consumerApi = {
       state: string;
       mchId: string;
     }>(ConsumerEndpoints.wechatPayoutAuthorization, 'POST', { displayName }),
+  wechatPayoutAuthorizationStatus: () =>
+    request<{ outAuthorizationNo: string; packageInfo?: string; state: string; mchId: string }>(
+      ConsumerEndpoints.wechatPayoutAuthorization,
+      'GET'
+    ),
+  closeWechatPayoutAuthorization: () =>
+    request<{ outAuthorizationNo: string; packageInfo?: string; state: string; mchId: string }>(
+      ConsumerEndpoints.wechatPayoutAuthorizationClose,
+      'POST'
+    ),
   /**
    * G9：用户主动解约（关闭免密代扣）。幂等 —— 没有已开通合约时同样返回 200。
    * 返回刷新后的 `AccountDto`（与签约端点同款），前端整份替换即可。
@@ -1137,13 +1156,9 @@ export const consumerApi = {
     return request<import('@aicabinet/shared-types').DisputeTicketDto>(path);
   },
   uploadDisputeEvidence: (filePath: string) => uploadDisputeEvidenceFile(filePath),
-  /** 争议结案满意度评价（rating 1-5，comment 选填；一次提交后只读由页面收口） */
+  /** 争议结案满意度评价。W-11：旧回退端点后端不存在、回退必然再404，已删，只走主端点。 */
   rateDispute: (ticketId: string, body: { rating: number; comment?: string }) =>
-    postSatisfactionRating(
-      ConsumerEndpoints.disputeRating(ticketId),
-      ConsumerEndpoints.disputeRatingLegacy(ticketId),
-      body
-    ),
+    request<unknown>(ConsumerEndpoints.disputeRating(ticketId), 'POST', body),
   refundOrder: (orderId: string, body: import('@aicabinet/shared-types').OrderRefundRequest) =>
     request<import('@aicabinet/shared-types').OrderRefundResultDto>(
       ConsumerEndpoints.orderRefund(orderId),
@@ -1375,10 +1390,11 @@ export const consumerApi = {
       undefined,
       true
     ),
-  claimCampaign: (activityId: number) =>
+  claimCampaign: (activityId: number, idempotencyKey?: string) =>
     request<import('@aicabinet/shared-types').OpenApiCouponDto>(
       ConsumerEndpoints.marketingCampaignClaim(activityId),
-      'POST'
+      'POST',
+      idempotencyKey ? { idempotencyKey } : undefined
     ),
   myCoupons: (status?: string) =>
     request<import('@aicabinet/shared-types').OpenApiCouponDto[]>(

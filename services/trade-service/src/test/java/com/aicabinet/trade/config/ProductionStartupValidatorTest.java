@@ -1,5 +1,6 @@
 package com.aicabinet.trade.config;
 
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -18,6 +19,8 @@ class ProductionStartupValidatorTest {
     /** 最近一次 buildValidator(...) 造出的支付分/微信支付属性桩：支付分校验用例改桩复验。 */
     private PayScoreProperties lastPayScoreProperties;
     private WeChatPayProperties lastWeChatPayProperties;
+    private AlipayProperties lastAlipayProperties;
+    private AlipayMiniProperties lastAlipayMiniProperties;
 
     @Test
     void prodRejectsBuiltInMockSmsCode() {
@@ -320,7 +323,8 @@ class ProductionStartupValidatorTest {
                 environment, securityProperties, stagingProperties, internalApiProperties, authProperties,
                 weChatPayProperties, weChatMiniAppProperties, minioProperties, corsProperties,
                 profitSharingProperties, payScoreProperties, reconciliationProperties, checkoutProperties,
-                lineWithdrawProperties, merchantWithdrawProperties, identityVerifyProperties);
+                lineWithdrawProperties, merchantWithdrawProperties, identityVerifyProperties,
+                mock(AlipayProperties.class), mock(AlipayMiniProperties.class));
     }
 
     private ProductionStartupValidator buildValidator(
@@ -396,6 +400,11 @@ class ProductionStartupValidatorTest {
         IdentityVerifyProperties identityVerifyProperties = mock(IdentityVerifyProperties.class);
         when(identityVerifyProperties.isConfigured()).thenReturn(true);
 
+        AlipayProperties alipayProperties = mock(AlipayProperties.class);
+        lastAlipayProperties = alipayProperties;
+        AlipayMiniProperties alipayMiniProperties = mock(AlipayMiniProperties.class);
+        lastAlipayMiniProperties = alipayMiniProperties;
+
         return new ProductionStartupValidator(
                 environment,
                 securityProperties,
@@ -412,7 +421,55 @@ class ProductionStartupValidatorTest {
                 checkoutProperties,
                 lineWithdrawProperties,
                 merchantWithdrawProperties,
-                identityVerifyProperties);
+                identityVerifyProperties,
+                alipayProperties,
+                alipayMiniProperties);
+    }
+
+    @Test
+    void prodRejectsAlipayEnabledButNotConfigured() {
+        // A11：支付宝开启但证书未配不得带病启动（新用户授权必 503 且无启动信号）
+        ProductionStartupValidator validator = buildValidator("prod", "482913", true, true);
+        when(lastAlipayProperties.enabled()).thenReturn(true);
+        when(lastAlipayProperties.isConfigured()).thenReturn(false);
+        assertThatThrownBy(validator::validateProductionConfig)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Alipay configuration");
+    }
+
+    @Test
+    void prodRejectsAlipayMiniEnabledWithoutMainAppConfig() {
+        ProductionStartupValidator validator = buildValidator("prod", "482913", true, true);
+        when(lastAlipayMiniProperties.enabled()).thenReturn(true);
+        when(lastAlipayMiniProperties.isConfigured()).thenReturn(true);
+        when(lastAlipayProperties.isConfigured()).thenReturn(false);
+        assertThatThrownBy(validator::validateProductionConfig)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ALIPAY_MP_ENABLED");
+    }
+
+    @Test
+    void prodRejectsAlipayCertFilesMissing() {
+        // A-1：路径都填了但证书文件不存在/不可读，同样不得带病启动
+        ProductionStartupValidator validator = buildValidator("prod", "482913", true, true);
+        when(lastAlipayProperties.enabled()).thenReturn(true);
+        when(lastAlipayProperties.isConfigured()).thenReturn(true);
+        when(lastAlipayProperties.certificateFilesPresent()).thenReturn(false);
+        when(lastAlipayProperties.missingCertificateConfigItems())
+                .thenReturn(List.of("ALIPAY_CERT_PATH"));
+        assertThatThrownBy(validator::validateProductionConfig)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ALIPAY_CERT_PATH")
+                .hasMessageContaining("支付宝授权暂未开通");
+    }
+
+    @Test
+    void stagingAlipayIncompleteWarnsNotThrows() {
+        // A-1：staging 证书未配只告警不硬拒（soak），但不得静默跳过校验
+        ProductionStartupValidator validator = buildValidator("staging", "482913", true, true);
+        when(lastAlipayProperties.enabled()).thenReturn(true);
+        when(lastAlipayProperties.isConfigured()).thenReturn(false);
+        assertThatCode(validator::validateProductionConfig).doesNotThrowAnyException();
     }
 
     @Test
@@ -463,7 +520,9 @@ class ProductionStartupValidatorTest {
                 mock(CheckoutProperties.class),
                 lineWithdrawProperties,
                 merchantWithdrawProperties,
-                mock(IdentityVerifyProperties.class));
+                mock(IdentityVerifyProperties.class),
+                mock(AlipayProperties.class),
+                mock(AlipayMiniProperties.class));
 
         assertThatThrownBy(validator::validateProductionConfig)
                 .isInstanceOf(IllegalStateException.class)

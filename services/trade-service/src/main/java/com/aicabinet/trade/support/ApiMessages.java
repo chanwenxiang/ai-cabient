@@ -347,11 +347,13 @@ public final class ApiMessages {
         };
     }
 
-    /** 内部诊断报文特征（小写比对）：MyBatis/SQL/堆栈类文本不得回落客户端。 */
+    /** 内部诊断报文特征（小写比对）：MyBatis/SQL/堆栈/内部服务名不得回落客户端（W-9）。 */
     private static final java.util.List<String> INTERNAL_DETAIL_MARKERS = java.util.List.of(
             "### the error may", "### sql:", "### cause:", "sql state [", "nested exception",
             "org.springframework", "java.sql", "mapper.java", "cause: ", "stacktrace",
-            "duplicate key", "violates unique constraint", "violates check constraint");
+            "duplicate key", "violates unique constraint", "violates check constraint",
+            "device-service", "trade-service", "jiangyi-gateway", "com.aicabinet",
+            "java.lang.", "nullpointerexception");
 
     /**
      * 把任意异常报文收敛成可回给客户端的文案（第18轮）：内部诊断（SQL/约束名/堆栈特征）

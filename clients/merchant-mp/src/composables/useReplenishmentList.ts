@@ -6,6 +6,7 @@ import { isMerchantMeFromServer } from '@/composables/useMerchantMe';
 import { getOrgFilter } from '@/utils/org-filter';
 import { orgDeviceScope, keepRowsInOrg } from '@/utils/org-scope';
 import { sortTasksByUrgency } from '@/utils/replenishment-urgency';
+import { formatReplenishmentCount } from '@/utils/replenishment-count';
 import type {
   MerchantDeviceInfo,
   MerchantSkuPricing,
@@ -75,6 +76,14 @@ export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
   );
   const completedCount = computed(
     () => inOrgTasks.value.filter((item) => item.status === 'COMPLETED').length
+  );
+  // M-18：计数只覆盖已加载页（首屏 100 条）；还有更多页时是下限，页头以 N+ 呈现，
+  // 不得把首屏子集冒充待办/已完成总数。数值版 pending/completedCount 仅供逻辑判断。
+  const pendingCountText = computed(() =>
+    formatReplenishmentCount(pendingCount.value, hasMoreTasks.value)
+  );
+  const completedCountText = computed(() =>
+    formatReplenishmentCount(completedCount.value, hasMoreTasks.value)
   );
 
   function evidenceCountOf(taskId?: number) {
@@ -297,6 +306,8 @@ export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
     tasks,
     pendingCount,
     completedCount,
+    pendingCountText,
+    completedCountText,
     evidenceCountOf,
     lineSummaryOf,
     seedListAggregates,

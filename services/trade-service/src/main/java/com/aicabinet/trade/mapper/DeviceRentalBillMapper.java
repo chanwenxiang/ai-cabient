@@ -18,6 +18,14 @@ public interface DeviceRentalBillMapper extends BaseTradeMapper<DeviceRentalBill
                 .ne(DeviceRentalBill::getStatus, CabinetConstants.FEE_BILL_STATUS_VOID));
     }
 
+    /** 同柜同账期全部账单（含 VOID）：作废后重出账须复活 VOID 行而非撞唯一键（外部82条 4-2）。 */
+    default List<DeviceRentalBill> findByDeviceAndMonth(String deviceId, String billMonth) {
+        return selectList(Wrappers.<DeviceRentalBill>lambdaQuery()
+                .eq(DeviceRentalBill::getDeviceId, deviceId)
+                .eq(DeviceRentalBill::getBillMonth, billMonth)
+                .orderByAsc(DeviceRentalBill::getBillId));
+    }
+
     /**
      * 月租账单分页：设备范围**下推**（`null`=不限，空集=无可见柜机）。
      * 旧签名只有单值 deviceId，不传即全平台账单（R23X C43 同族）。

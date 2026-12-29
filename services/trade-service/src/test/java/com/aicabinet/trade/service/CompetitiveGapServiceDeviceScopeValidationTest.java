@@ -243,4 +243,17 @@ class CompetitiveGapServiceDeviceScopeValidationTest {
         verify(auditService).appendLog(OPERATOR, "OPS_USER_DEVICE_SCOPE", "USER", String.valueOf(TARGET),
                 "mode=ALL");
     }
+
+    /** 7-5：销售报表维度行超上限 fail-closed 400，不静默截断；上限内原样返回。 */
+    @Test
+    void salesReportRowCap_rejectsOverLimit() {
+        var row = new com.aicabinet.common.dto.SalesReportRowDto(
+                "SKU-A", "可乐", 1L, 1L, 100L, 50L, 50L, 0L, 0L);
+        assertEquals(1, CompetitiveGapService.requireSalesReportRowCap(List.of(row)).size());
+        var over = java.util.Collections.nCopies(
+                CompetitiveGapService.SALES_REPORT_MAX_ROWS + 1, row);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> CompetitiveGapService.requireSalesReportRowCap(over));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
 }

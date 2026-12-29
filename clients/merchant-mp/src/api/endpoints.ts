@@ -306,10 +306,16 @@ export const MerchantEndpoints = {
     `${API_PREFIX}/merchant/incident-alerts/${encodeURIComponent(deviceId)}/${encodeURIComponent(alertType)}/ack`,
   deviceReports: `${API_PREFIX}/merchant/device-reports`,
   profile: `${API_PREFIX}/merchant/profile`,
-  notifications: (limit: number) => `${API_PREFIX}/merchant/notifications?limit=${limit}`,
-  notificationsUnreadCount: `${API_PREFIX}/merchant/notifications/unread-count`,
-  notificationRead: (id: number | string) =>
-    `${API_PREFIX}/merchant/notifications/${encodeURIComponent(String(id))}/read`,
+  // M5：消息跟随组织上下文——merchantId 为空=全部绑定商户聚合（后端同口径）
+  notifications: (limit: number, merchantId?: string) =>
+    `${API_PREFIX}/merchant/notifications?limit=${limit}` +
+    (merchantId ? `&merchantId=${encodeURIComponent(merchantId)}` : ''),
+  notificationsUnreadCount: (merchantId?: string) =>
+    `${API_PREFIX}/merchant/notifications/unread-count` +
+    (merchantId ? `?merchantId=${encodeURIComponent(merchantId)}` : ''),
+  notificationRead: (id: number | string, merchantId?: string) =>
+    `${API_PREFIX}/merchant/notifications/${encodeURIComponent(String(id))}/read` +
+    (merchantId ? `?merchantId=${encodeURIComponent(merchantId)}` : ''),
   satelliteWarehouse: `${API_PREFIX}/merchant/satellite-warehouse`,
   satellitePurchaseSuppliers: `${API_PREFIX}/merchant/satellite-purchase/suppliers`,
   satellitePurchaseSkus: `${API_PREFIX}/merchant/satellite-purchase/skus`,

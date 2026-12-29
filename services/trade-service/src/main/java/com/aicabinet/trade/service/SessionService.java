@@ -203,11 +203,21 @@ public class SessionService {
             deviceClient.requestOpenDoor(dto.sessionId(), request.deviceId(), userId, false);
         } catch (ResponseStatusException e) {
             sessionOpenService.markOpenDoorFailed(dto.sessionId(), "开门指令下发失败");
+            // W-9：内部服务名/网关文案不抛消费者。5xx 一律换消费者文案（状态码保留，
+            // 前端分类不变），原始原因只进日志；4xx 业务拒绝文案本就是消费者口径，原样保留。
+            if (e.getStatusCode().is5xxServerError()) {
+                log.error("open door dispatch failed session={} device={} status={} reason={}",
+                        dto.sessionId(), request.deviceId(), e.getStatusCode(), e.getReason());
+                throw new ResponseStatusException(e.getStatusCode(),
+                        "开门指令下发失败，请稍后重试或联系客服", e);
+            }
             throw e;
         } catch (Exception e) {
             sessionOpenService.markOpenDoorFailed(dto.sessionId(), "开门指令下发失败");
+            log.error("open door dispatch failed session={} device={}",
+                    dto.sessionId(), request.deviceId(), e);
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    "开门指令下发失败（请确认 device-service 在线）", e);
+                    "开门指令下发失败，请稍后重试或联系客服", e);
         }
         return dto;
     }
@@ -607,7 +617,9 @@ public class SessionService {
 
     void requireSessionOwner(Long userId, ShoppingSession session) {
         if (!session.getUserId().equals(userId)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.ACCESS_DENIED);
+            // W-8：他人会话与不存在统一 404（与订单接口同口径），sessionId 可递增
+            // 探测时 403 会泄露「该会话存在」，404 不区分存在与否。
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND);
         }
     }
 

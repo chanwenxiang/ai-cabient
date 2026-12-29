@@ -324,8 +324,9 @@
           <text class="menu-badge">{{ rechargeLoading ? '处理中…' : '充 ¥20' }}</text>
         </view>
         <!-- #endif -->
+        <!-- A6：支付宝端已有支付宝充值入口时不再重复列体验入口（同额同结果） -->
         <view
-          v-if="mockRechargeEnabled"
+          v-if="mockRechargeEnabled && !(isMpAlipay && alipayRechargeEnabled)"
           role="button"
           class="menu-cell highlight"
           :class="{ disabled: rechargeLoading }"
@@ -486,6 +487,7 @@ import {
   availableCents,
   canUsePayoutAuthorization as canAccessPayoutAuthorization,
   hasKnownAccountBalance,
+  isPasswordFreeReadyForChannel,
   isPayReady,
   parsePreauthCents,
   payReadyHint,
@@ -813,8 +815,13 @@ function onProfileTap() {
   }
   void onEditNickname();
 }
-/** G9：是否已有生效的免密代扣（任一渠道）——决定是否显示「关闭免密支付」。 */
-const passwordFreeReady = computed(() => !!account.value?.passwordFreeReady);
+/**
+ * G9/A9：本端渠道免密是否已开通——决定是否显示「免密已开通/关闭免密支付」。
+ * passwordFreeReady 是跨渠道口径：仅开通另一渠道时本端不得误报已开通。
+ */
+const passwordFreeReady = computed(() =>
+  isPasswordFreeReadyForChannel(account.value, platformChannel)
+);
 const canUsePayoutAuthorization = computed(() => canAccessPayoutAuthorization(account.value));
 // 🔴 2026-11-20：实名入口归位商户端，消费者端只保留支付开通提示。
 // 横幅只在 !payReady 时出现（needsSetup 已同步收窄），提示语统一走 payReadyHint。
@@ -834,7 +841,7 @@ async function onUnsignPayContract() {
     // 支付宝端芝麻先享暂未开通，关闭后本端无法重新开通，确认文案不得承诺可随时重开。
     content: isMpAlipay
       ? '关闭后购物将改用余额预授权。支付宝免密暂未开通，关闭后暂无法在本端重新开通。'
-      : '关闭后购物将改用余额或当场付款，可随时重新开通。',
+      : '关闭后购物将改用余额或当场付款，可随时重新开通。若本页关闭未生效，请在微信支付设置（支付分/免密支付）中关闭授权，并以页面返回状态为准。',
     confirmText: '确认关闭'
   });
   if (!confirmed) return;
@@ -1004,7 +1011,7 @@ async function onMockRecharge() {
   rechargeLoading.value = true;
   try {
     const key = mineRechargeIdempotencyKey('mock');
-    await runMockRecharge(MINE_DEV_RECHARGE_CENTS, key);
+    await runMockRecharge(MINE_DEV_RECHARGE_CENTS, key, isMpAlipay ? 'ALIPAY' : 'WECHAT');
     await refreshAccountBestEffort();
     showSuccess('余额已到账');
   } catch (error) {

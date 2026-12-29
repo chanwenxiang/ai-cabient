@@ -76,15 +76,15 @@ public class OpsAnalyticsQueryService {
         }
         // V620 指标字典对齐：趋势订单数/金额为可计状态营收净额（退款按订单日归期），
         // 与商户分析/财务净额同源；此前 total_amount 毛额且不过滤状态。
-        for (CabinetOrder order : queryTrendOrders(operatorId, since, until)) {
-            if (!CommissionBaseCalc.countable(order)) {
-                continue;
-            }
-            LocalDate day = order.getCreatedAt().atZone(zone).toLocalDate();
-            long[] bucket = buckets.get(day);
+        // 7-2：按日净额 SQL 聚合，不再把窗口内全量订单拉进 JVM 分桶
+        for (var row : queryNetDailyTrend(operatorId, since, until)) {
+            Object dayValue = row.get("c0");
+            LocalDate day = dayValue instanceof java.sql.Date d ? d.toLocalDate()
+                    : dayValue == null ? null : LocalDate.parse(dayValue.toString());
+            long[] bucket = day == null ? null : buckets.get(day);
             if (bucket != null) {
-                bucket[0]++;
-                bucket[1] += CommissionBaseCalc.netCents(order);
+                bucket[0] += ((Number) row.get("c1")).longValue();
+                bucket[1] += ((Number) row.get("c2")).longValue();
             }
         }
         List<AdminDailyStatDto> points = buckets.entrySet().stream()
@@ -105,14 +105,12 @@ public class OpsAnalyticsQueryService {
         Instant until = today.plusDays(1).atStartOfDay(zone).toInstant();
 
         Map<String, long[]> orderBuckets = new java.util.LinkedHashMap<>();
-        for (CabinetOrder order : queryTrendOrders(operatorId, since, until)) {
-            if (!CommissionBaseCalc.countable(order)) {
-                continue;
-            }
-            String channel = normalizePayChannel(order.getPayChannel());
+        for (var row : queryNetByPayChannel(operatorId, since, until)) {
+            String channel = normalizePayChannel(
+                    row.get("c0") == null ? null : row.get("c0").toString());
             long[] bucket = orderBuckets.computeIfAbsent(channel, k -> new long[]{0, 0});
-            bucket[0]++;
-            bucket[1] += CommissionBaseCalc.netCents(order);
+            bucket[0] += ((Number) row.get("c1")).longValue();
+            bucket[1] += ((Number) row.get("c2")).longValue();
         }
 
         Map<String, long[]> rechargeBuckets = new java.util.LinkedHashMap<>();
@@ -255,20 +253,23 @@ public class OpsAnalyticsQueryService {
         return channel.trim().toUpperCase();
     }
 
-    private List<CabinetOrder> queryTrendOrders(Long operatorId, Instant since, Instant until) {
+    private List<java.util.LinkedHashMap<String, Object>> queryNetDailyTrend(
+            Long operatorId, Instant since, Instant until) {
         Set<String> scopedDevices = merchantScopeService.allowedDeviceIds(operatorId);
         if (scopedDevices != null && scopedDevices.isEmpty()) {
             return List.of();
         }
-        List<CabinetOrder> orders = scopedDevices == null
-                ? orderRepository.findByCreatedAtAfter(since)
-                : orderRepository.findByDeviceIdInAndCreatedAtAfter(scopedDevices, since);
-        // mapper 只有下界：未来日期行趋势分桶会丢弃、渠道却会计入，两图总额对不上；
-        // createdAt 为空时趋势分桶还会 NPE。统一在此按 [since, until) 过滤。
-        return orders.stream()
-                .filter(o -> o.getCreatedAt() != null
-                        && !o.getCreatedAt().isBefore(since)
-                        && o.getCreatedAt().isBefore(until))
-                .toList();
+        return orderRepository.selectNetDailyTrend(
+                scopedDevices, since, until, CommissionBaseCalc.COUNTABLE_STATUSES);
+    }
+
+    private List<java.util.LinkedHashMap<String, Object>> queryNetByPayChannel(
+            Long operatorId, Instant since, Instant until) {
+        Set<String> scopedDevices = merchantScopeService.allowedDeviceIds(operatorId);
+        if (scopedDevices != null && scopedDevices.isEmpty()) {
+            return List.of();
+        }
+        return orderRepository.selectNetByPayChannel(
+                scopedDevices, since, until, CommissionBaseCalc.COUNTABLE_STATUSES);
     }
 }

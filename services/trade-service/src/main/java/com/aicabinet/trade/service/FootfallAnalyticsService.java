@@ -93,17 +93,18 @@ public class FootfallAnalyticsService {
         Instant until = today.plusDays(1).atStartOfDay(ZONE).toInstant();
         java.util.Set<String> scopedDevices = operatorId == null || merchantScopeService == null
                 ? null : merchantScopeService.allowedDeviceIds(operatorId);
-        List<CabinetOrder> paidOrders = orderRepository.findByStatusInAndCreatedAtGe(
-                CommissionBaseCalc.COUNTABLE_STATUSES, since);
+        // 7-7：三统计统一 [since, until) 上界，未来日期行不再进窗口
+        List<CabinetOrder> paidOrders = orderRepository.findByStatusInAndCreatedAtBetween(
+                CommissionBaseCalc.COUNTABLE_STATUSES, since, until);
         if (scopedDevices != null) {
             paidOrders = paidOrders.stream()
                     .filter(o -> scopedDevices.contains(o.getDeviceId()))
                     .toList();
         }
         long opens = scopedDevices == null
-                ? sessionRepository.countByCreatedAtAfter(since)
+                ? sessionRepository.countByCreatedAtBetween(since, until)
                 : scopedDevices.isEmpty() ? 0
-                : sessionRepository.countByDeviceIdInAndCreatedAtAfter(scopedDevices, since);
+                : sessionRepository.countByDeviceIdInAndCreatedAtBetween(scopedDevices, since, until);
         long orders = paidOrders.size();
         long revenue = paidOrders.stream().mapToLong(CommissionBaseCalc::netCents).sum();
         long repeatBuyers = countRepeatBuyers(paidOrders);
@@ -126,7 +127,7 @@ public class FootfallAnalyticsService {
 
         Map<String, long[]> perDevice = bucketByDevice(paidOrders);
         Map<String, Long> opensByDevice = new HashMap<>();
-        for (Map<String, Object> agg : sessionRepository.countOpensGroupByDeviceSince(since)) {
+        for (Map<String, Object> agg : sessionRepository.countOpensGroupByDeviceBetween(since, until)) {
             Object deviceId = agg.get("device_id");
             Object opensOfDevice = agg.get("opens");
             if (deviceId != null && opensOfDevice instanceof Number n) {

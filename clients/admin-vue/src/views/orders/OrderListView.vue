@@ -830,6 +830,73 @@
     </ResizableDrawer>
 
     <el-dialog
+      v-model="refundOpen"
+      title="单笔退款"
+      class="dialog-wide"
+      destroy-on-close
+      append-to-body
+    >
+      <el-form label-width="96px">
+        <el-form-item label="退款金额">
+          <span
+            >{{
+              money(refundTarget ? refundableCents(refundTarget) : null)
+            }}（原路退回，退款后不可撤销）</span
+          >
+        </el-form-item>
+        <el-form-item label="责任方">
+          <el-select v-model="refundForm.responsibilityParty">
+            <el-option
+              v-for="o in REFUND_RESPONSIBILITY_OPTIONS"
+              :key="o.value"
+              :label="o.label"
+              :value="o.value"
+            />
+          </el-select>
+          <span class="muted">平台/识别厂商责任不冲商户钱包，进平台成本台账</span>
+        </el-form-item>
+        <el-form-item label="原因代码">
+          <el-select v-model="refundForm.reasonCode">
+            <el-option
+              v-for="o in REFUND_REASON_CODE_OPTIONS"
+              :key="o.value"
+              :label="o.label"
+              :value="o.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="库存处理">
+          <el-switch
+            v-model="refundForm.restoreInventory"
+            :disabled="refundReasonNeverRestore(refundForm.reasonCode)"
+            inline-prompt
+            active-text="退款并回库"
+            inactive-text="仅退款不回库"
+          />
+          <span v-if="refundReasonNeverRestore(refundForm.reasonCode)" class="muted">
+            破损/过期等强制不回库
+          </span>
+        </el-form-item>
+        <el-form-item label="退款原因">
+          <el-input
+            v-model="refundForm.reason"
+            type="textarea"
+            :rows="2"
+            maxlength="256"
+            show-word-limit
+            placeholder="退款原因（至少4字）"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="refundOpen = false">取消</el-button>
+        <el-button type="danger" :loading="!!refundingId" @click="submitRefundOrder">
+          确认退款
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
       v-model="partialOpen"
       title="按行部分退款"
       class="dialog-wide"
@@ -852,6 +919,32 @@
         placeholder="退款原因（至少4字）"
         class="partial-reason"
       />
+      <el-form label-width="96px" class="partial-refund-form">
+        <el-form-item label="责任方">
+          <el-select v-model="partialResponsibilityParty">
+            <el-option
+              v-for="o in REFUND_RESPONSIBILITY_OPTIONS"
+              :key="o.value"
+              :label="o.label"
+              :value="o.value"
+            />
+          </el-select>
+          <span class="muted">平台/识别厂商责任不冲商户钱包</span>
+        </el-form-item>
+        <el-form-item label="原因代码">
+          <el-select v-model="partialReasonCode">
+            <el-option
+              v-for="o in REFUND_REASON_CODE_OPTIONS"
+              :key="o.value"
+              :label="o.label"
+              :value="o.value"
+            />
+          </el-select>
+          <span v-if="refundReasonNeverRestore(partialReasonCode)" class="muted">
+            破损/过期等强制不回库，行回库开关将被忽略
+          </span>
+        </el-form-item>
+      </el-form>
       <el-table :data="partialRows" size="small" border empty-text="无商品行">
         <el-table-column prop="skuName" label="商品" min-width="120" />
         <el-table-column prop="skuId" label="SKU" width="120" />
@@ -959,6 +1052,19 @@
             <el-option label="识别厂商" value="VENDOR" />
             <el-option label="消费者" value="CONSUMER" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="原因代码">
+          <el-select v-model="batchForm.reasonCode" @change="invalidateBatchPreview">
+            <el-option
+              v-for="o in REFUND_REASON_CODE_OPTIONS"
+              :key="o.value"
+              :label="o.label"
+              :value="o.value"
+            />
+          </el-select>
+          <span v-if="refundReasonNeverRestore(batchForm.reasonCode)" class="muted">
+            破损/过期等强制不回库（覆盖库存处理选择）
+          </span>
         </el-form-item>
       </el-form>
       <div v-if="batchResult" class="batch-refund-result">
@@ -1130,7 +1236,15 @@ import { centsToYuanCsv, yuanText } from '@/utils/display';
 import { csvFileName } from '@/utils/csv';
 import { DEFAULT_DATETIME_RANGE_TIME } from '@/utils/date-time-presets';
 import { orderAmountDiffNote } from '@/utils/dispute-amount-note';
-import { buildOrderRefundBody, canRefundOrderStatus } from '@/utils/money-ui-contracts';
+import {
+  buildOrderRefundBody,
+  canRefundOrderStatus,
+  REFUND_REASON_CODE_OPTIONS,
+  REFUND_RESPONSIBILITY_OPTIONS,
+  refundReasonNeverRestore,
+  type RefundReasonCode,
+  type RefundResponsibilityParty
+} from '@/utils/money-ui-contracts';
 import { confirmDanger } from '@/utils/danger-confirm';
 import { parseGoodsLines } from '@/utils/order-line-summary';
 import { enrichedNameDisplay, enrichedUserDisplay } from '@/utils/display-enrichment';
@@ -1619,83 +1733,56 @@ function refundableCents(row: {
   return Math.max(0, Number(row.totalAmountCents));
 }
 
-/**
- * 全额退款确认框必须带金额（§12 #87）：此前正文只有「全部金额」四个字，
- * 运营在真正出款的确认面上看不到要退多少钱，勾错单也没有金额信号。
- * 已部分退过的单要同时给出「订单额 / 已退 / 本次可退」三个数，避免把剩余额当成全额。
- */
-async function promptRefundReason(row: {
-  orderId: string;
-  totalAmountCents?: number;
-  refundedCents?: number;
-}): Promise<string | null> {
-  const orderId = row.orderId;
-  const refunded = Number(row.refundedCents || 0);
-  const refundable = refundableCents(row);
-  const amountText = money(refundable);
-  const detailText =
-    refunded > 0 ? `本次退剩余 ${amountText}（此前已退 ${money(refunded)}）` : `全额 ${amountText}`;
-  const { value } = await ElMessageBox.prompt(
-    `将原路退回订单 ${displayBizNo(orderId)} 的${detailText}。\n` +
-      '本步只填原因、尚未出款；下一步确认库存处理后才真正退款，退款后不可撤销。',
-    `全额退款 ${amountText}`,
-    {
-      inputPlaceholder: '请填写退款原因（至少4字）',
-      inputValidator: (v) =>
-        (!!String(v || '').trim() && String(v).trim().length >= 4) || '请填写至少4字原因',
-      confirmButtonText: '填好原因，继续确认',
-      cancelButtonText: '取消，不退款',
-      distinguishCancelAndClose: true,
-      type: 'warning'
-    }
-  ).catch(() => ({ value: null as string | null }));
-  if (value === null) return null;
-  return String(value).trim();
-}
-
-/**
- * 真正出款的确认面（审查 §三.13）：动作+对象+金额+后果同屏，两个业务分支各自写明，
- * 禁止用「取消」承载「仅退款不回库」；放弃退款走右上角 X / Esc，文案明示。
- */
-async function promptRefundInventoryRestore(row: {
-  orderId: string;
-  totalAmountCents?: number;
-  refundedCents?: number;
-}): Promise<boolean | undefined> {
-  const amountText = money(refundableCents(row));
-  try {
-    await ElMessageBox.confirm(
-      `确认退款 ${amountText}（订单 ${displayBizNo(row.orderId)}，原路退回）？退款后不可撤销。\n` +
-        '「退款并回库」= 货仍在柜/误识别，库存回库\n' +
-        '「仅退款不回库」= 货已拿走，库存不回库\n' +
-        '不想退款请点右上角 × 或按 Esc 关闭本框，不会执行任何退款。',
-      `确认退款 ${amountText} · 选择库存处理`,
-      {
-        distinguishCancelAndClose: true,
-        confirmButtonText: '退款并回库',
-        cancelButtonText: '仅退款不回库',
-        type: 'warning'
-      }
-    );
-    return true;
-  } catch (error_) {
-    if (error_ === 'cancel') return false;
-    return undefined;
-  }
-}
-
-async function refundOrder(row: {
+type RefundTargetRow = {
   orderId: string;
   status?: string;
   totalAmountCents?: number;
   refundedCents?: number;
-}) {
+};
+const refundOpen = ref(false);
+const refundTarget = ref<RefundTargetRow | null>(null);
+const refundForm = ref<{
+  reason: string;
+  restoreInventory: boolean;
+  responsibilityParty: RefundResponsibilityParty;
+  reasonCode: RefundReasonCode;
+}>({ reason: '', restoreInventory: false, responsibilityParty: 'MERCHANT', reasonCode: 'OTHER' });
+
+function refundOrder(row: RefundTargetRow) {
+  refundTarget.value = row;
+  refundForm.value = {
+    reason: '',
+    restoreInventory: false,
+    responsibilityParty: 'MERCHANT',
+    reasonCode: 'OTHER'
+  };
+  refundOpen.value = true;
+}
+
+async function submitRefundOrder() {
+  const row = refundTarget.value;
+  if (!row) return;
+  const reason = refundForm.value.reason.trim();
+  if (reason.length < 4) {
+    ElMessage.warning('请填写至少4字退款原因');
+    return;
+  }
+  const amountText = money(refundableCents(row));
+  const partyLabel =
+    REFUND_RESPONSIBILITY_OPTIONS.find((o) => o.value === refundForm.value.responsibilityParty)
+      ?.label || refundForm.value.responsibilityParty;
+  const confirmed = await confirmDanger({
+    action: '单笔退款',
+    target: `订单 ${displayBizNo(row.orderId)}`,
+    amountText,
+    consequence: `责任方：${partyLabel}；${
+      refundReasonNeverRestore(refundForm.value.reasonCode) || !refundForm.value.restoreInventory
+        ? '仅退款不回库'
+        : '退款并回库'
+    }。原路退回，退款后不可撤销。`
+  });
+  if (!confirmed) return;
   try {
-    const reason = await promptRefundReason(row);
-    if (reason === null) return;
-    const restoreChoice = await promptRefundInventoryRestore(row);
-    if (restoreChoice === undefined) return;
-    const restoreInventory = restoreChoice;
     refundingId.value = row.orderId;
     const result = await api.request<{
       message?: string;
@@ -1704,17 +1791,21 @@ async function refundOrder(row: {
     }>(
       AdminEndpoints.orderRefund(row.orderId),
       'POST',
-      buildOrderRefundBody({ reason, restoreInventory })
+      buildOrderRefundBody({
+        reason,
+        restoreInventory: refundForm.value.restoreInventory,
+        responsibilityParty: refundForm.value.responsibilityParty,
+        reasonCode: refundForm.value.reasonCode
+      })
     );
     ElMessage.success(result.message || '退款成功');
+    refundOpen.value = false;
     if (detailOpen.value && detail.value?.orderId === row.orderId) {
       await openDetail(row as OrderSummary);
     }
     await crud.load();
   } catch (e: unknown) {
-    if (e !== 'cancel' && e !== 'close') {
-      ElMessage.error(e instanceof Error ? e.message : '退款失败');
-    }
+    ElMessage.error(e instanceof Error ? e.message : '退款失败');
   } finally {
     refundingId.value = '';
   }
@@ -1722,6 +1813,8 @@ async function refundOrder(row: {
 
 const partialOpen = ref(false);
 const partialReason = ref('');
+const partialResponsibilityParty = ref<RefundResponsibilityParty>('MERCHANT');
+const partialReasonCode = ref<RefundReasonCode>('OTHER');
 const partialOrderId = ref('');
 const partialClientRefundId = ref('');
 let partialRefundSequence = 0;
@@ -1776,6 +1869,8 @@ function openPartialRefund(row: OrderSummary) {
   partialOrderId.value = row.orderId;
   partialClientRefundId.value = ensurePartialRefundId(row.orderId);
   partialReason.value = '按行部分退款';
+  partialResponsibilityParty.value = 'MERCHANT';
+  partialReasonCode.value = 'OTHER';
   partialRows.value = lines
     .filter((l) => l && (l.skuId || l.sku_id) && Number(l.quantity || l.qty || 0) > 0)
     .map((l) => {
@@ -1805,12 +1900,14 @@ function openPartialRefund(row: OrderSummary) {
 }
 
 async function submitPartialRefund() {
+  const neverRestore = refundReasonNeverRestore(partialReasonCode.value);
   const lines = partialRows.value
     .filter((r) => r.qty > 0)
     .map((r) => ({
       skuId: r.skuId,
       quantity: r.qty,
-      restoreInventory: r.restore
+      restoreInventory: neverRestore ? false : r.restore,
+      reasonCode: partialReasonCode.value
     }));
   if (!lines.length) {
     ElMessage.warning('请至少填写一行退款数量');
@@ -1838,7 +1935,13 @@ async function submitPartialRefund() {
     const result = await api.request<{ message?: string }>(
       AdminEndpoints.orderRefund(partialOrderId.value),
       'POST',
-      { reason, lines, clientRefundId: partialClientRefundId.value }
+      {
+        reason,
+        lines,
+        clientRefundId: partialClientRefundId.value,
+        responsibilityParty: partialResponsibilityParty.value,
+        reasonCode: partialReasonCode.value
+      }
     );
     ElMessage.success(result.message || '按行退款成功');
     partialOpen.value = false;
@@ -1889,7 +1992,8 @@ const batchForm = ref({
   range: null as [string, string] | null,
   reason: '',
   restoreInventory: 'auto',
-  responsibilityParty: 'MERCHANT'
+  responsibilityParty: 'MERCHANT',
+  reasonCode: 'OTHER' as RefundReasonCode
 });
 /** 预览快照键 + 建批幂等键：条件一变即失效；同快照重试建批复用同一 clientBatchId 防重复建批 */
 const batchPreviewKey = ref('');
@@ -1914,7 +2018,8 @@ function batchFormKey() {
     f.range?.[1] || '',
     f.reason.trim(),
     f.restoreInventory,
-    f.responsibilityParty
+    f.responsibilityParty,
+    f.reasonCode
   ]);
 }
 
@@ -1957,7 +2062,8 @@ function resetBatchForm() {
     range: createdRange.value ? [createdRange.value[0], createdRange.value[1]] : null,
     reason: '',
     restoreInventory: 'auto',
-    responsibilityParty: 'MERCHANT'
+    responsibilityParty: 'MERCHANT',
+    reasonCode: 'OTHER'
   };
   batchResult.value = null;
   batchPreviewKey.value = '';
@@ -2005,7 +2111,12 @@ function buildBatchRefundBody(confirm: boolean) {
     fromInclusive: new Date(fromMs).toISOString(),
     toExclusive: new Date(toMs).toISOString(),
     reason,
-    restoreInventory: f.restoreInventory === 'auto' ? undefined : f.restoreInventory === 'true',
+    // 批量后端未持久化 reasonCode：破损/过期在此归一化为强制不回库落批
+    restoreInventory: refundReasonNeverRestore(f.reasonCode)
+      ? false
+      : f.restoreInventory === 'auto'
+        ? undefined
+        : f.restoreInventory === 'true',
     responsibilityParty: f.responsibilityParty,
     clientBatchId: batchClientBatchId.value || undefined,
     confirm

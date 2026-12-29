@@ -1401,7 +1401,13 @@ const delistedCards = computed(() =>
   })
 );
 
-async function onClearDelistedRow(row: { skuId: string; skuName: string }) {
+async function onClearDelistedRow(row: { skuId: string; skuName: string; quantity?: number }) {
+  if ((row.quantity ?? 0) > 0) {
+    ElMessage.warning(
+      `「${row.skuName}」残留台账仍有库存 ${row.quantity} 件，不能直接清除；请先清零/回收处置后再清除`
+    );
+    return;
+  }
   try {
     await ElMessageBox.confirm(
       `「${row.skuName}」已下架，本柜仍残留台账行。清除后此柜不再保留该商品的账面与容量配置，是否继续？`,
@@ -1421,9 +1427,15 @@ async function onClearDelistedRow(row: { skuId: string; skuName: string }) {
 }
 
 async function onRemoveInventory(card: SkuCard) {
+  if (card.quantity > 0) {
+    ElMessage.warning(
+      `「${card.skuName}」本柜仍有库存 ${card.quantity} 件，不能直接下架删台账；请先编辑库存清零（选责任方，超阈值走审批）或完成回收后再下架`
+    );
+    return;
+  }
   try {
     await ElMessageBox.confirm(
-      `确认下架「${card.skuName}」？下架后本柜不再售卖该商品。`,
+      `确认下架「${card.skuName}」？当前库存 0 件，下架后本柜不再售卖该商品。`,
       '下架确认',
       {
         type: 'warning',

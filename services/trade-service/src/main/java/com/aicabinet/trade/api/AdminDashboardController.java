@@ -533,7 +533,8 @@ public class AdminDashboardController {
         return ApiResponse.ok(display().enrichOrder(support.unpaidOrderService().collect(operatorId(request), orderId)));
     }
 
-    @RequiresPermissions(value = {"ops:sku:list", "ops:replenishment:list", "ops:warehouse:list"}, logical = RequiresPermissions.Logical.OR)
+    // 采购角色建单/打印采购单与标签都要读商品目录，此前缺 ops:procurement:list ⇒ 打印页标签硬失败、采购单商品名全缺
+    @RequiresPermissions(value = {"ops:sku:list", "ops:replenishment:list", "ops:warehouse:list", "ops:procurement:list"}, logical = RequiresPermissions.Logical.OR)
     @GetMapping("/skus")
     public ApiResponse<PageResult<SkuCatalogDto>> skus(
             HttpServletRequest request,

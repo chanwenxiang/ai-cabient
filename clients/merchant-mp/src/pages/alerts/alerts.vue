@@ -80,6 +80,17 @@
     </view>
     <view v-if="exceptionsTruncationText" class="partial-bar">
       <text class="partial-text">{{ exceptionsTruncationText }}</text>
+      <text
+        v-if="canLoadMoreExceptions"
+        role="button"
+        class="partial-retry"
+        aria-label="加载更多异常待办"
+        @click="loadMoreExceptions"
+        >{{ loadingMoreExceptions ? '加载中…' : '加载更多' }}</text
+      >
+    </view>
+    <view v-if="workbenchTruncationText" class="partial-bar">
+      <text class="partial-text">{{ workbenchTruncationText }}</text>
     </view>
 
     <list-skeleton v-if="loading && !items.length" :rows="3" label="待办" />
@@ -144,12 +155,8 @@
         v-if="!visibleItems.length"
         kind="alerts"
         icon="/static/menu/check-circle.png"
-        :title="categoryFilter ? '该类暂无待办' : '暂无待办事项'"
-        :hint="
-          categoryFilter
-            ? '再点上方卡片可取消筛选'
-            : '争议、离线、低库存与临期告警都会集中显示在这里'
-        "
+        :title="emptyTitle"
+        :hint="emptyHint"
       >
         <!-- 柜机筛选的柜已无待办时 chip 不再渲染，必须给清除入口，否则列表被藏空无处恢复 -->
         <app-button v-if="deviceFilter" label="查看全部柜机待办" @click="deviceFilter = ''" />
@@ -168,7 +175,12 @@ import OfflineBar from '@/components/OfflineBar.vue';
 import IncidentAlertAckSection from '@/components/IncidentAlertAckSection.vue';
 import { readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
-import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
+import { getMerchantUserId, hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
+import {
+  nextExceptionMaxPages,
+  OPEN_EXCEPTIONS_DEFAULT_MAX_PAGES,
+  OPEN_EXCEPTIONS_MAX_PAGES_CAP
+} from '@/utils/exception-pages';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
 import { getPreferredDeviceId } from '@/utils/preferred-device';
@@ -186,6 +198,7 @@ import {
   todoBadgeCount,
   todoExceptionsTruncationText,
   todoPartialFailureText,
+  todoWorkbenchTruncationText,
   type TodoKpiKey
 } from '@/utils/todo-list';
 import { formatDateTimeShort, sanitizeNotifyTitle } from '@aicabinet/shared-uni/format';
@@ -224,8 +237,19 @@ const items = ref<AlertRow[]>([]);
 let loadSeq = 0;
 /** 部分数据源失败明示（逐源点名）；空串=四源全成功 */
 const partialFailureText = ref('');
-/** 异常待办超过单次 100 条上限的截断明示 */
+/** 异常待办超过分页预算（每状态 300 条起）的截断明示，含服务端总数 */
 const exceptionsTruncationText = ref('');
+/** 工作台/临期明细封顶明示（后端不回 truncated，前端按服务端计数比对） */
+const workbenchTruncationText = ref('');
+/** 异常分页预算：默认每状态 3 页，点「加载更多」升档，硬上限见 exception-pages */
+const exceptionMaxPages = ref(OPEN_EXCEPTIONS_DEFAULT_MAX_PAGES);
+const exceptionsTruncated = ref(false);
+const loadingMoreExceptions = ref(false);
+const canLoadMoreExceptions = computed(
+  () => exceptionsTruncated.value && exceptionMaxPages.value < OPEN_EXCEPTIONS_MAX_PAGES_CAP
+);
+/** 上次成功加载的账号：换账号后旧列表/角标下限不得串到新账号 */
+let loadedUserId: number | null = null;
 /** 上次已对外发布的角标数：部分失败时角标不得因少报而下降 */
 let lastBadgeCount = 0;
 /** 已暂不显示（本地隐藏、未过期）的待办条数：>0 时页面顶部展示「恢复显示」。 */
@@ -442,6 +466,25 @@ const visibleItems = computed(() => {
 /** 四卡数字只跟柜机 chip，不跟类别筛选（避免点卡后其它卡变 0） */
 const counts = computed(() => countTodoCategories(deviceFilteredItems.value));
 
+/**
+ * 空态诚实口径（M-18）：筛选只在已加载范围内，截断时筛空不得报「该类暂无」，
+ * 未加载的待办里可能就有该类/该柜的条目。
+ */
+const emptyTitle = computed(() => {
+  if ((categoryFilter.value || deviceFilter.value) && exceptionsTruncated.value)
+    return '已加载范围内暂无符合筛选的待办';
+  return categoryFilter.value ? '该类暂无待办' : '暂无待办事项';
+});
+const emptyHint = computed(() => {
+  if ((categoryFilter.value || deviceFilter.value) && exceptionsTruncated.value)
+    return canLoadMoreExceptions.value
+      ? '异常待办未全部加载，可点上方「加载更多」后再筛，或取消筛选查看已加载待办'
+      : '异常待办已达单次加载上限，未加载部分可能含符合筛选的待办，请先处理后刷新';
+  return categoryFilter.value
+    ? '再点上方卡片可取消筛选'
+    : '争议、离线、低库存与临期告警都会集中显示在这里';
+});
+
 function isOverdue(dueAt?: string) {
   if (!dueAt) return false;
   const t = new Date(dueAt).getTime();
@@ -519,6 +562,20 @@ async function load() {
     return;
   }
   const seq = ++loadSeq;
+  // 换账号不串（M-18 核查）：页面组件跨登出存活时，旧账号列表/截断态/分页预算/
+  // 角标下限必须先清，否则新账号首轮全源失败会保留旧列表冒充新账号待办。
+  const currentUserId = getMerchantUserId();
+  if (loadedUserId != null && currentUserId !== loadedUserId) {
+    items.value = [];
+    partialFailureText.value = '';
+    exceptionsTruncationText.value = '';
+    workbenchTruncationText.value = '';
+    exceptionsTruncated.value = false;
+    exceptionMaxPages.value = OPEN_EXCEPTIONS_DEFAULT_MAX_PAGES;
+    lastBadgeCount = 0;
+    deviceNames.value = {};
+  }
+  loadedUserId = currentUserId;
   try {
     await refreshMe();
   } catch {
@@ -580,9 +637,11 @@ async function load() {
           exceptionId?: string;
         }[]
       }),
-      src('异常待办', merchantApi.openExceptions(100), {
+      src('异常待办', merchantApi.openExceptions(100, { maxPages: exceptionMaxPages.value }), {
         items: [],
         total: 0,
+        shown: 0,
+        statusTotals: { OPEN: 0, PROCESSING: 0 },
         partialFailure: false,
         truncated: false
       }),
@@ -607,10 +666,27 @@ async function load() {
     }
     partialFailureText.value = todoPartialFailureText(failedLabels);
     // 截断与部分失败是两件事：异常源部分失败时 total 仍可能大于已取条数，两条提示都要明示
+    exceptionsTruncated.value = !!exceptionPage.truncated;
     exceptionsTruncationText.value = todoExceptionsTruncationText(
       Number(exceptionPage.total ?? 0),
-      (exceptionPage.items || []).length
+      Number(exceptionPage.shown ?? (exceptionPage.items || []).length),
+      { canLoadMore: canLoadMoreExceptions.value }
     );
+    // 工作台/临期明细封顶同样明示；对应源失败时计数不可信，不臆测截断（失败已逐源点名）
+    workbenchTruncationText.value = failedLabels.includes('工作台待办')
+      ? ''
+      : todoWorkbenchTruncationText({
+          openDisputes: wb.openDisputes,
+          offlineDevices: wb.offlineDevices,
+          lowStockItems: wb.lowStockItems,
+          expiryAlerts: wb.expiryAlerts,
+          actionItems: wb.actionItems || [],
+          exceptionItems: (exceptionPage.items || []).map((a) => ({
+            type: a.exceptionType,
+            deviceId: a.deviceId
+          })),
+          expiryRowsShown: failedLabels.includes('临期提醒') ? null : (expiryRows || []).length
+        });
     deviceNames.value = nameMap;
     const deduped = mergeTodoItems({
       exceptions: exceptionPage.items || [],
@@ -644,8 +720,9 @@ async function load() {
     lastBadgeCount = todoBadgeAfterLoad({
       previousBadge: getLastAlertsTabBadge(),
       computedBadge: todoBadgeCount(dedupedInOrg),
-      // 异常分页预算截断时计数同样是下限（截断文案已明示），角标不得因此下降
-      partialFailure: failedLabels.length > 0 || !!exceptionPage.truncated
+      // 异常/工作台明细封顶截断时计数同样是下限（截断文案已明示），角标不得因此下降
+      partialFailure:
+        failedLabels.length > 0 || !!exceptionPage.truncated || !!workbenchTruncationText.value
     });
     setAlertsTabBadge(lastBadgeCount);
   } catch (e) {
@@ -653,6 +730,18 @@ async function load() {
     error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
     if (seq === loadSeq) loading.value = false;
+  }
+}
+
+/** M-18：升一档分页预算重拉（硬上限 6 页/状态），不无上限拉全量。 */
+async function loadMoreExceptions() {
+  if (!canLoadMoreExceptions.value || loadingMoreExceptions.value || loading.value) return;
+  loadingMoreExceptions.value = true;
+  exceptionMaxPages.value = nextExceptionMaxPages(exceptionMaxPages.value);
+  try {
+    await load();
+  } finally {
+    loadingMoreExceptions.value = false;
   }
 }
 

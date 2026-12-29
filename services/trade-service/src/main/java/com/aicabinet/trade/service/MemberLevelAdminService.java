@@ -21,6 +21,12 @@ public class MemberLevelAdminService {
     private final MemberLevelRuleMapper levelRuleRepository;
     private final DistributedLockService distributedLockService;
     private final AdminAuditService auditService;
+    private com.aicabinet.trade.mapper.MemberMapper memberMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMemberMapper(com.aicabinet.trade.mapper.MemberMapper memberMapper) {
+        this.memberMapper = memberMapper;
+    }
 
     public MemberLevelAdminService(MemberLevelRuleMapper levelRuleRepository,
                                    DistributedLockService distributedLockService,
@@ -88,6 +94,7 @@ public class MemberLevelAdminService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "等级编码已存在: " + code);
             }
         }
+        String previousCode = rule.getLevelCode();
         rule.setLevelCode(code);
         // 空白名与 null 同口径回退默认展示名（此前 "" 原样落库，C 端等级名空白）；非空去首尾空格
         rule.setLevelName(dto.levelName() == null || dto.levelName().isBlank()
@@ -105,6 +112,18 @@ public class MemberLevelAdminService {
         rule.setStatus(normalizeStatus(dto.status()));
         rule.setUpdatedAt(Instant.now());
         MemberLevelRuleDto saved = toDto(levelRuleRepository.save(rule));
+        // 6-2：改码必须同事务迁移会员引用（member_level/benefit_level 存的是编码串），
+        // 否则存量会员按旧码查不到规则、权益静默失效。迁移器缺失时 fail-closed 回滚。
+        if (previousCode != null && !previousCode.equals(code)) {
+            if (memberMapper == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "等级编码变更需迁移会员引用，迁移组件未就绪");
+            }
+            int migrated = memberMapper.renameLevelCode(previousCode, code);
+            org.slf4j.LoggerFactory.getLogger(MemberLevelAdminService.class)
+                    .info("member level code renamed {}->{} migratedMembers={}",
+                            previousCode, code, migrated);
+        }
         if (dto.id() != null && (dto.minSpent() == null || dto.maxSpent() == null)) {
             // updateById 默认跳过 null 列：编辑时把 maxSpent 清空改「不设上限」、
             // 或 minSpent 清空改「无消费路径」，save 不会真清列，旧上限/下限残留且
@@ -122,7 +141,7 @@ public class MemberLevelAdminService {
         }
         auditService.appendLog(operatorId, "MEMBER_LEVEL_UPSERT", "MEMBER_LEVEL",
                 String.valueOf(saved.id()),
-                "code=" + saved.levelCode() + ",name=" + saved.levelName()
+                "code=" + previousCode + "->" + saved.levelCode() + ",name=" + saved.levelName()
                         + ",minSpent=" + saved.minSpent() + ",maxSpent=" + saved.maxSpent()
                         + ",minPoints=" + saved.minPoints() + ",pointsRate=" + saved.pointsRate()
                         + ",priceDiscountPct=" + saved.priceDiscountPct() + ",status=" + saved.status());

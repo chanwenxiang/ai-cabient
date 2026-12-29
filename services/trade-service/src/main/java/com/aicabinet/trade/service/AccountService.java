@@ -400,9 +400,10 @@ public class AccountService {
      * 并发两请求都过核验时，落库段串行化且复核 verified，先落者胜、后到者不覆盖。
      */
     public AccountDto verifyIdentity(Long userId, VerifyIdentityRequest request) {
-        if (userId >= CabinetConstants.OPERATOR_USER_ID_START) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_REQUEST);
-        }
+        // M14（外部82条）：商户主账号正是 OPERATOR 号段（≥1亿），此前按号段拒绝实名，
+        // 而提现资格要求申请人 verified——商户永远无法实名、永远不能提现（死循环）。
+        // 号段仅作回退、鉴权以 account_type 为准（CabinetConstants 注释），实名不再按号段拦；
+        // mock 不置 verified 的资金保护在 doApplyVerifiedIdentity 保持不变。
         AccountDto current = self.getAccount(userId);
         if (current.verified()) {
             return current;

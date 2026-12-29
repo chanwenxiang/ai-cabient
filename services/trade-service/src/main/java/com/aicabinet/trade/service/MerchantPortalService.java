@@ -525,7 +525,20 @@ public class MerchantPortalService {
 
     @Transactional(readOnly = true)
     public byte[] exportOrdersCsv(Long userId, String deviceId) {
-        return merchantFinanceService.exportOrdersCsv(userId, deviceId);
+        return exportOrdersCsv(userId, deviceId, null);
+    }
+
+    /** M1：导出与列表同组织范围——merchantId 非空时按该商户设备集收窄（与 listOrders 同算式）。 */
+    @Transactional(readOnly = true)
+    public byte[] exportOrdersCsv(Long userId, String deviceId, String merchantId) {
+        java.util.Collection<String> restrictDeviceIds = null;
+        if (merchantId != null && !merchantId.isBlank()) {
+            restrictDeviceIds = deviceRepository.findByMerchantIdIn(java.util.List.of(merchantId.trim()))
+                    .stream()
+                    .map(DeviceInfo::getDeviceId)
+                    .collect(Collectors.toSet());
+        }
+        return merchantFinanceService.exportOrdersCsv(userId, deviceId, restrictDeviceIds);
     }
 
     @Transactional(readOnly = true)
@@ -726,5 +739,10 @@ public class MerchantPortalService {
     /** 将邑绑定态（开门柜判据），旧采集链退场后仅读绑定，见 MerchantDevicePortalService。 */
     public MerchantGatherStatusDto jiangyiBindingStatus(Long userId, String deviceId) {
         return devicePortalService.jiangyiBindingStatus(userId, deviceId);
+    }
+
+    /** M9：将邑采集归属门委托（须有 FIELD 范围内的将邑柜）。 */
+    public void requireJiangyiCaptureAccess(Long userId) {
+        devicePortalService.requireJiangyiCaptureAccess(userId);
     }
 }

@@ -391,7 +391,20 @@ async function submit() {
       /* 存储失败不影响跳转 */
     }
     returnTimer = setTimeout(
-      () => uni.navigateBack({ fail: () => uni.switchTab({ url: '/pages/home/home' }) }),
+      () =>
+        uni.navigateBack({
+          fail: () =>
+            uni.switchTab({
+              url: '/pages/home/home',
+              // M20：双跳转都失败时必须复位 submitting——此前页面永久卡在「生成中…」
+              // 且按钮禁用，只能杀进程。复位后可重试/手动返回（生成本身已成功，
+              // 同柜 DRAFT 幂等，重复生成不会覆盖已改确认值）。
+              fail: () => {
+                submitting.value = false;
+                showError('备货单已生成，但自动返回失败，请手动返回查看');
+              }
+            })
+        }),
       900
     );
     return;

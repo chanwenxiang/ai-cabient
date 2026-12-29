@@ -3051,7 +3051,7 @@ public class ReplenishmentService {
                 .assessTask(t.getPriority(), t.getDueAt(), t.getStatus(), Instant.now());
         return new ReplenishmentTaskDto(
                 t.getTaskId(), t.getRouteId(), t.getDeviceId(), t.getAssigneeUserId(),
-                t.getStatus(), t.getNotes(), t.getCompletedAt(),
+                t.getStatus(), displayNotes(t.getNotes()), t.getCompletedAt(),
                 t.getCheckInAt(), t.getCheckInLat(), t.getCheckInLng(),
                 resolveCheckInDistanceM(t, device),
                 t.getOutboundId(), t.getCreatedAt(),
@@ -3065,6 +3065,41 @@ public class ReplenishmentService {
                 t.getPriority(), t.getDueAt(), urgency.rank(), urgency.label(),
                 urgency.overdue(), device == null ? null : device.getRouteCode()
         );
+    }
+
+    /**
+     * M-6 读侧收口：自主补货任务 notes 首行是内部创建人标记
+     * （{@code self-initiated by user <id>}，去重/归属判据，见
+     * MerchantReplenishmentService.selfInitiatedNotes），不得原样下发到
+     * 商户端/后台列表——此前 DTO 直出 t.getNotes()，标记连同内部 userId
+     * 一起泄漏到读侧。展示只留商户备注正文；无备注时返回 null（前端按无备注渲染）。
+     * 落库值不变，创建人解析与去重前缀查不受影响。
+     */
+    static String displayNotes(String notes) {
+        if (notes == null) {
+            return null;
+        }
+        String prefix = "self-initiated by user ";
+        if (!notes.startsWith(prefix)) {
+            return notes;
+        }
+        String rest = notes.substring(prefix.length());
+        int end = 0;
+        while (end < rest.length() && Character.isDigit(rest.charAt(end))) {
+            end++;
+        }
+        if (end == 0) {
+            return notes;
+        }
+        String tail = rest.substring(end).trim();
+        if (tail.isEmpty()) {
+            return null;
+        }
+        // 落库形态 marker + "\n备注：<正文>"：剥掉「备注：」前缀只留正文
+        if (tail.startsWith("备注：")) {
+            tail = tail.substring("备注：".length()).trim();
+        }
+        return tail.isEmpty() ? null : tail;
     }
 
     /** 单 task 便捷入口：内部自行 prefetch 所需 device/route 后转发到 batch 版本。 */

@@ -76,8 +76,7 @@ public class SiteRentSplitService {
         SiteContract contract = contractMapper.findByIdForUpdate(contractId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "场地合同不存在"));
         requireContractScope(operatorId, contract);
-        int sumBps = 0;
-        long sumFixedActive = 0;
+        List<UpsertSiteRentSplitRulesRequest.Rule> activeRules = new ArrayList<>();
         java.util.Set<String> seenParties = new java.util.HashSet<>();
         List<String> auditParts = new ArrayList<>(request.rules().size());
         for (UpsertSiteRentSplitRulesRequest.Rule r : request.rules()) {
@@ -108,24 +107,17 @@ public class SiteRentSplitService {
                         "分账规则重复（同一方同生效期出现两次）：" + party);
             }
             if (CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(status)) {
-                sumBps += r.shareBps();
-                sumFixedActive += Math.max(0, r.fixedCents());
+                activeRules.add(r);
             }
             if (r.fixedCents() < 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "fixedCents 非法（须 ≥ 0）");
             }
             auditParts.add(party + ":" + r.shareBps() + "bps+" + r.fixedCents() + "分@" + status);
         }
-        if (sumBps != CabinetConstants.SHARE_BPS_FULL) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "租金分账份额合计须为 " + CabinetConstants.SHARE_BPS_FULL + "bps（100%）");
-        }
-        if (sumFixedActive > Math.max(0, contract.getMonthlyFeeCents())) {
-            // 保存时就拦 Σfixed>月费，别等出账那天才整批失败（allocate 的 400 是最后防线）
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "固定金额合计 " + sumFixedActive + " 分超过场地月费 "
-                            + Math.max(0, contract.getMonthlyFeeCents()) + " 分");
-        }
+        // 生效期分段校验：出账按账期取生效子集，保存却按全部 ACTIVE 求和——
+        // 两期各 100% 会被误拒（合计 200%），一期 60%+另一期 40% 又能存下但每期出账必失败。
+        // 改为按生效边界切段，每段生效子集份额须 100%、固定额合计不超月费。
+        validateEffectiveSegments(activeRules, Math.max(0, contract.getMonthlyFeeCents()));
         ruleMapper.deleteByContractId(contractId);
         Instant now = Instant.now();
         for (UpsertSiteRentSplitRulesRequest.Rule r : request.rules()) {
@@ -149,6 +141,63 @@ public class SiteRentSplitService {
         // 直接回读落库行：旧版经 listByContract 会再要 ops:org:list，
         // 只授 edit 的角色保存到一半被自己回读拦下并整笔回滚
         return ruleMapper.findByContractId(contractId).stream().map(this::toDto).toList();
+    }
+
+    /**
+     * 按生效边界切段校验（包可见供单测）：任一日期上生效的 ACTIVE 规则子集，
+     * 份额合计须 10000bps、固定额合计不超月费。无规则覆盖的空档段放行
+     * （出账时已有显式报错，不静默回落房东 100%）。
+     */
+    static void validateEffectiveSegments(List<UpsertSiteRentSplitRulesRequest.Rule> activeRules,
+                                          long monthlyFeeCents) {
+        if (activeRules.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "租金分账份额合计须为 " + CabinetConstants.SHARE_BPS_FULL + "bps（100%）");
+        }
+        java.util.TreeSet<java.time.LocalDate> boundaries = new java.util.TreeSet<>();
+        for (var r : activeRules) {
+            if (r.effectiveFrom() != null) {
+                boundaries.add(r.effectiveFrom());
+            }
+            if (r.effectiveTo() != null) {
+                boundaries.add(r.effectiveTo().plusDays(1));
+            }
+        }
+        // 无边界（全部长期有效）也要校验一段；有边界时逐段取边界日为样本，
+        // 另取最早边界前一天覆盖「生效前」段。
+        List<java.time.LocalDate> samples = new ArrayList<>();
+        if (boundaries.isEmpty()) {
+            samples.add(java.time.LocalDate.of(2000, 1, 1));
+        } else {
+            samples.add(boundaries.first().minusDays(1));
+            samples.addAll(boundaries);
+        }
+        for (java.time.LocalDate day : samples) {
+            int bps = 0;
+            long fixed = 0;
+            int covering = 0;
+            for (var r : activeRules) {
+                boolean fromOk = r.effectiveFrom() == null || !day.isBefore(r.effectiveFrom());
+                boolean toOk = r.effectiveTo() == null || !day.isAfter(r.effectiveTo());
+                if (fromOk && toOk) {
+                    covering++;
+                    bps += r.shareBps();
+                    fixed += Math.max(0, r.fixedCents());
+                }
+            }
+            if (covering == 0) {
+                continue;
+            }
+            if (bps != CabinetConstants.SHARE_BPS_FULL) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "租金分账在 " + day + " 生效的份额合计 " + bps + "bps，须为 "
+                                + CabinetConstants.SHARE_BPS_FULL + "bps（100%），请检查各规则生效期");
+            }
+            if (fixed > monthlyFeeCents) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "固定金额合计 " + fixed + " 分超过场地月费 " + monthlyFeeCents + " 分");
+            }
+        }
     }
 
     private SiteContract requireContract(Long contractId) {

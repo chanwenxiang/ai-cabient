@@ -31,6 +31,11 @@ public class ApprovalInstance {
     private Long effectiveAmountCents;
     /** 报表标记：曾发生单人模式自批（SELF_APPROVED_SINGLE_MODE）。 */
     private Boolean selfApprovedSingleMode = false;
+    /** 发起时审批定义全量快照 JSON（定义字段+全部节点，外部82条 8-3，V659）：
+     *  在途推进/驳回/补发只读快照，定义热改只影响新单；存量实例为 null 时
+     *  回退现行定义兼容（且有无快照在途单时改定义仍拦截）。重提/重开为
+     *  新一轮，按当时现行定义重新快照覆盖。 */
+    private String definitionSnapshotJson;
     private Instant createdAt = Instant.now();
     private Instant finishedAt;
 }

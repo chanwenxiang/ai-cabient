@@ -295,21 +295,28 @@ class OpsDeviceAdminServiceTest {
         DeviceInfo b = new DeviceInfo();
         b.setDeviceId("CAB-002");
         b.setDeviceName("柜B");
-        when(merchantScopeService.allowedDevices(10001L)).thenReturn(List.of(a, b));
-        when(merchantRepository.findAll()).thenReturn(List.of());
+        // 7-3：SQL 分页（desc 由 mapper 排序，本页顺序即降序）+ 本页预取
+        when(merchantScopeService.allowedDeviceIds(10001L)).thenReturn(null);
+        var reportPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<DeviceInfo>(1, 20, 2);
+        reportPage.setRecords(List.of(b, a));
+        when(deviceRepository.searchReportPage(any(), any(), any(), any(), eq(false), eq(0), eq(20)))
+                .thenReturn(reportPage);
         var fromCaptor = org.mockito.ArgumentCaptor.forClass(java.time.LocalDate.class);
         var toCaptor = org.mockito.ArgumentCaptor.forClass(java.time.LocalDate.class);
-        when(onlineRateRepository.avgRateByDeviceBetween(fromCaptor.capture(), toCaptor.capture()))
+        when(onlineRateRepository.avgRateByDeviceBetweenForDevices(any(), fromCaptor.capture(), toCaptor.capture()))
                 .thenReturn(java.util.Map.of("CAB-001", 0.5));
         java.util.Map<String, Object> active = new java.util.LinkedHashMap<>();
         active.put("device_id", "CAB-001");
         active.put("active_count", 3L);
-        when(sessionRepository.countActiveGroupByDevice(any())).thenReturn(List.of(active));
-        when(orderRepository.countByDeviceId("CAB-001")).thenReturn(3L);
-        when(orderRepository.sumAmountByDeviceId("CAB-001")).thenReturn(1000L);
-        when(orderRepository.countByDeviceIdAndCreatedAtAfter(eq("CAB-001"), any())).thenReturn(3L);
-        when(orderRepository.sumAmountByDeviceIdSince(eq("CAB-001"), any())).thenReturn(1000L);
-        when(sessionRepository.countByDeviceId(anyString())).thenReturn(9L);
+        when(sessionRepository.countActiveGroupByDeviceIds(any(), any())).thenReturn(List.of(active));
+        java.util.LinkedHashMap<String, Object> agg = new java.util.LinkedHashMap<>();
+        agg.put("c0", "CAB-001");
+        agg.put("c1", 3L);
+        agg.put("c2", 1000L);
+        agg.put("c3", 3L);
+        agg.put("c4", 1000L);
+        when(orderRepository.selectDeviceReportOrderAgg(any(), any())).thenReturn(List.of(agg));
+        when(sessionRepository.countGroupByDeviceIds(any())).thenReturn(List.of());
 
         var page = service.deviceReports(10001L, 0, 20, null, null, null, "desc");
 
@@ -320,6 +327,10 @@ class OpsDeviceAdminServiceTest {
         java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
         assertEquals(today.minusDays(7), fromCaptor.getValue());
         assertEquals(today.minusDays(1), toCaptor.getValue());
+        // 7-3：不得再全平台预取商户/活跃会话/在线率
+        verify(merchantRepository, never()).findAll();
+        verify(sessionRepository, never()).countActiveGroupByDevice(any());
+        verify(onlineRateRepository, never()).avgRateByDeviceBetween(any(), any());
     }
 
     // ===== 柜级告警联系人（运营 PATCH） =====
@@ -335,7 +346,10 @@ class OpsDeviceAdminServiceTest {
         DeviceInfo device = new DeviceInfo();
         device.setDeviceId("CAB-001");
         device.setDeviceName("柜A");
-        when(deviceRepository.findById("CAB-001")).thenReturn(Optional.of(device));
+        // updateDevice 行锁读（防整行 save 盖心跳/锁机）+ 末尾 fresh 普通读
+        when(deviceRepository.findByIdForUpdate("CAB-001")).thenReturn(Optional.of(device));
+        org.mockito.Mockito.lenient().when(deviceRepository.findById("CAB-001"))
+                .thenReturn(Optional.of(device));
         // lenient：非法电话用例在组 DTO 前就抛错，不会走到 resolve
         org.mockito.Mockito.lenient().when(refundPolicyService.resolveForDevice("CAB-001"))
                 .thenReturn(RefundPolicy.AUTO_REFUND);
@@ -353,9 +367,9 @@ class OpsDeviceAdminServiceTest {
         assertEquals("13800138000", device.getAlertContactPhone());
         assertEquals("张三", dto.alertContactName());
         assertEquals("13800138000", dto.alertContactPhone());
-        verify(deviceRepository).save(device);
-        // 非清除路径不走 wrapper 清列
-        verify(deviceRepository, never()).update(any(), any());
+        // 2-3：指定列 wrapper 更新，不整行 save（派生字段不回写）
+        verify(deviceRepository, never()).save(any(DeviceInfo.class));
+        verify(deviceRepository).update(any(), any());
     }
 
     @Test
@@ -413,6 +427,8 @@ class OpsDeviceAdminServiceTest {
 
         assertEquals("李四", dto.alertContactName());
         assertEquals("13900139000", dto.alertContactPhone());
-        verify(deviceRepository, never()).update(any(), any());
+        // 2-3：仍走指定列 wrapper（回写现值），不整行 save
+        verify(deviceRepository, never()).save(any(DeviceInfo.class));
+        verify(deviceRepository).update(any(), any());
     }
 }

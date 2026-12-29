@@ -85,8 +85,9 @@ public class AuthController {
             // A5：消费者短信登录发码不再无条件强制图形验证码——与密码登录同口径，
             // 该手机号登录失败累计达 CAPTCHA_AFTER_FAILURES 次后才要求（前端收到
             // 「请输入图形验证码」后展示图形码再重发）。防刷不降：发码本身仍有
-            // SmsCodeService 60s 冷却 + 每小时 5 次上限，未注册号发码计入登录失败
-            // 计数（requireExistingUser），刷号很快撞上图形码与锁定。
+            // SmsCodeService 60s 冷却 + 每小时 5 次上限 + IP 配额。
+            // A-1：未注册号可发码、验码通过即注册（支付宝新用户降级路径），
+            // 不再靠 requireExistingUser 拒发；错码登录仍计入失败计数撞图形码/锁定。
             if (hasCaptcha
                     || loginThrottleService.failureCount(phoneNumber) >= CAPTCHA_AFTER_FAILURES) {
                 captchaService.verifyOrThrow(captchaId, captchaCode);

@@ -222,7 +222,13 @@ public class OrderPaymentService {
         UserInfo user = userInfoRepository.findById(order.getUserId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
         ShoppingSession session = resolveSession(order.getSessionId());
-        if (shouldCompleteWeChatPayScore(session)) {
+        // W-2（外部82条）：用户显式选的渠道优先于支付分 ASYNC 判定。旧顺序先判支付分，
+        // 选余额也会被静默改走支付分代扣，背离用户意图；显式选择只按所选渠道走、
+        // 不降级（chargeWithSelectedChannel 同口径）。仅自动决策（未选渠道）或显式
+        // 选 WECHAT 时才走支付分完结腿（WECHAT 即支付分所属渠道，不算覆盖）。
+        boolean explicitNonWechat = requestedChannel != null && !requestedChannel.isBlank()
+                && !PayChannels.WECHAT.equals(requestedChannel.trim().toUpperCase(Locale.ROOT));
+        if (!explicitNonWechat && shouldCompleteWeChatPayScore(session)) {
             return ChargePlan.of(ChargeLeg.ASYNC);
         }
         if (requestedChannel != null && !requestedChannel.isBlank()) {
@@ -299,7 +305,11 @@ public class OrderPaymentService {
         UserInfo user = userInfoRepository.findById(order.getUserId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.USER_NOT_FOUND));
         ShoppingSession session = resolveSession(order.getSessionId());
-        if (tryCompleteWeChatPayScore(order, session)) {
+        // W-2：与 resolveChargePlan 同序——显式选非 WECHAT 渠道（尤其余额）时
+        // 不得先被支付分完结腿截走；显式 WECHAT/未选渠道才走支付分腿。
+        boolean explicitNonWechat = requestedChannel != null && !requestedChannel.isBlank()
+                && !PayChannels.WECHAT.equals(requestedChannel.trim().toUpperCase(Locale.ROOT));
+        if (!explicitNonWechat && tryCompleteWeChatPayScore(order, session)) {
             return;
         }
         if (requestedChannel != null && !requestedChannel.isBlank()) {

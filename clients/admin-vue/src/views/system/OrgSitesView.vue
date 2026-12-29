@@ -596,14 +596,14 @@
       <div class="rule-help">
         <span>租金分账口径</span>
         <HelpTip
-          content="出账时先从场地月费扣除各方固定金额，剩余部分按份额拆分（份额合计须为 100%）。分账合计恒等于场地月费。标记已付不会自动打款。"
+          content="出账时先从场地月费扣除各方固定金额，剩余部分按份额拆分（每个生效期段内份额合计须为 100%，可按生效起止分期配置）。分账合计恒等于场地月费。标记已付不会自动打款。"
           aria-label="租金分账口径"
         />
       </div>
       <div class="rent-sum" :class="{ 'is-ok': rentShareSumOk, 'is-bad': !rentShareSumOk }">
-        生效份额合计 <strong>{{ rentShareSumPct.toFixed(2) }}%</strong>
-        <span v-if="rentShareSumOk">（已满 100%，可保存）</span>
-        <span v-else>（还差 {{ (100 - rentShareSumPct).toFixed(2) }}%，或超出请调低）</span>
+        各生效期段份额合计 <strong>{{ rentSegmentText }}</strong>
+        <span v-if="rentShareSumOk">（每段已满 100%，可保存）</span>
+        <span v-else>（每段须等于 100%，请检查各规则生效期）</span>
       </div>
       <div v-for="(r, idx) in rentRules" :key="idx" class="rent-card">
         <div class="rent-card__head">
@@ -787,6 +787,7 @@ import type {
 import { displayLabel } from '@aicabinet/shared-dict';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { useDictOptions } from '@/composables/useDictOptions';
+import { firstBadRentSplitSegment, rentSplitSegments } from '@/utils/site-rent-split';
 
 const FEE_KIND_RENT = 'SITE_RENT';
 const DICT_ORG_NODE_TYPE = 'org_node_type';
@@ -991,14 +992,20 @@ type RentRuleForm = {
   status: string;
 };
 const rentRules = ref<RentRuleForm[]>([]);
-// 后端只校验 ACTIVE 规则份额合计 100%（INACTIVE 不参与出账）；
-// 前端旧版把停用规则也算进去 ⇒ 合法配置被前端拦、或前端放行后端拒
-const rentShareSumPct = computed(() =>
-  rentRules.value
-    .filter((r) => (r.status || 'ACTIVE') === 'ACTIVE')
-    .reduce((s, r) => s + (Number(r.sharePct) || 0), 0)
+// 4-1：与后端同口径按生效期分段校验（INACTIVE 不参与）；旧版全量 ACTIVE 硬求和
+// 须 100% ⇒ 两期各 100% 被前端拦死、一期 60%+另一期 40% 被前端放行后端拒。
+const rentSegments = computed(() =>
+  rentSplitSegments(rentRules.value).filter((s) => s.covering > 0)
 );
-const rentShareSumOk = computed(() => Math.abs(rentShareSumPct.value - 100) < 0.005);
+const rentBadSegment = computed(() => firstBadRentSplitSegment(rentRules.value));
+const rentShareSumOk = computed(() => rentBadSegment.value === null);
+const rentSegmentText = computed(() =>
+  rentSegments.value.length
+    ? rentSegments.value
+        .map((s) => `${s.day ? `${s.day} 起 ` : ''}${s.sumPct.toFixed(2)}%`)
+        .join(' · ')
+    : '无生效规则'
+);
 
 function emptyRentRule(partial?: Partial<RentRuleForm>): RentRuleForm {
   return {
@@ -1376,7 +1383,12 @@ async function saveRentSplit() {
   if (rentSplitContractId.value == null) return;
   if (rentSplitLoading.value) return;
   if (!rentShareSumOk.value) {
-    ElMessage.warning(`生效份额合计 ${rentShareSumPct.value.toFixed(2)}%，须等于 100%`);
+    const bad = rentBadSegment.value;
+    ElMessage.warning(
+      bad && bad.covering > 0
+        ? `${bad.day ? `${bad.day} 起` : '当前'}生效份额合计 ${bad.sumPct.toFixed(2)}%，须等于 100%，请检查各规则生效期`
+        : '至少须有一条生效分账规则，且每个生效期段份额合计须等于 100%'
+    );
     return;
   }
   for (const r of rentRules.value) {

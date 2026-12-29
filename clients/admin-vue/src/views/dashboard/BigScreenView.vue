@@ -48,7 +48,9 @@
       <div class="bs-col">
         <div class="bs-panel" style="flex: 1.15">
           <div class="bs-panel-title">
-            <i class="bs-arrow" />销售趋势（近 {{ trendDays }} 日）<i class="bs-title-line" />
+            <i class="bs-arrow" />销售趋势（近 {{ trendDays }} 日 · 净额）<i
+              class="bs-title-line"
+            />
             <span class="bs-range">
               <el-button
                 v-for="r in TREND_RANGES"
@@ -401,9 +403,12 @@ const kpis = computed(() => [
   {
     icon: KPI_ICONS.Wallet,
     tone: '#38bdf8',
-    label: '今日营收',
+    // 7-1 口径标注：stats 营收是毛额 GMV（sumTotalAmount*，不过滤状态、不扣退款，
+    // CabinetOrderMapper 文件头声明有意保留）；同屏趋势是净额（扣退款）。
+    // 两数不可直接对平，必须标明毛/净，否则运营拿 KPI 对趋势日值必差一截。
+    label: '今日营业额（毛额）',
     value: yuan(stats.value?.revenueTodayCents),
-    hint: `累计 ${yuan(stats.value?.revenueTotalCents)}`,
+    hint: `累计毛额 ${yuan(stats.value?.revenueTotalCents)} · 未扣退款`,
     to: routeTo('/finance', 'ops:finance:view')
   },
   {
@@ -521,7 +526,7 @@ const trendOption = computed<EChartsOption | null>(() => {
         }
       },
       {
-        name: '营收（元）',
+        name: '净营收（元，扣退款）',
         type: 'line',
         data: days.map((d) => centsToYuanNumber(Math.round(d.revenueCents))),
         yAxisIndex: 1,

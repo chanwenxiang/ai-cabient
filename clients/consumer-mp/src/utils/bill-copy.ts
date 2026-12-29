@@ -34,11 +34,22 @@ export function discountUnusedHint(d: DiscountFields): string {
   return '';
 }
 
-/** 退款渠道 + 预计到账口径；payChannel 为原支付渠道（BALANCE/WECHAT/ALIPAY）。 */
-export function refundChannelHint(payChannel: string | null | undefined): string {
+/**
+ * 退款渠道 + 预计到账口径；payChannel 为原支付渠道（BALANCE/WECHAT/ALIPAY）。
+ * 支付宝包内不得渲染竞品品牌（历史微信单在支付宝端也可能被查到）：
+ * platform='alipay' 时微信渠道一律中性表述为「原支付渠道原路退回」。
+ */
+export function refundChannelHint(
+  payChannel: string | null | undefined,
+  platform: 'wechat' | 'alipay' | 'other' = 'other'
+): string {
   const ch = String(payChannel || '').toUpperCase();
   if (ch === 'BALANCE') return '退款渠道：账户余额 · 即时到账';
+  if (ch === 'WECHAT' && platform === 'alipay')
+    return '退款渠道：原支付渠道原路退回 · 预计 1-7 个工作日到账（以原渠道处理为准）';
+  // #ifndef MP-ALIPAY
   if (ch === 'WECHAT') return '退款渠道：微信原路退回 · 预计 1-7 个工作日到账（以微信处理为准）';
+  // #endif
   if (ch === 'ALIPAY')
     return '退款渠道：支付宝原路退回 · 预计 1-7 个工作日到账（以支付宝处理为准）';
   return '退款渠道：原支付渠道原路退回 · 渠道退款预计 1-7 个工作日到账，余额退款即时到账';

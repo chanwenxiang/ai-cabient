@@ -12,7 +12,7 @@
     }
   },
   "mp-alipay": {
-    "appid": "",
+    "appid": "2021007118617439",
     "usePrivacyCheck": true,
     "component2": true,
     "usingComponents": true,
