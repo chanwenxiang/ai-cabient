@@ -14332,6 +14332,9 @@ export interface components {
             manufacturer?: string;
             productionLicenseNo?: string;
             originPlace?: string;
+            offShelfMode?: string;
+            /** Format: date-time */
+            recalledAt?: string;
         };
         BindRequest: {
             /** Format: int64 */
@@ -19412,6 +19415,7 @@ export interface components {
             responsibilityParty?: string;
             clientBatchId?: string;
             confirm?: boolean;
+            reasonCode?: string;
         };
         ApiResponseBatchRefundResultDto: {
             /** Format: int32 */
@@ -19439,6 +19443,7 @@ export interface components {
             reason?: string;
             restoreInventory?: boolean;
             responsibilityParty?: string;
+            reasonCode?: string;
             /** Format: int32 */
             totalOrders?: number;
             /** Format: int64 */
@@ -31680,6 +31685,7 @@ export interface operations {
         parameters: {
             query?: {
                 status?: string;
+                q?: string;
                 page?: number;
                 size?: number;
             };
@@ -31839,6 +31845,7 @@ export interface operations {
             query?: {
                 status?: string;
                 warehouseId?: string;
+                q?: string;
                 page?: number;
                 size?: number;
             };
@@ -33663,6 +33670,7 @@ export interface operations {
     blacklist: {
         parameters: {
             query?: {
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -33920,6 +33928,7 @@ export interface operations {
                 deviceId?: string;
                 priority?: string;
                 faultType?: string;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -34275,6 +34284,7 @@ export interface operations {
                 page?: number;
                 size?: number;
                 phone?: string;
+                keyword?: string;
             };
             header?: never;
             path?: never;
@@ -35070,6 +35080,7 @@ export interface operations {
             query?: {
                 phone?: string;
                 channel?: string;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -35263,7 +35274,9 @@ export interface operations {
     };
     listOta: {
         parameters: {
-            query?: never;
+            query?: {
+                keyword?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -36078,6 +36091,7 @@ export interface operations {
                 channel?: string;
                 status?: string;
                 onboardingId?: number;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -36718,6 +36732,7 @@ export interface operations {
             query?: {
                 managerId?: number;
                 status?: string;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -46198,6 +46213,7 @@ export interface operations {
                 orderId?: string;
                 category?: string;
                 reviewCode?: string;
+                keyword?: string;
             };
             header?: never;
             path?: never;
@@ -46630,6 +46646,7 @@ export interface operations {
                 deviceId?: string;
                 overdueOnly?: boolean;
                 outboundId?: number;
+                q?: string;
                 page?: number;
                 size?: number;
             };
@@ -46695,6 +46712,7 @@ export interface operations {
             query?: {
                 warehouseId?: string;
                 daysAhead?: number;
+                q?: string;
                 page?: number;
                 size?: number;
             };
@@ -46727,6 +46745,7 @@ export interface operations {
         parameters: {
             query?: {
                 warehouseId?: string;
+                q?: string;
                 page?: number;
                 size?: number;
             };
@@ -46850,6 +46869,7 @@ export interface operations {
             query?: {
                 warehouseId?: string;
                 binId?: number;
+                q?: string;
                 page?: number;
                 size?: number;
             };
@@ -47156,6 +47176,7 @@ export interface operations {
                 supplierId?: string;
                 status?: string;
                 overdueOnly?: boolean;
+                q?: string;
                 page?: number;
                 size?: number;
             };
@@ -47245,6 +47266,7 @@ export interface operations {
     list_19: {
         parameters: {
             query?: {
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -47430,6 +47452,7 @@ export interface operations {
                 billMonth?: string;
                 status?: string;
                 contractId?: number;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -47669,6 +47692,7 @@ export interface operations {
                 fromDate?: string;
                 toDate?: string;
                 deviceId?: string;
+                keyword?: string;
                 sortBy?: string;
                 sortDir?: string;
                 page?: number;
@@ -47706,6 +47730,7 @@ export interface operations {
                 fromDate?: string;
                 toDate?: string;
                 deviceId?: string;
+                keyword?: string;
                 sortBy?: string;
                 sortDir?: string;
             };
@@ -47737,6 +47762,7 @@ export interface operations {
     riskEvents: {
         parameters: {
             query?: {
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -47830,6 +47856,7 @@ export interface operations {
                 lifecycleStatus?: string;
                 deviceId?: string;
                 skuId?: string;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -47867,6 +47894,7 @@ export interface operations {
                 lifecycleStatus?: string;
                 deviceId?: string;
                 skuId?: string;
+                keyword?: string;
             };
             header?: never;
             path?: never;
@@ -47991,6 +48019,7 @@ export interface operations {
         parameters: {
             query?: {
                 deviceId?: string;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -48119,6 +48148,7 @@ export interface operations {
                 operatorUserId?: number;
                 days?: number;
                 lineType?: string;
+                keyword?: string;
             };
             header?: never;
             path?: never;
@@ -48339,6 +48369,7 @@ export interface operations {
                 size?: number;
                 status?: string;
                 userId?: number;
+                keyword?: string;
             };
             header?: never;
             path?: never;
@@ -48545,6 +48576,7 @@ export interface operations {
                 warehouseId?: string;
                 leadTimeDays?: number;
                 coverageDays?: number;
+                q?: string;
                 page?: number;
                 size?: number;
             };
@@ -48640,6 +48672,7 @@ export interface operations {
         parameters: {
             query?: {
                 status?: string;
+                keyword?: string;
             };
             header?: never;
             path?: never;
@@ -48942,6 +48975,7 @@ export interface operations {
             query?: {
                 status?: string;
                 merchantId?: string;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -49215,6 +49249,7 @@ export interface operations {
                 merchantId?: string;
                 status?: string;
                 feeType?: string;
+                keyword?: string;
                 page?: number;
                 size?: number;
                 sortDir?: string;
@@ -49249,6 +49284,7 @@ export interface operations {
             query?: {
                 billMonth?: string;
                 status?: string;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -49282,6 +49318,7 @@ export interface operations {
             query?: {
                 status?: string;
                 managerId?: number;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -49849,6 +49886,7 @@ export interface operations {
         parameters: {
             query?: {
                 status?: string;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -49945,6 +49983,7 @@ export interface operations {
                 from?: string;
                 to?: string;
                 writeOffId?: number;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -50572,6 +50611,7 @@ export interface operations {
             query?: {
                 fromDate?: string;
                 toDate?: string;
+                keyword?: string;
             };
             header?: never;
             path?: never;
@@ -50974,6 +51014,7 @@ export interface operations {
                 page?: number;
                 size?: number;
                 deviceId?: string;
+                keyword?: string;
             };
             header?: never;
             path?: never;
@@ -51009,6 +51050,10 @@ export interface operations {
                 overdue?: string;
                 unresolved?: string;
                 archived?: boolean;
+                includeArchived?: string;
+                keyword?: string;
+                sessionId?: string;
+                deviceId?: string;
                 page?: number;
                 size?: number;
             };
@@ -52008,6 +52053,7 @@ export interface operations {
                 billMonth?: string;
                 status?: string;
                 deviceId?: string;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -52080,6 +52126,7 @@ export interface operations {
                 billMonth?: string;
                 status?: string;
                 deviceId?: string;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -52374,6 +52421,7 @@ export interface operations {
             query?: {
                 status?: string;
                 userId?: number;
+                keyword?: string;
                 page?: number;
                 size?: number;
             };
@@ -53039,6 +53087,7 @@ export interface operations {
             query?: {
                 from?: string;
                 to?: string;
+                merchantId?: string;
             };
             header?: never;
             path?: never;
@@ -53312,6 +53361,7 @@ export interface operations {
                 status?: string;
                 from?: string;
                 to?: string;
+                merchantId?: string;
             };
             header?: never;
             path?: never;
@@ -54665,7 +54715,9 @@ export interface operations {
     };
     exportDeviceReports: {
         parameters: {
-            query?: never;
+            query?: {
+                merchantId?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -54850,6 +54902,7 @@ export interface operations {
                 fromDate?: string;
                 toDate?: string;
                 deviceId?: string;
+                merchantId?: string;
             };
             header?: never;
             path?: never;
