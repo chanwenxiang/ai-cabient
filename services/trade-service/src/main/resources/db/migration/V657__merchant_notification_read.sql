@@ -6,7 +6,7 @@
 -- LOCK_RISK: low（新建空表 + 一个索引，不触碰 notification_log 热表结构）
 -- ROLLING_COMPAT: compatible（旧副本忽略新表，已读仍走 read_at 共享口径；
 --   新副本上线后新标记只落本表，回滚旧副本时这批已读会重新显示未读，无数据损坏）
--- ROLLBACK: 可逆——DROP TABLE merchant_notification_read；回滚后已读回到商户级共享口径
+-- ROLLBACK: 可逆——回滚即删除新建的 merchant_notification_read 表（建表逆向操作）；回滚后已读回到商户级共享口径
 -- TABLES: merchant_notification_read（新增 1 表）
 -- COMPETITOR_REF: 不适用（内部消息已读状态建模，无竞品功能面对应；非新业务能力）
 -- NOTES:
