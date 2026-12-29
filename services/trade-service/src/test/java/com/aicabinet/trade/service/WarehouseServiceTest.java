@@ -54,6 +54,10 @@ class WarehouseServiceTest {
         TableInfoHelper.initTableInfo(
                 new MapperBuilderAssistant(new MybatisConfiguration(), ""),
                 ReplenishmentTask.class);
+        // upsertWarehouse 的「显式清列」用 LambdaUpdateWrapper 清 Warehouse 可空字段
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""),
+                com.aicabinet.trade.domain.Warehouse.class);
     }
 
     private static final String TEST_WAREHOUSE_ID = "900000000001";

@@ -48,6 +48,18 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class WarehouseMonthlyCloseSheetServiceTest {
 
+    static {
+        // 月结行处置状态机走 LambdaUpdateWrapper / LambdaQueryWrapper：纯 Mockito 环境需先注册实体缓存
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                WarehouseMonthlyCloseLine.class);
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                WarehouseMonthlyCloseSheet.class);
+    }
+
     @Mock private WarehouseMonthlyCloseSheetMapper sheetMapper;
     @Mock private WarehouseMonthlyCloseLineMapper lineMapper;
     @Mock private WarehouseMonthlyCloseService closeCalculator;

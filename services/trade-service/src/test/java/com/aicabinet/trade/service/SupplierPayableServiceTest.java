@@ -41,6 +41,14 @@ import static org.mockito.Mockito.when;
 @MockitoSettings(strictness = Strictness.LENIENT)
 class SupplierPayableServiceTest {
 
+    static {
+        // 收付款幂等回写用 LambdaUpdateWrapper 改 SupplierPayable 状态：纯 Mockito 环境需先注册实体缓存
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                SupplierPayable.class);
+    }
+
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final Instant PAID_AT = Instant.parse("2026-11-28T02:00:00Z");
     private static final SettlementPayeeService.OfflinePayeeSnapshot PAYEE =
