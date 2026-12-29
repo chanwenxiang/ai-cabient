@@ -329,7 +329,14 @@ export function useHomeWorkbench() {
     // M18：首页与待办页同分页预算（每状态最多 3 页），角标/优先待办不再首屏少报
     return softErr(
       merchantApi.openExceptions(100, { maxPages: OPEN_EXCEPTIONS_HOME_MAX_PAGES }),
-      { items: [], total: 0, partialFailure: false, truncated: false },
+      {
+        items: [],
+        shown: 0,
+        statusTotals: { OPEN: 0, PROCESSING: 0 },
+        total: 0,
+        partialFailure: false,
+        truncated: false
+      },
       '异常加载失败',
       { silent, onError: () => markAggFailed('exceptions', round) }
     );
