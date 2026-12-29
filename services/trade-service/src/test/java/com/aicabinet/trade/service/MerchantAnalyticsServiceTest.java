@@ -144,7 +144,8 @@ class MerchantAnalyticsServiceTest {
         oos.setId(new DeviceSkuInventoryId("cab-1", "SKU-OOS"));
         oos.setQuantity(0);
         when(inventoryRepository.findByIdDeviceIdIn(any())).thenReturn(List.of(delisted, oos));
-        when(inventoryLotService.deviceUsesLotLedger(any())).thenReturn(false);
+        // M4：库存口径按 SKU 判批次台账（空集⇒全走汇总台账 quantity）
+        when(inventoryLotService.lotLedgerSkuIds(any())).thenReturn(Set.of());
         SkuCatalog delistedCatalog = activeSku("SKU-DEL");
         delistedCatalog.setStatus("INACTIVE");
         when(skuCatalogRepository.findAllById(any()))
@@ -170,7 +171,8 @@ class MerchantAnalyticsServiceTest {
         stocked.setId(new DeviceSkuInventoryId("cab-1", "SKU-ON"));
         stocked.setQuantity(4);
         when(inventoryRepository.findByIdDeviceIdIn(any())).thenReturn(List.of(stocked));
-        when(inventoryLotService.deviceUsesLotLedger(any())).thenReturn(false);
+        // M4：库存口径按 SKU 判批次台账（空集⇒全走汇总台账 quantity）
+        when(inventoryLotService.lotLedgerSkuIds(any())).thenReturn(Set.of());
         when(slotRepository.listByDeviceIds(any())).thenReturn(List.of());
         when(skuCatalogRepository.findAllById(any())).thenReturn(List.of(activeSku("SKU-ON")));
 
@@ -203,7 +205,8 @@ class MerchantAnalyticsServiceTest {
         stocked.setId(new DeviceSkuInventoryId("cab-1", "SKU-STOCK"));
         stocked.setQuantity(4);
         when(inventoryRepository.findByIdDeviceIdIn(any())).thenReturn(List.of(stocked));
-        when(inventoryLotService.deviceUsesLotLedger(any())).thenReturn(false);
+        // M4：库存口径按 SKU 判批次台账（空集⇒全走汇总台账 quantity）
+        when(inventoryLotService.lotLedgerSkuIds(any())).thenReturn(Set.of());
         when(slotRepository.listByDeviceIds(any())).thenReturn(List.of());
         when(skuCatalogRepository.findAllById(any())).thenReturn(List.of(activeSku("SKU-STOCK")));
 
@@ -226,7 +229,8 @@ class MerchantAnalyticsServiceTest {
         stocked.setId(new DeviceSkuInventoryId("cab-1", "SKU-ON"));
         stocked.setQuantity(4);
         when(inventoryRepository.findByIdDeviceIdIn(any())).thenReturn(List.of(delisted, stocked));
-        when(inventoryLotService.deviceUsesLotLedger(any())).thenReturn(false);
+        // M4：库存口径按 SKU 判批次台账（空集⇒全走汇总台账 quantity）
+        when(inventoryLotService.lotLedgerSkuIds(any())).thenReturn(Set.of());
         when(slotRepository.listByDeviceIds(any())).thenReturn(List.of());
         SkuCatalog delistedCatalog = activeSku("SKU-DEL");
         delistedCatalog.setStatus("INACTIVE");
@@ -278,7 +282,8 @@ class MerchantAnalyticsServiceTest {
                 .thenReturn(List.of(invA));
         when(inventoryRepository.findByIdDeviceIdIn(eq(Set.of("cab-b"))))
                 .thenReturn(List.of(invB));
-        when(inventoryLotService.deviceUsesLotLedger(any())).thenReturn(false);
+        // M4：库存口径按 SKU 判批次台账（空集⇒全走汇总台账 quantity）
+        when(inventoryLotService.lotLedgerSkuIds(any())).thenReturn(Set.of());
         when(slotRepository.listByDeviceIds(any())).thenReturn(List.of());
         when(skuCatalogRepository.findAllById(any())).thenReturn(List.of(activeSku("SKU-1")));
 

@@ -51,26 +51,24 @@ class OpsAnalyticsQueryServiceTest {
         assertNull(points.get(1).disputeRate());
     }
 
-    private static CabinetOrder order(String status, int paidCents, Instant createdAt) {
-        CabinetOrder order = new CabinetOrder();
-        order.setStatus(status);
-        order.setPaidAmountCents(paidCents);
-        order.setPayChannel("WECHAT");
-        order.setCreatedAt(createdAt);
-        return order;
+    private static LinkedHashMap<String, Object> channelRow(String channel, long count, long amountCents) {
+        LinkedHashMap<String, Object> row = new LinkedHashMap<>();
+        row.put("c0", channel);
+        row.put("c1", count);
+        row.put("c2", amountCents);
+        return row;
     }
 
     @Test
-    void channelBreakdown_excludesFutureAndNullDateOrders() {
+    void channelBreakdown_usesSqlAggregatedNetRows() {
+        // 7-2：窗口 [since, until) + 可计状态 + 净额过滤已下推 SQL，不再拉全量订单内存分桶
         PermissionService permission = mock(PermissionService.class);
         MerchantScopeService scope = mock(MerchantScopeService.class);
         CabinetOrderMapper orders = mock(CabinetOrderMapper.class);
         RechargeOrderMapper recharges = mock(RechargeOrderMapper.class);
         when(scope.allowedDeviceIds(1L)).thenReturn(null);
-        when(orders.findByCreatedAtAfter(any())).thenReturn(List.of(
-                order("PAID", 1000, Instant.now()),
-                order("PAID", 5000, Instant.now().plusSeconds(3L * 24 * 3600)),
-                order("PAID", 7000, null)));
+        when(orders.selectNetByPayChannel(any(), any(), any(), any()))
+                .thenReturn(List.of(channelRow("WECHAT", 1L, 1000L)));
         when(recharges.findPaidBetween(any(), any())).thenReturn(List.of());
         OpsAnalyticsQueryService service = new OpsAnalyticsQueryService(
                 permission, scope, orders, mock(ShoppingSessionMapper.class), recharges);
@@ -88,7 +86,7 @@ class OpsAnalyticsQueryServiceTest {
         MerchantScopeService scope = mock(MerchantScopeService.class);
         CabinetOrderMapper orders = mock(CabinetOrderMapper.class);
         RechargeOrderMapper recharges = mock(RechargeOrderMapper.class);
-        when(orders.findByCreatedAtAfter(any())).thenReturn(List.of());
+        when(orders.selectNetByPayChannel(any(), any(), any(), any())).thenReturn(List.of());
         RechargeOrder refunded = new RechargeOrder();
         refunded.setStatus("REFUNDED");
         refunded.setChannel("WECHAT");
@@ -107,7 +105,7 @@ class OpsAnalyticsQueryServiceTest {
 
         // 域受限：充值段 null（未统计），不是空列表冒充真实无充值
         when(scope.allowedDeviceIds(2L)).thenReturn(Set.of("device-a"));
-        when(orders.findByDeviceIdInAndCreatedAtAfter(any(), any())).thenReturn(List.of());
+        when(orders.selectNetByPayChannel(any(), any(), any(), any())).thenReturn(List.of());
         var restricted = service.channelBreakdown(2L, 7);
         assertNull(restricted.rechargeChannels());
     }

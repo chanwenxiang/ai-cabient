@@ -46,7 +46,10 @@ class ConsumerWBatch20261229Test {
         String unpaid = source("service/UnpaidOrderService.java");
         int asyncAt = unpaid.indexOf("ChargeLeg.ASYNC");
         assertTrue(asyncAt >= 0);
-        String asyncBlock = unpaid.substring(asyncAt, Math.min(unpaid.length(), asyncAt + 1600));
+        // 按分支边界取整段（原固定 1600 窗口随 W-1 补强注释增长截掉了 netCompletedCents）
+        int elseAt = unpaid.indexOf("} else {", asyncAt);
+        String asyncBlock = unpaid.substring(asyncAt, elseAt < 0
+                ? Math.min(unpaid.length(), asyncAt + 3000) : elseAt);
         assertTrue(asyncBlock.contains("return;"));
         // W-1 补强后 ASYNC 腿仅在净实收覆盖应付（回落同步扣款）时才收口，
         // 证据守卫必须出现在 finalizeCollected 之前。

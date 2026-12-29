@@ -29,6 +29,14 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class MerchantDevicePortalServiceTest {
+    static {
+        // M8/M01：LambdaUpdateWrapper 显式清列需 TableInfo 缓存，纯 Mockito 环境手动注册
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                DeviceInfo.class);
+    }
+
 
     @Mock PermissionService permissionService;
     @Mock MerchantPortalGuard merchantPortalGuard;
@@ -219,72 +227,36 @@ class MerchantDevicePortalServiceTest {
                 org.mockito.ArgumentMatchers.eq(5000));
     }
 
-    @Test
-    void updateDeviceSettings_rejectsTargetTempOutOfRange() {
-        when(distributedLockService.tryLock(
-                DeviceAssetService.deviceAssetLockKey("CAB-MP"), 60L, 5L))
-                .thenReturn(true);
-        DeviceInfo device = new DeviceInfo();
-        device.setDeviceId("CAB-MP");
-        device.setDeviceName("柜机");
-        when(deviceRepository.findByIdForUpdate("CAB-MP")).thenReturn(java.util.Optional.of(device));
-
-        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.updateDeviceSettings(1L, "CAB-MP",
-                        new UpdateMerchantDeviceSettingsRequest(null, null, null, 99, null)));
-
-        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
-        assertTrue(ex.getReason().contains("-30"));
-    }
-
-    // ── WA-050：设温对将邑 501 明确拒绝原样透传，其余异常保持友好文案 ───────────
+    // ── M8（2026-12-29）：targetTempC 是平台运营参数，商户 PATCH 忽略并明示，不下发/不落库 ──
 
     @Test
-    void updateDeviceSettings_jiangyi501Refusal_rethrownAsIs() {
-        when(distributedLockService.tryLock(
-                DeviceAssetService.deviceAssetLockKey("CAB-MP"), 60L, 5L))
-                .thenReturn(true);
-        DeviceInfo device = new DeviceInfo();
-        device.setDeviceId("CAB-MP");
-        device.setDeviceName("柜机");
-        device.setOnlineStatus("ONLINE");
-        when(deviceRepository.findByIdForUpdate("CAB-MP")).thenReturn(java.util.Optional.of(device));
-        ResponseStatusException refusal = new ResponseStatusException(
-                HttpStatus.NOT_IMPLEMENTED, "将邑柜不支持远程调温");
-        org.mockito.Mockito.doThrow(refusal).when(deviceServiceClient).requestSetTargetTemp(
-                org.mockito.ArgumentMatchers.eq("CAB-MP"), org.mockito.ArgumentMatchers.eq(5));
+    void updateDeviceSettings_ignoresTargetTempOutOfRange_keepsOtherFields() {
+        DeviceInfo device = stubSettingsDevice();
+        device.setTargetTempC(4);
 
-        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.updateDeviceSettings(1L, "CAB-MP",
-                        new UpdateMerchantDeviceSettingsRequest(null, null, null, 5, null)));
+        var dto = service.updateDeviceSettings(1L, "CAB-MP",
+                new UpdateMerchantDeviceSettingsRequest("新柜名", null, null, 99, null));
 
-        // WA-050：准确状态 +「该柜型不支持…」原因原样上抛，不能被吞成笼统文案
-        assertSame(refusal, ex);
-        assertEquals(HttpStatus.NOT_IMPLEMENTED, ex.getStatusCode());
-        assertEquals("将邑柜不支持远程调温", ex.getReason());
+        assertEquals("新柜名", device.getDeviceName(), "其余字段照常落库，不得因旧版小程序回传温控整单拒绝");
+        assertEquals(4, device.getTargetTempC(), "目标温度为平台参数，商户端不得改动");
+        assertFalse(dto.tempCommandSent());
+        assertTrue(dto.tempCommandMessage().contains("平台运营参数"), "响应须明示未改温，不静默冒充已设置");
+        org.mockito.Mockito.verifyNoInteractions(deviceServiceClient);
     }
 
     @Test
-    void updateDeviceSettings_genericDispatchFailure_keepsFriendlyMessage() {
-        when(distributedLockService.tryLock(
-                DeviceAssetService.deviceAssetLockKey("CAB-MP"), 60L, 5L))
-                .thenReturn(true);
-        DeviceInfo device = new DeviceInfo();
-        device.setDeviceId("CAB-MP");
-        device.setDeviceName("柜机");
+    void updateDeviceSettings_targetTempOnly_neverDispatchesToDeviceService() {
+        DeviceInfo device = stubSettingsDevice();
         device.setOnlineStatus("ONLINE");
-        when(deviceRepository.findByIdForUpdate("CAB-MP")).thenReturn(java.util.Optional.of(device));
-        org.mockito.Mockito.doThrow(new RuntimeException("connection reset"))
-                .when(deviceServiceClient).requestSetTargetTemp(
-                        org.mockito.ArgumentMatchers.eq("CAB-MP"),
-                        org.mockito.ArgumentMatchers.eq(5));
+        device.setTargetTempC(4);
 
         var dto = service.updateDeviceSettings(1L, "CAB-MP",
                 new UpdateMerchantDeviceSettingsRequest(null, null, null, 5, null));
 
-        // 非 RSE 的普通异常走既有友好文案分支（不把底层堆栈裸给商户）
+        assertEquals(4, device.getTargetTempC());
         assertFalse(dto.tempCommandSent());
-        assertEquals("设置已保存，柜机指令下发失败（请确认 device-service 在线）", dto.tempCommandMessage());
+        assertEquals("目标温度为平台运营参数，本次未修改，请联系平台调整", dto.tempCommandMessage());
+        org.mockito.Mockito.verifyNoInteractions(deviceServiceClient);
     }
 
     // ── 柜级告警联系人：清空须真落库（updateById 跳 null）+ 电话格式校验 ──

@@ -181,6 +181,7 @@ class MemberLevelAdminConcurrencyTest {
                 org.mockito.ArgumentMatchers.eq("MEMBER_LEVEL_UPSERT"),
                 org.mockito.ArgumentMatchers.eq("MEMBER_LEVEL"),
                 org.mockito.ArgumentMatchers.eq("5"),
-                org.mockito.ArgumentMatchers.contains("code=GOLD"));
+                // 6-2：改码审计记「旧码->新码」（新建时旧码为 null），便于追溯会员引用迁移
+                org.mockito.ArgumentMatchers.contains("code=null->GOLD"));
     }
 }

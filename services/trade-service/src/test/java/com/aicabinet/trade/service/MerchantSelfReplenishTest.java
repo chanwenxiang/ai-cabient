@@ -233,7 +233,7 @@ class MerchantSelfReplenishTest {
         existing.setDeviceId("CAB-001");
         existing.setStatus("PENDING");
         existing.setNotes("self-initiated by user 9");
-        when(taskRepository.findByDeviceIdAndNotesAndCreatedAtSince(
+        when(taskRepository.findByDeviceIdAndNotesPrefixAndCreatedAtSince(
                         eq("CAB-001"), eq("self-initiated by user 9"), any()))
                 .thenReturn(List.of(existing));
         ReplenishmentTaskDto dto = new ReplenishmentTaskDto(66L, null, "CAB-001", 9L, "PENDING",
@@ -259,7 +259,7 @@ class MerchantSelfReplenishTest {
         done.setTaskId(65L);
         done.setStatus("COMPLETED");
         done.setNotes("self-initiated by user 9");
-        when(taskRepository.findByDeviceIdAndNotesAndCreatedAtSince(
+        when(taskRepository.findByDeviceIdAndNotesPrefixAndCreatedAtSince(
                         eq("CAB-001"), eq("self-initiated by user 9"), any()))
                 .thenReturn(List.of(done));
 
@@ -401,7 +401,7 @@ class MerchantSelfReplenishTest {
         verify(routeRepository, never()).save(any());
         // 带键请求不得吃短窗判据（负向对照：键路径与窗口路径互斥）
         verify(taskRepository, never())
-                .findByDeviceIdAndNotesAndCreatedAtSince(anyString(), anyString(), any());
+                .findByDeviceIdAndNotesPrefixAndCreatedAtSince(anyString(), anyString(), any());
     }
 
     /**
@@ -433,7 +433,7 @@ class MerchantSelfReplenishTest {
         pending.setTaskId(65L);
         pending.setStatus("PENDING");
         pending.setNotes("self-initiated by user 9");
-        when(taskRepository.findByDeviceIdAndNotesAndCreatedAtSince(
+        when(taskRepository.findByDeviceIdAndNotesPrefixAndCreatedAtSince(
                         eq("CAB-001"), eq("self-initiated by user 9"), any()))
                 .thenReturn(List.of(pending));
 
@@ -576,7 +576,7 @@ class MerchantSelfReplenishTest {
         existing.setTaskId(66L);
         existing.setStatus("PENDING");
         existing.setNotes("self-initiated by user 9");
-        when(taskRepository.findByDeviceIdAndNotesAndCreatedAtSince(
+        when(taskRepository.findByDeviceIdAndNotesPrefixAndCreatedAtSince(
                         eq("CAB-001"), eq("self-initiated by user 9"), any()))
                 .thenReturn(List.of(existing));
         when(replenishmentService.getTaskDto(66L)).thenReturn(

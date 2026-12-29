@@ -206,7 +206,8 @@ class ProcurementServiceTest {
     }
 
     @Test
-    void createSatellitePurchaseOrder_doesNotRequireOpsPermission() {
+    void createSatellitePurchaseOrder_requiresReplenishmentWritePermission() {
+        // M7（2026-12-29）：分仓下单补写权限，只读角色不得下单（权限码非 ops:* 而是补货写码）。
         stubActiveSupplier();
         stubCreateSaves();
         com.aicabinet.trade.domain.Warehouse mine = new com.aicabinet.trade.domain.Warehouse();
@@ -223,8 +224,8 @@ class ProcurementServiceTest {
         var dto = service.createSatellitePurchaseOrder(40L, new com.aicabinet.common.dto.CreatePurchaseOrderRequest(
                 "SUP-1", null, null, null, List.of(lineDto("SKU-A", null, null, 8))));
         assertEquals("WH-MINE", dto.warehouseId());
-        org.mockito.Mockito.verify(permissionService, org.mockito.Mockito.never())
-                .requirePermission(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verify(permissionService)
+                .requirePermission(40L, "merchant:replenishment:request");
     }
 
     @Test
@@ -584,8 +585,8 @@ class ProcurementServiceTest {
         var ex = assertThrows(ResponseStatusException.class, () -> service.receiveSatellitePurchaseOrder(
                 40L, 9L, new com.aicabinet.common.dto.ReceivePurchaseOrderRequest(List.of(), null, null)));
         assertTrue(String.valueOf(ex.getReason()).contains("本人负责"));
-        org.mockito.Mockito.verify(permissionService, org.mockito.Mockito.never())
-                .requirePermission(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verify(permissionService)
+                .requirePermission(40L, "merchant:replenishment:request");
     }
 
     @Test

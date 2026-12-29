@@ -67,10 +67,10 @@ class FootfallAnalyticsServiceTest {
                 order("O2", 1L, "CAB-001", 2000, t2),
                 order("O3", 2L, "CAB-002", 3000, t3));
 
-        when(orderRepository.findByStatusInAndCreatedAtGe(any(), any())).thenReturn(orders);
-        when(sessionRepository.countByCreatedAtAfter(any())).thenReturn(10L);
+        when(orderRepository.findByStatusInAndCreatedAtBetween(any(), any(), any())).thenReturn(orders);
+        when(sessionRepository.countByCreatedAtBetween(any(), any())).thenReturn(10L);
         // R20 P2-17：各柜开门数改成一条 group-by 取回，不再逐台 count
-        when(sessionRepository.countOpensGroupByDeviceSince(any())).thenReturn(List.of(
+        when(sessionRepository.countOpensGroupByDeviceBetween(any(), any())).thenReturn(List.of(
                 opensRow("CAB-001", 6L), opensRow("CAB-002", 4L)));
         when(deviceRepository.findAllOrderByDeviceIdAsc()).thenReturn(List.of(
                 device("CAB-001", "柜A"), device("CAB-002", "柜B")));
@@ -109,9 +109,9 @@ class FootfallAnalyticsServiceTest {
      */
     @Test
     void analytics_deviceWithoutOpenRows_isStillListedWithZeroOpens() {
-        when(orderRepository.findByStatusInAndCreatedAtGe(any(), any())).thenReturn(List.of());
-        when(sessionRepository.countByCreatedAtAfter(any())).thenReturn(3L);
-        when(sessionRepository.countOpensGroupByDeviceSince(any())).thenReturn(List.of(opensRow("CAB-001", 3L)));
+        when(orderRepository.findByStatusInAndCreatedAtBetween(any(), any(), any())).thenReturn(List.of());
+        when(sessionRepository.countByCreatedAtBetween(any(), any())).thenReturn(3L);
+        when(sessionRepository.countOpensGroupByDeviceBetween(any(), any())).thenReturn(List.of(opensRow("CAB-001", 3L)));
         when(deviceRepository.findAllOrderByDeviceIdAsc()).thenReturn(List.of(
                 device("CAB-001", "柜A"), device("CAB-002", "柜B")));
         when(orderLineRepository.skuBreakdownByDevicesBetween(any(), any(), any(), any(), any()))
@@ -143,10 +143,10 @@ class FootfallAnalyticsServiceTest {
         guest2.setUserId(null);
         org.mockito.ArgumentCaptor<Instant> sinceCaptor =
                 org.mockito.ArgumentCaptor.forClass(Instant.class);
-        when(orderRepository.findByStatusInAndCreatedAtGe(any(), sinceCaptor.capture()))
+        when(orderRepository.findByStatusInAndCreatedAtBetween(any(), sinceCaptor.capture(), any()))
                 .thenReturn(List.of(partial, guest1, guest2));
-        when(sessionRepository.countByCreatedAtAfter(any())).thenReturn(5L);
-        when(sessionRepository.countOpensGroupByDeviceSince(any()))
+        when(sessionRepository.countByCreatedAtBetween(any(), any())).thenReturn(5L);
+        when(sessionRepository.countOpensGroupByDeviceBetween(any(), any()))
                 .thenReturn(List.of(opensRow("CAB-001", 3L), opensRow("CAB-GONE", 2L)));
         when(deviceRepository.findAllOrderByDeviceIdAsc())
                 .thenReturn(List.of(device("CAB-001", "柜A")));

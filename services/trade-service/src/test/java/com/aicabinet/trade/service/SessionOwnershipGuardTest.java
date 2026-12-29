@@ -34,6 +34,9 @@ import static org.mockito.Mockito.when;
  * 不能当等价覆盖（这条口径见 lessons 与 MA-154 备注）。
  *
  * <p>每条都是双向：他人重放 ⇒ 期望码 + 没有任何写入；本人 ⇒ 过闸（正向对照防「闸写反」）。
+ *
+ * <p>2026-12-29 W-8：他人会话与不存在会话统一 404（{@code requireSessionOwner} 从 403 收紧为 404），
+ * 避免 sessionId 可递增时被 403 探测出「该会话存在」；用例同步为 404。
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -81,7 +84,8 @@ class SessionOwnershipGuardTest {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.cancelSession(INTRUDER, "S-OWN-1"));
 
-        assertEquals(HttpStatus.FORBIDDEN, status(ex), "他人会话必须 403，而不是让它走到取消分支");
+        assertEquals(HttpStatus.NOT_FOUND, status(ex),
+                "W-8：他人会话统一 404（不泄露存在性），且不得走到取消分支");
         verify(repository, never()).save(any(ShoppingSession.class));
     }
 
@@ -116,7 +120,7 @@ class SessionOwnershipGuardTest {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> cartService.updateSessionCart(INTRUDER, "S-OWN-4", req));
 
-        assertEquals(HttpStatus.FORBIDDEN, status(ex));
+        assertEquals(HttpStatus.NOT_FOUND, status(ex), "W-8：他人会话统一 404（不泄露存在性）");
         verify(repository, never()).save(any(ShoppingSession.class));
     }
 
@@ -124,7 +128,7 @@ class SessionOwnershipGuardTest {
     void requireSessionOwner_ownerPasses_intruderThrows() {
         ShoppingSession s = session("S-OWN-5", OWNER, SessionState.SHOPPING);
         assertDoesNotThrow(() -> service.requireSessionOwner(OWNER, s));
-        assertEquals(HttpStatus.FORBIDDEN,
+        assertEquals(HttpStatus.NOT_FOUND,
                 status(assertThrows(ResponseStatusException.class,
                         () -> service.requireSessionOwner(INTRUDER, s))));
     }

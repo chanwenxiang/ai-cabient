@@ -234,9 +234,11 @@ class CabinetMonthlyPnlServiceTest {
     void list_paginatesInSqlAndStreakOnlyPageNegatives() {
         when(scope.allowedDeviceIds(7L)).thenReturn(null);
         stubPnlRows(List.of(pnlRow("CAB-3", -500L, 5L), pnlRow("CAB-4", 100L, 5L)));
+        // 7-6：连续负月按「当月→前一月→前二月」逐月收窄回溯；前一月负(-100)、前二月非负(空)
         when(mapper.selectPnlCents(eq(List.of("CAB-3")), any(), any(), anyString(),
                 any(), any(), any(), eq(false)))
-                .thenReturn(List.of(centsRow("CAB-3", -100L)));
+                .thenReturn(List.of(centsRow("CAB-3", -100L)))
+                .thenReturn(List.of());
 
         var page = service.list(7L, "2026-11", 2, 2);
 

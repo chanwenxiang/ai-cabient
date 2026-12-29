@@ -64,7 +64,8 @@ class MerchantFeeLedgerServiceTest {
     void list_scopedOperatorWithoutMerchantId_pushesDownAllowedMerchants() {
         when(merchantScopeService.isGlobalScope(OPERATOR)).thenReturn(false);
         when(merchantScopeService.allowedMerchantIds(OPERATOR)).thenReturn(Set.of("M-1", "M-2"));
-        when(feeLedgerMapper.selectList(any())).thenReturn(List.of());
+        when(feeLedgerMapper.selectPage(any(), any()))
+                .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 100));
 
         service.list(OPERATOR, null, null, null);
 
@@ -107,7 +108,8 @@ class MerchantFeeLedgerServiceTest {
     @DisplayName("全局账号：不加商户谓词（保持旧行为）")
     void list_globalOperatorKeepsUnfiltered() {
         when(merchantScopeService.isGlobalScope(OPERATOR)).thenReturn(true);
-        when(feeLedgerMapper.selectList(any())).thenReturn(List.of());
+        when(feeLedgerMapper.selectPage(any(), any()))
+                .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 100));
 
         service.list(OPERATOR, null, null, null);
 
@@ -172,7 +174,7 @@ class MerchantFeeLedgerServiceTest {
                 (ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<MerchantFeeLedger>>)
                         (ArgumentCaptor<?>) ArgumentCaptor.forClass(
                                 com.baomidou.mybatisplus.core.conditions.Wrapper.class);
-        verify(feeLedgerMapper).selectList(captor.capture());
+        verify(feeLedgerMapper).selectPage(any(), captor.capture());
         return (com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<MerchantFeeLedger>)
                 captor.getValue();
     }

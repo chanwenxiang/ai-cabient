@@ -86,7 +86,6 @@ class SiteRentBillContractTermTest {
         when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
         when(contractMapper.findByIdForUpdate(7L))
                 .thenReturn(Optional.of(contract(7L, "2026-05-01", null)));
-        when(billMapper.countNonVoidByContractAndMonth(7L, "2026-04")).thenReturn(0L);
 
         var ex = assertThrows(ResponseStatusException.class, () -> service.generateForContract(
                 1L, 7L, GenerateMonthlyFeeBillsRequest.ofMonth("2026-04")));
@@ -104,7 +103,6 @@ class SiteRentBillContractTermTest {
         when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
         when(contractMapper.findByIdForUpdate(7L))
                 .thenReturn(Optional.of(contract(7L, "2025-01-01", "2026-03-31")));
-        when(billMapper.countNonVoidByContractAndMonth(7L, "2026-04")).thenReturn(0L);
 
         var ex = assertThrows(ResponseStatusException.class, () -> service.generateForContract(
                 1L, 7L, GenerateMonthlyFeeBillsRequest.ofMonth("2026-04")));

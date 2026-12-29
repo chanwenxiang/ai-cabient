@@ -294,7 +294,8 @@ class ApprovalSingleModeTieringTest {
         when(instanceRepository.findByIdForUpdate(70L)).thenReturn(Optional.of(instance));
         when(taskRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(stale));
         when(taskRepository.findByInstanceIdAndNodeSeq(70L, 1)).thenReturn(List.of(stale));
-        when(nodeRepository.findByDefIdAndSeq(5L, 1))
+        // 8-3：无快照存量单回退现行定义，补发按全量节点列表解析当前节点
+        when(nodeRepository.findByDefIdOrderBySeqAsc(5L))
                 .thenReturn(List.of(node(1, "采购审核", "ops:procurement:edit", null)));
         when(permissionRepository.findUserIdsByPermCode("ops:procurement:edit"))
                 .thenReturn(List.of(SUPER));
