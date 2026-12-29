@@ -35,6 +35,41 @@ function walk(dir, out = []) {
   return out;
 }
 
+/**
+ * 从 `at` 起取所在方法体（首个 `{` 到配平 `}`，跳过字符串/字符字面量里的括号）。
+ * 2026-12-29：R2 原用 `slice(at, at + 3000)` 固定窗口——PayScoreService 本轮加了
+ * 「完结应答失败态」分支后方法变长，setOrderId 被挤出窗口 ⇒ 门禁假红。
+ * 改为按花括号配平取整方法体（与 R3 的 autoCancelExpired 提取同口径），长度无关。
+ */
+export function methodBodyAt(src, at) {
+  if (at < 0) return '';
+  const open = src.indexOf('{', at);
+  if (open < 0) return '';
+  let depth = 0;
+  let inStr = null;
+  for (let i = open; i < src.length; i++) {
+    const ch = src[i];
+    if (inStr) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inStr = ch;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return src.slice(open, i + 1);
+    }
+  }
+  return '';
+}
+
 export function evaluate(root = ROOT) {
   const errors = [];
   const files = walk(join(root, 'services', 'trade-service', 'src', 'main'));
@@ -53,7 +88,7 @@ export function evaluate(root = ROOT) {
   }
   const pay = read(PAY);
   const at = pay.indexOf('completeWechatOrderForSession');
-  const body = at >= 0 ? pay.slice(at, at + 3000) : '';
+  const body = methodBodyAt(pay, at);
   if (!/po\.setOrderId\s*\(/.test(body)) {
     errors.push('R2 支付分完结不再回填 orderId——支付分单永远无本地订单关联');
   }
@@ -62,7 +97,8 @@ export function evaluate(root = ROOT) {
   if (sweepAt < 0) {
     errors.push('R3 找不到支付分孤儿单巡检');
   } else {
-    const sweep = unpaid.slice(sweepAt, sweepAt + 1800);
+    // 2026-12-29：原 fixed 1800 窗口随方法增长会截掉后半段 ⇒ 改花括号配平取整方法体
+    const sweep = methodBodyAt(unpaid, sweepAt);
     if (!/"PAYSCORE_ORDER_UNLINKED"/.test(sweep)) {
       errors.push('R3 巡检不报 PAYSCORE_ORDER_UNLINKED——异常台看不见');
     }

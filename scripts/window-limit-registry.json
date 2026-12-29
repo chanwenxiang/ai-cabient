@@ -139,6 +139,20 @@
       "why": "广告收益定时回溯同步（调度内部窗口）"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/CabinetMonthlyPnlService.java",
+      "unit": "Months(1)",
+      "count": 2,
+      "cls": "DATE_ARITHMETIC",
+      "why": "自然月环比上月/下月边界计算，非取数窗口截断"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/CabinetMonthlyPnlService.java",
+      "unit": "Months(2)",
+      "count": 1,
+      "cls": "DATE_ARITHMETIC",
+      "why": "连续 3 月为负预警取前两月边界，日期计算"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/CommercialFlowService.java",
       "unit": "Days(1)",
       "count": 1,
@@ -174,11 +188,39 @@
       "why": "货道临期判断（expiry 过滤内部消费，非取数窗口暴露）"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DriftMonitorService.java",
+      "unit": "Days(1)",
+      "count": 2,
+      "cls": "DATE_ARITHMETIC",
+      "why": "按自然日切日窗口与昨日对比边界"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/EmptyOrderRateMonitorService.java",
+      "unit": "Days(1)",
+      "count": 1,
+      "cls": "DATE_ARITHMETIC",
+      "why": "昨日/今日两日窗口边界"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/FinanceMarginLockScheduler.java",
       "unit": "Days(1)",
       "count": 1,
       "cls": "ARCHIVE",
       "why": "保留窗/归档边界（S7 域，config 可调）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/FinanceReportService.java",
+      "unit": "Days(1)",
+      "count": 1,
+      "cls": "DATE_ARITHMETIC",
+      "why": "财务区间结束日边界（today.minusDays(1) 作 marginLocksBetween 的 to 下界），非取数窗口"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/FundBillService.java",
+      "unit": "Days(1)",
+      "count": 3,
+      "cls": "PARAM_OVERRIDABLE",
+      "why": "fromDate 参数可覆盖（默认 1 天仅兜底，已实证签名）"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/FundBillService.java",
@@ -195,11 +237,18 @@
       "why": "fromDate 参数可覆盖（默认 7 天仅兜底，已实证签名）"
     },
     {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/FundBillService.java",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/FunnelReportService.java",
+      "unit": "Days(29)",
+      "count": 1,
+      "cls": "KPI_FIXED",
+      "why": "转化漏斗默认近 30 天（含今日）固定口径"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java",
       "unit": "Days(1)",
-      "count": 3,
-      "cls": "PARAM_OVERRIDABLE",
-      "why": "fromDate 参数可覆盖（默认 1 天仅兜底，已实证签名）"
+      "count": 2,
+      "cls": "DATE_ARITHMETIC",
+      "why": "到期日缺失按昨日兜底 2 处（入库批次与调拨到账，日期边界，非取数窗口）"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/LineManagerKpiService.java",
@@ -265,6 +314,20 @@
       "why": "解冻日边界计算（unlockedThroughDate：unlockHour 之前返回昨日），非数据取数窗口"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OnCallRoster.java",
+      "unit": "Days(1)",
+      "count": 1,
+      "cls": "DATE_ARITHMETIC",
+      "why": "跨零点班次归属前一日星期判定（at.minusDays(1).getDayOfWeek()），纯日历日期偏移非取数窗口"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsDeviceAdminService.java",
+      "unit": "Days(1)",
+      "count": 1,
+      "cls": "KPI_FIXED",
+      "why": "与已登记 Days(7) 配对的「近 7 日在线率」上界昨日 today-1（今日快照 01:10 尚未落盘，avgRateByDeviceBetween(today-7, today-1)）"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsDeviceAdminService.java",
       "unit": "Days(7)",
       "count": 1,
@@ -272,11 +335,11 @@
       "why": "CB-018 ② 注释明写「近 7 日在线率」（快照口径，文案即设计）"
     },
     {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/PurchaseSuggestionService.java",
-      "unit": "Days(7)",
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsReportExportService.java",
+      "unit": "Days(29)",
       "count": 1,
-      "cls": "KPI_FIXED",
-      "why": "采购建议 7 天销量口径（since7，指标即口径）"
+      "cls": "PARAM_OVERRIDABLE",
+      "why": "补货记录/销售汇总导出默认近 30 天区间（含端点 29 天差）；fromDate/toDate 参数可覆盖，且 >366 天显式 400 报错（不静默截断）"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/PurchaseSuggestionService.java",
@@ -284,6 +347,13 @@
       "count": 1,
       "cls": "KPI_FIXED",
       "why": "采购建议 14 天销量口径（since14，指标即口径）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/PurchaseSuggestionService.java",
+      "unit": "Days(7)",
+      "count": 1,
+      "cls": "KPI_FIXED",
+      "why": "采购建议 7 天销量口径（since7，指标即口径）"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ReconciliationScheduler.java",
@@ -300,11 +370,25 @@
       "why": "from/to 参数可覆盖（from != null ? from : end.minusDays(30)，list 与 listPage 实证）"
     },
     {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/RestartCatchupJob.java",
+      "unit": "Days(1)",
+      "count": 1,
+      "cls": "BATCH",
+      "why": "重启补跑器计算昨日业务日（FinanceMarginDailyLock 幂等判据，内部定时消费，非用户面取数窗口）"
+    },
+    {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/SalesVelocityService.java",
       "unit": "Days(7)",
       "count": 1,
       "cls": "KPI_FIXED",
       "why": "KPI 固定口径（文案「近7/14天」即设计）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/SiteRentSplitService.java",
+      "unit": "Days(1)",
+      "count": 1,
+      "cls": "DATE_ARITHMETIC",
+      "why": "租金分段样本日取生效起始边界前一日（boundaries.first().minusDays(1)），日期边界计算"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/SlaMetricsService.java",
@@ -315,17 +399,17 @@
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/UserBehaviorAnalyticsService.java",
-      "unit": "Days(6)",
-      "count": 1,
-      "cls": "KPI_FIXED",
-      "why": "行为分析 7 天窗口指标（since7，指标即口径）"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/UserBehaviorAnalyticsService.java",
       "unit": "Days(29)",
       "count": 2,
       "cls": "KPI_FIXED",
       "why": "行为分析 30 天窗口闭区间起点 today-29（since30 与沉睡下界 dormantCutoff 各 1 处，30 个日历日含今日）"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/UserBehaviorAnalyticsService.java",
+      "unit": "Days(6)",
+      "count": 1,
+      "cls": "KPI_FIXED",
+      "why": "行为分析 7 天窗口指标（since7，指标即口径）"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/UserBehaviorAnalyticsService.java",
@@ -347,76 +431,6 @@
       "count": 4,
       "cls": "BATCH",
       "why": "月结流程内部窗口（月结单自带年月参数，非用户面取数）"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/RestartCatchupJob.java",
-      "unit": "Days(1)",
-      "count": 1,
-      "cls": "BATCH",
-      "why": "重启补跑器计算昨日业务日（FinanceMarginDailyLock 幂等判据，内部定时消费，非用户面取数窗口）"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/CabinetMonthlyPnlService.java",
-      "unit": "Months(1)",
-      "count": 2,
-      "cls": "DATE_ARITHMETIC",
-      "why": "自然月环比上月/下月边界计算，非取数窗口截断"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/CabinetMonthlyPnlService.java",
-      "unit": "Months(2)",
-      "count": 1,
-      "cls": "DATE_ARITHMETIC",
-      "why": "连续 3 月为负预警取前两月边界，日期计算"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/DriftMonitorService.java",
-      "unit": "Days(1)",
-      "count": 2,
-      "cls": "DATE_ARITHMETIC",
-      "why": "按自然日切日窗口与昨日对比边界"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/EmptyOrderRateMonitorService.java",
-      "unit": "Days(1)",
-      "count": 1,
-      "cls": "DATE_ARITHMETIC",
-      "why": "昨日/今日两日窗口边界"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/FunnelReportService.java",
-      "unit": "Days(29)",
-      "count": 1,
-      "cls": "KPI_FIXED",
-      "why": "转化漏斗默认近 30 天（含今日）固定口径"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java",
-      "unit": "Days(1)",
-      "count": 2,
-      "cls": "DATE_ARITHMETIC",
-      "why": "到期日缺失按昨日兜底 2 处（入库批次与调拨到账，日期边界，非取数窗口）"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsReportExportService.java",
-      "unit": "Days(29)",
-      "count": 1,
-      "cls": "PARAM_OVERRIDABLE",
-      "why": "补货记录/销售汇总导出默认近 30 天区间（含端点 29 天差）；fromDate/toDate 参数可覆盖，且 >366 天显式 400 报错（不静默截断）"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OnCallRoster.java",
-      "unit": "Days(1)",
-      "count": 1,
-      "cls": "DATE_ARITHMETIC",
-      "why": "跨零点班次归属前一日星期判定（at.minusDays(1).getDayOfWeek()），纯日历日期偏移非取数窗口"
-    },
-    {
-      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsDeviceAdminService.java",
-      "unit": "Days(1)",
-      "count": 1,
-      "cls": "KPI_FIXED",
-      "why": "与已登记 Days(7) 配对的「近 7 日在线率」上界昨日 today-1（今日快照 01:10 尚未落盘，avgRateByDeviceBetween(today-7, today-1)）"
     }
   ]
 }

@@ -118,6 +118,18 @@ try {
     throw new Error('echarts donut tooltip 必须经 escapeChartHtml 转义标签');
   }
   checks++;
+
+  // 2026-12-29 锚点：CabinetMonthlyPnlMapper 的 ${alias} 豁免必须仍逐行命中 ALLOWLIST
+  // （alias 由 <include><property name="alias" value="o|s|b|w|t|d"/> 静态传入，非用户输入；
+  //  设备集合走 <foreach> #{item} 绑定。改行文本若破了 allowlist pattern 须同步更新）
+  const pnlMapper = fs.readFileSync(
+    path.join(ROOT, 'services/trade-service/src/main/resources/mapper/CabinetMonthlyPnlMapper.xml'),
+    'utf8'
+  );
+  if (!/AND \$\{alias\}\.device_id IN/.test(pnlMapper)) {
+    throw new Error('CabinetMonthlyPnlMapper ${alias} 行已变——须同步 ALLOWLIST.pattern 或改写 SQL');
+  }
+  checks++;
 } finally {
   fs.rmSync(sandbox, { recursive: true, force: true });
 }

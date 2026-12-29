@@ -72,7 +72,7 @@ public interface DeviceDailyOnlineRateMapper extends BaseTradeMapper<DeviceDaily
     default Map<String, Double> avgRateByDeviceBetweenForDevices(
             java.util.Collection<String> deviceIds, LocalDate fromDate, LocalDate toDate) {
         if (deviceIds == null || deviceIds.isEmpty()) {
-            return Map.of();
+            return new HashMap<>();
         }
         return avgRate(selectList(Wrappers.<DeviceDailyOnlineRate>lambdaQuery()
                 .in(DeviceDailyOnlineRate::getDeviceId, deviceIds)

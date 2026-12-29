@@ -457,6 +457,11 @@
       "why": "商户告警事件台账（告警送达/确认凭据，RETAIN）"
     },
     {
+      "table": "merchant_notification_read",
+      "policy": "RETAIN",
+      "why": "商户站内通知按操作员已读状态（V657；商户级共享 read_at 的按人补充，业务状态显式 RETAIN）"
+    },
+    {
       "table": "merchant_notify_log",
       "policy": "TBD",
       "why": "名称呈流水/记录形态——保留策略待业务确认（注册表登记即显式化）"

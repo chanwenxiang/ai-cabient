@@ -143,8 +143,8 @@ class OpsMerchantFeeLedgerControllerRerunGuardTest {
         var scoped = new OpsMerchantFeeLedgerController(feeLedgerService,
                 mock(com.aicabinet.trade.service.AdminAuditService.class), scheduler, merchantScopeService);
 
-        scoped.list(request, "M-1", "PENDING", "REN");
+        scoped.list(request, "M-1", "PENDING", "REN", 0, 20, null);
 
-        verify(feeLedgerService).list(77L, "M-1", "PENDING", "REN");
+        verify(feeLedgerService).listPage(77L, "M-1", "PENDING", "REN", 0, 20, null);
     }
 }

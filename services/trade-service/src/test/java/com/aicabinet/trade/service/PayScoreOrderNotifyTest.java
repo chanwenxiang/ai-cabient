@@ -315,7 +315,7 @@ verify(cabinetOrderMapper, never()).markPaidFromPayScore(any(), any(),
 
         verify(unpaidDunningService).recordUnpaidAndEscalate(10002L);
         verify(opsExceptionService).report(
-                eq("PAYSCORE_FAILED_BUT_ORDER_PAID_NO_EVIDENCE"), eq("HIGH"), any(), any(), any());
+                eq("PAYSCORE_ORDER_PAID_NO_EVIDENCE"), eq("HIGH"), any(), any(), any());
         assertEquals("EXPIRED", po.getOrderState());
         assertEquals("PAID", o.getStatus(), "不擅自回退订单状态，交人工核对");
     }

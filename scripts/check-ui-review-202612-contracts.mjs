@@ -349,14 +349,16 @@ export function findUiReviewViolations(sources, trace) {
     'MA-504',
     'resultRefundConfirmContent 必须委托 refundConfirmContent（详情页/结果页同一份文案）'
   );
-  // MA-512（2026-12-06）后按行分支的金额来自服务端只读预估（有则写、失败降级 null），
-  // 不再写死 null；判据同步但仍钉住「前端不自算」——金额必须来自服务端变量。
+  // 2026-12-29：全额也走服务端预估（W-10 净实收剩余），不再拿 order.totalAmountCents 冒充到账额；
+  // 全额/按行统一由 orderRefundConfirmContent 传 estimatedCents（失败降级 null ⇒ 不写金额）。
+  // 判据同步但仍钉住「前端不自算」——金额必须来自服务端预估接口变量。
   need(
-    /refundAmountCents:\s*isPartial\s*\?\s*\w*[Ee]stimated\w*\s*:\s*order\.value\?\.totalAmountCents,/.test(
-      orderDetail
-    ) && orderDetail.includes('payChannelLabel: refundRouteLabel.value'),
+    /refundAmountCents:\s*estimatedCents,/.test(orderDetail) &&
+      /const estimate = await consumerApi\.estimateRefund\(/.test(orderDetail) &&
+      /estimatedCents\s*=\s*estimate\?\.refundCents\s*\?\?\s*null/.test(orderDetail) &&
+      orderDetail.includes('payChannelLabel: refundRouteLabel.value'),
     'MA-504/MA-512',
-    '订单详情退款确认：全额取服务端净实付，按行取服务端预估（前端不自算，失败降级不写金额）'
+    '订单详情退款确认：全额/按行均取服务端预估（estimateRefund → estimatedCents，失败降级 null 不写金额；前端不自算），去向走 refundRouteLabel'
   );
   // MA-512 后端同源：只读预估走 OrderService → settlementService 同一方法 + 归属校验（防 IDOR）。
   const orderServiceSrc = src('orderService');

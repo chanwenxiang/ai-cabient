@@ -284,6 +284,9 @@
     },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/SkuDelistReviewService.java#doDecide": {
       "why": "外层 runWithSkuReviewLock 互斥锁 + reviewRepository.findBySkuIdForUpdate 数据库行锁内读改写，且前置拒绝已 DELISTED 终态"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceRentalService.java#doGenerateOne": {
+      "why": "作废后重出账走 CAS：lambdaUpdate().eq(billId).eq(status, FEE_BILL_STATUS_VOID).set(status, UNPAID) + 影响行=0 抛 409；setStatus 写在 CAS 成功后的内存回填对象上，不落库"
     }
   }
 }

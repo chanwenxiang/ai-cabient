@@ -121,7 +121,7 @@ class SkuRecallNotifyTest {
                 null, "可乐", 350, null, true, null, null, null, null, "ACTIVE",
                 null, 7, 0, "AMBIENT", null, null, null, null, null, null, null,
                 null, null, "550ml", "瓶", 1, null, null, null, null,
-                "新厂家", "SC999", "广东");
+                "新厂家", "SC999", "广东", null);
         OpsCatalogAdminService.applySkuRequest(sku, request);
         assertEquals("新厂家", sku.getManufacturer());
         assertEquals("SC999", sku.getProductionLicenseNo());

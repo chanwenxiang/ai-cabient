@@ -39,7 +39,7 @@ class WarehouseStocktakeConcurrencyTest {
                 org.mockito.Mockito.mock(com.aicabinet.trade.mapper.WarehouseBinMapper.class),
                 org.mockito.Mockito.mock(com.aicabinet.trade.mapper.WarehouseBinStockMapper.class), skuCatalogRepository,
                 warehouseService, org.mockito.Mockito.mock(ApprovalWorkflowService.class),
-                distributedLockService, null);
+                distributedLockService, org.mockito.Mockito.mock(com.aicabinet.trade.mapper.InventoryWriteOffMapper.class), null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
     }
 

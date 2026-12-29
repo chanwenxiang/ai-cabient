@@ -24,8 +24,8 @@ public interface InventoryLossRateMapper {
                    COALESCE(SUM(w.cost_cents), 0) AS write_off_cost_cents,
                    SUM(CASE WHEN w.cost_cents IS NULL THEN 1 ELSE 0 END) AS missing_cost_count
             FROM inventory_write_off w
-            WHERE w.created_at >= #{from} AND w.created_at < #{to}
-              AND w.device_id IS NOT NULL AND w.device_id <> ''
+            WHERE w.created_at >= #{from} AND w.created_at &lt; #{to}
+              AND w.device_id IS NOT NULL AND w.device_id != ''
               <if test="deviceIds != null">AND w.device_id IN
                 <foreach collection="deviceIds" item="d" open="(" separator="," close=")">#{d}</foreach></if>
             GROUP BY w.device_id
@@ -43,7 +43,7 @@ public interface InventoryLossRateMapper {
                    COALESCE(SUM(w.cost_cents), 0) AS write_off_cost_cents,
                    SUM(CASE WHEN w.cost_cents IS NULL THEN 1 ELSE 0 END) AS missing_cost_count
             FROM inventory_write_off w
-            WHERE w.created_at >= #{from} AND w.created_at < #{to}
+            WHERE w.created_at >= #{from} AND w.created_at &lt; #{to}
               <if test="deviceIds != null">AND w.device_id IN
                 <foreach collection="deviceIds" item="d" open="(" separator="," close=")">#{d}</foreach></if>
             GROUP BY w.operator_id
@@ -62,9 +62,9 @@ public interface InventoryLossRateMapper {
                    SUM(CASE WHEN l.unit_cost_cents IS NOT NULL THEN 1 ELSE 0 END) AS costed_line_count
             FROM cabinet_order_line l
             JOIN cabinet_order o ON o.order_id = l.order_id
-            WHERE o.created_at >= #{from} AND o.created_at < #{to}
-              AND UPPER(COALESCE(o.status, '')) <> 'FAILED'
-              AND o.device_id IS NOT NULL AND o.device_id <> ''
+            WHERE o.created_at >= #{from} AND o.created_at &lt; #{to}
+              AND UPPER(COALESCE(o.status, '')) != 'FAILED'
+              AND o.device_id IS NOT NULL AND o.device_id != ''
               <if test="deviceIds != null">AND o.device_id IN
                 <foreach collection="deviceIds" item="d" open="(" separator="," close=")">#{d}</foreach></if>
             GROUP BY o.device_id
@@ -82,8 +82,8 @@ public interface InventoryLossRateMapper {
                    SUM(CASE WHEN l.unit_cost_cents IS NOT NULL THEN 1 ELSE 0 END) AS costed_line_count
             FROM cabinet_order_line l
             JOIN cabinet_order o ON o.order_id = l.order_id
-            WHERE o.created_at >= #{from} AND o.created_at < #{to}
-              AND UPPER(COALESCE(o.status, '')) <> 'FAILED'
+            WHERE o.created_at >= #{from} AND o.created_at &lt; #{to}
+              AND UPPER(COALESCE(o.status, '')) != 'FAILED'
               <if test="deviceIds != null">AND o.device_id IN
                 <foreach collection="deviceIds" item="d" open="(" separator="," close=")">#{d}</foreach></if>
             </script>

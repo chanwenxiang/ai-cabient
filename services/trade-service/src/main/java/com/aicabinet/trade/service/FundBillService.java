@@ -644,7 +644,7 @@ public class FundBillService {
             Long operatorId, LocalDate from, LocalDate to) {
         if (from == null || to == null || from.isAfter(to)
                 || !merchantScopeService.isGlobalScope(operatorId)) {
-            return Map.of();
+            return new HashMap<>();
         }
         return marginLockMapper.findByBizDateBetween(from, to).stream()
                 .collect(Collectors.toMap(FinanceMarginDailyLock::getBizDate,

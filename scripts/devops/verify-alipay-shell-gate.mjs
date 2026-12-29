@@ -173,6 +173,23 @@ try {
       );
     }
   }
+
+  // 2026-12-29（壳已弃用转残留防改活）：防空扫下限本身也要能红——空壳目录必须 exit 1，
+  // 不得静默绿（门禁规则 5）。
+  {
+    const emptyShell = resolve(SANDBOX, 'empty-shell');
+    mkdirSync(emptyShell, { recursive: true });
+    const r = await runAsync(process.execPath, [resolve(ROOT, GATE_REL)], {
+      cwd: ROOT,
+      env: { ...process.env, SHELL_GATE_ROOT: emptyShell }
+    });
+    const out = `${r.stdout || ''}${r.stderr || ''}`;
+    check(
+      '④ 防空扫（空壳目录）',
+      r.status === 1 && out.includes('目录被移走/清空时门禁必须红'),
+      `exit=${r.status}，期望 1 且报防空扫；实得：${out.slice(0, 300)}`
+    );
+  }
 } finally {
   await removeSandbox();
   for (const [p, before] of hashesBefore) {

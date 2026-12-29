@@ -203,11 +203,13 @@ const negativeCases = [
   [
     'MA-504',
     'orderDetail',
-    (s) =>
-      s.replace(
-        'refundAmountCents: isPartial ? estimatedCents : order.value?.totalAmountCents,',
-        'refundAmountCents: order.value?.totalAmountCents,'
-      )
+    (s) => s.replace('refundAmountCents: estimatedCents,', 'refundAmountCents: 0,')
+  ],
+  // 2026-12-29：全额/按行统一取服务端预估；把预估来源换成本地总额 ⇒ 必须报红
+  [
+    'MA-504',
+    'orderDetail',
+    (s) => s.replace('estimatedCents = estimate?.refundCents ?? null;', 'estimatedCents = 0;')
   ],
   // MA-512 后端：把同源调用改掉 ⇒ 必须报红（门禁能红才算门禁）
   [

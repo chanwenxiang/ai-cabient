@@ -91,4 +91,19 @@ assert.ok(
   'R3 告警类型未判红'
 );
 
-console.log('[check-payscore-order-link.test] OK：5 项断言全过（R1/R2/R3 负向）');
+// 2026-12-29：R2 原用固定 3000 字符窗口——本轮 PayScoreService 方法加长后 setOrderId 被挤出
+// 窗口导致假红。改为花括号配平取整方法体后，契约前垫 >3000 字符仍须判定通过。
+write(UNPAID, unpaid);
+write(
+  PAY,
+  `class PayScoreService {
+  void completeWechatOrderForSession(String id, Order o) {
+${'    // pad\n'.repeat(400)}    po.setOrderId(o.getOrderId());
+  }
+}`
+);
+assert.deepEqual(gate.evaluate(BOX), [], '长方法体（>3000 字符）R2 不应误红');
+
+console.log(
+  '[check-payscore-order-link.test] OK：6 项断言全过（R1/R2/R3 负向 + 长方法体 R2 正向）'
+);

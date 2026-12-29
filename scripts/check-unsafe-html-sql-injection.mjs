@@ -45,6 +45,12 @@ const ALLOWLIST = [
     pattern: 'dangerouslyUseHTMLString',
     reason:
       'ElMessageBox 多行探测结果需保留逐行排版；lines 的 channel/detail 均经 escapeHtml 转义，仅静态 <div> 骨架（第13轮复核）'
+  },
+  {
+    file: 'services/trade-service/src/main/resources/mapper/CabinetMonthlyPnlMapper.xml',
+    pattern: '\\$\\{alias\\}',
+    reason:
+      '${alias} 不是用户输入：全部 9 处 <include refid="pnlDeviceFilter"> 均以 <property name="alias" value="o|s|b|w|t|d"/> 传入静态单字母表别名（MyBatis 片段参数），设备集合本身仍走 <foreach> #{item} 绑定'
   }
 ];
 

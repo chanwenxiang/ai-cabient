@@ -1686,9 +1686,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["authorizationStatus"];
         put?: never;
         post: operations["requestAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/payout/wechat/authorization/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["closeAuthorization"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10247,6 +10263,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/jiangyi/sku-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["skuOptions_1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/jiangyi/products/{barCode}/state": {
         parameters: {
             query?: never;
@@ -14052,6 +14084,10 @@ export interface components {
             /** Format: int64 */
             managerUserId?: number;
             managerUserIds?: number[];
+            operationMode?: string;
+            merchantId?: string;
+            /** Format: int64 */
+            lineLeaderUserId?: number;
         };
         ApiResponseWarehouseDto: {
             /** Format: int32 */
@@ -14069,6 +14105,10 @@ export interface components {
             /** Format: int64 */
             managerUserId?: number;
             managers?: components["schemas"]["WarehouseManagerDto"][];
+            operationMode?: string;
+            merchantId?: string;
+            /** Format: int64 */
+            lineLeaderUserId?: number;
         };
         WarehouseManagerDto: {
             /** Format: int64 */
@@ -14235,6 +14275,7 @@ export interface components {
             manufacturer?: string;
             productionLicenseNo?: string;
             originPlace?: string;
+            expectedStatus?: string;
         };
         ApiResponseSkuCatalogDto: {
             /** Format: int32 */
@@ -14649,6 +14690,7 @@ export interface components {
             /** Format: int64 */
             primaryDeptId?: number;
             phoneSmsCode?: string;
+            currentPassword?: string;
         };
         ApiResponseOpsOperatorDto: {
             /** Format: int32 */
@@ -14680,6 +14722,7 @@ export interface components {
             email?: string;
             avatarUrl?: string;
             phoneSmsCode?: string;
+            currentPassword?: string;
         };
         ApiResponseOpsMeDto: {
             /** Format: int32 */
@@ -15440,6 +15483,8 @@ export interface components {
         };
         MerchantPrepOrderSaveRequest: {
             items?: components["schemas"]["MerchantPrepOrderItemUpdate"][];
+            expectedItemsVersion?: string;
+            remark?: string;
         };
         ApiResponseMerchantPrepOrderDetailDto: {
             /** Format: int32 */
@@ -15474,6 +15519,7 @@ export interface components {
             /** Format: int32 */
             uncheckedCount?: number;
             items?: components["schemas"]["MerchantPrepOrderItemDto"][];
+            itemsVersion?: string;
         };
         MerchantPrepOrderItemDto: {
             /** Format: int64 */
@@ -16684,9 +16730,16 @@ export interface components {
             /** Format: date-time */
             completedAt?: string;
             lines?: components["schemas"]["StocktakeLineDto"][];
+            warehouseOperationMode?: string;
+            autoLossResponsibleParty?: string;
+            lossMerchantId?: string;
+            /** Format: int64 */
+            lossLineLeaderUserId?: number;
         };
         AdjustStocktakeRequest: {
             lineIds?: number[];
+            lossDiffReason?: string;
+            lossResponsibleParty?: string;
         };
         ApiResponseWarehouseOutboundEnriched: {
             /** Format: int32 */
@@ -19489,6 +19542,7 @@ export interface components {
             password?: string;
             displayName?: string;
             roleKey?: string;
+            merchantId?: string;
         };
         ApiResponseMerchantUserDto: {
             /** Format: int32 */
@@ -19803,6 +19857,9 @@ export interface components {
             /** Format: int64 */
             assetId?: number;
             eventType: string;
+        };
+        ClaimCampaignRequest: {
+            idempotencyKey?: string;
         };
         SubmitFeedbackRequest: {
             feedbackType: string;
@@ -21311,12 +21368,6 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
-        ApiResponseListSettlementPayeeDto: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["SettlementPayeeDto"][];
-        };
         ApiResponseSettlementBillAdjustmentSummary: {
             /** Format: int32 */
             code?: number;
@@ -22234,17 +22285,26 @@ export interface components {
             message?: string;
             data?: components["schemas"]["MerchantRoleTemplateDto"][];
         };
-        ApiResponseListMerchantFeeLedger: {
+        ApiResponsePageResultMerchantFeeLedger: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["MerchantFeeLedger"][];
+            data?: components["schemas"]["PageResultMerchantFeeLedger"];
         };
-        ApiResponseListMachinePayeeBill: {
+        PageResultMerchantFeeLedger: {
+            items?: components["schemas"]["MerchantFeeLedger"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
+        };
+        ApiResponsePageResultMachinePayeeBill: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["MachinePayeeBill"][];
+            data?: components["schemas"]["PageResultMachinePayeeBill"];
         };
         MachinePayeeBill: {
             /** Format: int64 */
@@ -22278,6 +22338,15 @@ export interface components {
             remark?: string;
             /** Format: date-time */
             createdAt?: string;
+        };
+        PageResultMachinePayeeBill: {
+            items?: components["schemas"]["MachinePayeeBill"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
         };
         ApiResponseMachinePositionConfig: {
             /** Format: int32 */
@@ -30536,6 +30605,34 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    authorizationStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseWechatPayoutAuthResponse"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     requestAuthorization: {
         parameters: {
             query?: never;
@@ -30548,6 +30645,34 @@ export interface operations {
                 "application/json": components["schemas"]["AuthorizationRequest"];
             };
         };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseWechatPayoutAuthResponse"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    closeAuthorization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {
@@ -33088,6 +33213,9 @@ export interface operations {
                 supplierId?: string;
                 siteContractId?: number;
                 deviceId?: string;
+                page?: number;
+                size?: number;
+                sortDir?: string;
             };
             header?: never;
             path?: never;
@@ -33101,7 +33229,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseListSettlementPayeeDto"];
+                    "*/*": components["schemas"]["ApiResponseObject"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -42324,7 +42452,9 @@ export interface operations {
     };
     markRead: {
         parameters: {
-            query?: never;
+            query?: {
+                merchantId?: string;
+            };
             header?: never;
             path: {
                 id: number;
@@ -42902,7 +43032,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ClaimCampaignRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -49081,6 +49215,9 @@ export interface operations {
                 merchantId?: string;
                 status?: string;
                 feeType?: string;
+                page?: number;
+                size?: number;
+                sortDir?: string;
             };
             header?: never;
             path?: never;
@@ -49094,7 +49231,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseListMerchantFeeLedger"];
+                    "*/*": components["schemas"]["ApiResponsePageResultMerchantFeeLedger"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -49112,6 +49249,8 @@ export interface operations {
             query?: {
                 billMonth?: string;
                 status?: string;
+                page?: number;
+                size?: number;
             };
             header?: never;
             path?: never;
@@ -49125,7 +49264,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseListMachinePayeeBill"];
+                    "*/*": components["schemas"]["ApiResponsePageResultMachinePayeeBill"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -49343,6 +49482,34 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseStdSkuSearchResult"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    skuOptions_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListPromotionSkuOptionDto"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -53808,6 +53975,7 @@ export interface operations {
         parameters: {
             query?: {
                 deviceId?: string;
+                merchantId?: string;
             };
             header?: never;
             path?: never;
@@ -53894,6 +54062,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                merchantId?: string;
             };
             header?: never;
             path?: never;
@@ -53922,7 +54091,9 @@ export interface operations {
     };
     unreadCount: {
         parameters: {
-            query?: never;
+            query?: {
+                merchantId?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

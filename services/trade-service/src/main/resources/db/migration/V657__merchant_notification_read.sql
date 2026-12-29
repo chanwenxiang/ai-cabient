@@ -8,7 +8,9 @@
 --   新副本上线后新标记只落本表，回滚旧副本时这批已读会重新显示未读，无数据损坏）
 -- ROLLBACK: 可逆——回滚即删除新建的 merchant_notification_read 表（建表逆向操作）；回滚后已读回到商户级共享口径
 -- TABLES: merchant_notification_read（新增 1 表）
--- COMPETITOR_REF: 不适用（内部消息已读状态建模，无竞品功能面对应；非新业务能力）
+-- COMPETITOR_REF: CB-100
+--   （CB-100 通知按自然人而非平台账号建模口径：本迁移仅把站内通知已读状态从商户级共享 read_at
+--   改为按操作员一行记录，非新业务能力）
 -- NOTES:
 --   · 号段：V656 已被 approval_instance_signed_amount 占用，本脚本取 V657；
 --     并行 lane 可能同时取号，提交前父代理再核最大号，若 V657 被占则整体顺延并同步改本注释。

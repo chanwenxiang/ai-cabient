@@ -379,7 +379,7 @@ int grossCents = paymentOperationMapper.chargedCompletedCents(order.getOrderId()
             return;
         }
         try {
-            opsExceptionService.report("PAYSCORE_FAILED_BUT_ORDER_PAID_NO_EVIDENCE", "HIGH",
+            opsExceptionService.report("PAYSCORE_ORDER_PAID_NO_EVIDENCE", "HIGH",
                     new OpsExceptionService.ExceptionReport.ExceptionRefs(
                             order.getDeviceId(), order.getSessionId(), order.getOrderId(), order.getUserId()),
                     "支付分扣款失败但订单已置已支付且无实收证据", detail);

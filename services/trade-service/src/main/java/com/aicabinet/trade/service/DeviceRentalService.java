@@ -590,18 +590,16 @@ public class DeviceRentalService {
         // 此前只有功能权限、没有数据范围：域受限运营可给任意商户的柜机造出租金账单。
         merchantScopeService.requireDeviceAccess(operatorId, deviceId);
         String month = monthResolver.resolve(billMonth);
-        return runWithLock(deviceId, month, () -> generateOneInNewTx(operatorId, deviceId, month));
+        return runWithLock(deviceId, month,
+                () -> self != null
+                        ? self.doGenerateOneInNewTx(operatorId, deviceId, month)
+                        : doGenerateOneInNewTx(operatorId, deviceId, month));
     }
 
     /** 单柜出账独立事务入口（整批隔离：一柜失败只回滚该柜）。 */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public DeviceRentalBill doGenerateOneInNewTx(Long operatorId, String deviceId, String month) {
         return doGenerateOne(operatorId, deviceId, month);
-    }
-
-    private DeviceRentalBill generateOneInNewTx(Long operatorId, String deviceId, String month) {
-        DeviceRentalService proxy = self != null ? self : this;
-        return proxy.doGenerateOneInNewTx(operatorId, deviceId, month);
     }
 
     /** 全量出账（手动）。不挂整批事务：逐柜 REQUIRES_NEW + 逐柜捕获，见 generateAllInternal。 */
@@ -778,7 +776,9 @@ public class DeviceRentalService {
             // 已成功柜的账单保留（幂等重跑只补失败柜）。
             try {
                 created.add(runWithLock(device.getDeviceId(), month,
-                        () -> generateOneInNewTx(operatorId, device.getDeviceId(), month)));
+                        () -> self != null
+                                ? self.doGenerateOneInNewTx(operatorId, device.getDeviceId(), month)
+                                : doGenerateOneInNewTx(operatorId, device.getDeviceId(), month)));
             } catch (Exception e) {
                 failed++;
                 log.error("rental bill generation failed deviceId={} month={} operatorId={}",

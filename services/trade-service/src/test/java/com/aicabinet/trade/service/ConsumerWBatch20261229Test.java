@@ -62,7 +62,7 @@ class ConsumerWBatch20261229Test {
         assertTrue(unpaid.contains("hasPayScoreDoneEvidence"));
         assertTrue(unpaid.contains("实收证据不足"));
         String notify = source("service/PayScoreOrderNotifyService.java");
-        assertTrue(notify.contains("PAYSCORE_FAILED_BUT_ORDER_PAID_NO_EVIDENCE"));
+        assertTrue(notify.contains("PAYSCORE_ORDER_PAID_NO_EVIDENCE"));
         assertTrue(notify.contains("chargedEvidence"));
     }
 

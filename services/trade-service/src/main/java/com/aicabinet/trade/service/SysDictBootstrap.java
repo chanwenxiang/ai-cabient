@@ -547,6 +547,8 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "INVENTORY_MISMATCH", "库存差异",
                 // R20 支付分契约（PayScoreOrderNotifyService）：回调 DONE 但订单已终态的资金异常
                 "PAYSCORE_DONE_ON_TERMINAL_ORDER", "支付分扣款到账但订单已终态",
+                // 2026-12-29：扣款失败但订单已 PAID 且无实收证据（原 42 字符超 varchar(32)，缩为 31 字符）
+                "PAYSCORE_ORDER_PAID_NO_EVIDENCE", "支付分单已支付但无实收证据",
                 // 以下 14 类是代码真会写、但字典此前缺项的类型（G7 §7.27 FS-G7-5）：异常台按
                 // exception_type 渲染标签，缺项 ⇒ 行落了后台显示不出类型。标签取各 report 站点的 title 原文。
                 // 门禁 check:exception-type-dict 守住「report 字面量 ⊆ 本内置集」，新类型漏登记即红。
