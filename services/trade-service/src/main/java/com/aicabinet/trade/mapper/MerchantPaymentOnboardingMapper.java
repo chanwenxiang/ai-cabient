@@ -59,7 +59,33 @@ public interface MerchantPaymentOnboardingMapper extends BaseTradeMapper<Merchan
     default Page<MerchantPaymentOnboarding> searchPage(String merchantId, String channel, String status,
                                                        Collection<String> merchantIds, Long onboardingId,
                                                        int page, int size) {
+        return searchPage(merchantId, channel, status, merchantIds, onboardingId, null, null, page, size);
+    }
+
+    /** keyword 按商户编号/外部商户号/外部引用包含匹配，商户名称经 nameMatchedMerchantIds 并入；仍与范围取交集。 */
+    default Page<MerchantPaymentOnboarding> searchPage(String merchantId, String channel, String status,
+                                                       Collection<String> merchantIds, Long onboardingId,
+                                                       String keyword,
+                                                       Collection<String> nameMatchedMerchantIds,
+                                                       int page, int size) {
         var q = scopedQuery(merchantId, channel, status, merchantIds, onboardingId);
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            Long numericId = null;
+            try { numericId = Long.valueOf(keyword.trim()); } catch (NumberFormatException ignored) { }
+            Long idKw = numericId;
+            q.and(w -> {
+                w.like(MerchantPaymentOnboarding::getMerchantId, kw)
+                        .or().like(MerchantPaymentOnboarding::getExternalMchId, kw)
+                        .or().like(MerchantPaymentOnboarding::getExternalRef, kw);
+                if (nameMatchedMerchantIds != null && !nameMatchedMerchantIds.isEmpty()) {
+                    w.or().in(MerchantPaymentOnboarding::getMerchantId, nameMatchedMerchantIds);
+                }
+                if (idKw != null) {
+                    w.or().eq(MerchantPaymentOnboarding::getOnboardingId, idKw);
+                }
+            });
+        }
         return selectPage(new Page<>(page + 1L, size), q);
     }
 

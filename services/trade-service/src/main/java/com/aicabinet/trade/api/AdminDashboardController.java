@@ -483,8 +483,9 @@ public class AdminDashboardController {
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size,
             @RequestParam(name = "status", required = false) String status,
-            @RequestParam(name = "userId", required = false) Long userId) {
-        return ApiResponse.ok(display().enrichRecharges(adminService.listRecharges(operatorId(request), page, size, status, userId)));
+            @RequestParam(name = "userId", required = false) Long userId,
+            @RequestParam(name = "keyword", required = false) String keyword) {
+        return ApiResponse.ok(display().enrichRecharges(adminService.listRecharges(operatorId(request), page, size, status, userId, keyword))); 
     }
 
     @RequiresPermissions("ops:recharge:edit")

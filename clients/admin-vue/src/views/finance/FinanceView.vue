@@ -152,6 +152,15 @@
         class="sku-panel"
       >
         <template #actions>
+          <el-input
+            v-model="keyword"
+            clearable
+            placeholder="商品编号 / 名称（仅 Top20 内）"
+            style="width: 240px"
+            @keyup.enter="searchKeyword"
+            @clear="searchKeyword"
+          />
+          <el-button @click="resetKeyword">重置</el-button>
           <el-button v-if="canAccessPath('/skus')" link type="primary" @click="goPath('/skus')"
             >商品管理</el-button
           >
@@ -164,7 +173,11 @@
               row-key="skuId"
               selectable
               :show-refresh="false"
-              empty-text="暂无商品毛利数据"
+              :empty-text="
+                keyword.trim()
+                  ? `Top20 内未找到与「${keyword.trim()}」匹配的商品，可清空关键词看全部`
+                  : '暂无商品毛利数据'
+              "
               :csv="csvOptions"
             >
               <el-table-column prop="skuId" label="商品编号" min-width="120" class-name="col-text">
@@ -316,6 +329,8 @@ const route = useRoute();
 const solidifying = ref(false);
 const loadError = ref('');
 const days = ref(parseDays(route.query.days));
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
+const appliedKeyword = ref(keyword.value);
 const chartKind = ref<ChartKind>('area');
 const stats = ref<FinanceStats>({});
 const daily = ref<FinanceDaily[]>([]);
@@ -349,9 +364,19 @@ const crud = useCrudTable<FinanceSku>({
         reportAsOf.value = data.asOf || data.summary?.asOf;
         daily.value = data.daily || [];
       }
-      // 榜单无服务端分页（后端上限 20 条），整表一页返回。
+      // 榜单无服务端分页（后端上限 20 条），整表一页返回；关键词只在 Top20 内过滤（占位已明示）。
       // 不配本地排序：后端已按毛利降序下发 Top20，本地按 skuId 重排会打乱毛利名次。
-      return data.topSkus || [];
+      const kw = appliedKeyword.value.trim().toLowerCase();
+      const rows = data.topSkus || [];
+      return kw
+        ? rows.filter((r) =>
+            [r.skuId, r.skuName].some((x) =>
+              String(x || '')
+                .toLowerCase()
+                .includes(kw)
+            )
+          )
+        : rows;
     } catch (e) {
       // 整页错误态（el-result）由页面维护；错误提示交给 useCrudTable 统一弹出
       if (seq === fetchSeq) {
@@ -401,6 +426,22 @@ function parseDays(raw: unknown): number {
     ElMessage.warning('天数仅支持 1 / 7 / 30 / 90，已回退为近 1 天');
   }
   return 1;
+}
+
+function searchKeyword() {
+  appliedKeyword.value = keyword.value;
+  void router.replace({
+    query: {
+      ...route.query,
+      keyword: keyword.value.trim() ? keyword.value.trim() : undefined
+    }
+  });
+  void crud.search();
+}
+
+function resetKeyword() {
+  keyword.value = '';
+  searchKeyword();
 }
 
 function onDaysChange() {
@@ -615,6 +656,17 @@ async function solidifyYesterday() {
     solidifying.value = false;
   }
 }
+
+watch(
+  () => route.query.keyword,
+  () => {
+    const next = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+    if (next === keyword.value) return;
+    keyword.value = next;
+    appliedKeyword.value = next;
+    void crud.search();
+  }
+);
 
 watch(
   () => route.query.days,

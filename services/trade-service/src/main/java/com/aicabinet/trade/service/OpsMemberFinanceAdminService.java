@@ -204,13 +204,19 @@ public class OpsMemberFinanceAdminService {
     @Transactional(readOnly = true)
     public PageResult<RechargeOrderDto> listRecharges(Long operatorId, int page, int size,
                                                       String status, Long userId) {
+        return listRecharges(operatorId, page, size, status, userId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<RechargeOrderDto> listRecharges(Long operatorId, int page, int size,
+                                                      String status, Long userId, String keyword) {
         permissionService.requirePermission(operatorId, "ops:recharge:list");
         // page/size 未钳制时 PageRequest.of 对负页/0 尺寸抛 IllegalArgument 变 500
         // （余额退款/开票列表均已钳制，本处对齐）。
         Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100),
                 Sort.by(Sort.Direction.DESC, CREATEDAT));
         String st = (status == null || status.isBlank()) ? null : status.trim().toUpperCase();
-        Page<RechargeOrder> result = rechargeOrderRepository.search(st, userId, pageable);
+        Page<RechargeOrder> result = rechargeOrderRepository.search(st, userId, keyword, pageable); 
         return new PageResult<>(
                 result.getContent().stream().map(this::toRechargeDto).toList(),
                 result.getNumber(),

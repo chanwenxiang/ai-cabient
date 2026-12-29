@@ -51,10 +51,14 @@ export function buildCategoryParts(
   return parts.map((p) => ({ ...p, pct: `${((p.value / total) * 100).toFixed(1)}%` }));
 }
 
-/** 标题明示口径：超过 TopN 个正营收品类时标注「TopN + 其余」，否则不误导。 */
+/**
+ * 标题明示口径：超过 TopN 个正营收品类时标注「TopN + 其余」，否则不误导。
+ * 金额为后端 revenueCents＝销售额（未扣退款，净额是 netRevenueCents），标题须明示，
+ * 不能与净营收口径混读。
+ */
 export function categoryTitle(rows: CategoryRevenueRow[], topN: number = CATEGORY_TOP_N): string {
   const positiveCount = rows.filter((r) => Number(r.revenueCents) > 0).length;
   return positiveCount > topN
-    ? `品类销售构成（近 30 天 · Top${topN} + 其余）`
-    : '品类销售构成（近 30 天）';
+    ? `品类销售构成（近 30 天 · Top${topN} + 其余 · 销售额未扣退款）`
+    : '品类销售构成（近 30 天 · 销售额未扣退款）';
 }

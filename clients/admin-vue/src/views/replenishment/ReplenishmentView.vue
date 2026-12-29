@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >补货调度<HelpTip
-                content="路线 / 履约取证 / 临期下架；签到 GPS、用时与理货明细可核对现场履约。"
+                content="路线 / 履约取证 / 临期下架；签到 GPS、用时与理货明细可核对现场履约。列表按服务端默认顺序，暂不支持按编号排序。"
                 aria-label="补货调度范围"
             /></span>
           </div>
@@ -83,6 +83,21 @@
 
     <el-tabs v-model="tab" v-stable-tabs @tab-change="onTabChange">
       <el-tab-pane label="补货路线" name="routes">
+        <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchRoutes">
+          <el-form-item label="关键词" class="filter-item-grow">
+            <el-input
+              v-model="routeKeyword"
+              clearable
+              placeholder="路线名称 / 路线编号 / 负责人编号"
+              data-testid="replenishment-route-keyword-filter"
+              @keyup.enter="searchRoutes"
+              @clear="searchRoutes"
+            />
+          </el-form-item>
+          <el-form-item class="filter-item-actions">
+            <el-button type="primary" @click="searchRoutes">查询</el-button>
+          </el-form-item>
+        </el-form>
         <div class="table-scroll">
           <div class="table-scroll-inner">
             <CrudTable
@@ -90,7 +105,6 @@
               row-key="routeId"
               selectable
               :empty-text="routesEmptyText"
-              sort-field-label="路线ID"
             >
               <el-table-column
                 type="expand"
@@ -245,9 +259,14 @@
                             label-class-name="col-text"
                           >
                             <template #default="scope">
-                              <el-tag v-if="scope.row.outboundId" size="small" type="warning">{{
-                                scope.row.outboundId
-                              }}</el-tag>
+                              <el-link
+                                v-if="scope.row.outboundId"
+                                type="primary"
+                                :underline="false"
+                                title="去仓库·出库单查看"
+                                @click.stop="goWarehouseOutbound(scope.row.outboundId)"
+                                >{{ scope.row.outboundId }}</el-link
+                              >
                               <span v-else class="muted">现场</span>
                             </template>
                           </el-table-column>
@@ -432,8 +451,6 @@
               class="report-table"
               empty-text=" "
               row-key="taskId"
-              :default-sort="taskIdDefaultSort"
-              @sort-change="onTaskIdSortChange"
               @selection-change="onFulfillmentSelectionChange"
             >
               <template #empty
@@ -448,13 +465,7 @@
                 class-name="col-status"
                 label-class-name="col-status"
               />
-              <el-table-column
-                prop="taskId"
-                label="任务"
-                width="88"
-                class-name="col-text"
-                sortable="custom"
-              >
+              <el-table-column prop="taskId" label="任务" width="88" class-name="col-text">
                 <template #default="{ row }">
                   <span class="cell-id">{{ row.taskId }}</span>
                 </template>
@@ -609,6 +620,21 @@
       </el-tab-pane>
 
       <el-tab-pane label="临期下架" name="expiry">
+        <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchExpiry">
+          <el-form-item label="关键词" class="filter-item-grow">
+            <el-input
+              v-model="expiryKeyword"
+              clearable
+              placeholder="设备 / 商品编号 / 批次 / 任务号"
+              data-testid="replenishment-expiry-keyword-filter"
+              @keyup.enter="searchExpiry"
+              @clear="searchExpiry"
+            />
+          </el-form-item>
+          <el-form-item class="filter-item-actions">
+            <el-button type="primary" @click="searchExpiry">查询</el-button>
+          </el-form-item>
+        </el-form>
         <div class="tab-toolbar">
           <el-alert
             type="warning"
@@ -643,7 +669,7 @@
               :table="crudExpiry"
               row-key="taskId"
               selectable
-              empty-text="当前无临期下架任务"
+              :empty-text="expiryEmptyText"
             >
               <el-table-column label="设备" min-width="120" class-name="col-text">
                 <template #default="{ row }">
@@ -851,7 +877,6 @@ import { useReplenishmentTaskActions } from '@/composables/replenishment/useRepl
 import { useReplenishmentRoutePlanning } from '@/composables/replenishment/useReplenishmentRoutePlanning';
 import ReplenishmentPlanRouteDialog from '@/components/replenishment/ReplenishmentPlanRouteDialog.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
-import { useIdColumnSort } from '@/composables/useIdColumnSort';
 import { useListCsv } from '@/composables/useListCsv';
 import { useNavAccess } from '@/composables/useNavAccess';
 import { useAuthStore } from '@/stores/auth';
@@ -876,12 +901,7 @@ const { goPath } = useNavAccess();
 const auth = useAuthStore();
 const canEdit = computed(() => auth.hasPerm('ops:replenishment:edit'));
 
-// 主列表排序统一走 CrudTable 工具条「升/降序」；履约记录 tab 未迁壳，保留表头排序
-const {
-  defaultSort: taskIdDefaultSort,
-  onSortChange: onTaskIdSortChange,
-  sortById: sortTasksById
-} = useIdColumnSort<Row>('taskId');
+// 服务端分页列表不做本地排序（只排当前页是假顺序）；路线展开行内任务为全量子集，可本地按任务号排
 
 function sortedRouteTasks(tasks: Row[] | undefined | null): Row[] {
   return sortByPrimaryKey(tasks || [], 'taskId', 'asc');
@@ -995,6 +1015,9 @@ const size = ref(20);
 const focusDeviceId = ref('');
 const focusRequestId = ref('');
 const fulfillmentStatus = ref('');
+/** 路线/临期关键词（后端 keyword，与设备焦点取交集；履约关键词仍走 fulfillmentKeyword）。 */
+const routeKeyword = ref('');
+const expiryKeyword = ref('');
 const routes = ref<Row[]>([]);
 const fulfillmentTasksList = ref<Row[]>([]);
 const devices = ref<Row[]>([]);
@@ -1036,7 +1059,16 @@ const fulfillmentEmptyText = computed(() => {
   return '暂无履约记录';
 });
 const routesEmptyText = computed(() =>
-  focusDeviceId.value.trim() ? `设备 ${focusDeviceId.value} 暂无关联补货路线` : '暂无补货路线'
+  routeKeyword.value.trim()
+    ? `没有匹配「${routeKeyword.value.trim()}」的补货路线`
+    : focusDeviceId.value.trim()
+      ? `设备 ${focusDeviceId.value} 暂无关联补货路线`
+      : '暂无补货路线'
+);
+const expiryEmptyText = computed(() =>
+  expiryKeyword.value.trim()
+    ? `没有匹配「${expiryKeyword.value.trim()}」的临期下架任务`
+    : '当前无临期下架任务'
 );
 
 const tabTotal = computed(() => {
@@ -1046,7 +1078,7 @@ const tabTotal = computed(() => {
   return 0;
 });
 
-const pagedFulfillment = computed(() => sortTasksById(fulfillmentTasksList.value));
+const pagedFulfillment = computed(() => fulfillmentTasksList.value);
 
 watch([focusDeviceId, fulfillmentStatus], () => {
   page.value = 1;
@@ -1075,11 +1107,12 @@ const crudRoutes = useCrudTable<Row>({
   rowKey: (r) => r.routeId,
   errorMessage: '补货数据加载失败',
   autoLoad: false,
-  sort: { prop: 'routeId', mode: 'local' },
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
   fetchPage: async (params) => {
     await loadSummary();
     const extra: Record<string, string> = {};
     if (focusDeviceId.value.trim()) extra.deviceId = focusDeviceId.value.trim();
+    if (routeKeyword.value.trim()) extra.keyword = routeKeyword.value.trim();
     const data = await api.request<{ items: Row[]; total: number }>(
       AdminEndpoints.replenishmentRoutes(replenishmentPageQuery(params, extra)),
       'GET'
@@ -1102,6 +1135,7 @@ const crudExpiry = useCrudTable<Row>({
     // total 仍是全量 ⇒ 从设备详情下钻时「显示 N 条 / 共 M 条」不符且翻页大面积空。
     const focusAtFetch = focusDeviceId.value.trim();
     if (focusAtFetch) extra.deviceId = focusAtFetch;
+    if (expiryKeyword.value.trim()) extra.keyword = expiryKeyword.value.trim();
     let data: { items: Row[]; total: number };
     try {
       data = await api.request<{ items: Row[]; total: number }>(
@@ -1458,10 +1492,13 @@ async function loadTab(name: string, force = false) {
 
 const reloadCurrentTab = () => loadTab(tab.value, true);
 
-/** 缝合补货动线：从任务直接跳到仓库·出库单 tab（出库单列表按时间排序，单号在首屏可查） */
-function goWarehouseOutbound(_outboundId: string | number) {
+/** 缝合补货动线：从任务跳到仓库·出库单 tab 并带单号，落到当前这张出库单（不落全量列表） */
+function goWarehouseOutbound(outboundId: string | number) {
   // 出库单属「领货与调拨」子页；旧入口 /warehouse 只剩 router redirect（侧栏已下线）
-  void router.push({ path: '/warehouse/fulfillment', query: { tab: 'outbounds' } });
+  void router.push({
+    path: '/warehouse/fulfillment',
+    query: { tab: 'outbounds', outboundId: String(outboundId) }
+  });
 }
 
 const {
@@ -1584,7 +1621,13 @@ async function submitReassign() {
 }
 
 function goStockHealthFromPlan() {
+  // 已选单柜时带 deviceId 落到该柜库存；多柜目标页只支持单柜筛选，不冒充已定位
+  const selected = planForm.deviceIds.filter(Boolean);
   closePlan();
+  if (selected.length === 1) {
+    router.push({ path: '/stock-health', query: { deviceId: selected[0] } });
+    return;
+  }
   router.push('/stock-health');
 }
 
@@ -1594,6 +1637,14 @@ const fulfillmentUnassignedOnly = ref(false);
  * 履约记录 tab 的关键词 /「仅含待分配行」走**服务端筛选**（keyword / unassignedOnly 下发），
  * total 即过滤后的行数，翻页不会落到空表。
  */
+function searchRoutes() {
+  void crudRoutes.search();
+}
+
+function searchExpiry() {
+  void crudExpiry.search();
+}
+
 function searchFulfillment() {
   page.value = 1;
   syncRouteQuery();

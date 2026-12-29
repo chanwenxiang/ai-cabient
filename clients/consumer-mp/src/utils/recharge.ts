@@ -171,12 +171,29 @@ function isTransientRechargeQueryError(e: unknown): boolean {
   return /超时|timeout|无法连接|网络|request:fail/i.test(err.message);
 }
 
+/**
+ * 充值订单状态归一：预下单重放判 PAID 时做了 toUpperCase、查单轮询却精确匹配，
+ * 后端回小写/混合大小写时一处认到账一处不认（2026-12-29 不对称收口）。
+ */
+export function normalizeRechargeStatus(status: unknown): string {
+  return String(status || '')
+    .trim()
+    .toUpperCase();
+}
+export function isRechargePaidStatus(status: unknown): boolean {
+  return normalizeRechargeStatus(status) === 'PAID';
+}
+export function isRechargeTerminalStatus(status: unknown): boolean {
+  const s = normalizeRechargeStatus(status);
+  return s === 'CANCELLED' || s === 'REFUNDED';
+}
+
 export async function pollRechargePaid(orderId: string, attempts = 30, intervalMs = 2000) {
   for (let i = 0; i < attempts; i++) {
     try {
       const order = await consumerApi.getRechargeOrder(orderId);
-      if (order.status === 'PAID') return order;
-      if (order.status === 'CANCELLED' || order.status === 'REFUNDED') {
+      if (isRechargePaidStatus(order.status)) return order;
+      if (isRechargeTerminalStatus(order.status)) {
         throw new Error('充值订单已取消或关闭');
       }
     } catch (e) {
@@ -202,11 +219,11 @@ export async function pollRechargePaid(orderId: string, attempts = 30, intervalM
 export async function settleUnknownRechargeOutcome(orderId: string): Promise<'paid'> {
   try {
     const latest = await consumerApi.getRechargeOrder(orderId);
-    if (latest?.status === 'PAID') {
+    if (isRechargePaidStatus(latest?.status)) {
       forgetPendingRecharge(orderId);
       return 'paid';
     }
-    if (latest?.status === 'CANCELLED' || latest?.status === 'REFUNDED') {
+    if (isRechargeTerminalStatus(latest?.status)) {
       forgetPendingRecharge(orderId);
       throw new Error('充值订单已取消或关闭');
     }
@@ -312,7 +329,7 @@ function wxPayMode(prepay: { debugInfo?: Record<string, string>; wxPay?: WxPayLi
  * 结果未知处理，绝不凭文案猜测未扣款。
  */
 export function isWxPayDefinitelyNotInitiated(message: string): boolean {
-  return /仅支持微信小程序|当前环境不支持|not supported|unsupported|参数(错误|缺失|无效)|parameter|missing parameter|invalid (total_fee|parameter|sign|appid|mch|nonce|package|timestamp)|签名(错误|无效)|sign error|access denied|permission denied|未开通/i.test(
+  return /仅支持\u5fae\u4fe1小程序|当前环境不支持|not supported|unsupported|参数(错误|缺失|无效)|parameter|missing parameter|invalid (total_fee|parameter|sign|appid|mch|nonce|package|timestamp)|签名(错误|无效)|sign error|access denied|permission denied|未开通/i.test(
     message
   );
 }
@@ -329,7 +346,16 @@ export function invokeWxRequestPayment(wxPay: WxPayLike): Promise<void> {
       package: pkg,
       signType: (wxPay.signType as 'RSA' | 'MD5' | undefined) || 'RSA',
       paySign: String(wxPay.paySign || ''),
-      success: () => resolve(),
+      success: (res) => {
+        // 与支付宝 tradePay 只认 resultCode 9000 同口径：success 回调也须核 errMsg，
+        // 非 :ok 按结果未知 reject，上层查单收口，不凭回调名假定已付。
+        const msg = String((res as { errMsg?: string })?.errMsg || '');
+        if (!msg || /:ok$/i.test(msg.trim())) {
+          resolve();
+          return;
+        }
+        reject(new Error(msg));
+      },
       fail: (err) => {
         // 用户主动取消不是错误：微信返回 requestPayment:fail cancel 原文（英文平台串，
         // 绕过 notify 封装的中文口径）。转成中文提示，pending 单仍保留由上层兜底续跑。
@@ -343,7 +369,7 @@ export function invokeWxRequestPayment(wxPay: WxPayLike): Promise<void> {
     });
     // #endif
     // #ifndef MP-WEIXIN
-    reject(new Error('真实微信支付仅支持微信小程序；H5 请使用「微信模拟充值」'));
+    reject(new Error('当前环境不支持该支付方式，请在对应应用内重试'));
     // #endif
   });
 }
@@ -371,7 +397,7 @@ export async function runWeChatRecharge(
     throw e;
   }
   // 服务端终态重放：同 key 单已 PAID ⇒ 已到账，不拉收银台、不调 mock 确认
-  if (String(prepay.debugInfo?.status || '').toUpperCase() === 'PAID') {
+  if (isRechargePaidStatus(prepay.debugInfo?.status)) {
     forgetPendingRecharge(prepay.orderId);
     clearRechargeAttempt(key);
     return { orderId: prepay.orderId, mode: 'live' };
@@ -390,7 +416,7 @@ export async function runWeChatRecharge(
     return { orderId: prepay.orderId, mode: 'mock' };
   }
   if (!prepay.wxPay) {
-    throw new Error('支付参数缺失：预下单未返回微信收银台签名，请稍后重试');
+    throw new Error('支付参数缺失：预下单未返回收银台签名，请稍后重试');
   }
   savePendingRechargeOrder(prepay.orderId);
   try {
@@ -539,7 +565,7 @@ async function runAlipayMiniRecharge(
     throw e;
   }
   // 服务端终态重放：同 key 单已 PAID ⇒ 已到账，不拉收银台、不调 mock 确认
-  if (String(prepay.debugInfo?.status || '').toUpperCase() === 'PAID') {
+  if (isRechargePaidStatus(prepay.debugInfo?.status)) {
     forgetPendingRecharge(prepay.orderId);
     clearRechargeAttempt(key);
     return { orderId: prepay.orderId, mode: 'live', settled: true };
@@ -584,12 +610,12 @@ async function runAlipayMiniRecharge(
     // 先查一次订单状态再决定，不能一律判未支付并清 pending（会诱导用户重复支付）。
     try {
       const latest = await consumerApi.getRechargeOrder(prepay.orderId);
-      if (latest?.status === 'PAID') {
+      if (isRechargePaidStatus(latest?.status)) {
         forgetPendingRecharge(prepay.orderId);
         clearRechargeAttempt(key);
         return { orderId: prepay.orderId, mode: 'live', settled: true };
       }
-      if (latest?.status === 'CANCELLED' || latest?.status === 'REFUNDED') {
+      if (isRechargeTerminalStatus(latest?.status)) {
         forgetPendingRecharge(prepay.orderId);
         clearRechargeAttempt(key);
         throw new Error('充值订单已取消或关闭');
@@ -649,7 +675,7 @@ export async function runMockRecharge(
   try {
     const prepay = await consumerApi.createMockRecharge(amountCents, key, channel);
     bindRechargeAttemptOrder(key, prepay.orderId);
-    if (String(prepay.debugInfo?.status || '').toUpperCase() !== 'PAID') {
+    if (!isRechargePaidStatus(prepay.debugInfo?.status)) {
       await consumerApi.confirmMockRecharge(prepay.orderId);
     }
     clearRechargeAttempt(key);

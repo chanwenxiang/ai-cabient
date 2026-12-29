@@ -112,9 +112,14 @@ public class OpsReplenishmentAdminService {
 
     public PageResult<ReplenishmentRouteDto> listRoutesPage(
             Long operatorId, String deviceId, int page, int size) {
+        return listRoutesPage(operatorId, deviceId, null, page, size);
+    }
+
+    public PageResult<ReplenishmentRouteDto> listRoutesPage(
+            Long operatorId, String deviceId, String keyword, int page, int size) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_LIST);
         return replenishmentService.listRoutesPage(
-                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), page, size);
+                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), keyword, page, size);
     }
 
     public PageResult<ReplenishmentFulfillmentTaskDto> listFulfillmentTasksPage(
@@ -200,9 +205,14 @@ public class OpsReplenishmentAdminService {
     }
 
     public PageResult<PullOffTaskDto> listExpiryAlertsPage(Long operatorId, String deviceId, int page, int size) {
+        return listExpiryAlertsPage(operatorId, deviceId, null, page, size);
+    }
+
+    public PageResult<PullOffTaskDto> listExpiryAlertsPage(Long operatorId, String deviceId, String keyword,
+                                                           int page, int size) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_LIST);
         return replenishmentService.listOpenPullOffTasksPage(
-                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), page, size);
+                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), keyword, page, size);
     }
 
     public PullOffTaskDto ensureExpiryAlert(Long operatorId, String lotId) {

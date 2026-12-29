@@ -36,14 +36,15 @@ public class MerchantOnboardingController {
             @RequestParam(required = false) String channel,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Long onboardingId,
+            @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
-        if (page == null && size == null) {
+        if (page == null && size == null && (keyword == null || keyword.isBlank())) {
             return ApiResponse.ok(
                     onboardingService.list(operatorId(request), merchantId, channel, status, onboardingId));
         }
         return ApiResponse.ok(onboardingService.listPage(operatorId(request), merchantId, channel, status,
-                onboardingId, page == null ? 0 : page, size == null ? 20 : size));
+                onboardingId, keyword, page == null ? 0 : page, size == null ? 20 : size)); 
     }
 
     @RequiresPermissions("ops:merchant:onboard:list")

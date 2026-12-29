@@ -64,7 +64,7 @@ class MerchantOnboardingListTest {
         page.setRecords(List.of(row));
         page.setTotal(501);
         when(merchantScopeService.allowedMerchantIds(1L)).thenReturn(Set.of("M-1"));
-        when(onboardingMapper.searchPage(null, "WECHAT", "SUBMITTED", Set.of("M-1"), null, 0, 20))
+        when(onboardingMapper.searchPage(null, "WECHAT", "SUBMITTED", Set.of("M-1"), null, null, null, 0, 20))
                 .thenReturn(page);
         Merchant merchant = new Merchant();
         merchant.setMerchantId("M-1");
@@ -78,7 +78,7 @@ class MerchantOnboardingListTest {
         assertEquals(1, items.size());
         var dto = (com.aicabinet.common.dto.MerchantPaymentOnboardingDto) items.get(0);
         assertEquals(null, dto.lastSyncedAt());
-        verify(onboardingMapper).searchPage(null, "WECHAT", "SUBMITTED", Set.of("M-1"), null, 0, 20);
+        verify(onboardingMapper).searchPage(null, "WECHAT", "SUBMITTED", Set.of("M-1"), null, null, null, 0, 20);
     }
 
     @Test

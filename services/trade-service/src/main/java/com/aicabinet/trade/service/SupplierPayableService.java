@@ -89,15 +89,26 @@ public class SupplierPayableService {
     public PageResult<SupplierPayableDto> listPayablesPage(Long operatorId, String supplierId,
                                                            String status, boolean overdueOnly,
                                                            int page, int size) {
+        return listPayablesPage(operatorId, supplierId, status, overdueOnly, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<SupplierPayableDto> listPayablesPage(Long operatorId, String supplierId,
+                                                           String status, boolean overdueOnly,
+                                                           String keyword,
+                                                           int page, int size) {
         permissionService.requirePermission(operatorId, PERM_OPS_PROCUREMENT_LIST);
         List<SupplierPayableDto> all;
-        if (overdueOnly) {
+        boolean hasKeyword = keyword != null && !keyword.isBlank();
+        if (overdueOnly || hasKeyword) {
             all = payableRepository.findAllByOrderByDueDateAsc().stream()
                     .filter(p -> supplierId == null || supplierId.isBlank()
                             || supplierId.trim().equals(p.getSupplierId()))
                     .filter(p -> status == null || status.isBlank()
                             || status.trim().equalsIgnoreCase(p.getStatus()))
-                    .filter(this::isOverdue)
+                    .filter(p -> !overdueOnly || isOverdue(p))
+                    .filter(p -> !hasKeyword || matchesPayableKeyword(p,
+                            keyword.trim().toLowerCase(java.util.Locale.ROOT)))
                     .map(this::toDto)
                     .toList();
         } else {
@@ -483,6 +494,21 @@ public class SupplierPayableService {
 
     private boolean isOverdue(SupplierPayable p) {
         return balance(p) > 0 && p.getDueDate() != null && p.getDueDate().isBefore(LocalDate.now(ZONE));
+    }
+
+    private boolean matchesPayableKeyword(SupplierPayable p, String kwLower) {
+        return containsKw(p.getSupplierId(), kwLower)
+                || containsKw(supplierName(p.getSupplierId()), kwLower)
+                || containsKw(p.getWarehouseId(), kwLower)
+                || containsKw(warehouseName(p.getWarehouseId()), kwLower)
+                || containsKw(p.getNotes(), kwLower)
+                || (p.getPayableId() != null && String.valueOf(p.getPayableId()).contains(kwLower))
+                || (p.getPurchaseOrderId() != null
+                        && String.valueOf(p.getPurchaseOrderId()).contains(kwLower));
+    }
+
+    private static boolean containsKw(String value, String kwLower) {
+        return value != null && value.toLowerCase(java.util.Locale.ROOT).contains(kwLower);
     }
 
     private SupplierPayableDto toDto(SupplierPayable p) {

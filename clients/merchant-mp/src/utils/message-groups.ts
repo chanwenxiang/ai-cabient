@@ -73,7 +73,10 @@ export function messageDayLabel(dayKey: string, now: Date): string {
 }
 
 function mergeKey(m: OpenApiNotificationDto): string {
-  return `${String(m.bizType || '').toUpperCase()}|${String(m.title || '')}|${String(m.bizId ?? '')}`;
+  // 商户维度必须进键：多商户聚合视图下同 bizId（如日结日期键）会跨商户串行，
+  // 正文/未读/跳转只剩一行，另一商户的消息被吞（2026-12-29 审查）。
+  // recipientMerchantId 由后端 merchantNotifications 回填（n.getMerchantId()）。
+  return `${String(m.recipientMerchantId || '')}|${String(m.bizType || '').toUpperCase()}|${String(m.title || '')}|${String(m.bizId ?? '')}`;
 }
 
 /**

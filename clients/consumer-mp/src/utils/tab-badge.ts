@@ -12,6 +12,8 @@ import { consumerApi, getConsumerUserId, isConsumerLoggedIn } from '@/utils/cons
 /** pages.json tabBar 顺序：0=首页(购物) 1=订单 2=我的 */
 const MINE_TAB_INDEX = 2;
 let inflight: Promise<number> | null = null;
+/** 在途请求归属账号：换号后不得把旧账号 Promise/计数返给新账号（2026-12-29）。 */
+let inflightUserId = '';
 let lastKnownUnread = 0;
 /** 上次计数归属用户：换号后失败保留不得把上一账号未读串给新账号（W-14）。 */
 let lastKnownUserId = '';
@@ -25,9 +27,16 @@ let lastKnownUserId = '';
  * ⇒ 两处口径不一致。现改为**复用在途 Promise**：并发调用方拿到同一个结果。
  */
 export function refreshMineTabBadge(): Promise<number> {
-  if (inflight) return inflight;
+  const userId = getConsumerUserId();
+  if (inflight && inflightUserId === userId) return inflight;
+  if (inflight) {
+    // 旧账号请求在途时换号：等它落定后为新账号重新拉，不复用旧结果。
+    return inflight.catch(() => 0).then(() => refreshMineTabBadge());
+  }
+  inflightUserId = userId;
   inflight = runRefresh().finally(() => {
     inflight = null;
+    inflightUserId = '';
   });
   return inflight;
 }
@@ -47,8 +56,14 @@ async function runRefresh(): Promise<number> {
     }
     const { count } = await consumerApi.notificationUnreadCount();
     const n = Number(count) || 0;
-    // 请求期间换号：结果属旧账号，不落计数也不点红点
-    if (getConsumerUserId() !== userId) return lastKnownUnread;
+    // 请求期间换号：结果属旧账号，不落计数、不点红点、也不返给新账号调用方
+    if (getConsumerUserId() !== userId) {
+      if (lastKnownUserId === userId) {
+        lastKnownUnread = 0;
+        lastKnownUserId = '';
+      }
+      return 0;
+    }
     lastKnownUnread = n;
     if (n > 0) {
       uni.showTabBarRedDot({ index: MINE_TAB_INDEX });
@@ -57,6 +72,14 @@ async function runRefresh(): Promise<number> {
     }
     return n;
   } catch {
+    // 请求期间换号：旧账号失败保留不得串给新账号。
+    if (getConsumerUserId() !== userId) {
+      if (lastKnownUserId === userId) {
+        lastKnownUnread = 0;
+        lastKnownUserId = '';
+      }
+      return 0;
+    }
     // W-14：请求失败不等于未读为 0——保留上次红点与计数，不静默清掉。
     return lastKnownUnread;
   }

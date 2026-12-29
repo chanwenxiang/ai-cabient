@@ -61,11 +61,11 @@ class LinePromoTaskServiceListTest {
 
     @Test
     void list_returnsPagedResultWithTotalAndMappedItems() {
-        when(taskMapper.countByManager(1L, "OPEN")).thenReturn(42L);
-        when(taskMapper.findByManager(1L, "OPEN", 0, 20))
+        when(taskMapper.countByManager(1L, "OPEN", null)).thenReturn(42L);
+        when(taskMapper.findByManager(1L, "OPEN", null, 0, 20))
                 .thenReturn(List.of(task(1L, "任务A"), task(2L, "任务B")));
 
-        PageResult<LinePromoTaskDto> res = service.list(100L, 1L, "OPEN", 0, 20);
+        PageResult<LinePromoTaskDto> res = service.list(100L, 1L, "OPEN", null, 0, 20);
 
         assertEquals(42L, res.total());
         assertEquals(0, res.page());
@@ -73,30 +73,30 @@ class LinePromoTaskServiceListTest {
         assertEquals(2, res.items().size());
         assertEquals("任务A", res.items().get(0).title());
         assertEquals(2L, res.items().get(1).taskId());
-        verify(taskMapper).countByManager(1L, "OPEN");
+        verify(taskMapper).countByManager(1L, "OPEN", null);
     }
 
     @Test
     void list_clampsOversizedSizeAndComputesOffset() {
-        when(taskMapper.countByManager(null, null)).thenReturn(0L);
-        when(taskMapper.findByManager(null, null, 1000, 200)).thenReturn(List.of());
+        when(taskMapper.countByManager(null, null, null)).thenReturn(0L);
+        when(taskMapper.findByManager(null, null, null, 1000, 200)).thenReturn(List.of());
 
         PageResult<LinePromoTaskDto> res = service.list(100L, null, null, 5, 9999);
 
         assertEquals(200, res.size());
         assertEquals(5, res.page());
-        verify(taskMapper).findByManager(null, null, 1000, 200);
+        verify(taskMapper).findByManager(null, null, null, 1000, 200);
     }
 
     @Test
     void list_clampsZeroSizeAndNegativePage() {
-        when(taskMapper.countByManager(1L, null)).thenReturn(0L);
-        when(taskMapper.findByManager(1L, null, 0, 1)).thenReturn(List.of());
+        when(taskMapper.countByManager(1L, null, null)).thenReturn(0L);
+        when(taskMapper.findByManager(1L, null, null, 0, 1)).thenReturn(List.of());
 
         PageResult<LinePromoTaskDto> res = service.list(100L, 1L, null, -3, 0);
 
         assertEquals(1, res.size());
         assertEquals(0, res.page());
-        verify(taskMapper).findByManager(1L, null, 0, 1);
+        verify(taskMapper).findByManager(1L, null, null, 0, 1);
     }
 }

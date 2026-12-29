@@ -41,12 +41,13 @@ public interface WarehouseOutboundMapper extends BaseTradeMapper<WarehouseOutbou
             query.eq(WarehouseOutbound::getStatus, status.trim().toUpperCase());
         }
         if (keyword != null && !keyword.isBlank()) {
-            String kw = keyword.trim();
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
             query.and(w -> {
                 w.like(WarehouseOutbound::getNotes, kw)
+                        .or().like(WarehouseOutbound::getWarehouseId, kw)
                         .or().like(WarehouseOutbound::getStatus, kw);
                 try {
-                    long id = Long.parseLong(kw);
+                    long id = Long.parseLong(keyword.trim());
                     w.or().eq(WarehouseOutbound::getOutboundId, id);
                 } catch (NumberFormatException ignored) {
                     // not numeric id

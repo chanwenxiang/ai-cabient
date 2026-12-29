@@ -36,10 +36,11 @@ public class InvoiceAdminController {
     public ApiResponse<PageResult<DisplayEnrichedDtos.UserEnriched<InvoiceRequestDto>>> list(
             HttpServletRequest request,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         Long op = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
-        return ApiResponse.ok(display().enrichInvoices(invoiceService.listForOpsPage(op, status, page, size)));
+        return ApiResponse.ok(display().enrichInvoices(invoiceService.listForOpsPage(op, status, keyword, page, size))); 
     }
 
     @RequiresPermissions("ops:invoice:edit")

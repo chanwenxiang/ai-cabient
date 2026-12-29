@@ -15,6 +15,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
@@ -99,6 +102,70 @@ class AlipayOpenApiClientTest {
 
         verify(client, times(1)).newClient(anyString(), anyString());
         verify(alipayClient, times(2)).certificateExecute(any(AlipayTradeCreateRequest.class));
+    }
+
+    /**
+     * 2026-12-29 验收回归：经典网关 bill_download_url 官方示例即 http 的
+     * dwbillcenter.alipay.com 链接，原 https-only 校验使真实支付宝对账必失败。
+     * http 的 *.alipay.com 链接须升级 https，且 raw query 的 %2F 编码原样保留。
+     */
+    @Test
+    void normalizeBillDownloadUrl_upgradesAlipayHttpToHttpsPreservingRawQuery() {
+        java.net.URI uri = AlipayOpenApiClient.normalizeBillDownloadUrl(
+                "http://dwbillcenter.alipay.com/downloadBillFile.resource?bizType=trade"
+                        + "&fileId=%2Ftrade%2F2088%2F20261228.csv.zip&token=abc");
+
+        assertEquals("https://dwbillcenter.alipay.com/downloadBillFile.resource?bizType=trade"
+                + "&fileId=%2Ftrade%2F2088%2F20261228.csv.zip&token=abc", uri.toString());
+    }
+
+    @Test
+    void normalizeBillDownloadUrl_keepsHttpsAndDropsExplicitHttpPortOnUpgrade() {
+        assertEquals("https://dwbillcenter.alipay.com/downloadBillFile.resource?fileId=x",
+                AlipayOpenApiClient.normalizeBillDownloadUrl(
+                        "https://dwbillcenter.alipay.com/downloadBillFile.resource?fileId=x").toString());
+        assertEquals("https://dwbillcenter.alipay.com/downloadBillFile.resource?fileId=x",
+                AlipayOpenApiClient.normalizeBillDownloadUrl(
+                        "http://dwbillcenter.alipay.com:80/downloadBillFile.resource?fileId=x").toString());
+    }
+
+    @Test
+    void normalizeBillDownloadUrl_rejectsNonAlipayHttpUserinfoAndLookalikeHost() {
+        // 非支付宝 host 的 http 不升级、不放行（明文账单 + 内网跳板）
+        IllegalStateException http = assertThrows(IllegalStateException.class,
+                () -> AlipayOpenApiClient.normalizeBillDownloadUrl("http://example.com/bill.zip?token=secret"));
+        assertTrue(http.getMessage().contains("host=example.com"));
+        assertFalse(http.getMessage().contains("secret"), "异常信息不得带下载 token");
+        // 仿冒后缀 host 不得冒充 *.alipay.com
+        assertThrows(IllegalStateException.class,
+                () -> AlipayOpenApiClient.normalizeBillDownloadUrl("http://dwbillcenter.alipay.com.evil.com/bill.zip"));
+        assertThrows(IllegalStateException.class,
+                () -> AlipayOpenApiClient.normalizeBillDownloadUrl("http://evilalipay.com/bill.zip"));
+        // userinfo / 非标准端口 / 非 http(s) 一律拒绝
+        assertThrows(IllegalStateException.class,
+                () -> AlipayOpenApiClient.normalizeBillDownloadUrl("https://user:pass@dwbillcenter.alipay.com/bill.zip"));
+        assertThrows(IllegalStateException.class,
+                () -> AlipayOpenApiClient.normalizeBillDownloadUrl("http://dwbillcenter.alipay.com:8080/bill.zip"));
+        assertThrows(IllegalStateException.class,
+                () -> AlipayOpenApiClient.normalizeBillDownloadUrl("file:///etc/passwd"));
+        assertThrows(IllegalStateException.class,
+                () -> AlipayOpenApiClient.normalizeBillDownloadUrl(null));
+    }
+
+    @Test
+    void normalizeBillDownloadUrl_rejectsHttpsArbitraryHostAndNonStandardPort() {
+        // https 不得旁路 host 白名单（SSRF 面）：任意 host / 仿冒后缀 / 非 443 端口一律拒绝
+        assertThrows(IllegalStateException.class,
+                () -> AlipayOpenApiClient.normalizeBillDownloadUrl("https://example.com/bill.zip"));
+        assertThrows(IllegalStateException.class,
+                () -> AlipayOpenApiClient.normalizeBillDownloadUrl(
+                        "https://dwbillcenter.alipay.com.evil.com/bill.zip"));
+        assertThrows(IllegalStateException.class,
+                () -> AlipayOpenApiClient.normalizeBillDownloadUrl(
+                        "https://dwbillcenter.alipay.com:8443/bill.zip"));
+        assertEquals("dwbillcenter.alipay.com",
+                AlipayOpenApiClient.normalizeBillDownloadUrl(
+                        "https://dwbillcenter.alipay.com:443/bill.zip").getHost());
     }
 
     /** A6：Alipay SDK client 必须显式对齐 OutboundHttp 公网档超时（不依赖 SDK 默认 3s/15s）。 */

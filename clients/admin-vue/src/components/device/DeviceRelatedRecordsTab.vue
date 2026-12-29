@@ -20,7 +20,7 @@ defineProps<{
 
 const emit = defineEmits<{
   'open-sessions': [payload: { deviceId: string; sessionId?: string }];
-  'open-orders': [payload: { deviceId: string }];
+  'open-orders': [payload: { deviceId: string; orderId?: string }];
 }>();
 
 function sessionKindLabel(kind?: string | null) {
@@ -240,11 +240,16 @@ function sessionKindLabel(kind?: string | null) {
             align="center"
             fixed="right"
           >
-            <template #default>
+            <template #default="{ row }">
               <TableActions
                 v-if="canAccessOrders"
                 :actions="[{ key: 'orders', label: '查看', icon: View, type: 'primary' }]"
-                @action="emit('open-orders', { deviceId })"
+                @action="
+                  emit('open-orders', {
+                    deviceId,
+                    orderId: row.orderId ? String(row.orderId) : undefined
+                  })
+                "
               />
               <span v-else class="muted">暂无</span>
             </template>

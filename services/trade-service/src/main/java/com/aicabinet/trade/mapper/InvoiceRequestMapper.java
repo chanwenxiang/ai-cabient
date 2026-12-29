@@ -66,9 +66,22 @@ public interface InvoiceRequestMapper extends BaseTradeMapper<InvoiceRequest> {
 
     /** page 为 0-based。 */
     default Page<InvoiceRequest> search(String status, int page, int size) {
+        return search(status, null, page, size);
+    }
+
+    /** keyword 只匹配申请号/订单号/用户ID/抬头；税号/邮箱不参与（防 oracle），通配符转义。 */
+    default Page<InvoiceRequest> search(String status, String keyword, int page, int size) {
         var q = Wrappers.<InvoiceRequest>lambdaQuery().orderByDesc(InvoiceRequest::getCreatedAt);
         if (status != null && !status.isBlank()) {
             q.eq(InvoiceRequest::getStatus, status.trim().toUpperCase());
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim().replace("\\", "\\\\")
+                    .replace("%", "\\%").replace("_", "\\_") + "%";
+            q.and(w -> w.apply("CAST(invoice_id AS TEXT) LIKE {0} ESCAPE '\\'", like)
+                    .or().apply("order_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("CAST(user_id AS TEXT) LIKE {0} ESCAPE '\\'", like)
+                    .or().apply("title ILIKE {0} ESCAPE '\\'", like));
         }
         return selectPage(new Page<>(page + 1L, size), q);
     }

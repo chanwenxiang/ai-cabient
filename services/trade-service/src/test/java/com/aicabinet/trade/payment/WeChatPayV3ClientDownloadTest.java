@@ -55,6 +55,24 @@ class WeChatPayV3ClientDownloadTest {
         server.verify();
     }
 
+    /**
+     * 2026-12-29 同族核查：download 此前对 scheme/host 零校验就把带商户签名的
+     * Authorization 头发往响应给的任意地址。非 https / 非 *.weixin.qq.com 必须在
+     * 发请求前拒绝（本用例不设 server 期望，若发出请求 MockRestServiceServer 会报错）。
+     */
+    @Test
+    void downloadRejectsNonHttpsOrNonWeChatHostBeforeSigning() {
+        assertThrows(IllegalStateException.class, () -> client.download(
+                "http://api.mch.weixin.qq.com/v3/billdownload/file?token=t", "SHA1", "bad"));
+        assertThrows(IllegalStateException.class, () -> client.download(
+                "https://evil.example.com/v3/billdownload/file?token=t", "SHA1", "bad"));
+        assertThrows(IllegalStateException.class, () -> client.download(
+                "https://api.mch.weixin.qq.com.evil.example.com/file?token=t", "SHA1", "bad"));
+        assertThrows(IllegalStateException.class, () -> client.download(
+                "https://user:pass@api.mch.weixin.qq.com/v3/billdownload/file?token=t", "SHA1", "bad"));
+        server.verify();
+    }
+
     @Test
     void downloadRejectsHashMismatch() {
         server.expect(requestTo("https://api.mch.weixin.qq.com/v3/billdownload/file?token=t"))

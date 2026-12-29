@@ -64,9 +64,21 @@
           :actions="rowActions"
           :action-width="150"
           actions-testid="member-level"
-          empty-text="暂无等级规则"
+          :empty-text="keyword.trim() ? '无匹配等级规则，请调整关键词' : '暂无等级规则'"
           @action="onAction"
         >
+          <template #toolbar>
+            <el-input
+              v-model="keyword"
+              clearable
+              placeholder="等级编码 / 等级名称 / 状态"
+              style="width: 280px"
+              @keyup.enter="crud.search()"
+              @clear="crud.search()"
+            />
+            <el-button type="primary" @click="crud.search()">查询</el-button>
+            <el-button @click="resetFilters">重置</el-button>
+          </template>
           <el-table-column label="等级编码" width="120" class-name="col-text">
             <template #default="{ row }">
               {{ levelCodeLabel(row.levelCode, row.levelName) }}
@@ -327,6 +339,11 @@ function statusTagType(status?: string) {
   return s === 'ACTIVE' ? 'success' : s === 'INACTIVE' ? 'info' : 'warning';
 }
 
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
+function resetFilters(): void {
+  keyword.value = '';
+  crud.search();
+}
 const saving = ref(false);
 const batchLoading = ref<'ACTIVE' | 'INACTIVE' | ''>('');
 const dialogVisible = ref(false);
@@ -338,7 +355,23 @@ const crud = useCrudTable<LevelRule>({
   // 跨页保留勾选：批量启停按 selectedRows 全量作用（与积分兑换页同口径）
   reserveSelection: true,
   fetchPage: async (params) => {
-    const list = await api.request<LevelRule[]>(AdminEndpoints.growthMemberLevels);
+    const all = await api.request<LevelRule[]>(AdminEndpoints.growthMemberLevels);
+    const kw = keyword.value.trim().toLowerCase();
+    const list = !kw
+      ? all
+      : all.filter((r) =>
+          [
+            r.levelCode,
+            r.levelName,
+            r.status,
+            statusLabel(r.status),
+            levelCodeLabel(r.levelCode, r.levelName)
+          ].some((v) =>
+            String(v || '')
+              .toLowerCase()
+              .includes(kw)
+          )
+        );
     const start = params.page * params.size;
     return { items: list.slice(start, start + params.size), total: list.length };
   }

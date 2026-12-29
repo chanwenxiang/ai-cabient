@@ -106,12 +106,40 @@ public interface DisputeTicketMapper extends BaseTradeMapper<DisputeTicket> {
     }
 
     default Page<DisputeTicket> search(
+            String status, String sessionId, String deviceId, String orderId,
+            String category, String reviewCode, Pageable pageable) {
+        return search(status, sessionId, deviceId, orderId, category, reviewCode, null, pageable);
+    }
+
+    /**
+     * 关键词 OR 组与状态/分类/设备范围等既有条件 AND 取交集，不借关键词越权。
+     * 覆盖工单号 / 会话 / 原因 / 处理人，以及会话关联的设备编号·名称 / 订单 / 用户编号。
+     */
+    default void applyKeyword(
+            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DisputeTicket> q,
+            String keyword) {
+        if (keyword == null || keyword.isBlank()) return;
+        String kw = keyword.trim()
+                .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        String like = "%" + kw + "%";
+        q.and(w -> w.like(DisputeTicket::getTicketId, kw)
+                .or().like(DisputeTicket::getSessionId, kw)
+                .or().like(DisputeTicket::getReason, kw)
+                .or().like(DisputeTicket::getAssignee, kw)
+                .or().apply("EXISTS (SELECT 1 FROM shopping_session s WHERE s.session_id = dispute_ticket.session_id AND s.device_id LIKE {0})", like)
+                .or().apply("EXISTS (SELECT 1 FROM shopping_session s WHERE s.session_id = dispute_ticket.session_id AND s.order_id LIKE {0})", like)
+                .or().apply("EXISTS (SELECT 1 FROM shopping_session s WHERE s.session_id = dispute_ticket.session_id AND CAST(s.user_id AS TEXT) LIKE {0})", like)
+                .or().apply("EXISTS (SELECT 1 FROM shopping_session s JOIN device_info d ON d.device_id = s.device_id WHERE s.session_id = dispute_ticket.session_id AND d.device_name LIKE {0})", like));
+    }
+
+    default Page<DisputeTicket> search(
             @Param("status") String status,
             @Param("sessionId") String sessionId,
             @Param("deviceId") String deviceId,
             @Param("orderId") String orderId,
             @Param("category") String category,
             @Param("reviewCode") String reviewCode,
+            @Param("keyword") String keyword,
             Pageable pageable) {
         var mpPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<DisputeTicket>(
                 pageable.getPageNumber() + 1L, pageable.getPageSize());
@@ -125,8 +153,9 @@ public interface DisputeTicketMapper extends BaseTradeMapper<DisputeTicket> {
                         deviceId)
                 .apply(orderId != null && !orderId.isBlank(),
                         "EXISTS (SELECT 1 FROM shopping_session s WHERE s.session_id = dispute_ticket.session_id AND s.order_id = {0})",
-                        orderId)
-                .last(ADMIN_LIST_ORDER);
+                        orderId);
+        applyKeyword(q, keyword);
+        q.last(ADMIN_LIST_ORDER);
         var result = selectPage(mpPage, q);
         return new org.springframework.data.domain.PageImpl<>(result.getRecords(), pageable, result.getTotal());
     }
@@ -172,13 +201,25 @@ public interface DisputeTicketMapper extends BaseTradeMapper<DisputeTicket> {
     }
 
     default Page<DisputeTicket> searchByDeviceIds(
+            String status, String sessionId, Collection<String> deviceIds, String orderId,
+            String category, String reviewCode, Pageable pageable) {
+        return searchByDeviceIds(status, sessionId, deviceIds, orderId, category, reviewCode,
+                null, pageable);
+    }
+
+    default Page<DisputeTicket> searchByDeviceIds(
             @Param("status") String status,
             @Param("sessionId") String sessionId,
             @Param("deviceIds") Collection<String> deviceIds,
             @Param("orderId") String orderId,
             @Param("category") String category,
             @Param("reviewCode") String reviewCode,
+            @Param("keyword") String keyword,
             Pageable pageable) {
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            // 空集=无可见设备（null 才是不限）：此前不加谓词查全平台，fail-open。
+            return new org.springframework.data.domain.PageImpl<>(List.of(), pageable, 0);
+        }
         var mpPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<DisputeTicket>(
                 pageable.getPageNumber() + 1L, pageable.getPageSize());
         var q = Wrappers.<DisputeTicket>lambdaQuery()
@@ -208,6 +249,8 @@ public interface DisputeTicketMapper extends BaseTradeMapper<DisputeTicket> {
                     "EXISTS (SELECT 1 FROM shopping_session s WHERE s.session_id = dispute_ticket.session_id AND s.order_id = {0})",
                     orderId);
         }
+        // 关键词与上方设备范围 inSql AND 取交集，域受限账号不能借关键词看范围外工单
+        applyKeyword(q, keyword);
         q.last(ADMIN_LIST_ORDER);
         var result = selectPage(mpPage, q);
         return new org.springframework.data.domain.PageImpl<>(result.getRecords(), pageable, result.getTotal());

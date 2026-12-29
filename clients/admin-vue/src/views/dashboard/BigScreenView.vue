@@ -95,7 +95,9 @@
         </div>
         <div class="bs-panel" style="flex: 1">
           <div class="bs-panel-title">
-            <i class="bs-arrow" />区域销售对比（今日 · Top8 线路）<i class="bs-title-line" />
+            <i class="bs-arrow" />区域销售对比（今日 · Top8 线路 · 订单金额未扣退款）<i
+              class="bs-title-line"
+            />
           </div>
           <div class="bs-panel-body">
             <EChart
@@ -134,7 +136,9 @@
       <div class="bs-col">
         <div class="bs-panel" style="flex: 1.1">
           <div class="bs-panel-title">
-            <i class="bs-arrow" />点位销售排行（今日 · Top5）<i class="bs-title-line" />
+            <i class="bs-arrow" />点位销售排行（今日 · Top5 · 订单金额未扣退款）<i
+              class="bs-title-line"
+            />
           </div>
           <div class="bs-panel-body bs-panel-body--list">
             <div
@@ -290,7 +294,13 @@ interface OpsActionItem {
   detail?: string;
   deviceId?: string;
   sessionId?: string;
-  taskId?: number;
+  ticketId?: string;
+  skuId?: string;
+  /** 补货任务号；未上柜超时时为出库单号（与工作台 OpsActionItem 同源） */
+  taskId?: number | string;
+  orderId?: number | string;
+  reconDate?: string;
+  channel?: string;
   createdAt?: string;
 }
 interface SlaMetrics {
@@ -417,7 +427,8 @@ const kpis = computed(() => [
     label: '今日订单',
     value: stats.value?.orderToday == null ? '未统计' : String(stats.value.orderToday),
     hint: `累计 ${stats.value?.orderTotal ?? '未统计'}`,
-    to: routeTo('/sessions', 'ops:session:list')
+    // 订单计数下钻订单页，勿落开门记录（会话数与订单数不是一回事）
+    to: routeTo('/orders', 'ops:order:list')
   },
   {
     icon: KPI_ICONS.TrendCharts,
@@ -701,15 +712,32 @@ function actionTime(item: OpsActionItem): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** 可选定位参数拼 query：缺失/空串不带，勿把 undefined 写进 URL 误筛 */
+function actionQuery(base: string, pairs: Array<[string, string | number | undefined]>): string {
+  const q = pairs
+    .filter(([, v]) => v != null && v !== '')
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
+    .join('&');
+  return q ? `${base}${base.includes('?') ? '&' : '?'}${q}` : base;
+}
+
 /**
- * 待办下钻目标：type → 对应处理页（与各列表页已支持的 query 一一核对过）。
+ * 待办下钻目标：type → 对应处理页，必须带当前记录定位键（与工作台 goAction 同口径，
+ * 各目标页均已消费对应 query）。只带 status/tab 会落全量列表找不到这条。
  * 无对应权限时返回 null（保持展示态，不甩 403）；未知 type 也返回 null。
  */
 function actionTarget(item: OpsActionItem): string | null {
   const d = item.deviceId;
   switch ((item.type || '').toUpperCase()) {
     case 'DISPUTE':
-      return routeTo('/disputes?status=OPEN', 'ops:dispute');
+      return routeTo(
+        actionQuery('/disputes?status=OPEN', [
+          ['deviceId', d],
+          ['sessionId', item.sessionId],
+          ['ticketId', item.ticketId]
+        ]),
+        'ops:dispute'
+      );
     case 'UPLOAD_STUCK':
     case 'SESSION_STALE': {
       const path = item.sessionId
@@ -724,21 +752,50 @@ function actionTarget(item: OpsActionItem): string | null {
         ? `/devices/${encodeURIComponent(d)}`
         : routeTo('/devices?online=OFFLINE&lifecycleStatus=DEPLOYED', 'ops:device:list'); // 与离线待办计数同口径（仅投放柜）
     case 'LOW_STOCK':
+      // 与缺货计数同口径（SHORTAGE + 投放柜），再带 deviceId/skuId 定位该行
       return routeTo(
-        d ? `/stock-health?deviceId=${encodeURIComponent(d)}` : '/stock-health',
+        actionQuery('/stock-health?dimension=SHORTAGE&lifecycleStatus=DEPLOYED', [
+          ['deviceId', d],
+          ['skuId', item.skuId]
+        ]),
         'ops:stock-health:list'
       );
     case 'REPLENISHMENT':
+      // 有 taskId 按 keyword 精确定位该任务；无 taskId 退化为待处理复合状态
       return routeTo(
-        d ? `/replenishment?deviceId=${encodeURIComponent(d)}` : '/replenishment',
+        actionQuery('/replenishment?tab=fulfillment', [
+          item.taskId == null || item.taskId === '' ? ['status', 'OPEN'] : ['keyword', item.taskId],
+          ['deviceId', d]
+        ]),
         'ops:replenishment:list'
       );
     case 'RECON_MISMATCH':
-      return routeTo('/reconciliation', 'ops:reconciliation:list');
+    case 'RECONCILIATION_MISMATCH':
+      return routeTo(
+        actionQuery('/reconciliation?status=MISMATCH', [
+          ['date', item.reconDate],
+          ['channel', item.channel]
+        ]),
+        'ops:reconciliation:list'
+      );
     case 'SPLIT_EXCEPTION':
-      return routeTo('/finance', 'ops:finance:view');
+      // 分账异常在商户与分账页处置，勿落经营毛利分析（无分账行可定位）
+      return routeTo(
+        actionQuery('/merchants?tab=splits&status=EXCEPTION', [
+          ['deviceId', d],
+          ['keyword', item.orderId]
+        ]),
+        'ops:merchant:list'
+      );
     case 'IN_TRANSIT_OVERDUE':
-      return routeTo('/warehouse/fulfillment', 'ops:warehouse:list');
+      // taskId 即出库单号，透传 outboundId 定位；deviceId 一并收窄到该柜
+      return routeTo(
+        actionQuery('/warehouse/fulfillment?tab=transit&overdue=1', [
+          ['outboundId', item.taskId],
+          ['deviceId', d]
+        ]),
+        'ops:warehouse:list'
+      );
     default:
       return null;
   }

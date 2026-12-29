@@ -817,7 +817,13 @@
                   : { deviceId: p.deviceId }
               )
           "
-          @open-orders="(p) => goPath('/orders', { deviceId: p.deviceId })"
+          @open-orders="
+            (p) =>
+              goPath(
+                '/orders',
+                p.orderId ? { deviceId: p.deviceId, orderId: p.orderId } : { deviceId: p.deviceId }
+              )
+          "
         />
       </el-tab-pane>
     </el-tabs>

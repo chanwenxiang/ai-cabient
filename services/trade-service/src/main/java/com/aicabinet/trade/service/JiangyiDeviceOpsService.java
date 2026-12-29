@@ -172,7 +172,7 @@ public class JiangyiDeviceOpsService {
                 java.time.Instant.now());
         if (updated == 0) {
             // 设备先于我方建档上报：静默丢会让人以为链路没通。
-            log.warn("jiangyi door-state DROPPED device={} door={} lock={}（device_info 无此设备）",
+            log.warn("jiangyi door-state DROPPED device={} door={} lock={}（device_info 无此设备或回执已陈旧）",
                     deviceId, door, lock);
         }
     }

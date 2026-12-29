@@ -81,17 +81,143 @@ function walk(dir, out = []) {
   return out;
 }
 
-/** 收集某端源码里调用的「需要声明」的接口 → 调用点列表。 */
+/** 抹注释（保行号）；字符串保留供括号访问判据。状态机避免误伤字符串内 //。 */
+function maskComments(src) {
+  let out = '';
+  let state = 'code';
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    const d = src[i + 1];
+    if (state === 'code') {
+      if (c === '/' && d === '/') {
+        state = 'line';
+        out += '  ';
+        i++;
+        continue;
+      }
+      if (c === '/' && d === '*') {
+        state = 'block';
+        out += '  ';
+        i++;
+        continue;
+      }
+      if (c === '"') state = 'str2';
+      else if (c === "'") state = 'str1';
+      else if (c === '`') state = 'tpl';
+      out += c;
+      continue;
+    }
+    if (state === 'line') {
+      if (c === '\n') {
+        state = 'code';
+        out += '\n';
+      } else out += ' ';
+      continue;
+    }
+    if (state === 'block') {
+      if (c === '*' && d === '/') {
+        state = 'code';
+        out += '  ';
+        i++;
+        continue;
+      }
+      out += c === '\n' ? '\n' : ' ';
+      continue;
+    }
+    if (c === '\\') {
+      out += c + (d || '');
+      i++;
+      continue;
+    }
+    if (
+      (state === 'str1' && c === "'") ||
+      (state === 'str2' && c === '"') ||
+      (state === 'tpl' && c === '`')
+    )
+      state = 'code';
+    out += c;
+  }
+  return out;
+}
+
+/** 抹字符串内容（保定界符/行号）：成员调用判据对它执行，文案提及不算调用。 */
+function maskStrings(src) {
+  let out = '';
+  let state = 'code';
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    const d = src[i + 1];
+    if (state === 'code') {
+      if (c === '"') state = 'str2';
+      else if (c === "'") state = 'str1';
+      else if (c === '`') state = 'tpl';
+      out += c;
+      continue;
+    }
+    if (c === '\\') {
+      out += '  ';
+      i++;
+      continue;
+    }
+    if (
+      (state === 'str1' && c === "'") ||
+      (state === 'str2' && c === '"') ||
+      (state === 'tpl' && c === '`')
+    ) {
+      state = 'code';
+      out += c;
+      continue;
+    }
+    out += c === '\n' ? '\n' : ' ';
+  }
+  return out;
+}
+
+/** .vue 只扫 script 段（模板文案提及接口名不算调用），保行号。 */
+function scriptOnly(src, file) {
+  if (!file.endsWith('.vue')) return src;
+  let out = src.replace(/[^\n]/g, ' ');
+  for (const m of src.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) {
+    const start = m.index + m[0].indexOf(m[1]);
+    out = out.slice(0, start) + m[1] + out.slice(start + m[1].length);
+  }
+  return out;
+}
+
+/**
+ * 单文件隐私接口调用收集（纯函数）：uni/wx/my 成员调用 + 括号访问，
+ * 注释/字符串/模板文案不算（2026-12-29 收紧：旧正则漏 my 与括号访问、
+ * 且把注释/测试里的提及算调用）。
+ */
+export function collectPrivacyCalls(src, file = 'x.ts') {
+  const script = scriptOnly(src, file);
+  const noComments = maskComments(script);
+  const code = maskStrings(noComments);
+  const hits = [];
+  for (const m of code.matchAll(/\b(?:uni|wx|my)\.([A-Za-z][A-Za-z0-9]*)\s*\(/g)) {
+    if (REQUIRING.has(m[1])) hits.push({ api: m[1], index: m.index });
+  }
+  for (const m of noComments.matchAll(
+    /\b(?:uni|wx|my)\s*\[\s*['"]([A-Za-z][A-Za-z0-9]*)['"]\s*\]\s*\(/g
+  )) {
+    if (REQUIRING.has(m[1])) hits.push({ api: m[1], index: m.index });
+  }
+  return hits;
+}
+
+/** 收集某端源码里调用的「需要声明」的接口 → 调用点列表（含共享 uni 包）。 */
 function collectCalls(appDir) {
   const hits = new Map();
-  for (const file of walk(join(appDir, 'src'))) {
-    const src = readFileSync(file, 'utf8');
-    for (const m of src.matchAll(/\b(?:uni|wx)\.([A-Za-z][A-Za-z0-9]*)\s*\(/g)) {
-      const api = m[1];
-      if (!REQUIRING.has(api)) continue;
-      const line = src.slice(0, m.index).split('\n').length;
-      if (!hits.has(api)) hits.set(api, []);
-      hits.get(api).push(`${relative(root, file).replace(/\\/g, '/')}:${line}`);
+  const dirs = [join(appDir, 'src'), join(root, 'packages', 'shared-uni', 'src')];
+  for (const dir of dirs) {
+    for (const file of walk(dir)) {
+      if (/\.(test|spec)\.[^.]+$/.test(file)) continue;
+      const src = readFileSync(file, 'utf8');
+      for (const hit of collectPrivacyCalls(src, file)) {
+        const line = src.slice(0, hit.index).split('\n').length;
+        if (!hits.has(hit.api)) hits.set(hit.api, []);
+        hits.get(hit.api).push(`${relative(root, file).replace(/\\/g, '/')}:${line}`);
+      }
     }
   }
   return hits;

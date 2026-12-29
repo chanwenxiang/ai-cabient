@@ -134,7 +134,7 @@ class SystemConfigCacheTest {
         verify(repository, times(1)).findById(KEY);
 
         // 走正式写路径：upsert 内部用 findByIdForUpdate 而非 findById(KEY)，故 KEY 的 findById 计数不变
-        service.upsert(KEY, "99", "changed by test");
+        service.upsert(KEY, "99", "changed by test", SystemConfigService.SYSTEM_OPERATOR_ID);
         verify(repository, times(1)).findById(KEY);
 
         // 失效后再次读必须回源拿到新值

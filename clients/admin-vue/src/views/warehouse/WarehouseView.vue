@@ -194,12 +194,16 @@
             @change="onWarehouseFilter"
           />
         </el-form-item>
-        <el-form-item
-          v-if="tab === 'suppliers' || tab === 'purchase' || tab === 'returns'"
-          label="关键词"
-          class="filter-item-grow"
-        >
-          <el-input v-model="keyword" clearable placeholder="搜索关键词" />
+        <!-- 关键词框覆盖全部列表 tab（渠道导入是导入工具除外）：此前只在供应商/采购/退货显示，
+             仓库/库存/流水/出库后端已有 q 却无框可输、其余 tab 连传参都没有，跳进来找不到记录。
+             输入即查（watch keyword 重置页码并重查服务端分页 tab），清空恢复全量。 -->
+        <el-form-item v-if="tab !== 'channel-import'" label="关键词" class="filter-item-grow">
+          <el-input
+            v-model="keyword"
+            clearable
+            placeholder="名称 / 编号 / 单号"
+            data-testid="warehouse-keyword-filter"
+          />
         </el-form-item>
         <el-form-item v-if="tab === 'purchase'" label="列表">
           <el-checkbox
@@ -294,7 +298,10 @@
         <el-form-item v-if="tab === 'transit' && focusDeviceId" label="设备">
           <el-tag closable type="info" @close="clearFocusDevice">{{ focusDeviceId }}</el-tag>
         </el-form-item>
-        <el-form-item v-if="tab === 'transit' && focusOutboundId" label="出库单">
+        <el-form-item
+          v-if="(tab === 'transit' || tab === 'outbounds') && focusOutboundId"
+          label="出库单"
+        >
           <el-tag
             closable
             type="warning"
@@ -355,6 +362,13 @@
           >重试</el-button
         >
       </el-alert>
+
+      <InlineNotice
+        v-if="keywordEmpty"
+        type="info"
+        data-testid="warehouse-keyword-empty"
+        :title="`没有匹配「${keyword.trim()}」的记录，清空关键词可查看全部`"
+      />
 
       <div
         v-if="!props.only && visibleTabGroups.length"
@@ -421,9 +435,7 @@
             :hydrated="hydratedTabs.has('suppliers')"
             :rows="pagedSuppliers"
             :can-edit="canEdit"
-            :default-sort="supplierIdDefaultSort"
             @selection-change="onSelectionChange"
-            @sort-change="onSupplierIdSortChange"
             @edit="openSupplier"
           />
         </el-tab-pane>
@@ -527,7 +539,7 @@
           <WarehouseBinsTab
             :loading="isTabLoading('bins')"
             :hydrated="hydratedTabs.has('bins')"
-            :bins="bins"
+            :bins="filteredBins"
             :bin-stock="pagedBinStock"
             :can-warehouse-edit="canWarehouseEdit"
             @edit="openBinDialog"
@@ -603,7 +615,7 @@
             :hint="monthlyCloseHint"
             :manager-name="monthlyCloseManager"
             :device-count="monthlyCloseDeviceCount"
-            :rows="monthlyCloseLines"
+            :rows="filteredMonthlyCloseLines"
             :load-restock-detail="loadMonthlyRestockDetail"
           />
         </el-tab-pane>
@@ -645,6 +657,14 @@
         :skus="skus"
         :manager-options="managerOptions"
         :manager-loading="managerLoading"
+        :merchant-options="merchantOptions"
+        :merchant-loading="merchantLoading"
+        :merchant-search-failed="merchantSearchFailed"
+        :search-merchant-options="searchMerchantOptions"
+        :line-leader-options="lineLeaderOptions"
+        :line-leader-loading="lineLeaderLoading"
+        :line-leader-pool-fallback="lineLeaderPoolFallback"
+        :line-leader-no-bindable="lineLeaderNoBindable"
         :manager-option-label="managerOptionLabel"
         :warehouse-manager-name="warehouseManagerName"
         @update:warehouse-dialog="setWarehouseDialog"
@@ -773,6 +793,7 @@ import { type CrudRowAction } from '@/components/CrudTable.vue';
 import type { TableAction } from '@/components/TableActions.vue';
 import PagePager from '@/components/PagePager.vue';
 import HelpTip from '@/components/HelpTip.vue';
+import InlineNotice from '@/components/InlineNotice.vue';
 /** 弹窗组异步化：6 组弹窗源码合计约 60KB，拆出主 chunk 以守住 route chunk ≤150KB 门禁 */
 const WarehouseBinDialogs = defineAsyncComponent(
   () => import('@/components/warehouse/WarehouseBinDialogs.vue')
@@ -855,7 +876,6 @@ const WarehouseTransitTab = defineAsyncComponent(
 import { createLoadSeq } from '@/composables/createLoadSeq';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { useDictOptions } from '@/composables/useDictOptions';
-import { useIdColumnSort } from '@/composables/useIdColumnSort';
 import { useWarehouseBins } from '@/composables/warehouse/useWarehouseBins';
 import {
   useWarehouseCsv,
@@ -1141,7 +1161,8 @@ const pageTitle = computed(
 
 /** 每个 tab 的一句用途说明（给不熟悉仓储域的运营照着找；改 tab 语义时同步改这里） */
 const TAB_DESC: Record<string, string> = {
-  warehouses: '仓库主数据：维护收发货仓与地址，补货员从这里领货带去各自看管的柜机',
+  warehouses:
+    '仓库主数据：维护收发货仓与地址，补货员从这里领货带去各自看管的柜机。列表按服务端默认顺序，暂不支持按仓库编号排序',
   suppliers: '供应商档案：采购下单前先在这里维护供应商与联系方式',
   purchase: '采购单：向供应商下单，收货入库后形成批次与有效期',
   suggestions: '采购建议：系统按设备缺货与销量算出的补货清单，可一键转采购单',
@@ -1373,7 +1394,7 @@ const loadWarehousesHolder: { fn: () => Promise<void> } = { fn: async () => unde
 const crud = useCrudTable<Row>({
   rowKey: (r) => r.warehouseId,
   autoLoad: false,
-  sort: { prop: 'warehouseId', mode: 'local' },
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
   errorMessage: '加载失败',
   fetchPage: async (params) => {
     page.value = params.page + 1; // 与多 tab 共用的 page/size 保持同步（其余 tab 与页头按钮仍读这两个 ref）
@@ -1390,11 +1411,7 @@ watch(
     if (tab.value === 'warehouses') selectedKeys.value = keys;
   }
 );
-const {
-  defaultSort: supplierIdDefaultSort,
-  onSortChange: onSupplierIdSortChange,
-  sortById: sortSuppliersById
-} = useIdColumnSort<Row>('supplierId');
+// 供应商服务端分页且后端未提供 sortDir：不做本地排序，按服务端默认顺序展示
 
 const purchaseOrders = ref<Row[]>([]);
 const purchaseReturns = ref<Row[]>([]);
@@ -1561,7 +1578,7 @@ const tabTotal = computed(() => {
   }
   return tabSource.value.length;
 });
-const pagedSuppliers = computed(() => sortSuppliersById(suppliers.value));
+const pagedSuppliers = computed(() => suppliers.value);
 const pagedPurchaseOrders = computed(() => purchaseOrders.value);
 const pagedPurchaseReturns = computed(() => purchaseReturns.value);
 const pagedSuggestions = computed(() => suggestions.value);
@@ -1570,6 +1587,38 @@ const pagedStocktakes = computed(() => stocktakes.value);
 const pagedBinStock = computed(() => binStock.value);
 const pagedInventory = computed(() => inventory.value);
 const pagedMovements = computed(() => movements.value);
+/** 月结接口一次返回整表（无分页）：关键词在前端按商品名/SKU 过滤，空结果由表格空态提示。 */
+const filteredMonthlyCloseLines = computed(() => {
+  const kw = keyword.value.trim().toLowerCase();
+  if (!kw) return monthlyCloseLines.value;
+  return monthlyCloseLines.value.filter((r) =>
+    [r.skuId, r.skuName, skuName(String(r.skuId ?? ''))].join(' ').toLowerCase().includes(kw)
+  );
+});
+/** 货位主表全量下发：关键词按货位编码/名称/仓库过滤（货位库存走后端 q）。 */
+const filteredBins = computed(() => {
+  const kw = keyword.value.trim().toLowerCase();
+  if (!kw) return bins.value;
+  return bins.value.filter((b) =>
+    [b.binId, b.binCode, b.binName, b.warehouseId, warehouseName(String(b.warehouseId ?? ''))]
+      .join(' ')
+      .toLowerCase()
+      .includes(kw)
+  );
+});
+/** 关键词空结果明确提示（各 tab 表格空态文案不一，统一在筛选区下方点名关键词）。 */
+const keywordEmpty = computed(() => {
+  if (!keyword.value.trim() || tab.value === 'channel-import') return false;
+  if (
+    !hydratedTabs.value.has(tab.value) ||
+    isTabLoading(tab.value) ||
+    failedTabs.value.has(tab.value)
+  )
+    return false;
+  if (tab.value === 'monthly') return filteredMonthlyCloseLines.value.length === 0;
+  if (tab.value === 'bins') return filteredBins.value.length === 0 && tabTotal.value === 0;
+  return tabTotal.value === 0;
+});
 const payableSummaryText = computed(() => {
   const rows = payableSummary.value;
   if (!rows.length) return '暂无未结清应付账款';
@@ -1901,6 +1950,14 @@ const {
   warehouseForm,
   managerOptions,
   managerLoading,
+  merchantOptions,
+  merchantLoading,
+  merchantSearchFailed,
+  searchMerchantOptions,
+  lineLeaderOptions,
+  lineLeaderLoading,
+  lineLeaderPoolFallback,
+  lineLeaderNoBindable,
   managerOptionLabel,
   warehouseManagerName,
   warehouseManagerLabel,

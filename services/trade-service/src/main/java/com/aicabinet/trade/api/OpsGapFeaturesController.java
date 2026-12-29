@@ -122,8 +122,9 @@ public class OpsGapFeaturesController {
     public ResponseEntity<byte[]> exportDailyBills(
             HttpServletRequest request,
             @RequestParam(required = false) String fromDate,
-            @RequestParam(required = false) String toDate) {
-        byte[] csv = fundBillService.exportDailyBillsCsv(operatorId(request), fromDate, toDate);
+            @RequestParam(required = false) String toDate,
+            @RequestParam(required = false) String keyword) {
+        byte[] csv = fundBillService.exportDailyBillsCsv(operatorId(request), fromDate, toDate, keyword);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"fund-daily-bills.csv\"")
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
@@ -263,12 +264,13 @@ public class OpsGapFeaturesController {
             @RequestParam(required = false) String fromDate,
             @RequestParam(required = false) String toDate,
             @RequestParam(required = false) String deviceId,
+            @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String sortBy,
             @RequestParam(required = false) String sortDir,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(gapService.salesReportPage(
-                operatorId(request), dim, fromDate, toDate, deviceId, sortBy, sortDir, page, size));
+                operatorId(request), dim, fromDate, toDate, deviceId, keyword, sortBy, sortDir, page, size));
     }
 
     @RequiresPermissions("ops:sales-report:list")
@@ -279,13 +281,14 @@ public class OpsGapFeaturesController {
             @RequestParam(required = false) String fromDate,
             @RequestParam(required = false) String toDate,
             @RequestParam(required = false) String deviceId,
+            @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String sortBy,
             @RequestParam(required = false) String sortDir) {
-        // 与页面同排序同合计口径：原导出丢 sortBy/sortDir 且合计订单数行求和重复计多商品单
+        // 与页面同筛选同排序同合计口径：原导出丢 sortBy/sortDir 且合计订单数行求和重复计多商品单
         var rows = gapService.salesReportExportRows(
-                operatorId(request), dim, fromDate, toDate, deviceId, sortBy, sortDir);
+                operatorId(request), dim, fromDate, toDate, deviceId, keyword, sortBy, sortDir);
         long[] distinctCounts = gapService.salesReportDistinctOrderCounts(
-                operatorId(request), fromDate, toDate, deviceId);
+                operatorId(request), dim, fromDate, toDate, deviceId, keyword);
         byte[] body = gapService.salesReportCsv(rows, distinctCounts[0], distinctCounts[1])
                 .getBytes(StandardCharsets.UTF_8);
         return ResponseEntity.ok()
@@ -300,9 +303,10 @@ public class OpsGapFeaturesController {
             HttpServletRequest request,
             @RequestParam(required = false) String phone,
             @RequestParam(required = false) String channel,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(gapService.listPhoneVerify(operatorId(request), phone, channel, page, size));
+        return ApiResponse.ok(gapService.listPhoneVerify(operatorId(request), phone, channel, keyword, page, size)); 
     }
 
     @RequiresPermissions("ops:phone-verify:edit")
@@ -342,11 +346,13 @@ public class OpsGapFeaturesController {
             @RequestParam(required = false) String lifecycleStatus,
             @RequestParam(required = false) String deviceId,
             @RequestParam(required = false) String skuId,
+            /** 关键词：设备编号·名称 / 商户编号·名称 / 路线 / SKU 编号·名称。 */
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(deviceAssetService.stockHealthPage(
                 operatorId(request), new DeviceAssetService.StockHealthPageQuery(
-                        dimension, merchantId, routeCode, lifecycleStatus, deviceId, page, size, skuId)));
+                        dimension, merchantId, routeCode, lifecycleStatus, deviceId, page, size, skuId, keyword)));
     }
 
     @RequiresPermissions(value = {"ops:stock-health:export", "ops:stock-health:list"},
@@ -359,9 +365,10 @@ public class OpsGapFeaturesController {
             @RequestParam(required = false) String routeCode,
             @RequestParam(required = false) String lifecycleStatus,
             @RequestParam(required = false) String deviceId,
-            @RequestParam(required = false) String skuId) {
+            @RequestParam(required = false) String skuId,
+            @RequestParam(required = false) String keyword) {
         List<StockHealthRowDto> rows = deviceAssetService.stockHealth(
-                operatorId(request), dimension, merchantId, routeCode, lifecycleStatus, deviceId, skuId); // 此前导出丢 deviceId/skuId 筛选得全量
+                operatorId(request), dimension, merchantId, routeCode, lifecycleStatus, deviceId, skuId, keyword); // 导出与列表同筛选（含关键词），此前丢 deviceId/skuId 得全量
         StringBuilder sb = new StringBuilder("\uFEFF维度,设备ID,设备名,商户,路线,生命周期,SKU,商品,库存,容量,低库存阈值,缺货率%,断货天数,到期日,更新时间,商户名称\n"); // 列序兼容：商户=merchantId 原位不变，商户名称只追加末列
         for (StockHealthRowDto r : rows) {
             sb.append(csv(r.dimension())).append(',')

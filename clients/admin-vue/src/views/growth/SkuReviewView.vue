@@ -53,8 +53,9 @@
         <el-input
           v-model="keyword"
           clearable
-          placeholder="SKU / 商品名 / 分类"
+          placeholder="SKU / 商品名 / 分类…"
           @keyup.enter="search"
+          @clear="search"
         />
       </el-form-item>
       <el-form-item class="filter-item-actions">
@@ -223,7 +224,9 @@ function filterByKeyword(rows: ReviewRow[]): ReviewRow[] {
         .includes(kw) ||
       String(row.category || '')
         .toLowerCase()
-        .includes(kw)
+        .includes(kw) ||
+      // 表格展示分类中文名：只搜编码时输中文分类名必落空
+      categoryLabel(row.category).toLowerCase().includes(kw)
   );
 }
 

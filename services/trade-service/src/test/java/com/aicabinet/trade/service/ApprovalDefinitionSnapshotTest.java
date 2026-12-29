@@ -174,6 +174,35 @@ class ApprovalDefinitionSnapshotTest {
     }
 
     @Test
+    void decode_structurallyInvalidSnapshot_conflict() {
+        String node = "{\"nodeId\":101,\"seq\":1,\"nodeName\":\"一审\","
+                + "\"assigneeType\":\"PERM\",\"assigneeValue\":\"ops:a\","
+                + "\"passRule\":\"ANY\",\"minAmountCents\":null,\"maxAmountCents\":null}";
+        String head = "{\"version\":1,\"defId\":9,\"bizType\":\"CUSTOM_FLOW\","
+                + "\"enabled\":true,\"noSelfApproval\":true,\"nodes\":[";
+        // 重复 seq
+        assertThrows(ResponseStatusException.class, () ->
+                ApprovalWorkflowService.decodeDefinitionSnapshot(head + node + "," + node + "]}"));
+        // 空节点
+        assertThrows(ResponseStatusException.class, () ->
+                ApprovalWorkflowService.decodeDefinitionSnapshot(head + "]}"));
+        // min > max
+        assertThrows(ResponseStatusException.class, () ->
+                ApprovalWorkflowService.decodeDefinitionSnapshot(head
+                        + node.replace("\"minAmountCents\":null", "\"minAmountCents\":200")
+                                .replace("\"maxAmountCents\":null", "\"maxAmountCents\":100")
+                        + "]}"));
+        // 非法 passRule 不得默认 ANY 放行
+        assertThrows(ResponseStatusException.class, () ->
+                ApprovalWorkflowService.decodeDefinitionSnapshot(head
+                        + node.replace("\"ANY\"", "\"MAJORITY\"") + "]}"));
+        // 缺 bizType
+        assertThrows(ResponseStatusException.class, () ->
+                ApprovalWorkflowService.decodeDefinitionSnapshot(
+                        head.replace("\"bizType\":\"CUSTOM_FLOW\",", "") + node + "]}"));
+    }
+
+    @Test
     void start_writesDefinitionSnapshot() {
         ApprovalDefinition def = def(true);
         when(definitionRepository.findByBizType("CUSTOM_FLOW")).thenReturn(Optional.of(def));

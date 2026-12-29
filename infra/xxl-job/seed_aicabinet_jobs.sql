@@ -7,7 +7,11 @@
 -- 时区约定：Asia/Shanghai（与 aicabinet.schedule.zone / ScheduleZones 一致；
 --   admin MySQL URL 已带 serverTimezone=Asia/Shanghai）
 -- 首次初始化：挂到 xxl-job-mysql 的 docker-entrypoint-initdb.d（见 docker-compose.xxljob.yml）
--- 已有库升级（新增排期即需重跑，幂等）：
+-- 🔴 initdb 只在数据卷首次初始化执行，存量调度库不会自动吃到新增排期。
+--   2026-12-29 起 scripts/deploy-prod.sh 每次部署自动幂等重跑本文件并逐 handler
+--   对账（验收 #2：147-158 号排期未落存量库 ⇒ 商户P0事件告警补报 / 微信支付分查单对账
+--   让位无触发、从未执行）；由 check-deploy-compose-chain.mjs 规则 D 守护。
+-- 已有库手动升级（非 deploy-prod.sh 路径时，幂等）： 
 --   docker exec -i <xxl-mysql> mysql -uroot -pxxljob --default-character-set=utf8mb4 xxl_job \
 --     < infra/xxl-job/seed_aicabinet_jobs.sql
 --   🔴 `--default-character-set=utf8mb4` **不可省**（P2-94，2026-12-04）。
@@ -17,8 +21,8 @@
 --   「未付订单自动取消」8 个字变成 CHAR_LENGTH=24（正好 3 倍），运营在调度台只能靠
 --   handler 名（如 unpaidCancelJob）辨认任务。本文件本身是正确 UTF-8（已逐字节验），
 --   问题只在导入时的客户端连接字符集。
---   已有乱码库需按 job_desc 的双重编码逆向还原（见 docs/P0_FIX_PLAN 之外单独处置），
---   切勿直接重跑本文件——重跑只会把乱码再写一遍。
+--   已有乱码库带 --default-character-set=utf8mb4 重跑本文件即可：ON DUPLICATE
+--   KEY UPDATE 以正确中文覆盖 job_desc；不带该参数重跑才会把乱码再写一遍。
 --
 -- 路由：FAILOVER（多实例下单选一台执行，失败的自动转下一台）；阻塞：SERIAL_EXECUTION。
 -- misfire：日/月级资金任务 FIRE_ONCE_NOW（错过补跑一次；R19-B 补齐线长佣金/毛利固化/

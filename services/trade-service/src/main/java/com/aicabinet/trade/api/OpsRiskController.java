@@ -39,9 +39,10 @@ public class OpsRiskController {
     @GetMapping("/risk/events")
     public ApiResponse<PageResult<RiskEventDto>> riskEvents(
             HttpServletRequest request,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(riskAdminService.listRiskEvents(operatorId(request), page, size));
+        return ApiResponse.ok(riskAdminService.listRiskEvents(operatorId(request), keyword, page, size));
     }
 
     @RequiresPermissions("ops:risk:dispose")
@@ -94,9 +95,10 @@ public class OpsRiskController {
     @GetMapping("/risk/blacklist")
     public ApiResponse<PageResult<UserBlacklistDto>> blacklist(
             HttpServletRequest request,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(riskAdminService.listBlacklist(operatorId(request), page, size));
+        return ApiResponse.ok(riskAdminService.listBlacklist(operatorId(request), keyword, page, size));
     }
 
     @RequiresPermissions(value = {"ops:risk:export", "ops:risk:blacklist"},

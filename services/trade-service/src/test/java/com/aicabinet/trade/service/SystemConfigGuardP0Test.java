@@ -168,7 +168,8 @@ class SystemConfigGuardP0Test {
         assertThrows(ResponseStatusException.class, () -> service.previewChange(
                 SystemConfigService.PLATFORM_FUND_RECON_TOLERANCE_YUAN, "abc"));
         verify(repository, never()).save(any());
-        service.upsert(SystemConfigService.PLATFORM_FUND_PLAN_BUFFER_YUAN, "500.50", "d", null);
+        service.upsert(SystemConfigService.PLATFORM_FUND_PLAN_BUFFER_YUAN, "500.50", "d",
+                SystemConfigService.SYSTEM_OPERATOR_ID);
         verify(repository).save(any(SystemConfig.class));
     }
 
@@ -277,8 +278,10 @@ class SystemConfigGuardP0Test {
             assertTrue(SystemConfigService.isRegisteredKey(key), key + " 未注册删后无法重建");
         }
         // 行已删除（findByIdForUpdate 空）时仍可经运营台重建，不再报未注册
-        service.upsert("compensation.mischarge.coupon_cents", "600", "d", null);
-        service.upsert("account.delete.newcomer_cooldown_days", "180", "d", null);
+        service.upsert("compensation.mischarge.coupon_cents", "600", "d",
+                SystemConfigService.SYSTEM_OPERATOR_ID);
+        service.upsert("account.delete.newcomer_cooldown_days", "180", "d",
+                SystemConfigService.SYSTEM_OPERATOR_ID);
         verify(repository, org.mockito.Mockito.times(2)).save(any(SystemConfig.class));
     }
 

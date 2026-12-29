@@ -4,7 +4,7 @@ import { displayLabel } from '@aicabinet/shared-dict';
 import { isMerchantLoggedIn, merchantApi, softFallback } from '@/utils/merchant-api';
 import { isMerchantMeFromServer } from '@/composables/useMerchantMe';
 import { getOrgFilter } from '@/utils/org-filter';
-import { orgDeviceScope, keepRowsInOrg } from '@/utils/org-scope';
+import { resolveOrgScopeState, keepRowsInOrg } from '@/utils/org-scope';
 import { sortTasksByUrgency } from '@/utils/replenishment-urgency';
 import { formatReplenishmentCount } from '@/utils/replenishment-count';
 import type {
@@ -127,13 +127,23 @@ export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
     taskRows: Task[],
     deviceRows: MerchantDeviceInfo[],
     eff: OpenApiMerchantReplenishmentEfficiencyDto | null,
-    lowStockRows: OpenApiMerchantShortageSummaryDto[]
+    lowStockRows: OpenApiMerchantShortageSummaryDto[],
+    devicesLoadFailed = false
   ) {
     allTasks.value = taskRows || [];
     devices.value = deviceRows;
     efficiency.value = eff;
-    // 设备表为空时 orgDeviceScope 回 null＝不收窄（fail-open），与待办页同规则
-    orgScope.value = orgDeviceScope(getOrgFilter(), deviceRows || []);
+    // 已选组织但柜机表拉取失败：fail-closed 暂停展示并明示，不再 fail-open 展示全量
+    // （多商户会串行操作别家任务，2026-12-29 审查）。
+    const orgState = resolveOrgScopeState(getOrgFilter(), deviceRows || [], devicesLoadFailed);
+    orgScope.value = orgState.scope;
+    if (orgState.blocked) {
+      loadError.value = '柜机列表加载失败，无法按所选组织筛选，已暂停展示补货任务，请重试';
+    } else if (devicesLoadFailed) {
+      loadError.value = '柜机列表加载失败，柜机名称可能缺失，请重试';
+    } else {
+      loadError.value = '';
+    }
     lowStockList.value = keepRowsInOrg(lowStockRows || [], orgScope.value, (s) => s.deviceId).slice(
       0,
       5
@@ -236,8 +246,12 @@ export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
       if (seq !== loadSeq) return { seq, aborted: true };
       taskPage.value = 0;
       hasMoreTasks.value = (taskRows?.length || 0) >= TASK_PAGE_SIZE;
+      let devicesLoadFailed = false;
       const [deviceRows, eff, lowStockRows] = await Promise.all([
-        softFallback(merchantApi.devices(), [] as MerchantDeviceInfo[], '柜机列表'),
+        merchantApi.devices().catch(() => {
+          devicesLoadFailed = true;
+          return [] as MerchantDeviceInfo[];
+        }),
         softFallback(merchantApi.myReplenishmentEfficiency(), null, '补货效率'),
         softFallback(
           merchantApi.shortageSummary(),
@@ -246,7 +260,7 @@ export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
         )
       ]);
       if (seq !== loadSeq) return { seq, aborted: true };
-      applyReplenishmentListData(taskRows, deviceRows, eff, lowStockRows);
+      applyReplenishmentListData(taskRows, deviceRows || [], eff, lowStockRows, devicesLoadFailed);
       return { seq, aborted: false };
     } catch (error) {
       if (seq !== loadSeq) return { seq, aborted: true };

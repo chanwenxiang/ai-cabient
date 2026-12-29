@@ -44,6 +44,15 @@
           />
         </el-select>
       </el-form-item>
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="编码 / 名称（商品、货柜、商户、渠道）"
+          @keyup.enter="search"
+          @clear="search"
+        />
+      </el-form-item>
       <el-form-item label="快捷">
         <el-radio-group v-model="rangePreset" size="small" @change="onPresetChange">
           <el-radio-button value="today">今日</el-radio-button>
@@ -92,7 +101,11 @@
         <CrudTable
           :table="crud"
           selectable
-          empty-text="暂无数据"
+          :empty-text="
+            keyword.trim()
+              ? `未找到与「${keyword.trim()}」匹配的报表行，可清空关键词看全部`
+              : '暂无数据'
+          "
           :default-sort="tableDefaultSort"
           @sort-change="onSortChange"
         >
@@ -272,7 +285,8 @@ import {
   reportCountText,
   reportRateText
 } from '@/utils/report-metrics';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import type { TableColumnCtx } from 'element-plus';
 import { api, downloadAuthFile } from '@/api/client';
@@ -315,10 +329,17 @@ type RangePreset = 'today' | '7d' | '30d' | 'custom';
 type SortProp = 'revenueCents' | 'refundedCents' | 'marginCents' | '';
 
 const { deviceOptions, loadDeviceOptions } = useDeviceOptions();
-const { canAccessPath, goPath } = useNavAccess();
+const { router, canAccessPath, goPath } = useNavAccess();
+const route = useRoute();
 
-const dim = ref('PRODUCT');
-const deviceId = ref('');
+const DIM_VALUES = ['PRODUCT', 'CABINET', 'MERCHANT', 'CHANNEL', 'MARGIN'];
+const dim = ref(
+  DIM_VALUES.includes(String(route.query.dim || '').toUpperCase())
+    ? String(route.query.dim).toUpperCase()
+    : 'PRODUCT'
+);
+const deviceId = ref(typeof route.query.deviceId === 'string' ? route.query.deviceId : '');
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 const rangePreset = ref<RangePreset>('7d');
 const summary = ref<SalesSummary | null>(null);
 const reportMeta = ref<{ basis?: string; asOf?: string }>({});
@@ -354,6 +375,7 @@ function queryParams(params?: CrudPageParams) {
   if (range.value?.[0]) q.set('fromDate', range.value[0]);
   if (range.value?.[1]) q.set('toDate', range.value[1]);
   if (deviceId.value) q.set('deviceId', deviceId.value);
+  if (keyword.value.trim()) q.set('keyword', keyword.value.trim());
   if (sortBy.value) {
     q.set('sortBy', sortBy.value);
     if (sortDir.value) q.set('sortDir', sortDir.value);
@@ -562,9 +584,34 @@ const { onExport: exportSelectedCsv } = useListCsv({
     })
 });
 
+function syncRouteQuery() {
+  const query: Record<string, string> = {};
+  if (dim.value !== 'PRODUCT') query.dim = dim.value;
+  if (deviceId.value) query.deviceId = deviceId.value;
+  if (keyword.value.trim()) query.keyword = keyword.value.trim();
+  void router.replace({ query });
+}
+
 function search() {
+  syncRouteQuery();
   void crud.search();
 }
+
+watch(
+  () => [route.query.keyword, route.query.dim, route.query.deviceId] as const,
+  () => {
+    const nextKeyword = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+    const nextDimRaw = String(route.query.dim || '').toUpperCase();
+    const nextDim = DIM_VALUES.includes(nextDimRaw) ? nextDimRaw : 'PRODUCT';
+    const nextDeviceId = typeof route.query.deviceId === 'string' ? route.query.deviceId : '';
+    if (nextKeyword === keyword.value && nextDim === dim.value && nextDeviceId === deviceId.value)
+      return;
+    keyword.value = nextKeyword;
+    dim.value = nextDim;
+    deviceId.value = nextDeviceId;
+    void crud.search();
+  }
+);
 
 function onPresetChange(preset: RangePreset | string) {
   const p = (preset || 'today') as RangePreset;
@@ -590,6 +637,8 @@ function onRangePicked() {
 function reset() {
   dim.value = 'PRODUCT';
   deviceId.value = '';
+  keyword.value = '';
+  syncRouteQuery();
   rangePreset.value = '7d';
   range.value = rangeForPreset('7d');
   sortBy.value = '';

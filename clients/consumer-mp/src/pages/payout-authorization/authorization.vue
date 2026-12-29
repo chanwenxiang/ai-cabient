@@ -25,6 +25,7 @@ const authState = ref<'unknown' | 'pending' | 'authorized' | 'closed'>('unknown'
 const closing = ref(false);
 
 async function loadAuthStatus() {
+  // #ifndef MP-ALIPAY
   try {
     const res = await consumerApi.wechatPayoutAuthorizationStatus();
     const state = String(res.state || '')
@@ -54,9 +55,11 @@ async function loadAuthStatus() {
     success.value = false;
     message.value = '授权状态查询失败，请稍后刷新本页查看';
   }
+  // #endif
 }
 
 async function onCloseAuthorization() {
+  // #ifndef MP-ALIPAY
   // 2026-12-29：经由局部常量取当前态，避免 TS 对 authState.value 做控制流收窄
   // （提前 return 后 narrowing 残留到 await 之后，`!== 'closed'` 被判无重叠 TS2367）
   const curState = authState.value;
@@ -102,6 +105,7 @@ async function onCloseAuthorization() {
   } finally {
     closing.value = false;
   }
+  // #endif
 }
 
 async function onAuthorize() {
@@ -173,7 +177,7 @@ async function onAuthorize() {
   }
   // #endif
   // #ifndef MP-WEIXIN
-  message.value = '请在微信中打开本页完成开通';
+  message.value = '请在对应应用中打开本页完成开通';
   busy.value = false;
   // #endif
 }
@@ -187,6 +191,7 @@ async function onAuthorize() {
  * 「门闩晚于鉴权 await」（提交路径里并没有鉴权 await）。位置不影响语义（都在 setup 期注册）。
  */
 onShow(async () => {
+  // #ifndef MP-ALIPAY
   // 回到本页（可能刚从微信授权页返回）：后端无状态查询接口，无法确认是否已开通，
   // 只如实提示待确认，不把 pending 洗成成功、也不假装查过。
   if (authState.value === 'pending') {
@@ -202,6 +207,7 @@ onShow(async () => {
     return;
   }
   await loadAuthStatus();
+  // #endif
 });
 </script>
 

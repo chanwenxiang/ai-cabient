@@ -95,6 +95,11 @@ class DisputeTicketSyncTest {
                 sessionService, metrics, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "notificationService", notificationService);
+        // V625 客服动钱守卫可选注入：fail-closed 要求单测装配
+        CsMoneyGuardService guard = org.mockito.Mockito.mock(CsMoneyGuardService.class);
+        org.mockito.Mockito.lenient().when(guard.reserve(any()))
+                .thenReturn(CsMoneyGuardService.Permit.none());
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "csMoneyGuardService", guard);
         org.mockito.Mockito.lenient().when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L)))
                 .thenReturn(true);
         org.mockito.Mockito.lenient().when(fileAttachmentService.listDisputeEvidence(anyString()))

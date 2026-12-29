@@ -31,6 +31,15 @@ describe('AddressPicker 缺 Key 降级契约', () => {
     expect(source).toMatch(/catch\s*\{\s*useManualAddress\(\);\s*\}/);
   });
 
+  it('级联子级加载失败也切手动，且降级前把已选行政区折进文本框', () => {
+    // 首查成功、展开子级才失败（配额/Key 中途失效）此前只 resolve([])，
+    // 留一个展开为空的级联，运营既选不了省市区也切不到手动填写。
+    expect(source).toMatch(/catch\s*\{[\s\S]*?useManualAddress\(\);\s*resolve\(\[\]\);/);
+    const body = bodyOf('useManualAddress');
+    // 已选省市区只在 composed 前缀里：不先折进 detail，降级即静默丢行政区
+    expect(body).toContain('detail.value = composed.value');
+  });
+
   it('解析坐标只在请求成功后写回，失败分支不发坐标事件', () => {
     const resolveStart = source.indexOf('async function resolve()');
     const resolveEnd = source.indexOf('\n}', resolveStart);

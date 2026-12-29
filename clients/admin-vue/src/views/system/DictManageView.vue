@@ -122,6 +122,21 @@
           <div v-if="selected && selected.status !== 'ACTIVE'" class="dict-search-hint">
             该字典类型已停用：其下字典项不再下发到各端下拉/标签运行时，历史数据标签仍保留。
           </div>
+          <el-form inline class="filter-bar" @submit.prevent="searchItems">
+            <el-form-item label="关键词" class="filter-item-grow">
+              <el-input
+                v-model="itemKeyword"
+                clearable
+                placeholder="字典项标签 / 值 / 数据编号 / 备注"
+                @keyup.enter="searchItems"
+                @clear="searchItems"
+              />
+            </el-form-item>
+            <el-form-item class="filter-item-actions">
+              <el-button type="primary" @click="searchItems">查询</el-button>
+              <el-button @click="resetItems">重置</el-button>
+            </el-form-item>
+          </el-form>
           <div class="table-scroll dict-item-scroll">
             <div class="table-scroll-inner">
               <CrudTable
@@ -131,7 +146,13 @@
                 :actions="canEdit ? rowActions : undefined"
                 :action-width="120"
                 actions-testid="dict-item"
-                :empty-text="selected ? '暂无字典项' : '请先选择左侧字典类型'"
+                :empty-text="
+                  !selected
+                    ? '请先选择左侧字典类型'
+                    : itemKeyword.trim()
+                      ? `未找到与「${itemKeyword.trim()}」匹配的字典项，可清空关键词看全部`
+                      : '暂无字典项'
+                "
                 sort-field-label="数据编号"
                 :csv="csvOptions"
                 :show-refresh="false"
@@ -346,6 +367,7 @@ const detailColRef = ref<HTMLElement | null>(null);
 const route = useRoute();
 const router = useRouter();
 const typeQuery = ref('');
+const itemKeyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 const typeDlg = ref(false);
 const itemDlg = ref(false);
 const editingType = ref(false);
@@ -415,7 +437,17 @@ async function fetchItemsPage(params: CrudPageParams) {
     AdminEndpoints.dictItems(selected.value.dictType),
     'GET'
   );
-  const sorted = sortByPrimaryKey(list, 'dictDataId', params.sortDir ?? 'asc');
+  const kw = itemKeyword.value.trim().toLowerCase();
+  const filtered = kw
+    ? (list || []).filter((row) =>
+        [row.dictDataId, row.dictLabel, row.dictValue, row.remark].some((x) =>
+          String(x || '')
+            .toLowerCase()
+            .includes(kw)
+        )
+      )
+    : list || [];
+  const sorted = sortByPrimaryKey(filtered, 'dictDataId', params.sortDir ?? 'asc');
   const start = params.page * params.size;
   return { items: sorted.slice(start, start + params.size), total: sorted.length };
 }
@@ -542,7 +574,18 @@ async function refreshAll() {
 function syncRouteQuery() {
   const query: Record<string, string> = {};
   if (selected.value?.dictType) query.type = selected.value.dictType;
+  if (itemKeyword.value.trim()) query.keyword = itemKeyword.value.trim();
   router.replace({ query });
+}
+
+function searchItems() {
+  syncRouteQuery();
+  void crud.search();
+}
+
+function resetItems() {
+  itemKeyword.value = '';
+  searchItems();
 }
 
 function scrollDetailIntoViewIfStacked() {
@@ -739,9 +782,14 @@ function startResize(ev: MouseEvent) {
 }
 
 watch(
-  () => route.query.type,
+  () => [route.query.type, route.query.keyword] as const,
   () => {
-    void reloadFromRouteQuery();
+    const next = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+    const kwChanged = next !== itemKeyword.value;
+    if (kwChanged) itemKeyword.value = next;
+    void reloadFromRouteQuery().then(() => {
+      if (kwChanged && selected.value) void crud.search();
+    });
   }
 );
 

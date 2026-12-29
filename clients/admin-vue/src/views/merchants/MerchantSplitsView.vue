@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >商户与分账<HelpTip
-                content="当前商户份额以「仅记账」入商户钱包；微信真实分账未启用时不调用微信分账接口。"
+                content="当前商户份额以「仅记账」入商户钱包；微信真实分账未启用时不调用微信分账接口。商户列表按服务端默认顺序，暂不支持按商户编号排序。"
                 aria-label="商户与分账说明"
             /></span>
             <span class="hint">功能包关闭后对应小程序入口与 API 一并失效</span>
@@ -44,15 +44,22 @@
           />
         </div>
         <div class="org-toolbar">
+          <el-input
+            v-model="orgTreeKeyword"
+            clearable
+            placeholder="商户名称 / 编号"
+            data-testid="merchant-org-tree-keyword-filter"
+            style="width: 280px"
+          />
           <el-button v-if="canEdit" type="primary" @click="openOrgEdit()">新建商户</el-button>
           <el-button :icon="Refresh" :loading="loadingMerchants" @click="loadMerchants"
             >刷新</el-button
           >
         </div>
         <el-tree
-          v-if="merchantTree.length || loadingMerchants || !merchantsHydrated"
+          v-if="filteredMerchantTree.length || loadingMerchants || !merchantsHydrated"
           v-loading="loadingMerchants"
-          :data="merchantTree"
+          :data="filteredMerchantTree"
           node-key="merchantId"
           default-expand-all
           :indent="20"
@@ -92,7 +99,11 @@
         />
         <el-empty
           v-else-if="merchantsHydrated && !loadingMerchants"
-          description="暂无商户组织"
+          :description="
+            orgTreeKeyword.trim()
+              ? `没有匹配「${orgTreeKeyword.trim()}」的商户组织`
+              : '暂无商户组织'
+          "
           :image-size="64"
         />
         <div v-else class="muted">组织树{{ UI_COPY.loading }}</div>
@@ -134,8 +145,9 @@
               :show-refresh="false"
               :actions="canViewMerchantScope ? merchantScopeActions : undefined"
               :action-width="110"
-              empty-text="暂无商户"
-              sort-field-label="商户编号"
+              :empty-text="
+                merchantKeyword.trim() ? `没有匹配「${merchantKeyword.trim()}」的商户` : '暂无商户'
+              "
               @action="onMerchantScopeAction"
             >
               <el-table-column
@@ -634,7 +646,11 @@
               :show-refresh="false"
               :actions="showSplitActionColumn ? splitActions : undefined"
               :action-width="110"
-              empty-text="暂无分账明细"
+              :empty-text="
+                splitMerchantKeyword.trim() || splitDeviceId.trim() || splitKeyword.trim()
+                  ? '没有匹配当前筛选的分账明细'
+                  : '暂无分账明细'
+              "
               @action="onSplitAction"
             >
               <el-table-column label="分账编号" min-width="150" class-name="col-text">
@@ -1027,6 +1043,8 @@ const acting = ref(false);
 const status = ref('');
 const merchants = ref<MerchantDto[]>([]);
 const merchantKeyword = ref('');
+/** 组织树关键词：按商户名称/编号/上级编号过滤，保留命中节点的祖先链。 */
+const orgTreeKeyword = ref('');
 /** 分账明细按商户名称/编号筛选（支持从销售报表等深链带入，旧 merchantId 参数兼容） */
 const splitMerchantKeyword = ref('');
 
@@ -1051,8 +1069,7 @@ const crudMerchants = useCrudTable<MerchantDto>({
     if (merchantKeyword.value.trim()) q.set('q', merchantKeyword.value.trim());
     return api.request<PageResult<MerchantDto>>(AdminEndpoints.merchantsList(q), 'GET');
   },
-  // 原表头 sortable="custom" 改为壳内工具条升/降序；默认升序，与原 useIdColumnSort 一致
-  sort: { prop: 'merchantId', mode: 'local' },
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
   errorMessage: '商户列表加载失败'
 });
 
@@ -1523,6 +1540,30 @@ const merchantTree = computed(() => {
   return roots;
 });
 
+const filteredMerchantTree = computed<OrgNode[]>(() => {
+  const kw = orgTreeKeyword.value.trim().toLowerCase();
+  if (!kw) return merchantTree.value;
+  const walk = (nodes: OrgNode[]): OrgNode[] => {
+    const out: OrgNode[] = [];
+    for (const node of nodes) {
+      const children = walk(node.children || []);
+      const selfHit =
+        String(node.merchantName || '')
+          .toLowerCase()
+          .includes(kw) ||
+        String(node.merchantId || '')
+          .toLowerCase()
+          .includes(kw) ||
+        String(node.parentMerchantId || '')
+          .toLowerCase()
+          .includes(kw);
+      if (selfHit || children.length) out.push({ ...node, children });
+    }
+    return out;
+  };
+  return walk(merchantTree.value);
+});
+
 /** 子商户相对平台：商户侧保留比例 = 100% - 本级平台抽成 */
 function cascadeKeepPct(node: { platformRateBps?: number | null }) {
   // 抽成缺失 ⇒ 保留比例未知，不按抽成 0 报 100.0%
@@ -1652,7 +1693,8 @@ function onExport() {
 function goOrder(orderId?: string) {
   const id = String(orderId || '').trim();
   if (id) goPath('/orders', { orderId: id });
-  else goPath('/orders');
+  // 无关联订单时明说，勿裸跳订单全量列表冒充定位到当前分账
+  else ElMessage.warning('该分账无关联订单');
 }
 
 function splitTagType(s: string) {

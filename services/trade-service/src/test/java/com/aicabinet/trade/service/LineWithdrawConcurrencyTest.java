@@ -88,6 +88,11 @@ class LineWithdrawConcurrencyTest {
         lenient().when(payoutAccountMapper.findByAccountId(anyLong())).thenReturn(java.util.Optional.empty());
         lenient().when(withdrawMapper.sumAmountByChannelSince(any(), any())).thenReturn(0L);
         lenient().when(withdrawMapper.sumAmountByPayeeSince(any(), any())).thenReturn(0L);
+        // 备付守卫 fail-closed：未装配时拒打款；单测默认放行备付校验
+        PlatformFundService fundService = org.mockito.Mockito.mock(PlatformFundService.class);
+        lenient().when(fundService.gateLinePayout(anyString(), anyLong(), anyLong()))
+                .thenReturn(java.util.Optional.empty());
+        service.setPlatformFundService(fundService);
 
         ReflectionTestUtils.setField(service, "self", service);
     }

@@ -69,32 +69,8 @@ const batchLoading = ref<'approve' | 'reject' | ''>('');
 
 const canReview = computed(() => auth.hasPerm('ops:balance-refund:review'));
 
-/** 关键词为纯前端过滤（后端无该参数）：原 displayRows 计算属性前移到取数处，total 仍取服务端值 */
-function filterByKeyword(
-  rows: BalanceRefundRequestDto[],
-  kwRaw: string
-): BalanceRefundRequestDto[] {
-  const kw = kwRaw.trim().toLowerCase();
-  if (!kw) return rows;
-  return rows.filter(
-    (row) =>
-      String(row.requestId).includes(kw) ||
-      String(row.requestNo || '')
-        .toLowerCase()
-        .includes(kw) ||
-      displayBizNo(row.requestNo).toLowerCase().includes(kw) ||
-      String(row.userId || '').includes(kw)
-  );
-}
-
-function createdAtMs(createdAt?: string) {
-  if (!createdAt) return 0;
-  const t = new Date(createdAt).getTime();
-  return Number.isFinite(t) ? t : 0;
-}
-
 // 列表状态机统一交给 CrudTable：分页 / 多选 / 竞态 / 空态 全部内建；
-// 固定「申请时间倒序」（原 displayRows 排序前移到取数处，本表无表头排序配置）
+// 固定「申请时间倒序」由后端 orderByDesc(createdAt) 全局排序保证（不得在前端对本页排序）
 const crud = useCrudTable<BalanceRefundRequestDto>({
   rowKey: (r) => r.requestId,
   fetchPage: async (params) => {
@@ -105,14 +81,13 @@ const crud = useCrudTable<BalanceRefundRequestDto>({
       size: String(params.size)
     });
     if (statusTab.value && statusTab.value !== 'ALL') q.set('status', statusTab.value);
+    if (kw.trim()) q.set('keyword', kw.trim());
     const res = await api.request<PageResult<BalanceRefundRequestDto>>(
       AdminEndpoints.balanceRefundsList(q)
     );
     // 只有「仍是用户当前意图」时才认（旧响应不得改写提示条口径）
     if (kw.trim() === keyword.value.trim()) appliedKeyword.value = kw;
-    const list = filterByKeyword(res?.items || [], kw);
-    list.sort((a, b) => createdAtMs(b.createdAt) - createdAtMs(a.createdAt));
-    return { items: list, total: Number(res?.total || 0) };
+    return { items: res?.items || [], total: Number(res?.total || 0) };
   }
 });
 
@@ -393,6 +368,7 @@ async function batchReviewAll(approve: boolean) {
           clearable
           placeholder="申请号 / 单号 / 用户ID"
           @keyup.enter="search"
+          @clear="search"
         />
       </el-form-item>
       <el-form-item class="filter-item-actions">
@@ -401,18 +377,16 @@ async function batchReviewAll(approve: boolean) {
       </el-form-item>
     </el-form>
 
-    <!-- 关键词是纯前端过滤：必须点破范围，否则「共 N 条」会让人以为搜索是跨页的（P2-5） -->
     <el-alert
       v-if="appliedKeyword.trim()"
       type="info"
       :closable="false"
       show-icon
       class="keyword-scope-hint"
-      :title="`关键词仅过滤当前页：本页命中 ${crud.displayItems.length} 条，服务端共 ${crud.total} 条。要查更早的申请请逐页翻或导出后检索。`"
+      :title="`已按关键词筛选：共命中 ${crud.total} 条（服务端跨页筛选）。`"
     />
-    <!-- R2-A18③：只打了字还没查询 —— 提示条不能提前出现，也不能拿上次的命中数冒充 -->
     <p v-else-if="keyword.trim()" class="muted keyword-scope-hint">
-      关键词尚未生效：点「查询」后才会过滤当前页。
+      关键词尚未生效：点「查询」后才会筛选。
     </p>
 
     <div class="table-scroll">
@@ -423,7 +397,7 @@ async function batchReviewAll(approve: boolean) {
           selectable
           :actions="showActionColumn ? rowActions : undefined"
           :csv="csvOptions"
-          empty-text="暂无申请"
+          :empty-text="appliedKeyword.trim() ? '无匹配申请，请调整关键词' : '暂无申请'"
           @action="onAction"
         >
           <el-table-column prop="requestNo" label="申请号" min-width="160" class-name="col-text">

@@ -20,6 +20,13 @@
     <el-tabs v-model="tab" v-stable-tabs>
       <el-tab-pane label="组织树" name="org">
         <div class="org-toolbar">
+          <el-input
+            v-model="orgKeyword"
+            clearable
+            placeholder="组织名称 / 编号 / 设备编号"
+            data-testid="org-tree-keyword-filter"
+            style="width: 280px"
+          />
           <el-button
             v-hasPermi="['ops:org:edit']"
             size="small"
@@ -30,7 +37,7 @@
           </el-button>
         </div>
         <el-tree
-          :data="orgTree"
+          :data="filteredOrgTree"
           node-key="nodeId"
           :props="{ label: 'name', children: 'children' }"
           default-expand-all
@@ -89,8 +96,12 @@
           </template>
         </el-tree>
         <el-empty
-          v-if="!loading && !orgTree.length"
-          description="暂无组织，点击「新增顶级组织」创建"
+          v-if="!loading && !filteredOrgTree.length"
+          :description="
+            orgKeyword.trim()
+              ? `没有匹配「${orgKeyword.trim()}」的组织`
+              : '暂无组织，点击「新增顶级组织」创建'
+          "
         />
       </el-tab-pane>
 
@@ -119,7 +130,8 @@
             <el-input
               v-model="contractKeyword"
               clearable
-              placeholder="柜机 / 设备ID / 场地 / 场地主"
+              placeholder="柜机 / 设备ID / 场地 / 地址 / 场地主 / 电话 / 合同号"
+              data-testid="site-contract-keyword-filter"
               @keyup.enter="crud.search()"
               @clear="crud.search()"
             />
@@ -138,7 +150,11 @@
               :actions="rowActions"
               :action-width="300"
               actions-testid="site"
-              empty-text="暂无数据"
+              :empty-text="
+                contractKeyword.trim()
+                  ? `没有匹配「${contractKeyword.trim()}」的场地合同`
+                  : '暂无场地合同'
+              "
               :show-refresh="false"
               :csv="contractCsv"
               @action="onAction"
@@ -255,7 +271,16 @@
               :value="item.value"
             />
           </el-select>
-          <el-button type="primary" :loading="loading" @click="loadBills">查询</el-button>
+          <el-input
+            v-model="billKeyword"
+            clearable
+            placeholder="场地 / 柜机 / 设备ID / 商户 / 账单号"
+            data-testid="fee-bill-keyword-filter"
+            style="width: 280px"
+            @keyup.enter="onBillFilterChange"
+            @clear="onBillFilterChange"
+          />
+          <el-button type="primary" :loading="loading" @click="onBillFilterChange">查询</el-button>
           <el-button
             v-hasPermi="['ops:org:edit']"
             :loading="saving"
@@ -272,6 +297,11 @@
               :data="rentBills"
               stripe
               border
+              :empty-text="
+                billKeyword.trim()
+                  ? `没有匹配「${billKeyword.trim()}」的场地租金账单`
+                  : '暂无场地租金账单'
+              "
             >
               <el-table-column
                 prop="billMonth"
@@ -379,7 +409,18 @@
                 </template>
               </el-table-column>
             </el-table>
-            <el-table v-else v-loading="loading" :data="dataFeeBills" stripe border>
+            <el-table
+              v-else
+              v-loading="loading"
+              :data="dataFeeBills"
+              stripe
+              border
+              :empty-text="
+                billKeyword.trim()
+                  ? `没有匹配「${billKeyword.trim()}」的流量费账单`
+                  : '暂无流量费账单'
+              "
+            >
               <el-table-column
                 prop="billMonth"
                 label="账期"
@@ -804,6 +845,27 @@ const tab = ref('org');
 const orgTree = ref<OrgNodeDto[]>([]);
 const contractBatchLoading = ref(false);
 const contractKeyword = ref('');
+/** 组织树关键词：按组织名称/编号/所辖设备编号过滤，保留命中节点的祖先链。 */
+const orgKeyword = ref('');
+const filteredOrgTree = computed<OrgNodeDto[]>(() => {
+  const kw = orgKeyword.value.trim().toLowerCase();
+  if (!kw) return orgTree.value;
+  const walk = (nodes: OrgNodeDto[]): OrgNodeDto[] => {
+    const out: OrgNodeDto[] = [];
+    for (const node of nodes) {
+      const children = walk(node.children || []);
+      const selfHit =
+        String(node.name || '')
+          .toLowerCase()
+          .includes(kw) ||
+        String(node.nodeId ?? '').includes(kw) ||
+        (node.deviceIds || []).some((id) => String(id).toLowerCase().includes(kw));
+      if (selfHit || children.length) out.push({ ...node, children });
+    }
+    return out;
+  };
+  return walk(orgTree.value);
+});
 
 // 主列表（场地合同）状态机统一交给 CrudTable：分页 / 多选 / 竞态 / 空态 / CSV 导出 全部内建（本页无表头排序）。
 // 关键词过滤原为 displayItems 本地过滤，现前移到取数处（查询/回车/清空本就会重查，语义不变）；
@@ -844,24 +906,24 @@ async function fetchAllContractPages(): Promise<SiteContractDto[]> {
   return all;
 }
 
-/** 原关键词本地过滤（柜机 / 设备ID / 场地 / 场地主），保持同一匹配字段 */
+/** 关键词本地过滤：覆盖页面展示的柜机/设备ID/场地/地址/场地主/电话/备注 + 合同号。 */
 function filterContractRows(rows: SiteContractDto[]): SiteContractDto[] {
   const kw = contractKeyword.value.trim().toLowerCase();
   if (!kw) return rows;
+  const hit = (v: unknown) =>
+    String(v ?? '')
+      .toLowerCase()
+      .includes(kw);
   return rows.filter(
     (r) =>
-      String(r.deviceName || '')
-        .toLowerCase()
-        .includes(kw) ||
-      String(r.deviceId || '')
-        .toLowerCase()
-        .includes(kw) ||
-      String(r.siteName || '')
-        .toLowerCase()
-        .includes(kw) ||
-      String(r.landlordName || '')
-        .toLowerCase()
-        .includes(kw)
+      hit(r.deviceName) ||
+      hit(r.deviceId) ||
+      hit(r.siteName) ||
+      hit(r.address) ||
+      hit(r.landlordName) ||
+      hit(r.landlordPhone) ||
+      hit(r.remark) ||
+      hit(r.contractId)
   );
 }
 
@@ -967,6 +1029,8 @@ const billSize = ref(20);
 const billTotal = ref(0);
 const billMonthFilter = ref('');
 const billStatusFilter = ref('');
+/** 费用账单关键词（场地租金/流量费共用，后端 keyword 与账期/状态/数据范围取交集）。 */
+const billKeyword = ref('');
 const billStatusOptions = useDictOptions('site_rent_bill_status');
 
 const generateDialogTitle = computed(() => {
@@ -1469,6 +1533,7 @@ async function loadBills() {
     });
     if (billMonthFilter.value) q.set('billMonth', billMonthFilter.value);
     if (billStatusFilter.value) q.set('status', billStatusFilter.value);
+    if (billKeyword.value.trim()) q.set('keyword', billKeyword.value.trim());
     if (feeBillKind.value === FEE_KIND_DATA) {
       const data = await api.request<{ items: DeviceDataFeeBillDto[]; total: number }>(
         AdminEndpoints.deviceDataFeeBillsList(q),

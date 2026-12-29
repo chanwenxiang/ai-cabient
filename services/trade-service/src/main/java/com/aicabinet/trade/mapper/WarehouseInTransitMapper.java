@@ -131,6 +131,13 @@ public interface WarehouseInTransitMapper extends BaseTradeMapper<WarehouseInTra
     default Page<WarehouseInTransit> searchPage(
             java.util.Collection<String> deviceIds, String status,
             java.time.Instant createdBefore, Long outboundId, int page, int size) {
+        return searchPage(deviceIds, status, createdBefore, outboundId, null, page, size);
+    }
+
+    /** keyword 按设备/SKU/批次包含匹配，数字时另精确匹配出库单/在途单号；与设备范围取交集。 */
+    default Page<WarehouseInTransit> searchPage(
+            java.util.Collection<String> deviceIds, String status,
+            java.time.Instant createdBefore, Long outboundId, String keyword, int page, int size) {
         if (deviceIds != null && deviceIds.isEmpty()) {
             return new Page<>(page + 1L, size);
         }
@@ -146,6 +153,21 @@ public interface WarehouseInTransitMapper extends BaseTradeMapper<WarehouseInTra
         }
         if (deviceIds != null) {
             query.in(WarehouseInTransit::getDeviceId, deviceIds);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            Long numericId = null;
+            try { numericId = Long.valueOf(keyword.trim()); } catch (NumberFormatException ignored) { }
+            Long idKw = numericId;
+            query.and(w -> {
+                w.like(WarehouseInTransit::getDeviceId, kw)
+                        .or().like(WarehouseInTransit::getSkuId, kw)
+                        .or().like(WarehouseInTransit::getBatchNo, kw);
+                if (idKw != null) {
+                    w.or().eq(WarehouseInTransit::getOutboundId, idKw)
+                            .or().eq(WarehouseInTransit::getTransitId, idKw);
+                }
+            });
         }
         return selectPage(new Page<>(page + 1L, size), query);
     }

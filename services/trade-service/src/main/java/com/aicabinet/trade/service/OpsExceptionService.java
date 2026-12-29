@@ -322,6 +322,48 @@ public class OpsExceptionService {
                                             String type, boolean overdueOnly,
                                             boolean unresolvedOnly, Boolean archived,
                                             int page, int size) {
+        return listInternal(operatorId, status, severity, type, overdueOnly, unresolvedOnly,
+                archived, false, null, null, null, page, size);
+    }
+
+    /**
+     * 带定位过滤的列表：keyword 精确匹配 exceptionId/sessionId/deviceId/orderId、
+     * 包含匹配 title/detail/dedupKey；sessionId/deviceId 为精确过滤（争议行无
+     * exceptionId，跳转带 sessionId 落当前记录、deviceId 兜底）。定位过滤与既有
+     * 状态/类型/归档过滤及商户设备范围取交集，不放宽权限与范围。
+     */
+    @Transactional(readOnly = true)
+    public PageResult<OpsExceptionDto> list(Long operatorId, String status, String severity,
+                                            String type, boolean overdueOnly,
+                                            boolean unresolvedOnly, Boolean archived,
+                                            String keyword, String sessionId, String deviceId,
+                                            int page, int size) {
+        return listInternal(operatorId, status, severity, type, overdueOnly, unresolvedOnly,
+                archived, false, keyword, sessionId, deviceId, page, size);
+    }
+
+    /**
+     * includeArchived：定位跳转的目标可能已归档，无 archived 参数时默认仅未归档会把
+     * 目标藏掉；true 时归档与未归档都看。默认（false）行为不变；archived=true 仍
+     * 仅看已归档（显式归档过滤优先于 includeArchived 的放宽）。
+     */
+    @Transactional(readOnly = true)
+    public PageResult<OpsExceptionDto> list(Long operatorId, String status, String severity,
+                                            String type, boolean overdueOnly,
+                                            boolean unresolvedOnly, Boolean archived,
+                                            boolean includeArchived,
+                                            String keyword, String sessionId, String deviceId,
+                                            int page, int size) {
+        return listInternal(operatorId, status, severity, type, overdueOnly, unresolvedOnly,
+                archived, includeArchived, keyword, sessionId, deviceId, page, size);
+    }
+
+    private PageResult<OpsExceptionDto> listInternal(Long operatorId, String status,
+                                            String severity, String type, boolean overdueOnly,
+                                            boolean unresolvedOnly, Boolean archived,
+                                            boolean includeArchived,
+                                            String keyword, String sessionId, String deviceId,
+                                            int page, int size) {
         requireExceptionRead(operatorId);
         var pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100));
         String statusFilter = status == null || status.isBlank() ? null : status.trim().toUpperCase();
@@ -341,8 +383,19 @@ public class OpsExceptionService {
         if (scopedDevices != null && scopedDevices.isEmpty()) {
             return new PageResult<>(List.of(), pageable.getPageNumber(), pageable.getPageSize(), 0);
         }
-        var result = repository.findFiltered(statusFilter, severityFilter, typeFilter,
-                overdueOnly, unresolvedOnly, archived, scopedDevices, pageable);
+        String keywordFilter = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        String sessionFilter = sessionId == null || sessionId.isBlank() ? null : sessionId.trim();
+        String deviceFilter = deviceId == null || deviceId.isBlank() ? null : deviceId.trim();
+        // 无定位过滤且不含归档走原查询（行为不变）；有定位过滤或 includeArchived 时
+        // 走带定位键的查询并与 scopedDevices 取交集，范围外设备/会话只能查到空页，
+        // 不借跳转参数越权看全平台异常；includeArchived 只放宽归档维度，不放宽范围。
+        var result = keywordFilter == null && sessionFilter == null && deviceFilter == null
+                && !includeArchived
+                ? repository.findFiltered(statusFilter, severityFilter, typeFilter,
+                        overdueOnly, unresolvedOnly, archived, scopedDevices, pageable)
+                : repository.findFiltered(statusFilter, severityFilter, typeFilter,
+                        overdueOnly, unresolvedOnly, archived, includeArchived, scopedDevices,
+                        keywordFilter, sessionFilter, deviceFilter, pageable);
         return new PageResult<>(toListDtos(result.getContent()),
                 result.getNumber(), result.getSize(), result.getTotalElements());
     }

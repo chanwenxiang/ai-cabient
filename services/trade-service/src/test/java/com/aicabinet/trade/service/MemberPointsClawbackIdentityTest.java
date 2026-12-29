@@ -69,6 +69,8 @@ class MemberPointsClawbackIdentityTest {
         stubLockAndLoad(member);
         when(levelRuleRepository.findByLevelCode(member.getMemberLevel()))
                 .thenReturn(Optional.of(rule(BigDecimal.ONE)));
+        // V621 fail-closed：shortfall>0 时守卫必须装配（默认返回 0 冻结额，不足部分记待扣）
+        memberService.setPointsClawbackGuardService(org.mockito.Mockito.mock(PointsClawbackGuardService.class));
 
         // 应扣 5 分但只剩 3 分可用 ⇒ 扣到 0 为止（不产生负积分）
         memberService.clawbackPointsOnRefund(200L, 500, "O-1", "R-1");

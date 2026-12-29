@@ -16,7 +16,13 @@
 
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
       <el-form-item label="关键词" class="filter-item-grow">
-        <el-input v-model="keyword" clearable placeholder="用户编号" @keyup.enter="search" />
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="充值单号 / 外部单号 / 用户ID"
+          @keyup.enter="search"
+          @clear="search"
+        />
       </el-form-item>
       <el-form-item label="状态" class="filter-item-sm">
         <el-select v-model="status" clearable placeholder="全部" @change="search">
@@ -43,7 +49,7 @@
           selectable
           :actions="showActionColumn ? rowActions : undefined"
           :action-width="100"
-          empty-text="暂无充值记录"
+          :empty-text="keyword.trim() ? '无匹配充值单，请调整关键词' : '暂无充值记录'"
           sort-field-label="充值单"
           :csv="csvOptions"
           @action="onAction"
@@ -183,8 +189,7 @@ const crud = useCrudTable<Record<string, unknown>>({
   fetchPage: (params) => {
     const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
     if (status.value) q.set('status', status.value);
-    const userId = parseUserIdFilter(keyword.value);
-    if (userId != null) q.set('userId', String(userId));
+    if (keyword.value.trim()) q.set('keyword', keyword.value.trim());
     return api.request<PageResult<Record<string, unknown>>>(AdminEndpoints.rechargesList(q), 'GET');
   },
   sort: { prop: 'orderId', mode: 'local' }
@@ -283,22 +288,7 @@ function syncRouteQuery() {
   router.replace({ query });
 }
 
-/** 关键词仅支持正整数用户编号；非法值不传 userId，避免后端 Long 转换 500。 */
-function parseUserIdFilter(raw: string): number | null {
-  const text = raw.trim();
-  if (!text) return null;
-  if (!/^\d+$/.test(text)) return null;
-  const id = Number(text);
-  if (!Number.isSafeInteger(id) || id <= 0) return null;
-  return id;
-}
-
 function search() {
-  const raw = keyword.value.trim();
-  if (raw && parseUserIdFilter(raw) == null) {
-    ElMessage.warning('用户编号须为正整数');
-    return;
-  }
   syncRouteQuery();
   void crud.search();
 }

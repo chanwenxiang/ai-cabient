@@ -64,12 +64,12 @@ class OpsReplenishmentScopePushdownTest {
     @DisplayName("路线分页：范围集合原样下推，不退回单值 deviceId")
     void listRoutesPage_pushesDownScopeSet() {
         when(merchantScopeService.pushdownDeviceIds(OPERATOR, "DEV-1")).thenReturn(List.of("DEV-1"));
-        when(replenishmentService.listRoutesPage(List.of("DEV-1"), 0, 20))
+        when(replenishmentService.listRoutesPage(List.of("DEV-1"), null, 0, 20))
                 .thenReturn(new PageResult<ReplenishmentRouteDto>(List.of(), 0, 20, 0));
 
         service.listRoutesPage(OPERATOR, "DEV-1", 0, 20);
 
-        verify(replenishmentService).listRoutesPage(List.of("DEV-1"), 0, 20);
+        verify(replenishmentService).listRoutesPage(List.of("DEV-1"), null, 0, 20);
     }
 
     @Test
@@ -120,7 +120,7 @@ class OpsReplenishmentScopePushdownTest {
 
         assertEquals(0, page.total());
         verify(replenishmentService).listFulfillmentTasksPage(Set.of(), null, null, false, 0, 20);
-        verify(replenishmentService, never()).listRoutesPage(null, 0, 20);
+        verify(replenishmentService, never()).listRoutesPage(null, null, 0, 20);
     }
 
     // ── N-01 邻接（2026-11-17 F2）：三个**写**入口的请求体 deviceId 必须过范围闸 ──────

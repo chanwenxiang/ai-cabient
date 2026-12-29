@@ -326,6 +326,14 @@
             >（紧急 {{ urgentActionCount }} / 明细共 {{ sortedActions.length }}）</template
           >（按严重程度排序；明细为重点抽样，单类/总量有上限，分类总数以上方计数为准）</span
         >
+        <el-input
+          v-model="queueKeyword"
+          clearable
+          placeholder="标题 / 详情 / 设备 / 会话 / 工单 / 订单…"
+          style="width: 260px"
+          @keyup.enter="searchQueue"
+          @clear="searchQueue"
+        />
         <el-radio-group v-model="severityFilter" size="small">
           <el-radio-button value="all">全部</el-radio-button>
           <el-radio-button value="urgent">仅紧急</el-radio-button>
@@ -467,6 +475,7 @@ const workbench = ref<OpsWorkbench | null>(null);
 const openExceptionCount = ref(0);
 const showZeroLinks = ref(false);
 const severityFilter = ref<'all' | 'urgent'>('all');
+const queueKeyword = ref('');
 /** 告警明细卡（顶部「紧急明细」chip 点击后滚动定位到此处） */
 const alertQueueRef = ref<ComponentPublicInstance | null>(null);
 const onboardPending = ref(0);
@@ -763,12 +772,44 @@ const urgentActionCount = computed(
 );
 
 const filteredActions = computed(() => {
-  if (severityFilter.value !== 'urgent') return sortedActions.value;
-  return sortedActions.value.filter((row) => priority(row.severity).score >= 3);
+  let rows =
+    severityFilter.value === 'urgent'
+      ? sortedActions.value.filter((row) => priority(row.severity).score >= 3)
+      : sortedActions.value;
+  const kw = queueKeyword.value.trim().toLowerCase();
+  if (kw) {
+    rows = rows.filter((row) =>
+      [
+        row.title,
+        row.detail,
+        typeLabel(row.type),
+        contextLabel(row),
+        row.deviceId,
+        row.sessionId,
+        row.ticketId,
+        row.skuId,
+        row.taskId,
+        row.orderId,
+        row.reconDate,
+        row.channel
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(kw)
+    );
+  }
+  return rows;
 });
+
+function searchQueue() {
+  void queueCrud.search();
+}
 
 const queueEmptyText = computed(() => {
   if (workbenchMissing.value) return '待办明细未统计（工作台接口加载失败）';
+  if (queueKeyword.value.trim() && sortedActions.value.length) {
+    return `未找到与「${queueKeyword.value.trim()}」相关的告警明细，可清空关键词查看全部`;
+  }
   // 仅紧急筛选下无行 ≠ 运行正常：明细里可能还有非紧急待办
   if (severityFilter.value === 'urgent' && sortedActions.value.length) {
     return `暂无紧急明细（明细共 ${sortedActions.value.length} 条）`;
@@ -839,6 +880,10 @@ function onQueueAction({ row }: { key: string; row: OpsActionItem }) {
 
 watch(severityFilter, () => {
   // 紧急筛选切换后回到第一页并重切
+  void queueCrud.search();
+});
+watch(queueKeyword, () => {
+  // 本地聚合数据即时过滤：计数与行同源，避免输入中途计数先变、行未变
   void queueCrud.search();
 });
 watch(filteredActions, (list) => {

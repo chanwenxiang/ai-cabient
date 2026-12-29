@@ -38,7 +38,19 @@ public interface AnnouncementMapper extends BaseTradeMapper<Announcement> {
         if (keyword != null && !keyword.isBlank()) {
             // LIKE 元字符转义：关键词 %/_ 此前把筛选放大成全表命中（同审计 Mapper 口径）
             String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
-            q.and(w -> w.like(Announcement::getTitle, kw).or().like(Announcement::getContent, kw));
+            Long kwId = null;
+            try {
+                kwId = Long.parseLong(keyword.trim());
+            } catch (NumberFormatException ignored) {
+                // 非数字关键词只按标题/内容包含匹配
+            }
+            Long id = kwId;
+            q.and(w -> {
+                w.like(Announcement::getTitle, kw).or().like(Announcement::getContent, kw);
+                if (id != null) {
+                    w.or().eq(Announcement::getAnnounceId, id);
+                }
+            });
         }
         return selectPage(new Page<>(page + 1L, size), q);
     }

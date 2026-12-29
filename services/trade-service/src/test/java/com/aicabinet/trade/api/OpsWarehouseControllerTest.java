@@ -99,14 +99,14 @@ class OpsWarehouseControllerTest {
     void stocktakes_delegatesToStocktakeService() throws Exception {
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(9L);
         Method method = OpsWarehouseController.class.getMethod(
-                "stocktakes", HttpServletRequest.class, String.class, String.class, int.class, int.class);
+                "stocktakes", HttpServletRequest.class, String.class, String.class, String.class, int.class, int.class);
         assertEquals("ops:warehouse:list", method.getAnnotation(RequiresPermissions.class).value()[0]);
         assertEquals("/warehouse/stocktakes", method.getAnnotation(GetMapping.class).value()[0]);
 
-        when(warehouseStocktakeService.listPage(9L, null, null, 0, 20))
+        when(warehouseStocktakeService.listPage(9L, null, null, null, 0, 20))
                 .thenReturn(new PageResult<>(List.of(), 0, 20, 0));
-        assertEquals(0, controller.stocktakes(request, null, null, 0, 20).code());
-        verify(warehouseStocktakeService).listPage(9L, null, null, 0, 20);
+        assertEquals(0, controller.stocktakes(request, null, null, null, 0, 20).code());
+        verify(warehouseStocktakeService).listPage(9L, null, null, null, 0, 20);
     }
 
     @Test
@@ -186,15 +186,15 @@ class OpsWarehouseControllerTest {
     void closeSheets_scopedOperatorWithoutWarehouseId_pushesDownScope() {
         // 2026-12-12 改判：范围账号的「全部仓库」= 我管的全部仓库（范围下推），不再是 403。
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(9L);
-        when(monthlyCloseSheetService.listSheetsInScope(any(), anyInt(), anyInt()))
+        when(monthlyCloseSheetService.listSheetsInScope(any(), any(), anyInt(), anyInt()))
                 .thenReturn(new PageResult<>(List.of(), 0, 20, 0));
         var scope = mock(com.aicabinet.trade.service.MerchantScopeService.class);
         when(scope.isGlobalScope(9L)).thenReturn(false);
         when(scope.allowedDevices(9L)).thenReturn(devicesOf("WH-MINE"));
 
-        assertEquals(0, controllerWithScope(scope).closeSheets(request, null, 0, 20).code());
-        verify(monthlyCloseSheetService).listSheetsInScope(java.util.Set.of("WH-MINE"), 0, 20);
-        verify(monthlyCloseSheetService, never()).listSheets(any(), anyInt(), anyInt());
+        assertEquals(0, controllerWithScope(scope).closeSheets(request, null, null, 0, 20).code());
+        verify(monthlyCloseSheetService).listSheetsInScope(java.util.Set.of("WH-MINE"), null, 0, 20);
+        verify(monthlyCloseSheetService, never()).listSheets(any(), any(), anyInt(), anyInt());
     }
 
     @Test
@@ -205,24 +205,24 @@ class OpsWarehouseControllerTest {
         when(scope.allowedDevices(9L)).thenReturn(devicesOf("WH-MINE"));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> controllerWithScope(scope).closeSheets(request, "WH-OTHER", 0, 20));
+                () -> controllerWithScope(scope).closeSheets(request, "WH-OTHER", null, 0, 20));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
-        verify(monthlyCloseSheetService, never()).listSheets(any(), anyInt(), anyInt());
-        verify(monthlyCloseSheetService, never()).listSheetsInScope(any(), anyInt(), anyInt());
+        verify(monthlyCloseSheetService, never()).listSheets(any(), any(), anyInt(), anyInt());
+        verify(monthlyCloseSheetService, never()).listSheetsInScope(any(), any(), anyInt(), anyInt());
     }
 
     @Test
     void closeSheets_allowsInScopeWarehouse() {
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(9L);
-        when(monthlyCloseSheetService.listSheets("WH-MINE", 0, 20))
+        when(monthlyCloseSheetService.listSheets("WH-MINE", null, 0, 20))
                 .thenReturn(new PageResult<>(List.of(), 0, 20, 0));
         var scope = mock(com.aicabinet.trade.service.MerchantScopeService.class);
         when(scope.isGlobalScope(9L)).thenReturn(false);
         when(scope.allowedDevices(9L)).thenReturn(devicesOf("WH-MINE"));
 
-        assertEquals(0, controllerWithScope(scope).closeSheets(request, "WH-MINE", 0, 20).code());
-        verify(monthlyCloseSheetService).listSheets("WH-MINE", 0, 20);
+        assertEquals(0, controllerWithScope(scope).closeSheets(request, "WH-MINE", null, 0, 20).code());
+        verify(monthlyCloseSheetService).listSheets("WH-MINE", null, 0, 20);
     }
 
     private OpsWarehouseController controllerWithScope(com.aicabinet.trade.service.MerchantScopeService scope) {

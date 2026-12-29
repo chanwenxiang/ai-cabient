@@ -281,7 +281,7 @@ class ReplenishmentDoorCabinetCompleteTest {
         page.setRecords(List.of(door, shelf));
         page.setTotal(2);
 
-        when(pullOffTaskRepository.searchPage("OPEN", null, 0, 20)).thenReturn(page);
+        when(pullOffTaskRepository.searchPage("OPEN", null, null, 0, 20)).thenReturn(page);
         when(deviceSlotService.isDoorCabinet("EG-DOOR")).thenReturn(true);
         when(deviceSlotService.isDoorCabinet("CAB-SHELF")).thenReturn(false);
         when(deviceSlotService.totalHeadroomForSku("CAB-SHELF", "SKU-COLA")).thenReturn(0);

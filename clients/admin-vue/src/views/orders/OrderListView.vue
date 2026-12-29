@@ -867,14 +867,17 @@
         </el-form-item>
         <el-form-item label="库存处理">
           <el-switch
-            v-model="refundForm.restoreInventory"
-            :disabled="refundReasonNeverRestore(refundForm.reasonCode)"
+            :model-value="
+              refundReasonMappedRestore(refundForm.reasonCode) ?? refundForm.restoreInventory
+            "
+            :disabled="refundReasonMappedRestore(refundForm.reasonCode) !== null"
             inline-prompt
             active-text="退款并回库"
             inactive-text="仅退款不回库"
+            @update:model-value="refundForm.restoreInventory = Boolean($event)"
           />
-          <span v-if="refundReasonNeverRestore(refundForm.reasonCode)" class="muted">
-            破损/过期等强制不回库
+          <span v-if="refundReasonMappedRestore(refundForm.reasonCode) !== null" class="muted">
+            回库结论由原因代码决定（含破损/过期强制不回库），不可改
           </span>
         </el-form-item>
         <el-form-item label="退款原因">
@@ -940,8 +943,8 @@
               :value="o.value"
             />
           </el-select>
-          <span v-if="refundReasonNeverRestore(partialReasonCode)" class="muted">
-            破损/过期等强制不回库，行回库开关将被忽略
+          <span v-if="refundReasonMappedRestore(partialReasonCode) !== null" class="muted">
+            回库结论由原因代码决定（含破损/过期强制不回库），行回库开关不可改
           </span>
         </el-form-item>
       </el-form>
@@ -975,7 +978,14 @@
           label-class-name="col-status"
         >
           <template #default="{ row }">
-            <el-switch v-model="row.restore" inline-prompt active-text="回" inactive-text="否" />
+            <el-switch
+              :model-value="refundReasonMappedRestore(partialReasonCode) ?? row.restore"
+              :disabled="refundReasonMappedRestore(partialReasonCode) !== null"
+              inline-prompt
+              active-text="回"
+              inactive-text="否"
+              @update:model-value="row.restore = Boolean($event)"
+            />
           </template>
         </el-table-column>
       </el-table>
@@ -1039,7 +1049,20 @@
           />
         </el-form-item>
         <el-form-item label="库存处理">
-          <el-select v-model="batchForm.restoreInventory" @change="invalidateBatchPreview">
+          <el-select
+            :model-value="
+              refundReasonMappedRestore(batchForm.reasonCode) === null
+                ? batchForm.restoreInventory
+                : String(refundReasonMappedRestore(batchForm.reasonCode))
+            "
+            :disabled="refundReasonMappedRestore(batchForm.reasonCode) !== null"
+            @change="
+              (v: string) => {
+                batchForm.restoreInventory = v;
+                invalidateBatchPreview();
+              }
+            "
+          >
             <el-option label="按单笔策略自动推断" value="auto" />
             <el-option label="退款并回库" value="true" />
             <el-option label="仅退款不回库" value="false" />
@@ -1062,8 +1085,8 @@
               :value="o.value"
             />
           </el-select>
-          <span v-if="refundReasonNeverRestore(batchForm.reasonCode)" class="muted">
-            破损/过期等强制不回库（覆盖库存处理选择）
+          <span v-if="refundReasonMappedRestore(batchForm.reasonCode) !== null" class="muted">
+            回库结论由原因代码决定（含破损/过期强制不回库），库存处理不可改
           </span>
         </el-form-item>
       </el-form>
@@ -1241,7 +1264,9 @@ import {
   canRefundOrderStatus,
   REFUND_REASON_CODE_OPTIONS,
   REFUND_RESPONSIBILITY_OPTIONS,
-  refundReasonNeverRestore,
+  refundReasonCodeLabel,
+  refundReasonMappedRestore,
+  refundResponsibilityLabel,
   type RefundReasonCode,
   type RefundResponsibilityParty
 } from '@/utils/money-ui-contracts';
@@ -1768,17 +1793,14 @@ async function submitRefundOrder() {
     return;
   }
   const amountText = money(refundableCents(row));
-  const partyLabel =
-    REFUND_RESPONSIBILITY_OPTIONS.find((o) => o.value === refundForm.value.responsibilityParty)
-      ?.label || refundForm.value.responsibilityParty;
+  const partyLabel = refundResponsibilityLabel(refundForm.value.responsibilityParty);
+  const mappedRestore = refundReasonMappedRestore(refundForm.value.reasonCode);
   const confirmed = await confirmDanger({
     action: '单笔退款',
     target: `订单 ${displayBizNo(row.orderId)}`,
     amountText,
-    consequence: `责任方：${partyLabel}；${
-      refundReasonNeverRestore(refundForm.value.reasonCode) || !refundForm.value.restoreInventory
-        ? '仅退款不回库'
-        : '退款并回库'
+    consequence: `责任方：${partyLabel}；原因代码：${refundReasonCodeLabel(refundForm.value.reasonCode)}；${
+      (mappedRestore ?? refundForm.value.restoreInventory) ? '退款并回库' : '仅退款不回库'
     }。原路退回，退款后不可撤销。`
   });
   if (!confirmed) return;
@@ -1900,13 +1922,13 @@ function openPartialRefund(row: OrderSummary) {
 }
 
 async function submitPartialRefund() {
-  const neverRestore = refundReasonNeverRestore(partialReasonCode.value);
+  const mappedRestore = refundReasonMappedRestore(partialReasonCode.value);
   const lines = partialRows.value
     .filter((r) => r.qty > 0)
     .map((r) => ({
       skuId: r.skuId,
       quantity: r.qty,
-      restoreInventory: neverRestore ? false : r.restore,
+      restoreInventory: mappedRestore ?? r.restore,
       reasonCode: partialReasonCode.value
     }));
   if (!lines.length) {
@@ -1927,7 +1949,7 @@ async function submitPartialRefund() {
     action: '按行退款',
     target: `订单 ${displayBizNo(partialOrderId.value)}（${lines.length} 个 SKU、${qtySum} 件）`,
     amountText: `预估 ${money(estimatedCents)}（以服务端按优惠分摊后的结算额为准）`,
-    consequence: `将原路退回；其中回库 ${restoreQty} 件、仅退款不回库 ${qtySum - restoreQty} 件。`
+    consequence: `责任方：${refundResponsibilityLabel(partialResponsibilityParty.value)}；原因代码：${refundReasonCodeLabel(partialReasonCode.value)}。将原路退回；其中回库 ${restoreQty} 件、仅退款不回库 ${qtySum - restoreQty} 件。`
   });
   if (!confirmed) return;
   try {
@@ -1974,6 +1996,7 @@ type BatchRefundResult = {
   reason?: string;
   restoreInventory?: boolean | null;
   responsibilityParty?: string;
+  reasonCode?: string;
   totalOrders?: number;
   totalAmountCents?: number;
   refundedCents?: number;
@@ -2111,12 +2134,12 @@ function buildBatchRefundBody(confirm: boolean) {
     fromInclusive: new Date(fromMs).toISOString(),
     toExclusive: new Date(toMs).toISOString(),
     reason,
-    // 批量后端未持久化 reasonCode：破损/过期在此归一化为强制不回库落批
-    restoreInventory: refundReasonNeverRestore(f.reasonCode)
-      ? false
-      : f.restoreInventory === 'auto'
-        ? undefined
-        : f.restoreInventory === 'true',
+    // reasonCode 透传（后端 BatchRefundRequest 尚无此字段/批次表无列，落库待后端补；
+    // 在此之前回库结论先按原因代码映射归一化进 restoreInventory 落批，执行不走样）
+    reasonCode: f.reasonCode,
+    restoreInventory:
+      refundReasonMappedRestore(f.reasonCode) ??
+      (f.restoreInventory === 'auto' ? undefined : f.restoreInventory === 'true'),
     responsibilityParty: f.responsibilityParty,
     clientBatchId: batchClientBatchId.value || undefined,
     confirm
@@ -2154,8 +2177,17 @@ async function createBatchRefund() {
     action: '批量退款建批',
     target: `设备 ${batchForm.value.deviceId.trim()}（${preview.totalOrders} 单）`,
     amountText: `${money(preview.totalAmountCents)}（逐单退剩余可退额）`,
-    consequence:
-      '建批后若启用审批流须审批通过再执行；未启用审批流则建批后点执行即逐单原路退款，不可撤销。'
+    consequence: `责任方：${refundResponsibilityLabel(batchForm.value.responsibilityParty)}；原因代码：${refundReasonCodeLabel(batchForm.value.reasonCode)}；库存：${
+      refundReasonMappedRestore(batchForm.value.reasonCode) === null
+        ? batchForm.value.restoreInventory === 'auto'
+          ? '按单笔策略自动推断'
+          : batchForm.value.restoreInventory === 'true'
+            ? '退款并回库'
+            : '仅退款不回库'
+        : refundReasonMappedRestore(batchForm.value.reasonCode)
+          ? '退款并回库'
+          : '仅退款不回库'
+    }。建批后若启用审批流须审批通过再执行；未启用审批流则建批后点执行即逐单原路退款，不可撤销。`
   });
   if (!confirmed) return;
   try {
@@ -2202,6 +2234,7 @@ async function refreshBatchRefund() {
     batchForm.value.restoreInventory =
       r.restoreInventory == null ? 'auto' : r.restoreInventory ? 'true' : 'false';
     if (r.responsibilityParty) batchForm.value.responsibilityParty = r.responsibilityParty;
+    if (r.reasonCode) batchForm.value.reasonCode = r.reasonCode as RefundReasonCode;
   } catch (e) {
     // 记住的批次已不存在/无权查看时清掉，避免每次打开都先报错；网络/超时等瞬时失败保留待重试
     const status = (e as { status?: number } | null)?.status;

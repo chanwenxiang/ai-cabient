@@ -485,12 +485,21 @@ public class PlatformFundService {
         String ch = channel == null ? "" : channel.trim();
         PlatformFundAccount account = findAccount(channel).orElse(null);
         if (account == null) {
-            // 软启动：未登记台账 ⇒ 不拦截（否则上线首日拦死全部提现），但提醒登记。
-            alertDispatcher.trySend(ALERT_SHORT, "平台资金池台账未登记（不影响放行）",
-                    "打款通道 " + ch + " 尚未登记平台资金台账账户；本次提现仍按软启动规则放行，"
-                            + "但备付校验与资金池流水不会生效。可在运营台「资金账单-平台资金池」登记账户与余额。",
-                    java.util.Map.of());
-            return Optional.empty();
+            // fail-closed：渠道未登记台账 ⇒ 备付无从校验，软放行等于备付门禁不存在
+            // （渠道余额不足只能等渠道拒绝，且资金池流水不记）。单据保留原状态，
+            // 在运营台「资金账单-平台资金池」登记账户与余额后重试打款。
+            String reason = "平台资金池台账未登记：渠道 " + ch
+                    + " 备付门禁拦截打款，请先登记账户与余额后再打款";
+            alertDispatcher.trySend(ALERT_SHORT, "提现打款被备付校验拦截（台账未登记）",
+                    reason, java.util.Map.of());
+            return Optional.of(reason);
+        }
+        if (lineWithdrawMapper == null) {
+            // 在途口径缺线长侧会少算待付、备付虚高放行；守卫组件未装配时 fail-closed。
+            String reason = "平台资金池在途口径未装配（线长提现侧缺失），备付门禁拦截打款";
+            alertDispatcher.trySend(ALERT_SHORT, "提现打款被备付校验拦截（守卫未装配）",
+                    reason, java.util.Map.of());
+            return Optional.of(reason);
         }
         if (!"ACTIVE".equals(account.getStatus())) {
             // 已登记但停用 ≠ 未登记：disableAccount 的语义就是停用后 fail-closed 拦打款，

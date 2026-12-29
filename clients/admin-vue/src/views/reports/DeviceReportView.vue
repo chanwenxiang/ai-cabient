@@ -69,7 +69,13 @@
         >
       </el-form-item>
       <el-form-item label="关键词" class="filter-item-grow">
-        <el-input v-model="keyword" clearable placeholder="设备编号 / 名称" @keyup.enter="search" />
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="设备编号 / 名称"
+          @keyup.enter="search"
+          @clear="search"
+        />
       </el-form-item>
       <el-form-item label="状态" class="filter-item-sm">
         <el-select v-model="onlineFilter" clearable placeholder="全部" @change="search">

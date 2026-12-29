@@ -114,6 +114,35 @@ public interface OpsExceptionMapper extends BaseTradeMapper<OpsException> {
                                             boolean overdueOnly, boolean unresolvedOnly,
                                             Boolean archived, Collection<String> deviceIds,
                                             Pageable pageable) {
+        return findFiltered(status, severity, type, overdueOnly, unresolvedOnly, archived,
+                deviceIds, null, null, null, pageable);
+    }
+
+    /**
+     * keyword 定位：exceptionId/sessionId/deviceId/orderId 精确匹配（跳转落当前记录
+     * 不能被前缀相近的编号串行），title/detail/dedupKey 包含匹配（运营手输业务引用）；
+     * sessionId/deviceId 另作精确过滤。全部与 deviceIds 范围取交集，范围不放宽。
+     */
+    default Page<OpsException> findFiltered(String status, String severity, String type,
+                                            boolean overdueOnly, boolean unresolvedOnly,
+                                            Boolean archived, Collection<String> deviceIds,
+                                            String keyword, String sessionId, String deviceId,
+                                            Pageable pageable) {
+        return findFiltered(status, severity, type, overdueOnly, unresolvedOnly, archived,
+                false, deviceIds, keyword, sessionId, deviceId, pageable);
+    }
+
+    /**
+     * includeArchived=true 且未显式 archived=true 时不加归档谓词（归档与未归档都看，
+     * 定位跳转落已归档目标用）；archived=true 仍仅看已归档（显式过滤优先）；
+     * 其余情况（默认）仅看未归档，行为不变。
+     */
+    default Page<OpsException> findFiltered(String status, String severity, String type,
+                                            boolean overdueOnly, boolean unresolvedOnly,
+                                            Boolean archived, boolean includeArchived,
+                                            Collection<String> deviceIds,
+                                            String keyword, String sessionId, String deviceId,
+                                            Pageable pageable) {
     var mpPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<OpsException>(
             pageable.getPageNumber() + 1L, pageable.getPageSize());
     var query = Wrappers.<OpsException>lambdaQuery();
@@ -137,7 +166,31 @@ public interface OpsExceptionMapper extends BaseTradeMapper<OpsException> {
     if (type != null && !type.isBlank()) {
         query.eq(OpsException::getExceptionType, type);
     }
-    query.eq(OpsException::getArchived, Boolean.TRUE.equals(archived));
+    if (keyword != null && !keyword.isBlank()) {
+        String kw = keyword.trim();
+        // LIKE 通配符转义（PostgreSQL 默认反斜杠转义），手输 %/_ 不得放大成全表匹配。
+        String likeKw = kw.replace("\\", "\\\\").replace("%", "\\%")
+                .replace("_", "\\_");
+        query.and(w -> w.eq(OpsException::getExceptionId, kw)
+                .or().eq(OpsException::getSessionId, kw)
+                .or().eq(OpsException::getDeviceId, kw)
+                .or().eq(OpsException::getOrderId, kw)
+                .or().like(OpsException::getTitle, likeKw)
+                .or().like(OpsException::getDetail, likeKw)
+                .or().like(OpsException::getDedupKey, likeKw));
+    }
+    if (sessionId != null && !sessionId.isBlank()) {
+        query.eq(OpsException::getSessionId, sessionId.trim());
+    }
+    if (deviceId != null && !deviceId.isBlank()) {
+        query.eq(OpsException::getDeviceId, deviceId.trim());
+    }
+    if (Boolean.TRUE.equals(archived)) {
+        query.eq(OpsException::getArchived, true);
+    } else if (!includeArchived) {
+        query.eq(OpsException::getArchived, false);
+    }
+    // includeArchived 且未显式 archived=true：不加归档谓词，归档与未归档都看。
     if (deviceIds != null) {
         query.in(OpsException::getDeviceId, deviceIds);
     }

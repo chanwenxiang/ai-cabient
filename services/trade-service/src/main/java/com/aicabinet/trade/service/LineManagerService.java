@@ -93,8 +93,18 @@ public class LineManagerService {
             q.eq(LineManager::getStatus, status.trim().toUpperCase(Locale.ROOT));
         }
         if (keyword != null && !keyword.isBlank()) {
-            String kw = keyword.trim();
-            q.and(w -> w.like(LineManager::getManagerName, kw).or().like(LineManager::getPhone, kw));
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            Long numericId = null;
+            try { numericId = Long.valueOf(keyword.trim()); } catch (NumberFormatException ignored) { }
+            Long idKw = numericId;
+            q.and(w -> {
+                w.like(LineManager::getManagerName, kw)
+                        .or().like(LineManager::getPhone, kw)
+                        .or().like(LineManager::getOrgName, kw);
+                if (idKw != null) {
+                    w.or().eq(LineManager::getManagerId, idKw);
+                }
+            });
         }
         q.orderByDesc(LineManager::getCreatedAt);
         Page<LineManager> result = managerMapper.selectPage(new Page<>(p + 1L, s), q);

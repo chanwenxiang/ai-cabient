@@ -128,8 +128,21 @@ public class WarehouseBinService {
     @Transactional(readOnly = true)
     public PageResult<WarehouseBinStockDto> listBinStockPage(
             Long operatorId, String warehouseId, Long binId, int page, int size) {
+        return listBinStockPage(operatorId, warehouseId, binId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<WarehouseBinStockDto> listBinStockPage(
+            Long operatorId, String warehouseId, Long binId, String keyword, int page, int size) {
         permissionService.requirePermission(operatorId, PERM_OPS_WAREHOUSE_LIST);
         List<WarehouseBinStockDto> all = buildBinStockList(operatorId, warehouseId, binId);
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().toLowerCase(java.util.Locale.ROOT);
+            all = all.stream().filter(r -> containsKw(r.binCode(), kw) || containsKw(r.skuId(), kw)
+                    || containsKw(r.skuName(), kw) || containsKw(r.batchNo(), kw)
+                    || containsKw(r.warehouseId(), kw)
+                    || (r.binId() != null && String.valueOf(r.binId()).contains(kw))).toList();
+        }
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
         int from = PagingSupport.offset(p, s, all.size());
@@ -359,6 +372,10 @@ public class WarehouseBinService {
                 row.getProductionDate(),
                 row.getExpiryDate(),
                 row.getQuantity());
+    }
+
+    private static boolean containsKw(String value, String kwLower) {
+        return value != null && value.toLowerCase(java.util.Locale.ROOT).contains(kwLower);
     }
 
     /** 范围下推判据：scope null=全局不限；非空时指名仓必须在集合内。 */

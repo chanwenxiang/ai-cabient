@@ -229,9 +229,9 @@ step('S8', 'CRLF 工作树把已修端点的范围下推退回 null → R4 红�
     REL_REPLENISH_SVC,
     [
       '        return replenishmentService.listRoutesPage(',
-      '                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), page, size);'
+      '                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), keyword, page, size);'
     ].join('\n'),
-    '        return replenishmentService.listRoutesPage(null, page, size);'
+    '        return replenishmentService.listRoutesPage(null, null, page, size);'
   );
   const r = runGate();
   assert(r.code === 1, `期望 exit 1，实得 ${r.code}`);

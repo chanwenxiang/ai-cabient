@@ -139,7 +139,9 @@ public interface LineWithdrawRequestMapper extends BaseTradeMapper<LineWithdrawR
      * 2026-12-09 复审 #15：线长侧「已过审未付清」在途净额（分）。
      *
      * <p>口径必须与 {@link MerchantWithdrawRequestMapper#sumNetPendingByChannel} 完全一致
-     * （仅 APPROVED + PAYING；净额 = 金额 − 手续费）。否则平台资金池的「在途待付」会只算商户侧，
+     * （APPROVED + PAYING + 可重试 FAILED；净额 = 金额 − 手续费。FAILED 不计入时两笔
+     * 并发重试互不计对方，备付只够一笔也双双放行；渠道明确拒绝不可重试、不计）。
+     * 否则平台资金池的「在途待付」会只算商户侧，
      * 线长出款在渠道里扣了钱、台账却不知道 ⇒ 备付校验放行、渠道 NOT_ENOUGH。
      */
     default long sumNetPendingByChannel(String channel, Long excludeRequestId) {
@@ -148,11 +150,13 @@ public interface LineWithdrawRequestMapper extends BaseTradeMapper<LineWithdrawR
         }
         List<LineWithdrawRequest> rows = selectList(Wrappers.<LineWithdrawRequest>lambdaQuery()
                 .eq(LineWithdrawRequest::getPayChannel, channel)
-                .in(LineWithdrawRequest::getStatus, "APPROVED", "PAYING")
+                .in(LineWithdrawRequest::getStatus, "APPROVED", "PAYING", "FAILED")
                 .ne(excludeRequestId != null, LineWithdrawRequest::getRequestId, excludeRequestId));
         long sum = 0L;
         for (LineWithdrawRequest row : rows) {
-            if (row.getAmountCents() == null) {
+            if (row.getAmountCents() == null
+                    || ("FAILED".equals(row.getStatus())
+                            && Boolean.TRUE.equals(row.getChannelRejected()))) {
                 continue;
             }
             long fee = row.getFeeCents() == null ? 0L : row.getFeeCents();

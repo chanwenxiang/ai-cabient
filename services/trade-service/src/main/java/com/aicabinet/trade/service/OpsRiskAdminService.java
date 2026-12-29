@@ -51,13 +51,17 @@ public class OpsRiskAdminService {
     }
 
     public PageResult<RiskEventDto> listRiskEvents(Long operatorId, int page, int size) {
+        return listRiskEvents(operatorId, null, page, size);
+    }
+
+    public PageResult<RiskEventDto> listRiskEvents(Long operatorId, String keyword, int page, int size) {
         permissionService.requirePermission(operatorId, "ops:risk:list");
         // 审计批次4：分页 size 钳到全仓统一上限（防 size=MAX_VALUE 拉全表 OOM）
         size = Math.min(Math.max(size, 1), 100);
         page = Math.max(page, 0);
         // 与导出同源的设备范围下推：原先列表不看范围，域受限账号可见全平台事件（导出已修、列表漏）
         java.util.Collection<String> deviceIds = merchantScopeService.pushdownDeviceIds(operatorId, null);
-        var p = riskEventRepository.findAllByOrderByCreatedAtDesc(deviceIds, PageRequest.of(page, size));
+        var p = riskEventRepository.findAllByOrderByCreatedAtDesc(deviceIds, keyword, PageRequest.of(page, size));
         return new PageResult<>(
                 p.getContent().stream().map(this::toRiskDto).toList(),
                 page, size, p.getTotalElements()
@@ -65,11 +69,15 @@ public class OpsRiskAdminService {
     }
 
     public PageResult<UserBlacklistDto> listBlacklist(Long operatorId, int page, int size) {
+        return listBlacklist(operatorId, null, page, size);
+    }
+
+    public PageResult<UserBlacklistDto> listBlacklist(Long operatorId, String keyword, int page, int size) {
         permissionService.requirePermission(operatorId, PERM_OPS_RISK_BLACKLIST);
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
         // 原先 findAll 全量返回靠前端切片，黑名单增长后整表拖取
-        var result = blacklistRepository.searchPage(safePage, safeSize);
+        var result = blacklistRepository.searchPage(safePage, safeSize, keyword);
         return new PageResult<>(
                 result.getRecords().stream().map(this::toBlacklistDto).toList(),
                 safePage, safeSize, result.getTotal());

@@ -12,6 +12,15 @@
           </div>
         </div>
         <div class="page-card-head__actions">
+          <el-input
+            v-model="keyword"
+            clearable
+            placeholder="柜机名称 / 商品名称 / SKU"
+            style="width: 220px"
+            @keyup.enter="applyKeyword"
+            @clear="applyKeyword"
+          />
+          <el-button @click="resetKeyword">重置</el-button>
           <el-select v-model="days" style="width: 110px" @change="load">
             <el-option label="今天" :value="1" />
             <el-option label="近 7 天" :value="7" />
@@ -87,13 +96,19 @@
       <!-- 不要再套带白底/边框的 table-scroll：边框就是 el-table 自己的 border，不会和内容脱节 -->
       <div class="footfall-table-wrap">
         <el-table
-          :data="data?.devices || []"
+          :data="filteredDevices"
           size="small"
           border
           stripe
           class="report-table"
           style="width: 100%"
-          :empty-text="loadFailed && !data ? '加载失败，未统计' : '暂无柜机数据'"
+          :empty-text="
+            loadFailed && !data
+              ? '加载失败，未统计'
+              : appliedKeyword.trim()
+                ? '排行内无匹配柜机，可清空关键词看全部'
+                : '暂无柜机数据'
+          "
         >
           <el-table-column prop="deviceName" label="柜机" min-width="160" />
           <el-table-column
@@ -142,13 +157,19 @@
       <h4 class="section-title">商品热区（TOP 20，可计状态净营收）</h4>
       <div class="footfall-table-wrap">
         <el-table
-          :data="data?.topSkus || []"
+          :data="filteredTopSkus"
           size="small"
           border
           stripe
           class="report-table"
           style="width: 100%"
-          :empty-text="loadFailed && !data ? '加载失败，未统计' : '暂无商品数据'"
+          :empty-text="
+            loadFailed && !data
+              ? '加载失败，未统计'
+              : appliedKeyword.trim()
+                ? 'TOP20 内无匹配商品，可清空关键词看全部'
+                : '暂无商品数据'
+          "
         >
           <el-table-column prop="skuName" label="商品" min-width="140" />
           <el-table-column prop="skuId" label="SKU" min-width="120" />
@@ -204,7 +225,8 @@
 <script setup lang="ts">
 import { yuanText } from '@/utils/display';
 import { positiveTotal, shareText } from '@/utils/report-metrics';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { createLoadSeq } from '@/composables/createLoadSeq';
 import { Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
@@ -213,6 +235,10 @@ import { AdminEndpoints } from '@/api/endpoints';
 import type { FootfallAnalytics } from '@aicabinet/shared-types';
 
 import InlineNotice from '@/components/InlineNotice.vue';
+const route = useRoute();
+const router = useRouter();
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
+const appliedKeyword = ref(keyword.value);
 const loading = ref(false);
 const loadFailed = ref(false);
 const days = ref(7);
@@ -225,6 +251,54 @@ const loadedDaysLabel = computed(() =>
 );
 
 /** 客单：支付订单为 0/缺失时客单不存在，显未统计而非 ¥0.00。 */
+// 关键词在已加载排行内过滤：柜机前 200 台、商品 TOP20（标题/覆盖提示已明示上限）
+const filteredDevices = computed(() => {
+  const rows = data.value?.devices || [];
+  const kw = appliedKeyword.value.trim().toLowerCase();
+  if (!kw) return rows;
+  return rows.filter((r) =>
+    [(r as { deviceId?: string }).deviceId, r.deviceName].some((x) =>
+      String(x || '')
+        .toLowerCase()
+        .includes(kw)
+    )
+  );
+});
+const filteredTopSkus = computed(() => {
+  const rows = data.value?.topSkus || [];
+  const kw = appliedKeyword.value.trim().toLowerCase();
+  if (!kw) return rows;
+  return rows.filter((r) =>
+    [r.skuId, r.skuName].some((x) =>
+      String(x || '')
+        .toLowerCase()
+        .includes(kw)
+    )
+  );
+});
+
+function applyKeyword() {
+  appliedKeyword.value = keyword.value;
+  void router.replace({
+    query: keyword.value.trim() ? { keyword: keyword.value.trim() } : {}
+  });
+}
+
+function resetKeyword() {
+  keyword.value = '';
+  applyKeyword();
+}
+
+watch(
+  () => route.query.keyword,
+  () => {
+    const next = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+    if (next === keyword.value) return;
+    keyword.value = next;
+    appliedKeyword.value = next;
+  }
+);
+
 const avgOrderText = computed(() => {
   const orders = data.value?.overview.totalPaidOrders;
   if (orders == null || !Number.isFinite(Number(orders)) || Number(orders) <= 0) return '未统计';

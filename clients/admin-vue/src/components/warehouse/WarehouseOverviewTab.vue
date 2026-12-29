@@ -43,6 +43,18 @@ const emit = defineEmits<{
         <el-table-column label="负责人" min-width="180" class-name="col-text">
           <template #default="{ row }">{{ managerLabel(row) }}</template>
         </el-table-column>
+        <!-- V658 经营模式决定盘亏责任方：未配置必须在列表可见，不能只藏在编辑弹窗里 -->
+        <el-table-column label="经营模式" min-width="150" class-name="col-text">
+          <template #default="{ row }">
+            <el-tag v-if="row.operationMode === 'DIRECT'" type="success" size="small">
+              直营（线长承担盘亏）
+            </el-tag>
+            <el-tag v-else-if="row.operationMode === 'NON_DIRECT'" type="primary" size="small">
+              非自营（商户承担盘亏）
+            </el-tag>
+            <el-tag v-else type="warning" size="small">未配置（盘亏须显式申报）</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column
           label="状态"
           width="100"

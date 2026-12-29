@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >争议审核<HelpTip
-                content="识别争议可按低置信 / 兜底识别 / 重力错配分拣；同屏对照录像改 SKU 后一键落账或免单。"
+                content="识别争议可按低置信 / 兜底识别 / 重力错配分拣；同屏对照录像改 SKU 后一键落账或免单。列表按服务端默认顺序，暂不支持按工单号排序。"
                 aria-label="争议审核口径"
             /></span>
           </div>
@@ -55,7 +55,7 @@
         <el-input
           v-model="keyword"
           clearable
-          placeholder="工单 / 设备 / 会话 / 订单…"
+          placeholder="工单 / 设备编号或名称 / 会话 / 订单 / 原因 / 处理人…"
           @keyup.enter="search"
           @clear="search"
         />
@@ -96,7 +96,6 @@
           :actions="rowActions"
           :action-width="168"
           :empty-text="emptyHint"
-          sort-field-label="工单号"
           :csv="csvOptions"
           :row-class-name="disputeRowClass"
           @action="onRowAction"
@@ -453,7 +452,7 @@
               <el-button
                 v-if="selected.deviceId && canAccessPath('/exceptions')"
                 size="small"
-                @click="goExceptions()"
+                @click="goExceptions(selected)"
                 >异常中心</el-button
               >
               <el-button
@@ -1333,9 +1332,8 @@ const crud = useCrudTable<DisputeRow>({
       if (fallback && matchesDisputeFilters(fallback)) return { items: [fallback], total: 1 };
     }
     return data;
-  },
-  // 排序走壳内「升/降序」工具条（全站无表头箭头），默认升序对齐原 useIdColumnSort
-  sort: { prop: 'ticketId', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
 const csvOptions: CrudCsvOptions = {
@@ -1709,7 +1707,7 @@ function onRowAction({ key, row }: { key: string; row: DisputeTicketDto }) {
   if (key === 'detail') openDetail(row);
   if (key === 'video') playVideo(row.sessionId, row.videoPreviewUrl, row.ticketId);
   if (key === 'cabinetVideo') cabinetVideoDialog.value?.open({ sessionId: row.sessionId });
-  if (key === 'exception') goExceptions();
+  if (key === 'exception') goExceptions(row);
   if (key === 'order') goOrders(row.deviceId, row.orderId);
   if (key === 'mapping') goVisionMapping(row);
   if (key === 'close') void closeTicket(row);
@@ -1819,11 +1817,12 @@ function goOrders(device?: string, orderId?: string) {
   goPath('/orders', query);
 }
 /**
- * 🔴 异常中心既不读 deviceId（applyRouteQuery 只认 status/severity/overdue/archived），
- * 后端 list 也没有该参数 ⇒ 原先带上只是「假筛选」，运营以为已按设备过滤。去掉该参数。
+ * 跳异常中心必须带当前记录定位键（优先 sessionId，其次 orderId/deviceId），
+ * 异常中心以 keyword 筛选且不按 OPEN 状态隐藏，否则运营落到全量列表找不到这条。
  */
-function goExceptions() {
-  goPath('/exceptions', { status: 'OPEN' });
+function goExceptions(row?: { sessionId?: string; orderId?: string; deviceId?: string }) {
+  const keyword = row?.sessionId || row?.orderId || row?.deviceId || '';
+  goPath('/exceptions', keyword ? { keyword, status: 'ALL' } : { status: 'OPEN' });
 }
 
 function openDetail(row: DisputeTicketDto) {
@@ -2111,16 +2110,6 @@ async function resolveSelected(resolutionType: DisputeResolutionType) {
   }
 }
 
-function classifyKeyword(raw: string): { orderId?: string; sessionId?: string; deviceId?: string } {
-  const v = raw.trim();
-  if (!v) return {};
-  if (/^O/i.test(v)) return { orderId: v };
-  // 会话号：历史 S 前缀，或雪花数字（看板关联里常见）
-  if (/^S/i.test(v) || /^\d{10,}$/.test(v)) return { sessionId: v };
-  // 设备号多含字母/短横线（如 CAB-001）
-  return { deviceId: v };
-}
-
 function appendDisputeRouteReviewCode(query: Record<string, string>) {
   if (
     categoryTab.value !== 'RECOGNITION' ||
@@ -2182,10 +2171,10 @@ function appendDisputeListReviewCode(q: URLSearchParams) {
 }
 
 function appendDisputeListKeyword(q: URLSearchParams) {
-  const classified = classifyKeyword(keyword.value);
-  if (classified.sessionId) q.set('sessionId', classified.sessionId);
-  if (classified.deviceId) q.set('deviceId', classified.deviceId);
-  if (classified.orderId) q.set('orderId', classified.orderId);
+  // 后端 keyword 自由文本：工单 / 会话 / 设备编号·名称 / 订单 / 用户 / 原因 / 处理人。
+  // 此前前端按前缀猜成 orderId/sessionId/deviceId 精确查，设备名/原因等文本必落空。
+  const kw = keyword.value.trim();
+  if (kw) q.set('keyword', kw);
 }
 
 function buildDisputeListQuery(page0: number, pageSize: number): URLSearchParams {

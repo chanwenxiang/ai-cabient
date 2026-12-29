@@ -92,8 +92,10 @@ public class SessionRevocationService {
     }
 
     /**
-     * P1-10：bump 且**吞异常**（记 error）。供改密/重置/封禁/注销等业务入口调用 ——
-     * 这些动作的主流程不该因为 Redis 抖动而失败，但必须留 error 日志（旧会话可能仍有效，需人工核查）。
+     * P1-10：bump 会话纪元，失败 **fail-closed 抛 503**（2026-12-29 修复：此前吞异常只记
+     * error，改密/重置/停用/换绑/注销后 Redis 抖动时旧 token 继续有效且业务照常成功）。
+     * 方法名保留 Quietly 仅为不改全部调用点，语义已不再安静：调用方事务随之回滚，
+     * 用户重试即可；先 bump 后落业务的调用顺序下最坏只是被踢下线。
      */
     public void bumpUserEpochQuietly(Long userId) {
         if (userId == null) {
@@ -102,7 +104,10 @@ public class SessionRevocationService {
         try {
             bumpUserEpoch(userId);
         } catch (Exception e) {
-            log.error("bump user session epoch failed userId={} —— 旧会话可能仍有效，需人工核查", userId, e);
+            log.error("bump user session epoch failed userId={} —— fail-closed 阻断本次动作", userId, e);
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "会话吊销失败，请稍后重试", e);
         }
     }
 

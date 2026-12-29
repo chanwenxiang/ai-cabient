@@ -475,18 +475,48 @@ public class WarehouseMonthlyCloseSheetService {
         line.setGapDisposition(WarehouseMonthlyCloseLine.DISP_CLAIM);
     }
 
+    /** keyword 按仓库/月份/状态/审批人包含匹配，数字时另精确匹配单号；LIKE 元字符转义，与仓范围取交集。 */
+    private static void applySheetKeyword(
+            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<WarehouseMonthlyCloseSheet> query,
+            String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return;
+        }
+        String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        Long numericId = null;
+        try { numericId = Long.valueOf(keyword.trim()); } catch (NumberFormatException ignored) { }
+        Long idKw = numericId;
+        query.and(w -> {
+            w.like(WarehouseMonthlyCloseSheet::getWarehouseId, kw)
+                    .or().like(WarehouseMonthlyCloseSheet::getYearMonth, kw)
+                    .or().like(WarehouseMonthlyCloseSheet::getStatus, kw)
+                    .or().like(WarehouseMonthlyCloseSheet::getApprovedByName, kw);
+            if (idKw != null) {
+                w.or().eq(WarehouseMonthlyCloseSheet::getCloseId, idKw);
+            }
+        });
+    }
+
     /** 分页列表（不含行）。 */
     @Transactional(readOnly = true)
     public com.aicabinet.common.dto.PageResult<WarehouseCloseSheetDto> listSheets(String warehouseId,
                                                                                   int page, int size) {
+        return listSheets(warehouseId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public com.aicabinet.common.dto.PageResult<WarehouseCloseSheetDto> listSheets(String warehouseId,
+                                                                                  String keyword,
+                                                                                  int page, int size) {
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
+        var query = Wrappers.<WarehouseMonthlyCloseSheet>lambdaQuery()
+                .eq(warehouseId != null && !warehouseId.isBlank(),
+                        WarehouseMonthlyCloseSheet::getWarehouseId, warehouseId)
+                .orderByDesc(WarehouseMonthlyCloseSheet::getCloseId);
+        applySheetKeyword(query, keyword);
         Page<WarehouseMonthlyCloseSheet> p = sheetMapper.selectPage(
-                new Page<>(safePage + 1L, safeSize),
-                Wrappers.<WarehouseMonthlyCloseSheet>lambdaQuery()
-                        .eq(warehouseId != null && !warehouseId.isBlank(),
-                                WarehouseMonthlyCloseSheet::getWarehouseId, warehouseId)
-                        .orderByDesc(WarehouseMonthlyCloseSheet::getCloseId));
+                new Page<>(safePage + 1L, safeSize), query);
         List<WarehouseCloseSheetDto> items = p.getRecords().stream().map(s -> toDto(s, false)).toList();
         return new com.aicabinet.common.dto.PageResult<>(items, safePage, safeSize, p.getTotal());
     }
@@ -500,16 +530,23 @@ public class WarehouseMonthlyCloseSheetService {
     @Transactional(readOnly = true)
     public com.aicabinet.common.dto.PageResult<WarehouseCloseSheetDto> listSheetsInScope(
             java.util.Collection<String> warehouseIds, int page, int size) {
+        return listSheetsInScope(warehouseIds, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public com.aicabinet.common.dto.PageResult<WarehouseCloseSheetDto> listSheetsInScope(
+            java.util.Collection<String> warehouseIds, String keyword, int page, int size) {
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
         if (warehouseIds != null && warehouseIds.isEmpty()) {
             return new com.aicabinet.common.dto.PageResult<>(List.of(), safePage, safeSize, 0L);
         }
+        var query = Wrappers.<WarehouseMonthlyCloseSheet>lambdaQuery()
+                .in(warehouseIds != null, WarehouseMonthlyCloseSheet::getWarehouseId, warehouseIds)
+                .orderByDesc(WarehouseMonthlyCloseSheet::getCloseId);
+        applySheetKeyword(query, keyword);
         Page<WarehouseMonthlyCloseSheet> p = sheetMapper.selectPage(
-                new Page<>(safePage + 1L, safeSize),
-                Wrappers.<WarehouseMonthlyCloseSheet>lambdaQuery()
-                        .in(warehouseIds != null, WarehouseMonthlyCloseSheet::getWarehouseId, warehouseIds)
-                        .orderByDesc(WarehouseMonthlyCloseSheet::getCloseId));
+                new Page<>(safePage + 1L, safeSize), query);
         List<WarehouseCloseSheetDto> items = p.getRecords().stream().map(s -> toDto(s, false)).toList();
         return new com.aicabinet.common.dto.PageResult<>(items, safePage, safeSize, p.getTotal());
     }

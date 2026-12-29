@@ -28,7 +28,9 @@
       data-testid="vision-mapping-focus"
     >
       <template #title>
-        定位识别类目「{{ focusKeyword }}」：映射表已按该类目过滤（为空表示该柜尚无此映射，需新增）。
+        关键词「{{
+          focusKeyword
+        }}」：回车或点「查询」后映射表按此过滤（为空表示该柜尚无此映射，需新增）。
         <el-button link type="primary" @click="clearFocusKeyword">查看全部映射</el-button>
       </template>
     </InlineNotice>
@@ -55,6 +57,19 @@
             :value="d.deviceId"
           />
         </el-select>
+      </el-form-item>
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="focusKeyword"
+          clearable
+          placeholder="识别编号 / 识别名称 / 平台商品 / 商品编号 / 模型…"
+          @keyup.enter="searchMappings"
+          @clear="searchMappings"
+        />
+      </el-form-item>
+      <el-form-item class="filter-item-actions">
+        <el-button type="primary" @click="searchMappings">查询</el-button>
+        <el-button @click="clearFocusKeyword">重置</el-button>
       </el-form-item>
       <el-form-item v-if="binding && (binding.status === 'BOUND' || binding.status === 'UNBOUND')">
         <el-button v-hasPermi="['ops:device:edit']" type="primary" @click="openCreate">
@@ -395,7 +410,11 @@
                 selectable
                 :actions="rowActions"
                 :action-width="150"
-                empty-text="暂无映射；可「新增映射」逐条创建，或先在「模型同步」预生成"
+                :empty-text="
+                  focusKeyword.trim()
+                    ? `未找到与「${focusKeyword.trim()}」相关的映射，可清空关键词查看全部映射`
+                    : '暂无映射；可「新增映射」逐条创建，或先在「模型同步」预生成'
+                "
                 sort-field-label="识别编号"
                 :csv="csvOptions"
                 @action="onAction"
@@ -907,6 +926,10 @@ const router = useRouter();
 const deviceId = ref('');
 // 争议「去映射」深链 ?deviceId=&keyword=<识别类目>：keyword 过滤映射表定位该类目行
 const focusKeyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword.trim() : '');
+function searchMappings() {
+  // 关键词只过滤本柜全量映射（fetchPage 内），回第一页重切
+  void crud.load({ resetPage: true });
+}
 function clearFocusKeyword() {
   focusKeyword.value = '';
   const query = { ...route.query };
@@ -1070,7 +1093,19 @@ const crud = useCrudTable<JiangyiClassMappingRow>({
     const kw = focusKeyword.value.trim().toLowerCase();
     const visible = kw
       ? allMappings.value.filter((r) =>
-          [r.textName, r.classId, r.skuId].join(' ').toLowerCase().includes(kw)
+          [
+            r.textName,
+            r.classId,
+            r.skuId,
+            skuNameFor(r.skuId),
+            r.textName ? vendorNameByText.value[r.textName] : '',
+            r.modelName,
+            r.status,
+            r.source
+          ]
+            .join(' ')
+            .toLowerCase()
+            .includes(kw)
         )
       : allMappings.value;
     const start = page * size;

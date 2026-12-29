@@ -471,8 +471,13 @@ public class DisputeService {
             merchantScopeService.requireDeviceAccess(operatorId, session.getDeviceId());
             boolean partial = request != null && request.lines() != null && !request.lines().isEmpty();
             // V625 客服动钱额度守卫（运营退款；消费者自助退款不进此闸）
+            // 守卫未装配 fail-closed：可选注入缺失此前直接跳过额度，无限额退款。
+            if (csMoneyGuardService == null) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                        "客服动钱额度守卫未装配，拒绝运营退款");
+            }
             CsMoneyGuardService.Permit moneyPermit = CsMoneyGuardService.Permit.none();
-            if (csMoneyGuardService != null) {
+            {
                 int estimateCents = partial
                         ? settlementService.estimatePartialRefundCents(lockedOrder, request.lines())
                         : Math.max(0, lockedOrder.getTotalAmountCents()
@@ -565,7 +570,7 @@ public class DisputeService {
         // 传原始 request.lines() 会让行级 true 压过 DAMAGED/EXPIRED 等强制不回库；
         // 续跑上下文也由结算层按传入行落库，同理只能存归一化结果。
         var outcome = settlementService.partialRefund(order, normalizedLines, defaultRestore, reason,
-                clientRefundId);
+                clientRefundId, responsibilityParty, request.reasonCode());
         ShoppingSession session = sessionRepository.findById(order.getSessionId()).orElse(null);
         if (session != null && CabinetConstants.ORDER_STATUS_REFUNDED.equals(outcome.status())) {
             sessionService.transition(session, SessionState.COMPLETED);
@@ -830,12 +835,14 @@ public class DisputeService {
         } else if (deviceScope != null) {
             result = disputeRepository.searchByDeviceIds(
                     blankToNull(query.status()), blankToNull(query.sessionId()), deviceScope, blankToNull(query.orderId()),
-                    blankToNull(query.category()), blankToNull(query.reviewCode()), pageable);
+                    blankToNull(query.category()), blankToNull(query.reviewCode()),
+                    blankToNull(query.keyword()), pageable);
         } else {
             result = disputeRepository.search(
                     blankToNull(query.status()), blankToNull(query.sessionId()), blankToNull(query.deviceId()),
                     blankToNull(query.orderId()),
-                    blankToNull(query.category()), blankToNull(query.reviewCode()), pageable);
+                    blankToNull(query.category()), blankToNull(query.reviewCode()),
+                    blankToNull(query.keyword()), pageable);
         }
         java.util.Set<String> jiangyiVideoSessions = prefetchJiangyiVideoSessions(result.getContent());
         return new PageResult<>(
@@ -848,7 +855,13 @@ public class DisputeService {
 
     public record DisputeTicketListQuery(
             int page, int size, String status, String sessionId, String deviceId,
-            String orderId, String category, String reviewCode) {}
+            String orderId, String category, String reviewCode, String keyword) {
+        public DisputeTicketListQuery(int page, int size, String status, String sessionId,
+                                      String deviceId, String orderId, String category,
+                                      String reviewCode) {
+            this(page, size, status, sessionId, deviceId, orderId, category, reviewCode, null);
+        }
+    }
 
     /** 运营按工单号取详情（深链 / 跨页打开）。 */
     @Transactional(readOnly = true)
@@ -1006,8 +1019,12 @@ public class DisputeService {
         requireRejectReasonIfKeep(resolutionType, body);
         // V625 客服动钱额度守卫：免单/改单按订单额（无订单按申诉清单额）估算，
         // 超单笔/日累计或责任方 PLATFORM 抛 409 待审批（批准后相同参数重试放行）。
+        if (csMoneyGuardService == null && !"KEEP".equals(resolutionType)) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "客服动钱额度守卫未装配，拒绝动钱裁决");
+        }
         CsMoneyGuardService.Permit moneyPermit = CsMoneyGuardService.Permit.none();
-        if (csMoneyGuardService != null && !"KEEP".equals(resolutionType)) {
+        if (!"KEEP".equals(resolutionType)) {
             int estimateCents = order != null ? Math.max(0, order.getTotalAmountCents()) : 0;
             Integer claimed = resolveClaimedAmountCents(ticket);
             if (claimed != null) {

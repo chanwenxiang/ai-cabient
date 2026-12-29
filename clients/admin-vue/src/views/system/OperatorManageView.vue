@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >运营账号<HelpTip
-                content="按手机号筛选；可分配角色与商户数据范围。"
+                content="按手机号筛选；可分配角色与商户数据范围。列表按服务端默认顺序，暂不支持按用户编号排序。"
                 aria-label="运营账号说明"
             /></span>
             <span class="hint">绑定后仅可见对应设备</span>
@@ -21,11 +21,11 @@
     </template>
 
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
-      <el-form-item label="手机号" class="filter-item-grow">
+      <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="phone"
           clearable
-          placeholder="模糊查询"
+          placeholder="账号名称 / 手机号 / 用户编号"
           @keyup.enter="search"
           @clear="search"
         />
@@ -45,7 +45,6 @@
           :actions="rowActions"
           :action-width="120"
           empty-text="暂无运营账号"
-          sort-field-label="用户编号"
           :csv="csvOptions"
           @action="onAction"
         >
@@ -714,11 +713,10 @@ const crud = useCrudTable<OperatorRow>({
   errorMessage: '加载运营账号失败',
   fetchPage: (params) => {
     const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
-    if (phone.value.trim()) q.set('phone', phone.value.trim());
+    if (phone.value.trim()) q.set('keyword', phone.value.trim());
     return api.request<PageResult<OperatorRow>>(AdminEndpoints.rbacOperatorsList(q), 'GET');
-  },
-  // 原 useIdColumnSort 的本地主键排序由 local 模式接管（默认升序）
-  sort: { prop: 'userId', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 const formDlg = ref(false);
 const resetPwdDlg = ref(false);
@@ -1104,12 +1102,18 @@ async function searchMerchantCatalog() {
 
 function syncRouteQuery() {
   const query: Record<string, string> = {};
-  if (phone.value.trim()) query.phone = phone.value.trim();
+  if (phone.value.trim()) query.keyword = phone.value.trim();
   router.replace({ query });
 }
 
 function applyRouteQuery() {
-  const qPhone = typeof route.query.phone === 'string' ? route.query.phone : '';
+  // keyword 为现行定位键；phone 为旧深链兼容（旧链接按手机号跳入仍须定位）
+  const qPhone =
+    typeof route.query.keyword === 'string'
+      ? route.query.keyword
+      : typeof route.query.phone === 'string'
+        ? route.query.phone
+        : '';
   if (qPhone !== phone.value) {
     phone.value = qPhone;
     return true;
@@ -1615,7 +1619,7 @@ async function reloadFromRouteQuery() {
 }
 
 watch(
-  () => route.query.phone,
+  () => [route.query.keyword, route.query.phone] as const,
   () => {
     void reloadFromRouteQuery();
   }

@@ -88,6 +88,9 @@ class CompetitiveGapServiceDeviceScopeValidationTest {
         lenient().when(deviceScopePrefMapper.findById(anyLong())).thenReturn(Optional.empty());
         lenient().when(deviceScopeMapper.findByUserId(anyLong())).thenReturn(List.of());
         lenient().when(routeScopeMapper.findByUserId(anyLong())).thenReturn(List.of());
+        // 操作者自身数据范围须覆盖测试内分配的柜机/线路（防自扩权闸）
+        lenient().when(merchantScopeService.allowedDeviceIds(OPERATOR))
+                .thenReturn(java.util.Set.of("EG-A", "EG-B", "EG-OK"));
     }
 
     private static DeviceInfo device(String deviceId, String routeCode) {

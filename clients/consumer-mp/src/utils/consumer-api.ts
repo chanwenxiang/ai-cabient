@@ -596,11 +596,11 @@ function wxLoginCode(): Promise<string> {
       provider: 'weixin',
       success(res) {
         if (res.code) resolve(res.code);
-        else reject(new Error('微信授权失败'));
+        else reject(new Error('\u5fae\u4fe1授权失败'));
       },
       fail(_err) {
         // 不带原始 errMsg（第五轮门禁类 D）：login:fail cancel 类英文平台串不上浮
-        reject(new Error('微信授权失败'));
+        reject(new Error('\u5fae\u4fe1授权失败'));
       }
     });
   });

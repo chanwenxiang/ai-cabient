@@ -37,9 +37,10 @@ public class WarehouseTransferController {
     public ApiResponse<PageResult<DisplayEnrichedDtos.WarehouseTransferEnriched>> list(
             HttpServletRequest request,
             @RequestParam(required = false) String status,
+            @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
-        return ApiResponse.ok(display().enrichTransfers(transferService.listPage(operatorId(request), status, page, size)));
+        return ApiResponse.ok(display().enrichTransfers(transferService.listPage(operatorId(request), status, q, page, size))); 
     }
 
     @RequiresPermissions(value = {"ops:warehouse:list", "ops:warehouse:edit"}, logical = RequiresPermissions.Logical.OR)

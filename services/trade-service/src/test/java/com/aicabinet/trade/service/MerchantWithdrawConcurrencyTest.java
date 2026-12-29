@@ -86,13 +86,16 @@ class MerchantWithdrawConcurrencyTest {
         //    就无法确定用哪个（实测抛 "No default constructor found"，整个应用上下文起不来）。
         MerchantWithdrawProperties properties =
                 new MerchantWithdrawProperties(true, 100, 0L, 500_000, 50_000, 0, 0);
+        PlatformFundService fundService = org.mockito.Mockito.mock(PlatformFundService.class);
+        lenient().when(fundService.gatePayout(anyString(), anyLong(), anyLong()))
+                .thenReturn(java.util.Optional.empty());
         service = new MerchantWithdrawService(
                 withdrawMapper, merchantMapper,
                 merchantWalletService, payoutService, properties,
                 payoutAccountService, payoutAccountMapper,
                 merchantFeaturePackService, null, merchantScopeService, permissionService, auditService,
                 distributedLockService, null, WithdrawPolicyResolver.ymlOnly(properties),
-                payoutChannelRegistry, orderRevenueSplitMapper, withdrawEligibilityService, null, null, org.mockito.Mockito.mock(com.aicabinet.trade.payout.PayoutConfirmTicketStore.class), null, null, null);
+                payoutChannelRegistry, orderRevenueSplitMapper, withdrawEligibilityService, fundService, null, org.mockito.Mockito.mock(com.aicabinet.trade.payout.PayoutConfirmTicketStore.class), null, null, null);
         ReflectionTestUtils.setField(service, "self", service);
 
         // V307：所有用例共用一个可用的收款账户（默认对私 + ALIPAY 通道）。

@@ -52,14 +52,15 @@ class OpsRiskControllerTest {
     void riskEvents_keepsPermissionAndDelegates() throws Exception {
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(5L);
         Method method = OpsRiskController.class.getMethod(
-                "riskEvents", HttpServletRequest.class, int.class, int.class);
+                "riskEvents", HttpServletRequest.class, String.class, int.class, int.class);
         assertEquals("ops:risk:list", method.getAnnotation(RequiresPermissions.class).value()[0]);
         assertEquals("/risk/events", method.getAnnotation(GetMapping.class).value()[0]);
 
-        when(riskAdminService.listRiskEvents(5L, 0, 20)).thenReturn(new PageResult<>(List.of(), 0, 20, 0));
-        ApiResponse<?> response = controller.riskEvents(request, 0, 20);
+        when(riskAdminService.listRiskEvents(5L, null, 0, 20))
+                .thenReturn(new PageResult<>(List.of(), 0, 20, 0));
+        ApiResponse<?> response = controller.riskEvents(request, null, 0, 20);
         assertEquals(0, response.code());
-        verify(riskAdminService).listRiskEvents(5L, 0, 20);
+        verify(riskAdminService).listRiskEvents(5L, null, 0, 20);
     }
 
     @Test

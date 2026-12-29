@@ -135,7 +135,11 @@ public class ReconciliationService {
         return new PaymentReconciliationDetailDto(toDto(recon), maskDetailJson(recon.getDetail()), lines);
     }
 
-    @Transactional
+    /**
+     * 三段式：分布式锁内先<b>事务外</b>下载渠道账单（HTTP 不占 DB 连接/事务/advisory lock），
+     * 再经 self 代理进短事务落库。此前 runDaily 整段 @Transactional 且 doReconcile 内含
+     * fetchBill HTTP，渠道慢/挂时事务与连接被长时间占用，advisory lock 也随之久持。
+     */
     public PaymentReconciliationDto runDaily(Long operatorId, LocalDate date, String channel) {
         if (date == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "对账日期不能为空");
@@ -143,30 +147,53 @@ public class ReconciliationService {
         // 与 list/searchPage 同口径归一：空白回落默认渠道、首尾空格不得拼出另一把锁/另一行台账。
         String ch = channel != null && !channel.isBlank()
                 ? channel.trim().toUpperCase() : CabinetConstants.PAY_CHANNEL_WECHAT;
-        // 2026-12-10 复审 #23：先拿事务级 advisory lock（随本事务提交/回滚释放），再走分布式锁 + 明细重写。
+        return runWithDailyLock(date, ch, () -> {
+            FetchedBill bill = fetchBillOutsideTx(date, ch);
+            return self.persistDailyRecon(operatorId, date, ch, bill.lines(), bill.missingPreview());
+        });
+    }
+
+    private record FetchedBill(List<PlatformBillLine> lines, String missingPreview) {}
+
+    /** 渠道账单下载（事务外 HTTP）。平台未提供账单按「平台侧无数据」继续，口径见 doReconcile 注释。 */
+    private FetchedBill fetchBillOutsideTx(LocalDate date, String channel) {
+        try {
+            return new FetchedBill(support.billProviderRegistry().fetchBill(channel, date), null);
+        } catch (PlatformBillNotProvidedException e) {
+            log.warn("reconciliation platform bill not provided date={} channel={} reason={} preview={}",
+                    date, channel, e.getMessage(), e.preview());
+            return new FetchedBill(List.of(), e.preview());
+        }
+    }
+
+    /** 落库短事务：advisory lock + 明细重写 + 对账计算，事务内无 HTTP。 */
+    @Transactional
+    public PaymentReconciliationDto persistDailyRecon(Long operatorId, LocalDate date, String ch,
+                                                      List<PlatformBillLine> platformLines,
+                                                      String platformBillMissingPreview) {
+        // 2026-12-10 复审 #23：先拿事务级 advisory lock（随本事务提交/回滚释放），再走明细重写。
         // 分布式锁的解锁点早于事务提交，那段窗口里第二个执行体的 deleteByReconId 看不到未提交明细，
         // 会把同一份对账导入两遍。数据库这把锁的释放点 = 事务边界，窗口消失。
         // 用 try 版本：拿不到立刻 409，与分布式锁同款快速失败。阻塞版会让「立即对账」一直挂到网关超时。
         if (!Boolean.TRUE.equals(reconRepository.tryLockDailyRecon(date.toString(), ch))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "对账任务处理中，请稍后重试");
         }
-        return runWithDailyLock(date, ch, () -> {
-            boolean rebuilt = false;
-            var existing = reconRepository.findByReconDateAndChannel(date, ch);
-            if (existing.isPresent()) {
-                // P3-待定②（口径 C，拍板材料 docs/PENDING_DECISIONS_5_2026-11-13.md，2026-11-13）：
-                // 重跑不再「删除重建主行」——主行原地更新（reconId/createdAt 保留），audit 按 reconId
-                // 关联的人工处置痕迹不脱链；仅明细行按 reconId 清后重写。审计 rebuilt 标记照旧。
-                support.billLineRepository().deleteByReconId(existing.get().getReconId());
-                rebuilt = true;
-            }
-            PaymentReconciliationDto dto = toDto(doReconcile(date, ch, existing.orElse(null)));
-            auditService.appendLog(operatorId, "RECONCILIATION_RUN", "PAYMENT_RECONCILIATION",
-                    String.valueOf(dto.reconId()),
-                    "date=" + date + ",channel=" + ch + ",rebuilt=" + rebuilt
-                            + ",diffCents=" + dto.diffCents() + ",status=" + dto.status());
-            return dto;
-        });
+        boolean rebuilt = false;
+        var existing = reconRepository.findByReconDateAndChannel(date, ch);
+        if (existing.isPresent()) {
+            // P3-待定②（口径 C，拍板材料 docs/PENDING_DECISIONS_5_2026-11-13.md，2026-11-13）：
+            // 重跑不再「删除重建主行」——主行原地更新（reconId/createdAt 保留），audit 按 reconId
+            // 关联的人工处置痕迹不脱链；仅明细行按 reconId 清后重写。审计 rebuilt 标记照旧。
+            support.billLineRepository().deleteByReconId(existing.get().getReconId());
+            rebuilt = true;
+        }
+        PaymentReconciliationDto dto = toDto(doReconcile(date, ch, existing.orElse(null),
+                platformLines, platformBillMissingPreview));
+        auditService.appendLog(operatorId, "RECONCILIATION_RUN", "PAYMENT_RECONCILIATION",
+                String.valueOf(dto.reconId()),
+                "date=" + date + ",channel=" + ch + ",rebuilt=" + rebuilt
+                        + ",diffCents=" + dto.diffCents() + ",status=" + dto.status());
+        return dto;
     }
 
     static String dailyReconciliationLockKey(LocalDate date, String channel) {
@@ -300,7 +327,10 @@ public class ReconciliationService {
         return SensitiveMask.freeText(detail);
     }
 
-    private PaymentReconciliation doReconcile(LocalDate date, String channel, PaymentReconciliation existing) {
+    private PaymentReconciliation doReconcile(LocalDate date, String channel,
+                                              PaymentReconciliation existing,
+                                              List<PlatformBillLine> platformLines,
+                                              String platformBillMissingPreview) {
         Instant start = date.atStartOfDay(ZONE).toInstant();
         Instant end = date.plusDays(1).atStartOfDay(ZONE).toInstant();
 
@@ -311,16 +341,7 @@ public class ReconciliationService {
         // 真问题被噪音埋掉；若当空账单静默过，又回到 MA-649 的假绿。
         // ⇒ 平台没给账单时按「平台侧无数据」继续算：台账也空 ⇒ EMPTY 不告警；台账有交易 ⇒
         // 自然算出差额落 MISMATCH 并告警（这才是真问题）。原始摘要落 detail 可回溯。
-        List<PlatformBillLine> platformLines;
-        String platformBillMissingPreview = null;
-        try {
-            platformLines = support.billProviderRegistry().fetchBill(channel, date);
-        } catch (PlatformBillNotProvidedException e) {
-            platformLines = List.of();
-            platformBillMissingPreview = e.preview();
-            log.warn("reconciliation platform bill not provided date={} channel={} reason={} preview={}",
-                    date, channel, e.getMessage(), e.preview());
-        }
+        // 账单已由 fetchBillOutsideTx 在事务外下载，本方法只做 DB 计算/落库。
         long platformTotal = platformLines.stream().mapToLong(PlatformBillLine::amountCents).sum();
         // CB-020③：实结手续费聚合。feeProvided=false（通道不提供，如 Mock/支付宝未映射）⇒ 存 null
         // 与 0 区分——上层 FundBillService 据此走估算兜底而非误显示「实结 0 元」。

@@ -61,8 +61,9 @@ public interface UserFeedbackMapper extends BaseTradeMapper<UserFeedback> {
     }
 
     /**
-     * 运营列表筛选（page 为 0-based）：状态 / 关键词（内容或回复）/ 类型 /
+     * 运营列表筛选（page 为 0-based）：状态 / 关键词 / 类型 /
      * 创建时间区间 [createdFrom, createdToExclusive) / 仅超期未处理。
+     * 关键词覆盖页面展示的反馈编号 / 内容 / 回复 / 用户编号 / 设备编号。
      * 超期口径：仍 PENDING 且 sla_due_at 已过（已处理/已撤回不算超期）；
      * sla_due_at 为空的历史行不命中超期筛选。关键词不搜 contact_info，
      * 避免运营用联系方式原文反查（列表也只下发脱敏值）。
@@ -80,8 +81,15 @@ public interface UserFeedbackMapper extends BaseTradeMapper<UserFeedback> {
             q.eq(UserFeedback::getFeedbackType, feedbackType.trim().toUpperCase());
         }
         if (keyword != null && !keyword.isBlank()) {
-            String kw = keyword.trim();
-            q.and(w -> w.like(UserFeedback::getContent, kw).or().like(UserFeedback::getReply, kw));
+            // LIKE 通配符转义：%/_ 按字面匹配，搜「%」不得命中全部反馈
+            String kw = keyword.trim()
+                    .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            q.and(w -> w.like(UserFeedback::getContent, kw)
+                    .or().like(UserFeedback::getReply, kw)
+                    .or().like(UserFeedback::getDeviceId, kw)
+                    .or().like(UserFeedback::getSessionId, kw)
+                    .or().apply("CAST(feedback_id AS TEXT) LIKE {0}", "%" + kw + "%")
+                    .or().apply("CAST(user_id AS TEXT) LIKE {0}", "%" + kw + "%"));
         }
         if (createdFrom != null) {
             q.ge(UserFeedback::getCreatedAt, createdFrom);

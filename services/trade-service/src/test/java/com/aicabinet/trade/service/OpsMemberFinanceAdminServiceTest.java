@@ -84,7 +84,7 @@ class OpsMemberFinanceAdminServiceTest {
         order.setStatus("PAID");
         order.setCreatedAt(Instant.parse("2026-09-01T00:00:00Z"));
         Page<RechargeOrder> page = new PageImpl<>(List.of(order));
-        when(rechargeOrderRepository.search(isNull(), eq(10001L), any(Pageable.class))).thenReturn(page);
+        when(rechargeOrderRepository.search(isNull(), eq(10001L), isNull(), any(Pageable.class))).thenReturn(page);
 
         PageResult<RechargeOrderDto> result = service.listRecharges(1L, 0, 20, null, 10001L);
 

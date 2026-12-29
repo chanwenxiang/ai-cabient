@@ -224,7 +224,8 @@ class SystemConfigAuditHistoryTest {
         auditSwitch(true);
         existing(KEY, "10");
 
-        service.upsert(KEY, "20", "desc", null);
+        // 危险键须带操作人；系统内部任务显式用 SYSTEM_OPERATOR_ID(0)，不再允许 null 绕过
+        service.upsert(KEY, "20", "desc", SystemConfigService.SYSTEM_OPERATOR_ID);
 
         assertEquals(SystemConfigService.SYSTEM_OPERATOR_ID, capturedHistory().getOperatorId().longValue());
         verify(auditService).appendLog(eq(SystemConfigService.SYSTEM_OPERATOR_ID),

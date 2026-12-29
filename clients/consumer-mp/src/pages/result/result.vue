@@ -161,17 +161,7 @@
           class="info-row"
         >
           <text class="info-label">退款</text>
-          <text class="info-value pos"
-            >{{
-              order.status === 'PARTIAL_REFUNDED'
-                ? '部分退款'
-                : order.status === 'REFUNDED'
-                  ? '已退款'
-                  : '有退款记录'
-            }}
-            }}{{ refundCents(order) > 0 ? ` ${fmtMoney(refundCents(order))}` : ''
-            }}{{ order.refundedAt ? ` · ${formatPayTime(order.refundedAt)}` : '' }}</text
-          >
+          <text class="info-value pos">{{ refundInfoText(order) }}</text>
         </view>
         <view
           v-if="
@@ -614,6 +604,20 @@ function refundCents(o?: OrderDetailDto | null) {
   // M-6：只信服务端 refundedCents
   const n = Number(o.refundedCents ?? 0);
   return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function refundInfoText(o?: OrderDetailDto | null) {
+  if (!o) return '';
+  const status =
+    o.status === 'PARTIAL_REFUNDED'
+      ? '部分退款'
+      : o.status === 'REFUNDED'
+        ? '已退款'
+        : '有退款记录';
+  const cents = refundCents(o);
+  const amount = cents > 0 ? ` ${fmtMoney(cents)}` : '';
+  const time = o.refundedAt ? ` · ${formatPayTime(o.refundedAt)}` : '';
+  return `${status}${amount}${time}`;
 }
 
 function currentPageOptions(): Record<string, string> {

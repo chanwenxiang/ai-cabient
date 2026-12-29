@@ -416,6 +416,12 @@ public class ReplenishmentService {
     @Transactional(readOnly = true)
     public PageResult<ReplenishmentRouteDto> listRoutesPage(
             java.util.Collection<String> deviceIds, int page, int size) {
+        return listRoutesPage(deviceIds, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<ReplenishmentRouteDto> listRoutesPage(
+            java.util.Collection<String> deviceIds, String keyword, int page, int size) {
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
         if (deviceIds != null && deviceIds.isEmpty()) {
@@ -429,7 +435,7 @@ public class ReplenishmentService {
                 return new PageResult<>(List.of(), p, s, 0);
             }
         }
-        var result = routeRepository.searchPage(routeIds, p, s);
+        var result = routeRepository.searchPage(routeIds, keyword, p, s);
         List<ReplenishmentRouteDto> items = result.getRecords().stream().map(this::toRouteDto).toList();
         return new PageResult<>(items, p, s, result.getTotal());
     }
@@ -438,9 +444,15 @@ public class ReplenishmentService {
     @Transactional(readOnly = true)
     public PageResult<PullOffTaskDto> listOpenPullOffTasksPage(
             java.util.Collection<String> deviceIds, int page, int size) {
+        return listOpenPullOffTasksPage(deviceIds, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<PullOffTaskDto> listOpenPullOffTasksPage(
+            java.util.Collection<String> deviceIds, String keyword, int page, int size) {
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        var result = pullOffTaskRepository.searchPage("OPEN", deviceIds, p, s);
+        var result = pullOffTaskRepository.searchPage("OPEN", deviceIds, keyword, p, s);
         List<PullOffTaskDto> items = result.getRecords().stream().map(this::toPullOffDto).toList();
         return new PageResult<>(items, p, s, result.getTotal());
     }

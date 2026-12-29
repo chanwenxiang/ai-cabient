@@ -72,7 +72,7 @@
           <el-input
             v-model="keyword"
             clearable
-            placeholder="姓名"
+            placeholder="姓名 / 工号 / 手机"
             @keyup.enter="search"
             @clear="search"
           />
@@ -88,7 +88,7 @@
         row-key="userId"
         selectable
         :csv="csvOptions"
-        empty-text="暂无补货任务数据"
+        :empty-text="keyword.trim() ? `没有匹配「${keyword.trim()}」的补货员` : '暂无补货任务数据'"
       >
         <el-table-column prop="userId" label="工号" width="110" class-name="col-text" />
         <el-table-column
@@ -183,6 +183,16 @@
             @clear="searchTally"
           />
         </el-form-item>
+        <el-form-item label="关键词" class="filter-item-grow">
+          <el-input
+            v-model="tallyKeyword"
+            clearable
+            placeholder="操作员 / 商品 / 任务号"
+            data-testid="tally-keyword-filter"
+            @keyup.enter="searchTally"
+            @clear="searchTally"
+          />
+        </el-form-item>
         <el-form-item label="动作" class="filter-item-sm">
           <el-select
             v-model="tallyLineType"
@@ -213,7 +223,11 @@
         row-key="lineId"
         selectable
         :csv="tallyCsvOptions"
-        empty-text="时间窗内无理货记录"
+        :empty-text="
+          tallyKeyword.trim()
+            ? `没有匹配「${tallyKeyword.trim()}」的理货记录`
+            : '时间窗内无理货记录'
+        "
       >
         <el-table-column label="时间" width="168" align="center" class-name="col-status">
           <template #default="{ row }">
@@ -262,6 +276,16 @@
 
     <template v-else>
       <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchCompare">
+        <el-form-item label="关键词" class="filter-item-grow">
+          <el-input
+            v-model="compareKeyword"
+            clearable
+            placeholder="补货员 / 工号 / SKU"
+            data-testid="compare-keyword-filter"
+            @keyup.enter="searchCompare"
+            @clear="searchCompare"
+          />
+        </el-form-item>
         <el-form-item label="时间窗">
           <el-radio-group v-model="compareDays" @change="searchCompare">
             <el-radio-button :value="1">今天</el-radio-button>
@@ -286,7 +310,11 @@
         :table="compareCrud"
         selectable
         :csv="compareCsvOptions"
-        empty-text="时间窗内无采购或补货数据"
+        :empty-text="
+          compareKeyword.trim()
+            ? `没有匹配「${compareKeyword.trim()}」的采购对比`
+            : '时间窗内无采购或补货数据'
+        "
       >
         <el-table-column label="补货员" min-width="120" class-name="col-text">
           <template #default="{ row }">{{ row.userName || '暂无' }}</template>
@@ -435,6 +463,8 @@ const tallyDays = ref(30);
 const tallyDeviceId = ref('');
 const tallyOperator = ref('');
 const tallyLineType = ref('');
+/** 理货关键词：操作员姓名 / 商品名或编号 / 设备 / 任务号（后端 keyword）。 */
+const tallyKeyword = ref('');
 
 const tallyCrud = useCrudTable<TallyRow>({
   // 行主键=后端 line_id（replenishment_task_line 主键）。
@@ -451,6 +481,7 @@ const tallyCrud = useCrudTable<TallyRow>({
     if (tallyDeviceId.value.trim()) q.set('deviceId', tallyDeviceId.value.trim());
     if (tallyOperator.value.trim()) q.set('operatorUserId', tallyOperator.value.trim());
     if (tallyLineType.value) q.set('lineType', tallyLineType.value);
+    if (tallyKeyword.value.trim()) q.set('keyword', tallyKeyword.value.trim());
     return api.request<{ items: TallyRow[]; total: number }>(
       AdminEndpoints.replenishmentTallyRecords(q),
       'GET'
@@ -471,6 +502,7 @@ function resetTally() {
   tallyDeviceId.value = '';
   tallyOperator.value = '';
   tallyLineType.value = '';
+  tallyKeyword.value = '';
   tallyDays.value = 30;
   searchTally();
 }
@@ -509,15 +541,27 @@ type PurchaseCompareRow = {
   differenceQty: number;
 };
 const compareDays = ref(30);
+/** 采购对比关键词：补货员姓名 / 工号 / SKU 名或编号（全量列表前端过滤后切片）。 */
+const compareKeyword = ref('');
 
 const compareCrud = useCrudTable<PurchaseCompareRow>({
   // 行主键=补货员×SKU；未归属桶 userId 为 null，用固定占位避免与真实工号撞 key
   rowKey: (r) => `${r.userId ?? 'unassigned'}:${r.skuId}`,
   autoLoad: false, // 首次切到对比 tab 时再拉
   fetchPage: async (params) => {
-    const list = await api.request<PurchaseCompareRow[]>(
+    const all = await api.request<PurchaseCompareRow[]>(
       AdminEndpoints.replenishmentPurchaseCompare(compareDays.value)
     );
+    const kw = compareKeyword.value.trim().toLowerCase();
+    const list = kw
+      ? all.filter(
+          (r) =>
+            (r.userName || '').toLowerCase().includes(kw) ||
+            String(r.userId ?? '').includes(kw) ||
+            r.skuId.toLowerCase().includes(kw) ||
+            (r.skuName || '').toLowerCase().includes(kw)
+        )
+      : all;
     const start = params.page * params.size;
     return { items: list.slice(start, start + params.size), total: list.length };
   }
@@ -529,6 +573,7 @@ function searchCompare() {
 
 function resetCompare() {
   compareDays.value = 30;
+  compareKeyword.value = '';
   searchCompare();
 }
 
@@ -546,7 +591,15 @@ watch(activeTab, (tab) => {
 function filterByKeyword(rows: StaffRow[]): StaffRow[] {
   const kw = keyword.value.trim().toLowerCase();
   if (!kw) return rows;
-  return rows.filter((row) => (row.name || '').toLowerCase().includes(kw));
+  return rows.filter(
+    (row) =>
+      (row.name || '').toLowerCase().includes(kw) ||
+      String(row.userId).includes(kw) ||
+      String(row.phone ?? '')
+        .toLowerCase()
+        .includes(kw) ||
+      maskPhone(row.phone).toLowerCase().includes(kw)
+  );
 }
 
 // 列表状态机统一交给 CrudTable：分页（接口无分页，前端切片）/ 多选 / 竞态 / 空态 全部内建

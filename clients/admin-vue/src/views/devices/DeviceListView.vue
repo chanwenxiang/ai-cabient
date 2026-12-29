@@ -123,7 +123,7 @@
       <el-form-item label="关键词" class="filter-item-grow">
         <el-input
           v-model="keyword"
-          placeholder="编号 / 名称 / 商户 / IMEI / 标签…"
+          placeholder="编号 / 名称 / 商户 / IMEI / 标签 / 地址…"
           clearable
           @keyup.enter="search"
         />

@@ -40,10 +40,12 @@ public class RepairTicketController {
             @RequestParam(required = false) String deviceId,
             @RequestParam(required = false) String priority,
             @RequestParam(required = false) String faultType,
+            /** 关键词：工单号 / 标题 / 设备编号·名称 / 商户编号·名称 / 负责人 / 备注（服务端过滤，与数据范围取交集）。 */
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(repairTicketService.list(
-                operator(request), status, deviceId, priority, faultType, page, size));
+                operator(request), status, deviceId, priority, faultType, keyword, page, size));
     }
 
     @RequiresPermissions(value = {"ops:repair:list", "ops:device:list"}, logical = RequiresPermissions.Logical.OR)

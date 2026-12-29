@@ -15,6 +15,11 @@ import org.springframework.data.domain.Pageable;
 @Mapper
 public interface UserInfoMapper extends BaseTradeMapper<UserInfo> {
 
+    /** LIKE 元字符转义：%/_ 按字面匹配，防关键词放大成全表命中。 */
+    private static String escapeLike(String s) {
+        return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
     UserInfo findByIdForUpdateRaw(@Param("userId") Long userId);
 
     /**
@@ -133,6 +138,14 @@ public interface UserInfoMapper extends BaseTradeMapper<UserInfo> {
      */
     default Page<UserInfo> findOperatorsOrderByUserIdDesc(String accountType, long operatorUserIdStart,
                                                           String phoneNumber, Pageable pageable) {
+        return findOperatorsOrderByUserIdDesc(accountType, operatorUserIdStart, phoneNumber, null,
+                pageable);
+    }
+
+    /** keyword 匹配账号名称 / 手机号包含，或用户编号精确；与 phone 旧参数取交集。 */
+    default Page<UserInfo> findOperatorsOrderByUserIdDesc(String accountType, long operatorUserIdStart,
+                                                          String phoneNumber, String keyword,
+                                                          Pageable pageable) {
         var mpPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<UserInfo>(
                 pageable.getPageNumber() + 1L, pageable.getPageSize());
         var q = Wrappers.<UserInfo>lambdaQuery()
@@ -140,7 +153,23 @@ public interface UserInfoMapper extends BaseTradeMapper<UserInfo> {
                         .or(w2 -> w2.isNull(UserInfo::getAccountType)
                                 .ge(UserInfo::getUserId, operatorUserIdStart)));
         if (phoneNumber != null && !phoneNumber.isBlank()) {
-            q.like(UserInfo::getPhoneNumber, phoneNumber.trim());
+            q.like(UserInfo::getPhoneNumber, escapeLike(phoneNumber.trim()));
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = escapeLike(keyword.trim());
+            Long kwId = null;
+            try {
+                kwId = Long.parseLong(keyword.trim());
+            } catch (NumberFormatException ignored) {
+                // 非数字关键词只按名称/手机号包含匹配
+            }
+            Long id = kwId;
+            q.and(w -> {
+                w.like(UserInfo::getName, kw).or().like(UserInfo::getPhoneNumber, kw);
+                if (id != null) {
+                    w.or().eq(UserInfo::getUserId, id);
+                }
+            });
         }
         q.orderByDesc(UserInfo::getUserId);
         var result = selectPage(mpPage, q);

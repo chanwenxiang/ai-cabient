@@ -381,16 +381,35 @@ public class MerchantFinanceService {
         }
     }
 
+    /** 组织上下文收窄：merchantId 非空时与绑定集取交集（越界商户得空集，不扩围）。 */
+    static Set<String> intersectMerchantScope(Set<String> allowed, String merchantId) {
+        if (allowed == null || allowed.isEmpty()) {
+            return Set.of();
+        }
+        if (merchantId == null || merchantId.isBlank()) {
+            return allowed;
+        }
+        String wanted = merchantId.trim();
+        return allowed.contains(wanted) ? Set.of(wanted) : Set.of();
+    }
+
     @Transactional(readOnly = true)
     public List<MerchantDailySettlementDto> listDailySettlements(Long userId, String fromDate, String toDate) {
+        return listDailySettlements(userId, fromDate, toDate, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MerchantDailySettlementDto> listDailySettlements(Long userId, String fromDate, String toDate,
+                                                                 String merchantId) {
         permissionService.requirePermission(userId, MERCHANT_SETTLEMENTS_VIEW);
         merchantPortalGuard.requireAccess(userId);
         // M11：日期先验——无范围时非法日期也须 400，不得被空结果静默吞掉。
         Instant from = parseDateStart(fromDate != null ? fromDate : LocalDate.now(ScheduleZones.ZONE).minusDays(30).toString());
         Instant to = parseDateEnd(toDate != null ? toDate : LocalDate.now(ScheduleZones.ZONE).toString());
-        Set<String> merchantIds = merchantFeaturePackService.allowedMerchantIdsForPack(
-                userId, MerchantFeaturePacks.BIZ);
-        if (merchantIds == null || merchantIds.isEmpty()) {
+        Set<String> merchantIds = intersectMerchantScope(
+                merchantFeaturePackService.allowedMerchantIdsForPack(userId, MerchantFeaturePacks.BIZ),
+                merchantId);
+        if (merchantIds.isEmpty()) {
             return List.of();
         }
         return splitRepository.aggregateDailyByMerchants(merchantIds, from, to).stream()
@@ -701,9 +720,14 @@ public class MerchantFinanceService {
 
     @Transactional(readOnly = true)
     public byte[] exportSettlementsCsv(Long userId, String fromDate, String toDate) {
+        return exportSettlementsCsv(userId, fromDate, toDate, null);
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportSettlementsCsv(Long userId, String fromDate, String toDate, String merchantId) {
         permissionService.requirePermission(userId, "merchant:settlements:export");
         merchantPortalGuard.requireAccess(userId);
-        List<MerchantDailySettlementDto> days = self.listDailySettlements(userId, fromDate, toDate);
+        List<MerchantDailySettlementDto> days = self.listDailySettlements(userId, fromDate, toDate, merchantId);
         StringBuilder sb = new StringBuilder();
         sb.append("日期,订单数,交易总额(元),交易总额(分),平台抽成(元),平台抽成(分),商户应得(元),商户应得(分),已结算(元),已结算(分),待结算(元),待结算(分),失败笔数\n");
         long orders = 0, gross = 0, platform = 0, merchant = 0, settled = 0, pending = 0, failed = 0;
@@ -762,10 +786,17 @@ public class MerchantFinanceService {
 
     @Transactional(readOnly = true)
     public byte[] exportSplitsCsv(Long userId, String status, String fromDate, String toDate) {
+        return exportSplitsCsv(userId, status, fromDate, toDate, null);
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportSplitsCsv(Long userId, String status, String fromDate, String toDate,
+                                  String merchantId) {
         permissionService.requirePermission(userId, "merchant:reports:export");
         merchantPortalGuard.requireAccess(userId);
-        Set<String> allowed = merchantFeaturePackService.allowedMerchantIdsForPack(
-                userId, MerchantFeaturePacks.BIZ);
+        Set<String> allowed = intersectMerchantScope(
+                merchantFeaturePackService.allowedMerchantIdsForPack(userId, MerchantFeaturePacks.BIZ),
+                merchantId);
         Pageable pageable = PageRequest.of(0, EXPORT_LIMIT);
         String normalized = status != null && !status.isBlank() ? status.trim().toUpperCase() : "";
         Page<OrderRevenueSplit> page = splitRepository.searchByMerchants(

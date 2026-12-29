@@ -52,13 +52,23 @@ public class RefundResumeService {
         this.partialRefundService = partialRefundService;
     }
 
-    public record ContextLine(String skuId, int quantity, Boolean restoreInventory) {
+    public record ContextLine(String skuId, int quantity, Boolean restoreInventory,
+                              String reasonCode) {
+        public ContextLine(String skuId, int quantity, Boolean restoreInventory) {
+            this(skuId, quantity, restoreInventory, null);
+        }
+
         public OrderRefundRequest.PartialRefundLine toRequestLine() {
-            return new OrderRefundRequest.PartialRefundLine(skuId, quantity, restoreInventory);
+            return new OrderRefundRequest.PartialRefundLine(skuId, quantity, restoreInventory,
+                    reasonCode);
         }
     }
 
-    /** 订单退款调用方上下文；resumeToken 用于同步调用方收尾后精确标记，避免误标同订单其它退款。 */
+    /**
+     * 订单退款调用方上下文；resumeToken 用于同步调用方收尾后精确标记，避免误标同订单其它退款。
+     * responsibilityParty/reasonCode 为成本归属指纹：部分退款幂等键不含二者，重放时须与
+     * 本上下文比对，异参拒绝，防重放改写成本归属/回库口径。存量 JSON 无此二字段 ⇒ null。
+     */
     public record OrderRefundContext(
             int version,
             String kind,
@@ -68,7 +78,15 @@ public class RefundResumeService {
             List<ContextLine> refundLines,
             int totalCents,
             String reason,
-            String downstreamStatus) {
+            String downstreamStatus,
+            String responsibilityParty,
+            String reasonCode) {
+        public OrderRefundContext(int version, String kind, String resumeToken, String orderId,
+                                  boolean restoreInventory, List<ContextLine> refundLines,
+                                  int totalCents, String reason, String downstreamStatus) {
+            this(version, kind, resumeToken, orderId, restoreInventory, refundLines, totalCents,
+                    reason, downstreamStatus, null, null);
+        }
     }
 
     /** 充值退款上下文；closeAfterSuccess 区分整单退款结案与余额退款切片。 */
@@ -104,12 +122,25 @@ public class RefundResumeService {
                                                      int totalCents,
                                                      String reason,
                                                      String clientRefundId) {
+        return partialContext(orderId, lines, defaultRestore, totalCents, reason, clientRefundId,
+                null, null);
+    }
+
+    public static OrderRefundContext partialContext(String orderId,
+                                                     List<OrderRefundRequest.PartialRefundLine> lines,
+                                                     boolean defaultRestore,
+                                                     int totalCents,
+                                                     String reason,
+                                                     String clientRefundId,
+                                                     String responsibilityParty,
+                                                     String reasonCode) {
         List<ContextLine> contextLines = lines.stream()
-                .map(line -> new ContextLine(line.skuId(), line.quantity(), line.restoreInventory()))
+                .map(line -> new ContextLine(line.skuId(), line.quantity(), line.restoreInventory(),
+                        line.reasonCode()))
                 .toList();
         return new OrderRefundContext(CONTEXT_VERSION, "PARTIAL",
                 partialToken(orderId, lines, clientRefundId), orderId, defaultRestore, contextLines,
-                Math.max(0, totalCents), reason, "PENDING");
+                Math.max(0, totalCents), reason, "PENDING", responsibilityParty, reasonCode);
     }
 
     public static RechargeRefundContext rechargeContext(String rechargeOrderId, String outRefundNo,
@@ -336,6 +367,7 @@ public class RefundResumeService {
     private static OrderRefundContext withDownstreamStatus(OrderRefundContext context, String status) {
         return new OrderRefundContext(context.version(), context.kind(), context.resumeToken(),
                 context.orderId(), context.restoreInventory(), context.refundLines(),
-                context.totalCents(), context.reason(), status);
+                context.totalCents(), context.reason(), status,
+                context.responsibilityParty(), context.reasonCode());
     }
 }

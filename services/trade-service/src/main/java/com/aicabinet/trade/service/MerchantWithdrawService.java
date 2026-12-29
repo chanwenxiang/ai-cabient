@@ -347,6 +347,13 @@ public class MerchantWithdrawService {
     @Transactional(readOnly = true)
     public PageResult<MerchantWithdrawRequestDto> listWithdraws(
             Long operatorId, String status, String merchantId, int page, int size) {
+        return listWithdraws(operatorId, status, merchantId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<MerchantWithdrawRequestDto> listWithdraws(
+            Long operatorId, String status, String merchantId, String keyword,
+            int page, int size) {
         permissionService.requireAnyPermission(operatorId,
                 PERM_OPS_MERCHANT_WITHDRAW_LIST, PERM_OPS_MERCHANT_WITHDRAW_REVIEW, PERM_OPS_FINANCE_VIEW);
         int p = Math.max(page, 0);
@@ -365,6 +372,21 @@ public class MerchantWithdrawService {
             q.eq(MerchantWithdrawRequest::getMerchantId, mid);
         } else {
             q.in(MerchantWithdrawRequest::getMerchantId, allowed);
+        }
+        // 关键词与商户范围取交集（范围条件在上，关键词 OR 组在内）：深链 requestId 可定位当前单。
+        // LIKE 通配符转义，%/_ 不得放大为全量；税号等敏感字段不参与搜索。
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim().replace("\\", "\\\\")
+                    .replace("%", "\\%").replace("_", "\\_") + "%";
+            q.and(w -> w.apply("CAST(request_id AS TEXT) LIKE {0} ESCAPE '\\'", like)
+                    .or().apply("request_no ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("merchant_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("merchant_name ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("payee_account_name ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("payout_ref ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("channel_order_no ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("channel_batch_no ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("idem_key ILIKE {0} ESCAPE '\\'", like));
         }
         q.orderByDesc(MerchantWithdrawRequest::getCreatedAt);
         Page<MerchantWithdrawRequest> result = withdrawMapper.selectPage(new Page<>(p + 1L, s), q);
@@ -919,7 +941,13 @@ public class MerchantWithdrawService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "当前状态不可打款");
         }
         // 人工打款仍用本地台账做提前拦截；自动恢复重试由渠道 NOT_ENOUGH/SUCCESS 裁决。
-        if (!channelAuthority && platformFundService != null) {
+        if (!channelAuthority && platformFundService == null) {
+            // 备付守卫未装配 fail-closed（与线长侧同口径），保留原状态待装配修复后重试。
+            auditService.appendLog(null, "MERCHANT_WITHDRAW_PAYOUT_BLOCKED", BIZ_MERCHANT_WITHDRAW,
+                    String.valueOf(requestId), "平台资金池备付守卫未装配，拒绝打款（保留原状态）");
+            return toDto(requireRequest(requestId));
+        }
+        if (!channelAuthority) {
             long fee = pending.getFeeCents() == null ? 0L : pending.getFeeCents();
             long netCents = Math.max(0L, pending.getAmountCents() - fee);
             Optional<String> blocked = platformFundService.gatePayout(

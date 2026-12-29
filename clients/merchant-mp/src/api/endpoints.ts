@@ -208,9 +208,18 @@ export const MerchantEndpoints = {
     `${API_PREFIX}/merchant/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/evidence`,
   warehouseStocktakeEvidenceFile: (stocktakeId: number | string, fileId: number | string) =>
     `${API_PREFIX}/merchant/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/evidence/${encodeURIComponent(String(fileId))}`,
-  /** 导出（绝对 URL 由 merchant-api 拼 base） */
-  settlementsExport: (from: string, to: string) =>
-    `${API_PREFIX}/merchant/settlements/export?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+  /** 导出（绝对 URL 由 merchant-api 拼 base；merchantId=组织上下文，后端与绑定集取交集） */
+  settlementsExport: (from: string, to: string, merchantId?: string) =>
+    `${API_PREFIX}/merchant/settlements/export?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${merchantId ? `&merchantId=${encodeURIComponent(merchantId)}` : ''}`,
+  splitsExport: (status?: string, from?: string, to?: string, merchantId?: string) => {
+    const params: string[] = [];
+    if (status) params.push(`status=${encodeURIComponent(status)}`);
+    if (from) params.push(`from=${encodeURIComponent(from)}`);
+    if (to) params.push(`to=${encodeURIComponent(to)}`);
+    if (merchantId) params.push(`merchantId=${encodeURIComponent(merchantId)}`);
+    const q = params.length ? `?${params.join('&')}` : '';
+    return `${API_PREFIX}/merchant/revenue-splits/export${q}`;
+  },
   ordersExport: (deviceId?: string, merchantId?: string) => {
     const params: string[] = [];
     if (deviceId) params.push(`deviceId=${encodeURIComponent(deviceId)}`);
@@ -219,7 +228,8 @@ export const MerchantEndpoints = {
     const q = params.length ? `?${params.join('&')}` : '';
     return `${API_PREFIX}/merchant/orders/export${q}`;
   },
-  deviceReportsExport: `${API_PREFIX}/merchant/device-reports/export`,
+  deviceReportsExport: (merchantId?: string) =>
+    `${API_PREFIX}/merchant/device-reports/export${merchantId ? `?merchantId=${encodeURIComponent(merchantId)}` : ''}`,
   /** 趋势 / 设备设置货道 / 定价 */
   trend: (days: number) => `${API_PREFIX}/merchant/trend?days=${days}`,
   deviceSettings: (id: string) =>

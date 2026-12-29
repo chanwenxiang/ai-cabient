@@ -10,22 +10,38 @@
 export type OrgDeviceRow = { deviceId?: string; merchantId?: string };
 
 /**
- * 该组织下的 deviceId 集合；返回 null 表示**不按组织收窄**。
+ * 该组织下的 deviceId 集合；返回 null 表示**不按组织收窄**（仅未选组织时）。
  *
- * 设备表为空时也返回 null（既可能是该组织确实没有柜机，也可能是设备表拉取失败）：
- * 两种情况下都无法把待办/任务归属到柜机，宁可多显示，也不把它们静默清空。
+ * 已选组织但设备表为空（真无柜或拉取失败后 softFallback 空表）返回空集
+ * fail-closed：原 fail-open 会把全树任务当本组织展示，多商户串行操作
+ * （2026-12-29 审查）。调用方拿到空集须明示（见 resolveOrgScopeState）。
  */
 export function orgDeviceScope(
   org: string | undefined | null,
   devices: readonly OrgDeviceRow[]
 ): Set<string> | null {
   const key = (org || '').trim();
-  if (!key || !devices.length) return null;
+  if (!key) return null;
   const ids = new Set<string>();
   for (const d of devices) {
     if (d.deviceId && d.merchantId === key) ids.add(d.deviceId);
   }
   return ids;
+}
+
+/**
+ * 组织范围三态：未选组织不收窄；已选且设备表拉取失败 blocked（fail-closed
+ * 且须明示重试）；已选且拉取成功按设备表收窄（空集=该组织确无柜机）。
+ */
+export function resolveOrgScopeState(
+  org: string | undefined | null,
+  devices: readonly OrgDeviceRow[],
+  devicesLoadFailed: boolean
+): { scope: Set<string> | null; blocked: boolean } {
+  const key = (org || '').trim();
+  if (!key) return { scope: null, blocked: false };
+  if (devicesLoadFailed) return { scope: new Set<string>(), blocked: true };
+  return { scope: orgDeviceScope(key, devices), blocked: false };
 }
 
 /**

@@ -19,6 +19,12 @@ public interface PhoneVerifyLogMapper extends BaseTradeMapper<PhoneVerifyLog> {
     }
 
     default Page<PhoneVerifyLog> search(String phone, String channel, Instant from, Instant to, int page, int size) {
+        return search(phone, channel, null, from, to, page, size);
+    }
+
+    /** keyword：记录ID/用户ID/商户编号或名称；手机号仍走 phone 参数，不扩大子串枚举。 */
+    default Page<PhoneVerifyLog> search(String phone, String channel, String keyword,
+                                        Instant from, Instant to, int page, int size) {
         var q = Wrappers.<PhoneVerifyLog>lambdaQuery().orderByDesc(PhoneVerifyLog::getVerifiedAt);
         if (phone != null && !phone.isBlank()) {
             String term = phone.trim();
@@ -44,6 +50,15 @@ public interface PhoneVerifyLogMapper extends BaseTradeMapper<PhoneVerifyLog> {
         }
         if (channel != null && !channel.isBlank()) {
             q.eq(PhoneVerifyLog::getChannel, channel.trim());
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim().replace("\\", "\\\\")
+                    .replace("%", "\\%").replace("_", "\\_") + "%";
+            q.and(w -> w.apply("CAST(log_id AS TEXT) LIKE {0} ESCAPE '\\'", like)
+                    .or().apply("CAST(user_id AS TEXT) LIKE {0} ESCAPE '\\'", like)
+                    .or().apply("merchant_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("merchant_id IN (SELECT merchant_id FROM merchant"
+                            + " WHERE merchant_name ILIKE {0} ESCAPE '\\')", like));
         }
         if (from != null) {
             q.ge(PhoneVerifyLog::getVerifiedAt, from);

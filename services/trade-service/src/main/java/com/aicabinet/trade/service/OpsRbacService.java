@@ -138,11 +138,8 @@ public class OpsRbacService {
         if (sessionRevocationService == null || userId == null) {
             return;
         }
-        try {
-            sessionRevocationService.bumpUserEpoch(userId);
-        } catch (Exception e) {
-            LOG.error("bumpUserEpoch failed userId={}", userId, e);
-        }
+        // fail-closed：吊销失败抛 503 阻断停用/重置/换绑等动作，不再吞异常放行旧会话。
+        sessionRevocationService.bumpUserEpochQuietly(userId);
     }
 
     @Transactional
@@ -527,13 +524,21 @@ public class OpsRbacService {
 
     @Transactional(readOnly = true)
     public PageResult<OpsOperatorDto> listOperators(Long operatorId, int page, int size, String phone) {
+        return self.listOperators(operatorId, page, size, phone, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<OpsOperatorDto> listOperators(Long operatorId, int page, int size, String phone,
+                                                    String keyword) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_RBAC_ASSIGN, "ops:replenishment:edit");
         // page<0 / size<=0 此前 PageRequest 直接抛 IllegalArgument 变 500；钳制到合法区间
         var pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100));
+        // keyword 优先（名称/手机号/编号）；phone 为旧调用方兼容，两者取交集由 Mapper 处理
         Page<UserInfo> users = userInfoRepository.findOperatorsOrderByUserIdDesc(
                 CabinetConstants.ACCOUNT_TYPE_OPERATOR,
                 CabinetConstants.OPERATOR_USER_ID_START,
                 phone,
+                keyword,
                 pageable);
         // 外部82条 8-2：整页关系批量预载（角色/商户/部门各 2 查询），
         // 此前逐账号 toOperatorDto 每人 3+3N 查询，页大小 100 时 N+1 显著。
@@ -591,7 +596,12 @@ public class OpsRbacService {
     @Transactional
     public OpsOperatorDto updateOperator(Long operatorId, Long userId, UpdateOpsOperatorRequest request) {
         permissionService.requirePermission(operatorId, "ops:rbac:assign:edit");
-        return runWithOperatorLock(userId, () -> doUpdateOperator(operatorId, userId, request));
+        // 锁序固定 账号锁→手机号占用锁；填了新号才占锁，锁内复查占用防与注册/建号并发双占。
+        return runWithOperatorLock(userId, () ->
+                request.phoneNumber() == null || request.phoneNumber().isBlank()
+                        ? doUpdateOperator(operatorId, userId, request)
+                        : runWithOperatorPhoneLock(normalizePhone(request.phoneNumber()),
+                                () -> doUpdateOperator(operatorId, userId, request)));
     }
 
     private OpsOperatorDto doUpdateOperator(Long operatorId, Long userId, UpdateOpsOperatorRequest request) {
@@ -817,6 +827,13 @@ public class OpsRbacService {
         if (assigningAdmin && !actorIsAdmin) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.CANNOT_ASSIGN_ADMIN_ROLE);
         }
+        // 防转授（与 assignRolePermissions 同口径）：非超管只能新授「其全部运营权限
+        // 自己都持有」的既有角色。此前只拦 admin，持 assign:role 的弱权账号可把
+        // 财务/系统等强权角色授给自己或新建账号（新建还回临时密码）直接提权。
+        // 目标已持有的角色保留不查（重存既有分配不被操作者权限子集误伤）。
+        if (!actorIsAdmin) {
+            requireActorCanGrantNewRoles(actorUserId, userId, resolved);
+        }
         requireNotLastAdminRemoval(userId, assigningAdmin);
         // CB-101：反方向同样要拦——已绑商户的账号不能直接授予超管，否则立刻变成
         // 「绑了但商户端进不去」的脏状态（读路径对 admin 一票否决），运营只能靠猜。
@@ -852,6 +869,50 @@ public class OpsRbacService {
         }
         auditService.appendLog(actorUserId, "OPS_USER_ROLE_ASSIGN", "USER", String.valueOf(userId),
                 "roles=" + roleKeys);
+    }
+
+    /**
+     * 防转授：非超管新授角色时，角色的每个运营权限码都须操作者本人持有
+     * （精确或通配覆盖，判据 {@link #actorHoldsCode} 与 assignRolePermissions 同源）。
+     * 保留权限（ops:admin / xxx:*）操作者不可能合法持有（自定义角色本就禁挂），
+     * 一并被此判据挡下。目标已持有的角色跳过：那是保留存量，不是本次转授。
+     */
+    private void requireActorCanGrantNewRoles(Long actorUserId, Long userId,
+                                              java.util.List<OpsRole> resolved) {
+        java.util.Set<Long> beforeRoleIds = userRoleRepository.findByIdUserId(userId).stream()
+                .map(ur -> ur.getId().getRoleId())
+                .collect(java.util.stream.Collectors.toSet());
+        java.util.Set<String> actorCodes = permissionRepository.findPermCodesByUserId(actorUserId);
+        // 一次批量取全部待授角色的权限定义，避免「角色 × 权限」双层循环里逐条 findById（N+1）
+        java.util.Map<Long, List<Long>> perRolePermissionIds = new java.util.LinkedHashMap<>();
+        java.util.Set<Long> permissionIds = new java.util.LinkedHashSet<>();
+        for (OpsRole role : resolved) {
+            if (beforeRoleIds.contains(role.getRoleId())) {
+                continue;
+            }
+            List<Long> ids = rolePermissionRepository.findPermissionIdsByRoleId(role.getRoleId());
+            List<Long> safeIds = ids == null ? List.of() : ids;
+            perRolePermissionIds.put(role.getRoleId(), safeIds);
+            permissionIds.addAll(safeIds);
+        }
+        if (permissionIds.isEmpty()) {
+            return;
+        }
+        java.util.Map<Long, OpsPermission> permissionById = permissionRepository
+                .selectBatchIds(permissionIds)
+                .stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        OpsPermission::getPermissionId, p -> p, (a, b) -> a));
+        for (OpsRole role : resolved) {
+            for (Long permissionId : perRolePermissionIds.getOrDefault(role.getRoleId(), List.of())) {
+                OpsPermission permission = permissionById.get(permissionId);
+                String code = permission == null ? null : permission.getPermCode();
+                if (code != null && code.startsWith("ops:") && !actorHoldsCode(actorCodes, code)) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                            "不能分配自己未持有全部权限的角色：" + role.getRoleKey() + "（缺 " + code + "）");
+                }
+            }
+        }
     }
 
     /**
@@ -1144,7 +1205,8 @@ public class OpsRbacService {
     public OpsMeDto updateMyProfile(Long operatorId, UpdateOpsMeRequest request) {
         permissionService.requireOperator(operatorId);
         String phone = normalizePhone(request.phoneNumber());
-        return runWithOperatorLock(operatorId, () -> doUpdateMyProfile(operatorId, request, phone));
+        return runWithOperatorLock(operatorId, () -> runWithOperatorPhoneLock(phone,
+                () -> doUpdateMyProfile(operatorId, request, phone))); 
     }
 
     private OpsMeDto doUpdateMyProfile(Long operatorId, UpdateOpsMeRequest request, String phone) {
@@ -1488,7 +1550,7 @@ public class OpsRbacService {
     }
 
     static String opsOperatorPhoneLockKey(String phone) {
-        return "ops:operator:phone:" + phone.trim();
+        return PhoneOccupancyLockKeys.of(phone);
     }
 
     private <T> T runWithRoleLock(Long roleId, java.util.function.Supplier<T> action) {

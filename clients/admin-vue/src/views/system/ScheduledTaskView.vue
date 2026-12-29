@@ -205,7 +205,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { Delete, EditPen, VideoPlay } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
@@ -231,7 +232,9 @@ interface ScheduledTaskRow {
 }
 
 const auth = useAuthStore();
-const keyword = ref('');
+const route = useRoute();
+const router = useRouter();
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 const batchLoading = ref<'enable' | 'disable' | 'run' | ''>('');
 const togglingKey = ref('');
 const runningKey = ref('');
@@ -263,7 +266,14 @@ const crud = useCrudTable<ScheduledTaskRow>({
     const kw = keyword.value.trim().toLowerCase();
     const filtered = kw
       ? all.filter((row) =>
-          [row.taskName, row.taskKey, row.taskGroup, row.scheduleDesc].some((x) =>
+          [
+            row.taskName,
+            row.taskKey,
+            row.taskGroup,
+            dictLabel('scheduled_task_group', row.taskGroup),
+            row.scheduleDesc,
+            row.remark
+          ].some((x) =>
             String(x || '')
               .toLowerCase()
               .includes(kw)
@@ -308,13 +318,26 @@ function formatDuration(ms: number) {
 }
 
 function search() {
+  void router.replace({
+    query: keyword.value.trim() ? { keyword: keyword.value.trim() } : {}
+  });
   void crud.search();
 }
 
 function reset() {
   keyword.value = '';
-  void crud.search();
+  search();
 }
+
+watch(
+  () => route.query.keyword,
+  () => {
+    const next = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+    if (next === keyword.value) return;
+    keyword.value = next;
+    void crud.search();
+  }
+);
 
 function rowActions(row: ScheduledTaskRow): CrudRowAction[] {
   const actions: CrudRowAction[] = [];

@@ -33,6 +33,14 @@ public interface WarehouseStocktakeMapper extends BaseTradeMapper<WarehouseStock
     default Page<WarehouseStocktake> searchPage(String status, String warehouseId,
                                                 java.util.Collection<String> warehouseIds,
                                                 int page, int size) {
+        return searchPage(status, warehouseId, warehouseIds, null, page, size);
+    }
+
+    /** keyword 按盘点单号/仓库包含匹配（LIKE 元字符转义），与仓库范围取交集。 */
+    default Page<WarehouseStocktake> searchPage(String status, String warehouseId,
+                                                java.util.Collection<String> warehouseIds,
+                                                String keyword,
+                                                int page, int size) {
         if (warehouseIds != null && warehouseIds.isEmpty()) {
             Page<WarehouseStocktake> empty = new Page<>(page + 1L, size);
             empty.setTotal(0);
@@ -49,6 +57,19 @@ public interface WarehouseStocktakeMapper extends BaseTradeMapper<WarehouseStock
             query.eq(WarehouseStocktake::getWarehouseId, warehouseId.trim());
         } else if (warehouseIds != null) {
             query.in(WarehouseStocktake::getWarehouseId, warehouseIds);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            Long numericId = null;
+            try { numericId = Long.valueOf(keyword.trim()); } catch (NumberFormatException ignored) { }
+            Long idKw = numericId;
+            query.and(w -> {
+                w.like(WarehouseStocktake::getStocktakeNo, kw)
+                        .or().like(WarehouseStocktake::getWarehouseId, kw);
+                if (idKw != null) {
+                    w.or().eq(WarehouseStocktake::getStocktakeId, idKw);
+                }
+            });
         }
         return selectPage(new Page<>(page + 1L, size), query);
     }

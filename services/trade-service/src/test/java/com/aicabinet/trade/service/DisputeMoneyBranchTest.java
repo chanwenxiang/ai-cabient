@@ -117,6 +117,10 @@ class DisputeMoneyBranchTest {
                 sessionService, metrics, null);
         ReflectionTestUtils.setField(service, "self", service);
         ReflectionTestUtils.setField(service, "notificationService", notificationService);
+        // V625 客服动钱守卫可选注入：fail-closed 要求单测装配
+        CsMoneyGuardService guard = mock(CsMoneyGuardService.class);
+        lenient().when(guard.reserve(any())).thenReturn(CsMoneyGuardService.Permit.none());
+        ReflectionTestUtils.setField(service, "csMoneyGuardService", guard);
         lenient().when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(true);
         lenient().when(settlementService.runWithSessionSettleLock(anyString(), any()))
                 .thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(1)).get());
@@ -410,8 +414,10 @@ class DisputeMoneyBranchTest {
         assertEquals(HttpStatus.BAD_REQUEST, e4.getStatusCode());
         assertTrue(e4.getReason().contains("请求标识"));
 
-        verify(settlementService, never()).partialRefund(any(), anyList(), eq(true), anyString(), anyString());
-        verify(settlementService, never()).partialRefund(any(), anyList(), eq(false), anyString(), anyString());
+        verify(settlementService, never()).partialRefund(
+                any(), anyList(), eq(true), anyString(), anyString(), any(), any());
+        verify(settlementService, never()).partialRefund(
+                any(), anyList(), eq(false), anyString(), anyString(), any(), any());
     }
 
     @Test
@@ -422,15 +428,18 @@ class DisputeMoneyBranchTest {
                 1L, "O-PR-1", partialReq("商品质量问题", "CR-12345678", null)));
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
         assertTrue(ex.getReason().contains("订单支付处理中"));
-        verify(settlementService, never()).partialRefund(any(), anyList(), eq(true), anyString(), anyString());
-        verify(settlementService, never()).partialRefund(any(), anyList(), eq(false), anyString(), anyString());
+        verify(settlementService, never()).partialRefund(
+                any(), anyList(), eq(true), anyString(), anyString(), any(), any());
+        verify(settlementService, never()).partialRefund(
+                any(), anyList(), eq(false), anyString(), anyString(), any(), any());
     }
 
     @Test
     void executePartialRefund_policyInfersNoRestoreForQuality_andFullOutcomeClosesSession() {
         CabinetOrder o = partialOrderContext(CabinetConstants.ORDER_STATUS_DISPUTED);
         var outcome = new SettlementService.PartialRefundResult(600, "REFUNDED", true);
-        when(settlementService.partialRefund(eq(o), anyList(), eq(false), eq("商品质量有问题"), eq("CR-12345678")))
+        when(settlementService.partialRefund(eq(o), anyList(), eq(false), eq("商品质量有问题"),
+                eq("CR-12345678"), any(), any()))
                 .thenReturn(outcome);
 
         var result = service.refundByOperator(1L, o.getOrderId(), partialReq(" 商品质量有问题 ", "CR-12345678", null));
@@ -450,7 +459,8 @@ class DisputeMoneyBranchTest {
         CabinetOrder o = partialOrderContext("PAID");
         var outcome = new SettlementService.PartialRefundResult(500, "PARTIAL_REFUNDED", false);
         // C15：文案不参与回库判定，未传 reasonCode/restoreInventory 时运营侧默认 false
-        when(settlementService.partialRefund(eq(o), anyList(), eq(false), eq("没拿这个商品"), eq("CR-87654321")))
+        when(settlementService.partialRefund(eq(o), anyList(), eq(false), eq("没拿这个商品"),
+                eq("CR-87654321"), any(), any()))
                 .thenReturn(outcome);
 
         var result = service.refundByOperator(1L, o.getOrderId(), partialReq("没拿这个商品", "CR-87654321", null));

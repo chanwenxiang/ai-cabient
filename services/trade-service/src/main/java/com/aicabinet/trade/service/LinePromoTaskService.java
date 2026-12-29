@@ -48,11 +48,17 @@ public class LinePromoTaskService {
 
     @Transactional(readOnly = true)
     public PageResult<LinePromoTaskDto> list(Long operatorId, Long managerId, String status, int page, int size) {
+        return list(operatorId, managerId, status, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<LinePromoTaskDto> list(Long operatorId, Long managerId, String status,
+                                             String keyword, int page, int size) {
         permissionService.requireAnyPermission(operatorId, "ops:line-manager:list", "ops:finance:view");
         int p = Math.max(0, page);
         int s = Math.min(Math.max(1, size), 200);
-        long total = taskMapper.countByManager(managerId, status);
-        List<LinePromoTaskDto> items = taskMapper.findByManager(managerId, status, p * s, s)
+        long total = taskMapper.countByManager(managerId, status, keyword);
+        List<LinePromoTaskDto> items = taskMapper.findByManager(managerId, status, keyword, p * s, s)
                 .stream().map(this::toDto).toList();
         return new PageResult<>(items, p, s, total);
     }

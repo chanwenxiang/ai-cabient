@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >优惠券<HelpTip
-                content="券定义与发券；面值 / 门槛等金额列居中。"
+                content="券定义与发券；面值 / 门槛等金额列居中。列表按服务端默认顺序，暂不支持按券定义编号排序。"
                 aria-label="优惠券说明"
             /></span>
           </div>
@@ -70,7 +70,6 @@
           :action-width="100"
           actions-testid="coupon"
           empty-text="暂无优惠券"
-          sort-field-label="券定义编号"
           :csv="csvOptions"
           @action="onAction"
         >
@@ -539,8 +538,8 @@ const crud = useCrudTable<OpenApiCouponDefinitionDto>({
       AdminEndpoints.couponDefinitionsList(q),
       'GET'
     );
-  },
-  sort: { prop: 'couponDefId', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
 async function loadActiveCoupons() {

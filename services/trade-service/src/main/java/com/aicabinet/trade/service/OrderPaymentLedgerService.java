@@ -207,6 +207,35 @@ public class OrderPaymentLedgerService {
                 .anyMatch(ctx -> "DONE".equals(ctx.downstreamStatus()));
     }
 
+    /** 已完成部分退款的续跑上下文（异参重放校验用：责任方/reasonCode/回库口径）。 */
+    public Optional<RefundResumeService.OrderRefundContext> findPartialRefundContext(
+            String orderId, String fingerprint, String clientRefundId) {
+        return findCompletedRefundByOperation(orderId, fingerprint, clientRefundId)
+                .map(PaymentOperation::getRefundContextJson)
+                .flatMap(RefundResumeService::parseOrderContext);
+    }
+
+    /** 按 resumeToken 查续跑上下文（finalize 成本归属以首次落库上下文为准，不读可被重放改写的订单戳记）。 */
+    public Optional<RefundResumeService.OrderRefundContext> findRefundContextByToken(
+            String orderId, String resumeToken) {
+        if (orderId == null || orderId.isBlank() || resumeToken == null || resumeToken.isBlank()) {
+            return Optional.empty();
+        }
+        List<PaymentOperation> operations = paymentOperationRepository.selectList(
+                Wrappers.<PaymentOperation>lambdaQuery()
+                        .eq(PaymentOperation::getOrderId, orderId)
+                        .eq(PaymentOperation::getOperationType, REFUND)
+                        .isNotNull(PaymentOperation::getRefundContextJson)
+                        .orderByDesc(PaymentOperation::getCreatedAt)
+                        .last("LIMIT 20"));
+        return operations.stream()
+                .map(PaymentOperation::getRefundContextJson)
+                .map(RefundResumeService::parseOrderContext)
+                .flatMap(Optional::stream)
+                .filter(ctx -> resumeToken.equals(ctx.resumeToken()))
+                .findFirst();
+    }
+
     /** L2-1：卡单痕迹查询（CHARGE_PENDING 超时告警巡检用）。 */
     public java.util.List<PaymentOperation> findStaleChargePending(java.time.Instant cutoff, int limit) {
         return paymentOperationRepository.findStaleChargePending(cutoff, limit);

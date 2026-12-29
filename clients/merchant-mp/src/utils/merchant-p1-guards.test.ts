@@ -178,6 +178,8 @@ describe('P1 页面接线（源码契约）', () => {
     expect(orders).toContain('exportOrgId.value || undefined');
     expect(orders).toContain('{{ exportScopeText }}');
     expect(endpoints).toContain('merchantId=${encodeURIComponent(merchantId)}');
-    expect(merchantApi).toContain('ordersExport(deviceId, merchantId)');
+    expect(merchantApi).toContain(
+      'ordersExport(deviceId, merchantId ?? (getOrgFilter() || undefined))'
+    );
   });
 });

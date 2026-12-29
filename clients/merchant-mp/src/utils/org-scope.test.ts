@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keepRowsInOrg, orgDeviceScope } from './org-scope';
+import { keepRowsInOrg, orgDeviceScope, resolveOrgScopeState } from './org-scope';
 
 const devices = [
   { deviceId: 'CAB-A1', merchantId: 'MCH-A' },
@@ -20,8 +20,24 @@ describe('orgDeviceScope', () => {
     expect(orgDeviceScope(undefined, devices)).toBeNull();
   });
 
-  it('设备表为空时退化为不收窄，避免把待办静默清空', () => {
-    expect(orgDeviceScope('MCH-B', [])).toBeNull();
+  it('已选组织但设备表为空时 fail-closed 返回空集，不展示全量', () => {
+    expect([...orgDeviceScope('MCH-B', [])!]).toEqual([]);
+    expect(
+      keepRowsInOrg(rows, orgDeviceScope('MCH-B', []), (r) => r.deviceId).map((r) => r.title)
+    ).toEqual(['账号级提醒（无柜机）']);
+  });
+
+  it('resolveOrgScopeState 三态：未选不收窄 / 拉取失败 blocked / 成功收窄', () => {
+    expect(resolveOrgScopeState('', [], true)).toEqual({ scope: null, blocked: false });
+    const failed = resolveOrgScopeState('MCH-B', [], true);
+    expect(failed.blocked).toBe(true);
+    expect([...failed.scope!]).toEqual([]);
+    const ok = resolveOrgScopeState('MCH-B', devices, false);
+    expect(ok.blocked).toBe(false);
+    expect([...ok.scope!]).toEqual(['CAB-B1']);
+    const emptyOk = resolveOrgScopeState('MCH-B', [], false);
+    expect(emptyOk.blocked).toBe(false);
+    expect([...emptyOk.scope!]).toEqual([]);
   });
 
   it('只收集所选组织下的柜机，大小写与空白按商户号精确匹配', () => {

@@ -86,6 +86,16 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
     { userId: number; name?: string; phoneNumber?: string; status?: string }[]
   >([]);
   const managerLoading = ref(false);
+  // 非自营归属商户：远程搜索下拉（不再手填编号，错填会把盘亏记到不存在/错商户）
+  const merchantOptions = ref<{ merchantId: string; label: string }[]>([]);
+  const merchantLoading = ref(false);
+  const merchantSearchFailed = ref(false);
+  // 直营线长：线长档案池（只取已绑 userId 的线长，后端按 userId 校验承担人）；
+  // 档案加载失败才回退运营账号池并明示，不再默认拿补货员池冒充线长池
+  const lineLeaderOptions = ref<{ userId: number; label: string }[]>([]);
+  const lineLeaderLoading = ref(false);
+  const lineLeaderPoolFallback = ref(false);
+  const lineLeaderNoBindable = ref(false);
   const supplierForm = reactive({
     editing: false,
     supplierId: '',
@@ -177,6 +187,76 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
 
   void loadManagerOptions();
 
+  /** 商户远程搜索：服务端 q 模糊匹配编号/名称，目录超 100 家靠关键字补全。 */
+  async function searchMerchantOptions(keyword = '') {
+    merchantLoading.value = true;
+    try {
+      const extra: Record<string, string | number> = { size: 100 };
+      if (keyword.trim()) extra.q = keyword.trim();
+      const data = await api.request<PageResult<{ merchantId: string; merchantName?: string }>>(
+        AdminEndpoints.merchantsCatalogPage(extra),
+        'GET'
+      );
+      const options = (data.items || [])
+        .filter((m) => m.merchantId)
+        .map((m) => ({
+          merchantId: String(m.merchantId),
+          label: m.merchantName ? `${m.merchantName}（${m.merchantId}）` : String(m.merchantId)
+        }));
+      // 已绑商户不在搜索结果里时注入合成选项，避免编辑回显丢失被误清
+      const bound = warehouseForm.merchantId.trim();
+      if (bound && !options.some((o) => o.merchantId === bound)) {
+        options.unshift({ merchantId: bound, label: `当前绑定商户（${bound}）` });
+      }
+      merchantOptions.value = options;
+      merchantSearchFailed.value = false;
+    } catch {
+      // 加载失败保留手填入口并明示，不能静默空下拉把人堵死
+      merchantSearchFailed.value = true;
+    } finally {
+      merchantLoading.value = false;
+    }
+  }
+
+  /** 线长档案池：只取已绑 userId 的线长（后端 lineLeaderUserId 按用户校验承担人）。 */
+  async function loadLineLeaderOptions() {
+    if (lineLeaderLoading.value) return;
+    lineLeaderLoading.value = true;
+    try {
+      const q = new URLSearchParams({ page: '0', size: '200' });
+      const data = await api.request<
+        PageResult<{
+          managerId?: string | number;
+          managerName?: string;
+          phone?: string;
+          userId?: number;
+          status?: string;
+        }>
+      >(AdminEndpoints.lineManagersList(q), 'GET');
+      const rows = data.items || [];
+      lineLeaderOptions.value = rows
+        .filter((m) => Number(m.userId) > 0 && (!m.status || m.status === 'ACTIVE'))
+        .map((m) => ({
+          userId: Number(m.userId),
+          label: `${m.managerName || '未命名线长'}${m.phone ? `（${m.phone}）` : ''} · 用户 ${m.userId}`
+        }));
+      lineLeaderNoBindable.value = lineLeaderOptions.value.length === 0;
+      lineLeaderPoolFallback.value = false;
+      // 已绑线长不在档案池（档案被停用/未绑）时注入合成选项，避免回显丢失
+      const bound = Number(warehouseForm.lineLeaderUserId) || 0;
+      if (bound > 0 && !lineLeaderOptions.value.some((o) => o.userId === bound)) {
+        lineLeaderOptions.value.unshift({ userId: bound, label: `当前绑定线长（用户 ${bound}）` });
+        lineLeaderNoBindable.value = false;
+      }
+    } catch {
+      // 无线长档案权限/加载失败：回退运营账号池并在 UI 明示（后端只校验 ACTIVE 用户，角色口径待后端补）
+      lineLeaderPoolFallback.value = true;
+      void loadManagerOptions();
+    } finally {
+      lineLeaderLoading.value = false;
+    }
+  }
+
   function newInboundLine() {
     return {
       skuId: deps.skus.value[0]?.skuId || '',
@@ -206,6 +286,8 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
     });
     warehouseDialog.value = true;
     void loadManagerOptions();
+    void searchMerchantOptions();
+    void loadLineLeaderOptions();
   }
 
   async function saveWarehouse() {
@@ -453,6 +535,14 @@ export function useWarehouseEntityDialogs(deps: UseWarehouseEntityDialogsDeps) {
     warehouseForm,
     managerOptions,
     managerLoading,
+    merchantOptions,
+    merchantLoading,
+    merchantSearchFailed,
+    searchMerchantOptions,
+    lineLeaderOptions,
+    lineLeaderLoading,
+    lineLeaderPoolFallback,
+    lineLeaderNoBindable,
     managerOptionLabel,
     warehouseManagerName,
     warehouseManagerLabel,

@@ -457,12 +457,18 @@ public class FundBillService {
 
     @Transactional(readOnly = true)
     public byte[] exportDailyBillsCsv(Long operatorId, String fromDate, String toDate) {
+        return exportDailyBillsCsv(operatorId, fromDate, toDate, null);
+    }
+
+    /** 导出与列表同口径：keyword 经 filterDailyBills 过滤后再写 CSV。 */
+    @Transactional(readOnly = true)
+    public byte[] exportDailyBillsCsv(Long operatorId, String fromDate, String toDate, String keyword) {
         // 导出必须同时持导出码与列表码（安全路2；不再用 OR 放宽）
         permissionService.requirePermission(operatorId, "ops:fund:export");
         permissionService.requirePermission(operatorId, PERM_OPS_FUND_LIST);
         StringBuilder sb = new StringBuilder(
                 "bizDate,merchantId,merchantName,orderPaidCents,platformFeeCents,channelFeeCents,creditedCents,pendingCents,orderCount,solidified,channelFeeSource\n");
-        for (FundDailyBillDto d : self.listDailyBills(operatorId, fromDate, toDate)) {
+        for (FundDailyBillDto d : filterDailyBills(self.listDailyBills(operatorId, fromDate, toDate), keyword)) {
             sb.append(d.bizDate()).append(',')
                     .append(csv(d.merchantId())).append(',')
                     .append(csvText(d.merchantName())).append(',')

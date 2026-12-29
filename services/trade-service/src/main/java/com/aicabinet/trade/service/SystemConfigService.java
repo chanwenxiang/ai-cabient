@@ -948,11 +948,26 @@ public class SystemConfigService {
                     && key.substring(MERCHANT_WITHDRAW_FEE_BPS_PREFIX.length()).matches("[A-Za-z0-9_-]{1,64}")));
     }
 
-    /** 危险键：删除需显式确认、预览标注影响（资金守卫族 + 强制审计开关 + 元单位资金键）。 */
+    /**
+     * 告警目的地键：改 webhook/收件人/值班表/超管号/升级开关可静默或重定向资金告警，
+     * 与资金键同等危险（双人复核 + 删除确认）。
+     */
+    static final java.util.Set<String> ALERT_DESTINATION_KEYS = java.util.Set.of(
+            OPS_ALERT_FEISHU_WEBHOOK, OPS_ALERT_FEISHU_SIGN_SECRET, OPS_ALERT_DINGTALK_WEBHOOK,
+            OPS_ALERT_WECOM_WEBHOOK, OPS_ALERT_WEBHOOK, DISPUTE_SLA_WEBHOOK,
+            OPS_ALERT_ESCALATION_ENABLED, OPS_ALERT_ESCALATION_TYPES, OPS_ALERT_ONCALL_ROSTER,
+            OPS_ALERT_SUPER_ADMIN_PHONE, OPS_ALERT_ESCALATION_PHONE_WEBHOOK,
+            "ops.alert.escalation_sms_webhook", OPS_ALERT_RULE_GROUPS_JSON,
+            OPS_EXCEPTION_ALERT_ENABLED,
+            OPS_ALERT_EMAIL_ENABLED, OPS_ALERT_EMAIL_SMTP_HOST, OPS_ALERT_EMAIL_SMTP_PORT,
+            OPS_ALERT_EMAIL_USERNAME, OPS_ALERT_EMAIL_PASSWORD, OPS_ALERT_EMAIL_TO);
+
+    /** 危险键：删除需显式确认、预览标注影响（资金守卫族 + 强制审计开关 + 元单位资金键 + 告警目的地）。 */
     static boolean isDangerousKey(String key) {
         return key != null && (FUND_GUARDED_KEYS.contains(key)
                 || AUDIT_FORCED_SWITCH_KEYS.contains(key)
                 || FUND_YUAN_KEYS.containsKey(key)
+                || ALERT_DESTINATION_KEYS.contains(key)
                 || key.startsWith(MERCHANT_WITHDRAW_FEE_BPS_PREFIX));
     }
 
@@ -1644,6 +1659,12 @@ public class SystemConfigService {
         if (key == null || key.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "配置键不能为空");
         }
+        if (!approved && isDangerousKey(key) && (operatorId == null || operatorId < 0)) {
+            // null/负操作者此前被 requiresDualReview 当系统任务放行直写危险键；
+            // 申请人为空无法走双人复核，只能拒绝。系统账号 0 内部任务口径保留。
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "危险配置 " + key + " 变更须有明确操作人并走双人复核");
+        }
         // CONCURRENCY: 外层 Redis 同键锁串行化，行内 findByIdForUpdate 再保护并发覆盖与审计旧值。
         // AU-048：资金阈值键写侧校验——放在任何写副作用之前，违规零落库。
         // S12 扩面：按商户费率覆盖键 merchant.withdraw.fee_bps.{merchantId} 不在
@@ -1763,6 +1784,10 @@ public class SystemConfigService {
      */
     @Transactional
     public void delete(String configKey, Long operatorId, boolean confirmed) {
+        if (isDangerousKey(configKey) && (operatorId == null || operatorId < 0)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "危险配置 " + configKey + " 删除须有明确操作人并走双人复核");
+        }
         if (isDangerousKey(configKey) && !confirmed) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "危险配置 " + configKey + " 删除后将回落代码默认值，须显式确认（confirm=true）后删除");
@@ -1785,6 +1810,10 @@ public class SystemConfigService {
     public void delete(String configKey, Long operatorId) {
         if (configKey == null || configKey.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "配置键不能为空");
+        }
+        if (isDangerousKey(configKey) && (operatorId == null || operatorId < 0)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "危险配置 " + configKey + " 删除须有明确操作人并走双人复核");
         }
         runWithConfigLock(configKey, () -> {
             SystemConfig existing = repository.findByIdForUpdate(configKey)

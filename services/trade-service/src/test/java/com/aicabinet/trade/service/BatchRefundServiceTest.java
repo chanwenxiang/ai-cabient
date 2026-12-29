@@ -114,6 +114,7 @@ class BatchRefundServiceTest {
         batch.setReason("识别故障批量退款");
         batch.setRestoreInventory(false);
         batch.setResponsibilityParty("VENDOR");
+        batch.setReasonCode("DAMAGED");
         batch.setStatus("APPROVED");
         batch.setTotalOrders(2);
         batch.setTotalAmountCents(2000L);
@@ -140,6 +141,8 @@ class BatchRefundServiceTest {
         ArgumentCaptor<OrderRefundRequest> captor = ArgumentCaptor.forClass(OrderRefundRequest.class);
         verify(disputeService).refundByOperator(eq(1L), eq("O1"), captor.capture());
         assertEquals("VENDOR", captor.getValue().responsibilityParty());
+        assertEquals("DAMAGED", captor.getValue().reasonCode());
+        assertEquals("DAMAGED", result.reasonCode());
         assertEquals(Boolean.FALSE, captor.getValue().restoreInventory());
         assertEquals("batch-B1-O1", captor.getValue().clientRefundId());
     }
@@ -246,6 +249,87 @@ class BatchRefundServiceTest {
 
         assertEquals("COMPLETED", result.status());
         assertEquals(1200L, result.refundedCents());
+    }
+
+    /** V661：破损代码强制不回库，显式 restoreInventory=true 不能覆盖（与单笔同口径）。 */
+    @Test
+    void preview_damagedReasonCode_forcesNoRestoreAndNormalizesCase() {
+        when(driftMonitorMapper.selectBatchRefundCandidates(eq("D1"), eq(from), eq(to), eq(201)))
+                .thenReturn(List.of(candidate("O1", 1200L)));
+        BatchRefundRequest req = new BatchRefundRequest("D1", from, to, "破损商品批量退款",
+                true, "MERCHANT", "client-batch-1", null, "damaged");
+
+        BatchRefundResultDto preview = service.preview(1L, req);
+
+        assertEquals("DAMAGED", preview.reasonCode());
+        assertEquals(Boolean.FALSE, preview.restoreInventory());
+    }
+
+    /** V661：过期同为强制不回库；未知代码 400 fail-closed，不静默丢弃。 */
+    @Test
+    void preview_expiredForcesNoRestore_unknownReasonCodeRejected() {
+        when(driftMonitorMapper.selectBatchRefundCandidates(eq("D1"), eq(from), eq(to), eq(201)))
+                .thenReturn(List.of(candidate("O1", 1200L)));
+        BatchRefundResultDto preview = service.preview(1L, new BatchRefundRequest(
+                "D1", from, to, "过期商品批量退款", true, "MERCHANT", "client-batch-1", null,
+                "EXPIRED"));
+        assertEquals(Boolean.FALSE, preview.restoreInventory());
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> service.preview(1L, new BatchRefundRequest(
+                        "D1", from, to, "未知代码批量退款", false, "MERCHANT",
+                        "client-batch-1", null, "BROKEN")));
+        assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, e.getStatusCode());
+        assertTrue(e.getReason().contains("未知退款原因代码"));
+    }
+
+    /** V661：建批落 reasonCode 与映射后有效回库结论，金额仍为整数分。 */
+    @Test
+    void create_persistsReasonCodeAndEffectiveRestore() {
+        when(batchMapper.findByClientBatchId("client-batch-1")).thenReturn(Optional.empty());
+        when(driftMonitorMapper.selectBatchRefundCandidates(eq("D1"), eq(from), eq(to), eq(201)))
+                .thenReturn(List.of(candidate("O1", 1200L)));
+        when(itemMapper.findByBatchId(any())).thenReturn(List.of());
+
+        BatchRefundResultDto result = service.create(1L, new BatchRefundRequest(
+                "D1", from, to, "破损商品批量退款", true, "VENDOR", "client-batch-1", true,
+                "DAMAGED"));
+
+        ArgumentCaptor<BatchRefund> captor = ArgumentCaptor.forClass(BatchRefund.class);
+        verify(batchMapper).insert(captor.capture());
+        assertEquals("DAMAGED", captor.getValue().getReasonCode());
+        assertEquals(Boolean.FALSE, captor.getValue().getRestoreInventory());
+        assertEquals("VENDOR", captor.getValue().getResponsibilityParty());
+        assertEquals(1200L, captor.getValue().getTotalAmountCents());
+        assertEquals("DAMAGED", result.reasonCode());
+    }
+
+    /** V661：clientBatchId 同键改 reasonCode（或责任方）重放 409，不静默吞新参数。 */
+    @Test
+    void create_clientBatchIdReusedWithDifferentReasonCodeOrParty_rejected() {
+        BatchRefund existing = new BatchRefund();
+        existing.setBatchId("B9");
+        existing.setDeviceId("D1");
+        existing.setWindowFrom(from);
+        existing.setWindowTo(to);
+        existing.setReason("破损商品批量退款");
+        existing.setResponsibilityParty("VENDOR");
+        existing.setReasonCode("DAMAGED");
+        existing.setRestoreInventory(false);
+        when(batchMapper.findByClientBatchId("client-batch-1"))
+                .thenReturn(Optional.of(existing));
+
+        ResponseStatusException byCode = assertThrows(ResponseStatusException.class,
+                () -> service.create(1L, new BatchRefundRequest(
+                        "D1", from, to, "破损商品批量退款", true, "VENDOR",
+                        "client-batch-1", true, "EXPIRED")));
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, byCode.getStatusCode());
+
+        ResponseStatusException byParty = assertThrows(ResponseStatusException.class,
+                () -> service.create(1L, new BatchRefundRequest(
+                        "D1", from, to, "破损商品批量退款", true, "PLATFORM",
+                        "client-batch-1", true, "DAMAGED")));
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, byParty.getStatusCode());
     }
 
     private static BatchRefundItem item(Long id, String orderId, long amountCents) {

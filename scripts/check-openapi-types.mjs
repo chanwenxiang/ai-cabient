@@ -22,6 +22,42 @@ const generatedDir = process.env.OPENAPI_GENERATED_DIR
 const openapiTs = join(generatedDir, 'openapi.ts');
 const indexTs = join(root, 'packages', 'shared-types', 'src', 'index.ts');
 
+/** 注释不算接线：子串判据曾让注释/无关标识符假绿（2026-12-29 收紧）。 */
+function maskCommentsLite(src) {
+  return src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/^\s*\/\/.*$/gm, ' ');
+}
+
+/** 别名须是真实 export type 声明；有 schema 时声明段须绑定该 schema。 */
+export function hasAliasExport(src, item) {
+  const code = maskCommentsLite(src);
+  const re = new RegExp(`export\\s+type\\s+${item.name}\\b`);
+  const m = code.match(re);
+  if (!m) return false;
+  if (!item.schema) return true;
+  const segment = code.slice(m.index, code.indexOf(';', m.index) + 1 || undefined);
+  return (
+    segment.includes(`components['schemas']['${item.schema}']`) ||
+    segment.includes(`components["schemas"]["${item.schema}"]`)
+  );
+}
+
+/** schema 须是 components.schemas 下的定义行（8 空格缩进），引用/注释提及不算。 */
+export function hasSchemaDefinition(src, name) {
+  return src.split(/\r?\n/).some((line) => line === `        ${name}: {`);
+}
+
+/** index 再导出须落在 export {…} from 块内（或本地 export 声明），注释/字符串不算。 */
+export function hasIndexReexport(src, name) {
+  const code = maskCommentsLite(src);
+  if (new RegExp(`export\\s+(?:type|interface|const)\\s+${name}\\b`).test(code)) return true;
+  const blockRe = /export\s+(?:type\s+)?\{([\s\S]*?)\}\s*from/g;
+  let m;
+  while ((m = blockRe.exec(code)) !== null) {
+    if (new RegExp(`\\b${name}\\b`).test(m[1])) return true;
+  }
+  return false;
+}
+
 function fail(msg) {
   console.error(`[check-openapi-types] ${msg}`);
   process.exit(1);
@@ -35,21 +71,21 @@ for (const group of OPENAPI_ALIAS_GROUPS) {
   if (!existsSync(filePath)) fail(`missing ${filePath}`);
   const src = readFileSync(filePath, 'utf8');
   for (const item of group.exports) {
-    if (!src.includes(item.name)) {
-      fail(`${group.file} missing export ${item.name}`);
+    if (!hasAliasExport(src, item)) {
+      fail(`${group.file} missing export ${item.name} (须真实 export type 声明并绑定 schema)`);
     }
   }
 }
 
 const openapiSrc = readFileSync(openapiTs, 'utf8');
-if (!openapiSrc.includes('OrderReadModel')) {
-  fail('openapi.ts missing OrderReadModel schema');
+if (!hasSchemaDefinition(openapiSrc, 'OrderReadModel')) {
+  fail('openapi.ts missing OrderReadModel schema definition');
 }
-if (!openapiSrc.includes('SettlementBillAdjustmentCreateRequest')) {
-  fail('openapi.ts missing unique SettlementBillAdjustmentCreateRequest schema');
+if (!hasSchemaDefinition(openapiSrc, 'SettlementBillAdjustmentCreateRequest')) {
+  fail('openapi.ts missing unique SettlementBillAdjustmentCreateRequest schema definition');
 }
-if (!openapiSrc.includes('SettlementBillAdjustmentItem')) {
-  fail('openapi.ts missing unique SettlementBillAdjustmentItem schema');
+if (!hasSchemaDefinition(openapiSrc, 'SettlementBillAdjustmentItem')) {
+  fail('openapi.ts missing unique SettlementBillAdjustmentItem schema definition');
 }
 if (
   !openapiSrc.includes(
@@ -86,8 +122,8 @@ for (const file of ['openapi.ts', ...OPENAPI_ALIAS_GROUPS.map((g) => g.file)]) {
 
 const indexSrc = readFileSync(indexTs, 'utf8');
 for (const name of OPENAPI_INDEX_REEXPORTS) {
-  if (!indexSrc.includes(name)) {
-    fail(`shared-types index.ts must re-export ${name}`);
+  if (!hasIndexReexport(indexSrc, name)) {
+    fail(`shared-types index.ts must re-export ${name} (须在 export 块内)`);
   }
 }
 

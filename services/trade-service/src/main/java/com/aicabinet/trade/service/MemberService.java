@@ -644,7 +644,12 @@ public class MemberService {
         // V621 封堵套现：先冻结该单积分兑出的未用券，冻结券积分成本抵偿不足额；
         // 仍不足记 pending 待扣（后续得积分先抵），不再像旧实现直接丢弃不足部分。
         int freezeCredit = 0;
-        if (plan.shortfall() > 0 && pointsClawbackGuardService != null) {
+        if (plan.shortfall() > 0) {
+            if (pointsClawbackGuardService == null) {
+                // V621 fail-closed：守卫未装配时不得跳过未用券冻结放行扣回（与 CsMoneyGuardService 同口径）
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                        "积分扣回守卫未装配，拒绝退款扣回");
+            }
             freezeCredit = pointsClawbackGuardService
                     .freezeUnusedRedeemCouponsFromOrder(member.getMemberId(), orderId);
         }

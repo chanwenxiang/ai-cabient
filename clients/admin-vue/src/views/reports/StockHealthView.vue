@@ -34,6 +34,15 @@
           <el-radio-button value="NEAR_EXPIRY">临期</el-radio-button>
         </el-radio-group>
       </el-form-item>
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="设备 / 商户 / 路线 / SKU 名称或编号…"
+          @keyup.enter="search"
+          @clear="search"
+        />
+      </el-form-item>
       <el-form-item label="柜机" class="filter-item-grow">
         <el-select v-model="deviceId" clearable filterable placeholder="全部柜机" @change="search">
           <el-option
@@ -63,6 +72,7 @@
       </el-form-item>
       <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
+        <el-button @click="reset">重置</el-button>
       </el-form-item>
     </el-form>
 
@@ -145,7 +155,11 @@
           selectable
           :actions="rowActions"
           :action-width="220"
-          empty-text="暂无异常库存"
+          :empty-text="
+            keyword.trim()
+              ? `未找到与「${keyword.trim()}」相关的异常库存，可清空关键词查看全部`
+              : '暂无异常库存'
+          "
           @action="onAction"
         >
           <el-table-column
@@ -311,6 +325,7 @@ const route = useRoute();
 const auth = useAuthStore();
 const { canAccessPath, goPath } = useNavAccess();
 const dimension = ref('ALL');
+const keyword = ref('');
 const deviceId = ref('');
 const merchantId = ref('');
 const routeCode = ref('');
@@ -341,7 +356,8 @@ const crud = useCrudTable<StockHealthRow>({
         merchantId.value,
         routeCode.value,
         lifecycleStatus.value,
-        focusSkuId.value
+        focusSkuId.value,
+        keyword.value
       ].join('|');
     const requested = filterSnapshot();
     const data = await api.request<StockHealthPage>(
@@ -618,6 +634,7 @@ function queryString(includePage = false, pageNo?: number, sizeNo?: number) {
   if (merchantId.value.trim()) q.set('merchantId', merchantId.value.trim());
   if (routeCode.value.trim()) q.set('routeCode', routeCode.value.trim());
   if (focusSkuId.value.trim()) q.set('skuId', focusSkuId.value.trim());
+  if (keyword.value.trim()) q.set('keyword', keyword.value.trim());
   if (lifecycleStatus.value && lifecycleStatus.value !== 'ALL') {
     q.set('lifecycleStatus', lifecycleStatus.value);
   } else if (lifecycleStatus.value === 'ALL') {
@@ -631,6 +648,17 @@ function queryString(includePage = false, pageNo?: number, sizeNo?: number) {
 }
 
 function search() {
+  void crud.search();
+}
+
+function reset() {
+  keyword.value = '';
+  dimension.value = 'ALL';
+  deviceId.value = '';
+  merchantId.value = '';
+  routeCode.value = '';
+  lifecycleStatus.value = 'DEPLOYED';
+  focusSkuId.value = '';
   void crud.search();
 }
 
@@ -653,7 +681,7 @@ async function onExport() {
 const VALID_DIMS = new Set(['ALL', 'SHORTAGE', 'STOCKOUT', 'LOW', 'NEAR_EXPIRY']);
 
 function syncStockHealthQueryField(
-  key: 'deviceId' | 'merchantId' | 'routeCode',
+  key: 'deviceId' | 'merchantId' | 'routeCode' | 'keyword',
   refValue: { value: string },
   changed: boolean
 ): boolean {
@@ -702,7 +730,8 @@ function applyRouteQuery() {
     for (const [key, refValue] of [
       ['deviceId', deviceId],
       ['merchantId', merchantId],
-      ['routeCode', routeCode]
+      ['routeCode', routeCode],
+      ['keyword', keyword]
     ] as const) {
       const next = typeof route.query[key] === 'string' ? route.query[key] : '';
       if (next !== refValue.value) {
@@ -723,6 +752,7 @@ function applyRouteQuery() {
     changed = syncStockHealthQueryField('deviceId', deviceId, changed);
     changed = syncStockHealthQueryField('merchantId', merchantId, changed);
     changed = syncStockHealthQueryField('routeCode', routeCode, changed);
+    changed = syncStockHealthQueryField('keyword', keyword, changed);
     if ('skuId' in route.query) {
       const nextSku = typeof route.query.skuId === 'string' ? route.query.skuId.trim() : '';
       if (nextSku !== focusSkuId.value) {
@@ -756,7 +786,8 @@ watch(
       route.query.merchantId,
       route.query.routeCode,
       route.query.lifecycleStatus,
-      route.query.skuId
+      route.query.skuId,
+      route.query.keyword
     ] as const,
   () => {
     if (applyRouteQuery()) {

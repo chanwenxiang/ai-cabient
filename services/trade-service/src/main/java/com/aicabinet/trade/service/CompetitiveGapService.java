@@ -161,6 +161,10 @@ public class CompetitiveGapService {
         } else if ("ROUTE".equals(mode)) {
             validateRouteCodesInScope(userId, body.routeCodes());
         }
+        // 防自扩权/越权转授：上面只校验目标商户范围，操作者本人范围更窄时
+        // 此前可把自己（或他人）改成 ALL 或勾选自己看不见的柜机。新增范围
+        // 必须落在操作者自己的 allowedDeviceIds 内；存量保留不查。
+        requireOperatorCanGrantScope(operatorId, userId, mode, body);
         saveScopePreference(userId, mode);
         deviceScopeMapper.deleteByUserId(userId);
         routeScopeMapper.deleteByUserId(userId);
@@ -181,6 +185,59 @@ public class CompetitiveGapService {
             return "mode=" + mode;
         }
         return "mode=" + mode + ", devices=" + devices + ", routes=" + routes;
+    }
+
+    private void requireOperatorCanGrantScope(Long operatorId, Long userId, String mode,
+                                              OpsUserDeviceScopeDto body) {
+        Set<String> allowed = merchantScopeService.allowedDeviceIds(operatorId);
+        if (allowed == null) {
+            return;
+        }
+        String beforeMode = deviceScopePrefMapper.findById(userId)
+                .map(OpsUserDeviceScopePref::getScopeMode).orElse("ALL");
+        if ("PARTIAL".equalsIgnoreCase(beforeMode)) {
+            beforeMode = DEVICE_IDS;
+        }
+        if (DEVICE_IDS.equals(mode)) {
+            Set<String> before = deviceScopeMapper.findByUserId(userId).stream()
+                    .map(OpsUserDeviceScope::getDeviceId).collect(Collectors.toSet());
+            for (String deviceId : body.deviceIds() == null ? List.<String>of() : body.deviceIds()) {
+                if (deviceId == null || deviceId.isBlank()) {
+                    continue;
+                }
+                String id = deviceId.trim();
+                if (!before.contains(id) && !allowed.contains(id)) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                            "不能分配自己数据范围外的货柜：" + id);
+                }
+            }
+        } else if ("ROUTE".equals(mode)) {
+            Set<String> beforeRoutes = routeScopeMapper.findByUserId(userId).stream()
+                    .map(OpsUserRouteScope::getRouteCode)
+                    .filter(r -> r != null && !r.isBlank()).map(String::trim)
+                    .collect(Collectors.toSet());
+            Set<String> newRoutes = (body.routeCodes() == null ? List.<String>of() : body.routeCodes()).stream()
+                    .filter(r -> r != null && !r.isBlank()).map(String::trim)
+                    .filter(r -> !beforeRoutes.contains(r)).collect(Collectors.toSet());
+            if (!newRoutes.isEmpty()) {
+                Set<String> candidates = merchantScopeService.assignableDeviceCandidates(userId);
+                List<DeviceInfo> devices = candidates == null ? deviceInfoMapper.selectList(null)
+                        : candidates.isEmpty() ? List.of() : deviceInfoMapper.selectBatchIds(candidates);
+                for (DeviceInfo d : devices) {
+                    if (d.getRouteCode() != null && newRoutes.contains(d.getRouteCode().trim())
+                            && !allowed.contains(d.getDeviceId())) {
+                        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                                "不能分配自己数据范围外的线路：" + d.getRouteCode().trim());
+                    }
+                }
+            }
+        } else if ("ALL".equals(mode) && !"ALL".equalsIgnoreCase(beforeMode)) {
+            Set<String> candidates = merchantScopeService.assignableDeviceCandidates(userId);
+            if (candidates == null || !allowed.containsAll(candidates)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "不能把货柜范围扩大到自己数据范围之外（全部）");
+            }
+        }
     }
 
     private void validateDeviceIdsInScope(Long userId, List<String> deviceIds) {
@@ -650,7 +707,7 @@ public class CompetitiveGapService {
         // 不再把全窗口维度行拉进 JVM 归并（品类维原先还全表扫 sku_catalog）。
         List<java.util.LinkedHashMap<String, Object>> rows = lineMapper.selectSalesReportGrouped(
                 deviceIds, start, end, SALES_REPORT_STATUSES,
-                CommissionBaseCalc.COUNTABLE_STATUSES, dimension, "DEFAULT", false,
+                CommissionBaseCalc.COUNTABLE_STATUSES, dimension, null, "DEFAULT", false,
                 SALES_REPORT_MAX_ROWS + 1, 0L);
         if (!rows.isEmpty() && salesNum(rows.get(0), "total_rows") > SALES_REPORT_MAX_ROWS) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -658,6 +715,18 @@ public class CompetitiveGapService {
                             + " 行，请收窄日期范围或指定柜机后重试");
         }
         return rows.stream().map(CompetitiveGapService::toSalesRow).toList();
+    }
+
+    /** 关键词 → ILIKE 包含模式：转义 LIKE 元字符，%/_ 按字面匹配不放大成全表命中。 */
+    static String salesKeywordPattern(String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return null;
+        }
+        String kw = keyword.trim()
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+        return "%" + kw + "%";
     }
 
     /** 7-5 行数上限守卫（包可见供单测）：超限 400，不截断。 */
@@ -680,6 +749,14 @@ public class CompetitiveGapService {
     public SalesReportPageDto salesReportPage(Long operatorId, String dim, String fromDate,
                                               String toDate, String deviceId, String sortBy,
                                               String sortDir, int page, int size) {
+        return self.salesReportPage(operatorId, dim, fromDate, toDate, deviceId, null,
+                sortBy, sortDir, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public SalesReportPageDto salesReportPage(Long operatorId, String dim, String fromDate,
+                                              String toDate, String deviceId, String keyword,
+                                              String sortBy, String sortDir, int page, int size) {
         // 7-5 真 SQL 分页：权限/日期窗/范围/维度校验与 salesReport 同门同序，
         // 分组/排序/LIMIT/OFFSET/窗口合计全下推，不再每页把全窗口聚合拉进 JVM 切片。
         permissionService.requireAnyPermission(operatorId, "ops:sales-report:list", "ops:analytics:view", "ops:finance:view");
@@ -705,9 +782,10 @@ public class CompetitiveGapService {
         }
         String[] sort = normalizeSalesSort(sortBy, sortDir);
         long offset = (long) p * s;
+        String keywordPattern = salesKeywordPattern(keyword);
         List<java.util.LinkedHashMap<String, Object>> rows = lineMapper.selectSalesReportGrouped(
                 deviceIds, start, end, SALES_REPORT_STATUSES,
-                CommissionBaseCalc.COUNTABLE_STATUSES, dimension, sort[0],
+                CommissionBaseCalc.COUNTABLE_STATUSES, dimension, keywordPattern, sort[0],
                 Boolean.parseBoolean(sort[1]), s, offset);
         java.util.Map<String, Object> totals;
         if (!rows.isEmpty()) {
@@ -719,13 +797,13 @@ public class CompetitiveGapService {
             List<java.util.LinkedHashMap<String, Object>> totalRows =
                     lineMapper.selectSalesReportTotals(deviceIds, start, end,
                             SALES_REPORT_STATUSES, CommissionBaseCalc.COUNTABLE_STATUSES,
-                            dimension);
+                            dimension, keywordPattern);
             totals = totalRows.isEmpty() ? java.util.Map.of() : totalRows.get(0);
         }
         // 合计订单数/退款单数必须去重：商品/品类维行求和会把多商品订单重复计数，
         // KPI「订单数」与订单列表对不上（金额/销量可加总，订单数不可）。
         long[] distinctCounts = lineMapper.salesReportOrderCounts(
-                deviceIds, start, end, SALES_REPORT_STATUSES);
+                deviceIds, start, end, SALES_REPORT_STATUSES, dimension, keywordPattern);
         long totalRevenue = salesNum(totals, "total_revenue_cents");
         long totalRefunded = salesNum(totals, "total_refunded_cents");
         SalesReportSummaryDto summary = new SalesReportSummaryDto(
@@ -851,16 +929,23 @@ public class CompetitiveGapService {
     @Transactional(readOnly = true)
     public long[] salesReportDistinctOrderCounts(Long operatorId, String fromDate, String toDate,
                                                  String deviceId) {
+        return self.salesReportDistinctOrderCounts(operatorId, null, fromDate, toDate, deviceId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public long[] salesReportDistinctOrderCounts(Long operatorId, String dim, String fromDate,
+                                                 String toDate, String deviceId, String keyword) {
         permissionService.requireAnyPermission(operatorId, "ops:sales-report:list", "ops:analytics:view", "ops:finance:view");
         LocalDate[] range = salesReportRange(fromDate, toDate);
         Set<String> deviceIds = scopedSalesDeviceIds(operatorId, deviceId);
         if (deviceIds != null && deviceIds.isEmpty()) {
             return new long[]{0L, 0L};
         }
+        String dimension = normalizeSalesDimension(dim, true);
         return lineMapper.salesReportOrderCounts(deviceIds,
                 range[0].atStartOfDay(ZONE).toInstant(),
                 range[1].plusDays(1).atStartOfDay(ZONE).toInstant(),
-                SALES_REPORT_STATUSES);
+                SALES_REPORT_STATUSES, dimension, salesKeywordPattern(keyword));
     }
 
     /**
@@ -872,6 +957,14 @@ public class CompetitiveGapService {
     @Transactional(readOnly = true)
     public List<SalesReportRowDto> salesReportExportRows(Long operatorId, String dim, String fromDate,
                                                          String toDate, String deviceId,
+                                                         String sortBy, String sortDir) {
+        return self.salesReportExportRows(operatorId, dim, fromDate, toDate, deviceId, null,
+                sortBy, sortDir);
+    }
+
+    @Transactional(readOnly = true)
+    public List<SalesReportRowDto> salesReportExportRows(Long operatorId, String dim, String fromDate,
+                                                         String toDate, String deviceId, String keyword,
                                                          String sortBy, String sortDir) {
         permissionService.requireAnyPermission(operatorId, "ops:sales-report:list", "ops:analytics:view", "ops:finance:view");
         LocalDate[] range = salesReportRange(fromDate, toDate);
@@ -889,8 +982,8 @@ public class CompetitiveGapService {
         while (true) {
             List<java.util.LinkedHashMap<String, Object>> rows = lineMapper.selectSalesReportGrouped(
                     deviceIds, start, end, SALES_REPORT_STATUSES,
-                    CommissionBaseCalc.COUNTABLE_STATUSES, dimension, sort[0],
-                    Boolean.parseBoolean(sort[1]), chunk, offset);
+                    CommissionBaseCalc.COUNTABLE_STATUSES, dimension, salesKeywordPattern(keyword),
+                    sort[0], Boolean.parseBoolean(sort[1]), chunk, offset);
             if (rows.isEmpty()) {
                 break;
             }
@@ -918,7 +1011,7 @@ public class CompetitiveGapService {
         }
         List<java.util.LinkedHashMap<String, Object>> rows = lineMapper.selectSalesReportGrouped(
                 scoped, start, end, SALES_REPORT_STATUSES,
-                CommissionBaseCalc.COUNTABLE_STATUSES, dimension, "DEFAULT", false,
+                CommissionBaseCalc.COUNTABLE_STATUSES, dimension, null, "DEFAULT", false,
                 SALES_REPORT_MAX_ROWS + 1, 0L);
         if (!rows.isEmpty() && salesNum(rows.get(0), "total_rows") > SALES_REPORT_MAX_ROWS) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -1052,11 +1145,16 @@ public class CompetitiveGapService {
     @Transactional(readOnly = true)
     public PageResult<PhoneVerifyLogDto> listPhoneVerify(Long operatorId, String phone, String channel,
                                                          int page, int size) {
+        return listPhoneVerify(operatorId, phone, channel, null, page, size);
+    }
+
+    public PageResult<PhoneVerifyLogDto> listPhoneVerify(Long operatorId, String phone, String channel,
+                                                         String keyword, int page, int size) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_PHONE_VERIFY_LIST, "ops:risk:list", PERM_OPS_USER_LIST);
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
         String safeChannel = channel == null || channel.isBlank() ? null : channel.trim().toUpperCase();
-        var result = phoneVerifyLogMapper.search(phone, safeChannel, null, null, safePage, safeSize);
+        var result = phoneVerifyLogMapper.search(phone, safeChannel, keyword, null, null, safePage, safeSize); 
         Map<String, String> merchantNames = merchantNamesForLogs(result.getRecords());
         List<PhoneVerifyLogDto> items = result.getRecords().stream()
                 .map(l -> toPhoneVerifyDto(l, merchantNames))

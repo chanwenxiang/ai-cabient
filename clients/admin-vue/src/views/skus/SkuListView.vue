@@ -243,7 +243,15 @@
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              <el-tag size="small" :type="row.status === 'ACTIVE' ? 'success' : 'info'">
+              <el-tag
+                v-if="row.offShelfMode === 'RECALL'"
+                size="small"
+                type="danger"
+                :title="row.recalledAt ? `召回于 ${row.recalledAt}` : '已召回'"
+              >
+                已召回
+              </el-tag>
+              <el-tag v-else size="small" :type="row.status === 'ACTIVE' ? 'success' : 'info'">
                 {{ skuStatusLabel(row.status) }}
               </el-tag>
             </template>
@@ -1151,6 +1159,9 @@ const form = reactive({
   weightGrams: undefined as number | undefined,
   status: 'ACTIVE',
   statusAtLoad: undefined as string | undefined,
+  // 已召回标记（打开编辑时）：改价/重新上架前二次确认，是否应直接禁止待业务确认
+  offShelfModeAtLoad: undefined as string | undefined,
+  priceCentsAtLoad: undefined as number | undefined,
   imageUrl: '',
   description: '',
   // preserve vision fields on update
@@ -1446,7 +1457,13 @@ async function batchRecall() {
         );
         tasks += res?.recallTasks ?? 0;
         const idx = crud.items.findIndex((x) => x.skuId === row.skuId);
-        if (idx >= 0) crud.items[idx] = { ...crud.items[idx], status: 'INACTIVE' };
+        if (idx >= 0)
+          crud.items[idx] = {
+            ...crud.items[idx],
+            status: 'INACTIVE',
+            offShelfMode: 'RECALL',
+            recalledAt: new Date().toISOString()
+          };
         ok += 1;
       } catch {
         fail += 1;
@@ -1670,6 +1687,8 @@ function openEdit(row?: SkuCatalog) {
     // 原值回填：DISABLED（禁售）此前会被折成 ACTIVE，编辑保存即把禁售商品重新上架
     form.status = row.status ?? 'ACTIVE';
     form.statusAtLoad = row.status ?? undefined;
+    form.offShelfModeAtLoad = row.offShelfMode ?? undefined;
+    form.priceCentsAtLoad = row.priceCents;
     form.imageUrl = row.imageUrl || '';
     form.description = row.description || '';
     form.visionEnabled = row.visionEnabled ?? true;
@@ -1709,6 +1728,8 @@ function openEdit(row?: SkuCatalog) {
     form.weightGrams = undefined;
     form.status = 'ACTIVE';
     form.statusAtLoad = undefined;
+    form.offShelfModeAtLoad = undefined;
+    form.priceCentsAtLoad = undefined;
     form.imageUrl = '';
     form.description = '';
     form.visionEnabled = true;
@@ -1886,6 +1907,26 @@ async function saveEdit() {
   ) {
     ElMessage.warning('最低限价不能高于最高限价');
     return;
+  }
+  // 已召回商品改价/重新上架二次确认（是否应直接禁止改价待业务确认，先不静默放行）
+  if (form.existing && form.offShelfModeAtLoad === 'RECALL') {
+    const priceChanged = form.priceCentsAtLoad != null && priceCents !== form.priceCentsAtLoad;
+    const relisting = form.status === 'ACTIVE' && form.statusAtLoad !== 'ACTIVE';
+    if (priceChanged || relisting) {
+      try {
+        await ElMessageBox.confirm(
+          `该商品已被召回停售。${relisting ? '本次保存将重新上架；' : ''}${
+            priceChanged
+              ? `售价将由 ${yuanText(form.priceCentsAtLoad as number)} 改为 ${yuanText(priceCents)}；`
+              : ''
+          }请确认召回已解除/确有必要后再继续。`,
+          '已召回商品确认',
+          { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '返回修改' }
+        );
+      } catch {
+        return;
+      }
+    }
   }
   const purchaseCostCents =
     form.costYuan != null && !Number.isNaN(form.costYuan)

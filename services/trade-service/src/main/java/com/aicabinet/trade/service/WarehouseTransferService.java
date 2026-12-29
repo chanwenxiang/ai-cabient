@@ -111,10 +111,16 @@ public class WarehouseTransferService {
     @Transactional(readOnly = true)
     public PageResult<WarehouseTransferDto> listPage(
             Long operatorId, String status, int page, int size) {
+        return listPage(operatorId, status, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<WarehouseTransferDto> listPage(
+            Long operatorId, String status, String keyword, int page, int size) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_WAREHOUSE_LIST, PERM_OPS_WAREHOUSE_EDIT);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        var result = orderMapper.searchPage(status, p, s);
+        var result = orderMapper.searchPage(status, keyword, p, s);
         List<WarehouseTransferDto> items = result.getRecords().stream().map(this::toDto).toList();
         return new PageResult<>(items, p, s, result.getTotal());
     }

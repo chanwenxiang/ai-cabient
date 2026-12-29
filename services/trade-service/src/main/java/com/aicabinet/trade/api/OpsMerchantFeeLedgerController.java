@@ -58,11 +58,12 @@ public class OpsMerchantFeeLedgerController {
             @RequestParam(required = false) String merchantId,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String feeType,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String sortDir) {
         return ApiResponse.ok(feeLedgerService.listPage(
-                operatorId(request), merchantId, status, feeType, page, size, sortDir));
+                operatorId(request), merchantId, status, feeType, page, size, sortDir, keyword));
     }
 
     @Operation(summary = "标记结清（线下收款后；幂等：已结清直接返回）")

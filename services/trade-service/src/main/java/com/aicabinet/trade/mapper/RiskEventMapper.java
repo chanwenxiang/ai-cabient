@@ -31,6 +31,12 @@ public interface RiskEventMapper extends BaseTradeMapper<RiskEvent> {
      */
     default Page<RiskEvent> findAllByOrderByCreatedAtDesc(
             java.util.Collection<String> deviceIds, Pageable pageable) {
+        return findAllByOrderByCreatedAtDesc(deviceIds, null, pageable);
+    }
+
+    /** keyword 与设备范围取交集；只匹配编号/类型/级别/处置状态，详情自由文本不参与。 */
+    default Page<RiskEvent> findAllByOrderByCreatedAtDesc(
+            java.util.Collection<String> deviceIds, String keyword, Pageable pageable) {
         var mpPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<RiskEvent>(
                 pageable.getPageNumber() + 1L, pageable.getPageSize());
         if (deviceIds != null && deviceIds.isEmpty()) {
@@ -41,7 +47,17 @@ public interface RiskEventMapper extends BaseTradeMapper<RiskEvent> {
         if (deviceIds != null) {
             query.in(RiskEvent::getDeviceId, deviceIds);
         }
-        var result = selectPage(mpPage, query);
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim().replace("\\", "\\\\")
+                    .replace("%", "\\%").replace("_", "\\_") + "%";
+            query.and(w -> w.apply("CAST(event_id AS TEXT) LIKE {0} ESCAPE '\\'", like)
+                    .or().apply("CAST(user_id AS TEXT) LIKE {0} ESCAPE '\\'", like)
+                    .or().apply("device_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("event_type ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("severity ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("disposition_status ILIKE {0} ESCAPE '\\'", like));
+        }
+        var result = selectPage(mpPage, query); 
         return new org.springframework.data.domain.PageImpl<>(result.getRecords(), pageable, result.getTotal());
     }
 

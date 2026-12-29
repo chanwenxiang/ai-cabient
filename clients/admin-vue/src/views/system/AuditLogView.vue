@@ -86,7 +86,7 @@
         <el-input
           v-model="keywordFilter"
           clearable
-          placeholder="详情 / 对象ID / 动作"
+          placeholder="详情 / 对象ID / 动作 / 操作人 / 日志编号"
           @keyup.enter="search"
           @clear="search"
         />

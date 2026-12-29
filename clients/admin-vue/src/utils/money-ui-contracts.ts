@@ -89,6 +89,24 @@ export function refundReasonNeverRestore(code?: string | null): boolean {
   return REFUND_REASON_CODE_OPTIONS.some((o) => o.value === code && o.neverRestore);
 }
 
+/**
+ * 原因代码的回库映射结论：true=回库 / false=不回库 / null=无结论（OTHER，未知代码同 null）。
+ * 订单侧单笔/按行/批量与争议侧共用：映射有结论时回库开关必须禁用并以映射为准，
+ * 不能出现「标注破损不回库、开关却勾回库」的双口径（后端 RefundInventoryPolicy 同序）。
+ */
+export function refundReasonMappedRestore(code?: string | null): boolean | null {
+  const hit = REFUND_REASON_CODE_OPTIONS.find((o) => o.value === code);
+  return hit ? hit.restoreInventory : null;
+}
+
+export function refundResponsibilityLabel(party?: string | null): string {
+  return REFUND_RESPONSIBILITY_OPTIONS.find((o) => o.value === party)?.label ?? party ?? '商户';
+}
+
+export function refundReasonCodeLabel(code?: string | null): string {
+  return REFUND_REASON_CODE_OPTIONS.find((o) => o.value === code)?.label ?? code ?? '其他';
+}
+
 export function buildOrderRefundBody(input: {
   reason: string;
   restoreInventory: boolean;
@@ -100,10 +118,12 @@ export function buildOrderRefundBody(input: {
   responsibilityParty: RefundResponsibilityParty;
   reasonCode: RefundReasonCode;
 } {
+  const mapped = refundReasonMappedRestore(input.reasonCode);
   return {
     reason: input.reason,
-    // 破损/过期等强制不回库：前端先归一化，与后端 RefundInventoryPolicy 同口径
-    restoreInventory: refundReasonNeverRestore(input.reasonCode) ? false : input.restoreInventory,
+    // 原因代码映射有结论（含破损/过期强制不回库）时以映射为准，与后端 RefundInventoryPolicy 同序；
+    // OTHER 无结论才用运营显式开关。前端先归一化，确认面看到的回库结论与实际下发一致。
+    restoreInventory: mapped ?? input.restoreInventory,
     responsibilityParty: input.responsibilityParty,
     reasonCode: input.reasonCode
   };
@@ -142,7 +162,7 @@ export function buildDisputeResolveBody<TItem>(input: {
   const needsItems = input.resolutionType === 'ADJUST' || input.resolutionType === 'CONFIRM';
   return {
     resolutionType: input.resolutionType,
-    restoreInventory: refundReasonNeverRestore(input.reasonCode) ? false : input.restoreInventory,
+    restoreInventory: refundReasonMappedRestore(input.reasonCode) ?? input.restoreInventory,
     items: needsItems ? (input.items ?? []) : [],
     videoReviewed: input.videoReviewed,
     noVideoAck: input.noVideoAck,

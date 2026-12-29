@@ -22,7 +22,7 @@ public interface DeviceOpsEventMapper extends BaseTradeMapper<DeviceOpsEvent> {
             int page,
             int size,
             boolean eventIdAsc,
-            /** 关键词（MA-011）：匹配 事件ID / 设备编号 / 标题 / 详情；空=不筛。 */
+            /** 关键词（MA-011）：匹配 事件ID / 设备编号·名称 / 标题 / 详情；空=不筛。 */
             String keyword) {}
 
     default Page<DeviceOpsEvent> search(DeviceOpsEventSearchCriteria criteria) {
@@ -56,6 +56,8 @@ public interface DeviceOpsEventMapper extends BaseTradeMapper<DeviceOpsEvent> {
             q.and(w -> w.like(DeviceOpsEvent::getTitle, kw)
                     .or().like(DeviceOpsEvent::getDetail, kw)
                     .or().like(DeviceOpsEvent::getDeviceId, kw)
+                    // 页面展示设备名称：名称命中也算，与上方设备范围 AND 取交集不越权
+                    .or().apply("EXISTS (SELECT 1 FROM device_info d WHERE d.device_id = device_ops_event.device_id AND d.device_name LIKE {0})", "%" + kw + "%")
                     .or().apply("CAST(event_id AS TEXT) LIKE {0}", "%" + kw + "%"));
         }
         return selectPage(new Page<>(criteria.page() + 1L, criteria.size()), q);

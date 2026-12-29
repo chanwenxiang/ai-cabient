@@ -1162,15 +1162,40 @@ export const merchantApi = {
     request<
       import('@aicabinet/shared-types').PageResult<import('@aicabinet/shared-types').RevenueSplit>
     >(withQuery(MerchantEndpoints.revenueSplits, { page, size, status, from, to })),
-  exportSettlementsUrl: (from: string, to: string) =>
-    merchantAbsUrl(MerchantEndpoints.settlementsExport(from, to)),
-  exportOrdersUrl: (deviceId?: string, merchantId?: string) =>
-    merchantAbsUrl(MerchantEndpoints.ordersExport(deviceId, merchantId)),
-  exportDeviceReportsUrl: () => merchantAbsUrl(MerchantEndpoints.deviceReportsExport),
-  // 2026-12-09：带 deviceId——导出与页面当前货柜保持一致（此前恒为全部柜）
-  exportSalesReportsUrl: (dim = 'PRODUCT', fromDate?: string, toDate?: string, deviceId?: string) =>
+  // 导出与列表同组织范围：merchantId 缺省取组织上下文（getOrgFilter），
+  // 后端与绑定集取交集；此前除订单外导出恒为全部绑定商户（2026-12-29 审查）。
+  exportSettlementsUrl: (from: string, to: string, merchantId?: string) =>
     merchantAbsUrl(
-      withQuery(MerchantEndpoints.analyticsSalesReportsExport, { dim, fromDate, toDate, deviceId })
+      MerchantEndpoints.settlementsExport(from, to, merchantId ?? (getOrgFilter() || undefined))
+    ),
+  exportOrdersUrl: (deviceId?: string, merchantId?: string) =>
+    merchantAbsUrl(
+      MerchantEndpoints.ordersExport(deviceId, merchantId ?? (getOrgFilter() || undefined))
+    ),
+  exportSplitsUrl: (status?: string, from?: string, to?: string, merchantId?: string) =>
+    merchantAbsUrl(
+      MerchantEndpoints.splitsExport(status, from, to, merchantId ?? (getOrgFilter() || undefined))
+    ),
+  exportDeviceReportsUrl: (merchantId?: string) =>
+    merchantAbsUrl(
+      MerchantEndpoints.deviceReportsExport(merchantId ?? (getOrgFilter() || undefined))
+    ),
+  // 2026-12-09：带 deviceId——导出与页面当前货柜保持一致（此前恒为全部柜）
+  exportSalesReportsUrl: (
+    dim = 'PRODUCT',
+    fromDate?: string,
+    toDate?: string,
+    deviceId?: string,
+    merchantId?: string
+  ) =>
+    merchantAbsUrl(
+      withQuery(MerchantEndpoints.analyticsSalesReportsExport, {
+        dim,
+        fromDate,
+        toDate,
+        deviceId,
+        merchantId: merchantId ?? (getOrgFilter() || undefined)
+      })
     ),
   replenishmentSuggestions: (deviceId: string) =>
     request<OpenApiReplenishmentSuggestDto[]>(MerchantEndpoints.replenishmentSuggestions(deviceId)),

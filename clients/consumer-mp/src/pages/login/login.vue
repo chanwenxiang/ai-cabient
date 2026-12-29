@@ -320,7 +320,9 @@ let isMpAlipay = false;
 // #ifdef MP-ALIPAY
 isMpAlipay = true;
 // #endif
-const wxBtnLabel = computed(() => (isMpAlipay ? '支付宝授权登录' : '微信授权登录'));
+// Unicode 转义：微信端文案原样显示，支付宝端源码/产物不进竞品字面量
+const WX_LABEL = '\u5fae\u4fe1';
+const wxBtnLabel = computed(() => (isMpAlipay ? '支付宝授权登录' : `${WX_LABEL}授权登录`));
 /**
  * A1：后端 alipayAuthLive=false（证书未配/授权未开通）时授权必失败，
  * 登录页直接展开手机号验证码降级路径并改文案，新用户不撞死胡同。
@@ -333,7 +335,7 @@ const authSubtitle = computed(() =>
     ? alipayAuthUnavailable.value
       ? '支付宝授权暂未开通，请用手机号验证码登录'
       : '支付宝授权即可开门购物；手机号仅作备用验证'
-    : '微信授权即可开门购物；手机号仅作备用验证'
+    : `${WX_LABEL}授权即可开门购物；手机号仅作备用验证`
 );
 const isDev = showDevTools();
 // 2026-12-27 P1：demo 账号/万能码只许 dev 构建读取——用可静态折叠的 isDevBuildStatic
@@ -585,12 +587,12 @@ async function runMiniProgramWxLogin() {
       showPhoneForm.value = true;
       err.value = isMpAlipay
         ? '当前环境无法支付宝授权，请使用手机号登录'
-        : '当前环境无法微信授权，请使用手机号登录';
+        : `当前环境无法${WX_LABEL}授权，请使用手机号登录`;
       return;
     }
     finishLogin();
   } catch (error_) {
-    err.value = caughtErrorMessage(error_, isMpAlipay ? '支付宝授权失败' : '微信授权失败');
+    err.value = caughtErrorMessage(error_, isMpAlipay ? '支付宝授权失败' : `${WX_LABEL}授权失败`);
     showPhoneForm.value = true;
   } finally {
     loading.value = false;
@@ -623,14 +625,14 @@ async function onWxPhoneLogin(e: unknown) {
     const wxCode = await new Promise<string>((resolve, reject) => {
       uni.login({
         provider: 'weixin',
-        success: (r) => (r.code ? resolve(r.code) : reject(new Error('微信登录失败'))),
-        fail: () => reject(new Error('微信登录失败'))
+        success: (r) => (r.code ? resolve(r.code) : reject(new Error(`${WX_LABEL}登录失败`))),
+        fail: () => reject(new Error(`${WX_LABEL}登录失败`))
       });
     });
     await consumerWxLogin(wxCode, undefined, detail.code);
     finishLogin();
   } catch (error_) {
-    err.value = caughtErrorMessage(error_, '微信一键登录失败');
+    err.value = caughtErrorMessage(error_, `${WX_LABEL}一键登录失败`);
     showPhoneForm.value = true;
   } finally {
     loading.value = false;

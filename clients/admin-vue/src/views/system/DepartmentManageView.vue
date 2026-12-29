@@ -35,6 +35,22 @@
       </div>
     </template>
 
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="部门编码 / 名称 / 上级 / 备注"
+          @keyup.enter="search"
+          @clear="search"
+        />
+      </el-form-item>
+      <el-form-item class="filter-item-actions">
+        <el-button type="primary" @click="search">查询</el-button>
+        <el-button @click="reset">重置</el-button>
+      </el-form-item>
+    </el-form>
+
     <div class="table-scroll">
       <div class="table-scroll-inner">
         <CrudTable
@@ -44,7 +60,11 @@
           :actions="rowActions"
           :action-width="200"
           actions-testid="dept"
-          empty-text="暂无部门"
+          :empty-text="
+            keyword.trim()
+              ? `未找到与「${keyword.trim()}」匹配的部门，可清空关键词看全部`
+              : '暂无部门'
+          "
           @action="onAction"
         >
           <el-table-column
@@ -224,7 +244,8 @@
 
 <script setup lang="ts">
 import InlineNotice from '@/components/InlineNotice.vue';
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Delete, Edit, User } from '@element-plus/icons-vue';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
@@ -238,6 +259,9 @@ import { createLoadSeq } from '@/composables/createLoadSeq';
 import { useAuthStore } from '@/stores/auth';
 
 const auth = useAuthStore();
+const route = useRoute();
+const router = useRouter();
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 
 interface DeptRow {
   deptId: number;
@@ -293,9 +317,47 @@ const crud = useCrudTable<DeptRow>({
 async function fetchDeptPage(params: CrudPageParams) {
   const list = (await api.request<DeptRow[]>(AdminEndpoints.departments, 'GET')) || [];
   allDepts.value = list;
+  const kw = keyword.value.trim().toLowerCase();
+  const filtered = kw
+    ? list.filter((row) =>
+        [row.deptId, row.deptKey, row.deptName, row.remark, parentNameOf(list, row.parentId)].some(
+          (x) =>
+            String(x || '')
+              .toLowerCase()
+              .includes(kw)
+        )
+      )
+    : list;
   const start = params.page * params.size;
-  return { items: list.slice(start, start + params.size), total: list.length };
+  return { items: filtered.slice(start, start + params.size), total: filtered.length };
 }
+
+function parentNameOf(list: DeptRow[], parentId?: number | null) {
+  if (parentId == null) return '';
+  return list.find((d) => d.deptId === parentId)?.deptName || String(parentId);
+}
+
+function search() {
+  void router.replace({
+    query: keyword.value.trim() ? { keyword: keyword.value.trim() } : {}
+  });
+  void crud.search();
+}
+
+function reset() {
+  keyword.value = '';
+  search();
+}
+
+watch(
+  () => route.query.keyword,
+  () => {
+    const next = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+    if (next === keyword.value) return;
+    keyword.value = next;
+    void crud.search();
+  }
+);
 
 const parentOptions = computed(() => {
   const excluded = new Set<number>();

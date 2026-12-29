@@ -49,9 +49,20 @@ public interface UserBlacklistMapper extends BaseTradeMapper<UserBlacklist> {
 
     /** page 为 0-based。created_at 同秒批量加入时补 user_id 次序，防翻页重漏。 */
     default Page<UserBlacklist> searchPage(int page, int size) {
-        return selectPage(new Page<>(page + 1L, size),
-                Wrappers.<UserBlacklist>lambdaQuery()
-                        .orderByDesc(UserBlacklist::getCreatedAt)
-                        .orderByDesc(UserBlacklist::getUserId));
+        return searchPage(page, size, null);
+    }
+
+    /** keyword 只匹配用户ID/来源，原因自由文本不参与；通配符转义。 */
+    default Page<UserBlacklist> searchPage(int page, int size, String keyword) {
+        var q = Wrappers.<UserBlacklist>lambdaQuery()
+                .orderByDesc(UserBlacklist::getCreatedAt)
+                .orderByDesc(UserBlacklist::getUserId);
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim().replace("\\", "\\\\")
+                    .replace("%", "\\%").replace("_", "\\_") + "%";
+            q.and(w -> w.apply("CAST(user_id AS TEXT) LIKE {0} ESCAPE '\\'", like)
+                    .or().apply("source ILIKE {0} ESCAPE '\\'", like));
+        }
+        return selectPage(new Page<>(page + 1L, size), q);
     }
 }

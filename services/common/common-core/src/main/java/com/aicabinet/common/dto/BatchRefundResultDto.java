@@ -18,6 +18,7 @@ public record BatchRefundResultDto(
         String reason,
         Boolean restoreInventory,
         String responsibilityParty,
+        String reasonCode,
         int totalOrders,
         long totalAmountCents,
         long refundedCents,
@@ -27,6 +28,18 @@ public record BatchRefundResultDto(
         long maxTotalCents,
         int maxOrders,
         List<Item> items) {
+
+    /** 存量调用兼容（V661 前无 reasonCode）。 */
+    public BatchRefundResultDto(String batchId, String status, String deviceId,
+                                Instant fromInclusive, Instant toExclusive, String reason,
+                                Boolean restoreInventory, String responsibilityParty,
+                                int totalOrders, long totalAmountCents, long refundedCents,
+                                int successCount, int failureCount, boolean exceedsCap,
+                                long maxTotalCents, int maxOrders, List<Item> items) {
+        this(batchId, status, deviceId, fromInclusive, toExclusive, reason, restoreInventory,
+                responsibilityParty, null, totalOrders, totalAmountCents, refundedCents,
+                successCount, failureCount, exceedsCap, maxTotalCents, maxOrders, items);
+    }
 
     /** 🔴 显式命名防与 VisionRecognitionResultDto.Item 等同名嵌套 record 碰撞（见 BatchUpdateMerchantSkuPriceRequest.Item 注记）；改名后须重跑 gen:api-types。 */
     @Schema(name = "BatchRefundItem")

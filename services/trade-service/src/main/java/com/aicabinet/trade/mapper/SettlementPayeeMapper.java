@@ -62,7 +62,11 @@ public interface SettlementPayeeMapper extends BaseTradeMapper<SettlementPayee> 
                     .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
             q.and(w -> w.apply("payee_name ILIKE {0} ESCAPE '\\'", like)
                     .or().apply("contact_name ILIKE {0} ESCAPE '\\'", like)
-                    .or().apply("contact_phone ILIKE {0} ESCAPE '\\'", like));
+                    .or().apply("contact_phone ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("CAST(payee_id AS TEXT) LIKE {0} ESCAPE '\\'", like)
+                    .or().apply("supplier_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("CAST(site_contract_id AS TEXT) LIKE {0} ESCAPE '\\'", like)
+                    .or().apply("device_id ILIKE {0} ESCAPE '\\'", like));
         }
         if (deviceId != null && !deviceId.isBlank()) {
             String bound = deviceId.trim();

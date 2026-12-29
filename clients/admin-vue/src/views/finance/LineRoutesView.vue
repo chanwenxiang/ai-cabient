@@ -22,11 +22,24 @@
             row-key="id"
             selectable
             sort-field-label="线路编号"
+            :empty-text="
+              routeKeyword.trim() ? `没有匹配「${routeKeyword.trim()}」的线路` : '暂无线路'
+            "
             :actions="routeActions"
             actions-test-id="line-route"
             @action="onRouteAction"
           >
             <template #toolbar>
+              <el-input
+                v-model="routeKeyword"
+                clearable
+                placeholder="线路 / 线长 / 备注"
+                style="width: 220px"
+                data-testid="line-route-keyword-filter"
+                @keyup.enter="searchRoutes"
+                @clear="searchRoutes"
+              />
+              <el-button type="primary" @click="searchRoutes">查询</el-button>
               <span v-if="chiefRaw !== null" class="chief-line">
                 总线路负责人（多个，可随时改指）：
                 <el-tag v-for="c in chiefList" :key="c" size="small" class="chief-tag">{{
@@ -64,6 +77,15 @@
             :show-refresh="false"
           >
             <template #toolbar>
+              <el-input
+                v-model="summaryKeyword"
+                clearable
+                placeholder="线长 / 补货员编号"
+                style="width: 220px"
+                data-testid="line-summary-keyword-filter"
+                @keyup.enter="loadSummary"
+                @clear="loadSummary"
+              />
               <el-date-picker
                 v-model="summaryMonth"
                 type="month"
@@ -125,10 +147,27 @@
             row-key="staffUserId"
             selectable
             sort-field-label="补货员"
+            :empty-text="
+              walletKeyword.trim()
+                ? `没有匹配「${walletKeyword.trim()}」的补货员钱包`
+                : '暂无补货员钱包'
+            "
             :actions="walletActions"
             actions-test-id="staff-wallet"
             @action="onWalletAction"
           >
+            <template #toolbar>
+              <el-input
+                v-model="walletKeyword"
+                clearable
+                placeholder="补货员编号"
+                style="width: 220px"
+                data-testid="staff-wallet-keyword-filter"
+                @keyup.enter="searchWallets"
+                @clear="searchWallets"
+              />
+              <el-button type="primary" @click="searchWallets">查询</el-button>
+            </template>
             <el-table-column prop="staffUserId" label="补货员编号" width="140" />
             <el-table-column
               label="余额（元）"
@@ -399,6 +438,10 @@ interface StaffSummary {
 }
 
 const activeTab = ref('routes');
+/** 各 tab 关键词：线路（名称/编号/线长/备注）、月合计（线长/补货员编号）、钱包（补货员编号，后端 keyword）。 */
+const routeKeyword = ref('');
+const summaryKeyword = ref('');
+const walletKeyword = ref('');
 const chiefRaw = ref<string | null>(null);
 const chiefList = ref<string[]>([]);
 const managerNames = ref<Record<string, string>>({});
@@ -510,7 +553,19 @@ const routesCrud = useCrudTable<LineRoute>({
   rowKey: (r) => r.id,
   sort: { prop: 'id', mode: 'local', defaultDir: 'desc' },
   fetchPage: async (p) => {
-    const all = await api.request<LineRoute[]>(AdminEndpoints.lineRoutes, 'GET');
+    const fetched = await api.request<LineRoute[]>(AdminEndpoints.lineRoutes, 'GET');
+    const kw = routeKeyword.value.trim().toLowerCase();
+    const all = kw
+      ? fetched.filter(
+          (r) =>
+            String(r.id).includes(kw) ||
+            r.routeName.toLowerCase().includes(kw) ||
+            String(r.managerId).includes(kw) ||
+            managerName(r.managerId).toLowerCase().includes(kw) ||
+            (r.remark || '').toLowerCase().includes(kw) ||
+            routeStatusText(r.status).includes(kw)
+        )
+      : fetched;
     // 🔴 先排序再切片：local 排序只作用于本页，原「先切片后排序」⇒ 跨页顺序断裂
     const sorted = sortByPrimaryKey(
       all,
@@ -529,7 +584,13 @@ const summaryManagersCrud = useCrudTable<ManagerSummary>({
       AdminEndpoints.lineCommissionMonthlySummary(summaryMonth.value),
       'GET'
     );
-    const all = res.managers ?? [];
+    const kw = summaryKeyword.value.trim().toLowerCase();
+    const all = (res.managers ?? []).filter(
+      (r) =>
+        !kw ||
+        String(r.managerId).includes(kw) ||
+        managerName(r.managerId).toLowerCase().includes(kw)
+    );
     const start = p.page * p.size;
     return { items: all.slice(start, start + p.size), total: all.length };
   }
@@ -542,7 +603,8 @@ const summaryStaffsCrud = useCrudTable<StaffSummary>({
       AdminEndpoints.lineCommissionMonthlySummary(summaryMonth.value),
       'GET'
     );
-    const all = res.staffs ?? [];
+    const kw = summaryKeyword.value.trim();
+    const all = (res.staffs ?? []).filter((r) => !kw || String(r.staffUserId).includes(kw));
     const start = p.page * p.size;
     return { items: all.slice(start, start + p.size), total: all.length };
   }
@@ -553,7 +615,7 @@ const walletsCrud = useCrudTable<Wallet>({
   sort: { prop: 'staffUserId', mode: 'local', defaultDir: 'asc' },
   fetchPage: async (p) => {
     const res = await api.request<{ items: Wallet[]; total: number }>(
-      AdminEndpoints.staffWallets(p.page, p.size),
+      AdminEndpoints.staffWallets(p.page, p.size, walletKeyword.value),
       'GET'
     );
     return { items: res.items ?? [], total: res.total ?? 0 };
@@ -597,6 +659,14 @@ async function loadChief(): Promise<void> {
   } catch (e) {
     reportSoftFail(e, '线路负责人');
   }
+}
+
+function searchRoutes(): void {
+  void routesCrud.search();
+}
+
+function searchWallets(): void {
+  void walletsCrud.search();
 }
 
 function loadSummary(): void {

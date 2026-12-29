@@ -26,7 +26,7 @@
         <el-input
           v-model="keyword"
           clearable
-          placeholder="活动名称"
+          placeholder="活动名称 / 编号 / 类型"
           @keyup.enter="search"
           @clear="search"
         />
@@ -385,7 +385,14 @@ const placementsCsvOptions: CrudCsvOptions = {
 function filterByKeyword(rows: RoiRow[]): RoiRow[] {
   const kw = appliedKeyword.value.trim().toLowerCase();
   if (!kw) return rows;
-  return rows.filter((row) => (row.activityName || '').toLowerCase().includes(kw));
+  return rows.filter((row) =>
+    [row.activityId, row.activityName, row.activityType, typeLabel(row.activityType || '')].some(
+      (x) =>
+        String(x || '')
+          .toLowerCase()
+          .includes(kw)
+    )
+  );
 }
 
 // 列表状态机统一交给 CrudTable：分页（接口无分页，前端切片）/ 多选 / 竞态 / 空态 全部内建

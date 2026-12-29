@@ -48,6 +48,10 @@ export function useWarehouseRouteLifecycle(deps: UseWarehouseRouteLifecycleDeps)
       if (deps.focusDeviceId.value) query.deviceId = deps.focusDeviceId.value;
       if (deps.focusOutboundId.value) query.outboundId = deps.focusOutboundId.value;
     }
+    if (nextTab === 'outbounds' && deps.focusOutboundId.value) {
+      // 补货任务跳出库单带单号落当前记录，刷新/分享链接不丢定位
+      query.outboundId = deps.focusOutboundId.value;
+    }
     const same =
       String(deps.route.query.tab || '') === String(query.tab || '') &&
       String(deps.route.query.overdue || '') === String(query.overdue || '') &&
@@ -110,6 +114,13 @@ export function useWarehouseRouteLifecycle(deps: UseWarehouseRouteLifecycleDeps)
     deps.syncTabGroupFromTab(deps.tab.value);
     if (deps.tab.value === 'transit') {
       applyQueryFilters();
+    } else if (deps.tab.value === 'outbounds') {
+      // 出库单 tab 只认 outboundId 定位（补货跳单），其余 transit 专属筛选清掉
+      deps.overdueOnly.value = false;
+      deps.focusDeviceId.value = '';
+      const qOutbound =
+        typeof deps.route.query.outboundId === 'string' ? deps.route.query.outboundId.trim() : '';
+      if (qOutbound !== deps.focusOutboundId.value) deps.focusOutboundId.value = qOutbound;
     } else {
       deps.overdueOnly.value = false;
       deps.focusDeviceId.value = '';
@@ -137,7 +148,8 @@ export function useWarehouseRouteLifecycle(deps: UseWarehouseRouteLifecycleDeps)
     if (next !== 'transit') {
       deps.overdueOnly.value = false;
       deps.focusDeviceId.value = '';
-      deps.focusOutboundId.value = '';
+      // 出库单定位在 outbounds/transit 两 tab 间保留，切其它 tab 才清
+      if (next !== 'outbounds') deps.focusOutboundId.value = '';
     }
     syncRouteQuery(next);
     void deps.loadTab(next);

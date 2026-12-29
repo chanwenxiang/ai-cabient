@@ -38,9 +38,10 @@ public class LineWithdrawController {
             HttpServletRequest request,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Long managerId,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(lineWithdrawService.list(operator(request), status, managerId, page, size));
+        return ApiResponse.ok(lineWithdrawService.list(operator(request), status, managerId, keyword, page, size)); 
     }
 
     @RequiresPermissions("ops:line-withdraw:review")

@@ -65,6 +65,16 @@ public interface WarehouseInventoryMapper extends BaseTradeMapper<WarehouseInven
                                                       int daysAhead,
                                                       int page,
                                                       int size) {
+        return findExpiringPage(warehouseId, warehouseIds, null, daysAhead, page, size);
+    }
+
+    /** keyword 按 SKU/批次包含匹配（LIKE 元字符转义），与仓库范围取交集。 */
+    default Page<WarehouseInventory> findExpiringPage(String warehouseId,
+                                                      java.util.Collection<String> warehouseIds,
+                                                      String keyword,
+                                                      int daysAhead,
+                                                      int page,
+                                                      int size) {
         if (warehouseIds != null && warehouseIds.isEmpty()) {
             Page<WarehouseInventory> empty = new Page<>(page + 1L, size);
             empty.setTotal(0);
@@ -83,6 +93,12 @@ public interface WarehouseInventoryMapper extends BaseTradeMapper<WarehouseInven
             query.eq(WarehouseInventory::getWarehouseId, warehouseId.trim());
         } else if (warehouseIds != null) {
             query.in(WarehouseInventory::getWarehouseId, warehouseIds);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            query.and(w -> w.like(WarehouseInventory::getSkuId, kw)
+                    .or().like(WarehouseInventory::getBatchNo, kw)
+                    .or().like(WarehouseInventory::getWarehouseId, kw));
         }
         return selectPage(new Page<>(page + 1L, size), query);
     }

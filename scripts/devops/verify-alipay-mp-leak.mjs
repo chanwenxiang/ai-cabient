@@ -42,6 +42,13 @@ function buildCleanTree() {
   );
   // A-8 基线：干净的页面级 defaultTitle 不得误报红
   mk('pages/p0/p0.json', JSON.stringify({ defaultTitle: '订单' }));
+  // 源码脚本面基线：条件编译裁掉的微信文案、守卫死分支、注释均不得误报红
+  mk(
+    'src/guarded.ts',
+    `// 微信注释不判\nconst a=isMpAlipay?'其他渠道':'微信';\n` +
+      `// #ifndef MP-ALIPAY\nconst b='微信支付分';\n// #endif\n` +
+      `const c=platform!=='alipay'?'微信免密':'支付宝免密';\n`
+  );
 }
 
 /** 读取沙箱当前产物树的 axml 内容 + app.json。 */
@@ -164,6 +171,26 @@ const INJECTS = [
       mk('pages/p0/p0.js', `const hint=isMpAlipay?'微信支付分':'免密支付';\n`);
     },
     expect: '微信支付分'
+  },
+  {
+    name: '源码脚本普通「微信」动态文案（无条件返回）',
+    inject: () => {
+      mk(
+        'src/account.ts',
+        `export function channelLabel(c){return c==='WECHAT'?'微信':'支付宝';}\n`
+      );
+    },
+    expect: '脚本泄漏'
+  },
+  {
+    name: '源码 .vue script 区微信文案未条件编译排除',
+    inject: () => {
+      mk(
+        'src/authorization.vue',
+        `<script setup>const m='请在微信中完成确认';</script><template><view>说明</view></template>\n`
+      );
+    },
+    expect: '脚本泄漏'
   },
   {
     name: 'app.json 标题泄漏竞品字样',

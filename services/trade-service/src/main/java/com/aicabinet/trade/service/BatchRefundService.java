@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.common.constants.RefundReasonCode;
 import com.aicabinet.common.dto.BatchRefundRequest;
 import com.aicabinet.common.dto.BatchRefundResultDto;
 import com.aicabinet.common.dto.OrderRefundRequest;
@@ -100,6 +101,8 @@ public class BatchRefundService {
 
     @Transactional
     public BatchRefundResultDto create(Long operatorId, BatchRefundRequest request) {
+        // CONCURRENCY: clientBatchId 全局幂等键（唯一索引挡并发双写）+ 事务内幂等指纹复检；
+        // 逐单退款另带 clientRefundId 幂等键透传单笔，重放不重复冲账。
         Validated validated = validate(operatorId, request, true);
         if (!Boolean.TRUE.equals(request.confirm())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -110,14 +113,22 @@ public class BatchRefundService {
             BatchRefund hit = existing.get();
             // 接缝审查：clientBatchId 全局唯一，命中必须校验归属参数——此前同号
             // 不同柜/时段/责任方直接回放他人批次（跨柜信息泄露且本请求被静默吞）。
+            // V661：reasonCode/责任方进幂等指纹，同键异参 409（成本归属/回库口径不得重放改写）。
+            // 回库比对：带 reasonCode 时比映射后的有效结论（存量批次 reason_code=NULL
+            // 且本次未传时比原始显式值，避免升级后同参重放存量批次被误拒）。
+            boolean restoreMismatch = validated.reasonCode() != null
+                    ? !java.util.Objects.equals(validated.restoreInventory(),
+                            hit.getRestoreInventory())
+                    : !java.util.Objects.equals(request.restoreInventory(),
+                            hit.getRestoreInventory());
             if (!validated.deviceId().equals(hit.getDeviceId())
                     || !validated.from().equals(hit.getWindowFrom())
                     || !validated.to().equals(hit.getWindowTo())
                     || !validated.reason().equals(hit.getReason())
                     || !java.util.Objects.equals(validated.responsibilityParty(),
                             hit.getResponsibilityParty())
-                    || !java.util.Objects.equals(request.restoreInventory(),
-                            hit.getRestoreInventory())) {
+                    || !java.util.Objects.equals(validated.reasonCode(), hit.getReasonCode())
+                    || restoreMismatch) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "clientBatchId 已被其它批量退款请求占用，请更换后重新提交");
             }
@@ -144,8 +155,11 @@ public class BatchRefundService {
         batch.setWindowFrom(validated.from());
         batch.setWindowTo(validated.to());
         batch.setReason(validated.reason());
-        batch.setRestoreInventory(request.restoreInventory());
+        // 落有效回库结论（reasonCode 映射后）：DAMAGED/EXPIRED 等恒 false，
+        // 批次记录/审计/结果与逐单实际执行口径一致，不留「记录回库、执行不回库」双口径。
+        batch.setRestoreInventory(validated.restoreInventory());
         batch.setResponsibilityParty(validated.responsibilityParty());
+        batch.setReasonCode(validated.reasonCode());
         boolean approvalRequired = approvalWorkflowService.isDefinitionEnabled(APPROVAL_BIZ_TYPE);
         batch.setStatus(approvalRequired ? "PENDING_APPROVAL" : "APPROVED");
         batch.setTotalOrders(candidates.size());
@@ -169,7 +183,11 @@ public class BatchRefundService {
             // 此前不传金额恒按最严节点且自批上限无从校验。
             approvalWorkflowService.startRequired(APPROVAL_BIZ_TYPE, batch.getBatchId(), operatorId,
                     "批量退款 " + batch.getBatchId() + " 柜 " + validated.deviceId()
-                            + " 共 " + candidates.size() + " 单 " + totalCents + " 分",
+                            + " 共 " + candidates.size() + " 单 " + totalCents + " 分"
+                            + " 责任方 " + validated.responsibilityParty()
+                            + " 原因代码 " + (validated.reasonCode() == null
+                                    ? "未传" : validated.reasonCode())
+                            + " 回库 " + validated.restoreInventory(),
                     totalCents);
         }
         return toResult(batch);
@@ -274,11 +292,16 @@ public class BatchRefundService {
     }
 
     private void executeItem(Long operatorId, BatchRefund batch, BatchRefundItem item) {
+        // CONCURRENCY: 逐单 clientRefundId 幂等键透传 disputeService.refundByOperator，
+        // 单笔事务内按幂等键/订单状态条件 UPDATE 防重复退款；本方法仅落逐单结果行。
         try {
+            // V661：reasonCode 逐单透传单笔——单笔 RefundInventoryPolicy 再判一次，
+            // 破损/过期/变质/异物强制不回库（批次 restore_inventory 即使被手工改 true
+            // 也压不过），责任方同批一致下发。
             OrderRefundResultDto result = disputeService.refundByOperator(operatorId, item.getOrderId(),
                     new OrderRefundRequest(batch.getReason(), null, batch.getRestoreInventory(),
                             null, clientRefundId(batch.getBatchId(), item.getOrderId()),
-                            batch.getResponsibilityParty()));
+                            batch.getResponsibilityParty(), batch.getReasonCode()));
             item.setStatus("SUCCESS");
             item.setRefundedCents(result.refundedCents());
             item.setErrorMessage(null);
@@ -307,7 +330,7 @@ public class BatchRefundService {
 
     private record Validated(String deviceId, Instant from, Instant to, String reason,
                              Boolean restoreInventory, String responsibilityParty,
-                             String clientBatchId) {}
+                             String clientBatchId, String reasonCode) {}
 
     private Validated validate(Long operatorId, BatchRefundRequest request, boolean forCreate) {
         permissionService.requirePermission(operatorId, PERMISSION);
@@ -331,9 +354,28 @@ public class BatchRefundService {
                     "创建批量退款缺少有效 clientBatchId 幂等键，请刷新后重试");
         }
         merchantScopeService.requireDeviceAccess(operatorId, request.deviceId().trim());
+        String reasonCode = normalizeReasonCode(request.reasonCode());
+        // 有效回库结论与单笔运营退款同口径：reasonCode 映射胜出（破损/过期等强制
+        // 不回库），无代码/OTHER 用显式参数，再无用运营默认不回库。
+        boolean effectiveRestore = RefundInventoryPolicy.resolve(
+                request.restoreInventory(), reasonCode, false);
         return new Validated(request.deviceId().trim(), request.fromInclusive(),
-                request.toExclusive(), reason, request.restoreInventory(),
-                RefundResponsibility.normalize(request.responsibilityParty()), clientBatchId);
+                request.toExclusive(), reason, effectiveRestore,
+                RefundResponsibility.normalize(request.responsibilityParty()), clientBatchId,
+                reasonCode);
+    }
+
+    /** 空值=null（存量兼容，不猜文案）；未知代码 400 fail-closed，文案与单笔策略一致。 */
+    private static String normalizeReasonCode(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return RefundReasonCode.parse(raw)
+                .map(RefundReasonCode::name)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "未知退款原因代码 reasonCode=" + raw.trim()
+                                + "（可选 NOT_TAKEN/MISRECOGNITION/OVERCHARGE/KEPT_GOODS/"
+                                + "DAMAGED/EXPIRED/SPOILED/FOREIGN_OBJECT/OTHER）"));
     }
 
     private List<Candidate> candidates(Validated validated) {
@@ -361,7 +403,8 @@ public class BatchRefundService {
                 .map(c -> new BatchRefundResultDto.Item(c.orderId(), c.amountCents(), 0, "PENDING", null))
                 .toList();
         return new BatchRefundResultDto(null, "PREVIEW", validated.deviceId(), validated.from(),
-                validated.to(), validated.reason(), null, validated.responsibilityParty(),
+                validated.to(), validated.reason(), validated.restoreInventory(),
+                validated.responsibilityParty(), validated.reasonCode(),
                 candidates.size(), total, 0, 0, 0,
                 candidates.size() > maxOrders || total > maxTotalCents,
                 maxTotalCents, maxOrders, items);
@@ -386,7 +429,7 @@ public class BatchRefundService {
                 .toList();
         return new BatchRefundResultDto(batch.getBatchId(), batch.getStatus(), batch.getDeviceId(),
                 batch.getWindowFrom(), batch.getWindowTo(), batch.getReason(),
-                batch.getRestoreInventory(), batch.getResponsibilityParty(),
+                batch.getRestoreInventory(), batch.getResponsibilityParty(), batch.getReasonCode(),
                 batch.getTotalOrders(), batch.getTotalAmountCents(), batch.getRefundedCents(),
                 batch.getSuccessCount(), batch.getFailureCount(), false,
                 maxTotalCents, maxOrders, dtoItems);

@@ -175,6 +175,19 @@ public class SettlementService {
                 settlementPartialRefundService.partialRefund(order, refundLines, defaultRestore, reason, clientRefundId));
     }
 
+    /** 带成本归属指纹的部分退款（责任方/reasonCode 异参重放校验，见结算层）。 */
+    public PartialRefundResult partialRefund(CabinetOrder order,
+                                             List<OrderRefundRequest.PartialRefundLine> refundLines,
+                                             boolean defaultRestore,
+                                             String reason,
+                                             String clientRefundId,
+                                             String responsibilityParty,
+                                             String reasonCode) {
+        return PartialRefundResult.from(settlementPartialRefundService.partialRefund(
+                order, refundLines, defaultRestore, reason, clientRefundId,
+                responsibilityParty, reasonCode));
+    }
+
     /** @see SettlementPartialRefundService.PartialRefundPrep */
     // AU-174：preparePartialRefund 门面已删（全仓零消费者）——其「不传退款前已退值」的签名
     // 在 AU-174 修复后不再有正确语义（priorRefunded 必须在渠道退款前捕获），防止误用复活。

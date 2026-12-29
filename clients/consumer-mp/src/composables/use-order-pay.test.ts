@@ -274,4 +274,26 @@ describe('useOrderPay · 待支付单补缴', () => {
     expect(H.showSuccess).toHaveBeenCalledWith('支付已受理，确认到账后自动更新');
     expect(H.showSuccess).not.toHaveBeenCalledWith('支付成功');
   });
+
+  it('成功响应 REFUNDED ⇒ 终态明示，不落失败恢复态', async () => {
+    const { useOrderPay, classifyOrderPayStatus } = await importModule();
+    expect(classifyOrderPayStatus('refunded')).toBe('terminal');
+    expect(classifyOrderPayStatus('PROCESSING')).toBe('pending');
+    H.payOrder.mockResolvedValueOnce({ orderId: 'O-15', status: 'REFUNDED' });
+    const api = useOrderPay();
+    expect(await api.payNow('O-15')).toBe(false);
+    expect(api.payFailure.value).toBeNull();
+    expect(H.showError).toHaveBeenCalledWith('订单已退款，无需再次支付');
+  });
+
+  it('409 查单 PENDING ⇒ 已受理（与成功响应同口径），不落失败恢复态', async () => {
+    const { useOrderPay } = await importModule();
+    const err = Object.assign(new Error('订单状态不是待支付'), { status: 409 });
+    H.payOrder.mockRejectedValueOnce(err);
+    H.getOrder.mockResolvedValueOnce({ orderId: 'O-16', status: 'PENDING' });
+    const api = useOrderPay();
+    expect(await api.payNow('O-16')).toBe(false);
+    expect(api.payFailure.value).toBeNull();
+    expect(H.showSuccess).toHaveBeenCalledWith('支付已受理，确认到账后自动更新');
+  });
 });

@@ -21,6 +21,8 @@ public class BatchRefund {
     private String reason;
     private Boolean restoreInventory;
     private String responsibilityParty;
+    /** V661 退款原因代码（RefundReasonCode 名，null=存量批次未传）；逐单透传单笔运营退款。 */
+    private String reasonCode;
     private String status;
     private int totalOrders;
     private long totalAmountCents;

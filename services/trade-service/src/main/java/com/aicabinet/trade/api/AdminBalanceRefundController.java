@@ -29,10 +29,11 @@ public class AdminBalanceRefundController {
             HttpServletRequest request,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Long userId,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
-        return ApiResponse.ok(balanceRefundService.listAdmin(operatorId, status, userId, page, size));
+        return ApiResponse.ok(balanceRefundService.listAdmin(operatorId, status, userId, keyword, page, size));
     }
 
     @RequiresPermissions("ops:balance-refund:review")

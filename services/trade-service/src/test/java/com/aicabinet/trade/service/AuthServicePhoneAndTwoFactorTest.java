@@ -80,6 +80,10 @@ class AuthServicePhoneAndTwoFactorTest {
                 loginThrottleService, phoneVerifyLogMapper, distributedLockService,
                 new UserConsentLogService(org.mockito.Mockito.mock(com.aicabinet.trade.mapper.UserConsentLogMapper.class), null), null);
         ReflectionTestUtils.setField(service, "self", service);
+        // 手机号统一占用锁：fail-closed 下按 key 精确 stubbing 漏掉 PhoneOccupancyLockKeys 会 409
+        org.mockito.Mockito.lenient().when(distributedLockService
+                        .tryLock(anyString(), anyLong(), anyLong()))
+                .thenReturn(true);
     }
 
     private UserInfo consumerUser() {

@@ -100,6 +100,7 @@ class PromotionServiceTest {
     void reserveBudgetOnClaim_shouldIncrementUsedCents() {
         var activity = new PromotionActivity();
         activity.setActivityId(1L);
+        activity.setStatus("ACTIVE");
         activity.setBudgetCents(1000L);
         activity.setUsedCents(200L);
         when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(activity));

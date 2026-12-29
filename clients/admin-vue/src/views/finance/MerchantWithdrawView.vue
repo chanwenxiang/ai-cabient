@@ -240,9 +240,19 @@
           show-icon
           style="margin-bottom: 12px"
           data-testid="merchant-withdraw-focus"
-          :title="`定位提现单 ${focusWithdrawId}：已切到提现审核（单号列核对；不在当前页时请翻页/按状态筛选，后端暂无按单号过滤）`"
+          :title="`定位提现单 ${focusWithdrawId}：已按单号关键词筛选到当前记录`"
         />
         <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="wdCrud.search()">
+          <el-form-item label="关键词">
+            <el-input
+              v-model="wdKeyword"
+              clearable
+              placeholder="单号 / 业务单号 / 商户编号或名称 / 收款方"
+              style="width: 300px"
+              @keyup.enter="wdCrud.search()"
+              @clear="wdCrud.search()"
+            />
+          </el-form-item>
           <el-form-item label="状态" class="filter-item-sm">
             <el-select v-model="wdStatus" clearable placeholder="全部" @change="wdCrud.search()">
               <el-option
@@ -255,6 +265,7 @@
           </el-form-item>
           <el-form-item class="filter-item-actions">
             <el-button type="primary" @click="wdCrud.search()">查询</el-button>
+            <el-button @click="resetWdFilters">重置</el-button>
           </el-form-item>
         </el-form>
 
@@ -264,7 +275,7 @@
             row-key="requestId"
             selectable
             :actions="wdRowActionsFn"
-            empty-text="暂无提现申请"
+            :empty-text="wdKeyword.trim() ? '无匹配提现单，请调整关键词' : '暂无提现申请'"
             :show-refresh="false"
             @action="onWdAction"
           >
@@ -892,6 +903,17 @@ const feeRuleHelp = computed(() => {
 });
 const keyword = ref('');
 const wdStatus = ref('');
+// 深链 requestId/keyword 落入提现关键词框，后端按单号等字段真筛选
+const wdKeyword = ref(
+  focusWithdrawId.value ||
+    (typeof route.query.keyword === 'string' ? route.query.keyword.trim() : '')
+);
+function resetWdFilters(): void {
+  wdKeyword.value = '';
+  wdStatus.value = '';
+  focusWithdrawId.value = '';
+  wdCrud.search();
+}
 const ledgerVisible = ref(false);
 const ledgerHydrated = ref(false);
 const ledgers = ref<LedgerRow[]>([]);
@@ -931,6 +953,7 @@ const wdCrud = useCrudTable<Withdraw>({
   fetchPage: (params) => {
     const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
     if (wdStatus.value) q.set('status', wdStatus.value);
+    if (wdKeyword.value.trim()) q.set('keyword', wdKeyword.value.trim());
     return api.request<{ items: Withdraw[]; total: number }>(
       AdminEndpoints.merchantWithdrawsList(q),
       'GET'
@@ -1120,6 +1143,7 @@ function applyRouteTab() {
   const changed = next !== tab.value || nextFocus !== focusWithdrawId.value;
   tab.value = next;
   focusWithdrawId.value = nextFocus;
+  if (nextFocus) wdKeyword.value = nextFocus;
   return changed;
 }
 watch(

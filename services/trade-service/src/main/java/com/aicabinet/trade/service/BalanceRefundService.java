@@ -187,8 +187,19 @@ public class BalanceRefundService {
         if (idemKey != null) {
             BalanceRefundRequest existing = requestMapper.findByUserIdAndIdemKey(userId, idemKey);
             if (existing != null) {
+                // 异参重放校验：同键不同金额/原因不是重试而是新意图，静默返回原单会让
+                // 调用方以为新金额已受理。金额/归一化原因不一致一律 409。
+                if (existing.getAmountCents() != amountCents
+                        || !java.util.Objects.equals(trim(existing.getReason()), trim(reason))) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "该幂等键已用于金额/原因不同的余额退款申请，请更换请求标识");
+                }
                 log.info("balance refund replay user={} idemKey={} request={}",
                         userId, idemKey, existing.getRequestNo());
+                auditService.appendLog(userId, "BALANCE_REFUND_REPLAY", BIZ_BALANCE_REFUND,
+                        String.valueOf(existing.getRequestId()),
+                        "幂等重放命中原单 requestNo=" + existing.getRequestNo()
+                                + "; amountCents=" + amountCents + "; status=" + existing.getStatus());
                 return new ApplyOutcome(toDto(existing), true);
             }
         }
@@ -245,6 +256,10 @@ public class BalanceRefundService {
         req.setCreatedAt(now);
         req.setUpdatedAt(now);
         requestMapper.insert(req);
+        auditService.appendLog(userId, "BALANCE_REFUND_APPLY", BIZ_BALANCE_REFUND,
+                String.valueOf(req.getRequestId()),
+                "提交余额退款申请 requestNo=" + requestNo + "; amountCents=" + amountCents
+                        + "; autoApprove=" + auto);
         if (auto) {
             // O6：阈值内申请免审 ⇒ 不创建审批实例（否则人工审批台会留下无人认领的待办）
             log.info("balance refund applied (auto-approve eligible) user={} amount={} request={}",
@@ -306,6 +321,13 @@ public class BalanceRefundService {
     @Transactional(readOnly = true)
     public PageResult<BalanceRefundRequestDto> listAdmin(Long operatorId, String status, Long userId,
                                                          int page, int size) {
+        return listAdmin(operatorId, status, userId, null, page, size);
+    }
+
+    /** keyword：申请号/业务单号/用户ID 包含匹配（服务端过滤，跨页一致）；通配符转义。 */
+    @Transactional(readOnly = true)
+    public PageResult<BalanceRefundRequestDto> listAdmin(Long operatorId, String status, Long userId,
+                                                         String keyword, int page, int size) {
         permissionService.requireAnyPermission(operatorId,
                 "ops:balance-refund:list", "ops:balance-refund:review", "ops:finance:view");
         int p = Math.max(page, 0);
@@ -316,6 +338,13 @@ public class BalanceRefundService {
         }
         if (userId != null && userId > 0) {
             q.eq(BalanceRefundRequest::getUserId, userId);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim().replace("\\", "\\\\")
+                    .replace("%", "\\%").replace("_", "\\_") + "%";
+            q.and(w -> w.apply("CAST(request_id AS TEXT) LIKE {0} ESCAPE '\\'", like)
+                    .or().apply("request_no ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("CAST(user_id AS TEXT) LIKE {0} ESCAPE '\\'", like));
         }
         q.orderByDesc(BalanceRefundRequest::getCreatedAt);
         Page<BalanceRefundRequest> result = requestMapper.selectPage(new Page<>(p + 1L, s), q);

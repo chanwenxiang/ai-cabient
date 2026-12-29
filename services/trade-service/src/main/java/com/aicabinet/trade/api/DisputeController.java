@@ -45,11 +45,14 @@ public class DisputeController {
             @RequestParam(name = "deviceId", required = false) String deviceId,
             @RequestParam(name = "orderId", required = false) String orderId,
             @RequestParam(name = "category", required = false) String category,
-            @RequestParam(name = "reviewCode", required = false) String reviewCode) {
+            @RequestParam(name = "reviewCode", required = false) String reviewCode,
+            /** 关键词：工单号 / 会话 / 设备编号·名称 / 订单 / 用户编号 / 原因 / 处理人。 */
+            @RequestParam(name = "keyword", required = false) String keyword) {
         Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
         return ApiResponse.ok(display().enrichDisputes(disputeService.listTickets(
                 operatorId, new DisputeService.DisputeTicketListQuery(
-                        page, size, status, sessionId, deviceId, orderId, category, reviewCode))));
+                        page, size, status, sessionId, deviceId, orderId, category, reviewCode,
+                        keyword))));
     }
 
     @RequiresPermissions("ops:dispute")

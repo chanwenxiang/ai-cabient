@@ -39,6 +39,22 @@ isMpAlipay = true;
 const PAID_OR_POST_PAID = new Set(['PAID', 'COMPLETED', 'DISPUTED']);
 
 /**
+ * 支付结果状态分类：成功响应与 409 查单两条路径共用同一判据
+ * （原成功路径把 REFUNDED 当待确认、查单路径把 PENDING 当失败，2026-12-29 收口）。
+ */
+export function classifyOrderPayStatus(
+  status: unknown
+): 'paid' | 'pending' | 'terminal' | 'unknown' {
+  const s = String(status || '')
+    .trim()
+    .toUpperCase();
+  if (PAID_OR_POST_PAID.has(s)) return 'paid';
+  if (s === 'PENDING' || s === 'PROCESSING') return 'pending';
+  if (s === 'REFUNDED' || s === 'CANCELLED' || s === 'CLOSED') return 'terminal';
+  return 'unknown';
+}
+
+/**
  * 补缴 409 且文案指向「非待支付」：可能是响应丢失后服务端已支付成功，也可能是已取消/已退款。
  * 不能只凭文案判已支付——必须再查单确认（2026-12-23 审查 M-5）。
  */
@@ -116,11 +132,21 @@ export function useOrderPay() {
       // onPaid；PENDING 报「已受理」且不续开柜；其它/缺失状态按未确认处理，
       // 落失败恢复态供查单/重试，绝不假成功。
       const status = String(result?.status || '').toUpperCase();
-      if (!PAID_OR_POST_PAID.has(status)) {
+      const outcome = classifyOrderPayStatus(status);
+      if (outcome !== 'paid') {
         showChannelSheet.value = false;
-        if (status === 'PENDING' || status === 'PROCESSING') {
+        if (outcome === 'pending') {
           payFailure.value = null;
           showSuccess('支付已受理，确认到账后自动更新');
+          pendingOnPaid = undefined;
+          pendingOrderId = '';
+          return false;
+        }
+        if (outcome === 'terminal') {
+          payFailure.value = null;
+          showError(
+            status === 'REFUNDED' ? '订单已退款，无需再次支付' : '订单已取消，无需再次支付'
+          );
           pendingOnPaid = undefined;
           pendingOrderId = '';
           return false;
@@ -141,16 +167,27 @@ export function useOrderPay() {
     } catch (e) {
       if (isOrderNotPendingError(e)) {
         const status = await orderStatusOnServer(orderId);
-        if (PAID_OR_POST_PAID.has(status)) {
+        const outcome = classifyOrderPayStatus(status);
+        if (outcome === 'paid') {
           showChannelSheet.value = false;
           payFailure.value = null;
           showSuccess('本单已支付');
           paid = true;
-        } else if (status === 'REFUNDED') {
-          // 已退款不是「支付失败」：明确告知，避免用户反复重试
+        } else if (outcome === 'pending') {
+          // 与成功响应同口径：已受理等异步确认，不落失败恢复态诱导重试
           showChannelSheet.value = false;
           payFailure.value = null;
-          showError('订单已退款，无需再次支付');
+          showSuccess('支付已受理，确认到账后自动更新');
+          pendingOnPaid = undefined;
+          pendingOrderId = '';
+          return false;
+        } else if (outcome === 'terminal') {
+          // 已退款/取消不是「支付失败」：明确告知，避免用户反复重试
+          showChannelSheet.value = false;
+          payFailure.value = null;
+          showError(
+            status === 'REFUNDED' ? '订单已退款，无需再次支付' : '订单已取消，无需再次支付'
+          );
           pendingOnPaid = undefined;
           pendingOrderId = '';
           return false;

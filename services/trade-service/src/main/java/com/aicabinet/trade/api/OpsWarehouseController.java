@@ -76,10 +76,11 @@ public class OpsWarehouseController {
             HttpServletRequest request,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String warehouseId,
+            @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         return ApiResponse.ok(warehouseStocktakeService.listPage(
-                operatorId(request), status, warehouseId, page, size));
+                operatorId(request), status, warehouseId, q, page, size));
     }
 
     @RequiresPermissions("ops:warehouse:edit")
@@ -193,10 +194,11 @@ public class OpsWarehouseController {
             HttpServletRequest request,
             @RequestParam(required = false) String warehouseId,
             @RequestParam(required = false) Long binId,
+            @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         return ApiResponse.ok(display().enrichBinStock(warehouseBinService.listBinStockPage(
-                operatorId(request), warehouseId, binId, page, size)));
+                operatorId(request), warehouseId, binId, q, page, size))); 
     }
 
     @RequiresPermissions("ops:warehouse:edit")
@@ -291,10 +293,11 @@ public class OpsWarehouseController {
             HttpServletRequest request,
             @RequestParam(required = false) String warehouseId,
             @RequestParam(name = "daysAhead", required = false) Integer daysAhead,
+            @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         return ApiResponse.ok(display().enrichWarehouseExpiry(warehouseAdminService.warehouseExpiryAlertsPage(
-                operatorId(request), warehouseId, daysAhead, page, size)));
+                operatorId(request), warehouseId, q, daysAhead, page, size))); 
     }
 
     @RequiresPermissions(value = {"ops:warehouse:list", "ops:replenishment:list"}, logical = RequiresPermissions.Logical.OR)
@@ -444,10 +447,11 @@ public class OpsWarehouseController {
             @RequestParam(name = "deviceId", required = false) String deviceId,
             @RequestParam(name = "overdueOnly", required = false) Boolean overdueOnly,
             @RequestParam(name = "outboundId", required = false) Long outboundId,
+            @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         return ApiResponse.ok(display().enrichInTransit(warehouseAdminService.listInTransitPage(
-                operatorId(request), deviceId, Boolean.TRUE.equals(overdueOnly), outboundId, page, size)));
+                operatorId(request), deviceId, Boolean.TRUE.equals(overdueOnly), outboundId, q, page, size))); 
     }
     private static Long operatorId(HttpServletRequest request) {
         return (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
@@ -477,6 +481,7 @@ public class OpsWarehouseController {
     public ApiResponse<PageResult<com.aicabinet.common.dto.WarehouseCloseSheetDto>> closeSheets(
             HttpServletRequest request,
             @RequestParam(required = false) String warehouseId,
+            @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         Long operatorId = operatorId(request);
@@ -486,13 +491,13 @@ public class OpsWarehouseController {
         String wh = warehouseId == null ? "" : warehouseId.trim();
         java.util.Collection<String> scope = warehouseAdminService.pushdownWarehouseIds(operatorId);
         if (scope == null) {
-            return ApiResponse.ok(monthlyCloseSheetService.listSheets(wh.isEmpty() ? null : wh, page, size));
+            return ApiResponse.ok(monthlyCloseSheetService.listSheets(wh.isEmpty() ? null : wh, q, page, size));
         }
         if (!wh.isEmpty()) {
             warehouseAdminService.requireWarehouseInScope(operatorId, wh);
-            return ApiResponse.ok(monthlyCloseSheetService.listSheets(wh, page, size));
+            return ApiResponse.ok(monthlyCloseSheetService.listSheets(wh, q, page, size));
         }
-        return ApiResponse.ok(monthlyCloseSheetService.listSheetsInScope(scope, page, size));
+        return ApiResponse.ok(monthlyCloseSheetService.listSheetsInScope(scope, q, page, size));
     }
 
     @RequiresPermissions("ops:warehouse:list")

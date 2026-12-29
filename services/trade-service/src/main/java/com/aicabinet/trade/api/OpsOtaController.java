@@ -30,8 +30,11 @@ public class OpsOtaController {
     // --- OTA ---
     @RequiresPermissions("ops:ota:list")
     @GetMapping("/ota/releases")
-    public ApiResponse<List<OtaReleaseDto>> listOta(HttpServletRequest request) {
-        return ApiResponse.ok(otaAdminService.listOta(operatorId(request)));
+    public ApiResponse<List<OtaReleaseDto>> listOta(
+            HttpServletRequest request,
+            /** 关键词：发布ID / 版本 / 渠道 / 最低版本 / 说明。 */
+            @RequestParam(required = false) String keyword) {
+        return ApiResponse.ok(otaAdminService.listOta(operatorId(request), keyword));
     }
 
     @RequiresPermissions("ops:ota:publish")
@@ -66,8 +69,10 @@ public class OpsOtaController {
     @GetMapping("/ota/reports")
     public ApiResponse<List<OtaUpgradeProgressDto>> listOtaReports(
             HttpServletRequest request,
-            @RequestParam(required = false) String status) {
-        return ApiResponse.ok(otaAdminService.listProgress(operatorId(request), status));
+            @RequestParam(required = false) String status,
+            /** 关键词：设备编号 / 当前·目标版本 / 失败原因。 */
+            @RequestParam(required = false) String keyword) {
+        return ApiResponse.ok(otaAdminService.listProgress(operatorId(request), status, keyword));
     }
 
     private static Long operatorId(HttpServletRequest request) {

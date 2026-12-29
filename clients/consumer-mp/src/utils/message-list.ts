@@ -19,7 +19,15 @@ export function dedupeNotifications(
       seenIds.add(m.id);
       return true;
     }
-    const key = [m.bizType, m.bizId, m.title, m.body, m.createdAt]
+    const key = [
+      m.recipientUserId,
+      m.recipientMerchantId,
+      m.bizType,
+      m.bizId,
+      m.title,
+      m.body,
+      m.createdAt
+    ]
       .map((v) => String(v ?? ''))
       .join('|');
     if (seenAnonymous.has(key)) return false;

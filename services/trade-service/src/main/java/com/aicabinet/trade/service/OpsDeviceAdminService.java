@@ -228,7 +228,9 @@ public class OpsDeviceAdminService {
                 || containsIgnoreCase(device.imei(), kw)
                 || containsIgnoreCase(device.assetOwner(), kw)
                 || containsIgnoreCase(device.opsTags(), kw)
-                || containsIgnoreCase(device.routeCode(), kw);
+                || containsIgnoreCase(device.routeCode(), kw)
+                // 页面展示地址列：按地址片段找柜（仍在 allowedDevices 范围内过滤）
+                || containsIgnoreCase(device.address(), kw);
     }
 
     private static boolean containsIgnoreCase(Object value, String kw) {

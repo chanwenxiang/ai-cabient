@@ -108,7 +108,8 @@ public interface AdminAuditLogMapper extends BaseTradeMapper<AdminAuditLog> {
 
     /**
      * 审计筛选全量形态：操作人 / 动作 / 对象类型 / 关键词 / 时间范围。
-     * keyword 匹配 detail、targetId、action（运营按单号或动作片段定位）；
+     * keyword 匹配 detail、targetId、action、targetType，纯数字另精确匹配日志编号/操作人编号，
+     * 并按操作人姓名/手机号子查询命中（页面展示操作人姓名与手机号，只搜 detail 定位不到人）；
      * LIKE 元字符转义，避免 `%`/`_` 把关键词筛选放大成全表命中。
      * from/to 为 [from, to) 半开区间，与全站时间筛选口径一致。page 为 0-based。
      */
@@ -134,9 +135,27 @@ public interface AdminAuditLogMapper extends BaseTradeMapper<AdminAuditLog> {
         }
         if (keyword != null && !keyword.isBlank()) {
             String kw = escapeLike(keyword.trim());
-            q.and(w -> w.like(AdminAuditLog::getDetail, kw)
-                    .or().like(AdminAuditLog::getTargetId, kw)
-                    .or().like(AdminAuditLog::getAction, kw));
+            Long kwId = null;
+            try {
+                kwId = Long.parseLong(keyword.trim());
+            } catch (NumberFormatException ignored) {
+                // 非数字关键词不按编号精确匹配
+            }
+            Long id = kwId;
+            String pattern = "%" + kw + "%";
+            q.and(w -> {
+                w.like(AdminAuditLog::getDetail, kw)
+                        .or().like(AdminAuditLog::getTargetId, kw)
+                        .or().like(AdminAuditLog::getAction, kw)
+                        .or().like(AdminAuditLog::getTargetType, kw)
+                        .or().apply("operator_id IN (SELECT user_id FROM user_info"
+                                + " WHERE (name LIKE {0} OR phone_number LIKE {0})"
+                                + " AND COALESCE(is_deleted, false) = false)", pattern);
+                if (id != null) {
+                    w.or().eq(AdminAuditLog::getLogId, id)
+                            .or().eq(AdminAuditLog::getOperatorId, id);
+                }
+            });
         }
         if (from != null) {
             q.ge(AdminAuditLog::getCreatedAt, from);

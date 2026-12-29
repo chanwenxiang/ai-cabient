@@ -101,7 +101,9 @@ const REAL_TRACKED = new Set([
     '#   4. 服务器现场 compose build trade-service → up -d   ← 注释，不是执行位置',
     'C="docker compose -f infra/docker-compose.yml -f infra/docker-compose.apps.yml -f infra/docker-compose.xxljob.yml"',
     'node scripts/flyway-drift-check.mjs --applied-file "$APPLIED_TMP"',
-    '$C build trade-service'
+    '$C build trade-service',
+    // D 项：XXL 排期种子同步（验收 #2 后合成脚本也必须带，否则判据会误伤本夹具）
+    '$C exec -T xxl-job-mysql mysql --default-character-set=utf8mb4 xxl_job < infra/xxl-job/seed_aicabinet_jobs.sql'
   ].join('\n');
   const p = evaluate(script, TRACKED, existsAll);
   assert(p.length === 0, `注释不得参与顺序比对（真实脚本头就有这行注释）：${p.join(' | ')}`);
@@ -147,7 +149,8 @@ const REAL_TRACKED = new Set([
     'C="docker compose -f infra/docker-compose.yml -f infra/docker-compose.apps.yml -f infra/docker-compose.xxljob.yml"',
     'node scripts/flyway-drift-check.mjs',
     '$C build trade-service',
-    '$C up -d --no-deps xxl-job-admin'
+    '$C up -d --no-deps xxl-job-admin',
+    '$C exec -T xxl-job-mysql mysql --default-character-set=utf8mb4 xxl_job < infra/xxl-job/seed_aicabinet_jobs.sql'
   ].join('\n');
   const p3 = evaluate(onlyAdminNoDeps, TRACKED, existsAll, xxljobYaml);
   assert(
@@ -171,6 +174,43 @@ const REAL_TRACKED = new Set([
   assert(
     p5.some((x) => x.includes('解析不出任何顶层服务')),
     `解析失效必须自我暴露：${p5.join(' | ')}`
+  );
+}
+
+// 10) D 项：XXL 排期种子同步（2026-12-29 验收 #2：seed 只在数据卷首次初始化跑，
+//     存量调度库没重跑 ⇒ 147-158 号新排期永不存在，商户P0事件告警补报 /
+//     微信支付分查单对账让位无触发、从未执行）。
+{
+  // 10a) 摘掉种子同步 ⇒ 红
+  const noSeed = real.replaceAll('seed_aicabinet_jobs.sql', 'seed_removed.sql');
+  assert(noSeed !== real, '夹具前提：真实脚本应含 seed_aicabinet_jobs.sql 同步');
+  const p = evaluate(noSeed, REAL_TRACKED, existsAll);
+  assert(
+    p.some((x) => x.includes('不再同步') && x.includes('seed_aicabinet_jobs.sql')),
+    `摘掉 XXL 排期种子同步必须红：${p.join(' | ')}`
+  );
+
+  // 10b) 同步在、但丢了 utf8mb4 客户端字符集 ⇒ 红（P2-94 job_desc 双重编码）
+  const noCharset = real.replaceAll('--default-character-set=utf8mb4', '');
+  assert(noCharset !== real, '夹具前提：真实脚本应含 --default-character-set=utf8mb4');
+  const p2 = evaluate(noCharset, REAL_TRACKED, existsAll);
+  assert(
+    p2.some((x) => x.includes('utf8mb4')),
+    `种子同步缺 utf8mb4 字符集必须红：${p2.join(' | ')}`
+  );
+
+  // 10c) 种子同步挪到 xxl-job-mysql up 之前 ⇒ 红（库没起来同步必失败）
+  const seedBeforeUp = [
+    'C="docker compose -f infra/docker-compose.yml -f infra/docker-compose.apps.yml -f infra/docker-compose.xxljob.yml"',
+    'node scripts/flyway-drift-check.mjs',
+    '$C build trade-service',
+    '$C exec -T xxl-job-mysql mysql --default-character-set=utf8mb4 xxl_job < infra/xxl-job/seed_aicabinet_jobs.sql',
+    '$C up -d --no-deps xxl-job-mysql'
+  ].join('\n');
+  const p3 = evaluate(seedBeforeUp, TRACKED, existsAll);
+  assert(
+    p3.some((x) => x.includes('种子同步必须在 xxl-job-mysql up 之后')),
+    `种子同步排在调度库 up 之前必须红：${p3.join(' | ')}`
   );
 }
 

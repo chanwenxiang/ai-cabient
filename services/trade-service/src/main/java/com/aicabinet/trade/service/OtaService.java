@@ -64,9 +64,25 @@ public class OtaService {
 
     @Transactional(readOnly = true)
     public List<OtaReleaseDto> listReleases(Long operatorId) {
+        return listReleases(operatorId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<OtaReleaseDto> listReleases(Long operatorId, String keyword) {
         // 管理列表须含已下架历史（此前只回 PUBLISHED，下架后版本从页面消失、无从核对）
-        return releaseRepository.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers.<OtaRelease>lambdaQuery()
-                        .orderByDesc(OtaRelease::getPublishedAt)).stream()
+        var q = com.baomidou.mybatisplus.core.toolkit.Wrappers.<OtaRelease>lambdaQuery()
+                .orderByDesc(OtaRelease::getPublishedAt);
+        if (keyword != null && !keyword.isBlank()) {
+            // 关键词：发布ID / 版本 / 渠道 / 最低版本 / 说明；LIKE 通配符转义按字面匹配
+            String kw = keyword.trim()
+                    .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            q.and(w -> w.like(OtaRelease::getAppVersion, kw)
+                    .or().like(OtaRelease::getChannel, kw)
+                    .or().like(OtaRelease::getMinVersion, kw)
+                    .or().like(OtaRelease::getReleaseNotes, kw)
+                    .or().apply("CAST(release_id AS TEXT) LIKE {0}", "%" + kw + "%"));
+        }
+        return releaseRepository.selectList(q).stream()
                 .map(this::toDto)
                 .toList();
     }
@@ -320,9 +336,13 @@ public class OtaService {
      */
     @Transactional(readOnly = true)
     public List<OtaUpgradeProgressDto> listProgress(String status, int limit) {
-        List<OtaDeviceReport> rows = (status == null || status.isBlank())
-                ? reportRepository.findAllOrderByUpdatedAtDesc(limit)
-                : reportRepository.findByUpgradeStatusOrderByUpdatedAtDesc(normalizeProgressStatus(status), limit); // 此前筛选分支无上限全表返回
+        return listProgress(status, null, limit);
+    }
+
+    public List<OtaUpgradeProgressDto> listProgress(String status, String keyword, int limit) {
+        String normalized = (status == null || status.isBlank())
+                ? null : normalizeProgressStatus(status);
+        List<OtaDeviceReport> rows = reportRepository.search(normalized, keyword, limit);
         return rows.stream().map(OtaService::toProgressDto).toList();
     }
 

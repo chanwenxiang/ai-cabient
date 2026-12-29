@@ -48,11 +48,11 @@ describe('buildCategoryParts', () => {
 describe('categoryTitle', () => {
   it('超过 6 个正营收品类时标题明示 Top6 + 其余', () => {
     const rows = Array.from({ length: 7 }, (_, i) => row(`品类${i}`, 100));
-    expect(categoryTitle(rows)).toBe('品类销售构成（近 30 天 · Top6 + 其余）');
+    expect(categoryTitle(rows)).toBe('品类销售构成（近 30 天 · Top6 + 其余 · 销售额未扣退款）');
   });
 
   it('不超过 6 个时标题不带 Top 标注（零营收不计数）', () => {
     const rows = [...Array.from({ length: 6 }, (_, i) => row(`品类${i}`, 100)), row('零', 0)];
-    expect(categoryTitle(rows)).toBe('品类销售构成（近 30 天）');
+    expect(categoryTitle(rows)).toBe('品类销售构成（近 30 天 · 销售额未扣退款）');
   });
 });

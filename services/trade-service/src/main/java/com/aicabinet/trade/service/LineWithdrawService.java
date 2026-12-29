@@ -131,6 +131,12 @@ public class LineWithdrawService {
 
     @Transactional(readOnly = true)
     public PageResult<LineWithdrawRequestDto> list(Long operatorId, String status, Long managerId, int page, int size) {
+        return list(operatorId, status, managerId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<LineWithdrawRequestDto> list(Long operatorId, String status, Long managerId,
+                                                   String keyword, int page, int size) {
         permissionService.requireAnyPermission(operatorId,
                 "ops:line-manager:list", PERM_OPS_LINE_WITHDRAW_REVIEW, "ops:finance:view");
         int p = Math.max(page, 0);
@@ -146,6 +152,28 @@ public class LineWithdrawService {
         }
         if (managerId != null) {
             q.eq(LineWithdrawRequest::getManagerId, managerId);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            Long numericId = null;
+            try { numericId = Long.valueOf(keyword.trim()); } catch (NumberFormatException ignored) { }
+            Long idKw = numericId;
+            java.util.List<Long> nameMatchedManagerIds = managerMapper.selectList(
+                            Wrappers.<LineManager>lambdaQuery()
+                                    .select(LineManager::getManagerId)
+                                    .and(w -> w.like(LineManager::getManagerName, kw)
+                                            .or().like(LineManager::getPhone, kw)))
+                    .stream().map(LineManager::getManagerId).toList();
+            q.and(w -> {
+                w.like(LineWithdrawRequest::getRequestNo, kw);
+                if (!nameMatchedManagerIds.isEmpty()) {
+                    w.or().in(LineWithdrawRequest::getManagerId, nameMatchedManagerIds);
+                }
+                if (idKw != null) {
+                    w.or().eq(LineWithdrawRequest::getRequestId, idKw)
+                            .or().eq(LineWithdrawRequest::getManagerId, idKw);
+                }
+            });
         }
         q.orderByDesc(LineWithdrawRequest::getCreatedAt);
         Page<LineWithdrawRequest> result = withdrawMapper.selectPage(new Page<>(p + 1L, s), q);
@@ -482,7 +510,15 @@ public class LineWithdrawService {
         if (!Set.of(STATUS_APPROVED, "FAILED").contains(pending.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "当前状态不可打款");
         }
-        if (platformFundService != null) {
+        if (platformFundService == null) {
+            // 备付守卫未装配时 fail-closed：可选注入缺失此前直接跳过 gate 无限额出款。
+            // 保留原状态，装配修复后可重试；绝不因守卫缺失放行资金。
+            auditService.appendLog(null, "LINE_WITHDRAW_PAYOUT_BLOCKED", BIZ_LINE_WITHDRAW,
+                    String.valueOf(requestId),
+                    "平台资金池备付守卫未装配，拒绝打款（保留原状态）");
+            return toDto(requireRequest(requestId));
+        }
+        {
             long fee = pending.getFeeCents() == null ? 0L : pending.getFeeCents();
             long amount = pending.getAmountCents() == null ? 0L : pending.getAmountCents();
             long netCents = Math.max(0L, amount - fee);

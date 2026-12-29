@@ -243,6 +243,12 @@ public class DeviceSalesLockService {
                                                String reasonCode, java.time.Instant expectedRecoveryAt) {
         DeviceInfo device = deviceRepository.findByIdForUpdate(deviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "设备不存在"));
+        if (!locked && Boolean.TRUE.equals(device.getSaleForbidden())) {
+            // 平台禁售是独立标记：欠租结清/离线恢复/手动解锁都不得顺手清掉它。
+            // 解除禁售只能走柜机策略（先落 saleForbidden=false 再解锁）。
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该柜机已被平台禁售，不能直接解锁，请先在柜机策略中解除禁售");
+        }
         boolean wasLocked = device.salesLockedEnabled();
         String localCommandId = "LOCAL-" + UUID.randomUUID().toString().substring(0, 8);
         device.setSalesLocked(locked);

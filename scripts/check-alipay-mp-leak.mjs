@@ -30,6 +30,14 @@
  * 旧版只扫顶层 app.json，标题泄漏是盲区；A-10 即此面）。
  * 另扫源码：消费者端禁止直调 displayLabel/dictLabel('pay_channel', …)
  * （字典驱动渲染竞品标签，A2），必须走 utils/pay-channel-label。
+ * 源码脚本面补扫（2026-12-29 审查）：产物 .js 只钉高危短语时，普通「微信」
+ * 动态文案是盲区（account.ts channelLabel 无条件返回、authorization.vue
+ * 脚本区文案未条件编译排除，支付宝端仍查微信授权状态）。现对 .ts 与 .vue
+ * <script> 做条件编译感知扫描：支付宝端会被裁掉的块（#ifdef MP-WEIXIN /
+ * #ifndef MP-ALIPAY 等）与注释不判，字典条目与平台/渠道守卫死分支豁免，
+ * 其余普通「微信/支付分/服务号」字面量即红——须条件编译排除、守卫分流、
+ * 中性化文案或 Unicode 转义（运行时语义不变、字面量不进包）。模板面仍由
+ * 产物 .axml 扫描负责，不在此重复判（避免 v-if 守卫误伤微信端）。
  *
  * 判据：
  *   1. .axml 里出现「微信 | 支付分 | 服务号」——支付宝端模板泄漏微信竞品字样；
@@ -82,6 +90,204 @@ function isGuardedDeadBranch(text, matchIndex) {
   return JS_DEAD_BRANCH_RES.some((re) => re.test(segment));
 }
 
+// 源码脚本面守卫死分支（在产物面判据上扩平台/渠道比较形态）：
+// platform!=='alipay' ? '微信…'、entryChannel==='WECHAT' 时才渲染、
+// payscoreEnabled && !isMpAlipay 才返回等，支付宝端不可达，不判。
+const SOURCE_GUARD_RES = [
+  ...JS_DEAD_BRANCH_RES,
+  /\bplatform\s*!==?\s*['"]alipay['"][^;{}]*$/,
+  /\bplatform\s*===?\s*['"]weixin['"][^;{}]*$/,
+  /\b(?:entryChannel|channel)(?:\.value)?\s*===?\s*['"]WECHAT['"][^;{}]*$/,
+  /!\s*\b(?:isMpAlipay|isAlipay)\b[^;{}]*$/,
+  /\b(?:isMpWeixin|isWeixin)\b\s*(?:\?|&&)[^;{}]*$/
+];
+
+/**
+ * `isMpAlipay ? <真分支> : <假分支>` 的假分支在支付宝端不可达（真分支可含嵌套三元，
+ * 如 help.vue / login.vue 的按配置二次分流）。只认「已经离开顶层真分支」的命中，
+ * 不把真分支里的竞品字样误豁免。
+ */
+function isAlipayTernaryDeadBranch(text, matchIndex) {
+  const windowStart = Math.max(0, matchIndex - 600);
+  const window = text.slice(windowStart, matchIndex);
+  const re = /\b(?:isMpAlipay|isAlipay)\s*\?/g;
+  let m;
+  while ((m = re.exec(window)) !== null) {
+    let depth = 0;
+    let state = 'code';
+    for (let i = m.index + m[0].length; i < window.length; i += 1) {
+      const c = window[i];
+      const d = window[i + 1] || '';
+      if (state === 'code') {
+        if (c === '/' && d === '/') {
+          state = 'line';
+          i += 1;
+        } else if (c === '/' && d === '*') {
+          state = 'block';
+          i += 1;
+        } else if (c === "'" || c === '"' || c === '`') {
+          state = 'str';
+        } else if (c === '?') {
+          depth += 1;
+        } else if (c === ':') {
+          depth -= 1;
+          if (depth === 0) return true;
+        }
+      } else if (state === 'line') {
+        if (c === '\n') state = 'code';
+      } else if (state === 'block') {
+        if (c === '*' && d === '/') {
+          state = 'code';
+          i += 1;
+        }
+      } else if (state === 'str') {
+        if (c === '\\') i += 1;
+        else if (c === "'" || c === '"' || c === '`') state = 'code';
+      }
+    }
+  }
+  return false;
+}
+
+function isSourceGuarded(text, matchIndex) {
+  if (isAlipayTernaryDeadBranch(text, matchIndex)) return true;
+  const segStart = Math.max(
+    text.lastIndexOf(';', matchIndex - 1) + 1,
+    text.lastIndexOf('{', matchIndex - 1) + 1,
+    text.lastIndexOf('}', matchIndex - 1) + 1,
+    matchIndex - 400,
+    0
+  );
+  const segment = text.slice(segStart, matchIndex);
+  if (JS_DICT_ENTRY_RE.test(text.slice(Math.max(0, matchIndex - 400), matchIndex))) return true;
+  return SOURCE_GUARD_RES.some((re) => re.test(segment));
+}
+
+/** 条件编译表达式在支付宝端是否成立（MP-ALIPAY/MP 已定义，其余未定义）。 */
+function evalAlipayCondition(expr) {
+  const sanitized = String(expr || '').replace(/[A-Za-z0-9_-]+/g, (id) =>
+    id === 'MP-ALIPAY' || id === 'MP' ? 'true' : 'false'
+  );
+  if (!/^[\s()!&|truefals]+$/.test(sanitized)) return true; // 认不出的表达式保守保留（宁可判红人工看）
+  try {
+    return Boolean(Function(`return (${sanitized})`)());
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * 把源码裁成「支付宝端实际会进包的脚本」：.vue 只留 <script> 段，
+ * 条件编译块按 MP-ALIPAY 求值裁剪，注释抹掉（等长保留行号）。
+ */
+export function stripForAlipaySource(text, rel = '') {
+  let src = String(text || '');
+  if (/\.vue$/i.test(rel)) {
+    const keep = new Array(src.length).fill(' ');
+    for (let i = 0; i < src.length; i += 1) if (src[i] === '\n') keep[i] = '\n';
+    for (const m of src.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+      const start = m.index + m[0].indexOf(m[1]);
+      for (let i = 0; i < m[1].length; i += 1) keep[start + i] = m[1][i];
+    }
+    src = keep.join('');
+  }
+  // 条件编译裁剪（行级；指令行本身抹掉）
+  const lines = src.split('\n');
+  const stack = [];
+  const out = lines.map((line) => {
+    const directive = line.match(
+      /#(ifdef|ifndef|endif)\b\s*([^\s*\-][^\n]*?)?\s*(?:-->|\*\/)?\s*$/
+    );
+    if (directive && /(?:\/\/|<!--|\/\*)/.test(line.slice(0, line.indexOf('#')))) {
+      if (directive[1] === 'endif') stack.pop();
+      else {
+        const cond = evalAlipayCondition(directive[2] || '');
+        stack.push(directive[1] === 'ifdef' ? cond : !cond);
+      }
+      return '';
+    }
+    return stack.every(Boolean) ? line : '';
+  });
+  src = out.join('\n');
+  // 抹注释（保留字符串内容与行号）
+  let masked = '';
+  let state = 'code';
+  for (let i = 0; i < src.length; i += 1) {
+    const c = src[i];
+    const d = src[i + 1] || '';
+    if (state === 'code') {
+      if (c === '/' && d === '/') {
+        state = 'line';
+        masked += '  ';
+        i += 1;
+        continue;
+      }
+      if (c === '/' && d === '*') {
+        state = 'block';
+        masked += '  ';
+        i += 1;
+        continue;
+      }
+      if (c === '"') state = 'str2';
+      else if (c === "'") state = 'str1';
+      else if (c === '`') state = 'tpl';
+      masked += c;
+      continue;
+    }
+    if (state === 'line') {
+      if (c === '\n') {
+        state = 'code';
+        masked += '\n';
+      } else masked += ' ';
+      continue;
+    }
+    if (state === 'block') {
+      if (c === '*' && d === '/') {
+        state = 'code';
+        masked += '  ';
+        i += 1;
+        continue;
+      }
+      masked += c === '\n' ? '\n' : ' ';
+      continue;
+    }
+    if (c === '\\') {
+      masked += c + d;
+      i += 1;
+      continue;
+    }
+    if (
+      (state === 'str1' && c === "'") ||
+      (state === 'str2' && c === '"') ||
+      (state === 'tpl' && c === '`')
+    ) {
+      state = 'code';
+    }
+    masked += c;
+  }
+  return masked;
+}
+
+const SOURCE_LEAK_RE = /微信|支付分|服务号|不做支付宝/g;
+
+/** 源码脚本面纯判定：普通竞品字面量（条件编译/注释/守卫/字典豁免后）即红。 */
+export function checkSourceLeak(sourceFiles) {
+  const problems = [];
+  for (const { rel, text } of sourceFiles || []) {
+    const stripped = stripForAlipaySource(text, rel);
+    SOURCE_LEAK_RE.lastIndex = 0;
+    let m;
+    while ((m = SOURCE_LEAK_RE.exec(stripped)) !== null) {
+      if (isSourceGuarded(stripped, m.index)) continue;
+      problems.push(
+        `${rel}:${lineOf(stripped, m.index)} 支付宝端脚本泄漏竞品字样「${m[0]}」——须条件编译排除、平台/渠道守卫分流、中性化文案或 Unicode 转义`
+      );
+      break;
+    }
+  }
+  return problems;
+}
+
 // A8/A2：源码禁止字典直渲染支付渠道（必须走 pay-channel-label 收口）
 const SOURCE_BANNED_RE = /\b(?:displayLabel|dictLabel)\(\s*['"]pay_channel['"]/;
 
@@ -120,6 +326,9 @@ function lineOf(text, index) {
 export function checkLeak(input) {
   const problems = [];
   const { axmls, appJson, hasDist, jsFiles = [], jsonFiles = [], sourceFiles = [] } = input;
+
+  // 源码脚本面普通竞品字面量（无产物/CI 也查，不依赖构建）
+  problems.push(...checkSourceLeak(sourceFiles));
 
   // A8 源码面：无产物（CI）也要查——字典直渲染是源码缺陷，不依赖构建。
   for (const { rel, text } of sourceFiles) {

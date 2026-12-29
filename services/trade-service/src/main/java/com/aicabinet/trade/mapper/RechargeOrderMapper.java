@@ -51,12 +51,26 @@ public interface RechargeOrderMapper extends BaseTradeMapper<RechargeOrder> {
 
 
     default Page<RechargeOrder> search( @Param("status") String status, @Param("userId") Long userId, Pageable pageable) {
+        return search(status, userId, null, pageable);
+    }
+
+    /** keyword：充值单号/外部单号/用户ID 包含匹配；通配符转义，手机号不参与。 */
+    default Page<RechargeOrder> search(String status, Long userId, String keyword, Pageable pageable) {
         var mpPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<RechargeOrder>(
                 pageable.getPageNumber() + 1L, pageable.getPageSize());
         var q = Wrappers.<RechargeOrder>lambdaQuery()
                 .eq(status != null && !status.isEmpty(), RechargeOrder::getStatus, status)
                 .eq(userId != null, RechargeOrder::getUserId, userId)
                 .orderByDesc(RechargeOrder::getCreatedAt);
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim().replace("\\", "\\\\")
+                    .replace("%", "\\%").replace("_", "\\_") + "%";
+            q.and(w -> w.apply("order_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("wx_transaction_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("alipay_trade_no ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("wx_prepay_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("CAST(user_id AS TEXT) LIKE {0} ESCAPE '\\'", like));
+        }
         var result = selectPage(mpPage, q);
         return new org.springframework.data.domain.PageImpl<>(result.getRecords(), pageable, result.getTotal());
     }

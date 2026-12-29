@@ -52,6 +52,12 @@ public class TallyLedgerService {
     @Transactional(readOnly = true)
     public PageResult<TallyRecordRowDto> ledger(int page, int size, java.util.Collection<String> deviceIds,
                                                 Long operatorUserId, int days, String lineType) {
+        return ledger(page, size, deviceIds, operatorUserId, days, lineType, null);
+    }
+
+    public PageResult<TallyRecordRowDto> ledger(int page, int size, java.util.Collection<String> deviceIds,
+                                                Long operatorUserId, int days, String lineType,
+                                                String keyword) {
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
         int window = Math.min(Math.max(days, 1), 365);
@@ -84,7 +90,27 @@ public class TallyLedgerService {
             where.append(" AND COALESCE(l.line_type, '') <> 'RESTOCK'");
         }
 
-        String baseSql = " FROM replenishment_task t"
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = "%" + keyword.trim().replace("\\", "\\\\")
+                    .replace("%", "\\%").replace("_", "\\_") + "%";
+            where.append(" AND (u.name LIKE ? ESCAPE '\\' OR s.sku_name LIKE ? ESCAPE '\\'"
+                    + " OR l.sku_id LIKE ? ESCAPE '\\' OR t.device_id LIKE ? ESCAPE '\\'");
+            args.add(kw);
+            args.add(kw);
+            args.add(kw);
+            args.add(kw);
+            try {
+                long numericId = Long.parseLong(keyword.trim());
+                where.append(" OR t.task_id = ? OR ").append(OPERATOR_ID_SQL).append(" = ?");
+                args.add(numericId);
+                args.add(numericId);
+            } catch (NumberFormatException ignored) {
+                // 非数字关键词不匹配任务号/工号
+            }
+            where.append(')');
+        }
+
+        String baseSql = " FROM replenishment_task t" 
                 + " JOIN replenishment_task_line l ON l.task_id = t.task_id"
                 + " LEFT JOIN user_info u ON u.user_id = " + OPERATOR_ID_SQL
                 + " LEFT JOIN sku_catalog s ON s.sku_id = l.sku_id"

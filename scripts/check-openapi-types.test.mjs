@@ -123,6 +123,41 @@ check(
   `exit=${r.code} ${r.out.slice(-300)}`
 );
 
+// 6b) 别名只剩注释提及必须红（子串判据曾假绿，2026-12-29）
+sandboxCopy();
+{
+  const aliasPath = join(SANDBOX, 'order-models.ts');
+  writeFileSync(
+    aliasPath,
+    readFileSync(aliasPath, 'utf8').replace(
+      "export type OpenApiOrderLineDto = components['schemas']['OrderLineDto'];",
+      '// OpenApiOrderLineDto 曾在此导出'
+    )
+  );
+}
+r = await runGate();
+check(
+  '别名仅注释提及 → exit 1',
+  r.code === 1 && r.out.includes('OpenApiOrderLineDto'),
+  `exit=${r.code} ${r.out.slice(-300)}`
+);
+
+// 6c) schema 定义行被改名、引用子串仍在必须红
+sandboxCopy();
+writeFileSync(
+  openapiPath,
+  readFileSync(openapiPath, 'utf8').replace(
+    '        OrderReadModel: {',
+    '        OrderReadModelRenamed: {'
+  )
+);
+r = await runGate();
+check(
+  'OrderReadModel 定义行缺失 → exit 1',
+  r.code === 1 && r.out.includes('OrderReadModel schema definition'),
+  `exit=${r.code} ${r.out.slice(-300)}`
+);
+
 // 7) 沙箱清理 + 真实树未被改动（门禁脚本与生成物逐字节相等）
 rmSync(SANDBOX, { recursive: true, force: true });
 check('沙箱已删除', !existsSync(SANDBOX));

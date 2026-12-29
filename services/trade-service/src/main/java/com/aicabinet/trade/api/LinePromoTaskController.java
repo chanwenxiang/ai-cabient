@@ -27,9 +27,10 @@ public class LinePromoTaskController {
             HttpServletRequest request,
             @RequestParam(required = false) Long managerId,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(promoTaskService.list(operator(request), managerId, status, page, size));
+        return ApiResponse.ok(promoTaskService.list(operator(request), managerId, status, keyword, page, size)); 
     }
 
     @RequiresPermissions("ops:line-manager:edit")

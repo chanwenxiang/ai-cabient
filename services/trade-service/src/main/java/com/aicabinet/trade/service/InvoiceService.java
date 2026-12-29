@@ -162,10 +162,17 @@ public class InvoiceService {
 
     @Transactional(readOnly = true)
     public PageResult<InvoiceRequestDto> listForOpsPage(Long operatorId, String status, int page, int size) {
+        return listForOpsPage(operatorId, status, null, page, size);
+    }
+
+    /** keyword：申请号/订单号/用户ID/抬头（税号/邮箱/手机号绝不参与，防 oracle）。 */
+    @Transactional(readOnly = true)
+    public PageResult<InvoiceRequestDto> listForOpsPage(Long operatorId, String status, String keyword,
+                                                        int page, int size) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_INVOICE_LIST, PERM_OPS_FINANCE_VIEW);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        Page<InvoiceRequest> result = invoiceRepository.search(status, p, s);
+        Page<InvoiceRequest> result = invoiceRepository.search(status, keyword, p, s); 
         return new PageResult<>(result.getRecords().stream().map(r -> toDto(r, true)).toList(),
                 p, s, result.getTotal());
     }

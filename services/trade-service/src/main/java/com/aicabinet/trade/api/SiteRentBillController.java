@@ -37,9 +37,10 @@ public class SiteRentBillController {
             @RequestParam(required = false) String billMonth,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Long contractId,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(billService.list(operatorId(request), billMonth, status, contractId, page, size));
+        return ApiResponse.ok(billService.list(operatorId(request), billMonth, status, contractId, keyword, page, size)); 
     }
 
     @RequiresPermissions("ops:org:list")

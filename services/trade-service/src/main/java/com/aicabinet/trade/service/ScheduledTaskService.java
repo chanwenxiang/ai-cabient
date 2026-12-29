@@ -257,7 +257,8 @@ public class ScheduledTaskService {
     @Transactional(readOnly = true)
     public boolean isEnabled(String taskKey) {
         ScheduledTask row = taskRepository.selectById(taskKey);
-        return row == null || Boolean.TRUE.equals(row.getEnabled());
+        // 缺行=未注册/未种子化，fail-closed（此前缺行当启用，删行/漏种子任务照跑）。
+        return row != null && Boolean.TRUE.equals(row.getEnabled());
     }
 
     @Transactional
@@ -327,7 +328,12 @@ public class ScheduledTaskService {
             return false;
         }
         ScheduledTask row = taskRepository.selectById(taskKey);
-        if (row != null && !Boolean.TRUE.equals(row.getEnabled())) {
+        if (row == null) {
+            // 缺行 fail-closed：未种子化的任务不许照跑，先补 scheduled_task 种子。
+            recordSkip("task not registered (missing scheduled_task row)");
+            return false;
+        }
+        if (!Boolean.TRUE.equals(row.getEnabled())) {
             recordSkip("task disabled");
             return false;
         }
@@ -341,10 +347,11 @@ public class ScheduledTaskService {
             // R19-B：锁后复核启停开关。锁前检查与抢锁之间运营可能刚停用该任务
             // （紧急停用正是为了拦住下一轮），只查锁前会让被停用的任务照跑一整轮。
             ScheduledTask afterLock = taskRepository.selectById(taskKey);
-            if (afterLock != null && !Boolean.TRUE.equals(afterLock.getEnabled())) {
+            if (afterLock == null || !Boolean.TRUE.equals(afterLock.getEnabled())) {
                 lockService.unlock("job:" + taskKey);
                 lockHeld = false;
-                recordSkip("task disabled");
+                recordSkip(afterLock == null
+                        ? "task not registered (missing scheduled_task row)" : "task disabled");
                 return false;
             }
             // 集群就绪 P-3：显式租约下 Redisson watchdog 不激活，任务体超过租约时
@@ -410,8 +417,10 @@ public class ScheduledTaskService {
         if (lastCheck == null || nowMs - lastCheck >= ENABLED_RECHECK_INTERVAL_MS) {
             lastEnabledCheckAt.put(taskKey, nowMs);
             ScheduledTask row = taskRepository.selectById(taskKey);
-            if (row != null && !Boolean.TRUE.equals(row.getEnabled())) {
-                throw new IllegalStateException("scheduled task disabled during run: " + taskKey);
+            if (row == null || !Boolean.TRUE.equals(row.getEnabled())) {
+                throw new IllegalStateException(row == null
+                        ? "scheduled task row missing during run: " + taskKey
+                        : "scheduled task disabled during run: " + taskKey);
             }
         }
     }

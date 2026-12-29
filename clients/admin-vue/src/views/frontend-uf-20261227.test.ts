@@ -26,7 +26,7 @@ describe('U-F admin 前端批', () => {
   it('U-F9 待办截断明示且分页 total 只报已加载', () => {
     expect(approval).toContain('const INBOX_FETCH_LIMIT = 100;');
     expect(approval).toContain('inboxTruncated');
-    expect(approval).toContain('return { items, total: all.length };');
+    expect(approval).toContain('return { items, total: filtered.length };');
     expect(approval).not.toContain('total: Number(data?.pendingTaskCount');
   });
 

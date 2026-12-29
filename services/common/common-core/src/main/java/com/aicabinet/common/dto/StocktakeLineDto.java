@@ -13,9 +13,11 @@ public record StocktakeLineDto(
         String batchNo,
         LocalDate productionDate,
         LocalDate expiryDate,
-        int bookQty,
+        /** 盲盘未完成时为 null（不泄露账面）；明盘/已完成为账面量。 */
+        Integer bookQty,
         Integer countedQty,
-        int diffQty,
+        /** 盲盘未完成时为 null（差异可反推账面）。 */
+        Integer diffQty,
         String status,
         String notes,
         /**

@@ -296,21 +296,36 @@ public class ApprovalWorkflowService {
         String resolvedTitle = title != null && !title.isBlank() ? title.trim() : type + " " + id;
 
         ApprovalInstance existing = instanceRepository.findByBizTypeAndBizId(type, id).orElse(null);
-        boolean existingInFlightOrApproved = existing != null
-                && (STATUS_PENDING.equals(existing.getStatus())
-                        || STATUS_APPROVED.equals(existing.getStatus()));
-        if (first == null && !existingInFlightOrApproved) {
-            // 无适用节点即将小额自过：先过 fail-closed 收口再落任何实例/待办变更。
-            // 已有 PENDING/APPROVED 实例是幂等重入（下行直接返回），不因定义事后
-            // 被改坏而阻断已在途/已批准单据；驳回/作废重提与新建同口径拦截。
-            assertNoApplicableNodeMayAutoApprove(type, def, nodes, effectiveAmountCents);
-        }
         if (existing != null) {
-            if (STATUS_PENDING.equals(existing.getStatus()) || STATUS_APPROVED.equals(existing.getStatus())) {
+            // 锁行后复检状态：approve/reject 不取定义锁，无锁读到的 REJECTED 可能已并发
+            // 转 APPROVED，按旧状态重启会覆盖已批准实例并重建待办。
+            ApprovalInstance locked = instanceRepository.findByIdForUpdate(existing.getInstanceId()).orElseThrow();
+            if (STATUS_PENDING.equals(locked.getStatus()) || STATUS_APPROVED.equals(locked.getStatus())) {
+                // 在途/已批准幂等重入只认同参：金额变化被静默忽略会让新金额借旧批准落账。
+                if (gradingAmountCents != null
+                        && !gradingAmountCents.equals(locked.getAmountCents())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "审批实例已按金额（分）" + locked.getAmountCents()
+                                    + " 发起，金额变化须先作废原实例再重新提交");
+                }
+                if (signedAmountCents != null
+                        && !signedAmountCents.equals(locked.getSignedAmountCents())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "审批实例已按带符号金额（分）" + locked.getSignedAmountCents()
+                                    + " 发起，金额变化须先作废原实例再重新提交");
+                }
                 return;
             }
+            if (!STATUS_REJECTED.equals(locked.getStatus())
+                    && !"CANCELLED".equals(locked.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "审批实例状态 " + locked.getStatus() + " 不可重启提交");
+            }
+            if (first == null) {
+                // 锁内复检后确为驳回/作废重提：小额自过先过 fail-closed 收口。
+                assertNoApplicableNodeMayAutoApprove(type, def, nodes, effectiveAmountCents);
+            }
             // REJECTED / CANCELLED → restart for resubmit
-            ApprovalInstance locked = instanceRepository.findByIdForUpdate(existing.getInstanceId()).orElseThrow();
             skipOpenTasks(locked.getInstanceId());
             locked.setDefId(def.getDefId());
             locked.setTitle(resolvedTitle);
@@ -353,6 +368,10 @@ public class ApprovalWorkflowService {
             return;
         }
 
+        if (first == null) {
+            // 新建小额自过先过 fail-closed 收口再落实例。
+            assertNoApplicableNodeMayAutoApprove(type, def, nodes, effectiveAmountCents);
+        }
         ApprovalInstance instance = new ApprovalInstance();
         instance.setDefId(def.getDefId());
         instance.setBizType(type);
@@ -1893,7 +1912,13 @@ public class ApprovalWorkflowService {
                 || instance.getDefinitionSnapshotJson().isBlank()) {
             return null;
         }
-        return decodeDefinitionSnapshot(instance.getDefinitionSnapshotJson());
+        DefinitionSnapshot snapshot = decodeDefinitionSnapshot(instance.getDefinitionSnapshotJson());
+        if (instance.getBizType() != null && !instance.getBizType().equals(snapshot.bizType())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "审批实例定义快照 bizType 与实例不一致（instanceId=" + instance.getInstanceId()
+                            + "），请联系管理员核查后重试");
+        }
+        return snapshot;
     }
 
     /**
@@ -1957,36 +1982,66 @@ public class ApprovalWorkflowService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "审批实例定义快照损坏，请联系管理员核查后重试");
         }
+        // 解码校验与 validateNodeDto 同口径：快照决定在途实例的审批人/会签/金额门槛，
+        // 重复 seq、非法 passRule、min>max 等损坏值放行会让推进逻辑按错误计划走。
         if (root == null || !root.isObject()
+                || !root.path("version").isIntegralNumber()
                 || root.path("version").asInt(-1) != DEFINITION_SNAPSHOT_VERSION
-                || !root.path("nodes").isArray()) {
+                || !root.path("nodes").isArray() || root.path("nodes").isEmpty()
+                || !root.path("defId").isIntegralNumber() || root.path("defId").asLong() <= 0
+                || textOrNull(root, "bizType") == null || textOrNull(root, "bizType").isBlank()
+                || !booleanOrNull(root, "enabled") || !booleanOrNull(root, "noSelfApproval")) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "审批实例定义快照版本/结构不支持，请联系管理员核查后重试");
         }
+        long defId = root.path("defId").asLong();
         List<ApprovalNode> nodes = new ArrayList<>();
+        java.util.Set<Integer> seenSeqs = new java.util.HashSet<>();
+        java.util.Set<Long> seenNodeIds = new java.util.HashSet<>();
         for (JsonNode n : root.path("nodes")) {
-            if (!n.isObject() || !n.path("seq").isIntegralNumber()) {
+            String nodeName = textOrNull(n, "nodeName");
+            String assigneeType = textOrNull(n, "assigneeType");
+            String assigneeValue = textOrNull(n, "assigneeValue");
+            String passRule = textOrNull(n, "passRule");
+            Long minCents = integralOrNull(n, "minAmountCents");
+            Long maxCents = integralOrNull(n, "maxAmountCents");
+            boolean amountsValid = (n.path("minAmountCents").isNull() || minCents != null)
+                    && (n.path("maxAmountCents").isNull() || maxCents != null)
+                    && (minCents == null || minCents >= 0)
+                    && (maxCents == null || maxCents >= 0)
+                    && (minCents == null || maxCents == null || minCents <= maxCents);
+            if (!n.isObject()
+                    || !n.path("seq").isIntegralNumber() || n.path("seq").asInt() <= 0
+                    || !seenSeqs.add(n.path("seq").asInt())
+                    || !n.path("nodeId").isIntegralNumber() || n.path("nodeId").asLong() <= 0
+                    || !seenNodeIds.add(n.path("nodeId").asLong())
+                    || nodeName == null || nodeName.isBlank() || nodeName.trim().length() > 64
+                    || assigneeType == null
+                    || !ASSIGNEE_TYPES.contains(assigneeType.trim().toUpperCase(Locale.ROOT))
+                    || assigneeValue == null || assigneeValue.isBlank()
+                    || assigneeValue.trim().length() > 64
+                    || (passRule != null && !passRule.isBlank()
+                            && !PASS_RULES.contains(passRule.trim().toUpperCase(Locale.ROOT)))
+                    || !amountsValid) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "审批实例定义快照节点损坏，请联系管理员核查后重试");
             }
             ApprovalNode node = new ApprovalNode();
-            node.setNodeId(n.path("nodeId").isIntegralNumber() ? n.path("nodeId").asLong() : null);
-            node.setDefId(root.path("defId").isIntegralNumber() ? root.path("defId").asLong() : null);
+            node.setNodeId(n.path("nodeId").asLong());
+            node.setDefId(defId);
             node.setSeq(n.path("seq").asInt());
-            node.setNodeName(textOrNull(n, "nodeName"));
-            node.setAssigneeType(textOrNull(n, "assigneeType"));
-            node.setAssigneeValue(textOrNull(n, "assigneeValue"));
-            String passRule = textOrNull(n, "passRule");
-            node.setPassRule(passRule == null || passRule.isBlank() ? "ANY" : passRule);
-            node.setMinAmountCents(n.path("minAmountCents").isIntegralNumber()
-                    ? n.path("minAmountCents").asLong() : null);
-            node.setMaxAmountCents(n.path("maxAmountCents").isIntegralNumber()
-                    ? n.path("maxAmountCents").asLong() : null);
+            node.setNodeName(nodeName);
+            node.setAssigneeType(assigneeType.trim().toUpperCase(Locale.ROOT));
+            node.setAssigneeValue(assigneeValue);
+            node.setPassRule(passRule == null || passRule.isBlank()
+                    ? "ANY" : passRule.trim().toUpperCase(Locale.ROOT));
+            node.setMinAmountCents(minCents);
+            node.setMaxAmountCents(maxCents);
             nodes.add(node);
         }
         nodes.sort(Comparator.comparing(ApprovalNode::getSeq));
         return new DefinitionSnapshot(
-                root.path("defId").isIntegralNumber() ? root.path("defId").asLong() : null,
+                defId,
                 textOrNull(root, "bizType"),
                 textOrNull(root, "defName"),
                 root.path("enabled").isBoolean() ? root.path("enabled").asBoolean() : null,
@@ -1998,6 +2053,17 @@ public class ApprovalWorkflowService {
     private static String textOrNull(JsonNode node, String field) {
         JsonNode v = node.path(field);
         return v.isTextual() ? v.asText() : null;
+    }
+
+    /** 字段为布尔或 JSON null/缺失才合法；字符串 "true" 等损坏值不降级为 null。 */
+    private static boolean booleanOrNull(JsonNode node, String field) {
+        JsonNode v = node.path(field);
+        return v.isBoolean() || v.isNull() || v.isMissingNode();
+    }
+
+    private static Long integralOrNull(JsonNode node, String field) {
+        JsonNode v = node.path(field);
+        return v.isIntegralNumber() ? v.asLong() : null;
     }
 
     private void createTasksForNode(ApprovalInstance instance, ApprovalNode node) {

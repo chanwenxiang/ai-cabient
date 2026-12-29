@@ -41,7 +41,7 @@
         <el-input
           v-model="keyword"
           clearable
-          placeholder="商品名 / 券名"
+          placeholder="兑换项ID / 商品名 / 券名"
           @keyup.enter="search"
           @clear="search"
         />
@@ -61,7 +61,7 @@
           :actions="rowActions"
           :action-width="120"
           actions-testid="points-redeem"
-          empty-text="暂无兑换项"
+          :empty-text="keyword.trim() ? '无匹配兑换项，请调整关键词' : '暂无兑换项'"
           :csv="csvOptions"
           @action="onAction"
         >
@@ -354,6 +354,7 @@ function filterByKeyword(rows: RedeemItem[]): RedeemItem[] {
   if (!kw) return rows;
   return rows.filter(
     (row) =>
+      String(row.itemId).includes(kw) ||
       String(row.title || '')
         .toLowerCase()
         .includes(kw) ||

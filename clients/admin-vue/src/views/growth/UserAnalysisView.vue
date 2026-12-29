@@ -83,12 +83,32 @@
       </div>
     </div>
 
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="applyKeyword">
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="用户ID / 姓名 / 手机（脱敏值，名单内筛选）"
+          @keyup.enter="applyKeyword"
+          @clear="applyKeyword"
+        />
+      </el-form-item>
+      <el-form-item class="filter-item-actions">
+        <el-button type="primary" @click="applyKeyword">查询</el-button>
+        <el-button @click="resetKeyword">重置</el-button>
+      </el-form-item>
+    </el-form>
+
     <div class="split-grid">
       <el-card shadow="never" class="inner-card">
         <template #header
           ><span class="inner-title">复购用户 TOP10（累计≥2单，按累计毛消费）</span></template
         >
-        <el-table :data="s?.topRepeatBuyers || []" size="small" empty-text="暂无数据">
+        <el-table
+          :data="filteredTopRepeatBuyers"
+          size="small"
+          :empty-text="keyword.trim() ? '名单内无匹配用户，可清空关键词看全部' : '暂无数据'"
+        >
           <el-table-column
             prop="userId"
             label="用户ID"
@@ -144,7 +164,11 @@
             >
           </div>
         </template>
-        <el-table :data="dormantPageRows" size="small" empty-text="暂无数据">
+        <el-table
+          :data="dormantPageRows"
+          size="small"
+          :empty-text="keyword.trim() ? '名单内无匹配用户，可清空关键词看全部' : '暂无数据'"
+        >
           <el-table-column
             prop="userId"
             label="用户ID"
@@ -183,10 +207,10 @@
           </el-table-column>
         </el-table>
         <el-pagination
-          v-if="(s?.dormantUsers?.length || 0) > dormantPageSize"
+          v-if="filteredDormantUsers.length > dormantPageSize"
           v-model:current-page="dormantPage"
           :page-size="dormantPageSize"
-          :total="s?.dormantUsers?.length || 0"
+          :total="filteredDormantUsers.length"
           layout="total, prev, pager, next"
           small
           style="margin-top: 8px; justify-content: flex-end"
@@ -258,7 +282,7 @@
 <script setup lang="ts">
 import InlineNotice from '@/components/InlineNotice.vue';
 import { yuanTextNone as yuan, centsToYuanFixed, yuanToCents } from '@/utils/display';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { createLoadSeq } from '@/composables/createLoadSeq';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Refresh } from '@element-plus/icons-vue';
@@ -305,6 +329,8 @@ const days = ref([7, 30, 90].includes(queryDays) ? queryDays : 30);
 /** 屏幕上数据实际对应的窗口：切换/失败时旧数据不得顶着新窗口标签 */
 const loadedDays = ref(days.value);
 const loadFailed = ref(false);
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
+const appliedKeyword = ref(keyword.value);
 const dormantPage = ref(1);
 const dormantPageSize = 20;
 const s = ref<Summary | null>(null);
@@ -513,11 +539,53 @@ const dormantTruncText = computed(() => {
   const shown = s.value?.dormantUsers?.length ?? 0;
   return total != null && total > shown ? `，当前仅列 ${shown}/${total}` : '';
 });
+// 关键词在已加载名单内过滤（复购 TOP10 / 沉睡最多 1000 人，截断已明示）；
+// 姓名/手机后端已脱敏，故按脱敏展示值与用户ID匹配，不假装能按完整手机号搜。
+function matchesKeyword(row: Row) {
+  const kw = appliedKeyword.value.trim().toLowerCase();
+  if (!kw) return true;
+  return [row.userId, row.name, row.phone, displayNamePhone(row)].some((x) =>
+    String(x || '')
+      .toLowerCase()
+      .includes(kw)
+  );
+}
+const filteredTopRepeatBuyers = computed(() =>
+  (s.value?.topRepeatBuyers || []).filter(matchesKeyword)
+);
+const filteredDormantUsers = computed(() => (s.value?.dormantUsers || []).filter(matchesKeyword));
 const dormantPageRows = computed(() => {
-  const rows = s.value?.dormantUsers || [];
+  const rows = filteredDormantUsers.value;
   const start = (dormantPage.value - 1) * dormantPageSize;
   return rows.slice(start, start + dormantPageSize);
 });
+
+function applyKeyword() {
+  appliedKeyword.value = keyword.value;
+  dormantPage.value = 1;
+  void router.replace({
+    query: {
+      ...route.query,
+      keyword: keyword.value.trim() ? keyword.value.trim() : undefined
+    }
+  });
+}
+
+function resetKeyword() {
+  keyword.value = '';
+  applyKeyword();
+}
+
+watch(
+  () => route.query.keyword,
+  () => {
+    const next = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+    if (next === keyword.value) return;
+    keyword.value = next;
+    appliedKeyword.value = next;
+    dormantPage.value = 1;
+  }
+);
 function avgTicket(row: Row) {
   const n = Number(row.orderCount || 0);
   const cents = spentCents(row);

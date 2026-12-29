@@ -13,6 +13,7 @@
     "OpsGapFeaturesController#salesReports": "销售报表分页：CompetitiveGapService.salesReport 先取 allowedDeviceIds，再对请求 deviceId 做 contains 判断（越权 ⇒ 空表）并收敛为单元素集合下推（非同族缺陷；改动此方法必须保持「交集」语义）",
     "OpsGapFeaturesController#salesReportsExport": "销售报表导出：与 salesReports 同一个 service 方法（导出面同源判据），越权 deviceId 只会得空 CSV（非同族缺陷）",
     "OpsGapFeaturesController#stockHealth": "库存健康分页：DeviceAssetService.stockHealth 以 allowedDeviceIds 为源、loadFilteredDevices 里 `allowed == null || allowed.contains(deviceId)` 与请求柜号取交集（非同族缺陷）",
-    "OpsGapFeaturesController#exportStockHealth": "导出 CSV 走 deviceAssetService.stockHealth(operatorId, ...)，服务内 merchantScopeService.allowedDeviceIds(operatorId) 与 deviceFilter 在 loadFilteredDevices（DeviceAssetService.java:448-449）做交集过滤，设备范围已下推；self.stockHealth 重载代理调用使静态 R4 追踪不到服务入口"
+    "OpsGapFeaturesController#exportStockHealth": "导出 CSV 走 deviceAssetService.stockHealth(operatorId, ...)，服务内 merchantScopeService.allowedDeviceIds(operatorId) 与 deviceFilter 在 loadFilteredDevices（DeviceAssetService.java:448-449）做交集过滤，设备范围已下推；self.stockHealth 重载代理调用使静态 R4 追踪不到服务入口",
+    "OpsExceptionController#list": "异常中心定位过滤：OpsExceptionService.listInternal 先取 merchantScopeService.allowedDeviceIds(operatorId)，再把请求 deviceId/sessionId/keyword 与 scopedDevices 取交集下推 repository.findFiltered（越权设备只得空页），判据等价于范围优先（非同族缺陷）"
   }
 }

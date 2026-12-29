@@ -51,6 +51,7 @@ class PlatformFundServiceTest {
     private SystemConfigService systemConfigService;
     private OpsAlertDispatcher alertDispatcher;
     private ScheduledTaskService taskService;
+    private com.aicabinet.trade.mapper.LineWithdrawRequestMapper lineWithdrawMapper;
     private PlatformFundService service;
 
     @BeforeEach
@@ -78,6 +79,13 @@ class PlatformFundServiceTest {
         when(systemConfigService.getDouble(anyString(), anyDouble()))
                 .thenAnswer(inv -> inv.getArgument(1));
         when(flowMapper.insert(any(PlatformFundFlow.class))).thenReturn(1);
+        // fail-closed：在途口径必须装配线长侧（缺失即拦打款）；默认无在途
+        lineWithdrawMapper = mock(com.aicabinet.trade.mapper.LineWithdrawRequestMapper.class);
+        org.mockito.Mockito.lenient()
+                .when(lineWithdrawMapper.sumNetPendingByChannel(anyString(),
+                        org.mockito.ArgumentMatchers.nullable(Long.class)))
+                .thenReturn(0L);
+        service.setLineWithdrawMapper(lineWithdrawMapper);
     }
 
     private PlatformFundAccount wechatAccount(long balanceCents) {
@@ -92,32 +100,48 @@ class PlatformFundServiceTest {
 
     // ── gatePayout ────────────────────────────────────────────────────────
 
-@Test
-    void gatePayout_noAccount_softStartAlertAndAllow() {
+    /** fail-closed：渠道未登记台账 ⇒ 备付无从校验，必须拦打款（不再软启动放行）。 */
+    @Test
+    void gatePayout_noAccount_blocksAndAlerts() {
         when(accountMapper.findByChannel("WECHAT")).thenReturn(Optional.empty());
 
-        assertThat(service.gatePayout("WECHAT", 1_000L, 9L)).isEmpty();
+        Optional<String> reason = service.gatePayout("WECHAT", 1_000L, 9L);
+        assertThat(reason).isPresent();
+        assertThat(reason.get()).contains("台账未登记").contains("WECHAT");
         verify(alertDispatcher).trySend(eq(PlatformFundService.ALERT_SHORT),
-                eq("平台资金池台账未登记（不影响放行）"), contains("未登记"), any());
+                eq("提现打款被备付校验拦截（台账未登记）"), contains("未登记"), any());
     }
 
     /**
-     * #14 结案钉（2026-12-10）：{@code platform_fund_account} 在全部迁移里**没有任何 INSERT 种子**
-     * （V341 只建表；`insert into platform_fund_account` 全仓 0 处）⇒ 默认 ALIPAY 未登记台账，
-     * gatePayout 走软启动「未登记不拦截」，因此「ALIPAY 单被备付拦截后永久悬挂」的前提**默认不成立**。
-     *
-     * <p>但它仍是有条件的真问题：一旦运营在运营台登记了 ALIPAY 账户，就会进入拦截分支 ——
-     * 而 {@code MerchantWithdrawRequestMapper.findFundingRetryCandidates:248} 硬编码
-     * {@code payChannel = "WECHAT"}，那时 ALIPAY 单无人捞起、无终态、无自动解冻。所以修法
-     * （去掉通道字面量）不变，严重度取决于是否登记过该账户。</p>
+     * 2026-12-28 fail-closed 收口：原先 ALIPAY 未登记台账会软启动放行（见 #14 结案钉）；
+     * 如今与 WECHAT 同口径——未登记一律拦打款，登记账户与余额后重试。
      */
     @Test
-    void gatePayout_alipayNotRegistered_softStartAllows() {
+    void gatePayout_alipayNotRegistered_blocks() {
         when(accountMapper.findByChannel("ALIPAY")).thenReturn(Optional.empty());
 
-        assertThat(service.gatePayout("ALIPAY", 1_000L, 9L)).isEmpty();
+        Optional<String> reason = service.gatePayout("ALIPAY", 1_000L, 9L);
+        assertThat(reason).isPresent();
+        assertThat(reason.get()).contains("台账未登记").contains("ALIPAY");
         verify(alertDispatcher).trySend(eq(PlatformFundService.ALERT_SHORT),
-                eq("平台资金池台账未登记（不影响放行）"), contains("ALIPAY"), any());
+                eq("提现打款被备付校验拦截（台账未登记）"), contains("ALIPAY"), any());
+    }
+
+    /** 线长侧在途口径组件未装配 ⇒ 备付少算在途会虚高放行，必须 fail-closed 拦打款。 */
+    @Test
+    void gatePayout_lineWithdrawMapperMissing_blocks() {
+        PlatformFundService noLine = new PlatformFundService(accountMapper, flowMapper, withdrawMapper,
+                splitMapper, systemConfigService, alertDispatcher, taskService,
+                new PlatformFundFlowService(accountMapper, flowMapper),
+                Clock.fixed(Instant.parse("2026-10-12T00:00:00Z"), ZoneId.of("Asia/Shanghai")),
+                mock(PlatformFundService.class));
+        when(accountMapper.findByChannel("WECHAT")).thenReturn(Optional.of(wechatAccount(100_000L)));
+
+        Optional<String> reason = noLine.gatePayout("WECHAT", 1_000L, 9L);
+        assertThat(reason).isPresent();
+        assertThat(reason.get()).contains("在途口径未装配");
+        verify(alertDispatcher).trySend(eq(PlatformFundService.ALERT_SHORT),
+                eq("提现打款被备付校验拦截（守卫未装配）"), contains("线长提现侧缺失"), any());
     }
 
     @Test

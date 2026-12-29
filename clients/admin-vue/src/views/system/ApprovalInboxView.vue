@@ -37,7 +37,31 @@
         待办共 {{ inboxPendingTotal }} 条，本页仅加载最近 {{ INBOX_FETCH_LIMIT }}
         条，超出部分暂未显示；处理完当前批次后刷新即可继续。
       </div>
-      <CrudTable :table="crud" row-key="taskId" selectable empty-text="暂无待审批事项">
+      <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+        <el-form-item label="关键词" class="filter-item-grow">
+          <el-input
+            v-model="keyword"
+            clearable
+            placeholder="标题 / 单号 / 业务类型 / 节点 / 提交人"
+            @keyup.enter="search"
+            @clear="search"
+          />
+        </el-form-item>
+        <el-form-item class="filter-item-actions">
+          <el-button type="primary" @click="search">查询</el-button>
+          <el-button @click="reset">重置</el-button>
+        </el-form-item>
+      </el-form>
+      <CrudTable
+        :table="crud"
+        row-key="taskId"
+        selectable
+        :empty-text="
+          keyword.trim()
+            ? `未在已加载待办中找到与「${keyword.trim()}」匹配的事项，可清空关键词看全部`
+            : '暂无待审批事项'
+        "
+      >
         <el-table-column label="审批事项" min-width="260">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row)">{{ row.title }}</el-button>
@@ -241,8 +265,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { displayLabel } from '@aicabinet/shared-dict';
@@ -287,6 +311,8 @@ type ApprovalTask = {
 
 const auth = useAuthStore();
 const route = useRoute();
+const router = useRouter();
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 /** 节点 SLA 24h（ApprovalTimeoutScheduler）：超期明示，不让超时待办与新单无区别。 */
 function overdueText(row: ApprovalTask): string {
   if (!row.createdAt) return '';
@@ -484,8 +510,27 @@ const crud = useCrudTable<ApprovalTask>({
         );
       }
     }
+    // 关键词只在已加载的最近 INBOX_FETCH_LIMIT 条内过滤（截断提示已明示上限）
+    const kw = keyword.value.trim().toLowerCase();
+    const filtered = kw
+      ? all.filter((t) =>
+          [
+            t.taskId,
+            t.title,
+            t.bizId,
+            t.bizType,
+            bizLabel(t.bizType),
+            t.nodeName,
+            t.submitterName
+          ].some((x) =>
+            String(x || '')
+              .toLowerCase()
+              .includes(kw)
+          )
+        )
+      : all;
     const start = params.page * params.size;
-    const items = all.slice(start, start + params.size);
+    const items = filtered.slice(start, start + params.size);
     // 当前页金额/关键字段并发回填（失败不挡列表，批量通过时再拦截盲批）
     await Promise.all(
       items.filter(isSupported).map((task) =>
@@ -494,10 +539,35 @@ const crud = useCrudTable<ApprovalTask>({
         })
       )
     );
-    // U-F9：分页 total 只报已加载条数（全量见上方截断提示），尾页不再是无提示空表
-    return { items, total: all.length };
+    // U-F9：分页 total 只报已加载（关键词过滤后）条数，尾页不再是无提示空表
+    return { items, total: filtered.length };
   }
 });
+
+function search() {
+  void router.replace({
+    query: {
+      ...route.query,
+      keyword: keyword.value.trim() ? keyword.value.trim() : undefined
+    }
+  });
+  void crud.search();
+}
+
+function reset() {
+  keyword.value = '';
+  search();
+}
+
+watch(
+  () => route.query.keyword,
+  () => {
+    const next = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+    if (next === keyword.value) return;
+    keyword.value = next;
+    void crud.search();
+  }
+);
 
 const selectedSupported = computed(() =>
   crud

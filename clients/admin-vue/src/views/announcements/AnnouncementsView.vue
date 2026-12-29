@@ -26,7 +26,7 @@
         <el-input
           v-model="keyword"
           clearable
-          placeholder="标题"
+          placeholder="标题 / 内容 / 公告编号"
           @keyup.enter="search"
           @clear="search"
         />

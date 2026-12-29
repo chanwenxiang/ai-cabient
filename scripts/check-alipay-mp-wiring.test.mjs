@@ -253,4 +253,55 @@ function expectFail(sources, fragment, label) {
   expectFail(s, '仍以壳 ACK 环境变量拦 release', '壳 ACK 拦截回潮');
 }
 
+// —— ⑪ 子串假绿收紧（2026-12-29）：字符串/仅定义/echo/if:false 不算接线 ——
+{
+  const s = baseSources();
+  s.consumerApi =
+    "export function consumerAlipayLogin(c) { return c; } const tip = 'consumerAlipayLogin( getAuthCode( res.authCode';";
+  expectFail(s, 'consumerAlipayLogin', '仅定义+字符串提及冒充登录落地');
+}
+{
+  const s = baseSources();
+  s.recharge =
+    "export function invokeAlipayTradePay(n) {} const tip = 'invokeAlipayTradePay( tradePay({ MINI_APP 6004';";
+  expectFail(s, 'invokeAlipayTradePay', '仅定义+字符串提及冒充收银台');
+}
+{
+  const s = baseSources();
+  s.recharge = s.recharge.replace(/code === '6004'/, "code === '600X' /* '6004' */");
+  expectFail(s, '6004', '6004 只在注释里');
+}
+{
+  const s = baseSources();
+  s.paymentService = 'class P { static final String PAY_SCENE_MINI_APP = "MINI_APP"; }';
+  expectFail(s, 'PAY_SCENE_MINI_APP', '仅常量定义无场景判定');
+}
+{
+  const s = baseSources();
+  s.alipayClient = 'class C { String x = "JSAPI_PAY buyer_id"; }';
+  expectFail(s, 'JSAPI_PAY', 'JSAPI_PAY/buyer_id 只在无关字符串');
+}
+{
+  const s = baseSources();
+  s.ciYml = s.ciYml.replace(
+    'run: pnpm --filter @aicabinet/consumer-mp run build:mp-alipay:dev',
+    'run: echo run build:mp-alipay:dev'
+  );
+  expectFail(s, '未无条件跑 build:mp-alipay:dev', 'CI echo 冒充编译门');
+}
+{
+  const s = baseSources();
+  s.ciYml = s.ciYml.replace(
+    '- name: Consumer MP alipay build (compile gate)',
+    '- name: Consumer MP alipay build (compile gate)\n        if: false'
+  );
+  expectFail(s, '未无条件跑 build:mp-alipay:dev', 'CI 步骤 if:false 关掉编译门');
+}
+{
+  const s = baseSources();
+  s.entryOptions = "const tip = 'getLaunchOptionsSync()';";
+  s.indexPage = 'readEntryOptions();';
+  expectFail(s, 'getLaunchOptionsSync', '启动参数只在字符串里');
+}
+
 console.log(`✅ ${TAG} 通过（${checks} 条断言）`);

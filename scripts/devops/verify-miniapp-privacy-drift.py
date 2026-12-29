@@ -39,6 +39,7 @@ GATE = ROOT / "scripts" / "check-miniapp-privacy-declaration.mjs"
 # AssertionError 且无人接线发现。现真实调用方是 merchant-mp（补货签到定位），
 # 夹具改锚 merchant manifest；consumer 若恢复定位调用，门禁本身会覆盖它。
 MERCHANT_MANIFEST = ROOT / "clients" / "merchant-mp" / "src" / "manifest.json"
+ORG_SCOPE = ROOT / "clients" / "merchant-mp" / "src" / "utils" / "org-scope.ts"
 
 DESC = "用于补货签到校验是否到达柜机位置"
 REQUIRED_LINE = b'    "requiredPrivateInfos": ["getLocation"]\n'
@@ -150,10 +151,31 @@ CASES = [
         "含 src/manifest.json 的小程序",
         replace_tokens(GATE, [(b"const MIN_APPS = 2;", b"const MIN_APPS = 99;")]),
     ),
+    Case(
+        "括号访问 uni['chooseLocation'] 未声明",
+        True,
+        "未声明实际调用的隐私接口",
+        lambda: write(ORG_SCOPE, read(ORG_SCOPE) + b"\nconst _p = () => uni['chooseLocation']({});\n"),
+    ),
+    Case(
+        "my.chooseAddress 未声明",
+        True,
+        "未声明实际调用的隐私接口",
+        lambda: write(ORG_SCOPE, read(ORG_SCOPE) + b"\nconst _q = () => my.chooseAddress({});\n"),
+    ),
+    Case(
+        "注释/字符串提及不算调用",
+        False,
+        "",
+        lambda: write(
+            ORG_SCOPE,
+            read(ORG_SCOPE) + "\n// uni.chooseLocation(\nconst _r = 'uni.chooseAddress(';\n".encode(),
+        ),
+    ),
     Case("全部还原后回绿", False, "", lambda: None),
 ]
 
-TARGETS = [MERCHANT_MANIFEST, GATE]
+TARGETS = [MERCHANT_MANIFEST, GATE, ORG_SCOPE]
 
 
 def main() -> int:

@@ -104,6 +104,13 @@ public class RepairTicketService {
     @Transactional(readOnly = true)
     public PageResult<RepairTicketDto> list(Long operatorId, String status, String deviceId,
                                             String priority, String faultType, int page, int size) {
+        return list(operatorId, status, deviceId, priority, faultType, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<RepairTicketDto> list(Long operatorId, String status, String deviceId,
+                                            String priority, String faultType, String keyword,
+                                            int page, int size) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_REPAIR_LIST, PERM_OPS_DEVICE_LIST);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
@@ -127,6 +134,20 @@ public class RepairTicketService {
         }
         if (faultType != null && !faultType.isBlank() && !"ALL".equalsIgnoreCase(faultType)) {
             q.eq(RepairTicket::getFaultType, faultType.trim());
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            // LIKE 通配符转义：%/_ 按字面匹配；关键词组与上方状态/设备范围同为 AND，
+            // 只在已收敛的数据范围内命中，不借关键词越权看范围外工单。
+            String kw = keyword.trim()
+                    .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            q.and(w -> w.like(RepairTicket::getTitle, kw)
+                    .or().like(RepairTicket::getDeviceId, kw)
+                    .or().like(RepairTicket::getDeviceName, kw)
+                    .or().like(RepairTicket::getMerchantId, kw)
+                    .or().like(RepairTicket::getMerchantName, kw)
+                    .or().like(RepairTicket::getAssignee, kw)
+                    .or().like(RepairTicket::getRemark, kw)
+                    .or().apply("CAST(ticket_id AS TEXT) LIKE {0}", "%" + kw + "%"));
         }
         q.orderByDesc(RepairTicket::getCreatedAt);
         Page<RepairTicket> result = ticketMapper.selectPage(new Page<>(p + 1L, s), q);

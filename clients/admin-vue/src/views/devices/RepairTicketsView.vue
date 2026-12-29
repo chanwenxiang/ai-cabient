@@ -25,6 +25,15 @@
     </template>
 
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="工单号 / 标题 / 设备 / 商户 / 负责人…"
+          @keyup.enter="search"
+          @clear="search"
+        />
+      </el-form-item>
       <el-form-item label="状态" class="filter-item-sm">
         <el-select v-model="status" clearable placeholder="全部" @change="search">
           <el-option
@@ -65,8 +74,9 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item>
+      <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
+        <el-button @click="reset">重置</el-button>
       </el-form-item>
     </el-form>
 
@@ -80,7 +90,11 @@
           :actions="rowActions"
           :action-width="190"
           actions-testid="repair"
-          empty-text="暂无维修工单"
+          :empty-text="
+            keyword.trim()
+              ? `未找到与「${keyword.trim()}」相关的维修工单，可清空关键词查看全部`
+              : '暂无维修工单'
+          "
           sort-field-label="工单号"
           @action="onAction"
         >
@@ -474,6 +488,7 @@ interface Detail {
 const route = useRoute();
 const { canAccessPath, goPath } = useNavAccess();
 const saving = ref(false);
+const keyword = ref('');
 const status = ref('');
 const deviceId = ref('');
 const priority = ref('');
@@ -490,6 +505,7 @@ const crud = useCrudTable<Ticket>({
       page: String(params.page), // 0 起（useCrudTable 已换算）
       size: String(params.size)
     });
+    if (keyword.value.trim()) q.set('keyword', keyword.value.trim());
     if (status.value) q.set('status', status.value);
     if ((deviceId.value ?? '').trim()) q.set('deviceId', (deviceId.value ?? '').trim());
     if (priority.value) q.set('priority', priority.value);
@@ -503,7 +519,8 @@ const crud = useCrudTable<Ticket>({
   sort: { prop: 'ticketId', mode: 'local' }
 });
 
-/** 设备详情等入口带 deviceId 时覆盖筛选；keep-alive 复用须再同步 */
+/** 设备详情等入口带 deviceId 时覆盖筛选；keep-alive 复用须再同步。
+ * 定位键 keyword/ticketId 落关键词框（跳当前工单），不打开全部数据。 */
 function applyRouteQuery() {
   let changed = false;
   if ('deviceId' in route.query) {
@@ -512,6 +529,16 @@ function applyRouteQuery() {
       deviceId.value = next;
       changed = true;
     }
+  }
+  const routeKeyword =
+    typeof route.query.keyword === 'string'
+      ? route.query.keyword
+      : typeof route.query.ticketId === 'string'
+        ? route.query.ticketId
+        : null;
+  if (routeKeyword !== null && routeKeyword !== keyword.value) {
+    keyword.value = routeKeyword;
+    changed = true;
   }
   return changed;
 }
@@ -711,6 +738,15 @@ function search() {
   void crud.search();
 }
 
+function reset() {
+  keyword.value = '';
+  status.value = '';
+  deviceId.value = '';
+  priority.value = '';
+  faultType.value = '';
+  void crud.search();
+}
+
 function openCreate() {
   form.deviceId = deviceId.value || '';
   form.title = '';
@@ -902,7 +938,7 @@ onActivated(() => {
 });
 
 watch(
-  () => route.query.deviceId,
+  () => [route.query.deviceId, route.query.keyword, route.query.ticketId] as const,
   () => {
     if (applyRouteQuery()) {
       void crud.search();

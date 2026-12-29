@@ -212,6 +212,12 @@ public class WarehouseStocktakeService {
     @Transactional(readOnly = true)
     public PageResult<StocktakeDto> listPage(
             Long operatorId, String status, String warehouseId, int page, int size) {
+        return listPage(operatorId, status, warehouseId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<StocktakeDto> listPage(
+            Long operatorId, String status, String warehouseId, String keyword, int page, int size) {
         authorize(operatorId, PERM_OPS_WAREHOUSE_LIST,
                 warehouseId == null || warehouseId.isBlank() ? null : warehouseId.trim());
         int p = Math.max(page, 0);
@@ -219,7 +225,7 @@ public class WarehouseStocktakeService {
         // 空白仓 = 范围内全部仓下推；指名仓已在 authorize 过范围。
         java.util.Collection<String> scope = warehouseId == null || warehouseId.isBlank()
                 ? warehouseService.pushdownWarehouseIds(operatorId) : null;
-        var result = stocktakeRepository.searchPage(status, warehouseId, scope, p, s);
+        var result = stocktakeRepository.searchPage(status, warehouseId, scope, keyword, p, s);
         List<StocktakeDto> items = result.getRecords().stream().map(this::toDto).toList();
         return new PageResult<>(items, p, s, result.getTotal());
     }
@@ -270,8 +276,12 @@ public class WarehouseStocktakeService {
         // 🔴 V312：录入时即落分类，并**在此处**校验方向一致性 ——
         //   这是最早的拦截点（录入时就能发现填反），比等到过账时再拦友好得多。
         //   方向填反时统计会把「货多了」算成「货少了」，报表上很难发现。
-        String diffReason = counted == null ? null : trimToNull(request.diffReason());
-        if (counted != null && !StocktakeDiffReason.matchesDirection(line.getDiffQty(), diffReason)) {
+        // 盲盘未完成时不收差异原因：方向校验的成败本身就是账面 oracle
+        // （试填盘亏类/盘盈类看是否报错即可反推账面在实盘哪一侧）。
+        // 完成揭示后再过账，盘亏原因走 lossDiffReason 补录。
+        String diffReason = counted == null || blindHidden(st) ? null : trimToNull(request.diffReason());
+        if (counted != null && !blindHidden(st)
+                && !StocktakeDiffReason.matchesDirection(line.getDiffQty(), diffReason)) {
             // MA-517：diff=0 时不得在文案里回显「盘盈/盘亏」与具体差值——盲盘下会泄露账面=实盘，
             // 且 0 被说成「盘盈」本身就是错的。
             String hint = line.getDiffQty() == 0
@@ -292,7 +302,7 @@ public class WarehouseStocktakeService {
         }
         refreshTotals(st);
         stocktakeRepository.save(st);
-        return toLineDto(line);
+        return toLineDto(line, blindHidden(st));
     }
 
     @Transactional
@@ -704,9 +714,17 @@ public class WarehouseStocktakeService {
         }
     }
 
+    /** 盲盘且未完成（DRAFT/IN_PROGRESS）时账面与差异不得下发，录入完成才揭示。 */
+    private static boolean blindHidden(WarehouseStocktake st) {
+        return "BLIND".equals(st.getMode())
+                && (CabinetConstants.PROMOTION_STATUS_DRAFT.equals(st.getStatus())
+                || STATUS_IN_PROGRESS.equals(st.getStatus()));
+    }
+
     private StocktakeDto toDto(WarehouseStocktake st) {
+        boolean hidden = blindHidden(st);
         List<StocktakeLineDto> lines = lineRepository.findByStocktakeIdOrderByLineIdAsc(st.getStocktakeId())
-                .stream().map(this::toLineDto).toList();
+                .stream().map(line -> toLineDto(line, hidden)).toList(); 
         Warehouse warehouse = warehouseRepository.findById(st.getWarehouseId()).orElse(null);
         String warehouseName = warehouse == null ? st.getWarehouseId() : warehouse.getWarehouseName();
         String autoParty = autoLossResponsibleParty(warehouse);
@@ -717,10 +735,10 @@ public class WarehouseStocktakeService {
                 warehouseName,
                 st.getMode(),
                 st.getStatus(),
-                st.getBookQty(),
+                hidden ? null : st.getBookQty(),
                 st.getCountedQty(),
-                st.getDiffQty(),
-                st.getDiffLineCount(),
+                hidden ? null : st.getDiffQty(),
+                hidden ? null : st.getDiffLineCount(), 
                 st.getOperatorId(),
                 st.getNotes(),
                 st.getCreatedAt(),
@@ -733,7 +751,7 @@ public class WarehouseStocktakeService {
                 PARTY_LINE_LEADER.equals(autoParty) ? warehouse.getLineLeaderUserId() : null);
     }
 
-    private StocktakeLineDto toLineDto(WarehouseStocktakeLine line) {
+    private StocktakeLineDto toLineDto(WarehouseStocktakeLine line, boolean hidden) {
         String skuName = skuCatalogRepository.findById(line.getSkuId())
                 .map(s -> s.getSkuName())
                 .orElse(line.getSkuId());
@@ -749,10 +767,10 @@ public class WarehouseStocktakeService {
                 line.getBatchNo(),
                 line.getProductionDate(),
                 line.getExpiryDate(),
-                line.getBookQty(),
+                hidden ? null : line.getBookQty(),
                 line.getCountedQty(),
-                line.getDiffQty(),
-                line.getStatus(),
+                hidden ? null : line.getDiffQty(),
+                hidden && line.getCountedQty() != null ? "COUNTED" : line.getStatus(),
                 line.getNotes(),
                 line.getDiffReason(),
                 line.getAdjustedAt());

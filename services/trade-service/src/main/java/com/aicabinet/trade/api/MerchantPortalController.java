@@ -621,8 +621,10 @@ public class MerchantPortalController {
     public ResponseEntity<byte[]> exportSettlements(
             HttpServletRequest request,
             @RequestParam(name = "from", required = false) String fromDate,
-            @RequestParam(name = "to", required = false) String toDate) {
-        byte[] csv = support.merchantFinanceService().exportSettlementsCsv(userId(request), fromDate, toDate);
+            @RequestParam(name = "to", required = false) String toDate,
+            @RequestParam(name = "merchantId", required = false) String merchantId) {
+        byte[] csv = support.merchantFinanceService()
+                .exportSettlementsCsv(userId(request), fromDate, toDate, merchantId);
         return csvAttachment("merchant-settlements.csv", csv);
     }
 
@@ -704,16 +706,20 @@ public class MerchantPortalController {
             HttpServletRequest request,
             @RequestParam(name = "status", required = false) String status,
             @RequestParam(name = "from", required = false) String fromDate,
-            @RequestParam(name = "to", required = false) String toDate) {
-        byte[] csv = support.merchantFinanceService().exportSplitsCsv(userId(request), status, fromDate, toDate);
+            @RequestParam(name = "to", required = false) String toDate,
+            @RequestParam(name = "merchantId", required = false) String merchantId) {
+        byte[] csv = support.merchantFinanceService()
+                .exportSplitsCsv(userId(request), status, fromDate, toDate, merchantId);
         return csvAttachment("merchant-splits.csv", csv);
     }
 
     @RequiresPermissions(value = {"merchant:reports:export", "merchant:reports:view"},
             logical = RequiresPermissions.Logical.AND)
     @GetMapping(value = "/device-reports/export", produces = "text/csv")
-    public ResponseEntity<byte[]> exportDeviceReports(HttpServletRequest request) {
-        byte[] csv = merchantPortalService.exportDeviceReportsCsv(userId(request));
+    public ResponseEntity<byte[]> exportDeviceReports(
+            HttpServletRequest request,
+            @RequestParam(name = "merchantId", required = false) String merchantId) {
+        byte[] csv = merchantPortalService.exportDeviceReportsCsv(userId(request), merchantId);
         return csvAttachment("merchant-device-reports.csv", csv);
     }
 
@@ -965,9 +971,10 @@ public class MerchantPortalController {
             @RequestParam(name = "dim", defaultValue = "PRODUCT") String dim,
             @RequestParam(name = "fromDate", required = false) String fromDate,
             @RequestParam(name = "toDate", required = false) String toDate,
-            @RequestParam(name = "deviceId", required = false) String deviceId) {
+            @RequestParam(name = "deviceId", required = false) String deviceId,
+            @RequestParam(name = "merchantId", required = false) String merchantId) {
         String csv = support.merchantAnalyticsService()
-                .salesReportsCsv(userId(request), dim, fromDate, toDate, deviceId);
+                .salesReportsCsv(userId(request), dim, fromDate, toDate, deviceId, merchantId);
         return csvAttachment("merchant-sales-reports.csv", csv.getBytes(StandardCharsets.UTF_8));
     }
 

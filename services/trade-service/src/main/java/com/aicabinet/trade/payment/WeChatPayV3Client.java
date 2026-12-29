@@ -28,6 +28,8 @@ public class WeChatPayV3Client {
 
     private static final Logger log = LoggerFactory.getLogger(WeChatPayV3Client.class);
     private static final String API_HOST = "https://api.mch.weixin.qq.com";
+    /** 账单下载上限：与支付宝侧同量级，防异常响应整包无界载入撑爆内存。 */
+    private static final int MAX_BILL_DOWNLOAD_BYTES = 64 * 1024 * 1024;
 
     private final WeChatPayProperties properties;
     private final WeChatPayV3Signer signer;
@@ -160,7 +162,25 @@ public class WeChatPayV3Client {
     }
 
     public byte[] download(String url, String hashType, String hashValue) {
-        URI uri = URI.create(url);
+        // 与支付宝侧同族校验（2026-12-29 支付宝账单 http 链接事故时一并核查）：
+        // 微信 download_url 按官方文档为 https://api.mch.weixin.qq.com/v3/billdownload/file?...，
+        // 此前这里对 scheme/host 零校验就把带商户签名的 Authorization 头发往响应给的任意地址——
+        // 响应一旦被篡改即签名头外泄 + 内网跳板。只允许 https 且 host 为 *.weixin.qq.com
+        // （含主/备域名 api/api2.mch.weixin.qq.com）、无 userinfo、端口缺省或 443。
+        // 异常信息只带 scheme/host，不带完整 URL（query 里有短期有效的下载 token）。
+        URI uri;
+        try {
+            uri = URI.create(url == null ? "" : url.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("wechat bill download url invalid", e);
+        }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(java.util.Locale.ROOT);
+        if (!"https".equals(scheme) || !host.endsWith(".weixin.qq.com")
+                || uri.getUserInfo() != null || (uri.getPort() != -1 && uri.getPort() != 443)) {
+            throw new IllegalStateException("wechat bill download url must be https on *.weixin.qq.com"
+                    + " without userinfo: scheme=" + scheme + " host=" + host);
+        }
         String path = uri.getRawPath()
                 + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
         String auth = buildAuthorization("GET", path, "");
@@ -168,9 +188,26 @@ public class WeChatPayV3Client {
                 .uri(uri)
                 .header("Authorization", auth)
                 .header("Accept", MediaType.APPLICATION_JSON_VALUE)
-                .retrieve()
-                .body(byte[].class);
-        if (data == null) {
+                .exchange((request, response) -> {
+                    if (!response.getStatusCode().is2xxSuccessful()) {
+                        throw new IllegalStateException(
+                                "wechat bill download http " + response.getStatusCode().value());
+                    }
+                    try (java.io.InputStream in = response.getBody()) {
+                        if (in == null) {
+                            return new byte[0];
+                        }
+                        byte[] bytes = in.readNBytes(MAX_BILL_DOWNLOAD_BYTES + 1);
+                        if (bytes.length > MAX_BILL_DOWNLOAD_BYTES) {
+                            throw new IllegalStateException(
+                                    "wechat bill download exceeds size limit");
+                        }
+                        return bytes;
+                    } catch (java.io.IOException e) {
+                        throw new IllegalStateException("wechat bill download read failed", e);
+                    }
+                });
+        if (data == null || data.length == 0) {
             throw new IllegalStateException("wechat bill download returned empty body");
         }
         verifyHash(data, hashType, hashValue);

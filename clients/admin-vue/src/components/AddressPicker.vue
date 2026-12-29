@@ -157,6 +157,9 @@ const cascaderProps = {
       if (!list.length && node.data) node.data.leaf = true;
       resolve(list);
     } catch {
+      // 子级加载失败（配额耗尽/Key 被回收/后端中途不可达）与首查失败同口径：
+      // 切手动填写，而不是留一个展开为空的级联让运营无从录入。
+      useManualAddress();
       resolve([]);
     }
   }
@@ -370,6 +373,9 @@ async function hydrateFromExisting(value: string) {
 
 /** 缺 Key/上游不可用时只改变录入方式，不清空地址，更不碰调用方已有坐标。 */
 function useManualAddress() {
+  // 中途降级时已选省市区只在 composed 前缀里、detail 只有详细段；先把完整地址
+  // 折进文本框再切手动，否则 composed 退化为 detail 会把已选行政区静默丢掉。
+  if (regionReady.value) detail.value = composed.value;
   options.value = [];
   regionReady.value = false;
   hintWarn.value = true;

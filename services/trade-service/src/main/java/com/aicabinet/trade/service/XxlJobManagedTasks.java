@@ -39,7 +39,9 @@ public final class XxlJobManagedTasks {
      *       {@code registry.get(key)} 为空 → {@code handleFail「任务未注册」}）；</li>
      *   <li>{@code db/migration} 的 {@code scheduled_task} 登记行（否则 {@code finish()}
      *       静默丢弃执行记录，运营台看不见、不能启停）；</li>
-     *   <li>{@code infra/xxl-job/seed_aicabinet_jobs.sql} 的排期行。</li>
+     *   <li>{@code infra/xxl-job/seed_aicabinet_jobs.sql} 的排期行（存量调度库靠
+     *       {@code scripts/deploy-prod.sh} 每次部署幂等重跑种子落库——initdb 挂载
+     *       只在数据卷首次初始化执行，2026-12-29 验收 #2 即栽在此处）。</li>
      * </ol>
      * ①~④⑦ 由 {@code scripts/check-xxl-job-wiring.mjs} 校验，⑤⑥ 另由
      * {@code scripts/check-scheduled-task-seed.mjs} 校验。</p>

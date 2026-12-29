@@ -20,10 +20,12 @@ function parseQueryString(query: string): Record<string, string> {
     if (!pair) return;
     const idx = pair.indexOf('=');
     if (idx === -1) {
-      out[decodeURIComponent(pair)] = '';
+      out[decodeSafe(pair)] = '';
       return;
     }
-    out[decodeURIComponent(pair.slice(0, idx))] = decodeURIComponent(pair.slice(idx + 1));
+    // 畸形百分号（% / %ZZ / 截断 UTF-8）不得抛 URIError 炸掉扫码入口：原样保留，
+    // deviceId 正则自然不命中（2026-12-29 审查）。
+    out[decodeSafe(pair.slice(0, idx))] = decodeSafe(pair.slice(idx + 1));
   });
   return out;
 }
@@ -134,7 +136,7 @@ export function parseCabinetScan(raw?: string | null): ScanResult {
   if (/(weixin:\/\/|wxp:\/\/|servicewechat\.com)/.test(lower)) {
     const queryMatch = text.match(/[?&]query=([^&]+)/i);
     if (queryMatch) {
-      deviceId = pickDeviceIdFromParams(parseQueryString(decodeURIComponent(queryMatch[1])));
+      deviceId = pickDeviceIdFromParams(parseQueryString(decodeSafe(queryMatch[1])));
     }
     const fromUrl = extractFromUrl(text);
     if (!deviceId) deviceId = fromUrl.deviceId;
@@ -154,7 +156,7 @@ export function parseCabinetScan(raw?: string | null): ScanResult {
     let alipayDeviceId = '';
     const queryMatch = text.match(/[?&]query=([^&]+)/i);
     if (queryMatch) {
-      alipayDeviceId = pickDeviceIdFromParams(parseQueryString(decodeURIComponent(queryMatch[1])));
+      alipayDeviceId = pickDeviceIdFromParams(parseQueryString(decodeSafe(queryMatch[1])));
     }
     const fromUrl = extractFromUrl(text);
     if (!alipayDeviceId) alipayDeviceId = fromUrl.deviceId || normalizeDeviceId(text);
@@ -219,15 +221,11 @@ export function parseLaunchOptions(options: Record<string, string | undefined> =
     }
   }
   if (!deviceId && options.scene) {
-    try {
-      const scene = decodeURIComponent(options.scene);
-      const parsed = parseCabinetScan(scene);
-      deviceId = parsed.deviceId || normalizeDeviceId(scene);
-      autoOpen = options.autoOpen === '1' || options.open === '1' || parsed.autoOpen;
-      if (!channel) channel = normalizeEntryChannelFromRaw(parsed.channel);
-    } catch {
-      /* ignore */
-    }
+    const scene = decodeSafe(options.scene);
+    const parsed = parseCabinetScan(scene);
+    deviceId = parsed.deviceId || normalizeDeviceId(scene);
+    autoOpen = options.autoOpen === '1' || options.open === '1' || parsed.autoOpen;
+    if (!channel) channel = normalizeEntryChannelFromRaw(parsed.channel);
   }
   return { deviceId: normalizeDeviceId(deviceId), autoOpen, channel };
 }

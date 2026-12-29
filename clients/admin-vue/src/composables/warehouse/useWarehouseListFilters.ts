@@ -43,6 +43,8 @@ const OUTBOUND_STATUS_RANK: Record<string, number> = {
 };
 
 const FILTER_BAR_TABS = [
+  'warehouses',
+  'transfers',
   'suppliers',
   'purchase',
   'returns',
@@ -100,6 +102,12 @@ export function useWarehouseListFilters(deps: UseWarehouseListFiltersDeps) {
   }
 
   const filteredOutbounds = computed(() => {
+    // 定位单张出库单时绕过状态筛选（已发货单不能被默认待处理口径藏掉），只显示当前记录
+    if (deps.focusOutboundId.value) {
+      return deps.outbounds.value.filter(
+        (o) => String(o.outboundId) === deps.focusOutboundId.value
+      );
+    }
     let list = deps.outbounds.value;
     const st = deps.filterOutboundStatus.value;
     if (st === 'actionable') {

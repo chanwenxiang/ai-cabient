@@ -110,9 +110,8 @@ export function useWarehouseTabLoader(deps: UseWarehouseTabLoaderDeps) {
   }
 
   /**
-   * D28-B13：`keyword` 是跨 tab 共享的 ref，而关键词输入框只在 suppliers/purchase/returns 显示。
-   * 不管它的 tab 若照样带上 `q`，用户会看到一个「看不见也清不掉」的筛选条件在悄悄生效
-   * ⇒ 默认不带 `q`，只有真正渲染了关键词框的 tab 传 `withKeyword = true`。
+   * `keyword` 是跨 tab 共享的 ref，关键词框现已在全部列表 tab 显示（渠道导入除外），
+   * 故各列表 loader 都传 `q`；withKeyword 保留为显式开关，避免新 tab 误带看不见的筛选。
    */
   function warehouseListParams(withKeyword = false) {
     const q = new URLSearchParams({
@@ -265,7 +264,22 @@ export function useWarehouseTabLoader(deps: UseWarehouseTabLoaderDeps) {
 
   async function loadOutbounds() {
     const seq = deps.loadSeq.begin('loadOutbounds');
-    const q = warehouseListParams();
+    const focusId = deps.focusOutboundId.value.trim();
+    if (focusId) {
+      // 跳转带单号：走单查接口只落当前这张单（列表接口无 outboundId 参数，分页里找会落全量/找不到）。
+      // 先清旧列表，单查失败由 loadTab 显式报错+失败态，不回落全量冒充定位。
+      deps.outbounds.value = [];
+      deps.tabTotals.value = { ...deps.tabTotals.value, outbounds: 0 };
+      const row = await api.request<WarehouseTabRow>(
+        AdminEndpoints.warehouseOutbound(focusId),
+        'GET'
+      );
+      if (!deps.loadSeq.isCurrent(seq, 'loadOutbounds')) return;
+      deps.outbounds.value = row ? [row] : [];
+      deps.tabTotals.value = { ...deps.tabTotals.value, outbounds: row ? 1 : 0 };
+      return;
+    }
+    const q = warehouseListParams(true);
     // D28-B5：真实状态筛选下推服务端（出库列表是服务端分页，客户端过滤只作用当前页＝假过滤）。
     // 'actionable'（有明细的 DRAFT+PICKED）是组合口径，仍由 filteredOutbounds 客户端完成。
     const st = deps.filterOutboundStatus.value.trim();
@@ -293,6 +307,7 @@ export function useWarehouseTabLoader(deps: UseWarehouseTabLoaderDeps) {
     if (deps.focusOutboundId.value) q.set('outboundId', deps.focusOutboundId.value);
     // D28-B5：超时筛选下推服务端（24h 截止口径在 InTransitService.TRANSIT_OVERDUE_HOURS）。
     if (deps.overdueOnly.value) q.set('overdueOnly', 'true');
+    if (deps.keyword.value.trim()) q.set('q', deps.keyword.value.trim());
     const data = await api.request<{ items: WarehouseTabRow[]; total: number }>(
       AdminEndpoints.warehouseInTransit(q),
       'GET'
@@ -309,7 +324,7 @@ export function useWarehouseTabLoader(deps: UseWarehouseTabLoaderDeps) {
     const seq = deps.loadSeq.begin('loadInventory');
     pinSingleWarehouseFilter();
     const data = await api.request<{ items: WarehouseTabRow[]; total: number }>(
-      AdminEndpoints.warehouseInventory(warehouseListParams()),
+      AdminEndpoints.warehouseInventory(warehouseListParams(true)),
       'GET'
     );
     if (!deps.loadSeq.isCurrent(seq, 'loadInventory')) return;
@@ -378,7 +393,7 @@ export function useWarehouseTabLoader(deps: UseWarehouseTabLoaderDeps) {
     const seq = deps.loadSeq.begin('loadMovements');
     pinSingleWarehouseFilter();
     const data = await api.request<{ items: WarehouseTabRow[]; total: number }>(
-      AdminEndpoints.warehouseMovements(warehouseListParams()),
+      AdminEndpoints.warehouseMovements(warehouseListParams(true)),
       'GET'
     );
     if (!deps.loadSeq.isCurrent(seq, 'loadMovements')) return;
@@ -404,6 +419,7 @@ export function useWarehouseTabLoader(deps: UseWarehouseTabLoaderDeps) {
     if (deps.filterWarehouseId.value) {
       params.set('warehouseId', deps.filterWarehouseId.value);
     }
+    if (deps.keyword.value.trim()) params.set('q', deps.keyword.value.trim());
     const data = await api.request<{ items: WarehouseTabRow[]; total: number }>(
       AdminEndpoints.procurementSuggestions(params),
       'GET'
@@ -424,6 +440,7 @@ export function useWarehouseTabLoader(deps: UseWarehouseTabLoaderDeps) {
     });
     if (deps.payableStatusFilter.value) params.set('status', deps.payableStatusFilter.value);
     if (deps.payableOverdueOnly.value) params.set('overdueOnly', 'true');
+    if (deps.keyword.value.trim()) params.set('q', deps.keyword.value.trim());
     const data = await api.request<{ items: WarehouseTabRow[]; total: number }>(
       AdminEndpoints.suppliersPayables(params),
       'GET'
@@ -454,6 +471,7 @@ export function useWarehouseTabLoader(deps: UseWarehouseTabLoaderDeps) {
       size: String(deps.size.value)
     });
     if (deps.stocktakeStatusFilter.value) params.set('status', deps.stocktakeStatusFilter.value);
+    if (deps.keyword.value.trim()) params.set('q', deps.keyword.value.trim());
     if (deps.filterWarehouseId.value) params.set('warehouseId', deps.filterWarehouseId.value);
     const data = await api.request<{ items: WarehouseTabRow[]; total: number }>(
       AdminEndpoints.warehouseStocktakes(params),
@@ -482,6 +500,7 @@ export function useWarehouseTabLoader(deps: UseWarehouseTabLoaderDeps) {
     });
     if (deps.filterWarehouseId.value) params.set('warehouseId', deps.filterWarehouseId.value);
     if (deps.filterBinId.value != null) params.set('binId', String(deps.filterBinId.value));
+    if (deps.keyword.value.trim()) params.set('q', deps.keyword.value.trim());
     const data = await api.request<{ items: WarehouseTabRow[]; total: number }>(
       AdminEndpoints.warehouseBinsStock(params),
       'GET'
@@ -500,6 +519,7 @@ export function useWarehouseTabLoader(deps: UseWarehouseTabLoaderDeps) {
       page: String(deps.page.value - 1),
       size: String(deps.size.value)
     });
+    if (deps.keyword.value.trim()) q.set('q', deps.keyword.value.trim());
     const data = await api.request<{ items: WarehouseTabRow[]; total: number }>(
       AdminEndpoints.warehouseTransfers(q),
       'GET'

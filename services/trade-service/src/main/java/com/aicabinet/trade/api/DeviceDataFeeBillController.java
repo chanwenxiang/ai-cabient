@@ -36,9 +36,10 @@ public class DeviceDataFeeBillController {
             @RequestParam(required = false) String billMonth,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String deviceId,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(billService.list(operatorId(request), billMonth, status, deviceId, page, size));
+        return ApiResponse.ok(billService.list(operatorId(request), billMonth, status, deviceId, keyword, page, size)); 
     }
 
     @RequiresPermissions("ops:org:edit")

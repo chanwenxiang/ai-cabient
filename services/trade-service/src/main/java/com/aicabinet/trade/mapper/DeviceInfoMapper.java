@@ -342,6 +342,10 @@ public interface DeviceInfoMapper extends BaseTradeMapper<DeviceInfo> {
         com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<DeviceInfo> wrapper =
                 Wrappers.<DeviceInfo>lambdaUpdate()
                         .eq(DeviceInfo::getDeviceId, deviceId)
+                        // 单调性守卫：旧回执（多实例时钟差/乱序到达）不得覆盖更新的门磁快照，
+                        // 否则 door_reported_at 倒退且状态回滚到过期值。
+                        .and(w -> w.isNull(DeviceInfo::getDoorReportedAt)
+                                .or().le(DeviceInfo::getDoorReportedAt, reportedAt))
                         .set(DeviceInfo::getDoorReportedAt, reportedAt)
                         .set(DeviceInfo::getUpdatedAt, reportedAt);
         if (doorState != null) {

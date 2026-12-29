@@ -35,9 +35,25 @@
       :csv="accountCsvOptions"
       :actions="accountActions"
       :action-width="120"
-      empty-text="暂无账户——提现软启动期间可直接使用，需要拦截时先建账"
+      :empty-text="
+        accountKeyword.trim()
+          ? '无匹配账户，请调整关键词'
+          : '暂无账户——提现软启动期间可直接使用，需要拦截时先建账'
+      "
       @action="onAccountAction"
     >
+      <template #toolbar>
+        <el-input
+          v-model="accountKeyword"
+          clearable
+          placeholder="账户ID / 渠道 / 账户名称 / 状态"
+          style="width: 260px"
+          @keyup.enter="searchAccounts"
+          @clear="searchAccounts"
+        />
+        <el-button type="primary" @click="searchAccounts">查询</el-button>
+        <el-button @click="resetAccounts">重置</el-button>
+      </template>
       <el-table-column
         prop="accountId"
         label="ID"
@@ -344,15 +360,34 @@ onMounted(() => {
 });
 
 // ── 账户列表（CrudTable 化：分页壳 / 空态 / 刷新 / 操作列统一收口） ────────
+const accountKeyword = ref('');
 const accountCrud = useCrudTable<FundAccount>({
   rowKey: (r) => r.accountId,
   fetchPage: async () => {
     const data = await api.request<FundAccount[]>(AdminEndpoints.platformFundAccounts, 'GET');
-    // 全量接口（无分页参数）；useCrudTable 的 normalizeListPage 兼容纯数组
-    return Array.isArray(data) ? data : [];
+    // 全量接口（无分页参数）；关键词对全量集过滤后再分页，total 与命中集一致
+    const rows = Array.isArray(data) ? data : [];
+    const kw = accountKeyword.value.trim().toLowerCase();
+    if (!kw) return rows;
+    return rows.filter((r) =>
+      [
+        String(r.accountId),
+        r.channel,
+        r.accountName || '',
+        r.status,
+        r.status === 'ACTIVE' ? '启用' : '停用'
+      ].some((v) => v.toLowerCase().includes(kw))
+    );
   },
   errorMessage: '账户加载失败'
 });
+function searchAccounts(): void {
+  void accountCrud.load({ resetPage: true });
+}
+function resetAccounts(): void {
+  accountKeyword.value = '';
+  searchAccounts();
+}
 
 // 新鲜度按行预计算：模板此前每行调 3 次 fundBalanceFreshness（v-if/type/label 各一次，
 // 每次都重新 Date.parse），且非 warn 一律 danger 把 unknown 也标红。

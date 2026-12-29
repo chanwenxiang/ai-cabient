@@ -11,7 +11,12 @@
  *
  *   node scripts/check-mp-release-bundle.test.mjs
  */
-import { evaluateBundle, evaluateStrayDirs } from './check-mp-release-bundle.mjs';
+import {
+  AGGREGATE_BUNDLES,
+  evaluateAggregate,
+  evaluateBundle,
+  evaluateStrayDirs
+} from './check-mp-release-bundle.mjs';
 
 const TAG = '[check-mp-release-bundle.test]';
 let checks = 0;
@@ -141,7 +146,11 @@ assert(evaluateBundle(bundle()).length === 0, '合格 release 包被误判');
 {
   const f = evaluateBundle({
     hasMarker: true,
-    marker: { kind: 'release', distDir: 'dist/build/mp-alipay' },
+    marker: {
+      kind: 'release',
+      distDir: 'dist/build/mp-alipay',
+      markedAt: '2026-11-19T04:00:00Z'
+    },
     files: [{ rel: 'common/vendor.js', src: 'var base="https://cabinet.example.com";' }],
     config: { appid: '2021007118617439', setting: { urlCheck: true } },
     appJson: { usePrivacyCheck: true },
@@ -246,6 +255,79 @@ assert(
   assert(
     f.some((x) => x.includes('usePrivacyCheck')),
     `支付宝缺 usePrivacyCheck 未判红：${f.join(' | ')}`
+  );
+}
+
+// 19) 产物过期：源码改动晚于构建标记 ⇒ 红，且点名过期文件（2026-12-29：
+//     mp-weixin 停在 12-28 构建、源码已改到 12-29，旧判据仍绿）
+{
+  const f = evaluateBundle(
+    bundle({
+      newestSource: {
+        rel: 'clients/consumer-mp/src/pages/mine/mine.vue',
+        mtimeMs: Date.parse('2026-11-20T04:00:00Z')
+      }
+    })
+  );
+  assert(
+    f.some((x) => x.includes('产物已过期') && x.includes('mine.vue')),
+    '过期产物未判红：' + f.join(' | ')
+  );
+}
+
+// 20) 源码改动早于（或宽限内晚于）标记 ⇒ 不误判
+assert(
+  evaluateBundle(
+    bundle({
+      newestSource: { rel: 'src/a.vue', mtimeMs: Date.parse('2026-11-19T03:59:00Z') }
+    })
+  ).length === 0,
+  '新鲜产物被误判过期'
+);
+assert(
+  evaluateBundle(
+    bundle({
+      newestSource: { rel: 'src/a.vue', mtimeMs: Date.parse('2026-11-19T04:00:00Z') + 500 }
+    })
+  ).length === 0,
+  '宽限内的时间戳被误判过期'
+);
+
+// 21) release 标记缺 markedAt 且有源码材料 ⇒ 红（新鲜度不可证即 fail-closed）
+{
+  const f = evaluateBundle(
+    bundle({
+      marker: { kind: 'release', distDir: 'dist/build/mp-weixin' },
+      newestSource: { rel: 'src/a.vue', mtimeMs: Date.parse('2026-11-19T03:00:00Z') }
+    })
+  );
+  assert(
+    f.some((x) => x.includes('markedAt')),
+    '缺 markedAt 未判红：' + f.join(' | ')
+  );
+}
+
+// 22) 聚合模式：全无跳过（CI），有一份在场缺任何一份即红，三端齐全绿
+assert(evaluateAggregate([]).length === 0, '全无产物应跳过');
+assert(evaluateAggregate(AGGREGATE_BUNDLES).length === 0, '三端齐全被误判');
+for (const missing of AGGREGATE_BUNDLES) {
+  const present = AGGREGATE_BUNDLES.filter((rel) => rel !== missing);
+  const f = evaluateAggregate(present);
+  assert(
+    f.some((x) => x.includes(missing)),
+    `缺 ${missing} 未判红：${f.join(' | ')}`
+  );
+}
+assert(evaluateAggregate([AGGREGATE_BUNDLES[0]]).length > 0, '只在场一份未判红');
+
+// 23) release 标记缺 markedAt 即使没传 newestSource 也红（新鲜度不可证）
+{
+  const f = evaluateBundle(
+    bundle({ marker: { kind: 'release', distDir: 'dist/build/mp-weixin' } })
+  );
+  assert(
+    f.some((x) => x.includes('markedAt')),
+    '无 newestSource 时缺 markedAt 未判红：' + f.join(' | ')
   );
 }
 

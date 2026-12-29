@@ -238,4 +238,19 @@ describe('buildMessageDayGroups · 按日聚合', () => {
     expect(groups.map((g) => g.dayLabel)).toEqual(['昨天', '']);
     expect(groups[1].rows[0].lead.id).toBe(90);
   });
+
+  it('多商户同 bizId 不串行：聚合键含商户维度', () => {
+    const groups = buildMessageDayGroups(
+      [
+        msg({ id: 201, recipientMerchantId: 'M1', body: '甲店日报' }),
+        msg({ id: 202, recipientMerchantId: 'M2', body: '乙店日报' }),
+        msg({ id: 203, recipientMerchantId: 'M1', body: '甲店净入账' })
+      ],
+      { now: NOW }
+    );
+    expect(groups).toHaveLength(1);
+    expect(groups[0].rows).toHaveLength(2);
+    expect(groups[0].rows[0].items.map((m) => m.id)).toEqual([201, 203]);
+    expect(groups[0].rows[1].items.map((m) => m.id)).toEqual([202]);
+  });
 });

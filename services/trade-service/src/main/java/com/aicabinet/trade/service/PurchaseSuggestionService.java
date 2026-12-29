@@ -150,7 +150,19 @@ public class PurchaseSuggestionService {
     @Transactional(readOnly = true)
     public PageResult<PurchaseSuggestionDto> suggestPage(
             Long operatorId, String warehouseId, int leadTimeDays, int coverageDays, int page, int size) {
+        return suggestPage(operatorId, warehouseId, leadTimeDays, coverageDays, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<PurchaseSuggestionDto> suggestPage(
+            Long operatorId, String warehouseId, int leadTimeDays, int coverageDays,
+            String keyword, int page, int size) {
         List<PurchaseSuggestionDto> all = self.suggest(operatorId, warehouseId, leadTimeDays, coverageDays);
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().toLowerCase(java.util.Locale.ROOT);
+            all = all.stream().filter(r -> containsKw(r.skuId(), kw) || containsKw(r.skuName(), kw)
+                    || containsKw(r.suggestReason(), kw)).toList();
+        }
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
         int from = PagingSupport.offset(p, s, all.size());
@@ -159,6 +171,10 @@ public class PurchaseSuggestionService {
         }
         int to = Math.min(from + s, all.size());
         return new PageResult<>(all.subList(from, to), p, s, all.size());
+    }
+
+    private static boolean containsKw(String value, String kwLower) {
+        return value != null && value.toLowerCase(java.util.Locale.ROOT).contains(kwLower);
     }
 
     /** 需求模型：日均销量 / 覆盖期需求 / 安全库存 / 预测日均 / 日趋势 / 建议理由。 */

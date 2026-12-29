@@ -62,23 +62,61 @@
           filterable
           clearable
           placeholder="选择线长（盘亏承担人）"
-          :loading="managerLoading"
+          :loading="lineLeaderLoading || managerLoading"
+          style="width: 100%"
+        >
+          <template v-if="lineLeaderPoolFallback">
+            <el-option
+              v-for="op in managerOptions"
+              :key="op.userId"
+              :label="managerOptionLabel(op)"
+              :value="op.userId"
+            />
+          </template>
+          <template v-else>
+            <el-option
+              v-for="op in lineLeaderOptions"
+              :key="op.userId"
+              :label="op.label"
+              :value="op.userId"
+            />
+          </template>
+        </el-select>
+        <div v-if="lineLeaderPoolFallback" class="form-hint">
+          线长档案加载失败，暂从运营账号中选择；请确认所选确为线长
+        </div>
+        <div v-else-if="lineLeaderNoBindable" class="form-hint">
+          暂无已绑定用户账号的线长档案，请先在线长管理里给线长绑定用户编号
+        </div>
+      </el-form-item>
+      <el-form-item v-if="warehouseForm.operationMode === 'NON_DIRECT'" label="归属商户" required>
+        <el-select
+          v-if="!merchantSearchFailed"
+          v-model="warehouseForm.merchantId"
+          filterable
+          remote
+          clearable
+          reserve-keyword
+          placeholder="搜索商户名称 / 编号（盘亏承担商户）"
+          :remote-method="searchMerchantOptions"
+          :loading="merchantLoading"
           style="width: 100%"
         >
           <el-option
-            v-for="op in managerOptions"
-            :key="op.userId"
-            :label="managerOptionLabel(op)"
-            :value="op.userId"
+            v-for="m in merchantOptions"
+            :key="m.merchantId"
+            :label="m.label"
+            :value="m.merchantId"
           />
         </el-select>
-      </el-form-item>
-      <el-form-item v-if="warehouseForm.operationMode === 'NON_DIRECT'" label="归属商户" required>
-        <el-input
-          v-model="warehouseForm.merchantId"
-          maxlength="64"
-          placeholder="商户编号（盘亏承担商户）"
-        />
+        <template v-else>
+          <el-input
+            v-model="warehouseForm.merchantId"
+            maxlength="64"
+            placeholder="商户编号（盘亏承担商户）"
+          />
+          <div class="form-hint">商户列表加载失败，暂手填编号；保存前请核对编号无误</div>
+        </template>
       </el-form-item>
     </el-form>
     <template #footer>
@@ -324,6 +362,14 @@ defineProps<{
   skus: WarehouseEntityRow[];
   managerOptions: { userId: number; name?: string; phoneNumber?: string }[];
   managerLoading: boolean;
+  merchantOptions: { merchantId: string; label: string }[];
+  merchantLoading: boolean;
+  merchantSearchFailed: boolean;
+  searchMerchantOptions: (keyword?: string) => Promise<void>;
+  lineLeaderOptions: { userId: number; label: string }[];
+  lineLeaderLoading: boolean;
+  lineLeaderPoolFallback: boolean;
+  lineLeaderNoBindable: boolean;
   managerOptionLabel: (op: { userId: number; name?: string; phoneNumber?: string }) => string;
   warehouseManagerName: (userId?: number | string | null) => string;
 }>();

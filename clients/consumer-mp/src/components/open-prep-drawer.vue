@@ -488,7 +488,7 @@ async function onSignPayScore() {
       });
       // #endif
       // #ifndef MP-WEIXIN
-      err.value = '微信免密需在微信小程序内开通';
+      err.value = '免密收款仅支持在对应应用中开通';
       account.value = await consumerApi.account();
       // #endif
       // 🔴 微信端不在这里立刻拉 account（授权页未确认，拉到的必然是旧态）——改由
@@ -498,7 +498,7 @@ async function onSignPayScore() {
     account.value = await consumerApi.account();
     // lane B：签约接口返回不等于已生效——刷新后账户未开通时不得报「已开通」。
     if (account.value?.payscoreEnabled) {
-      showSuccess('支付分已开通');
+      showSuccess('\u652f\u4ed8\u5206\u5df2\u5f00\u901a');
       if (payReady.value) emit('done', entryChannel.value || 'WECHAT');
     } else {
       err.value = '开通申请已提交，生效后即可开门；若长时间未生效请稍后重试';

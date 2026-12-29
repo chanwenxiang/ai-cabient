@@ -32,6 +32,13 @@ public interface DeviceDataFeeBillMapper extends BaseTradeMapper<DeviceDataFeeBi
      */
     default Page<DeviceDataFeeBill> searchPage(String billMonth, String status,
                                                java.util.Collection<String> deviceIds, int page, int size) {
+        return searchPage(billMonth, status, deviceIds, null, page, size);
+    }
+
+    /** keyword 按设备名/设备号/商户/备注包含匹配，数字时另精确匹配账单号；与设备范围取交集。 */
+    default Page<DeviceDataFeeBill> searchPage(String billMonth, String status,
+                                               java.util.Collection<String> deviceIds, String keyword,
+                                               int page, int size) {
         if (deviceIds != null && deviceIds.isEmpty()) {
             return new Page<>(page, size);
         }
@@ -42,6 +49,21 @@ public interface DeviceDataFeeBillMapper extends BaseTradeMapper<DeviceDataFeeBi
                 .orderByDesc(DeviceDataFeeBill::getBillId);
         if (deviceIds != null) {
             q.in(DeviceDataFeeBill::getDeviceId, deviceIds);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            Long numericId = null;
+            try { numericId = Long.valueOf(keyword.trim()); } catch (NumberFormatException ignored) { }
+            Long idKw = numericId;
+            q.and(w -> {
+                w.like(DeviceDataFeeBill::getDeviceName, kw)
+                        .or().like(DeviceDataFeeBill::getDeviceId, kw)
+                        .or().like(DeviceDataFeeBill::getMerchantId, kw)
+                        .or().like(DeviceDataFeeBill::getRemark, kw);
+                if (idKw != null) {
+                    w.or().eq(DeviceDataFeeBill::getBillId, idKw);
+                }
+            });
         }
         return selectPage(new Page<>(page, size), q);
     }

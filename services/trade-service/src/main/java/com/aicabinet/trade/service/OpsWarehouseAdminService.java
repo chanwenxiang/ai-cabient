@@ -110,15 +110,20 @@ public class OpsWarehouseAdminService {
      */
     public PageResult<WarehouseExpiryAlertDto> warehouseExpiryAlertsPage(
             Long operatorId, String warehouseId, Integer daysAhead, int page, int size) {
+        return warehouseExpiryAlertsPage(operatorId, warehouseId, null, daysAhead, page, size);
+    }
+
+    public PageResult<WarehouseExpiryAlertDto> warehouseExpiryAlertsPage(
+            Long operatorId, String warehouseId, String keyword, Integer daysAhead, int page, int size) {
         requireWarehouseRead(operatorId);
         // 空白仓 = 范围内全部仓（下推集合），指名仓仍须在范围内；此前空白对范围账号直接 403，
-        // 页面默认「全部仓库」一进来就失败。
+        // 页面默认「全部仓库」一进来就失败。keyword 只在范围内收窄，不放宽范围。
         if (warehouseId != null && !warehouseId.isBlank()) {
             requireWarehouseInScope(operatorId, warehouseId);
-            return warehouseService.listExpiryAlertsPage(warehouseId, daysAhead, page, size);
+            return warehouseService.listExpiryAlertsPage(warehouseId, null, keyword, daysAhead, page, size);
         }
         return warehouseService.listExpiryAlertsPage(
-                null, pushdownWarehouseIds(operatorId), daysAhead, page, size);
+                null, pushdownWarehouseIds(operatorId), keyword, daysAhead, page, size);
     }
 
     public List<WarehouseMovementDto> warehouseMovements(Long operatorId, String warehouseId) {
@@ -275,10 +280,16 @@ public class OpsWarehouseAdminService {
     public PageResult<com.aicabinet.common.dto.WarehouseInTransitDto> listInTransitPage(
             Long operatorId, String deviceId, boolean overdueOnly, Long outboundId,
             int page, int size) {
+        return listInTransitPage(operatorId, deviceId, overdueOnly, outboundId, null, page, size);
+    }
+
+    public PageResult<com.aicabinet.common.dto.WarehouseInTransitDto> listInTransitPage(
+            Long operatorId, String deviceId, boolean overdueOnly, Long outboundId,
+            String keyword, int page, int size) {
         requireWarehouseRead(operatorId);
         return inTransitService.listInTransitPage(
                 merchantScopeService.pushdownDeviceIds(operatorId, deviceId), overdueOnly,
-                outboundId, page, size);
+                outboundId, keyword, page, size);
     }
 
     private void requireWarehouseRead(Long operatorId) {

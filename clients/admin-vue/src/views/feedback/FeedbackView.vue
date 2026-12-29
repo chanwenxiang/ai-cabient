@@ -17,7 +17,7 @@
         <el-input
           v-model="keyword"
           clearable
-          placeholder="内容 / 回复"
+          placeholder="反馈编号 / 内容 / 回复 / 用户 / 设备…"
           @keyup.enter="search"
           @clear="search"
         />
@@ -478,7 +478,9 @@ function syncRouteQuery() {
 function applyRouteQuery() {
   const q = (key: string): string =>
     typeof route.query[key] === 'string' ? (route.query[key] as string) : '';
-  const nextKeyword = q('keyword');
+  // 定位键 feedbackId/userId/deviceId/sessionId 落关键词（跳当前记录，不打开全部）
+  const nextKeyword =
+    q('keyword') || q('feedbackId') || q('userId') || q('deviceId') || q('sessionId');
   // 路由参数白名单：非法状态/类型不进筛选（后端 400 或空列表都会误导运营）
   const rawStatus = q('status').toUpperCase();
   const nextStatus = ['PENDING', 'HANDLED', 'REPLIED', 'CLOSED', 'WITHDRAWN'].includes(rawStatus)
@@ -638,7 +640,11 @@ watch(
     route.query.feedbackType,
     route.query.createdFrom,
     route.query.createdTo,
-    route.query.overdueOnly
+    route.query.overdueOnly,
+    route.query.feedbackId,
+    route.query.userId,
+    route.query.deviceId,
+    route.query.sessionId
   ],
   () => {
     void reloadFromRouteQuery();

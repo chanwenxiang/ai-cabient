@@ -320,9 +320,13 @@ public class CouponService {
             }
             // V625 客服动钱额度：运营发券按面额/预算占用额守卫（系统发券 operatorId=null 豁免，
             // 批量已按总额守卫时跳过防双计）；超额度抛 409 待审批，批准后相同参数重试放行。
-            CsMoneyGuardService.Permit moneyPermit = CsMoneyGuardService.Permit.none();
-            if (csMoneyGuardService != null && operatorId != null
+            if (csMoneyGuardService == null && operatorId != null
                     && !Boolean.TRUE.equals(batchMoneyGuardActive.get())) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                        "客服动钱额度守卫未装配，拒绝运营发券");
+            }
+            CsMoneyGuardService.Permit moneyPermit = CsMoneyGuardService.Permit.none();
+            if (operatorId != null && !Boolean.TRUE.equals(batchMoneyGuardActive.get())) {
                 moneyPermit = csMoneyGuardService.reserve(new CsMoneyGuardService.MoneyIntent(
                         operatorId, "COUPON_ISSUE", couponDefId + ":" + userId, null, null,
                         PromotionService.budgetReserveCents(def), "MERCHANT",
@@ -413,10 +417,13 @@ public class CouponService {
         // 服务端去重（前端已去重只是体验层）：重复 ID 原会一人发多张并重复占预算/配额
         userIds = userIds.stream().distinct().toList();
         // V625 批量发券按总额计额度（防拆单）：总额一次 reserve，内层单发跳过守卫。
+        if (csMoneyGuardService == null && operatorId != null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "客服动钱额度守卫未装配，拒绝批量发券");
+        }
         CsMoneyGuardService.Permit moneyPermit = CsMoneyGuardService.Permit.none();
         long totalCents = 0L;
-        if (csMoneyGuardService != null && operatorId != null
-                && userIds != null && !userIds.isEmpty()) {
+        if (operatorId != null && userIds != null && !userIds.isEmpty()) {
             CouponDefinition def = definitionRepository.findById(couponDefId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
             // long 乘法防批量总额 int 溢出绕过动钱额度（面额 int × 人数可超 Integer.MAX_VALUE）
@@ -1114,7 +1121,10 @@ public class CouponService {
         boolean expired = uc.getExpireAt() != null && uc.getExpireAt().isBefore(Instant.now());
         if (!expired) {
             if (userCouponRepository.restoreUsedToUnused(uc.getCouponId()) > 0) {
-                releasePromotionBudgetIfAny(uc, def, actualDiscountCents);
+                // 恢复可用 ≠ 释放预算：核销时已释放「预留−实抵」，used 贡献只剩实抵；
+                // 此处须补预留差额使贡献回到全额预留。旧逻辑再释放 min(预留,实抵)
+                // 使贡献归 0 而券仍可用，再核销/过期/撤销重复释放击穿预算。
+                restorePromotionBudgetReserveIfAny(uc, def, actualDiscountCents);
                 log.info("coupon restored order={} couponId={}", orderId, uc.getCouponId());
                 return 1;
             }
@@ -1183,6 +1193,17 @@ public class CouponService {
         }
         int reserved = snapshotBudgetReserveCents(uc, def);
         promotionService.releaseBudget(def.getActivityId(), Math.max(0, Math.min(reserved, actualDiscountCents)));
+    }
+
+    /** 恢复 UNUSED 补预留：差额 = 预留 − min(预留, 实抵)，使 used 贡献回到全额预留。 */
+    private void restorePromotionBudgetReserveIfAny(UserCoupon uc, CouponDefinition def,
+                                                     int actualDiscountCents) {
+        if (def == null || def.getActivityId() == null) {
+            return;
+        }
+        int reserved = snapshotBudgetReserveCents(uc, def);
+        int topUpCents = Math.max(0, reserved - Math.min(reserved, Math.max(0, actualDiscountCents)));
+        promotionService.restoreBudgetReserve(def.getActivityId(), topUpCents);
     }
 
     /**

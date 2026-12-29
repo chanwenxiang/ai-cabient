@@ -76,6 +76,7 @@ class ApprovalSignedAmountTest {
         def.setEnabled(true);
         def.setNoSelfApproval(true);
         ApprovalNode node = new ApprovalNode();
+        node.setNodeId(5L);
         node.setDefId(5L);
         node.setSeq(1);
         node.setNodeName("审核");

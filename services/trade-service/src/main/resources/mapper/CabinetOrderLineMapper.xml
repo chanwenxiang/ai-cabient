@@ -5,7 +5,7 @@
 
   <select id="sumCogsSince" resultType="long">
     <![CDATA[
-    SELECT COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0)
+    SELECT COALESCE(SUM(CAST(l.quantity AS bigint) * COALESCE(l.unit_cost_cents, 0)), 0)
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE o.created_at >= #{since}
     ]]>
@@ -13,7 +13,7 @@
 
   <select id="sumCogsTotal" resultType="long">
     <![CDATA[
-    SELECT COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0)
+    SELECT COALESCE(SUM(CAST(l.quantity AS bigint) * COALESCE(l.unit_cost_cents, 0)), 0)
     FROM cabinet_order_line l
     ]]>
   </select>
@@ -75,7 +75,7 @@
 
   <select id="sumCogsBetween" resultType="long">
     <![CDATA[
-    SELECT COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0)
+    SELECT COALESCE(SUM(CAST(l.quantity AS bigint) * COALESCE(l.unit_cost_cents, 0)), 0)
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE o.created_at >= #{start} AND o.created_at < #{end}
     ]]>
@@ -86,7 +86,7 @@
     SELECT l.sku_id AS c0, l.sku_name AS c1,
            COALESCE(SUM(l.quantity), 0) AS c2,
            COALESCE(SUM(l.line_amount_cents), 0) AS c3,
-           COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0) AS c4,
+           COALESCE(SUM(CAST(l.quantity AS bigint) * COALESCE(l.unit_cost_cents, 0)), 0) AS c4,
            COUNT(DISTINCT o.order_id) AS c5
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE o.created_at >= #{since}
@@ -101,7 +101,7 @@
     SELECT l.sku_id AS c0, l.sku_name AS c1,
            COALESCE(SUM(l.quantity), 0) AS c2,
            COALESCE(SUM(l.line_amount_cents), 0) AS c3,
-           COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0) AS c4,
+           COALESCE(SUM(CAST(l.quantity AS bigint) * COALESCE(l.unit_cost_cents, 0)), 0) AS c4,
            COUNT(DISTINCT o.order_id) AS c5
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE o.created_at &gt;= #{since}
@@ -120,8 +120,7 @@
   <!-- 7-5 销售报表统一分组片段：各维输出同形列
        (dim_key, dim_label, order_count, qty, revenue_cents, cogs_cents,
         refunded_cents, refund_order_count)，金额整数分。
-       参数契约：deviceIds=null 不限范围；空集由调用方短路（片段对空集不加 IN，
-       直调空集会变成全平台，禁止）。statuses=销售报表状态集（含 REFUNDED），
+       参数契约：deviceIds=null 不限范围；空集=无可见设备，片段加 AND 1=0 fail-closed（2026-12-29 修复，此前空集不加 IN 变全平台）。statuses=销售报表状态集（含 REFUNDED），
        cogsStatuses=CommissionBaseCalc.COUNTABLE_STATUSES，均由调用方传同源常量。 -->
   <sql id="salesReportSkuGrouped">
     WITH order_lines AS (
@@ -146,7 +145,10 @@
         <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
       <if test="deviceIds != null and deviceIds.size() &gt; 0">
         AND o.device_id IN
-        <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+        <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
+      </if>
+      <if test="deviceIds != null and deviceIds.size() == 0">
+        AND 1 = 0
       </if>
     ),
     alloc AS (
@@ -181,7 +183,7 @@
            CAST(COUNT(DISTINCT order_id) AS bigint) AS order_count,
            CAST(COALESCE(SUM(quantity), 0) AS bigint) AS qty,
            CAST(COALESCE(SUM(rev_cents), 0) AS bigint) AS revenue_cents,
-           CAST(COALESCE(SUM(CASE WHEN countable = 1 THEN quantity * unit_cost_cents ELSE 0 END), 0) AS bigint) AS cogs_cents,
+           CAST(COALESCE(SUM(CASE WHEN countable = 1 THEN CAST(quantity AS bigint) * unit_cost_cents ELSE 0 END), 0) AS bigint) AS cogs_cents,
            CAST(COALESCE(SUM(ref_cents), 0) AS bigint) AS refunded_cents,
            CAST(COUNT(DISTINCT CASE WHEN order_refunded &gt; 0 THEN order_id END) AS bigint) AS refund_order_count
     FROM allocated
@@ -207,7 +209,10 @@
         <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
       <if test="deviceIds != null and deviceIds.size() &gt; 0">
         AND o.device_id IN
-        <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+        <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
+      </if>
+      <if test="deviceIds != null and deviceIds.size() == 0">
+        AND 1 = 0
       </if>
     ),
     order_agg AS (
@@ -215,7 +220,7 @@
              SUM(quantity) AS qty,
              MIN(order_gross) AS gross,
              MIN(order_refunded) AS refunded,
-             SUM(CASE WHEN countable = 1 THEN quantity * unit_cost_cents ELSE 0 END) AS cogs
+             SUM(CASE WHEN countable = 1 THEN CAST(quantity AS bigint) * unit_cost_cents ELSE 0 END) AS cogs
       FROM order_lines
       GROUP BY order_id, device_id
     )
@@ -253,7 +258,10 @@
         <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
       <if test="deviceIds != null and deviceIds.size() &gt; 0">
         AND o.device_id IN
-        <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+        <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
+      </if>
+      <if test="deviceIds != null and deviceIds.size() == 0">
+        AND 1 = 0
       </if>
     ),
     order_agg AS (
@@ -261,7 +269,7 @@
              SUM(quantity) AS qty,
              MIN(order_gross) AS gross,
              MIN(order_refunded) AS refunded,
-             SUM(CASE WHEN countable = 1 THEN quantity * unit_cost_cents ELSE 0 END) AS cogs
+             SUM(CASE WHEN countable = 1 THEN CAST(quantity AS bigint) * unit_cost_cents ELSE 0 END) AS cogs
       FROM order_lines
       GROUP BY order_id, pay_channel
     )
@@ -284,7 +292,83 @@
     GROUP BY pay_channel
   </sql>
 
-  <!-- 品类维：商品分组行按 sku_catalog.category 归并（目录缺失/已删/未填归「未分类」）。
+  <!-- V662 品类维专用分组：与 salesReportSkuGrouped 同分摊口径，但按
+       (sku_id, 有效品类) 分组——有效品类 = 订单行 category_snapshot 快照优先，
+       快照为空（存量未回填/滚动窗口旧副本新行）COALESCE 回退 sku_catalog.category
+       当前值（目录已删不参与回退，与修复前口径一致）。同一 SKU 历史行品类不同
+       必须拆开归属，故不能复用只按 sku_id 分组的片段；先按商品行计数再归并，
+       保持 order_count/refund_order_count 为商品行计数之和的原口径。 -->
+  <sql id="salesReportSkuCategoryGrouped">
+    WITH order_lines AS (
+      SELECT l.id, l.order_id, l.sku_id, l.sku_name,
+             COALESCE(NULLIF(TRIM(l.category_snapshot), ''), cat.category) AS category_raw,
+             COALESCE(l.quantity, 0) AS quantity,
+             COALESCE(l.line_amount_cents, 0) AS line_amount_cents,
+             COALESCE(l.unit_cost_cents, 0) AS unit_cost_cents,
+             CASE WHEN COALESCE(o.paid_amount_cents, 0) &gt; 0
+                  THEN o.paid_amount_cents
+                  ELSE GREATEST(COALESCE(o.total_amount_cents, 0), 0) END AS order_gross,
+             GREATEST(COALESCE(o.refunded_cents, 0), 0) AS order_refunded,
+             CASE WHEN UPPER(o.status) IN
+                  <foreach collection="cogsStatuses" item="__cst" open="(" separator="," close=")">#{__cst}</foreach>
+                  THEN 1 ELSE 0 END AS countable,
+             SUM(COALESCE(l.line_amount_cents, 0)) OVER (PARTITION BY l.order_id) AS order_line_total,
+             ROW_NUMBER() OVER (PARTITION BY l.order_id ORDER BY l.id) AS rn,
+             COUNT(*) OVER (PARTITION BY l.order_id) AS line_cnt
+      FROM cabinet_order_line l
+      JOIN cabinet_order o ON o.order_id = l.order_id
+      LEFT JOIN sku_catalog cat ON cat.sku_id = l.sku_id
+           AND COALESCE(cat.is_deleted, false) = false
+      WHERE o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
+        AND UPPER(o.status) IN
+        <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+      <if test="deviceIds != null and deviceIds.size() &gt; 0">
+        AND o.device_id IN
+        <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
+      </if>
+      <if test="deviceIds != null and deviceIds.size() == 0">
+        AND 1 = 0
+      </if>
+    ),
+    alloc AS (
+      SELECT ol.*,
+             CASE WHEN ol.order_line_total &gt; 0
+                  THEN (CAST(ol.order_gross AS bigint) * ol.line_amount_cents) / ol.order_line_total
+                  ELSE 0 END AS rev_alloc,
+             CASE WHEN ol.order_line_total &gt; 0
+                  THEN (CAST(ol.order_refunded AS bigint) * ol.line_amount_cents) / ol.order_line_total
+                  ELSE 0 END AS ref_alloc
+      FROM order_lines ol
+    ),
+    allocated AS (
+      SELECT a.*,
+             CASE WHEN a.order_line_total &gt; 0
+                  THEN a.rev_alloc + CASE WHEN a.rn = a.line_cnt
+                                           THEN a.order_gross - SUM(a.rev_alloc) OVER (PARTITION BY a.order_id)
+                                           ELSE 0 END
+                  WHEN a.rn = 1 THEN a.order_gross
+                  ELSE 0 END AS rev_cents,
+             CASE WHEN a.order_line_total &gt; 0
+                  THEN a.ref_alloc + CASE WHEN a.rn = a.line_cnt
+                                           THEN a.order_refunded - SUM(a.ref_alloc) OVER (PARTITION BY a.order_id)
+                                           ELSE 0 END
+                  WHEN a.rn = 1 THEN a.order_refunded
+                  ELSE 0 END AS ref_cents
+      FROM alloc a
+    )
+    SELECT sku_id AS dim_key, MAX(sku_name) AS dim_label, category_raw,
+           CAST(COUNT(DISTINCT order_id) AS bigint) AS order_count,
+           CAST(COALESCE(SUM(quantity), 0) AS bigint) AS qty,
+           CAST(COALESCE(SUM(rev_cents), 0) AS bigint) AS revenue_cents,
+           CAST(COALESCE(SUM(CASE WHEN countable = 1 THEN CAST(quantity AS bigint) * unit_cost_cents ELSE 0 END), 0) AS bigint) AS cogs_cents,
+           CAST(COALESCE(SUM(ref_cents), 0) AS bigint) AS refunded_cents,
+           CAST(COUNT(DISTINCT CASE WHEN order_refunded &gt; 0 THEN order_id END) AS bigint) AS refund_order_count
+    FROM allocated
+    GROUP BY sku_id, category_raw
+  </sql>
+
+  <!-- 品类维：商品分组行按有效品类（V662 快照优先、回退当前品类，见
+       salesReportSkuCategoryGrouped）归并（快照与目录均缺失/未填归「未分类」）。
        category 存 category_code 字典值：字典命中翻中文标签，未收录历史自由文本原样透出
        （与原 Java categoryLabel 同口径：lookup 键 UPPER(TRIM(raw))，miss 返回 raw 原文；
        字典取 sort_order/dict_value 首个非空标签，同 labelMapOf putIfAbsent）。
@@ -301,46 +385,75 @@
            CAST(COALESCE(SUM(labelled.refund_order_count), 0) AS bigint) AS refund_order_count
     FROM (
       SELECT g.*,
-             CASE WHEN cat.category IS NULL OR TRIM(cat.category) = '' THEN '未分类'
+             CASE WHEN g.category_raw IS NULL OR TRIM(g.category_raw) = '' THEN '未分类'
                   ELSE COALESCE(
                     (SELECT dd.dict_label FROM sys_dict_data dd
                      WHERE dd.dict_type = 'category_code'
-                       AND dd.dict_value = UPPER(TRIM(cat.category))
+                       AND dd.dict_value = UPPER(TRIM(g.category_raw))
                        AND dd.dict_label IS NOT NULL AND TRIM(dd.dict_label) &lt;&gt; ''
                      ORDER BY dd.sort_order ASC, dd.dict_value ASC
                      LIMIT 1),
-                    cat.category)
+                    g.category_raw)
              END AS category_label
       FROM (
-        <include refid="salesReportSkuGrouped"/>
+        <include refid="salesReportSkuCategoryGrouped"/>
       ) g
-      LEFT JOIN sku_catalog cat ON cat.sku_id = g.dim_key
-           AND COALESCE(cat.is_deleted, false) = false
     ) labelled
     GROUP BY labelled.category_label
   </sql>
 
-  <!-- 商户维：柜机分组行按 device_info.merchant_id 归并；柜机缺失/已删/商户为空落 ''（未绑定），
-       商户已删或查无此户时标签回落商户 ID。与原内存归并同口径。 -->
+  <!-- 商户维：按订单快照 cabinet_order.merchant_id 直接分组（2026-12-29 修复：
+       此前柜机分组后按 device_info.merchant_id 当前归属归并，柜机换商户后
+       历史订单改归新商户）。商户名仍取当前主数据展示，归属键为下单快照；
+       快照为空落 ''（未绑定）。 -->
   <sql id="salesReportMerchantGrouped">
-    SELECT COALESCE(d.merchant_id, '') AS dim_key,
+    WITH order_lines AS (
+      SELECT o.order_id, COALESCE(o.merchant_id, '') AS merchant_id,
+             COALESCE(l.quantity, 0) AS quantity,
+             COALESCE(l.unit_cost_cents, 0) AS unit_cost_cents,
+             CASE WHEN COALESCE(o.paid_amount_cents, 0) &gt; 0
+                  THEN o.paid_amount_cents
+                  ELSE GREATEST(COALESCE(o.total_amount_cents, 0), 0) END AS order_gross,
+             GREATEST(COALESCE(o.refunded_cents, 0), 0) AS order_refunded,
+             CASE WHEN UPPER(o.status) IN
+                  <foreach collection="cogsStatuses" item="__cst" open="(" separator="," close=")">#{__cst}</foreach>
+                  THEN 1 ELSE 0 END AS countable
+      FROM cabinet_order o
+      JOIN cabinet_order_line l ON l.order_id = o.order_id
+      WHERE o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
+        AND UPPER(o.status) IN
+        <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
+      <if test="deviceIds != null and deviceIds.size() &gt; 0">
+        AND o.device_id IN
+        <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+      </if>
+      <if test="deviceIds != null and deviceIds.size() == 0">
+        AND 1 = 0
+      </if>
+    ),
+    order_agg AS (
+      SELECT order_id, merchant_id,
+             SUM(quantity) AS qty,
+             MIN(order_gross) AS gross,
+             MIN(order_refunded) AS refunded,
+             SUM(CASE WHEN countable = 1 THEN CAST(quantity AS bigint) * unit_cost_cents ELSE 0 END) AS cogs
+      FROM order_lines
+      GROUP BY order_id, merchant_id
+    )
+    SELECT oa.merchant_id AS dim_key,
            COALESCE(MAX(m.merchant_name),
-                    CASE WHEN COALESCE(MAX(d.merchant_id), '') = '' THEN '(未绑定)'
-                         ELSE MAX(d.merchant_id) END) AS dim_label,
-           CAST(COALESCE(SUM(g.order_count), 0) AS bigint) AS order_count,
-           CAST(COALESCE(SUM(g.qty), 0) AS bigint) AS qty,
-           CAST(COALESCE(SUM(g.revenue_cents), 0) AS bigint) AS revenue_cents,
-           CAST(COALESCE(SUM(g.cogs_cents), 0) AS bigint) AS cogs_cents,
-           CAST(COALESCE(SUM(g.refunded_cents), 0) AS bigint) AS refunded_cents,
-           CAST(COALESCE(SUM(g.refund_order_count), 0) AS bigint) AS refund_order_count
-    FROM (
-      <include refid="salesReportDeviceGrouped"/>
-    ) g
-    LEFT JOIN device_info d ON d.device_id = g.dim_key
-         AND COALESCE(d.is_deleted, false) = false
-    LEFT JOIN merchant m ON m.merchant_id = d.merchant_id
+                    CASE WHEN oa.merchant_id = '' THEN '(未绑定)'
+                         ELSE oa.merchant_id END) AS dim_label,
+           CAST(COUNT(*) AS bigint) AS order_count,
+           CAST(COALESCE(SUM(oa.qty), 0) AS bigint) AS qty,
+           CAST(COALESCE(SUM(oa.gross), 0) AS bigint) AS revenue_cents,
+           CAST(COALESCE(SUM(oa.cogs), 0) AS bigint) AS cogs_cents,
+           CAST(COALESCE(SUM(oa.refunded), 0) AS bigint) AS refunded_cents,
+           CAST(COUNT(*) FILTER (WHERE oa.refunded &gt; 0) AS bigint) AS refund_order_count
+    FROM order_agg oa
+    LEFT JOIN merchant m ON m.merchant_id = oa.merchant_id
          AND COALESCE(m.is_deleted, false) = false
-    GROUP BY COALESCE(d.merchant_id, '')
+    GROUP BY oa.merchant_id
   </sql>
 
   <sql id="salesReportGroupedByDimension">
@@ -376,6 +489,11 @@
     FROM (
       <include refid="salesReportGroupedByDimension"/>
     ) g
+    <!-- 关键词按维度编码/名称包含匹配（模式由服务层转义 LIKE 元字符后下推）；
+         与 deviceIds 数据范围在分组片段内取交集，范围外行不因关键词命中而泄漏。 -->
+    <if test="keywordPattern != null">
+      WHERE g.dim_key ILIKE #{keywordPattern} OR g.dim_label ILIKE #{keywordPattern}
+    </if>
     ORDER BY
     <choose>
       <when test="sortKey == 'REVENUE'">g.revenue_cents</when>
@@ -405,6 +523,9 @@
     FROM (
       <include refid="salesReportGroupedByDimension"/>
     ) g
+    <if test="keywordPattern != null">
+      WHERE g.dim_key ILIKE #{keywordPattern} OR g.dim_label ILIKE #{keywordPattern}
+    </if>
   </select>
 
   <select id="selectSkuBreakdownBetween" resultType="java.util.LinkedHashMap">
@@ -421,11 +542,11 @@
     SELECT l.sku_id AS c0, l.sku_name AS c1,
            COALESCE(SUM(l.quantity), 0) AS c2,
            COALESCE(SUM(l.line_amount_cents), 0) AS c3,
-           COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0) AS c4,
+           COALESCE(SUM(CAST(l.quantity AS bigint) * COALESCE(l.unit_cost_cents, 0)), 0) AS c4,
            COUNT(DISTINCT o.order_id) AS c5
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE o.device_id IN
-    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
     AND o.created_at &gt;= #{since}
     GROUP BY l.sku_id, l.sku_name
     ORDER BY SUM(l.line_amount_cents) DESC
@@ -462,10 +583,10 @@
   </select>
 
   <select id="sumCogsByDeviceIdsSince" resultType="long">
-    SELECT COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0)
+    SELECT COALESCE(SUM(CAST(l.quantity AS bigint) * COALESCE(l.unit_cost_cents, 0)), 0)
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE o.device_id IN
-    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
     AND o.created_at &gt;= #{since}
   </select>
 
@@ -473,15 +594,15 @@
     SELECT COALESCE(SUM(l.line_amount_cents), 0)
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE o.device_id IN
-    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
     AND o.created_at &gt;= #{since}
   </select>
 
   <select id="sumCogsByDeviceIdsBetween" resultType="long">
-    SELECT COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0)
+    SELECT COALESCE(SUM(CAST(l.quantity AS bigint) * COALESCE(l.unit_cost_cents, 0)), 0)
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE o.device_id IN
-    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
     AND o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
   </select>
 
@@ -489,7 +610,7 @@
     SELECT COALESCE(SUM(l.line_amount_cents), 0)
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE o.device_id IN
-    <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+    <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
     AND o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
   </select>
 
@@ -509,7 +630,7 @@
     SELECT to_char(o.created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD') AS c0,
            COALESCE(SUM(l.quantity), 0) AS c1,
            COALESCE(SUM(l.line_amount_cents), 0) AS c2,
-           COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0) AS c3,
+           COALESCE(SUM(CAST(l.quantity AS bigint) * COALESCE(l.unit_cost_cents, 0)), 0) AS c3,
            COUNT(DISTINCT o.order_id) AS c4
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
@@ -518,8 +639,11 @@
       <foreach collection="merchantIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
     <if test="deviceIds != null and deviceIds.size() &gt; 0">
       AND o.device_id IN
-      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+      <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
     </if>
+      <if test="deviceIds != null and deviceIds.size() == 0">
+        AND 1 = 0
+      </if>
     GROUP BY to_char(o.created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')
     ORDER BY c0
   </select>
@@ -568,8 +692,11 @@
       <foreach collection="merchantIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
     <if test="deviceIds != null and deviceIds.size() &gt; 0">
       AND o.device_id IN
-      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+      <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
     </if>
+      <if test="deviceIds != null and deviceIds.size() == 0">
+        AND 1 = 0
+      </if>
     GROUP BY to_char(rf.refunded_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')
     ORDER BY c0
   </select>
@@ -593,21 +720,27 @@
       <foreach collection="merchantIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
     <if test="deviceIds != null and deviceIds.size() &gt; 0">
       AND o.device_id IN
-      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+      <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
     </if>
+      <if test="deviceIds != null and deviceIds.size() == 0">
+        AND 1 = 0
+      </if>
     GROUP BY to_char(o.created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')
     ORDER BY c0
   </select>
 
   <!-- P1-24：平台 COGS 唯一口径（仅可计订单），口径细节见 CabinetOrderLineMapper.sumCogsCountable javadoc。 -->
   <select id="sumCogsCountable" resultType="long">
-    SELECT COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0)
+    SELECT COALESCE(SUM(CAST(l.quantity AS bigint) * COALESCE(l.unit_cost_cents, 0)), 0)
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE UPPER(o.status) IN
     <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
-    <if test="deviceIds != null">
+    <if test="deviceIds != null and deviceIds.size() &gt; 0">
       AND o.device_id IN
-      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+      <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
+    </if>
+    <if test="deviceIds != null and deviceIds.size() == 0">
+      AND 1 = 0
     </if>
     <if test="start != null">
       AND o.created_at &gt;= #{start}
@@ -664,11 +797,11 @@
     SELECT sku_id AS c0, MAX(sku_name) AS c1,
            COALESCE(SUM(quantity), 0) AS c2,
            COALESCE(SUM(net_cents), 0) AS c3,
-           COALESCE(SUM(quantity * unit_cost_cents), 0) AS c4,
+           COALESCE(SUM(CAST(quantity AS bigint) * unit_cost_cents), 0) AS c4,
            COUNT(DISTINCT order_id) AS c5
     FROM allocated
     GROUP BY sku_id
-    ORDER BY COALESCE(SUM(net_cents), 0) - COALESCE(SUM(quantity * unit_cost_cents), 0) DESC, sku_id ASC
+    ORDER BY COALESCE(SUM(net_cents), 0) - COALESCE(SUM(CAST(quantity AS bigint) * unit_cost_cents), 0) DESC, sku_id ASC
     LIMIT 20
   </select>
 
@@ -692,7 +825,7 @@
         AND UPPER(o.status) IN
         <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
         AND o.device_id IN
-        <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+        <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
     ),
     alloc AS (
       SELECT ol.*,
@@ -715,39 +848,94 @@
     SELECT sku_id AS c0, MAX(sku_name) AS c1,
            COALESCE(SUM(quantity), 0) AS c2,
            COALESCE(SUM(net_cents), 0) AS c3,
-           COALESCE(SUM(quantity * unit_cost_cents), 0) AS c4,
+           COALESCE(SUM(CAST(quantity AS bigint) * unit_cost_cents), 0) AS c4,
            COUNT(DISTINCT order_id) AS c5
     FROM allocated
     GROUP BY sku_id
-    ORDER BY COALESCE(SUM(net_cents), 0) - COALESCE(SUM(quantity * unit_cost_cents), 0) DESC, sku_id ASC
+    ORDER BY COALESCE(SUM(net_cents), 0) - COALESCE(SUM(CAST(quantity AS bigint) * unit_cost_cents), 0) DESC, sku_id ASC
     LIMIT 20
   </select>
 
   <!-- 销售报表合计去重订单数：与各维 breakdown 同宇宙（join 行/同状态集/同窗/同设备范围），
-       商品/品类维行求和会重复计多商品订单，合计走本查询。deviceIds 空集由调用方短路。 -->
+       商品/品类维行求和会重复计多商品订单，合计走本查询。deviceIds 空集加 AND 1=0 fail-closed。 -->
   <select id="selectSalesReportOrderCounts" resultType="java.util.LinkedHashMap">
     SELECT COUNT(DISTINCT o.order_id) AS c0,
            COUNT(DISTINCT CASE WHEN COALESCE(o.refunded_cents, 0) &gt; 0 THEN o.order_id END) AS c1
     FROM cabinet_order o
     JOIN cabinet_order_line l ON l.order_id = o.order_id
+    LEFT JOIN device_info d ON d.device_id = o.device_id
+         AND COALESCE(d.is_deleted, false) = false
+    LEFT JOIN merchant m ON m.merchant_id = o.merchant_id
+         AND COALESCE(m.is_deleted, false) = false
+    LEFT JOIN sku_catalog cat ON cat.sku_id = l.sku_id
+         AND COALESCE(cat.is_deleted, false) = false
     WHERE o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
       AND UPPER(o.status) IN
       <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
     <if test="deviceIds != null and deviceIds.size() &gt; 0">
       AND o.device_id IN
-      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+      <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
+    </if>
+      <if test="deviceIds != null and deviceIds.size() == 0">
+        AND 1 = 0
+      </if>
+    <!-- 关键词与列表同口径：按当前维度的编码/名称命中订单行，KPI 去重订单数随筛选收窄，
+         不再是全窗口订单数冒充筛选后合计。模式由服务层转义 LIKE 元字符。 -->
+    <if test="keywordPattern != null">
+      AND (
+      <choose>
+        <when test="dimension == 'DEVICE'">
+          o.device_id ILIKE #{keywordPattern} OR d.device_name ILIKE #{keywordPattern}
+        </when>
+        <when test="dimension == 'MERCHANT'">
+          COALESCE(o.merchant_id, '') ILIKE #{keywordPattern}
+          OR m.merchant_name ILIKE #{keywordPattern}
+          OR (COALESCE(o.merchant_id, '') = '' AND '(未绑定)' ILIKE #{keywordPattern})
+        </when>
+        <when test="dimension == 'CHANNEL'">
+          UPPER(COALESCE(NULLIF(TRIM(o.pay_channel), ''), 'UNKNOWN')) ILIKE #{keywordPattern}
+          OR CASE UPPER(COALESCE(NULLIF(TRIM(o.pay_channel), ''), 'UNKNOWN'))
+               WHEN 'WECHAT' THEN '微信'
+               WHEN 'ALIPAY' THEN '支付宝'
+               WHEN 'BALANCE' THEN '余额'
+               WHEN 'PAYSCORE' THEN '支付分'
+               WHEN 'MOCK' THEN 'Mock'
+               WHEN 'UNKNOWN' THEN '未知'
+               ELSE UPPER(COALESCE(NULLIF(TRIM(o.pay_channel), ''), 'UNKNOWN')) END
+             ILIKE #{keywordPattern}
+        </when>
+        <when test="dimension == 'CATEGORY'">
+          CASE WHEN cat.category IS NULL OR TRIM(cat.category) = '' THEN '未分类'
+               ELSE COALESCE(
+                 (SELECT dd.dict_label FROM sys_dict_data dd
+                  WHERE dd.dict_type = 'category_code'
+                    AND dd.dict_value = UPPER(TRIM(cat.category))
+                    AND dd.dict_label IS NOT NULL AND TRIM(dd.dict_label) &lt;&gt; ''
+                  ORDER BY dd.sort_order ASC, dd.dict_value ASC
+                  LIMIT 1),
+                 cat.category)
+          END ILIKE #{keywordPattern}
+        </when>
+        <otherwise>
+          l.sku_id ILIKE #{keywordPattern} OR l.sku_name ILIKE #{keywordPattern}
+        </otherwise>
+      </choose>
+      )
     </if>
   </select>
   <select id="selectCogsDailyCountable" resultType="java.util.LinkedHashMap">
     SELECT DATE(timezone('Asia/Shanghai', o.created_at)) AS c0,
-           COALESCE(SUM(l.quantity * COALESCE(l.unit_cost_cents, 0)), 0) AS c1
+           COALESCE(SUM(CAST(l.quantity AS bigint) * COALESCE(l.unit_cost_cents, 0)), 0) AS c1
     FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
     WHERE UPPER(o.status) IN
     <foreach collection="statuses" item="__st" open="(" separator="," close=")">#{__st}</foreach>
     AND o.created_at &gt;= #{start} AND o.created_at &lt; #{end}
-    <if test="deviceIds != null">
+    <if test="deviceIds != null and deviceIds.size() &gt; 0">
       AND o.device_id IN
-      <foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach>
+      <choose><when test="deviceIds != null and deviceIds.size() &gt; 0"><foreach collection="deviceIds" item="__item" open="(" separator="," close=")">#{__item}</foreach></when><otherwise>(SELECT NULL WHERE 1 = 0)</otherwise></choose>
+    </if>
+    <if test="deviceIds != null and deviceIds.size() == 0">
+      AND 1 = 0
     </if>
     GROUP BY DATE(timezone('Asia/Shanghai', o.created_at))
   </select>

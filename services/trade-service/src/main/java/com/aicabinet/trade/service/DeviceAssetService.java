@@ -398,6 +398,14 @@ public class DeviceAssetService {
     public List<StockHealthRowDto> stockHealth(Long operatorId, String dimension,
                                                String merchantId, String routeCode, String lifecycleStatus,
                                                String deviceId, String skuId) {
+        return self.stockHealth(operatorId, dimension, merchantId, routeCode, lifecycleStatus,
+                deviceId, skuId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<StockHealthRowDto> stockHealth(Long operatorId, String dimension,
+                                               String merchantId, String routeCode, String lifecycleStatus,
+                                               String deviceId, String skuId, String keyword) {
         // 批次 Q：导出端点注解是 ops:stock-health:export，此前这一串只认三个读码 ⇒ 只有导出码的人必 403
         permissionService.requireAnyPermission(operatorId, "ops:stock-health:list", "ops:stock-health:export", "ops:device:list", "ops:replenishment:list");
         Set<String> allowed = merchantScopeService.allowedDeviceIds(operatorId);
@@ -427,6 +435,12 @@ public class DeviceAssetService {
             String focusSku = skuId.trim();
             rows.removeIf(r -> !focusSku.equals(r.skuId()));
         }
+        if (keyword != null && !keyword.isBlank()) {
+            // 关键词在已 scope 过滤的行上再筛（与数据范围取交集）：设备编号·名称 /
+            // 商户编号·名称 / 路线 / SKU 编号·名称，大小写不敏感包含匹配。
+            String kw = keyword.trim().toLowerCase(Locale.ROOT);
+            rows.removeIf(r -> !matchesStockHealthKeyword(r, kw));
+        }
         // 维度字母序会把 STOCKOUT 排最后：按严重度 断货>低库存>临期
         rows.sort(Comparator
                 .comparingInt((StockHealthRowDto r) -> STOCKOUT.equals(r.dimension()) ? 0
@@ -434,6 +448,20 @@ public class DeviceAssetService {
                 .thenComparing(StockHealthRowDto::deviceId)
                 .thenComparing(StockHealthRowDto::skuId));
         return rows;
+    }
+
+    private static boolean matchesStockHealthKeyword(StockHealthRowDto r, String kwLower) {
+        return containsLower(r.deviceId(), kwLower)
+                || containsLower(r.deviceName(), kwLower)
+                || containsLower(r.merchantId(), kwLower)
+                || containsLower(r.merchantName(), kwLower)
+                || containsLower(r.routeCode(), kwLower)
+                || containsLower(r.skuId(), kwLower)
+                || containsLower(r.skuName(), kwLower);
+    }
+
+    private static boolean containsLower(String value, String kwLower) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(kwLower);
     }
 
     // 包内可见供单测。SHORTAGE=STOCKOUT+LOW（不含临期，临期只在 NEAR_EXPIRY/ALL 追加）；
@@ -624,13 +652,13 @@ public class DeviceAssetService {
     public StockHealthPageDto stockHealthPage(Long operatorId, StockHealthPageQuery query) {
         List<StockHealthRowDto> all = self.stockHealth(
                 operatorId, query.dimension(), query.merchantId(), query.routeCode(),
-                query.lifecycleStatus(), query.deviceId(), query.skuId());
+                query.lifecycleStatus(), query.deviceId(), query.skuId(), query.keyword());
         // KPI/一键补货柜机须为全维度口径：此前随 dimension 筛选，选 LOW 时断货/临期 tile 假显 0、
-        // 选 NEAR_EXPIRY 时补货规划入口消失。其它筛选（设备/商户/路线/生命周期/SKU）保持一致。
+        // 选 NEAR_EXPIRY 时补货规划入口消失。其它筛选（设备/商户/路线/生命周期/SKU/关键词）保持一致。
         List<StockHealthRowDto> kpiRows = "ALL".equals(normalizeStockHealthDimension(query.dimension()))
                 ? all
                 : self.stockHealth(operatorId, "ALL", query.merchantId(), query.routeCode(),
-                        query.lifecycleStatus(), query.deviceId(), query.skuId());
+                        query.lifecycleStatus(), query.deviceId(), query.skuId(), query.keyword());
         int p = Math.max(query.page(), 0);
         int s = Math.min(Math.max(query.size(), 1), 100);
         long stockoutCount = kpiRows.stream().filter(r -> STOCKOUT.equals(r.dimension())).count();
@@ -650,10 +678,16 @@ public class DeviceAssetService {
 
     public record StockHealthPageQuery(
             String dimension, String merchantId, String routeCode, String lifecycleStatus,
-            String deviceId, int page, int size, String skuId) {
+            String deviceId, int page, int size, String skuId, String keyword) {
         public StockHealthPageQuery(String dimension, String merchantId, String routeCode,
                                     String lifecycleStatus, String deviceId, int page, int size) {
-            this(dimension, merchantId, routeCode, lifecycleStatus, deviceId, page, size, null);
+            this(dimension, merchantId, routeCode, lifecycleStatus, deviceId, page, size, null, null);
+        }
+
+        public StockHealthPageQuery(String dimension, String merchantId, String routeCode,
+                                    String lifecycleStatus, String deviceId, int page, int size,
+                                    String skuId) {
+            this(dimension, merchantId, routeCode, lifecycleStatus, deviceId, page, size, skuId, null);
         }
     }
 

@@ -547,8 +547,19 @@ public class MerchantPortalService {
     }
 
     @Transactional(readOnly = true)
+    public byte[] exportSplitsCsv(Long userId, String status, String fromDate, String toDate,
+                                  String merchantId) {
+        return merchantFinanceService.exportSplitsCsv(userId, status, fromDate, toDate, merchantId);
+    }
+
+    @Transactional(readOnly = true)
     public byte[] exportDeviceReportsCsv(Long userId) {
         return devicePortalService.exportDeviceReportsCsv(userId);
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportDeviceReportsCsv(Long userId, String merchantId) {
+        return devicePortalService.exportDeviceReportsCsv(userId, merchantId);
     }
 
     @Transactional(readOnly = true)

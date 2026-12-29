@@ -97,7 +97,12 @@ class BalanceLedgerServiceTest {
     }
 
     @Test void repeatedIdempotencyKey_returnsOriginalWithoutChangingBalance() {
-        PaymentOperation original = new PaymentOperation(); original.setIdempotencyKey("charge-1");
+        PaymentOperation original = new PaymentOperation();
+        original.setIdempotencyKey("charge-1");
+        original.setUserId(7L);
+        original.setOperationType("CHARGE");
+        original.setAmountCents(100);
+        original.setStatus("COMPLETED");
         when(operationRepository.findByIdempotencyKey("charge-1")).thenReturn(Optional.of(original));
         assertSame(original, service.change(7L, -100, "CHARGE", "O1", "charge-1", "order charge"));
         verifyNoInteractions(accountRepository);

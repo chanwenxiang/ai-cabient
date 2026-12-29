@@ -29,7 +29,7 @@ class OpsGapFeaturesStockHealthExportTest {
     private String exportCsv(StockHealthRowDto row) {
         DeviceAssetService deviceAssetService = mock(DeviceAssetService.class);
         when(deviceAssetService.stockHealth(
-                        eq(7L), eq("ALL"), isNull(), isNull(), isNull(), isNull(), isNull()))
+                        eq(7L), eq("ALL"), isNull(), isNull(), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(List.of(row));
         OpsGapFeaturesController controller = new OpsGapFeaturesController(
                 mock(FundBillService.class),
@@ -40,7 +40,7 @@ class OpsGapFeaturesStockHealthExportTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(7L);
         byte[] body = controller
-                .exportStockHealth(request, "ALL", null, null, null, null, null)
+                .exportStockHealth(request, "ALL", null, null, null, null, null, null)
                 .getBody();
         return new String(body, StandardCharsets.UTF_8);
     }

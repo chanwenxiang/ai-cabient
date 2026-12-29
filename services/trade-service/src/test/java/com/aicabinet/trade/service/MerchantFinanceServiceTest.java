@@ -340,6 +340,18 @@ class MerchantFinanceServiceTest {
     }
 
     @Test
+    void intersectMerchantScope_exportNarrowing() {
+        Set<String> allowed = Set.of("M1", "M2");
+        assertEquals(allowed, MerchantFinanceService.intersectMerchantScope(allowed, null));
+        assertEquals(allowed, MerchantFinanceService.intersectMerchantScope(allowed, "  "));
+        assertEquals(Set.of("M2"), MerchantFinanceService.intersectMerchantScope(allowed, " M2 "));
+        assertTrue(MerchantFinanceService.intersectMerchantScope(allowed, "M9").isEmpty(),
+                "越界 merchantId 得空集，不扩围");
+        assertTrue(MerchantFinanceService.intersectMerchantScope(null, "M1").isEmpty());
+        assertTrue(MerchantFinanceService.intersectMerchantScope(Set.of(), null).isEmpty());
+    }
+
+    @Test
     void monthlyBillProfitCents_pureFunction_c3() {
         assertEquals(4400L, MerchantFinanceService.monthlyBillProfitCents(7000, 2000, 100, 500));
         assertEquals(4900L, MerchantFinanceService.monthlyBillProfitCents(7000, 2000, 100, 0),

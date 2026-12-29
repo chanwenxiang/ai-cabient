@@ -64,6 +64,13 @@ public class MerchantFeeLedgerService {
     public com.aicabinet.common.dto.PageResult<MerchantFeeLedger> listPage(
             Long operatorId, String merchantId, String status, String feeType, int page, int size,
             String sortDir) {
+        return listPage(operatorId, merchantId, status, feeType, page, size, sortDir, null);
+    }
+
+    /** keyword：台账编号/商户编号或名称/柜机编号/备注包含匹配，与商户范围取交集。 */
+    public com.aicabinet.common.dto.PageResult<MerchantFeeLedger> listPage(
+            Long operatorId, String merchantId, String status, String feeType, int page, int size,
+            String sortDir, String keyword) {
         String mid = merchantId == null || merchantId.isBlank() ? null : merchantId.trim();
         String normalizedStatus = status == null || status.isBlank() ? null
                 : status.trim().toUpperCase(java.util.Locale.ROOT);
@@ -92,6 +99,18 @@ public class MerchantFeeLedgerService {
                 return new com.aicabinet.common.dto.PageResult<>(List.of(), p0, s0, 0L);
             }
             wrapper.in(MerchantFeeLedger::getMerchantId, allowed);
+        }
+        // 关键词在范围条件之后 AND 进来（商户名子查询只扩大 OR 组内部，不绕过范围）；
+        // LIKE 通配符转义，%/_ 不得放大为全量。
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim().replace("\\", "\\\\")
+                    .replace("%", "\\%").replace("_", "\\_") + "%";
+            wrapper.and(w -> w.apply("CAST(ledger_id AS TEXT) LIKE {0} ESCAPE '\\'", like)
+                    .or().apply("merchant_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("device_id ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("remark ILIKE {0} ESCAPE '\\'", like)
+                    .or().apply("merchant_id IN (SELECT merchant_id FROM merchant"
+                            + " WHERE merchant_name ILIKE {0} ESCAPE '\\')", like));
         }
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);

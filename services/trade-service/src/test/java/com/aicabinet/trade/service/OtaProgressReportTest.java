@@ -336,7 +336,7 @@ class OtaProgressReportTest {
         row.setDeviceId(DEV);
         row.setUpgradeStatus("FAILED");
         row.setErrorMessage("下载超时");
-        when(reportRepository.findAllOrderByUpdatedAtDesc(200)).thenReturn(List.of(row));
+        when(reportRepository.search(null, null, 200)).thenReturn(List.of(row));
 
         List<OtaUpgradeProgressDto> list = service.listProgress(null, 200);
 
@@ -348,10 +348,10 @@ class OtaProgressReportTest {
 
     @Test
     void listProgress_withStatus_normalizesAndFilters() {
-        when(reportRepository.findByUpgradeStatusOrderByUpdatedAtDesc("FAILED", 200)).thenReturn(List.of());
+        when(reportRepository.search("FAILED", null, 200)).thenReturn(List.of());
 
         assertTrue(service.listProgress(" failed ", 200).isEmpty());
-        verify(reportRepository).findByUpgradeStatusOrderByUpdatedAtDesc("FAILED", 200);
+        verify(reportRepository).search("FAILED", null, 200);
     }
 
     @Test
@@ -366,7 +366,7 @@ class OtaProgressReportTest {
         OtaDeviceReport row = new OtaDeviceReport();
         row.setDeviceId(DEV);
         row.setUpgradeStatus("IDLE");
-        when(reportRepository.findAllOrderByUpdatedAtDesc(10)).thenReturn(List.of(row));
+        when(reportRepository.search(null, null, 10)).thenReturn(List.of(row));
 
         OtaUpgradeProgressDto dto = service.listProgress(null, 10).get(0);
 

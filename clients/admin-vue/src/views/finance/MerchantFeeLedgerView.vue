@@ -23,15 +23,17 @@
         :csv="csvOptions"
         :actions="rowActions"
         actions-test-id="fee-ledger"
+        :empty-text="filterKeyword.trim() ? '无匹配台账，请调整关键词' : '暂无费用台账'"
         @action="onRowAction"
       >
         <template #toolbar>
           <el-input
-            v-model="filterMerchantId"
+            v-model="filterKeyword"
             clearable
-            placeholder="商户编号（空=全部）"
-            style="width: 190px"
+            placeholder="台账编号 / 商户编号或名称 / 柜机编号"
+            style="width: 280px"
             @keyup.enter="applyFilters"
+            @clear="applyFilters"
           />
           <el-select
             v-model="filterStatus"
@@ -53,6 +55,7 @@
             <el-option label="流量费 DATA" value="DATA" />
           </el-select>
           <el-button type="primary" @click="applyFilters">查询</el-button>
+          <el-button @click="resetFilters">重置</el-button>
           <el-button
             v-hasPermi="['ops:merchant-withdraw:adjust']"
             type="warning"
@@ -131,6 +134,7 @@
 <script setup lang="ts">
 import { yuanText as yuan, centsToYuanCsv } from '@/utils/display';
 import { ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Check, CircleClose } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
@@ -156,8 +160,16 @@ interface MerchantFeeLedgerRow {
   remark: string | null;
 }
 
-const filterMerchantId = ref('');
-const filterStatus = ref('');
+const route = useRoute();
+// 深链 keyword/merchantId 落入关键词框并真正筛选（跳当前记录）
+const filterKeyword = ref(
+  typeof route.query.keyword === 'string'
+    ? route.query.keyword
+    : typeof route.query.merchantId === 'string'
+      ? route.query.merchantId
+      : ''
+);
+const filterStatus = ref(typeof route.query.status === 'string' ? route.query.status : '');
 const filterFeeType = ref('');
 
 function feeTypeText(t: string): string {
@@ -170,7 +182,7 @@ const crud = useCrudTable<MerchantFeeLedgerRow>({
   sort: { prop: 'ledgerId', mode: 'server', defaultDir: 'desc' },
   fetchPage: async (params) => {
     const q = new URLSearchParams();
-    if (filterMerchantId.value.trim()) q.set('merchantId', filterMerchantId.value.trim());
+    if (filterKeyword.value.trim()) q.set('keyword', filterKeyword.value.trim());
     if (filterStatus.value) q.set('status', filterStatus.value);
     if (filterFeeType.value) q.set('feeType', filterFeeType.value);
     q.set('page', String(params.page));
@@ -186,6 +198,12 @@ const crud = useCrudTable<MerchantFeeLedgerRow>({
 
 function applyFilters(): void {
   void crud.load({ resetPage: true });
+}
+function resetFilters(): void {
+  filterKeyword.value = '';
+  filterStatus.value = '';
+  filterFeeType.value = '';
+  applyFilters();
 }
 
 // 商户费率台账导出：列序对齐界面；结清时间为空记空串（界面显示「—」）。

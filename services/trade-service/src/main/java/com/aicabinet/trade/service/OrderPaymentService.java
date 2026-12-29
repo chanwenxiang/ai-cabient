@@ -912,6 +912,16 @@ public class OrderPaymentService {
         return ledger().isPartialRefundFinalized(orderId, fingerprint, clientRefundId);
     }
 
+    public java.util.Optional<RefundResumeService.OrderRefundContext> findPartialRefundContext(
+            String orderId, String fingerprint, String clientRefundId) {
+        return ledger().findPartialRefundContext(orderId, fingerprint, clientRefundId);
+    }
+
+    public java.util.Optional<RefundResumeService.OrderRefundContext> findRefundContextByToken(
+            String orderId, String resumeToken) {
+        return ledger().findRefundContextByToken(orderId, resumeToken);
+    }
+
     public java.util.List<PaymentOperation> findStaleChargePending(java.time.Instant cutoff, int limit) {
         return ledger().findStaleChargePending(cutoff, limit);
     }
@@ -1267,6 +1277,15 @@ public class OrderPaymentService {
             notifyOrderRefundFinalized(locked, prep.refundCents(), refundNotificationKey(prep));
             return true;
         }
+        if (existing.isPresent() && !STATUS_COMPLETED.equals(existing.get().getStatus())
+                && !"REFUND_PROCESSING".equals(existing.get().getStatus())
+                && !"REFUND_FAILED".equals(existing.get().getStatus())) {
+            // 基键行是其它未终态（历史脏状态）：recordOperation 会按幂等键查重返回、行不推进，
+            // 落到下方累加段即每次重试重复累加 refundedCents。fail-closed 交人工核对。
+            log.error("refund base row in unexpected status order={} status={} idemKey={}",
+                    prep.orderId(), existing.get().getStatus(), prep.idemKey());
+            return false;
+        }
         if (existing.isPresent() && "REFUND_PROCESSING".equals(existing.get().getStatus())) {
             PaymentOperation pending = existing.get();
             String nextReason = reasonOrDefault(prep.reason()) + " [refund:" + channelRefundStatus + "]";
@@ -1290,6 +1309,42 @@ public class OrderPaymentService {
             }
             int changed = paymentOperationRepository.finishProcessingRefund(
                     pending.getOperationId(), pending.getReason(), nextReason, STATUS_COMPLETED);
+            if (changed == 0) {
+                return isCompleted(prep.idemKey());
+            }
+        }
+        if (existing.isPresent() && "REFUND_FAILED".equals(existing.get().getStatus())) {
+            // 历史基键行已是 REFUND_FAILED（PROCESSING→ABNORMAL 落的基键行，或痕迹耗尽置失败）：
+            // 此前只处理 COMPLETED/REFUND_PROCESSING，FAILED 行落到下方 SUCCESS 记账段后
+            // recordOperation 按幂等键查重直接返回、行永不转 COMPLETED，而 refundedCents
+            // 每次重试都再累加一遍。重试结果必须先 CAS 推进这行本身：
+            // ABNORMAL 保持 FAILED（已挂过人工账，不重复报）；PROCESSING/未识别转回
+            // REFUND_PROCESSING 交查单收口；SUCCESS 转 COMPLETED 后才落到下方累加（只此一次，
+            // 下次重试命中上方 COMPLETED 早退）。
+            PaymentOperation failed = existing.get();
+            if (failed.getAmountCents() != prep.channelRefundCents()) {
+                log.error("refund failed base row amount mismatch order={} rowCents={} prepCents={}",
+                        prep.orderId(), failed.getAmountCents(), prep.channelRefundCents());
+                return false;
+            }
+            String nextReason = TextTruncate.safeTruncate(
+                    reasonOrDefault(prep.reason()) + " [refund:" + channelRefundStatus + "]", 128);
+            if (isAbnormalRefundStatus(channelRefundStatus)) {
+                return false;
+            }
+            if (!"SUCCESS".equalsIgnoreCase(channelRefundStatus)) {
+                int changed = paymentOperationRepository.transitionRefundStatus(
+                        failed.getOperationId(), "REFUND_FAILED", failed.getReason(), nextReason,
+                        "REFUND_PROCESSING");
+                if (changed > 0 && !"PROCESSING".equalsIgnoreCase(channelRefundStatus)) {
+                    alertRefundUncertain(locked, prep,
+                            channelRefundStatus == null ? "" : channelRefundStatus.trim());
+                }
+                return false;
+            }
+            int changed = paymentOperationRepository.transitionRefundStatus(
+                    failed.getOperationId(), "REFUND_FAILED", failed.getReason(), nextReason,
+                    STATUS_COMPLETED);
             if (changed == 0) {
                 return isCompleted(prep.idemKey());
             }
@@ -1662,9 +1717,24 @@ public class OrderPaymentService {
         // MA-161 A2：拆腿后每条腿的幂等键带腿段（:渠道 / :BALANCE），而 prepareOrderRefund 的
         // isCompleted(baseKey) 只看基键 ⇒ 渠道腿失败后的重试会**再进一次本方法**。账本按同一键写
         // 流水且幂等，但下面 refundedCents 的累加不幂等——重试会把「已退金额」越加越大，而痕迹行
-        // 合计不变（四层对账当场穿孔）。已入账即整腿跳过。
-        if (paymentOperationRepository.findByIdempotencyKey(idemKey).isPresent()) {
-            return;
+        // 合计不变（四层对账当场穿孔）。已入账（COMPLETED）即整腿跳过。
+        // 历史 REFUND_FAILED 行同键存在时不能整腿跳过假装已退（钱包没到账、调用方却推进订单）：
+        // 继续走账本入账，账本把 FAILED 行 CAS 转 COMPLETED 后才累加（只此一次）。
+        // 其它未终态（PROCESSING 等）结果未确认，fail-closed 抛冲突，绝不假成功。
+        var existingLeg = paymentOperationRepository.findByIdempotencyKey(idemKey);
+        if (existingLeg.isPresent()) {
+            PaymentOperation leg = existingLeg.get();
+            if (STATUS_COMPLETED.equals(leg.getStatus())) {
+                return;
+            }
+            if (!"REFUND_FAILED".equals(leg.getStatus()) && !"FAILED".equals(leg.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "退款流水状态未确认（" + leg.getStatus() + "），请勿重复发起，等对账收口");
+            }
+            if (!REFUND.equals(leg.getOperationType()) || leg.getAmountCents() != amountCents) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "退款幂等键已存在但金额/类型不一致，拒绝按异参重放");
+            }
         }
         if (PayChannels.WECHAT.equalsIgnoreCase(channel)) {
             if (!securityProperties.mockEnabled()) {
@@ -1687,6 +1757,12 @@ public class OrderPaymentService {
         } else {
             balanceLedgerService.change(order.getUserId(), amountCents, REFUND,
                     order.getOrderId(), idemKey, reason);
+        }
+        if (existingLeg.isPresent() && !isCompleted(idemKey)) {
+            // 历史 FAILED 行未被账本推进 COMPLETED（CAS 未命中等）：不得累加 refundedCents
+            // 假装已退，抛错回滚本事务，钱包入账与订单累加同进同退。
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "本地退款流水未完成落账，请稍后重试");
         }
         order.setRefundedAt(Instant.now());
         order.setRefundedCents(Math.max(0, order.getRefundedCents()) + amountCents);

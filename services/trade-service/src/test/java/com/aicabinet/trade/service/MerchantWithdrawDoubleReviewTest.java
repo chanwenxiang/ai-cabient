@@ -91,6 +91,9 @@ class MerchantWithdrawDoubleReviewTest {
     void setUp() {
         MerchantWithdrawProperties properties =
                 new MerchantWithdrawProperties(true, 100, 0L, 500_000, 50_000, 0, 0);
+        PlatformFundService fundService = org.mockito.Mockito.mock(PlatformFundService.class);
+        lenient().when(fundService.gatePayout(anyString(), anyLong(), anyLong()))
+                .thenReturn(java.util.Optional.empty());
         service = new MerchantWithdrawService(
                 withdrawMapper, merchantMapper,
                 merchantWalletService, payoutService, properties,
@@ -99,7 +102,7 @@ class MerchantWithdrawDoubleReviewTest {
                 distributedLockService, approvalWorkflowService,
                 WithdrawPolicyResolver.ymlOnly(properties),
                 payoutChannelRegistry, orderRevenueSplitMapper, withdrawEligibilityService,
-                null, null, org.mockito.Mockito.mock(com.aicabinet.trade.payout.PayoutConfirmTicketStore.class), null, null, null);
+                fundService, null, org.mockito.Mockito.mock(com.aicabinet.trade.payout.PayoutConfirmTicketStore.class), null, null, null);
         ReflectionTestUtils.setField(service, "self", service);
 
         lenient().when(withdrawMapper.findById(any())).thenAnswer(invocation -> readRow(invocation.getArgument(0)));

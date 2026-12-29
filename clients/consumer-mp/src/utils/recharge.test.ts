@@ -576,4 +576,14 @@ describe('resolveRechargeAttemptKey · attempt 绑定用户（切账号不复用
     H.getConsumerUserId.mockReturnValue('user-10');
     expect(mod.resolveRechargeAttemptKey('WECHAT', 1000, 'key-10', now + 1000)).toBe('key-10');
   });
+
+  it('状态判定大小写归一：paid/Cancelled 与 PAID/CANCELLED 同口径', async () => {
+    const mod = await importModule();
+    expect(mod.isRechargePaidStatus('paid')).toBe(true);
+    expect(mod.isRechargePaidStatus(' Paid ')).toBe(true);
+    expect(mod.isRechargePaidStatus('PENDING')).toBe(false);
+    expect(mod.isRechargeTerminalStatus('cancelled')).toBe(true);
+    expect(mod.isRechargeTerminalStatus('Refunded')).toBe(true);
+    expect(mod.isRechargeTerminalStatus(undefined)).toBe(false);
+  });
 });

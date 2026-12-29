@@ -95,7 +95,8 @@ class DisputeServiceListTicketsTest {
         // 全局账号 pushdown 返回 null（不限），不得物化全表设备集合滤掉孤儿工单
         when(merchantScopeService.pushdownDeviceIds(1L, null)).thenReturn(null);
         when(disputeRepository.countByStatus("OPEN")).thenReturn(1L);
-        when(disputeRepository.search(eq("OPEN"), isNull(), isNull(), isNull(), isNull(), isNull(), any()))
+        when(disputeRepository.search(eq("OPEN"), isNull(), isNull(), isNull(), isNull(), isNull(),
+                isNull(), any()))
                 .thenReturn(new PageImpl<>(List.of(orphanTicket()), PageRequest.of(0, 20), 1));
         stubDtoAssembly();
 
@@ -105,7 +106,8 @@ class DisputeServiceListTicketsTest {
         assertEquals(1, result.total());
         assertEquals(disputeRepository.countByStatus("OPEN"), result.total());
         assertEquals("DT-ORPHAN", result.items().get(0).ticketId());
-        verify(disputeRepository, never()).searchByDeviceIds(any(), any(), any(), any(), any(), any(), any());
+        verify(disputeRepository, never()).searchByDeviceIds(
+                any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -113,7 +115,7 @@ class DisputeServiceListTicketsTest {
         when(merchantScopeService.pushdownDeviceIds(1L, "NO-SUCH-DEVICE"))
                 .thenReturn(List.of("NO-SUCH-DEVICE"));
         when(disputeRepository.searchByDeviceIds(eq("OPEN"), isNull(),
-                eq(List.of("NO-SUCH-DEVICE")), isNull(), isNull(), isNull(), any()))
+                eq(List.of("NO-SUCH-DEVICE")), isNull(), isNull(), isNull(), isNull(), any()))
                 .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
 
         PageResult<DisputeTicketDto> result = service.listTickets(1L,
@@ -128,7 +130,7 @@ class DisputeServiceListTicketsTest {
     void listTickets_scopedAccount_stillPushesDeviceSet() {
         when(merchantScopeService.pushdownDeviceIds(2L, null)).thenReturn(Set.of("EG-1"));
         when(disputeRepository.searchByDeviceIds(eq("OPEN"), isNull(), eq(Set.of("EG-1")),
-                isNull(), isNull(), isNull(), any()))
+                isNull(), isNull(), isNull(), isNull(), any()))
                 .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
 
         PageResult<DisputeTicketDto> result = service.listTickets(2L,

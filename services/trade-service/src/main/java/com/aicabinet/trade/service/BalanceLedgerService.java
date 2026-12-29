@@ -107,12 +107,24 @@ public class BalanceLedgerService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.INVALID_REQUEST);
         }
         var existing = operationRepository.findByIdempotencyKey(idempotencyKey);
-        if (existing.isPresent()) return new AppliedChange(existing.get(), false);
+        if (existing.isPresent()) {
+            AppliedChange replay = replayOutcome(existing.get(), userId, deltaCents, businessType);
+            if (replay != null) {
+                return replay;
+            }
+            // 历史 FAILED/REFUND_FAILED 行：钱从未动过，不能按幂等命中假成功返回，
+            // 继续走下方真入账并把该行 CAS 转 COMPLETED（只动一次）。
+        }
 
         UserAccount account = accountRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ACCOUNT_NOT_FOUND));
         existing = operationRepository.findByIdempotencyKey(idempotencyKey);
-        if (existing.isPresent()) return new AppliedChange(existing.get(), false);
+        if (existing.isPresent()) {
+            AppliedChange replay = replayOutcome(existing.get(), userId, deltaCents, businessType);
+            if (replay != null) {
+                return replay;
+            }
+        }
         int before = account.getBalanceCents();
         long next = (long) before + deltaCents;
         if (next < 0) {
@@ -130,6 +142,36 @@ public class BalanceLedgerService {
         account.setBalanceCents((int) next);
         accountRepository.save(account);
 
+        if (existing.isPresent()) {
+            // 历史 FAILED 行真入账：CAS 转 COMPLETED 并补余额快照；CAS 未命中说明并发已推进，
+            // 抛错回滚本次账户变更，绝不双动余额。
+            PaymentOperation failed = existing.get();
+            int changed = operationRepository.update(null,
+                    com.baomidou.mybatisplus.core.toolkit.Wrappers.<PaymentOperation>lambdaUpdate()
+                            .eq(PaymentOperation::getOperationId, failed.getOperationId())
+                            .eq(PaymentOperation::getStatus, failed.getStatus())
+                            .set(PaymentOperation::getStatus, "COMPLETED")
+                            .set(PaymentOperation::getUserId, userId)
+                            .set(PaymentOperation::getOperationType, businessType)
+                            .set(PaymentOperation::getAmountCents, Math.abs(deltaCents))
+                            .set(PaymentOperation::getOrderId,
+                                    resolveCabinetOrderId(businessType, businessId))
+                            .set(PaymentOperation::getBalanceBeforeCents, before)
+                            .set(PaymentOperation::getBalanceAfterCents, (int) next)
+                            .set(PaymentOperation::getReason,
+                                    buildReason(businessType, businessId, reason))
+                            .set(PaymentOperation::getUpdatedAt, java.time.Instant.now()));
+            if (changed == 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "余额流水状态已被并发推进，请稍后重试");
+            }
+            failed.setStatus("COMPLETED");
+            failed.setUserId(userId);
+            failed.setBalanceBeforeCents(before);
+            failed.setBalanceAfterCents((int) next);
+            return new AppliedChange(failed, true);
+        }
+
         PaymentOperation operation = new PaymentOperation();
         operation.setOperationId(BizIds.nextNumeric());
         operation.setOrderId(resolveCabinetOrderId(businessType, businessId));
@@ -143,6 +185,41 @@ public class BalanceLedgerService {
         operation.setBalanceBeforeCents(before);
         operation.setBalanceAfterCents((int) next);
         return new AppliedChange(operationRepository.saveAndFlush(operation), true);
+    }
+
+    /**
+     * 幂等键已存在时的重放判定：COMPLETED 且同参 ⇒ applied=false；异参（用户/类型/金额/
+     * 方向不一致）⇒ 409 拒绝按异参重放冒充原笔；FAILED/REFUND_FAILED ⇒ 返回 null 表示
+     * 钱从未动过、须真入账；其它未终态（PROCESSING/INITIATED 等）结果未确认 ⇒ 409
+     * fail-closed，绝不 applied=false 假成功让调用方推进下游。
+     */
+    private static AppliedChange replayOutcome(PaymentOperation existing, Long userId,
+                                               int deltaCents, String businessType) {
+        if (existing.getUserId() != null && !existing.getUserId().equals(userId)
+                || existing.getOperationType() != null
+                        && !existing.getOperationType().equals(businessType)
+                || existing.getAmountCents() != Math.abs(deltaCents)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "余额幂等键已存在但参数不一致，拒绝异参重放");
+        }
+        if ("COMPLETED".equals(existing.getStatus())) {
+            if (existing.getBalanceBeforeCents() != null
+                    && existing.getBalanceAfterCents() != null) {
+                int appliedDelta = existing.getBalanceAfterCents()
+                        - existing.getBalanceBeforeCents();
+                if (appliedDelta != 0 && Integer.signum(appliedDelta) != Integer.signum(deltaCents)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "余额幂等键已存在但方向不一致，拒绝异参重放");
+                }
+            }
+            return new AppliedChange(existing, false);
+        }
+        if ("FAILED".equals(existing.getStatus())
+                || "REFUND_FAILED".equals(existing.getStatus())) {
+            return null;
+        }
+        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "余额流水状态未确认（" + existing.getStatus() + "），请勿重复发起");
     }
 
     /**

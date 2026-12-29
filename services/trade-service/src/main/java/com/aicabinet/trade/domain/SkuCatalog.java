@@ -163,7 +163,9 @@ public class SkuCatalog {
                 sceneLimits,
                 manufacturer,
                 productionLicenseNo,
-                originPlace
+                originPlace,
+                offShelfMode,
+                recalledAt
         );
     }
 

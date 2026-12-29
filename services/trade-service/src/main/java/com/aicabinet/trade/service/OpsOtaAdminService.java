@@ -22,14 +22,22 @@ public class OpsOtaAdminService {
     }
 
     public List<OtaReleaseDto> listOta(Long operatorId) {
+        return listOta(operatorId, null);
+    }
+
+    public List<OtaReleaseDto> listOta(Long operatorId, String keyword) {
         permissionService.requirePermission(operatorId, "ops:ota:list");
-        return otaService.listReleases(operatorId);
+        return otaService.listReleases(operatorId, keyword);
     }
 
     /** 设备升级进度列表（O2）；复用既有的 ops:ota:list 权限，不新增权限点。 */
     public List<OtaUpgradeProgressDto> listProgress(Long operatorId, String status) {
+        return listProgress(operatorId, status, null);
+    }
+
+    public List<OtaUpgradeProgressDto> listProgress(Long operatorId, String status, String keyword) {
         permissionService.requirePermission(operatorId, "ops:ota:list");
-        return otaService.listProgress(status, DEFAULT_REPORT_LIMIT);
+        return otaService.listProgress(status, keyword, DEFAULT_REPORT_LIMIT);
     }
 
     public OtaReleaseDto publishOta(Long operatorId, OtaReleaseDto body) {

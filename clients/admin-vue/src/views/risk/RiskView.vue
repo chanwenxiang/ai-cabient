@@ -37,12 +37,24 @@
               :table="eventsCrud"
               row-key="eventId"
               selectable
-              empty-text="暂无风险事件"
+              :empty-text="eventKeyword.trim() ? '无匹配风险事件，请调整关键词' : '暂无风险事件'"
               :actions="canDispose ? eventActions : undefined"
               :action-width="100"
               actions-testid="risk-events"
               @action="onEventAction"
             >
+              <template #toolbar>
+                <el-input
+                  v-model="eventKeyword"
+                  clearable
+                  placeholder="事件ID / 用户ID / 柜机编号 / 类型"
+                  style="width: 300px"
+                  @keyup.enter="eventsCrud.search()"
+                  @clear="eventsCrud.search()"
+                />
+                <el-button type="primary" @click="eventsCrud.search()">查询</el-button>
+                <el-button @click="resetEventFilters">重置</el-button>
+              </template>
               <el-table-column label="事件" min-width="140" class-name="col-text">
                 <template #default="{ row }">
                   <div class="id-cell">
@@ -176,12 +188,26 @@
               :table="blacklistCrud"
               row-key="userId"
               selectable
-              empty-text="暂无黑名单"
+              :empty-text="
+                blacklistKeyword.trim() ? '无匹配黑名单记录，请调整关键词' : '暂无黑名单'
+              "
               :actions="canBlacklist ? blacklistActions : undefined"
               :action-width="88"
               actions-testid="risk-blacklist"
               @action="onBlacklistAction"
             >
+              <template #toolbar>
+                <el-input
+                  v-model="blacklistKeyword"
+                  clearable
+                  placeholder="用户ID / 来源"
+                  style="width: 240px"
+                  @keyup.enter="blacklistCrud.search()"
+                  @clear="blacklistCrud.search()"
+                />
+                <el-button type="primary" @click="blacklistCrud.search()">查询</el-button>
+                <el-button @click="resetBlacklistFilters">重置</el-button>
+              </template>
               <el-table-column label="用户" width="120" class-name="col-text">
                 <template #default="{ row }">
                   <button
@@ -352,6 +378,17 @@ const canDispose = computed(() => auth.hasPerm('ops:risk:dispose'));
 
 const saving = ref(false);
 const tab = ref('events');
+const routeKeyword = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+const eventKeyword = ref(route.query.tab === 'blacklist' ? '' : routeKeyword);
+const blacklistKeyword = ref(route.query.tab === 'blacklist' ? routeKeyword : '');
+function resetEventFilters(): void {
+  eventKeyword.value = '';
+  eventsCrud.search();
+}
+function resetBlacklistFilters(): void {
+  blacklistKeyword.value = '';
+  blacklistCrud.search();
+}
 // 🔴 不得预置 'events'：深链 ?tab=blacklist 首查只拉黑名单，loaded 却声称事件已拉，
 // 切回风险事件时 onTabChange 跳过加载 ⇒ 永久空表（只能 F5）。两 tab 都以实际拉取成功为准。
 const loaded = ref(new Set<string>());
@@ -380,6 +417,7 @@ const eventsCrud = useCrudTable<RiskEventRow>({
   autoLoad: false,
   fetchPage: async (params) => {
     const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
+    if (eventKeyword.value.trim()) q.set('keyword', eventKeyword.value.trim());
     const data = await api.request<PageResult<RiskEventRow> | RiskEventRow[]>(
       AdminEndpoints.riskEventsList(q),
       'GET'
@@ -401,6 +439,7 @@ const blacklistCrud = useCrudTable<BlacklistRow>({
       return { items: [], total: 0 };
     }
     const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
+    if (blacklistKeyword.value.trim()) q.set('keyword', blacklistKeyword.value.trim());
     const data = await api.request<PageResult<BlacklistRow>>(
       AdminEndpoints.riskBlacklistList(q),
       'GET'

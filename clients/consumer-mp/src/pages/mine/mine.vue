@@ -1059,7 +1059,7 @@ function goInvoices() {
 function goPayoutAuthorization() {
   // 平台守卫（与模板入口同口径）：免密收款仅微信端，支付宝/H5 直接提示不跳转。
   // #ifndef MP-WEIXIN
-  showError('免密收款仅支持在微信小程序中开通');
+  showError('免密收款仅支持在对应应用中开通');
   // #endif
   // #ifdef MP-WEIXIN
   if (!canUsePayoutAuthorization.value) {

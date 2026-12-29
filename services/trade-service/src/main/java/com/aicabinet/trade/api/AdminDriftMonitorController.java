@@ -85,7 +85,10 @@ public class AdminDriftMonitorController {
         // MA-082：批量退款建批属动钱写动作，控制器层留批次级审计（逐单退款审计在 DisputeService 链内）
         auditService.appendLog(operatorId, "BATCH_REFUND_CREATE", "BATCH_REFUND",
                 result.batchId(), "deviceId=" + result.deviceId() + ",orders=" + result.totalOrders()
-                        + ",totalCents=" + result.totalAmountCents() + ",status=" + result.status());
+                        + ",totalCents=" + result.totalAmountCents() + ",status=" + result.status()
+                        + ",responsibility=" + result.responsibilityParty()
+                        + ",reasonCode=" + result.reasonCode()
+                        + ",restoreInventory=" + result.restoreInventory());
         return ApiResponse.ok(result);
     }
 
@@ -97,7 +100,10 @@ public class AdminDriftMonitorController {
         BatchRefundResultDto result = batchRefundService.execute(operatorId, batchId);
         auditService.appendLog(operatorId, "BATCH_REFUND_EXECUTE", "BATCH_REFUND", batchId,
                 "success=" + result.successCount() + ",failure=" + result.failureCount()
-                        + ",refundedCents=" + result.refundedCents() + ",status=" + result.status());
+                        + ",refundedCents=" + result.refundedCents() + ",status=" + result.status()
+                        + ",responsibility=" + result.responsibilityParty()
+                        + ",reasonCode=" + result.reasonCode()
+                        + ",restoreInventory=" + result.restoreInventory());
         return ApiResponse.ok(result);
     }
 

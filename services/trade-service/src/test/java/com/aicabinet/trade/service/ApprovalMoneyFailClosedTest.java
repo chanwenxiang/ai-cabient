@@ -62,6 +62,7 @@ class ApprovalMoneyFailClosedTest {
 
     private ApprovalNode permNode(long seq, String permCode) {
         ApprovalNode n = new ApprovalNode();
+        n.setNodeId(seq);
         n.setDefId(9L);
         n.setSeq((int) seq);
         n.setNodeName("资金审批节点");
@@ -75,6 +76,7 @@ class ApprovalMoneyFailClosedTest {
         def.setDefId(9L);
         def.setBizType(bizType);
         def.setEnabled(true);
+        def.setNoSelfApproval(false);
         when(definitionRepository.findByBizType(bizType)).thenReturn(Optional.of(def));
         when(nodeRepository.findByDefIdOrderBySeqAsc(9L)).thenReturn(List.of(permNode(1, permCode)));
         when(instanceRepository.findByBizTypeAndBizId(bizType, "77")).thenReturn(Optional.empty());

@@ -55,6 +55,10 @@ class CouponServiceTest {
                 lineScopeService,
                 org.mockito.Mockito.mock(com.aicabinet.trade.service.AdminAuditService.class), null);
         org.springframework.test.util.ReflectionTestUtils.setField(couponService, "self", couponService);
+        // V625 客服动钱守卫可选注入：fail-closed 要求单测装配，避免把未装配误当无额度限制
+        CsMoneyGuardService guard = org.mockito.Mockito.mock(CsMoneyGuardService.class);
+        lenient().when(guard.reserve(any())).thenReturn(CsMoneyGuardService.Permit.none());
+        couponService.setCsMoneyGuardService(guard);
         lenient().when(taskService.tryBegin(anyString(), anyLong())).thenReturn(true);
         lenient().when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
     }
@@ -80,7 +84,10 @@ class CouponServiceTest {
 
         couponService.settleAfterFullRefund(order);
 
-        verify(promotionService).releaseBudget(1L, 200);
+        // 恢复 UNUSED：核销时已释放「预留−实抵」，此处只补预留差额 300 使贡献回到全额预留 500；
+        // 已释放的实抵 200 不再重复释放（否则可用券预算贡献归 0，再核销/过期会击穿预算）
+        verify(promotionService).restoreBudgetReserve(1L, 300);
+        verify(promotionService, never()).releaseBudget(anyLong(), anyInt());
         verify(promotionService, never()).releaseBudget(1L, 500);
     }
 
@@ -111,7 +118,8 @@ class CouponServiceTest {
 
         couponService.settleAfterFullRefund(order);
 
-        verify(promotionService).releaseBudget(1L, 200);
+        verify(promotionService).restoreBudgetReserve(1L, 300);
+        verify(promotionService, never()).releaseBudget(anyLong(), anyInt());
         verify(promotionService, never()).releaseBudget(1L, 100);
         assertEquals(0, order.getCouponDiscountCents());
     }

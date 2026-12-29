@@ -95,6 +95,12 @@ public class MerchantOnboardingService {
     @Transactional(readOnly = true)
     public Map<String, Object> listPage(Long operatorId, String merchantId, String channel, String status,
                                         Long onboardingId, int page, int size) {
+        return listPage(operatorId, merchantId, channel, status, onboardingId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> listPage(Long operatorId, String merchantId, String channel, String status,
+                                        Long onboardingId, String keyword, int page, int size) {
         permissionService.requireAnyPermission(operatorId, "ops:merchant:onboard:list", "ops:merchant:list");
         if (page < 0 || size < 1 || size > 200) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 须 >=0，size 须在 1..200");
@@ -103,8 +109,14 @@ public class MerchantOnboardingService {
         String statusFilter = normalizeStatusFilter(status);
         assertOnboardingIdFilter(onboardingId);
         java.util.Set<String> allowed = merchantScopeService.allowedMerchantIds(operatorId);
+        java.util.Collection<String> nameMatched = null;
+        if (keyword != null && !keyword.isBlank()) {
+            // 商户名称不在进件表：先在数据范围内按名称/编号解析商户，再并入进件查询（不放宽范围）。
+            nameMatched = merchantMapper.searchPage(allowed, keyword.trim(), 0, 1000)
+                    .getRecords().stream().map(Merchant::getMerchantId).toList();
+        }
         var result = onboardingMapper.searchPage(merchantId, channelFilter, statusFilter, allowed,
-                onboardingId, page, size);
+                onboardingId, keyword, nameMatched, page, size);
         Map<String, String> names = new java.util.HashMap<>();
         List<MerchantPaymentOnboardingDto> items = result.getRecords().stream()
                 .map(o -> toDto(o, names.computeIfAbsent(o.getMerchantId(), this::merchantName)))

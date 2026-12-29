@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { EditPen } from '@element-plus/icons-vue';
-import type { Sort } from 'element-plus';
 import TableActions from '@/components/TableActions.vue';
 import type { AdminDynamicRow } from '@/types/admin-dynamic-row';
 import { dictLabel, dictTagType } from '@aicabinet/shared-dict';
@@ -12,8 +11,8 @@ defineProps<{
   hydrated: boolean;
   rows: WarehouseSupplierRow[];
   canEdit: boolean;
-  defaultSort: object;
 }>();
+// 服务端分页且后端未提供 sortDir：不做本地表头排序（只排当前页是假顺序）
 
 function licenseTag(
   row: WarehouseSupplierRow
@@ -31,7 +30,6 @@ function licenseTag(
 
 const emit = defineEmits<{
   'selection-change': [rows: WarehouseSupplierRow[]];
-  'sort-change': [payload: Sort];
   edit: [row: WarehouseSupplierRow];
 }>();
 </script>
@@ -43,12 +41,10 @@ const emit = defineEmits<{
         class="report-table"
         v-loading="loading"
         :data="rows"
-        :default-sort="defaultSort"
         stripe
         border
         row-key="supplierId"
         empty-text=" "
-        @sort-change="emit('sort-change', $event)"
         @selection-change="emit('selection-change', $event)"
       >
         <el-table-column
@@ -58,13 +54,7 @@ const emit = defineEmits<{
           class-name="col-status"
           label-class-name="col-status"
         />
-        <el-table-column
-          prop="supplierId"
-          label="供应商编号"
-          min-width="120"
-          class-name="col-text"
-          sortable="custom"
-        >
+        <el-table-column prop="supplierId" label="供应商编号" min-width="120" class-name="col-text">
           <template #default="{ row }">
             <span class="cell-id">{{ row.supplierId }}</span>
           </template>

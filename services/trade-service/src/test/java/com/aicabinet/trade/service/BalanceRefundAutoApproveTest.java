@@ -227,6 +227,7 @@ class BalanceRefundAutoApproveTest {
         when(systemConfigService.getInt(AUTO_KEY, 0)).thenReturn(0);
         stubApplicantFunds();
         BalanceRefundRequest existing = pending();
+        existing.setReason("重复提交");
         when(requestMapper.findByUserIdAndIdemKey(USER_ID, "intent-1")).thenReturn(existing);
 
         BalanceRefundRequestDto dto = service.apply(USER_ID, 600, "重复提交", "intent-1");
@@ -243,6 +244,7 @@ class BalanceRefundAutoApproveTest {
         when(systemConfigService.getInt(AUTO_KEY, 0)).thenReturn(0);
         when(systemConfigService.getBalanceRefundMinCents()).thenReturn(1000);
         BalanceRefundRequest existing = pending();
+        existing.setReason("限额调整后重放");
         when(requestMapper.findByUserIdAndIdemKey(USER_ID, "intent-1")).thenReturn(existing);
 
         BalanceRefundRequestDto dto = service.apply(USER_ID, 600, "限额调整后重放", "intent-1");

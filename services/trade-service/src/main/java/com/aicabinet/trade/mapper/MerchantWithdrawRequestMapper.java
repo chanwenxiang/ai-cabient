@@ -200,7 +200,8 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
 
     /**
      * CB-033 备付校验：指定通道「已过审未付清」的在途净额合计（分）——
-     * 状态限 APPROVED（已审待打款）+ PAYING（打款中）；
+     * 状态限 APPROVED（已审待打款）+ PAYING（打款中）+ 可重试 FAILED（不计入时两笔
+     * 并发重试互不计对方可双双击穿备付；渠道明确拒绝不可重试、不计）；
      * PAID 已由平台资金池 PAYOUT 流水扣减、PENDING_REVIEW 未过审不构成付款义务，均不计。
      *
      * @param excludeRequestId 排除的提现单（校验某单时排除它自身，避免双计）
@@ -211,11 +212,13 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
         }
         List<MerchantWithdrawRequest> rows = selectList(Wrappers.<MerchantWithdrawRequest>lambdaQuery()
                 .eq(MerchantWithdrawRequest::getPayChannel, channel)
-                .in(MerchantWithdrawRequest::getStatus, "APPROVED", "PAYING")
+                .in(MerchantWithdrawRequest::getStatus, "APPROVED", "PAYING", "FAILED")
                 .ne(excludeRequestId != null, MerchantWithdrawRequest::getRequestId, excludeRequestId));
         long sum = 0;
         for (MerchantWithdrawRequest row : rows) {
-            if (row.getAmountCents() == null) {
+            if (row.getAmountCents() == null
+                    || ("FAILED".equals(row.getStatus())
+                            && Boolean.TRUE.equals(row.getChannelRejected()))) {
                 continue;
             }
             long fee = row.getFeeCents() == null ? 0L : row.getFeeCents();

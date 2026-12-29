@@ -115,6 +115,90 @@ export function maskComments(src) {
 }
 
 /**
+ * 抹掉字符串/模板字面量内容（保留定界符与行号）：标识符调用判据对它执行，
+ * 否则把 `consumerAlipayLogin(` 写进一句文案字符串就能假绿（2026-12-29 收紧）。
+ * 入参应已 maskComments。
+ */
+export function maskStrings(src) {
+  let out = '';
+  let i = 0;
+  let state = 'code';
+  while (i < src.length) {
+    const c = src[i];
+    const d = src[i + 1];
+    if (state === 'code') {
+      if (c === '"') state = 'str2';
+      else if (c === "'") state = 'str1';
+      else if (c === '`') state = 'tpl';
+      out += c;
+      i += 1;
+      continue;
+    }
+    if (c === '\\') {
+      out += '  ';
+      i += 2;
+      continue;
+    }
+    if (
+      (state === 'str1' && c === "'") ||
+      (state === 'str2' && c === '"') ||
+      (state === 'tpl' && c === '`')
+    ) {
+      state = 'code';
+      out += c;
+      i += 1;
+      continue;
+    }
+    out += c === '\n' ? '\n' : ' ';
+    i += 1;
+  }
+  return out;
+}
+
+/** 真实调用：name( 且不是函数定义（function name(）；类型字段 name?: ( 不算。 */
+export function hasRealCall(code, name) {
+  const re = new RegExp(`\\b${name}\\s*\\(`, 'g');
+  let m;
+  while ((m = re.exec(code)) !== null) {
+    const before = code.slice(Math.max(0, m.index - 24), m.index);
+    if (/\bfunction\s+$/.test(before)) continue;
+    return true;
+  }
+  return false;
+}
+
+/** 真实使用：直接调用或以属性引用 `.name`（如 getter 数组按 api 动态调用）；字符串/注释已抹掉。 */
+export function hasRealUse(code, name) {
+  return hasRealCall(code, name) || new RegExp(`\\.\\s*${name}\\b`).test(code);
+}
+
+/**
+ * CI 步骤判据：步骤名与 run 命令必须在同一步骤块内，且步骤未被 if: false 关掉、
+ * 命令不是 echo 文案。旧判据全文件子串：把命令写进别的步骤/echo 也绿。
+ */
+export function ciStepRuns(ciYml, stepName, commandRe) {
+  const lines = ciYml.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.includes(`- name: ${stepName}`));
+  if (start < 0) return false;
+  const stepIndent = lines[start].match(/^\s*/)[0].length;
+  const block = [];
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^\s*-\s+name:/.test(lines[i])) break;
+    const indent = lines[i].match(/^\s*/)[0].length;
+    if (lines[i].trim() && indent <= stepIndent) break;
+    block.push(lines[i]);
+  }
+  if (block.some((l) => /^\s*if:\s*false\b/.test(l))) return false;
+  const runIdx = block.findIndex((l) => /^\s*run:/.test(l));
+  if (runIdx < 0) return false;
+  const runText = block
+    .slice(runIdx)
+    .filter((l) => !/^\s*(?:run:\s*)?echo\b/.test(l))
+    .join('\n');
+  return commandRe.test(runText);
+}
+
+/**
  * 纯判据：入参是**已读取**的源码字符串（manifest/pkg 为原文 JSON 文本）。
  * 返回失败原因数组（空 = 通过）。抽出来是为了负向验证能喂夹具，不必改仓库文件。
  */
@@ -225,64 +309,78 @@ export function checkWiring(sources) {
     .split(/\r?\n/)
     .filter((line) => !line.trimStart().startsWith('#'))
     .join('\n');
-  if (!ciYml.includes('Consumer MP alipay build (compile gate)')) {
-    fail('ci.yml 缺 Consumer MP alipay build (compile gate) 步骤：mp-alipay 编译坏了 CI 不红');
+  if (!ciStepRuns(ciYml, 'Consumer MP alipay build (compile gate)', /run build:mp-alipay:dev\b/)) {
+    fail(
+      'ci.yml 未无条件跑 build:mp-alipay:dev（步骤缺失/run 不在同一步骤/if: false/echo 冒充）：mp-alipay 产物过期无人发现'
+    );
   }
-  if (!/run build:mp-alipay:dev\b/.test(ciYml)) {
-    fail('ci.yml 未无条件跑 build:mp-alipay:dev：mp-alipay 产物过期无人发现');
-  }
-  if (!ciYml.includes('Consumer MP alipay release build (release gate)')) {
-    fail('ci.yml 缺 Consumer MP alipay release build (release gate) 步骤');
-  }
-  if (!/run build:mp-alipay(?!:dev)\b/.test(ciYml)) {
-    fail('ci.yml 未在 secrets 齐备时跑 build:mp-alipay release 构建');
+  if (
+    !ciStepRuns(
+      ciYml,
+      'Consumer MP alipay release build (release gate)',
+      /run build:mp-alipay(?!:dev)\b/
+    )
+  ) {
+    fail('ci.yml 未在 secrets 齐备时跑 build:mp-alipay release 构建（步骤/run 同块判据）');
   }
 
   const api = maskComments(sources.consumerApi);
-  if (!/\bgetAuthCode\s*\(/.test(api)) {
+  const apiCode = maskStrings(api);
+  if (!hasRealCall(apiCode, 'getAuthCode')) {
     fail('consumer-api.ts 未调用 my.getAuthCode：支付宝端无法静默登录');
   }
-  if (!/getAuthCode[\s\S]{0,400}?authCode/.test(api)) {
+  if (!/\.authCode\b/.test(apiCode)) {
     fail('getAuthCode 的返回未按 authCode 字段取值（支付宝原生字段是 authCode，不是 code）');
   }
-  if (!api.includes('consumerAlipayLogin(')) {
-    fail('consumer-api.ts 未调用 consumerAlipayLogin：authCode 换了也没落地');
+  if (!hasRealCall(apiCode, 'consumerAlipayLogin')) {
+    fail('consumer-api.ts 未调用 consumerAlipayLogin（仅定义/字符串不算）：authCode 换了也没落地');
   }
 
   const recharge = maskComments(sources.recharge);
-  if (!recharge.includes('invokeAlipayTradePay')) {
-    fail('recharge.ts 缺 invokeAlipayTradePay：小程序内无法拉起支付宝收银台');
+  const rechargeCode = maskStrings(recharge);
+  if (!hasRealCall(rechargeCode, 'invokeAlipayTradePay')) {
+    fail(
+      'recharge.ts 缺 invokeAlipayTradePay 调用（仅定义/字符串不算）：小程序内无法拉起支付宝收银台'
+    );
   }
-  if (!recharge.includes('tradePay')) {
-    fail('recharge.ts 未调用 my.tradePay');
+  if (!/(?:^|[^\w$])tradePay\s*\(\s*\{|\.tradePay\s*\(\s*\{/.test(rechargeCode)) {
+    fail('recharge.ts 未调用 my.tradePay({…})（类型字段/字符串提及不算）');
   }
-  if (!recharge.includes("'MINI_APP'") && !recharge.includes('"MINI_APP"')) {
-    fail('recharge.ts 未声明 payScene MINI_APP：服务端会返回 wap 表单，小程序里必然白屏');
+  if (
+    !/createRechargePrepay\([^)]*['"]MINI_APP['"]/.test(recharge) &&
+    !/payScene\s*[:=]\s*['"]MINI_APP['"]/.test(recharge)
+  ) {
+    fail(
+      'recharge.ts 未声明 payScene MINI_APP（须作预下单实参/字段值）：服务端会返回 wap 表单，小程序里必然白屏'
+    );
   }
   // 13) tradePay 6004=处理结果未知（有可能已成功），必须归 pending 走轮询（2026-12-28）
-  if (!recharge.includes("'6004'") && !recharge.includes('"6004"')) {
-    fail('recharge.ts 未处理 tradePay resultCode 6004（结果未知）：会被当失败、丢掉到账轮询兜底');
+  if (!/(?:===|==|case)\s*['"]6004['"]|['"]6004['"]\s*(?:===|==)/.test(recharge)) {
+    fail(
+      'recharge.ts 未处理 tradePay resultCode 6004（须与结果码比较）：会被当失败、丢掉到账轮询兜底'
+    );
   }
 
   const paymentService = maskComments(sources.paymentService);
-  if (!paymentService.includes('PAY_SCENE_MINI_APP')) {
-    fail('PaymentService 缺 PAY_SCENE_MINI_APP：payScene 传了也没人认');
+  const paymentCode = maskStrings(paymentService);
+  if (!/PAY_SCENE_MINI_APP\s*\.\s*(?:equals|equalsIgnoreCase)\s*\(/.test(paymentCode)) {
+    fail('PaymentService 缺 PAY_SCENE_MINI_APP 场景判定（仅常量定义不算）：payScene 传了也没人认');
   }
-  if (!paymentService.includes('createMiniPay(')) {
+  if (!hasRealCall(paymentCode, 'createMiniPay')) {
     fail('PaymentService 未调用 createMiniPay：小程序场景落不到 trade.create');
   }
 
   const alipayClient = maskComments(sources.alipayClient);
-  if (!alipayClient.includes('JSAPI_PAY')) {
+  if (!/\.put\(\s*"product_code"\s*,\s*"JSAPI_PAY"\s*\)/.test(alipayClient)) {
     fail(
-      'AlipayPayClient 的 createMiniPay 未带 product_code=JSAPI_PAY（会按 wap 处理并报交易类型不符）'
+      'AlipayPayClient 的 createMiniPay 未带 product_code=JSAPI_PAY（须 put 实参；会按 wap 处理并报交易类型不符）'
     );
   }
-  if (!alipayClient.includes('buyer_id')) {
-    fail('AlipayPayClient 的 createMiniPay 未传 buyer_id：trade.create 必失败');
+  if (!/\.put\(\s*"buyer_id"\s*,/.test(alipayClient)) {
+    fail('AlipayPayClient 的 createMiniPay 未传 buyer_id（须 put 实参）：trade.create 必失败');
   }
 
-  const landing = maskComments(sources.landing);
+  const landing = maskStrings(maskComments(sources.landing));
   const miniIdx = landing.indexOf('alipayMiniProperties.isConfigured()');
   const h5Idx = landing.indexOf('hasConsumerH5()');
   if (miniIdx < 0) {
@@ -304,11 +402,12 @@ export function checkWiring(sources) {
   }
 
   // 8) 支付宝码值不进页面 onLoad，必须用启动参数兜底（可内联，也可经 entry-options 工具读取）
-  const indexPage = maskComments(sources.indexPage);
-  const entryOptions = maskComments(sources.entryOptions || '');
+  const indexPage = maskStrings(maskComments(sources.indexPage));
+  const entryOptions = maskStrings(maskComments(sources.entryOptions || ''));
   const hasLaunchFallback =
-    indexPage.includes('getLaunchOptionsSync') ||
-    (indexPage.includes('readEntryOptions') && entryOptions.includes('getLaunchOptionsSync'));
+    hasRealCall(indexPage, 'getLaunchOptionsSync') ||
+    (hasRealCall(indexPage, 'readEntryOptions') &&
+      hasRealUse(entryOptions, 'getLaunchOptionsSync'));
   if (!hasLaunchFallback) {
     fail(
       'index.vue 未用 getLaunchOptionsSync 兜底：支付宝「关联普通链接二维码」的码值只在 App 启动参数里，页面 onLoad 拿不到'

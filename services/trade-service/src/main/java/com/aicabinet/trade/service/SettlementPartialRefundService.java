@@ -93,6 +93,21 @@ public class SettlementPartialRefundService {
                                              boolean defaultRestore,
                                              String reason,
                                              String clientRefundId) {
+        return partialRefund(order, refundLines, defaultRestore, reason, clientRefundId, null, null);
+    }
+
+    /**
+     * 带成本归属指纹的部分退款：responsibilityParty/reasonCode 不进幂等键（改键会孤儿化
+     * 在途上下文），改走「首次落库上下文 + 重放异参校验」——同键重放改责任方/reasonCode/
+     * 回库口径一律 409，防重放把商户成本改写成平台成本（或反之）。
+     */
+    public PartialRefundResult partialRefund(CabinetOrder order,
+                                             List<OrderRefundRequest.PartialRefundLine> refundLines,
+                                             boolean defaultRestore,
+                                             String reason,
+                                             String clientRefundId,
+                                             String responsibilityParty,
+                                             String reasonCode) {
         if (order == null || refundLines == null || refundLines.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请指定要退款的商品行");
         }
@@ -102,6 +117,13 @@ public class SettlementPartialRefundService {
         }
         String fingerprint = refundLinesFingerprint(refundLines);
         String notificationKey = partialNotificationKey(order.getOrderId(), refundLines, clientRefundId);
+        // 异参重放校验必须在恢复/渠道动作之前：已有完成流水的上下文即首次意图，
+        // 本次责任方/reasonCode/回库口径与之不一致 ⇒ 409，绝不按新参数收尾改写成本归属。
+        java.util.Optional.ofNullable(orderPaymentService.findPartialRefundContext(
+                        order.getOrderId(), fingerprint, clientRefundId))
+                .flatMap(ctx -> ctx)
+                .ifPresent(ctx -> assertSameRefundIntent(ctx, refundLines, defaultRestore,
+                        responsibilityParty, reasonCode));
         int refundCents;
         try {
             refundCents = self.planPartialRefundCents(order.getOrderId(), refundLines);
@@ -132,7 +154,8 @@ public class SettlementPartialRefundService {
                         ? "" : RefundIdempotencyKeys.clientSuffix(clientRefundId));
         String refundReason = reason == null ? "按行部分退款" : reason;
         RefundResumeService.OrderRefundContext context = RefundResumeService.partialContext(
-                order.getOrderId(), refundLines, defaultRestore, refundCents, refundReason, clientRefundId);
+                order.getOrderId(), refundLines, defaultRestore, refundCents, refundReason, clientRefundId,
+                responsibilityParty, reasonCode);
         boolean channelExecuted = orderPaymentService.refundOrder(order, refundCents,
                 refundReason, idemKeyOverride, context);
         if (!channelExecuted) {
@@ -152,6 +175,60 @@ public class SettlementPartialRefundService {
         PartialRefundResult result = self.finalizePartialRefund(prep);
         orderPaymentService.markRefundContextDone(order.getOrderId(), context.resumeToken());
         return result;
+    }
+
+    /**
+     * 重放异参校验：首次上下文的责任方/reasonCode/回库口径是成本归属指纹。
+     * 入参为 null 表示旧调用方未传该字段，不据此误判（回库口径仍比对）；
+     * 双方都传且不一致 ⇒ 409。行级比对有效回库值（行级覆盖 ?? 请求级默认）。
+     */
+    static void assertSameRefundIntent(RefundResumeService.OrderRefundContext ctx,
+                                       List<OrderRefundRequest.PartialRefundLine> refundLines,
+                                       boolean defaultRestore,
+                                       String responsibilityParty,
+                                       String reasonCode) {
+        if (ctx == null) {
+            return;
+        }
+        if (responsibilityParty != null && ctx.responsibilityParty() != null
+                && !responsibilityParty.trim().equalsIgnoreCase(ctx.responsibilityParty().trim())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该退款已按责任方 " + ctx.responsibilityParty() + " 发起，重放不得改写成本归属");
+        }
+        if (reasonCode != null && ctx.reasonCode() != null
+                && !reasonCode.trim().equalsIgnoreCase(ctx.reasonCode().trim())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该退款已按原因代码 " + ctx.reasonCode() + " 发起，重放不得改写回库/成本口径");
+        }
+        if (ctx.restoreInventory() != defaultRestore) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该退款已按回库口径 restoreInventory=" + ctx.restoreInventory()
+                            + " 发起，重放不得改写");
+        }
+        java.util.function.Function<List<String>, List<String>> sorted = list -> list.stream().sorted().toList();
+        List<String> incoming = sorted.apply(refundLines.stream()
+                .map(l -> l.skuId() + ":" + l.quantity() + ":"
+                        + (l.restoreInventory() != null ? l.restoreInventory() : defaultRestore)
+                        + ":" + (l.reasonCode() == null ? "" : l.reasonCode().trim().toUpperCase()))
+                .toList());
+        List<String> original = sorted.apply(ctx.refundLines() == null ? List.of()
+                : ctx.refundLines().stream()
+                        .map(l -> l.skuId() + ":" + l.quantity() + ":"
+                                + (l.restoreInventory() != null ? l.restoreInventory()
+                                        : ctx.restoreInventory())
+                                + ":" + (l.reasonCode() == null ? ""
+                                        : l.reasonCode().trim().toUpperCase()))
+                        .toList());
+        // 存量上下文行无 reasonCode（空串）时只比对 sku/qty/回库，避免升级后同参重放误拒；
+        // 新上下文带行级 reasonCode 时全量比对。
+        boolean legacyLines = original.stream().allMatch(s -> s.endsWith(":"));
+        List<String> incomingComparable = legacyLines
+                ? incoming.stream().map(s -> s.substring(0, s.lastIndexOf(':') + 1)).toList()
+                : incoming;
+        if (!incomingComparable.equals(original)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该退款已按原行集/回库/原因代码发起，重放参数不一致，拒绝改写");
+        }
     }
 
     /** AU-175：退款行集指纹（排序后 sku:qty 拼接的 SHA-256 前 16 位），同行集同额才视为重放。 */
@@ -365,8 +442,15 @@ public class SettlementPartialRefundService {
         if (full) {
             order.setRefundedAt(java.time.Instant.now());
         }
-        // V605：责任方读订单行戳记（运营入口渠道退款前落库；续跑 finalize 同路重读）。
-        revenueSplitService.adjustSplitAfterPartialRefund(order, full, order.getRefundResponsibilityParty());
+        // V605：责任方以首次落库续跑上下文为准（订单行戳记可被异参重放覆写，
+        // 只作存量上下文无责任方时的兜底）。
+        String responsibilityParty = java.util.Optional.ofNullable(orderPaymentService
+                        .findRefundContextByToken(order.getOrderId(), prep.notificationKey()))
+                .flatMap(ctx -> ctx)
+                .map(RefundResumeService.OrderRefundContext::responsibilityParty)
+                .filter(p -> p != null && !p.isBlank())
+                .orElse(order.getRefundResponsibilityParty());
+        revenueSplitService.adjustSplitAfterPartialRefund(order, full, responsibilityParty);
         // U-B2：服务商模式平台抽成按本笔退款比例回退。与 finalize 同事务落事件
         // 台账+RETURN_PENDING，渠道回退 afterCommit 出事务；事件键见下方派生。
         if (providerProfitSharingService != null && refundCents > 0) {

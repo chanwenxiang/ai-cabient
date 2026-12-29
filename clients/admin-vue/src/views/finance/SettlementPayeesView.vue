@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Edit, Plus } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
@@ -18,9 +19,16 @@ import type {
 
 const auth = useAuthStore();
 const canEdit = computed(() => auth.hasPerm('ops:settlement:edit'));
+const route = useRoute();
 const category = ref('');
 const status = ref('');
-const keyword = ref('');
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
+function resetFilters(): void {
+  category.value = '';
+  status.value = '';
+  keyword.value = '';
+  void crud.load({ resetPage: true });
+}
 const saving = ref(false);
 
 const crud = useCrudTable<SettlementPayee>({
@@ -412,6 +420,7 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
       selectable
       :csv="csvOptions"
       :actions="rowActions"
+      :empty-text="keyword.trim() ? '无匹配收款方，请调整关键词' : '暂无收款方'"
       @action="onRowAction"
     >
       <template #toolbar>
@@ -428,10 +437,13 @@ async function disableAccount(row: SettlementPayee, account: SettlementPayeeAcco
         <el-input
           v-model="keyword"
           clearable
-          placeholder="名称 / 联系人 / 手机号"
-          style="width: 220px"
+          placeholder="账户编号 / 名称 / 联系人 / 绑定主体编号"
+          style="width: 300px"
+          @keyup.enter="crud.load({ resetPage: true })"
+          @clear="crud.load({ resetPage: true })"
         />
         <el-button type="primary" @click="crud.load({ resetPage: true })">查询</el-button>
+        <el-button @click="resetFilters">重置</el-button>
       </template>
       <el-table-column prop="payeeId" label="账户编号" width="100" class-name="col-text" />
       <el-table-column prop="payeeName" label="收款方名称" min-width="160" class-name="col-text" />

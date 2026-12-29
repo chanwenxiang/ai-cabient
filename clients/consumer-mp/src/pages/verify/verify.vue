@@ -379,7 +379,7 @@ async function onSignPayScore() {
       });
       // #endif
       // #ifndef MP-WEIXIN
-      err.value = '微信免密需在微信小程序内开通';
+      err.value = '免密收款仅支持在对应应用中开通';
       // #endif
       return;
     }

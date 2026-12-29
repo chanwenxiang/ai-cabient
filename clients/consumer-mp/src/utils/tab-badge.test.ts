@@ -19,10 +19,16 @@ describe('tab-badge.ts · 并发复用（§14 P3）', () => {
     expect(source).not.toContain('refreshing = true');
   });
 
-  it('并发调用返回同一个在途 Promise', () => {
+  it('同账号并发调用返回同一个在途 Promise', () => {
     expect(source).toContain('let inflight: Promise<number> | null = null;');
-    expect(source).toContain('if (inflight) return inflight;');
+    expect(source).toContain('if (inflight && inflightUserId === userId) return inflight;');
     expect(source).toContain('inflight = runRefresh().finally(() => {');
+  });
+
+  it('换号不复用旧账号在途 Promise/计数', () => {
+    expect(source).toContain('let inflightUserId');
+    expect(source).toContain('.then(() => refreshMineTabBadge())');
+    expect(source).not.toContain('if (getConsumerUserId() !== userId) return lastKnownUnread;');
   });
 
   it('在途结束后必须清空，否则下一次刷新会被永久短路', () => {

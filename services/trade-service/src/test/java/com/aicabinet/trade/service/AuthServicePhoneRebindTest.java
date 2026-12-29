@@ -106,7 +106,7 @@ class AuthServicePhoneRebindTest {
 
         assertEquals("new-token", resp.token());
         assertEquals("13900000002", user.getPhoneNumber());
-        verify(sessionRevocationService).bumpUserEpoch(10001L);
+        verify(sessionRevocationService).bumpUserEpochQuietly(10001L);
         verify(userInfoRepository).save(user);
         ArgumentCaptor<PhoneVerifyLog> captor = ArgumentCaptor.forClass(PhoneVerifyLog.class);
         verify(phoneVerifyLogMapper).insert(captor.capture());

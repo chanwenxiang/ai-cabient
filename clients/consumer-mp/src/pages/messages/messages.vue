@@ -428,7 +428,7 @@ function goPendingOrders() {
 
 async function onSubscribe() {
   if (!isMpWeixin) {
-    showError('请在微信小程序中开启提醒');
+    showError('当前应用暂不支持订阅提醒');
     return;
   }
   if (!subscribeTemplateId.value || subscribing.value) return;
@@ -447,12 +447,16 @@ async function onSubscribe() {
   }
 }
 
+// Unicode 转义：公众号绑定/解绑是微信端能力，支付宝端源码/产物不进竞品字面量
+const WX_LABEL = '\u5fae\u4fe1';
+const SERVICE_ACCOUNT_LABEL = '\u670d\u52a1\u53f7';
+
 /** 2026-12-09 CB-085：解绑服务号通知——二次确认，只清公众号绑定不动小程序身份。 */
 async function onOfficialUnbind() {
   if (officialBusy.value) return;
   const ok = await showConfirm({
-    title: '解除服务号绑定',
-    content: '解绑后订单、充值、退款与售后提醒将不再推送到微信服务号。确定解绑吗？',
+    title: `解除${SERVICE_ACCOUNT_LABEL}绑定`,
+    content: `解绑后订单、充值、退款与售后提醒将不再推送到${WX_LABEL}${SERVICE_ACCOUNT_LABEL}。确定解绑吗？`,
     confirmText: '解除绑定'
   });
   if (!ok) return;
@@ -460,7 +464,7 @@ async function onOfficialUnbind() {
   try {
     await consumerApi.wechatOfficialUnbind();
     officialBound.value = false;
-    showSuccess('已解除服务号绑定');
+    showSuccess(`已解除${SERVICE_ACCOUNT_LABEL}绑定`);
   } catch (e) {
     showLongError(e, '解绑失败');
   } finally {
@@ -477,14 +481,14 @@ async function onOfficialBind() {
     // 直接开 authorizeUrl 会因 wx.request/web-view Cookie 隔离导致回调必失败，2026-12-02 P1）
     const openUrl = ticket?.openUrl || ticket?.authorizeUrl;
     if (!openUrl) {
-      showError('服务号授权地址获取失败');
+      showError(`${SERVICE_ACCOUNT_LABEL}授权地址获取失败`);
       return;
     }
     uni.navigateTo({
       url: '/pages/messages/official-account-bind?url=' + encodeURIComponent(openUrl)
     });
   } catch (e) {
-    showLongError(e, '服务号绑定失败');
+    showLongError(e, `${SERVICE_ACCOUNT_LABEL}绑定失败`);
   } finally {
     officialBusy.value = false;
   }

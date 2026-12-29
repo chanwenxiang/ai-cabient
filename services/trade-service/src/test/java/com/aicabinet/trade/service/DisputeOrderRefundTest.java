@@ -98,6 +98,11 @@ class DisputeOrderRefundTest {
                 sessionService, metrics, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "notificationService", notificationService);
+        // V625 客服动钱守卫可选注入：fail-closed 要求单测装配
+        CsMoneyGuardService guard = org.mockito.Mockito.mock(CsMoneyGuardService.class);
+        org.mockito.Mockito.lenient().when(guard.reserve(any()))
+                .thenReturn(CsMoneyGuardService.Permit.none());
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "csMoneyGuardService", guard);
         org.mockito.Mockito.lenient().when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L)))
                 .thenReturn(true);
         org.mockito.Mockito.lenient().when(fileAttachmentService.listDisputeEvidence(anyString()))
@@ -228,7 +233,7 @@ class DisputeOrderRefundTest {
         when(orderRepository.findByIdForUpdate("O-PART-1")).thenReturn(Optional.of(order));
         when(sessionRepository.findById("S-PART-1")).thenReturn(Optional.of(session));
         when(settlementService.partialRefund(eq(order), anyList(), eq(false), eq("剩余行全退"),
-                eq("refund-request-1")))
+                eq("refund-request-1"), any(), any()))
                 .thenReturn(new SettlementService.PartialRefundResult(200, "REFUNDED", true));
 
         var result = service.refundByOperator(10001L, "O-PART-1",
@@ -270,7 +275,7 @@ class DisputeOrderRefundTest {
         when(orderRepository.findByIdForUpdate("O-PART-2")).thenReturn(Optional.of(order));
         when(sessionRepository.findById("S-PART-2")).thenReturn(Optional.of(session));
         when(settlementService.partialRefund(eq(order), anyList(), eq(false), eq("商品破损退款"),
-                eq("refund-request-2")))
+                eq("refund-request-2"), any(), any()))
                 .thenReturn(new SettlementService.PartialRefundResult(400, "PARTIAL_REFUNDED", false));
 
         var result = service.refundByOperator(10001L, "O-PART-2",
@@ -292,7 +297,7 @@ class DisputeOrderRefundTest {
         ArgumentCaptor<List<OrderRefundRequest.PartialRefundLine>> linesCaptor =
                 ArgumentCaptor.forClass(List.class);
         verify(settlementService).partialRefund(eq(order), linesCaptor.capture(), eq(false),
-                eq("商品破损退款"), eq("refund-request-2"));
+                eq("商品破损退款"), eq("refund-request-2"), any(), any());
         assertEquals(2, linesCaptor.getValue().size());
         for (OrderRefundRequest.PartialRefundLine line : linesCaptor.getValue()) {
             assertEquals(Boolean.FALSE, line.restoreInventory(),

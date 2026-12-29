@@ -22,6 +22,15 @@
       </template>
 
       <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+        <el-form-item label="关键词" class="filter-item-md">
+          <el-input
+            v-model="keyword"
+            clearable
+            placeholder="异常编号 / 会话 / 设备 / 订单..."
+            @keyup.enter="search"
+            @clear="search"
+          />
+        </el-form-item>
         <el-form-item label="级别" class="filter-item-sm">
           <el-select v-model="severity" clearable placeholder="全部" @change="search">
             <el-option
@@ -880,6 +889,7 @@ const status = ref('OPEN');
 const statusTabOptions = useDictOptions('exception_status');
 const severity = ref('');
 const exceptionType = ref('');
+const keyword = ref('');
 const overdueOnly = ref(false);
 // 计数未知用 null（页签显 …），计数请求失败不得以假 0 冒充「没有异常」
 const statusCounts = reactive<Record<string, number | null>>({
@@ -949,6 +959,9 @@ const crud = useCrudTable<OpsException>({
     if (apiStatus) q.set('status', apiStatus);
     if (severity.value) q.set('severity', severity.value);
     if (exceptionType.value) q.set('type', exceptionType.value);
+    if (keyword.value.trim()) q.set('keyword', keyword.value.trim());
+    // 定位查找（含争议跳入）须能找到已归档异常，否则状态=全部仍被默认未归档过滤藏掉
+    if (keyword.value.trim() && status.value === 'ALL') q.set('includeArchived', '1');
     if (overdueOnly.value && overdueApplicable.value) q.set('overdue', '1');
     const data = await api.request<PageResult<OpsException>>(
       AdminEndpoints.exceptionsList(q),
@@ -1078,6 +1091,8 @@ const csvOptions: CrudCsvOptions = {
 };
 
 const emptyHint = computed(() => {
+  if (keyword.value.trim())
+    return `未找到与「${keyword.value.trim()}」相关的异常，可清空关键词查看全部，或切换状态页签`;
   if (overdueOnly.value) return '当前筛选下无超时异常，可关闭「仅超时」或切换状态';
   if (status.value === 'ARCHIVED') return '暂无归档异常';
   if (status.value === 'UNRESOLVED') return '当前无未关闭异常，可切换「全部」查看历史';
@@ -1407,6 +1422,7 @@ function syncRouteQuery() {
   else if (status.value) query.status = status.value;
   if (severity.value) query.severity = severity.value;
   if (exceptionType.value) query.type = exceptionType.value;
+  if (keyword.value.trim()) query.keyword = keyword.value.trim();
   if (overdueOnly.value && overdueApplicable.value) query.overdue = '1';
   router.replace({ query });
 }
@@ -1417,9 +1433,11 @@ async function refreshStatusCounts() {
   const seq = ++statusCountsSeq;
   const sev = severity.value;
   const typ = exceptionType.value;
+  const kw = keyword.value.trim();
   const applyFilters = (q: URLSearchParams) => {
     if (sev) q.set('severity', sev);
     if (typ) q.set('type', typ);
+    if (kw) q.set('keyword', kw);
     return q;
   };
   const keys = ['OPEN', 'PROCESSING', 'RESOLVED', 'CLOSED'] as const;
@@ -1474,6 +1492,7 @@ function reset() {
   status.value = 'OPEN';
   severity.value = '';
   exceptionType.value = '';
+  keyword.value = '';
   overdueOnly.value = false;
   syncRouteQuery();
   crud.search();
@@ -1874,9 +1893,23 @@ function applyRouteQuery() {
   const qType = typeof route.query.type === 'string' ? route.query.type : '';
   const qOverdue = route.query.overdue === '1' || route.query.overdue === 'true';
   const qArchived = route.query.archived === '1' || route.query.archived === 'true';
+  // 定位键：争议/订单/会话等跳入时带 keyword 或 sessionId/deviceId/orderId/exceptionId，
+  // 统一落到关键词筛选；未显式给 status 时看全部状态，避免目标异常已处理被 OPEN 页签藏掉。
+  const qKeyword =
+    [
+      route.query.keyword,
+      route.query.sessionId,
+      route.query.deviceId,
+      route.query.orderId,
+      route.query.exceptionId
+    ]
+      .find((v): v is string => typeof v === 'string' && v.trim() !== '')
+      ?.trim() ?? '';
   // 缺省 OPEN（侧栏首进）；显式 status=ALL 表示全部（勿把缺省当成 ALL）。
   // 非法 status 回落 OPEN，避免无页签选中 + 服务端空列表的死页面。
-  const rawStatus = qArchived ? 'ARCHIVED' : String(qStatus || 'OPEN').toUpperCase();
+  const rawStatus = qArchived
+    ? 'ARCHIVED'
+    : String(qStatus || (qKeyword ? 'ALL' : 'OPEN')).toUpperCase();
   const nextStatus = [
     'OPEN',
     'PROCESSING',
@@ -1905,6 +1938,10 @@ function applyRouteQuery() {
     overdueOnly.value = nextOverdue;
     changed = true;
   }
+  if (qKeyword !== keyword.value) {
+    keyword.value = qKeyword;
+    changed = true;
+  }
   return changed;
 }
 
@@ -1920,7 +1957,12 @@ watch(
       route.query.severity,
       route.query.type,
       route.query.overdue,
-      route.query.archived
+      route.query.archived,
+      route.query.keyword,
+      route.query.sessionId,
+      route.query.deviceId,
+      route.query.orderId,
+      route.query.exceptionId
     ] as const,
   () => {
     void reloadFromRouteQuery();

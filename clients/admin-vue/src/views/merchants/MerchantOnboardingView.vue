@@ -79,8 +79,15 @@
     </InlineNotice>
 
     <el-form inline class="filter-bar filter-bar--responsive">
-      <el-form-item label="商户编号" class="filter-item-sm">
-        <el-input v-model="merchantId" clearable placeholder="精确匹配" />
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="merchantId"
+          clearable
+          placeholder="商户名称 / 编号 / 外部商户号"
+          data-testid="onboarding-keyword-filter"
+          @keyup.enter="crud.search()"
+          @clear="crud.search()"
+        />
       </el-form-item>
       <el-form-item label="渠道" class="filter-item-sm">
         <el-select v-model="channel" clearable placeholder="全部">
@@ -342,7 +349,15 @@ function channelFromRoute(): string {
   const q = typeof route.query.channel === 'string' ? route.query.channel.toUpperCase() : '';
   return (ONBOARD_CHANNELS as readonly string[]).includes(q) ? q : '';
 }
-const merchantId = ref(typeof route.query.merchantId === 'string' ? route.query.merchantId : '');
+// 筛选框已扩为关键词（商户名称/编号/外部商户号）；变量名沿用 merchantId 兼容旧深链，
+// 初始化优先读 ?keyword=，其次旧 ?merchantId=。
+const merchantId = ref(
+  typeof route.query.keyword === 'string'
+    ? route.query.keyword
+    : typeof route.query.merchantId === 'string'
+      ? route.query.merchantId
+      : ''
+);
 const channel = ref(channelFromRoute());
 const lastRouteMerchantId = ref(merchantId.value);
 const lastRouteChannel = ref(channel.value);
@@ -367,6 +382,7 @@ function clearFilters() {
   lastRouteChannel.value = '';
   const query = { ...route.query };
   delete query.merchantId;
+  delete query.keyword;
   delete query.channel;
   delete query.status;
   void router.replace({ query });
@@ -387,7 +403,7 @@ const crud = useCrudTable<OnboardRow>({
       q.set('page', '0');
       q.set('size', '1');
     } else {
-      if (merchantId.value.trim()) q.set('merchantId', merchantId.value.trim());
+      if (merchantId.value.trim()) q.set('keyword', merchantId.value.trim());
       if (channel.value) q.set('channel', channel.value);
       if (status.value) q.set('status', status.value);
       q.set('page', String(params.page));
@@ -910,7 +926,12 @@ function applyRouteQuery() {
   const statusChanged = nextStatus !== status.value;
   if (statusChanged) status.value = nextStatus;
   // merchant/channel 仅在路由值变化时覆盖，避免 keep-alive 返回时清掉手输筛选
-  const nextMerchantId = typeof route.query.merchantId === 'string' ? route.query.merchantId : '';
+  const nextMerchantId =
+    typeof route.query.keyword === 'string'
+      ? route.query.keyword
+      : typeof route.query.merchantId === 'string'
+        ? route.query.merchantId
+        : '';
   const merchantChanged = nextMerchantId !== lastRouteMerchantId.value;
   if (merchantChanged) {
     lastRouteMerchantId.value = nextMerchantId;
@@ -932,6 +953,7 @@ watch(
       route.query.status,
       route.query.onboardingId,
       route.query.merchantId,
+      route.query.keyword,
       route.query.channel
     ] as const,
   () => {

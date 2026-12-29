@@ -37,13 +37,13 @@ class OpsOtaControllerTest {
     @Test
     void listOta_keepsPathAndDelegates() throws Exception {
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(1L);
-        Method method = OpsOtaController.class.getMethod("listOta", HttpServletRequest.class);
+        Method method = OpsOtaController.class.getMethod("listOta", HttpServletRequest.class, String.class);
         assertEquals("/api/v2/ops/admin", OpsOtaController.class.getAnnotation(RequestMapping.class).value()[0]);
         assertEquals("ops:ota:list", method.getAnnotation(RequiresPermissions.class).value()[0]);
         assertEquals("/ota/releases", method.getAnnotation(GetMapping.class).value()[0]);
-        when(otaAdminService.listOta(1L)).thenReturn(List.of());
-        assertEquals(0, controller.listOta(request).code());
-        verify(otaAdminService).listOta(1L);
+        when(otaAdminService.listOta(1L, null)).thenReturn(List.of());
+        assertEquals(0, controller.listOta(request, null).code());
+        verify(otaAdminService).listOta(1L, null);
     }
 
     @Test

@@ -2,6 +2,7 @@
 import { yuanText as yuan } from '@/utils/display';
 import { maskEmailDisplay, maskTaxNoDisplay } from '@/utils/phone-mask';
 import { computed, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { CircleCheck, CircleClose, RefreshLeft } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
@@ -38,7 +39,8 @@ interface InvoiceRow {
 }
 
 const auth = useAuthStore();
-const keyword = ref('');
+const route = useRoute();
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 /**
  * R2-A18③：输入框里的是**草稿**，只有点「查询」真正取过一次数才算生效。
  * 提示条的「本页命中」必须按生效口径算——原实现直接读 displayItems，
@@ -57,7 +59,14 @@ const INVOICE_STATUSES = [
   'REJECTED'
 ];
 const storedInvoiceStatus = localStorage.getItem('ops_invoice_status_tab') ?? '';
-const statusTab = ref(INVOICE_STATUSES.includes(storedInvoiceStatus) ? storedInvoiceStatus : '');
+const routeStatus = typeof route.query.status === 'string' ? route.query.status.toUpperCase() : '';
+const statusTab = ref(
+  INVOICE_STATUSES.includes(routeStatus) && routeStatus
+    ? routeStatus
+    : INVOICE_STATUSES.includes(storedInvoiceStatus)
+      ? storedInvoiceStatus
+      : ''
+);
 /** 行级动作在途守卫（受理/交付/驳回）：弹窗前占位防连点重复提交。 */
 const rowBusyId = ref<number | null>(null);
 const batchLoading = ref<'issue' | 'reject' | ''>('');
@@ -66,32 +75,7 @@ const redFlushingId = ref<number | null>(null);
 
 const canEdit = computed(() => auth.hasPerm('ops:invoice:edit'));
 
-/**
- * 关键词为纯前端过滤（后端无该参数）：原 displayRows 计算属性前移到取数处，total 仍取服务端值。
- * P1 开票 oracle：税号/邮箱/手机号**不参与搜索**——后端已脱敏下发，但对掩码值做子串
- * 匹配仍是逐字枚举通道且会误导运营以为能按原文查；只保留申请号/订单/用户/抬头维度
- * （与输入框 placeholder 明示口径一致）。
- */
-function filterByKeyword(rows: InvoiceRow[], kwRaw: string): InvoiceRow[] {
-  const kw = kwRaw.trim().toLowerCase();
-  if (!kw) return rows;
-  return rows.filter(
-    (row) =>
-      String(row.invoiceId).includes(kw) ||
-      String(row.orderId || '')
-        .toLowerCase()
-        .includes(kw) ||
-      displayBizNo(row.orderId).toLowerCase().includes(kw) ||
-      String(row.userId ?? '').includes(kw) ||
-      String(row.userName || '')
-        .toLowerCase()
-        .includes(kw) ||
-      String(row.title || '')
-        .toLowerCase()
-        .includes(kw)
-  );
-}
-
+// 关键词走后端 keyword（申请号/订单/用户ID/抬头；税号/邮箱/手机号不参与，防 oracle）
 // 列表状态机统一交给 CrudTable：分页 / 多选 / 竞态 / 空态 全部内建（本表无排序、无 CSV 导出）
 const crud = useCrudTable<InvoiceRow>({
   rowKey: (r) => r.invoiceId,
@@ -103,12 +87,12 @@ const crud = useCrudTable<InvoiceRow>({
       size: String(params.size)
     });
     if (statusTab.value) q.set('status', statusTab.value);
+    if (kw.trim()) q.set('keyword', kw.trim());
     const data = await api.request<{ items: InvoiceRow[]; total: number }>(
       AdminEndpoints.invoicesList(q)
     );
-    // 只有「仍是用户当前意图」时才认（旧响应不得改写提示条口径）
     if (kw.trim() === keyword.value.trim()) appliedKeyword.value = kw;
-    return { items: filterByKeyword(data.items || [], kw), total: Number(data.total) || 0 };
+    return { items: data.items || [], total: Number(data.total) || 0 };
   }
 });
 
@@ -173,6 +157,7 @@ function statusTag(s?: string): 'success' | 'warning' | 'info' | 'danger' {
 }
 
 function emptyHint() {
+  if (appliedKeyword.value.trim()) return '无匹配开票申请，请调整关键词';
   if (!statusTab.value) return '暂无开票申请';
   const label = statusOptions.find((o) => o.value === statusTab.value)?.label || statusTab.value;
   return `当前「${label}」无数据，可切换状态查看`;
@@ -473,8 +458,9 @@ function onStatusChange() {
         <el-input
           v-model="keyword"
           clearable
-          placeholder="申请号 / 订单 / 抬头"
+          placeholder="申请号 / 订单号 / 用户ID / 抬头"
           @keyup.enter="search"
+          @clear="search"
         />
       </el-form-item>
       <el-form-item class="filter-item-actions">
@@ -483,18 +469,16 @@ function onStatusChange() {
       </el-form-item>
     </el-form>
 
-    <!-- 关键词是纯前端过滤：必须点破范围，否则「共 N 条」会让人以为搜索是跨页的（P2-5） -->
     <el-alert
       v-if="appliedKeyword.trim()"
       type="info"
       :closable="false"
       show-icon
       class="keyword-scope-hint"
-      :title="`关键词仅过滤当前页：本页命中 ${crud.displayItems.length} 条，服务端共 ${crud.total} 条。要查更早的申请请逐页翻。`"
+      :title="`已按关键词筛选：共命中 ${crud.total} 条（服务端跨页筛选）。`"
     />
-    <!-- R2-A18③：只打了字还没查询 —— 提示条不能提前出现，也不能拿上次的命中数冒充 -->
     <p v-else-if="keyword.trim()" class="keyword-scope-hint muted">
-      关键词尚未生效：点「查询」后才会过滤当前页。
+      关键词尚未生效：点「查询」后才会筛选。
     </p>
 
     <div class="table-scroll">

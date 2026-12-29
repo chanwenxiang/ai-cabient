@@ -41,9 +41,10 @@ public class OpsMachinePayeeBillController {
             HttpServletRequest request,
             @RequestParam(required = false) String billMonth,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(billService.listBillsPage(operatorId(request), billMonth, status, page, size));
+        return ApiResponse.ok(billService.listBillsPage(operatorId(request), billMonth, status, keyword, page, size)); 
     }
 
     @Operation(summary = "手动出账（指定账期，幂等）")

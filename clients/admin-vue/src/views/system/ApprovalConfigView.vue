@@ -17,12 +17,32 @@
       </div>
     </template>
 
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="审批流名称 / 业务类型 / 节点 / 备注"
+          @keyup.enter="search"
+          @clear="search"
+        />
+      </el-form-item>
+      <el-form-item class="filter-item-actions">
+        <el-button type="primary" @click="search">查询</el-button>
+        <el-button @click="reset">重置</el-button>
+      </el-form-item>
+    </el-form>
+
     <div class="table-scroll">
       <div class="table-scroll-inner">
         <CrudTable
           :table="crud"
           row-key="defId"
-          empty-text="暂无审批定义"
+          :empty-text="
+            keyword.trim()
+              ? `未找到与「${keyword.trim()}」匹配的审批定义，可清空关键词看全部`
+              : '暂无审批定义'
+          "
           :actions="canEdit ? rowActions : undefined"
           :action-width="160"
           @action="onAction"
@@ -344,7 +364,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, reactive, ref } from 'vue';
+import { computed, onActivated, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { ArrowDown, ArrowUp, Delete, EditPen, Share } from '@element-plus/icons-vue';
 import { api } from '@/api/client';
@@ -397,6 +418,9 @@ function nextKey() {
 }
 
 const auth = useAuthStore();
+const route = useRoute();
+const router = useRouter();
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 const canEdit = computed(() => auth.hasPerm('ops:approval:config'));
 const saving = ref(false);
 const metaSaving = ref(false);
@@ -630,7 +654,23 @@ async function fetchPage(params: CrudPageParams) {
     )
   ]);
   departments.value = depts || [];
-  const list = defs || [];
+  const kw = keyword.value.trim().toLowerCase();
+  const list = (defs || []).filter((row) => {
+    if (!kw) return true;
+    const hay = [
+      row.defId,
+      row.defName,
+      row.bizType,
+      bizLabel(row.bizType),
+      row.remark,
+      ...(row.nodes || []).flatMap((n) => [n.nodeName, n.assigneeValue])
+    ];
+    return hay.some((x) =>
+      String(x || '')
+        .toLowerCase()
+        .includes(kw)
+    );
+  });
   const start = params.page * params.size;
   return { items: list.slice(start, start + params.size), total: list.length };
 }
@@ -641,6 +681,28 @@ const crud = useCrudTable<ApprovalDef>({
   // 审批定义通常个位数条，默认一页展示完，最接近原「整表一次渲染」
   pageSize: 50
 });
+
+function search() {
+  void router.replace({
+    query: keyword.value.trim() ? { keyword: keyword.value.trim() } : {}
+  });
+  void crud.search();
+}
+
+function reset() {
+  keyword.value = '';
+  search();
+}
+
+watch(
+  () => route.query.keyword,
+  () => {
+    const next = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+    if (next === keyword.value) return;
+    keyword.value = next;
+    void crud.search();
+  }
+);
 
 function openCreate() {
   creating.value = true;

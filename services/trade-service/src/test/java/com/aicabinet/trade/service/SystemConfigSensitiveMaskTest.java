@@ -154,7 +154,7 @@ class SystemConfigSensitiveMaskTest {
         SystemConfigService service = service(false);
 
         SystemConfigDto saved = service.upsert(SystemConfigService.OPS_ALERT_EMAIL_PASSWORD,
-                SystemConfigService.MASKED_VALUE, "改说明不改密码");
+                SystemConfigService.MASKED_VALUE, "改说明不改密码", 1L);
 
         assertThat(db.get(SystemConfigService.OPS_ALERT_EMAIL_PASSWORD).getConfigValue())
                 .isEqualTo("raw-smtp-password");
@@ -163,7 +163,7 @@ class SystemConfigSensitiveMaskTest {
 
         // 输入新值才覆盖，且回包仍只给掩码
         SystemConfigDto replaced = service.upsert(SystemConfigService.OPS_ALERT_EMAIL_PASSWORD,
-                "new-smtp-password", "轮换");
+                "new-smtp-password", "轮换", 1L);
         assertThat(db.get(SystemConfigService.OPS_ALERT_EMAIL_PASSWORD).getConfigValue())
                 .isEqualTo("new-smtp-password");
         assertThat(replaced.configValue()).isEqualTo(SystemConfigService.MASKED_VALUE);
@@ -177,18 +177,18 @@ class SystemConfigSensitiveMaskTest {
         SystemConfigService service = service(false);
 
         SystemConfigDto saved = service.upsert(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE,
-                SystemConfigService.MASKED_VALUE, "改说明不改号码");
+                SystemConfigService.MASKED_VALUE, "改说明不改号码", 1L);
         assertThat(db.get(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE).getConfigValue())
                 .isEqualTo("13812341234");
         assertThat(saved.configValue()).isEqualTo("138****1234");
         assertThat(saved.valueSet()).isTrue();
 
-        service.upsert(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE, "138****1234", "脱敏号回传");
+        service.upsert(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE, "138****1234", "脱敏号回传", 1L);
         assertThat(db.get(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE).getConfigValue())
                 .isEqualTo("13812341234");
 
         assertThatThrownBy(() -> service.upsert(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE,
-                "139****1234", "部分编辑脱敏号"))
+                "139****1234", "部分编辑脱敏号", 1L))
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode())
                         .isEqualTo(HttpStatus.BAD_REQUEST));
@@ -197,7 +197,7 @@ class SystemConfigSensitiveMaskTest {
 
         // 填完整新号才覆盖，回包仍只给脱敏号
         SystemConfigDto replaced = service.upsert(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE,
-                "13912345678", "换号");
+                "13912345678", "换号", 1L);
         assertThat(db.get(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE).getConfigValue())
                 .isEqualTo("13912345678");
         assertThat(replaced.configValue()).isEqualTo("139****5678");
@@ -232,7 +232,7 @@ class SystemConfigSensitiveMaskTest {
         // 脱敏 JSON 原样回传 = 不修改
         service.upsert(SystemConfigService.OPS_ALERT_ONCALL_ROSTER,
                 SystemConfigService.maskValue(SystemConfigService.OPS_ALERT_ONCALL_ROSTER, roster),
-                "改说明");
+                "改说明", 1L);
         assertThat(db.get(SystemConfigService.OPS_ALERT_ONCALL_ROSTER).getConfigValue())
                 .isEqualTo(roster);
 
@@ -240,10 +240,36 @@ class SystemConfigSensitiveMaskTest {
         String editedMasked = "[{\"name\":\"李四\",\"phone\":\"138****1234\","
                 + "\"startHour\":0,\"endHour\":24}]";
         assertThatThrownBy(() -> service.upsert(
-                SystemConfigService.OPS_ALERT_ONCALL_ROSTER, editedMasked, "改名"))
+                SystemConfigService.OPS_ALERT_ONCALL_ROSTER, editedMasked, "改名", 1L))
                 .isInstanceOf(ResponseStatusException.class);
         assertThat(db.get(SystemConfigService.OPS_ALERT_ONCALL_ROSTER).getConfigValue())
                 .isEqualTo(roster);
+    }
+
+    @Test
+    void alertDestinationKeysAreDangerousAndNullOperatorRejected() {
+        assertThat(SystemConfigService.isDangerousKey(
+                SystemConfigService.OPS_ALERT_FEISHU_WEBHOOK)).isTrue();
+        assertThat(SystemConfigService.isDangerousKey(
+                SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE)).isTrue();
+        assertThat(SystemConfigService.isDangerousKey(
+                SystemConfigService.OPS_ALERT_EMAIL_TO)).isTrue();
+        assertThat(SystemConfigService.isDangerousKey(
+                SystemConfigService.OPS_ALERT_ESCALATION_ENABLED)).isTrue();
+        seed(SystemConfigService.OPS_ALERT_FEISHU_WEBHOOK, "https://example.com/hook");
+        SystemConfigService service = service(false);
+        // null 操作者不得直写/删除危险键（此前被当系统任务放行绕过双人复核）
+        assertThatThrownBy(() -> service.upsert(SystemConfigService.OPS_ALERT_FEISHU_WEBHOOK,
+                "https://example.com/other", "改目的地"))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode())
+                        .isEqualTo(HttpStatus.FORBIDDEN));
+        assertThatThrownBy(() -> service.delete(SystemConfigService.OPS_ALERT_FEISHU_WEBHOOK))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode())
+                        .isEqualTo(HttpStatus.FORBIDDEN));
+        assertThat(db.get(SystemConfigService.OPS_ALERT_FEISHU_WEBHOOK).getConfigValue())
+                .isEqualTo("https://example.com/hook");
     }
 
     @Test

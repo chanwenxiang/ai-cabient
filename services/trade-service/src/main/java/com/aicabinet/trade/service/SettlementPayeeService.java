@@ -175,6 +175,24 @@ public class SettlementPayeeService {
         payee.setUpdatedBy(operatorId);
         payee.setUpdatedAt(Instant.now());
         payeeMapper.updateById(payee);
+        // updateById 跳 null：切换绑定主体/清空联系人备注必须显式清列，
+        // 否则旧 supplier/site/device 绑定残留，付款主体校验读到双绑定脏数据。
+        var clear = com.baomidou.mybatisplus.core.toolkit.Wrappers.<SettlementPayee>lambdaUpdate()
+                .eq(SettlementPayee::getPayeeId, payeeId);
+        boolean needClear = false;
+        if (payee.getSupplierId() == null) { clear.set(SettlementPayee::getSupplierId, null); needClear = true; }
+        if (payee.getSiteContractId() == null) {
+            clear.set(SettlementPayee::getSiteContractId, null); needClear = true;
+        }
+        if (payee.getDeviceId() == null) { clear.set(SettlementPayee::getDeviceId, null); needClear = true; }
+        if (payee.getContactName() == null) { clear.set(SettlementPayee::getContactName, null); needClear = true; }
+        if (payee.getContactPhone() == null) {
+            clear.set(SettlementPayee::getContactPhone, null); needClear = true;
+        }
+        if (payee.getRemark() == null) { clear.set(SettlementPayee::getRemark, null); needClear = true; }
+        if (needClear) {
+            payeeMapper.update(null, clear);
+        }
         if ("DISABLED".equals(payee.getStatus()) && !"DISABLED".equals(previousStatus)) {
             accountMapper.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers
                     .<SettlementPayeeAccount>lambdaQuery()

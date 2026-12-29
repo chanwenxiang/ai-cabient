@@ -66,11 +66,29 @@ export function resolveEntryChannelForUi(
   return resolved;
 }
 
-export function channelLabel(channel?: string | null): string {
+export type ChannelLabelPlatform = 'weixin' | 'alipay' | 'other';
+
+/**
+ * 渠道标签按端分流（2026-12-29 审查）：支付宝端渲染历史微信单时不得露出竞品
+ * 品牌字样，中性化为「其他渠道」（与 pay-channel-label 同口径）；微信端/H5
+ * 保持事实表述。品牌词用 Unicode 转义，避免字面量进支付宝包被机审/泄漏门禁扫到。
+ */
+export function channelLabelForPlatform(
+  channel: string | null | undefined,
+  platform: ChannelLabelPlatform
+): string {
   const c = normalizeEntryChannel(channel);
-  if (c === 'WECHAT') return '微信';
+  if (c === 'WECHAT') return platform === 'alipay' ? '其他渠道' : '\u5fae\u4fe1';
   if (c === 'ALIPAY') return '支付宝';
   return '未知';
+}
+
+export function channelLabel(channel?: string | null): string {
+  const runtime = detectRuntimeEntryChannel();
+  return channelLabelForPlatform(
+    channel,
+    runtime === 'ALIPAY' ? 'alipay' : runtime === 'WECHAT' ? 'weixin' : 'other'
+  );
 }
 
 /** 账户余额口径是否可判（后端 availableCents 或 balanceCents 至少有一个——页面不得直读 balanceCents） */

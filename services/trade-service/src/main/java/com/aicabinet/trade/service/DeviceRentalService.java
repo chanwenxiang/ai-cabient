@@ -298,6 +298,9 @@ public class DeviceRentalService {
         boolean contractExpired = contractExpired(deposit, contractYears);
 
         long refund = deposit.getBalanceCents();
+        // 本次已从押金内实际扣下的安装费（仅 ONLINE 扣减成立；OFFLINE 只记台账事件、
+        // 押金全额事件返还，不算已扣）。下方 clawback 只能追差额，防重复收安装费。
+        long installFeeDeductedCents = 0L;
         if (refund > 0) {
             // F4/BR18（2026-11-18 拍板）：满期即免安装费——无论押金是否已按月退完。
             // 旧口径只在「已退完」分支豁免，租满 5 年但余额未退完仍扣，与「满期免安装费」不一致。
@@ -318,6 +321,7 @@ public class DeviceRentalService {
                             remark == null || remark.isBlank() ? "退租结算返还" : remark.trim(), operatorId);
                 }
                 if (fee > 0) {
+                    installFeeDeductedCents = fee;
                     // 安装费=平台收入：从押金扣下不入商户余额（对齐老系统 INSTALL_FEE_DEDUCT）
                     insertEvent(depositId, DeviceRentalDeposit.EVENT_DEDUCT, -fee,
                             "撤机安装费扣减（未满 " + contractYears + " 年）", operatorId);
@@ -344,16 +348,21 @@ public class DeviceRentalService {
                             "撤机期满奖励（满 " + contractYears + " 年）", operatorId);
                 }
             }
-        } else if (clawback && installFee > 0 && "ONLINE".equals(deposit.getChargeMode())) {
-            // 押金已退完但未满年数：向商户余额倒扣安装费（可挂负，对齐老系统追回；refId 幂等）。
+        } else if (clawback && installFee > installFeeDeductedCents
+                && "ONLINE".equals(deposit.getChargeMode())) {
+            // 未满年数且押金内未扣满安装费（押金已退完 refund=0，或剩余押金不足以扣满）：
+            // 只向商户余额倒扣差额（可挂负，对齐老系统追回；refId 幂等）。此前 refund>0
+            // 已从押金扣 fee 后仍倒扣全额 installFee，安装费收两遍。
             // WA-060：共享原语冻结闸已挪出——安装费追回在提现冻结窗口内同样可挂负生效。
+            long clawbackCents = installFee - installFeeDeductedCents;
             boolean deducted = merchantWalletService.debitIfAbsentAllowNegative(deposit.getMerchantId(),
-                    installFee, "DEPOSIT_INSTALL_FEE_CLAWBACK", "RENTAL_DEPOSIT_SETTLE",
+                    clawbackCents, "DEPOSIT_INSTALL_FEE_CLAWBACK", "RENTAL_DEPOSIT_SETTLE",
                     depositId + "|CLAWBACK",
                     "撤机安装费追回（未满 " + contractYears + " 年，柜机 " + deposit.getDeviceId() + "）");
             if (deducted) {
-                insertEvent(depositId, DeviceRentalDeposit.EVENT_DEDUCT, -installFee,
-                        "撤机安装费追回（已按月退完，未满 " + contractYears + " 年）", operatorId);
+                insertEvent(depositId, DeviceRentalDeposit.EVENT_DEDUCT, -clawbackCents,
+                        "撤机安装费追回差额（押金内已扣 " + installFeeDeductedCents
+                                + " 分，未满 " + contractYears + " 年）", operatorId);
             }
         }
         deposit = depositMapper.selectById(depositId);
@@ -463,37 +472,45 @@ public class DeviceRentalService {
             int startMonth = deposit.getRefundStartMonth() == null ? 3 : deposit.getRefundStartMonth();
             long unit = deposit.getMonthlyRefundCents();
             long threshold = (deposit.getAmountCents() + unit - 1) / unit + startMonth - 1;
-            if (monthFromStart < startMonth || monthFromStart > threshold) {
+            if (monthFromStart < startMonth) {
                 continue;
             }
+            // 错过阈值月（任务停摆/当月失败）不得永久跳过：阈值月及以后一律按
+            // 末月口径补退全部剩余余额并结清+发奖，幂等键仍按月序去重。
+            boolean finalMonth = monthFromStart >= threshold;
             // 🔴 末月退余额（amount − 已退累计）而非固定 unit，防 ceil 超退（审计 🔴3）：
             // 月退额不能整除总额时，最后一个月退剩余部分，正好归零 → 结清+期满奖励可达。
-            long unitThisMonth = monthFromStart == threshold
+            long unitThisMonth = finalMonth
                     ? deposit.getBalanceCents() : Math.min(unit, deposit.getBalanceCents());
-            if (unitThisMonth <= 0) {
+            if (unitThisMonth <= 0 && !finalMonth) {
                 continue;
             }
-            // 🔴 顺序修正（审计 🔴3）：先扣押金台账余额（守卫失败=本事务回滚，不会出现
-            // 「钱包已入账、押金未减」的超额退还），再入商户钱包（幂等 refId=押金+月序）。
-            if (depositMapper.adjustBalance(deposit.getDepositId(), -unitThisMonth) == 0) {
-                continue;
+            if (unitThisMonth > 0) {
+                // 🔴 顺序修正（审计 🔴3）：先扣押金台账余额（守卫失败=本事务回滚，不会出现
+                // 「钱包已入账、押金未减」的超额退还），再入商户钱包（幂等 refId=押金+月序）。
+                if (depositMapper.adjustBalance(deposit.getDepositId(), -unitThisMonth) == 0) {
+                    continue;
+                }
+                String refId = deposit.getDepositId() + "|" + monthFromStart;
+                boolean charged = merchantWalletService.creditIfAbsent(deposit.getMerchantId(), unitThisMonth,
+                        "DEPOSIT_RETURN", "RENTAL_DEPOSIT_REFUND", refId,
+                        "押金按月退还（第 " + monthFromStart + " 个月，柜机 " + deposit.getDeviceId() + "）");
+                if (!charged) {
+                    // 钱包流水已存在（重跑）：台账余额已扣 → 回补台账余额，保持两账一致
+                    depositMapper.adjustBalance(deposit.getDepositId(), unitThisMonth);
+                    continue;
+                }
+                insertEvent(deposit.getDepositId(), DeviceRentalDeposit.EVENT_RETURN, -unitThisMonth,
+                        "按月退还（第 " + monthFromStart + "/" + threshold + " 个月）", null);
+                processed++;
+            } else {
+                // 阈值月后余额已为 0 仍 HELD（错过结清月）：只补结清+期满奖励，不再退款。
+                unitThisMonth = 0;
             }
-            String refId = deposit.getDepositId() + "|" + monthFromStart;
-            boolean charged = merchantWalletService.creditIfAbsent(deposit.getMerchantId(), unitThisMonth,
-                    "DEPOSIT_RETURN", "RENTAL_DEPOSIT_REFUND", refId,
-                    "押金按月退还（第 " + monthFromStart + " 个月，柜机 " + deposit.getDeviceId() + "）");
-            if (!charged) {
-                // 钱包流水已存在（重跑）：台账余额已扣 → 回补台账余额，保持两账一致
-                depositMapper.adjustBalance(deposit.getDepositId(), unitThisMonth);
-                continue;
-            }
-            insertEvent(deposit.getDepositId(), DeviceRentalDeposit.EVENT_RETURN, -unitThisMonth,
-                    "按月退还（第 " + monthFromStart + "/" + threshold + " 个月）", null);
-            processed++;
             // F4/BR16：余额扣到 0 也必须落终态，否则押金永远 HELD、月退任务每月空转。
             // 期满（threshold）才发期满奖励；只是余额提前退完的，只结清不发奖。
             long remaining = deposit.getBalanceCents() - unitThisMonth;
-            boolean expired = monthFromStart == threshold;
+            boolean expired = monthFromStart >= threshold;
             boolean fullyReturned = remaining <= 0;
             if (expired || fullyReturned) {
                 DeviceRentalDeposit fresh = depositMapper.selectById(deposit.getDepositId());
@@ -556,6 +573,12 @@ public class DeviceRentalService {
 
     public PageResult<DeviceRentalBill> listBills(Long operatorId, String billMonth, String status,
                                                   String deviceId, int page, int size) {
+        return listBills(operatorId, billMonth, status, deviceId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<DeviceRentalBill> listBills(Long operatorId, String billMonth, String status,
+                                                  String deviceId, String keyword, int page, int size) {
         permissionService.requirePermission(operatorId, "ops:fund:list");
         if (status != null && !status.isBlank()
                 && !Set.of(CabinetConstants.FEE_BILL_STATUS_UNPAID,
@@ -574,7 +597,7 @@ public class DeviceRentalService {
         int s = monthResolver.clampPageSize(size);
         // R23X C43 同族：月租账单此前只按 deviceId 过滤、operatorId 只用于鉴权 ⇒ 域受限账号翻全平台
         var result = billMapper.searchPage(blankToNull(billMonth), blankToNull(status),
-                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), p, s);
+                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), keyword, p, s);
         return new PageResult<>(result.getRecords(), p, s, result.getTotal());
     }
 
@@ -753,6 +776,7 @@ public class DeviceRentalService {
     private List<DeviceRentalBill> generateAllInternal(Long operatorId, String month) {
         List<DeviceRentalBill> created = new ArrayList<>();
         int failed = 0;
+        List<String> failures = new ArrayList<>();
         // N-05（2026-11-17）：全量出账必须按数据范围收窄。原来直接遍历
         // deviceMapper.selectList(null)，域受限运营点一次「全量出账」就会给**全平台**柜机
         // 造出租金账单（跨商户写）。null = 不限（全局账号 / 内部任务），空集 = 一台都不出。
@@ -781,12 +805,20 @@ public class DeviceRentalService {
                                 : doGenerateOneInNewTx(operatorId, device.getDeviceId(), month)));
             } catch (Exception e) {
                 failed++;
+                failures.add(device.getDeviceId() + ": " + e.getMessage());
                 log.error("rental bill generation failed deviceId={} month={} operatorId={}",
                         device.getDeviceId(), month, operatorId, e);
             }
         }
         log.info("rental bills generated month={} count={} failed={} operatorId={}",
-                month, created.size(), failed, operatorId); 
+                month, created.size(), failed, operatorId);
+        if (failed > 0) {
+            // 不吞失败：已成功柜账单已独立提交（幂等重跑只补失败柜），但调用方
+            // 必须看到部分失败，不能把「少出几柜」报成全量成功。
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "租赁批量出账部分失败（成功 " + created.size() + "，失败 " + failed
+                            + "）：" + failures + "；已成功账单保留，修复后重跑只补失败柜");
+        }
         return created;
     }
 
@@ -836,12 +868,18 @@ public class DeviceRentalService {
                 .getValue("device.rental.monthly_bill.enabled", "false"));
         int generated = 0;
         if (monthlyBillEnabled) {
+            String genFailure = null;
             try {
                 generated = generateAllInternal(null, currentMonth).size();
             } catch (Exception e) {
+                genFailure = e.getMessage();
                 log.error("rental bill generation failed on daily check", e);
             }
-            summary.append("出账 ").append(generated).append(" 笔；");
+            summary.append("出账 ").append(generated).append(" 笔");
+            if (genFailure != null) {
+                summary.append("（部分失败：").append(genFailure).append("）");
+            }
+            summary.append("；");
         } else {
             summary.append("月度出账已停用（日扣模式）；");
         }

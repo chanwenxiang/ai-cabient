@@ -579,6 +579,10 @@ export interface SkuCatalog {
   productionLicenseNo?: string;
   /** V612 产地；存量可空 */
   originPlace?: string;
+  /** 下架模式（V604）：STOP_REPLENISH=停补卖完为止，RECALL=已召回；区分已召回与普通下架 */
+  offShelfMode?: string;
+  /** 召回时刻（V604）；空=未召回 */
+  recalledAt?: string;
 }
 
 /** 商品×场景上架限额条目（CB-049 扩展） */

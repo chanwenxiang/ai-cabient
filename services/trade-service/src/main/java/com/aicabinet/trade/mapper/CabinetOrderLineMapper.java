@@ -250,6 +250,7 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
             @Param("statuses") Collection<String> statuses,
             @Param("cogsStatuses") Collection<String> cogsStatuses,
             @Param("dimension") String dimension,
+            @Param("keywordPattern") String keywordPattern,
             @Param("sortKey") String sortKey,
             @Param("sortAsc") boolean sortAsc,
             @Param("limit") int limit,
@@ -262,7 +263,8 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
             @Param("end") Instant end,
             @Param("statuses") Collection<String> statuses,
             @Param("cogsStatuses") Collection<String> cogsStatuses,
-            @Param("dimension") String dimension);
+            @Param("dimension") String dimension,
+            @Param("keywordPattern") String keywordPattern);
 
     List<LinkedHashMap<String, Object>> selectSkuBreakdownByDevicesSince(
             @Param("deviceIds") Collection<String> deviceIds, @Param("since") Instant since);
@@ -381,12 +383,16 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
             @Param("deviceIds") Collection<String> deviceIds,
             @Param("start") Instant start,
             @Param("end") Instant end,
-            @Param("statuses") Collection<String> statuses);
+            @Param("statuses") Collection<String> statuses,
+            @Param("dimension") String dimension,
+            @Param("keywordPattern") String keywordPattern);
 
     default long[] salesReportOrderCounts(Collection<String> deviceIds, Instant start, Instant end,
-                                          Collection<String> statuses) {
+                                          Collection<String> statuses, String dimension,
+                                          String keywordPattern) {
         List<Object[]> rows = ColumnMapRows.toObjectRows(
-                selectSalesReportOrderCounts(deviceIds, start, end, statuses), 2);
+                selectSalesReportOrderCounts(deviceIds, start, end, statuses, dimension,
+                        keywordPattern), 2);
         if (rows.isEmpty()) {
             return new long[]{0L, 0L};
         }

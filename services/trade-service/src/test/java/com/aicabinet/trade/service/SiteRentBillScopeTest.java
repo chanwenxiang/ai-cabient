@@ -135,12 +135,12 @@ class SiteRentBillScopeTest {
 
         java.util.Set<String> allowed = java.util.Set.of("DEV-MINE");
         when(merchantScopeService.allowedDeviceIds(OPERATOR)).thenReturn(allowed);
-        when(billMapper.searchPage(any(), any(), any(), any(), anyInt(), anyInt()))
+        when(billMapper.searchPage(any(), any(), any(), any(), any(), anyInt(), anyInt()))
                 .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 20));
 
         scopedService.list(OPERATOR, null, null, null, 1, 20);
 
-        verify(billMapper).searchPage(any(), any(), any(), eq(allowed), anyInt(), anyInt());
+        verify(billMapper).searchPage(any(), any(), any(), eq(allowed), any(), anyInt(), anyInt());
     }
 
     /** 🔴 受限账号范围内一台柜机都没有 ⇒ 空页，**绝不能**退化成「查全部」。 */
@@ -158,11 +158,11 @@ class SiteRentBillScopeTest {
         when(merchantScopeService.allowedDeviceIds(OPERATOR)).thenReturn(java.util.Set.of());
 
         // mapper 的空集分支直接返回空页（不拼 IN 谓词）
-        when(billMapper.searchPage(any(), any(), any(), eq(java.util.Set.<String>of()), anyInt(), anyInt()))
+        when(billMapper.searchPage(any(), any(), any(), eq(java.util.Set.<String>of()), any(), anyInt(), anyInt()))
                 .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 20));
 
         scopedService.list(OPERATOR, null, null, null, 1, 20);
-        verify(billMapper).searchPage(any(), any(), any(), eq(java.util.Set.<String>of()), anyInt(), anyInt());
+        verify(billMapper).searchPage(any(), any(), any(), eq(java.util.Set.<String>of()), any(), anyInt(), anyInt());
     }
 
     /**

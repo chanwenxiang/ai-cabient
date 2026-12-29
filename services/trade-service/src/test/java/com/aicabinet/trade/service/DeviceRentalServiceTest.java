@@ -799,8 +799,15 @@ class DeviceRentalServiceTest {
         when(deviceMapper.findById("CAB-BAD")).thenReturn(Optional.empty());
         when(deviceMapper.findById("CAB-GOOD")).thenReturn(Optional.of(good));
 
-        List<DeviceRentalBill> created = service.generateAll(null, "2026-10");
-
-        assertThat(created).extracting(DeviceRentalBill::getDeviceId).containsExactly("CAB-GOOD");
+        ResponseStatusException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                ResponseStatusException.class,
+                () -> service.generateAll(null, "2026-10"));
+        assertThat(ex.getStatusCode().value()).isEqualTo(500);
+        assertThat(ex.getReason()).contains("成功 1，失败 1").contains("CAB-BAD").contains("已成功账单保留");
+        // 已成功柜账单保留（独立事务已落库），失败柜不落账单
+        org.mockito.ArgumentCaptor<DeviceRentalBill> saved =
+                org.mockito.ArgumentCaptor.forClass(DeviceRentalBill.class);
+        org.mockito.Mockito.verify(billMapper).insert(saved.capture());
+        assertThat(saved.getValue().getDeviceId()).isEqualTo("CAB-GOOD");
     }
 }

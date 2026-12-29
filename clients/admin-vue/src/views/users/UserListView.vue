@@ -5,7 +5,9 @@
         <div class="page-card-head__meta">
           <div class="page-card-head__title">
             <span class="title"
-              >用户余额<HelpTip content="按手机号 / 姓名 / ID 筛选。" aria-label="用户余额说明"
+              >用户余额<HelpTip
+                content="按手机号 / 姓名 / ID 筛选。列表按服务端默认顺序，暂不支持按用户编号排序。"
+                aria-label="用户余额说明"
             /></span>
             <span class="hint">有权限可调整余额</span>
           </div>
@@ -40,7 +42,6 @@
           :actions="showActionColumn ? rowActions : undefined"
           :action-width="100"
           empty-text="暂无用户"
-          sort-field-label="用户编号"
           :csv="csvOptions"
           @action="onAction"
         >
@@ -310,9 +311,8 @@ const crud = useCrudTable<UserRow>({
     if (classified.phone) q.set('phone', classified.phone);
     if (classified.name) q.set('name', classified.name);
     return api.request<PageResult<UserRow>>(AdminEndpoints.usersList(q), 'GET');
-  },
-  // 用户编号本地排序（替代原 useIdColumnSort 表头排序，改由壳内「按用户编号 升/降序」切换）
-  sort: { prop: 'userId', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
 // 导出统一并入 CrudTable 工具条（选中优先导出、文件命名由组件内置）

@@ -141,6 +141,13 @@ function fail(msg) {
  *     C 项解析 xxljob.yml 的顶层服务与该文件的 depends_on，要求每个服务要么被某条
  *     `up -d` 直接列出，要么在某条**不带 --no-deps** 的 up 的依赖闭包内
  *     （带 --no-deps 时不带起依赖，必须显式列出）。
+ *  D. **XXL 排期种子必须每次部署同步到存量调度库**（2026-12-29 验收 #2 补）：
+ *     seed 只挂 `docker-entrypoint-initdb.d`，仅数据卷首次初始化执行；存量库新增
+ *     排期（2026-12-24 A3 的 id 147-158）不重跑就永不存在，而 XXL_JOB_ENABLED=true
+ *     时内置 `@Scheduled` 无条件让位 ⇒ 商户P0事件告警补报 / 微信支付分查单对账
+ *     两个 5 分钟任务从未执行、超期看护报 NEVER_RUN 紧急。判据：代码（剥注释后）
+ *     必须引用 seed 文件、带 `--default-character-set=utf8mb4`（P2-94 防 job_desc
+ *     双重编码），且同步位置在 xxl-job-mysql up 之后。
  */
 export function evaluate(script, trackedSet, existsFn, xxljobYaml) {
   const problems = [];
@@ -202,6 +209,26 @@ export function evaluate(script, trackedSet, existsFn, xxljobYaml) {
       }
     }
   }
+  // D. XXL 排期种子同步（见头注；验收 #2：新托管任务排期没落存量库 ⇒ 让位无触发）
+  const seedAt = code.indexOf('seed_aicabinet_jobs.sql');
+  const mysqlUpAt = code.indexOf('up -d --no-deps xxl-job-mysql');
+  if (seedAt < 0) {
+    problems.push(
+      'deploy-prod.sh 不再同步 infra/xxl-job/seed_aicabinet_jobs.sql 到存量 XXL 调度库 —— ' +
+        'seed 只挂 docker-entrypoint-initdb.d（数据卷首次初始化才跑），新增托管任务排期永不落库，' +
+        '@Scheduled 让位后永不触发（验收 #2：merchant-incident-alert-retry / payscore-order-reconcile 从未执行）'
+    );
+  } else {
+    if (mysqlUpAt >= 0 && seedAt < mysqlUpAt) {
+      problems.push('XXL 排期种子同步必须在 xxl-job-mysql up 之后（调度库没起来同步必失败）');
+    }
+    if (!code.includes('--default-character-set=utf8mb4')) {
+      problems.push(
+        'XXL 排期种子同步缺 --default-character-set=utf8mb4 —— mysql 客户端默认 latin1 ' +
+          '会把 job_desc 写成双重编码乱码（P2-94）'
+      );
+    }
+  }
   return problems;
 }
 
@@ -235,7 +262,7 @@ async function main() {
     );
   }
   console.log(
-    `${TAG} OK：compose 链完整、Flyway 漂移对账在 build 之前、xxljob overlay 内服务均被 up`
+    `${TAG} OK：compose 链完整、Flyway 漂移对账在 build 之前、xxljob overlay 内服务均被 up、XXL 排期种子每次部署同步`
   );
 }
 

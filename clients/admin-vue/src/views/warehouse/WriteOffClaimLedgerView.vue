@@ -77,6 +77,8 @@ const lossGroupBy = ref<string>('DEVICE');
 const lossRows = ref<LossRateRow[]>([]);
 const lossLoading = ref(false);
 const partyFilter = ref<string>('');
+/** 关键词：报损单号 / 商品编号 / 批次 / 理赔单号 / 设备 / 仓库（后端 keyword，与责任方/日期取交集）。 */
+const keyword = ref<string>(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 const summary = ref<SummaryRow[]>([]);
 const summaryLoading = ref(false);
 const summaryLoaded = ref(false);
@@ -113,6 +115,7 @@ const crud = useCrudTable<ClaimRow>({
       size: String(params.size)
     });
     if (partyFilter.value) q.set('party', partyFilter.value);
+    if (keyword.value.trim()) q.set('keyword', keyword.value.trim());
     if (locateWriteOffId.value) q.set('writeOffId', locateWriteOffId.value);
     if (dateRange.value?.[0]) q.set('from', dateRange.value[0]);
     if (dateRange.value?.[1]) q.set('to', dateRange.value[1]);
@@ -233,6 +236,15 @@ function onPartyFilter() {
 function onDateFilter() {
   void crud.search();
   void loadSummary();
+}
+
+function onKeywordSearch() {
+  void crud.search();
+}
+
+function onKeywordClear() {
+  keyword.value = '';
+  void crud.search();
 }
 
 function clearLocate() {
@@ -429,6 +441,16 @@ function locationLabel(r: ClaimRow) {
           <el-option label="商户" value="MERCHANT" />
         </el-select>
       </el-form-item>
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="keyword"
+          placeholder="单号 / 商品编号 / 批次 / 理赔单号 / 设备"
+          clearable
+          data-testid="claim-keyword-filter"
+          @keyup.enter="onKeywordSearch"
+          @clear="onKeywordClear"
+        />
+      </el-form-item>
       <el-form-item label="报损日期">
         <el-date-picker
           v-model="dateRange"
@@ -458,7 +480,11 @@ function locationLabel(r: ClaimRow) {
       row-key="writeOffId"
       selectable
       :csv="csvOptions"
-      :empty-text="'暂无待索赔记录（责任方未认定 或 索赔额为 0 的记录不列入）'"
+      :empty-text="
+        keyword.trim()
+          ? `没有匹配「${keyword.trim()}」的待索赔记录`
+          : '暂无待索赔记录（责任方未认定 或 索赔额为 0 的记录不列入）'
+      "
       data-testid="claim-ledger-table"
     >
       <!--🔴 中心对齐必须配 `class-name`（门禁 check:admin-table-align 的「裸 center」规则）：

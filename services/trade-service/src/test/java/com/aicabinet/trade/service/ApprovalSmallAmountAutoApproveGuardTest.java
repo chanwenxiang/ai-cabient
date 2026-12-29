@@ -76,6 +76,7 @@ class ApprovalSmallAmountAutoApproveGuardTest {
 
     private static ApprovalNode node(Long minAmountCents, Long maxAmountCents) {
         ApprovalNode n = new ApprovalNode();
+        n.setNodeId(1L);
         n.setDefId(5L);
         n.setSeq(1);
         n.setNodeName("审核");
@@ -225,8 +226,10 @@ class ApprovalSmallAmountAutoApproveGuardTest {
         rejected.setBizId("W3");
         rejected.setStatus("REJECTED");
         rejected.setSubmitterId(SUBMITTER);
+        rejected.setAmountCents(600_000L);
         when(instanceRepository.findByBizTypeAndBizId("MERCHANT_WITHDRAW", "W3"))
                 .thenReturn(Optional.of(rejected));
+        when(instanceRepository.findByIdForUpdate(70L)).thenReturn(Optional.of(rejected));
 
         assertConflictAndNeverApproved(
                 () -> service.start("MERCHANT_WITHDRAW", "W3", SUBMITTER, "提现", 600_000L));
@@ -243,8 +246,11 @@ class ApprovalSmallAmountAutoApproveGuardTest {
         approved.setBizId("W4");
         approved.setStatus("APPROVED");
         approved.setSubmitterId(SUBMITTER);
+        // 幂等重入按同参（金额一致）放行；金额不一致另由 409 拦
+        approved.setAmountCents(600_000L);
         when(instanceRepository.findByBizTypeAndBizId("MERCHANT_WITHDRAW", "W4"))
                 .thenReturn(Optional.of(approved));
+        when(instanceRepository.findByIdForUpdate(71L)).thenReturn(Optional.of(approved));
 
         service.start("MERCHANT_WITHDRAW", "W4", SUBMITTER, "提现", 600_000L);
 

@@ -139,6 +139,7 @@ public class OpsProcurementController {
             @RequestParam(required = false) String warehouseId,
             @RequestParam(required = false) Integer leadTimeDays,
             @RequestParam(required = false) Integer coverageDays,
+            @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         return ApiResponse.ok(purchaseSuggestionService.suggestPage(
@@ -146,6 +147,7 @@ public class OpsProcurementController {
                 warehouseId,
                 leadTimeDays == null ? 0 : leadTimeDays,
                 coverageDays == null ? 0 : coverageDays,
+                q,
                 page,
                 size));
     }
@@ -244,10 +246,11 @@ public class OpsProcurementController {
             @RequestParam(required = false) String supplierId,
             @RequestParam(required = false) String status,
             @RequestParam(required = false, defaultValue = "false") boolean overdueOnly,
+            @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         return ApiResponse.ok(supplierPayableService.listPayablesPage(
-                operatorId(request), supplierId, status, overdueOnly, page, size));
+                operatorId(request), supplierId, status, overdueOnly, q, page, size)); 
     }
 
     @RequiresPermissions("ops:procurement:list")

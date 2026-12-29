@@ -87,11 +87,8 @@ public class AuthService {
         if (sessionRevocationService == null || userId == null) {
             return;
         }
-        try {
-            sessionRevocationService.bumpUserEpoch(userId);
-        } catch (Exception e) {
-            log.error("bump user session epoch failed userId={} —— 旧会话可能仍有效，需人工核查", userId, e);
-        }
+        // fail-closed：吊销失败抛 503 阻断改密/换绑等动作，不再吞异常放行旧会话。
+        sessionRevocationService.bumpUserEpochQuietly(userId);
     }
 
     public AuthService(UserInfoMapper userInfoRepository,
@@ -504,9 +501,16 @@ public class AuthService {
      * 手机号授权不等于实名认证。
      */
     private UserInfo bindAuthorizedPhone(UserInfo bound, String phone) {
-        if (phone.isBlank() || phone.equals(bound.getPhoneNumber())) {
+        if (phone.isBlank() || phone.equals(bound.getPhoneNumber())
+                || isRealPhoneNumber(bound.getPhoneNumber())) {
             return bound;
         }
+        // 占用锁与注册/换绑/建号统一：此前微信补绑无锁，可与短信注册并发双占同号。
+        return runWithLock(PhoneOccupancyLockKeys.of(phone), "绑定处理中，请稍后重试",
+                () -> doBindAuthorizedPhone(bound, phone));
+    }
+
+    private UserInfo doBindAuthorizedPhone(UserInfo bound, String phone) {
         if (isRealPhoneNumber(bound.getPhoneNumber())) {
             // 已有真实手机号：不静默换绑，仅本次登录照常放行
             return bound;
@@ -569,7 +573,7 @@ public class AuthService {
                     "请提供旧手机号验证码或微信手机号授权");
         }
         boolean wxProved = wxPhone != null;
-        return runWithLock("auth:phone-rebind:" + newPhone, "换绑处理中，请稍后重试",
+        return runWithLock(PhoneOccupancyLockKeys.of(newPhone), "换绑处理中，请稍后重试",
                 () -> self.doRebindPhone(userId, body, newPhone, wxProved));
     }
 
@@ -640,7 +644,7 @@ public class AuthService {
             }
         }
         requireBindPhoneAvailable(user, phone);
-        runWithLock("auth:phone-bind:" + phone, "绑定处理中，请稍后重试",
+        runWithLock(PhoneOccupancyLockKeys.of(phone), "绑定处理中，请稍后重试",
                 () -> {
                     self.doBindPhone(userId, phone, wxProved ? null : normalizeCode(body.code()));
                     return null;
@@ -921,7 +925,7 @@ public class AuthService {
     }
 
     static String smsRegisterLockKey(String phone) {
-        return "auth:sms-register:" + phone;
+        return PhoneOccupancyLockKeys.of(phone);
     }
 
     private <T> T runWithWxOpenIdLock(String openId, Supplier<T> action) {

@@ -34,9 +34,29 @@ public interface ReplenishmentRouteMapper extends BaseTradeMapper<ReplenishmentR
 
     /** page 为 0-based；routeIds 为空时不加 IN 条件。 */
     default Page<ReplenishmentRoute> searchPage(java.util.Collection<Long> routeIds, int page, int size) {
+        return searchPage(routeIds, null, page, size);
+    }
+
+    /** keyword 按路线名/状态包含匹配，数字时另精确匹配路线号/负责人；与设备范围 routeIds 取交集。 */
+    default Page<ReplenishmentRoute> searchPage(java.util.Collection<Long> routeIds, String keyword,
+                                               int page, int size) {
         var query = Wrappers.<ReplenishmentRoute>lambdaQuery().orderByAsc(ReplenishmentRoute::getRouteId);
         if (routeIds != null && !routeIds.isEmpty()) {
             query.in(ReplenishmentRoute::getRouteId, routeIds);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            Long numericId = null;
+            try { numericId = Long.valueOf(keyword.trim()); } catch (NumberFormatException ignored) { }
+            Long idKw = numericId;
+            query.and(w -> {
+                w.like(ReplenishmentRoute::getRouteName, kw)
+                        .or().like(ReplenishmentRoute::getStatus, kw);
+                if (idKw != null) {
+                    w.or().eq(ReplenishmentRoute::getRouteId, idKw)
+                            .or().eq(ReplenishmentRoute::getAssigneeUserId, idKw);
+                }
+            });
         }
         return selectPage(new Page<>(page + 1L, size), query);
     }

@@ -88,9 +88,10 @@ public class OpsReplenishmentController {
     public ApiResponse<PageResult<ReplenishmentRouteDto>> routes(
             HttpServletRequest request,
             @RequestParam(name = "deviceId", required = false) String deviceId,
+            @RequestParam(name = "keyword", required = false) String keyword,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
-        return ApiResponse.ok(replenishmentAdminService.listRoutesPage(operatorId(request), deviceId, page, size));
+        return ApiResponse.ok(replenishmentAdminService.listRoutesPage(operatorId(request), deviceId, keyword, page, size)); 
     }
 
     @RequiresPermissions("ops:replenishment:list")
@@ -238,9 +239,10 @@ public class OpsReplenishmentController {
             HttpServletRequest request,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size,
-            @RequestParam(name = "deviceId", required = false) String deviceId) {
+            @RequestParam(name = "deviceId", required = false) String deviceId,
+            @RequestParam(name = "keyword", required = false) String keyword) {
         return ApiResponse.ok(display().enrichPullOffs(replenishmentAdminService.listExpiryAlertsPage(
-                operatorId(request), deviceId, page, size)));
+                operatorId(request), deviceId, keyword, page, size))); 
     }
 
     @RequiresPermissions("ops:replenishment:edit")
@@ -303,10 +305,11 @@ public class OpsReplenishmentController {
             @RequestParam(name = "from", required = false) LocalDate from,
             @RequestParam(name = "to", required = false) LocalDate to,
             @RequestParam(name = "writeOffId", required = false) Long writeOffId,
+            @RequestParam(name = "keyword", required = false) String keyword,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         return ApiResponse.ok(writeOffClaimLedgerService.listClaims(
-                operatorId(request), party, from, to, writeOffId, page, size));
+                operatorId(request), party, from, to, writeOffId, keyword, page, size)); 
     }
 
     /**

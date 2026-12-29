@@ -39,6 +39,16 @@
           />
         </el-select>
       </el-form-item>
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="keyword"
+          placeholder="单号 / 仓库编号 / 月份 / 审批人"
+          clearable
+          data-testid="mcs-keyword-filter"
+          @keyup.enter="search"
+          @clear="onKeywordClear"
+        />
+      </el-form-item>
       <el-form-item label="生成月份" class="filter-item-sm">
         <el-date-picker
           v-model="genMonthDate"
@@ -70,7 +80,11 @@
       :actions="rowActions"
       :action-width="110"
       actions-test-id="mcs"
-      empty-text="还没有月结单：先在上方选仓库与生成月份，点「生成 / 重新生成未审批」"
+      :empty-text="
+        keyword.trim()
+          ? `没有匹配「${keyword.trim()}」的月结单`
+          : '还没有月结单：先在上方选仓库与生成月份，点「生成 / 重新生成未审批」'
+      "
       data-testid="mcs-sheet-table"
       @action="onRowAction"
     >
@@ -695,6 +709,8 @@ void loadWarehouses();
 
 // ── 仓库（既是列表筛选，也是生成目标）+ 生成月份 ──
 const warehouseId = ref('');
+/** 关键词：单号 / 仓库编号 / 月份 / 状态 / 审批人（后端 q，与仓库筛选取交集）。 */
+const keyword = ref('');
 const genMonthDate = ref<string>(defaultLastMonth());
 const generating = ref(false);
 const genMonth = computed(() => genMonthDate.value || '');
@@ -753,6 +769,7 @@ const crud = useCrudTable<CloseSheet>({
       size: String(params.size)
     });
     if (warehouseId.value) q.set('warehouseId', warehouseId.value);
+    if (keyword.value.trim()) q.set('q', keyword.value.trim());
     return api.request<{ items: CloseSheet[]; total: number }>(
       AdminEndpoints.warehouseCloseSheets(q),
       'GET'
@@ -766,6 +783,12 @@ function search() {
 
 function resetFilter() {
   warehouseId.value = '';
+  keyword.value = '';
+  search();
+}
+
+function onKeywordClear() {
+  keyword.value = '';
   search();
 }
 

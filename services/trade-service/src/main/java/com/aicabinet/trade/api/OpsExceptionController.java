@@ -49,10 +49,19 @@ public class OpsExceptionController {
             @RequestParam(required=false) String overdue,
             @RequestParam(required=false) String unresolved,
             @RequestParam(required=false) Boolean archived,
+            @RequestParam(required=false) String includeArchived,
+            @RequestParam(required=false) String keyword,
+            @RequestParam(required=false) String sessionId,
+            @RequestParam(required=false) String deviceId,
             @RequestParam(defaultValue="0") int page,
             @RequestParam(defaultValue="20") int size) {
+        // keyword 为跨页跳转定位键（争议行无 exceptionId，带 sessionId/deviceId 落当前记录）；
+        // sessionId/deviceId 另作精确过滤。权限与商户设备范围仍在 service 内收口，不因定位放宽。
+        // includeArchived=1：跳转目标可能已归档，无 archived 参数时默认仅未归档会把目标藏掉，
+        // 故定位跳转带此参同时看归档与未归档；不带时默认不变，archived=true 仍仅看已归档。
         return ApiResponse.ok(display().enrichExceptions(service.list(operator(request), status, severity,
-                type, parseFlag(overdue), parseFlag(unresolved), archived, page, size)));
+                type, parseFlag(overdue), parseFlag(unresolved), archived,
+                parseFlag(includeArchived), keyword, sessionId, deviceId, page, size)));
     }
     /** 转派接收人候选：与转派动作同权限（ops:exception:handle），避免运营角色被 /rbac/operators 403 拦死。 */
     @RequiresPermissions("ops:exception:handle")

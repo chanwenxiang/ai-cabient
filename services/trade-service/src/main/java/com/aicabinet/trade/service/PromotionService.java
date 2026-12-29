@@ -198,15 +198,30 @@ public class PromotionService {
 
     @Transactional
     public void reserveBudgetOnClaim(Long activityId, int reserveCents) {
-        if (activityId == null || reserveCents <= 0) {
+        if (activityId == null) {
             return;
         }
+        // 预留额为 0 也要校验活动状态/窗口：否则停用/未开始/已结束活动的券照样发出。
         runWithActivityLock(activityId, () -> doReserveBudgetOnClaim(activityId, reserveCents));
     }
 
     private void doReserveBudgetOnClaim(Long activityId, int reserveCents) {
         PromotionActivity activity = repository.findByIdForUpdate(activityId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
+        if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equals(activity.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "活动未上线或已停止，不能发券（状态=" + activity.getStatus() + "）");
+        }
+        Instant now = Instant.now();
+        if (activity.getStartTime() != null && now.isBefore(activity.getStartTime())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "活动尚未开始，不能发券");
+        }
+        if (activity.getEndTime() != null && !now.isBefore(activity.getEndTime())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "活动已结束，不能发券");
+        }
+        if (reserveCents <= 0) {
+            return;
+        }
         long budget = activity.getBudgetCents();
         long used = activity.getUsedCents();
         if (budget > 0 && used + reserveCents > budget) {
@@ -217,6 +232,27 @@ public class PromotionService {
         repository.save(activity);
         log.info("promotion budget reserved activity={} reserve={} used={}/{}", activityId, reserveCents,
                 activity.getUsedCents(), budget);
+    }
+
+    /**
+     * 已核销券恢复 UNUSED 时补回预算预留（纯会计动作）：核销对账已释放「预留−实抵」，
+     * used 贡献只剩实抵部分；券恢复可用后贡献须回到全额预留，否则再核销/过期/撤销
+     * 会重复释放。不查活动状态/窗口/预算上限——活动可能已停/过期，退款恢复不应被拦，
+     * 且这是把已释放额记回、不是新发券占用。
+     */
+    @Transactional
+    public void restoreBudgetReserve(Long activityId, int reserveCents) {
+        if (activityId == null || reserveCents <= 0) {
+            return;
+        }
+        runWithActivityLock(activityId, () -> repository.findByIdForUpdate(activityId)
+                .ifPresent(activity -> {
+                    activity.setUsedCents(activity.getUsedCents() + reserveCents);
+                    activity.setUpdatedAt(Instant.now());
+                    repository.save(activity);
+                    log.info("promotion budget reserve restored activity={} reserve={} used={}",
+                            activityId, reserveCents, activity.getUsedCents());
+                }));
     }
 
     /** 券退还/作废时释放已占用预算。 */

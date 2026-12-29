@@ -579,6 +579,11 @@ public class MerchantDevicePortalService {
 
     @Transactional(readOnly = true)
     public List<MerchantDeviceReportDto> deviceReports(Long userId) {
+        return deviceReports(userId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MerchantDeviceReportDto> deviceReports(Long userId, String merchantId) {
         permissionService.requirePermission(userId, "merchant:reports:view");
         merchantPortalGuard.requireAccess(userId);
         Instant todayStart = LocalDate.now(ZoneId.systemDefault())
@@ -586,7 +591,9 @@ public class MerchantDevicePortalService {
         Map<String, ShoppingSession> activeByDevice = sessionRepository.findByStateIn(ACTIVE_STATES, 2000).stream()
                 .collect(Collectors.toMap(ShoppingSession::getDeviceId, s -> s, (a, b) -> a, java.util.HashMap::new));
 
+        String wantedMerchant = merchantId == null || merchantId.isBlank() ? null : merchantId.trim();
         return merchantFeaturePackService.allowedDevicesForPack(userId, MerchantFeaturePacks.BIZ).stream()
+                .filter(d -> wantedMerchant == null || wantedMerchant.equals(d.getMerchantId()))
                 .map(d -> {
                     String id = d.getDeviceId();
                     long orderTotal = orderRepository.countByDeviceId(id);
@@ -618,13 +625,18 @@ public class MerchantDevicePortalService {
 
     @Transactional(readOnly = true)
     public byte[] exportDeviceReportsCsv(Long userId) {
+        return exportDeviceReportsCsv(userId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportDeviceReportsCsv(Long userId, String merchantId) {
         permissionService.requirePermission(userId, "merchant:reports:export");
         merchantPortalGuard.requireAccess(userId);
         // 第六轮路C 对账中文化：中文表头、柜名在前、金额元+分、枚举中文、合计行
         StringBuilder sb = new StringBuilder(
                 "货柜名称,货柜编号,在线状态,线路编码,地址,是否锁机,锁机原因,当前温度(℃),固件版本,累计订单数,累计营收(元),累计营收(分),累计客单价(元),累计客单价(分),今日订单数,今日营收(元),今日营收(分),今日客单价(元),今日客单价(分),累计会话数,进行中会话数\n");
         long orderTotal = 0, revenueTotal = 0, orderToday = 0, revenueToday = 0;
-        for (MerchantDeviceReportDto r : deviceReports(userId)) {
+        for (MerchantDeviceReportDto r : deviceReports(userId, merchantId)) {
             orderTotal += r.orderTotal();
             revenueTotal += r.revenueTotalCents();
             orderToday += r.orderToday();

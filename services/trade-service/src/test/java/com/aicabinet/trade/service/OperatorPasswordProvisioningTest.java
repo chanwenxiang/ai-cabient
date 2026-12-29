@@ -85,6 +85,8 @@ class OperatorPasswordProvisioningTest {
                 auditService, smsCodeService, self);
         org.springframework.test.util.ReflectionTestUtils.setField(
                 rbac, "sessionRevocationService", sessionRevocationService);
+        // 运营账号/手机号统一占用锁：fail-closed 下未精确 stub 的 key 会直接 409
+        lenient().when(distributedLockService.tryLock(anyString(), anyLong(), anyLong())).thenReturn(true);
     }
 
     @Test
@@ -134,7 +136,7 @@ class OperatorPasswordProvisioningTest {
         assertEquals(10, result.tempPassword().length());
         assertDoesNotThrow(() -> PasswordPolicy.validate(result.tempPassword()));
         verify(passwordEncoder).encode(result.tempPassword());
-        verify(sessionRevocationService).bumpUserEpoch(TARGET);
+        verify(sessionRevocationService).bumpUserEpochQuietly(TARGET);
         ArgumentCaptor<UserInfo> saved = ArgumentCaptor.forClass(UserInfo.class);
         verify(userInfoRepository).save(saved.capture());
         assertEquals("hash2", saved.getValue().getPasswordHash());

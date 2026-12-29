@@ -162,9 +162,11 @@ class WarehouseStocktakeServiceTest {
         var dto = service.create(1L, new CreateStocktakeRequest("WH-001", "BLIND", null));
 
         assertEquals("BLIND", dto.mode());
-        assertEquals(12, dto.bookQty());
+        // 盲盘未完成前账面不下发（防照抄账面），完成/揭示后才返回
+        assertNull(dto.bookQty());
         assertEquals(0, dto.countedQty());
         assertNull(dto.lines().get(0).countedQty());
+        assertNull(dto.lines().get(0).bookQty());
     }
 
     @Test

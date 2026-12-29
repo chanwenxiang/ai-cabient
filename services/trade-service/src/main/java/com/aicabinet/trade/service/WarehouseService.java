@@ -231,10 +231,17 @@ public class WarehouseService {
     public PageResult<WarehouseExpiryAlertDto> listExpiryAlertsPage(
             String warehouseId, java.util.Collection<String> warehouseIds,
             Integer daysAhead, int page, int size) {
+        return listExpiryAlertsPage(warehouseId, warehouseIds, null, daysAhead, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<WarehouseExpiryAlertDto> listExpiryAlertsPage(
+            String warehouseId, java.util.Collection<String> warehouseIds, String keyword,
+            Integer daysAhead, int page, int size) {
         int days = WarehouseExpiryAlert.clampDaysAhead(daysAhead);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        var result = inventoryRepository.findExpiringPage(warehouseId, warehouseIds, days, p, s);
+        var result = inventoryRepository.findExpiringPage(warehouseId, warehouseIds, keyword, days, p, s);
         java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
         List<WarehouseExpiryAlertDto> items = result.getRecords().stream()
                 .map(i -> toExpiryAlertDto(i, today))
@@ -2760,6 +2767,29 @@ public class WarehouseService {
             warehouse.setCreatedAt(Instant.now());
         }
         warehouseRepository.save(warehouse);
+        if (!creating) {
+            // updateById 跳 null：地址/主责人/V658 归属三列清空必须显式清列，
+            // 否则界面显示已清空、库里旧归属仍在，盘亏责任方继续按旧值判定。
+            var clear = com.baomidou.mybatisplus.core.toolkit.Wrappers.<Warehouse>lambdaUpdate()
+                    .eq(Warehouse::getWarehouseId, id);
+            boolean needClear = false;
+            if (warehouse.getAddress() == null) { clear.set(Warehouse::getAddress, null); needClear = true; }
+            if (nextManagers != null && nextManagers.isEmpty()) {
+                clear.set(Warehouse::getManagerUserId, null); needClear = true;
+            }
+            if (warehouse.getOperationMode() == null) {
+                clear.set(Warehouse::getOperationMode, null); needClear = true;
+            }
+            if (warehouse.getMerchantId() == null) {
+                clear.set(Warehouse::getMerchantId, null); needClear = true;
+            }
+            if (warehouse.getLineLeaderUserId() == null) {
+                clear.set(Warehouse::getLineLeaderUserId, null); needClear = true;
+            }
+            if (needClear) {
+                warehouseRepository.update(null, clear);
+            }
+        }
         String nextOwnership = ownershipAuditValue(warehouse);
         if (!nextOwnership.equals(previousOwnership)) {
             // 经营模式决定盘亏谁承担，变更必须留痕（同负责人变更口径）

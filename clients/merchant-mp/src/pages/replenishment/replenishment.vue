@@ -122,7 +122,7 @@
           font-size: 24rpx;
         "
       >
-        <text>刷新失败，当前显示的是上次数据</text>
+        <text>{{ loadError }}</text>
       </view>
 
       <list-skeleton v-if="loading && !allTasks.length" :rows="4" label="补货任务" />

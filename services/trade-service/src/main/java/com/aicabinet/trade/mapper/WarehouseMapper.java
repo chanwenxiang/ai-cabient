@@ -32,7 +32,7 @@ public interface WarehouseMapper extends BaseTradeMapper<Warehouse> {
     default Page<Warehouse> searchPage(String keyword, int page, int size, java.util.Collection<String> warehouseIds) {
         var query = Wrappers.<Warehouse>lambdaQuery().orderByAsc(Warehouse::getWarehouseId);
         if (keyword != null && !keyword.isBlank()) {
-            String kw = keyword.trim();
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
             query.and(w -> w.like(Warehouse::getWarehouseId, kw)
                     .or().like(Warehouse::getWarehouseName, kw)
                     .or().like(Warehouse::getAddress, kw));

@@ -29,6 +29,24 @@ public interface OtaDeviceReportMapper extends BaseTradeMapper<OtaDeviceReport> 
                 .last("LIMIT " + lim));
     }
 
+    /** 状态 + 关键词（设备编号 / 当前·目标版本 / 失败原因）服务端过滤，LIMIT 落在过滤之后。 */
+    default List<OtaDeviceReport> search(String upgradeStatus, String keyword, int limit) {
+        int lim = Math.max(1, Math.min(limit, 500));
+        var q = Wrappers.<OtaDeviceReport>lambdaQuery().orderByDesc(OtaDeviceReport::getUpdatedAt);
+        if (upgradeStatus != null && !upgradeStatus.isBlank()) {
+            q.eq(OtaDeviceReport::getUpgradeStatus, upgradeStatus.trim());
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim()
+                    .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            q.and(w -> w.like(OtaDeviceReport::getDeviceId, kw)
+                    .or().like(OtaDeviceReport::getAppVersion, kw)
+                    .or().like(OtaDeviceReport::getTargetVersion, kw)
+                    .or().like(OtaDeviceReport::getErrorMessage, kw));
+        }
+        return selectList(q.last("LIMIT " + lim));
+    }
+
     default List<OtaDeviceReport> findAllOrderByUpdatedAtDesc(int limit) {
         int lim = Math.max(1, Math.min(limit, 500));
         return selectList(Wrappers.<OtaDeviceReport>lambdaQuery()

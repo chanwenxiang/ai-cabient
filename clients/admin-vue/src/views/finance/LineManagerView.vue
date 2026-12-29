@@ -77,8 +77,10 @@
             <el-input
               v-model="keyword"
               clearable
-              placeholder="姓名 / 手机"
+              placeholder="姓名 / 手机 / 编号 / 组织"
+              data-testid="line-manager-keyword-filter"
               @keyup.enter="searchManagers"
+              @clear="searchManagers"
             />
           </el-form-item>
           <el-form-item label="状态" class="filter-item-sm">
@@ -109,7 +111,9 @@
             @sort-change="onIdSortChange"
           >
             <template #empty
-              ><el-empty v-if="managersHydrated && !managersLoading" description="暂无线长"
+              ><el-empty
+                v-if="managersHydrated && !managersLoading"
+                :description="keyword.trim() ? `没有匹配「${keyword.trim()}」的线长` : '暂无线长'"
             /></template>
             <el-table-column
               prop="managerId"
@@ -263,9 +267,19 @@
           show-icon
           style="margin-bottom: 12px"
           data-testid="line-withdraw-focus"
-          :title="`定位提现单 ${focusWithdrawId}：已切到提现审核并高亮该行（不在当前页时请翻页/按状态筛选，后端暂无按单号过滤）`"
+          :title="`定位提现单 ${focusWithdrawId}：已按单号过滤并高亮该行；清空关键词可查看全部提现`"
         />
         <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchWithdraws">
+          <el-form-item label="关键词" class="filter-item-grow">
+            <el-input
+              v-model="withdrawKeyword"
+              clearable
+              placeholder="单号 / 业务单号 / 线长姓名 / 线长编号"
+              data-testid="line-withdraw-keyword-filter"
+              @keyup.enter="searchWithdraws"
+              @clear="searchWithdraws"
+            />
+          </el-form-item>
           <el-form-item label="状态" class="filter-item-sm">
             <el-select v-model="wStatus" clearable placeholder="全部" @change="searchWithdraws">
               <el-option
@@ -295,7 +309,13 @@
             @selection-change="onWdSelectionChange"
           >
             <template #empty
-              ><el-empty v-if="withdrawsHydrated && !withdrawsLoading" description="暂无提现申请"
+              ><el-empty
+                v-if="withdrawsHydrated && !withdrawsLoading"
+                :description="
+                  withdrawKeyword.trim()
+                    ? `没有匹配「${withdrawKeyword.trim()}」的提现申请`
+                    : '暂无提现申请'
+                "
             /></template>
             <el-table-column
               type="selection"
@@ -532,6 +552,16 @@
 
       <el-tab-pane label="地推任务" name="promo">
         <div class="org-toolbar" style="margin-bottom: 12px">
+          <el-input
+            v-model="promoKeyword"
+            clearable
+            placeholder="任务 / 标题 / 线路编码 / 线长编号"
+            data-testid="line-promo-keyword-filter"
+            style="width: 300px"
+            @keyup.enter="searchPromo"
+            @clear="searchPromo"
+          />
+          <el-button type="primary" size="small" @click="searchPromo">查询</el-button>
           <el-button
             v-hasPermi="['ops:line-manager:edit']"
             type="primary"
@@ -550,7 +580,14 @@
           empty-text=" "
         >
           <template #empty>
-            <el-empty v-if="promoHydrated && !promoLoading" description="暂无地推任务" />
+            <el-empty
+              v-if="promoHydrated && !promoLoading"
+              :description="
+                promoKeyword.trim()
+                  ? `没有匹配「${promoKeyword.trim()}」的地推任务`
+                  : '暂无地推任务'
+              "
+            />
           </template>
           <el-table-column
             type="selection"
@@ -1196,6 +1233,10 @@ const wPage = ref(1);
 const wSize = ref(20);
 const wTotal = ref(0);
 const wStatus = ref('');
+/** 提现关键词：深链 requestId 直接落入关键词做服务端过滤（不再只高亮当前页）。 */
+const withdrawKeyword = ref(focusWithdrawId.value);
+/** 地推任务关键词（后端 keyword）。 */
+const promoKeyword = ref('');
 
 // 审计 P2-15：状态门闩/审核体一律走 money-ui-contracts（原手写与商户提现逐行重复，会改漏）
 function canReviewWithdraw(row: Withdraw) {
@@ -1342,6 +1383,7 @@ async function loadWithdraws() {
   try {
     const q = new URLSearchParams({ page: String(wPage.value - 1), size: String(wSize.value) });
     if (wStatus.value) q.set('status', wStatus.value);
+    if (withdrawKeyword.value.trim()) q.set('keyword', withdrawKeyword.value.trim());
     const res = await api.request<{ items: Withdraw[]; total: number }>(
       AdminEndpoints.lineWithdrawsList(q),
       'GET'
@@ -1379,6 +1421,10 @@ function onWithdrawSizeChange() {
   wPage.value = 1;
   loadWithdraws();
 }
+function searchPromo() {
+  promoPage.value = 1;
+  loadPromoTasks();
+}
 function onPromoSizeChange() {
   promoPage.value = 1;
   loadPromoTasks();
@@ -1399,6 +1445,8 @@ function applyRouteTab() {
   const changed = next !== tab.value || nextFocus !== focusWithdrawId.value;
   tab.value = next;
   focusWithdrawId.value = nextFocus;
+  // 深链单号落关键词服务端过滤；无深链时不覆盖运营手输的提现关键词
+  if (nextFocus) withdrawKeyword.value = nextFocus;
   return changed;
 }
 watch(
@@ -1819,6 +1867,7 @@ async function loadPromoTasks() {
       page: String(promoPage.value - 1),
       size: String(promoSize.value)
     });
+    if (promoKeyword.value.trim()) q.set('keyword', promoKeyword.value.trim());
     const res = await api.request<{ items: PromoTask[]; total: number }>(
       AdminEndpoints.linePromoTasksList(q),
       'GET'

@@ -472,6 +472,11 @@ public class AdminDashboardService {
         return memberFinanceAdminService.listRecharges(operatorId, page, size, status, userId);
     }
 
+    public PageResult<RechargeOrderDto> listRecharges(Long operatorId, int page, int size,
+                                                      String status, Long userId, String keyword) {
+        return memberFinanceAdminService.listRecharges(operatorId, page, size, status, userId, keyword);
+    }
+
     // 无 @Transactional：渠道退款 HTTP 必须在事务外（见 OpsMemberFinanceAdminService.refundRecharge）
     public RechargeOrderDto refundRecharge(Long operatorId, String orderId, String reason) {
         return memberFinanceAdminService.refundRecharge(operatorId, orderId, reason);
@@ -485,7 +490,10 @@ public class AdminDashboardService {
     @Transactional
     public DeviceInventoryDto upsertDeviceSkuInventory(Long operatorId, String deviceId,
                                                        UpsertDeviceSkuInventoryRequest body) {
-        body.validate();
+        // 数据范围与 removeDeviceSkuInventory 同口径：此前编辑缺范围闸，
+        // 域受限运营可改任意商户柜机的库存/容量。
+        merchantScopeService.requireDeviceAccess(operatorId, deviceId);
+        body.validate(); 
         DeviceInfo device = deviceRepository.selectById(deviceId);
         if (device == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "柜机不存在");

@@ -39,6 +39,13 @@ public interface SiteRentBillMapper extends BaseTradeMapper<SiteRentBill> {
      */
     default Page<SiteRentBill> searchPage(String billMonth, String status, Long contractId,
                                           java.util.Collection<String> deviceIds, int page, int size) {
+        return searchPage(billMonth, status, contractId, deviceIds, null, page, size);
+    }
+
+    /** keyword 按场地/设备/收款方/备注包含匹配，数字时另精确匹配账单/合同号；与设备范围取交集。 */
+    default Page<SiteRentBill> searchPage(String billMonth, String status, Long contractId,
+                                          java.util.Collection<String> deviceIds, String keyword,
+                                          int page, int size) {
         if (deviceIds != null && deviceIds.isEmpty()) {
             // 受限账号范围内无设备 ⇒ 空结果。**不能**落到下面那条「不加谓词」的分支。
             return new Page<>(page, size);
@@ -50,6 +57,24 @@ public interface SiteRentBillMapper extends BaseTradeMapper<SiteRentBill> {
                 .in(deviceIds != null, SiteRentBill::getDeviceId, deviceIds)
                 .orderByDesc(SiteRentBill::getBillMonth)
                 .orderByDesc(SiteRentBill::getBillId);
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            Long numericId = null;
+            try { numericId = Long.valueOf(keyword.trim()); } catch (NumberFormatException ignored) { }
+            Long idKw = numericId;
+            q.and(w -> {
+                w.like(SiteRentBill::getSiteName, kw)
+                        .or().like(SiteRentBill::getDeviceId, kw)
+                        .or().like(SiteRentBill::getPartyId, kw)
+                        .or().like(SiteRentBill::getPayeeNameSnapshot, kw)
+                        .or().like(SiteRentBill::getPaidVoucherNo, kw)
+                        .or().like(SiteRentBill::getRemark, kw);
+                if (idKw != null) {
+                    w.or().eq(SiteRentBill::getBillId, idKw)
+                            .or().eq(SiteRentBill::getContractId, idKw);
+                }
+            });
+        }
         return selectPage(new Page<>(page, size), q);
     }
 

@@ -6,6 +6,7 @@ import {
   availableCents,
   canUsePayoutAuthorization,
   channelLabel,
+  channelLabelForPlatform,
   detectRuntimeEntryChannel,
   isPasswordFreeReadyForChannel,
   isPayReady,
@@ -93,6 +94,12 @@ describe('channelLabel', () => {
     expect(channelLabel('ALIPAY')).toBe('支付宝');
     expect(channelLabel('unionpay')).toBe('未知');
     expect(channelLabel(undefined)).toBe('未知');
+  });
+  it('支付宝端微信渠道中性化，微信端保持事实表述', () => {
+    expect(channelLabelForPlatform('WECHAT', 'alipay')).toBe('其他渠道');
+    expect(channelLabelForPlatform('WECHAT', 'weixin')).toBe('微信');
+    expect(channelLabelForPlatform('ALIPAY', 'alipay')).toBe('支付宝');
+    expect(channelLabelForPlatform(null, 'alipay')).toBe('未知');
   });
 });
 

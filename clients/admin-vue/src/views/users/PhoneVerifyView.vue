@@ -16,9 +16,26 @@
       </div>
     </template>
 
-    <el-form inline class="filter-bar filter-bar--responsive">
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
+      <el-form-item label="关键词">
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="记录ID / 用户ID / 商户编号或名称"
+          style="width: 280px"
+          @keyup.enter="search"
+          @clear="search"
+        />
+      </el-form-item>
       <el-form-item label="手机号" class="filter-item-sm">
-        <el-input v-model="phone" clearable maxlength="20" placeholder="完整号或脱敏号均可" />
+        <el-input
+          v-model="phone"
+          clearable
+          maxlength="20"
+          placeholder="完整号或脱敏号均可"
+          @keyup.enter="search"
+          @clear="search"
+        />
       </el-form-item>
       <el-form-item label="渠道" class="filter-item-sm">
         <el-select v-model="channel" clearable placeholder="全部">
@@ -32,6 +49,7 @@
       </el-form-item>
       <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
+        <el-button @click="resetFilters">重置</el-button>
       </el-form-item>
     </el-form>
 
@@ -44,7 +62,9 @@
           :actions="rowActions"
           :action-width="140"
           actions-testid="phone-verify"
-          empty-text="暂无验证记录"
+          :empty-text="
+            keyword.trim() || phone.trim() ? '无匹配验证记录，请调整筛选' : '暂无验证记录'
+          "
           sort-field-label="记录ID"
           :csv="csvOptions"
           @action="onAction"
@@ -145,6 +165,7 @@
 
 <script setup lang="ts">
 import { reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { Delete, Edit } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { dictLabel, dictOptions } from '@aicabinet/shared-dict';
@@ -169,8 +190,16 @@ interface PhoneVerifyRow {
 }
 
 const saving = ref(false);
+const route = useRoute();
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 const phone = ref('');
-const channel = ref('');
+const channel = ref(typeof route.query.channel === 'string' ? route.query.channel : '');
+function resetFilters(): void {
+  keyword.value = '';
+  phone.value = '';
+  channel.value = '';
+  search();
+}
 
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 多选 / 竞态 / 空态 / 刷新 全部内建
 const crud = useCrudTable<PhoneVerifyRow>({
@@ -180,6 +209,7 @@ const crud = useCrudTable<PhoneVerifyRow>({
       page: String(params.page),
       size: String(params.size)
     });
+    if (keyword.value.trim()) q.set('keyword', keyword.value.trim());
     if (phone.value.trim()) q.set('phone', phone.value.trim());
     const ch = (channel.value || '').trim();
     if (ch) q.set('channel', ch);

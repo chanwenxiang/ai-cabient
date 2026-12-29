@@ -67,10 +67,14 @@
         <el-input
           v-model="keyword"
           clearable
-          placeholder="事件 ID / 设备编号 / 标题 / 详情"
+          placeholder="事件 ID / 设备编号或名称 / 标题 / 详情…"
           @keyup.enter="search"
           @clear="search"
         />
+      </el-form-item>
+      <el-form-item class="filter-item-actions">
+        <el-button type="primary" @click="search">查询</el-button>
+        <el-button @click="reset">重置</el-button>
       </el-form-item>
     </el-form>
 
@@ -80,7 +84,11 @@
           :table="crud"
           row-key="eventId"
           selectable
-          empty-text="暂无运维事件"
+          :empty-text="
+            keyword.trim()
+              ? `未找到与「${keyword.trim()}」相关的运维事件，可清空关键词查看全部`
+              : '暂无运维事件'
+          "
           sort-field-label="事件ID"
           :csv="csvOptions"
         >
@@ -196,7 +204,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudCsvOptions } from '@/components/CrudTable.vue';
@@ -222,10 +231,12 @@ interface OpsEvent {
   createdAt?: string;
 }
 
+const route = useRoute();
 const eventType = ref('');
 const severity = ref('');
-const deviceFilter = ref('');
-const keyword = ref('');
+// 深链定位：deviceId 落设备筛选、keyword 落关键词（跳当前记录，不打开全部）
+const deviceFilter = ref(typeof route.query.deviceId === 'string' ? route.query.deviceId : '');
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 /** MA-010：可选时间范围；留空＝后端默认近 14 天 */
 const dateRange = ref<[number, number] | null>(null);
 
@@ -351,6 +362,24 @@ function eventAge(createdAt?: string) {
 function search() {
   void crud.search();
 }
+
+function reset() {
+  eventType.value = '';
+  severity.value = '';
+  deviceFilter.value = '';
+  keyword.value = '';
+  dateRange.value = null;
+  void crud.search();
+}
+
+watch(
+  () => [route.query.deviceId, route.query.keyword] as const,
+  ([deviceId, kw]) => {
+    deviceFilter.value = typeof deviceId === 'string' ? deviceId : '';
+    keyword.value = typeof kw === 'string' ? kw : '';
+    void crud.search();
+  }
+);
 
 onMounted(async () => {
   await loadDeviceOptions();

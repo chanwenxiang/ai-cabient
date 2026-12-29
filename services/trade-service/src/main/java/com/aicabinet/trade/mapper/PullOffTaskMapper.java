@@ -115,6 +115,12 @@ public interface PullOffTaskMapper extends BaseTradeMapper<PullOffTask> {
      * 且 `operatorId` 在服务层被丢弃 ⇒ 域受限账号可枚举他商户的临期商品。
      */
     default Page<PullOffTask> searchPage(String status, Collection<String> deviceIds, int page, int size) {
+        return searchPage(status, deviceIds, null, page, size);
+    }
+
+    /** keyword 按设备/SKU/批次/lot/原因包含匹配，数字时另精确匹配任务号；与设备范围取交集。 */
+    default Page<PullOffTask> searchPage(String status, Collection<String> deviceIds, String keyword,
+                                         int page, int size) {
         if (deviceIds != null && deviceIds.isEmpty()) {
             return new Page<>(page + 1L, size);
         }
@@ -124,6 +130,22 @@ public interface PullOffTaskMapper extends BaseTradeMapper<PullOffTask> {
                 .orderByDesc(PullOffTask::getCreatedAt);
         if (deviceIds != null) {
             query.in(PullOffTask::getDeviceId, deviceIds);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            Long numericId = null;
+            try { numericId = Long.valueOf(keyword.trim()); } catch (NumberFormatException ignored) { }
+            Long idKw = numericId;
+            query.and(w -> {
+                w.like(PullOffTask::getDeviceId, kw)
+                        .or().like(PullOffTask::getSkuId, kw)
+                        .or().like(PullOffTask::getBatchNo, kw)
+                        .or().like(PullOffTask::getLotId, kw)
+                        .or().like(PullOffTask::getReason, kw);
+                if (idKw != null) {
+                    w.or().eq(PullOffTask::getTaskId, idKw);
+                }
+            });
         }
         return selectPage(new Page<>(page + 1L, size), query);
     }

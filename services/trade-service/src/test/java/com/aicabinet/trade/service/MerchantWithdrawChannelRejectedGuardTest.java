@@ -63,13 +63,16 @@ class MerchantWithdrawChannelRejectedGuardTest {
     @BeforeEach
     void setUp() {
         MerchantWithdrawProperties properties = new MerchantWithdrawProperties(true, 100, 0L, 500_000, 50_000, 0, 0);
+        PlatformFundService fundService = org.mockito.Mockito.mock(PlatformFundService.class);
+        org.mockito.Mockito.lenient().when(fundService.gatePayout(anyString(), anyLong(), anyLong()))
+                .thenReturn(java.util.Optional.empty());
         service = new MerchantWithdrawService(
                 withdrawMapper, merchantMapper,
                 merchantWalletService, payoutService, properties,
                 payoutAccountService, payoutAccountMapper,
                 merchantFeaturePackService, null, merchantScopeService, permissionService, auditService,
                 distributedLockService, null, WithdrawPolicyResolver.ymlOnly(properties),
-                payoutChannelRegistry, orderRevenueSplitMapper, withdrawEligibilityService, null, null,
+                payoutChannelRegistry, orderRevenueSplitMapper, withdrawEligibilityService, fundService, null,
                 confirmTicketStore, null, null, null);
         ReflectionTestUtils.setField(service, "self", service);
         org.mockito.Mockito.lenient().when(distributedLockService.tryLock(

@@ -75,10 +75,11 @@ public class MerchantWithdrawController {
             HttpServletRequest request,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String merchantId,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(merchantWithdrawService.listWithdraws(
-                operator(request), status, merchantId, page, size));
+                operator(request), status, merchantId, keyword, page, size));
     }
 
     @RequiresPermissions("ops:merchant-withdraw:review")

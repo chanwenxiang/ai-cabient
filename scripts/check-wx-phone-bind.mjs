@@ -77,20 +77,27 @@ export function wxPhoneBindProblems(raw) {
     problems.push('wxLogin 必须把 resolveWxPhoneNumber(request) 传给 loginOrCreateByOpenId');
   }
 
+  // 2026-12-29：bindAuthorizedPhone 拆成「统一占用锁包装 + doBindAuthorizedPhone 实现」，
+  // 三道业务边界落在实现体、锁包装落在外层；两种形态都按真实责任边界检查。
   const bind = methodBody(src, 'private UserInfo bindAuthorizedPhone(');
+  const bindImpl = methodBody(src, 'private UserInfo doBindAuthorizedPhone(');
   if (!bind) {
     problems.push('找不到 bindAuthorizedPhone 实现');
   } else {
-    if (!/isRealPhoneNumber\s*\(\s*bound\.getPhoneNumber\(\)\s*\)/.test(bind)) {
+    if (bindImpl && !/doBindAuthorizedPhone\s*\(/.test(bind)) {
+      problems.push('bindAuthorizedPhone 必须将实现委托给 doBindAuthorizedPhone 的统一占用锁内');
+    }
+    const impl = bindImpl || bind;
+    if (!/isRealPhoneNumber\s*\(\s*bound\.getPhoneNumber\(\)\s*\)/.test(impl)) {
       problems.push('bindAuthorizedPhone 必须先判「已有真实手机号不静默换绑」');
     }
-    if (!/findByPhoneNumber\s*\(\s*phone\s*\)/.test(bind)) {
+    if (!/findByPhoneNumber\s*\(\s*phone\s*\)/.test(impl)) {
       problems.push('bindAuthorizedPhone 必须查授权号是否已被他人占用');
     }
-    if (!/HttpStatus\.CONFLICT/.test(bind)) {
+    if (!/HttpStatus\.CONFLICT/.test(impl)) {
       problems.push('bindAuthorizedPhone 遇手机号被他人占用必须 409 拒绝抢占');
     }
-    if (!/findByIdForUpdate\s*\(/.test(bind)) {
+    if (!/findByIdForUpdate\s*\(/.test(impl)) {
       problems.push('bindAuthorizedPhone 必须加行锁后再写（否则并发双账号抢同一手机号）');
     }
   }

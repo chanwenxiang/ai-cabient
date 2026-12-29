@@ -532,7 +532,7 @@ public class MerchantTeamAdminService {
 
     /** 邀请成员手机号锁（门面/并发测试兼容入口）。 */
     public static String merchantTeamPhoneLockKey(String phone) {
-        return "merchant:team-phone:" + phone;
+        return PhoneOccupancyLockKeys.of(phone);
     }
 
     private <T> T runWithTeamUserLock(long targetUserId, Supplier<T> action) {

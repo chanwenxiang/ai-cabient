@@ -43,9 +43,10 @@ public class OpsStaffWalletController {
     @GetMapping
     @RequiresPermissions("ops:line-manager:list")
     public ApiResponse<com.aicabinet.common.dto.PageResult<StaffWalletAccount>> list(
+            @RequestParam(name = "keyword", required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(staffWalletService.listWalletsPaged(page, size));
+        return ApiResponse.ok(staffWalletService.listWalletsPaged(keyword, page, size)); 
     }
 
     @Operation(summary = "某补货员钱包流水")

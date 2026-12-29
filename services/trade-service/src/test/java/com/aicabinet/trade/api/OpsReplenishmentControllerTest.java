@@ -63,14 +63,15 @@ class OpsReplenishmentControllerTest {
     void routes_keepsPermissionAndDelegates() throws Exception {
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(3L);
         Method method = OpsReplenishmentController.class.getMethod(
-                "routes", HttpServletRequest.class, String.class, int.class, int.class);
+                "routes", HttpServletRequest.class, String.class, String.class, int.class, int.class);
         assertEquals("ops:replenishment:list", method.getAnnotation(RequiresPermissions.class).value()[0]);
         assertEquals("/replenishment/routes", method.getAnnotation(GetMapping.class).value()[0]);
 
-        when(replenishmentAdminService.listRoutesPage(3L, null, 0, 20)).thenReturn(new PageResult<>(List.of(), 0, 20, 0));
-        ApiResponse<PageResult<ReplenishmentRouteDto>> response = controller.routes(request, null, 0, 20);
+        when(replenishmentAdminService.listRoutesPage(3L, null, null, 0, 20))
+                .thenReturn(new PageResult<>(List.of(), 0, 20, 0));
+        ApiResponse<PageResult<ReplenishmentRouteDto>> response = controller.routes(request, null, null, 0, 20);
         assertEquals(0, response.code());
-        verify(replenishmentAdminService).listRoutesPage(3L, null, 0, 20);
+        verify(replenishmentAdminService).listRoutesPage(3L, null, null, 0, 20);
     }
 
     /**

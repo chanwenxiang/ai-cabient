@@ -99,7 +99,7 @@ class CompetitiveGapSalesReportTest {
     private void stubGrouped(String dimension,
                              List<java.util.LinkedHashMap<String, Object>> rows) {
         when(lineMapper.selectSalesReportGrouped(any(), any(), any(), any(), any(),
-                eq(dimension), any(), anyBoolean(), anyInt(), anyLong()))
+                eq(dimension), any(), any(), anyBoolean(), anyInt(), anyLong()))
                 .thenReturn(rows);
     }
 
@@ -205,7 +205,7 @@ class CompetitiveGapSalesReportTest {
         ArgumentCaptor<java.util.Collection<String>> statusCaptor = ArgumentCaptor.forClass(java.util.Collection.class);
         verify(lineMapper).selectSalesReportGrouped(any(), any(), any(),
                 statusCaptor.capture(), eq(CommissionBaseCalc.COUNTABLE_STATUSES),
-                eq("PRODUCT"), any(), anyBoolean(), anyInt(), anyLong());
+                eq("PRODUCT"), any(), any(), anyBoolean(), anyInt(), anyLong());
         org.junit.jupiter.api.Assertions.assertTrue(statusCaptor.getValue().contains("REFUNDED"));
         org.junit.jupiter.api.Assertions.assertFalse(statusCaptor.getValue().contains("PENDING"));
         org.junit.jupiter.api.Assertions.assertFalse(statusCaptor.getValue().contains("CANCELLED"));
@@ -282,7 +282,7 @@ class CompetitiveGapSalesReportTest {
         assertEquals("SKU-B", rows.get(0).dimKey());
         assertEquals("SKU-A", rows.get(1).dimKey());
         verify(lineMapper).selectSalesReportGrouped(any(), any(), any(), any(), any(),
-                eq("PRODUCT"), eq("MARGIN"), eq(true), eq(5_000), eq(0L));
+                eq("PRODUCT"), any(), eq("MARGIN"), eq(true), eq(5_000), eq(0L));
     }
 
     /** 分页合计订单数走去重查询：两行各 3 单（多商品单重复）合计应为去重 4 单。 */
@@ -299,7 +299,7 @@ class CompetitiveGapSalesReportTest {
             row.put("total_margin_cents", 500L);
         }
         stubGrouped("PRODUCT", List.of(rowA, rowB));
-        when(lineMapper.salesReportOrderCounts(any(), any(), any(), any()))
+        when(lineMapper.salesReportOrderCounts(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new long[]{4L, 3L});
 
         var page = service.salesReportPage(1L, "PRODUCT", "2026-09-01", "2026-09-07", null, 0, 20);
@@ -311,7 +311,7 @@ class CompetitiveGapSalesReportTest {
         assertEquals(500, page.summary().marginCents());
         // 7-5 真分页：LIMIT/OFFSET 下推，不再拉全量行内存切片
         verify(lineMapper).selectSalesReportGrouped(any(), any(), any(), any(), any(),
-                eq("PRODUCT"), eq("DEFAULT"), eq(false), eq(20), eq(0L));
+                eq("PRODUCT"), any(), eq("DEFAULT"), eq(false), eq(20), eq(0L));
         verify(lineMapper, never()).skuBreakdownBetween(any(), any(), any(), any());
     }
 
@@ -328,8 +328,8 @@ class CompetitiveGapSalesReportTest {
         totals.put("total_refunded_cents", 0L);
         totals.put("total_margin_cents", 500L);
         when(lineMapper.selectSalesReportTotals(any(), any(), any(), any(), any(),
-                eq("PRODUCT"))).thenReturn(List.of(totals));
-        when(lineMapper.salesReportOrderCounts(any(), any(), any(), any()))
+                eq("PRODUCT"), any())).thenReturn(List.of(totals));
+        when(lineMapper.salesReportOrderCounts(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new long[]{4L, 3L});
 
         var page = service.salesReportPage(1L, "PRODUCT", "2026-09-01", "2026-09-07",
@@ -339,6 +339,24 @@ class CompetitiveGapSalesReportTest {
         assertEquals(2, page.total());
         assertEquals(1500, page.summary().revenueCents());
         verify(lineMapper).selectSalesReportGrouped(any(), any(), any(), any(), any(),
-                eq("PRODUCT"), eq("MARGIN"), eq(true), eq(20), eq(100L));
+                eq("PRODUCT"), any(), eq("MARGIN"), eq(true), eq(20), eq(100L));
+    }
+
+    /** 关键词下推 SQL 且 LIKE 元字符转义：%/_ 按字面匹配，合计去重计数同带模式。 */
+    @Test
+    void salesReportPage_keywordPatternEscapedAndPushedDown() {
+        when(merchantScopeService.allowedDeviceIds(1L)).thenReturn(null);
+        stubGrouped("PRODUCT", List.of(groupedRow("SKU-A", "可乐", 1, 1, 900, 600, 0, 0, 1)));
+        when(lineMapper.salesReportOrderCounts(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new long[]{1L, 0L});
+
+        var page = service.salesReportPage(1L, "PRODUCT", "2026-09-01", "2026-09-07",
+                null, "可%乐_", null, null, 0, 20);
+
+        assertEquals(1, page.total());
+        verify(lineMapper).selectSalesReportGrouped(any(), any(), any(), any(), any(),
+                eq("PRODUCT"), eq("%可\\%乐\\_%"), eq("DEFAULT"), eq(false), eq(20), eq(0L));
+        verify(lineMapper).salesReportOrderCounts(any(), any(), any(), any(),
+                eq("PRODUCT"), eq("%可\\%乐\\_%"));
     }
 }

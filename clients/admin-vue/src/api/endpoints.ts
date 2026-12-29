@@ -689,7 +689,8 @@ export const AdminEndpoints = {
   lineCommissionMonthlySummary: (month: string) =>
     `${ops}/line-routes/monthly-summary?month=${encodeURIComponent(month)}`,
   // 批次B：补货员钱包列表已分页（PageResult），调用方须传 page/size 并读 items/total
-  staffWallets: (page = 0, size = 20) => `${ops}/staff-wallets?page=${page}&size=${size}`,
+  staffWallets: (page = 0, size = 20, keyword?: string) =>
+    `${ops}/staff-wallets?page=${page}&size=${size}${keyword?.trim() ? `&keyword=${encodeURIComponent(keyword.trim())}` : ''}`,
   staffWalletLedger: (staffUserId: string | number) =>
     `${ops}/staff-wallets/${encodeURIComponent(String(staffUserId))}/ledger`,
   staffWalletPayout: (staffUserId: string | number) =>

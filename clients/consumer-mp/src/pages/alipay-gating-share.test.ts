@@ -42,7 +42,8 @@ describe('支付宝门控文案分享', () => {
     expect(verify).toContain('title="支付宝免密暂未开通"');
     expect(verify).toContain('支付宝免密（芝麻先享）暂未开通，暂无法签约');
     expect(weixinTemplateBlocks(mine)).toContain('开通免密收款');
-    expect(mine).toContain('免密收款仅支持在微信小程序中开通');
+    // 支付宝包禁「微信」字样（竞品品牌泄漏），非微信端提示走中性文案
+    expect(mine).toContain('免密收款仅支持在对应应用中开通');
     expect(result).toContain('实际扣款以支付宝账单为准');
     expect(result).not.toContain('免密支付以支付宝账单为准');
   });

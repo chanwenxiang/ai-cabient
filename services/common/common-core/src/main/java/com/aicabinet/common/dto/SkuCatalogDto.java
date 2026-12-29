@@ -43,7 +43,11 @@ public record SkuCatalogDto(
         /** V612 生产许可证号（SC 编号）；存量可空 */
         String productionLicenseNo,
         /** V612 产地；存量可空 */
-        String originPlace
+        String originPlace,
+        /** 下架模式（V604）：STOP_REPLENISH=停补卖完为止，RECALL=已召回。前端据此区分已召回与普通下架 */
+        String offShelfMode,
+        /** 召回时刻（V604）；null=未召回 */
+        Instant recalledAt
 ) {
     /** 兼容旧构造点（溯源字段未提供=null）。 */
     public SkuCatalogDto(String skuId, Long skuCode, String skuName, int priceCents,
@@ -61,6 +65,27 @@ public record SkuCatalogDto(
                 nearExpiryDays, blockSaleDaysBeforeExpiry, storageType, purchaseCostCents,
                 nearExpiryPriceCents, maxPriceCents, minPriceCents, minChargeConfidence,
                 detectionMinConfidence, createdAt, updatedByUserId, updatedByName,
-                operationScope, packQty, sceneLimits, null, null, null);
+                operationScope, packQty, sceneLimits, null, null, null, null, null);
+    }
+
+    /** 兼容旧构造点（召回标记未提供=null）。 */
+    public SkuCatalogDto(String skuId, Long skuCode, String skuName, int priceCents,
+                         Integer weightGrams, boolean visionEnabled, String imageUrl,
+                         String description, String category, String barcode, String brand,
+                         String spec, String unit, String status, Integer shelfLifeDays,
+                         int nearExpiryDays, int blockSaleDaysBeforeExpiry, String storageType,
+                         Integer purchaseCostCents, Integer nearExpiryPriceCents,
+                         Integer maxPriceCents, Integer minPriceCents, float minChargeConfidence,
+                         Float detectionMinConfidence, Instant createdAt, Long updatedByUserId,
+                         String updatedByName, String operationScope, int packQty,
+                         List<SkuSceneLimitItem> sceneLimits, String manufacturer,
+                         String productionLicenseNo, String originPlace) {
+        this(skuId, skuCode, skuName, priceCents, weightGrams, visionEnabled, imageUrl,
+                description, category, barcode, brand, spec, unit, status, shelfLifeDays,
+                nearExpiryDays, blockSaleDaysBeforeExpiry, storageType, purchaseCostCents,
+                nearExpiryPriceCents, maxPriceCents, minPriceCents, minChargeConfidence,
+                detectionMinConfidence, createdAt, updatedByUserId, updatedByName,
+                operationScope, packQty, sceneLimits, manufacturer, productionLicenseNo,
+                originPlace, null, null);
     }
 }

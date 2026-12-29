@@ -71,6 +71,12 @@ public class SiteRentBillService {
     @Transactional(readOnly = true)
     public PageResult<SiteRentBillDto> list(Long operatorId, String billMonth, String status,
                                             Long contractId, int page, int size) {
+        return list(operatorId, billMonth, status, contractId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<SiteRentBillDto> list(Long operatorId, String billMonth, String status,
+                                            Long contractId, String keyword, int page, int size) {
         permissionService.requirePermission(operatorId, "ops:org:list");
         // 非法账期/状态旧版静默返回空表（假「没账单」）；显式 400
         String month = billMonth == null || billMonth.isBlank() ? null
@@ -85,7 +91,7 @@ public class SiteRentBillService {
         // 原实现不带范围 ⇒ 任何持 ops:org:list 的受限运营都能读到全部合同租金账单（含金额、收款账户掩码）。
         var deviceIds = merchantScopeService.allowedDeviceIds(operatorId);
         var result = billMapper.searchPage(month, st == null ? null : st.toUpperCase(), contractId,
-                deviceIds, p, s);
+                deviceIds, keyword, p, s);
         return new PageResult<>(result.getRecords().stream().map(this::toDto).toList(), p, s, result.getTotal());
     }
 
@@ -339,6 +345,17 @@ public class SiteRentBillService {
         if (operatorId != null) {
             merchantScopeService.requireDeviceAccess(operatorId, contract.getDeviceId());
         }
+        // 合同状态闸与批量路径同口径：此前手工单条出账不查状态，已终止/过期合同
+        // 只要账期落在租期内仍可出账。批量 strict=false 静默跳过，手工明确报错。
+        if (!CabinetConstants.PROMOTION_STATUS_ACTIVE.equalsIgnoreCase(contract.getStatus())
+                && !"EXPIRING".equalsIgnoreCase(contract.getStatus())) {
+            String reason = "场地合同状态为 " + contract.getStatus() + "，不能出账（仅 ACTIVE/EXPIRING）";
+            if (strict) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, reason);
+            }
+            log.info("site rent bill skipped contractId={} month={} reason={}", contractId, month, reason);
+            return List.of();
+        }
         // §10#70（DB 兜底方案，**刻意不落地**——V277 已把 site_rent_bill 的唯一键降级为普通索引，
         // 而已应用迁移禁重写（铁律 50 / Flyway checksum）。防重现在由「Redis 锁在事务外层 +
         // 事务内行锁重查」承担，DB 层唯一约束留待后续新迁移补齐）：
@@ -383,6 +400,16 @@ public class SiteRentBillService {
         // 按天折算口径（固定额是否折算、快照份额如何记）未定案前 fail-closed：
         // 参与本账期的规则须整月覆盖，月中起止明确报错，不产生错账。
         requireRulesCoverWholeMonth(rules, month, monthStart, monthEnd);
+        // 同方重叠规则：同一 partyType+partyId 两条整月生效规则会生成两张同方账单，
+        // 且按方防重 Map 互相覆盖、二次出账判不出重复。份额合计凑满 100% 也照样重复出账。
+        java.util.Set<String> seenParties = new java.util.HashSet<>();
+        for (SiteRentSplitRule r : rules) {
+            if (!seenParties.add(partyKey(r.getPartyType(), blankToNull(r.getPartyId())))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "该合同本账期存在同方重复分账规则（" + r.getPartyType()
+                                + "），请合并为一条后再出账");
+            }
+        }
         if (!rules.isEmpty()) {
             int effectiveBps = rules.stream().mapToInt(r -> Math.max(0, r.getShareBps())).sum();
             if (effectiveBps != CabinetConstants.SHARE_BPS_FULL) {

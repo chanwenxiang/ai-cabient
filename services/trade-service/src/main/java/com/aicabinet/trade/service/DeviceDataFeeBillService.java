@@ -82,6 +82,12 @@ public class DeviceDataFeeBillService {
     @Transactional(readOnly = true)
     public PageResult<DeviceDataFeeBillDto> list(Long operatorId, String billMonth, String status,
                                                  String deviceId, int page, int size) {
+        return list(operatorId, billMonth, status, deviceId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<DeviceDataFeeBillDto> list(Long operatorId, String billMonth, String status,
+                                                 String deviceId, String keyword, int page, int size) {
         permissionService.requirePermission(operatorId, "ops:org:list");
         String month = billMonth == null || billMonth.isBlank() ? null
                 : monthResolver.requireValid(billMonth.trim());
@@ -92,7 +98,7 @@ public class DeviceDataFeeBillService {
         int p = monthResolver.clampPage(page);
         int s = monthResolver.clampPageSize(size);
         var result = billMapper.searchPage(month, st == null ? null : st.toUpperCase(),
-                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), p, s);
+                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), keyword, p, s);
         return new PageResult<>(result.getRecords().stream().map(this::toDto).toList(), p, s, result.getTotal());
     }
 

@@ -29,6 +29,22 @@
       </div>
     </template>
 
+    <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="searchReleases">
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="版本 / 渠道 / 最低版本 / 说明…"
+          @keyup.enter="searchReleases"
+          @clear="searchReleases"
+        />
+      </el-form-item>
+      <el-form-item class="filter-item-actions">
+        <el-button type="primary" @click="searchReleases">查询</el-button>
+        <el-button @click="resetReleases">重置</el-button>
+      </el-form-item>
+    </el-form>
+
     <div class="table-scroll">
       <div class="table-scroll-inner">
         <CrudTable
@@ -38,7 +54,11 @@
           :actions="rowActions"
           :action-width="100"
           actions-testid="ota"
-          empty-text="暂无固件版本"
+          :empty-text="
+            keyword.trim()
+              ? `未找到与「${keyword.trim()}」相关的固件版本，可清空关键词查看全部`
+              : '暂无固件版本'
+          "
           :csv="csvOptions"
           @action="onAction"
         >
@@ -127,6 +147,14 @@
           </div>
         </div>
         <div class="page-card-head__actions">
+          <el-input
+            v-model="progressKeyword"
+            clearable
+            placeholder="设备编号 / 版本 / 失败原因…"
+            style="width: 220px"
+            @keyup.enter="loadProgress"
+            @clear="loadProgress"
+          />
           <el-select v-model="progressStatus" style="width: 150px" @change="loadProgress">
             <el-option label="全部状态" value="" />
             <el-option
@@ -158,7 +186,11 @@
             ><el-empty
               v-if="progressHydrated && !progressLoading"
               :description="
-                progressLoadFailed ? '升级进度加载失败，请刷新重试' : '暂无升级进度上报'
+                progressLoadFailed
+                  ? '升级进度加载失败，请刷新重试'
+                  : progressKeyword.trim()
+                    ? `未找到与「${progressKeyword.trim()}」相关的升级进度，可清空关键词查看全部`
+                    : '暂无升级进度上报'
               "
           /></template>
           <el-table-column
@@ -341,7 +373,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref } from 'vue';
+import { computed, h, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { CircleClose, Refresh } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
@@ -427,6 +460,9 @@ interface OtaProgress {
 }
 
 const { deviceOptions, loadDeviceOptions } = useDeviceOptions();
+const route = useRoute();
+// 深链定位：?keyword= 落版本表关键词，?deviceId= 落升级进度关键词（跳当前记录）
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 const saving = ref(false);
 const batchUnpublishing = ref(false);
 
@@ -438,6 +474,7 @@ const crud = useCrudTable<OtaRelease>({
       page: String(params.page),
       size: String(params.size)
     });
+    if (keyword.value.trim()) q.set('keyword', keyword.value.trim());
     return api.request<OtaRelease[] | { items: OtaRelease[]; total: number }>(
       AdminEndpoints.otaReleasesList(q),
       'GET'
@@ -475,8 +512,18 @@ const csvOptions: CrudCsvOptions = {
     ])
 };
 
+function searchReleases() {
+  void crud.search();
+}
+
+function resetReleases() {
+  keyword.value = '';
+  void crud.search();
+}
+
 // ── O2 升级进度 ────────────────────────────────────────────────────────────
 const progressStatus = ref('');
+const progressKeyword = ref(typeof route.query.deviceId === 'string' ? route.query.deviceId : '');
 const progressLoading = ref(false);
 const progressHydrated = ref(false);
 const progressLoadFailed = ref(false);
@@ -533,6 +580,7 @@ async function loadProgress() {
   try {
     const q = new URLSearchParams();
     if (progressStatus.value) q.set('status', progressStatus.value);
+    if (progressKeyword.value.trim()) q.set('keyword', progressKeyword.value.trim());
     const data = await api.request<OtaProgress[]>(
       AdminEndpoints.otaReports(q.size ? q : undefined),
       'GET'
@@ -723,6 +771,23 @@ async function batchUnpublish() {
 onMounted(() => {
   void loadProgress();
 });
+
+// keep-alive 复用时深链变化须重新落位（keyword→版本表，deviceId→升级进度）
+watch(
+  () => [route.query.keyword, route.query.deviceId] as const,
+  ([kw, deviceId]) => {
+    const nextKeyword = typeof kw === 'string' ? kw : '';
+    if (nextKeyword !== keyword.value) {
+      keyword.value = nextKeyword;
+      void crud.search();
+    }
+    const nextDevice = typeof deviceId === 'string' ? deviceId : '';
+    if (nextDevice !== progressKeyword.value) {
+      progressKeyword.value = nextDevice;
+      void loadProgress();
+    }
+  }
+);
 </script>
 
 <style scoped>

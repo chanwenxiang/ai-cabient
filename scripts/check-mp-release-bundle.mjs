@@ -17,12 +17,17 @@
  *  2. 产物里不得出现**带 scheme 的回环地址**（`http(s)://127.0.0.1|localhost`）。
  *     文案里的 `localhost` 字样、正则 `/localhost|127\.0\.0\.1/` 都不带 scheme，不误判。
  *  3. `project.config.json` 的 `urlCheck` 必须为 true、appid 必须是真 appid。
+ *  4. 产物不得**过期**：标记时间（markedAt）之后若源码（本包 src/static/
+ *     vite.config/package.json 或 packages 各包 src，排除测试文件）又有改动，
+ *     目录里躺着的就是旧包——2026-12-29 实证：两端 mp-weixin 停在 12-28
+ *     构建、源码已改到 12-29，本门禁此前仍判绿，旧包可被当新包验收/上传。
  *
  * 用法：
  *   node scripts/check-mp-release-bundle.mjs [distDir]
  *     - 传 distDir（构建脚本内联调用，cwd=包目录）：目录缺失即红，判据全严格；
- *     - 不传（聚合门禁链）：依次检查两端 dist/build/mp-weixin，**没有产物就跳过**
- *       ——CI 不构建小程序，硬红会把「没产物」误报成「产物是 dev 包」。
+ *     - 不传（聚合门禁链）：三端产物（消费者微信/支付宝 + 商户微信）**全无**才跳过
+ *       （CI 不构建小程序）；只要有一份在场，缺任何一份即红——此前缺一份仍绿，
+ *       本机只重建一端、另两端过期/缺失时聚合链照样报 OK（2026-12-29 审查）。
  *
  * 夹具：scripts/check-mp-release-bundle.test.mjs（S8④）。
  */
@@ -45,7 +50,7 @@ const SCAN_EXT = ['.js', '.json', '.wxml', '.wxss', '.axml', '.acss'];
 /**
  * 纯判定：给已收集好的材料，返回问题清单（空数组=绿）。
  *
- * @param {{hasMarker:boolean, marker:object|null, files:{rel:string,src:string}[], config:object|null, platform?:'weixin'|'alipay'}} input
+ * @param {{hasMarker:boolean, marker:object|null, files:{rel:string,src:string}[], config:object|null, platform?:'weixin'|'alipay', newestSource?:{rel:string,mtimeMs:number}|null}} input
  * @returns {string[]}
  */
 export function evaluateBundle(input) {
@@ -69,6 +74,25 @@ export function evaluateBundle(input) {
       '上传它会让线上所有请求打回环地址（真机报「访问不了电脑的 localhost」）',
       `请跑 pnpm ${buildScript}（release）后再上传`
     );
+  }
+
+  // 1b) 产物新鲜度：源码在标记之后改过 ⇒ 这是旧包（判据 4）。
+  // release 标记必须带可解析 markedAt（无时间戳的新鲜度不可证，fail-closed，
+  // 不因夹具没传 newestSource 就放行）；1s 宽限吸收时间戳粒度/构建尾段 touch。
+  if (input.marker?.kind === 'release') {
+    const markedMs = Date.parse(input.marker.markedAt || '');
+    if (!Number.isFinite(markedMs)) {
+      failures.push(
+        '构建标记缺少可解析的 markedAt，无法确认产物新鲜度',
+        `请跑 pnpm ${buildScript} 重新构建（它会写带时间的标记）后再验收/上传`
+      );
+    } else if (input.newestSource && input.newestSource.mtimeMs > markedMs + 1000) {
+      failures.push(
+        `产物已过期：源码 ${input.newestSource.rel} 改于 ${new Date(input.newestSource.mtimeMs).toISOString()}，晚于构建标记 ${input.marker.markedAt}`,
+        '目录里躺着的是旧包，拿它验收/上传验的不是当前代码',
+        `请跑 pnpm ${buildScript} 重新构建后再验收/上传`
+      );
+    }
   }
 
   // 2) 产物内不得有带 scheme 的回环基址
@@ -130,6 +154,25 @@ export function evaluateBundle(input) {
   }
 
   return failures;
+}
+
+export const AGGREGATE_BUNDLES = [...DEFAULT_ROOTS];
+
+/**
+ * 聚合模式纯判定：在场产物集合 → 问题清单。
+ * 全无 = CI 未构建，跳过（空清单）；有一份在场则三端必须齐全，缺一份即红
+ * （只重建一端时另两端过期/缺失不得被聚合绿掩盖）。
+ */
+export function evaluateAggregate(presentRels, allRels = AGGREGATE_BUNDLES) {
+  const present = new Set(presentRels || []);
+  if (present.size === 0) return [];
+  const missing = allRels.filter((rel) => !present.has(rel));
+  if (!missing.length) return [];
+  return [
+    `聚合检查缺产物：${missing.join('、')}（在场 ${present.size}/${allRels.length}）`,
+    '三端须同批构建后验收/上传：消费者 build:mp-weixin + build:mp-alipay、商户 build:mp-weixin',
+    '缺失端可能是未构建或已被清理，其新鲜度不可证，不得以其余端全绿代替'
+  ];
 }
 
 /** `dist/build/` 下允许存在的产物目录名；其余一律视为残留旧包（2026-12-09 复审新增）。 */
@@ -221,13 +264,72 @@ export function collectBundle(distDir) {
     }
   }
 
+  // 判据 4 的材料：本包 + 共享包源码里最新的改动时间。distDir 形如
+  // <pkg>/dist/build/mp-weixin ⇒ pkg=上三级，仓根=再上两级（clients/<pkg>）。
+  // 排除 *.test.*（不进产物，改测试不该逼重构建）与 node_modules。
+  // 源码目录不存在（临时夹具目录）⇒ newestSource=null，不判新鲜度。
+  const pkgDir = resolve(distDir, '..', '..', '..');
+  const repoRoot = resolve(pkgDir, '..', '..');
+  let newestSource = null;
+  const consider = (p) => {
+    try {
+      const st = statSync(p);
+      if (!st.isFile()) return;
+      if (!newestSource || st.mtimeMs > newestSource.mtimeMs) {
+        newestSource = { rel: p.slice(repoRoot.length + 1), mtimeMs: st.mtimeMs };
+      }
+    } catch {
+      /* 不存在即跳过 */
+    }
+  };
+  const walkSrc = (dir) => {
+    let names;
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (name === 'node_modules' || name === '__tests__') continue;
+      const p = join(dir, name);
+      let st;
+      try {
+        st = statSync(p);
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) walkSrc(p);
+      else if (!/\.test\.[^.]+$/.test(name)) consider(p);
+    }
+  };
+  walkSrc(join(pkgDir, 'src'));
+  walkSrc(join(pkgDir, 'static'));
+  consider(join(pkgDir, 'vite.config.ts'));
+  consider(join(pkgDir, 'package.json'));
+  consider(join(pkgDir, 'tsconfig.json'));
+  // 支付宝产物还受注入/清理脚本影响（appid、usePrivacyCheck、静态排除）：
+  // 脚本改了而产物没重建，同样是旧包。微信端不看这两份，避免无关过期。
+  if (platform === 'alipay') {
+    consider(join(repoRoot, 'scripts', 'inject-alipay-mp-env.mjs'));
+    consider(join(repoRoot, 'scripts', 'clean-alipay-mp-static-excludes.mjs'));
+  }
+  try {
+    for (const name of readdirSync(join(repoRoot, 'packages'))) {
+      walkSrc(join(repoRoot, 'packages', name, 'src'));
+      consider(join(repoRoot, 'packages', name, 'package.json'));
+    }
+  } catch {
+    /* 无 packages/（夹具目录）即跳过 */
+  }
+
   return {
     hasMarker,
     marker,
     files,
     config,
     appJson,
-    platform
+    platform,
+    newestSource
   };
 }
 
@@ -279,13 +381,19 @@ function main() {
     return;
   }
 
-  // 聚合链：没有产物就跳过（CI 不构建小程序）
+  // 聚合链：三端全无才跳过（CI 不构建）；有一份在场缺任何一份即红
   const present = DEFAULT_ROOTS.map((rel) => ({ rel, dir: join(ROOT, rel) })).filter((x) =>
     existsSync(x.dir)
   );
   if (present.length === 0) {
     console.log(`${TAG} OK：本机/CI 无小程序产物，跳过（构建时会由 build:mp-weixin 内联校验）`);
     return;
+  }
+  const aggregateFailures = evaluateAggregate(present.map((x) => x.rel));
+  if (aggregateFailures.length) {
+    console.error(`${TAG} FAIL：${aggregateFailures[0]}`);
+    for (const line of aggregateFailures.slice(1)) console.error(`  ${line}`);
+    process.exit(1);
   }
   const bad = present.filter((x) => runOne(x.rel, x.dir) === false);
   if (bad.length) process.exit(1);

@@ -81,10 +81,25 @@ public interface PaymentOperationMapper extends BaseTradeMapper<PaymentOperation
 
     default int finishProcessingRefund(String operationId, String priorReason, String nextReason,
                                        String status) {
-        return update(null, Wrappers.<PaymentOperation>lambdaUpdate()
+        return transitionRefundStatus(operationId, "REFUND_PROCESSING", priorReason, nextReason, status);
+    }
+
+    /**
+     * 退款流水状态 CAS（期望状态 + 期望 reason 双条件）：历史 REFUND_FAILED 基键行重试成功时
+     * 必须能转 COMPLETED，否则 recordOperation 按幂等键查重直接返回、行永不完成，
+     * 调用方每次重试都重复累加订单 refundedCents。0 行 = 并发已推进，调用方重读判定。
+     */
+    default int transitionRefundStatus(String operationId, String expectedStatus, String priorReason,
+                                       String nextReason, String status) {
+        var wrapper = Wrappers.<PaymentOperation>lambdaUpdate()
                 .eq(PaymentOperation::getOperationId, operationId)
-                .eq(PaymentOperation::getStatus, "REFUND_PROCESSING")
-                .eq(PaymentOperation::getReason, priorReason)
+                .eq(PaymentOperation::getStatus, expectedStatus);
+        if (priorReason == null) {
+            wrapper.isNull(PaymentOperation::getReason);
+        } else {
+            wrapper.eq(PaymentOperation::getReason, priorReason);
+        }
+        return update(null, wrapper
                 .set(PaymentOperation::getStatus, status)
                 .set(PaymentOperation::getReason, nextReason)
                 .set(PaymentOperation::getUpdatedAt, java.time.Instant.now()));

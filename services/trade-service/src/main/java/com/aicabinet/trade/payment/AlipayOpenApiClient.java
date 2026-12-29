@@ -56,7 +56,9 @@ public class AlipayOpenApiClient {
 
     public AlipayOpenApiClient(AlipayProperties properties) {
         this.properties = properties;
-        this.restClient = OutboundHttp.publicApi().build();
+        // restClient 只用于账单文件下载（见 download），用下载档 60s 读预算，
+        // 与微信侧 WeChatPayV3Client.downloadRestClient 对齐；普通 RPC 走 SDK 自带超时。
+        this.restClient = OutboundHttp.bulkDownload().build();
     }
 
     public boolean isConfigured() {
@@ -155,19 +157,65 @@ public class AlipayOpenApiClient {
     /** 账单下载上限：与 AlipayBillCsvParser 单条目上限同量级，防异常响应撑爆内存。 */
     private static final int MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
 
-    public byte[] download(String url) {
-        // 下载地址来自渠道响应，但仍只允许 https 且不带 userinfo，避免配置/响应被
-        // 篡改时把服务端变成内网请求跳板；正文限长读取，不整包无界载入。
+    /**
+     * 归一化账单下载地址。
+     *
+     * <p>2026-12-29 验收实测：经典网关 {@code alipay.data.dataservice.bill.downloadurl.query}
+     * 返回的 {@code bill_download_url} 按官方文档示例就是
+     * {@code http://dwbillcenter.alipay.com/downloadBillFile.resource?...}（经典网关业务参数
+     * 只有 bill_type/bill_date/smid，没有 V3 接口的 {@code secure=true} 可要求 https 链接，
+     * SDK 模型 {@code AlipayDataDataserviceBillDownloadurlQueryModel} 也无 secure 字段），
+     * 而原实现一律拒绝非 https ⇒ 真实支付宝对账必失败（500 INTERNAL_SERVER_ERROR）。</p>
+     *
+     * <p>修法不是放行明文下载（账单含资金明细，明文可被篡改成假对平），而是仅对
+     * {@code *.alipay.com} 的 http 链接升级为 https 再下载（V3 的 secure 链接即同一
+     * 下载服务的 https 形态）；升级后 TLS 失败就显性失败，不回退 http。其它 host 的
+     * http、带 userinfo、非 http/https 一律拒绝，避免响应被篡改时把服务端变成内网跳板。
+     * 异常信息只带 scheme/host，不带完整 URL（query 里有 30 秒有效的下载 token）。</p>
+     */
+    static java.net.URI normalizeBillDownloadUrl(String url) {
         java.net.URI uri;
         try {
             uri = java.net.URI.create(url == null ? "" : url.trim());
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException("alipay bill download url invalid", e);
         }
-        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
-                || uri.getUserInfo() != null) {
-            throw new IllegalStateException("alipay bill download url must be https without userinfo");
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(java.util.Locale.ROOT);
+        if (host.isEmpty() || uri.getUserInfo() != null) {
+            throw new IllegalStateException("alipay bill download url must be https without userinfo"
+                    + ": scheme=" + scheme + " host=" + host);
         }
+        boolean alipayHost = host.equals("alipay.com") || host.endsWith(".alipay.com");
+        if ("https".equals(scheme) && alipayHost
+                && (uri.getPort() == -1 || uri.getPort() == 443)) {
+            return uri;
+        }
+        // https 不再任意 host/端口放行：下载地址来自渠道响应，响应被篡改时任意 https
+        // 地址即 SSRF 跳板（内网 https 服务/云元数据代理），白名单对 http/https 同等生效。
+        if ("http".equals(scheme) && alipayHost && (uri.getPort() == -1 || uri.getPort() == 80)) {
+            // 保留 raw path/query 原样拼接：fileId 等参数含 %2F 编码，解码重组会改变语义。
+            StringBuilder upgraded = new StringBuilder("https://").append(host);
+            if (uri.getRawPath() != null) {
+                upgraded.append(uri.getRawPath());
+            }
+            if (uri.getRawQuery() != null) {
+                upgraded.append('?').append(uri.getRawQuery());
+            }
+            if (uri.getRawFragment() != null) {
+                upgraded.append('#').append(uri.getRawFragment());
+            }
+            return java.net.URI.create(upgraded.toString());
+        }
+        throw new IllegalStateException("alipay bill download url must be https on *.alipay.com"
+                + " without userinfo (http only upgraded for *.alipay.com): scheme=" + scheme
+                + " host=" + host);
+    }
+
+    public byte[] download(String url) {
+        // 下载地址来自渠道响应，先归一化校验（见 normalizeBillDownloadUrl）；
+        // 正文限长读取，不整包无界载入。
+        java.net.URI uri = normalizeBillDownloadUrl(url);
         return restClient.get()
                 .uri(uri)
                 .exchange((request, response) -> {

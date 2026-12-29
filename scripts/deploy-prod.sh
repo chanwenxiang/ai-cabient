@@ -151,8 +151,27 @@ if [ -n "$DIRTY" ]; then
   echo "   先 commit（或 stash）再部署。"
   exit 1
 fi
+# 未跟踪的新迁移/种子不在 git archive HEAD 里：上面的脏检查排除了 ??，
+# 新写未 add 的 V*.sql 会被静默漏部署且脚本报干净（2026-12-29 修复）。
+UNTRACKED_MIGRATIONS="$(git ls-files --others --exclude-standard -- \
+  services/trade-service/src/main/resources/db/migration \
+  services/trade-service/src/main/resources/db/seed || true)"
+if [ -n "$UNTRACKED_MIGRATIONS" ]; then
+  echo "❌ 存在未跟踪的迁移/种子文件（不会进 archive，部署将漏跑）："
+  echo "$UNTRACKED_MIGRATIONS"
+  echo "   先 git add + commit 再部署。"
+  exit 1
+fi
 SHA="$(git rev-parse HEAD)"
 SHA_SHORT="$(git rev-parse --short HEAD)"
+# 本次 HEAD 期望的 Flyway 最高版本（migration+seed 两 locations 同源）：
+# [6/7] 与库中水位严格比对，只验「有成功记录」验不出新迁移没跑。
+FLYWAY_EXPECTED="$(git ls-tree -r --name-only HEAD -- \
+    services/trade-service/src/main/resources/db/migration \
+    services/trade-service/src/main/resources/db/seed \
+  | sed -n 's|.*/V\([0-9][0-9.]*\)__.*|\1|p' | sort -t. -k1,1n -k2,2n | tail -1)"
+[ -n "$FLYWAY_EXPECTED" ] || { echo "❌ HEAD 树内未找到 Flyway 迁移，无法校验期望水位"; exit 1; }
+echo "Flyway 期望水位（HEAD 最高迁移）= V$FLYWAY_EXPECTED"
 # 2026-12-12：CI 复用工作区（clean:false）后，checkout 若没把 HEAD 推到目标提交，
 # `git archive HEAD` 会静默打包**上一个** SHA 并把它记进 .last-deployed-sha。
 # 调用方显式传 DEPLOY_EXPECTED_SHA 时这里 fail-closed 断言二者一致（CI 传 gate 的 target_sha）。
@@ -544,6 +563,37 @@ wait_xxl_admin() {
 wait_healthy xxl-job-mysql 1 "mysql:8.0"
 wait_xxl_admin
 
+# XXL 排期种子同步（2026-12-29 验收 #2 治因）：seed 只挂 docker-entrypoint-initdb.d，
+# 仅数据卷首次初始化执行；存量调度库新增排期（如 2026-12-24 A3 的 id 147-158）
+# 不重跑就永不存在，而 XXL_JOB_ENABLED=true 时 @Scheduled 无条件让位 ⇒
+# merchant-incident-alert-retry / payscore-order-reconcile 等新托管任务永不触发，
+# 只剩超期看护在宽限期后报 NEVER_RUN。每次部署幂等重跑种子
+# （ON DUPLICATE KEY UPDATE 不覆盖 trigger_status，运营手动停掉的 job 不会被悄悄启用），
+# 并逐 handler 对账：种子里有、活库没有 ⇒ fail-loud 中止部署，不许带病上线。
+# 本步骤由 scripts/check-deploy-compose-chain.mjs 规则 D 静态守护，摘除即门禁红。
+sync_xxl_job_seed() {
+  local seed="infra/xxl-job/seed_aicabinet_jobs.sql"
+  [ -f "$seed" ] || { echo "❌ 缺 $seed（解包异常？）"; return 1; }
+  # 密码只在容器内 env 展开（MYSQL_PWD 不进 argv），不打印不落盘；
+  # --default-character-set=utf8mb4 不可省（P2-94，省了 job_desc 双重编码乱码）
+  "${C[@]}" exec -T xxl-job-mysql sh -c \
+    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --default-character-set=utf8mb4 xxl_job' \
+    < "$seed"
+  local expected actual missing
+  expected="$(grep -oE "'[A-Za-z][A-Za-z0-9]*Job'," "$seed" | tr -d "'," | sort -u)"
+  actual="$("${C[@]}" exec -T xxl-job-mysql sh -c \
+    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --default-character-set=utf8mb4 -N -B xxl_job -e "SELECT executor_handler FROM xxl_job_info WHERE job_group = 10"' \
+    | sort -u)"
+  missing="$(comm -23 <(printf '%s\n' "$expected") <(printf '%s\n' "$actual"))"
+  if [ -n "$missing" ]; then
+    echo "❌ XXL 排期种子同步后活库仍缺 handler（托管任务将让位无触发）："
+    printf '%s\n' "$missing"
+    return 1
+  fi
+  echo "✅ XXL 排期种子已同步到存量调度库（$(printf '%s\n' "$expected" | wc -l) 个 handler 逐一对账齐全）"
+}
+sync_xxl_job_seed
+
 wait_monitoring() {
   local i
   for i in $(seq 1 30); do
@@ -582,8 +632,10 @@ REMOTE4
 echo "✅ jiangyi-gateway 已重建"
 
 echo "── [6/7] 部署后验证 ──"
-ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" bash -s -- << 'REMOTE3'
+ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" bash -s -- "$PROD_DIR" "$SHA" "$FLYWAY_EXPECTED" << 'REMOTE3'
 set -euo pipefail
+DIR="$1"; SHA="$2"; FLYWAY_EXPECTED="$3" 
+cd "$DIR"
 # 2026-10-20 修正：宿主 nginx 接管 80/443（easygovm vhost）后，gateway 容器改发布在
 # 127.0.0.1:8180——探针必须打 8180 直连 gateway，打 80 会被宿主 nginx 默认 server 404
 # （当次部署实际成功，仅探针口径过时造成假失败）。
@@ -613,6 +665,32 @@ case "$JY" in
      exit 1 ;;
 esac
 echo "✅ admin 入口 $IDX_JS = 200；业务 API = 200；校验文件 /o = $OTXT、根 = $OHTML；jiangyi 探针 = $JY"
+# 部署证据（2026-12-29 补）：此前 [6/7] 只探 HTTP，Flyway 是否真跑到新水位、
+# 容器实际镜像/健康只散在日志里，事后无法回答「V657-V659 应用了没、跑的哪个 SHA」。
+# 这里回查 flyway_schema_history 水位与失败数（任一异常硬失败，触发自动回滚口径），
+# 并把 SHA/时间/Flyway 水位/容器清单落 $DIR/.deploy-evidence.txt 供事后核对。
+C="docker compose -p ai-cabinet --env-file infra/.env.production -f infra/docker-compose.yml -f infra/docker-compose.apps.yml -f infra/docker-compose.production.yml -f infra/docker-compose.prod-server.yml -f infra/docker-compose.xxljob.yml --profile apps"
+FLYWAY_HEAD=$($C exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F"|" -c "select version, success from flyway_schema_history where version is not null order by installed_rank desc limit 1"')
+FLYWAY_FAILED=$($C exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "select count(*) from flyway_schema_history where success = false"')
+[ -n "$FLYWAY_HEAD" ] || { echo "❌ flyway_schema_history 无版本记录（采集失败，fail-closed）"; exit 1; }
+case "$FLYWAY_HEAD" in *"|t"|*"|true") : ;; *) echo "❌ Flyway 最新迁移未成功：$FLYWAY_HEAD"; exit 1 ;; esac
+[ "$FLYWAY_FAILED" = "0" ] || { echo "❌ flyway_schema_history 存在 $FLYWAY_FAILED 条失败记录"; exit 1; }
+FLYWAY_HEAD_VERSION="${FLYWAY_HEAD%%|*}"
+[ "$FLYWAY_HEAD_VERSION" = "$FLYWAY_EXPECTED" ] || {
+  echo "❌ Flyway 水位不一致：库中最新=V$FLYWAY_HEAD_VERSION，HEAD 期望=V$FLYWAY_EXPECTED（新迁移未应用或库超前于代码）"
+  exit 1
+}
+{
+  echo "sha=$SHA"
+  echo "deployed_at_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "flyway_expected=$FLYWAY_EXPECTED"
+  echo "flyway_head=$FLYWAY_HEAD" 
+  echo "flyway_failed=$FLYWAY_FAILED"
+  echo "containers:"
+  docker ps --filter name=ai-cabinet- --format '{{.Names}} {{.Image}} {{.Status}}'
+} > "$DIR/.deploy-evidence.txt"
+echo "✅ 部署证据已落 $DIR/.deploy-evidence.txt："
+cat "$DIR/.deploy-evidence.txt"
 REMOTE3
 
 echo "── [6b/7] 公网端到端探针（宿主 nginx 层，硬失败）──"
@@ -669,3 +747,13 @@ echo "      前提：本次迁移是加列/加索引类（本仓约定），旧 
 echo "   C. 破坏性迁移（改类型/删列/重建约束）无法向前兼容 ⇒ 只能恢复部署前快照："
 echo "      pg_dump 已按每日 02:30 落盘（scripts/backup-postgres.sh），事故时按时间点位恢复；"
 echo "      ⚠️ 恢复到点位会丢掉点位之后的业务数据，需与运营确认后再执行。"
+# CI 证据入口：Actions 页面 Step Summary 直接可见本次 SHA 与服务器证据文件位置，
+# 不必翻完整日志找 Flyway 水位（本地手动部署无此变量，自动跳过）。
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo "## deploy-prod evidence"
+    echo "- SHA: $SHA"
+    echo "- Server evidence file: $PROD_DIR/.deploy-evidence.txt (sha / deployed_at_utc / flyway_head / flyway_failed / containers; also printed in the [6/7] log)"
+    echo "- Server last-deployed marker: $PROD_DIR/.last-deployed-sha"
+  } >> "$GITHUB_STEP_SUMMARY"
+fi

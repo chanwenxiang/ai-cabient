@@ -44,6 +44,7 @@
         />
       </el-select>
       <el-button type="primary" @click="load">查询</el-button>
+      <el-button @click="resetFilters">重置</el-button>
       <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
     </div>
 
@@ -101,7 +102,7 @@
         />
         <el-empty
           v-else-if="listHydrated && !loading && !filteredPoints.length"
-          description="暂无落点（需设备填写经纬度）"
+          :description="mapEmptyDescription"
           :image-size="64"
         />
       </el-scrollbar>
@@ -110,7 +111,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import L from 'leaflet';
@@ -154,9 +156,11 @@ const loadFailed = ref(false);
 const lifecycleStatus = ref('ALL');
 const onlineOnly = ref(false);
 const selfOperatedOnly = ref(false);
-const machineNo = ref('');
+const route = useRoute();
+// 深链定位：deviceId 落机器编号、keyword 落关键字（跳当前柜，不打开全部落点）
+const machineNo = ref(typeof route.query.deviceId === 'string' ? route.query.deviceId : '');
 const areaKeyword = ref('');
-const keyword = ref('');
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
 const selectedId = ref('');
 const tileHint = ref('');
 /** 无效坐标提示与底图提示分开：共用一个变量会互相覆盖、且成功刷新后残留旧提示 */
@@ -197,7 +201,7 @@ const filteredPoints = computed(() => {
     if (kw) {
       const hay = (
         `${p.deviceId || ''} ${p.deviceName || ''} ${p.merchantId || ''} ` +
-        `${p.merchantName || ''} ${p.address || ''}`
+        `${p.merchantName || ''} ${p.address || ''} ${p.routeCode || ''}`
       ).toLowerCase();
       if (!hay.includes(kw)) return false;
     }
@@ -224,6 +228,32 @@ function salesLabel(p: MapPoint) {
 function applyFilters() {
   renderMarkers();
 }
+
+const mapEmptyDescription = computed(() => {
+  const kw = keyword.value.trim() || machineNo.value.trim() || areaKeyword.value.trim();
+  if (kw && points.value.length) {
+    return `未找到与「${kw}」相关的落点，可清空筛选查看全部`;
+  }
+  return '暂无落点（需设备填写经纬度）';
+});
+
+function resetFilters() {
+  machineNo.value = '';
+  areaKeyword.value = '';
+  keyword.value = '';
+  onlineOnly.value = false;
+  selfOperatedOnly.value = false;
+  applyFilters();
+}
+
+watch(
+  () => [route.query.deviceId, route.query.keyword] as const,
+  ([deviceId, kw]) => {
+    machineNo.value = typeof deviceId === 'string' ? deviceId : '';
+    keyword.value = typeof kw === 'string' ? kw : '';
+    applyFilters();
+  }
+);
 
 let loadSeq = 0;
 

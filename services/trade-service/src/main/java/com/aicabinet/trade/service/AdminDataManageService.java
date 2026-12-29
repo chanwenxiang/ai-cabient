@@ -696,6 +696,9 @@ public class AdminDataManageService {
     @Transactional
     public void deleteRow(Long operatorId, String table, String id) {
         requireManaged(table);
+        // 写保护与 update/insert 同口径：此前删除只查 deleteProtectedTables（资金账本
+        // 子集），WRITE_PROTECTED 的余额/金额主表可经删除通道整行删掉，绕过 requireWritable。
+        requireWritable(table);
         if (deleteProtectedTables().contains(table)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "该表存在可能阻止删除的下游引用，未开放删除：" + table);
@@ -734,6 +737,11 @@ public class AdminDataManageService {
         }
         if (rows == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "记录不存在：" + table + "." + id);
+        }
+        if (rows > 1) {
+            // 兜底：主键定位本应至多一行，多行说明主键元数据与实际约束漂移，整事务回滚。
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "主键定位命中多行（" + rows + "），已回滚删除：" + table + "." + id);
         }
         auditService.appendLog(operatorId, "DATA_DELETE", table.toUpperCase(), id,
                 "mode=" + mode + "; pk=" + pk.name() + "; before=" + maskedRowDetail(beforeRow));
@@ -788,6 +796,10 @@ public class AdminDataManageService {
         if (rows == 0) {
             // 并发下旧行在本事务 SELECT 后被删；兜底同 404（异常触发回滚，审计不会落库）
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "记录不存在：" + table + "." + id);
+        }
+        if (rows > 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "主键定位命中多行（" + rows + "），已回滚更新：" + table + "." + id);
         }
         auditService.appendLog(operatorId, "DATA_UPDATE", table.toUpperCase(), id,
                 changeDetail(safe, oldRow == null ? Map.of() : oldRow));
@@ -976,11 +988,20 @@ public class AdminDataManageService {
     private record PkColumn(String name, String udt) {}
 
     private PkColumn primaryKey(String table) {
-        PkColumn pk = findPrimaryKey(table);
-        if (pk == null) {
+        java.util.List<PkColumn> pks = findPrimaryKeys(table);
+        if (pks.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "该表没有主键，不支持按行操作：" + table);
         }
-        return pk;
+        if (pks.size() > 1) {
+            // 复合主键：API 只传单个 id，此前只取第一列做 WHERE ⇒ 更新/删除/详情
+            // 会命中同第一列的多行（多行误改/误删）。无复合键编码协议前 fail-closed，
+            // 请走对应业务接口；insertRow 不经此处，不受影响。
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "该表为复合主键（" + pks.stream().map(PkColumn::name)
+                            .collect(java.util.stream.Collectors.joining(", "))
+                            + "），通用数据管理不支持按单值定位行：" + table);
+        }
+        return pks.get(0);
     }
 
     /**
@@ -1004,6 +1025,24 @@ public class AdminDataManageService {
         }
         Map<String, Object> row = rows.get(0);
         return new PkColumn(String.valueOf(row.get("name")), String.valueOf(row.get("udt")));
+    }
+
+    /** 全部主键列（ordinal 序）；复合主键判定用，单列形态见 {@link #findPrimaryKey}。 */
+    private java.util.List<PkColumn> findPrimaryKeys(String table) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT kcu.column_name AS name, col.udt_name AS udt "
+                        + "FROM information_schema.table_constraints tc "
+                        + "JOIN information_schema.key_column_usage kcu "
+                        + "ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema "
+                        + "JOIN information_schema.columns col "
+                        + "ON col.table_schema = kcu.table_schema AND col.table_name = kcu.table_name "
+                        + "AND col.column_name = kcu.column_name "
+                        + "WHERE tc.table_schema = current_schema() AND tc.table_name = ? "
+                        + "AND tc.constraint_type = 'PRIMARY KEY' ORDER BY kcu.ordinal_position",
+                table);
+        return rows.stream()
+                .map(row -> new PkColumn(String.valueOf(row.get("name")), String.valueOf(row.get("udt"))))
+                .toList();
     }
 
     /** 列名 → PG 类型名（{@code udt_name}），用于给每个占位符加上与该列一致的显式 CAST。 */

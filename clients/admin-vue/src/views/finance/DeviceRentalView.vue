@@ -55,11 +55,12 @@
               />
             </el-select>
           </el-form-item>
-          <el-form-item label="设备" class="filter-item-sm">
+          <el-form-item label="关键词" class="filter-item-grow">
             <el-input
               v-model="billDeviceId"
               clearable
-              placeholder="设备编号"
+              placeholder="设备名称 / 设备编号 / 商户编号 / 账单编号"
+              data-testid="rental-bill-keyword-filter"
               @keyup.enter="billsCrud.search()"
               @clear="billsCrud.search()"
             />
@@ -76,7 +77,11 @@
           :show-refresh="false"
           :actions="billActions"
           :action-width="110"
-          empty-text="暂无账单——点右上「生成月租账单」按设备月租出账"
+          :empty-text="
+            billDeviceId.trim()
+              ? `没有匹配「${billDeviceId.trim()}」的月租账单`
+              : '暂无账单——点右上「生成月租账单」按设备月租出账'
+          "
           @action="onBillAction"
         >
           <el-table-column
@@ -133,6 +138,25 @@
 
       <!-- 押金台账 -->
       <el-tab-pane label="押金台账" name="deposits">
+        <el-form
+          inline
+          class="filter-bar filter-bar--responsive"
+          @submit.prevent="depositsCrud.search()"
+        >
+          <el-form-item label="关键词" class="filter-item-grow">
+            <el-input
+              v-model="depositKeyword"
+              clearable
+              placeholder="押金编号 / 设备编号 / 商户编号 / 状态"
+              data-testid="rental-deposit-keyword-filter"
+              @keyup.enter="depositsCrud.search()"
+              @clear="depositsCrud.search()"
+            />
+          </el-form-item>
+          <el-form-item class="filter-item-actions">
+            <el-button type="primary" @click="depositsCrud.search()">查询</el-button>
+          </el-form-item>
+        </el-form>
         <CrudTable
           :table="depositsCrud"
           row-key="depositId"
@@ -141,7 +165,11 @@
           :show-refresh="false"
           :actions="depositActions"
           :action-width="110"
-          empty-text="暂无押金——设备置为 RENTAL 模式后在此登记（线上=从商户余额扣，线下=收据化）"
+          :empty-text="
+            depositKeyword.trim()
+              ? `没有匹配「${depositKeyword.trim()}」的押金记录`
+              : '暂无押金——设备置为 RENTAL 模式后在此登记（线上=从商户余额扣，线下=收据化）'
+          "
           @action="onDepositAction"
         >
           <el-table-column
@@ -436,7 +464,10 @@ const billMonth = ref('');
 const billStatus = ref('');
 // 端点词表以 SysDictBootstrap 为准（UNPAID=待付 / PAID=已付 / VOID=已作废）。
 const billStatusOptions = useDictOptions('device_rental_bill_status');
+// 筛选框已扩为关键词（设备名称/编号/商户/账单号，后端 keyword）；变量名沿用 billDeviceId。
 const billDeviceId = ref('');
+/** 押金台账关键词：后端全量返回已按数据范围过滤，前端过滤后交 CrudTable 切片。 */
+const depositKeyword = ref('');
 
 const billsCrud = useCrudTable<RentalBill>({
   rowKey: (r) => r.billId,
@@ -444,7 +475,7 @@ const billsCrud = useCrudTable<RentalBill>({
     const q = new URLSearchParams();
     if (billMonth.value) q.set('billMonth', billMonth.value);
     if (billStatus.value) q.set('status', billStatus.value);
-    if (billDeviceId.value.trim()) q.set('deviceId', billDeviceId.value.trim());
+    if (billDeviceId.value.trim()) q.set('keyword', billDeviceId.value.trim());
     // 账单接口 page 从 1 起（其余列表多为 0 基），useCrudTable 给的是 page-1
     q.set('page', String(p.page + 1));
     q.set('size', String(p.size));
@@ -620,7 +651,22 @@ const depositsCrud = useCrudTable<RentalDeposit>({
   autoLoad: false,
   fetchPage: async () => {
     const data = await api.request<RentalDeposit[]>(AdminEndpoints.rentalDeposits, 'GET');
-    return Array.isArray(data) ? data : [];
+    const rows = Array.isArray(data) ? data : [];
+    const kw = depositKeyword.value.trim().toLowerCase();
+    if (!kw) return rows;
+    const hit = (v: unknown) =>
+      String(v ?? '')
+        .toLowerCase()
+        .includes(kw);
+    return rows.filter(
+      (r) =>
+        hit(r.depositId) ||
+        hit(r.deviceId) ||
+        hit(r.merchantId) ||
+        hit(r.status) ||
+        hit(depositLabel(r.status)) ||
+        hit(chargeModeLabel(r.chargeMode))
+    );
   },
   errorMessage: '押金加载失败，请重试'
 });

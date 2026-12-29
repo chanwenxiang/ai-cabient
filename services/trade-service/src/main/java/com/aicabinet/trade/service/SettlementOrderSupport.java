@@ -122,6 +122,20 @@ public class SettlementOrderSupport {
 
     void applyItemsToOrder(CabinetOrder order, List<RecognizedItem> items,
                            Map<String, PreservedActivity> preservedActivityBySku) {
+        // V662 品类快照：争议改单/重结算重建订单行时，原单已有快照的 SKU 沿用
+        // 原归属（成交即锁定，同 preserved 活动口径），不因 SKU 中途改品类而
+        // 把历史行改归新品类；新单/原快照为空时取下单时目录品类双写。
+        Map<String, String> preservedCategoryBySku = new HashMap<>();
+        if (order.getLines() != null) {
+            for (CabinetOrderLine existing : order.getLines()) {
+                if (existing.getSkuId() != null
+                        && existing.getCategorySnapshot() != null
+                        && !existing.getCategorySnapshot().isBlank()) {
+                    preservedCategoryBySku.putIfAbsent(
+                            existing.getSkuId(), existing.getCategorySnapshot());
+                }
+            }
+        }
         order.getLines().clear();
         Map<String, String> slotBySku = inferSlotBySku(order.getDeviceId());
         // 价格快照：开门时锁定的目录价为结算基数（会员/活动取优在其上计算），
@@ -216,6 +230,9 @@ public class SettlementOrderSupport {
             CabinetOrderLine line = new CabinetOrderLine();
             line.setSkuId(sku.getSkuId());
             line.setSkuName(sku.getSkuName());
+            // V662：品类快照双写（原单快照优先，见方法头 preservedCategoryBySku）
+            line.setCategorySnapshot(preservedCategoryBySku.getOrDefault(
+                    sku.getSkuId(), sku.getCategory()));
             line.setQuantity(item.quantity());
             line.setUnitPriceCents(unitPrice);
             line.setLineAmountCents((int) lineAmount);

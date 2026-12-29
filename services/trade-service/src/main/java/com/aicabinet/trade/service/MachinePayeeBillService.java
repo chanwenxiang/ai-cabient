@@ -234,6 +234,11 @@ public class MachinePayeeBillService {
     /** 服务端分页（wire page 0 起）：此前全量拉回前端切片，账单随月份无限增长。 */
     public com.aicabinet.common.dto.PageResult<MachinePayeeBill> listBillsPage(
             Long operatorId, String billMonth, String status, int page, int size) {
+        return listBillsPage(operatorId, billMonth, status, null, page, size);
+    }
+
+    public com.aicabinet.common.dto.PageResult<MachinePayeeBill> listBillsPage(
+            Long operatorId, String billMonth, String status, String keyword, int page, int size) {
         if (status != null && !status.isBlank()
                 && !Set.of("PENDING", "SETTLED", "VOID").contains(status.trim())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status 不在机器账单状态词表内");
@@ -257,6 +262,22 @@ public class MachinePayeeBillService {
                 .orderByDesc(MachinePayeeBill::getBillId);
         if (allowed != null) {
             query.in(MachinePayeeBill::getDeviceId, allowed);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            Long numericId = null;
+            try { numericId = Long.valueOf(keyword.trim()); } catch (NumberFormatException ignored) { }
+            Long idKw = numericId;
+            query.and(w -> {
+                w.like(MachinePayeeBill::getDeviceId, kw)
+                        .or().like(MachinePayeeBill::getPayeeName, kw)
+                        .or().like(MachinePayeeBill::getPayeePhone, kw)
+                        .or().like(MachinePayeeBill::getVoucherNo, kw)
+                        .or().like(MachinePayeeBill::getFeeType, kw);
+                if (idKw != null) {
+                    w.or().eq(MachinePayeeBill::getBillId, idKw);
+                }
+            });
         }
         var p = billMapper.selectPage(
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(safePage + 1L, safeSize),

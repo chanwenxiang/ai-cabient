@@ -27,9 +27,10 @@ public interface WarehouseMovementMapper extends BaseTradeMapper<WarehouseMoveme
             query.eq(WarehouseMovement::getWarehouseId, warehouseId.trim());
         }
         if (keyword != null && !keyword.isBlank()) {
-            String kw = keyword.trim();
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
             query.and(w -> w.like(WarehouseMovement::getSkuId, kw)
                     .or().like(WarehouseMovement::getRefId, kw)
+                    .or().like(WarehouseMovement::getWarehouseId, kw)
                     .or().like(WarehouseMovement::getMovementType, kw));
         }
         return selectPage(new Page<>(page + 1L, size), query);

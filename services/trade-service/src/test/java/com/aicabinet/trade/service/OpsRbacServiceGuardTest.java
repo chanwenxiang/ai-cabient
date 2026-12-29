@@ -87,6 +87,13 @@ class OpsRbacServiceGuardTest {
                 userRoleRepository, userMerchantRepository, merchantRepository, permissionService, merchantScopeService,
                 userInfoRepository, null, null, passwordEncoder, distributedLockService, null,
                 userDepartmentRepository, departmentRepository, null, auditService, smsCodeService, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        // 运营账号/手机号统一占用锁：fail-closed 下未命中的锁 key 会直接 409，单测统一放行
+        org.mockito.Mockito.lenient().when(distributedLockService
+                        .tryLock(org.mockito.ArgumentMatchers.anyString(),
+                                org.mockito.ArgumentMatchers.anyLong(),
+                                org.mockito.ArgumentMatchers.anyLong()))
+                .thenReturn(true);
     }
 
     private void allowLock(String key) {
@@ -388,7 +395,7 @@ class OpsRbacServiceGuardTest {
         UserInfo u2 = operator(TARGET, "13900000002");
         var page = new org.springframework.data.domain.PageImpl<>(List.of(u1, u2),
                 org.springframework.data.domain.PageRequest.of(0, 20), 2);
-        when(userInfoRepository.findOperatorsOrderByUserIdDesc(anyString(), anyLong(), any(), any()))
+        when(userInfoRepository.findOperatorsOrderByUserIdDesc(anyString(), anyLong(), any(), any(), any()))
                 .thenReturn(page);
         when(userRoleRepository.findByIdUserIdIn(any())).thenReturn(List.of(
                 new OpsUserRole(ACTOR, 1L), new OpsUserRole(TARGET, 1L)));

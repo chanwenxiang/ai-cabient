@@ -289,7 +289,7 @@ class InvoiceServiceAcceptanceTest {
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<InvoiceRequest>(1, 20);
         page.setRecords(List.of(sensitiveRow(30L, "PENDING")));
         page.setTotal(1);
-        when(invoiceRepository.search(null, 0, 20)).thenReturn(page);
+        when(invoiceRepository.search(null, null, 0, 20)).thenReturn(page);
 
         var dto = service.listForOpsPage(1L, null, 0, 20).items().get(0);
 

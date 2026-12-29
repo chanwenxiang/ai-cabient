@@ -79,6 +79,12 @@ public class WriteOffClaimLedgerService {
     @Transactional(readOnly = true)
     public PageResult<WriteOffDto> listClaims(Long operatorId, String party, LocalDate from, LocalDate to,
                                               Long writeOffId, int page, int size) {
+        return listClaims(operatorId, party, from, to, writeOffId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<WriteOffDto> listClaims(Long operatorId, String party, LocalDate from, LocalDate to,
+                                              Long writeOffId, String keyword, int page, int size) {
         requireDateRange(from, to);
         java.util.Collection<String> deviceIds = scopedDeviceIds(operatorId);
         int safePage0 = Math.max(page, 0);
@@ -105,6 +111,24 @@ public class WriteOffClaimLedgerService {
                 .lt(to != null, InventoryWriteOff::getCreatedAt, to == null ? null : to.plusDays(1).atStartOfDay(ScheduleZones.ZONE).toInstant())
                 .orderByDesc(InventoryWriteOff::getCreatedAt)
                 .orderByDesc(InventoryWriteOff::getWriteOffId);
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            Long numericId = null;
+            try { numericId = Long.valueOf(keyword.trim()); } catch (NumberFormatException ignored) { }
+            Long idKw = numericId;
+            q.and(w -> {
+                w.like(InventoryWriteOff::getSkuId, kw)
+                        .or().like(InventoryWriteOff::getBatchNo, kw)
+                        .or().like(InventoryWriteOff::getClaimNo, kw)
+                        .or().like(InventoryWriteOff::getDeviceId, kw)
+                        .or().like(InventoryWriteOff::getWarehouseId, kw)
+                        .or().like(InventoryWriteOff::getReason, kw)
+                        .or().like(InventoryWriteOff::getResponsibleParty, kw);
+                if (idKw != null) {
+                    w.or().eq(InventoryWriteOff::getWriteOffId, idKw);
+                }
+            });
+        }
         // 入参 page 为 0 起（全站 wire 约定），MyBatis-Plus Page 为 1 起：必须 +1，
         // 原直传 page 会让第 2 页重复第 1 页、末页永远看不到。
         Page<InventoryWriteOff> p = writeOffMapper.selectPage(new Page<>(safePage + 1L, safeSize), q);

@@ -739,7 +739,7 @@ async function refreshPrepData(
   await Promise.all(jobs);
 }
 
-/** 所选组织下的柜机集合；null=不收窄（未选组织，或设备表拉取失败时 fail-open）。 */
+/** 所选组织下的柜机集合；null=不收窄（仅未选组织；设备表失败 fail-closed 空集）。 */
 const orgScope = ref<Set<string> | null>(null);
 async function loadOrgScope(
   seq: number,
@@ -756,11 +756,13 @@ async function loadOrgScope(
     }
     return scope;
   } catch {
+    // fail-closed：已选组织但设备表拉不到时空集暂停展示，不展示全树（orgScopeUnknown 另禁生成）
+    const scope = orgFilter ? new Set<string>() : null;
     if (seq === prepLoadSeq) {
-      orgScope.value = null;
+      orgScope.value = scope;
       orgScopeUnknown.value = !!orgFilter;
     }
-    return null;
+    return scope;
   }
 }
 

@@ -51,6 +51,12 @@ const canList = computed(
 const daysAhead = ref(30);
 /** 空 = 全部仓库。 */
 const warehouseId = ref('');
+/** 关键词：商品编号 / 批次 / 仓库编号（后端 q，与仓库/天数取交集）。 */
+const keyword = ref('');
+function onKeywordClear() {
+  keyword.value = '';
+  void crud.search();
+}
 
 // 🔴 仓库候选来自 `warehouse` 表（warehouseListAll），**不是 sys_dict**：
 //    字典只有 warehouse_status 之类的枚举，没有仓库主数据。此前这里是自由文本框，
@@ -96,6 +102,7 @@ const crud = useCrudTable<ExpiryAlertRow>({
     });
     // 下拉选择（clearable 可能置空）；不再 .trim()——值不是自由文本了
     if (warehouseId.value) q.set('warehouseId', warehouseId.value);
+    if (keyword.value.trim()) q.set('q', keyword.value.trim());
     // 后端会夹取到 1..365；这里也夹一次，避免用户输 99999 时界面与实际不符
     q.set('daysAhead', String(Math.min(Math.max(Number(daysAhead.value) || 30, 1), 365)));
     const data = await api.request<{ items: ExpiryAlertRow[]; total: number }>(
@@ -217,6 +224,16 @@ function onDaysChange() {
           @change="onDaysChange"
         />
       </el-form-item>
+      <el-form-item label="关键词" class="filter-item-grow">
+        <el-input
+          v-model="keyword"
+          placeholder="商品编号 / 批次 / 仓库编号"
+          clearable
+          data-testid="wea-keyword-filter"
+          @keyup.enter="onFilterChange"
+          @clear="onKeywordClear"
+        />
+      </el-form-item>
       <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="onFilterChange">查询</el-button>
         <el-button @click="crud.load()">刷新</el-button>
@@ -229,7 +246,11 @@ function onDaysChange() {
       row-key="inventoryId"
       selectable
       :csv="csvOptions"
-      :empty-text="`没有 ${daysAhead} 天内到期的批次`"
+      :empty-text="
+        keyword.trim()
+          ? `没有匹配「${keyword.trim()}」的近效期批次`
+          : `没有 ${daysAhead} 天内到期的批次`
+      "
       data-testid="warehouse-expiry-alerts"
     >
       <el-table-column prop="skuId" label="商品" min-width="200">

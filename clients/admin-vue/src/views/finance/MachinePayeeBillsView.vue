@@ -28,6 +28,11 @@
             :csv="csvOptions"
             :actions="rowActions"
             actions-test-id="machine-bill"
+            :empty-text="
+              filterKeyword.trim()
+                ? `没有匹配「${filterKeyword.trim()}」的机器账单`
+                : '暂无机器账单'
+            "
             @action="onRowAction"
           >
             <template #toolbar>
@@ -48,6 +53,15 @@
                 <el-option label="已结清" value="SETTLED" />
                 <el-option label="已作废" value="VOID" />
               </el-select>
+              <el-input
+                v-model="filterKeyword"
+                clearable
+                placeholder="账单编号 / 柜机 / 收款人 / 手机 / 凭证号"
+                data-testid="machine-bill-keyword-filter"
+                style="width: 300px"
+                @keyup.enter="applyFilters"
+                @clear="applyFilters"
+              />
               <el-button type="primary" @click="applyFilters">查询</el-button>
               <el-button v-hasPermi="['ops:device:edit']" type="warning" @click="openGenerate"
                 >手动出账</el-button
@@ -304,6 +318,8 @@ interface MachinePositionConfig {
 const activeTab = ref('bills');
 const filterMonth = ref<string | null>(null);
 const filterStatus = ref<string | null>(null);
+/** 月度账单关键词（后端 keyword，与账期/状态/数据范围取交集）。 */
+const filterKeyword = ref('');
 
 function feeTypeText(t: string): string {
   // lane B：未知费用类型不得把英文码直接露出。
@@ -330,6 +346,7 @@ const crud = useCrudTable<MachinePayeeBill>({
     const q = new URLSearchParams();
     if (filterMonth.value) q.set('billMonth', filterMonth.value);
     if (filterStatus.value) q.set('status', filterStatus.value);
+    if (filterKeyword.value.trim()) q.set('keyword', filterKeyword.value.trim());
     q.set('page', String(params.page));
     q.set('size', String(params.size));
     const r = await api.request<{ items: MachinePayeeBill[]; total: number }>(

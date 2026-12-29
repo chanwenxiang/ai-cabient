@@ -150,8 +150,9 @@ public class OpsRbacController {
             HttpServletRequest request,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size,
-            @RequestParam(name = "phone", required = false) String phone) {
-        return ApiResponse.ok(rbacService.listOperators(operatorId(request), page, size, phone));
+            @RequestParam(name = "phone", required = false) String phone,
+            @RequestParam(name = "keyword", required = false) String keyword) {
+        return ApiResponse.ok(rbacService.listOperators(operatorId(request), page, size, phone, keyword));
     }
 
     @RequiresPermissions("ops:rbac:assign:add")

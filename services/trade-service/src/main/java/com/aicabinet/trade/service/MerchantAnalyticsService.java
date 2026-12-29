@@ -356,8 +356,14 @@ public class MerchantAnalyticsService {
     @Transactional(readOnly = true)
     public List<SalesReportRowDto> salesReports(Long userId, String dim, String fromDate, String toDate,
                                                String deviceId) {
+        return salesReports(userId, dim, fromDate, toDate, deviceId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<SalesReportRowDto> salesReports(Long userId, String dim, String fromDate, String toDate,
+                                               String deviceId, String merchantId) {
         requireAnalytics(userId);
-        Set<String> deviceIds = resolveDeviceFilter(userId, deviceId);
+        Set<String> deviceIds = resolveDeviceFilter(userId, deviceId, merchantId);
         return competitiveGapService.salesReportForDevices(deviceIds, dim, fromDate, toDate);
     }
 
@@ -371,7 +377,14 @@ public class MerchantAnalyticsService {
      * 商户对账时数字对不上。deviceId 为空=全部（兼容旧行为）。
      */
     public String salesReportsCsv(Long userId, String dim, String fromDate, String toDate, String deviceId) {
-        return competitiveGapService.salesReportCsv(self.salesReports(userId, dim, fromDate, toDate, deviceId));
+        return salesReportsCsv(userId, dim, fromDate, toDate, deviceId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public String salesReportsCsv(Long userId, String dim, String fromDate, String toDate, String deviceId,
+                                  String merchantId) {
+        return competitiveGapService.salesReportCsv(
+                self.salesReports(userId, dim, fromDate, toDate, deviceId, merchantId));
     }
 
     @Transactional(readOnly = true)
@@ -463,12 +476,29 @@ public class MerchantAnalyticsService {
     }
 
     private Set<String> resolveDeviceFilter(Long userId, String deviceId) {
+        return resolveDeviceFilter(userId, deviceId, null);
+    }
+
+    /** 组织上下文收窄：merchantId 非空时设备集与该商户设备取交集（越界得空集）。 */
+    private Set<String> resolveDeviceFilter(Long userId, String deviceId, String merchantId) {
+        Set<String> scoped;
         if (deviceId != null && !deviceId.isBlank()) {
             String dev = deviceId.trim();
             merchantFeaturePackService.requireDevicePack(userId, dev, MerchantFeaturePacks.BIZ);
-            return Set.of(dev);
+            scoped = Set.of(dev);
+        } else {
+            scoped = requireScopedDevices(userId);
         }
-        return requireScopedDevices(userId);
+        if (merchantId == null || merchantId.isBlank()) {
+            return scoped;
+        }
+        String wanted = merchantId.trim();
+        Set<String> merchantDevices = merchantFeaturePackService
+                .allowedDevicesForPack(userId, MerchantFeaturePacks.BIZ).stream()
+                .filter(d -> wanted.equals(d.getMerchantId()))
+                .map(d -> d.getDeviceId())
+                .collect(Collectors.toSet());
+        return scoped.stream().filter(merchantDevices::contains).collect(Collectors.toSet());
     }
 
     /**
