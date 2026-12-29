@@ -1,5 +1,6 @@
 package com.aicabinet.trade.integration;
 
+import com.aicabinet.trade.domain.ScheduledTask;
 import com.aicabinet.trade.mapper.ScheduledTaskMapper;
 import com.aicabinet.trade.service.DistributedLockService;
 import com.aicabinet.trade.service.ScheduledTaskService;
@@ -72,7 +73,13 @@ class ScheduledTaskLeaseRenewalIT {
     /** 独立构造的「实例」：mock 掉台账读写（本 IT 只钉锁语义，不落执行记录）。 */
     private ScheduledTaskService newInstance() {
         ScheduledTaskMapper taskMapper = mock(ScheduledTaskMapper.class);
-        when(taskMapper.selectById(anyString())).thenReturn(null);
+        // fail-closed：缺 scheduled_task 行一律拒跑；本 IT 钉锁语义，给每个 key 一个已启用行
+        when(taskMapper.selectById(anyString())).thenAnswer(inv -> {
+            ScheduledTask row = new ScheduledTask();
+            row.setTaskKey(inv.getArgument(0));
+            row.setEnabled(Boolean.TRUE);
+            return row;
+        });
         when(taskMapper.findByIdForUpdate(anyString())).thenReturn(Optional.empty());
         return new ScheduledTaskService(taskMapper, null, lockService, null, null, false);
     }
