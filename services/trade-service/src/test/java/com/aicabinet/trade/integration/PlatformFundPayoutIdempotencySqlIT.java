@@ -79,6 +79,13 @@ class PlatformFundPayoutIdempotencySqlIT {
     @BeforeEach
     void resetAccount() {
         jdbc.update("DELETE FROM platform_fund_flow WHERE ref_id LIKE ? OR ref_id = '7301'", REF_PREFIX + "%");
+        // 5-6：手动资金登记与幂等回放写 admin_audit_log（operator_id 外键指向 user_info），
+        // 夹具须先备好操作人账号，否则 5 个并发/回放用例会撞 admin_audit_log_operator_id_fkey
+        jdbc.update("""
+                INSERT INTO user_info (user_id, phone_number, name)
+                VALUES (1, '19900009999', '资金 IT 操作人')
+                ON CONFLICT DO NOTHING
+                """);
         jdbc.update("""
                 INSERT INTO platform_fund_account
                     (channel, account_name, balance_cents, status, created_at, updated_at)
