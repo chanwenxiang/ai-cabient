@@ -57,7 +57,10 @@ async function loadAuthStatus() {
 }
 
 async function onCloseAuthorization() {
-  if (closing.value || (authState.value !== 'authorized' && authState.value !== 'pending')) return;
+  // 2026-12-29：经由局部常量取当前态，避免 TS 对 authState.value 做控制流收窄
+  // （提前 return 后 narrowing 残留到 await 之后，`!== 'closed'` 被判无重叠 TS2367）
+  const curState = authState.value;
+  if (closing.value || (curState !== 'authorized' && curState !== 'pending')) return;
   const confirmed = await new Promise<boolean>((resolve) => {
     uni.showModal({
       title: '解除免密收款授权',
