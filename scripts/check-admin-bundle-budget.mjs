@@ -152,7 +152,18 @@ const BUDGET = {
   //   ② 最大 route DeviceDetailView 137.9KB（≤150）、leaflet 179.7（≤220）、echarts-vendor
   //      510.3（≤600）、ui-vendor 1051.6（≤1200）持平、index 124.8（≤138）均未越界，无第三方整包误引入；
   //   ③ 无素材 base64 内联；按惯例抬额，不删功能压体积。
-  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 4020)
+  // 2026-12-29 第十四次校准（实测 4027.0KB，越界 7.0KB = 0.17%）：12-29 审查批次落地后重建
+  //   static/admin 对齐最新 admin-vue 源码，相对上一版已提交产物 3986.0KB 增 41.0KB（+1.03%）。
+  //   ① 逐 chunk 拆解（按去哈希名对比，无单页暴涨）：WarehouseView +3.9、LineRoutesView +1.7、
+  //      OtaView +1.6、ReplenishmentView +1.5、display +1.5、WarehouseEntityDialogs +1.5、
+  //      RiskView +1.4、OrgSitesView +1.4、DepartmentManageView +1.3、ApprovalInboxView +1.3、
+  //      ApprovalConfigView +1.3、UserAnalysisView +1.3、SalesReportsView +1.3、
+  //      ReplenishmentStaffView +1.3、LineManagerView +1.2 等，均为本批「关键词服务端过滤/
+  //      展示契约修补」的真实页面增量，无整包误引入；
+  //   ② 最大 route DeviceDetailView 138.3KB（≤150）、ui-vendor 1051.6（≤1200）、
+  //      index 125.1（≤138）、leaflet 179.7（≤220）、echarts-vendor 510.3（≤600）均未越界；
+  //   ③ 无素材 base64 内联、无跨 chunk 重复模块；按惯例抬额到 4080（≈1.3% 余量），不删功能压体积。
+  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 4080)
 };
 
 function kb(bytes) {
