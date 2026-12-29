@@ -14,7 +14,10 @@ import routePlanning from '../composables/replenishment/useReplenishmentRoutePla
 describe('用户余额脱敏与调整幂等', () => {
   it('手机号展示与导出脱敏，关键词不进 URL', () => {
     expect(userList).toContain('maskPhoneDisplay(p)');
-    expect(userList).toContain('手机号(脱敏)');
+    // 2026-12-29：导出列定义抽到 utils/user-list-export.ts（列序由 user-list-export.test.ts 逐列钉），
+    // 页面列头用全角括号「手机号（脱敏）」；此处钉页面展示口径 + 页面仍引用新常量（不再内联旧表头）。
+    expect(userList).toContain('手机号（脱敏）');
+    expect(userList).toContain('USER_LIST_EXPORT_HEADERS');
     expect(userList).toContain('禁止写入 URL');
     expect(userList).not.toContain('query.keyword = keyword.value.trim()');
   });

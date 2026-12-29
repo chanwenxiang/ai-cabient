@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * 2026-12-10 §22 P3 回归钉：消息中心四处修复。
- * ① `unread` ref 只写不读（角标由 `filterCountSuffix` 从 `list` 计算）⇒ 连同
- *    `notificationUnreadCount()` 请求一起删掉；
+ * ① `unread` ref 只写不读（角标由 `filterCountSuffix` 从 `list` 计算）⇒ 当时删掉了
+ *    `notificationUnreadCount()` 请求。**2026-12-29 口径变更**：分页列表只能数到已加载
+ *    的 100 条，未读角标改为服务端总数 `totalUnread`（请求 `notificationUnreadCount()` 回来，
+ *    失败回退本地列表计数，不得假报 0）；旧的 `unread` ref 仍不存在（已改名 totalUnread）。
  * ② `load()` 的 `finally` 按代际收口 `loading`（迟到的旧响应不得提前关掉新请求）；
  * ③ 公开配置走 `loadConsumerFlags()` 缓存（原先在 `Promise.all` 里且未 softFallback，
  *    公开配置不可用时整页加载失败）；
@@ -14,10 +16,13 @@ const source = readFileSync(new URL('./messages.vue', import.meta.url), 'utf8');
 const script = source.slice(source.indexOf('<script setup'), source.indexOf('</script>'));
 
 describe('messages.vue · §22 修复', () => {
-  it('删掉只写不读的 unread ref 与 notificationUnreadCount() 请求', () => {
+  it('未读总数走服务端 totalUnread，旧 unread ref 不复存在（2026-12-29）', () => {
     expect(script).not.toContain('const unread = ref(0);');
     expect(script).not.toContain('unread.value');
-    expect(script).not.toContain('consumerApi.notificationUnreadCount()');
+    expect(script).toContain('const totalUnread = ref<number | null>(null);');
+    expect(script).toContain('consumerApi.notificationUnreadCount()');
+    // 服务端未读数缺失/失败时回退本地列表计数，不得假报 0
+    expect(script).toContain('totalUnread.value ?? list.value.filter((m) => !m.read).length');
   });
 
   it('loading 只由最新一代收口', () => {
