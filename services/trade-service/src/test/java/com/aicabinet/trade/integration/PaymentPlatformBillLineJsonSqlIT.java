@@ -81,7 +81,6 @@ class PaymentPlatformBillLineJsonSqlIT {
         cols[6] = "IT-JSON-ORDER";
         cols[12] = "3.50";
         String rawLine = "`" + String.join(",`", cols) + "`";
-        String expected = rawLine;
         String csv = "交易时间,微信订单号,商户订单号,...\n" + rawLine;
 
         List<PlatformBillLine> parsed = WeChatBillCsvParser.parse(csv, BILL_DATE);
@@ -96,13 +95,19 @@ class PaymentPlatformBillLineJsonSqlIT {
         String rawText = jdbc.queryForObject(
                 "SELECT raw_detail #>> '{}' FROM payment_platform_bill_line WHERE line_id = ?",
                 String.class, entity.getLineId());
-        assertEquals("string", jsonType);
-        assertEquals(expected, rawText);
+        // 2026-12-30：raw_detail 不再落账单原文（含 PII），改写结构化摘要对象
+        assertEquals("object", jsonType);
+        assertTrue(rawText.contains("\"platformTradeNo\""), rawText);
+        assertTrue(!rawText.contains("`"), "不得再落 CSV 原文（含反引号整行）：" + rawText);
 
         PaymentPlatformBillLine saved = mapper.selectById(entity.getLineId());
-        assertEquals(parsed.get(0).rawDetail(), saved.getRawDetail());
-        assertEquals(expected, new ObjectMapper().readTree(saved.getRawDetail()).asText());
-        assertTrue(saved.getRawDetail().startsWith("\""), "JSONB 读回必须是合法 JSON 字符串");
+        ObjectMapper om = new ObjectMapper();
+        assertEquals(om.readTree(parsed.get(0).rawDetail()), om.readTree(saved.getRawDetail()));
+        var stored = om.readTree(saved.getRawDetail());
+        assertEquals("WECHAT", stored.path("source").asText());
+        assertEquals(TRADE_NO, stored.path("platformTradeNo").asText());
+        assertEquals(350, stored.path("amountCents").asLong());
+        assertTrue(saved.getRawDetail().startsWith("{"), "JSONB 读回必须是合法 JSON 对象");
     }
 
     private long insertRecon() {

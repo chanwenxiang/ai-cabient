@@ -121,6 +121,7 @@ class ProcurementReceiveAllocationSqlIT {
                 anyString(), anyString(), anyString(), anyInt(), anyLong(), anyLong(), anyString(), anyString());
         service = new ProcurementService(null, null, null, null, null, null, null, null,
                 warehouseService, allocationMapper, null, null, null, null, null, null);
+        service.setMerchantScopeService(mock(MerchantScopeService.class));
     }
 
     @Test

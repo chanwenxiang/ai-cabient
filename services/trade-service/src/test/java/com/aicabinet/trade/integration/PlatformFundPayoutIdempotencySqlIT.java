@@ -225,7 +225,8 @@ class PlatformFundPayoutIdempotencySqlIT {
             start.countDown();
             List<String> outcomes = new ArrayList<>();
             for (Future<String> future : futures) {
-                outcomes.add(future.get(30, TimeUnit.SECONDS));
+                // CI 集成作业高负载下 30s 曾超时（本地 <1s）；放宽到 60s 仍能暴露真死锁
+                outcomes.add(future.get(60, TimeUnit.SECONDS));
             }
             return outcomes;
         } finally {

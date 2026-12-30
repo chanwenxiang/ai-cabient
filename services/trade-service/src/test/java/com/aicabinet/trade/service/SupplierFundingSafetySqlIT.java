@@ -277,10 +277,19 @@ class SupplierFundingSafetySqlIT {
                 orderId, "已付后退货必须拒绝", "QUALITY", "SUPPLIER", true,
                 List.of(new CreatePurchaseReturnRequest.PurchaseReturnLineRequest(lineId, null, null, 2)));
 
-        ResponseStatusException error = assertThrows(ResponseStatusException.class,
-                () -> new TransactionTemplate(transactionManager).executeWithoutResult(status ->
-                        ReflectionTestUtils.invokeMethod((Object) AopTestUtils.getTargetObject(procurementService),
-                                "doCreatePurchaseReturn", 9801L, request)));
+        Object target = AopTestUtils.getTargetObject(procurementService);
+        Object originalScope = ReflectionTestUtils.getField(target, "merchantScopeService");
+        ReflectionTestUtils.setField(target, "merchantScopeService",
+                org.mockito.Mockito.mock(MerchantScopeService.class));
+        ResponseStatusException error;
+        try {
+            error = assertThrows(ResponseStatusException.class,
+                    () -> new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                            ReflectionTestUtils.invokeMethod(target,
+                                    "doCreatePurchaseReturn", 9801L, request, (String) null)));
+        } finally {
+            ReflectionTestUtils.setField(target, "merchantScopeService", originalScope);
+        }
 
         assertEquals(HttpStatus.CONFLICT, error.getStatusCode(), error.getReason());
         assertTrue(error.getReason().contains("供应商退款"));
