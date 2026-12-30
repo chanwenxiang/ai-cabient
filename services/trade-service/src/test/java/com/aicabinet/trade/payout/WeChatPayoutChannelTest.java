@@ -229,16 +229,26 @@ class WeChatPayoutChannelTest {
     @Test
     void alreadyExistsButQuerySuccessMapsToPaid() {
         mockResponse(400, "{\"code\":\"ALREADY_EXISTS\",\"message\":\"单据已存在\"}");
-        mockQuery(200, "{\"state\":\"SUCCESS\",\"transfer_bill_no\":\"BILL-A1\"}");
+        mockQuery(200, "{\"state\":\"SUCCESS\",\"transfer_bill_no\":\"BILL-A1\",\"transfer_amount\":50,\"openid\":\"openid-1\"}");
         var result = confirmChannel.transfer(command(50L, "openid-1"));
         assertThat(result.success()).isTrue();
         assertThat(result.channelOrderNo()).isEqualTo("BILL-A1");
     }
 
+    /** 查单金额与申请不一致 ⇒ 不得落终态（防渠道张冠李戴），保持 PAYING 转人工核对。 */
+    @Test
+    void alreadyExistsQueryAmountMismatchStaysPending() {
+        mockResponse(400, "{\"code\":\"ALREADY_EXISTS\",\"message\":\"单据已存在\"}");
+        mockQuery(200, "{\"state\":\"SUCCESS\",\"transfer_bill_no\":\"BILL-A4\",\"transfer_amount\":51,\"openid\":\"openid-1\"}");
+        assertThatThrownBy(() -> confirmChannel.transfer(command(50L, "openid-1")))
+                .isInstanceOf(PayoutChannel.PayoutPendingException.class)
+                .hasMessageContaining("金额/收款人核验不通过");
+    }
+
     @Test
     void alreadyExistsAndQueryFailIsRejected() {
         mockResponse(400, "{\"code\":\"ALREADY_EXISTS\",\"message\":\"单据已存在\"}");
-        mockQuery(200, "{\"state\":\"FAIL\",\"transfer_bill_no\":\"BILL-A2\"}");
+        mockQuery(200, "{\"state\":\"FAIL\",\"transfer_bill_no\":\"BILL-A2\",\"transfer_amount\":50,\"openid\":\"openid-1\"}");
         var result = confirmChannel.transfer(command(50L, "openid-1"));
         assertThat(result.success()).isFalse();
         assertThat(result.awaitingUserConfirm()).isFalse();

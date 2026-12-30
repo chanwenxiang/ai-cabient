@@ -217,8 +217,9 @@ class AdminDataManageWritePolicyTest {
     @Test
     void tablesWithoutWriteProtectedColumns_areUntouched() {
         // ⚠️ user_info / shopping_session 已于 2026-12-04 登记列级保护（实库盘点补漏），
+        //    repair_ticket 已于 V665 登记 source 列级写保护（工单来源口径只读），
         //    故不在本清单里 —— 本清单只留真正没有任何写保护列的表
-        List<String> untouched = List.of("ops_exception", "repair_ticket", "ops_department");
+        List<String> untouched = List.of("ops_exception", "ops_department");
         List<String> wronglyBlocked = untouched.stream()
                 .filter(t -> !AdminDataManageService.writeProtectedColumns(t).isEmpty())
                 .toList();
@@ -227,6 +228,13 @@ class AdminDataManageWritePolicyTest {
         // null / 空白单独断言（List.of 不接受 null）
         assertTrue(AdminDataManageService.writeProtectedColumns(null).isEmpty(), "null ⇒ 空集");
         assertTrue(AdminDataManageService.writeProtectedColumns("  ").isEmpty(), "空白 ⇒ 空集");
+    }
+
+    /** V665：repair_ticket.source 决定商户可否取消与工作台待办口径，通用通道只读。 */
+    @Test
+    void repairTicketSource_isWriteProtected() {
+        assertEquals(Set.of("source"), AdminDataManageService.writeProtectedColumns("repair_ticket"),
+                "repair_ticket 只应保护 source 列（其余列运营仍可订正）");
     }
 
     // —— 列级：业务主表带金额列（报告 §17.2 剩余 3 张，2026-12-04） ————————————

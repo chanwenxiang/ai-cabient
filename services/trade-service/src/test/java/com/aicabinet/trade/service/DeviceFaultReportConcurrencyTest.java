@@ -14,7 +14,6 @@ import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -53,9 +52,12 @@ class DeviceFaultReportConcurrencyTest {
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
     }
 
-    /** MA-158：闸在抢锁之前——被限流的重复上报不该占锁、落工单、推运营告警。 */
+    /** V672：幂等/查重先于限流（重复提交不消耗额度）；限流拒绝仍须写前收口并释放锁。 */
     @Test
-    void report_whenRateLimited_rejectsBeforeLockAndWritesNothing() {
+    void report_whenRateLimited_afterDedupe_rejectsBeforeWritesAndReleasesLock() {
+        when(distributedLockService.tryLock(
+                DeviceFaultReportService.faultReportLockKey(700L, "CAB-007"), 60L, 5L))
+                .thenReturn(true);
         doThrow(new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, ApiMessages.TOO_MANY_FAULT_REPORTS))
                 .when(apiRateLimitService).assertFaultReportAllowed(700L);
 
@@ -64,10 +66,11 @@ class DeviceFaultReportConcurrencyTest {
                         new DeviceFaultReportRequest("DOOR_OPEN", "门打不开")));
 
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, ex.getStatusCode());
-        verify(distributedLockService, never()).tryLock(anyString(), anyLong(), anyLong());
         verify(repository, never()).save(any());
         verify(opsExceptionService, never())
                 .report(anyString(), anyString(), any(), anyString(), anyString());
+        verify(distributedLockService)
+                .unlock(DeviceFaultReportService.faultReportLockKey(700L, "CAB-007"));
     }
 
     /** 正向对照：没超限仍照常落工单并推告警，且照常释放锁。 */
